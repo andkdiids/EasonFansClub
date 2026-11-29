@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS, ImageViewer } from '@/components/ImageViewer'
+import { LivePhotoAutoplayProvider } from '@/components/live-photo/LivePhotoAutoplayProvider'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 
 const CONTROL_HIDE_DELAY_MS = 2_200
@@ -34,7 +35,17 @@ function MediaFallback({ position }: Readonly<{ position: number }>) {
   )
 }
 
-export function PostMediaCarousel({ items }: Readonly<{ items: PostMediaCarouselItem[] }>) {
+export function PostMediaCarousel({
+  items,
+  autoPlayLivePhoto = true,
+  showPlaybackDiagnostics = false,
+}: Readonly<{
+  items: PostMediaCarouselItem[]
+  /** Post detail: each clip plays once per visit, muted, in reading order. */
+  autoPlayLivePhoto?: boolean
+  /** Admin-only playback report entry. */
+  showPlaybackDiagnostics?: boolean
+}>) {
   const [currentIndex, setCurrentIndex] = useState(0)
   const [controlsVisible, setControlsVisible] = useState(items.length > 1)
   const [failedImageIds, setFailedImageIds] = useState<Set<string>>(() => new Set())
@@ -265,6 +276,7 @@ export function PostMediaCarousel({ items }: Readonly<{ items: PostMediaCarousel
   const counterClassName = `post-media-carousel-counter${controlsVisible ? ' is-visible' : ''}`
 
   return (
+    <LivePhotoAutoplayProvider enabled={autoPlayLivePhoto}>
     <div
       className={`post-media-carousel${isMultiImage ? ' post-media-carousel-multiple' : ' post-media-carousel-single'}`}
       role={isMultiImage ? 'region' : undefined}
@@ -297,6 +309,9 @@ export function PostMediaCarousel({ items }: Readonly<{ items: PostMediaCarousel
                     previewSrc={previewSrc}
                     alt={`帖子图片 ${index + 1}`}
                     videoUrl={item.videoUrl}
+                    mediaId={item.id}
+                    autoPlayLivePhoto={autoPlayLivePhoto}
+                    showPlaybackDiagnostics={showPlaybackDiagnostics}
                     gallery={viewerGallery}
                     initialIndex={viewerGallery.findIndex((viewerItem) => viewerItem.id === item.id)}
                     autoPlay={viewerGallery.length > 1}
@@ -346,5 +361,6 @@ export function PostMediaCarousel({ items }: Readonly<{ items: PostMediaCarousel
         </div>
       ) : null}
     </div>
+    </LivePhotoAutoplayProvider>
   )
 }
