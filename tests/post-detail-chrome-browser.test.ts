@@ -353,9 +353,9 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
     await page.waitForTimeout(50)
 
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '40 从第一张开始')
-    await page.clock.fastForward(9_000)
+    await page.clock.runFor(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '41 9 秒时仍停在第一张')
-    await page.clock.fastForward(3_000)
+    await page.clock.runFor(3_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '2/3', '42 满 10 秒才切到第二张')
 
@@ -365,9 +365,9 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
     await page.evaluate(`document.querySelector('.post-media-carousel-arrow-next').click()`)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '3/3', '43 手动切到第三张')
-    await page.clock.fastForward(9_000)
+    await page.clock.runFor(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '3/3', '44 手动切换后 9 秒不跳图')
-    await page.clock.fastForward(3_000)
+    await page.clock.runFor(3_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '45 满 10 秒后回到第一张')
 
@@ -375,16 +375,16 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
     await page.locator('.post-media-carousel-image').first().click()
     await page.waitForSelector('[data-image-viewer-image]')
     await page.waitForTimeout(30)
-    await page.clock.fastForward(15_000)
+    await page.clock.runFor(15_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '46 大图预览期间详情页不切换')
     await page.keyboard.press('Escape')
     await page.waitForTimeout(120)
     const afterViewer = (await page.evaluate(CAROUSEL) as { text: string }).text
-    await page.clock.fastForward(9_000)
+    await page.clock.runFor(9_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, afterViewer, '47 关闭大图后重新计满 10 秒')
-    await page.clock.fastForward(3_000)
+    await page.clock.runFor(3_000)
     await page.waitForTimeout(30)
     assert.notEqual((await page.evaluate(CAROUSEL) as { text: string }).text, afterViewer, '48 关闭大图满 10 秒后恢复切换')
     await context.close()
@@ -404,7 +404,7 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'hidden' } })
       document.dispatchEvent(new Event('visibilitychange'))
     })()`)
-    await page.clock.fastForward(20_000)
+    await page.clock.runFor(20_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/2', '49 页面在后台时不切换')
     await page.evaluate(`(() => {
@@ -413,9 +413,9 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
     })()`)
     // 等 React 把可见性状态提交、effect 重新装好定时器，再推进假时钟。
     await page.waitForTimeout(200)
-    await page.clock.fastForward(9_000)
+    await page.clock.runFor(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/2', '50 回到前台后重新计时')
-    await page.clock.fastForward(3_000)
+    await page.clock.runFor(3_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '2/2', '51 回到前台满 10 秒后切换')
 
@@ -430,14 +430,14 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
     })()`)
     await page.waitForTimeout(400)
     const before = (await page.evaluate(CAROUSEL) as { text: string }).text
-    await page.clock.fastForward(20_000)
+    await page.clock.runFor(20_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, before, '52 轮播离开视口后不切换')
     await page.evaluate('window.scrollTo(0, 0)')
     await page.waitForTimeout(200)
-    await page.clock.fastForward(9_000)
+    await page.clock.runFor(9_000)
     const afterReturn = (await page.evaluate(CAROUSEL) as { text: string }).text
-    await page.clock.fastForward(3_000)
+    await page.clock.runFor(3_000)
     await page.waitForTimeout(30)
     assert.notEqual((await page.evaluate(CAROUSEL) as { text: string }).text, afterReturn, '53 回到视口满 10 秒后继续切换')
     await context.close()
@@ -454,7 +454,7 @@ test('单张图片不启动轮播定时器', async () => {
     assert.equal(timers, undefined, '54 单图页面没有额外状态')
     const counter = await page.locator('.post-media-carousel-counter').count()
     assert.equal(counter, 0, '55 单图不渲染计数器')
-    await page.clock.fastForward(30_000)
+    await page.clock.runFor(30_000)
     assert.equal(await page.locator('.post-media-carousel-slide').count(), 1, '56 单图始终只有一张')
     await context.close()
   } finally { await browser.close() }
@@ -497,7 +497,7 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
     await page.waitForSelector('.live-photo-surface')
     // 播放请求不依赖定时器：等到轮播真的收到「正在播放」的信号，再推进假时钟。
     await page.waitForFunction(`document.querySelector('.post-media-carousel').dataset.livePlaying === 'true'`)
-    await page.clock.fastForward(60)
+    await page.clock.runFor(60)
     await page.waitForTimeout(80)
 
     const state = await page.evaluate(`(() => {
@@ -508,7 +508,7 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
     assert.equal(state.layer, true, '57b 视频层已挂载')
 
     // 播放中：即使过了 10 秒也不能切图
-    await page.clock.fastForward(15_000)
+    await page.clock.runFor(15_000)
     await page.waitForTimeout(30)
     const liveFlag = await page.evaluate('document.querySelector(".post-media-carousel").dataset.livePlaying')
     const during = (await page.evaluate(CAROUSEL) as { text: string }).text
@@ -522,9 +522,9 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
     })()`)
     await page.waitForFunction(`document.querySelector('.post-media-carousel').dataset.livePlaying === 'false'`)
     await page.waitForTimeout(200)
-    await page.clock.fastForward(9_000)
+    await page.clock.runFor(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/2', '59 LIVE 结束后重新计满 10 秒')
-    await page.clock.fastForward(3_000)
+    await page.clock.runFor(3_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '2/2', '60 LIVE 结束满 10 秒后继续切换')
     await context.close()
