@@ -32,14 +32,14 @@ test('private media storage wrapper round-trips and ranges against an isolated C
     'cos-nodejs-sdk-v5': { __esModule: true, default: IsolatedCOS },
     '@/lib/tencent-cos': { readCosEnv: () => 'isolated-only', deleteFromCos: async (key: string) => { objects.delete(key) } },
   }
-  const module = { exports: {} as {
+  const isolatedModule = { exports: {} as {
     uploadPrivateLivePhotoObject: (input: { key: string; body: Buffer; contentType: string }) => Promise<string>
     headPrivateLivePhotoObject: (key: string) => Promise<number>
     readPrivateLivePhotoObject: (input: { key: string; range: { start: number; end: number; total: number } | null }) => Promise<{ body: Buffer; status: number; contentRange: string | null }>
     deleteLivePhotoObjects: (keys: string[]) => Promise<void>
   } }
-  runInNewContext(js, { module, exports: module.exports, require: (name: string) => modules[name], Buffer, setTimeout, clearTimeout })
-  const storage = module.exports
+  runInNewContext(js, { module: isolatedModule, exports: isolatedModule.exports, require: (name: string) => modules[name], Buffer, setTimeout, clearTimeout })
+  const storage = isolatedModule.exports
   const bytes = Buffer.from('synthetic private media for isolated storage')
   const key = 'isolated/live/clip.mp4'
   assert.equal(await storage.uploadPrivateLivePhotoObject({ key, body: bytes, contentType: 'video/mp4' }), key)
