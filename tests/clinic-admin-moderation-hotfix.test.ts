@@ -368,7 +368,7 @@ async function runAdminBackendScenario(theme: Theme, shotName: string) {
           <div class="clinic-pagination"><button class="clinic-secondary-button" type="button">上一页</button><span class="is-current">第 1 / 3 页</span><button class="clinic-secondary-button" type="button">下一页</button></div>
         </section>`
       root.setAttribute('data-current-theme', currentTheme)
-    })
+    }, theme)
     const state = await page.evaluate(() => {
       const panel = document.querySelector('.clinic-admin-panel') as HTMLElement
       const table = document.querySelector('.clinic-admin-table') as HTMLElement
