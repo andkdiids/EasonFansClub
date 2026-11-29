@@ -11,6 +11,7 @@ import { defaultShunConfig, shunDay } from '../lib/shun-master-rules'
 import { runShunItemRewardSweep } from '../lib/shun-item-rewards'
 import { getTodayTasks } from '../lib/growth-tasks/registry'
 import { getShanghaiWeekKey } from '../lib/community-rewards'
+import { SHUN_ATTACK_CODES } from '../lib/shun-combo'
 
 test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gift caps', {
   skip: process.env.SHUN_ITEMS_MYSQL_QA !== '1',
@@ -517,6 +518,37 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       assert.equal(await prisma.shunItemPending.count({ where: { userId: ambusher.id } }), 1)
     } finally {
       await prisma.user.updateMany({ where: { id: { in: hiddenIds }, permanentlyOptedOutAt: marker }, data: { permanentlyOptedOutAt: null } })
+    }
+    for (let mask = 0; mask < 8; mask++) {
+      const codes = SHUN_ATTACK_CODES.filter((_, index) => Boolean(mask & (1 << index)))
+      const [actor, victim] = await Promise.all([fixture(), fixture(42)])
+      const [userAId, userBId] = [actor.id, victim.id].sort()
+      await prisma.friendship.create({ data: { userAId, userBId } })
+      const others = await prisma.user.findMany({ where: { points: { gt: 0 }, id: { not: victim.id } }, select: { id: true } })
+      if (others.length) await prisma.block.createMany({ data: others.map(({ id }) => ({ blockerId: actor.id, blockedId: id })) })
+      const friendId = codes.includes('TARGET_FRIEND') ? victim.id : undefined
+      const requestId = randomUUID()
+      if (codes.length) {
+        await assert.rejects(shunAttempt(actor.id, requestId, undefined, { items: codes, friendId }), { code: 'ITEM_STOCK' })
+        assert.equal((await shunStatus(victim.id)).balance, 42)
+      }
+      await shunTransaction(async tx => {
+        await lockShunItemUsers(tx, [actor.id])
+        for (const code of codes) await postShunItemMovement(tx, {
+          userId: actor.id, code, day, type: 'WEEKLY_REWARD', configVersion: config.version, requestKey: 'matrix:' + code,
+        })
+      })
+      const result = await shunAttempt(actor.id, requestId, undefined, { items: codes, friendId })
+      assert.equal((await shunAttempt(actor.id, requestId, undefined, { items: codes, friendId })).id, result.id)
+      assert.deepEqual(result.usedItems.map(item => item.code).sort(), [...codes].sort())
+      const persisted = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: result.id } })
+      assert.equal(persisted.victimId, victim.id)
+      assert.equal(result.amount, persisted.rolled * (codes.includes('DOUBLE_AMOUNT') ? 2 : 1))
+      assert.equal((persisted.candidates as string[]).length, codes.includes('EXTRA_SUSPECT') ? 4 : 3)
+      assert.equal((await shunStatus(actor.id)).balance, result.amount)
+      assert.equal((await shunStatus(victim.id)).balance, 42 - result.amount)
+      assert.equal(await prisma.shunItemEntry.count({ where: { userId: actor.id, type: 'USED' } }), codes.length)
+      assert.deepEqual(await shunTransaction(tx => reconcileShunItemInventory(tx, actor.id)), [])
     }
   } finally {
     if (previous === undefined) delete process.env.SHUN_ITEMS_ENABLED

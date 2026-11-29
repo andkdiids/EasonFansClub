@@ -38,6 +38,7 @@ on:
       - 'tests/shun-master-http.integration.ts'
       - 'tests/shun-master-mysql.test.ts'
       - 'tests/shun-master-match-mysql.test.ts'
+      - 'tests/shun-items-mysql.test.ts'
       - 'lib/shun-master.ts'
       - 'lib/shun-master-rules.ts'
       - 'lib/music-listening.ts'
@@ -198,11 +199,25 @@ jobs:
           pnpm exec prisma db push --skip-generate
           pnpm exec tsx --test tests/shun-master-match-mysql.test.ts
 
+      - name: Verify isolated Shun item inventory, quota and settlement
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_shun_items_fixture_qa?connection_limit=8
+          SHUN_ITEMS_MYSQL_QA: '1'
+          SHUN_ITEMS_MYSQL_CLIENT: /usr/bin/mysql
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_shun_items_fixture_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/shun-items-mysql.test.ts
+
       - name: Verify Shun Master Session and Bearer against the real HTTP server
         env:
           DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_shun_qa?connection_limit=8
           JWT_SECRET: isolated-shun-ci-session-secret-not-for-production
           MOBILE_ACCESS_TOKEN_SECRET: isolated-shun-ci-mobile-secret-not-for-production
+          SHUN_ITEMS_ENABLED: 'true'
         shell: bash
         run: |
           set -euo pipefail
