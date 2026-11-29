@@ -19,6 +19,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { FriendGroupDialog, type FriendGroupDialogMode } from '@/components/FriendGroupDialog'
 import { FriendAlphabetIndex } from '@/components/FriendAlphabetIndex'
 import { FriendProfileCard } from '@/components/FriendProfileCard'
+import { FriendDockBodyBoundary } from '@/components/FriendDockBodyBoundary'
 import { AddFriendButton } from '@/components/FriendRequestActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import type { FriendDockUser, RelationshipStatus, UndercoverPresence } from '@/lib/friend-types'
@@ -46,6 +47,8 @@ import { GrowthPanel } from '@/components/GrowthPanel'
 import type { PostShareMessageView } from '@/lib/post-share-types'
 import type { MaterialShareMessageView } from '@/lib/material-share-types'
 import { canRecallDirectMessage, RECALLED_DIRECT_MESSAGE_TEXT } from '@/lib/direct-message-recall'
+import { recordFriendDockDiag } from '@/lib/friend-dock-diagnostics'
+import { detectFriendDockCssSupport, getFriendDockPanelHeight } from '@/lib/friend-dock-layout'
 import { createUUID } from '@/lib/utils/uuid'
 
 type MessageStatus = 'SENDING' | 'SENT' | 'READ' | 'FAILED'
@@ -219,6 +222,13 @@ export function FriendDock({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [viewport, setViewport] = useState({ height: 0, top: 0 })
   const [isMobileDrawer, setIsMobileDrawer] = useState(false)
+  const [cssSupport, setCssSupport] = useState({
+    dvh: false,
+    svh: false,
+    min: false,
+    colorMix: false,
+    visualViewport: false,
+  })
   const panelRef = useRef<HTMLElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const messageListRef = useRef<HTMLDivElement>(null)
@@ -327,6 +337,7 @@ export function FriendDock({
   }, [])
 
   const closeDock = useCallback(() => {
+    recordFriendDockDiag('close')
     window.clearTimeout(backdropCloseTimerRef.current)
     conversationRequestRef.current += 1
     clearFriendListReturnState()
@@ -343,6 +354,7 @@ export function FriendDock({
   }, [clearFriendListReturnState, resetChat])
 
   const openFriendList = useCallback(() => {
+    recordFriendDockDiag('open')
     clearFriendListReturnState()
     conversationRequestRef.current += 1
     resetChat()
@@ -459,6 +471,7 @@ export function FriendDock({
 
   const loadFriends = useCallback(async (nextPage = 1, append = false, signal?: AbortSignal, silent = false, directory = false) => {
     const requestId = ++friendListRequestRef.current
+    recordFriendDockDiag('friends-loading', { requestStatus: 'loading' })
     if (!silent) setLoadingList(true)
     try {
       const params = new URLSearchParams({ page: String(nextPage), pageSize: '30' })
@@ -467,6 +480,11 @@ export function FriendDock({
       const data = await response.json().catch(() => ({}))
       if (requestId !== friendListRequestRef.current) return
       if (!response.ok) {
+        recordFriendDockDiag('friends-error', {
+          requestStatus: 'error',
+          statusHttp: response.status,
+          errorName: 'HttpError',
+        })
         setError(data.message || '好友列表加载失败')
         return
       }
@@ -476,6 +494,7 @@ export function FriendDock({
       if (Number.isSafeInteger(data.friendTotal) && data.friendTotal >= 0) setFriendTotal(data.friendTotal)
       else if (Number.isSafeInteger(data.total) && data.total >= 0) setFriendTotal(data.total)
       setFriendListReady(true)
+      recordFriendDockDiag('friends-loaded', { requestStatus: 'ok' })
       const preserveLoadedPages = !directory && silent && friendListPageRef.current > 1 && !append
       if (preserveLoadedPages) {
         const current = friendsRef.current
@@ -500,6 +519,11 @@ export function FriendDock({
       friendListPageRef.current = directory ? 1 : nextPage
     } catch (loadError) {
       if (loadError instanceof DOMException && loadError.name === 'AbortError') return
+      recordFriendDockDiag('friends-error', {
+        requestStatus: 'error',
+        errorName: loadError instanceof Error ? loadError.name : 'Error',
+        errorStack: loadError instanceof Error ? loadError.stack : undefined,
+      })
       if (requestId === friendListRequestRef.current) {
         setError(loadError instanceof Error ? loadError.message : '好友列表加载失败')
       }
@@ -897,6 +921,21 @@ export function FriendDock({
   }, [])
 
   useEffect(() => {
+    const support = detectFriendDockCssSupport()
+    setCssSupport(support)
+    // 旧版 WebKit 缺失任一关键尺寸能力时，走 CSS vh 回退 + 像素级内联兜底。
+    if (!support.dvh || !support.min) {
+      recordFriendDockDiag('layout-fallback', {
+        supportsDvh: support.dvh,
+        supportsSvh: support.svh,
+        supportsMin: support.min,
+        supportsColorMix: support.colorMix,
+        supportsVisualViewport: support.visualViewport,
+      })
+    }
+  }, [])
+
+  useEffect(() => {
     window.localStorage.setItem(`friend-dock:collapsed:${currentUserId}`, collapsed ? '1' : '0')
   }, [collapsed, currentUserId])
 
@@ -1142,6 +1181,45 @@ export function FriendDock({
       window.removeEventListener('resize', update)
     }
   }, [open, isMobileDrawer])
+
+  useEffect(() => {
+    if (!open) return undefined
+    let frame = 0
+    frame = window.requestAnimationFrame(() => {
+      const panel = panelRef.current
+      const body = panel?.querySelector<HTMLElement>('.friend-dock-body')
+      const list = panel?.querySelector<HTMLElement>('.friend-dock-list')
+      if (!panel || !body) {
+        recordFriendDockDiag('body-collapsed', {
+          supportsDvh: cssSupport.dvh,
+          supportsMin: cssSupport.min,
+          viewportHeight: viewport.height,
+        })
+        return
+      }
+      const panelRect = panel.getBoundingClientRect()
+      const bodyRect = body.getBoundingClientRect()
+      const listRect = list?.getBoundingClientRect()
+      const detail = {
+        panelHeight: Math.round(panelRect.height),
+        bodyHeight: Math.round(bodyRect.height),
+        listHeight: listRect ? Math.round(listRect.height) : undefined,
+        viewportWidth: window.innerWidth,
+        viewportHeight: viewport.height || window.innerHeight,
+        devicePixelRatio: window.devicePixelRatio,
+        supportsDvh: cssSupport.dvh,
+        supportsSvh: cssSupport.svh,
+        supportsMin: cssSupport.min,
+        supportsColorMix: cssSupport.colorMix,
+        supportsVisualViewport: cssSupport.visualViewport,
+      }
+      recordFriendDockDiag('measure', detail)
+      if (panelRect.height <= 1 || bodyRect.height <= 1) {
+        recordFriendDockDiag('body-collapsed', detail)
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [open, viewport.height, cssSupport.dvh, cssSupport.svh, cssSupport.min, cssSupport.colorMix, cssSupport.visualViewport, activeTab, chatFriend])
 
   useEffect(() => {
     // FriendDock is a modal overlay on every viewport. Lock the page while it
@@ -1781,6 +1859,18 @@ export function FriendDock({
     })),
   ], [friendGroups, groupFriends, ungroupedCount])
   const groupedMessages = useMemo(() => groupMessages(messages), [messages])
+  const panelFallbackHeight = isMobileDrawer ? getFriendDockPanelHeight(viewport.height) : 0
+  const panelStyle = {
+    '--friend-dock-viewport-top': `${viewport.top}px`,
+    ...(viewport.height > 0
+      ? {
+        '--friend-dock-viewport-height': `${viewport.height}px`,
+        ...(panelFallbackHeight > 0
+          ? { height: `${panelFallbackHeight}px`, maxHeight: `${panelFallbackHeight}px` }
+          : {}),
+      }
+      : {}),
+  } as React.CSSProperties
   const overlay = open && typeof document !== 'undefined' ? createPortal(
     <div className="friend-dock-modal-root">
       {isMobileDrawer ? (
@@ -1795,11 +1885,10 @@ export function FriendDock({
       <section
         ref={panelRef}
         className={`friend-dock-panel ${chatFriend ? 'is-chat' : 'is-list'}`}
-        style={{
-          '--friend-dock-viewport-height': `${viewport.height || window.innerHeight}px`,
-          '--friend-dock-viewport-top': `${viewport.top}px`,
-        } as React.CSSProperties}
+        style={panelStyle}
         aria-label="活跃症"
+        onAnimationStart={() => recordFriendDockDiag('animation-start')}
+        onAnimationEnd={() => recordFriendDockDiag('animation-end')}
       >
         <header className="friend-dock-header">
           {chatFriend ? (
@@ -1852,6 +1941,17 @@ export function FriendDock({
           </div>
         </header>
 
+        <FriendDockBodyBoundary
+          onRetry={() => {
+            recordFriendDockDiag('retry')
+            setError('')
+            if (activeTab === 'contacts' && !chatFriend) {
+              void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical')
+            } else {
+              void loadConversations(true)
+            }
+          }}
+        >
         <div className="friend-dock-body">
           {chatFriend ? (
             <div className="friend-chat-layout">
@@ -2276,7 +2376,21 @@ export function FriendDock({
                 )
               })}
               {loadingList ? <p className="friend-dock-empty">加载中…</p> : null}
-              {!loadingList && !visibleUsers.length ? <p className="friend-dock-empty">{isSearchMode ? (query.trim().length < 2 ? '请输入至少 2 个字符' : '没有找到匹配用户') : '暂无好友'}</p> : null}
+              {!loadingList && error && !friendListReady && !visibleUsers.length ? (
+                <div className="friend-dock-state is-error" role="alert">
+                  <strong>好友列表加载失败</strong>
+                  <p>{error}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      recordFriendDockDiag('retry')
+                      setError('')
+                      void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical')
+                    }}
+                  >重试</button>
+                </div>
+              ) : null}
+              {!loadingList && !error && !visibleUsers.length ? <p className="friend-dock-empty">{isSearchMode ? (query.trim().length < 2 ? '请输入至少 2 个字符' : '没有找到匹配用户') : '暂无好友'}</p> : null}
               <div className="friend-dock-list-end" aria-hidden="true" />
             </div>
             {!isSearchMode && friendListViewMode === 'alphabetical' && friendListReady && alphabeticalFriendSections.length ? (
@@ -2288,6 +2402,7 @@ export function FriendDock({
             </>
           )}
         </div>
+        </FriendDockBodyBoundary>
         {error ? <p className="friend-dock-error">{error}<button type="button" onClick={() => setError('')}>×</button></p> : null}
         {profileFriend ? <FriendProfileCard
           friend={profileFriend}

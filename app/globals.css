@@ -1620,8 +1620,8 @@ body.image-editor-open .back-to-top-button { display:none !important; }
 .friend-dock-collapse { width:24px; border:1px solid var(--border-strong); border-left:0; border-radius:0; color:var(--foreground-muted); background:var(--surface-subtle); font-weight:900; }
 .friend-dock-toggle.is-handle { min-width:22px; width:22px; padding:0; border-right:0; border-radius:2px 0 0 2px; font-size:20px; }
 .friend-dock-unread-dot { position:absolute; top:5px; left:3px; width:7px; height:7px; border-radius:50%; background:var(--danger); }
-.friend-dock-backdrop { position:fixed; z-index:var(--layer-overlay); inset:0; width:100vw; height:100dvh; min-height:100svh; pointer-events:auto; touch-action:manipulation; background:rgba(2,8,18,.5); }
-.friend-dock-panel { position:fixed; z-index:var(--layer-friend-window); right:24px; bottom:76px; isolation:isolate; display:flex; width:min(390px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:min(680px,calc(100dvh - 100px)); flex-direction:column; overflow:hidden; pointer-events:auto; border:1px solid var(--border-strong); border-radius:18px; color:var(--foreground); background:var(--surface-elevated); box-shadow:0 24px 70px rgba(2,8,18,.28); }
+.friend-dock-backdrop { position:fixed; z-index:var(--layer-overlay); inset:0; width:100vw; height:100vh; height:100dvh; min-height:100vh; min-height:100svh; pointer-events:auto; touch-action:manipulation; background:rgba(2,8,18,.5); }
+.friend-dock-panel { position:fixed; z-index:var(--layer-friend-window); right:24px; bottom:76px; isolation:isolate; display:flex; width:min(390px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:680px; max-height:calc(100vh - 120px); max-height:min(680px,calc(100dvh - 100px)); flex-direction:column; overflow:hidden; pointer-events:auto; border:1px solid var(--border-strong); border-radius:18px; color:var(--foreground); background:var(--surface-elevated); box-shadow:0 24px 70px rgba(2,8,18,.28); }
 .friend-dock-header { position:relative; z-index:2; display:flex; min-height:60px; flex:none; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid var(--border); padding:8px 10px 8px 12px; background:var(--surface-elevated); }.friend-dock-title { min-width:0; overflow:hidden; font-size:14px; text-overflow:ellipsis; white-space:nowrap; }.friend-dock-header-actions { display:flex; min-height:44px; flex:none; align-items:center; gap:4px; }.friend-dock-header-actions a,.friend-dock-header-actions button,.friend-dock-header>button { display:inline-flex; min-height:44px; align-items:center; justify-content:center; border:0; padding:0 8px; color:var(--primary); background:transparent; font-size:12px; font-weight:850; }.friend-dock-header-actions button { width:44px; padding:0; color:var(--foreground-muted); font-size:20px; }.friend-dock-notifications-link { gap:5px; white-space:nowrap; }.friend-dock-notification-badge { display:inline-grid; min-width:18px; height:18px; place-items:center; border-radius:9px; padding:0 4px; color:#fff; background:var(--danger); font-size:9px; line-height:18px; }.friend-dock-chat-person { display:flex!important; min-width:0; flex:1; align-items:center; gap:8px; border:0; padding:0!important; color:var(--foreground)!important; background:transparent; text-align:left; }.friend-dock-chat-person>span { display:grid; min-width:0; }.friend-dock-chat-person strong,.friend-dock-chat-person small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .friend-dock-body { position:relative; display:flex; min-height:0; flex:1; flex-direction:column; overflow:hidden; }.friend-list-layout,.friend-chat-layout { position:relative; display:flex; min-height:0; width:100%; flex:1; flex-direction:column; }
 .friend-dock-primary-tabs { display:flex; flex:none; border-bottom:1px solid var(--border); padding:0 12px; background:var(--surface-elevated); }.friend-dock-primary-tabs button { min-height:42px; border:0; border-bottom:2px solid transparent; padding:0 12px; color:var(--foreground-muted); background:transparent; font-size:12px; font-weight:900; }.friend-dock-primary-tabs button.is-active { border-bottom-color:var(--primary); color:var(--primary); }
@@ -1657,6 +1657,12 @@ body.image-editor-open .back-to-top-button { display:none !important; }
 .friend-chat-composer .emoji-picker { align-self:flex-end; margin-bottom:4px; }
 .friend-chat-composer .friend-chat-sticker-preview { width:36px; height:36px; padding:2px; align-self:flex-end; margin-bottom:4px; }
 .friend-dock-error { display:flex; flex:none; align-items:center; justify-content:space-between; gap:8px; border-top:1px solid color-mix(in srgb,var(--danger),transparent 75%); padding:7px 10px; color:var(--danger); background:color-mix(in srgb,var(--danger),transparent 92%); font-size:10px; font-weight:800; }.friend-dock-error button { border:0; color:inherit; background:transparent; font-size:16px; }
+.friend-dock-body-fallback { min-height:0; flex:1; align-items:center; justify-content:center; padding:16px; background:var(--surface-elevated); }
+.friend-dock-state { display:flex; width:100%; min-height:0; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:24px 16px; color:var(--foreground-muted); text-align:center; }
+.friend-dock-state strong { color:var(--foreground); font-size:13px; font-weight:900; }
+.friend-dock-state p { margin:0; font-size:11px; line-height:1.6; }
+.friend-dock-state button { min-height:36px; border:1px solid var(--border-strong); border-radius:8px; padding:0 14px; color:var(--primary); background:var(--surface); font-size:11px; font-weight:900; }
+.friend-dock-state.is-error strong { color:var(--danger); }
 @media (hover:none), (pointer:coarse) { .growth-week-reward-details { display:block; } .growth-week-reward-tooltip { display:none; } }
 .friend-profile-card-layer { position:absolute; z-index:5; inset:0; display:grid; box-sizing:border-box; place-items:center; overflow-x:hidden; overflow-y:auto; padding:18px; background:rgba(2,8,18,.42); }
 .friend-profile-card { position:relative; width:min(380px,calc(100vw - 40px)); max-width:100%; min-width:0; max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 24px); box-sizing:border-box; overflow-x:hidden; overflow-y:auto; border:1px solid var(--border); border-radius:20px; padding:24px 20px 18px; color:var(--foreground); background:var(--surface-elevated); box-shadow:0 18px 50px rgba(2,8,18,.28); text-align:center; }
@@ -2327,10 +2333,10 @@ flex-direction:column;
   .friend-dock[data-friend-dock-open='true'] { z-index:var(--layer-friend-window); }
   .friend-dock[data-friend-dock-open='true']>.friend-dock-actions,
   .friend-dock[data-friend-dock-open='true']>.friend-dock-toggle { display:none; pointer-events:none; }
-  .friend-dock-panel { position:fixed; top:50%; right:0; bottom:auto; left:auto; width:80vw; max-width:420px; height:min(82vh,calc(var(--friend-dock-viewport-height,100dvh) - 120px)); height:min(82dvh,calc(var(--friend-dock-viewport-height,100dvh) - 120px)); max-height:calc(var(--friend-dock-viewport-height,100dvh) - 120px); contain:layout paint; overflow:hidden; border-radius:18px 0 0 18px; transform:translateY(-50%); animation:friend-dock-drawer-in 180ms ease-out; }
-  .friend-dock-panel.is-list,.friend-dock-panel.is-chat { height:min(82vh,calc(var(--friend-dock-viewport-height,100dvh) - 120px)); height:min(82dvh,calc(var(--friend-dock-viewport-height,100dvh) - 120px)); max-height:calc(var(--friend-dock-viewport-height,100dvh) - 120px); }
+  .friend-dock-panel { position:fixed; top:50%; right:0; bottom:auto; left:auto; width:80vw; max-width:420px; height:82vh; max-height:calc(100vh - 120px); height:min(82vh,calc(var(--friend-dock-viewport-height,100vh) - 120px)); height:min(82dvh,calc(var(--friend-dock-viewport-height,100dvh) - 120px)); max-height:calc(var(--friend-dock-viewport-height,100vh) - 120px); max-height:calc(var(--friend-dock-viewport-height,100dvh) - 120px); contain:layout paint; overflow:hidden; border-radius:18px 0 0 18px; transform:translateY(-50%); animation:friend-dock-drawer-in 180ms ease-out; }
+  .friend-dock-panel.is-list,.friend-dock-panel.is-chat { height:82vh; max-height:calc(100vh - 120px); height:min(82vh,calc(var(--friend-dock-viewport-height,100vh) - 120px)); height:min(82dvh,calc(var(--friend-dock-viewport-height,100dvh) - 120px)); max-height:calc(var(--friend-dock-viewport-height,100vh) - 120px); max-height:calc(var(--friend-dock-viewport-height,100dvh) - 120px); }
   .friend-dock-panel .friend-list-layout,.friend-dock-panel .friend-chat-layout { min-height:0; overflow:hidden; }
-  .friend-dock-backdrop { inset:0; bottom:0; width:100vw; height:100dvh; min-height:100svh; }
+  .friend-dock-backdrop { inset:0; bottom:0; width:100vw; height:100vh; height:100dvh; min-height:100vh; min-height:100svh; }
   .friend-dock-toggle { min-width:52px; border-right:0; border-radius:12px 0 0 12px; }
   .friend-dock-collapse { border-right:0; }
   :root[data-eason-center-open='true'] .friend-dock,
@@ -5794,6 +5800,8 @@ height:330px;
   .friend-dock-panel,
   .friend-dock-panel.is-list,
   .friend-dock-panel.is-chat {
+    height:82vh;
+    max-height:calc(100vh - 120px);
     height:82dvh;
     max-height:calc(100dvh - 120px);
   }
