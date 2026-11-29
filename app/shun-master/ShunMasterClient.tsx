@@ -20,6 +20,8 @@ import { formatUid } from '@/lib/uid'
 import { createUUID } from '@/lib/utils/uuid'
 import { closeDialogSafely, isDialogOpen, openDialogSafely } from '@/lib/utils/dialog'
 import { detectCryptoPath, recordShunDiag } from '@/lib/shun-diagnostics'
+// 个人偏好（「不使用道具」）按账号隔离持久化，读写失败时安全降级为内存状态。
+import { readSkipItemPreference, writeSkipItemPreference } from '@/lib/shun-item-preference'
 import {
   clearSettledResult, formatShunTime, normalizeShunRecords, normalizeShunResult,
   readSettledResult, saveSettledResult, type NormalizedRound, type ShunPerson,
@@ -174,11 +176,19 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       setError(error instanceof Error ? error.message : '状态加载失败。')
     }
   }, [])
+  const listQuery = useRef('')
   const loadRecords = useCallback(async (cursor?: string, windowAt?: string) => {
     const version = ++sequence.current
+    const signature = `${side}:${range}:${range === 'date' ? dateKey : ''}`
     setLoading(true)
     setRecordError('')
-    if (!cursor) setList(undefined)
+    // 只有切换分类 / 日期才清空列表。同一查询下的刷新（抓捕、道具、留言后）
+    // 必须保留现有行：整块卸载会让页面高度瞬间塌到 0，浏览器把 scrollTop
+    // 夹到顶部，这正是「确认抓捕后自动回到顶部」的根因。
+    if (!cursor && listQuery.current !== signature) {
+      listQuery.current = signature
+      setList(undefined)
+    }
     if (range === 'date' && !dateKey) { setLoading(false); return }
     const query = new URLSearchParams({ side, range })
     if (range === 'date') query.set('dateKey', dateKey)
@@ -352,6 +362,25 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     setNotice(`上次顺取已完成，已获得 ${settled.amount} 挂号费。`)
   }, [sessionUserId])
 
+  // 记录操作前的视口位置，状态更新后在下一帧把同一行拉回原处。
+  // 以真实记录 ID 为锚点（不用数组下标），列表重排也不会落到别人那条。
+  const scrollAnchor = useRef<{ id: string; top: number; at: number } | null>(null)
+  const holdScrollPosition = (id: string) => {
+    if (typeof document === 'undefined') return
+    const node = document.getElementById(id)
+    if (node) scrollAnchor.current = { id, top: node.getBoundingClientRect().top, at: Date.now() }
+  }
+  useEffect(() => {
+    const held = scrollAnchor.current
+    if (!held) return
+    scrollAnchor.current = null
+    // 用户已经自己滚开了就不要抢回旧位置。
+    if (Date.now() - held.at > 1500) return
+    const node = document.getElementById(held.id)
+    if (!node) return
+    const delta = node.getBoundingClientRect().top - held.top
+    if (Math.abs(delta) >= 1) window.scrollBy(0, delta)
+  }, [list, capture, caught, captureStep, letter])
   // Scrolls the first candidate target that exists, so a click that closes an
   // overlay always ends on something the user can see and act on.
   useEffect(() => {
@@ -360,8 +389,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       .map((id) => document.getElementById(id))
       .find((element): element is HTMLElement => element !== null)
     if (!node) return
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    node.scrollIntoView?.({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+    // 已经在视口内就不滚动：滚动只用于「从通知进来」这种跨屏跳转。
+    const rect = node.getBoundingClientRect()
+    const inView = rect.top >= 0 && rect.bottom <= window.innerHeight
+    if (!inView) node.scrollIntoView?.({ block: 'center', behavior: 'auto' })
     node.focus({ preventScroll: true })
     setPendingFocus(null)
   }, [pendingFocus, list, capture, caught, letter])
@@ -409,6 +440,17 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const friendRequest = useRef(0)
   const [pickError, setPickError] = useState('')
   const [extraConfirm, setExtraConfirm] = useState(false)
+  // 「不使用道具」：只控制普通顺取是否自动弹出道具选择窗，不禁用道具系统。
+  // 按账号隔离持久化在 localStorage；读写失败时安全降级为当前页面内存状态。
+  const [skipItems, setSkipItems] = useState(false)
+  useEffect(() => { setSkipItems(readSkipItemPreference(sessionUserId)) }, [sessionUserId])
+  function toggleSkipItems() {
+    setSkipItems((current) => {
+      const next = !current
+      writeSkipItemPreference(sessionUserId, next)
+      return next
+    })
+  }
 
   const previewLines = useMemo(() => comboEffectLines(selectedCodes.filter((code) =>
     (ATTACK_ORDER as readonly string[]).includes(code)) as Array<'TARGET_FRIEND' | 'DOUBLE_AMOUNT' | 'EXTRA_SUSPECT'>), [selectedCodes])
@@ -426,6 +468,12 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     setPickFriends(undefined)
     // 没有可用攻击道具（也没有待生效道具）时直接普通顺取，不弹选择窗。
     if (!takeItems.length && !pendingAttack.length) { void attempt(undefined, []); return }
+    // 已勾选「不使用道具」：普通顺取与连续顺取共用同一个入口判断，直接结算。
+    // 已待生效的道具按现有结算规则一并带入，绝不静默丢弃或绕过。
+    if (skipItems) {
+      void attempt(undefined, pendingAttack.map((item) => item.code))
+      return
+    }
     setPickMode('choose')
     setPickOpen(true)
     void loadItems()
@@ -537,6 +585,9 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         }
         boxRequests.current.delete(key)
         savePending(key)
+        // 时光倒流 / 最佳损友同样就地更新这一行，不能把用户甩回顶部。
+        const captureRecord = action.startsWith('capture/') ? action.split('/')[1] : undefined
+        if (captureRecord) holdScrollPosition(`shun-record-${captureRecord}`)
         await Promise.all([loadStatus(), loadItems(), ...(action.startsWith('capture/') ? [loadRecords()] : [])])
       } catch (error) {
         if (isRejectedRequest(error)) {
@@ -649,7 +700,8 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       setResult(undefined)
       setStep('result')
       setMessage('')
-      setNotice(continueTaking ? '' : '今日收工，明天继续！')
+      // 还有次数时点「不留言」/右上角 X 不代表收工：不虚构「今日收工」。
+      setNotice(continueTaking || status?.remaining ? '' : '今日收工，明天继续！')
       await Promise.all([loadStatus(), loadRecords()])
     } catch (error) {
       setError(error instanceof Error ? error.message : '通知发送失败，请重试。')
@@ -770,14 +822,16 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   }
   function confirmCapture() {
     if (!capture || selected === undefined) return
+    const recordId = capture.id
     return perform('capture', async () => {
+      // 结果面板就地展开在这一行下面：以该行做锚点，滚动位置保持不变。
+      holdScrollPosition(`shun-record-${recordId}`)
       try {
-        const outcome = await api<{ record: Round }>(`capture/${capture.id}/guess`, { uid: selected, mode: capture.data.mode })
+        const outcome = await api<{ record: Round }>(`capture/${recordId}/guess`, { uid: selected, mode: capture.data.mode })
         setCaught(outcome.record)
         setCaptureStep('result')
         setCaptureMessage('')
         setCapture(undefined)
-        setPendingFocus(['shun-caught'])
         await Promise.all([loadStatus(), loadRecords()])
         // A letter opened earlier in this session must reflect the settlement
         // instead of keeping the pre-investigation anonymous heading.
@@ -929,9 +983,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
               <p>额外获得 {caught.bonusAwarded} 挂号费！</p>
               <p>本次共获得 {caught.recovered + caught.bonusAwarded} 挂号费</p>
             </div>}
-            {caught.hasCaptureLetter
-              ? <p className={styles.letterSent}>你已经给 TA 留过一句话，无法再补充。</p>
-              : <p className={styles.letterSent}>要不要给 TA 留句话？不留言也可以。</p>}
+            {caught.hasCaptureLetter && <p className={styles.letterSent}>你已经给 TA 留过一句话，无法再补充。</p>}
             <div className={styles.composeActions}>
               {!caught.hasCaptureLetter && <>
                 <button type="button" className={`${styles.primary} ${styles.wide}`} disabled={!!busy}
@@ -1000,6 +1052,13 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
               <p>{shunOpenHoursHint(openHours)}</p>
               <p className={styles.hours}>{shunOpenHoursLine(openHours)}</p>
             </section>}
+            {/* 只控制普通顺取是否弹道具窗；百宝箱与任何主动使用道具都不受影响。 */}
+            <label className={styles.skipItems}>
+              <input type="checkbox" checked={skipItems} onChange={toggleSkipItems} />
+              {/* 可见方框与原生 input 分离：全站黑夜主题会用 !important 重绘 input 背景。 */}
+              <span className={styles.skipBox} aria-hidden="true" />
+              <span className={styles.skipLabel}>不使用道具</span>
+            </label>
             <button className={styles.primary} disabled={!!busy || !status.remaining || !openNow} onClick={startTake}>
               {busy === 'animation' ? '看看哪个 EF 这么幸运...' : busy === 'attempt' ? '顺取中…'
                 : !openNow ? '休息中 💤' : status.remaining ? '顺一手' : '今日收工，明天继续！'}
@@ -1096,7 +1155,14 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
                 <button type="button" className={styles.wide} onClick={() => { setResult(undefined); setStep('result') }}>完成</button></>}
           </div>
         </> : <>
-          <h2 id="shun-result-title">{step === 'write' ? '给 TA 留一句匿名的话' : '顺走啦！'}</h2>
+          <div className={styles.modalHead}>
+            <h2 id="shun-result-title">{step === 'write' ? '给 TA 留一句匿名的话' : '顺走啦！'}</h2>
+            {step === 'result' && <button type="button" className={styles.modalClose} aria-label="关闭并结束本次顺取"
+              disabled={!!busy} onClick={() => closeResult()}>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8"
+                strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>}
+          </div>
           <PersonLabel person={result.person} link />
           {result.person && <p className={styles.uid}>UID {formatUid(result.person.uid)}</p>}
           {step === 'write' || step === 'sending' ? <>
@@ -1117,11 +1183,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
               <span>已使用道具</span>
               {result.usedItems.map((item) => <span key={item.code}>{item.name}</span>)}
             </div>}
-            <p className={styles.letterSent}>要不要给 TA 留一句匿名的话？不留言也可以。</p>
-            <div className={styles.stackedActions}>
-              <button type="button" className={`${styles.primary} ${styles.wide}`} disabled={!!busy}
+            <div className={styles.resultActions}>
+              <button type="button" className={styles.primary} disabled={!!busy}
                 onClick={() => { setError(''); setStep('write') }}>匿名留言</button>
-              <button type="button" className={styles.wide} disabled={!!busy} onClick={() => void sendPlain(Boolean(status?.remaining))}>{busy === 'notify' ? '发送中…' : status?.remaining ? '不留言并再顺一手' : '不留言'}</button>
+              <button type="button" disabled={!!busy} onClick={() => void sendPlain(Boolean(status?.remaining))}>{busy === 'notify' ? '发送中…' : status?.remaining ? '不留言并再顺一手' : '不留言'}</button>
             </div>
           </>}
         </>}
