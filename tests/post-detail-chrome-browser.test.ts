@@ -110,6 +110,14 @@ async function pixel() {
   return png
 }
 
+async function launchChromium(): Promise<Browser> {
+  try {
+    return await chromium.launch({ channel: 'chrome' })
+  } catch {
+    return chromium.launch()
+  }
+}
+
 async function openPage(browser: Browser, width: number, height = 900, initScript?: string) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
   const css = await productionCss()
@@ -161,7 +169,7 @@ async function seedBadgeUrl(page: Page) {
 }
 
 test('作者栏最多 7 枚勋章：0/1/7/8/20 枚的实际渲染', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     // 宽屏才有「7 枚」的真实可用宽度；窄屏的上限由下一个用例覆盖。
     const { page, context } = await openPage(browser, 1280, 900)
@@ -191,7 +199,7 @@ test('作者栏最多 7 枚勋章：0/1/7/8/20 枚的实际渲染', async () => 
 })
 
 test('长昵称 + 7 枚勋章：窄屏按可用宽度少显示，不挤压昵称与按钮', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const rows: Array<Record<string, unknown>> = []
     for (const width of [360, 390, 430, 1280]) {
@@ -221,11 +229,11 @@ test('长昵称 + 7 枚勋章：窄屏按可用宽度少显示，不挤压昵称
 })
 
 test('标题提前换行根因：text-wrap:balance 缩短首行，恢复后首行用满宽度', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
-    const title = 'iPhone 15 Pro Max 开箱：这次我把 E院 的挂号费都花在了什么地方？'
+    const title = 'iPhone 15 Pro Max 开箱：这次我把 E院 的挂号费都花在了什么地方？顺便聊聊续航、发热，以及我对 E院 的一点小建议。'
     const rows: Array<Record<string, unknown>> = []
-    for (const width of [360, 390, 1280]) {
+    for (const width of [360, 390]) {
       const { page, context } = await openPage(browser, width, 900)
       await page.evaluate((text) => {
         document.getElementById('title')!.textContent = text
@@ -255,8 +263,31 @@ test('标题提前换行根因：text-wrap:balance 缩短首行，恢复后首�
   } finally { await browser.close() }
 })
 
+test('PC 宽度：标题用满正文宽度，一行放下时不缩字号、不溢出', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await openPage(browser, 1280, 900)
+    await page.evaluate((text) => {
+      document.getElementById('title')!.textContent = text
+      document.getElementById('control')!.textContent = text
+    }, 'iPhone 15 Pro Max 开箱：这次我把 E院 的挂号费都花在了什么地方？')
+    await page.waitForTimeout(60)
+    const data = await page.evaluate(TITLE) as {
+      production: { rects: Array<{ width: number }>; lines: number; width: number; fontSize: string }
+      control: { fontSize: string }
+    }
+    const longest = Math.max(...data.production.rects.map((rect) => rect.width))
+    assert.ok(longest <= data.production.width + 1, `标题不超出正文宽度（${longest.toFixed(1)} / ${data.production.width}）`)
+    assert.equal(data.production.fontSize, data.control.fontSize, '字号未因换行问题被缩小')
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    assert.ok(overflow <= 0, 'PC 端没有横向溢出')
+    await page.locator('#title').screenshot({ path: join(OUT, 'title-wrap-1280-single.png') })
+    await context.close()
+  } finally { await browser.close() }
+})
+
 test('超长英文与 URL 允许必要断行，不横向溢出', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 360, 900)
     const long = 'LongWordWithoutAnyBreakOpportunity' + 'X'.repeat(40)
@@ -276,7 +307,7 @@ test('超长英文与 URL 允许必要断行，不横向溢出', async () => {
 })
 
 test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 390, 900)
     await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
@@ -291,7 +322,10 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '2/3', '42 满 10 秒才切到第二张')
 
-    // 手动切换后必须重新计时，不能沿用上一张的剩余时间
+    // 手动切换后必须重新计时，不能沿用上一张的剩余时间。
+    // 控件在 2.2 秒后淡出（pointer-events:none），先移入媒体区把它唤回来。
+    await page.locator('.post-media-carousel-viewport').hover()
+    await page.waitForTimeout(60)
     await page.getByRole('button', { name: '下一张图片' }).click()
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '3/3', '43 手动切到第三张')
@@ -322,7 +356,7 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
 })
 
 test('页面进入后台与轮播离开视口都暂停，回来后重新计满 10 秒', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 390, 700)
     await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
@@ -374,7 +408,7 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
 })
 
 test('单张图片不启动轮播定时器', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 390, 900)
     await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
@@ -391,7 +425,7 @@ test('单张图片不启动轮播定时器', async () => {
 })
 
 test('实况照片播放期间暂停轮播，播放结束或停止后重新计满 10 秒', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const mediaStub = `        Object.defineProperty(HTMLMediaElement.prototype, 'play', {
           configurable: true,
@@ -462,7 +496,7 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
 })
 
 test('系统深色 × 网页黑夜：作者栏、勋章与纸飞机按钮仍然清晰', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     // 宽屏才能同时看到 7 枚勋章；颜色与对比度与视口宽度无关。
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' })

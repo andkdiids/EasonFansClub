@@ -111,6 +111,15 @@ type Measurement = {
   overflowX: number
 }
 
+async function launchChromium(): Promise<Browser> {
+  try {
+    return await chromium.launch({ channel: 'chrome' })
+  } catch {
+    // CI 只装了 Playwright 自带的 Chromium。
+    return chromium.launch()
+  }
+}
+
 async function openPage(browser: Browser, width: number, height = 900, delayMs = 0) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
   const css = await productionCss()
@@ -160,7 +169,7 @@ async function save(name: string, page: Page) {
 }
 
 test('首次渲染即铺满：竖图加载前后宽度一致、无左右留白、比例不变形', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 390, 900, 900)
     await mount(page, [media('portrait', SHAPES.portrait)])
@@ -204,7 +213,7 @@ test('首次渲染即铺满：竖图加载前后宽度一致、无左右留白�
 })
 
 test('旧帖子缺少宽高：安全降级但绝不出现左右留白', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 390, 900, 900)
     await mount(page, [media('portrait', null)])
@@ -228,7 +237,7 @@ test('旧帖子缺少宽高：安全降级但绝不出现左右留白', async ()
 })
 
 test('横图、方图、长图、全景图：宽度都等于容器，高度由原始比例决定', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const rows: Record<string, { width: number; height: number; ratio: number }> = {}
     for (const name of ['landscape', 'square', 'long', 'panorama'] as ShapeName[]) {
@@ -258,7 +267,7 @@ test('横图、方图、长图、全景图：宽度都等于容器，高度由�
 })
 
 test('多图轮播：首图与后续图片宽度一致，切换不改变媒体区域宽度', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 390, 900, 0)
     await mount(page, [media('portrait', SHAPES.portrait), media('landscape', SHAPES.landscape)])
@@ -277,7 +286,7 @@ test('多图轮播：首图与后续图片宽度一致，切换不改变媒体�
 })
 
 test('实况照片：静态封面与视频层几何完全一致，且不裁剪', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const { page, context } = await openPage(browser, 390, 900, 0)
     await mount(page, [{
@@ -321,7 +330,7 @@ test('实况照片：静态封面与视频层几何完全一致，且不裁剪',
 })
 
 test('360 / 390 / 430 / PC：移动端贴边，PC 不突破主列', async () => {
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await launchChromium()
   try {
     const rows: Array<Record<string, number | string>> = []
     for (const width of [360, 390, 430, 1280]) {
@@ -357,8 +366,15 @@ test('360 / 390 / 430 / PC：移动端贴边，PC 不突破主列', async () => 
   } finally { await browser.close() }
 })
 
-test('WebKit：同样的首次渲染铺满与加载后不变形', async () => {
-  const browser = await webkit.launch()
+test('WebKit：同样的首次渲染铺满与加载后不变形', async (t) => {
+  let browser: Browser
+  try {
+    browser = await webkit.launch()
+  } catch {
+    // 本机 / macOS runner 才有 WebKit；CI 镜像未安装时如实跳过，不用 UA 冒充。
+    t.skip('当前环境未安装 Playwright WebKit')
+    return
+  }
   try {
     const { page, context } = await openPage(browser, 390, 900, 700)
     await mount(page, [media('portrait', SHAPES.portrait)])
