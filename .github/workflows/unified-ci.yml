@@ -97,8 +97,6 @@ jobs:
         run: pnpm exec prisma generate
       - name: TypeScript check
         shell: bash
-        # 全量 program（app + components + lib + 649 个测试文件）已接近默认 4GB 堆，
-        # 再加文件就会 OOM。这里显式抬到 6GB，运行器 7GB 内存足够。
         env:
           NODE_OPTIONS: --max-old-space-size=6144
         run: |

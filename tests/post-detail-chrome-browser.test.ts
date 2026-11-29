@@ -411,6 +411,8 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible' } })
       document.dispatchEvent(new Event('visibilitychange'))
     })()`)
+    // 等 React 把可见性状态提交、effect 重新装好定时器，再推进假时钟。
+    await page.waitForTimeout(200)
     await page.clock.fastForward(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/2', '50 回到前台后重新计时')
     await page.clock.fastForward(3_000)
@@ -519,6 +521,7 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
       if (video) video.dispatchEvent(new Event('ended'))
     })()`)
     await page.waitForFunction(`document.querySelector('.post-media-carousel').dataset.livePlaying === 'false'`)
+    await page.waitForTimeout(200)
     await page.clock.fastForward(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/2', '59 LIVE 结束后重新计满 10 秒')
     await page.clock.fastForward(3_000)
