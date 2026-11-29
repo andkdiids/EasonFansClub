@@ -5,6 +5,7 @@ import { authCookieName, createSessionToken } from '../lib/auth'
 import { getMobileUserById, issueMobileSession } from '../lib/mobile-auth'
 import { setShunEnabled, updateShunConfig } from '../lib/shun-master'
 import { defaultShunConfig } from '../lib/shun-master-rules'
+import { defaultShunItemDefinitions, defaultShunItemRules } from '../lib/shun-item-config'
 import { prisma } from '../lib/prisma'
 
 test('Shun Master resolves Web and Android users through the same HTTP routes', { timeout: 120000 }, async () => {
@@ -34,6 +35,25 @@ test('Shun Master resolves Web and Android users through the same HTTP routes', 
     const mobile = { Authorization: 'Bearer ' + (await issueMobileSession(mobileUser)).accessToken }
     const expired = { Authorization: 'Bearer ' + (await issueMobileSession(mobileUser, new Date(Date.now() - 3600000))).accessToken }
     const invalid = { Authorization: 'Bearer invalid' }
+    await prisma.shunItemConfigVersion.create({
+      data: { createdBy: actor.id, enabled: true, rules: defaultShunItemRules, definitions: { create: defaultShunItemDefinitions } },
+    })
+    const nativeBox = await (await request('items', mobile)).json()
+    assert.equal(nativeBox.enabled, true)
+    assert.equal(nativeBox.items.length, 7)
+    assert.equal(new Set(nativeBox.attackCombos.map((combo: { codes: string[] }) => combo.codes.join(','))).size, 8)
+
+    for (const path of ['items', 'target-friends?q=02176', 'item-history']) {
+      assert.equal((await request(path, invalid)).status, 401)
+      assert.equal((await request(path, mobile)).status, (await request(path, session)).status)
+      const native = await request(path, mobile)
+      assert.notEqual(native.status, 307)
+      assert.notEqual(native.status, 401)
+    }
+    for (const path of ['extra-attempt', 'gift', 'pending-item', 'capture/missing/retry-item', 'capture/missing/revenge-item']) {
+      assert.equal((await request(path, expired, { requestId: randomUUID() })).status, 401)
+      assert.equal((await request(path, { ...mobile, Origin: 'https://untrusted.example.invalid' }, { requestId: randomUUID() })).status, 403)
+    }
 
     for (const headers of [session, mobile]) {
       const status = await request('status?userId=' + other.id, headers)

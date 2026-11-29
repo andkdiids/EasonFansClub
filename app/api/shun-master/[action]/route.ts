@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { shunTargetFriends, recentShunItemDrop, setShunItemPending, sendShunItemGift, shunItemBox, shunItemHistory, ShunError, shunAttempt, shunPermanentOptOut, shunRecords, shunStatus, applyShunExtraAttempt } from '@/lib/shun-master'
-import { normalizeAttackCodes } from '@/lib/shun-combo'
+import { normalizeAttackCodes, SHUN_ATTACK_CODES, comboEffectLines } from '@/lib/shun-combo'
 import { RegistrationFeeHistoryQueryError } from '@/lib/registration-fee'
 
 export const dynamic = 'force-dynamic'
@@ -44,7 +44,15 @@ export async function GET(request: Request, { params }: Context) {
       if (cursor && !/^\d{1,6}$/.test(cursor)) return json({ message: '分页参数无效。' }, 400)
       return json(await shunTargetFriends(guard.user.id, { q, cursor, limit }))
     }
-    if (action === 'items') return json(await shunItemBox(guard.user.id))
+    if (action === 'items') {
+      const box = await shunItemBox(guard.user.id)
+      if (!box.enabled) return json(box)
+      const attackCombos = Array.from({ length: 2 ** SHUN_ATTACK_CODES.length }, (_, mask) => {
+        const codes = SHUN_ATTACK_CODES.filter((_, index) => Boolean(mask & (1 << index)))
+        return { codes, effects: comboEffectLines(codes) }
+      })
+      return json({ ...box, attackCombos })
+    }
     if (action === 'item-history') {
       const query = new URL(request.url).searchParams
       const filter = query.get('filter') || 'all'

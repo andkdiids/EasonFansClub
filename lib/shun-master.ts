@@ -1216,6 +1216,11 @@ export async function shunItemHistory(userId: string, filter: ShunItemHistoryFil
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: take + 1,
+    include: {
+      roundEffect: { select: { amount: true, round: { select: {
+        id: true, itemEffects: { where: { code: { in: [...SHUN_ATTACK_CODES] } }, select: { code: true } },
+      } } } },
+    },
   })
   const page = rows.slice(0, take)
   const ids = page.map((row) => row.id)
@@ -1254,6 +1259,12 @@ export async function shunItemHistory(userId: string, filter: ShunItemHistoryFil
       grantReason: entry.type === 'ADMIN_GRANT' ? grantReasons.get(entry.requestKey.split(':')[1]) ?? null : null,
       amount: entry.availableDelta,
       pendingDelta: entry.pendingDelta,
+      settlement: entry.roundEffect ? {
+        roundId: entry.roundEffect.round.id,
+        amount: entry.roundEffect.amount,
+        combination: (SHUN_ATTACK_CODES as readonly string[]).includes(entry.code)
+          ? entry.roundEffect.round.itemEffects.map(({ code }) => nameOf(code)) : [],
+      } : null,
       createdAt: entry.createdAt.toISOString(),
       gift: gift ? {
         direction: received ? 'received' : 'sent',
