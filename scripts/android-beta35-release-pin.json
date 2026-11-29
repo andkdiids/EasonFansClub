@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.35",
+  "versionCode": 48,
+  "mobileCommit": "8edd7730fd2c2754abd53c05472a62eaeb12a4bd",
+  "sha256": "1A8C5284D5CA360683163665B6DF04F3A26572AFD653BDE7A0D6C656077D0BED",
+  "size": 185280770,
+  "sourceFile": "ECFC-1.0.0-beta.35-release-beta35-8edd773-run46245598806.apk",
+  "releaseNotes": [
+    "顺大师新增原生百宝箱和实时道具库存",
+    "支持七种现有道具和 Web 攻击组合",
+    "任我顺支持好友搜索和服务端分页",
+    "接入时光倒流、最佳损友及道具记录",
+    "使用原请求安全处理超时重试",
+    "Beta.35 内测版本"
+  ],
+  "rollback": {
+    "versionCode": 47,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.34-internal-code47-45d5c386209f21c7be55b8c57ef473caf0bdf464-run46226889537-attempt1.apk",
+    "sha256": "CB3D409175F231F77D6AD296DAC5D6307A47B6DEB49FF68EF89F27C8047AD5FF",
+    "size": 185252098
+  }
+}
