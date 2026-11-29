@@ -39,9 +39,10 @@ export function composeMemoirBadges(candidates: BadgeCandidate[], seed: string) 
   })
 }
 
-export async function loadMemoirBadges(badges?: readonly MemoirBadge[]) {
+/** 通用图片预加载：勋章贴纸与顺大师院友头像共用同一套跨域 / 导出校验。 */
+export async function loadMemoirImages(urls: readonly string[]) {
   const images = new Map<string, HTMLImageElement>()
-  await Promise.all([...new Set(badges?.map((badge) => badge.imageUrl) ?? [])].map(async (url) => {
+  await Promise.all([...new Set(urls)].map(async (url) => {
     try {
       const image = new Image()
       image.crossOrigin = 'anonymous'
@@ -65,4 +66,14 @@ export async function loadMemoirBadges(badges?: readonly MemoirBadge[]) {
     }
   }))
   return images
+}
+
+export function shunFaceUrls(stats?: { mostStolenFrom?: { avatarUrl: string | null } | null
+  mostStolenBy?: { avatarUrl: string | null } | null } | null) {
+  return [...new Set([stats?.mostStolenFrom?.avatarUrl, stats?.mostStolenBy?.avatarUrl]
+    .filter((url): url is string => typeof url === 'string' && url.length > 0))]
+}
+
+export async function loadMemoirBadges(badges?: readonly MemoirBadge[]) {
+  return loadMemoirImages(badges?.map((badge) => badge.imageUrl) ?? [])
 }

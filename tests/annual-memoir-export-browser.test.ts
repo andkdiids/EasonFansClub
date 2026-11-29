@@ -4,7 +4,7 @@ import test from 'node:test'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
 
-test('browser creates a ZIP with ten independently decodable full-size JPEGs', {
+test('browser creates a ZIP with eleven independently decodable full-size JPEGs', {
   skip: !process.env.MEMOIR_BROWSER_PATH && process.env.MEMOIR_BROWSER_QA !== '1',
 }, async () => {
   const browser = await chromium.launch({ executablePath: process.env.MEMOIR_BROWSER_PATH })
@@ -17,7 +17,7 @@ test('browser creates a ZIP with ten independently decodable full-size JPEGs', {
       entryPoints: ['lib/annual-memoir-export.ts'], bundle: true, write: false,
       platform: 'browser', format: 'cjs', alias: { '@': process.cwd() },
     })
-    const titles = ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '年度身份', '明年今日']
+    const titles = ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '顺顺利利', '年度身份', '明年今日']
     const result = await page.evaluate(async (compiled) => {
       const bundleModule = { exports: {} as typeof import('../lib/annual-memoir-export') }
       new Function('module', compiled)(bundleModule)
@@ -28,7 +28,7 @@ test('browser creates a ZIP with ten independently decodable full-size JPEGs', {
     const zip = Buffer.from(result.archive)
     const end = zip.length - 22
     assert.equal(zip.readUInt32LE(end), 0x06054b50)
-    assert.equal(zip.readUInt16LE(end + 10), 10)
+    assert.equal(zip.readUInt16LE(end + 10), 11)
     let directory = zip.readUInt32LE(end + 16)
     for (const [index, title] of titles.entries()) {
       assert.equal(zip.readUInt32LE(directory), 0x02014b50)

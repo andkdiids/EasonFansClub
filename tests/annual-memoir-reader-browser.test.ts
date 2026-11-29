@@ -6,7 +6,10 @@ import test from 'node:test'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
 
-test('desktop and mobile-width readers navigate ten chapters and download the archive', {
+// 「顺顺利利」插在「我们万岁」之后、「年度身份」之前，共 11 章。
+const CHAPTERS = ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '顺顺利利', '年度身份', '明年今日']
+
+test('desktop and mobile-width readers navigate eleven chapters and download the archive', {
   skip: !process.env.MEMOIR_BROWSER_PATH && process.env.MEMOIR_BROWSER_QA !== '1',
 }, async () => {
   const esbuild = createRequire(require.resolve('tsx/package.json'))('esbuild') as {
@@ -60,7 +63,7 @@ test('desktop and mobile-width readers navigate ten chapters and download the ar
         })
         assert.deepEqual(layers.map((item) => item?.direction), ['outgoing', 'incoming'])
         assert.ok(layers.every((item) => item && item.opacity > 0 && item.opacity < 1))
-        assert.equal(await page.locator('.memoir-reader-bar [role="status"]').textContent(), '2 / 10')
+        assert.equal(await page.locator('.memoir-reader-bar [role="status"]').textContent(), '2 / 11')
         if (output) await page.screenshot({ path: join(output, 'crossfade-desktop.png') })
       } else {
         await page.keyboard.press('ArrowRight')
@@ -76,14 +79,14 @@ test('desktop and mobile-width readers navigate ten chapters and download the ar
         })
       } else await page.getByRole('button', { name: '上一页' }).click()
       await stage.locator('[data-memoir-layer="stable"]').waitFor()
-      const chapters = ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '年度身份', '明年今日']
+      const chapters = CHAPTERS
       for (const [index, chapter] of chapters.entries()) {
         await page.getByRole('heading', { name: chapter, exact: true }).waitFor()
         if (output && [0, 4, 8].includes(index)) {
           await stage.locator('[data-memoir-layer="stable"]').waitFor()
           await stage.locator('canvas').screenshot({ path: join(output, `chapter-${index + 1}-${viewport.width}.png`) })
         }
-        if (index !== 9) await next.click()
+        if (index !== chapters.length - 1) await next.click()
       }
       await stage.locator('[data-memoir-layer="stable"]').waitFor()
       const [download] = await Promise.all([
@@ -159,7 +162,7 @@ test('desktop and mobile-width readers navigate ten chapters and download the ar
       await swipe(90)
       await stage.getByRole('heading', { name: '初次见面' }).waitFor()
       if (width === 390) {
-        for (let index = 0; index < 9; index++) await swipe(-90)
+        for (let index = 0; index < CHAPTERS.length - 1; index++) await swipe(-90)
         await stage.getByRole('heading', { name: '明年今日' }).waitFor()
         await swipe(-90)
         assert.equal(await stage.getByRole('heading', { name: '明年今日' }).count(), 1)
@@ -174,7 +177,7 @@ test('desktop and mobile-width readers navigate ten chapters and download the ar
         await swipe(-90)
         const second = gallery.getByRole('img', { name: '日子有功' })
         await second.waitFor()
-        assert.equal(await gallery.locator('header span').textContent(), '2 / 10')
+        assert.equal(await gallery.locator('header span').textContent(), '2 / 11')
         if (output) await page.screenshot({ path: join(output, 'gallery-left-swipe-image-2.png') })
         await swipe(90)
         await first.waitFor()
@@ -183,7 +186,7 @@ test('desktop and mobile-width readers navigate ten chapters and download the ar
         await second.waitFor()
         await gallery.getByRole('button', { name: '上一张' }).click()
         await first.waitFor()
-        for (const [index, title] of ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '年度身份', '明年今日'].entries()) {
+        for (const [index, title] of CHAPTERS.entries()) {
           const image = gallery.getByRole('img', { name: title })
           const natural = await image.evaluate(async (img: HTMLImageElement) => {
             await img.decode()
@@ -191,10 +194,10 @@ test('desktop and mobile-width readers navigate ten chapters and download the ar
           })
           assert.deepEqual(natural, [1080, 1920, true])
           if (output && index === 0) await page.screenshot({ path: join(output, 'wechat-user-agent-gallery.png') })
-          if (index < 9) await gallery.getByRole('button', { name: '下一张' }).click()
+          if (index < CHAPTERS.length - 1) await gallery.getByRole('button', { name: '下一张' }).click()
         }
         await swipe(-90)
-        assert.equal(await gallery.locator('header span').textContent(), '10 / 10')
+        assert.equal(await gallery.locator('header span').textContent(), '11 / 11')
         await gallery.getByRole('button', { name: '返回画册' }).click()
         await stage.getByRole('heading', { name: '明年今日' }).waitFor()
       }

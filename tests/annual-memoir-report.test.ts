@@ -21,9 +21,9 @@ test('report route derives owner from the session and requires a separate confir
   assert.match(api, /confirmed !== true/)
 })
 
-test('reader displays the ten named chapters and renders the frozen memory and three game metrics', () => {
+test('reader displays the eleven named chapters and renders the frozen memory and three game metrics', () => {
   const reader = read('lib/annual-memoir-art.ts')
-  for (const chapter of ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '年度身份', '明年今日']) assert.ok(reader.includes(chapter))
+  for (const chapter of ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '顺顺利利', '年度身份', '明年今日']) assert.ok(reader.includes(chapter))
   assert.doesNotMatch(reader, /firstRecordedDay|年度首个社区记录/)
   assert.doesNotMatch(reader, /好久不见|followers/)
   assert.doesNotMatch(read('lib/annual-memoir-report.ts'), /listening|playCount/i)
