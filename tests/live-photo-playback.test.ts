@@ -62,11 +62,11 @@ test('the video layer is visible only while playing', () => {
   assert.deepEqual(ALL_STATES.map(isLivePhotoBusy), [false, true, false, false])
 })
 
-test('the badge always offers an explicit, labelled action', () => {
-  assert.equal(livePhotoBadgeText('idle', true), '实况')
-  assert.equal(livePhotoBadgeText('starting', true), '加载中')
-  assert.equal(livePhotoBadgeText('playing', true), '停止')
-  assert.equal(livePhotoBadgeText('failed', true), '重试')
+test('the badge keeps the LIVE mark and only switches to a verb while running', () => {
+  assert.equal(livePhotoBadgeText('idle'), 'LIVE')
+  assert.equal(livePhotoBadgeText('failed'), 'LIVE')
+  assert.equal(livePhotoBadgeText('starting'), '加载中')
+  assert.equal(livePhotoBadgeText('playing'), '停止')
   assert.match(livePhotoBadgeAriaLabel('failed', true), /重新播放/)
   assert.match(livePhotoBadgeAriaLabel('playing', true), /停止播放/)
 })

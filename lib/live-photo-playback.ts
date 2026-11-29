@@ -77,11 +77,15 @@ export function livePhotoCoverVisible(state: LivePhotoState) {
   return !isLivePhotoVideoVisible(state)
 }
 
-export function livePhotoBadgeText(state: LivePhotoState, muted: boolean) {
+/**
+ * The badge keeps the product's LIVE mark as its identity. It only switches to a
+ * verb while the clip is actually busy or running, so "LIVE" always reads as the
+ * entry point rather than as a state.
+ */
+export function livePhotoBadgeText(state: LivePhotoState) {
   if (state === 'starting') return '加载中'
   if (state === 'playing') return '停止'
-  if (state === 'failed') return '重试'
-  return muted ? '实况' : '实况'
+  return 'LIVE'
 }
 
 export function livePhotoBadgeAriaLabel(state: LivePhotoState, muted: boolean) {

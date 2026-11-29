@@ -9772,7 +9772,6 @@ textarea.admin-form-input { min-height:84px; resize:vertical; }
 .live-photo-badge > span{white-space:nowrap}
 /* The mark is a ring pair, not a camera: it must not read as "video". */
 .live-photo-badge svg{width:16px;height:16px;flex:none}
-.live-photo-badge-play{width:10px!important;height:10px!important;opacity:.9}
 .live-photo-badge.is-playing{background:rgba(12,12,12,.78);border-color:rgba(255,255,255,.95)}
 .live-photo-badge.is-starting{border-color:rgba(255,255,255,.55);color:rgba(255,255,255,.86)}
 .live-photo-badge.is-failed{border-color:rgba(251,191,36,.7);color:#fde68a}

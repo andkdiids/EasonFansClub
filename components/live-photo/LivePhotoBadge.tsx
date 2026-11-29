@@ -33,7 +33,7 @@ export type LivePhotoBadgeProps = Readonly<{
  * supported gesture anywhere in the product.
  */
 export function LivePhotoBadge({ state, muted = true, onToggle, className = '' }: LivePhotoBadgeProps) {
-  const label = livePhotoBadgeText(state, muted)
+  const label = livePhotoBadgeText(state)
   const classes = `live-photo-badge is-${state}${className ? ` ${className}` : ''}`
 
   return (
@@ -56,12 +56,6 @@ export function LivePhotoBadge({ state, muted = true, onToggle, className = '' }
         ? <span className="live-photo-badge-spinner" aria-hidden="true" />
         : <LivePhotoIcon />}
       <span>{label}</span>
-      {state === 'idle' || state === 'failed' ? (
-        // A play glyph, so the pill reads as "tap to play" and not as a label.
-        <svg className="live-photo-badge-play" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-          <path d="M2.5 1.2 10.4 6l-7.9 4.8z" fill="currentColor" />
-        </svg>
-      ) : null}
     </button>
   )
 }
