@@ -12,7 +12,6 @@ import { runShunItemRewardSweep } from '../lib/shun-item-rewards'
 import { getTodayTasks } from '../lib/growth-tasks/registry'
 import { getShanghaiWeekKey } from '../lib/community-rewards'
 import { SHUN_ATTACK_CODES } from '../lib/shun-combo'
-import { shunTargetFriends } from '../lib/shun-master'
 
 test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gift caps', {
   skip: process.env.SHUN_ITEMS_MYSQL_QA !== '1',
