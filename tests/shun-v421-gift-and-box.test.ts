@@ -88,9 +88,11 @@ test('顺取结果弹窗两个按钮上下等宽排列', () => {
 
 test('顺取前快捷使用道具只在真正可用时弹出', () => {
   const client = readFileSync('app/shun-master/ShunMasterClient.tsx', 'utf8')
-  assert.match(client, /const ATTACK_ORDER = \['TARGET_FRIEND', 'DOUBLE_AMOUNT', 'EXTRA_SUSPECT'\]/)
-  assert.match(client, /const takeItems = box\?\.enabled \? box\.items\.filter\(\(item\) => \(ATTACK_ORDER as readonly string\[\]\)\.includes\(item\.code\)/)
-  assert.match(client, /function startTake\(\)/)
+  // 攻击道具枚举与服务端同源，客户端不再手写一份。
+  assert.match(client, /const ATTACK_ORDER = SHUN_ATTACK_CODES/)
+  assert.match(client, /const usableAttackItems = \(source\?: ShunBoxData\) => source\?\.enabled/)
+  assert.match(client, /const takeItems = usableAttackItems\(box\)/)
+  assert.match(client, /async function startTake\(\)/)
   assert.match(client, /要使用道具吗？/)
   assert.match(client, /不使用道具/)
   assert.match(client, /选择本次使用的道具/)
@@ -98,7 +100,7 @@ test('顺取前快捷使用道具只在真正可用时弹出', () => {
   assert.match(client, /可同时选择多种道具，效果将叠加生效。/)
   assert.match(client, /aria-label="关闭"/)
   // 顺一手按钮必须走 startTake，而不是直接 attempt()。
-  assert.match(client, /onClick=\{startTake\}/)
+  assert.match(client, /onClick=\{\(\) => void startTake\(\)\}/)
 })
 
 test('历史记录接口校验筛选与分页参数', () => {

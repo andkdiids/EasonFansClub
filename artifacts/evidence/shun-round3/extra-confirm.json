@@ -1,0 +1,142 @@
+[
+  {
+    "scheme": "light",
+    "theme": "day",
+    "count": 2,
+    "buttons": [
+      {
+        "left": 33,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      },
+      {
+        "left": 199,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      }
+    ],
+    "styles": [
+      {
+        "radius": "0px 0px",
+        "background": "rgb(123, 34, 51)",
+        "color": "rgb(251, 246, 234)",
+        "borderColor": "rgb(123, 34, 51)"
+      },
+      {
+        "radius": "0px 0px",
+        "background": "rgb(251, 246, 234)",
+        "color": "rgb(23, 23, 23)",
+        "borderColor": "rgb(155, 121, 82)"
+      }
+    ],
+    "primary": "确认使用",
+    "secondary": "取消"
+  },
+  {
+    "scheme": "light",
+    "theme": "midnight",
+    "count": 2,
+    "buttons": [
+      {
+        "left": 33,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      },
+      {
+        "left": 199,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      }
+    ],
+    "styles": [
+      {
+        "radius": "0px 0px",
+        "background": "rgb(123, 34, 51)",
+        "color": "rgb(251, 246, 234)",
+        "borderColor": "rgb(123, 34, 51)"
+      },
+      {
+        "radius": "0px 0px",
+        "background": "rgb(251, 246, 234)",
+        "color": "rgb(23, 23, 23)",
+        "borderColor": "rgb(155, 121, 82)"
+      }
+    ],
+    "primary": "确认使用",
+    "secondary": "取消"
+  },
+  {
+    "scheme": "dark",
+    "theme": "day",
+    "count": 2,
+    "buttons": [
+      {
+        "left": 33,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      },
+      {
+        "left": 199,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      }
+    ],
+    "styles": [
+      {
+        "radius": "0px 0px",
+        "background": "rgb(123, 34, 51)",
+        "color": "rgb(251, 246, 234)",
+        "borderColor": "rgb(123, 34, 51)"
+      },
+      {
+        "radius": "0px 0px",
+        "background": "rgb(251, 246, 234)",
+        "color": "rgb(23, 23, 23)",
+        "borderColor": "rgb(155, 121, 82)"
+      }
+    ],
+    "primary": "确认使用",
+    "secondary": "取消"
+  },
+  {
+    "scheme": "dark",
+    "theme": "midnight",
+    "count": 2,
+    "buttons": [
+      {
+        "left": 33,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      },
+      {
+        "left": 199,
+        "top": 533.7,
+        "width": 158,
+        "height": 34
+      }
+    ],
+    "styles": [
+      {
+        "radius": "0px 0px",
+        "background": "rgb(123, 34, 51)",
+        "color": "rgb(251, 246, 234)",
+        "borderColor": "rgb(123, 34, 51)"
+      },
+      {
+        "radius": "0px 0px",
+        "background": "rgb(251, 246, 234)",
+        "color": "rgb(23, 23, 23)",
+        "borderColor": "rgb(155, 121, 82)"
+      }
+    ],
+    "primary": "确认使用",
+    "secondary": "取消"
+  }
+]

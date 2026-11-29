@@ -6,6 +6,7 @@ import {
   DEFAULT_MEDIA_ASPECT,
   mediaAspectRatio,
   mediaAspectStyle,
+  mediaPlaceholderHeight,
   resolveMediaAspect,
   sameMediaAspect,
   shouldLetterboxVideo,
@@ -39,14 +40,19 @@ test('媒体容器比例来自封面自身像素，而不是写死的 4/3', () =
   assert.equal(mediaAspectRatio('1170', '2532'), '1170 / 2532')
 })
 
-test('尺寸缺失或离谱时回落到默认比例，绝不把容器压成 0 高', () => {
+test('尺寸缺失或离谱时不写死比例，只用同宽占位高度兜住布局', () => {
   assert.equal(mediaAspectRatio(undefined, 1080), null)
   assert.equal(mediaAspectRatio(0, 1080), null)
   assert.equal(mediaAspectRatio('abc', 'def'), null)
   assert.equal(mediaAspectRatio(1, 1000), null, '1:1000 视为坏元数据')
   assert.equal(mediaAspectRatio(4000, 100), null, '40:1 视为坏元数据')
-  assert.deepEqual(mediaAspectStyle(null), { '--post-media-aspect': DEFAULT_MEDIA_ASPECT })
+  // 没有可信比例时不再把 4/3 当成盒子：图片按自身比例铺满宽度，
+  // 只预留一个同高占位（容器宽度 × 4/3），所以永远不会压成 0 高。
+  assert.deepEqual(mediaAspectStyle(null), {})
   assert.deepEqual(mediaAspectStyle('1080 / 1920'), { '--post-media-aspect': '1080 / 1920' })
+  assert.equal(mediaPlaceholderHeight(null), null, '缺少元数据时由 CSS 的 75cqw 兜底')
+  assert.equal(mediaPlaceholderHeight('1080 / 1920'), 'calc(100cqw * 1920 / 1080)')
+  assert.match(css, /data-media-sizing='natural'\][^{]*\{[^}]*min-height:var\(--post-media-placeholder,75cqw\)/)
 })
 
 test('实测尺寸优先于元数据，两者都不可用时返回 null', () => {
@@ -83,10 +89,13 @@ test('详情页媒体容器按可变比例布局，取消固定高度与覆盖�
   assert.match(css, /\.post-media-carousel-image \{[^}]*object-fit:contain/)
 })
 
-test('轮播把封面实测比例写入 CSS 变量，静态与视频共用同一容器', () => {
+test('轮播只在拿到实测比例后钉住盒子，静态与视频共用同一容器', () => {
   assert.match(carousel, /import \{[^}]*mediaAspectStyle[^}]*\} from '@\/lib\/media-aspect'/)
-  assert.match(carousel, /style=\{mediaAspectStyle\(activeAspect\)\}/)
-  assert.match(carousel, /resolveMediaAspect\(measuredSizes\[activeItem\.id\]/)
+  assert.match(carousel, /const activeAspect = mediaAspectRatio\(measuredSizes\[activeItem\.id\]\?\.width, measuredSizes\[activeItem\.id\]\?\.height\)/)
+  assert.match(carousel, /style=\{frameStyle\}/)
+  assert.match(carousel, /data-media-sizing=\{sizing\}/)
+  // 未测量时用自然比例排布，绝不让盒子先按 4/3 把图片缩小。
+  assert.match(carousel, /const sizing = activeAspect \? 'ratio' : 'natural'/)
   // 图片与实况走同一个 ImageViewer 实例：同一 slide、同一盒子，没有第二套几何。
   assert.match(carousel, /<ImageViewer[\s\S]*?videoUrl=\{item\.videoUrl\}/)
   assert.match(carousel, /onMediaLoad=\{\(size\) => handleMediaLoad\(item\.id, size\)\}/)

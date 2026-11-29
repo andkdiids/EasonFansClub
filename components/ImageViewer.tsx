@@ -656,6 +656,13 @@ export function ImageViewer({
             fetchPriority={fetchPriority}
             decoding="async"
             onError={onError}
+            // A picture that finished during hydration never fires `load`, which
+            // used to leave the post box on its placeholder ratio for the whole
+            // visit. The ref reports the size of an already-decoded picture too.
+            ref={(node) => {
+              if (!node?.complete || !node.naturalWidth || !node.naturalHeight) return
+              onMediaLoad?.({ width: node.naturalWidth, height: node.naturalHeight })
+            }}
             onLoad={(event) => {
               const image = event.currentTarget
               onMediaLoad?.({ width: image.naturalWidth, height: image.naturalHeight })

@@ -1,0 +1,110 @@
+{
+  "loading": {
+    "viewport": {
+      "width": 390,
+      "height": 900
+    },
+    "carousel": {
+      "left": 0,
+      "right": 390,
+      "top": 68.39,
+      "width": 390,
+      "height": 520
+    },
+    "slide": {
+      "left": 0,
+      "right": 390,
+      "top": 68.39,
+      "width": 390,
+      "height": 520
+    },
+    "image": {
+      "left": 0,
+      "right": 390,
+      "top": 68.39,
+      "width": 390,
+      "height": 0
+    },
+    "article": {
+      "left": 0,
+      "right": 390,
+      "top": 0,
+      "width": 390,
+      "height": 652.78
+    },
+    "main": {
+      "left": 0,
+      "right": 390,
+      "top": 0,
+      "width": 390,
+      "height": 900
+    },
+    "natural": {
+      "width": 0,
+      "height": 0
+    },
+    "complete": false,
+    "objectFit": "contain",
+    "objectPosition": "50% 50%",
+    "sizing": "natural",
+    "aspectRatio": "auto",
+    "placeholder": "calc(100cqw * 1200 / 900)",
+    "slideMinHeight": "520px",
+    "imageMaxHeight": "none",
+    "overflowX": 0
+  },
+  "loaded": {
+    "viewport": {
+      "width": 390,
+      "height": 900
+    },
+    "carousel": {
+      "left": 0,
+      "right": 390,
+      "top": 68.39,
+      "width": 390,
+      "height": 520
+    },
+    "slide": {
+      "left": 0,
+      "right": 390,
+      "top": 68.39,
+      "width": 390,
+      "height": 520
+    },
+    "image": {
+      "left": 0,
+      "right": 390,
+      "top": 68.39,
+      "width": 390,
+      "height": 520
+    },
+    "article": {
+      "left": 0,
+      "right": 390,
+      "top": 0,
+      "width": 390,
+      "height": 652.78
+    },
+    "main": {
+      "left": 0,
+      "right": 390,
+      "top": 0,
+      "width": 390,
+      "height": 900
+    },
+    "natural": {
+      "width": 900,
+      "height": 1200
+    },
+    "complete": true,
+    "objectFit": "contain",
+    "objectPosition": "50% 50%",
+    "sizing": "ratio",
+    "aspectRatio": "900 / 1200",
+    "placeholder": "",
+    "slideMinHeight": "auto",
+    "imageMaxHeight": "100%",
+    "overflowX": 0
+  }
+}

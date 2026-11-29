@@ -277,7 +277,10 @@ test('「不使用道具」勾选框：位置、文案、默认值、点击命�
     })
     assert.deepEqual([boxStyle.width, boxStyle.height], [18, 18], '06 复选框 18×18')
     assert.equal(boxStyle.radius, '3px', '07 方形圆角 3px')
-    assert.deepEqual(inputStyle, { opacity: '0', pointerEvents: 'none', width: '18px' }, '08 原生控件透明且不接收指针（不出现系统蓝）')
+    // 原生 input 只保留语义：透明、不接收指针、叠在自绘方框上。
+    // 指针点击 label 时由组件自己切换状态并取消默认激活，浏览器不会为了显示
+    // 被聚焦的控件而滚动页面；键盘仍可聚焦并按空格切换。
+    assert.deepEqual(inputStyle, { opacity: '0', pointerEvents: 'none', width: '18px' }, '08 原生控件透明、不接收指针（不出现系统蓝）')
     assert.equal(boxStyle.border, 'rgb(155, 124, 82)', '09 金色/深棕描边')
     assert.equal(boxStyle.background, 'rgb(251, 246, 234)', '10 未勾选为牛皮纸底')
 

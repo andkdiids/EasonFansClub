@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { comboEffectLines } from '@/lib/shun-combo'
+import { comboEffectLines, SHUN_ATTACK_CODES } from '@/lib/shun-combo'
 import { ShunMasterArt } from '@/components/ShunMasterArt'
 import { ShunMasterLogo } from '@/components/ShunMasterLogo'
 import { AnonymousLetter, type AnonymousLetterData } from '@/components/shun-master/AnonymousLetter'
@@ -423,10 +423,14 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const usableItem = (code: string) => box?.enabled && box.items.some((item) => item.code === code && item.enabled && item.available > 0)
 
   // V4.2.4 顺取前道具选择：三种攻击类道具可同时勾选，效果叠加。
-  const ATTACK_ORDER = ['TARGET_FRIEND', 'DOUBLE_AMOUNT', 'EXTRA_SUSPECT'] as const
+  // 与服务端结算枚举同源，避免客户端多出或少算一种道具。
+  const ATTACK_ORDER = SHUN_ATTACK_CODES
   type TargetFriend = { id: string; uid: number; nickname: string; displayName: string; remark: string | null; avatarUrl: string | null }
-  const takeItems = box?.enabled ? box.items.filter((item) => (ATTACK_ORDER as readonly string[]).includes(item.code)
-    && item.enabled && item.available > 0) : []
+  /** 当前「真的能用」的攻击性道具：库存可用 + 后台启用，不是百宝箱总数。 */
+  const usableAttackItems = (source?: ShunBoxData) => source?.enabled
+    ? source.items.filter((item) => (ATTACK_ORDER as readonly string[]).includes(item.code) && item.enabled && item.available > 0)
+    : []
+  const takeItems = usableAttackItems(box)
   const pendingAttack = box?.enabled ? box.items.filter((item) => (ATTACK_ORDER as readonly string[]).includes(item.code) && item.pending > 0) : []
   const [pickOpen, setPickOpen] = useState(false)
   const [pickMode, setPickMode] = useState<'choose' | 'items' | 'friends'>('choose')
@@ -453,27 +457,42 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   }
 
   const previewLines = useMemo(() => comboEffectLines(selectedCodes.filter((code) =>
-    (ATTACK_ORDER as readonly string[]).includes(code)) as Array<'TARGET_FRIEND' | 'DOUBLE_AMOUNT' | 'EXTRA_SUSPECT'>), [selectedCodes])
+    (SHUN_ATTACK_CODES as readonly string[]).includes(code)) as Array<'TARGET_FRIEND' | 'DOUBLE_AMOUNT' | 'EXTRA_SUSPECT'>), [selectedCodes])
   const selectedName = (code: string) => (box?.enabled ? box.items.find((item) => item.code === code)?.name : undefined)
     ?? ({ TARGET_FRIEND: '任我顺', DOUBLE_AMOUNT: '碌卡', EXTRA_SUSPECT: '十面埋伏' } as Record<string, string>)[code] ?? code
 
-  function startTake() {
-    if (busy || !status?.remaining || !openNow) return
+  /**
+   * 唯一的顺取入口：顺一手、不留言并再顺一手、留言后再顺、X 关闭后再顺、
+   * 连续多次、顺手牵羊加次数、网络恢复、刷新重进，全部走这里。
+   *
+   * 判断顺序：请求锁/结算确认 → 剩余次数 → 已激活或已明确选择的道具 →
+   * 「不使用道具」→ 当前可用攻击性道具 → 直接顺取 / 打开选择窗。
+   * 客户端只决定「要不要询问」，道具合法性仍由服务端最终校验。
+   */
+  async function startTake() {
+    if (lock.current || busy || !status?.remaining || !openNow) return
     setPickError('')
-    setSelectedCodes(pendingAttack.map((item) => item.code))
     setFriendQuery('')
     setFriendCursor(null)
     setFriendTotal(0)
     setFriendSelected(undefined)
     setPickFriends(undefined)
-    // 没有可用攻击道具（也没有待生效道具）时直接普通顺取，不弹选择窗。
-    if (!takeItems.length && !pendingAttack.length) { void attempt(undefined, []); return }
-    // 已勾选「不使用道具」：普通顺取与连续顺取共用同一个入口判断，直接结算。
-    // 已待生效的道具按现有结算规则一并带入，绝不静默丢弃或绕过。
-    if (skipItems) {
-      void attempt(undefined, pendingAttack.map((item) => item.code))
-      return
+    // 已激活/已明确选择的道具：任何勾选状态都原样带入结算，绝不静默清除。
+    const activated = pendingAttack.map((item) => item.code)
+    setSelectedCodes(activated)
+    // 百宝箱还没拿到（首次进入、接口失败后重试）时先取一次真实库存，
+    // 否则会把「不知道」当成「没有」，让有道具的用户被直接顺取。
+    let snapshot = box
+    if (!snapshot) {
+      lock.current = true
+      try { snapshot = await api<ShunBoxData>('items'); setBox(snapshot) } catch { snapshot = undefined }
+      finally { lock.current = false }
     }
+    // 已勾选「不使用道具」：直接结算，不弹窗、不看库存。
+    if (skipItems) { void attempt(undefined, activated); return }
+    // 未勾选但没有「当前可用」的攻击性道具：直接普通顺取，不弹空的窗口。
+    const available = usableAttackItems(snapshot)
+    if (!available.length) { void attempt(undefined, activated); return }
     setPickMode('choose')
     setPickOpen(true)
     void loadItems()
@@ -709,7 +728,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       lock.current = false
       setBusy('')
     }
-    if (notified && continueTaking) startTake()
+    if (notified && continueTaking) void startTake()
   }
   /** Sends the letter, then plays the delivery animation — only after the server confirms. */
   async function sendLetter() {
@@ -951,7 +970,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
                   already-settled capture note flow still completes. */}
               <button type="button" autoFocus
                 disabled={!!busy || status?.optedOut || !status?.enabled || !status?.remaining || !openNow}
-                onClick={() => { setCaught(undefined); setCaptureStep('result'); setCaptureMessage(''); startTake() }}>
+                onClick={() => { setCaught(undefined); setCaptureStep('result'); setCaptureMessage(''); void startTake() }}>
                 {status?.optedOut ? '已退出顺大师' : !openNow ? '休息中 💤'
                   : status?.remaining ? '再顺一手' : '今日次数已用完'}
               </button>
@@ -1036,9 +1055,11 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           {!status.optedOut && status.enabled && openNow && usableItem('EXTRA_ATTEMPT') && <div className={styles.quickRow}>
             {extraConfirm ? <>
               <span>增加一次今日主动顺取机会？</span>
-              <button type="button" className={styles.quickItem} disabled={!!busy}
-                onClick={() => { void submitBoxItem('extra-attempt').then(() => setExtraConfirm(false)) }}>确认使用</button>
-              <button type="button" disabled={!!busy} onClick={() => setExtraConfirm(false)}>取消</button>
+              <span className={styles.extraConfirmActions}>
+                <button type="button" className={styles.extraConfirmPrimary} disabled={!!busy}
+                  onClick={() => { void submitBoxItem('extra-attempt').then(() => setExtraConfirm(false)) }}>确认使用</button>
+                <button type="button" className={styles.extraConfirmSecondary} disabled={!!busy} onClick={() => setExtraConfirm(false)}>取消</button>
+              </span>
             </> : <button type="button" className={styles.quickItem} disabled={!!busy}
               onClick={() => { setError(''); setExtraConfirm(true) }}>顺手牵羊 · 增加 1 次顺取机会</button>}
           </div>}
@@ -1053,13 +1074,19 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
               <p className={styles.hours}>{shunOpenHoursLine(openHours)}</p>
             </section>}
             {/* 只控制普通顺取是否弹道具窗；百宝箱与任何主动使用道具都不受影响。 */}
-            <label className={styles.skipItems}>
+            <label className={styles.skipItems} onClick={(event) => {
+              // label 的默认激活会「聚焦并滚动到」关联控件。指针点击时取消它，
+              // 由组件自己切换；键盘空格产生的 click 来自 input 本身，不能重复切换。
+              if ((event.target as HTMLElement).closest('input')) return
+              event.preventDefault()
+              toggleSkipItems()
+            }}>
               <input type="checkbox" checked={skipItems} onChange={toggleSkipItems} />
               {/* 可见方框与原生 input 分离：全站黑夜主题会用 !important 重绘 input 背景。 */}
               <span className={styles.skipBox} aria-hidden="true" />
               <span className={styles.skipLabel}>不使用道具</span>
             </label>
-            <button className={styles.primary} disabled={!!busy || !status.remaining || !openNow} onClick={startTake}>
+            <button className={styles.primary} disabled={!!busy || !status.remaining || !openNow} onClick={() => void startTake()}>
               {busy === 'animation' ? '看看哪个 EF 这么幸运...' : busy === 'attempt' ? '顺取中…'
                 : !openNow ? '休息中 💤' : status.remaining ? '顺一手' : '今日收工，明天继续！'}
             </button>
@@ -1150,7 +1177,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             : '普通通知已经送达，无法再补充匿名留言。'}</p>
           <div className={styles.stackedActions}>
             {status?.remaining && status.enabled && openNow
-              ? <button type="button" className={styles.wide} disabled={!!busy} onClick={startTake}>再顺一手</button>
+              ? <button type="button" className={styles.wide} disabled={!!busy} onClick={() => void startTake()}>再顺一手</button>
               : <><p>{status?.remaining ? '当前暂不可顺取。' : '今日收工，明天继续！'}</p>
                 <button type="button" className={styles.wide} onClick={() => { setResult(undefined); setStep('result') }}>完成</button></>}
           </div>

@@ -1,0 +1,23 @@
+[
+  {
+    "width": 360,
+    "lines": 3,
+    "firstLine": 308,
+    "controlFirst": 260,
+    "container": 328
+  },
+  {
+    "width": 390,
+    "lines": 3,
+    "firstLine": 356,
+    "controlFirst": 260,
+    "container": 358
+  },
+  {
+    "width": 1280,
+    "lines": 2,
+    "firstLine": 1080.1,
+    "controlFirst": 570.1,
+    "container": 1145.2
+  }
+]

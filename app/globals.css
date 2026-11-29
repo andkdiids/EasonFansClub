@@ -2476,19 +2476,34 @@ height:auto;
 
 .forum-page-main { max-width:none; padding:0 0 34px; }
 
-.post-media-carousel { position:relative; width:100%; max-width:none; min-width:0; margin-top:1.5rem; overflow:hidden; box-sizing:border-box; border-radius:12px; background:var(--surface-subtle); }
+.post-media-carousel { position:relative; width:100%; max-width:none; min-width:0; margin-top:1.5rem; overflow:hidden; box-sizing:border-box; border-radius:12px; background:var(--surface-subtle); container-type:inline-size; }
 .post-media-carousel-viewport { width:100%; max-width:100%; min-width:0; height:100%; overflow-x:auto; overflow-y:hidden; box-sizing:border-box; scroll-snap-type:x mandatory; scrollbar-width:none; touch-action:pan-y; overscroll-behavior-x:contain; background:var(--surface-subtle); }
 .post-media-carousel-viewport::-webkit-scrollbar { display:none; }
 .post-media-carousel-track { display:flex; width:100%; height:100%; min-width:100%; }
 .post-media-carousel-slide { display:flex; width:100%; min-width:100%; height:100%; align-items:center; justify-content:center; overflow:hidden; box-sizing:border-box; scroll-snap-align:start; background:var(--surface-subtle); }
 .post-media-carousel-image-button { display:flex!important; width:100%!important; max-width:100%!important; height:100%; min-width:0; align-items:center; justify-content:center; box-sizing:border-box; border:0; padding:0; color:inherit; background:transparent; }
 .post-media-carousel-image { display:block; width:100%!important; height:100%!important; max-width:100%!important; max-height:100%!important; object-fit:contain; }
+/* Before the still has been decoded the frame has no ratio to follow yet, so the
+   picture lays itself out at its intrinsic shape: full width, height by ratio.
+   That is what removes the "narrow picture, then suddenly wide" jump — the
+   width never depended on JavaScript in the first place. The reserved height
+   below is same-width (container units) and only keeps the page from collapsing. */
+.post-media-carousel[data-media-sizing='natural'] { aspect-ratio:auto; }
+.post-media-carousel[data-media-sizing='natural'] .post-media-carousel-viewport { height:auto; }
+.post-media-carousel[data-media-sizing='natural'] .post-media-carousel-track { height:auto; align-items:flex-start; }
+.post-media-carousel[data-media-sizing='natural'] .post-media-carousel-slide { height:auto; min-height:var(--post-media-placeholder,75cqw); align-items:flex-start; }
+.post-media-carousel[data-media-sizing='natural'] .post-media-carousel-image-button { height:auto; align-items:flex-start; }
+.post-media-carousel[data-media-sizing='natural'] .post-media-carousel-image { height:auto!important; max-height:none!important; }
+.post-media-carousel[data-media-sizing='natural'] .live-photo-surface { height:auto; }
+/* Measured: the box and the picture share one geometry, so a clip overlay and a
+   still cover are pixel-identical and nothing is cropped. */
+.post-media-carousel[data-media-sizing='ratio'] { aspect-ratio:var(--post-media-aspect); }
 .post-media-carousel-fallback { display:grid; width:100%; min-height:12rem; height:100%; place-items:center; align-content:center; gap:6px; padding:24px; box-sizing:border-box; color:var(--foreground-muted); background:var(--surface-subtle); text-align:center; }
 .post-media-carousel-fallback span { font-size:13px; font-weight:850; }.post-media-carousel-fallback small { font-size:11px; }
 /* The box follows the still cover's own ratio (see lib/media-aspect.ts), so a
    portrait stays portrait and a live-photo clip inherits the exact same box.
    The fallback only covers the instant before the cover reports its size. */
-.post-media-carousel-multiple, .post-media-carousel-single { aspect-ratio:var(--post-media-aspect,4 / 3); }
+.post-media-carousel-multiple, .post-media-carousel-single { aspect-ratio:var(--post-media-aspect,auto); }
 .post-media-carousel-controls { position:absolute; z-index:2; inset:0; opacity:0; pointer-events:none; transition:opacity .35s ease; }
 .post-media-carousel-controls.is-visible { opacity:1; }
 .post-media-carousel-arrow { position:absolute; top:50%; display:grid; width:38px; height:58px; place-items:center; transform:translateY(-50%); pointer-events:auto; border:1px solid rgba(255,255,255,.24); border-radius:2px; color:#fff; background:rgba(2,8,18,.62); font-size:32px; line-height:1; }
@@ -9843,7 +9858,16 @@ body:has(.forum-discovery-detail-shell) .app-mobile-nav { display:none; }
 .post-detail-author-name{min-width:0;max-width:100%;overflow:hidden;font-size:14px;font-weight:900;color:var(--foreground)}
 .post-detail-author-name .user-display-name-link{display:flex;min-width:0;align-items:center;gap:4px;color:inherit;text-decoration:none}
 .post-detail-author-name .user-display-name-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.post-detail-author-name .user-display-badge-list{flex:none;max-width:calc(42vw + 40px);overflow:hidden}
+/* 作者栏：昵称先保住，勋章整体不换行；窄屏按可用宽度少显示几枚，
+   而不是把返回键、昵称或纸飞机按钮挤出去。 */
+/* 根节点同时带 .user-display-name 与 .post-detail-author-name，选择器必须命中它本身。 */
+.post-detail-author-name.user-display-name{min-width:0;max-width:100%;flex-wrap:nowrap}
+.post-detail-author-name .user-display-name-text{flex:1 1 auto;min-width:0}
+.post-detail-author-name .user-display-badge-list{flex:0 0 auto;min-width:0;max-width:calc(42vw + 40px);overflow:hidden;flex-wrap:nowrap}
+.post-detail-author-bar{container-type:inline-size}
+@container (max-width:420px){.post-detail-author-name .user-display-badge-list>:nth-child(n+7){display:none}}
+@container (max-width:380px){.post-detail-author-name .user-display-badge-list>:nth-child(n+6){display:none}}
+@container (max-width:350px){.post-detail-author-name .user-display-badge-list>:nth-child(n+5){display:none}}
 .post-detail-author-actions{display:flex;flex:none;align-items:center;gap:4px;margin-left:auto}
 .post-detail-author-bar .post-management-menu{position:relative}
 .post-detail-author-bar .post-management-menu-trigger{display:grid;width:38px;height:38px;place-items:center;
@@ -9854,7 +9878,11 @@ body:has(.forum-discovery-detail-shell) .app-mobile-nav { display:none; }
 .post-management-menu-divider{display:block;height:1px;margin:4px 6px;background:var(--border)}
 .post-management-menu-panel button.is-leading{font-weight:900;color:var(--primary)}
 
-.post-detail-title{margin:0;text-wrap:balance}
+/* 标题必须用完正文的整个可用宽度。
+   `text-wrap:balance` 会为了「各行长度接近」而主动把第一行截短——右上角明明还有
+   一大片空白就换行，正是上一版看到的症状。这里回到正常换行，只允许在单词内部
+   断行兜底超长英文与 URL，标题本身不限行数。 */
+.post-detail-title{margin:0;width:auto;max-width:none;text-wrap:wrap;overflow-wrap:break-word;word-break:normal}
 .post-detail-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:20px;
   color:var(--foreground-muted);font-size:12px;font-weight:750;line-height:1.5}
 .post-detail-meta .post-detail-meta-ip{margin-left:auto}

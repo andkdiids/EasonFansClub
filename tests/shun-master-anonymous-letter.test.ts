@@ -171,7 +171,7 @@ test('the transfer route no longer accepts a message while the notify route scre
 })
 
 test('顺一手 executes the take directly and shows the target first', () => {
-  assert.match(client, /onClick=\{startTake\}/, '顺一手必须先检查本次可用道具再发起顺取')
+  assert.match(client, /onClick=\{\(\) => void startTake\(\)\}/, '顺一手必须先检查本次可用道具再发起顺取')
   assert.doesNotMatch(client, /setCompose/, '先选留言再顺取的旧流程必须彻底删除')
   assert.match(client, /'给 TA 留一句匿名的话' : '顺走啦！'/, '结果弹窗标题固定为「顺走啦！」')
   assert.match(client, /\+{result\.amount} 挂号费/, '结果弹窗必须展示本次顺走的挂号费')

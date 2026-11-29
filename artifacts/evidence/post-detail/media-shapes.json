@@ -1,0 +1,22 @@
+{
+  "landscape": {
+    "width": 390,
+    "height": 219.38,
+    "ratio": 1.7777777777777777
+  },
+  "square": {
+    "width": 390,
+    "height": 390,
+    "ratio": 1
+  },
+  "long": {
+    "width": 390,
+    "height": 1170,
+    "ratio": 0.3333333333333333
+  },
+  "panorama": {
+    "width": 390,
+    "height": 117,
+    "ratio": 3.3333333333333335
+  }
+}

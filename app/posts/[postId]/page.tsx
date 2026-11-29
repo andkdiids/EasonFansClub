@@ -1311,6 +1311,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
         href={authorProfileHref || undefined}
         badges={authorBadges}
         badge={authorBadges[0] || null}
+        maxDisplay={7}
         compact
         className="post-detail-author-name"
       />
@@ -1359,16 +1360,6 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
         ) : null}
         <article className="post-detail-article border border-sky-100 bg-white/85 p-7">
           {publicPostTitle ? <h1 className="post-detail-title text-4xl font-black leading-tight text-brand-950">{publicPostTitle}</h1> : null}
-          {post.PostTopic.length ? <nav aria-label="帖子话题" className="mt-4 flex flex-wrap gap-3 text-sm font-black">{post.PostTopic.map((topic) => <Link key={topic.id} href={`/topics/${encodeURIComponent(topic.id)}`} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>)}</nav> : null}
-          {topicActivity ? <section aria-label="话题活动信息" className="mt-6 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]">
-            {topicActivityCoverUrl ? <img src={publicImageVariantUrl(topicActivityCoverUrl, 'large') || topicActivityCoverUrl} alt={`${topicActivity.title}活动封面`} className="mx-auto h-auto max-h-[min(75vh,640px)] w-auto max-w-full object-contain" /> : null}
-            <div className="space-y-3 p-4 sm:p-5">
-              <div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-[var(--navigation-active)] px-3 py-1 text-xs font-black text-[var(--primary)]">话题活动</span><span className="text-sm font-black">参与方式：{topicActivityParticipationLabel(topicActivityMode)}</span></div>
-              {topicActivity.participationRule ? <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[var(--foreground-muted)]">参与说明：{topicActivity.participationRule}</p> : null}
-              {topicActivity.startsAt || topicActivity.endsAt ? <p className="text-sm text-[var(--foreground-muted)]">活动时间：{topicActivity.startsAt ? formatDate(topicActivity.startsAt) : '即日起'}{topicActivity.endsAt ? ` — ${formatDate(topicActivity.endsAt)}` : ''}</p> : null}
-              <p className="text-sm text-[var(--foreground-muted)]">活动奖励：{[topicActivity.rewardPoints ? `${topicActivity.rewardPoints} 挂号费` : null, Array.isArray(topicActivity.rewardBadgeIds) && topicActivity.rewardBadgeIds.length ? `${topicActivity.rewardBadgeIds.length} 枚指定勋章` : null].filter(Boolean).join('、') || '按活动说明为准'}{topicActivity.rewardGrantMode === 'SCHEDULED' ? ` · 统一发放${topicActivity.rewardGrantAt ? `：${formatDate(topicActivity.rewardGrantAt)}` : ''}` : ' · 审核通过后发放'}</p>
-            </div>
-          </section> : null}
           {displayMedia.length ? (
             <PostMediaCarousel
               items={displayMedia.map((item) => ({
@@ -1400,6 +1391,16 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
         <img src={publicImageVariantUrl(post.sticker.url, 'thumb-md') || post.sticker.url} alt={publicModerationText(post.sticker.name, post.sticker.moderationStatus) || '表情'} className="h-auto max-h-72 w-auto max-w-full rounded-xl bg-white object-contain" loading="lazy" />
             </div>
           ) : null}
+          {post.PostTopic.length ? <nav aria-label="帖子话题" className="mt-4 flex flex-wrap gap-3 text-sm font-black">{post.PostTopic.map((topic) => <Link key={topic.id} href={`/topics/${encodeURIComponent(topic.id)}`} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>)}</nav> : null}
+          {topicActivity ? <section aria-label="话题活动信息" className="mt-6 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]">
+            {topicActivityCoverUrl ? <img src={publicImageVariantUrl(topicActivityCoverUrl, 'large') || topicActivityCoverUrl} alt={`${topicActivity.title}活动封面`} className="mx-auto h-auto max-h-[min(75vh,640px)] w-auto max-w-full object-contain" /> : null}
+            <div className="space-y-3 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-[var(--navigation-active)] px-3 py-1 text-xs font-black text-[var(--primary)]">话题活动</span><span className="text-sm font-black">参与方式：{topicActivityParticipationLabel(topicActivityMode)}</span></div>
+              {topicActivity.participationRule ? <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[var(--foreground-muted)]">参与说明：{topicActivity.participationRule}</p> : null}
+              {topicActivity.startsAt || topicActivity.endsAt ? <p className="text-sm text-[var(--foreground-muted)]">活动时间：{topicActivity.startsAt ? formatDate(topicActivity.startsAt) : '即日起'}{topicActivity.endsAt ? ` — ${formatDate(topicActivity.endsAt)}` : ''}</p> : null}
+              <p className="text-sm text-[var(--foreground-muted)]">活动奖励：{[topicActivity.rewardPoints ? `${topicActivity.rewardPoints} 挂号费` : null, Array.isArray(topicActivity.rewardBadgeIds) && topicActivity.rewardBadgeIds.length ? `${topicActivity.rewardBadgeIds.length} 枚指定勋章` : null].filter(Boolean).join('、') || '按活动说明为准'}{topicActivity.rewardGrantMode === 'SCHEDULED' ? ` · 统一发放${topicActivity.rewardGrantAt ? `：${formatDate(topicActivity.rewardGrantAt)}` : ''}` : ' · 审核通过后发放'}</p>
+            </div>
+          </section> : null}
           <div className="post-detail-meta">
             <span className="post-detail-meta-time">{formatDate(post.createdAt)}</span>
             {post.expiresAt && !isPostExpired(post.expiresAt) ? <span className="post-detail-meta-expiry">限时 · {formatPostExpiry(post.expiresAt)}</span> : null}

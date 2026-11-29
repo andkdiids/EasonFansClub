@@ -1,0 +1,26 @@
+[
+  {
+    "viewport": 360,
+    "carousel": 360,
+    "image": 360,
+    "article": 360
+  },
+  {
+    "viewport": 390,
+    "carousel": 390,
+    "image": 390,
+    "article": 390
+  },
+  {
+    "viewport": 430,
+    "carousel": 430,
+    "image": 430,
+    "article": 430
+  },
+  {
+    "viewport": 1280,
+    "carousel": 1145.22,
+    "image": 1145.22,
+    "article": 1203.22
+  }
+]
