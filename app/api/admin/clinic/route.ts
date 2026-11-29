@@ -18,7 +18,8 @@ export async function GET(request: Request) {
     const rawTab = searchParams.get('tab') as ClinicAdminTab | null
     const tab = rawTab && tabs.has(rawTab) ? rawTab : 'records'
     const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1)
-    return clinicOk(await listClinicAdminData(tab, page))
+    const q = searchParams.get('q') || ''
+    return clinicOk(await listClinicAdminData(tab, page, 30, q))
   } catch (error) {
     return clinicErrorResponse(error)
   }

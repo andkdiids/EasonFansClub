@@ -177,10 +177,13 @@ test('§1/§2 管理员看得到「删除评论」，普通用户只看到「删
   assert.match(ui, /\{item\.canDelete \? <button[^>]*clinic-danger-link/)
 })
 
-test('§3.2 管理员二次确认包含完整风险说明', () => {
+test('§3.2 管理员二次确认使用项目统一确认文案', () => {
   const ui = read('components/clinic/ClinicDetailClient.tsx')
-  assert.match(ui, /确认删除这条评论？/)
-  assert.match(ui, /删除后，该评论将不再显示，并从有效会诊统计及排行榜中移除。此操作会被记录。/)
+  // CLINIC_ADMIN_MODERATION_HOTFIX: wording aligned with the required
+  // confirmation copy and rendered through the shared ConfirmDialog.
+  assert.match(ui, /确定删除该条问诊回复吗？/)
+  assert.match(ui, /ConfirmDialog/)
+  assert.doesNotMatch(ui, /window\.confirm/)
 })
 
 test('§3.3 服务端鉴权：clinic_manage + 限流，权限不靠前端', () => {
@@ -195,8 +198,9 @@ test('§3.3 删除权限只服务端判定，公开数据类型带 canModerateDe
   const svc = read('lib/clinic-service.ts')
   assert.match(svc, /canModerateDelete: boolean/)
   assert.match(svc, /canDelete: \(isAuthor \|\| canManage\) && !isDeleted/)
-  // Deleting the WHOLE case stays author-only (no accidental case removal).
-  assert.match(svc, /canDelete: Boolean\(viewerId && row\.author\.id === viewerId\)/)
+  // CLINIC_ADMIN_MODERATION_HOTFIX: administrators may now delete any record.
+  // The server re-checks clinic_manage on every DELETE request.
+  assert.match(svc, /canDelete: Boolean\(viewerId && \(row\.author\.id === viewerId \|\| canManage\)\)/)
 })
 
 test('§4 幂等：guarded updateMany 只让一个并发请求扣减计数', () => {

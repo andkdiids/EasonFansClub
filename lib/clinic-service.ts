@@ -131,6 +131,12 @@ export type ClinicPublicRecord = {
   mouthpieceCount: number
   viewerHasAspirin: boolean
   canDelete: boolean
+  /**
+   * True when the viewer may delete any record through clinic_manage. The UI
+   * uses this only to pick the delete wording; the server re-checks the
+   * permission on every request.
+   */
+  canModerateDelete: boolean
   createdAt: string
   updatedAt: string
   bestMouthpiece: { content: string; mouthpieceCount: number } | null
@@ -415,6 +421,7 @@ export async function listPublicClinicRecords(input: {
   sort?: ClinicSort
   viewerId?: string | null
   authorId?: string
+  canManage?: boolean
 }) {
   const page = Math.max(1, input.page || 1)
   const pageSize = Math.min(Math.max(1, input.pageSize || CLINIC_PAGE_SIZE), 50)
@@ -463,7 +470,7 @@ export async function listPublicClinicRecords(input: {
   const equippedBadgeMap = await getEquippedBadgesForUsers(rows.map((row) => row.author.id))
 
   return {
-    items: rows.map((row) => toPublicRecord(row, input.viewerId || null, aspirinIds, publicWords, equippedBadgeMap)),
+    items: rows.map((row) => toPublicRecord(row, input.viewerId || null, aspirinIds, publicWords, equippedBadgeMap, Boolean(input.canManage))),
     page,
     pageSize,
     total,
@@ -491,6 +498,7 @@ function toPublicRecord(
   aspirinIds: Set<string>,
   publicWords: ModerationWord[],
   equippedBadgeMap?: ReadonlyMap<string, EquippedBadgeView[]>,
+  canManage = false,
 ): ClinicPublicRecord {
   const category = getClinicCategoryOption(row.category)
   const best = row.consultations[0]
@@ -507,7 +515,8 @@ function toPublicRecord(
     consultationCount: row.consultationCount,
     mouthpieceCount: row.mouthpieceCount,
     viewerHasAspirin: aspirinIds.has(row.id),
-    canDelete: Boolean(viewerId && row.author.id === viewerId),
+    canDelete: Boolean(viewerId && (row.author.id === viewerId || canManage)),
+    canModerateDelete: Boolean(canManage),
     createdAt: publicDate(row.createdAt),
     updatedAt: publicDate(row.updatedAt),
     bestMouthpiece: best ? { content: publicContent(best.content, publicWords), mouthpieceCount: best.mouthpieceCount } : null,
@@ -681,9 +690,12 @@ export async function getPublicClinicRecordDetail(
     consultationCount: row.consultationCount,
     mouthpieceCount: row.mouthpieceCount,
     viewerHasAspirin: Boolean(recordAspirin),
-    // Deleting the whole case stays author-only: an administrator deleting one
-    // consultation must never be able to remove the entire record by mistake.
-    canDelete: Boolean(viewerId && row.author.id === viewerId),
+    // Authors may burn their own case; administrators holding clinic_manage may
+    // also remove any case. The server re-checks the permission on DELETE, so
+    // this flag only controls what the UI offers. Deleting a consultation from
+    // the admin panel still never cascades into the whole case.
+    canDelete: Boolean(viewerId && (row.author.id === viewerId || canManage)),
+    canModerateDelete: Boolean(canManage),
     createdAt: publicDate(row.createdAt),
     updatedAt: publicDate(row.updatedAt),
     bestMouthpiece: bestMouthpieceRow
@@ -696,18 +708,52 @@ export async function getPublicClinicRecordDetail(
   }
 }
 
-export async function removeClinicRecord(recordId: string, userId: string, canManage = false) {
+export async function removeClinicRecord(
+  recordId: string,
+  userId: string,
+  canManage = false,
+  options?: { reason?: string | null },
+) {
   const record = await prisma.clinicRecord.findUnique({ where: { id: recordId }, select: { id: true, authorId: true, status: true, consultations: { select: { authorId: true } } } })
   if (!record) throw new ClinicServiceError('RECORD_NOT_FOUND', '这份病历不存在。', 404)
   if (!canManage && record.authorId !== userId) throw new ClinicServiceError('FORBIDDEN', '你只能烧掉自己的病历。', 403)
-  if (record.status === 'DELETED' || record.status === 'REMOVED') return
+  if (record.status === 'DELETED' || record.status === 'REMOVED') return { changed: false, alreadyDeleted: true, authorId: record.authorId }
   await prisma.$transaction([
     prisma.clinicRecord.update({ where: { id: recordId }, data: { status: canManage ? 'REMOVED' : 'DELETED', deletedAt: new Date() } }),
     prisma.clinicConsultation.updateMany({ where: { recordId, status: 'ACTIVE' }, data: { status: canManage ? 'REMOVED' : 'DELETED', deletedAt: new Date() } }),
   ])
+  // Moderator deletions must be auditable. A failed audit never rolls back the
+  // committed content removal, but it is logged loudly for follow-up.
+  if (canManage) {
+    try {
+      await prisma.userOperationLog.create({
+        data: {
+          userId: record.authorId,
+          operatorUserId: userId,
+          category: 'CLINIC',
+          action: 'RECORD_DELETE',
+          summary: '管理员删除门诊病历',
+          metadata: {
+            recordId,
+            authorId: record.authorId,
+            deletedBy: userId,
+            reason: options?.reason?.trim() || null,
+            result: 'SUCCESS',
+          } as never,
+          source: 'WEB',
+          operatorType: 'ADMIN',
+          targetType: 'CLINIC_RECORD',
+          targetId: recordId,
+        },
+      })
+    } catch (error) {
+      console.error('[clinic.record.delete.audit]', { recordId, adminId: userId, error })
+    }
+  }
   for (const authorId of new Set(record.consultations.map((item) => item.authorId))) {
     void triggerBadgeEvaluation(authorId, 'CLINIC_CONSULTATION_CHANGED', recordId)
   }
+  return { changed: true, alreadyDeleted: false, authorId: record.authorId }
 }
 
 /**
@@ -990,11 +1036,25 @@ export async function getClinicMe(userId: string) {
 
 export type ClinicAdminTab = 'records' | 'reports' | 'consultations'
 
-export async function listClinicAdminData(tab: ClinicAdminTab, page = 1, pageSize = 30) {
+export async function listClinicAdminData(tab: ClinicAdminTab, page = 1, pageSize = 30, query = '') {
   const safePage = Math.max(1, page)
   const safeSize = Math.min(Math.max(1, pageSize), 100)
+  // A single free-text query matches content keywords, nickname and numeric UID.
+  // UID is only treated as such when the whole query is numeric, so partial
+  //数字仍可作为关键词使用。
+  const q = query.trim().slice(0, 64)
+  const numericUid = /^\d+$/.test(q) ? Number(q) : null
   if (tab === 'reports') {
-    const where: Prisma.ClinicReportWhereInput = {}
+    const where: Prisma.ClinicReportWhereInput = q ? {
+      OR: [
+        { reason: { contains: q } },
+        { detail: { contains: q } },
+        { reporter: { nickname: { contains: q } } },
+        ...(numericUid !== null ? [{ reporter: { uid: numericUid } }] : []),
+        { record: { content: { contains: q } } },
+        { consultation: { content: { contains: q } } },
+      ],
+    } : {}
     const [total, rows] = await Promise.all([
       prisma.clinicReport.count({ where }),
       prisma.clinicReport.findMany({
@@ -1020,9 +1080,18 @@ export async function listClinicAdminData(tab: ClinicAdminTab, page = 1, pageSiz
   }
 
   if (tab === 'consultations') {
+    const where: Prisma.ClinicConsultationWhereInput = q ? {
+      OR: [
+        { content: { contains: q } },
+        { author: { nickname: { contains: q } } },
+        ...(numericUid !== null ? [{ author: { uid: numericUid } }] : []),
+        { record: { content: { contains: q } } },
+      ],
+    } : {}
     const [total, rows] = await Promise.all([
-      prisma.clinicConsultation.count(),
+      prisma.clinicConsultation.count({ where }),
       prisma.clinicConsultation.findMany({
+        where,
         orderBy: { createdAt: 'desc' },
         skip: (safePage - 1) * safeSize,
         take: safeSize,
@@ -1064,9 +1133,17 @@ export async function listClinicAdminData(tab: ClinicAdminTab, page = 1, pageSiz
     }
   }
 
+  const where: Prisma.ClinicRecordWhereInput = q ? {
+    OR: [
+      { content: { contains: q } },
+      { author: { nickname: { contains: q } } },
+      ...(numericUid !== null ? [{ author: { uid: numericUid } }] : []),
+    ],
+  } : {}
   const [total, rows] = await Promise.all([
-    prisma.clinicRecord.count(),
+    prisma.clinicRecord.count({ where }),
     prisma.clinicRecord.findMany({
+      where,
       orderBy: { createdAt: 'desc' },
       skip: (safePage - 1) * safeSize,
       take: safeSize,

@@ -14,7 +14,9 @@ import { ASPIRIN_MIN_LENGTH } from '@/lib/aspirin-badge-config'
 import { getAspirinConsultationLength } from '@/lib/aspirin-consultation'
 import type { ClinicPublicConsultation, ClinicPublicRecordDetail } from '@/lib/clinic-service'
 import { ReplyLengthCounter } from '@/components/ReplyLengthCounter'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ClinicIdentityBadge } from './ClinicIdentityBadge'
+import { ClinicItemMenu } from './ClinicItemMenu'
 import { ClinicReportDialog } from './ClinicReportDialog'
 import { ClinicTime } from './ClinicTime'
 
@@ -50,6 +52,8 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
   const [recordAspirinPending, setRecordAspirinPending] = useState(false)
   const [actionError, setActionError] = useState('')
   const [reportTarget, setReportTarget] = useState<{ recordId: string } | { consultationId: string } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ type: 'record' } | { type: 'consultation'; item: ClinicPublicConsultation } | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const focusId = useMemo(() => initialFocusId || '', [initialFocusId])
   const returnLinkHref = returnHref ? appendAspirinClinicListRestoreParam(returnHref) : '/clinic'
 
@@ -163,43 +167,80 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
     }
   }
 
-  async function deleteRecord() {
-    if (!(await requireLogin()) || !window.confirm('删除后，这份病历和下面的全部会诊将不再公开显示，无法恢复。\n\n确定要烧掉这份病历吗？')) return
-    const response = await fetch(`/api/clinic/${record.id}`, { method: 'DELETE' })
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { message?: string }
-      setActionError(body?.message || '病历删除失败，请稍后再试。')
-      return
+  async function performDeleteRecord() {
+    if (deleting) return
+    setDeleting(true)
+    setActionError('')
+    try {
+      const response = await fetch(`/api/clinic/${record.id}`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: record.canModerateDelete ? '管理员删除违规病历' : undefined }),
+      })
+      const body = await response.json().catch(() => null) as { ok?: boolean; message?: string }
+      if (!response.ok || !body?.ok) throw new Error(body?.message || '病历删除失败，请稍后再试。')
+      setDeleteTarget(null)
+      // Return to the clinic list (preserving the caller's page/filter state)
+      // instead of reloading the now-unavailable detail URL.
+      window.location.assign(returnLinkHref)
+    } catch (error) {
+      setDeleteTarget(null)
+      setActionError(error instanceof Error ? error.message : '病历删除失败，请稍后再试。')
+      setDeleting(false)
     }
-    window.location.assign(`/clinic/${record.id}`)
   }
 
-  async function deleteConsultation(item: ClinicPublicConsultation) {
-    // Moderators see the stricter wording: their deletion also removes the row
-    // from the effective-consultation statistics and the leaderboard, and is
-    // written to the admin audit trail.
-    const confirmation = item.canModerateDelete
-      ? '确认删除这条评论？\n\n删除后，该评论将不再显示，并从有效会诊统计及排行榜中移除。此操作会被记录。'
-      : '确定要删除这条会诊吗？有楼中楼回复时会保留删除占位。'
-    if (!(await requireLogin()) || !window.confirm(confirmation)) return
-    const response = await fetch(`/api/clinic/consultations/${item.id}`, { method: 'DELETE' })
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { message?: string }
-      setActionError(body?.message || '会诊删除失败，请稍后再试。')
+  async function performDeleteConsultation(item: ClinicPublicConsultation) {
+    if (deleting) return
+    setDeleting(true)
+    setActionError('')
+    try {
+      const response = await fetch(`/api/clinic/consultations/${item.id}`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: item.canModerateDelete ? '管理员删除违规问诊回复' : undefined }),
+      })
+      const body = await response.json().catch(() => null) as { ok?: boolean; message?: string }
+      if (!response.ok || !body?.ok) throw new Error(body?.message || '会诊删除失败，请稍后再试。')
+      // Instant local removal so the row disappears without a round-trip.
+      setRecord((current) => ({
+        ...current,
+        consultationCount: Math.max(0, current.consultationCount - (item.isDeleted ? 0 : 1)),
+        consultations: updateConsultation(current.consultations, item.id, (value) => ({
+          ...value, isDeleted: true, author: null, content: '这条会诊已被删除。', canDelete: false, canModerateDelete: false,
+        })),
+      }))
+      setDeleteTarget(null)
+      notifyAspirinBadgeProgressChanged()
+      // Re-read server state so the case counter and any dependent figure the page
+      // renders match the database (the leaderboard itself is always live-queried).
+      router.refresh()
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : '会诊删除失败，请稍后再试。')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  function askDeleteRecord() {
+    if (record.canModerateDelete) {
+      setActionError('')
+      setDeleteTarget({ type: 'record' })
       return
     }
-    // Instant local removal so the row disappears without a round-trip.
-    setRecord((current) => ({
-      ...current,
-      consultationCount: Math.max(0, current.consultationCount - (item.isDeleted ? 0 : 1)),
-      consultations: updateConsultation(current.consultations, item.id, (value) => ({
-        ...value, isDeleted: true, author: null, content: '这条会诊已被删除。', canDelete: false, canModerateDelete: false,
-      })),
-    }))
-    notifyAspirinBadgeProgressChanged()
-    // Re-read server state so the case counter and any dependent figure the page
-    // renders match the database (the leaderboard itself is always live-queried).
-    router.refresh()
+    void (async () => {
+      if (!(await requireLogin())) return
+      setActionError('')
+      setDeleteTarget({ type: 'record' })
+    })()
+  }
+
+  function askDeleteConsultation(item: ClinicPublicConsultation) {
+    void (async () => {
+      if (!(await requireLogin())) return
+      setActionError('')
+      setDeleteTarget({ type: 'consultation', item })
+    })()
   }
 
   async function openReply(item: ClinicPublicConsultation) {
@@ -232,7 +273,7 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
     <main className="clinic-page-shell clinic-detail-page">
       <div className="clinic-detail-back"><Link href={returnLinkHref} onClick={handleReturnToClinic}>← 返回候诊大厅</Link></div>
       <article className="clinic-detail-record">
-        <header className="clinic-detail-header"><div><span className="clinic-category-label">{record.categoryLabel}</span><span className="clinic-record-time"><ClinicTime value={record.createdAt} /></span></div><div className="clinic-detail-header-actions"><button type="button" className="clinic-more-button" aria-label="病历举报" onClick={() => { void openReport({ recordId: record.id }) }}>···</button>{record.canDelete ? <button type="button" className="clinic-danger-link" onClick={() => void deleteRecord()}>烧掉这份病历</button> : null}</div></header>
+        <header className="clinic-detail-header"><div><span className="clinic-category-label">{record.categoryLabel}</span><span className="clinic-record-time"><ClinicTime value={record.createdAt} /></span></div><div className="clinic-detail-header-actions"><ClinicItemMenu ariaLabel="病历更多操作" canDelete={record.canDelete} deleteLabel={record.canModerateDelete ? '删除该病例（管理员）' : '烧掉这份病历'} onReport={() => { void openReport({ recordId: record.id }) }} onDelete={askDeleteRecord} />{record.canDelete ? <button type="button" className="clinic-danger-link" onClick={askDeleteRecord}>{record.canModerateDelete ? '删除该病例' : '烧掉这份病历'}</button> : null}</div></header>
         <div className="clinic-detail-author"><ClinicIdentityBadge identity={record.author} /><span className="clinic-detail-separator">·</span><span>患者诉求：{record.needLabel}</span></div>
         <p className="clinic-detail-content">{record.content}</p>
         <footer className="clinic-detail-actions">
@@ -245,7 +286,7 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
       <section id="consultations" className="clinic-consultations-section" aria-labelledby="clinic-consultations-title">
         <header className="clinic-section-heading"><div><h2 id="clinic-consultations-title">病友会诊</h2></div><span>{record.consultationCount} 次会诊</span></header>
         {record.bestMouthpiece ? <p className="clinic-best-mouthpiece clinic-detail-best"><span>本楼最佳嘴替</span>「{record.bestMouthpiece.content}」 · {record.bestMouthpiece.mouthpieceCount} 人认同</p> : null}
-        {!record.consultations.length ? <p className="clinic-empty-consultation">暂时还没有病友会诊。</p> : <div className="clinic-consultation-list">{record.consultations.map((item) => <ClinicConsultationItem key={item.id} item={item} focusId={focusId} onAspirin={(id) => { const target = findConsultation(record.consultations, id); if (target) void toggleConsultationAspirin(target) }} onMouthpiece={(id) => { const target = findConsultation(record.consultations, id); if (target) void toggleMouthpiece(target) }} onReply={(id) => { const target = findConsultation(record.consultations, id); if (target) void openReply(target) }} onDelete={(id) => { const target = findConsultation(record.consultations, id); if (target) void deleteConsultation(target) }} onReport={(id) => { void openReport({ consultationId: id }) }} />)}</div>}
+        {!record.consultations.length ? <p className="clinic-empty-consultation">暂时还没有病友会诊。</p> : <div className="clinic-consultation-list">{record.consultations.map((item) => <ClinicConsultationItem key={item.id} item={item} focusId={focusId} onAspirin={(id) => { const target = findConsultation(record.consultations, id); if (target) void toggleConsultationAspirin(target) }} onMouthpiece={(id) => { const target = findConsultation(record.consultations, id); if (target) void toggleMouthpiece(target) }} onReply={(id) => { const target = findConsultation(record.consultations, id); if (target) void openReply(target) }} onDelete={(id) => { const target = findConsultation(record.consultations, id); if (target) askDeleteConsultation(target) }} onReport={(id) => { void openReport({ consultationId: id }) }} />)}</div>}
       </section>
 
       <section id="clinic-consultation-composer" className="clinic-composer-section">
@@ -258,6 +299,23 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
       {actionError ? <p className="clinic-inline-message" role="status">{actionError}</p> : null}
       <footer className="clinic-disclaimer">阿士匹灵门诊部是病友交流与情绪树洞，不提供专业医疗或心理诊断。如遇真实身体或心理健康问题，请及时寻求专业帮助。</footer>
       {reportTarget ? <ClinicReportDialog target={reportTarget} onClose={() => setReportTarget(null)} /> : null}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.type === 'record'
+          ? (record.canModerateDelete ? '删除该病例（管理员）' : '烧掉这份病历')
+          : (deleteTarget && deleteTarget.item.canModerateDelete ? '删除该问诊回复（管理员）' : '删除问诊回复')}
+        description={deleteTarget?.type === 'record'
+          ? '确定删除该病例吗？该病例及其关联问诊回复将不再公开展示。'
+          : '确定删除该条问诊回复吗？'}
+        confirmLabel="确认删除"
+        loading={deleting}
+        onConfirm={() => {
+          if (!deleteTarget) return
+          if (deleteTarget.type === 'record') void performDeleteRecord()
+          else void performDeleteConsultation(deleteTarget.item)
+        }}
+        onCancel={() => { if (!deleting) setDeleteTarget(null) }}
+      />
     </main>
   )
 }
@@ -265,7 +323,7 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
 function ClinicConsultationItem({ item, focusId, onAspirin, onMouthpiece, onReply, onDelete, onReport }: Readonly<{ item: ClinicPublicConsultation; focusId: string; onAspirin: (id: string) => void; onMouthpiece: (id: string) => void; onReply: (id: string) => void; onDelete: (id: string) => void; onReport: (id: string) => void }>) {
   return (
     <article className={`clinic-consultation ${item.parentId ? 'is-reply' : ''} ${item.isDeleted ? 'is-deleted' : ''} ${focusId === item.id ? 'is-focused' : ''}`} id={`clinic-consultation-${item.id}`}>
-      <header><div>{item.author ? <ClinicIdentityBadge identity={item.author} compact /> : <span className="clinic-deleted-author">已删除会诊</span>}<ClinicTime value={item.createdAt} /></div><div className="clinic-consultation-menu"><button type="button" className="clinic-more-button" aria-label="会诊更多操作" onClick={() => onReport(item.id)}>···</button>{item.canDelete ? <button type="button" className="clinic-danger-link" onClick={() => onDelete(item.id)} aria-label={item.canModerateDelete ? '删除评论（管理员）' : '删除我的会诊'}>{item.canModerateDelete ? '删除评论' : '删除'}</button> : null}</div></header>
+      <header><div>{item.author ? <ClinicIdentityBadge identity={item.author} compact /> : <span className="clinic-deleted-author">已删除会诊</span>}<ClinicTime value={item.createdAt} /></div><div className="clinic-consultation-menu"><ClinicItemMenu ariaLabel="会诊更多操作" canDelete={item.canDelete} deleteLabel={item.canModerateDelete ? '删除该问诊回复（管理员）' : '删除我的会诊'} onReport={() => onReport(item.id)} onDelete={() => onDelete(item.id)} />{item.canDelete ? <button type="button" className="clinic-danger-link" onClick={() => onDelete(item.id)} aria-label={item.canModerateDelete ? '删除评论（管理员）' : '删除我的会诊'}>{item.canModerateDelete ? '删除评论' : '删除'}</button> : null}</div></header>
       {item.replyToName ? <p className="clinic-consultation-target">回复 @{item.replyToName}</p> : null}
       <p className="clinic-consultation-content">{item.content}</p>
       {!item.isDeleted ? <footer className="clinic-consultation-actions"><button type="button" className={`clinic-action-button ${item.viewerHasAspirin ? 'is-active' : ''}`} onClick={() => onAspirin(item.id)} aria-label={item.viewerHasAspirin ? '取消会诊阿士匹灵' : '给会诊一颗阿士匹灵'}><UiIcon name="pill" /><span>阿士匹灵</span><b>{item.aspirinCount}</b></button><button type="button" className={`clinic-action-button clinic-mouthpiece-button ${item.viewerHasMouthpiece ? 'is-active' : ''}`} onClick={() => onMouthpiece(item.id)} aria-label={item.viewerHasMouthpiece ? '取消嘴替' : '你是我的嘴替'}>🗣️ <span>{item.viewerHasMouthpiece ? '已标记嘴替' : '你是我的嘴替'}</span><b>{item.mouthpieceCount}</b></button><button type="button" className="clinic-action-button" onClick={() => onReply(item.id)}>回复</button></footer> : null}
