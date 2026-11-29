@@ -21,7 +21,14 @@
 .coin{width:.8em;height:.8em;flex:none}
 .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .filters select,.filters input{background:transparent;color:#171717;border:1px solid #9b7c52;padding:5px;max-width:100%;min-width:0;color-scheme:light}
-.modal{box-sizing:border-box;width:min(420px,calc(100% - 32px));max-height:calc(100dvh - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom));margin:auto;padding:0;background:#f1e7d5;color:#171717;border:1px solid #9b7c52}
+.modal{box-sizing:border-box;width:min(420px,calc(100% - 32px));max-height:calc(100vh - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom));max-height:calc(100dvh - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom));margin:auto;padding:0;background:#f1e7d5;color:#171717;border:1px solid #9b7c52}
+/* 旧版 WebKit 没有 HTMLDialogElement：<dialog> 是未知元素，没有 UA 的
+   :not([open]) 隐藏与 top-layer 定位。data-dialog-fallback 由 lib/utils/dialog
+   写入，这里用固定覆盖层复刻原生弹窗，避免结果展示阶段崩溃或背景穿透。 */
+.modal:not([open]){display:none}
+.modal[data-dialog-fallback='true']{position:fixed;inset:0;z-index:130;display:flex;width:100%;max-width:none;max-height:100vh;margin:0;padding:12px;background:transparent;border:0;box-shadow:none;align-items:center;justify-content:center}
+.modal[data-dialog-fallback='true']::before{content:'';position:fixed;inset:0;z-index:-1;background:#171717a8}
+.modal[data-dialog-fallback='true'] .modalBody{width:min(420px,calc(100% - 32px));max-height:calc(100vh - 24px);overflow:auto;border:1px solid #9b7c52}
 /* 黑夜主题会给所有 dialog 元素重新上色（白色文字 + 深色底），而结果弹窗是米色纸面：
    把纸面配色放到不会被该全局规则命中的 .modalBody 上，并显式声明每类文字颜色。 */
 .modalBody{background:#f1e7d5;color:#171717}
@@ -130,7 +137,8 @@
 /* 关闭态必须先于布局声明：作者样式里的 display 会覆盖浏览器对
    dialog:not([open]) 的 display:none，未点击入口时整块内容会留在页面流里。 */
 .itemBox:not([open]){display:none}
-.itemBox{box-sizing:border-box;width:min(680px,calc(100vw - 16px));max-height:85dvh;padding:0;border:1px solid #9b7952;border-radius:14px;background:var(--background,#f9f4ec);color:var(--foreground,#171717);overflow:hidden}
+.itemBox{box-sizing:border-box;width:min(680px,calc(100vw - 16px));max-height:85vh;max-height:85dvh;padding:0;border:1px solid #9b7952;border-radius:14px;background:var(--background,#f9f4ec);color:var(--foreground,#171717);overflow:hidden}
+.itemBox[data-dialog-fallback='true']{position:fixed;inset:0;z-index:120;margin:auto;box-shadow:0 0 0 100vmax #16120cb3}
 /* 分栏布局只在真正打开时生效，关闭态不可能再继承 flex 显示。 */
 .itemBox[open]{display:flex;flex-direction:column}
 .itemBox::backdrop{background:#16120cb3}

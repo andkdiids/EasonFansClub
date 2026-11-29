@@ -108,8 +108,9 @@ test('the skip button is portalled above all layers, fixed top-right, and ≥44�
   // Portal to <body> so no transform stacking context or native dialog top layer
   // can trap the button; dialog is explicitly closed before animate mounts.
   assert.match(tsx, /createPortal\(tree, document\.body\)/, '动画层必须 Portal 到 body')
-  assert.match(client, /dialog\.current\?\.close\(\)[\s\S]{0,80}setStep\('animate'\)/,
-    '挂载动画前必须关闭原生 dialog，避免 top layer 遮挡')
+  // 旧 WebKit 没有 dialog.close，统一走安全关闭工具；语义仍是动画挂载前关闭弹窗。
+  assert.match(client, /closeDialogSafely\(dialog\.current\)[\s\S]{0,80}setStep\('animate'\)/,
+    '挂载动画前必须安全关闭 dialog，避免 top layer 遮挡')
   const skip = /\.skip \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
   assert.match(skip, /position: fixed/, '跳过按钮必须脱离信封、固定在遮罩层')
   assert.match(skip, /top: calc\(10px \+ env\(safe-area-inset-top, 0px\)\)/, '必须考虑顶部安全区')
