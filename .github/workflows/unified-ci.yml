@@ -97,6 +97,8 @@ jobs:
         run: pnpm exec prisma generate
       - name: TypeScript check
         shell: bash
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           set -euo pipefail
           pnpm exec tsc --noEmit

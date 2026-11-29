@@ -99,7 +99,7 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
     '.github/workflows/android-release-infra-ci.yml',
     '.github/workflows/production-server-rc-v3.yml', // remove the manual backup attestation gate; deployment and migration guards remain covered by deploy-policy tests
     '.github/workflows/recording-sessions-v2-mysql.yml', // expanded for the RC14 isolated Worker fencing integration suite
-    '.github/workflows/unified-ci.yml', // exact Node heap override for the RC14 Next.js build OOM
+    '.github/workflows/unified-ci.yml', // exact Node heap overrides for build and typecheck OOMs
     '.github/workflows/publish-android-rc11.yml', // separately guarded below and by Android release tests
     '.github/workflows/configure-android-version.yml', // separately guarded below and by Android release tests
   ])
@@ -111,9 +111,12 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
   const expectedUnifiedCi = mainUnifiedCi.replace(
     '      - name: Next.js production build\n        shell: bash\n        run: |\n',
     '      - name: Next.js production build\n        shell: bash\n        env:\n          NODE_OPTIONS: --max-old-space-size=4096\n        run: |\n',
+  ).replace(
+    '      - name: TypeScript check\n        shell: bash\n        run: |\n',
+    '      - name: TypeScript check\n        shell: bash\n        env:\n          NODE_OPTIONS: --max-old-space-size=4096\n        run: |\n',
   )
   assert.notEqual(expectedUnifiedCi, mainUnifiedCi, 'the main build step must match the reviewed insertion point')
-  assert.equal(source('.github/workflows/unified-ci.yml'), expectedUnifiedCi, 'only the reviewed build heap override may change unified release CI')
+  assert.equal(source('.github/workflows/unified-ci.yml'), expectedUnifiedCi, 'only the reviewed build and typecheck heap overrides may change unified release CI')
   const nextConfig = source('next.config.ts')
   const experimentalConfig = nextConfig.match(/experimental:\s*\{([\s\S]*?)\n\s*\},/)
   assert.ok(experimentalConfig, 'Next.js experimental build configuration exists')
