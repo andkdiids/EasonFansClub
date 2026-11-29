@@ -18,18 +18,21 @@ import { formatUid } from '@/lib/uid'
 // getRandomValues 的 RFC 9562 v4 实现，两者都不可用时抛 UUIDGenerationError，
 // 由调用方在扣费/扣次数/消耗道具之前安全终止。
 import { createUUID } from '@/lib/utils/uuid'
+import { closeDialogSafely, isDialogOpen, openDialogSafely } from '@/lib/utils/dialog'
+import { detectCryptoPath, recordShunDiag } from '@/lib/shun-diagnostics'
+import {
+  clearSettledResult, formatShunTime, normalizeShunRecords, normalizeShunResult,
+  readSettledResult, saveSettledResult, type NormalizedRound, type ShunPerson,
+} from '@/lib/shun-result'
+import { ShunLocalBoundary } from '@/components/shun-master/ShunLocalBoundary'
 import { ShunItemBox, type GiftDelivery, type ShunBoxData } from './ShunItemBox'
 import styles from './shun.module.css'
 
 const MESSAGE_MAX = 60
 
-type Person = { uid: number; nickname: string; avatarUrl: string | null }
-type Round = { id: string; amount: number; recovered: number; result: 'SUCCESS' | 'FAILED' | null
-  createdAt: string; goldenUntil: string; person: Person | null; canCapture: boolean; hasLetter?: boolean
-  /** Platform bonus granted on a successful capture (0 when the roll lost). */
-  bonusAwarded?: number
-  /** Capturer side: this capture already carries a delivered counter note. */
-  hasCaptureLetter?: boolean; itemOutcomes?: { code: string; amount: number }[]; usedItems?: { code: string; name: string }[] }
+type Person = ShunPerson
+/** 所有渲染用的回合数据必须先经过 normalizeShunResult 收敛。 */
+type Round = NormalizedRound
 type OpenHours = { openHoursEnabled: boolean; openTime: string; closeTime: string; label: string; open: boolean; nextOpenAt: string | null }
 type Status = { enabled: boolean; optedOut: boolean; balance: number; remaining: number; received: number; attempts: number; victimCap: number; goldenMinutes: number
   targetFriendVictimCap?: number; totalVictimCap?: number
@@ -184,8 +187,14 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     if (focusedRecord && side === initialSide) query.set('record', focusedRecord)
     try {
       const next = await api<Records>('records?' + query)
-      if (version === sequence.current) setList((previous) => !cursor ? next : {
-        ...next, records: [...(previous?.records || []), ...next.records],
+      // 记录里任何一条字段异常都不应在 rows.map 渲染阶段把页面带进全局错误页。
+      const safe: Records = {
+        ...next,
+        records: normalizeShunRecords(next?.records),
+        focused: next?.focused ? normalizeShunResult(next.focused) : null,
+      }
+      if (version === sequence.current) setList((previous) => !cursor ? safe : {
+        ...safe, records: [...(previous?.records || []), ...safe.records],
       })
     } catch (error) {
       if (version === sequence.current) setRecordError(error instanceof Error ? error.message : '记录加载失败。')
@@ -283,12 +292,66 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       document.removeEventListener('visibilitychange', resync)
     }
   }, [status, loadStatus])
+  // P0 修复：<dialog>.showModal 在 iOS < 15.4 的 WebKit 中不存在。旧代码在
+  // 此 effect 里无条件调用它，且只在 setResult（服务端已确认顺取成功）后
+  // 首次执行 —— 异常从 effect 冒泡到 app/error.tsx，表现为「顺取成功却
+  // 整页崩溃」。统一走特性检测工具，不支持时以 CSS 降级为固定覆盖层。
   useEffect(() => {
     const modal = dialog.current
     const visible = !!result && step !== 'animate'
-    if (visible && modal && !modal.open) modal.showModal()
-    if (!visible && modal?.open) modal.close()
+    if (visible && !isDialogOpen(modal)) {
+      const native = openDialogSafely(modal)
+      recordShunDiag(native ? 'dialog-native' : 'dialog-fallback', {
+        requestId: result?.id,
+        dialogMode: native ? 'native' : 'fallback',
+      })
+    } else if (!visible && isDialogOpen(modal)) {
+      closeDialogSafely(modal)
+    }
   }, [result, step])
+
+  // 阶段化诊断：未捕获异常 / Promise rejection / 局部边界错误都进入受控环，
+  // 只记录错误类型与堆栈摘要，不记录用户身份或请求内容。
+  useEffect(() => {
+    const onError = (event: ErrorEvent) => {
+      if (!event.error) return
+      recordShunDiag('unhandled-error', {
+        errorName: event.error?.name, errorStack: event.error?.stack, boundary: 'window',
+      })
+    }
+    const onRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason
+      recordShunDiag('unhandled-rejection', {
+        errorName: reason instanceof Error ? reason.name : 'PromiseRejection',
+        errorStack: reason instanceof Error ? reason.stack : undefined,
+        boundary: 'window',
+      })
+    }
+    const onBoundary = (event: Event) => {
+      const detail = (event as CustomEvent<{ label?: string; name?: string; stack?: string }>).detail
+      recordShunDiag('render-error', {
+        errorName: detail?.name, errorStack: detail?.stack, boundary: detail?.label,
+      })
+    }
+    window.addEventListener('error', onError)
+    window.addEventListener('unhandledrejection', onRejection)
+    window.addEventListener('ecfc-shun-boundary-error', onBoundary)
+    return () => {
+      window.removeEventListener('error', onError)
+      window.removeEventListener('unhandledrejection', onRejection)
+      window.removeEventListener('ecfc-shun-boundary-error', onBoundary)
+    }
+  }, [])
+
+  // 服务端已成功但客户端在展示阶段中断：刷新后恢复权威结果提示，绝不重新发起顺取。
+  useEffect(() => {
+    const settled = readSettledResult(sessionUserId)
+    if (!settled) return
+    clearSettledResult()
+    recordShunDiag('recovery', { requestId: settled.id, transactionConfirmed: true })
+    setNotice(`上次顺取已完成，已获得 ${settled.amount} 挂号费。`)
+  }, [sessionUserId])
+
   // Scrolls the first candidate target that exists, so a click that closes an
   // overlay always ends on something the user can see and act on.
   useEffect(() => {
@@ -513,22 +576,45 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       // committed settlement is never repeated with a fresh random draw.
       slowNotice.current = window.setTimeout(() => setNotice('还在寻找幸运的 EF，请稍候…'), 3000)
       slowNotice2.current = window.setTimeout(() => setNotice('正在确认顺取结果，请勿重复操作。'), 10000)
+      const idempotencyId = requestId.current
+      recordShunDiag('request', { requestId: idempotencyId, cryptoPath: detectCryptoPath() })
       try {
-        const round = await api<Round>('attempt', {
-          requestId: requestId.current,
+        const raw = await api<unknown>('attempt', {
+          requestId: idempotencyId,
           friendId: targetRequest.current,
           items: attemptItems.current ?? [],
         })
+        // 服务端事务已经提交：从这里起任何展示层异常都不得回滚、重试或伪装成失败。
+        recordShunDiag('response', { requestId: idempotencyId, statusHttp: 200 })
         requestId.current = null
         attemptItems.current = undefined
         savePending('attempt')
-        setMessage('')
-        setNotice('')
-        setStep('result')
-        setResult(round)
+        recordShunDiag('transaction-confirmed', { requestId: idempotencyId, transactionConfirmed: true })
+
+        const round = normalizeShunResult(raw)
+        if (round) {
+          // 先持久化权威结果，再触发任何 React 渲染；展示阶段崩溃后刷新仍可恢复。
+          saveSettledResult(round, sessionUserId)
+          recordShunDiag('settled-saved', {
+            requestId: idempotencyId, balanceUpdated: true, attemptsUpdated: true,
+            inventoryUpdated: true, transactionConfirmed: true,
+          })
+          setMessage('')
+          setNotice('')
+          setStep('result')
+          setResult(round)
+          recordShunDiag('display', { requestId: idempotencyId, transactionConfirmed: true })
+        } else {
+          // 响应结构异常：不把已成功的操作显示为失败，给出静态中文提示。
+          recordShunDiag('normalize-failed', { requestId: idempotencyId, transactionConfirmed: true })
+          setResult(undefined)
+          setNotice('顺取已完成，请刷新页面查看最新挂号费与次数。')
+        }
         setBusy('')
-        // Result first: history/inventory refresh is off the critical path.
+        // 余额/次数/道具库存更新与记录刷新都在关键结果之后，失败只影响次要区域。
         void Promise.all([loadStatus(), loadItems(), loadRecords()])
+          .then(() => recordShunDiag('records-refresh', { requestId: idempotencyId, recordsRefreshed: true }))
+          .catch(() => recordShunDiag('records-refresh', { requestId: idempotencyId, recordsRefreshed: false }))
       } catch (error) {
         if (isRejectedRequest(error)) {
           requestId.current = null
@@ -585,11 +671,11 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     try {
       const outcome = await api<{ status: string }>(`round/${round.id}/letter`, { message: content })
       if (outcome.status !== 'SENT_LETTER') throw new RequestError('本次通知已发送，无法再补充匿名留言。', 'ALREADY_NOTIFIED')
-      // Close the native dialog now, not in the later effect: <dialog>.showModal()
-      // enters the browser top layer, which would sit above the portalled skip
-      // button for a frame. Closing here guarantees the button is clickable from
-      // the first animation frame.
-      dialog.current?.close()
+      // Close the native dialog now, not in the later effect: the browser
+      // top layer would otherwise sit above the portalled skip button.
+      // Closing here guarantees the skip button is clickable from the first
+      // animation frame.
+      closeDialogSafely(dialog.current)
       setStep('animate')
       await Promise.all([loadStatus(), loadRecords()])
     } catch (error) {
@@ -942,6 +1028,8 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           </div>
         </details>
       </section>
+      <ShunLocalBoundary label="records" resetKey={`${side}:${range}:${dateKey}:${list?.records.length ?? 0}`}
+        fallback={<section className={styles.panel} aria-label="历史记录"><p>记录暂时无法显示，其他功能不受影响。</p></section>}>
       {status && <section className={styles.panel} aria-label="历史记录" id="shun-records" tabIndex={-1}>
         <div className={styles.tabs} aria-label="记录类别">
           <button aria-pressed={side === 'out'} onClick={() => { setSide('out'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>我顺了谁</button>
@@ -956,7 +1044,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         </div>
         {rows.map((row) => <article className={styles.record} key={row.id} id={`shun-record-${row.id}`} tabIndex={-1}>
           <PersonLabel person={row.person} link />
-          <p>{myTime.format(new Date(row.createdAt))} · {side === 'in' ? '−' : '+'}{row.amount} 挂号费</p>
+          <p>{formatShunTime(myTime, row.createdAt)} · {side === 'in' ? '−' : '+'}{row.amount} 挂号费</p>
           {row.result && <p>{row.result === 'SUCCESS' ? `已追回 ${row.recovered} 挂号费` : '抓捕失败 · 未追回'}</p>}
           {side === 'in' && row.hasLetter && (
             // Re-read entry: the letter is fetched again from the recipient-only
@@ -985,9 +1073,16 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {list && !rows.length && !loading && <p>还没有记录。</p>}
         {list?.nextCursor && <button disabled={loading} onClick={() => void loadRecords(list.nextCursor!, list.windowAt)}>加载更多</button>}
       </section>}
+      </ShunLocalBoundary>
     </div>
     <dialog ref={dialog} className={styles.modal} aria-labelledby="shun-result-title"
       onCancel={(event) => { event.preventDefault(); closeResult() }}>
+      <ShunLocalBoundary label="result" resetKey={result?.id}
+        fallback={<div className={styles.modalBody}>
+          <h2 id="shun-result-title">顺取已完成</h2>
+          <p>已获得 {result?.amount ?? 0} 挂号费</p>
+          <button type="button" onClick={() => { setResult(undefined); setStep('result') }}>关闭</button>
+        </div>}>
       {result && <div className={styles.modalBody}>
         {step === 'delivered' || step === 'expired' ? <>
           <h2 id="shun-result-title">{step === 'delivered' ? '匿名留言已送达！' : '本次通知已发送'}</h2>
@@ -1031,6 +1126,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           </>}
         </>}
       </div>}
+      </ShunLocalBoundary>
     </dialog>
     {/* V4.2.4 顺取前道具选择：多层弹窗均不消耗道具与次数。 */}
     {pickOpen && <div className={styles.optOutOverlay} role="dialog" aria-modal="true" aria-labelledby="shun-pick-title">

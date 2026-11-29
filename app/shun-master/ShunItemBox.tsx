@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publicImageUrl } from '@/lib/images'
+import { closeDialogSafely, isDialogOpen, openDialogSafely } from '@/lib/utils/dialog'
 import styles from './shun.module.css'
 
 const icons: Record<string, string> = {
@@ -125,8 +126,10 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
   const receiverAvatar = publicImageUrl(delivery?.receiver?.avatarUrl)
 
   useEffect(() => {
-    if (open && !dialog.current?.open) dialog.current?.showModal()
-    if (!open && dialog.current?.open) dialog.current.close()
+    // 旧版 iOS WebKit 没有 showModal/close，直接调用会把百宝箱打开动作
+    // 变成未捕获异常；统一走特性检测与 CSS 降级路径。
+    if (open && !isDialogOpen(dialog.current)) openDialogSafely(dialog.current)
+    if (!open && isDialogOpen(dialog.current)) closeDialogSafely(dialog.current)
   }, [open])
 
   // 弹窗打开时冻结背景滚动：H5 与微信内置浏览器都不会跟着滚。
