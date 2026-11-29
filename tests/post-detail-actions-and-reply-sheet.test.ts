@@ -12,26 +12,27 @@ const css = read('app/globals.css')
 const uploader = read('components/ContentImageUploader.tsx')
 const rewards = read('lib/community-rewards.ts')
 
-test('帖子详情把管理员和作者操作接入移动端菜单，并保留现有权限边界', () => {
-  assert.match(detail, /PostManagementMenu/)
-  assert.match(detail, /postActions=\{canManagePost \|\| canDeletePost/)
-  assert.match(detail, /canManage=\{canManagePost\}/)
-  assert.match(detail, /canDelete=\{canDeletePost\}/)
-  assert.match(topbar, /postActions\?: ReactNode/)
+test('帖子详情把管理员和作者操作接入作者栏纸飞机菜单，并保留现有权限边界', () => {
+  // 菜单实现收敛在顶栏组件内，页面只传权限结果。
+  assert.doesNotMatch(detail, /PostManagementMenu/)
+  assert.match(topbar, /import \{ PostManagementMenu \} from '@\/components\/PostActions'/)
+  assert.match(detail, /management=\{canManagePost \|\| canDeletePost \|\| canEditPost \? \{/)
+  assert.match(detail, /canManage: canManagePost/)
+  assert.match(detail, /canDelete: canDeletePost/)
+  assert.match(detail, /canEdit: canEditPost/)
+  assert.match(topbar, /canManage=\{management\?\.canManage \?\? false\}/)
+  assert.match(topbar, /trigger="paper-plane"/)
   assert.match(actions, /method: 'PATCH'/)
   assert.match(actions, /`\/api\/posts\/\$\{postId\}`/)
   assert.match(actions, /confirmDelete/)
   assert.match(actions, /router\.replace\(redirectTo\)/)
 })
 
-test('帖子详情移动顶栏只保留导航和操作，正文作者区没有额外占位间距', () => {
-  const topbarUsageStart = detail.indexOf('<ForumDiscoveryDetailTopbar')
-  const topbarUsageEnd = detail.indexOf('<div className="forum-discovery-detail-legacy-back">', topbarUsageStart)
-  const topbarUsage = detail.slice(topbarUsageStart, topbarUsageEnd)
-  assert.doesNotMatch(topbarUsage, /author(Name|Avatar|Uid|Badges|Badge)=/)
-  assert.match(topbar, /forum-discovery-detail-actions/)
-  assert.doesNotMatch(topbar, /UserDisplayName|forum-discovery-detail-author|forum-discovery-detail-avatar/)
-  assert.match(detail, /<UserDisplayName name=\{authorName\} uid=\{post\.User\.uid\} badges=\{equippedBadgeMap\.get\(post\.User\.id\) \|\| \[\]\}/)
+test('帖子详情顶栏承担作者身份，正文不再有作者行与占位间距', () => {
+  assert.match(topbar, /post-detail-author-identity/)
+  assert.match(detail, /author=\{authorIdentity\}/)
+  assert.doesNotMatch(detail, /forum-discovery-detail-legacy-back/)
+  assert.doesNotMatch(detail, /forum-discovery-detail-actions/)
   assert.match(css, /body:has\(\.forum-discovery-detail-shell\) \.forum-discovery-detail-shell\.site-page-main > \.post-detail-article \{ margin-top:0; \}/)
 })
 

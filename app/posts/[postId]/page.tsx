@@ -2,8 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Prisma } from '@prisma/client'
 import type { Metadata } from 'next'
-import { AdminPostActions, DeletePostButton, FavoriteButton, LikeButton, PostManagementMenu } from '@/components/PostActions'
-import { BackButton } from '@/components/BackButton'
+import { AdminPostActions, DeletePostButton, FavoriteButton, LikeButton } from '@/components/PostActions'
 import { CommentSectionBoundary } from '@/components/CommentSectionBoundary'
 import { RichPostContent, type PostMusicReferenceDisplay } from '@/components/posts/RichPostContent'
 import { PostMediaCarousel } from '@/components/PostMediaCarousel'
@@ -21,7 +20,6 @@ import { IpRegionLabel } from '@/components/IpRegionLabel'
 import { ForumDiscoveryActionBar } from '@/components/ForumDiscoveryActionBar'
 import { ForumDiscoveryDetailController } from '@/components/ForumDiscoveryDetailController'
 import { ForumDiscoveryDetailTopbar } from '@/components/ForumDiscoveryDetailTopbar'
-import { ShareButton } from '@/components/share/ShareButton'
 import { getCurrentUser } from '@/lib/auth'
 import { hasAdminPermission, isAdminUser } from '@/lib/admin-permissions'
 import { getForumBoardDisplayName } from '@/lib/boards'
@@ -1294,9 +1292,50 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
     .slice(0, 3)
     .map((reply) => reply.id)
 
+  // The author moved to the top bar; level is intentionally not rendered there.
+  const authorProfileHref = isArchivedAuthor ? null : `/user/${formatUid(post.User.uid)}`
+  const authorBadges = equippedBadgeMap.get(post.User.id) || []
+  const authorAvatarNode = authorAvatar
+    ? <img src={authorAvatar} alt={authorName} className="post-detail-author-avatar-image" />
+    : <span aria-hidden="true">{isArchivedAuthor ? 'E' : (authorName || formatUid(post.User.uid)).slice(0, 1)}</span>
+  const authorIdentity = (
+    <>
+      {authorProfileHref ? (
+        <Link href={authorProfileHref} className="post-detail-author-avatar" aria-label={`查看 ${authorName} 的主页`}>{authorAvatarNode}</Link>
+      ) : (
+        <span className="post-detail-author-avatar">{authorAvatarNode}</span>
+      )}
+      <UserDisplayName
+        name={authorName}
+        uid={post.User.uid}
+        href={authorProfileHref || undefined}
+        badges={authorBadges}
+        badge={authorBadges[0] || null}
+        compact
+        className="post-detail-author-name"
+      />
+    </>
+  )
+
   return (
     <ForumDiscoveryDetailController hasReplyTarget={Boolean(focusId)}>
       <>
+      <ForumDiscoveryDetailTopbar
+        backHref={returnTo || undefined}
+        fallbackHref={detailFallbackHref}
+        author={authorIdentity}
+        share={canInteractWithPost ? { title: shareTitle, text: shareText, data: shareCardData } : null}
+        management={canManagePost || canDeletePost || canEditPost ? {
+          postId: post.id,
+          isPinned: post.isPinned,
+          isFeatured: post.isFeatured,
+          canManage: canManagePost,
+          canDelete: canDeletePost,
+          canEdit: canEditPost,
+          returnTo,
+          redirectTo: '/forum',
+        } : null}
+      />
       <main className="forum-discovery-detail-shell site-page-main flat-page mx-auto max-w-7xl space-y-6 px-5 py-8">
         {user ? <MarkModerationReadOnMount /> : null}
         {viewerIsAuthor && post.moderationStatus === 'PENDING' ? (
@@ -1318,72 +1357,8 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
             审核未通过{post.rejectionReason ? `：${post.rejectionReason}` : '，请修改后重新提交。'}
           </div>
         ) : null}
-        <ForumDiscoveryDetailTopbar
-          backHref={returnTo || undefined}
-          fallbackHref={detailFallbackHref}
-          shareTitle={shareTitle}
-          shareText={shareText}
-          shareCardData={shareCardData}
-          canShare={canInteractWithPost}
-          postActions={canManagePost || canDeletePost || canEditPost ? (
-            <PostManagementMenu
-              postId={post.id}
-              initialIsPinned={post.isPinned}
-              initialIsFeatured={post.isFeatured}
-              canManage={canManagePost}
-              canDelete={canDeletePost}
-              canEdit={canEditPost}
-              returnTo={returnTo}
-              redirectTo="/forum"
-            />
-          ) : null}
-        />
-        <div className="forum-discovery-detail-legacy-back"><BackButton fallbackHref={detailFallbackHref} targetHref={returnTo || undefined} replaceTarget /></div>
         <article className="post-detail-article border border-sky-100 bg-white/85 p-7">
-          <div className="post-detail-card-header mb-4 flex items-start justify-between gap-4">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {post.isPinned ? <span className="rounded bg-red-50 px-2 py-1 text-xs font-black text-red-600">置顶</span> : null}
-              {post.isFeatured ? <span className="rounded bg-amber-50 px-2 py-1 text-xs font-black text-amber-700">精华</span> : null}
-              {post.Board ? (
-                <Link href={`/boards/${post.Board.slug}`} className="rounded bg-sky-50 px-2 py-1 text-xs font-black text-brand-700">
-                  {getForumBoardDisplayName(post.Board)}
-                </Link>
-              ) : (
-                <span className="rounded bg-sky-50 px-2 py-1 text-xs font-black text-brand-700">E院广场</span>
-              )}
-            </div>
-            <div className="post-detail-desktop-share">
-              {canInteractWithPost ? <ShareButton
-                data={shareCardData}
-                linkTitle={shareTitle}
-                linkText={shareText}
-                triggerClassName="forum-discovery-detail-share shrink-0 whitespace-nowrap"
-                messageClassName="forum-discovery-share-message"
-                ariaLabel="分享帖子"
-              /> : null}
-            </div>
-          </div>
-          <h1 className="text-4xl font-black leading-tight text-brand-950">{publicPostTitle}</h1>
-          <div className="mt-5 flex flex-wrap items-center gap-4 text-sm font-bold text-slate-500">
-            {isArchivedAuthor ? (
-              <span className="flex items-center gap-2 text-brand-950">
-                <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-slate-900 text-white">E</span>
-                <span>{authorName}</span>
-              </span>
-            ) : (
-              <Link href={`/user/${formatUid(post.User.uid)}`} className="flex items-center gap-2 text-brand-950">
-                <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
-                  {authorAvatar ? <img src={authorAvatar} alt={authorName} className="h-full w-full object-cover" /> : formatUid(post.User.uid).slice(0, 1)}
-                </span>
-                <span><UserDisplayName name={authorName} uid={post.User.uid} badges={equippedBadgeMap.get(post.User.id) || []} badge={equippedBadgeMap.get(post.User.id)?.[0] || null} compact /> · Lv.{post.User.level}</span>
-              </Link>
-            )}
-            <span>{formatDate(post.createdAt)}</span>
-            <IpRegionLabel ipRegion={post.ipRegion} />
-            {canInteractWithPost ? <PostViewCounter postId={post.id} initialCount={post.viewCount} /> : null}
-            <span>回复 {post.replyCount}</span>
-            {post.expiresAt && !isPostExpired(post.expiresAt) ? <span className="text-amber-700">限时 · {formatPostExpiry(post.expiresAt)}</span> : null}
-          </div>
+          {publicPostTitle ? <h1 className="post-detail-title text-4xl font-black leading-tight text-brand-950">{publicPostTitle}</h1> : null}
           {post.PostTopic.length ? <nav aria-label="帖子话题" className="mt-4 flex flex-wrap gap-3 text-sm font-black">{post.PostTopic.map((topic) => <Link key={topic.id} href={`/topics/${encodeURIComponent(topic.id)}`} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>)}</nav> : null}
           {topicActivity ? <section aria-label="话题活动信息" className="mt-6 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]">
             {topicActivityCoverUrl ? <img src={publicImageVariantUrl(topicActivityCoverUrl, 'large') || topicActivityCoverUrl} alt={`${topicActivity.title}活动封面`} className="mx-auto h-auto max-h-[min(75vh,640px)] w-auto max-w-full object-contain" /> : null}
@@ -1394,6 +1369,22 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
               <p className="text-sm text-[var(--foreground-muted)]">活动奖励：{[topicActivity.rewardPoints ? `${topicActivity.rewardPoints} 挂号费` : null, Array.isArray(topicActivity.rewardBadgeIds) && topicActivity.rewardBadgeIds.length ? `${topicActivity.rewardBadgeIds.length} 枚指定勋章` : null].filter(Boolean).join('、') || '按活动说明为准'}{topicActivity.rewardGrantMode === 'SCHEDULED' ? ` · 统一发放${topicActivity.rewardGrantAt ? `：${formatDate(topicActivity.rewardGrantAt)}` : ''}` : ' · 审核通过后发放'}</p>
             </div>
           </section> : null}
+          {displayMedia.length ? (
+            <PostMediaCarousel
+              items={displayMedia.map((item) => ({
+                id: item.id,
+                url: item.coverUrl,
+                mediaType: item.mediaType,
+                videoUrl: item.videoUrl,
+                // The box ratio comes from the still cover's own pixel size.
+                width: item.width,
+                height: item.height,
+                broken: isSupabaseStorageUrl(item.coverUrl),
+              }))}
+              autoPlayLivePhoto
+              showPlaybackDiagnostics={isAdminUser(user)}
+            />
+          ) : null}
           <RichPostContent
             richContent={renderedRichContent}
             fallbackContent={publicPostContentSource}
@@ -1409,19 +1400,13 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
         <img src={publicImageVariantUrl(post.sticker.url, 'thumb-md') || post.sticker.url} alt={publicModerationText(post.sticker.name, post.sticker.moderationStatus) || '表情'} className="h-auto max-h-72 w-auto max-w-full rounded-xl bg-white object-contain" loading="lazy" />
             </div>
           ) : null}
-          {displayMedia.length ? (
-            <PostMediaCarousel
-              items={displayMedia.map((item) => ({
-                id: item.id,
-                url: item.coverUrl,
-                mediaType: item.mediaType,
-                videoUrl: item.videoUrl,
-                broken: isSupabaseStorageUrl(item.coverUrl),
-              }))}
-              autoPlayLivePhoto
-              showPlaybackDiagnostics={isAdminUser(user)}
-            />
-          ) : null}
+          <div className="post-detail-meta">
+            <span className="post-detail-meta-time">{formatDate(post.createdAt)}</span>
+            {post.expiresAt && !isPostExpired(post.expiresAt) ? <span className="post-detail-meta-expiry">限时 · {formatPostExpiry(post.expiresAt)}</span> : null}
+            {/* Counting still happens; only the top-of-page total is hidden. */}
+            {canInteractWithPost ? <PostViewCounter postId={post.id} initialCount={post.viewCount} showCount={false} /> : null}
+            <IpRegionLabel ipRegion={post.ipRegion} className="post-detail-meta-ip" />
+          </div>
           <div className="post-detail-legacy-actions mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-sky-100 pt-5">
             <div className="flex flex-wrap gap-2">
               {canInteractWithPost ? <>
@@ -1489,6 +1474,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
             topicPlatformTabs={topicActivityCommentTabs}
             topicCommentTab={topicDiscussionFilter ? 'DISCUSSION' : topicPlatformFilter ? 'PLATFORM' : 'ALL'}
             topicPlatformFilter={topicPlatformFilter || undefined}
+            hideMobileComposer
           />
         </CommentSectionBoundary>
       </main>

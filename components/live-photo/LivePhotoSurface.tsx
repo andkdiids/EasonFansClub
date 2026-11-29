@@ -20,6 +20,7 @@ import {
   detectLivePhotoEnvironment,
   formatLivePhotoDiagnostics,
 } from '@/lib/live-photo-diagnostics'
+import { sameMediaAspect, type MediaSize } from '@/lib/media-aspect'
 
 /** Only one live photo may play and make sound anywhere on the page. */
 let activePlayback: { token: number; stop: () => void } | null = null
@@ -35,6 +36,8 @@ export type LivePhotoPlaybackController = Readonly<{
   playing: boolean
   busy: boolean
   muted: boolean
+  /** Decoded size of the first real frame, once one exists. */
+  frameSize: MediaSize | null
   setMuted: (updater: boolean | ((current: boolean) => boolean)) => void
   play: (options?: LivePhotoPlaybackOptions) => boolean
   stop: () => void
@@ -63,6 +66,7 @@ export function useLivePhotoPlayback(
   const { mediaId = 'live-photo' } = options
   const [state, setState] = useState<LivePhotoState>('idle')
   const [muted, setMutedState] = useState(true)
+  const [frameSize, setFrameSize] = useState<MediaSize | null>(null)
   const stateRef = useRef<LivePhotoState>('idle')
   const mutedRef = useRef(true)
   const defaultSilentRef = useRef(options.silent)
@@ -123,6 +127,7 @@ export function useLivePhotoPlayback(
       if (video && !shouldFallBackToCover({ state: stateRef.current, readyState, elapsedMs })) {
         // Frames decoded even though the frame callback stayed quiet: the
         // picture is real, so reveal it rather than dropping a working clip.
+        setFrameSize({ width: video.videoWidth, height: video.videoHeight })
         dispatch('first-frame')
         return
       }
@@ -157,6 +162,7 @@ export function useLivePhotoPlayback(
       muted: nextMuted,
       mediaId: playOptions.mediaId ?? mediaId,
     })
+    setFrameSize(null)
     dispatch('request')
 
     // Lazy source: bytes only go on the wire once playback is actually asked for.
@@ -237,6 +243,7 @@ export function useLivePhotoPlayback(
         height: video.videoHeight,
         dtMs: Date.now() - startedAtRef.current,
       })
+      setFrameSize({ width: video.videoWidth, height: video.videoHeight })
       clearRevealTimeout()
       dispatch('first-frame')
     }
@@ -320,6 +327,7 @@ export function useLivePhotoPlayback(
     playing: state === 'playing',
     busy: state === 'starting',
     muted,
+    frameSize,
     setMuted,
     play,
     stop,
@@ -421,6 +429,8 @@ export type LivePhotoSurfaceProps = Readonly<{
   /** True while a full-screen viewer owns the screen. */
   paused?: boolean
   onDiagnostics?: () => void
+  /** Reports the still cover's decoded size so the caller can size the box. */
+  onMediaLoad?: (size: MediaSize) => void
 }>
 
 /**
@@ -430,14 +440,18 @@ export type LivePhotoSurfaceProps = Readonly<{
 export function LivePhotoSurface({
   coverUrl, videoUrl, alt, mediaId, imageClassName = '', buttonClassName = '', className = '',
   onOpen, loading = 'lazy', fetchPriority = 'auto', onError,
-  autoPlayOnce = false, paused = false, onDiagnostics,
+  autoPlayOnce = false, paused = false, onDiagnostics, onMediaLoad,
 }: LivePhotoSurfaceProps) {
   const controller = useLivePhotoPlayback(videoUrl ?? null, { mediaId })
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const [inView, setInView] = useState(false)
+  const [coverSize, setCoverSize] = useState<MediaSize | null>(null)
   const autoplay = useLivePhotoAutoplay()
   const { state, stop: stopPlayback } = controller
   const turnKey = mediaId ?? coverUrl
+  // A clip that is shaped differently from its still is letterboxed, never
+  // cropped; the attribute makes that difference auditable instead of silent.
+  const aspectMismatch = Boolean(controller.frameSize && coverSize && !sameMediaAspect(controller.frameSize, coverSize))
   // `controller` is a fresh object every render; the callbacks inside it are
   // stable, and the effects below must key off those to avoid a request/stop
   // loop on every re-render.
@@ -479,7 +493,11 @@ export function LivePhotoSurface({
   }, [paused])
 
   return (
-    <div ref={surfaceRef} className={`live-photo-surface ${className}`}>
+    <div
+      ref={surfaceRef}
+      className={`live-photo-surface ${className}`}
+      data-live-photo-aspect={controller.frameSize && coverSize ? (aspectMismatch ? 'mismatch' : 'match') : undefined}
+    >
       <button
         type="button"
         className={buttonClassName}
@@ -493,7 +511,23 @@ export function LivePhotoSurface({
         }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={coverUrl} alt={alt} draggable={false} loading={loading} fetchPriority={fetchPriority} decoding="async" className={imageClassName} onError={onError} />
+        <img
+          src={coverUrl}
+          alt={alt}
+          draggable={false}
+          loading={loading}
+          fetchPriority={fetchPriority}
+          decoding="async"
+          className={imageClassName}
+          onError={onError}
+          onLoad={(event) => {
+            const image = event.currentTarget
+            const next = { width: image.naturalWidth, height: image.naturalHeight }
+            if (!next.width || !next.height) return
+            setCoverSize((current) => (current && current.width === next.width && current.height === next.height ? current : next))
+            onMediaLoad?.(next)
+          }}
+        />
       </button>
       <LivePhotoPlayback controller={controller} videoUrl={videoUrl ?? null} onDiagnostics={onDiagnostics} />
     </div>

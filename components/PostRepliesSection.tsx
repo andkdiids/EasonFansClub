@@ -188,6 +188,7 @@ export function PostRepliesSection({
   wrapTopicPlatformTabs = false,
   topicCommentTab = 'ALL',
   topicPlatformFilter,
+  hideMobileComposer = false,
 }: Readonly<{
   postId: string
   initialReplies: ReplyItem[]
@@ -213,6 +214,11 @@ export function PostRepliesSection({
   topicPlatformTabs?: Array<{ platformKey: string; platformName: string }>
   topicCommentTab?: 'ALL' | 'DISCUSSION' | 'PLATFORM'
   topicPlatformFilter?: string
+  /**
+   * Post detail on mobile: the bottom action bar already opens the same
+   * composer, so the duplicate box under the article is not rendered at all.
+   */
+  hideMobileComposer?: boolean
 }>) {
   const router = useRouter()
   const pathname = usePathname()
@@ -1025,16 +1031,17 @@ export function PostRepliesSection({
                   onDraftClear={() => clearReplyDraft(replyDraftKey(null))}
                 />
               </div>
-              <div className="post-replies-mobile-composer-trigger">
-                <button
-                  type="button"
-                  onClick={() => setMobileReplySheetOpen(true)}
-                  aria-label={'\u6253\u5f00\u56de\u590d\u7f16\u8f91\u5668'}
-                >
-                  {'\u5199\u4e0b\u4f60\u7684\u56de\u590d\uff0c\u8f93\u5165 @ \u63d0\u53ca\u597d\u53cb\u2026'}
-                </button>
-              </div>
-            </div>
+              {hideMobileComposer ? null : (
+                <div className="post-replies-mobile-composer-trigger">
+                  <button
+                    type="button"
+                    onClick={() => setMobileReplySheetOpen(true)}
+                    aria-label={'\u6253\u5f00\u56de\u590d\u7f16\u8f91\u5668'}
+                  >
+                    {'\u5199\u4e0b\u4f60\u7684\u56de\u590d\uff0c\u8f93\u5165 @ \u63d0\u53ca\u597d\u53cb\u2026'}
+                  </button>
+                </div>
+              )}            </div>
           )}
           {myRootReplies.length ? (
             <button

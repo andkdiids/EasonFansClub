@@ -58,26 +58,28 @@ test('帖子多图页面和查看器共用 3 秒自动轮播，交互只临时�
   assert.match(detailController, /window\.scrollTo\(\{ left: 0, top: 0, behavior: 'auto' \}\)/)
 })
 
-test('帖子详情顶栏的分享按钮在窄屏仍保持横向且不挤压标题', () => {
+test('帖子详情顶栏把分享收进纸飞机菜单，窄屏下不挤压返回与昵称', () => {
   const topbar = read('components/ForumDiscoveryDetailTopbar.tsx')
   const css = read('app/globals.css')
-  assert.match(topbar, /triggerClassName="forum-discovery-detail-share shrink-0 whitespace-nowrap"/)
-  assert.match(css, /\.forum-discovery-detail-share \{ min-width:48px; padding-inline:4px; font-size:22px; white-space:nowrap; \}/)
-  assert.match(css, /\.forum-discovery-detail-actions \{ display:flex; min-width:0; flex:none;/)
-  assert.match(css, /\.forum-discovery-detail-post-actions \{ display:flex; min-width:0; flex:none;/)
-  assert.doesNotMatch(css, /\.forum-discovery-detail-author|\.forum-discovery-detail-avatar/)
-  assert.doesNotMatch(css, /\.forum-discovery-detail-share \{[^}]*width:32px/)
+  // 分享不再是独立图标按钮，而是纸飞机菜单的第一项；面板由 ShareButton 传送门渲染。
+  assert.match(topbar, /label: '分享帖子'/)
+  assert.match(topbar, /hideTrigger/)
+  assert.doesNotMatch(topbar, /forum-discovery-detail-share/)
+  assert.match(css, /\.post-detail-author-actions\{display:flex;flex:none;/)
+  assert.match(css, /\.post-detail-author-name \.user-display-name-text\{[^}]*text-overflow:ellipsis/)
+  assert.match(css, /\.post-detail-author-bar \.post-management-menu-trigger\{[^}]*width:38px/)
+  // 昵称与勋章可压缩，返回与纸飞机不可压缩。
+  assert.match(css, /\.post-detail-author-identity\{display:flex;min-width:0;flex:1 1 auto/)
 })
 
-test('帖子详情桌面端只在正文卡片右上角显示分享，不渲染额外顶部工具栏', () => {
+test('帖子详情只有纸飞机一处分享入口，不再渲染卡片头与额外顶部工具栏', () => {
   const detail = read('app/posts/[postId]/page.tsx')
+  const topbar = read('components/ForumDiscoveryDetailTopbar.tsx')
   const css = read('app/globals.css')
 
-  assert.equal((detail.match(/<ShareButton/g) || []).length, 1)
-  assert.match(detail, /<article className="post-detail-article border[^>]*>/)
-  assert.match(detail, /post-detail-card-header[\s\S]*post-detail-desktop-share[\s\S]*<ShareButton/)
-  assert.match(css, /\.post-detail-desktop-share \{ display:none; flex:none; \}/)
-  assert.match(css, /@media \(min-width:768px\)[\s\S]*\.post-detail-desktop-share \{ display:block; \}/)
-  assert.doesNotMatch(css, /\.forum-discovery-detail-topbar \{ display:flex; width:100%;/)
-  assert.match(css, /\.forum-discovery-detail-topbar,[\s\S]*\.post-reply-bottom-sheet \{ display:none; \}/)
+  assert.doesNotMatch(detail, /<ShareButton/)
+  assert.doesNotMatch(detail, /post-detail-card-header|post-detail-desktop-share/)
+  assert.equal((topbar.match(/<ShareButton/g) || []).length, 1)
+  assert.match(topbar, /hideTrigger/)
+  assert.match(css, /body:has\(\.forum-discovery-detail-shell\) \.app-topbar,\s*\nbody:has\(\.forum-discovery-detail-shell\) \.app-mobile-nav \{ display:none !important; \}/)
 })

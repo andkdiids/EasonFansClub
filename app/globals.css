@@ -1008,8 +1008,6 @@ button.checkin-history-day-cell:hover { border-color:var(--primary); background:
 
 .forum-discovery-detail-post-actions { display:flex; min-width:0; flex:none; align-items:center; }
 .forum-discovery-detail-actions { display:flex; min-width:0; flex:none; align-items:center; gap:4px; margin-left:auto; }
-.post-detail-card-header > :first-child { min-width:0; }
-.post-detail-desktop-share { display:none; flex:none; }
 .post-management-menu { position:relative; z-index:2; }
 .post-management-menu-trigger { display:grid; width:36px; height:36px; place-items:center; border:0; border-radius:50%; padding:0; color:var(--foreground); background:transparent; font-size:25px; line-height:1; }
 .post-management-menu-trigger:hover,.post-management-menu-trigger[aria-expanded='true'] { background:var(--navigation-active); }
@@ -1285,10 +1283,6 @@ button.checkin-history-day-cell:hover { border-color:var(--primary); background:
   body:has(.forum-discovery-detail-shell) .post-detail-article > .mt-8 { margin-top:20px; }
   body:has(.forum-discovery-detail-shell) .post-detail-article .post-media-carousel { width:calc(100% + 32px); max-width:none; margin-left:-16px; border-radius:0; }
   body:has(.forum-discovery-detail-shell) .post-detail-article { display:flex; flex-direction:column; }
-  body:has(.forum-discovery-detail-shell) .post-detail-article .post-media-carousel { order:2; }
-  body:has(.forum-discovery-detail-shell) .post-detail-article .post-detail-body { order:3; }
-  body:has(.forum-discovery-detail-shell) .post-detail-article .post-detail-sticker { order:4; }
-  body:has(.forum-discovery-detail-shell) .post-detail-article .post-detail-like-avatars { order:5; }
   body:has(.forum-discovery-detail-shell) .post-detail-article .bg-white,
   body:has(.forum-discovery-detail-shell) .post-detail-article .bg-slate-50 { background:var(--surface) !important; color:var(--foreground-muted); }
   body:has(.forum-discovery-detail-shell) .post-detail-article > :where(.whitespace-pre-wrap,.post-detail-body) { margin-top:16px; color:var(--foreground); font-size:16px; line-height:1.9; }
@@ -1301,18 +1295,20 @@ button.checkin-history-day-cell:hover { border-color:var(--primary); background:
   body:has(.forum-discovery-detail-shell) .post-reply-card { border-color:var(--border); background:var(--surface-elevated); box-shadow:none; }
 
   .forum-discovery-detail-topbar {
+    display:flex;
     position:sticky;
-    z-index:30;
+    z-index:70;
     top:0;
-    min-height:52px;
     align-items:center;
-    gap:10px;
-    padding:6px 14px;
-    padding-top:max(6px,env(safe-area-inset-top,0px));
+    gap:8px;
+    padding:8px 12px;
+    padding-top:calc(8px + env(safe-area-inset-top,0px));
     border-bottom:1px solid var(--border);
     color:var(--foreground);
-    background:color-mix(in srgb,var(--background),transparent 3%);
-    backdrop-filter:blur(14px);
+    /* Opaque and free of backdrop-filter: the menu panel and its confirm
+       dialogs are positioned inside this header, and a filter would turn the
+       header into their containing block. */
+    background:var(--background);
   }
   .forum-discovery-detail-back,.forum-discovery-detail-share { display:grid; height:32px; flex:none; place-items:center; border:0; color:var(--foreground); background:transparent; font-size:29px; font-weight:300; line-height:1; }
   .forum-discovery-detail-share { min-width:48px; padding-inline:4px; font-size:22px; white-space:nowrap; }
@@ -1384,9 +1380,6 @@ button.checkin-history-day-cell:hover { border-color:var(--primary); background:
 @keyframes forum-discovery-refresh-spin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
 
 @media (min-width:768px) {
-  .post-detail-desktop-share { display:block; }
-  .post-detail-desktop-share .forum-discovery-detail-share { display:inline-flex; min-width:64px; height:36px; flex:none; align-items:center; justify-content:center; border:0; padding-inline:10px; color:var(--foreground); background:transparent; font-size:14px; font-weight:850; line-height:1; white-space:nowrap; }
-  .post-detail-desktop-share .forum-discovery-share-message { position:absolute; top:calc(100% + 8px); right:0; z-index:2; border:1px solid var(--border); border-radius:999px; padding:5px 9px; color:var(--foreground); background:var(--surface-elevated); font-size:10px; font-weight:800; }
 }
 
 @media (max-width:380px) {
@@ -2470,17 +2463,19 @@ height:auto;
 
 .forum-page-main { max-width:none; padding:0 0 34px; }
 
-.post-media-carousel { position:relative; width:100%; max-width:40rem; min-width:0; margin-top:1.5rem; overflow:hidden; box-sizing:border-box; border-radius:12px; background:var(--surface-subtle); }
+.post-media-carousel { position:relative; width:100%; max-width:none; min-width:0; margin-top:1.5rem; overflow:hidden; box-sizing:border-box; border-radius:12px; background:var(--surface-subtle); }
 .post-media-carousel-viewport { width:100%; max-width:100%; min-width:0; height:100%; overflow-x:auto; overflow-y:hidden; box-sizing:border-box; scroll-snap-type:x mandatory; scrollbar-width:none; touch-action:pan-y; overscroll-behavior-x:contain; background:var(--surface-subtle); }
 .post-media-carousel-viewport::-webkit-scrollbar { display:none; }
 .post-media-carousel-track { display:flex; width:100%; height:100%; min-width:100%; }
 .post-media-carousel-slide { display:flex; width:100%; min-width:100%; height:100%; align-items:center; justify-content:center; overflow:hidden; box-sizing:border-box; scroll-snap-align:start; background:var(--surface-subtle); }
 .post-media-carousel-image-button { display:flex!important; width:100%!important; max-width:100%!important; height:100%; min-width:0; align-items:center; justify-content:center; box-sizing:border-box; border:0; padding:0; color:inherit; background:transparent; }
-.post-media-carousel-image { display:block; width:auto!important; max-width:100%!important; height:auto; max-height:100%; object-fit:contain; }
+.post-media-carousel-image { display:block; width:100%!important; height:100%!important; max-width:100%!important; max-height:100%!important; object-fit:contain; }
 .post-media-carousel-fallback { display:grid; width:100%; min-height:12rem; height:100%; place-items:center; align-content:center; gap:6px; padding:24px; box-sizing:border-box; color:var(--foreground-muted); background:var(--surface-subtle); text-align:center; }
 .post-media-carousel-fallback span { font-size:13px; font-weight:850; }.post-media-carousel-fallback small { font-size:11px; }
-.post-media-carousel-multiple { aspect-ratio:4 / 3; }
-.post-media-carousel-single { min-height:12rem; aspect-ratio:4 / 3; }
+/* The box follows the still cover's own ratio (see lib/media-aspect.ts), so a
+   portrait stays portrait and a live-photo clip inherits the exact same box.
+   The fallback only covers the instant before the cover reports its size. */
+.post-media-carousel-multiple, .post-media-carousel-single { aspect-ratio:var(--post-media-aspect,4 / 3); }
 .post-media-carousel-controls { position:absolute; z-index:2; inset:0; opacity:0; pointer-events:none; transition:opacity .35s ease; }
 .post-media-carousel-controls.is-visible { opacity:1; }
 .post-media-carousel-arrow { position:absolute; top:50%; display:grid; width:38px; height:58px; place-items:center; transform:translateY(-50%); pointer-events:auto; border:1px solid rgba(255,255,255,.24); border-radius:2px; color:#fff; background:rgba(2,8,18,.62); font-size:32px; line-height:1; }
@@ -9786,8 +9781,11 @@ textarea.admin-form-input { min-height:84px; resize:vertical; }
    what the reader sees. Never paint black over a cover. */
 .live-photo-video-layer{position:absolute;inset:0;z-index:4;display:flex;align-items:center;justify-content:center;
   background:transparent;opacity:0;pointer-events:none;transition:opacity .18s ease-out}
-.live-photo-video-layer.is-visible{background:#000;opacity:1;pointer-events:auto}
-.live-photo-video-layer video{display:block;width:100%;height:100%;object-fit:cover;background:#000}
+.live-photo-video-layer.is-visible{background:transparent;opacity:1;pointer-events:auto}
+/* The clip never crops: it shares the cover's box, so `contain` fills it exactly
+   when the shapes match and letterboxes over the still cover when they do not.
+   A mismatched clip therefore shows whole, and no black frame is ever painted. */
+.live-photo-video-layer video{display:block;width:100%;height:100%;object-fit:contain;background:transparent}
 .live-photo-video-layer.is-viewer video{object-fit:contain}
 .live-photo-sound{position:absolute;right:10px;bottom:10px;z-index:5;min-height:32px;padding:0 12px;
   border:1px solid rgba(255,255,255,.6);border-radius:999px;background:rgba(12,12,12,.62);color:#fff;
@@ -9800,3 +9798,50 @@ textarea.admin-form-input { min-height:84px; resize:vertical; }
   .live-photo-video-layer{transition:none}
 }
 .live-photo-viewer-badge{position:fixed;top:calc(4.5rem + env(safe-area-inset-top));left:12px;z-index:30}
+
+/* ---- 帖子详情：沉浸式作者顶栏与媒体布局 ---- */
+/* The detail page is the only surface that hides the site chrome; every other
+   page keeps its normal top bar and mobile navigation. */
+body:has(.forum-discovery-detail-shell) .app-topbar,
+body:has(.forum-discovery-detail-shell) .app-mobile-nav { display:none !important; }
+
+.forum-discovery-detail-topbar.post-detail-author-bar{
+  position:sticky;z-index:70;top:0;display:flex;width:100%;box-sizing:border-box;
+  min-height:56px;align-items:center;gap:8px;
+  padding:8px clamp(12px,3vw,24px);
+  padding-top:calc(8px + env(safe-area-inset-top,0px));
+  border-bottom:1px solid var(--border);color:var(--foreground);background:var(--background);
+}
+.post-detail-author-bar .forum-discovery-detail-back{
+  display:grid;width:36px;height:36px;flex:none;place-items:center;border:0;padding:0;
+  color:var(--foreground);background:transparent;font-size:28px;font-weight:300;line-height:1;cursor:pointer;
+}
+.post-detail-author-identity{display:flex;min-width:0;flex:1 1 auto;align-items:center;gap:8px;overflow:hidden}
+.post-detail-author-avatar{display:grid;width:34px;height:34px;flex:none;place-items:center;overflow:hidden;
+  border-radius:50%;color:#fff;background:var(--primary);font-size:12px;font-weight:900}
+.post-detail-author-avatar-image{display:block;width:100%;height:100%;object-fit:cover}
+/* Long names truncate and a large badge set scrolls inside its own box, so the
+   back button on the left and the paper plane on the right never move. */
+.post-detail-author-name{min-width:0;max-width:100%;overflow:hidden;font-size:14px;font-weight:900;color:var(--foreground)}
+.post-detail-author-name .user-display-name-link{display:flex;min-width:0;align-items:center;gap:4px;color:inherit;text-decoration:none}
+.post-detail-author-name .user-display-name-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.post-detail-author-name .user-display-badge-list{flex:none;max-width:calc(42vw + 40px);overflow:hidden}
+.post-detail-author-actions{display:flex;flex:none;align-items:center;gap:4px;margin-left:auto}
+.post-detail-author-bar .post-management-menu{position:relative}
+.post-detail-author-bar .post-management-menu-trigger{display:grid;width:38px;height:38px;place-items:center;
+  border:0;border-radius:50%;padding:0;color:var(--foreground);background:transparent;line-height:1;cursor:pointer}
+.post-detail-author-bar .post-management-menu-trigger:hover,
+.post-detail-author-bar .post-management-menu-trigger[aria-expanded='true']{background:var(--navigation-active)}
+.post-detail-author-bar .post-management-menu-panel{top:calc(100% + 10px);right:0;min-width:180px}
+.post-management-menu-divider{display:block;height:1px;margin:4px 6px;background:var(--border)}
+.post-management-menu-panel button.is-leading{font-weight:900;color:var(--primary)}
+
+.post-detail-title{margin:0;text-wrap:balance}
+.post-detail-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:20px;
+  color:var(--foreground-muted);font-size:12px;font-weight:750;line-height:1.5}
+.post-detail-meta .post-detail-meta-ip{margin-left:auto}
+@media (max-width:767px){
+  .post-detail-author-bar .post-management-menu-panel{min-width:172px}
+  .post-detail-meta{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+}
+

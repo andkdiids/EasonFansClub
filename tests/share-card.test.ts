@@ -101,8 +101,11 @@ test('share card flow layout keeps the Hero baseline and places bounded copy ins
 test('activity and post payloads use the common renderer rather than type-specific generators', () => {
   const activity = read('components/activities/ActivityShareButton.tsx')
   const post = read('components/ForumDiscoveryDetailTopbar.tsx')
+  const detail = read('app/posts/[postId]/page.tsx')
   assert.match(activity, /<ShareButton data=\{data\}/)
-  assert.match(post, /<ShareButton\s+\n?\s*data=\{shareCardData\}/)
+  // 帖子的 shareCardData 经作者栏 share 对象传入顶栏的 ShareButton。
+  assert.match(detail, /data: shareCardData/)
+  assert.match(post, /<ShareButton\s+data=\{share\.data\}/)
   assert.doesNotMatch(activity, /createElement\('canvas'\)/)
   assert.doesNotMatch(post, /createElement\('canvas'\)/)
 })
@@ -486,16 +489,16 @@ test('all local QR producers use the shared branded QR adapters', () => {
   assert.match(read('lib/share-card-renderer.ts'), /createBrandedQrBuffer/)
 })
 
-test('desktop detail share control belongs to the content card while the topbar remains mobile-only', () => {
+test('detail share lives in the paper-plane menu on every breakpoint', () => {
   const detail = read('app/posts/[postId]/page.tsx')
   const topbar = read('components/ForumDiscoveryDetailTopbar.tsx')
   const css = read('app/globals.css')
-  assert.equal((detail.match(/<ShareButton/g) || []).length, 1)
-  assert.match(detail, /post-detail-card-header[\s\S]*post-detail-desktop-share[\s\S]*<ShareButton/)
-  assert.match(topbar, /forum-discovery-detail-share shrink-0 whitespace-nowrap/)
-  assert.match(css, /\.post-detail-desktop-share \{ display:none; flex:none; \}/)
-  assert.match(css, /@media \(min-width:768px\)[\s\S]*\.post-detail-desktop-share \{ display:block; \}/)
-  assert.doesNotMatch(css, /\.forum-discovery-detail-topbar \{ display:flex; width:100%;/)
+  // 桌面不再有正文卡片分享位；移动与桌面共用同一处纸飞机菜单入口。
+  assert.doesNotMatch(detail, /<ShareButton|post-detail-desktop-share/)
+  assert.match(topbar, /label: '分享帖子'/)
+  assert.match(topbar, /hideTrigger/)
+  assert.match(css, /\.post-management-menu-panel button\.is-leading\{font-weight:900/)
+  assert.doesNotMatch(css, /\.post-detail-desktop-share/)
 })
 
 test('preview scales the complete PNG without an inner scrolling frame and keeps the desktop save action', () => {

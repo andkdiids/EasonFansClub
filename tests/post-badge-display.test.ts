@@ -24,11 +24,16 @@ test('帖子详情的所有评论变体只显示第一枚已佩戴勋章', () =>
   assert.match(replies, /post-replies-hot-list[\s\S]*?maxDisplay=\{1\}/)
 })
 
-test('帖子详情移动顶栏不重复作者信息，正文作者区仍保留全部已佩戴勋章', () => {
-  assert.match(detail, /<UserDisplayName name=\{authorName\}[\s\S]*?badges=\{equippedBadgeMap\.get\(post\.User\.id\) \|\| \[\]\} badge=\{equippedBadgeMap\.get\(post\.User\.id\)\?\.\[0\] \|\| null\} compact \/>/)
-  assert.match(topbar, /forum-discovery-detail-actions/)
-  assert.doesNotMatch(topbar, /UserDisplayName|author(Name|Avatar|Uid|Badges|Badge)|forum-discovery-detail-author|forum-discovery-detail-avatar/)
-  assert.doesNotMatch(detail, /authorBadges=.*maxDisplay=\{1\}/)
+test('帖子详情作者栏展示全部已佩戴勋章，正文不再重复作者行', () => {
+  // 顶栏现在承载作者身份（返回 → 头像 → 昵称+勋章 → 纸飞机），因此勋章在顶栏完整展示。
+  assert.match(detail, /const authorBadges = equippedBadgeMap\.get\(post\.User\.id\) \|\| \[\]/)
+  assert.match(detail, /badges=\{authorBadges\}/)
+  assert.match(detail, /badge=\{authorBadges\[0\] \|\| null\}/)
+  assert.match(detail, /author=\{authorIdentity\}/)
+  // 顶栏不得截断勋章为 1 枚。
+  assert.doesNotMatch(detail, /maxDisplay=\{1\}/)
+  assert.match(topbar, /post-detail-author-identity/)
+  assert.match(topbar, /\{author\}/)
   assert.doesNotMatch(topbar, /maxDisplay=\{1\}/)
 })
 
