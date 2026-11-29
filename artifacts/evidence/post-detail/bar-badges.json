@@ -1,0 +1,32 @@
+[
+  {
+    "count": 0,
+    "shown": 0,
+    "name": 42,
+    "planeRight": 1256
+  },
+  {
+    "count": 1,
+    "shown": 1,
+    "name": 63,
+    "planeRight": 1256
+  },
+  {
+    "count": 7,
+    "shown": 7,
+    "name": 189,
+    "planeRight": 1256
+  },
+  {
+    "count": 8,
+    "shown": 7,
+    "name": 189,
+    "planeRight": 1256
+  },
+  {
+    "count": 20,
+    "shown": 7,
+    "name": 189,
+    "planeRight": 1256
+  }
+]

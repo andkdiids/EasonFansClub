@@ -1,0 +1,28 @@
+{
+  "surface": {
+    "left": 0,
+    "top": 68.39,
+    "width": 390,
+    "height": 520
+  },
+  "layer": {
+    "left": 0,
+    "top": 68.39,
+    "width": 390,
+    "height": 520
+  },
+  "video": {
+    "left": 0,
+    "top": 68.39,
+    "width": 390,
+    "height": 520
+  },
+  "image": {
+    "left": 0,
+    "top": 68.39,
+    "width": 390,
+    "height": 520
+  },
+  "videoFit": "contain",
+  "coverFit": "contain"
+}

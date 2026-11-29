@@ -1,14 +1,24 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS, ImageViewer } from '@/components/ImageViewer'
+import { ImageViewer } from '@/components/ImageViewer'
 import { LivePhotoAutoplayProvider } from '@/components/live-photo/LivePhotoAutoplayProvider'
 import { publicImageVariantUrl } from '@/lib/image-variants'
-import { mediaAspectStyle, resolveMediaAspect, type MediaSize } from '@/lib/media-aspect'
+import { mediaAspectRatio, mediaAspectStyle, mediaPlaceholderStyle, type MediaSize } from '@/lib/media-aspect'
 
 const CONTROL_HIDE_DELAY_MS = 2_200
 const SWIPE_ACTIVATION_THRESHOLD_PX = 12
 const SWIPE_COMMIT_THRESHOLD_PX = 48
+
+/**
+ * Post detail only: every picture gets a full ten seconds. The full-screen
+ * viewer keeps its own (shorter) interval, and no other carousel on the site
+ * reads this constant.
+ */
+export const POST_DETAIL_CAROUSEL_INTERVAL_MS = 10_000
+
+/** Below this share of the viewport the media block counts as "left the screen". */
+const CAROUSEL_VISIBLE_RATIO = 0.15
 
 export type PostMediaCarouselItem = {
   id: string
@@ -55,9 +65,16 @@ export function PostMediaCarousel({
   const [failedImageIds, setFailedImageIds] = useState<Set<string>>(() => new Set())
   const [isViewerOpen, setIsViewerOpen] = useState(false)
   const [isPageVisible, setIsPageVisible] = useState(true)
+  /** The media block scrolled out of the viewport: auto-advance must wait. */
+  const [isCarouselVisible, setIsCarouselVisible] = useState(true)
+  /** A finger/mouse is on the picture: never advance under the reader's hand. */
+  const [isDragging, setIsDragging] = useState(false)
+  /** A Live Photo is playing: switching pictures would cut it off. */
+  const [livePlayingId, setLivePlayingId] = useState<string | null>(null)
   /** Natural size of each still, as reported by the browser after decode. */
   const [measuredSizes, setMeasuredSizes] = useState<Record<string, MediaSize>>({})
   const viewportRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const hideControlsTimerRef = useRef<number | null>(null)
   const scrollFrameRef = useRef<number | null>(null)
   const pageAutoPlayTimeoutRef = useRef<number | null>(null)
@@ -124,6 +141,19 @@ export function PostMediaCarousel({
     return () => document.removeEventListener('visibilitychange', syncVisibility)
   }, [])
 
+  // Leaving the viewport pauses the ten-second clock; coming back restarts a
+  // full interval instead of resuming a stale remainder.
+  useEffect(() => {
+    const element = rootRef.current
+    if (!element || items.length <= 1 || typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1]
+      if (entry) setIsCarouselVisible(entry.isIntersecting && entry.intersectionRatio >= CAROUSEL_VISIBLE_RATIO)
+    }, { threshold: [0, CAROUSEL_VISIBLE_RATIO] })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [items.length, itemsKey])
+
   useEffect(() => {
     if (items.length <= 1) return undefined
     showControls()
@@ -162,15 +192,20 @@ export function PostMediaCarousel({
 
   useEffect(() => {
     clearPageAutoPlayTimeout()
-    if (items.length <= 1 || isViewerOpen || !isPageVisible) return clearPageAutoPlayTimeout
+    // One picture: no timer at all. Every pause source below returns the same
+    // cleanup, so two clocks can never run side by side.
+    if (items.length <= 1 || isViewerOpen || !isPageVisible || !isCarouselVisible || isDragging) return clearPageAutoPlayTimeout
+    // A clip that is on screen must not be cut off by a slide change; its
+    // `ended` handler clears this flag and starts a fresh full interval.
+    if (livePlayingId) return clearPageAutoPlayTimeout
     pageAutoPlayTimeoutRef.current = window.setTimeout(() => {
       pageAutoPlayTimeoutRef.current = null
       if (viewerOpenRef.current || document.visibilityState !== 'visible') return
       const nextIndex = (activeIndexRef.current + 1) % items.length
       scrollToIndex(nextIndex)
-    }, IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS)
+    }, POST_DETAIL_CAROUSEL_INTERVAL_MS)
     return clearPageAutoPlayTimeout
-  }, [clearPageAutoPlayTimeout, currentIndex, isPageVisible, isViewerOpen, items.length, itemsKey, scrollToIndex])
+  }, [clearPageAutoPlayTimeout, currentIndex, isCarouselVisible, isDragging, isPageVisible, isViewerOpen, items.length, itemsKey, livePlayingId, scrollToIndex])
 
   const handleViewerIndexChange = useCallback((viewerIndex: number) => {
     viewerItemIdRef.current = viewerGallery[viewerIndex]?.id || null
@@ -224,6 +259,7 @@ export function PostMediaCarousel({
         return
       }
       drag.horizontal = true
+      setIsDragging(true)
       event.currentTarget.setPointerCapture(event.pointerId)
     }
     event.preventDefault()
@@ -244,7 +280,10 @@ export function PostMediaCarousel({
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
     dragRef.current = null
-    if (drag.horizontal) scrollToIndex(targetIndex)
+    if (drag.horizontal) {
+      setIsDragging(false)
+      scrollToIndex(targetIndex)
+    }
   }
 
   function handlePointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
@@ -255,7 +294,10 @@ export function PostMediaCarousel({
     }
     dragRef.current = null
     suppressClickRef.current = false
-    if (wasHorizontal) scrollToIndex(activeIndexRef.current)
+    if (wasHorizontal) {
+      setIsDragging(false)
+      scrollToIndex(activeIndexRef.current)
+    }
   }
 
   function handleClickCapture(event: React.MouseEvent<HTMLDivElement>) {
@@ -288,21 +330,27 @@ export function PostMediaCarousel({
   if (!items.length) return null
 
   const isMultiImage = items.length > 1
-  // The box follows the still's own shape: portrait stays portrait, panorama
-  // stays panorama, and the live-photo clip inherits the exact same box.
+  // The picture lays itself out from its own intrinsic ratio (`width:100%`,
+  // `height:auto`), so it is full width from the very first paint and can never
+  // be letterboxed left/right. Only a *measured* size is allowed to pin the box,
+  // and at that point the box and the picture agree exactly. Stored metadata is
+  // used for one thing only: reserving a same-width placeholder height.
   const activeItem = items[currentIndex] ?? items[0]
-  const activeAspect = resolveMediaAspect(measuredSizes[activeItem.id], {
-    width: activeItem.width ?? 0,
-    height: activeItem.height ?? 0,
-  })
+  const activeAspect = mediaAspectRatio(measuredSizes[activeItem.id]?.width, measuredSizes[activeItem.id]?.height)
+  const placeholderAspect = mediaAspectRatio(activeItem.width, activeItem.height)
+  const sizing = activeAspect ? 'ratio' : 'natural'
+  const frameStyle = activeAspect ? mediaAspectStyle(activeAspect) : mediaPlaceholderStyle(placeholderAspect)
   const controlsClassName = `post-media-carousel-controls${controlsVisible ? ' is-visible' : ''}`
   const counterClassName = `post-media-carousel-counter${controlsVisible ? ' is-visible' : ''}`
 
   return (
-    <LivePhotoAutoplayProvider enabled={autoPlayLivePhoto}>
+    <LivePhotoAutoplayProvider enabled={autoPlayLivePhoto} onActiveChange={setLivePlayingId}>
     <div
+      ref={rootRef}
       className={`post-media-carousel${isMultiImage ? ' post-media-carousel-multiple' : ' post-media-carousel-single'}`}
-      style={mediaAspectStyle(activeAspect)}
+      data-media-sizing={sizing}
+      data-live-playing={livePlayingId ? 'true' : 'false'}
+      style={frameStyle}
       role={isMultiImage ? 'region' : undefined}
       aria-roledescription={isMultiImage ? 'carousel' : undefined}
       aria-label={isMultiImage ? `帖子图片，共 ${items.length} 张` : undefined}

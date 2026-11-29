@@ -72,11 +72,17 @@
 /* 「不使用道具」：方形自绘复选框，金色描边 + 深棕勾选，不出现系统蓝色。
    这里刻意不直接给 input 上色：全站黑夜主题有一条
    `:root[data-theme='midnight'] main :where(input,…){background:var(--input-bg)!important}`
-   会把任何 input 的背景强制改成主题色（!important 无法用普通声明覆盖）。
-   所以真正的 <input type=checkbox> 只保留语义与键盘行为（透明、不接收指针），
-   可见方框由相邻的 .skipBox 自绘——不依赖系统控件，也不需要任何 !important。 */
+   会把任何 input 的背景强制改成主题色（!important 无法用普通声明覆盖），
+   所以真正的 <input type=checkbox> 只保留语义与键盘行为，可见方框由 .skipBox 自绘。
+
+   为什么点 label 时要 preventDefault：
+   浏览器在 <label> 激活时会「把关联控件聚焦并滚动到可见区域」，iOS 还会因为
+   控件字号小于 16px 触发页面缩放。两者都会表现为「点一下勾选框，页面自己跑」。
+   这里取消 label 的默认激活行为，改由组件自己切换状态：指针点击不再产生聚焦，
+   滚动与缩放都失去触发条件；键盘 Tab 到原生 input 再按空格仍然走原生 checked +
+   onChange，没有禁用任何焦点事件。 */
 .skipItems{position:relative;justify-self:start;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:2px 0;color:#171717;font-size:14px;line-height:1.2;cursor:pointer;user-select:none;-webkit-user-select:none}
-.skipItems input[type='checkbox']{position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);width:18px;height:18px;margin:0;opacity:0;pointer-events:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+.skipItems input[type='checkbox']{position:absolute;inset-inline-start:0;top:50%;width:18px;height:18px;margin:0;transform:translateY(-50%);opacity:0;font-size:16px;pointer-events:none;cursor:pointer;-webkit-appearance:none;appearance:none}
 .skipBox{box-sizing:border-box;flex:none;display:grid;place-items:center;width:18px;height:18px;border:1.5px solid #9b7c52;border-radius:3px;background:#fbf6ea;color-scheme:light}
 .skipBox::after{content:'';width:9px;height:5px;border-inline-start:2px solid #f1e7d5;border-block-end:2px solid #f1e7d5;transform:rotate(-45deg);opacity:0}
 .skipItems input[type='checkbox']:checked+.skipBox{background:#171717;border-color:#171717}
@@ -255,6 +261,199 @@
 /* V4.2.1 快捷入口与顺取前道具选择。 */
 .quickRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:.82rem}
 .quickItem{padding:5px 10px;border:1px solid #9b7952;border-radius:999px;background:transparent;color:inherit;font-size:.8rem}
+/* 顺手牵羊二次确认：确认与取消都是直角四边形，等宽等高、水平排列。
+   未展开时的快捷入口（.quickItem，胶囊形）保持不变。
+   选择器带 .panel 前缀：`.panel button`（0-1-1）会重置 padding / 边框 / 底色，
+   这里的声明必须比它更具体才能生效，不用 !important。 */
+.panel .extraConfirmActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;margin-top:2px}
+.panel .extraConfirmActions button{box-sizing:border-box;display:flex;width:100%;min-width:0;min-height:34px;align-items:center;justify-content:center;border-radius:0;padding:6px 10px;font-size:.8rem;font-weight:800;line-height:1.1;white-space:nowrap;cursor:pointer}
+.panel .extraConfirmPrimary{border:1px solid #7b2233;background:#7b2233;color:#fbf6ea}
+.panel .extraConfirmPrimary:hover:not(:disabled){background:#651b29;border-color:#651b29}
+.panel .extraConfirmSecondary{border:1px solid #9b7952;background:#fbf6ea;color:#171717}
+.panel .extraConfirmSecondary:hover:not(:disabled){border-color:#7b5a2f}
+.panel .extraConfirmActions button:disabled{opacity:.55;cursor:default}
+.panel .extraConfirmActions button:focus-visible{outline:2px solid #7b2233;outline-offset:2px}
+.person{display:inline-flex;gap:7px;align-items:center;vertical-align:middle;overflow-wrap:anywhere}
+.person img{object-fit:cover;border-radius:50%;flex:none;background:#d1ae77}
+.person:is(a){text-decoration:underline;text-underline-offset:3px}
+.record,.capture,.result{border-top:1px solid #c4a983;padding:10px 0;display:grid;gap:8px;color:#171717;color-scheme:light}
+.capture label{display:flex;align-items:center;gap:8px;min-height:44px}
+.alert{background:#f6e2d7;padding:11px;color:#582611;margin-bottom:10px}
+.panel :global(.shun-art){display:block;width:100%;max-width:440px;height:auto;color:#171717;margin-inline:auto}
+.panel[data-matching=true] :global(.shun-hands){transform-origin:50% 70%;animation:hands .7s ease-in-out alternate infinite}
+.panel[data-matching=true] .coin{animation:coin 1.65s ease-in-out infinite}
+@keyframes hands{from{transform:rotate(-2deg)}to{transform:rotate(2deg)}}
+@keyframes coin{50%{transform:translateY(-.2em)}}
+@media(max-width:700px){.columns{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.panel[data-matching=true] :global(.shun-hands),.panel[data-matching=true] .coin{animation:none}}
+.compose{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px;background:#17171799}
+.composeCard{box-sizing:border-box;width:min(440px,100%);max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow-y:auto;background:#f1e7d5;color:#171717;border:1px solid #9b7c52;padding:20px 16px;display:grid;gap:14px;color-scheme:light}
+.composeCard h2{font-size:19px;font-weight:700;line-height:1.4}
+.composeCard p{margin:0;font-size:14px;line-height:1.7;color:#585049}
+.composeCard textarea{box-sizing:border-box;width:100%;min-height:104px;padding:10px;border:1px solid #9b7c52;background:#fbf6ea;color:#171717;font:inherit;line-height:1.7;resize:vertical}
+.composeActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.composeActions button{min-height:44px;padding:8px;border:1px solid #9b7c52;background:transparent;color:#171717;font:inherit}
+.composeActions button:disabled{opacity:.55}
+.composeActions .primary{background:#171717;color:#f1e7d5;border-color:#171717;font-weight:650}
+.composeActions .wide{grid-column:1/-1}
+.composeMeta{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#585049;font-variant-numeric:tabular-nums}
+.letterSent{margin:0;font-size:14px;color:#7b2233}
+/* Deferred-notification result dialog: the same editor styles the old compose
+   card used, plus a quiet UID line and a success notice. */
+.modal textarea{box-sizing:border-box;width:100%;min-height:96px;padding:10px;border:1px solid #9b7c52;background:#fbf6ea;color:#171717;font:inherit;line-height:1.7;resize:vertical}
+.modal .composeActions{width:100%}
+.modal .composeMeta{width:100%}
+.uid{margin:0;font-size:12px;color:#585049;font-variant-numeric:tabular-nums}
+.notice{margin:0 0 10px;padding:10px 11px;background:#e8f0e2;color:#2f441f}
+@media(max-width:420px){.composeActions{grid-template-columns:minmax(0,1fr)}}
+
+/* ---- permanent opt-out (only inside the rules <details>, default collapsed) ---- */
+.optOutArea{margin:16px 0 0;padding-top:14px;border-top:1px solid #c9b391}
+.optOutArea p{margin:0 0 6px;font-size:14px;color:#585049;line-height:1.6}
+.optOutLink{min-height:36px;padding:4px 0;border:0;background:transparent;color:#7b2233;font:inherit;font-size:13px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.optOutDone{margin:0!important;font-size:14px;color:#585049}
+.optedOut{display:flex;flex-direction:column;gap:4px;margin:0;padding:12px;border:1px solid #c9b391;background:#f1e7d5;color:#171717}
+.optedOut strong{font-size:15px}
+.optedOut span{font-size:13px;color:#585049}
+.optOutOverlay{position:fixed;inset:0;z-index:100000;display:grid;place-items:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));background:#171717b3}
+.optOutCard{box-sizing:border-box;width:min(420px,100%);max-height:calc(100dvh - 40px);overflow:auto;padding:22px 20px;border:1px solid #9b7c52;background:#f1e7d5;color:#171717;color-scheme:light}
+.optOutCard h2{margin:0 0 12px;font-size:18px;color:#171717}
+.optOutCard p{margin:0 0 12px;font-size:14px;line-height:1.7;color:#171717}
+.optOutWarning{padding:10px 12px;border:1px solid #7b2233;background:#f7e9ec;color:#7b2233!important;font-weight:700}
+.optOutAck{display:flex;align-items:flex-start;gap:8px;margin:14px 0;font-size:14px;color:#171717;cursor:pointer}
+.optOutAck input{margin-top:2px;width:18px;height:18px;accent-color:#7b2233;flex:none}
+.optOutCard .tabs{margin-top:4px}
+.optOutCard .tabs button{min-height:44px;border:1px solid #9b7c52;background:transparent;color:#171717;font:inherit;font-size:14px}
+.optOutCard .tabs button:disabled{opacity:.55}
+.optOutCard .tabs .primary{background:#171717;color:#f1e7d5;border-color:#171717;font-weight:650}
+
+/* V5 capture counter note: the composer lives in the result panel (not the
+   take-flow dialog), so it needs its own field styling. Same 60-character
+   contract and the same paper palette as the anonymous composer. */
+.result textarea{box-sizing:border-box;width:100%;min-height:96px;padding:10px;border:1px solid #9b7c52;background:#fbf6ea;color:#171717;font:inherit;line-height:1.7;resize:vertical}
+.result .composeActions{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* The bonus block is a separate, clearly-visible win: it must never be mistaken
+   for part of the recovered amount. */
+.bonus{display:grid;gap:2px;padding:10px;border:1px solid #d9b26a;border-radius:10px;background:#fdf6e3;color:#7b2233}
+.bonus strong{font-size:15px}
+.bonus p{margin:0;font-size:13px;color:#5d4a34}
+
+/* V6 daily opening hours — closed state.
+   The panel keeps its paper palette in both themes, so every colour here is
+   explicit: the block must stay readable under the midnight theme's global
+   recolouring rules (which target dialogs and form controls, not this block). */
+.closed{display:grid;gap:4px;padding:12px;border:1px solid #c4a983;border-radius:10px;background:#fbf3e3;color:#171717}
+.closed strong{font-size:15px;line-height:1.45}
+.closed p{margin:0;font-size:13px;line-height:1.6;color:#4a4034}
+.closed .hours{font-variant-numeric:tabular-nums;color:#7b2233}
+
+/* V4.2.3 百宝箱入口：香槟金细描边紧凑按钮，红点绝对定位不影响尺寸。 */
+.itemToggle{position:relative;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;
+  border:1px solid #c8a878;border-radius:10px;background:#f4e9d8;color:#5b4726;
+  font-size:.82rem;font-weight:650;line-height:1;white-space:nowrap;cursor:pointer}
+.itemToggle:hover{background:#eee0c9}
+.itemToggle:focus-visible{outline:2px solid #c8a878;outline-offset:2px}
+.itemToggle svg{color:#a3814c}
+.itemToggleText{display:inline-block;min-width:54px;text-align:center}
+.itemToggleSkeleton{display:inline-block;width:104px;height:34px;border-radius:10px;
+  border:1px solid #c8a87866;background:linear-gradient(90deg,#f4e9d855,#f4e9d8cc,#f4e9d855)}
+@media (prefers-color-scheme:dark){
+  .itemToggle{background:#262019;color:#ecd6ad;border-color:#8a6f47}
+  .itemToggle:hover{background:#302719}
+  .itemToggle svg{color:#c8a878}
+  .itemToggleSkeleton{border-color:#8a6f4766;background:linear-gradient(90deg,#26201955,#3a2f1fcc,#26201955)}
+}
+@media (max-width:359px){.headingAction{min-width:0}.itemToggle{padding:0 9px;font-size:.76rem}}
+/* 关闭态必须先于布局声明：作者样式里的 display 会覆盖浏览器对
+   dialog:not([open]) 的 display:none，未点击入口时整块内容会留在页面流里。 */
+.itemBox:not([open]){display:none}
+.itemBox{box-sizing:border-box;width:min(680px,calc(100vw - 16px));max-height:85vh;max-height:85dvh;padding:0;border:1px solid #9b7952;border-radius:14px;background:var(--background,#f9f4ec);color:var(--foreground,#171717);overflow:hidden}
+.itemBox[data-dialog-fallback='true']{position:fixed;inset:0;z-index:120;margin:auto;box-shadow:0 0 0 100vmax #16120cb3}
+/* 分栏布局只在真正打开时生效，关闭态不可能再继承 flex 显示。 */
+.itemBox[open]{display:flex;flex-direction:column}
+.itemBox::backdrop{background:#16120cb3}
+.itemBoxHeader{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px clamp(12px,3vw,18px) 6px}
+.itemBox h2{font-size:1.05rem;font-weight:700}
+.itemTabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:6px clamp(12px,3vw,18px) 8px;border-bottom:1px solid #9b795233}
+.itemTabs button{border:1px solid #9b795266;border-radius:999px;padding:5px 4px;font-size:.84rem;background:transparent;color:inherit}
+.itemTabs button[aria-selected="true"]{border-color:#9b7952;font-weight:700;background:#1714110f}
+.itemFilters{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}
+.itemFilters button{border:1px solid #9b795266;border-radius:999px;padding:3px 10px;font-size:.78rem;background:transparent;color:inherit}
+.itemFilters button[class*="itemTabActive"]{border-color:#9b7952;font-weight:700;background:#1714110f}
+.itemBody{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:8px clamp(12px,3vw,18px) clamp(12px,3vw,18px)}
+.itemBox button:disabled{opacity:.55}
+.itemGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 8px}
+.itemGrid li{display:block;min-width:0}
+.itemCard{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"icon title count" "desc desc desc";gap:3px 8px;width:100%;padding:8px;border:1px solid #9b795266;border-radius:10px;background:transparent;color:inherit;text-align:start}
+.itemIcon{grid-area:icon;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:#1714110f;color:#8a6a3f}
+.itemTitle{grid-area:title;display:flex;flex-direction:column;gap:1px;min-width:0}
+.itemTitle strong{font-size:.84rem;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.itemTitle em,.itemDetailHead em{font-style:normal;font-size:.68rem}
+.itemCount{grid-area:count;align-self:start;font-size:.78rem;font-weight:700}
+.itemDesc{grid-area:desc;font-size:.7rem;line-height:1.35;opacity:.82;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.itemBadge{position:absolute;inset-inline-end:6px;inset-block-end:6px;padding:1px 5px;border-radius:999px;background:#b8292d14;color:#b8292d;font-size:.62rem}
+.rarityCommon{color:#6b6459}
+.rarityRare{color:#2f6f8f}
+.rarityPrecious{color:#9a6b12}
+.rarityHidden{color:#7a3fa0}
+.itemHint{font-size:.7rem;opacity:.7}
+.itemFootnote{font-size:.74rem;line-height:1.5;opacity:.78;margin:6px 0 0}
+.itemGuide ol{display:grid;gap:6px;margin:0;padding-inline-start:18px}
+.itemGuide li{font-size:.8rem;line-height:1.45}
+.itemGuide li span{display:block;font-size:.72rem;opacity:.72}
+.itemMore{width:100%;margin-top:8px;padding:6px;border:1px solid #9b795266;border-radius:8px;background:transparent;color:inherit;font-size:.8rem}
+.itemDetail,.itemConfirm,.itemSheet{margin-top:10px;padding:10px;border:1px solid #9b7952;border-radius:10px;background:#17141105}
+.itemDetailHead{display:flex;align-items:center;gap:8px}
+.itemDetailHead h3{flex:1 1 auto;font-size:.92rem;font-weight:700}
+.itemDetail p{font-size:.78rem;line-height:1.5;margin:6px 0 0}
+.itemDetailActions{display:grid;gap:6px;margin-top:10px}
+.itemDetailActions button{width:100%;padding:8px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;font-size:.84rem}
+.itemDetailActions button:first-child{background:#171411;color:#f9f4ec;border-color:#171411}
+.itemConfirm h3{font-size:.9rem;font-weight:700;margin-bottom:4px}
+.giftDelivery{margin-top:10px;padding:12px;border:1px solid #9b7952;border-radius:10px;background:#17141105}
+.giftDelivery h3{font-size:.95rem;font-weight:700;margin-bottom:6px}
+.giftReceiver{display:flex;align-items:center;gap:8px;font-size:.84rem}
+.giftReceiver img{width:32px;height:32px;border-radius:50%;object-fit:cover}
+.giftPair{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:8px}
+.giftPair div{display:grid;gap:2px;padding:8px;border:1px solid #9b795233;border-radius:8px}
+.giftPair small{font-size:.7rem;opacity:.72}
+.giftPair strong{font-size:.86rem}
+.itemFriends{display:flex;flex-wrap:wrap;gap:6px;margin-block:8px 4px}
+.itemFriends button{padding:4px 10px;border:1px solid #9b795266;border-radius:999px;background:transparent;color:inherit;font-size:.8rem}
+.itemHistory{display:grid;gap:0;margin:0}
+.itemHistory li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:7px 0;border-bottom:1px solid #9b795233;font-size:.8rem}
+.itemHistory li>span:first-child,.itemHistoryTitle{font-weight:600}
+.itemHistoryDetail{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 10px;font-size:.74rem;opacity:.8}
+.itemHistory time{grid-column:2;font-size:.7rem;opacity:.6;white-space:nowrap}
+@media (min-width:720px){.itemGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:299px){.itemGrid{grid-template-columns:1fr}}
+@media (prefers-color-scheme:dark){.itemDetailActions button:first-child{background:#f9f4ec;color:#171411;border-color:#f9f4ec}}
+
+.itemDot{position:absolute;top:-4px;inset-inline-end:-4px;width:8px;height:8px;border-radius:50%;background:#b8292d;box-shadow:0 0 0 2px var(--background,#f9f4ec)}
+
+/* V4.2.1 顺取结果弹窗：两个按钮上下排列、等宽等高、左右边缘对齐。 */
+.stackedActions{display:grid;grid-template-columns:1fr;gap:8px;margin-top:8px}
+/* 结果面板同样固定在米色纸面上。旧版在这里按 prefers-color-scheme 把按钮改成
+   深色主题配色，系统深色模式下就变成「纸色按钮 + 纸色底」：背景和边框直接
+   消失、次要按钮文字读不出来。这是用户截图里的真实根因，切换网页主题无法
+   规避。纸面配色必须在任何系统主题下保持一致。 */
+.stackedActions button{width:100%;min-height:44px;padding:8px;border:1px solid #9b7c52;background:#fbf6ea;color:#171717;font:inherit;text-align:center}
+.stackedActions button:disabled{opacity:.55}
+.stackedActions .primary{background:#171717;color:#f1e7d5;border-color:#171717;font-weight:650}
+
+/* V4.2.1 快捷入口与顺取前道具选择。 */
+.quickRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:.82rem}
+.quickItem{padding:5px 10px;border:1px solid #9b7952;border-radius:999px;background:transparent;color:inherit;font-size:.8rem}
+/* 顺手牵羊二次确认：确认与取消都是直角四边形，等宽等高、水平排列。
+   未展开时的快捷入口（.quickItem，胶囊形）保持不变。 */
+.extraConfirmActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;margin-top:2px}
+.extraConfirmActions button{box-sizing:border-box;display:flex;width:100%;min-width:0;min-height:34px;align-items:center;justify-content:center;border-radius:0;padding:6px 10px;font-size:.8rem;font-weight:800;line-height:1.1;white-space:nowrap;cursor:pointer}
+.extraConfirmPrimary{border:1px solid #7b2233;background:#7b2233;color:#fbf6ea}
+.extraConfirmPrimary:hover:not(:disabled){background:#651b29;border-color:#651b29}
+.extraConfirmSecondary{border:1px solid #9b7952;background:#fbf6ea;color:#171717}
+.extraConfirmSecondary:hover:not(:disabled){border-color:#7b5a2f}
+.extraConfirmActions button:disabled{opacity:.55;cursor:default}
+.extraConfirmActions button:focus-visible{outline:2px solid #7b2233;outline-offset:2px}
 .pickList{display:grid;gap:8px;margin:10px 0;padding:0;list-style:none}
 .pickList button{display:grid;gap:2px;width:100%;padding:10px;border:1px solid #9b795266;border-radius:10px;background:transparent;color:inherit;text-align:start}
 .pickList strong{font-size:.86rem}
