@@ -1,22 +1,22 @@
 {
-  "versionName": "1.0.0-beta.33",
-  "versionCode": 46,
-  "mobileCommit": "1ae2297804cdeae8fe10f1f15be0ef471a36136a",
-  "sha256": "9B7CF65D15EB852749D8D13C4F14AE2AC7058B8BE0754E82A16BC983A694A5EA",
+  "versionName": "1.0.0-beta.34",
+  "versionCode": 47,
+  "mobileCommit": "45d5c386209f21c7be55b8c57ef473caf0bdf464",
+  "sha256": "CB3D409175F231F77D6AD296DAC5D6307A47B6DEB49FF68EF89F27C8047AD5FF",
   "size": 185252098,
-  "sourceFile": "ECFC-1.0.0-beta.33-release-beta33-1ae2297-run46184580468.apk",
+  "sourceFile": "ECFC-1.0.0-beta.34-release-beta34-45d5c38-run46222485325.apk",
   "releaseNotes": [
-    "统一活跃症与通知中心审核卡片和左右滑动操作",
-    "支持左图右文、纵向滚动、完整富文本和公开 UID",
-    "审核类型和审核记录可就地查看，待审角标读取真实计数",
-    "大图支持切换和双指放大，实况照片展示静态封面",
-    "活跃症指示条按各板块实际位置对齐",
-    "Beta.33 内测版本"
+    "修复 Android 审核卡片右滑后可能卡住的问题",
+    "审核手势结束和取消时均释放拖动状态",
+    "右滑和通过按钮使用同一审核队列",
+    "通过后立即切到下一篇，审核请求在后台完成",
+    "保留审核冲突处理、权限清理和失败恢复",
+    "Beta.34 内测版本"
   ],
   "rollback": {
-    "versionCode": 45,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.32-internal-code45-80b82cfe10b57ecb45e485d5503d9c87831a12b5-run46178989679-attempt2.apk",
-    "sha256": "0AF527F1DC6A442EBFC387A4000485F5B0E52DACC2C54420B1083B808F3C820E",
-    "size": 185239810
+    "versionCode": 46,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.33-internal-code46-1ae2297804cdeae8fe10f1f15be0ef471a36136a-run46215250367-attempt1.apk",
+    "sha256": "9B7CF65D15EB852749D8D13C4F14AE2AC7058B8BE0754E82A16BC983A694A5EA",
+    "size": 185252098
   }
 }
