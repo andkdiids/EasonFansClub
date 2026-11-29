@@ -122,7 +122,12 @@ async function launchChromium(): Promise<Browser> {
   }
 }
 
-async function openPage(browser: Browser, width: number, height = 900, initScript?: string) {
+async function openPage(
+  browser: Browser,
+  width: number,
+  height = 900,
+  options: { initScript?: string; clock?: boolean } = {},
+) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
   const css = await productionCss()
   const bundle = await buildFixtureBundle(ENTRY)
@@ -132,7 +137,10 @@ async function openPage(browser: Browser, width: number, height = 900, initScrip
   const page = await context.newPage()
   page.on('pageerror', (error) => console.log('PAGEERROR', error.message.slice(0, 240)))
   // addInitScript 只影响后续导航，必须在 goto 之前注入。
-  if (initScript) await page.addInitScript(initScript)
+  if (options.initScript) await page.addInitScript(options.initScript)
+  // 时钟也必须在导航前安装：否则挂载时创建的定时器跑在真实时钟上，
+  // fastForward 推不动它，CI 上就会随机失败。
+  if (options.clock) await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
   await page.goto('http://post-qa.test/')
   await page.evaluate((shell) => { document.getElementById('root')!.innerHTML = shell }, SHELL)
   await page.addScriptTag({ content: bundle.js })
@@ -327,10 +335,9 @@ test('超长英文与 URL 允许必要断行，不横向溢出', async () => {
 test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动', async () => {
   const browser = await launchChromium()
   try {
-    const { page, context } = await openPage(browser, 390, 900)
-    await page.addInitScript(`
-      // 假时钟会冻结 requestAnimationFrame，平滑滚动永远走不到终点；
-      // 这里让 scrollTo 立即定位，测的仍是应用自己的定时与状态逻辑。
+    // 假时钟会冻结 requestAnimationFrame，平滑滚动永远走不到终点；
+    // 让 scrollTo 立即定位，测的仍是应用自己的定时与状态逻辑。
+    const scrollStub = `
       const nativeScrollTo = Element.prototype.scrollTo
       Element.prototype.scrollTo = function (options) {
         if (options && typeof options === 'object' && typeof options.left === 'number') {
@@ -339,8 +346,8 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
         }
         return nativeScrollTo.apply(this, arguments)
       }
-    `)
-    await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
+    `
+    const { page, context } = await openPage(browser, 390, 900, { initScript: scrollStub, clock: true })
     await mountMedia(page, [photo('a'), photo('b'), photo('c')])
     await page.waitForFunction(() => document.querySelectorAll('.post-media-carousel-image').length === 3)
     await page.waitForTimeout(50)
@@ -387,8 +394,7 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
 test('页面进入后台与轮播离开视口都暂停，回来后重新计满 10 秒', async () => {
   const browser = await launchChromium()
   try {
-    const { page, context } = await openPage(browser, 390, 700)
-    await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
+    const { page, context } = await openPage(browser, 390, 700, { clock: true })
     await mountMedia(page, [photo('a'), photo('b')])
     await page.waitForFunction(() => document.querySelectorAll('.post-media-carousel-image').length === 2)
     await page.waitForTimeout(50)
@@ -439,8 +445,7 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
 test('单张图片不启动轮播定时器', async () => {
   const browser = await launchChromium()
   try {
-    const { page, context } = await openPage(browser, 390, 900)
-    await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
+    const { page, context } = await openPage(browser, 390, 900, { clock: true })
     await mountMedia(page, [photo('only')])
     await page.waitForTimeout(60)
     const timers = await page.evaluate(() => (window as unknown as { __timers?: number }).__timers)
@@ -482,8 +487,7 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
           if (target && target.tagName === 'VIDEO') { event.stopImmediatePropagation(); event.preventDefault() }
         }, true)
 `
-    const { page, context } = await openPage(browser, 390, 900, mediaStub)
-    await page.clock.install({ time: new Date('2026-11-30T04:00:00Z') })
+    const { page, context } = await openPage(browser, 390, 900, { initScript: mediaStub, clock: true })
     await mountMedia(page, [
       { id: 'live', url: '/img/live/p.png', mediaType: 'LIVE_PHOTO', videoUrl: '/media/live.mp4', width: 800, height: 600 },
       photo('b'),
