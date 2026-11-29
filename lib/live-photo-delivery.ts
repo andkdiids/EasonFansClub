@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { hasAdminPermission } from '@/lib/admin-permissions'
 import { resolveByteRange } from '@/lib/live-photo-range'
 import { canViewLivePhotoAsset } from '@/lib/live-photo-service'
 import { headPrivateLivePhotoObject, readPrivateLivePhotoObject } from '@/lib/live-photo-storage'
@@ -20,7 +21,10 @@ export async function deliverLivePhoto(request: Request, assetId: string, kind: 
   const auth = await resolveRequestAuth(request)
   const userId = auth.user?.id ?? null
   const privileged = !!auth.user && isAdminRole(auth.user.role)
-  const asset = await canViewLivePhotoAsset(assetId, userId, privileged)
+  let asset = await canViewLivePhotoAsset(assetId, userId, privileged)
+  if (!asset && auth.user && !privileged && await hasAdminPermission(auth.user, 'post_manage')) {
+    asset = await canViewLivePhotoAsset(assetId, userId, false, true)
+  }
   if (!asset) {
     return refusal(403, 'FORBIDDEN', '媒体不可访问')
   }

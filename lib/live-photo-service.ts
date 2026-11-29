@@ -4,6 +4,7 @@ import type { LivePhotoConfig } from '@/lib/live-photo-config'
 import { getLivePhotoConfig } from '@/lib/live-photo-config-store'
 import { isLivePhotoMarker, livePhotoIdFromMarker } from '@/lib/live-photo-markers'
 import { probeLivePhotoUpload, type LivePhotoProbeResult } from '@/lib/live-photo-probe'
+import { mayViewLivePhoto } from '@/lib/live-photo-access'
 import { probeVideoWithFfmpeg } from '@/lib/live-photo-ffmpeg'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
@@ -214,15 +215,13 @@ export async function getOwnedAsset(assetId: string, userId: string, isAdmin = f
 
 /** Access to private media requires ownership, a live approved post, or a
  * reviewer/manager session. Unapproved media is never exposed on public CDN. */
-export async function canViewLivePhotoAsset(assetId: string, userId: string | null, isPrivileged: boolean) {
+export async function canViewLivePhotoAsset(assetId: string, userId: string | null, isPrivileged: boolean, canReviewPosts = false) {
   const asset = await prisma.livePhotoAsset.findUnique({
     where: { id: assetId },
     include: { PostMedia: { select: { Post: { select: { isDeleted: true, moderationStatus: true, publicationStatus: true } } } } },
   })
   if (!asset) return null
-  if (isPrivileged || (userId && asset.ownerId === userId)) return asset
-  const published = asset.PostMedia.some(({ Post }) => !Post.isDeleted && Post.moderationStatus === 'APPROVED' && Post.publicationStatus === 'PUBLISHED')
-  return published ? asset : null
+  return mayViewLivePhoto(asset, userId, isPrivileged, canReviewPosts) ? asset : null
 }
 
 export async function isLivePhotoPublic(assetId: string) {
