@@ -120,7 +120,7 @@ test('FriendDock backdrop fallback closes after the compatibility click', () => 
 test('FriendDock backdrop covers posts links buttons and BottomNav', () => {
   assert.match(css, /\.friend-dock-backdrop \{[^}]*position:fixed;[^}]*inset:0;[^}]*pointer-events:auto;[^}]*touch-action:manipulation/)
   assert.match(css, /--layer-overlay: 90/)
-  assert.match(css, /--layer-mobile-nav: 99999/)
+  assert.match(css, /--layer-mobile-nav: 62/)
 })
 
 test('FriendDock panel actions remain separate from backdrop closing', () => {
@@ -163,7 +163,7 @@ test('E center sheet independently clears nav center button and visual gap', () 
 test('E center layering keeps the backdrop above the bottom nav while open', () => {
   assert.match(css, /--layer-floating-action: 65/)
   assert.match(css, /--layer-center-backdrop: 68/)
-  assert.match(css, /--layer-mobile-nav: 99999/)
+  assert.match(css, /--layer-mobile-nav: 62/)
   assert.match(css, /--layer-center-sheet: 110/)
   assert.match(css, /\.app-mobile-nav\[data-center-open='true'\] \{[^}]*z-index:calc\(var\(--layer-center-backdrop\) - 1\);[^}]*pointer-events:none/)
   assert.match(css, /:root\[data-eason-center-open='true'\] \.app-main-area \{[^}]*pointer-events:none/)

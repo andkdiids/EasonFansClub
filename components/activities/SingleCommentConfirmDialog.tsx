@@ -64,7 +64,7 @@ export function SingleCommentConfirmDialog({
   if (!open || typeof document === 'undefined') return null
 
   return createPortal(
-    <div className="fixed inset-x-0 flex items-center justify-center bg-slate-950/45 p-4" style={{ zIndex: 'calc(max(var(--layer-dialog, 120), var(--layer-mobile-nav, 120)) + 3)', top: viewport?.top || 0, height: viewport?.height || '100dvh', pointerEvents: 'auto' }} onClick={() => { if (!loading) onCancel() }}>
+    <div className="fixed inset-x-0 flex items-center justify-center bg-slate-950/45 p-4" style={{ zIndex: 'calc(var(--layer-dialog, 120) + 3)', top: viewport?.top || 0, height: viewport?.height || '100dvh', pointerEvents: 'auto' }} onClick={() => { if (!loading) onCancel() }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="确认发送参与评论" className="max-h-full w-full max-w-sm overflow-y-auto rounded-sm border border-sky-100 bg-white p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
         <h2 className="text-lg font-black text-brand-950">确认发送参与评论？</h2>
         <p className="mt-2 whitespace-pre-wrap text-sm font-bold leading-6 text-slate-500">本活动每位用户仅有一次参与评论机会。

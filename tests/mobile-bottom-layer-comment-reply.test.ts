@@ -228,7 +228,7 @@ test('EasMusic 对话框沿用集中层级且公开现场路由未被改写', ()
 })
 
 test('移动底栏固定在 visual viewport 并记录开发期定位诊断', () => {
-  assert.match(css, /\.mobile-bottom-nav \{[\s\S]*position:fixed;[\s\S]*right:0;[\s\S]*bottom:0;[\s\S]*left:0;[\s\S]*width:100%;[\s\S]*z-index:99999;/)
+  assert.match(css, /\.mobile-bottom-nav \{[\s\S]*position:fixed;[\s\S]*right:0;[\s\S]*bottom:0;[\s\S]*left:0;[\s\S]*width:100%;[\s\S]*z-index:var\(--layer-mobile-nav\);/)
   assert.match(css, /@media \(max-width:767px\)[\s\S]*\.mobile-bottom-nav \{[\s\S]*display:flex;[\s\S]*padding:[^;]*env\(safe-area-inset-bottom,0px\)/)
   assert.match(css, /\.mobile-bottom-nav > a,[\s\S]*\.mobile-bottom-nav > button \{[\s\S]*flex:1 1 0;[\s\S]*min-width:0;/)
   assert.match(mobileNavigation, /console\.log\(\{[\s\S]*viewportHeight: window\.innerHeight[\s\S]*scrollY: window\.scrollY[\s\S]*bottomNavRect: mobileBottomNav\?\.getBoundingClientRect\(\)/)
