@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 
 type AdminTab = 'records' | 'reports' | 'consultations'
 type ContentStatus = 'ACTIVE' | 'HIDDEN' | 'DELETED' | 'REMOVED'
@@ -98,21 +99,29 @@ export function ClinicAdminPanel() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState('')
+  const [confirm, setConfirm] = useState<{ title: string; description: string; confirmLabel?: string; run: () => void } | null>(null)
+  const [query, setQuery] = useState('')
+  const [submittedQuery, setSubmittedQuery] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const response = await fetch(`/api/admin/clinic?tab=${tab}&page=${page}`, { cache: 'no-store' })
-      const body = await response.json().catch(() => null) as { message?: string } & Partial<AdminPayload>
-      if (!response.ok || !body || !Array.isArray(body.items)) throw new Error(body?.message || '门诊管理数据加载失败。')
-      setPayload(body as AdminPayload)
+      const params = new URLSearchParams({ tab, page: String(page) })
+      if (submittedQuery) params.set('q', submittedQuery)
+      const response = await fetch(`/api/admin/clinic?${params.toString()}`, { cache: 'no-store' })
+      const body = await response.json().catch(() => null) as { ok?: boolean; data?: AdminPayload; message?: string } | null
+      // /api/admin/clinic wraps its payload with clinicOk(): { ok, data }.
+      // Reading body.items here used to fail on every load and left the whole
+      // backend stuck on the error state.
+      if (!response.ok || !body?.ok || !body.data || !Array.isArray(body.data.items)) throw new Error(body?.message || '门诊管理数据加载失败。')
+      setPayload(body.data)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '门诊管理数据加载失败。')
     } finally {
       setLoading(false)
     }
-  }, [page, tab])
+  }, [page, tab, submittedQuery])
 
   useEffect(() => { void load() }, [load])
 
@@ -121,9 +130,27 @@ export function ClinicAdminPanel() {
     setPage(1)
   }
 
-  async function updateContent(target: 'record' | 'consultation', id: string, status: ContentStatus) {
+  function submitSearch() {
+    setPage(1)
+    setSubmittedQuery(query.trim())
+  }
+
+  function askUpdateContent(target: 'record' | 'consultation', id: string, status: ContentStatus) {
     const actionText = status === 'ACTIVE' ? '恢复' : status === 'HIDDEN' ? '隐藏' : status === 'REMOVED' ? '移除' : '删除'
-    if (!window.confirm(`确定要${actionText}这条门诊内容吗？`)) return
+    const description = target === 'record' && (status === 'DELETED' || status === 'REMOVED')
+      ? '确定删除该病例吗？该病例及其关联问诊回复将不再公开展示。'
+      : target === 'consultation' && (status === 'DELETED' || status === 'REMOVED')
+        ? '确定删除该条问诊回复吗？'
+        : `确定要${actionText}这条门诊内容吗？`
+    setConfirm({
+      title: `${actionText}门诊内容`,
+      description,
+      confirmLabel: actionText,
+      run: () => { void updateContent(target, id, status) },
+    })
+  }
+
+  async function updateContent(target: 'record' | 'consultation', id: string, status: ContentStatus) {
     setBusyId(id)
     try {
       const response = await fetch('/api/admin/clinic', {
@@ -147,8 +174,16 @@ export function ClinicAdminPanel() {
    * separate screens; the removal itself goes through the same audited endpoint
    * the public clinic page uses.
    */
+  function askRemoveReportedConsultation(reportId: string, consultationId: string, reason: string) {
+    setConfirm({
+      title: '删除该问诊回复',
+      description: '确定删除该条问诊回复吗？删除后该回复将从有效会诊统计及排行榜中移除，此操作会被记录。',
+      confirmLabel: '确认删除',
+      run: () => { void removeReportedConsultation(reportId, consultationId, reason) },
+    })
+  }
+
   async function removeReportedConsultation(reportId: string, consultationId: string, reason: string) {
-    if (!window.confirm('确认删除这条评论？\n\n删除后，该评论将不再显示，并从有效会诊统计及排行榜中移除。此操作会被记录。')) return
     setBusyId(reportId)
     try {
       const response = await fetch(`/api/clinic/consultations/${consultationId}`, {
@@ -206,6 +241,17 @@ export function ClinicAdminPanel() {
         <nav className="clinic-admin-tabs" aria-label="门诊后台分类">
           {tabs.map((item) => <button key={item.id} className={tab === item.id ? 'is-active' : ''} type="button" onClick={() => switchTab(item.id)}>{item.label}</button>)}
         </nav>
+        <form className="clinic-admin-search" role="search" onSubmit={(event) => { event.preventDefault(); submitSearch() }}>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="按 UID / 昵称 / 内容关键词搜索"
+            aria-label="门诊内容搜索"
+          />
+          <button type="submit">搜索</button>
+          {submittedQuery ? <button type="button" onClick={() => { setQuery(''); setSubmittedQuery(''); setPage(1) }}>清除</button> : null}
+        </form>
       </div>
 
       {error ? <p className="clinic-error" role="alert">{error}</p> : null}
@@ -225,9 +271,9 @@ export function ClinicAdminPanel() {
               <td>{item.consultationCount} 会诊<br />{item.aspirinCount} 药丸<br />{item.reportCount} 举报</td>
               <td className="clinic-status">{item.status}</td>
               <td><div className="clinic-admin-actions">
-                {item.status !== 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => void updateContent('record', item.id, 'ACTIVE')}>恢复</button> : null}
-                {item.status === 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => void updateContent('record', item.id, 'HIDDEN')}>隐藏</button> : null}
-                {item.status !== 'REMOVED' ? <button type="button" disabled={busyId === item.id} onClick={() => void updateContent('record', item.id, 'REMOVED')}>移除</button> : null}
+                {item.status !== 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => askUpdateContent('record', item.id, 'ACTIVE')}>恢复</button> : null}
+                {item.status === 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => askUpdateContent('record', item.id, 'HIDDEN')}>隐藏</button> : null}
+                {item.status !== 'REMOVED' ? <button type="button" disabled={busyId === item.id} onClick={() => askUpdateContent('record', item.id, 'REMOVED')}>移除</button> : null}
               </div></td>
             </tr>)}</tbody>
           </table>
@@ -247,9 +293,9 @@ export function ClinicAdminPanel() {
               <td>{item.aspirinCount} 药丸<br />{item.mouthpieceCount} 嘴替</td>
               <td className="clinic-status">{item.status}</td>
               <td><div className="clinic-admin-actions">
-                {item.status !== 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => void updateContent('consultation', item.id, 'ACTIVE')}>恢复</button> : null}
-                {item.status === 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => void updateContent('consultation', item.id, 'HIDDEN')}>隐藏</button> : null}
-                {item.status !== 'REMOVED' ? <button type="button" disabled={busyId === item.id} onClick={() => void updateContent('consultation', item.id, 'REMOVED')}>移除</button> : null}
+                {item.status !== 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => askUpdateContent('consultation', item.id, 'ACTIVE')}>恢复</button> : null}
+                {item.status === 'ACTIVE' ? <button type="button" disabled={busyId === item.id} onClick={() => askUpdateContent('consultation', item.id, 'HIDDEN')}>隐藏</button> : null}
+                {item.status !== 'REMOVED' ? <button type="button" disabled={busyId === item.id} onClick={() => askUpdateContent('consultation', item.id, 'REMOVED')}>移除</button> : null}
               </div></td>
             </tr>)}</tbody>
           </table>
@@ -272,7 +318,7 @@ export function ClinicAdminPanel() {
                 <td><div className="clinic-admin-actions">
                   {item.status === 'PENDING' ? <><button type="button" disabled={busyId === item.id} onClick={() => void updateReport(item.id, 'RESOLVED')}>已处理</button><button type="button" disabled={busyId === item.id} onClick={() => void updateReport(item.id, 'REJECTED')}>驳回</button></> : null}
                   {item.consultation && item.consultation.status === 'ACTIVE'
-                    ? <button type="button" className="clinic-danger-link" disabled={busyId === item.id} onClick={() => void removeReportedConsultation(item.id, item.consultation!.id, item.reason)}>删除该评论</button>
+                    ? <button type="button" className="clinic-danger-link" disabled={busyId === item.id} onClick={() => askRemoveReportedConsultation(item.id, item.consultation!.id, item.reason)}>删除该评论</button>
                     : null}
                 </div></td>
               </tr>
@@ -286,6 +332,15 @@ export function ClinicAdminPanel() {
         <span className="is-current">第 {payload.page} / {payload.totalPages} 页</span>
         <button className="clinic-secondary-button" type="button" disabled={page >= payload.totalPages} onClick={() => setPage((current) => current + 1)}>下一页</button>
       </div> : null}
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        title={confirm?.title || ''}
+        description={confirm?.description || ''}
+        confirmLabel={confirm?.confirmLabel || '确认'}
+        loading={Boolean(busyId)}
+        onConfirm={() => { const action = confirm; setConfirm(null); action?.run() }}
+        onCancel={() => { if (!busyId) setConfirm(null) }}
+      />
     </section>
   )
 }

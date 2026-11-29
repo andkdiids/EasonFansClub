@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getCurrentUser } from '@/lib/auth'
+import { hasAdminPermission } from '@/lib/admin-permissions'
 import { clinicErrorResponse, clinicOk, clinicPublicHeaders } from '@/lib/clinic-api'
 import { parseClinicCategory, parseClinicIdentityMode, parseClinicNeedType, parseClinicSort } from '@/lib/clinic-config'
 import { createClinicRecord, listPublicClinicRecords } from '@/lib/clinic-service'
@@ -20,12 +21,14 @@ export async function GET(request: Request) {
     if (limited) return limited
     const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1)
     const pageSize = Math.min(50, Math.max(1, Number.parseInt(searchParams.get('pageSize') || '20', 10) || 20))
+    const canManage = viewer ? await hasAdminPermission(viewer, 'clinic_manage') : false
     const result = await listPublicClinicRecords({
       page,
       pageSize,
       category: parseClinicCategory(searchParams.get('category')),
       sort: parseClinicSort(searchParams.get('sort')),
       viewerId: viewer?.id || null,
+      canManage,
     })
     return NextResponse.json({ ok: true, data: result }, { headers: clinicPublicHeaders })
   } catch (error) {

@@ -41,8 +41,16 @@ export async function DELETE(_request: Request, context: RouteContext) {
   try {
     const { recordId } = await context.params
     const canManage = await hasAdminPermission(guard.user, 'clinic_manage')
-    await removeClinicRecord(recordId, guard.user.id, canManage)
-    return clinicOk({ deleted: true })
+    // A moderator may attach a short reason; it is stored in the audit row only.
+    const body = await _request.json().catch(() => null) as { reason?: unknown } | null
+    const reason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 200) : null
+    const result = await removeClinicRecord(recordId, guard.user.id, canManage, { reason })
+    return clinicOk({
+      deleted: true,
+      changed: result?.changed ?? false,
+      alreadyDeleted: result?.alreadyDeleted ?? false,
+      moderated: canManage,
+    })
   } catch (error) {
     return clinicErrorResponse(error)
   }

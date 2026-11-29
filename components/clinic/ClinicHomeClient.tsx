@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Pagination } from '@/components/ui/Pagination'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { UiIcon } from '@/components/UiIcon'
 import { clinicCategoryOptions, type ClinicSort } from '@/lib/clinic-config'
 import { confirmSessionForAction } from '@/lib/client-auth'
@@ -66,6 +67,8 @@ export function ClinicHomeClient({
   const [actionMessage, setActionMessage] = useState('')
   const [aspirinPendingId, setAspirinPendingId] = useState<string | null>(null)
   const [reportTarget, setReportTarget] = useState<{ recordId: string } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ClinicPublicRecord | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const skipFirstReload = useRef(true)
   const listTopRef = useRef<HTMLElement | null>(null)
   const pendingScrollTopRef = useRef(false)
@@ -172,6 +175,36 @@ export function ClinicHomeClient({
     if (await requireLogin()) setReportTarget(target)
   }
 
+  async function confirmDeleteRecord() {
+    if (!deleteTarget || deleting) return
+    if (!(await requireLogin())) return
+    const target = deleteTarget
+    setDeleting(true)
+    setActionMessage('')
+    try {
+      const response = await fetch(`/api/clinic/${target.id}`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: target.canModerateDelete ? '管理员删除违规病历' : undefined }),
+      })
+      const body = await response.json().catch(() => null) as { ok?: boolean; message?: string }
+      if (!response.ok || !body?.ok) throw new Error(body?.message || '病历删除失败，请稍后再试。')
+      const nextTotal = Math.max(0, data.total - 1)
+      setData((current) => ({
+        ...current,
+        items: current.items.filter((item) => item.id !== target.id),
+        total: nextTotal,
+        totalPages: Math.max(1, Math.ceil(nextTotal / current.pageSize)),
+      }))
+      setDeleteTarget(null)
+      setActionMessage('病历已删除。')
+    } catch (requestError) {
+      setActionMessage(requestError instanceof Error ? requestError.message : '病历删除失败，请稍后再试。')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   function changeCategory(next: ClinicCategory | undefined) {
     setCategory(next)
   }
@@ -237,13 +270,22 @@ export function ClinicHomeClient({
       {loading && !data.items.length ? <div className="clinic-loading-state">正在读取候诊记录…</div> : null}
       {!loading && !data.items.length ? <section className="clinic-empty-state"><UiIcon name="stethoscope" /><p>今天这里还没有患者挂号。</p><Link href="/clinic/new" className="clinic-secondary-button">来做第一位患者</Link></section> : null}
       <section ref={listTopRef} className="clinic-record-list" aria-live="polite">
-        {data.items.map((record) => <ClinicRecordCard key={record.id} record={record} isAuthenticated={isAuthenticated} isAspirinPending={aspirinPendingId === record.id} returnHref={listReturnHref} onOpenDetail={saveScrollStateBeforeDetail} onAspirin={(item) => void handleAspirin(item)} onReport={(target) => { void openReport(target) }} />)}
+        {data.items.map((record) => <ClinicRecordCard key={record.id} record={record} isAuthenticated={isAuthenticated} isAspirinPending={aspirinPendingId === record.id} returnHref={listReturnHref} onOpenDetail={saveScrollStateBeforeDetail} onAspirin={(item) => void handleAspirin(item)} onReport={(target) => { void openReport(target) }} onDelete={(item) => { void (async () => { if (await requireLogin()) setDeleteTarget(item) })() }} />)}
       </section>
       {actionMessage ? <p className="clinic-inline-message clinic-action-message" role="status">{actionMessage}</p> : null}
       {data.totalPages > 1 ? <Pagination currentPage={data.page} totalPages={data.totalPages} onPageChange={(page) => { syncClinicListUrl(buildClinicListHref(page, category, sort), true); void load(page, category, sort, { scrollToTop: true }) }} disabled={loading} ariaLabel="门诊病历分页" className="clinic-pagination" /> : null}
 
       <footer className="clinic-disclaimer">阿士匹灵门诊部是病友交流与情绪树洞，不提供专业医疗或心理诊断。如遇真实身体或心理健康问题，请及时寻求专业帮助。</footer>
       {reportTarget ? <ClinicReportDialog target={reportTarget} onClose={() => setReportTarget(null)} /> : null}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.canModerateDelete ? '删除该病例（管理员）' : '删除我的病历'}
+        description="确定删除该病例吗？该病例及其关联问诊回复将不再公开展示。"
+        confirmLabel="确认删除"
+        loading={deleting}
+        onConfirm={() => { void confirmDeleteRecord() }}
+        onCancel={() => { if (!deleting) setDeleteTarget(null) }}
+      />
     </main>
   )
 }
