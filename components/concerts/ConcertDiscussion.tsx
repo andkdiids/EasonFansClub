@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import Link from 'next/link'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
+import { createUUID } from '@/lib/utils/uuid'
 
 type DiscussionImage = { id: string; url: string }
 type DiscussionComment = {
@@ -116,8 +117,9 @@ function DiscussionComposer({
     setPosting(true)
     setError('')
     setNotice('')
-    if (!requestIdRef.current) requestIdRef.current = crypto.randomUUID()
     try {
+      // 生成失败时在发送请求前终止，按钮由 finally 恢复。
+      if (!requestIdRef.current) requestIdRef.current = createUUID()
       const response = await fetch(api, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

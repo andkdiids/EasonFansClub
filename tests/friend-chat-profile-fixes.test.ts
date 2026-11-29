@@ -137,7 +137,8 @@ test('发送接口忽略 senderId、验证好友接收者并限制内容', () =>
 })
 
 test('clientMessageId 和数据库唯一约束保证重试幂等', () => {
-  assert.match(friendDock, /crypto\.randomUUID\(\)/)
+  // 消息 ID 由统一工具 createUUID 生成（getRandomValues RFC 9562 v4 兜底）。
+  assert.match(friendDock, /createUUID\(\)/)
   assert.match(messages, /senderId_clientMessageId/)
   assert.match(messages, /error\.code === 'P2002'/)
   assert.match(schema, /clientMessageId\s+String\?/)

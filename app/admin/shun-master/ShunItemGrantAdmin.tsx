@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createUUID } from '@/lib/utils/uuid'
 
 type PreviewItem = { code: string; name: string; rarity: string; enabled: boolean }
 type Task = {
@@ -135,7 +136,7 @@ export function ShunItemGrantAdmin() {
 
     {!confirming ? <button type="button" className="border px-3 py-1"
       disabled={busy || !selected.length || !reason.trim()}
-      onClick={() => { setConfirming(true); setIdempotencyKey(crypto.randomUUID()) }}>
+      onClick={() => { setConfirming(true); setIdempotencyKey(createUUID()) }}>
       预览并确认发放
     </button> : <div className="space-y-2 border p-3">
       <p className="font-semibold">请确认本次发放</p>

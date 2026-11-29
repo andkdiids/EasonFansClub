@@ -6,6 +6,7 @@ import Link from 'next/link'
 import type { PharmacyDrawView, PharmacyHistoryItem, PharmacyPageData } from '@/lib/pharmacy'
 import { ALLOWED_PHARMACY_DRAW_COUNTS, calculateAvailablePharmacyDraws, type PharmacyDrawCount } from '@/lib/pharmacy-draw-options'
 import { getAngelGiftDrawConfirmationStorageKey, getAngelGiftShanghaiDateKey, shouldConfirmAngelGiftDraw } from '@/lib/angel-gift-draw-confirmation'
+import { createUUID } from '@/lib/utils/uuid'
 
 type Props = { initialData: PharmacyPageData }
 
@@ -43,12 +44,9 @@ function formatDate(value: string | null | undefined, withYear = false) {
 }
 
 function makeIdempotencyKey(prefix: string) {
-  const uuid = typeof window !== 'undefined' && window.crypto && 'randomUUID' in window.crypto
-    ? window.crypto.randomUUID()
-    : typeof window !== 'undefined' && window.crypto
-      ? Array.from(window.crypto.getRandomValues(new Uint32Array(4))).join('-')
-      : String(Date.now())
-  return `${prefix}-${uuid}`.slice(0, 191)
+  // 统一安全 UUID 工具：无 crypto.randomUUID 时回退 getRandomValues 的 RFC 9562 v4；
+  // 两者都不可用时抛 UUIDGenerationError，由调用方在扣费前安全终止。
+  return `${prefix}-${createUUID()}`.slice(0, 191)
 }
 
 type PendingDrawRequest = { key: string; drawCount: PharmacyDrawCount }
@@ -413,7 +411,13 @@ export function AngelGiftClient({ initialData }: Props) {
     }
     if (!pending && (availableDraws < requestedCount || status !== 'ACTIVE' || !campaign.prizePoolValid || isLimitReached)) return
     setError('')
-    const request = pending || { key: makeIdempotencyKey('draw'), drawCount: requestedCount }
+    let request: PendingDrawRequest
+    try {
+      request = pending || { key: makeIdempotencyKey('draw'), drawCount: requestedCount }
+    } catch {
+      setError('暂时无法完成操作，请稍后重试。')
+      return
+    }
     if (!pending && !persistPendingDrawRequest(user.id, campaignId, request)) {
       setError('浏览器无法安全保存本次请求编号，请检查存储权限后重试。为避免结果未知时重复扣费，本次未发送抽奖请求。')
       return
@@ -529,9 +533,10 @@ export function AngelGiftClient({ initialData }: Props) {
     const campaignId = campaign.id
     setRecycleBusyByCampaign((current) => ({ ...current, [campaignId]: true }))
     setError('')
-    const idempotencyKey = recycleKeysByCampaignRef.current.get(campaignId) || makeIdempotencyKey('recycle')
-    recycleKeysByCampaignRef.current.set(campaignId, idempotencyKey)
+    let idempotencyKey: string
     try {
+      idempotencyKey = recycleKeysByCampaignRef.current.get(campaignId) || makeIdempotencyKey('recycle')
+      recycleKeysByCampaignRef.current.set(campaignId, idempotencyKey)
       const response = await fetch('/api/angel-gift/recycle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ campaignId, idempotencyKey }) })
       const payload = await response.json().catch(() => null) as { ok?: boolean; data?: { page?: PharmacyPageData | null; balance?: number; duplicateTotal?: number; duplicateRequired?: number }; message?: string }
       if (!response.ok || !payload.ok) throw new Error(errorMessage(payload, '余药回收暂时无法完成'))
@@ -554,9 +559,10 @@ export function AngelGiftClient({ initialData }: Props) {
     setRecycleBusyByCampaign((current) => ({ ...current, [campaignId]: true }))
     setError('')
     setRecycleSuccess('')
-    const idempotencyKey = recycleAllKeysByCampaignRef.current.get(campaignId) || makeIdempotencyKey('recycle-all')
-    recycleAllKeysByCampaignRef.current.set(campaignId, idempotencyKey)
+    let idempotencyKey: string
     try {
+      idempotencyKey = recycleAllKeysByCampaignRef.current.get(campaignId) || makeIdempotencyKey('recycle-all')
+      recycleAllKeysByCampaignRef.current.set(campaignId, idempotencyKey)
       const response = await fetch('/api/angel-gift/recycle/all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ campaignId, idempotencyKey }) })
       const payload = await response.json().catch(() => null) as { ok?: boolean; data?: { page?: PharmacyPageData | null; recycledCount?: number; rewardAmount?: number }; message?: string }
       if (!response.ok || !payload.ok) throw new Error(errorMessage(payload, '余药回收暂时无法完成'))

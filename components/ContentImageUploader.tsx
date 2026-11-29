@@ -27,6 +27,7 @@ import {
 } from '@/lib/live-photo-browser'
 import { LIVE_PHOTO_MISSING_VIDEO_NOTICE } from '@/lib/live-photo-probe'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
+import { createUUID } from '@/lib/utils/uuid'
 
 type PointerDragState = {
   pointerId: number
@@ -114,8 +115,7 @@ type EditingImage = {
 }
 
 function createUploadId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `content-image-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return createUUID()
 }
 
 function isBusyPhase(phase: PendingUploadPhase) {

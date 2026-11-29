@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { RealtimeClient, type RealtimeClientStatus, type RealtimeEventSource } from '@/lib/realtime-client'
 import { isRealtimeEvent, type RealtimeEvent } from '@/lib/realtime-protocol'
 import type { UnreadSummary } from '@/lib/notifications'
+import { createUUID } from '@/lib/utils/uuid'
 
 const emptySummary: UnreadSummary = {
   notifications: 0,
@@ -70,8 +71,7 @@ const initialStatus: RealtimeClientStatus = { state: 'idle', failureCount: 0, fa
 const NotificationContext = createContext<NotificationContextValue | null>(null)
 
 function createTabId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return createUUID()
 }
 
 export function NotificationProvider({

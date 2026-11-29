@@ -1,3 +1,4 @@
+import { createUUID } from '@/lib/utils/uuid'
 export type BrowserRepeatMode = 'list' | 'single' | 'shuffle'
 
 export type BrowserQueueTrack = {
@@ -87,8 +88,7 @@ export function getPreviousBrowserQueueTrack<T extends BrowserQueueTrack>(queue:
 }
 
 export function createBrowserListeningEventId(now = Date.now()) {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `web-${now.toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+  return `web-${now.toString(36)}-${createUUID()}`
 }
 
 export function getBrowserListeningStorageKey(userId: string) {

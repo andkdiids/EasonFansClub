@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ShareButton } from '@/components/share/ShareButton'
 import { createMaterialShareCardData } from '@/lib/material-share-types'
+import { createUUID } from '@/lib/utils/uuid'
 
 type MaterialDetail = {
   id: string
@@ -75,8 +76,9 @@ export function MaterialRedemptionDetailClient({ materialId }: { materialId: str
     if (!material) return
     setBusy(true)
     setMessage('')
-    const idempotencyKey = `material-${material.id}-${crypto.randomUUID()}`
     try {
+      // 生成失败时在发送请求前终止，不产生未知兑换结果。
+      const idempotencyKey = `material-${material.id}-${createUUID()}`
       const response = await fetch(`/api/material-redemptions/${material.id}/exchange`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ idempotencyKey, quantity }) })
       const data = await response.json() as { order?: { id: string }; message?: string }
       if (!response.ok || !data.order) throw new Error(data.message || '兑换失败')

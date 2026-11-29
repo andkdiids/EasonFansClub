@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ActivityImageUploader, uploadActivityImage, type ActivityImageSelection, type ActivityImageUploadStatus } from '@/components/activities/ActivityImageUploader'
+import { createUUID } from '@/lib/utils/uuid'
 
 type NotificationBatch = {
   id: string
@@ -26,8 +27,7 @@ type NotificationOverview = {
 }
 
 function newIdempotencyKey() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `activity-notification-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return createUUID()
 }
 
 function formatDateTime(value: string) {

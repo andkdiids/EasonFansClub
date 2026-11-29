@@ -10,6 +10,7 @@ import { FEEDBACK_DESCRIPTION_MAX_LENGTH, FEEDBACK_DESCRIPTION_MIN_LENGTH, FEEDB
 import { getReplyLengthMetrics, replyTooLongMessage } from '@/lib/reply-length'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { publicImageVariantUrl } from '@/lib/image-variants'
+import { createUUID } from '@/lib/utils/uuid'
 
 type Attachment = { id?: string; url: string; mimeType?: string | null }
 type FeedbackReply = {
@@ -90,11 +91,10 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
   const [uploadingReply, setUploadingReply] = useState(false)
   const [uploadReset, setUploadReset] = useState(0)
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
-  const feedbackIdempotencyKey = useRef(
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
-  )
+  function newFeedbackRequestKey() {
+    try { return createUUID() } catch { return '' }
+  }
+  const feedbackIdempotencyKey = useRef(newFeedbackRequestKey())
 
   const selected = useMemo(() => feedbacks.find((item) => item.id === selectedId), [feedbacks, selectedId])
 
@@ -194,6 +194,8 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
     setError('')
     setMessage('')
     try {
+      if (!feedbackIdempotencyKey.current) feedbackIdempotencyKey.current = newFeedbackRequestKey()
+      if (!feedbackIdempotencyKey.current) throw new Error('暂时无法完成操作，请稍后重试。')
       const data = await requestJson('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': feedbackIdempotencyKey.current },
@@ -205,7 +207,7 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
       setForm({ title: '', type: 'BUG', description: '', contact: '' })
       setAttachments([])
       setUploadReset((value) => value + 1)
-      feedbackIdempotencyKey.current = crypto.randomUUID()
+      feedbackIdempotencyKey.current = newFeedbackRequestKey()
       setMessage('反馈已提交')
       router.replace(`/feedback/${data.feedback.id}`)
     } catch (err) {

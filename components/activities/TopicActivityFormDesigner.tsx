@@ -1,6 +1,7 @@
 'use client'
 
 import type { TopicActivityFormField, TopicActivityFormSchema, TopicActivityFormFieldType } from '@/lib/topic-activity-form'
+import { createUUID } from '@/lib/utils/uuid'
 
 const fieldTypes: Array<{ value: TopicActivityFormFieldType; label: string }> = [
   { value: 'TEXT', label: '单行文字' },
@@ -11,7 +12,7 @@ const fieldTypes: Array<{ value: TopicActivityFormFieldType; label: string }> = 
 ]
 
 function makeField(type: TopicActivityFormFieldType, index: number): TopicActivityFormField {
-  return { id: `field-${crypto.randomUUID()}`, label: `问题 ${index + 1}`, type, required: false, placeholder: null, options: type === 'SINGLE_SELECT' || type === 'MULTI_SELECT' ? [{ value: 'option-1', label: '选项一' }, { value: 'option-2', label: '选项二' }] : [], multiple: false, maxImages: 1 }
+  return { id: `field-${createUUID()}`, label: `问题 ${index + 1}`, type, required: false, placeholder: null, options: type === 'SINGLE_SELECT' || type === 'MULTI_SELECT' ? [{ value: 'option-1', label: '选项一' }, { value: 'option-2', label: '选项二' }] : [], multiple: false, maxImages: 1 }
 }
 
 export function TopicActivityFormDesigner({ schema, allowImages, onSchemaChange, onAllowImagesChange }: {

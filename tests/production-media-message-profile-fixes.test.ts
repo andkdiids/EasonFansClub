@@ -172,8 +172,9 @@ test('私信发送统一走 form submit 并处理响应解析失败', () => {
   assert.match(friendDock, /<button type="submit" disabled=/)
   assert.match(friendDock, /response\.ok \? '服务器返回格式异常，消息未确认发送'/)
   assert.match(friendDock, /if \(!response\.ok\)/)
-  assert.match(friendDock, /typeof cryptoApi\?\.randomUUID === 'function'/)
-  assert.match(friendDock, /bytes\[6\] = \(bytes\[6\] & 0x0f\) \| 0x40/)
+  // 私信消息 ID 统一走 lib/utils/uuid 的安全兼容链（旧 iOS WKWebView 无 crypto.randomUUID）。
+  assert.match(friendDock, /function createMessageId\(\) \{\n  \/\/ 统一安全 UUID 工具：旧 iOS WKWebView 没有 crypto\.randomUUID，也不退化为弱随机。\n  return createUUID\(\)\n\}/)
+  assert.match(friendDock, /import \{ createUUID \} from '@\/lib\/utils\/uuid'/)
 })
 
 test('桌面 FriendDock 固定动态视口高度且只有好友列表内部滚动', () => {
