@@ -210,6 +210,9 @@ jobs:
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
             -e 'CREATE DATABASE ecfc_shun_items_fixture_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           pnpm exec prisma db push --skip-generate
+          sed -n '/^ALTER TABLE `ShunItemInventory`$/,/^ALTER TABLE `ShunItemWeeklyGrant`$/ { /^ALTER TABLE `ShunItemWeeklyGrant`$/d; p; }' \
+            prisma/migrations/20261127040000_add_shun_item_accounting/migration.sql \
+            | mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_items_fixture_qa
           pnpm exec tsx --test tests/shun-items-mysql.test.ts
 
       - name: Verify Shun Master Session and Bearer against the real HTTP server
