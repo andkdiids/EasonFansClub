@@ -81,5 +81,5 @@ test('帖子详情只有纸飞机一处分享入口，不再渲染卡片头与�
   assert.doesNotMatch(detail, /post-detail-card-header|post-detail-desktop-share/)
   assert.equal((topbar.match(/<ShareButton/g) || []).length, 1)
   assert.match(topbar, /hideTrigger/)
-  assert.match(css, /body:has\(\.forum-discovery-detail-shell\) \.app-topbar,\s*\nbody:has\(\.forum-discovery-detail-shell\) \.app-mobile-nav \{ display:none !important; \}/)
+  assert.match(css, /body:has\(\.forum-discovery-detail-shell\) \.app-topbar,\s*\nbody:has\(\.forum-discovery-detail-shell\) \.app-mobile-nav \{ display:none; \}/)
 })

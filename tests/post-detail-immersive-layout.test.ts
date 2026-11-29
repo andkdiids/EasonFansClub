@@ -116,7 +116,9 @@ test('LIVE 徽标保持同心圆环 + LIVE 文案，不使用播放三角或摄�
 })
 
 test('详情页只隐藏全局顶部导航，其他页面不受影响', () => {
-  assert.match(css, /body:has\(\.forum-discovery-detail-shell\) \.app-topbar,\s*\nbody:has\(\.forum-discovery-detail-shell\) \.app-mobile-nav \{ display:none !important; \}/)
+  // 不使用 !important：游戏沉浸 CSS 在其分节之后禁止该写法，靠更高特异性实现。
+  assert.match(css, /body:has\(\.forum-discovery-detail-shell\) \.app-topbar,\s*\nbody:has\(\.forum-discovery-detail-shell\) \.app-mobile-nav \{ display:none; \}/)
+  assert.doesNotMatch(css.slice(css.indexOf('.immersive-game-layout')), /display:\s*none\s*!important/)
   // 选择器必须锚定详情页容器，不能写成全局 .app-topbar。
   assert.doesNotMatch(css, /(?:^|\n)\.app-topbar\s*\{[^}]*display:\s*none/)
   assert.match(css, /\.forum-discovery-detail-topbar\.post-detail-author-bar\{[^}]*position:sticky/)
