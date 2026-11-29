@@ -106,6 +106,7 @@ export function ImageViewer({
   loading = 'lazy',
   fetchPriority = 'auto',
   onError,
+  onMediaLoad,
   onOpenChange,
   onIndexChange,
 }: Readonly<{
@@ -128,6 +129,8 @@ export function ImageViewer({
   loading?: 'eager' | 'lazy'
   fetchPriority?: 'high' | 'low' | 'auto'
   onError?: () => void
+  /** Reports the still cover's decoded pixel size so the box can match it. */
+  onMediaLoad?: (size: { width: number; height: number }) => void
   onOpenChange?: (open: boolean) => void
   onIndexChange?: (index: number) => void
 }>) {
@@ -640,6 +643,7 @@ export function ImageViewer({
           onOpen={openViewer}
           autoPlayOnce={autoPlayLivePhoto}
           paused={open}
+          onMediaLoad={onMediaLoad}
         />
       ) : (
         <button type="button" onClick={(event) => { event.stopPropagation(); openViewer() }} className={buttonClassName} aria-label={`查看大图：${alt}`} aria-haspopup="dialog">
@@ -652,6 +656,10 @@ export function ImageViewer({
             fetchPriority={fetchPriority}
             decoding="async"
             onError={onError}
+            onLoad={(event) => {
+              const image = event.currentTarget
+              onMediaLoad?.({ width: image.naturalWidth, height: image.naturalHeight })
+            }}
             className={imageClassName}
           />
         </button>

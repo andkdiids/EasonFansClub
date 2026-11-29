@@ -197,6 +197,8 @@ export function PostManagementMenu({
   canEdit,
   returnTo = null,
   redirectTo = '/forum',
+  trigger = 'dots',
+  leadingItem = null,
 }: Readonly<{
   postId: string
   initialIsPinned: boolean
@@ -206,6 +208,10 @@ export function PostManagementMenu({
   canEdit: boolean
   returnTo?: string | null
   redirectTo?: string
+  /** Detail page uses the paper-plane entry; list surfaces keep the dots. */
+  trigger?: 'dots' | 'paper-plane'
+  /** Pinned first item (the detail page puts sharing here) plus a divider. */
+  leadingItem?: { label: string; onSelect: () => void } | null
 }>) {
   const router = useRouter()
   const menuRef = useRef<HTMLDivElement>(null)
@@ -233,7 +239,7 @@ export function PostManagementMenu({
     }
   }, [menuOpen])
 
-  if (!canManage && !canDelete && !canEdit) return null
+  if (!canManage && !canDelete && !canEdit && !leadingItem) return null
 
   async function updatePost(payload: { isPinned?: boolean; isFeatured?: boolean; isDeleted?: boolean }) {
     if (isSubmitting) return
@@ -282,16 +288,34 @@ export function PostManagementMenu({
     <div ref={menuRef} className="post-management-menu">
       <button
         type="button"
-        className="post-management-menu-trigger"
+        className={`post-management-menu-trigger${trigger === 'paper-plane' ? ' is-paper-plane' : ''}`}
         aria-label={'\u5e16\u5b50\u64cd\u4f5c'}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         onClick={() => setMenuOpen((value) => !value)}
       >
-        ⋯
+        {trigger === 'paper-plane' ? (
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" width="21" height="21">
+            <path d="M21.3 3.2 2.9 10.4c-.9.4-.9 1.7.1 2l4.6 1.5 1.7 5.1c.3.9 1.5 1 2 .2l2.3-3 4.1 3.1c.7.5 1.7.1 1.9-.7l3-13.9c.2-.9-.6-1.6-1.3-1.5Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M8.2 13.6 20 4.4l-8.6 10.5-.2 3.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+          </svg>
+        ) : '\u22ef'}
       </button>
       {menuOpen ? (
         <div className="post-management-menu-panel" role="menu">
+          {leadingItem ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="is-leading"
+                onClick={() => { setMenuOpen(false); leadingItem.onSelect() }}
+              >
+                {leadingItem.label}
+              </button>
+              <span className="post-management-menu-divider" role="separator" />
+            </>
+          ) : null}
           {canEdit ? (
             <button
               type="button"

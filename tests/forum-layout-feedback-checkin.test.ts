@@ -55,7 +55,9 @@ test('统一返回按钮优先返回显式来源或历史，无历史时回业�
   assert.match(button, /window\.history\.length > 1/)
   assert.match(button, /router\.push\(fallbackHref\)/)
   assert.match(detail, /const detailFallbackHref = postBoardFallbackHref\(post\.Board\?\.slug\)/)
-  assert.match(detail, /<BackButton fallbackHref=\{detailFallbackHref\} targetHref=\{returnTo \|\| undefined\}/)
+  // 详情页返回已收敛到作者顶栏的内建返回逻辑（backHref/fallbackHref）。
+  assert.match(detail, /backHref=\{returnTo \|\| undefined\}/)
+  assert.match(detail, /fallbackHref=\{detailFallbackHref\}/)
 })
 
 test('验收修复保持真实签到记录、整卡点击、申请过滤与通知清除', () => {

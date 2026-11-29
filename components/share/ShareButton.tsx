@@ -73,7 +73,7 @@ async function copyText(value: string) {
   if (!copied) throw new Error('COPY_FAILED')
 }
 
-export function ShareButton({ data, linkTitle, linkText, label = '分享', triggerClassName = '', messageClassName = '', ariaLabel, canSaveCard = data.canGenerateCard !== false }: Readonly<{
+export function ShareButton({ data, linkTitle, linkText, label = '分享', triggerClassName = '', messageClassName = '', ariaLabel, canSaveCard = data.canGenerateCard !== false, hideTrigger = false, open: controlledOpen, onOpenChange }: Readonly<{
   data: ShareCardData
   linkTitle?: string
   linkText?: string | null
@@ -82,8 +82,17 @@ export function ShareButton({ data, linkTitle, linkText, label = '分享', trigg
   messageClassName?: string
   ariaLabel?: string
   canSaveCard?: boolean
+  /** Detail page: the paper-plane menu is the trigger, this only hosts the sheet. */
+  hideTrigger?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }>) {
-  const [methodOpen, setMethodOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
+  const methodOpen = controlledOpen ?? internalOpen
+  const setMethodOpen = useCallback((next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next)
+    onOpenChange?.(next)
+  }, [controlledOpen, onOpenChange])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [cardStatus, setCardStatus] = useState<'generating' | 'ready' | 'error'>('generating')
   const [cardImage, setCardImage] = useState<GeneratedShareCardImage | null>(null)
@@ -206,16 +215,18 @@ export function ShareButton({ data, linkTitle, linkText, label = '分享', trigg
 
   return (
     <span className="share-button-root">
-      <button
-        type="button"
-        onClick={() => setMethodOpen(true)}
-        className={triggerClassName}
-        aria-label={ariaLabel || label}
-        aria-haspopup="dialog"
-        aria-expanded={methodOpen || previewOpen}
-      >
-        {label}
-      </button>
+      {hideTrigger ? null : (
+        <button
+          type="button"
+          onClick={() => setMethodOpen(true)}
+          className={triggerClassName}
+          aria-label={ariaLabel || label}
+          aria-haspopup="dialog"
+          aria-expanded={methodOpen || previewOpen}
+        >
+          {label}
+        </button>
+      )}
       {message ? <span className={messageClassName || 'share-button-message'} role="status">{message}</span> : null}
       {data.type === 'post' ? (
         <PostShareSheet

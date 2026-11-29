@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import { IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS, ImageViewer } from '@/components/ImageViewer'
 import { LivePhotoAutoplayProvider } from '@/components/live-photo/LivePhotoAutoplayProvider'
 import { publicImageVariantUrl } from '@/lib/image-variants'
+import { mediaAspectStyle, resolveMediaAspect, type MediaSize } from '@/lib/media-aspect'
 
 const CONTROL_HIDE_DELAY_MS = 2_200
 const SWIPE_ACTIVATION_THRESHOLD_PX = 12
@@ -15,6 +16,9 @@ export type PostMediaCarouselItem = {
   broken?: boolean
   mediaType?: string
   videoUrl?: string | null
+  /** Stored cover size; the box ratio prefers a live measurement when present. */
+  width?: number | null
+  height?: number | null
 }
 
 type DragState = {
@@ -51,6 +55,8 @@ export function PostMediaCarousel({
   const [failedImageIds, setFailedImageIds] = useState<Set<string>>(() => new Set())
   const [isViewerOpen, setIsViewerOpen] = useState(false)
   const [isPageVisible, setIsPageVisible] = useState(true)
+  /** Natural size of each still, as reported by the browser after decode. */
+  const [measuredSizes, setMeasuredSizes] = useState<Record<string, MediaSize>>({})
   const viewportRef = useRef<HTMLDivElement>(null)
   const hideControlsTimerRef = useRef<number | null>(null)
   const scrollFrameRef = useRef<number | null>(null)
@@ -107,6 +113,7 @@ export function PostMediaCarousel({
     activeIndexRef.current = 0
     setCurrentIndex(0)
     setFailedImageIds(new Set())
+    setMeasuredSizes({})
     viewportRef.current?.scrollTo({ left: 0, behavior: 'auto' })
   }, [itemsKey])
 
@@ -269,9 +276,25 @@ export function PostMediaCarousel({
     showControls()
   }
 
+  const handleMediaLoad = useCallback((id: string, size: MediaSize) => {
+    if (!size.width || !size.height) return
+    setMeasuredSizes((current) => {
+      const previous = current[id]
+      if (previous && previous.width === size.width && previous.height === size.height) return current
+      return { ...current, [id]: size }
+    })
+  }, [])
+
   if (!items.length) return null
 
   const isMultiImage = items.length > 1
+  // The box follows the still's own shape: portrait stays portrait, panorama
+  // stays panorama, and the live-photo clip inherits the exact same box.
+  const activeItem = items[currentIndex] ?? items[0]
+  const activeAspect = resolveMediaAspect(measuredSizes[activeItem.id], {
+    width: activeItem.width ?? 0,
+    height: activeItem.height ?? 0,
+  })
   const controlsClassName = `post-media-carousel-controls${controlsVisible ? ' is-visible' : ''}`
   const counterClassName = `post-media-carousel-counter${controlsVisible ? ' is-visible' : ''}`
 
@@ -279,6 +302,7 @@ export function PostMediaCarousel({
     <LivePhotoAutoplayProvider enabled={autoPlayLivePhoto}>
     <div
       className={`post-media-carousel${isMultiImage ? ' post-media-carousel-multiple' : ' post-media-carousel-single'}`}
+      style={mediaAspectStyle(activeAspect)}
       role={isMultiImage ? 'region' : undefined}
       aria-roledescription={isMultiImage ? 'carousel' : undefined}
       aria-label={isMultiImage ? `帖子图片，共 ${items.length} 张` : undefined}
@@ -318,6 +342,7 @@ export function PostMediaCarousel({
                     loading={index <= currentIndex + 1 ? 'eager' : 'lazy'}
                     fetchPriority={index === currentIndex ? 'high' : 'low'}
                     onError={() => markImageFailed(item.id)}
+                    onMediaLoad={(size) => handleMediaLoad(item.id, size)}
                     onOpenChange={handleViewerOpenChange}
                     onIndexChange={handleViewerIndexChange}
                     buttonClassName="post-media-carousel-image-button"

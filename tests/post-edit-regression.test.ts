@@ -15,9 +15,10 @@ const fishPreview = read('components/ForumFishModePreview.tsx')
 const detailTopbar = read('components/ForumDiscoveryDetailTopbar.tsx')
 
 test('post detail management menu exposes the existing edit flow in permission order', () => {
-  assert.match(detail, /postActions=\{canManagePost \|\| canDeletePost \|\| canEditPost \?/)
-  assert.match(detail, /canEdit=\{canEditPost\}/)
-  assert.match(detail, /returnTo=\{returnTo\}/)
+  // 编辑入口现在通过作者栏的 management 对象进入纸飞机菜单。
+  assert.match(detail, /management=\{canManagePost \|\| canDeletePost \|\| canEditPost \? \{/)
+  assert.match(detail, /canEdit: canEditPost/)
+  assert.match(detail, /returnTo,/)
   assert.match(actions, /canEdit: boolean/)
   assert.match(actions, /router\.push\(postEditHref\(postId, returnTo\)\)/)
   const menu = actions.slice(actions.indexOf('className="post-management-menu-panel"'))
@@ -102,7 +103,8 @@ test('编辑保存使用 replace，详情显式来源优先，直接 URL 才走 
   assert.match(detail, /const detailFallbackHref = postBoardFallbackHref\(post\.Board\?\.slug\)/)
   assert.match(detail, /backHref=\{returnTo \|\| undefined\}/)
   assert.match(detail, /fallbackHref=\{detailFallbackHref\}/)
-  assert.match(detail, /BackButton fallbackHref=\{detailFallbackHref\} targetHref=\{returnTo \|\| undefined\}/)
+  // 旧 BackButton 组件已由作者顶栏内建的返回逻辑替代。
+  assert.doesNotMatch(detail, /<BackButton/)
   assert.match(editPage, /const returnTo = normalizePostReturnTo\(query\.returnTo\)/)
   assert.match(editPage, /detailHref = postDetailHref\(postId, returnTo\)/)
   assert.match(discoveryHome, /router\.push\(postDetailHref\(postId, discoveryReturnTo\)/)
