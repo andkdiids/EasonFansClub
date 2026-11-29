@@ -40,6 +40,19 @@ const BADGE_PNG = 'data:image/svg+xml;base64,' + Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><rect width="18" height="18" rx="9" fill="#b88a3b"/></svg>',
 ).toString('base64')
 
+// 假时钟会冻结 requestAnimationFrame，平滑滚动永远走不到终点，
+// scrollLeft 不跟随就会让 onScroll 把索引改回去。让 scrollTo 立即定位。
+const CAROUSEL_STUB = `
+  const nativeScrollTo = Element.prototype.scrollTo
+  Element.prototype.scrollTo = function (options) {
+    if (options && typeof options === 'object' && typeof options.left === 'number') {
+      this.scrollLeft = options.left
+      return
+    }
+    return nativeScrollTo.apply(this, arguments)
+  }
+`
+
 const SHELL = `<div class="app-shell">
   <header class="forum-discovery-detail-topbar post-detail-author-bar" id="bar">
     <button type="button" class="forum-discovery-detail-back" aria-label="返回上一页">‹</button>
@@ -335,19 +348,7 @@ test('超长英文与 URL 允许必要断行，不横向溢出', async () => {
 test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动', async () => {
   const browser = await launchChromium()
   try {
-    // 假时钟会冻结 requestAnimationFrame，平滑滚动永远走不到终点；
-    // 让 scrollTo 立即定位，测的仍是应用自己的定时与状态逻辑。
-    const scrollStub = `
-      const nativeScrollTo = Element.prototype.scrollTo
-      Element.prototype.scrollTo = function (options) {
-        if (options && typeof options === 'object' && typeof options.left === 'number') {
-          this.scrollLeft = options.left
-          return
-        }
-        return nativeScrollTo.apply(this, arguments)
-      }
-    `
-    const { page, context } = await openPage(browser, 390, 900, { initScript: scrollStub, clock: true })
+    const { page, context } = await openPage(browser, 390, 900, { initScript: CAROUSEL_STUB, clock: true })
     await mountMedia(page, [photo('a'), photo('b'), photo('c')])
     await page.waitForFunction(() => document.querySelectorAll('.post-media-carousel-image').length === 3)
     await page.waitForTimeout(50)
@@ -394,7 +395,7 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
 test('页面进入后台与轮播离开视口都暂停，回来后重新计满 10 秒', async () => {
   const browser = await launchChromium()
   try {
-    const { page, context } = await openPage(browser, 390, 700, { clock: true })
+    const { page, context } = await openPage(browser, 390, 700, { initScript: CAROUSEL_STUB, clock: true })
     await mountMedia(page, [photo('a'), photo('b')])
     await page.waitForFunction(() => document.querySelectorAll('.post-media-carousel-image').length === 2)
     await page.waitForTimeout(50)
@@ -489,7 +490,7 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
           if (target && target.tagName === 'VIDEO') { event.stopImmediatePropagation(); event.preventDefault() }
         }, true)
 `
-    const { page, context } = await openPage(browser, 390, 900, { initScript: mediaStub, clock: true })
+    const { page, context } = await openPage(browser, 390, 900, { initScript: mediaStub + CAROUSEL_STUB, clock: true })
     await mountMedia(page, [
       { id: 'live', url: '/img/live/p.png', mediaType: 'LIVE_PHOTO', videoUrl: '/media/live.mp4', width: 800, height: 600 },
       photo('b'),
