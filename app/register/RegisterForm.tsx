@@ -10,6 +10,7 @@ import { getPhoneInputParts, normalizePhoneNumber, type PhoneCountryCode } from 
 import { DEFAULT_REGISTRATION_CLOSED_MESSAGE, DEFAULT_REGISTRATION_CLOSED_TITLE, formatBeijingDateTimeDisplay } from '@/lib/registration-availability'
 import { REGISTRATION_PASSWORD_LENGTH_ERROR, REGISTRATION_PASSWORD_MIN_LENGTH, REGISTRATION_PASSWORD_MISMATCH_ERROR, validateRegistrationPasswordFields } from '@/lib/registration-password'
 import type { RegistrationAvailabilityPayload, RegistrationMode } from '@/lib/registration'
+import { createUUID } from '@/lib/utils/uuid'
 
 declare global {
   interface Window {
@@ -93,9 +94,7 @@ function unicodeLength(value: string) {
 }
 
 function makeRequestKey() {
-  return typeof window.crypto?.randomUUID === 'function'
-    ? window.crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
+  return createUUID()
 }
 
 function logHospitalClient(event: string, details?: unknown) {

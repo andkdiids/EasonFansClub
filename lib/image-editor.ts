@@ -1,3 +1,4 @@
+import { createUUID } from '@/lib/utils/uuid'
 export type ImageEditorPoint = {
   x: number
   y: number
@@ -63,8 +64,7 @@ export type ImageEditorState = {
 }
 
 export function createImageEditorId(prefix = 'image-editor') {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `${prefix}-${createUUID()}`
 }
 
 export function createInitialImageEditorState(): ImageEditorState {

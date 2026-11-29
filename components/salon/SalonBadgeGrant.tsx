@@ -6,6 +6,7 @@
 import { useMemo, useState } from 'react'
 import type { SalonBadgeCatalogItem } from '@/lib/salon-badges'
 import type { SalonPostView } from '@/lib/salon-shared'
+import { createUUID } from '@/lib/utils/uuid'
 
 type SalonBadgeGrantProps = {
   postId: string
@@ -65,7 +66,7 @@ export function SalonBadgeGrant({ postId, postTitle, postSummary, author }: Read
     setSubmitting(true)
     setError('')
     try {
-      const operationId = typeof window !== 'undefined' && window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${selected.id}`
+      const operationId = createUUID()
       const response = await fetch(`/api/salon/posts/${encodeURIComponent(postId)}/badges`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

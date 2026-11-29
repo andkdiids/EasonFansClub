@@ -25,13 +25,13 @@ import {
   type TopicLotteryEntrySource,
   type TopicLotteryWinnerSummary,
 } from '@/components/activities/TopicActivityV2LotteryTypes'
+import { createUUID } from '@/lib/utils/uuid'
 
 const inputClass = 'mt-1 min-h-10 w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] px-2 text-sm disabled:opacity-50'
 const buttonClass = 'min-h-9 rounded-sm border border-[var(--border)] px-3 text-sm font-bold disabled:opacity-40'
 
 function uid() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return `prize-${crypto.randomUUID().replaceAll('-', '')}`
-  return `prize-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`
+  return `prize-${createUUID().replaceAll('-', '')}`
 }
 
 function localTime(value: string | null | undefined) {

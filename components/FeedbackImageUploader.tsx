@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { FEEDBACK_ALLOWED_IMAGE_TYPES, FEEDBACK_MAX_ATTACHMENTS, FEEDBACK_MAX_FILE_SIZE } from '@/lib/feedback'
 import { ImageEditor } from '@/components/ImageEditor'
+import { createUUID } from '@/lib/utils/uuid'
 
 export type UploadedFeedbackAttachment = { url: string; mimeType?: string | null }
 type UploadItem = {
@@ -60,7 +61,7 @@ export function FeedbackImageUploader({ onChange, onBusyChange }: {
         ? '仅支持 JPG、PNG、WEBP 或 GIF 图片'
         : file.size > FEEDBACK_MAX_FILE_SIZE ? '单张图片不能超过 10MB' : undefined
       return {
-        id: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file),
+        id: createUUID(), file, previewUrl: URL.createObjectURL(file),
         status: error ? 'failed' as const : 'waiting' as const, error,
       }
     })

@@ -17,6 +17,7 @@ import {
 } from '@/lib/salon-shared'
 import { validateSalonFiles, SALON_MAX_FILES } from '@/lib/salon-upload'
 import { SALON_DEFAULT_WATERMARK_OPACITY, SALON_WATERMARK_POSITIONS, type SalonWatermarkPosition } from '@/lib/salon-watermark'
+import { createUUID } from '@/lib/utils/uuid'
 
 const MAX_FILES = SALON_MAX_FILES
 
@@ -123,9 +124,9 @@ export function SalonUploadForm({ options, watermarkText }: Readonly<{ options: 
     body.set('watermarkEnabled', String(watermarkEnabled))
     body.set('watermarkOpacity', String(watermarkOpacity))
     body.set('watermarkPosition', watermarkPosition)
-    body.set('submissionKey', typeof window !== 'undefined' && window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${files.length}`)
     files.forEach((item) => body.append('file', item.file, item.file.name))
     try {
+      body.set('submissionKey', createUUID())
       const response = await fetch('/api/salon/posts', { method: 'POST', body })
       const data = await response.json().catch(() => null) as { ok?: boolean; postId?: string; message?: string } | null
       if (response.status === 401) { window.location.href = `/login?redirect=${encodeURIComponent('/salon/upload')}`; return }

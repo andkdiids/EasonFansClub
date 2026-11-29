@@ -6,6 +6,7 @@ import { Pagination } from '@/components/ui/Pagination'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { profileImageUrl } from '@/lib/images'
 import { USER_REWARD_MAX_AMOUNT, USER_REWARD_PAGE_SIZE } from '@/lib/user-reward-constants'
+import { createUUID } from '@/lib/utils/uuid'
 
 type RewardUser = {
   id: string
@@ -61,8 +62,7 @@ function formatTime(value: string) {
 }
 
 function createTransactionId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `user-reward-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `user-reward-${createUUID()}`
 }
 
 function readAmount(value: string, label: string) {

@@ -15,6 +15,7 @@ import { CUSTOM_GENDER_MAX_LENGTH, validateGenderInput, type GenderValue } from 
 import type { NicknameChangeView } from '@/lib/nickname-change'
 import { ProfileBackgroundEditor } from '@/components/ProfileBackgroundEditor'
 import { profileBackgroundTransformFromFields, type ProfileBackgroundTransform } from '@/lib/profile-background'
+import { createUUID } from '@/lib/utils/uuid'
 
 // ProfileBackgroundEditor preserves the existing FormData contract: body.append('kind', 'background').
 
@@ -107,15 +108,7 @@ const avatarProcessTimeoutMs = 12000
 const avatarUploadTimeoutMs = 30000
 
 function createCompatibleId() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
-
-  const bytes = new Uint8Array(16)
-  if (globalThis.crypto?.getRandomValues) {
-    globalThis.crypto.getRandomValues(bytes)
-    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-  }
-
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+  return createUUID()
 }
 
 function fileExtension(fileName: string) {

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TopicActivityV2Poll, TopicActivityV2PublicProgram } from '@/lib/topic-activity-v2-config'
+import { createUUID } from '@/lib/utils/uuid'
 
 const buttonClass = 'min-h-10 rounded-sm border border-[var(--border)] px-4 text-sm font-bold disabled:opacity-40'
 type PollPayload = { poll: TopicActivityV2Poll; myChoices: string[]; results: { participantCount: number; options: { id: string; label: string; count: number; percentage: number }[] } | null }
@@ -97,8 +98,9 @@ export function TopicActivityV2TestRunner({ activityId, isAuthenticated }: { act
   async function submit() {
     if (busy.current || !test || test.questions.some((question) => !answers[question.id])) return
     busy.current = true; setPending(true); setError('')
-    if (!requestKey.current) requestKey.current = crypto.randomUUID()
     try {
+      // 生成失败时在发送请求前终止，pending/busy 由 finally 恢复。
+      if (!requestKey.current) requestKey.current = createUUID()
       const value = await requestJson<{ attempt: Attempt }>(base + '/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers, requestKey: requestKey.current }) })
       showAttempt(value.attempt); setHistory((await requestJson<{ attempts: Attempt[] }>(base + '/attempts')).attempts)
       window.dispatchEvent(new Event('topic-activity-v2-changed'))

@@ -13,6 +13,11 @@ import { publicImageUrl } from '@/lib/images'
 // state flips at exactly the boundary the server enforces.
 import { SHUN_CLOSED_TITLE, isShunOpen, shunOpenHoursHelp, shunOpenHoursHint, shunOpenHoursLine } from '@/lib/shun-open-hours'
 import { formatUid } from '@/lib/uid'
+// 请求幂等 ID 统一走安全兼容工具：iOS < 15.4（含旧版微信 WKWebView）没有
+// crypto.randomUUID，直接调用会在请求发出前抛原生异常；createUUID 会回退到
+// getRandomValues 的 RFC 9562 v4 实现，两者都不可用时抛 UUIDGenerationError，
+// 由调用方在扣费/扣次数/消耗道具之前安全终止。
+import { createUUID } from '@/lib/utils/uuid'
 import { ShunItemBox, type GiftDelivery, type ShunBoxData } from './ShunItemBox'
 import styles from './shun.module.css'
 
@@ -453,7 +458,11 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     await perform(action, async () => {
       setBoxError('')
       const key = JSON.stringify([action, fields])
-      const itemRequestId = boxRequests.current.get(key) ?? readPending<string>(key) ?? crypto.randomUUID()
+      let itemRequestId = boxRequests.current.get(key) ?? readPending<string>(key)
+      if (itemRequestId === undefined) {
+        // 生成失败时在发送任何请求之前终止：不扣挂号费、不扣次数、不消耗道具。
+        try { itemRequestId = createUUID() } catch { throw new RequestError('暂时无法完成操作，请稍后重试。') }
+      }
       boxRequests.current.set(key, itemRequestId)
       savePending(key, itemRequestId)
       try {
@@ -496,7 +505,8 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       if (!requestId.current) {
         targetRequest.current = friendId
         attemptItems.current = items ?? []
-        requestId.current = crypto.randomUUID()
+        // 生成失败时在发送请求前终止：按钮由 perform 恢复，挂号费与次数不受影响。
+        try { requestId.current = createUUID() } catch { throw new RequestError('暂时无法完成操作，请稍后重试。') }
         savePending('attempt', { id: requestId.current, friendId, items: attemptItems.current })
       }
       // The same request id is reused after a timeout, refresh or retry, so a

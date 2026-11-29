@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { MANUAL_POST_ABSOLUTE_IMAGE_MAX_BYTES, MANUAL_POST_MAX_MEDIA, MANUAL_POST_MAX_VIDEO_BYTES } from '@/lib/anywhere-door/manual-media-policy'
+import { createUUID } from '@/lib/utils/uuid'
 
 type UploadState = 'waiting' | 'uploading' | 'success' | 'failed'
 type ManualMediaItem = {
@@ -94,7 +95,7 @@ export function ManualPostForm({ onCreated }: Readonly<{ onCreated: () => Promis
       const sizeLimit = type === 'VIDEO' ? MANUAL_POST_MAX_VIDEO_BYTES : MANUAL_POST_ABSOLUTE_IMAGE_MAX_BYTES
       const tooLarge = file.size > sizeLimit
       return {
-        id: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file), type,
+        id: createUUID(), file, previewUrl: URL.createObjectURL(file), type,
         state: type && !tooLarge ? 'waiting' as const : 'failed' as const,
         uploadId: null,
         receipt: null,

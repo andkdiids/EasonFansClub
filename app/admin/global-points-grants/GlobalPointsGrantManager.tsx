@@ -8,6 +8,7 @@ import {
   GLOBAL_POINTS_GRANT_MAX_AMOUNT,
   requiresGlobalPointsGrantStrongConfirmation,
 } from '@/lib/global-points-grant-constants'
+import { createUUID } from '@/lib/utils/uuid'
 
 type Batch = {
   id: string
@@ -53,8 +54,7 @@ type Detail = Batch & {
 }
 
 function newIdempotencyKey() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `global-points-grant-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return createUUID()
 }
 
 function formatNumber(value: number) {

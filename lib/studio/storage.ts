@@ -1,4 +1,5 @@
 import type { StudioLocalProject, StudioProjectData, StudioProjectSummary, StudioRecentTool } from './types'
+import { createUUID } from '@/lib/utils/uuid'
 
 const DB_NAME = 'eason-studio-local'
 const DB_VERSION = 1
@@ -85,10 +86,7 @@ async function deleteRecord(storeName: string, key: string) {
 }
 
 export function createStudioId() {
-  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID().slice(0, 12)
-    : Math.random().toString(36).slice(2, 14)
-  return `local-${Date.now().toString(36)}-${random}`
+  return `local-${Date.now().toString(36)}-${createUUID().slice(0, 12)}`
 }
 
 function projectIndex(): StudioProjectSummary[] {
