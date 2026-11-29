@@ -235,7 +235,7 @@ test('PR #209 的 UUID 与导航背景兼容性回归保护仍在', () => {
   assert.match(itemBox, /from '@\/lib\/utils\/dialog'/)
   const globals = read('app/globals.css')
   assert.match(globals, /\.app-topbar \{[^}]*background:var\(--surface\);\s*background:color-mix/)
-  assert.match(globals, /\.app-mobile-nav \{[^}]*background:var\(--surface-elevated\);\s*background:color-mix/)
+  assert.match(globals, /\.app-mobile-nav \{[^}]*background-color:var\(--surface-elevated\)/)
   const detail = read('app/posts/[postId]/page.tsx')
   assert.match(globals, /body:has\(\.forum-discovery-detail-shell\) \.app-topbar/)
   assert.match(detail, /backHref=\{returnTo \|\| undefined\}/)

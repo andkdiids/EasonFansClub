@@ -83,8 +83,8 @@ test('反馈详情正文独立滚动，回复操作区保持可见且不被长�
 })
 
 test('移动端详情层高于底部导航并处理左右、底部 safe-area', () => {
-  assert.match(styles, /\.admin-feedback-detail-backdrop\[data-open='true'\]\s*\{ position:fixed; z-index:calc\(var\(--layer-mobile-nav\) \+ 1\)/)
-  assert.match(styles, /\.admin-feedback-detail-shell\[data-mobile-open='true'\]\s*\{ position:fixed; z-index:calc\(var\(--layer-mobile-nav\) \+ 2\)/)
+  assert.match(styles, /\.admin-feedback-detail-backdrop\[data-open='true'\]\s*\{ position:fixed; z-index:var\(--layer-dialog\)/)
+  assert.match(styles, /\.admin-feedback-detail-shell\[data-mobile-open='true'\]\s*\{ position:fixed; z-index:calc\(var\(--layer-dialog\) \+ 1\)/)
   assert.match(styles, /padding:0 max\(12px,env\(safe-area-inset-right,0px\)\) 0 max\(12px,env\(safe-area-inset-left,0px\)\)/)
   assert.ok(styles.includes('padding:10px max(12px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px))'))
 })

@@ -4,8 +4,8 @@
 .overlay {
   position: fixed;
   inset: 0;
-  /* Above the fixed mobile bottom nav (--layer-mobile-nav: 99999); otherwise a
-     phone would intercept taps on the letter buttons. */
+  /* Secondary popup layer: above the global nav and all standard dialogs, so
+     a phone cannot intercept taps on the letter buttons. */
   z-index: 100000;
   display: grid;
   place-items: center;

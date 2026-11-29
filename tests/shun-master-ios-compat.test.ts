@@ -94,12 +94,10 @@ test('全局顶栏有不透明背景兜底：不支持 color-mix 的 iOS 内核�
   assert.ok(colorMixIndex > backgroundIndex, 'color-mix 声明必须在不透明兜底之后')
 })
 
-test('移动端底部导航同样有不透明背景兜底', () => {
+test('移动端底部导航使用完全不透明的主题背景', () => {
   const nav = globals.match(/\.app-mobile-nav \{ position:fixed;[^}]*\}/)?.[0] ?? ''
-  const fallbackIndex = nav.indexOf('background:var(--surface-elevated);')
-  const colorMixIndex = nav.indexOf('background:color-mix(in srgb,var(--surface-elevated),transparent 2%)')
-  assert.ok(fallbackIndex >= 0, '底部导航缺少不透明兜底背景')
-  assert.ok(colorMixIndex > fallbackIndex, 'color-mix 声明必须在不透明兜底之后')
+  assert.match(nav, /background-color:var\(--surface-elevated\)/)
+  assert.doesNotMatch(nav, /color-mix|transparent|backdrop-filter/)
 })
 
 test('修复不走临时 hack：不给顺大师加固定 margin-top / z-index 掩盖', () => {
