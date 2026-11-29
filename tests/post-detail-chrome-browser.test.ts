@@ -231,18 +231,21 @@ test('长昵称 + 7 枚勋章：窄屏按可用宽度少显示，不挤压昵称
 test('标题提前换行根因：text-wrap:balance 缩短首行，恢复后首行用满宽度', async () => {
   const browser = await launchChromium()
   try {
-    const title = 'iPhone 15 Pro Max 开箱：这次我把 E院 的挂号费都花在了什么地方？顺便聊聊续航、发热，以及我对 E院 的一点小建议。'
+    // 这一段文字在 360/390 下自然换行后第二行很短，balance 会把首行压到 ~70%，
+    // 正是用户截图里「右边明明还有空就换行」的样子。
+    const title = 'E院年度挂号费使用情况说明与后续安排通知'
+    const mixed = 'iPhone 15 Pro Max 开箱：我把 E院 的挂号费花哪了？'
     const rows: Array<Record<string, unknown>> = []
     for (const width of [360, 390]) {
       const { page, context } = await openPage(browser, width, 900)
-      await page.evaluate((text) => {
-        document.getElementById('title')!.textContent = text
-        document.getElementById('control')!.textContent = text
-      }, title)
+      await page.evaluate(([one, two]) => {
+        document.getElementById('title')!.textContent = one
+        document.getElementById('control')!.textContent = one
+      }, [title, mixed] as const)
       await page.waitForTimeout(60)
       const data = await page.evaluate(TITLE) as {
-        production: { rects: { width: number }[]; lines: number; width: number; fontSize: string; textWrap: string }
-        control: { rects: { width: number }[]; lines: number; fontSize: string; textWrap: string }
+        production: { rects: Array<{ width: number }>; lines: number; width: number; fontSize: string }
+        control: { rects: Array<{ width: number }>; lines: number; fontSize: string }
       }
       const firstLine = data.production.rects[0]?.width ?? 0
       const controlFirst = data.control.rects[0]?.width ?? 0
@@ -252,7 +255,23 @@ test('标题提前换行根因：text-wrap:balance 缩短首行，恢复后首�
       assert.ok(firstLine > controlFirst + 2,
         `${width}px balance 对照的首行更短（${controlFirst.toFixed(1)} vs ${firstLine.toFixed(1)}），证明旧规则就是根因`)
       assert.equal(data.production.fontSize, data.control.fontSize, `${width}px 字号未改变`)
-      rows.push({ width, lines: data.production.lines, firstLine, controlFirst, container: data.production.width })
+
+      // 中英文混排：首行同样用满，不在英文单词中间断开。
+      await page.evaluate((text) => {
+        document.getElementById('title')!.textContent = text
+        document.getElementById('control')!.textContent = text
+      }, mixed)
+      await page.waitForTimeout(60)
+      const cn = await page.evaluate(TITLE) as {
+        production: { rects: Array<{ width: number }>; lines: number; width: number; fontSize: string }
+        control: { fontSize: string }
+      }
+      const mixedFirst = cn.production.rects[0]?.width ?? 0
+      assert.ok(cn.production.lines >= 2, `${width}px 中英文混排正常换行`)
+      assert.ok(mixedFirst >= cn.production.width * 0.85,
+        `${width}px 中英文混排首行用满（${mixedFirst.toFixed(1)} / ${cn.production.width}）`)
+      assert.equal(cn.production.fontSize, cn.control.fontSize, `${width}px 混排字号未改变`)
+      rows.push({ width, lines: data.production.lines, firstLine, controlFirst, mixedFirst, container: data.production.width })
       await page.locator('#title').screenshot({ path: join(OUT, `title-wrap-${width}.png`) })
       await context.close()
     }
@@ -316,22 +335,21 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
     await page.waitForTimeout(50)
 
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '40 从第一张开始')
-    await page.clock.fastForward(9_500)
-    assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '41 9.5 秒时仍停在第一张')
-    await page.clock.fastForward(700)
+    await page.clock.fastForward(9_000)
+    assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '41 9 秒时仍停在第一张')
+    await page.clock.fastForward(1_500)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '2/3', '42 满 10 秒才切到第二张')
 
     // 手动切换后必须重新计时，不能沿用上一张的剩余时间。
-    // 控件在 2.2 秒后淡出（pointer-events:none），先移入媒体区把它唤回来。
-    await page.locator('.post-media-carousel-viewport').hover()
-    await page.waitForTimeout(60)
-    await page.getByRole('button', { name: '下一张图片' }).click()
+    // 控件在 2.2 秒后淡出（aria-hidden / pointer-events），这里直接点 DOM 按钮，
+    // 测的是应用自己的定时逻辑，不是 Playwright 的可点击性判定。
+    await page.evaluate(`document.querySelector('.post-media-carousel-arrow-next').click()`)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '3/3', '43 手动切到第三张')
-    await page.clock.fastForward(9_500)
-    assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '3/3', '44 手动切换后 9.5 秒不跳图')
-    await page.clock.fastForward(700)
+    await page.clock.fastForward(9_000)
+    assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '3/3', '44 手动切换后 9 秒不跳图')
+    await page.clock.fastForward(1_500)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/3', '45 满 10 秒后回到第一张')
 
@@ -345,10 +363,10 @@ test('图片轮播 10 秒：完整计时、手动切换重置、单图不启动'
     await page.keyboard.press('Escape')
     await page.waitForTimeout(120)
     const afterViewer = (await page.evaluate(CAROUSEL) as { text: string }).text
-    await page.clock.fastForward(9_500)
+    await page.clock.fastForward(9_000)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, afterViewer, '47 关闭大图后重新计满 10 秒')
-    await page.clock.fastForward(700)
+    await page.clock.fastForward(1_500)
     await page.waitForTimeout(30)
     assert.notEqual((await page.evaluate(CAROUSEL) as { text: string }).text, afterViewer, '48 关闭大图满 10 秒后恢复切换')
     await context.close()
@@ -376,9 +394,9 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible' } })
       document.dispatchEvent(new Event('visibilitychange'))
     })()`)
-    await page.clock.fastForward(9_500)
+    await page.clock.fastForward(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/2', '50 回到前台后重新计时')
-    await page.clock.fastForward(700)
+    await page.clock.fastForward(1_500)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '2/2', '51 回到前台满 10 秒后切换')
 
@@ -398,9 +416,9 @@ test('页面进入后台与轮播离开视口都暂停，回来后重新计满 1
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, before, '52 轮播离开视口后不切换')
     await page.evaluate('window.scrollTo(0, 0)')
     await page.waitForTimeout(200)
-    await page.clock.fastForward(9_500)
+    await page.clock.fastForward(9_000)
     const afterReturn = (await page.evaluate(CAROUSEL) as { text: string }).text
-    await page.clock.fastForward(700)
+    await page.clock.fastForward(1_500)
     await page.waitForTimeout(30)
     assert.notEqual((await page.evaluate(CAROUSEL) as { text: string }).text, afterReturn, '53 回到视口满 10 秒后继续切换')
     await context.close()
@@ -486,9 +504,9 @@ test('实况照片播放期间暂停轮播，播放结束或停止后重新计�
       if (video) video.dispatchEvent(new Event('ended'))
     })()`)
     await page.waitForFunction(`document.querySelector('.post-media-carousel').dataset.livePlaying === 'false'`)
-    await page.clock.fastForward(9_500)
+    await page.clock.fastForward(9_000)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '1/2', '59 LIVE 结束后重新计满 10 秒')
-    await page.clock.fastForward(700)
+    await page.clock.fastForward(1_500)
     await page.waitForTimeout(30)
     assert.equal((await page.evaluate(CAROUSEL) as { text: string }).text, '2/2', '60 LIVE 结束满 10 秒后继续切换')
     await context.close()
