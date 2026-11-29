@@ -124,8 +124,10 @@ test('12 — "查看顺取记录" closes the paper and lands on the row', () => 
   assert.match(client, /function showRecord\(roundId: string\) \{[\s\S]*?closeLetter\(\)[\s\S]*?setSide\('in'\)[\s\S]*?setPendingFocus\(\[side === 'in' \? `shun-record-\$\{roundId\}` : 'shun-records', 'shun-records'\]\)/)
   assert.match(client, /<article className=\{styles\.record\} key=\{row\.id\} id=\{`shun-record-\$\{row\.id\}`\} tabIndex=\{-1\}>/)
   assert.match(client, /aria-label="历史记录" id="shun-records" tabIndex=\{-1\}/)
-  // The landing is visible, not a silent state change.
-  assert.match(client, /node\.scrollIntoView\?\.\(\{ block: 'center', behavior: reduce \? 'auto' : 'smooth' \}\)/)
+  // 落点在视口内就不滚动，只有跨屏跳转才滚；滚动本身必须是瞬时（auto），
+  // 否则平滑滚动会在局部刷新时把滚动位置抢走。
+  assert.match(client, /const inView = rect\.top >= 0 && rect\.bottom <= window\.innerHeight/)
+  assert.match(client, /if \(!inView\) node\.scrollIntoView\?\.\(\{ block: 'center', behavior: 'auto' \}\)/)
   assert.match(client, /node\.focus\(\{ preventScroll: true \}\)/)
 })
 
@@ -142,7 +144,10 @@ test('13 — investigating still opens the untouched capture picker', () => {
 test('14 — finishing a capture refreshes an open letter instead of caching anonymity', () => {
   const body = client.slice(client.indexOf('function confirmCapture'), client.indexOf('const rows = list'))
   assert.match(body, /if \(letter\) await openLetter\(letter\.id, true\)/, '结算后必须重新读取信件状态')
-  assert.match(body, /setPendingFocus\(\['shun-caught'\]\)/, '结算结果必须滚动可见')
+  // 结算结果就地展开在锚点行下方：用真实记录 ID 保住滚动位置，
+  // 不再用 setPendingFocus 把页面强行滚到结果面板（那会把页面拉回顶部）。
+  assert.match(body, /holdScrollPosition\(`shun-record-\$\{recordId\}`\)/, '以真实记录 ID 作为滚动锚点')
+  assert.doesNotMatch(body, /setPendingFocus/, '结算流程不得再触发强制滚动')
   assert.match(client, /role="status" id="shun-caught" tabIndex=\{-1\}/)
 })
 

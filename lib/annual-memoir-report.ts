@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { collectBestGame, collectFirstMemoirPost, collectMemoirPeer, isFirstMemoirPostVisible, isMemoirMemoryVisible, isMemoirPeerVisible } from '@/lib/annual-memoir-moments'
 import { collectMemoirBadges, visibleMemoirBadges } from '@/lib/annual-memoir-badge-data'
 import { memoirIdentity } from '@/lib/annual-memoir-identity'
+import { collectShunMemoir, type ShunMemoirStats } from '@/lib/annual-memoir-shun'
 
 async function presentSnapshot(snapshot: Awaited<ReturnType<typeof prisma.annualMemoirSnapshot.findFirst>>) {
   if (!snapshot) return null
@@ -13,6 +14,16 @@ async function presentSnapshot(snapshot: Awaited<ReturnType<typeof prisma.annual
   }
   const memory = payload.communityMemory
   const { firstPost, topPeer } = payload
+  // 旧快照生成于顺大师篇章之前：按快照自己的统计区间惰性补齐，
+  // 只读、幂等、只针对当前查看者，不重写历史快照，也不做全量重算。
+  let shunMaster: ShunMemoirStats | undefined = payload.shunMaster
+  if (shunMaster === undefined) {
+    try {
+      shunMaster = await collectShunMemoir(prisma, snapshot.userId, snapshot.statisticsStartAt, snapshot.statisticsEndAt)
+    } catch {
+      shunMaster = { taken: 0, received: 0, mostStolenFrom: null, mostStolenBy: null, unavailable: true }
+    }
+  }
   const [visible, badgeCollage, firstVisible, peerVisible] = await Promise.all([
     memory && isMemoirMemoryVisible(prisma, snapshot.userId, memory),
     visibleMemoirBadges(prisma, snapshot.userId, payload.badgeCollage ?? []),
@@ -22,7 +33,8 @@ async function presentSnapshot(snapshot: Awaited<ReturnType<typeof prisma.annual
   return { ...snapshot, payload: { ...payload, badgeCollage, featuredBadge: null, featuredBadgeDate: null,
     firstPost: firstPost && firstVisible ? { excerpt: firstPost.excerpt, date: firstPost.date } : firstPost === undefined ? undefined : null,
     topPeer: topPeer && peerVisible ? { nickname: topPeer.nickname, wall: topPeer.wall, comments: topPeer.comments } : null,
-    communityMemory: memory && visible ? { kind: memory.kind, excerpt: memory.excerpt, date: memory.date } : null } }
+    communityMemory: memory && visible ? { kind: memory.kind, excerpt: memory.excerpt, date: memory.date } : null,
+    shunMaster } }
 }
 
 export async function readMemoir(activityId: string, userId: string) {
@@ -34,7 +46,7 @@ async function collect(tx: Prisma.TransactionClient, userId: string, start: Date
   const publicPost = buildPublicPostWhere(end)
   const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { uid: true, nickname: true, createdAt: true } })
   const formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' })
-  const [checkIns, posts, replies, likesGiven, likesReceived, friends, followers, games, badges, badgeCollage, topicApprovals, topicRegistrations, attendance, firstPost, topPeer, bestGame, wantListen, duels] = await Promise.all([
+  const [checkIns, posts, replies, likesGiven, likesReceived, friends, followers, games, badges, badgeCollage, topicApprovals, topicRegistrations, attendance, firstPost, topPeer, bestGame, wantListen, duels, shunMaster] = await Promise.all([
     tx.checkIn.findMany({ where: { userId, checkDate: range }, select: { checkDate: true, exp: true } }),
     tx.post.findMany({ where: { ...publicPost, authorId: userId, publishedAt: range }, select: { publishedAt: true } }),
     tx.reply.findMany({ where: { authorId: userId, createdAt: range, isDeleted: false, moderationStatus: 'NORMAL', Post: publicPost }, select: { createdAt: true } }),
@@ -66,6 +78,9 @@ async function collect(tx: Prisma.TransactionClient, userId: string, start: Date
     tx.wantListenSession.count({ where: { userId, completedAt: range, status: 'COMPLETED', antiCheatStatus: 'CLEAN', excludedFromLeaderboard: false } }),
     tx.guessSongDuelPlayer.count({ where: { userId, suspicious: false, Match: { status: 'FINISHED', finishedAt: range, isSuspicious: false,
       finishReason: { in: ['SCORE_THRESHOLD', 'ALL_QUESTIONS', 'TIEBREAKER'] } } } }),
+    // 与所有其它篇章共用同一个 [statisticsStartAt, statisticsEndAt)，
+    // 不把顺大师统计单独延长到 12 月 31 日，也不补造上线前的数据。
+    collectShunMemoir(tx, userId, start, end),
   ])
   const dates = [...checkIns.map((row) => row.checkDate), ...posts.flatMap((row) => row.publishedAt ? [row.publishedAt] : []), ...replies.map((row) => row.createdAt)]
   const days = [...new Set(dates.map((date) => formatter.format(date)))].sort()
@@ -94,7 +109,7 @@ async function collect(tx: Prisma.TransactionClient, userId: string, start: Date
     firstPost, topPeer, bestGame,
     // Live leaderboard entries are mutable and do not record official settlements.
     monthlyFirsts: null, weeklyFirsts: null,
-    topics, offlineMeetups, title,
+    topics, offlineMeetups, title, shunMaster,
     message: '等到葡萄成熟时，才发现这一年，原来已经这么甜。',
   }
 }

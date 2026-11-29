@@ -41,7 +41,7 @@ test('the letter keeps its own paper palette in the midnight theme', () => {
 test('the result modal and the sending paper stay cream in the midnight theme', () => {
   // `.modalBody` is a plain div, so the global `:where(dialog, [role=dialog])`
   // reset can never repaint it.
-  assert.match(shunCss, /\.modalBody\{background:#f1e7d5;color:#171717\}/, '结果弹窗纸面必须自带配色')
+  assert.match(shunCss, /\.modalBody\{background:#f1e7d5;color:#171717;color-scheme:light;border:1px solid #9b7c52/, '结果弹窗纸面必须自带配色')
   assert.match(shunCss, /\.modalBody h2,\.modalBody strong,\.modalBody p\{color:#171717\}/, '弹窗内所有文字必须显式深色')
   assert.match(shunCss, /\.modalBody \.letterSent\{color:#7b2233\}/)
   assert.match(shunCss, /\.modal textarea\{[^}]*color:#171717/, '留言输入框文字必须可见')

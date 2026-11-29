@@ -1,6 +1,9 @@
 import type { MemoirBadge } from '@/lib/annual-memoir-badges'
+import { SHUN_MEMOIR_CHAPTER, type MemoirShunPeer, type ShunMemoirStats } from '@/lib/annual-memoir-shun'
 
-export const memoirChapters = ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', '年度身份', '明年今日'] as const
+// 顺大师篇章插在成长/互动数据之后、年度总结之前（第 9 页 / 共 11 页）。
+export const memoirChapters = ['初次见面', '日子有功', '有话好说', '最佳损友', '念念不忘', '游戏人间', '闪闪发光', '我们万岁', SHUN_MEMOIR_CHAPTER, '年度身份', '明年今日'] as const
+export const SHUN_MEMOIR_PAGE = memoirChapters.indexOf(SHUN_MEMOIR_CHAPTER)
 
 export type MemoirAlbum = {
   nickname: string; uid: number; registered: string
@@ -13,6 +16,8 @@ export type MemoirAlbum = {
   likesGiven?: number; likesReceived?: number; friends?: number; games?: number; bestScore?: number | null
   badges?: number; badgeCollage?: MemoirBadge[]; longestCheckInRun?: number
   topics?: number; offlineMeetups?: number; title: string; message: string
+  /** 新增字段：旧快照没有时为 undefined，读取时按快照区间惰性补齐。 */
+  shunMaster?: ShunMemoirStats | null
 }
 
 const W = 1080
@@ -24,12 +29,14 @@ const tones = [
   ['#f4dece','#cda39f','#462035'], ['#3d293e','#744349','#fff0df'],
   ['#f2e3c8','#b88f99','#4e253b'], ['#382941','#805169','#fff3e1'],
   ['#e9d7bb','#b79492','#452137'], ['#f6e6cf','#bc8993','#4f283d'],
+  ['#f3e2c6','#c39a90','#4a2439'],
   ['#48283d','#905667','#fff2dd'], ['#382137','#7a3d54','#fff1dc'],
 ]
 const reflections = [
   '故事从这里开始。', '那些普通的日子，也有自己的重量。', '每一次开口，都给这一年留下了回声。',
   '有些相遇，慢慢走成了同行。', '回头看时，那一刻还在那里。', '在熟悉的旋律里，听见自己的节奏。',
-  '把闪过的光，郑重收藏。', '有些时刻，是我们一起抵达的。', '用一个词，把这一年的自己留住。', '',
+  '把闪过的光，郑重收藏。', '有些时刻，是我们一起抵达的。', '顺手一牵，也是缘分。',
+  '用一个词，把这一年的自己留住。', '',
 ]
 const number = (value?: number | null) => Number.isFinite(value) ? new Intl.NumberFormat('zh-CN').format(value!) : '—'
 const memoryLabel = (kind: 'POST' | 'REPLY') => kind === 'POST' ? '你写下的一篇帖子' : '你留下的一条评论'
@@ -56,18 +63,25 @@ export function describeMemoirPage(r: MemoirAlbum, i: number): string {
     ['最高单局分数 ' + number(bestGame(r)?.score), bestGame(r)?.mode, '月度第一 ' + number(r.monthlyFirsts), '周度第一 ' + number(r.weeklyFirsts)],
     [number(r.badges) + ' 枚获得的勋章', ...(r.badgeCollage ?? []).map(({ name }) => name)],
     ['参与过的话题活动 ' + number(r.topics) + ' 场', '和大家线下见面 ' + number(r.offlineMeetups) + ' 次'],
+    !r.shunMaster ? ['顺大师的数据还没有准备好']
+      : r.shunMaster.unavailable ? ['顺大师的数据暂时无法加载']
+        : ['你一共顺走了 ' + number(r.shunMaster.taken) + ' 挂号费',
+          '你一共被顺走了 ' + number(r.shunMaster.received) + ' 挂号费',
+          r.shunMaster.mostStolenFrom ? '被你顺得最多的院友 ' + r.shunMaster.mostStolenFrom.nickname + ' · ' + r.shunMaster.mostStolenFrom.count + ' 次' : '',
+          r.shunMaster.mostStolenBy ? '顺你最多次的院友 ' + r.shunMaster.mostStolenBy.nickname + ' · ' + r.shunMaster.mostStolenBy.count + ' 次' : ''],
     [r.title, number(r.activeDays) + ' 个活跃日'],
     [r.nickname, r.title, r.message],
   ][i].concat(reflections[i]).filter(Boolean).join('。')
 }
 
-export function drawMemoirPage(canvas: HTMLCanvasElement, r: MemoirAlbum, year: number, page: number, badgeImages?: ReadonlyMap<string, HTMLImageElement>) {
+export function drawMemoirPage(canvas: HTMLCanvasElement, r: MemoirAlbum, year: number, page: number,
+  badgeImages?: ReadonlyMap<string, HTMLImageElement>, shunAvatars?: ReadonlyMap<string, HTMLImageElement>) {
   canvas.width = W
   canvas.height = H
   const c = canvas.getContext('2d')
   if (!c) throw new Error('CANVAS_UNAVAILABLE')
   const [base, shade, ink] = tones[page]
-  const dark = [1,3,5,8,9].includes(page)
+  const dark = [1,3,5,9,10].includes(page)
   const gold = dark ? '#e5bd8c' : '#8b5b55'
   const x0 = 105
   const text = (value: string, x: number, y: number, size: number, max = 870, display = false, color = ink) => {
@@ -272,7 +286,60 @@ export function drawMemoirPage(canvas: HTMLCanvasElement, r: MemoirAlbum, year: 
       ticketStat(r.topics,'场','参与过的话题活动',790)
       ticketStat(r.offlineMeetups,'次','和大家线下见面',1270)
       break
-    case 8:
+    case 8: {
+      const shun = r.shunMaster
+      const face = (x: number, y: number, radius: number, url?: string | null) => {
+        const image = url ? shunAvatars?.get(url) : undefined
+        c.save()
+        c.beginPath(); c.arc(x, y, radius, 0, Math.PI * 2); c.clip()
+        if (image) c.drawImage(image, x - radius, y - radius, radius * 2, radius * 2)
+        else {
+          rect(x - radius, y - radius, radius * 2, radius * 2, gold + '30')
+          c.fillStyle = ink; c.textAlign = 'center'; c.font = '600 36px ' + serif
+          c.fillText('院', x, y + 13)
+        }
+        c.restore()
+        c.strokeStyle = gold + 'a0'; c.lineWidth = 2
+        c.beginPath(); c.arc(x, y, radius, 0, Math.PI * 2); c.stroke()
+      }
+      const peer = (x0: number, label: string, person: MemoirShunPeer | null, sentence: (count: number) => string, empty: string) => {
+        lines(label, x0, 1082, 31, 380, 2)
+        if (!person) { lines(empty, x0, 1166, 29, 380, 3); return }
+        face(x0 + 40, 1178, 38, person.avatarUrl)
+        text(person.nickname, x0 + 94, 1174, 40, 286, true)
+        text(sentence(person.count), x0 + 94, 1220, 27, 286)
+        if (person.anonymous) text('已注销或不可展示', x0 + 94, 1258, 22, 286)
+      }
+      title(118, 330, 106)
+      text('SHUN MASTER', 122, 378, 31, 700, false, gold)
+      text('这一年，顺手一牵，缘分随天。', 122, 434, 36, 840)
+      rect(96, 474, 888, 1070, panel, 26)
+      rect(114, 492, 852, 1034, '#fff6e4b0', 18)
+      if (!shun || shun.unavailable) {
+        lines('顺大师这一页，暂时没能翻开。', 180, 820, 56, 720, 2, true)
+        lines('稍后再来看看，说不定缘分已经在路上。', 180, 952, 38, 720, 2)
+        break
+      }
+      text('2026 年，你一共顺走了', 176, 578, 39, 700)
+      text(number(shun.taken) + ' 挂号费', 172, 700, 104, 740, true)
+      line(176, 748, 920, 748)
+      text('2026 年，你一共被顺走了', 176, 830, 39, 700)
+      text(number(shun.received) + ' 挂号费', 172, 952, 104, 740, true)
+      line(176, 1000, 920, 1000)
+      if (!shun.mostStolenFrom && !shun.mostStolenBy) {
+        lines('这一年，你与顺大师擦肩而过。', 176, 1094, 42, 720, 2, true)
+        lines('愿新的一年，顺顺利利。', 176, 1170, 32, 720, 2)
+      } else {
+        peer(158, '被你顺得最多的院友', shun.mostStolenFrom, (count) => `这一年，你顺了 TA ${count} 次。`, '你还没有顺走过谁的挂号费。')
+        peer(558, '顺你最多次的院友', shun.mostStolenBy, (count) => `这一年，TA 顺了你 ${count} 次。`, '这一年，你倒是守住了自己的挂号费。')
+      }
+      lines('有来有往，皆是缘分。', 176, 1372, 33, 720, 2)
+      lines('愿往后的日子，顺顺利利，事事顺意。', 176, 1428, 33, 720, 2)
+      ellipse(176, 1494, 13, 13, gold + '55')
+      ellipse(904, 1494, 13, 13, gold + '55')
+      break
+    }
+    case 9:
       title(142,390)
       rect(134,529,811,954,panel,32)
       c.strokeStyle=gold+'ac'; c.lineWidth=2; c.strokeRect(159,554,761,902)
@@ -282,7 +349,7 @@ export function drawMemoirPage(canvas: HTMLCanvasElement, r: MemoirAlbum, year: 
       line(191,1280,885,1280)
       text(number(r.activeDays)+' 个活跃日',192,1390,47,680)
       break
-    case 9:
+    case 10:
       vine(722,735,2.02)
       title(117,394,124)
       rect(102,1025,876,660,panel,18)
@@ -294,5 +361,5 @@ export function drawMemoirPage(canvas: HTMLCanvasElement, r: MemoirAlbum, year: 
   }
   if (reflections[page]) lines(reflections[page],x0,1710,47,880,2,true)
   line(x0,1782,975,1782,gold+'80')
-  text('葡萄成熟时',x0,1823,31,870,false,gold)
+  text(page === SHUN_MEMOIR_PAGE ? '葡萄成熟时 · ' + year : '葡萄成熟时',x0,1823,31,870,false,gold)
 }

@@ -54,6 +54,14 @@ export default async function AnnualMemoirPreview({ params, searchParams }: {
       activeDays: stats.activeDays, checkIns: 1, checkInExperience: 3, posts: stats.posts, replies: stats.replies, likesGiven: 3,
       likesReceived: 2, friends: stats.friends, badges: stats.badges, topics: stats.activities - 1,
       offlineMeetups: 1, title: memoirIdentity(stats), message: '等到葡萄成熟时，才发现这一年，原来已经这么甜。',
+      // 合成预览覆盖「有来有往」与「与顺大师擦肩而过」两种顺大师状态。
+      shunMaster: previewCase === 'quiet'
+        ? { taken: 0, received: 0, mostStolenFrom: null, mostStolenBy: null }
+        : {
+          taken: 23, received: 11,
+          mostStolenFrom: { key: 'preview-from', nickname: '街灯下的阿禾', avatarUrl: null, count: 7, anonymous: false },
+          mostStolenBy: { key: 'preview-by', nickname: '葡萄树下的阿晴', avatarUrl: null, count: 4, anonymous: false },
+        },
     }} />
   </main>
 }

@@ -2,22 +2,23 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { describeMemoirPage, drawMemoirPage, memoirChapters, type MemoirAlbum } from '@/lib/annual-memoir-art'
-import { loadMemoirBadges } from '@/lib/annual-memoir-badges'
+import { describeMemoirPage, drawMemoirPage, memoirChapters, SHUN_MEMOIR_PAGE, type MemoirAlbum } from '@/lib/annual-memoir-art'
+import { loadMemoirBadges, loadMemoirImages, shunFaceUrls } from '@/lib/annual-memoir-badges'
 import { useMemoirSwipe } from '@/lib/annual-memoir-swipe'
 import { MemoirImageGallery } from './MemoirImageGallery'
 
 const duration = 520
 const finalPage = memoirChapters.length - 1
 
-function AlbumPage({ report, year, page, layer, badgeImages }: {
+function AlbumPage({ report, year, page, layer, badgeImages, shunAvatars }: {
   report: MemoirAlbum; year: number; page: number; layer?: 'outgoing' | 'incoming'
   badgeImages?: ReadonlyMap<string, HTMLImageElement>
+  shunAvatars?: ReadonlyMap<string, HTMLImageElement>
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
-    if (canvas.current) drawMemoirPage(canvas.current, report, year, page, badgeImages)
-  }, [report, year, page, badgeImages])
+    if (canvas.current) drawMemoirPage(canvas.current, report, year, page, badgeImages, shunAvatars)
+  }, [report, year, page, badgeImages, shunAvatars])
   return <div data-memoir-layer={layer ?? 'stable'} aria-hidden={layer === 'outgoing' || undefined}
     className="absolute inset-0" style={{ pointerEvents: layer === 'outgoing' ? 'none' : undefined }}>
     <h2 className="sr-only">{memoirChapters[page]}</h2>
@@ -71,6 +72,17 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
     void prepareBadges(collage).then((images) => { if (current) setBadgeImages(images) })
     return () => { current = false }
   }, [collage, prepareBadges])
+  // 顺大师篇章的两位院友头像：与勋章共用同一套预加载与导出安全校验。
+  const [shunAvatars, setShunAvatars] = useState<ReadonlyMap<string, HTMLImageElement>>()
+  const faceUrls = shunFaceUrls(report?.shunMaster)
+  const faceKey = faceUrls.join('|')
+  useEffect(() => {
+    if (!faceUrls.length) { setShunAvatars(undefined); return }
+    let current = true
+    void loadMemoirImages(faceUrls).then((images) => { if (current) setShunAvatars(images) })
+    return () => { current = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [faceKey])
   const url = '/activities/' + encodeURIComponent(activityId)
   const exitUrl = preview ? '/admin' + url + '/annual-memoir-edit' : url
   const move = useCallback((offset: number) => {
@@ -208,8 +220,8 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
         <span role="status">{page + 1} / {memoirChapters.length}</span>
       </header>
       <section aria-label="年度报告画册" className="memoir-stage" {...swipe}>
-        {previous !== null && <AlbumPage key={previous} report={report} year={year} page={previous} badgeImages={badgeImages} layer="outgoing" />}
-        <AlbumPage key={page} report={report} year={year} page={page} badgeImages={badgeImages} layer={previous === null ? undefined : 'incoming'} />
+        {previous !== null && <AlbumPage key={previous} report={report} year={year} page={previous} badgeImages={badgeImages} shunAvatars={shunAvatars} layer="outgoing" />}
+        <AlbumPage key={page} report={report} year={year} page={page} badgeImages={badgeImages} shunAvatars={shunAvatars} layer={previous === null ? undefined : 'incoming'} />
       </section>
       <footer className="memoir-reader-bar">
         <button className="memoir-arrow" type="button" disabled={page === 0 || previous !== null} onClick={() => move(-1)}>上一页</button>
@@ -219,7 +231,8 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
             {(!wechat || preview) && <button type="button" disabled={previous !== null || exportProgress !== null} onClick={() => void save(false)}>下载全部图片（ZIP）</button>}
             <button type="button" disabled={previous !== null || exportProgress !== null} onClick={() => void save(true)}>{wechat ? '逐张保存图片' : '查看单张 JPG'}</button>
           </>}
-          {exportProgress !== null && <span role="status">正在准备 {exportProgress} / 10</span>}
+          {exportProgress !== null && <span role="status">正在准备 {exportProgress} / {memoirChapters.length}</span>}
+          {page === SHUN_MEMOIR_PAGE && report.shunMaster?.unavailable && <button type="button" onClick={() => window.location.reload()}>重新加载这一页</button>}
           {error && <span role="alert">{error}</span>}
         </div>
         <button className="memoir-arrow" type="button" disabled={page === finalPage || previous !== null} onClick={() => move(1)}>下一页</button>
