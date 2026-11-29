@@ -1,6 +1,7 @@
 'use client'
 
 import type { MouseEvent as ReactMouseEvent } from 'react'
+import { livePhotoBadgeAriaLabel, livePhotoBadgeText, type LivePhotoState } from '@/lib/live-photo-playback'
 
 /**
  * The concentric-ring mark that Apple uses for a Live Photo. The camera glyph
@@ -18,44 +19,30 @@ export function LivePhotoIcon({ className = '' }: Readonly<{ className?: string 
 }
 
 export type LivePhotoBadgeProps = Readonly<{
-  playing?: boolean
-  onToggle?: () => void
+  state: LivePhotoState
+  muted?: boolean
+  onToggle: () => void
   className?: string
-  /** Rendered only when the badge is interactive. */
-  label?: string
-  as?: 'button' | 'span'
 }>
 
 /**
- * Single source of truth for the LIVE marker. Playable badges are buttons;
- * covers that cannot play (no clip, or a viewer that does not support it yet)
- * still get the same visual, just non-interactive.
+ * The single, explicit entry point for a clip.
+ *
+ * It is deliberately a labelled pill rather than a silent overlay: a live photo
+ * has no other affordance on a still cover, and long press is no longer a
+ * supported gesture anywhere in the product.
  */
-export function LivePhotoBadge({
-  playing = false,
-  onToggle,
-  className = '',
-  label = '播放实况照片',
-  as = 'button',
-}: LivePhotoBadgeProps) {
-  const content = (
-    <>
-      <LivePhotoIcon />
-      <span>LIVE</span>
-    </>
-  )
-  const classes = `live-photo-badge${playing ? ' is-playing' : ''}${className ? ` ${className}` : ''}`
-
-  if (as === 'span' || !onToggle) {
-    return <span className={classes} aria-hidden="true">{content}</span>
-  }
+export function LivePhotoBadge({ state, muted = true, onToggle, className = '' }: LivePhotoBadgeProps) {
+  const label = livePhotoBadgeText(state, muted)
+  const classes = `live-photo-badge is-${state}${className ? ` ${className}` : ''}`
 
   return (
     <button
       type="button"
       className={classes}
-      aria-label={playing ? '停止播放实况照片' : label}
-      aria-pressed={playing}
+      aria-label={livePhotoBadgeAriaLabel(state, muted)}
+      aria-pressed={state === 'playing'}
+      data-live-photo-state={state}
       onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
         // The badge is often rendered inside a card link. Without
         // preventDefault the anchor still navigates even though React's
@@ -65,7 +52,16 @@ export function LivePhotoBadge({
         onToggle()
       }}
     >
-      {content}
+      {state === 'starting'
+        ? <span className="live-photo-badge-spinner" aria-hidden="true" />
+        : <LivePhotoIcon />}
+      <span>{label}</span>
+      {state === 'idle' || state === 'failed' ? (
+        // A play glyph, so the pill reads as "tap to play" and not as a label.
+        <svg className="live-photo-badge-play" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+          <path d="M2.5 1.2 10.4 6l-7.9 4.8z" fill="currentColor" />
+        </svg>
+      ) : null}
     </button>
   )
 }

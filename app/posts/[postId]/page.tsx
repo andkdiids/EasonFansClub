@@ -23,7 +23,7 @@ import { ForumDiscoveryDetailController } from '@/components/ForumDiscoveryDetai
 import { ForumDiscoveryDetailTopbar } from '@/components/ForumDiscoveryDetailTopbar'
 import { ShareButton } from '@/components/share/ShareButton'
 import { getCurrentUser } from '@/lib/auth'
-import { hasAdminPermission } from '@/lib/admin-permissions'
+import { hasAdminPermission, isAdminUser } from '@/lib/admin-permissions'
 import { getForumBoardDisplayName } from '@/lib/boards'
 import { normalizePostReturnTo, postBackHref, postBoardFallbackHref, postDetailHref, postEditHref } from '@/lib/post-navigation'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
@@ -1418,6 +1418,8 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
                 videoUrl: item.videoUrl,
                 broken: isSupabaseStorageUrl(item.coverUrl),
               }))}
+              autoPlayLivePhoto
+              showPlaybackDiagnostics={isAdminUser(user)}
             />
           ) : null}
           <div className="post-detail-legacy-actions mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-sky-100 pt-5">

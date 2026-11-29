@@ -9761,19 +9761,43 @@ textarea.admin-form-input { min-height:84px; resize:vertical; }
 }
 
 /* ---- 私家E院 实况照片 Live Photo ---- */
-.live-photo-surface{position:relative;display:block;width:100%;height:100%;min-width:0;min-height:0}
+.live-photo-surface{position:relative;display:block;width:100%;height:100%;min-width:0;min-height:0;isolation:isolate}
 .live-photo-surface > button:first-child{display:block;width:100%;height:100%;padding:0;border:0;background:transparent;text-align:inherit}
-.live-photo-badge{position:absolute;left:8px;top:8px;z-index:6;display:inline-flex;align-items:center;gap:3px;
-  padding:3px 6px;border:1px solid rgba(255,255,255,.72);border-radius:999px;background:rgba(12,12,12,.5);
-  color:#fff;font-size:10px;line-height:1;font-weight:800;letter-spacing:.06em;backdrop-filter:blur(6px);cursor:pointer}
+/* The badge is the only playback affordance, so it must be legible on every
+   cover and a real tap target on a phone. */
+.live-photo-controls{position:absolute;left:8px;top:8px;z-index:6;display:inline-flex;align-items:center;gap:6px;max-width:calc(100% - 16px)}
+.live-photo-badge{display:inline-flex;min-height:32px;align-items:center;gap:5px;
+  padding:0 10px;border:1px solid rgba(255,255,255,.72);border-radius:999px;background:rgba(12,12,12,.56);
+  color:#fff;font-size:11px;line-height:1;font-weight:900;letter-spacing:.04em;backdrop-filter:blur(6px);cursor:pointer}
+.live-photo-badge > span{white-space:nowrap}
 /* The mark is a ring pair, not a camera: it must not read as "video". */
-.live-photo-badge svg{width:15px;height:15px;flex:none}
-.live-photo-badge.is-playing{background:rgba(12,12,12,.76);border-color:rgba(255,255,255,.92)}
+.live-photo-badge svg{width:16px;height:16px;flex:none}
+.live-photo-badge-play{width:10px!important;height:10px!important;opacity:.9}
+.live-photo-badge.is-playing{background:rgba(12,12,12,.78);border-color:rgba(255,255,255,.95)}
+.live-photo-badge.is-starting{border-color:rgba(255,255,255,.55);color:rgba(255,255,255,.86)}
+.live-photo-badge.is-failed{border-color:rgba(251,191,36,.7);color:#fde68a}
 .live-photo-badge:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.live-photo-video-layer{position:absolute;inset:0;z-index:4;display:flex;align-items:center;justify-content:center;background:#000}
-.live-photo-video-layer video{width:100%;height:100%;object-fit:cover;background:#000}
+.live-photo-badge-spinner{width:14px;height:14px;flex:none;border:1.5px solid rgba(255,255,255,.35);
+  border-top-color:#fff;border-radius:999px;animation:live-photo-spin .8s linear infinite}
+@keyframes live-photo-spin{to{transform:rotate(360deg)}}
+.live-photo-diagnostics{min-height:28px;padding:0 8px;border:1px solid rgba(255,255,255,.45);border-radius:999px;
+  background:rgba(12,12,12,.62);color:#fff;font:inherit;font-size:10px;font-weight:900;cursor:pointer}
+/* The clip is painted only after a decoded frame exists. Until then — and after
+   every failure or timeout — the layer stays transparent so the still cover is
+   what the reader sees. Never paint black over a cover. */
+.live-photo-video-layer{position:absolute;inset:0;z-index:4;display:flex;align-items:center;justify-content:center;
+  background:transparent;opacity:0;pointer-events:none;transition:opacity .18s ease-out}
+.live-photo-video-layer.is-visible{background:#000;opacity:1;pointer-events:auto}
+.live-photo-video-layer video{display:block;width:100%;height:100%;object-fit:cover;background:#000}
 .live-photo-video-layer.is-viewer video{object-fit:contain}
-.live-photo-sound{position:absolute;right:10px;bottom:10px;z-index:5;padding:6px 10px;border:1px solid rgba(255,255,255,.6);
-  border-radius:999px;background:rgba(12,12,12,.62);color:#fff;font-size:12px;line-height:1}
-@media (prefers-reduced-motion: reduce){.live-photo-badge{backdrop-filter:none}}
-.live-photo-viewer-badge{top:calc(4.5rem + env(safe-area-inset-top));left:12px;z-index:30;position:fixed}
+.live-photo-sound{position:absolute;right:10px;bottom:10px;z-index:5;min-height:32px;padding:0 12px;
+  border:1px solid rgba(255,255,255,.6);border-radius:999px;background:rgba(12,12,12,.62);color:#fff;
+  font-size:12px;line-height:1;font-weight:800;cursor:pointer}
+.live-photo-hint{position:absolute;left:8px;right:8px;bottom:8px;z-index:6;padding:4px 8px;border-radius:6px;
+  background:rgba(2,8,18,.72);color:#fde68a;font-size:10px;font-weight:800;text-align:center;line-height:1.4}
+@media (prefers-reduced-motion: reduce){
+  .live-photo-badge{backdrop-filter:none}
+  .live-photo-badge-spinner{animation:none}
+  .live-photo-video-layer{transition:none}
+}
+.live-photo-viewer-badge{position:fixed;top:calc(4.5rem + env(safe-area-inset-top));left:12px;z-index:30}

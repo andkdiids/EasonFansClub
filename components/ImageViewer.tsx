@@ -98,6 +98,9 @@ export function ImageViewer({
   gallery,
   initialIndex = 0,
   autoPlay = false,
+  mediaId,
+  autoPlayLivePhoto = false,
+  showPlaybackDiagnostics = false,
   imageClassName = 'h-auto max-h-[32rem] w-full object-contain',
   buttonClassName = 'block w-full cursor-zoom-in overflow-hidden bg-slate-100 text-left',
   loading = 'lazy',
@@ -115,6 +118,11 @@ export function ImageViewer({
   gallery?: readonly ImageViewerItem[]
   initialIndex?: number
   autoPlay?: boolean
+  mediaId?: string
+  /** Detail page only: the first clip with a visible cover plays once, muted. */
+  autoPlayLivePhoto?: boolean
+  /** Admin-only: expose a copyable playback report next to the badge. */
+  showPlaybackDiagnostics?: boolean
   imageClassName?: string
   buttonClassName?: string
   loading?: 'eager' | 'lazy'
@@ -133,6 +141,8 @@ export function ImageViewer({
   const [isInteracting, setIsInteracting] = useState(false)
   const [isPageVisible, setIsPageVisible] = useState(true)
   const [autoPlayResetKey, setAutoPlayResetKey] = useState(0)
+  const [diagnosticsReport, setDiagnosticsReport] = useState<string | null>(null)
+  const [diagnosticsCopied, setDiagnosticsCopied] = useState(false)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const naturalSizeRef = useRef<Size>(ZERO_SIZE)
   const viewportSizeRef = useRef<Size>(ZERO_SIZE)
@@ -152,7 +162,19 @@ export function ImageViewer({
   const activeItem = viewerItems[safeCurrentIndex] ?? viewerItems[0] ?? { src, alt, previewSrc }
   const activeAlt = activeItem.alt || alt
   const viewerVideoUrl = activeItem.videoUrl ?? videoUrl ?? null
-  const viewerPlayback = useLivePhotoPlayback(viewerVideoUrl)
+  const viewerMediaId = mediaId ?? activeItem.id ?? activeItem.src
+  const viewerPlayback = useLivePhotoPlayback(viewerVideoUrl, { mediaId: viewerMediaId })
+  const stopViewerPlayback = viewerPlayback.stop
+
+  // A clip belongs to the item that started it: closing the viewer or swiping
+  // to another item must not leave audio running.
+  useEffect(() => {
+    if (!open) stopViewerPlayback()
+  }, [open, stopViewerPlayback])
+
+  useEffect(() => {
+    stopViewerPlayback()
+  }, [safeCurrentIndex, stopViewerPlayback])
   const publicSrc = publicImageUrl(activeItem.src) || activeItem.src
   const requestedPreviewSrc = activeItem.previewSrc ? publicImageUrl(activeItem.previewSrc) || activeItem.previewSrc : null
   const renderPreviewSrc = requestedPreviewSrc || publicImageVariantUrl(publicSrc, 'card') || publicSrc
@@ -501,6 +523,22 @@ export function ImageViewer({
         }),
   }
 
+  async function copyPlaybackDiagnostics() {
+    const report = viewerPlayback.diagnosticsText()
+    setDiagnosticsReport(report)
+    let copied = false
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(report)
+        copied = true
+      }
+    } catch {
+      // Clipboard access is routinely blocked inside WeChat; the panel stays
+      // selectable so the report can still be copied by hand.
+    }
+    setDiagnosticsCopied(copied)
+  }
+
   const viewer = open ? createPortal(
     <div
       role="dialog"
@@ -511,15 +549,21 @@ export function ImageViewer({
     >
       {viewerVideoUrl ? (
         <LivePhotoPlayback
+          controller={viewerPlayback}
           videoUrl={viewerVideoUrl}
-          playing={viewerPlayback.playing}
-          muted={viewerPlayback.muted}
-          onToggle={viewerPlayback.toggle}
-          onStop={viewerPlayback.stop}
-          onMuteToggle={() => viewerPlayback.setMuted((value) => !value)}
-          className="live-photo-viewer-badge"
+          badgeClassName="live-photo-viewer-badge"
           variant="viewer"
+          onDiagnostics={showPlaybackDiagnostics ? copyPlaybackDiagnostics : undefined}
         />
+      ) : null}
+      {diagnosticsReport ? (
+        <div className="fixed inset-x-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 max-h-40 overflow-auto border border-white/25 bg-black/85 p-3 text-left">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <span className="text-[11px] font-black text-white/70">{diagnosticsCopied ? '播放诊断已复制' : '播放诊断（可长按选择复制）'}</span>
+            <button type="button" onClick={() => setDiagnosticsReport(null)} className="border border-white/25 px-2 py-1 text-[11px] font-black text-white" aria-label="关闭播放诊断">关闭</button>
+          </div>
+          <pre className="select-text whitespace-pre-wrap break-all text-[10px] leading-relaxed text-white/85">{diagnosticsReport}</pre>
+        </div>
       ) : null}
       <div className="absolute inset-x-0 top-0 z-20 flex min-h-14 items-start justify-between gap-3 border-b border-white/10 bg-black/70 px-3 pb-2 pt-[env(safe-area-inset-top)] backdrop-blur sm:px-5">
         <div className="flex min-w-0 items-center gap-3 pt-2">
@@ -587,12 +631,15 @@ export function ImageViewer({
           coverUrl={renderPreviewSrc}
           videoUrl={videoUrl}
           alt={alt}
+          mediaId={mediaId ?? src}
           loading={loading}
           fetchPriority={fetchPriority}
           onError={onError}
           buttonClassName={buttonClassName}
           imageClassName={imageClassName}
           onOpen={openViewer}
+          autoPlayOnce={autoPlayLivePhoto}
+          paused={open}
         />
       ) : (
         <button type="button" onClick={(event) => { event.stopPropagation(); openViewer() }} className={buttonClassName} aria-label={`查看大图：${alt}`} aria-haspopup="dialog">
