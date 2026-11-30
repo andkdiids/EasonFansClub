@@ -26,6 +26,7 @@ import {
 } from '@/lib/post-draft'
 import { type RichTextContent } from '@/lib/rich-text'
 import { POST_EXPIRY_OPTIONS, type PostExpiryType } from '@/lib/post-lifecycle'
+import type { PostVisibility } from '@/lib/post-moderation'
 import {
   getMinimumScheduledPostLocal,
   getScheduledPostDateBounds,
@@ -60,6 +61,7 @@ export function PostCreateForm({
   const [topicNames, setTopicNames] = useState<string[]>([])
   const [expiryType, setExpiryType] = useState<PostExpiryType | ''>('')
   const [publishMode, setPublishMode] = useState<'IMMEDIATE' | 'SCHEDULED'>('IMMEDIATE')
+  const [visibility, setVisibility] = useState<PostVisibility>('PUBLIC')
   const [scheduledPublishLocal, setScheduledPublishLocal] = useState('')
   const [scheduleNow, setScheduleNow] = useState(() => new Date(initialScheduleNow))
   const [imageUrls, setImageUrls] = useState<string[]>([])
@@ -471,6 +473,7 @@ export function PostCreateForm({
           stickerId: pendingSticker?.id || undefined,
           topicNames,
           expiryType: expiryType || null,
+          visibility,
           publishMode,
           ...(scheduledPublishAt ? { scheduledPublishAt: scheduledPublishAt.toISOString() } : {}),
         }),
@@ -588,6 +591,21 @@ export function PostCreateForm({
         {draftExpiryNotice ? <span className="mt-1 block text-xs font-bold text-amber-600" role="status">{draftExpiryNotice}</span> : null}
         <span className="mt-1 block text-xs font-bold text-slate-400">普通用户帖子从审核通过公开时开始计算；编辑不能延长时限。</span>
       </label>
+      <fieldset className="space-y-3 border border-sky-100 p-4">
+        <legend className="px-1 text-sm font-black text-slate-700">可见范围</legend>
+        <div className="flex flex-wrap gap-5">
+          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+            <input type="radio" name="visibility" value="PUBLIC" checked={visibility === 'PUBLIC'} onChange={() => setVisibility('PUBLIC')} disabled={!draftReady} />
+            公开可见
+          </label>
+          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+            <input type="radio" name="visibility" value="PRIVATE" checked={visibility === 'PRIVATE'} onChange={() => setVisibility('PRIVATE')} disabled={!draftReady} />
+            仅自己可见
+          </label>
+        </div>
+        <span className="block text-xs font-bold text-slate-400">仅自己可见不会出现在广场、搜索、话题、推荐、热门、收藏或他人主页；恢复公开后按现有审核规则重新审核。</span>
+        {errors.visibility ? <span className="block text-xs font-bold text-red-600">{errors.visibility}</span> : null}
+      </fieldset>
       <fieldset className="space-y-3 border border-sky-100 p-4">
         <legend className="px-1 text-sm font-black text-slate-700">发布时间</legend>
         <div className="flex flex-wrap gap-5">

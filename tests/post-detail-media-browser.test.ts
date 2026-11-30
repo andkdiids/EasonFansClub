@@ -333,7 +333,7 @@ test('360 / 390 / 430 / PC：移动端贴边，PC 不突破主列', async () => 
   const browser = await launchChromium()
   try {
     const rows: Array<Record<string, number | string>> = []
-    for (const width of [360, 390, 430, 1280]) {
+    for (const width of [360, 390, 430, 1280, 1440, 1920]) {
       const { page, context } = await openPage(browser, width, 900, 0)
       await mount(page, [media('landscape', SHAPES.landscape)])
       await page.waitForFunction(() => {
@@ -353,6 +353,13 @@ test('360 / 390 / 430 / PC：移动端贴边，PC 不突破主列', async () => 
           `32 ${width}px PC 端不突破正文主列（${box.carousel.width} vs ${contentWidth}）`)
         assert.ok(box.carousel.left >= box.main.left - 1 && box.carousel.right <= box.main.right + 1,
           '33 PC 端不突破页面宽度')
+        assert.ok(box.carousel.width <= 801,
+          `32b ${width}px 桌面媒体限宽 800（${box.carousel.width}）`)
+        assert.ok(box.carousel.height <= 900 * 0.75 + 1,
+          `32c ${width}px 桌面媒体限高 75vh（${box.carousel.height}）`)
+        assert.ok(box.natural, '32d 桌面图片已有原始尺寸')
+        assert.ok(Math.abs((box.image.width / box.image.height) - (box.natural.width / box.natural.height)) < 0.02,
+          '32e 桌面图片保持原始比例')
       }
       assert.ok(box.overflowX <= 0, `34 ${width}px 无横向溢出`)
       rows.push({ viewport: width, carousel: box.carousel.width, image: box.image.width, article: box.article.width })
@@ -362,6 +369,34 @@ test('360 / 390 / 430 / PC：移动端贴边，PC 不突破主列', async () => 
     if (QA) {
       await mkdir(OUT, { recursive: true })
       await writeFile(join(OUT, 'media-widths.json'), JSON.stringify(rows, null, 2))
+    }
+  } finally { await browser.close() }
+})
+
+test('桌面 1280/1440/1920：横竖方超长图都不超过 800×75vh 且保持比例', async () => {
+  const browser = await launchChromium()
+  try {
+    for (const width of [1280, 1440, 1920]) {
+      for (const name of ['portrait', 'landscape', 'square', 'long', 'panorama'] as ShapeName[]) {
+        const { page, context } = await openPage(browser, width, 900, 0)
+        await mount(page, [media(name, SHAPES[name])])
+        await page.waitForFunction(() => {
+          const img = document.querySelector('.post-media-carousel-image') as HTMLImageElement | null
+          return Boolean(img && img.complete && img.naturalWidth)
+        })
+        await page.waitForTimeout(60)
+        const box = await measure(page)
+        assert.ok(box.carousel.width <= 801, `${width}/${name} 媒体宽度不超过 800（${box.carousel.width}）`)
+        assert.ok(box.carousel.height <= 676, `${width}/${name} 媒体高度不超过 75vh（${box.carousel.height}）`)
+        assert.equal(box.objectFit, 'contain', `${width}/${name} 使用 contain 不裁切`)
+        assert.ok(box.natural, `${width}/${name} 有自然尺寸`)
+        assert.equal(box.natural.width, SHAPES[name].width, `${width}/${name} 原图宽度未被改写`)
+        assert.equal(box.natural.height, SHAPES[name].height, `${width}/${name} 原图高度未被改写`)
+        assert.ok(box.image.width <= box.carousel.width + 1 && box.image.height <= box.carousel.height + 1,
+          `${width}/${name} 图片被 contain 在媒体盒内`)
+        assert.ok(box.overflowX <= 0, `${width}/${name} 无横向溢出`)
+        await context.close()
+      }
     }
   } finally { await browser.close() }
 })

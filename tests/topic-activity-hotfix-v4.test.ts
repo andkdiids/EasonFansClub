@@ -359,6 +359,12 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     && field !== '@@index([livePhotoId])'))
   comparableBlocks.set('User', comparableBlocks.get('User')!.filter((field) =>
     field !== 'LivePhotoAssets LivePhotoAsset[] @relation("LivePhotoAssetOwner")'))
+  // Profile V2.1 additive footprint: one visibility enum and one nullable-free
+  // Post audience column. All other Post fields and indexes stay guarded.
+  assert.ok(comparableBlocks.delete('PostVisibility'), 'PostVisibility enum registered')
+  comparableBlocks.set('Post', comparableBlocks.get('Post')!.filter((field) =>
+    field !== 'visibility PostVisibility @default(PUBLIC)'
+    && field !== '@@index([authorId, visibility, isDeleted, createdAt])'))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

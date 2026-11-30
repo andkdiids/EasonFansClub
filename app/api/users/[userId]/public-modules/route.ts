@@ -111,6 +111,7 @@ export async function GET(request: Request, context: RouteContext) {
           publishedAt: true,
           rejectionReason: true,
           profilePinnedAt: true,
+          visibility: true,
           ipRegion: true,
           replyCount: true,
           likeCount: true,
@@ -131,7 +132,7 @@ export async function GET(request: Request, context: RouteContext) {
       [],
     )
     return NextResponse.json({
-      items: posts.map(({ Board, profilePinnedAt, richContent, PostMedia, _count, ...post }) => {
+      items: posts.map(({ Board, profilePinnedAt, visibility, richContent, PostMedia, _count, ...post }) => {
         const media = (PostMedia || []).map((row) => ({
           id: row.id,
           type: row.type,
@@ -142,6 +143,8 @@ export async function GET(request: Request, context: RouteContext) {
           title: publicModerationText(post.title, post.moderationStatus),
           content: publicModerationText(postContentPlainText(post.content, richContent), post.moderationStatus),
           board: withForumBoardDisplayName(Board),
+          visibility,
+          isPrivate: visibility === 'PRIVATE',
           isProfilePinned: Boolean(profilePinnedAt),
           // 作品网格用的封面字段：没有媒体时前端渲染文字封面。
           media,

@@ -4072,6 +4072,7 @@ model Post {
   isPinned              Boolean                 @default(false)
   activityPinned        Boolean                 @default(false)
   profilePinnedAt       DateTime?
+  visibility            PostVisibility          @default(PUBLIC)
   isFeatured            Boolean                 @default(false)
   isDeleted             Boolean                 @default(false)
   deletedAt             DateTime?
@@ -4122,6 +4123,7 @@ model Post {
   PublicationEvent      PostPublicationEvent?
 
   @@index([authorId, createdAt])
+  @@index([authorId, visibility, isDeleted, createdAt])
   @@index([authorId, userPostGroupId, createdAt])
   @@index([authorId, profilePinnedAt, createdAt])
   @@index([boardId, createdAt])
@@ -6291,6 +6293,11 @@ enum PostModerationStatus {
   APPROVED
   REJECTED
   VIOLATION
+}
+
+enum PostVisibility {
+  PUBLIC
+  PRIVATE
 }
 
 enum ContentModerationStatus {

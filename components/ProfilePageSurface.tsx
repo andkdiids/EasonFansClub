@@ -65,6 +65,7 @@ export function ProfilePageSurface({
   wallFocusId,
   followingCount = 0,
   followersCount = 0,
+  mutualCount = 0,
   backgroundLikeSummary,
   initialBackgroundLikeListOpen = false,
   remarkEditor,
@@ -81,6 +82,7 @@ export function ProfilePageSurface({
   wallFocusId?: string
   followingCount?: number
   followersCount?: number
+  mutualCount?: number
   backgroundLikeSummary: ProfileBackgroundLikeSummary
   initialBackgroundLikeListOpen?: boolean
   remarkEditor?: ReactNode
@@ -109,6 +111,7 @@ export function ProfilePageSurface({
     createdAt: profile.createdAt,
     followingCount,
     followersCount,
+    mutualCount,
     wallVisibility: profile.wallVisibility,
     publicLiveCount: profile.publicLiveCount,
     equippedBadges: profile.equippedBadges,

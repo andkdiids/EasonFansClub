@@ -44,6 +44,8 @@ type PostItem = {
   likeCount: number
   viewCount: number
   expiresAt: string | Date | null
+  visibility: 'PUBLIC' | 'PRIVATE'
+  isPrivate: boolean
   isProfilePinned: boolean
   userPostGroupId: string | null
   board?: { name: string }
@@ -750,6 +752,7 @@ function ModuleContent({
                   <p className="text-xs font-black text-brand-700">{post.board?.name}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {post.isProfilePinned ? <span className="rounded-sm bg-sky-50 px-2 py-1 text-xs font-black text-brand-700">置顶</span> : null}
+                    {post.isPrivate ? <span aria-label="仅自己可见" className="rounded-sm bg-slate-100 px-2 py-1 text-xs font-black text-slate-700">🔒 仅自己可见</span> : null}
                     <h3 className="text-lg font-black text-brand-950">{post.title}</h3>
                   </div>
                   <p className="mt-2 line-clamp-2 text-sm leading-6 text-slate-600">{post.content}</p>
@@ -761,6 +764,7 @@ function ModuleContent({
                   <p className="text-xs font-black text-brand-700">{post.board?.name}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {post.isProfilePinned ? <span className="rounded-sm bg-sky-50 px-2 py-1 text-xs font-black text-brand-700">置顶</span> : null}
+                    {post.isPrivate ? <span aria-label="仅自己可见" className="rounded-sm bg-slate-100 px-2 py-1 text-xs font-black text-slate-700">🔒 仅自己可见</span> : null}
                     <h3 className="text-lg font-black text-brand-950">{post.title}</h3>
                     {isSelf && post.moderationStatus === 'PENDING' ? <span className="rounded-sm bg-amber-50 px-2 py-1 text-xs font-black text-amber-700">审核中</span> : null}
                     {isSelf && post.moderationStatus === 'REJECTED' ? <span className="rounded-sm bg-red-50 px-2 py-1 text-xs font-black text-red-700">审核未通过</span> : null}
@@ -791,6 +795,7 @@ function ModuleContent({
                     <PersonalPostPinMenu
                       postId={post.id}
                       initialIsPinned={post.isProfilePinned}
+                      initialVisibility={post.visibility}
                       onChanged={onProfilePinChanged}
                       onDeleted={onProfilePostDeleted}
                     />

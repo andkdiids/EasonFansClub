@@ -87,6 +87,7 @@ test('拒绝后的公开访问与互动 API 统一使用公开审核条件，作
   assert.deepEqual(publicPostWhere, {
     concertShowId: null,
     isDeleted: false,
+    visibility: 'PUBLIC',
     status: 'PUBLISHED',
     publicationStatus: 'PUBLISHED',
     publishedAt: { not: null },

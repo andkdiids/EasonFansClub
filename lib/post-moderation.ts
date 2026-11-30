@@ -3,10 +3,12 @@ import { buildPostExpiryWhere } from '@/lib/post-lifecycle'
 
 export const postModerationStatuses = ['PENDING', 'APPROVED', 'REJECTED', 'VIOLATION'] as const
 export const postReviewableStatuses = ['PENDING', 'APPROVED', 'REJECTED'] as const
+export const postVisibilities = ['PUBLIC', 'PRIVATE'] as const
 export const POST_REVIEW_PAGE_SIZE = 50
 
 export type PostModerationStatus = typeof postModerationStatuses[number]
 export type PostReviewableStatus = typeof postReviewableStatuses[number]
+export type PostVisibility = typeof postVisibilities[number]
 export type PostModerationAccess = 'VISIBLE' | 'PENDING' | 'REJECTED'
 
 const publicPostModerationStatuses: PostModerationStatus[] = ['APPROVED', 'VIOLATION']
@@ -14,6 +16,7 @@ const publicPostModerationStatuses: PostModerationStatus[] = ['APPROVED', 'VIOLA
 type PublicPostWhere = {
   concertShowId: null
   isDeleted: false
+  visibility: 'PUBLIC'
   status: 'PUBLISHED'
   publicationStatus: 'PUBLISHED'
   publishedAt: { not: null }
@@ -29,6 +32,16 @@ type ProfilePostWhere = Prisma.PostWhereInput
  */
 export function isPostModerationStatus(value: unknown): value is PostModerationStatus {
   return postModerationStatuses.includes(value as PostModerationStatus)
+}
+
+export function isPostVisibility(value: unknown): value is PostVisibility {
+  return postVisibilities.includes(value as PostVisibility)
+}
+
+/** Old clients omit visibility; absent means the historical PUBLIC audience. */
+export function parsePostVisibility(value: unknown, fallback: PostVisibility = 'PUBLIC'): PostVisibility | null {
+  if (value === undefined || value === null || value === '') return fallback
+  return isPostVisibility(value) ? value : null
 }
 
 /** Statuses that an administrator may move through the normal review flow. */
@@ -86,6 +99,7 @@ export const publicPostWhere = {
   // every ordinary-user feed while V2 uses its own isolated discussion table.
   concertShowId: null,
   isDeleted: false as const,
+  visibility: 'PUBLIC' as const,
   status: 'PUBLISHED' as const,
   publicationStatus: 'PUBLISHED' as const,
   publishedAt: { not: null },
@@ -110,8 +124,10 @@ export function isQualifiedPublishedPost(post: {
   isDeleted: unknown
   publicationStatus: unknown
   publishedAt: unknown
+  visibility?: unknown
 }) {
   return post.isDeleted === false
+    && post.visibility !== 'PRIVATE'
     && post.status === 'PUBLISHED'
     && post.moderationStatus === 'APPROVED'
     && post.publicationStatus === 'PUBLISHED'

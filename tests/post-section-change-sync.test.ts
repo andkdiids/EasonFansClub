@@ -34,6 +34,10 @@ class FakeSessionStorage implements SessionStorageLike {
     return this.store.get(key) ?? null
   }
 
+  setItem(key: string, value: string) {
+    this.store.set(key, value)
+  }
+
   removeItem(key: string) {
     this.store.delete(key)
   }
