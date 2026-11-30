@@ -200,10 +200,15 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
       await actorContext.addCookies([{ name: authCookieName, value: await createSessionToken(sender), url: base }])
       const actorPage = await actorContext.newPage()
       await actorPage.goto(base + '/shun-master?items=1')
-      const itemBox = actorPage.getByRole('dialog', { name: /百宝箱/ })
+      const itemBox = actorPage.locator('dialog[aria-labelledby="shun-item-title"]')
       await itemBox.getByRole('button', { name: '选择好友', exact: true }).click()
-      assert.ok(await itemBox.getByRole('button', { name: unfundedFriend.nickname + ' · 暂不可顺取' }).isDisabled())
-      await verifyBeforeSend(actorPage, '**/api/shun-master/attempt', () => itemBox.getByRole('button', { name: receiver.nickname, exact: true }).click(), 'TRANSPORT-04', () => actorPage.getByRole('button', { name: '顺一手', exact: true }).click())
+      // 独立好友选择子页：搜索栏固定可见，服务端不合格的好友不再以标签形式出现。
+      await itemBox.getByRole('heading', { name: '选择好友' }).waitFor()
+      assert.ok(await itemBox.getByRole('textbox', { name: '搜索好友' }).isVisible())
+      assert.equal(await itemBox.getByText(unfundedFriend.nickname, { exact: true }).count(), 0)
+      await verifyBeforeSend(actorPage, '**/api/shun-master/attempt',
+        () => itemBox.getByRole('button').filter({ hasText: receiver.nickname }).click(),
+        'TRANSPORT-04', () => actorPage.getByRole('button', { name: '顺一手', exact: true }).click())
       const result = actorPage.getByRole('dialog', { name: '顺走啦！' })
       await result.getByRole('button', { name: '不留言并再顺一手' }).waitFor()
       await result.getByRole('button', { name: '匿名留言', exact: true }).click()

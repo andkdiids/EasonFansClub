@@ -124,7 +124,7 @@ test('百宝箱关闭态隐藏由 dialog 契约保证，不靠 z-index 掩盖', 
 
 test('百宝箱只在打开时挂载内容，关闭即整体卸载', () => {
   const box = readFileSync('app/shun-master/ShunItemBox.tsx', 'utf8')
-  assert.match(box, /\{!open \? null : <>\s*\n\s*<div className=\{styles\.itemBoxHeader\}>/, '内容必须由 open 控制挂载')
+  assert.match(box, /\{!open \? null : <>\{selecting \? <div className=\{styles\.friendView\}>/, '内容必须由 open 控制挂载')
   const openGuard = box.indexOf('{!open ? null : <>')
   const headerIndex = box.indexOf('styles.itemBoxHeader')
   assert.ok(openGuard > 0 && openGuard < headerIndex, '挂载守卫必须包裹全部内容')

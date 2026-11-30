@@ -21,10 +21,11 @@ test('没有数据库覆盖时使用 Registry 默认顺序，勋章展览馆不�
   const features = mergeEcenterFeatureSettings([])
   assert.equal(features[0]?.featureKey, 'HOME')
   const studioIndex = features.findIndex((feature) => feature.featureKey === 'STUDIO')
-  assert.equal(studioIndex, 11)
+  // 顺大师作为新的桌面主导航入口插入娱乐天空之后，后续默认序号整体后移一位。
+  assert.equal(studioIndex, 12)
   assert.equal(features[studioIndex]?.label, '贝多芬与我')
   assert.equal(features[studioIndex]?.href, '/studio')
-  assert.equal(features.findIndex((feature) => feature.featureKey === 'BADGE_MUSEUM'), 17)
+  assert.equal(features.findIndex((feature) => feature.featureKey === 'BADGE_MUSEUM'), 18)
   assert.deepEqual(features.slice(0, 4).map((feature) => feature.featureKey), ['HOME', 'FORUM', 'MUSIC', 'TODAY'])
   assert.equal(features.length, ECENTER_FEATURES.length)
 })
