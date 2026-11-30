@@ -1,3 +1,5 @@
+import { readAppleStillIdentifier, readAppleVideoIdentifier } from './apple-live-photo'
+
 /**
  * Media inspection. Client-declared MIME/name/duration is never trusted:
  * container magic bytes, MP4 boxes and metadata are read directly.
@@ -217,6 +219,11 @@ export function hasAudioTrack(bytes: Uint8Array) {
 }
 
 export function extractAppleContentIdentifier(bytes: Uint8Array): string | undefined {
+  const get = (offset: number, length: number) => bytes.subarray(offset, offset + length)
+  const structured = detectImageContainer(bytes) !== 'unknown'
+    ? readAppleStillIdentifier(bytes.length, get)
+    : detectVideoContainer(bytes) !== 'unknown' ? readAppleVideoIdentifier(bytes.length, get) : undefined
+  if (structured) return structured
   const text = latin1Text(bytes, 2 * 1024 * 1024)
   const match = text.match(/(?:com\.apple\.quicktime\.content\.identifier|ContentIdentifier)[\x00-\x20:=]*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)
   return match?.[1]
