@@ -17,13 +17,13 @@ test('notification unread summary and list share the same personal visibility/ca
   assert.match(client, /updateSummary\(\(\) => zeroSummary\)/)
 })
 
-test('friend request notifications are keyed and direct decisions mark only the related request read', () => {
+test('follow notifications are keyed and legacy request decisions mark only the related request read', () => {
   const friends = read('lib/friends.ts')
   const requestRoute = read('app/api/friends/requests/[requestId]/route.ts')
 
-  assert.match(friends, /getFriendRequestNotificationKey\(friendRequest\.id\)/)
+  // 双向关注 V2：关注通知使用 FOLLOW 类型，仍带稳定 key 供已读合并。
+  assert.match(friends, /type: 'FOLLOW'/)
   assert.match(friends, /key: getFriendRequestNotificationKey\(requestId\)/)
-  assert.match(friends, /createdAt: \{ gte: result\.requestCreatedAt \}/)
   assert.match(requestRoute, /getFriendRequestNotificationKey\(requestId\)/)
   assert.doesNotMatch(requestRoute, /where: \{ actorId: user\.id, type: 'FRIEND_REQUEST', link:/)
 })

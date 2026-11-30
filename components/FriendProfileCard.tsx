@@ -121,7 +121,7 @@ export function FriendProfileCard({
           : status === 'BLOCKED'
             ? '已屏蔽'
             : '非好友'
-  const reportRelationshipChange = (next: 'NONE' | 'PENDING' | 'FRIEND' | 'RECEIVED') => {
+  const reportRelationshipChange = (next: 'NONE' | 'PENDING' | 'FRIEND' | 'RECEIVED' | 'FOLLOWED') => {
     onRelationshipChange?.(next === 'PENDING' ? 'OUTGOING_PENDING' : next === 'RECEIVED' ? 'INCOMING_PENDING' : next)
   }
 

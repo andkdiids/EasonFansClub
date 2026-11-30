@@ -37,12 +37,25 @@ export function productionCss(): Promise<string> {
       '-i', 'app/globals.css',
       '-o', out,
       '--content', [
+        // 帖子详情
         'app/posts/[postId]/page.tsx',
         'components/PostMediaCarousel.tsx',
         'components/ImageViewer.tsx',
         'components/live-photo/LivePhotoSurface.tsx',
         'components/UserDisplayName.tsx',
         'components/ForumDiscoveryDetailTopbar.tsx',
+        // 个人主页 V2 / 双向关注（ConfirmDialog 等 Tailwind 工具类必须参与编译，
+        // 否则弹窗在夹具里退化成流内元素，点击层级会随字体度量漂移）。
+        'components/profile/ProfileExperience.tsx',
+        'components/ProfilePageSurface.tsx',
+        'components/ProfileWall.tsx',
+        'components/PublicUserModules.tsx',
+        'components/ProfileBackgroundLikeControl.tsx',
+        'components/FriendProfileActions.tsx',
+        'components/FriendFollowButton.tsx',
+        'components/ConfirmDialog.tsx',
+        'components/SafeAvatar.tsx',
+        'components/UserLocationPicker.tsx',
       ].join(','),
     ], { cwd: process.cwd(), maxBuffer: 32 * 1024 * 1024 })
     return readFile(out, 'utf8')

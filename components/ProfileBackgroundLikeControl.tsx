@@ -133,11 +133,12 @@ export function ProfileBackgroundLikeControl({
   }
 
   const canToggle = hasViewer && canInteract && !isSelf
+  // 隐私 V2：非本人不提供任何查看点赞者身份的入口；点击数字与爱心同义。
   const title = isSelf
-    ? `主页背景累计获赞 ${count} 次，点击查看点赞用户`
+    ? `主页背景累计获赞 ${count} 次，点击查看点赞名单`
     : canToggle
       ? `${liked ? '取消主页背景点赞' : '点赞主页背景'}；今日已为 ${todayUsed}/${initialSummary.dailyBackgroundLikeLimit} 位用户点过赞`
-      : `主页背景累计获赞 ${count} 次，点击查看点赞用户`
+      : `主页背景累计获赞 ${count} 次`
 
   const modal = listOpen && mounted && typeof document !== 'undefined'
     ? createPortal(
@@ -206,14 +207,20 @@ export function ProfileBackgroundLikeControl({
           <button
             type="button"
             className="profile-background-like-heart is-readonly"
-            onClick={() => setListOpen(true)}
+            onClick={() => { if (isSelf) { setListOpen(true); void loadLikers(1) } }}
             title={title}
-            aria-label={`查看主页背景的 ${count} 位点赞用户`}
+            aria-label={`主页背景累计获赞 ${count} 次`}
           >
             <span aria-hidden="true">{liked ? '♥' : '♡'}</span>
           </button>
         )}
-        <button type="button" className="profile-background-like-count" onClick={() => setListOpen(true)} title={title} aria-label={`查看主页背景的 ${count} 位点赞用户`}>
+        <button
+          type="button"
+          className="profile-background-like-count"
+          onClick={() => { if (isSelf) { setListOpen(true); void loadLikers(1) } else if (canToggle) void updateLike(!liked) }}
+          title={title}
+          aria-label={isSelf ? `查看主页背景的 ${count} 位点赞用户` : liked ? '取消主页背景点赞' : '点赞主页背景'}
+        >
           {count}
         </button>
         {busy ? <span className="profile-background-like-busy" aria-live="polite">处理中</span> : null}

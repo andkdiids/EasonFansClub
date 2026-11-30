@@ -162,6 +162,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
           isFriend: false,
           isBlocked: false,
           isFollowed: false,
+          followsViewer: false,
           hasViewer: true,
           friendStatus: 'NONE',
           initialRemark: null,

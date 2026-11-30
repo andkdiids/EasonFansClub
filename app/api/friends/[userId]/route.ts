@@ -1,14 +1,13 @@
 import { NextResponse } from 'next/server'
-import { invalidateCheckInMessagesCache } from '@/lib/checkin-messages'
-import { normalizeFriendPair } from '@/lib/friends'
-import { prisma } from '@/lib/prisma'
 import { requireRequestUser } from '@/lib/security'
+import { unfollowUser } from '@/lib/friends'
 
 type RouteContext = { params: Promise<{ userId: string }> }
 
 /**
- * Removes only the Friendship and its private friend-follow marks. No
- * notification, message, or historical content is created or deleted here.
+ * 旧版「删除好友」接口的兼容层：双向关注机制下统一为「取消关注」。
+ * 语义 = unfollowUser：解除派生好友关系与双方通讯录成员，保留对方单向关注，
+ * 会话与历史消息一律保留。旧版 App 调用此接口不会绕过新版规则。
  */
 export async function DELETE(request: Request, context: RouteContext) {
   const guard = await requireRequestUser(request)
@@ -20,31 +19,9 @@ export async function DELETE(request: Request, context: RouteContext) {
     return NextResponse.json({ ok: false, message: '不能删除自己' }, { status: 400 })
   }
 
-  const [userAId, userBId] = normalizeFriendPair(viewer.id, userId)
-  const result = await prisma.$transaction(async (tx) => {
-    const friendship = await tx.friendship.deleteMany({ where: { userAId, userBId } })
-    await tx.friendFollow.deleteMany({
-      where: {
-        OR: [
-          { followerId: viewer.id, followedId: userId },
-          { followerId: userId, followedId: viewer.id },
-        ],
-      },
-    })
-    await tx.friendGroupMember.deleteMany({
-      where: {
-        OR: [
-          { ownerId: viewer.id, friendId: userId },
-          { ownerId: userId, friendId: viewer.id },
-        ],
-      },
-    })
-    return friendship.count
-  })
-
-  invalidateCheckInMessagesCache()
+  const result = await unfollowUser(viewer.id, userId)
   return NextResponse.json(
-    { ok: true, isFriend: false, deleted: result > 0 },
-    { headers: { 'Cache-Control': 'private, no-store, max-age=0' } },
+    { ok: true, isFriend: false, deleted: Boolean(result.body.unfollowed) },
+    { status: result.status, headers: { 'Cache-Control': 'private, no-store, max-age=0' } },
   )
 }

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { createFriendRequest } from '@/lib/friends'
-import { validateFriendRequestReason } from '@/lib/friend-request-validation'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 
 export async function POST(request: Request) {
@@ -18,12 +17,11 @@ export async function POST(request: Request) {
   const targetUid = Number(body?.uid ?? body?.receiverUid)
   if (!Number.isInteger(targetUid)) return NextResponse.json({ message: '请输入正确 UID' }, { status: 400 })
 
-  const reason = validateFriendRequestReason(body?.reason ?? body?.message)
-  if (!reason.ok) {
-    return NextResponse.json({ ok: false, code: reason.code, message: reason.message }, { status: 400 })
-  }
+  // 双向关注 V2：理由不再是必填（关注无需审核）。旧版 App 仍会携带
+  // reason/message 字段，签名兼容但不再使用。
+  const legacyReason = typeof (body?.reason ?? body?.message) === 'string' ? String(body?.reason ?? body?.message) : ''
 
-  const result = await createFriendRequest(user, targetUid, reason.reason)
+  const result = await createFriendRequest(user, targetUid, legacyReason)
   return NextResponse.json(result.body, {
     status: result.status,
     headers: { 'Cache-Control': 'private, no-store, max-age=0' },

@@ -72,6 +72,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   const visibility = await getProfileVisibility(user.id, viewer?.id)
   let isFriend = false
   let isFollowed = false
+  let followsViewer = false
   let isBlocked = false
   let pendingRequest: { senderId: string; receiverId: string } | null = null
   let initialRemark: string | null = null
@@ -79,7 +80,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   if (viewer && !isSelf) {
     try {
       const [userAId, userBId] = normalizeFriendPair(viewer.id, user.id)
-      const [friendshipResult, pendingResult, blockResult, followResult] = await Promise.all([
+      const [friendshipResult, pendingResult, blockResult, followResult, followBackResult] = await Promise.all([
         withDbTimeout('Friendship.findUnique publicUser.friendship', prisma.friendship.findUnique({
           where: { userAId_userBId: { userAId, userBId } },
           select: { id: true },
@@ -107,10 +108,15 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
           where: { followerId_followedId: { followerId: viewer.id, followedId: user.id } },
           select: { id: true },
         }), 2500),
+        withDbTimeout('FriendFollow.findUnique publicUser.followBack', prisma.friendFollow.findUnique({
+          where: { followerId_followedId: { followerId: user.id, followedId: viewer.id } },
+          select: { id: true },
+        }), 2500),
       ])
 
       isFriend = Boolean(friendshipResult)
-      isFollowed = Boolean(followResult) && isFriend
+      isFollowed = Boolean(followResult)
+      followsViewer = Boolean(followBackResult)
       pendingRequest = pendingResult
       isBlocked = Boolean(blockResult)
 
@@ -125,6 +131,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
       console.error('[public-user:ssr] relationship-query:failed', error)
       isFriend = false
       isFollowed = false
+      followsViewer = false
       pendingRequest = null
       isBlocked = false
       initialRemark = null
@@ -192,6 +199,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
         isFriend,
         isBlocked,
         isFollowed,
+        followsViewer,
         hasViewer: Boolean(viewer),
         friendStatus,
         initialRemark,
