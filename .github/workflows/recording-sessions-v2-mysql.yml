@@ -184,6 +184,13 @@ jobs:
               pnpm exec prisma db execute --schema prisma/schema.prisma --file "$migration"
             fi
           done
+          # The shared Post model gained an additive visibility column. The
+          # base schema predates it, so apply this reviewed migration before
+          # starting the real HTTP server with the current Prisma client.
+          post_visibility_migration=prisma/migrations/20261201010000_add_post_visibility/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$post_visibility_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$post_visibility_migration"
+          fi
           pnpm exec tsx --test tests/shun-master-mysql.test.ts
 
       - name: Verify friend-pool observability and fallback reasons on a separate isolated database
