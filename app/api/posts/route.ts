@@ -37,7 +37,7 @@ import {
 import { summarizePlainText } from '@/lib/share-metadata'
 import { parsePostExpiryType, resolvePostExpiry } from '@/lib/post-lifecycle'
 import { collectPostTopicNames, PostTopicInputError, syncPostTopics } from '@/lib/post-topics'
-import { buildPublicPostWhere as publicPostWhere } from '@/lib/post-moderation'
+import { buildPublicPostWhere as publicPostWhere, parsePostVisibility } from '@/lib/post-moderation'
 import { expireTopicActivityPins } from '@/lib/topic-activity'
 import { getScheduledPostValidationError, getScheduledPostValidationMessage, parseScheduledPublishAt, type PostPublishMode, type ScheduledPostValidationError } from '@/lib/post-scheduling'
 import { processPostPublicationEventForPost } from '@/lib/post-publication'
@@ -353,6 +353,10 @@ export async function POST(request: Request) {
   if (body.expiryType !== undefined && body.expiryType !== null && body.expiryType !== '' && !expiryType) {
     return NextResponse.json({ message: '限时发布选项无效', errors: { expiryType: '请选择有效的限时发布时长' } }, { status: 400 })
   }
+  const visibility = parsePostVisibility(body.visibility)
+  if (visibility === null) {
+    return NextResponse.json({ message: '帖子可见范围无效', errors: { visibility: '请选择公开可见或仅自己可见' } }, { status: 400 })
+  }
   const publishMode: PostPublishMode = body.publishMode === undefined ? 'IMMEDIATE' : body.publishMode as PostPublishMode
   if (publishMode !== 'IMMEDIATE' && publishMode !== 'SCHEDULED') {
     return NextResponse.json({ message: '发布时间选项无效' }, { status: 400 })
@@ -492,13 +496,14 @@ export async function POST(request: Request) {
             ? resolvePostExpiry(expiryType, createdAt)
             : { expiryType: parsePostExpiryType(expiryType), expiresAt: null }),
           status: isScheduled ? 'DRAFT' : 'PUBLISHED',
+          visibility,
           moderationStatus,
           publicationStatus: isScheduled ? 'SCHEDULED' : canPublishImmediately ? 'PUBLISHED' : 'WAITING_REVIEW',
           scheduledPublishAt: requestedSchedule,
           publishedAt: canPublishImmediately && !isScheduled ? createdAt : null,
           stickerId: rawStickerId || undefined,
         },
-        select: { id: true, status: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, isDeleted: true },
+        select: { id: true, status: true, visibility: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, isDeleted: true },
       })
       await tx.postPublicationEvent.create({
         data: {

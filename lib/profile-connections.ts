@@ -6,21 +6,29 @@ import { prisma } from '@/lib/prisma'
  * 复用现有的 `FriendFollow` 关系表：`followerId → followedId` 表示关注。
  * 两个计数都是公开的社交数据（不涉及隐私设置），与好友列表同源。
  */
-export type ProfileConnectionCounts = { following: number; followers: number }
+export type ProfileConnectionCounts = { following: number; followers: number; mutual: number }
 
 export async function getProfileConnectionCounts(userId: string): Promise<ProfileConnectionCounts> {
-  // 只统计「有效用户」之间的关注：注销/封禁成员不计入主页数字。
-  const activeCounter = {
-    OR: [
-      { User_FriendFollow_followedIdToUser: activeUserWhere },
-      { User_FriendFollow_followerIdToUser: activeUserWhere },
-    ],
-  }
-  const [following, followers] = await Promise.all([
-    prisma.friendFollow.count({ where: { followerId: userId, ...activeCounter } }),
-    prisma.friendFollow.count({ where: { followedId: userId, ...activeCounter } }),
+  // Counts and lists must share one definition: both endpoints must be active,
+  // non-deleted accounts with a profile. The previous OR filter made the
+  // target-side check tautological, so deleted counterparts inflated counts
+  // while the list correctly hid them.
+  const [following, followers, mutual] = await Promise.all([
+    prisma.friendFollow.count({
+      where: { followerId: userId, User_FriendFollow_followedIdToUser: activeUserWhere },
+    }),
+    prisma.friendFollow.count({
+      where: { followedId: userId, User_FriendFollow_followerIdToUser: activeUserWhere },
+    }),
+    prisma.friendship.count({
+      where: {
+        OR: [{ userAId: userId }, { userBId: userId }],
+        User_Friendship_userAIdToUser: activeUserWhere,
+        User_Friendship_userBIdToUser: activeUserWhere,
+      },
+    }),
   ])
-  return { following, followers }
+  return { following, followers, mutual }
 }
 
 export const PROFILE_CONNECTION_PAGE_SIZE = 30

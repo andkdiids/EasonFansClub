@@ -41,6 +41,7 @@ export function PostEditForm({
   initialContent,
   initialRichContent,
   initialBoardId,
+  initialVisibility = 'PUBLIC',
   boards,
   initialMedia,
   initialTopics,
@@ -51,6 +52,7 @@ export function PostEditForm({
   initialContent: string
   initialRichContent?: unknown | null
   initialBoardId: string
+  initialVisibility?: 'PUBLIC' | 'PRIVATE'
   boards: EditableBoard[]
   initialMedia: ExistingMedia[]
   initialTopics: ExistingTopic[]
@@ -64,6 +66,7 @@ export function PostEditForm({
     return result.valid ? result.value : null
   })
   const [boardId, setBoardId] = useState(initialBoardId)
+  const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>(initialVisibility)
   const [media, setMedia] = useState(initialMedia.map((item) => ({ ...item, removed: false })))
   const [addImageUrls, setAddImageUrls] = useState<string[]>([])
   const [topicNames, setTopicNames] = useState(initialTopics.map((topic) => topic.name))
@@ -118,10 +121,10 @@ export function PostEditForm({
     setError('')
     try {
       const keepMediaIds = media.filter((item) => !item.removed).map((item) => item.id)
-      const basePayload = { title, content, richContent, boardId, keepMediaIds, addImageUrls }
+      const basePayload = { title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls }
       const requestBody = topicNames.length || initialTopics.length
         ? JSON.stringify({ ...basePayload, topicNames })
-        : JSON.stringify({ title, content, richContent, boardId, keepMediaIds, addImageUrls })
+        : JSON.stringify({ title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls })
       const response = await fetch(`/api/posts/${postId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -176,6 +179,19 @@ export function PostEditForm({
           {boards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
         </select>
       </label>
+
+      <fieldset className="space-y-2 border border-sky-100 p-4">
+        <legend className="px-1 text-sm font-black text-slate-700">可见范围</legend>
+        <label className="mr-5 inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+          <input type="radio" name="edit-visibility" value="PUBLIC" checked={visibility === 'PUBLIC'} onChange={() => setVisibility('PUBLIC')} />
+          公开可见
+        </label>
+        <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+          <input type="radio" name="edit-visibility" value="PRIVATE" checked={visibility === 'PRIVATE'} onChange={() => setVisibility('PRIVATE')} />
+          仅自己可见
+        </label>
+        <span className="block text-xs font-bold text-slate-400">恢复公开后，普通用户帖子会重新进入审核；仅自己可见不会从广场、搜索和他人主页泄露。</span>
+      </fieldset>
 
       <div className="block">
         <span className="text-sm font-black text-slate-700">正文</span>

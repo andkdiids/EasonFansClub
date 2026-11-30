@@ -151,6 +151,7 @@ function buildSearchPostFrom(keyword: string, authorIds: readonly string[], now 
     INNER JOIN Board b ON b.id = p.boardId
     WHERE
       p.isDeleted = false
+      AND p.visibility = 'PUBLIC'
       AND p.status = 'PUBLISHED'
       AND p.moderationStatus IN ('APPROVED', 'VIOLATION')
       AND (p.expiresAt IS NULL OR p.expiresAt > ${now})

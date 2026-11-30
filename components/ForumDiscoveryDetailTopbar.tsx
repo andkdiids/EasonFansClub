@@ -10,7 +10,10 @@ export type PostDetailAuthorBarManagement = Readonly<{
   postId: string
   isPinned: boolean
   isFeatured: boolean
+  initialIsProfilePinned?: boolean
+  initialVisibility?: 'PUBLIC' | 'PRIVATE'
   canManage: boolean
+  canProfilePin?: boolean
   canDelete: boolean
   canEdit: boolean
   returnTo?: string | null
@@ -66,7 +69,10 @@ export function ForumDiscoveryDetailTopbar({
             postId={management?.postId ?? ''}
             initialIsPinned={management?.isPinned ?? false}
             initialIsFeatured={management?.isFeatured ?? false}
+            initialIsProfilePinned={management?.initialIsProfilePinned ?? false}
+            initialVisibility={management?.initialVisibility ?? 'PUBLIC'}
             canManage={management?.canManage ?? false}
+            canProfilePin={management?.canProfilePin ?? false}
             canDelete={management?.canDelete ?? false}
             canEdit={management?.canEdit ?? false}
             returnTo={management?.returnTo ?? null}

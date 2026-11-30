@@ -90,6 +90,7 @@ export const getTrendingPosts = unstable_cache(
       INNER JOIN Board b ON b.id = p.boardId
       WHERE
         p.createdAt >= ${cutoff}
+        AND p.visibility = 'PUBLIC'
         AND p.status = 'PUBLISHED'
         AND p.moderationStatus IN ('APPROVED', 'VIOLATION')
         AND p.isDeleted = false

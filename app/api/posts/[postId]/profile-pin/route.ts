@@ -20,8 +20,8 @@ function logProfilePinError(error: unknown, postId: string, userId: string, acti
 
 async function updateProfilePin(postId: string, userId: string, action: ProfilePinAction) {
   return prisma.$transaction(async (tx) => {
-    // Lock the author row so concurrent pin requests for two different posts
-    // still observe one serialized two-post limit.
+    // Lock the author row so concurrent pin requests for different posts still
+    // observe one serialized three-post limit.
     await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${userId} FOR UPDATE`
 
     const post = await tx.post.findUnique({
@@ -41,7 +41,7 @@ async function updateProfilePin(postId: string, userId: string, action: ProfileP
       const pinnedCount = await tx.post.count({
         where: { authorId: userId, isDeleted: false, profilePinnedAt: { not: null } },
       })
-      if (pinnedCount >= 2) return { kind: 'limit' as const }
+      if (pinnedCount >= 3) return { kind: 'limit' as const }
     }
 
     const updated = await tx.post.update({
@@ -65,7 +65,7 @@ async function handleProfilePin(context: RouteContext, action: ProfilePinAction)
     if (result.kind === 'limit') {
       return NextResponse.json({
         code: 'PROFILE_PIN_LIMIT',
-        message: '个人主页最多置顶 2 篇帖子，请先取消一篇置顶。',
+        message: '个人主页最多置顶 3 篇帖子，请先取消一篇置顶。',
       }, { status: 409 })
     }
 

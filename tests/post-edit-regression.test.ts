@@ -16,7 +16,7 @@ const detailTopbar = read('components/ForumDiscoveryDetailTopbar.tsx')
 
 test('post detail management menu exposes the existing edit flow in permission order', () => {
   // 编辑入口现在通过作者栏的 management 对象进入纸飞机菜单。
-  assert.match(detail, /management=\{canManagePost \|\| canDeletePost \|\| canEditPost \? \{/)
+  assert.match(detail, /management=\{canManagePost \|\| canDeletePost \|\| canEditPost \|\| viewerIsAuthor \? \{/)
   assert.match(detail, /canEdit: canEditPost/)
   assert.match(detail, /returnTo,/)
   assert.match(actions, /canEdit: boolean/)
@@ -29,7 +29,7 @@ test('post detail management menu exposes the existing edit flow in permission o
 test('帖子编辑使用真实 PATCH 路由、白名单字段并保留帖子身份', () => {
   assert.match(route, /export async function PATCH\(request: Request, \{ params \}: Params\)/)
   assert.match(form, /fetch\(`\/api\/posts\/\$\{postId\}`,[\s\S]*method: 'PATCH'/)
-  assert.match(form, /JSON\.stringify\(\{ title, content, richContent, boardId, keepMediaIds, addImageUrls \}\)/)
+  assert.match(form, /JSON\.stringify\(\{ title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls \}\)/)
   assert.match(form, /removePendingPostFromDiscoverySessions/)
   assert.match(form, /data\?\.moderationStatus === 'PENDING'/)
   assert.doesNotMatch(editHandler, /body\.(id|authorId|createdAt|updatedAt|likeCount|replyCount|ipRegion|moderationStatus)/)
