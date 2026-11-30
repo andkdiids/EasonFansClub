@@ -27,7 +27,7 @@ test('profile pin API enforces author-only access and a transactional two-post l
   assert.match(profilePinRoute, /post\.authorId !== userId/)
   assert.match(profilePinRoute, /FOR UPDATE/)
   assert.match(profilePinRoute, /profilePinnedAt: \{ not: null \}/)
-  assert.match(profilePinRoute, /pinnedCount >= 2/)
+  assert.match(profilePinRoute, /pinnedCount >= 3/)
   assert.match(profilePinRoute, /PROFILE_PIN_LIMIT/)
   assert.match(profilePinRoute, /status: 409/)
   assert.doesNotMatch(profilePinRoute, /hasAdminPermission|isFeatured:/)

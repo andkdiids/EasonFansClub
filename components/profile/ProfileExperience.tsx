@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
+import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
 import { ProfileWall } from '@/components/ProfileWall'
 import { PublicUserModules } from '@/components/PublicUserModules'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -11,6 +12,8 @@ import { FriendProfileActions } from '@/components/FriendProfileActions'
 import { ProfileBackgroundLikeControl } from '@/components/ProfileBackgroundLikeControl'
 import { postDetailHref } from '@/lib/post-navigation'
 import { publicImageVariantUrl } from '@/lib/image-variants'
+import { consumeDeletedPostId } from '@/lib/profile-works-cache'
+import { normalizeProfileMusicRecords, type ProfileMusicCard } from '@/lib/profile-music-records'
 import { formatUid } from '@/lib/uid'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import type { ProfileBackgroundTransform } from '@/lib/profile-background'
@@ -39,6 +42,7 @@ export type ProfileExperienceProfile = {
   createdAt: Date
   followingCount: number
   followersCount: number
+  mutualCount: number
   wallVisibility: 'PUBLIC' | 'FRIENDS' | 'CLOSED'
   publicLiveCount: number
   equippedBadges?: EquippedBadgeView[]
@@ -64,6 +68,8 @@ type PostCard = {
   title: string
   content: string
   createdAt: string
+  visibility: 'PUBLIC' | 'PRIVATE'
+  isPrivate: boolean
   isProfilePinned: boolean
   mediaCount: number
   hasLivePhoto: boolean
@@ -146,6 +152,7 @@ export function ProfileExperience({
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false)
   const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [headerStuck, setHeaderStuck] = useState(false)
   const [wallAutoFocus, setWallAutoFocus] = useState(Boolean(wallFocusId))
   const rootRef = useRef<HTMLDivElement>(null)
   const pagerRef = useRef<HTMLDivElement>(null)
@@ -153,6 +160,31 @@ export function ProfileExperience({
   const scrollMemory = useRef<Record<string, number>>({})
   const tabRef = useRef<ProfileTabKey>(tab)
   tabRef.current = tab
+
+  // Keep the immersive transparent title only while the cover is still under
+  // the sticky bar. Once the cover leaves, the bar must become fully opaque so
+  // grid images can never show through the title or the section tabs.
+  useEffect(() => {
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const root = rootRef.current
+      if (!root) return
+      const cover = root.querySelector<HTMLElement>('.profile-v2-cover')
+      const topbar = root.querySelector<HTMLElement>('.profile-v2-topbar')
+      const threshold = Math.max(8, (cover?.offsetHeight ?? 0) - (topbar?.offsetHeight ?? 52))
+      setHeaderStuck(window.scrollY >= threshold)
+    }
+    const onScroll = () => { if (!frame) frame = window.requestAnimationFrame(update) }
+    update()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [])
 
   // 留言墙可见性 = wallVisibility（PUBLIC/FRIENDS/CLOSED）+ 打卡消息隐私开关；
   // 服务端在 /api/profile-wall 上有同样的门控，这里只决定是否先渲染关闭态。
@@ -294,7 +326,7 @@ export function ProfileExperience({
   const collectionModule = COLLECTION_TABS.find((item) => item.key === collectionTab)?.module || 'badges'
 
   return (
-    <div className="profile-v2" ref={rootRef} data-own-profile={isSelf ? 'true' : 'false'}>
+    <div className="profile-v2" ref={rootRef} data-own-profile={isSelf ? 'true' : 'false'} data-header-stuck={headerStuck ? 'true' : 'false'}>
       <div className="profile-v2-topbar">
         <Link href="/forum" className="profile-v2-topbar-button" aria-label="返回" scroll={false}>‹</Link>
         <span className="profile-v2-topbar-title">{roleLabel(isSelf)}</span>
@@ -358,6 +390,9 @@ export function ProfileExperience({
             <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=followers`}>
               <strong>{profile.followersCount}</strong><span>粉丝</span>
             </Link>
+            <span className="profile-v2-stat" aria-label="互关好友数">
+              <strong>{profile.mutualCount}</strong><span>好友</span>
+            </span>
           </div>
 
           {profile.bio.trim() ? <p className="profile-v2-bio">{profile.bio}</p> : null}
@@ -431,13 +466,19 @@ export function ProfileExperience({
               ))}
             </div>
             {worksTab === 'posts' ? (
-              <PostsGrid uid={formatUid(profile.uid)} isSelf={isSelf} initialPage={initialPostsPage} initialGroupId={initialGroupId} />
+              <ProfilePanelBoundary label="帖子">
+                <PostsGrid uid={formatUid(profile.uid)} isSelf={isSelf} initialPage={initialPostsPage} initialGroupId={initialGroupId} />
+              </ProfilePanelBoundary>
             ) : worksTab === 'salon' ? (
-              <div data-no-swipe>
-                <PublicUserModules uid={formatUid(profile.uid)} isSelf={isSelf} visibleModules={['salon']} initialModule="salon" hideTabBar />
-              </div>
+              <ProfilePanelBoundary label="沙龙">
+                <div data-no-swipe>
+                  <PublicUserModules uid={formatUid(profile.uid)} isSelf={isSelf} visibleModules={['salon']} initialModule="salon" hideTabBar />
+                </div>
+              </ProfilePanelBoundary>
             ) : (
-              <MusicWorks uid={formatUid(profile.uid)} />
+              <ProfilePanelBoundary label="贝多芬与我">
+                <MusicWorks uid={formatUid(profile.uid)} />
+              </ProfilePanelBoundary>
             )}
           </section>
         ) : null}
@@ -589,10 +630,18 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   useEffect(() => {
     if (restoredRef.current) return
     restoredRef.current = true
+    const deletedPostId = consumeDeletedPostId()
     try {
       const raw = window.sessionStorage.getItem(cacheKey)
       if (!raw) return
       const saved = JSON.parse(raw) as { items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[]; groupId: string; page: number; scrollY: number; hasMore: boolean }
+      if (deletedPostId && saved.items?.length) {
+        const before = saved.items.length
+        saved.items = saved.items.filter((item) => item.id !== deletedPostId)
+        if (saved.pagination && saved.items.length < before) {
+          saved.pagination = { ...saved.pagination, total: Math.max(0, saved.pagination.total - (before - saved.items.length)) }
+        }
+      }
       if (saved.groupId !== initialGroupId || !saved.items?.length) return
       setState({ loading: false, failed: false, items: saved.items, pagination: saved.pagination, groups: saved.groups || [] })
       setGroupId(saved.groupId)
@@ -712,8 +761,9 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                   <span>{post.title || post.content.slice(0, 60) || '无标题作品'}</span>
                 </span>
               )}
+              {post.isProfilePinned ? <i className="profile-v2-cell-pin" title="置顶">置顶</i> : null}
               <span className="profile-v2-cell-badges">
-                {post.isProfilePinned ? <i className="is-pin" title="置顶">置顶</i> : null}
+                {post.isPrivate ? <i className="is-private" title="仅自己可见" aria-label="仅自己可见">🔒 仅自己</i> : null}
                 {post.hasLivePhoto ? <i className="is-live">LIVE</i> : null}
                 {multi ? <i className="is-multi" aria-label={`${post.mediaCount} 张图片`}>⧉</i> : null}
               </span>
@@ -737,39 +787,43 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   )
 }
 
-type ConcertRow = {
-  id: string
-  mood: string | null
-  concert: { id: string; title: string; concertDate: string; city: string | null; venue: string | null; tourName: string | null }
-  photos: string[]
-}
-
 function MusicWorks({ uid }: { uid: string }) {
-  const [state, setState] = useState<{ loading: boolean; failed: boolean; items: ConcertRow[] }>({ loading: true, failed: false, items: [] })
+  const [state, setState] = useState<{ loading: boolean; failed: boolean; items: ProfileMusicCard[] }>({ loading: true, failed: false, items: [] })
+  const [reloadKey, setReloadKey] = useState(0)
   useEffect(() => {
     let alive = true
     setState({ loading: true, failed: false, items: [] })
     fetch(`/api/music/live/users/${uid}`, { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('load failed')
-        return await response.json() as { records?: ConcertRow[] }
+        return await response.json() as { records?: unknown }
       })
-      .then((data) => { if (alive) setState({ loading: false, failed: false, items: data.records || [] }) })
+      .then((data) => {
+        if (!alive) return
+        setState({ loading: false, failed: false, items: normalizeProfileMusicRecords(data.records) })
+      })
       .catch(() => { if (alive) setState({ loading: false, failed: true, items: [] }) })
     return () => { alive = false }
-  }, [uid])
+  }, [uid, reloadKey])
 
   if (state.loading) return <p className="profile-v2-placeholder">正在加载…</p>
-  if (state.failed) return <p className="profile-v2-placeholder">现场记录暂不可见</p>
+  if (state.failed) {
+    return (
+      <div className="profile-v2-more">
+        <span>现场记录暂不可见</span>
+        <button type="button" onClick={() => setReloadKey((value) => value + 1)}>重试</button>
+      </div>
+    )
+  }
   if (!state.items.length) return <p className="profile-v2-placeholder">还没有现场记录</p>
   return (
     <div className="profile-v2-grid is-music">
       {state.items.map((row) => (
-        <Link key={row.id} href={`/music/live/concerts/${row.concert.id}`} className="profile-v2-cell">
-          {row.photos[0]
-            ? <img src={row.photos[0]} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
-            : <span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }}><span>{row.concert.title}</span></span>}
-          <span className="profile-v2-cell-caption">{row.concert.title}</span>
+        <Link key={row.id} href={`/music/live/concerts/${row.concertId}`} className="profile-v2-cell">
+          {row.coverUrl
+            ? <img src={row.coverUrl} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
+            : <span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }}><span>{row.title}</span></span>}
+          <span className="profile-v2-cell-caption">{row.title}</span>
         </Link>
       ))}
     </div>

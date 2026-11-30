@@ -169,6 +169,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
         }}
         followingCount={connectionCounts.following}
         followersCount={connectionCounts.followers}
+        mutualCount={connectionCounts.mutual}
         initialTab={query?.tab === 'wall' ? 'wall' : query?.tab === 'collection' ? 'collection' : undefined}
         backgroundLikeSummary={backgroundLikeSummary}
         initialBackgroundLikeListOpen={query?.backgroundLikes === '1'}

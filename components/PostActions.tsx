@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PostFeatureConfirmDialog } from '@/components/PostFeatureConfirmDialog'
 import { redirectToLoginAfterConfirmedSessionInvalid } from '@/lib/client-auth'
+import { notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
 import { postEditHref } from '@/lib/post-navigation'
+import { markPostDeleted, removePostFromProfileWorksCaches, updatePostInProfileWorksCaches } from '@/lib/profile-works-cache'
 
 export type PostInteractionLiker = {
   id: string
@@ -192,7 +194,10 @@ export function PostManagementMenu({
   postId,
   initialIsPinned,
   initialIsFeatured,
+  initialIsProfilePinned = false,
+  initialVisibility = 'PUBLIC',
   canManage,
+  canProfilePin = false,
   canDelete,
   canEdit,
   returnTo = null,
@@ -203,7 +208,10 @@ export function PostManagementMenu({
   postId: string
   initialIsPinned: boolean
   initialIsFeatured: boolean
+  initialIsProfilePinned?: boolean
+  initialVisibility?: 'PUBLIC' | 'PRIVATE'
   canManage: boolean
+  canProfilePin?: boolean
   canDelete: boolean
   canEdit: boolean
   returnTo?: string | null
@@ -218,6 +226,8 @@ export function PostManagementMenu({
   const [menuOpen, setMenuOpen] = useState(false)
   const [isPinned, setIsPinned] = useState(initialIsPinned)
   const [isFeatured, setIsFeatured] = useState(initialIsFeatured)
+  const [isProfilePinned, setIsProfilePinned] = useState(initialIsProfilePinned)
+  const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>(initialVisibility)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [featureConfirm, setFeatureConfirm] = useState<boolean | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -239,7 +249,7 @@ export function PostManagementMenu({
     }
   }, [menuOpen])
 
-  if (!canManage && !canDelete && !canEdit && !leadingItem) return null
+  if (!canManage && !canProfilePin && !canDelete && !canEdit && !leadingItem) return null
 
   async function updatePost(payload: { isPinned?: boolean; isFeatured?: boolean; isDeleted?: boolean }) {
     if (isSubmitting) return
@@ -262,6 +272,9 @@ export function PostManagementMenu({
       if (typeof data.post?.isFeatured === 'boolean') setIsFeatured(data.post.isFeatured)
       if (payload.isDeleted) {
         setConfirmDelete(false)
+        markPostDeleted(postId)
+        removePostFromProfileWorksCaches(postId)
+        notifyForumDiscoveryPostDeleted(postId)
         router.replace(redirectTo)
         return
       }
@@ -272,6 +285,53 @@ export function PostManagementMenu({
       if (typeof payload.isPinned === 'boolean') setIsPinned(previousPinned)
       if (typeof payload.isFeatured === 'boolean') setIsFeatured(previousFeatured)
       setError(reason instanceof Error ? reason.message : '\u64cd\u4f5c\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function updateProfilePin(nextIsPinned: boolean) {
+    if (isSubmitting) return
+    setError('')
+    setIsSubmitting(true)
+    try {
+      const response = await fetch(`/api/posts/${postId}/profile-pin`, {
+        method: nextIsPinned ? 'POST' : 'DELETE',
+        cache: 'no-store',
+      })
+      const data = await response.json().catch(() => ({})) as { isProfilePinned?: unknown; message?: unknown }
+      if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : '操作失败，请稍后重试')
+      const nextPinned = Boolean(data.isProfilePinned)
+      setIsProfilePinned(nextPinned)
+      updatePostInProfileWorksCaches(postId, { isProfilePinned: nextPinned })
+      setMenuOpen(false)
+      router.refresh()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作失败，请稍后重试')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function updateVisibility(nextVisibility: 'PUBLIC' | 'PRIVATE') {
+    if (isSubmitting) return
+    setError('')
+    setIsSubmitting(true)
+    try {
+      const response = await fetch(`/api/posts/${postId}/visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visibility: nextVisibility }),
+      })
+      const data = await response.json().catch(() => ({})) as { visibility?: unknown; message?: unknown }
+      if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : '操作失败，请稍后重试')
+      const appliedVisibility = data.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC'
+      setVisibility(appliedVisibility)
+      updatePostInProfileWorksCaches(postId, { visibility: appliedVisibility, isPrivate: appliedVisibility === 'PRIVATE' })
+      setMenuOpen(false)
+      router.refresh()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作失败，请稍后重试')
     } finally {
       setIsSubmitting(false)
     }
@@ -325,6 +385,16 @@ export function PostManagementMenu({
             >
               编辑帖子
             </button>
+          ) : null}
+          {canProfilePin ? (
+            <>
+              <button type="button" role="menuitem" disabled={isSubmitting} onClick={() => void updateProfilePin(!isProfilePinned)}>
+                {isProfilePinned ? '取消置顶笔记' : '置顶笔记'}
+              </button>
+              <button type="button" role="menuitem" disabled={isSubmitting} onClick={() => void updateVisibility(visibility === 'PRIVATE' ? 'PUBLIC' : 'PRIVATE')}>
+                {visibility === 'PRIVATE' ? '恢复公开可见' : '仅自己可见'}
+              </button>
+            </>
           ) : null}
           {canManage ? (
             <>
@@ -381,12 +451,14 @@ export function PostManagementMenu({
 export function PersonalPostPinMenu({
   postId,
   initialIsPinned,
+  initialVisibility = 'PUBLIC',
   onChanged,
   canDelete = true,
   onDeleted,
 }: Readonly<{
   postId: string
   initialIsPinned: boolean
+  initialVisibility?: 'PUBLIC' | 'PRIVATE'
   onChanged?: () => void
   /** 是否允许删除（个人主页发帖记录默认开启）。 */
   canDelete?: boolean
@@ -396,6 +468,7 @@ export function PersonalPostPinMenu({
   const menuRef = useRef<HTMLDivElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [isPinned, setIsPinned] = useState(initialIsPinned)
+  const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>(initialVisibility)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState('')
@@ -429,7 +502,33 @@ export function PersonalPostPinMenu({
       if (!response.ok) {
         throw new Error(typeof data.message === 'string' ? data.message : '操作失败，请稍后重试')
       }
-      setIsPinned(Boolean(data.isProfilePinned))
+      const nextPinned = Boolean(data.isProfilePinned)
+      setIsPinned(nextPinned)
+      updatePostInProfileWorksCaches(postId, { isProfilePinned: nextPinned })
+      setMenuOpen(false)
+      onChanged?.()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作失败，请稍后重试')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  async function updateVisibility(nextVisibility: 'PUBLIC' | 'PRIVATE') {
+    if (isSubmitting) return
+    setError('')
+    setIsSubmitting(true)
+    try {
+      const response = await fetch(`/api/posts/${postId}/visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visibility: nextVisibility }),
+      })
+      const data = await response.json().catch(() => ({})) as { visibility?: unknown; message?: unknown }
+      if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : '操作失败，请稍后重试')
+      const appliedVisibility = data.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC'
+      setVisibility(appliedVisibility)
+      updatePostInProfileWorksCaches(postId, { visibility: appliedVisibility, isPrivate: appliedVisibility === 'PRIVATE' })
       setMenuOpen(false)
       onChanged?.()
     } catch (reason) {
@@ -449,6 +548,9 @@ export function PersonalPostPinMenu({
       if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : '删除失败，请稍后重试')
       setConfirmDelete(false)
       setMenuOpen(false)
+      markPostDeleted(postId)
+      removePostFromProfileWorksCaches(postId)
+      notifyForumDiscoveryPostDeleted(postId)
       // #4 个人主页单帖删除：仅刷新列表，绝不使用路由跳转（不跳首页、不跳广场、不跳详情页）。
       onDeleted?.()
     } catch (reason) {
@@ -473,7 +575,10 @@ export function PersonalPostPinMenu({
       {menuOpen ? (
         <div className="post-management-menu-panel" role="menu">
           <button type="button" role="menuitem" disabled={isSubmitting} onClick={() => void updateProfilePin(!isPinned)}>
-            {isPinned ? '取消置顶' : '置顶'}
+            {isPinned ? '取消置顶' : '置顶笔记'}
+          </button>
+          <button type="button" role="menuitem" disabled={isSubmitting} onClick={() => void updateVisibility(visibility === 'PRIVATE' ? 'PUBLIC' : 'PRIVATE')}>
+            {visibility === 'PRIVATE' ? '恢复公开可见' : '仅自己可见'}
           </button>
           {canDelete ? (
             <button type="button" role="menuitem" className="is-danger" disabled={isSubmitting} onClick={() => setConfirmDelete(true)}>
@@ -538,6 +643,9 @@ export function AdminPostActions({
     if (payload.isDeleted) {
       setConfirmDelete(false)
       setMessage('帖子已成功删除。')
+      markPostDeleted(postId)
+      removePostFromProfileWorksCaches(postId)
+      notifyForumDiscoveryPostDeleted(postId)
       onDeleted?.()
       if (redirectTo) {
         setTimeout(() => {
@@ -653,6 +761,9 @@ export function DeletePostButton({
 
     setConfirmDelete(false)
     setMessage('帖子已删除')
+    markPostDeleted(postId)
+    removePostFromProfileWorksCaches(postId)
+    notifyForumDiscoveryPostDeleted(postId)
     onDeleted?.()
     if (redirectTo) {
       setTimeout(() => {

@@ -54,7 +54,10 @@ export async function deliverLivePhoto(request: Request, assetId: string, kind: 
   // Same rule the guard already applied, read off the relation it loaded, so a
   // second round trip cannot disagree with the access decision.
   const isPublic = asset.PostMedia.some(({ Post }) => (
-    !Post.isDeleted && Post.moderationStatus === 'APPROVED' && Post.publicationStatus === 'PUBLISHED'
+    !Post.isDeleted
+    && Post.moderationStatus === 'APPROVED'
+    && Post.publicationStatus === 'PUBLISHED'
+    && Post.visibility === 'PUBLIC'
   ))
 
   /**

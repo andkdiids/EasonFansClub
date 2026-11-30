@@ -16,7 +16,7 @@ test('帖子详情把管理员和作者操作接入作者栏纸飞机菜单，�
   // 菜单实现收敛在顶栏组件内，页面只传权限结果。
   assert.doesNotMatch(detail, /PostManagementMenu/)
   assert.match(topbar, /import \{ PostManagementMenu \} from '@\/components\/PostActions'/)
-  assert.match(detail, /management=\{canManagePost \|\| canDeletePost \|\| canEditPost \? \{/)
+  assert.match(detail, /management=\{canManagePost \|\| canDeletePost \|\| canEditPost \|\| viewerIsAuthor \? \{/)
   assert.match(detail, /canManage: canManagePost/)
   assert.match(detail, /canDelete: canDeletePost/)
   assert.match(detail, /canEdit: canEditPost/)

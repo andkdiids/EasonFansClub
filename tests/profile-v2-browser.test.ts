@@ -21,7 +21,7 @@ const PROFILE = {
   backgroundDesktopTransform: null, backgroundMobileTransform: null,
   locationLabel: '上海 · 徐汇', ipRegion: '上海',
   createdAt: new Date('2024-03-02T00:00:00+08:00').toISOString(),
-  followingCount: 12, followersCount: 34, wallVisibility: 'PUBLIC', publicLiveCount: 2,
+  followingCount: 12, followersCount: 34, mutualCount: 8, wallVisibility: 'PUBLIC', publicLiveCount: 2,
   equippedBadges: Array.from({ length: 9 }, (_, index) => ({
     id: `badge-${index}`, position: index, name: `勋章${index + 1}`,
     imageUrl: null, effectType: 'NONE', nicknameEffect: 'NONE', nicknameColor: null,
@@ -170,7 +170,7 @@ const LAYOUT = `(() => {
     textCover: Boolean(document.querySelector('.profile-v2-cell-text')),
     liveBadge: Boolean(document.querySelector('.profile-v2-cell-badges .is-live')),
     multiBadge: Boolean(document.querySelector('.profile-v2-cell-badges .is-multi')),
-    pinBadge: Boolean(document.querySelector('.profile-v2-cell-badges .is-pin')),
+    pinBadge: Boolean(document.querySelector('.profile-v2-cell-pin')),
     composeEntry: Boolean(document.querySelector('[data-profile-wall-compose]')),
   }
 })()`
@@ -253,6 +253,108 @@ test('他人主页：无地区/无简介时字段隐藏，头像只预览', asyn
       await mkdir(OUT, { recursive: true })
       await page.screenshot({ path: join(OUT, 'public-profile-390.png') })
     }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('滚动吸顶：标题栏离开封面后不透明，板块导航始终不透明且不重叠', async () => {
+  const browser = await launchChromium()
+  try {
+    for (const width of [390, 1280, 1920]) {
+      for (const theme of ['light', 'midnight']) {
+        const { page, context } = await open(browser, width, 900)
+        await mount(page, { id: 'self-1' }, { isSelf: true })
+        await page.evaluate((nextTheme) => {
+          document.documentElement.dataset.theme = nextTheme
+          document.documentElement.style.colorScheme = nextTheme === 'midnight' ? 'dark' : 'light'
+        }, theme)
+        await page.evaluate(() => {
+          const filler = document.createElement('div')
+          filler.style.height = '3000px'
+          ;(document.querySelector('.app-page-content') || document.body).appendChild(filler)
+          window.scrollTo(0, 0)
+        })
+        await page.waitForTimeout(80)
+        const topbarH = await page.evaluate(() => document.querySelector('.profile-v2-topbar')?.getBoundingClientRect().height || 0)
+        const coverH = await page.evaluate(() => document.querySelector('.profile-v2-cover')?.getBoundingClientRect().height || 0)
+        const tabsTop = await page.evaluate(() => getComputedStyle(document.querySelector('.profile-v2-tabs') as HTMLElement).top)
+        assert.ok(Math.abs(Number.parseFloat(tabsTop) - topbarH) <= 1, `${width}/${theme} tabs 让开标题栏高度（${tabsTop} vs ${topbarH}）`)
+
+        await page.evaluate((y) => {
+          window.scrollTo(0, y)
+          document.documentElement.scrollTop = y
+          document.body.scrollTop = y
+          window.dispatchEvent(new Event('scroll'))
+        }, Math.ceil(coverH + 12))
+        await page.waitForTimeout(160)
+        const state = await page.evaluate(`(() => {
+          const root = document.querySelector('.profile-v2')
+          const topbar = document.querySelector('.profile-v2-topbar')
+          const tabs = document.querySelector('.profile-v2-tabs')
+          const alpha = (value) => {
+            const match = value.match(/rgba?\\(([^)]+)\\)/)
+            if (!match) return 1
+            const parts = match[1].split(',').map((part) => Number.parseFloat(part.trim()))
+            return parts.length >= 4 ? parts[3] : 1
+          }
+          const tabsRect = tabs ? tabs.getBoundingClientRect() : null
+          const topbarRect = topbar ? topbar.getBoundingClientRect() : null
+          const tabsHit = tabsRect ? document.elementFromPoint(tabsRect.left + tabsRect.width / 2, tabsRect.top + tabsRect.height / 2)?.closest('.profile-v2-tab') : null
+          const topbarHit = topbarRect ? document.elementFromPoint(topbarRect.left + topbarRect.width / 2, topbarRect.top + 8)?.closest('.profile-v2-topbar') : null
+          return {
+            stuck: root ? root.dataset.headerStuck : null,
+            scrollY: window.scrollY,
+            scrollHeight: document.documentElement.scrollHeight,
+            clientHeight: document.documentElement.clientHeight,
+            topbarBg: topbar ? getComputedStyle(topbar).backgroundColor : '',
+            tabsBg: tabs ? getComputedStyle(tabs).backgroundColor : '',
+            topbarAlpha: topbar ? alpha(getComputedStyle(topbar).backgroundColor) : 0,
+            tabsAlpha: tabs ? alpha(getComputedStyle(tabs).backgroundColor) : 0,
+            tabsHit: Boolean(tabsHit),
+            topbarHit: Boolean(topbarHit),
+            overlap: Boolean(tabsRect && topbarRect && tabsRect.top < topbarRect.bottom - 1),
+          }
+        })()`) as { stuck: string | null; scrollY: number; scrollHeight: number; clientHeight: number; topbarBg: string; tabsBg: string; topbarAlpha: number; tabsAlpha: number; tabsHit: boolean; topbarHit: boolean; overlap: boolean }
+        assert.ok(state.scrollY > 0, `${width}/${theme} 页面确实滚动（${state.scrollY}/${state.scrollHeight}/${state.clientHeight}）`)
+        assert.equal(state.stuck, 'true', `${width}/${theme} 滚动后进入吸顶状态（scrollY=${state.scrollY}）`)
+        assert.equal(state.topbarAlpha, 1, `${width}/${theme} 标题栏不透明（${state.topbarBg}）`)
+        assert.equal(state.tabsAlpha, 1, `${width}/${theme} 导航不透明（${state.tabsBg}）`)
+        assert.equal(state.overlap, false, `${width}/${theme} 标题栏与导航不重叠`)
+        assert.equal(state.tabsHit, true, `${width}/${theme} 导航中心可点击且不被作品图遮挡`)
+        assert.equal(state.topbarHit, true, `${width}/${theme} 标题栏层级正确`)
+        await context.close()
+      }
+    }
+  } finally { await browser.close() }
+})
+
+test('贝多芬与我：真实扁平记录正常渲染，缺 concertId 的坏记录局部跳过', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.evaluate(`(() => {
+      const original = window.fetch
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href)
+        if (url.pathname.includes('/api/music/live/users/')) {
+          return new Response(JSON.stringify({ records: [
+            { concertId: 'c1', title: '香港站', concertDate: '2026-11-01', city: '香港', venue: '红馆', mood: '开心', photos: [{ imageUrl: '/img/one/p.png' }], tour: { name: '巡演' } },
+            { title: '历史坏数据，没有 concertId' },
+          ] }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        return original(input, init)
+      }
+    })()`)
+    await mount(page)
+    await page.locator('.profile-v2-subtab', { hasText: '贝多芬与我' }).click()
+    await page.waitForSelector('.profile-v2-grid.is-music .profile-v2-cell')
+    assert.equal(errors.length, 0, `贝多芬与我没有渲染异常：${errors.join(' | ')}`)
+    const link = page.locator('.profile-v2-grid.is-music .profile-v2-cell').first()
+    assert.equal(await link.getAttribute('href'), '/music/live/concerts/c1')
+    assert.equal(await link.locator('.profile-v2-cell-caption').textContent(), '香港站')
+    assert.equal(await page.locator('.profile-v2-grid.is-music .profile-v2-cell').count(), 1, '坏记录被局部跳过')
     await context.close()
   } finally { await browser.close() }
 })

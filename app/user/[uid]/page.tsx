@@ -206,6 +206,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
       }}
       followingCount={connectionCounts.following}
       followersCount={connectionCounts.followers}
+      mutualCount={connectionCounts.mutual}
       initialTab={sp.tab === 'wall' ? 'wall' : sp.tab === 'collection' ? 'collection' : undefined}
       initialModule={initialModule}
       initialPage={urlPage}

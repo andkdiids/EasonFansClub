@@ -58,6 +58,12 @@ const prismaFixture = {
       const { userAId, userBId } = where.userAId_userBId
       return friendshipPairs.has(pair(userAId, userBId)) ? { id: 'friendship-1' } : null
     },
+    count: async ({ where }: { where: { OR?: Array<{ userAId?: string; userBId?: string }> } }) =>
+      where.OR?.some((row) => row.userAId === 'target' || row.userBId === 'target') ? 3 : 0,
+  },
+  friendFollow: {
+    count: async ({ where }: { where: { followerId?: string; followedId?: string } }) =>
+      where.followerId === 'target' ? 7 : where.followedId === 'target' ? 8 : 0,
   },
 }
 
@@ -120,7 +126,7 @@ test('valid Mobile Bearer returns real relationship and counts from the authenti
   assert.match(response.headers.get('vary') || '', /authorization/i)
   assert.deepEqual(await response.json(), {
     relationship: { state: 'MUTUAL', viewerFollowsTarget: true, targetFollowsViewer: true, blocked: false, canMessage: true },
-    counts: { followers: 12, following: 9 },
+    counts: { followers: 12, following: 9, friendFollowers: 8, friendFollowing: 7, mutual: 3 },
   })
 })
 
@@ -152,7 +158,7 @@ test('non-followed profiles and zero-count profiles return real zero values', as
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), {
     relationship: { state: 'NONE', viewerFollowsTarget: false, targetFollowsViewer: false, blocked: false, canMessage: false },
-    counts: { followers: 0, following: 0 },
+    counts: { followers: 0, following: 0, friendFollowers: 0, friendFollowing: 0, mutual: 0 },
   })
 })
 

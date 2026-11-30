@@ -20,9 +20,11 @@ export type ForumDiscoveryFeedChangeDetail = {
   boardFrom?: string | null
   /** New board slug (null/undefined when unknown). */
   boardTo?: string | null
+  /** A deleted post can appear in every board snapshot. */
+  allBoards?: boolean
 }
 
-export type SessionStorageLike = Pick<Storage, 'length' | 'key' | 'getItem' | 'removeItem'>
+export type SessionStorageLike = Pick<Storage, 'length' | 'key' | 'getItem' | 'setItem' | 'removeItem'>
 
 /** Extract the `board` query param out of a forum discovery session key. */
 export function forumFeedSessionBoardParam(sessionKey: string): string | null {
@@ -79,6 +81,38 @@ export function evictForumDiscoveryFeedSessions(
   return removed
 }
 
+/** Remove one deleted post from every cached discovery page. */
+export function removePostFromDiscoveryFeedSessions(postId: string, storage: SessionStorageLike): number {
+  const keys: string[] = []
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index)
+    if (key?.startsWith(FORUM_DISCOVERY_SESSION_PREFIX)) keys.push(key)
+  }
+  let removed = 0
+  for (const key of keys) {
+    try {
+      const raw = storage.getItem(key)
+      if (!raw) continue
+      const session = JSON.parse(raw) as { posts?: Array<{ id?: string }>; [key: string]: unknown }
+      if (!Array.isArray(session.posts)) continue
+      const posts = session.posts.filter((post) => post?.id !== postId)
+      if (posts.length === session.posts.length) continue
+      storage.setItem(key, JSON.stringify({ ...session, posts }))
+      removed += session.posts.length - posts.length
+    } catch {
+      // Ignore malformed snapshots; server data remains authoritative.
+    }
+  }
+  return removed
+}
+
+export function notifyForumDiscoveryPostDeleted(postId: string): void {
+  const storage = defaultSessionStorage()
+  if (storage) removePostFromDiscoveryFeedSessions(postId, storage as SessionStorageLike)
+  if (typeof window === 'undefined' || !window.dispatchEvent) return
+  window.dispatchEvent(new CustomEvent<ForumDiscoveryFeedChangeDetail>(FORUM_DISCOVERY_FEED_CHANGED_EVENT, { detail: { postId, allBoards: true } }))
+}
+
 function defaultSessionStorage(): SessionStorageLike | null {
   if (typeof window === 'undefined' || !window.sessionStorage) return null
   return window.sessionStorage
@@ -100,6 +134,7 @@ export function forumFeedAffectedByChange(
   currentBoardParam: string,
   detail: ForumDiscoveryFeedChangeDetail,
 ): boolean {
+  if (detail.allBoards) return true
   const noBoard = currentBoardParam === '' || currentBoardParam === 'all'
   if (noBoard) return true
   if (detail.boardFrom && detail.boardFrom === currentBoardParam) return true

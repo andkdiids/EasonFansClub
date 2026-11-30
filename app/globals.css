@@ -2506,6 +2506,17 @@ height:auto;
    portrait stays portrait and a live-photo clip inherits the exact same box.
    The fallback only covers the instant before the cover reports its size. */
 .post-media-carousel-multiple, .post-media-carousel-single { aspect-ratio:var(--post-media-aspect,auto); }
+/* Desktop only: keep the media readable inside one viewport. Mobile keeps the
+   existing edge-to-edge immersive frame (globals.css ~1286) untouched. */
+@media (min-width:768px){
+  body:has(.forum-discovery-detail-shell) .post-detail-article .post-media-carousel{
+    width:min(100%,800px);
+    max-width:min(100%,800px);
+    max-height:min(75vh,900px);
+    max-height:min(75dvh,900px);
+    margin-inline:auto;
+  }
+}
 .post-media-carousel-controls { position:absolute; z-index:2; inset:0; opacity:0; pointer-events:none; transition:opacity .35s ease; }
 .post-media-carousel-controls.is-visible { opacity:1; }
 .post-media-carousel-arrow { position:absolute; top:50%; display:grid; width:38px; height:58px; place-items:center; transform:translateY(-50%); pointer-events:auto; border:1px solid rgba(255,255,255,.24); border-radius:2px; color:#fff; background:rgba(2,8,18,.62); font-size:32px; line-height:1; }
@@ -9906,6 +9917,9 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .profile-v2-topbar-button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .profile-v2-topbar-title{min-width:0;flex:1 1 auto;overflow:hidden;font-size:14px;font-weight:800;text-align:center;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 8px rgba(0,0,0,.45)}
 .profile-v2-topbar-actions{display:flex;flex:none;align-items:center;gap:6px}
+.profile-v2[data-header-stuck='true'] .profile-v2-topbar{color:var(--foreground);background:var(--surface);border-bottom:1px solid var(--border)}
+.profile-v2[data-header-stuck='true'] .profile-v2-topbar-title{color:var(--foreground);text-shadow:none}
+.profile-v2[data-header-stuck='true'] .profile-v2-topbar-button{color:var(--foreground);border-color:var(--border);background:var(--surface-subtle);backdrop-filter:none}
 
 /* 背景区：横向铺满，不再有独立圆角资料卡 */
 .profile-v2-cover{position:relative;width:100%;min-height:264px;margin-top:calc(-1 * (var(--profile-topbar-h) + env(safe-area-inset-top)));padding:calc(var(--profile-topbar-h) + env(safe-area-inset-top) + 12px) 16px 16px;box-sizing:border-box;overflow:hidden;background:#0b1220;isolation:isolate}
@@ -9946,7 +9960,7 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .profile-v2-remark{margin-top:4px;color:#fff}
 
 /* 一级板块：吸顶 + 下划线指示器 */
-.profile-v2-tabs{position:sticky;z-index:54;top:0;display:flex;width:100%;box-sizing:border-box;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--background),transparent 4%);backdrop-filter:blur(10px)}
+.profile-v2-tabs{position:sticky;z-index:54;top:calc(var(--profile-topbar-h) + env(safe-area-inset-top,0px));display:flex;width:100%;box-sizing:border-box;border-bottom:1px solid var(--border);background:var(--surface);backdrop-filter:none}
 .profile-v2-tab{position:relative;flex:1 1 0;min-width:0;min-height:var(--profile-tabs-h);border:0;padding:0;color:var(--foreground-muted);background:transparent;font-size:14px;font-weight:800;cursor:pointer}
 .profile-v2-tab.is-active{color:var(--foreground)}
 .profile-v2-tabs-indicator{position:absolute;left:0;bottom:-1px;width:calc(100% / 3);height:2px;border-radius:2px;background:var(--primary);transition:transform .22s ease}
@@ -9977,9 +9991,11 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .profile-v2-cell-image{display:block;width:100%;height:auto;object-fit:cover;background:var(--surface-subtle)}
 .profile-v2-cell-text{display:flex;width:100%;align-items:center;justify-content:center;box-sizing:border-box;padding:10px;color:var(--foreground);background:linear-gradient(150deg,var(--surface),var(--surface-subtle));font-size:12px;font-weight:800;line-height:1.45;text-align:center;overflow:hidden}
 .profile-v2-cell-text>span{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow-wrap:anywhere}
+.profile-v2-cell-pin{position:absolute;z-index:2;top:4px;left:4px;display:inline-flex;min-height:16px;align-items:center;border-radius:2px;padding:0 4px;color:#fff;background:rgba(122,32,48,.88);font-size:9px;font-style:normal;font-weight:900;letter-spacing:.02em}
 .profile-v2-cell-badges{position:absolute;top:4px;right:4px;display:flex;gap:3px}
 .profile-v2-cell-badges i{display:inline-flex;min-height:16px;align-items:center;border-radius:2px;padding:0 4px;color:#fff;background:rgba(6,12,20,.66);font-size:9px;font-style:normal;font-weight:900;letter-spacing:.02em}
 .profile-v2-cell-badges i.is-pin{background:rgba(122,32,48,.86)}
+.profile-v2-cell-badges i.is-private{background:rgba(15,23,42,.82);border:1px solid rgba(255,255,255,.45)}
 .profile-v2-cell-badges i.is-live{background:rgba(6,12,20,.8);border:1px solid rgba(255,255,255,.5)}
 .profile-v2-cell-caption{position:absolute;right:0;bottom:0;left:0;padding:12px 6px 4px;color:#fff;background:linear-gradient(180deg,transparent,rgba(3,8,14,.82));font-size:10px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -10018,7 +10034,7 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
   .profile-v2-name{font-size:26px}
   .profile-v2-subtabs,.profile-v2-chips{padding-inline:max(24px,calc((100% - 1120px) / 2))}
   /* 桌面端：标签条与网格对齐到同一条 1120px 主列，边框仍然横贯整页。 */
-  .profile-v2-tabs{max-width:1120px;margin:0 auto;border-bottom:0;background:transparent;backdrop-filter:none}
+  .profile-v2-tabs{max-width:1120px;margin:0 auto;border-bottom:0;background:var(--surface);backdrop-filter:none}
   .profile-v2-tabs::before{content:'';position:absolute;right:50%;bottom:0;left:50%;width:100vw;height:1px;transform:translateX(-50%);background:var(--border)}
   .profile-v2-grid{padding:0 max(24px,calc((100% - 1120px) / 2))}
   .profile-v2-works{max-width:1120px;margin:0 auto}

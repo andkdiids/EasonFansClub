@@ -67,7 +67,8 @@ test('操作记录后台只读、受权限保护、支持筛选分页并使用�
 test('帖子详情作者操作、审核后隐藏和回复排序切换器的暗色主题都有源代码覆盖', () => {
   assert.match(postDetail, /canEditPost/)
   assert.match(postDetail, /DeletePostButton/)
-  assert.match(postDetail, /redirectTo="\/forum"/)
+  assert.match(postDetail, /redirectTo=\{postBackHref\(returnTo, post\.Board\?\.slug\)\}/)
+  assert.doesNotMatch(postDetail, /redirectTo="\/forum"/)
   assert.match(postRoute, /moderationStatus: \{ in: \['APPROVED', 'VIOLATION'\]/)
   assert.match(replies, /post-replies-sort-tabs/)
   assert.match(replies, /data-selected=/)

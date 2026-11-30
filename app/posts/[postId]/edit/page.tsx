@@ -32,6 +32,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
       richContent: true,
       authorId: true,
       boardId: true,
+      visibility: true,
       Board: { select: { id: true, name: true, slug: true } },
       PostMedia: {
         // Live photos share the same media slots; filtering them out here would
@@ -99,6 +100,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
           initialContent={publicContentImageMarkers(post.content)}
           initialRichContent={initialRichContent}
           initialBoardId={post.boardId}
+          initialVisibility={post.visibility}
           boards={normalizeForumBoards(boards)}
           initialMedia={initialMedia}
           initialTopics={post.PostTopic.map((row) => row.Topic)}

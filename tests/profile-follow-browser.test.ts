@@ -18,7 +18,7 @@ const PROFILE = {
   backgroundDesktopTransform: null, backgroundMobileTransform: null,
   locationLabel: '上海 · 徐汇', ipRegion: '上海',
   createdAt: new Date('2024-03-02T00:00:00+08:00').toISOString(),
-  followingCount: 12, followersCount: 34, wallVisibility: 'PUBLIC', publicLiveCount: 2,
+  followingCount: 12, followersCount: 34, mutualCount: 8, wallVisibility: 'PUBLIC', publicLiveCount: 2,
   equippedBadges: [], equippedBadge: null,
   privacy: { showPosts: true, showComments: true, showBadgeHistory: true, showSalon: true, showConcertHistory: true, showCheckInMessages: true },
   recordPreferences: [],

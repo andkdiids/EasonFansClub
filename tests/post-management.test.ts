@@ -215,7 +215,7 @@ test('个人主页帖子「...」菜单包含「删除帖子」，且删除有�
   assert.match(pinMenu, /<ConfirmDialog/)
   assert.match(pinMenu, /title="删除帖子"/)
   assert.match(pinMenu, /loading=\{isSubmitting\}/)
-  assert.match(pinMenu, /isPinned \? '取消置顶' : '置顶'/)
+  assert.match(pinMenu, /isPinned \? '取消置顶' : '置顶笔记'/)
 })
 
 // ---------------------------------------------------------------------------
@@ -301,7 +301,7 @@ test('统一审核中心保留帖子审核、分区调整与图片查看能力',
 test('置顶/取消置顶入口仍可用，个人置顶回调保留分页刷新', () => {
   assert.match(profileModules, /<PersonalPostPinMenu/)
   const pinMenu = postActions.slice(postActions.indexOf('export function PersonalPostPinMenu'), postActions.indexOf('export function AdminPostActions'))
-  assert.match(pinMenu, /isPinned \? '取消置顶' : '置顶'/)
+  assert.match(pinMenu, /isPinned \? '取消置顶' : '置顶笔记'/)
   assert.match(profileModules, /loadModule\('posts', 1\)/)
 })
 

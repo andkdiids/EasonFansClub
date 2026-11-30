@@ -154,17 +154,21 @@ function PostLoadFallback({ postId, databaseUnavailable, returnTo }: Readonly<{ 
   )
 }
 
-function PostUnavailableFallback({ reason, returnTo }: Readonly<{ reason: 'POST' | 'AUTHOR' | 'EXPIRED'; returnTo?: string | null }>) {
+function PostUnavailableFallback({ reason, returnTo }: Readonly<{ reason: 'POST' | 'AUTHOR' | 'EXPIRED' | 'PRIVATE'; returnTo?: string | null }>) {
   const title = reason === 'POST'
     ? '该帖子已被删除或无法查看'
     : reason === 'EXPIRED'
       ? '这条限时内容已经消失啦'
-      : '该帖子作者资料暂时无法查看'
+      : reason === 'PRIVATE'
+        ? '该帖子暂不可见'
+        : '该帖子作者资料暂时无法查看'
   const description = reason === 'POST'
     ? '帖子可能已被删除、撤回或尚未公开。'
     : reason === 'EXPIRED'
       ? '该内容已到期，作者仍可在自己的归档中查看。'
-      : '作者账号或公开资料当前不可用。'
+      : reason === 'PRIVATE'
+        ? '作者已将这篇帖子设为仅自己可见。'
+        : '作者账号或公开资料当前不可用。'
 
   return (
     <main className="site-page-main flat-page mx-auto max-w-7xl px-5 py-8">
@@ -188,7 +192,7 @@ function ModerationFallbackActions({ postId, canEdit, returnTo }: Readonly<{ pos
       <Link href={postEditHref(postId, returnTo)} className="inline-flex min-h-11 items-center rounded-full border border-sky-200 bg-white px-5 text-sm font-black text-brand-700">
         编辑
       </Link>
-      <DeletePostButton postId={postId} redirectTo="/forum" />
+      <DeletePostButton postId={postId} redirectTo={postBackHref(returnTo)} />
     </div>
   )
 }
@@ -242,6 +246,8 @@ const postCoreSelect = {
   likeCount: true,
   replyCount: true,
   isPinned: true,
+  profilePinnedAt: true,
+  visibility: true,
   isFeatured: true,
   isDeleted: true,
   createdAt: true,
@@ -917,6 +923,9 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   if (postCore.isDeleted || (!isPublishedPost && !viewerIsAuthor && !viewerIsAdmin)) {
     return <PostUnavailableFallback reason="POST" returnTo={returnTo} />
   }
+  if (postCore.visibility === 'PRIVATE' && !viewerIsAuthor && !viewerIsAdmin) {
+    return <PostUnavailableFallback reason="PRIVATE" returnTo={returnTo} />
+  }
   if (!viewerIsAdmin && !viewerIsAuthor && isPostExpired(postCore.expiresAt)) {
     return <PostUnavailableFallback reason="EXPIRED" returnTo={returnTo} />
   }
@@ -1326,15 +1335,18 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
         fallbackHref={detailFallbackHref}
         author={authorIdentity}
         share={canInteractWithPost ? { title: shareTitle, text: shareText, data: shareCardData } : null}
-        management={canManagePost || canDeletePost || canEditPost ? {
+        management={canManagePost || canDeletePost || canEditPost || viewerIsAuthor ? {
           postId: post.id,
           isPinned: post.isPinned,
           isFeatured: post.isFeatured,
+          initialIsProfilePinned: Boolean(post.profilePinnedAt),
+          initialVisibility: post.visibility,
           canManage: canManagePost,
+          canProfilePin: viewerIsAuthor,
           canDelete: canDeletePost,
           canEdit: canEditPost,
           returnTo,
-          redirectTo: '/forum',
+          redirectTo: postBackHref(returnTo, post.Board?.slug),
         } : null}
       />
       <main className="forum-discovery-detail-shell site-page-main flat-page mx-auto max-w-7xl space-y-6 px-5 py-8">
@@ -1422,9 +1434,9 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
                 </Link>
               ) : null}
               {canManagePost ? (
-                <AdminPostActions postId={post.id} isPinned={post.isPinned} isFeatured={post.isFeatured} redirectTo="/forum" />
+                <AdminPostActions postId={post.id} isPinned={post.isPinned} isFeatured={post.isFeatured} redirectTo={postBackHref(returnTo, post.Board?.slug)} />
               ) : canDeletePost ? (
-                <DeletePostButton postId={post.id} redirectTo="/forum" />
+                <DeletePostButton postId={post.id} redirectTo={postBackHref(returnTo, post.Board?.slug)} />
               ) : null}
             </div>
           </div>

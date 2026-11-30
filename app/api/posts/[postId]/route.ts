@@ -39,6 +39,7 @@ import {
 import { countMusicReferenceNodes, MAX_RICH_TEXT_MUSIC_REFERENCES, validateRichPostContent } from '@/lib/rich-text'
 import { collectPostTopicNames, PostTopicInputError, syncPostTopics } from '@/lib/post-topics'
 import { isPostExpired } from '@/lib/post-lifecycle'
+import { parsePostVisibility } from '@/lib/post-moderation'
 
 type Params = { params: Promise<{ postId: string }> }
 
@@ -55,6 +56,7 @@ const postDetailSelect = {
   replyCount: true,
   isPinned: true,
   profilePinnedAt: true,
+  visibility: true,
   isFeatured: true,
   isDeleted: true,
   deletedAt: true,
@@ -327,6 +329,7 @@ export async function GET(request: Request, { params }: Params) {
       ...(viewerCanManagePosts ? {} : {
         OR: [
           {
+            visibility: 'PUBLIC' as const,
             status: 'PUBLISHED',
             publicationStatus: 'PUBLISHED',
             publishedAt: { not: null },
@@ -459,6 +462,7 @@ export async function PATCH(request: Request, { params }: Params) {
         boardId: true,
         isDeleted: true,
         status: true,
+        visibility: true,
         isFeatured: true,
         title: true,
         content: true,
@@ -484,7 +488,8 @@ export async function PATCH(request: Request, { params }: Params) {
       typeof body.boardId === 'string' ||
       Array.isArray(body.keepMediaIds) ||
       Array.isArray(body.addImageUrls) ||
-      Object.prototype.hasOwnProperty.call(body, 'topicNames')
+      Object.prototype.hasOwnProperty.call(body, 'topicNames') ||
+      Object.prototype.hasOwnProperty.call(body, 'visibility')
     if (wantsEdit) {
       phase = 'edit'
       return await handleEditPost(request, {
@@ -675,6 +680,7 @@ type EditContext = {
     authorId: string
     boardId: string
     status: string
+    visibility: 'PUBLIC' | 'PRIVATE'
     title: string
     content: string
     richContent: unknown | null
@@ -704,6 +710,13 @@ async function handleEditPost(
   }
 
   const rawTitle = sanitizeText(typeof body.title === 'string' ? body.title : existing.title, 120)
+  const hasVisibilityField = Object.prototype.hasOwnProperty.call(body, 'visibility')
+  const nextVisibility = hasVisibilityField
+    ? parsePostVisibility(body.visibility, existing.visibility)
+    : existing.visibility
+  if (nextVisibility === null) {
+    return NextResponse.json({ message: '帖子可见范围无效', errors: { visibility: '请选择公开可见或仅自己可见' } }, { status: 400 })
+  }
   const hasRichContentField = Object.prototype.hasOwnProperty.call(body, 'richContent')
   const hasContentField = typeof body.content === 'string'
   const contentInput = resolvePostContentInput({
@@ -866,7 +879,8 @@ async function handleEditPost(
     : (await prisma.postTopic.findMany({ where: { postId }, orderBy: { topicId: 'asc' }, select: { Topic: { select: { normalizedName: true } } } })).map((row) => row.Topic.normalizedName)
   const nextTopicKeys = nextTopicNames === null ? null : nextTopicNames.map((name) => name.toLocaleLowerCase('en-US')).sort()
   const topicNamesChanged = currentTopicNames !== null && JSON.stringify([...currentTopicNames].sort()) !== JSON.stringify(nextTopicKeys)
-  const contentChanged = rawTitle !== existing.title || rawContent !== existing.content || richContentChanged || nextBoardId !== existing.boardId || mediaChanged || topicNamesChanged
+  const visibilityChanged = nextVisibility !== existing.visibility
+  const contentChanged = rawTitle !== existing.title || rawContent !== existing.content || richContentChanged || nextBoardId !== existing.boardId || mediaChanged || topicNamesChanged || visibilityChanged
   const removedCount = currentMedia.length - keptIds.length
   const keptCount = keptIds.length
   if (hasTooManyContentImages(body.addImageUrls) || keptCount + addImageUrls.length > MAX_CONTENT_IMAGES) {
@@ -880,6 +894,7 @@ async function handleEditPost(
       post: {
         id: existing.id,
         title: existing.title,
+        visibility: existing.visibility,
         content: publicContentImageMarkers(existing.content),
         richContent: existing.moderationStatus === 'VIOLATION'
           ? null
@@ -903,6 +918,7 @@ async function handleEditPost(
         id: true,
         authorId: true,
         boardId: true,
+        visibility: true,
         title: true,
         moderationStatus: true,
         publicationStatus: true,
@@ -925,6 +941,7 @@ async function handleEditPost(
         richContent: nextRichContent ? nextRichContent as Prisma.InputJsonValue : Prisma.DbNull,
         summary: createSummary(rawContent),
         boardId: nextBoardId,
+        visibility: nextVisibility,
         // 管理员编辑沿用现有直接发布豁免；普通用户编辑始终开启新的审核周期。
         ...(!canManagePosts ? {
           moderationStatus: 'PENDING' as const,
@@ -935,7 +952,7 @@ async function handleEditPost(
           rejectionReason: null,
         } : {}),
       },
-      select: { id: true, title: true, content: true, richContent: true, moderationStatus: true, updatedAt: true },
+      select: { id: true, title: true, visibility: true, content: true, richContent: true, moderationStatus: true, updatedAt: true },
     })
 
     if (!canManagePosts) {

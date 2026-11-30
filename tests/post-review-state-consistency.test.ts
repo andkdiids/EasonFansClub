@@ -79,6 +79,7 @@ test('帖子详情和公开查询使用同一审核访问规则', () => {
   assert.deepEqual(publicPostWhere, {
     concertShowId: null,
     isDeleted: false,
+    visibility: 'PUBLIC',
     status: 'PUBLISHED',
     publicationStatus: 'PUBLISHED',
     publishedAt: { not: null },
@@ -108,7 +109,7 @@ test('普通用户编辑已审核帖子会开启新的审核周期，管理员�
   assert.match(postEditRoute, /revalidateTag\('trending-posts'\)/)
   assert.doesNotMatch(postEditRoute, /body\.moderationStatus|body\.reviewedAt|body\.reviewedById/)
   assert.doesNotMatch(postEditRoute, /\bisAdmin\b/)
-  assert.match(postActions, /!canManage && !canDelete && !canEdit/)
+  assert.match(postActions, /!canManage && !canProfilePin && !canDelete && !canEdit/)
   assert.match(publicModulesRoute, /canViewPendingPosts/)
   assert.match(publicModulesRoute, /viewer\.id === target\.id \|\| await hasAdminPermission\(viewer, 'post_manage'\)/)
   assert.match(discoveryHome, /storedAge <= DISCOVERY_SESSION_MAX_AGE_MS/)

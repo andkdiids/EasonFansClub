@@ -21,16 +21,27 @@ export async function GET(request: Request, context: RouteContext) {
   })
   if (!target) return NextResponse.json({ message: '用户不存在或不可见' }, { status: 404, headers: privateHeaders })
 
-  const [viewerFollowsTarget, targetFollowsViewer, blocked, followers, following, friendship] = await Promise.all([
+  const activeUser = { status: 'ACTIVE' as const, isDeleted: false, Profile: { isNot: null } }
+  const [viewerFollowsTarget, targetFollowsViewer, blocked, followers, following, friendship, friendFollowing, friendFollowers, mutual] = await Promise.all([
     prisma.follow.findUnique({ where: { followerId_followingId: { followerId: guard.user.id, followingId: target.id } }, select: { id: true } }),
     prisma.follow.findUnique({ where: { followerId_followingId: { followerId: target.id, followingId: guard.user.id } }, select: { id: true } }),
     prisma.block.findFirst({ where: { OR: [{ blockerId: guard.user.id, blockedId: target.id }, { blockerId: target.id, blockedId: guard.user.id }] }, select: { id: true } }),
+    // Keep the legacy Follow counters for already-shipped mobile clients.
     prisma.follow.count({ where: { followingId: target.id } }),
     prisma.follow.count({ where: { followerId: target.id } }),
     (() => {
       const [userAId, userBId] = normalizeFriendPair(guard.user.id, target.id)
       return prisma.friendship.findUnique({ where: { userAId_userBId: { userAId, userBId } }, select: { id: true } })
     })(),
+    prisma.friendFollow.count({ where: { followerId: target.id, User_FriendFollow_followedIdToUser: activeUser } }),
+    prisma.friendFollow.count({ where: { followedId: target.id, User_FriendFollow_followerIdToUser: activeUser } }),
+    prisma.friendship.count({
+      where: {
+        OR: [{ userAId: target.id }, { userBId: target.id }],
+        User_Friendship_userAIdToUser: activeUser,
+        User_Friendship_userBIdToUser: activeUser,
+      },
+    }),
   ])
 
   const isBlocked = Boolean(blocked)
@@ -51,6 +62,14 @@ export async function GET(request: Request, context: RouteContext) {
       blocked: isBlocked,
       canMessage: !isBlocked && Boolean(friendship),
     },
-    counts: { followers, following },
+    counts: {
+      // Legacy fields stay for older App builds.
+      followers,
+      following,
+      // Web profile authoritative counters: FriendFollow + active users.
+      friendFollowers,
+      friendFollowing,
+      mutual,
+    },
   }, { headers: privateHeaders })
 }
