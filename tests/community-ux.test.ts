@@ -20,7 +20,7 @@ test('推荐页桌面刷新按钮复用现有 loadPage，移动端隐藏且避�
   assert.match(css, /\.forum-discovery-refresh-button\.is-refreshing span \{ animation:forum-discovery-refresh-spin/)
 })
 
-test('帖子多图页面和查看器共用 3 秒自动轮播，交互只临时延迟且关闭后清理', () => {
+test('帖子详情轮播 10 秒、查看器 3 秒，交互只临时延迟且关闭后清理', () => {
   const viewer = read('components/ImageViewer.tsx')
   const carousel = read('components/PostMediaCarousel.tsx')
   const postPage = read('app/posts/[postId]/page.tsx')
@@ -48,7 +48,10 @@ test('帖子多图页面和查看器共用 3 秒自动轮播，交互只临时�
   assert.match(carousel, /autoPlay=\{viewerGallery\.length > 1\}/)
   assert.match(carousel, /viewerGallery = items[\s\S]*filter\(\(item\) => !item\.broken && !failedImageIds\.has\(item\.id\)\)/)
   assert.match(carousel, /pageAutoPlayTimeoutRef/)
-  assert.match(carousel, /IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS/)
+  // 详情页轮播按产品要求统一成 10 秒；大图查看器保持自己的 3 秒节奏。
+  assert.match(carousel, /export const POST_DETAIL_CAROUSEL_INTERVAL_MS = 10_000/)
+  assert.match(carousel, /\}, POST_DETAIL_CAROUSEL_INTERVAL_MS\)/)
+  assert.doesNotMatch(carousel, /IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS/)
   assert.match(carousel, /isViewerOpen/)
   assert.match(carousel, /onOpenChange=\{handleViewerOpenChange\}/)
   assert.match(carousel, /onIndexChange=\{handleViewerIndexChange\}/)

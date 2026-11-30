@@ -48,12 +48,35 @@ export function sameMediaAspect(left: MediaSize | null | undefined, right: Media
 }
 
 /**
- * Inline style carrying the container ratio. Callers fall back to
- * {@link DEFAULT_MEDIA_ASPECT} through the CSS custom property default, so an
- * unknown size never collapses the box to zero height.
+ * Inline style carrying the container ratio. Only a *measured* ratio may be
+ * used here: stored metadata can disagree with what the browser decodes (a
+ * phone photo stored landscape plus an EXIF rotation decodes portrait), and a
+ * hard box built from the wrong number letterboxes the picture.
  */
 export function mediaAspectStyle(ratio: string | null): Record<string, string> {
-  return { '--post-media-aspect': ratio || DEFAULT_MEDIA_ASPECT }
+  return ratio ? { '--post-media-aspect': ratio } : {}
+}
+
+/**
+ * Height reserved before the still has been decoded, expressed in container
+ * query units so it always matches the media area's own width. This is only a
+ * placeholder: the picture itself is laid out by its intrinsic ratio the moment
+ * it paints, so the box can never be wider or narrower than the picture.
+ *
+ * `null` means "use the CSS default", which keeps legacy posts (no stored
+ * width/height) on a same-width 4:3 reservation instead of collapsing.
+ */
+export function mediaPlaceholderHeight(ratio: string | null): string | null {
+  if (!ratio) return null
+  const [width, height] = ratio.split('/').map((part) => Number(part.trim()))
+  if (!width || !height) return null
+  return `calc(100cqw * ${height} / ${width})`
+}
+
+/** Stored metadata is only trusted for the placeholder reservation above. */
+export function mediaPlaceholderStyle(ratio: string | null): Record<string, string> {
+  const height = mediaPlaceholderHeight(ratio)
+  return height ? { '--post-media-placeholder': height } : {}
 }
 
 /** Pick the first usable ratio from a still's own measurement, then metadata. */

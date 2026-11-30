@@ -24,3 +24,6 @@ supabase/.temp/
 .codex-start-8000.cmd
 .env.supabase.backup
 .env.production
+
+# Tailwind 编译产物（测试用，不提交）
+artifacts/.cache/

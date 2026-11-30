@@ -1,0 +1,52 @@
+[
+  {
+    "name": "没有任何道具",
+    "prompted": false,
+    "attempts": 1
+  },
+  {
+    "name": "只有顺手牵羊",
+    "prompted": false,
+    "attempts": 1
+  },
+  {
+    "name": "只有天使的礼物",
+    "prompted": false,
+    "attempts": 1
+  },
+  {
+    "name": "只有最佳损友",
+    "prompted": false,
+    "attempts": 1
+  },
+  {
+    "name": "只有时光倒流",
+    "prompted": false,
+    "attempts": 1
+  },
+  {
+    "name": "有任我顺",
+    "prompted": true,
+    "attempts": 0
+  },
+  {
+    "name": "有碌卡",
+    "prompted": true,
+    "attempts": 0
+  },
+  {
+    "name": "有十面埋伏",
+    "prompted": true,
+    "attempts": 0
+  },
+  {
+    "name": "攻击性道具全部不可用",
+    "prompted": false,
+    "attempts": 1
+  },
+  {
+    "name": "攻击性道具被后台停用",
+    "prompted": false,
+    "attempts": 1
+  }
+]

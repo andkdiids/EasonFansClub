@@ -484,7 +484,14 @@ export function LivePhotoSurface({
   }, [autoplay, autoPlayOnce, inView, paused, turnKey, videoUrl])
 
   // Hand the turn back as soon as this clip is done, so the next one may start.
+  // Only real transitions count: a mount that is already `idle` must not settle
+  // the turn the provider has just granted in the same commit — doing so made
+  // the queue believe the clip had finished before it ever played.
+  const settledStateRef = useRef(state)
   useEffect(() => {
+    const previous = settledStateRef.current
+    settledStateRef.current = state
+    if (previous === state) return
     if (state === 'idle' || state === 'failed') autoplay?.notifySettled(turnKey)
   }, [autoplay, state, turnKey])
 
@@ -520,6 +527,12 @@ export function LivePhotoSurface({
           decoding="async"
           className={imageClassName}
           onError={onError}
+          // Same hydration race as a plain still: a cover decoded before the
+          // handler was attached must still report its size.
+          ref={(node) => {
+            if (!node?.complete || !node.naturalWidth || !node.naturalHeight) return
+            onMediaLoad?.({ width: node.naturalWidth, height: node.naturalHeight })
+          }}
           onLoad={(event) => {
             const image = event.currentTarget
             const next = { width: image.naturalWidth, height: image.naturalHeight }
