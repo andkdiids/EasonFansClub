@@ -1,9 +1,9 @@
 import { clinicErrorResponse, clinicOk } from '@/lib/clinic-api'
 import { getClinicMe } from '@/lib/clinic-service'
-import { requireUser } from '@/lib/security'
+import { requireRequestUser } from '@/lib/security'
 
-export async function GET() {
-  const guard = await requireUser()
+export async function GET(request: Request) {
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   try {
     return clinicOk(await getClinicMe(guard.user.id))

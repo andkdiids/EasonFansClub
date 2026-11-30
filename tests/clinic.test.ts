@@ -184,3 +184,18 @@ test('clinic migration fields remain aligned with the Prisma models', () => {
   assert.match(migration, /UNIQUE INDEX `ClinicAspirin_userId_recordId_key`/)
   assert.match(migration, /UNIQUE INDEX `ClinicAspirin_userId_consultationId_key`/)
 })
+
+test('clinic submission IDs support replay and are scoped to the actor and target', async () => {
+  const { clinicSubmissionId } = await import('../lib/clinic-api')
+  const request = (key?: string) => new Request('https://ecfc.fans/api/clinic', {
+    headers: key ? { 'Idempotency-Key': key } : {},
+  })
+  const keyed = request('aabbccdd-1122-3344-5566-778899aabbcc')
+  const first = clinicSubmissionId(keyed, 'actor-a', 'record')
+  assert.match(first || '', /^c[0-9a-f]{32}$/)
+  assert.equal(first, clinicSubmissionId(keyed, 'actor-a', 'record'))
+  assert.notEqual(first, clinicSubmissionId(keyed, 'actor-b', 'record'))
+  assert.notEqual(first, clinicSubmissionId(keyed, 'actor-a', 'consultation:record'))
+  assert.equal(clinicSubmissionId(request(), 'actor-a', 'record'), undefined)
+  assert.throws(() => clinicSubmissionId(request('short'), 'actor-a', 'record'), /提交标识无效/)
+})

@@ -105,6 +105,7 @@ export type ClinicPublicConsultation = {
   mouthpieceCount: number
   viewerHasAspirin: boolean
   viewerHasMouthpiece: boolean
+  canEdit: boolean
   canDelete: boolean
   /**
    * True when the viewer may delete ANY consultation through the clinic
@@ -130,6 +131,7 @@ export type ClinicPublicRecord = {
   consultationCount: number
   mouthpieceCount: number
   viewerHasAspirin: boolean
+  canEdit: boolean
   canDelete: boolean
   /**
    * True when the viewer may delete any record through clinic_manage. The UI
@@ -267,12 +269,17 @@ async function clinicRateLimit(userId: string, action: string, limit: number, se
 }
 
 export async function createClinicRecord(input: {
+  submissionId?: string
   authorId: string
   content: unknown
   category: ClinicCategory
   needType: ClinicNeedType
   identityMode: ClinicIdentityMode
 }) {
+  if (input.submissionId) {
+    const replay = await prisma.clinicRecord.findUnique({ where: { id: input.submissionId, authorId: input.authorId }, select: { id: true } })
+    if (replay) return replay
+  }
   const content = cleanClinicContent(input.content, CLINIC_RECORD_MAX_LENGTH)
   const moderation = await checkClinicModeration(content)
   if (moderation.blocked) {
@@ -289,6 +296,7 @@ export async function createClinicRecord(input: {
 
   const record = await prisma.clinicRecord.create({
     data: {
+      id: input.submissionId,
       authorId: input.authorId,
       content,
       category: input.category,
@@ -305,12 +313,20 @@ export async function createClinicRecord(input: {
 type ClinicConsultationCreateResult = { id: string; notifiedUserId: string | null }
 
 export async function createClinicConsultation(input: {
+  submissionId?: string
   authorId: string
   recordId: string
   content: unknown
   identityMode: ClinicIdentityMode
   parentId?: string | null
 }): Promise<ClinicConsultationCreateResult> {
+  if (input.submissionId) {
+    const replay = await prisma.clinicConsultation.findUnique({
+      where: { id: input.submissionId, recordId: input.recordId, authorId: input.authorId },
+      select: { id: true },
+    })
+    if (replay) return { id: replay.id, notifiedUserId: null }
+  }
   const content = cleanClinicConsultationContent(input.content)
   const moderation = await checkClinicModeration(content)
   if (moderation.blocked) {
@@ -363,6 +379,7 @@ export async function createClinicConsultation(input: {
 
     const created = await tx.clinicConsultation.create({
       data: {
+        id: input.submissionId,
         recordId: input.recordId,
         authorId: input.authorId,
         content,
@@ -515,6 +532,7 @@ function toPublicRecord(
     consultationCount: row.consultationCount,
     mouthpieceCount: row.mouthpieceCount,
     viewerHasAspirin: aspirinIds.has(row.id),
+    canEdit: Boolean(viewerId && row.author.id === viewerId),
     canDelete: Boolean(viewerId && (row.author.id === viewerId || canManage)),
     canModerateDelete: Boolean(canManage),
     createdAt: publicDate(row.createdAt),
@@ -573,6 +591,7 @@ function toPublicConsultation(
     mouthpieceCount: row.mouthpieceCount,
     viewerHasAspirin: aspirinIds.has(row.id),
     viewerHasMouthpiece: mouthpieceIds.has(row.id),
+    canEdit: isAuthor && !isDeleted,
     canDelete: (isAuthor || canManage) && !isDeleted,
     canModerateDelete: moderatorCanDelete,
     isDeleted,
@@ -694,6 +713,7 @@ export async function getPublicClinicRecordDetail(
     // also remove any case. The server re-checks the permission on DELETE, so
     // this flag only controls what the UI offers. Deleting a consultation from
     // the admin panel still never cascades into the whole case.
+    canEdit: Boolean(viewerId && row.author.id === viewerId),
     canDelete: Boolean(viewerId && (row.author.id === viewerId || canManage)),
     canModerateDelete: Boolean(canManage),
     createdAt: publicDate(row.createdAt),
@@ -923,7 +943,12 @@ export async function removeClinicMouthpiece(userId: string, consultationId: str
   })
 }
 
-export async function createClinicReport(input: { reporterId: string; recordId?: string; consultationId?: string; reason: string; detail?: string }) {
+export async function createClinicReport(input: { reporterId: string; submissionId?: string; recordId?: string; consultationId?: string; reason: string; detail?: string }) {
+  const select = { id: true, status: true } as const
+  if (input.submissionId) {
+    const replay = await prisma.clinicReport.findUnique({ where: { id: input.submissionId, reporterId: input.reporterId }, select })
+    if (replay) return replay
+  }
   if (Boolean(input.recordId) === Boolean(input.consultationId)) throw new ClinicServiceError('INVALID_TARGET', '举报目标不正确。')
   const reason = sanitizeText(input.reason, 80)
   const detail = sanitizeText(input.detail, 500) || null
@@ -936,8 +961,11 @@ export async function createClinicReport(input: { reporterId: string; recordId?:
     if (!target) throw new ClinicServiceError('CONSULTATION_NOT_FOUND', '这条会诊不存在或已经被删除。', 404)
   }
   return prisma.clinicReport.create({
-    data: { reporterId: input.reporterId, recordId: input.recordId || null, consultationId: input.consultationId || null, reason, detail },
-    select: { id: true, status: true },
+    data: { id: input.submissionId, reporterId: input.reporterId, recordId: input.recordId || null, consultationId: input.consultationId || null, reason, detail },
+    select,
+  }).catch((error: unknown) => {
+    if (!input.submissionId || !isPrismaCode(error, 'P2002')) throw error
+    return prisma.clinicReport.findUniqueOrThrow({ where: { id: input.submissionId, reporterId: input.reporterId }, select })
   })
 }
 
@@ -1018,7 +1046,7 @@ export async function getClinicMe(userId: string) {
     records: records.map((row) => {
       const base = toPublicRecord(row, userId, aspirinIds, publicWords, equippedBadgeMap)
       if (row.status === 'ACTIVE') return base
-      return { ...base, content: row.status === 'DELETED' ? '这份病历已经被患者烧掉了。' : '这份病历暂时无法公开。', canDelete: false }
+      return { ...base, content: row.status === 'DELETED' ? '这份病历已经被患者烧掉了。' : '这份病历暂时无法公开。', canEdit: false, canDelete: false }
     }),
     consultations: consultations.map((row) => ({
       id: row.id,
@@ -1264,4 +1292,47 @@ export async function handleClinicReport(input: { reportId: string; status: Repo
     await tx.adminActionLog.create({ data: { adminId: input.adminId, targetUserId: report.reporterId, action: 'CLINIC_REPORT_STATUS', detail: { id: report.id, from: report.status, to: input.status } } })
     return { id: report.id, status: input.status }
   })
+}
+
+export async function editClinicRecord(id: string, authorId: string, input: unknown) {
+  const content = cleanClinicContent(input, CLINIC_RECORD_MAX_LENGTH)
+  const moderation = await checkClinicModeration(content)
+  if (moderation.blocked) {
+    throw new ClinicServiceError('STRICT_BANNED_WORD', '内容包含严格违禁词，请修改后再提交。')
+  }
+  const result = await prisma.clinicRecord.updateMany({
+    where: { id, authorId, status: 'ACTIVE' },
+    data: { content, matchedBannedWords: clinicModerationStorageValue(moderation) },
+  })
+  if (!result.count) throw new ClinicServiceError('FORBIDDEN', '只能编辑自己公开的病历。', 403)
+  return { id }
+}
+
+export async function editClinicConsultation(id: string, authorId: string, input: unknown) {
+  const item = await prisma.clinicConsultation.findFirst({
+    where: { id, authorId, status: 'ACTIVE', record: { status: 'ACTIVE' } },
+    select: { record: { select: { category: true } } },
+  })
+  if (!item) throw new ClinicServiceError('FORBIDDEN', '只能编辑自己公开的会诊。', 403)
+  const content = cleanClinicConsultationContent(input)
+  const length = getAspirinConsultationLength(content)
+  if (item.record.category === 'ASK_DOCTORS' && length < ASPIRIN_MIN_LENGTH) {
+    throw new ClinicServiceError(
+      'ASPIRIN_CONTENT_TOO_SHORT',
+      `阿士匹灵有效会诊至少需要 ${ASPIRIN_MIN_LENGTH} 个有效字符。`,
+      400,
+      { minLength: ASPIRIN_MIN_LENGTH, actualLength: length },
+    )
+  }
+  const moderation = await checkClinicModeration(content)
+  if (moderation.blocked) {
+    throw new ClinicServiceError('STRICT_BANNED_WORD', '内容包含严格违禁词，请修改后再提交。')
+  }
+  const result = await prisma.clinicConsultation.updateMany({
+    where: { id, authorId, status: 'ACTIVE', record: { status: 'ACTIVE' } },
+    data: { content, matchedBannedWords: clinicModerationStorageValue(moderation) },
+  })
+  if (!result.count) throw new ClinicServiceError('FORBIDDEN', '只能编辑自己公开的会诊。', 403)
+  void triggerBadgeEvaluation(authorId, 'CLINIC_CONSULTATION_CHANGED', id)
+  return { id }
 }

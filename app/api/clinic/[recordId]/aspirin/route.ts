@@ -1,11 +1,11 @@
-import { enforceApiRateLimit, requireUser } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { clinicErrorResponse, clinicOk } from '@/lib/clinic-api'
 import { giveClinicAspirin, removeClinicAspirin } from '@/lib/clinic-service'
 
 type RouteContext = { params: Promise<{ recordId: string }> }
 
 export async function POST(_request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(_request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(_request, guard.user.id, {
     endpoint: '/api/clinic/[recordId]/aspirin:POST',
@@ -23,7 +23,7 @@ export async function POST(_request: Request, context: RouteContext) {
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(_request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(_request, guard.user.id, {
     endpoint: '/api/clinic/[recordId]/aspirin:DELETE',

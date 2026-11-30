@@ -1,7 +1,7 @@
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { clinicErrorResponse, clinicOk } from '@/lib/clinic-api'
-import { removeClinicConsultation } from '@/lib/clinic-service'
-import { enforceApiRateLimit, requireUser } from '@/lib/security'
+import { removeClinicConsultation, editClinicConsultation } from '@/lib/clinic-service'
+import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +15,7 @@ type RouteContext = { params: Promise<{ consultationId: string }> }
  * here on the server — the hidden UI button is never the control.
  */
 export async function DELETE(request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const limited = await enforceApiRateLimit(request, guard.user.id, {
@@ -43,6 +43,24 @@ export async function DELETE(request: Request, context: RouteContext) {
       recordId: result?.recordId ?? null,
       moderated: canManage,
     })
+  } catch (error) {
+    return clinicErrorResponse(error)
+  }
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
+  const limited = await enforceApiRateLimit(request, guard.user.id, {
+    endpoint: '/api/clinic/consultations/[consultationId]:PATCH',
+    ip: { limit: 40, windowSeconds: 60 },
+    user: { limit: 20, windowSeconds: 60 },
+  })
+  if (limited) return limited
+  try {
+    const params = await context.params
+    const body = await request.json().catch(() => null)
+    return clinicOk(await editClinicConsultation(params.consultationId, guard.user.id, body?.content))
   } catch (error) {
     return clinicErrorResponse(error)
   }

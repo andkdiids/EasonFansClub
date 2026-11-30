@@ -188,7 +188,7 @@ test('§3.2 管理员二次确认使用项目统一确认文案', () => {
 
 test('§3.3 服务端鉴权：clinic_manage + 限流，权限不靠前端', () => {
   const api = read('app/api/clinic/consultations/[consultationId]/route.ts')
-  assert.match(api, /requireUser\(\)/)
+  assert.match(api, /requireRequestUser\(request\)/)
   assert.match(api, /hasAdminPermission\(guard\.user, 'clinic_manage'\)/)
   assert.match(api, /enforceApiRateLimit/)
   assert.match(api, /removeClinicConsultation\(consultationId, guard\.user\.id, canManage/)
