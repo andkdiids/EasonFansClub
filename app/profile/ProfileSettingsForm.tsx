@@ -844,7 +844,7 @@ export function ProfileSettingsForm({
           </div>
 
           <div className="grid items-start gap-4 md:grid-cols-2">
-            <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4">
+            <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4" data-profile-avatar-section>
               <p className="text-sm font-black text-slate-700">头像</p>
               <div className="mt-3 flex items-center gap-4">
                 <span className="block h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-slate-200 shadow">

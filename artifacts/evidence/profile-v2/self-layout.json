@@ -1,0 +1,51 @@
+{
+  "viewport": 390,
+  "cover": {
+    "left": 0,
+    "right": 390,
+    "width": 390,
+    "height": 342.5,
+    "top": 0
+  },
+  "tabs": {
+    "left": 0,
+    "right": 390,
+    "width": 390,
+    "height": 47,
+    "top": 342.5
+  },
+  "pager": {
+    "left": 0,
+    "right": 390,
+    "width": 390,
+    "height": 486.5,
+    "top": 389.5
+  },
+  "grid": {
+    "left": 0,
+    "right": 390,
+    "width": 390,
+    "height": 341.5,
+    "top": 473.5
+  },
+  "cells": 4,
+  "cellWidths": [
+    127.3,
+    127.3,
+    127.3
+  ],
+  "topbarVisible": false,
+  "bottomNavVisible": true,
+  "regionVisible": true,
+  "ipVisible": true,
+  "bioVisible": true,
+  "growthVisible": true,
+  "avatarVisible": true,
+  "overflow": 0,
+  "activeTab": "作品",
+  "textCover": true,
+  "liveBadge": true,
+  "multiBadge": true,
+  "pinBadge": true,
+  "composeEntry": false
+}

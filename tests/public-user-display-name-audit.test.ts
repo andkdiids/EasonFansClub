@@ -75,8 +75,9 @@ test('好友申请和对决邀请不使用过宽 User 查询或旧 name 回退',
   const friendsPage = read('app/friends/page.tsx')
   const duel = read('components/games/GuessSongDuel.tsx')
 
-  assert.match(friendsPage, /User_FriendRequest_senderIdToUser: \{ select: friendRequestUserSelect \}/)
-  assert.match(friendsPage, /User_FriendRequest_receiverIdToUser: \{ select: friendRequestUserSelect \}/)
+  // V2 好友中心直接查询 Friendship/FriendFollow，均使用窄 select（无旧 name 回退）。
+  assert.match(friendsPage, /User_Friendship_userAIdToUser: \{ select: friendUserSelect \}/)
+  assert.match(friendsPage, /User_Friendship_userBIdToUser: \{ select: friendUserSelect \}/)
   assert.doesNotMatch(friendsPage, /include: \{ Profile: true \}/)
   assert.match(duel, /getFriendDisplayName\(/)
   assert.doesNotMatch(duel, /friend\.name/)

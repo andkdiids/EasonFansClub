@@ -18,7 +18,7 @@ const route = read('app/api/users/[userId]/profile-background-like/route.ts')
 const listRoute = read('app/api/users/[userId]/profile-background-like/likers/route.ts')
 const control = read('components/ProfileBackgroundLikeControl.tsx')
 const css = read('app/globals.css')
-const surface = read('components/ProfilePageSurface.tsx')
+const experience = read('components/profile/ProfileExperience.tsx')
 const notificationWrite = read('lib/notification-write.ts')
 const notifications = read('lib/notifications.ts')
 const migration = read('prisma/migrations/20260919120000_add_profile_background_likes/migration.sql')
@@ -47,7 +47,7 @@ test('self-like and missing-background likes are rejected on the server', () => 
   assert.match(service, /SELF_LIKE_NOT_ALLOWED/u)
   assert.match(service, /if \(!ownerHasBackground\(owner\)\)/u)
   assert.match(service, /PROFILE_BACKGROUND_REQUIRED/u)
-  assert.match(surface, /backgroundLikeControl=\{profile\.backgroundUrl \? \(/u)
+  assert.match(experience, /<ProfileBackgroundLikeControl/)
   assert.match(control, /canToggle = hasViewer && canInteract && !isSelf/u)
 })
 
@@ -57,9 +57,10 @@ test('background like control stays light, white, and anchored to the bottom rig
   assert.doesNotMatch(slot, /top:/u)
   assert.match(slot, /right: 12px;[\s\S]*bottom: 12px;/u)
   assert.match(css, /@media \(min-width: 640px\) \{[\s\S]*\.profile-background-like-slot \{[\s\S]*right: 16px;[\s\S]*bottom: 16px;/u)
-  assert.match(visual, /background: rgba\(0,0,0,\.36\)/u)
-  assert.match(visual, /border: 1px solid rgba\(255,255,255,\.26\)/u)
-  assert.match(visual, /min-height: 44px/u)
+  // V2 紧凑化：更小的视觉尺寸、更薄的描边，命中区仍 ≥40px。
+  assert.match(visual, /background: rgba\(0,0,0,\.32\)/u)
+  assert.match(visual, /border: 1px solid rgba\(255,255,255,\.22\)/u)
+  assert.match(visual, /min-height: 40px/u)
   assert.match(css, /\.profile-background-like-heart\.is-liked,[\s\S]*color: #fff;/u)
   assert.doesNotMatch(visual, /#fb7185|#ef4444|#f43f5e|#e11d48|#ec4899/u)
   assert.match(control, /\{liked \? '♥' : '♡'\}/u)
@@ -92,7 +93,7 @@ test('Shanghai business day resets quota without touching the long-lived like re
 test('background replacement and temporary removal preserve historical relationships', () => {
   assert.doesNotMatch(service, /backgroundUrl[^\n]*(delete|deleteMany|updateMany)/u)
   assert.doesNotMatch(read('app/profile/ProfileSettingsForm.tsx'), /profileBackgroundLike/u)
-  assert.match(surface, /profile\.backgroundUrl \? \([\s\S]*ProfileBackgroundLikeControl/u)
+  assert.match(experience, /publicCover && backgroundLikeSummary \? \([\s\S]*<ProfileBackgroundLikeControl/)
 })
 
 test('aggregate notification copy uses newest actors and the current active count', () => {

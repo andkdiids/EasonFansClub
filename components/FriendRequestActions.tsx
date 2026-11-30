@@ -2,9 +2,9 @@
 
 import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
-import { FriendRequestReasonDialog, type FriendRequestSubmitResult } from '@/components/FriendRequestReasonDialog'
+import type { FriendRequestSubmitResult } from '@/components/FriendRequestReasonDialog'
 
-type AddFriendStatus = 'NONE' | 'PENDING' | 'FRIEND' | 'RECEIVED'
+type AddFriendStatus = 'NONE' | 'PENDING' | 'FRIEND' | 'RECEIVED' | 'FOLLOWED'
 
 export function AddFriendButton({
   uid,
@@ -22,90 +22,65 @@ export function AddFriendButton({
   const router = useRouter()
   const [status, setStatus] = useState<AddFriendStatus>(initialStatus)
   const [error, setError] = useState('')
-  const [reasonDialogOpen, setReasonDialogOpen] = useState(false)
-  const conflictStatusRef = useRef<AddFriendStatus | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const applyStatus = (nextStatus: AddFriendStatus) => {
     setStatus(nextStatus)
     onStatusChange?.(nextStatus)
   }
 
+  // 双向关注 V2：旧「添加好友」按钮 = 直接关注（无需审核，无需申请理由）。
+  // /api/friends/request 兼容层内部执行 followUser，互相关注时自动成为好友。
   if (status === 'FRIEND') return null
 
-  async function sendRequest(reason: string): Promise<FriendRequestSubmitResult> {
-    if (status !== 'NONE') return { ok: false, message: '好友申请状态已更新，请刷新后重试' }
+  const followed = status === 'FOLLOWED'
+
+  async function follow() {
+    if (isSubmitting) return
     setError('')
+    setIsSubmitting(true)
     try {
       const response = await fetch('/api/friends/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid, message: reason }),
+        body: JSON.stringify({ uid, message: '' }),
       })
       const data = await response.json().catch(() => ({}))
-
       if (!response.ok) {
-        if (response.status === 409 && data.status) {
-          conflictStatusRef.current = data.status === 'FRIEND' ? 'FRIEND' : data.status === 'INCOMING_PENDING' ? 'RECEIVED' : 'PENDING'
-        }
-        const message = typeof data.message === 'string' ? data.message : '发送失败，请稍后重试'
+        if (response.status === 409 && data.status === 'FRIEND') applyStatus('FRIEND')
+        const message = typeof data.message === 'string' ? data.message : '关注失败，请稍后重试'
         setError(message)
-        return { ok: false, message, code: typeof data.code === 'string' ? data.code : undefined }
+        return
       }
-
-      applyStatus('PENDING')
+      applyStatus(data.status === 'FRIEND' ? 'FRIEND' : 'FOLLOWED')
       window.dispatchEvent(new Event('friend-dock:refresh'))
       window.dispatchEvent(new Event('unread-summary:refresh'))
       router.refresh()
-      return { ok: true }
-    } catch (requestError) {
-      const message = requestError instanceof Error ? requestError.message : '发送失败，请稍后重试'
-      setError(message)
-      return { ok: false, message }
+    } catch (followError) {
+      setError(followError instanceof Error ? followError.message : '关注失败，请稍后重试')
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
-  const label =
-    status === 'PENDING'
-        ? '已发送申请'
-        : status === 'RECEIVED'
-          ? '对方已申请你'
-          : '添加好友'
+  const label = followed ? '已关注' : status === 'RECEIVED' ? '回关' : '关注'
 
   return (
-    <>
-      <div>
-        <button
-          type="button"
-          onClick={() => {
-            conflictStatusRef.current = null
-            setReasonDialogOpen(true)
-          }}
-          disabled={status !== 'NONE'}
-          className={buttonClassName ?? `rounded-full px-4 py-2 text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-70 ${
-              status === 'NONE'
-                ? 'border border-sky-100 bg-brand-950 text-white shadow-sm hover:bg-brand-800'
-                : 'border border-sky-100 bg-sky-50 text-brand-700 shadow-sm'
-            }`}
-        >
-          {label}
-        </button>
-        {error ? <p className="mt-2 text-xs font-bold text-red-600">{error}</p> : null}
-      </div>
-      <FriendRequestReasonDialog
-        open={reasonDialogOpen}
-        targetName={targetName}
-        onClose={() => {
-          setReasonDialogOpen(false)
-          const nextStatus = conflictStatusRef.current
-          conflictStatusRef.current = null
-          if (nextStatus) {
-            setStatus(nextStatus)
-            onStatusChange?.(nextStatus)
-          } else if (status !== 'NONE') onStatusChange?.(status)
-        }}
-        onSubmit={sendRequest}
-      />
-    </>
+    <div>
+      <button
+        type="button"
+        onClick={() => void follow()}
+        disabled={followed || isSubmitting}
+        className={buttonClassName ?? `rounded-full px-4 py-2 text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-70 ${
+          followed || status === 'RECEIVED'
+            ? 'border border-sky-100 bg-sky-50 text-brand-700 shadow-sm'
+            : 'border border-sky-100 bg-brand-950 text-white shadow-sm hover:bg-brand-800'
+        }`}
+      >
+        {isSubmitting ? '处理中…' : label}
+      </button>
+      {error ? <p className="mt-2 text-xs font-bold text-red-600">{error}</p> : null}
+    </div>
   )
 }
 

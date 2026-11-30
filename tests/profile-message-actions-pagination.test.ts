@@ -11,24 +11,31 @@ const profilePage = read('app/user/[uid]/page.tsx')
 const moduleRoute = read('app/api/users/[userId]/public-modules/route.ts')
 const styles = read('app/globals.css')
 
-test('公开个人主页发帖记录使用每页 5 条并正确计算总页数', () => {
-  assert.equal(PROFILE_POST_PAGE_SIZE, 5)
+test('公开个人主页发帖记录使用每页 18 条并正确计算总页数', () => {
+  assert.equal(PROFILE_POST_PAGE_SIZE, 18)
   assert.deepEqual(getProfileRecordPagination(4, 1, PROFILE_POST_PAGE_SIZE), {
     page: 1,
-    pageSize: 5,
+    pageSize: 18,
     total: 4,
     totalPages: 1,
     hasMore: false,
   })
   assert.deepEqual(getProfileRecordPagination(6, 1, PROFILE_POST_PAGE_SIZE), {
     page: 1,
-    pageSize: 5,
+    pageSize: 18,
     total: 6,
+    totalPages: 1,
+    hasMore: false,
+  })
+  assert.deepEqual(getProfileRecordPagination(20, 1, PROFILE_POST_PAGE_SIZE), {
+    page: 1,
+    pageSize: 18,
+    total: 20,
     totalPages: 2,
     hasMore: true,
   })
-  assert.equal(getProfileRecordPagination(30, 2, PROFILE_POST_PAGE_SIZE).pageSize, 5)
-  assert.equal(getProfileRecordPagination(30, 2, PROFILE_POST_PAGE_SIZE).totalPages, 6)
+  assert.equal(getProfileRecordPagination(30, 2, PROFILE_POST_PAGE_SIZE).pageSize, 18)
+  assert.equal(getProfileRecordPagination(30, 2, PROFILE_POST_PAGE_SIZE).totalPages, 2)
 })
 
 test('发帖分页在服务端 count/findMany 共用 where，且只查询当前页', () => {
@@ -49,20 +56,22 @@ test('个人主页使用 postsPage 保留帖子详情返回页码，不重置留
   assert.match(modules, /postDetailHref\(post\.id, postReturnTo\)/)
 })
 
-test('其他用户主页顶部把去留言/关注放左侧，删除好友单独放右侧', () => {
-  assert.match(actions, /profile-actions-groups[\s\S]*profile-actions-main[\s\S]*去留言[\s\S]*FriendFollowButton/)
-  assert.match(actions, /profile-actions-main[\s\S]*profile-actions-danger[\s\S]*删除好友/)
+test('其他用户主页顶部把去留言/关注放左侧，取消关注单独放右侧', () => {
+  assert.match(actions, /profile-actions-groups[\s\S]*profile-actions-main[\s\S]*去留言/)
+  // 双向关注：左侧是关注/回关/互相关注，右下是取消关注。
+  assert.match(actions, /profile-actions-main[\s\S]*profile-actions-danger[\s\S]*取消关注/)
   assert.match(actions, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/)
   assert.match(actions, /aria-controls="profile-wall"/)
   assert.doesNotMatch(surface, /<Link href=\{wallHref\}[^>]*>去留言<\/Link>/)
-  assert.match(surface, /id="profile-wall" className="min-w-0 scroll-mt-24"/)
+  // V2 后留言墙锚点移到 ProfileExperience 的板块上，供好友操作条与外部链接定位。
+  assert.match(read('components/profile/ProfileExperience.tsx'), /id="profile-wall" className="profile-v2-panel min-w-0 scroll-mt-24"/)
   assert.match(styles, /profile-actions-row > \.profile-actions-groups \{ flex:1 1 auto; min-width:0; \}/)
   assert.match(actions, /messageActionClass = '[^']*whitespace-nowrap/)
   assert.match(actions, /destructiveActionClass = '[^']*whitespace-nowrap/)
 })
 
-test('好友删除确认与关注组件仍沿用原有调用链', () => {
-  assert.match(actions, /fetch\(`\/api\/friends\/\$\{encodeURIComponent\(targetUserId\)\}`, \{[\s\S]*method: 'DELETE'/)
-  assert.match(actions, /<FriendFollowButton[\s\S]*onChanged=\{setIsFollowed\}/)
-  assert.match(actions, /<ConfirmDialog[\s\S]*title="确定删除该好友吗？"/)
+test('取消关注确认与关注接口沿用统一调用链', () => {
+  assert.match(actions, /method: 'DELETE'/)
+  assert.match(actions, /\/follow`, \{/)
+  assert.match(actions, /<ConfirmDialog[\s\S]*title="确定取消关注吗？"/)
 })

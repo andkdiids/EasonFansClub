@@ -113,6 +113,7 @@ test('interactive badge details keep an accessible rounded focus outline while p
   const component = read('components/UserDisplayName.tsx')
   const profileSummary = read('components/ProfileSummary.tsx')
   const profileSurface = read('components/ProfilePageSurface.tsx')
+  const experience = read('components/profile/ProfileExperience.tsx')
   const css = read('app/globals.css')
   assert.match(css, /\.user-display-badge-interactive:focus-visible \{[^}]*outline:2px solid/)
   assert.match(css, /\.user-display-badge-interactive:focus-visible \{[^}]*border-radius:999px/)
@@ -120,7 +121,7 @@ test('interactive badge details keep an accessible rounded focus outline while p
   assert.match(component, /badgeInteraction\?: 'interactive' \| 'static'/)
   assert.match(component, /user-display-badge-static/)
   assert.match(profileSummary, /badgeInteraction\?: 'interactive' \| 'static'/)
-  assert.match(profileSurface, /badgeInteraction=\{isSelf \? 'static' : 'interactive'\}/)
+  assert.match(experience, /badgeInteraction=\{isSelf \? 'static' : 'interactive'\}/)
   assert.match(css, /\.user-display-badge-static \{[^}]*cursor:default/)
 })
 

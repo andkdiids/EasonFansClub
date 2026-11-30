@@ -12,16 +12,15 @@ const friendDock = read('components/FriendDock.tsx')
 const schema = read('prisma/schema.prisma')
 const pinMigration = read('prisma/migrations/20260908140000_add_conversation_participant_pinned_at/migration.sql')
 
-test('接受好友申请会在同一事务复用会话并把申请理由写入正常私信', () => {
-  assert.match(friendService, /async function ensureFriendRequestConversation\(/)
+test('同意申请（兼容层）= 回关：会话复用与系统消息由 followUser 事务负责', () => {
+  assert.match(friendService, /async function ensureFriendConversation\(/)
   assert.match(friendService, /tx\.conversation\.upsert\([\s\S]*where: \{ pairKey \}/)
   assert.match(friendService, /tx\.conversationParticipant\.upsert\([\s\S]*isDeleted: false/)
   assert.match(friendService, /tx\.directMessage\.upsert\([\s\S]*senderId_clientMessageId/)
-  assert.match(friendService, /clientMessageId = friendRequestGreetingClientMessageId\(input\.requestId\)/)
-  assert.match(friendService, /senderId: input\.senderId/)
-  assert.match(friendService, /reason: friendRequest\.message/)
-  assert.match(friendService, /if \(!content\) return \{ conversationId: conversation\.id, greetingMessageId: null/)
-  assert.match(friendService, /ensureFriendRequestConversation\(tx, \{[\s\S]*requestId,[\s\S]*senderId: friendRequest\.senderId,[\s\S]*receiverId: friendRequest\.receiverId/)
+  assert.match(friendService, /writeMutualFollowSystemMessage\(tx, conversation\.id, userAId, userBId, friendshipId\)/)
+  assert.match(friendService, /你们已经互相关注，成为好友啦！/)
+  // accept 路径调用 followUser（互关时自动建好友）。
+  assert.match(friendService, /await followUser\(\{ id: userId, nickname: '' \}, request\.senderId\)/)
 })
 
 test('私信列表按当前用户的置顶状态优先，再按最新消息排序', () => {

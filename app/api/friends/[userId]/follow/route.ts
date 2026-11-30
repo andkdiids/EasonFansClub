@@ -1,49 +1,28 @@
 import { NextResponse } from 'next/server'
 import { requireUser } from '@/lib/security'
-import { activeUserWhere, normalizeFriendPair } from '@/lib/friends'
-import { invalidateCheckInMessagesCache } from '@/lib/checkin-messages'
-import { prisma } from '@/lib/prisma'
+import { followUser, unfollowUser } from '@/lib/friends'
 
 type RouteContext = { params: Promise<{ userId: string }> }
 
+/**
+ * 双向关注好友机制：关注不再要求已是好友，也无需对方审核。
+ * 对方已关注自己时自动建立好友关系（派生 Friendship + 系统消息 + 通知）。
+ */
 export async function POST(_request: Request, context: RouteContext) {
   const guard = await requireUser()
   if (!guard.user) return guard.response
   const viewer = guard.user
 
   const { userId } = await context.params
-  if (!userId || userId === viewer.id) {
-    return NextResponse.json({ ok: false, message: '不能关注自己' }, { status: 400 })
+  if (!userId) {
+    return NextResponse.json({ ok: false, message: '用户不存在或不可用' }, { status: 400 })
   }
 
-  const target = await prisma.user.findFirst({
-    where: { id: userId, ...activeUserWhere },
-    select: { id: true },
+  const result = await followUser({ id: viewer.id, nickname: viewer.nickname }, userId)
+  return NextResponse.json(result.body, {
+    status: result.status,
+    headers: { 'Cache-Control': 'private, no-store, max-age=0' },
   })
-  if (!target) return NextResponse.json({ ok: false, message: '用户不存在或不可用' }, { status: 404 })
-
-  const [userAId, userBId] = normalizeFriendPair(viewer.id, target.id)
-  const followed = await prisma.$transaction(async (tx) => {
-    const friendship = await tx.friendship.findUnique({
-      where: { userAId_userBId: { userAId, userBId } },
-      select: { id: true },
-    })
-    if (!friendship) return false
-
-    await tx.friendFollow.upsert({
-      where: { followerId_followedId: { followerId: viewer.id, followedId: target.id } },
-      update: {},
-      create: { followerId: viewer.id, followedId: target.id },
-    })
-    return true
-  })
-
-  if (!followed) {
-    return NextResponse.json({ ok: false, message: '只有已经是好友的用户才能关注' }, { status: 403 })
-  }
-
-  invalidateCheckInMessagesCache()
-  return NextResponse.json({ ok: true, followed: true }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
@@ -52,11 +31,13 @@ export async function DELETE(_request: Request, context: RouteContext) {
   const viewer = guard.user
 
   const { userId } = await context.params
-  if (!userId || userId === viewer.id) {
-    return NextResponse.json({ ok: false, message: '不能取消关注自己' }, { status: 400 })
+  if (!userId) {
+    return NextResponse.json({ ok: false, message: '用户不存在或不可用' }, { status: 400 })
   }
 
-  await prisma.friendFollow.deleteMany({ where: { followerId: viewer.id, followedId: userId } })
-  invalidateCheckInMessagesCache()
-  return NextResponse.json({ ok: true, followed: false }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  const result = await unfollowUser(viewer.id, userId)
+  return NextResponse.json(result.body, {
+    status: result.status,
+    headers: { 'Cache-Control': 'private, no-store, max-age=0' },
+  })
 }

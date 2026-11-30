@@ -1,0 +1,30 @@
+[
+  {
+    "scheme": "light",
+    "theme": "day",
+    "tabColor": "rgb(17, 24, 39)",
+    "pageBackground": "rgb(244, 246, 249)",
+    "tabContrast": 16.39
+  },
+  {
+    "scheme": "light",
+    "theme": "midnight",
+    "tabColor": "rgb(245, 247, 250)",
+    "pageBackground": "rgb(8, 11, 16)",
+    "tabContrast": 18.36
+  },
+  {
+    "scheme": "dark",
+    "theme": "day",
+    "tabColor": "rgb(17, 24, 39)",
+    "pageBackground": "rgb(244, 246, 249)",
+    "tabContrast": 16.39
+  },
+  {
+    "scheme": "dark",
+    "theme": "midnight",
+    "tabColor": "rgb(245, 247, 250)",
+    "pageBackground": "rgb(8, 11, 16)",
+    "tabContrast": 18.36
+  }
+]

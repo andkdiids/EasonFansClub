@@ -9,6 +9,7 @@ import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { createNotification } from '@/lib/notification-write'
 import { validateFriendRequestReason } from '@/lib/friend-request-validation'
 import { completeTask } from '@/lib/growth-tasks/service'
+import { invalidateCheckInMessagesCache } from '@/lib/checkin-messages'
 
 export const activeUserWhere = {
   status: 'ACTIVE' as const,
@@ -18,12 +19,6 @@ export const activeUserWhere = {
 
 export function normalizeFriendPair(userId: string, otherUserId: string) {
   return [userId, otherUserId].sort() as [string, string]
-}
-
-const FRIEND_REQUEST_GREETING_PREFIX = 'friend-request:'
-
-function friendRequestGreetingClientMessageId(requestId: string) {
-  return `${FRIEND_REQUEST_GREETING_PREFIX}${requestId}`
 }
 
 /**
@@ -80,51 +75,6 @@ export async function ensureFriendConversation(
   return conversation
 }
 
-async function ensureFriendRequestConversation(
-  tx: Prisma.TransactionClient,
-  input: { requestId: string; senderId: string; receiverId: string; reason: string | null },
-) {
-  const conversation = await ensureFriendConversation(tx, input.senderId, input.receiverId)
-
-  const content = typeof input.reason === 'string' ? input.reason.trim() : ''
-  if (!content) return { conversationId: conversation.id, greetingMessageId: null as string | null }
-
-  const clientMessageId = friendRequestGreetingClientMessageId(input.requestId)
-  // The composite unique key makes retries and concurrent accept handlers
-  // converge on one normal message instead of racing a find-then-create.
-  const greeting = await tx.directMessage.upsert({
-    where: { senderId_clientMessageId: { senderId: input.senderId, clientMessageId } },
-    update: {},
-    create: {
-      conversationId: conversation.id,
-      senderId: input.senderId,
-      type: 'TEXT',
-      content,
-      clientMessageId,
-    },
-    select: { id: true, createdAt: true },
-  })
-  await tx.conversation.updateMany({
-    where: {
-      id: conversation.id,
-      OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: greeting.createdAt } }],
-    },
-    data: { lastMessageAt: greeting.createdAt },
-  })
-  // The applicant is the real sender. Mark only that participant as having
-  // read their own greeting so the receiver gets the normal incoming-message
-  // unread state without showing a self-sent red dot to the applicant.
-  await tx.conversationParticipant.updateMany({
-    where: {
-      conversationId: conversation.id,
-      userId: input.senderId,
-      OR: [{ lastReadAt: null }, { lastReadAt: { lt: greeting.createdAt } }],
-    },
-    data: { lastReadAt: greeting.createdAt, isDeleted: false },
-  })
-  return { conversationId: conversation.id, greetingMessageId: greeting.id }
-}
-
 export async function getFriendIds(userId: string) {
   const friendships = await prisma.friendship.findMany({
     where: {
@@ -174,27 +124,274 @@ export const friendUserSelect = {
   },
 }
 
+
+/**
+ * ── 双向关注好友机制（V2） ─────────────────────────────────────────────
+ *
+ * 关系模型：FriendFollow 是唯一的用户主动关系；Friendship 变成「互相关注」
+ * 的派生物，由 followUser / unfollowUser 在事务内维护。所有依赖好友身份的
+ * 既有功能（私聊、通讯录、顺大师指定好友、成长任务、年度报告、生日提醒、
+ * Android App 接口）继续读取 Friendship，语义自动正确，无需改判定逻辑。
+ *
+ * A 关注 B：仅写一条 FriendFollow（B 无需审核）。B 已关注 A 时：
+ * - 尝试创建 Friendship（唯一约束兜住并发，只有真正建链的事务发系统消息）；
+ * - 复用/创建双方私聊会话，写入一条 SYSTEM 消息（clientMessageId 幂等）；
+ * - 首个好友任务沿用 completeTask（任务系统自带去重）。
+ * 取消关注：删除自己的关注；若存在派生好友关系则一并删除并同步解除双方
+ * 通讯录成员关系；会话与历史消息一律保留。
+ */
+
+const MUTUAL_FOLLOW_MESSAGE_PREFIX = 'mutual-follow:'
+const MUTUAL_FOLLOW_MESSAGE =
+  '你们已经互相关注，成为好友啦！从一句问候开始，聊聊属于你们的Eason故事吧！'
+/** 反复关注/取关的轰炸保护：10 分钟内已提示过则不再生成新系统消息。 */
+const MUTUAL_FOLLOW_MESSAGE_COOLDOWN_MS = 10 * 60 * 1000
+
+export type FollowRelation = 'MUTUAL' | 'FOLLOWING'
+
+export function mutualFollowMessageClientMessageId(userAId: string, userBId: string, friendshipId: string) {
+  return `${MUTUAL_FOLLOW_MESSAGE_PREFIX}${userAId}:${userBId}:${friendshipId}`
+}
+
+async function writeMutualFollowSystemMessage(
+  tx: Prisma.TransactionClient,
+  conversationId: string,
+  userAId: string,
+  userBId: string,
+  friendshipId: string,
+) {
+  const clientMessageId = mutualFollowMessageClientMessageId(userAId, userBId, friendshipId)
+  const recent = await tx.directMessage.findFirst({
+    where: {
+      conversationId,
+      type: 'SYSTEM',
+      clientMessageId: { startsWith: `${MUTUAL_FOLLOW_MESSAGE_PREFIX}${userAId}:${userBId}:` },
+      createdAt: { gt: new Date(Date.now() - MUTUAL_FOLLOW_MESSAGE_COOLDOWN_MS) },
+    },
+    select: { id: true },
+  })
+  // 冷却期内的重复提示直接跳过；历史消息永不删除。
+  if (recent) return null
+  const message = await tx.directMessage.upsert({
+    where: { senderId_clientMessageId: { senderId: userAId, clientMessageId } },
+    update: {},
+    create: {
+      conversationId,
+      senderId: userAId,
+      type: 'SYSTEM',
+      content: MUTUAL_FOLLOW_MESSAGE,
+      clientMessageId,
+    },
+    select: { id: true, createdAt: true },
+  })
+  await tx.conversation.updateMany({
+    where: {
+      id: conversationId,
+      OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: message.createdAt } }],
+    },
+    data: { lastMessageAt: message.createdAt },
+  })
+  return message.id
+}
+
+export type FollowUserResult = {
+  relation: FollowRelation
+  /** 本次操作是否新建了好友关系（用于发通知，迁移/重试不重复触发）。 */
+  friendshipCreated: boolean
+}
+
+/**
+ * 关注 targetId：无需对方审核。对方已关注自己时自动建立好友关系。
+ * 返回 friendCreated=true 的事务是唯一发系统消息与通知的一方。
+ */
+export async function followUser(
+  currentUser: { id: string; nickname: string },
+  targetId: string,
+): Promise<{ status: 200 | 400 | 403 | 404; body: Record<string, unknown> }> {
+  if (targetId === currentUser.id) {
+    return { status: 400, body: { ok: false, message: '不能关注自己' } }
+  }
+  const target = await prisma.user.findFirst({
+    where: { id: targetId, ...activeUserWhere },
+    select: { id: true, nickname: true },
+  })
+  if (!target) return { status: 404, body: { ok: false, message: '用户不存在或不可用' } }
+
+  const block = await prisma.block.findFirst({
+    where: {
+      OR: [
+        { blockerId: currentUser.id, blockedId: targetId },
+        { blockerId: targetId, blockedId: currentUser.id },
+      ],
+    },
+    select: { id: true },
+  })
+  if (block) return { status: 403, body: { ok: false, message: '无法关注该用户' } }
+
+  const [userAId, userBId] = normalizeFriendPair(currentUser.id, targetId)
+  const outcome = await prisma.$transaction(async (tx) => {
+    await tx.friendFollow.upsert({
+      where: { followerId_followedId: { followerId: currentUser.id, followedId: targetId } },
+      update: {},
+      create: { followerId: currentUser.id, followedId: targetId },
+    })
+
+    const reverse = await tx.friendFollow.findUnique({
+      where: { followerId_followedId: { followerId: targetId, followedId: currentUser.id } },
+      select: { id: true },
+    })
+    if (!reverse) return { relation: 'FOLLOWING' as FollowRelation, friendshipCreated: false, conversationId: null }
+
+    // 互相关注：建立派生好友关系。唯一约束兜住并发——只有真正 create 成功的
+    // 事务才负责会话、系统消息与通知（重复点击/网络重试不会重复生成）。
+    let friendshipId: string
+    let created = false
+    try {
+      const friendship = await tx.friendship.create({ data: { userAId, userBId }, select: { id: true } })
+      friendshipId = friendship.id
+      created = true
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
+      const existing = await tx.friendship.findUnique({
+        where: { userAId_userBId: { userAId, userBId } },
+        select: { id: true },
+      })
+      if (!existing) throw error
+      friendshipId = existing.id
+    }
+
+    let conversationId: string | null = null
+    if (created) {
+      const conversation = await ensureFriendConversation(tx, currentUser.id, targetId)
+      conversationId = conversation.id
+      await writeMutualFollowSystemMessage(tx, conversation.id, userAId, userBId, friendshipId)
+      await completeTask(tx, { userId: currentUser.id, taskCode: 'FIRST_FRIEND', periodKey: 'ALL', sourceEventId: friendshipId })
+      await completeTask(tx, { userId: targetId, taskCode: 'FIRST_FRIEND', periodKey: 'ALL', sourceEventId: friendshipId })
+    }
+    return { relation: 'MUTUAL' as FollowRelation, friendshipCreated: created, conversationId }
+  }, { timeout: 15_000, maxWait: 5_000 })
+
+  invalidateCheckInMessagesCache()
+
+  if (outcome.friendshipCreated) {
+    await safeNotificationWrite(
+      () => createNotification({
+        data: {
+          recipientId: targetId,
+          actorId: currentUser.id,
+          type: 'FOLLOW',
+          title: '你们互相关注啦',
+          content: `${currentUser.nickname} 关注了你，你们已成为好友`,
+          link: '/friends#relations',
+        },
+      }),
+      { operation: 'mutual-follow-created', userId: targetId, notificationType: 'FOLLOW' },
+    )
+    emitRealtimeMany([currentUser.id, targetId], 'friend-request', {})
+  } else if (outcome.relation === 'FOLLOWING') {
+    await safeNotificationWrite(
+      () => createNotification({
+        data: {
+          recipientId: targetId,
+          actorId: currentUser.id,
+          type: 'FOLLOW',
+          title: '新的关注',
+          content: `${currentUser.nickname} 关注了你`,
+          link: '/friends#relations',
+        },
+      }),
+      { operation: 'follow-created', userId: targetId, notificationType: 'FOLLOW' },
+    )
+    emitRealtimeMany([targetId], 'friend-request', {})
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      relation: outcome.relation,
+      isFriend: outcome.relation === 'MUTUAL',
+      followed: true,
+      friendshipCreated: outcome.friendshipCreated,
+    },
+  }
+}
+
+/**
+ * 取消关注：双向好友关系立即解除；保留对方尚未取消的单向关注；
+ * 同步解除双方通讯录成员关系；会话与历史消息保留。
+ */
+export async function unfollowUser(
+  viewerId: string,
+  targetId: string,
+): Promise<{ status: 200 | 400; body: Record<string, unknown> }> {
+  if (targetId === viewerId) {
+    return { status: 400, body: { ok: false, message: '不能取消关注自己' } }
+  }
+  const wasFriend = await prisma.$transaction(async (tx) => {
+    const [userAId, userBId] = normalizeFriendPair(viewerId, targetId)
+    const friendship = await tx.friendship.deleteMany({ where: { userAId, userBId } })
+    await tx.friendGroupMember.deleteMany({
+      where: {
+        OR: [
+          { ownerId: viewerId, friendId: targetId },
+          { ownerId: targetId, friendId: viewerId },
+        ],
+      },
+    })
+    await tx.friendFollow.deleteMany({ where: { followerId: viewerId, followedId: targetId } })
+    return friendship.count > 0
+  }, { timeout: 15_000, maxWait: 5_000 })
+
+  invalidateCheckInMessagesCache()
+  if (wasFriend) {
+    emitRealtimeMany([viewerId, targetId], 'friend-request', {})
+  }
+  return { status: 200, body: { ok: true, followed: false, isFriend: false, unfollowed: true } }
+}
+
+/** 查询两人之间的展示关系（供主页按钮与列表使用）。 */
+export type PairRelation = 'SELF' | 'NONE' | 'FOLLOWING' | 'FOLLOW_BACK' | 'MUTUAL'
+
+export async function getPairRelation(viewerId: string | null | undefined, targetId: string): Promise<PairRelation> {
+  if (!viewerId) return 'NONE'
+  if (viewerId === targetId) return 'SELF'
+  const [viewerFollows, targetFollows] = await Promise.all([
+    prisma.friendFollow.findUnique({
+      where: { followerId_followedId: { followerId: viewerId, followedId: targetId } },
+      select: { id: true },
+    }),
+    prisma.friendFollow.findUnique({
+      where: { followerId_followedId: { followerId: targetId, followedId: viewerId } },
+      select: { id: true },
+    }),
+  ])
+  if (viewerFollows && targetFollows) return 'MUTUAL'
+  if (viewerFollows) return 'FOLLOWING'
+  if (targetFollows) return 'FOLLOW_BACK'
+  return 'NONE'
+}
+
 export async function createFriendRequest(
   currentUser: { id: string; nickname: string },
   receiverUid: number,
   message: string,
 ) {
-  const reason = validateFriendRequestReason(message)
-  if (!reason.ok) return { status: 400 as const, body: { ok: false, code: reason.code, message: reason.message } }
-
+  // 双向关注兼容层：旧版 App 仍会调用该接口。新版语义 = 直接关注（无需审核）。
+  // message 仅保留签名兼容，不再作为申请理由写库。
+  void message
   const receiver = await prisma.user.findFirst({
     where: { uid: receiverUid, ...activeUserWhere },
     select: { id: true, uid: true, nickname: true, Profile: true },
   })
-
-  if (!receiver) return { status: 404 as const, body: { message: '用户不存在' } }
-  if (receiver.id === currentUser.id) return { status: 400 as const, body: { message: '不能添加自己' } }
+  if (!receiver) return { status: 404 as const, body: { ok: false, message: '用户不存在' } }
+  if (receiver.id === currentUser.id) return { status: 400 as const, body: { ok: false, message: '不能添加自己' } }
 
   const [userAId, userBId] = normalizeFriendPair(currentUser.id, receiver.id)
   const friendship = await prisma.friendship.findUnique({
     where: { userAId_userBId: { userAId, userBId } },
   })
-  if (friendship) return { status: 409 as const, body: { message: '你们已经是好友', status: 'FRIEND' } }
+  if (friendship) return { status: 409 as const, body: { ok: false, message: '你们已经是好友', status: 'FRIEND' } }
 
   const block = await prisma.block.findFirst({
     where: {
@@ -205,185 +402,81 @@ export async function createFriendRequest(
     },
     select: { id: true },
   })
-  if (block) return { status: 403 as const, body: { code: 'FRIEND_REQUEST_BLOCKED', message: '无法向该用户发送好友申请' } }
+  if (block) return { status: 403 as const, body: { ok: false, code: 'FRIEND_REQUEST_BLOCKED', message: '无法关注该用户' } }
 
-  const existing = await prisma.friendRequest.findFirst({
-    where: {
-      status: 'PENDING',
-      OR: [
-        { senderId: currentUser.id, receiverId: receiver.id },
-        { senderId: receiver.id, receiverId: currentUser.id },
-      ],
-    },
-    include: {
-      User_FriendRequest_senderIdToUser: { select: friendUserSelect },
-      User_FriendRequest_receiverIdToUser: { select: friendUserSelect },
-    },
+  const existingFollow = await prisma.friendFollow.findUnique({
+    where: { followerId_followedId: { followerId: currentUser.id, followedId: receiver.id } },
+    select: { id: true },
   })
-  if (existing) {
-    const incoming = existing.receiverId === currentUser.id
-    return {
-      status: 409 as const,
-      body: {
-        message: incoming ? '对方已向你发送好友申请' : '好友申请已发送，请等待对方处理',
-        status: incoming ? 'INCOMING_PENDING' : 'OUTGOING_PENDING',
-        request: existing,
-      },
-    }
+  if (existingFollow) {
+    return { status: 200 as const, body: { ok: true, message: '已关注对方', status: 'FOLLOWED', request: null } }
   }
 
-  let friendRequest
-  try {
-    friendRequest = await prisma.$transaction(async (tx) => {
-      const request = await tx.friendRequest.create({
-        data: {
-          senderId: currentUser.id,
-          receiverId: receiver.id,
-          status: 'PENDING',
-          message: reason.reason,
-        },
-        include: {
-          User_FriendRequest_senderIdToUser: { select: friendUserSelect },
-          User_FriendRequest_receiverIdToUser: { select: friendUserSelect },
-        },
-      })
-
-      return request
-    }, { timeout: 15_000, maxWait: 5_000 })
-  } catch (error) {
-    // The composite unique key is the final race-safe guard when two tabs
-    // submit the same pair at the same time. Return the same idempotent state
-    // as the normal pending-request check instead of leaking a 500.
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
-    const concurrent = await prisma.friendRequest.findFirst({
-      where: { senderId: currentUser.id, receiverId: receiver.id, status: 'PENDING' },
-      include: {
-        User_FriendRequest_senderIdToUser: { select: friendUserSelect },
-        User_FriendRequest_receiverIdToUser: { select: friendUserSelect },
-      },
-    })
-    if (!concurrent) throw error
-    return {
-      status: 409 as const,
-      body: { message: '好友申请已发送，请等待对方处理', status: 'OUTGOING_PENDING', request: concurrent },
-    }
+  const result = await followUser(currentUser, receiver.id)
+  if (result.status !== 200) return { status: result.status as 400 | 403 | 404, body: result.body }
+  return {
+    status: 201 as const,
+    body: {
+      ok: true,
+      message: '已关注对方，对方回关后你们将成为好友',
+      status: result.body.relation === 'MUTUAL' ? 'FRIEND' : 'FOLLOWED',
+      request: null,
+    },
   }
-
-  await safeNotificationWrite(
-    () => createNotification({
-      data: {
-        recipientId: receiver.id,
-        actorId: currentUser.id,
-        type: 'FRIEND_REQUEST',
-        title: '好友申请',
-        content: `${currentUser.nickname} 向你发送了好友申请`,
-        link: '/friends#received-requests',
-        key: getFriendRequestNotificationKey(friendRequest.id),
-      },
-    }),
-    { operation: 'friend-request-created', userId: receiver.id, notificationType: 'FRIEND_REQUEST' },
-  )
-
-  emitRealtimeMany([currentUser.id, receiver.id], 'friend-request', { requestId: friendRequest.id })
-
-  return { status: 201 as const, body: { message: '好友申请已发送', status: 'OUTGOING_PENDING', request: friendRequest } }
 }
 
 export async function decideFriendRequest(userId: string, requestId: string, action: 'accept' | 'reject') {
-  const result = await prisma.$transaction(async (tx) => {
-    const friendRequest = await tx.friendRequest.findFirst({
-      where: {
-        id: requestId,
-        receiverId: userId,
-        status: 'PENDING',
-        User_FriendRequest_senderIdToUser: activeUserWhere,
-      },
-      include: { User_FriendRequest_senderIdToUser: { select: { nickname: true } } },
-    })
-    if (!friendRequest) return null
+  // 双向关注兼容层：旧版 App 的「同意/拒绝」按钮。
+  // accept = 回关（若对方尚未关注我则建立单向关注；互相关注时自动成为好友）；
+  // reject = 仅把历史申请标记为 REJECTED，不产生任何关系变化。
+  const request = await prisma.friendRequest.findFirst({
+    where: {
+      id: requestId,
+      receiverId: userId,
+      status: 'PENDING',
+      User_FriendRequest_senderIdToUser: activeUserWhere,
+    },
+    select: { id: true, senderId: true, receiverId: true, createdAt: true },
+  })
+  if (!request) return { status: 404 as const, body: { message: '好友申请不存在或已处理' }, badgeEvaluationUserIds: [] as string[] }
 
-    const updated = await tx.friendRequest.update({
-      where: { id: requestId },
-      data: { status: action === 'accept' ? 'ACCEPTED' : 'REJECTED' },
-    })
-    if (action === 'accept') {
-      const [userAId, userBId] = normalizeFriendPair(friendRequest.senderId, friendRequest.receiverId)
-      const friendship = await tx.friendship.upsert({
-        where: { userAId_userBId: { userAId, userBId } },
-        update: {},
-        create: { userAId, userBId },
-        select: { id: true },
-      })
-      await ensureFriendRequestConversation(tx, {
-        requestId,
-        senderId: friendRequest.senderId,
-        receiverId: friendRequest.receiverId,
-        reason: friendRequest.message,
-      })
-      await completeTask(tx, { userId: friendRequest.senderId, taskCode: 'FIRST_FRIEND', periodKey: 'ALL', sourceEventId: friendship.id })
-      await completeTask(tx, { userId: friendRequest.receiverId, taskCode: 'FIRST_FRIEND', periodKey: 'ALL', sourceEventId: friendship.id })
-    }
+  await prisma.friendRequest.update({
+    where: { id: requestId },
+    data: { status: action === 'accept' ? 'ACCEPTED' : 'REJECTED' },
+  })
 
-    return {
-      request: updated,
-      senderId: friendRequest.senderId,
-      receiverId: friendRequest.receiverId,
-      requestCreatedAt: friendRequest.createdAt,
-    }
-  }, { timeout: 15_000, maxWait: 5_000 })
-
-  if (!result) return { status: 404 as const, body: { message: '好友申请不存在或已处理' }, badgeEvaluationUserIds: [] as string[] }
-  await safeNotificationWrite(async () => {
-    const exactNotification = await prisma.notification.findFirst({
-      where: {
-        recipientId: userId,
-        type: 'FRIEND_REQUEST',
-        key: getFriendRequestNotificationKey(requestId),
-        readAt: null,
-      },
-      select: { id: true },
+  const unread = await prisma.notification.findFirst({
+    where: {
+      recipientId: userId,
+      type: 'FRIEND_REQUEST',
+      key: getFriendRequestNotificationKey(requestId),
+      readAt: null,
+    },
+    select: { id: true },
+  })
+  if (unread) {
+    await prisma.notification.update({
+      where: { id: unread.id },
+      data: { isRead: true, readAt: new Date() },
     })
-    const legacyNotification = exactNotification ? null : await prisma.notification.findFirst({
-      where: {
-        recipientId: userId,
-        actorId: result.senderId,
-        type: 'FRIEND_REQUEST',
-        title: '好友申请',
-        key: null,
-        readAt: null,
-        createdAt: { gte: result.requestCreatedAt },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true },
-    })
-    const requestNotification = exactNotification || legacyNotification
-    if (requestNotification) {
-      await prisma.notification.update({
-        where: { id: requestNotification.id },
-        data: { isRead: true, readAt: new Date() },
-      })
-    }
-  }, { operation: 'friend-request-mark-read', userId, notificationType: 'FRIEND_REQUEST' })
-  if (action === 'accept') {
-    await safeNotificationWrite(
-      () => createNotification({
-        data: {
-          recipientId: result.senderId,
-          actorId: result.receiverId,
-          type: 'FRIEND_REQUEST',
-          title: '好友申请已通过',
-          content: '你的好友申请已通过',
-          link: '/friends#received-requests',
-          key: getFriendRequestAcceptedNotificationKey(requestId),
-        },
-      }),
-      { operation: 'friend-request-accepted', userId: result.senderId, notificationType: 'FRIEND_REQUEST' },
-    )
   }
-  emitRealtimeMany([result.senderId, result.receiverId], 'friend-request', { requestId })
+
+  if (action !== 'accept') {
+    emitRealtimeMany([request.senderId, request.receiverId], 'friend-request', { requestId })
+    return { status: 200 as const, body: { ok: true, request: { id: requestId, status: 'REJECTED' } }, badgeEvaluationUserIds: [] as string[] }
+  }
+
+  const sender = await prisma.user.findFirst({
+    where: { id: request.senderId, ...activeUserWhere },
+    select: { id: true, nickname: true },
+  })
+  if (!sender) return { status: 404 as const, body: { message: '对方账号不可用' }, badgeEvaluationUserIds: [] as string[] }
+
+  const followResult = await followUser({ id: userId, nickname: '' }, request.senderId)
+  if (followResult.status !== 200) return { status: followResult.status as 400 | 403 | 404, body: followResult.body, badgeEvaluationUserIds: [] as string[] }
   return {
     status: 200 as const,
-    body: { request: result.request },
-    badgeEvaluationUserIds: action === 'accept' ? [result.senderId, result.receiverId] : [],
+    body: { ok: true, request: { id: requestId, status: 'ACCEPTED' }, relation: followResult.body.relation },
+    badgeEvaluationUserIds: followResult.body.friendshipCreated ? [request.senderId, request.receiverId] : [],
   }
 }

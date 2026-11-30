@@ -7,7 +7,8 @@ import { publicModerationText } from '@/lib/content-moderation'
 export type ProfileWallVisibility = 'PUBLIC' | 'FRIENDS' | 'CLOSED'
 
 export const PROFILE_RECORD_PAGE_SIZE = 10
-export const PROFILE_POST_PAGE_SIZE = 5
+// 作品网格首批 18 条：足够铺满 390–1280 的首屏视口，后续由无限滚动追加。
+export const PROFILE_POST_PAGE_SIZE = 18
 
 export type ProfileRecordPagination = {
   page: number

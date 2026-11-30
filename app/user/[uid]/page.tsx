@@ -4,7 +4,6 @@ import { FriendRemarkEditor } from '@/components/FriendRemarkEditor'
 import { getCurrentUser } from '@/lib/auth'
 import { getGrowthSummarySafe } from '@/lib/growth'
 import { profileImageUrl } from '@/lib/images'
-import { loadProfileRecentMessagesPage } from '@/lib/profile-page'
 import { normalizeFriendPair } from '@/lib/friends'
 import { prisma } from '@/lib/prisma'
 import { parseUidParam } from '@/lib/uid'
@@ -13,7 +12,7 @@ import { locationFromProfile } from '@/lib/user-location'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getBadgeProfileSummary, getEquippedBadgesForUser } from '@/lib/badge-service'
-import { getProfileRecordPagination } from '@/lib/profile-page'
+import { getProfileConnectionCounts } from '@/lib/profile-connections'
 import { getProfileVisibility } from '@/lib/user-privacy'
 import { getProfileRecordPreferencesSafe } from '@/lib/profile-record-preferences'
 import { getProfileBackgroundLikeSummary } from '@/lib/profile-background-likes'
@@ -73,6 +72,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   const visibility = await getProfileVisibility(user.id, viewer?.id)
   let isFriend = false
   let isFollowed = false
+  let followsViewer = false
   let isBlocked = false
   let pendingRequest: { senderId: string; receiverId: string } | null = null
   let initialRemark: string | null = null
@@ -80,7 +80,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   if (viewer && !isSelf) {
     try {
       const [userAId, userBId] = normalizeFriendPair(viewer.id, user.id)
-      const [friendshipResult, pendingResult, blockResult, followResult] = await Promise.all([
+      const [friendshipResult, pendingResult, blockResult, followResult, followBackResult] = await Promise.all([
         withDbTimeout('Friendship.findUnique publicUser.friendship', prisma.friendship.findUnique({
           where: { userAId_userBId: { userAId, userBId } },
           select: { id: true },
@@ -108,10 +108,15 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
           where: { followerId_followedId: { followerId: viewer.id, followedId: user.id } },
           select: { id: true },
         }), 2500),
+        withDbTimeout('FriendFollow.findUnique publicUser.followBack', prisma.friendFollow.findUnique({
+          where: { followerId_followedId: { followerId: user.id, followedId: viewer.id } },
+          select: { id: true },
+        }), 2500),
       ])
 
       isFriend = Boolean(friendshipResult)
-      isFollowed = Boolean(followResult) && isFriend
+      isFollowed = Boolean(followResult)
+      followsViewer = Boolean(followBackResult)
       pendingRequest = pendingResult
       isBlocked = Boolean(blockResult)
 
@@ -126,6 +131,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
       console.error('[public-user:ssr] relationship-query:failed', error)
       isFriend = false
       isFollowed = false
+      followsViewer = false
       pendingRequest = null
       isBlocked = false
       initialRemark = null
@@ -140,11 +146,9 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   const backgroundDesktopTransform = profileBackgroundTransformFromFields(user.Profile, 'desktop')
   const backgroundMobileTransform = profileBackgroundTransformFromFields(user.Profile, 'mobile')
   const bio = publicModerationText(user.Profile.bio || user.bio || '', user.Profile.bioModerationStatus === 'VIOLATION' || user.bioModerationStatus === 'VIOLATION' ? 'VIOLATION' : 'NORMAL')
-  const [growth, recentMessagesPage, equippedBadges, badgeSummary, publicLiveCount, recordPreferences, backgroundLikeSummary] = await Promise.all([
+  const [growth, connectionCounts, equippedBadges, badgeSummary, publicLiveCount, recordPreferences, backgroundLikeSummary] = await Promise.all([
     getGrowthSummarySafe(user.experience),
-    visibility.isSelf || visibility.settings.showCheckInMessages
-      ? loadProfileRecentMessagesPage(user.id, viewer?.id)
-      : Promise.resolve({ messages: [], pagination: getProfileRecordPagination(0, 1) }),
+    getProfileConnectionCounts(user.id),
     getEquippedBadgesForUser(user.id, viewer?.id),
     visibility.isSelf || visibility.settings.showBadgeHistory ? getBadgeProfileSummary(user.id, viewer?.id) : Promise.resolve(null),
     visibility.isSelf || visibility.settings.showConcertHistory
@@ -195,12 +199,14 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
         isFriend,
         isBlocked,
         isFollowed,
+        followsViewer,
         hasViewer: Boolean(viewer),
         friendStatus,
         initialRemark,
       }}
-      recentMessages={recentMessagesPage.messages}
-      recentMessagesPagination={recentMessagesPage.pagination}
+      followingCount={connectionCounts.following}
+      followersCount={connectionCounts.followers}
+      initialTab={sp.tab === 'wall' ? 'wall' : sp.tab === 'collection' ? 'collection' : undefined}
       initialModule={initialModule}
       initialPage={urlPage}
       initialGroupId={urlGroupId}
