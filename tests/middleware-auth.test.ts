@@ -34,6 +34,36 @@ before(async () => {
   ({ middleware } = await import('../middleware'))
 })
 
+test('mobile live photo upload and status reach route authentication without opening unrelated methods', async () => {
+  const routes: Array<[string, string]> = [
+    ['/api/media/live-photo', 'GET'],
+    ['/api/media/live-photo', 'POST'],
+    ['/api/media/live-photo/asset12345678', 'GET'],
+    ['/api/media/live-photo/asset12345678', 'DELETE'],
+    ['/api/media/live-photo/asset12345678/cancel', 'POST'],
+  ]
+  for (const [path, method] of routes) {
+    assert.equal((await middleware(makeMutationRequest(path, method, { bearer: 'invalid-token' }))).status, 200)
+    assert.equal((await middleware(makeMutationRequest(path, method))).status, 401)
+  }
+  for (const [path, method] of [
+    ['/api/media/live-photo/asset12345678/convert', 'POST'],
+    ['/api/media/live-photo/asset12345678', 'PATCH'],
+    ['/api/media/live-photo', 'DELETE'],
+  ]) assert.equal((await middleware(makeMutationRequest(path, method, { bearer: 'invalid-token' }))).status, 401)
+
+  const { POST } = await import('../app/api/media/live-photo/route')
+  const previousSecret = process.env.MOBILE_ACCESS_TOKEN_SECRET
+  process.env.MOBILE_ACCESS_TOKEN_SECRET = 'test-only-mobile-secret-with-32-characters'
+  try {
+    const invalid = await POST(makeMutationRequest('/api/media/live-photo', 'POST', { bearer: 'invalid-token' }))
+    assert.equal(invalid.status, 401)
+  } finally {
+    if (previousSecret === undefined) delete process.env.MOBILE_ACCESS_TOKEN_SECRET
+    else process.env.MOBILE_ACCESS_TOKEN_SECRET = previousSecret
+  }
+})
+
 async function createToken({
   secret = TEST_SECRET,
   id = 'user-1',

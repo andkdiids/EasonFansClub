@@ -30,9 +30,9 @@ test('transcoding runs as a bounded async task outside the post request', () => 
 })
 
 test('unapproved media stays private and is only served through the guarded route', () => {
-  const service = read('lib/live-photo-service.ts')
-  assert.match(service, /Post\.moderationStatus === 'APPROVED'/, 'public visibility requires approval')
-  assert.match(service, /Post\.publicationStatus === 'PUBLISHED'/, 'public visibility requires publication')
+  const visibility = read('lib/live-photo-access.ts')
+  assert.match(visibility, /Post\.moderationStatus === 'APPROVED'/, 'public visibility requires approval')
+  assert.match(visibility, /Post\.publicationStatus === 'PUBLISHED'/, 'public visibility requires publication')
   const storage = read('lib/live-photo-storage.ts')
   assert.match(storage, /ACL: 'private'/, 'objects must be uploaded as private')
   const delivery = read('lib/live-photo-delivery.ts')

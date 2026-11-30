@@ -337,11 +337,23 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, sender.id)), [])
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, target.id)), [])
 
+    // The earlier gift can randomly award EXTRA_SUSPECT. Reservation expiry
+    // must restore the actual starting inventory regardless of that reward.
+    const beforePending = await prisma.shunItemInventory.findUniqueOrThrow({
+      where: { userId_code: { userId: sender.id, code: 'EXTRA_SUSPECT' } },
+      select: { available: true, pending: true },
+    })
+    assert.ok(beforePending.available >= 1)
     await setShunItemPending(sender.id, 'EXTRA_SUSPECT', randomUUID(), false)
+    const duringPending = await prisma.shunItemInventory.findUniqueOrThrow({
+      where: { userId_code: { userId: sender.id, code: 'EXTRA_SUSPECT' } },
+      select: { available: true, pending: true },
+    })
+    assert.deepEqual(duringPending, { available: beforePending.available - 1, pending: beforePending.pending + 1 })
     await prisma.shunItemPending.update({ where: { userId: sender.id }, data: { day: shunDay(new Date(now.getTime() - 86_400_000)) } })
     const restored = await shunItemBox(sender.id)
     assert.ok(restored.enabled && 'items' in restored)
-    assert.equal(restored.items.find(({ code }) => code === 'EXTRA_SUSPECT')?.available, 1)
+    assert.equal(restored.items.find(({ code }) => code === 'EXTRA_SUSPECT')?.available, beforePending.available)
 
     const trapVictim = await fixture(40)
     await setShunItemPending(sender.id, 'EXTRA_SUSPECT', randomUUID(), false)

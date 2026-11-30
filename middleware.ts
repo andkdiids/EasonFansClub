@@ -158,6 +158,9 @@ function isImmutablePublicPath(pathname: string) {
 
 function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (!/^Bearer\s+/i.test(request.headers.get('authorization') || '')) return false
+  if (pathname === '/api/media/live-photo' && ['GET', 'POST'].includes(request.method)) return true
+  if (/^\/api\/media\/live-photo\/[a-zA-Z0-9_-]{8,64}$/.test(pathname) && ['GET', 'DELETE'].includes(request.method)) return true
+  if (/^\/api\/media\/live-photo\/[a-zA-Z0-9_-]{8,64}\/cancel$/.test(pathname) && request.method === 'POST') return true
   if (request.method === 'GET' && /^\/api\/shun-master\/(?:status|config|records|items|item-history|target-friends)$/.test(pathname)) return true
   if (request.method === 'GET' && /^\/api\/shun-master\/(?:letter|capture-letter)\/[a-z0-9]{1,40}$/.test(pathname)) return true
   if (request.method === 'POST' && /^\/api\/shun-master\/(?:attempt|extra-attempt|gift|pending-item|capture\/[a-z0-9]{1,40}\/(?:start|guess|retry-item|revenge-item))$/.test(pathname)) return true
