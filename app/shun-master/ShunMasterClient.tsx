@@ -97,7 +97,12 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const [clockOffset, setClockOffset] = useState(0)
   const [error, setError] = useState('')
   const [guest, setGuest] = useState(initialGuest)
-  const [busy, setBusy] = useState('')
+  const [busy, setBusyState] = useState('')
+  // 异步回调里直接读 busy state 会拿到旧闭包值（例如 notify 完成后同一帧
+  // 调 startTake，仍看到 busy='notify'），因此以 ref 作为权威的“请求中”标记，
+  // state 只负责渲染。所有 setBusy 调用都经这个包装，二者不会失配。
+  const busyRef = useRef('')
+  const setBusy = useCallback((value: string) => { busyRef.current = value; setBusyState(value) }, [])
   const [loading, setLoading] = useState(false)
   const [recordError, setRecordError] = useState('')
   // The take is settled first; the letter is a separate, later decision.
@@ -470,7 +475,14 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
    * 客户端只决定「要不要询问」，道具合法性仍由服务端最终校验。
    */
   async function startTake() {
-    if (lock.current || busy || !status?.remaining || !openNow) return
+    if (lock.current || busyRef.current || !status?.remaining || !openNow) return
+    // 统一入口先结束上一笔的“展示态”：原生 dialog 处于 top layer 时，
+    // 后面的道具选择器会被遮罩整体盖住，用户看到的就是“点了没反应”。
+    // 这里只清展示状态，不碰结算、通知确认与幂等记录。
+    closeDialogSafely(dialog.current)
+    setResult(undefined)
+    setStep('result')
+    setMessage('')
     setPickError('')
     setFriendQuery('')
     setFriendCursor(null)
@@ -728,7 +740,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       lock.current = false
       setBusy('')
     }
-    if (notified && continueTaking) void startTake()
+    // setState 在异步函数末尾仍在同一次提交里：同步调用会读到旧闭包中的
+    // busy/展示态并被守卫吞掉。放到下一个宏任务，让 setBusy('') 与结果弹窗
+    // 关闭先真正提交，再进入同一个 startTake 安全入口。
+    if (notified && continueTaking) window.setTimeout(() => { void startTake() }, 0)
   }
   /** Sends the letter, then plays the delivery animation — only after the server confirms. */
   async function sendLetter() {
@@ -766,9 +781,16 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     }
   }
   /** Esc / 关闭: never lets a settled take stay unnotified. */
+  function closeResultDisplay() {
+    closeDialogSafely(dialog.current)
+    setResult(undefined)
+    setStep('result')
+    setMessage('')
+  }
   function closeResult() {
-    if (busy || step === 'sending' || step === 'animate') return
-    if (step === 'delivered' || step === 'expired' || !result) { setResult(undefined); setStep('result'); return }
+    if (busyRef.current || step === 'sending' || step === 'animate') return
+    if (step === 'delivered' || step === 'expired' || !result) { closeResultDisplay(); return }
+    // result / write 步骤：关闭前仍走普通通知，避免已结算的一笔无人告知。
     void sendPlain()
   }
   async function openCapture(id: string) {    const response = await api<Capture | { record: Round }>(`capture/${id}/start`, {})
@@ -1165,31 +1187,37 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       onCancel={(event) => { event.preventDefault(); closeResult() }}>
       <ShunLocalBoundary label="result" resetKey={result?.id}
         fallback={<div className={styles.modalBody}>
-          <h2 id="shun-result-title">顺取已完成</h2>
+          <div className={styles.modalHead}>
+            <h2 id="shun-result-title">顺取已完成</h2>
+            <button type="button" className={styles.modalClose} aria-label="关闭百宝箱结果" onClick={closeResultDisplay}>×</button>
+          </div>
           <p>已获得 {result?.amount ?? 0} 挂号费</p>
-          <button type="button" onClick={() => { setResult(undefined); setStep('result') }}>关闭</button>
+          <button type="button" onClick={closeResultDisplay}>关闭</button>
         </div>}>
       {result && <div className={styles.modalBody}>
+        {/* X 属于弹窗外壳，不随步骤条件渲染：留言成功页也必须能随时退出。 */}
+        <div className={styles.modalHead}>
+          <h2 id="shun-result-title">{step === 'delivered' ? '留言成功！'
+            : step === 'expired' ? '本次通知已发送'
+              : step === 'write' || step === 'sending' ? '给 TA 留一句匿名的话' : '顺走啦！'}</h2>
+          <button type="button" className={styles.modalClose} aria-label="关闭并结束本次顺取"
+            disabled={!!busy || step === 'sending' || step === 'animate'} onClick={() => closeResult()}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
         {step === 'delivered' || step === 'expired' ? <>
-          <h2 id="shun-result-title">{step === 'delivered' ? '匿名留言已送达！' : '本次通知已发送'}</h2>
-          <p className={styles.letterSent}>{step === 'delivered'
-            ? 'TA 会在收到挂号费被顺走的同时，读到只有 TA 能看到的这句话。'
-            : '普通通知已经送达，无法再补充匿名留言。'}</p>
-          <div className={styles.stackedActions}>
-            {status?.remaining && status.enabled && openNow
-              ? <button type="button" className={styles.wide} disabled={!!busy} onClick={() => void startTake()}>再顺一手</button>
-              : <><p>{status?.remaining ? '当前暂不可顺取。' : '今日收工，明天继续！'}</p>
-                <button type="button" className={styles.wide} onClick={() => { setResult(undefined); setStep('result') }}>完成</button></>}
-          </div>
+          {step === 'expired' && <p className={styles.letterSent}>普通通知已经送达，无法再补充匿名留言。</p>}
+          {status?.remaining && status.enabled && openNow ? <div className={styles.resultActions}>
+            <button type="button" className={styles.primary} disabled={!!busy} onClick={() => void startTake()}>再顺一手</button>
+            <button type="button" disabled={!!busy} onClick={closeResultDisplay}>关闭</button>
+          </div> : <>
+            <p>{status?.remaining ? '当前暂不可顺取。' : '今日收工，明天继续！'}</p>
+            <div className={styles.stackedActions}>
+              <button type="button" onClick={closeResultDisplay}>关闭</button>
+            </div>
+          </>}
         </> : <>
-          <div className={styles.modalHead}>
-            <h2 id="shun-result-title">{step === 'write' ? '给 TA 留一句匿名的话' : '顺走啦！'}</h2>
-            {step === 'result' && <button type="button" className={styles.modalClose} aria-label="关闭并结束本次顺取"
-              disabled={!!busy} onClick={() => closeResult()}>
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8"
-                strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-            </button>}
-          </div>
           <PersonLabel person={result.person} link />
           {result.person && <p className={styles.uid}>UID {formatUid(result.person.uid)}</p>}
           {step === 'write' || step === 'sending' ? <>

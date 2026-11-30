@@ -509,3 +509,50 @@
 .friendActive{border-color:#c8a878!important;box-shadow:inset 0 0 0 1px #c8a878;background:#fdf6e3!important}
 .stackedActions .wide{grid-column:1/-1}
 @media (max-width:420px){.pickCard{max-height:85dvh;padding:14px}.multiBody small{white-space:normal}}
+
+/* ---- 连续顺取热修：成功反馈的 X 与横向等宽按钮 ----
+   旧版 X 只在 step==='result' 时挂载，留言成功后整块 modalHead 都不存在；
+   现在 X 属于弹窗外壳。点击区域 44×44，不被标题或弹窗边界遮挡。 */
+.modalHead{min-height:44px;padding-inline:44px}
+.modal .modalClose{inset-inline-end:-6px;width:44px;height:44px;min-height:44px;border-radius:50%}
+.modal .resultActions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.modal .resultActions button{min-height:44px}
+
+/* ---- 任我顺好友选择独立子页 ----
+   三段式：固定标题/搜索 + 弹性两列列表 + 固定底部操作。只有列表滚动，
+   背景页由 dialog top layer 与 body 滚动锁隔离。 */
+.itemBox{max-height:calc(85dvh - env(safe-area-inset-bottom))}
+.itemBody{min-height:0}
+.itemHeaderActions{display:flex;align-items:center;gap:6px;flex:none}
+.itemHeaderClose,.friendClose,.friendBack{box-sizing:border-box;display:grid;place-items:center;
+  width:44px;height:44px;min-height:44px;padding:0;border:1px solid #9b795266;border-radius:8px;
+  background:transparent;color:inherit;font-size:1.35rem;line-height:1;cursor:pointer}
+.friendView{box-sizing:border-box;display:flex;flex-direction:column;min-height:0;height:100%;max-height:inherit;overflow:hidden}
+.friendHeader{flex:none;display:flex;align-items:center;gap:8px;padding:10px clamp(12px,3vw,18px) 6px}
+.friendHeader h2{flex:1 1 auto;margin:0;text-align:center;font-size:1.05rem;font-weight:700}
+.friendSearchRow{flex:none;position:relative;padding:0 clamp(12px,3vw,18px) 8px}
+.friendSearchRow .friendSearch{margin-bottom:0;padding-inline-end:44px}
+.friendSearchClear{position:absolute;inset-inline-end:clamp(18px,3vw,24px);top:6px;
+  display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:transparent;
+  color:#585049;font-size:1.3rem;line-height:1;cursor:pointer}
+.friendGrid{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;touch-action:pan-y;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  align-content:start;gap:8px;margin:0;padding:0 clamp(12px,3vw,18px) 8px;list-style:none}
+.friendGrid li{min-width:0}
+.friendGrid button{box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;gap:8px;width:100%;min-width:0;min-height:64px;padding:7px;border:1px solid #9b795266;
+  border-radius:8px;background:#fbf6ea;color:#171717;color-scheme:light;text-align:start}
+.friendGrid button[aria-pressed=true]{border-color:#c8a878;box-shadow:inset 0 0 0 1px #c8a878;background:#fdf6e3}
+.friendGrid img,.friendGrid .friendAvatar{width:36px;height:36px;border-radius:4px;object-fit:cover;background:#d1ae77;flex:none}
+.friendGrid .friendAvatar{display:grid;place-items:center;color:#171717;font-size:.72rem;font-weight:700}
+.friendGrid .friendMeta{min-width:0;display:grid;gap:2px}
+.friendGrid .friendMeta strong{font-size:.84rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.friendGrid .friendMeta small{font-size:.7rem;color:#585049;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.friendGrid .friendCheck{width:18px;height:18px;display:grid;place-items:center;border:1px solid #9b7c52;color:#7b2233;font-size:.78rem}
+.friendGrid button[aria-pressed=true] .friendCheck{background:#c8a87822}
+.friendError,.friendStatus{flex:none;margin:0;padding:0 clamp(12px,3vw,18px) 8px;font-size:.78rem;color:#7b2233}
+.friendError button{min-height:32px;padding:2px 8px;border:1px solid #9b7952;background:transparent;color:inherit;font-size:.76rem}
+.friendMore{flex:none;margin:0 clamp(12px,3vw,18px) 8px;padding:6px;border:1px solid #9b795266;border-radius:8px;background:transparent;color:inherit;font-size:.78rem}
+.friendFooter{flex:none;display:grid;gap:6px;padding:8px clamp(12px,3vw,18px) max(10px,env(safe-area-inset-bottom));border-top:1px solid #9b795233;font-size:.78rem;color:#585049}
+.friendFooter .pickFooter{margin-top:0}
+@media (max-width:360px){.friendGrid button{min-height:58px;gap:6px;padding:5px}.friendGrid .friendMeta strong{font-size:.78rem}}

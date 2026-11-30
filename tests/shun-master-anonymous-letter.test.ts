@@ -195,7 +195,7 @@ test('关闭 and ESC always fall back to the plain notice', () => {
 test('返回 goes back to the result step without another take', () => {
   assert.match(client, /setError\(''\); setStep\('result'\) \}\}>取消留言</)
   assert.doesNotMatch(client, /setStep\('result'\); void attempt\(\)\}>\u8fd4\u56de/, '返回不得重新顺取')
-  assert.match(client, /setStep\('result'\) \}\}>完成</, '用尽次数后可以收起结果')
+  assert.match(client, /onClick=\{closeResultDisplay\}>关闭<\/button>/, '用尽次数后可以收起结果')
 })
 
 test('the composer enforces the documented input rules', () => {
@@ -224,7 +224,7 @@ test('the sending animation follows the six documented beats', () => {
   assert.doesNotMatch(sender, /fetch\(/, '动画不得自行调用任何接口')
   assert.match(client, /\{step === 'animate' && <SendAnonymousLetter/)
   assert.match(client, /onComplete=\{\(\) => \{[\s\S]{0,160}setStep\('delivered'\)/, '动画结束只切状态，不再调用接口')
-  assert.match(client, /匿名留言已送达！/)
+  assert.match(client, /留言成功！/)
 })
 
 test('a letter refused after the notice went out never claims it was delivered', () => {

@@ -204,10 +204,12 @@ export const NAVIGATION_REGISTRY = [
     activePrefixes: ['/salon'],
   },
   {
+    // 桌面主导航固定入口：紧跟娱乐天空，位于歌·颂之前。
+    // 仍保留 E院中心与快捷入口的原配置，不改写用户已保存的快捷排序。
     featureKey: 'SHUN_MASTER', label: '顺大师', href: '/shun-master', icon: 'star', title: '顺大师',
-    defaultSortOrder: 44, defaultEnabled: true, isManageable: true,
-    showInCenter: true, showInQuickNavigation: true, showInDesktopSidebar: false,
-    sidebarSection: 'quick', editable: true, hideable: true,
+    defaultSortOrder: 6.5, defaultEnabled: true, isManageable: true,
+    showInCenter: true, showInQuickNavigation: true, showInDesktopSidebar: true,
+    sidebarSection: 'primary', editable: true, hideable: true,
     activePrefixes: ['/shun-master'],
   },
 ] as const satisfies readonly NavigationRegistryItem[]
