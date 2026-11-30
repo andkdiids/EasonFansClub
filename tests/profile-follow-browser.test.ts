@@ -268,13 +268,20 @@ test('作品无限滚动：首批铺满、滚动追加、到底提示、无重�
     assert.ok(afterScroll > filled, `02 滚动追加更多作品（${filled} → ${afterScroll}）`)
     const ids = await page.evaluate(`Array.from(document.querySelectorAll('.profile-v2-grid .profile-v2-cell')).map((node) => node.getAttribute('href'))`) as string[]
     assert.equal(new Set(ids).size, ids.length, '03 追加无重复作品')
-    // 持续滚动到全部加载
-    for (let round = 0; round < 6; round += 1) {
-      const done = await page.evaluate(`document.body.innerText.includes('已经到底啦')`)
-      if (done) break
+    // 持续滚动到全部加载：每次追加后哨兵会被推离视口，需要再次滚动；
+    // CI（无 GPU 的 Linux Chromium）较慢，按「数量增长」等待而不是固定轮次。
+    let loaded = filled
+    for (let round = 0; round < 12 && loaded < POST_COUNT; round += 1) {
       await page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
-      await page.waitForTimeout(700)
+      await page.waitForFunction(
+        (previous) => document.querySelectorAll('.profile-v2-grid .profile-v2-cell').length > previous,
+        loaded,
+        { timeout: 15000 },
+      )
+      loaded = await page.evaluate(`document.querySelectorAll('.profile-v2-grid .profile-v2-cell').length`) as number
     }
+    // 等 React 渲染出到底提示。
+    await page.waitForFunction(`document.body.innerText.includes('已经到底啦')`, { timeout: 5000 })
     assert.ok(await page.locator('text=已经到底啦').count() >= 1, '04 全部加载后显示已经到底啦')
     const finalCount = await page.evaluate(`document.querySelectorAll('.profile-v2-grid .profile-v2-cell').length`) as number
     assert.equal(finalCount, POST_COUNT, `05 全量加载（${finalCount}/${POST_COUNT}）`)
