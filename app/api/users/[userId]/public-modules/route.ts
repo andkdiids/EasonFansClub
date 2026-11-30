@@ -5,6 +5,7 @@ import { publicContentImageMarkers } from '@/lib/content-images'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { toPublicMediaUrl } from '@/lib/media-url'
+import { publicImageVariantUrl } from '@/lib/image-variants'
 import { getProfileRecordPagination, loadProfileRecentMessagesPage, PROFILE_POST_PAGE_SIZE, PROFILE_RECORD_PAGE_SIZE } from '@/lib/profile-page'
 import { getProfileRecordPreferences } from '@/lib/profile-record-preferences'
 import { prisma } from '@/lib/prisma'
@@ -118,18 +119,36 @@ export async function GET(request: Request, context: RouteContext) {
           expiresAt: true,
           userPostGroupId: true,
           Board: { select: { name: true, slug: true } },
+          // 作品网格需要封面与媒体类型，只取前 4 条且不额外查表。
+          PostMedia: {
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+            take: 4,
+            select: { id: true, type: true, url: true, thumbnail: true },
+          },
+          _count: { select: { PostMedia: true } },
         },
       }),
       [],
     )
     return NextResponse.json({
-      items: posts.map(({ Board, profilePinnedAt, richContent, ...post }) => ({
-        ...post,
-        title: publicModerationText(post.title, post.moderationStatus),
-        content: publicModerationText(postContentPlainText(post.content, richContent), post.moderationStatus),
-        board: withForumBoardDisplayName(Board),
-        isProfilePinned: Boolean(profilePinnedAt),
-      })),
+      items: posts.map(({ Board, profilePinnedAt, richContent, PostMedia, _count, ...post }) => {
+        const media = (PostMedia || []).map((row) => ({
+          id: row.id,
+          type: row.type,
+          coverUrl: publicImageVariantUrl(row.thumbnail || row.url, 'card') || toPublicMediaUrl(row.url) || row.url,
+        }))
+        return {
+          ...post,
+          title: publicModerationText(post.title, post.moderationStatus),
+          content: publicModerationText(postContentPlainText(post.content, richContent), post.moderationStatus),
+          board: withForumBoardDisplayName(Board),
+          isProfilePinned: Boolean(profilePinnedAt),
+          // 作品网格用的封面字段：没有媒体时前端渲染文字封面。
+          media,
+          mediaCount: _count?.PostMedia ?? media.length,
+          hasLivePhoto: media.some((row) => row.type === 'LIVE_PHOTO'),
+        }
+      }),
       pagination,
       groups,
     })

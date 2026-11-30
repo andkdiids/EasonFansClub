@@ -16,12 +16,17 @@ const form = read('app/profile/ProfileSettingsForm.tsx')
 const locationPicker = read('components/UserLocationPicker.tsx')
 const css = read('app/globals.css')
 
-test('个人主页使用直角容器、边框和主题 token', () => {
-  assert.match(surface, /profile-page-surface/)
-  assert.match(surface, /profile-action-link inline-flex[\s\S]*rounded-sm/)
-  assert.match(surface, /bg-\[var\(--primary\)\]/)
-  assert.match(surface, /rounded-none border border-\[var\(--border\)\][\s\S]*shadow-none/)
-  assert.doesNotMatch(surface, /rounded-(xl|2xl|3xl)|rounded-\[(24|28)px\]|shadow-(lg|xl|2xl)/)
+test('个人主页 V2：表面只做数据装配，直角容器与主题 token 在样式层', () => {
+  // V2 重构后表面组件只负责装配并渲染 ProfileExperience，不再有自己的卡片容器。
+  assert.match(surface, /ProfilePageSurface\(\{/)
+  assert.match(surface, /import \{ ProfileExperience/)
+  // 直角 + 主题 token 的视觉契约搬到 profile-v2 样式层：资料区操作按钮是
+  // 2px 直角、颜色全部走主题变量，禁止大圆角与重阴影。
+  assert.match(css, /\.profile-v2-action\{[^}]*border:1px solid rgba\(255,255,255,\.4\)[^}]*cursor:pointer\}/)
+  assert.match(css, /\.profile-v2-tab\.is-active\{color:var\(--foreground\)\}/)
+  assert.match(css, /\.profile-v2-subtab\.is-active\{[^}]*background:var\(--primary\)\}/)
+  assert.doesNotMatch(css, /\.profile-v2-action\{[^}]*rounded-(xl|2xl|3xl)/)
+  assert.doesNotMatch(css, /\.profile-v2-(action|tab|subtab)\{[^}]*shadow-(lg|xl|2xl)/)
 })
 
 test('主页 tabs、帖子、分组和留言墙不使用大圆角胶囊', () => {

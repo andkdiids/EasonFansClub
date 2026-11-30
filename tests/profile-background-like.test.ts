@@ -19,6 +19,7 @@ const listRoute = read('app/api/users/[userId]/profile-background-like/likers/ro
 const control = read('components/ProfileBackgroundLikeControl.tsx')
 const css = read('app/globals.css')
 const surface = read('components/ProfilePageSurface.tsx')
+const experience = read('components/profile/ProfileExperience.tsx')
 const notificationWrite = read('lib/notification-write.ts')
 const notifications = read('lib/notifications.ts')
 const migration = read('prisma/migrations/20260919120000_add_profile_background_likes/migration.sql')
@@ -47,7 +48,7 @@ test('self-like and missing-background likes are rejected on the server', () => 
   assert.match(service, /SELF_LIKE_NOT_ALLOWED/u)
   assert.match(service, /if \(!ownerHasBackground\(owner\)\)/u)
   assert.match(service, /PROFILE_BACKGROUND_REQUIRED/u)
-  assert.match(surface, /backgroundLikeControl=\{profile\.backgroundUrl \? \(/u)
+  assert.match(experience, /<ProfileBackgroundLikeControl/)
   assert.match(control, /canToggle = hasViewer && canInteract && !isSelf/u)
 })
 
@@ -92,7 +93,7 @@ test('Shanghai business day resets quota without touching the long-lived like re
 test('background replacement and temporary removal preserve historical relationships', () => {
   assert.doesNotMatch(service, /backgroundUrl[^\n]*(delete|deleteMany|updateMany)/u)
   assert.doesNotMatch(read('app/profile/ProfileSettingsForm.tsx'), /profileBackgroundLike/u)
-  assert.match(surface, /profile\.backgroundUrl \? \([\s\S]*ProfileBackgroundLikeControl/u)
+  assert.match(experience, /publicCover && backgroundLikeSummary \? \([\s\S]*<ProfileBackgroundLikeControl/)
 })
 
 test('aggregate notification copy uses newest actors and the current active count', () => {

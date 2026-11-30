@@ -29,8 +29,10 @@ test('Sidebar 与 Topbar 共用头像组件且成长文案不再显示 Lv', () =
 
 test('个人主页与公开主页成长进度使用 EXP 单位', () => {
   const profileSummary = read('components/ProfileSummary.tsx')
-  const profileSurface = read('components/ProfilePageSurface.tsx')
-  assert.match(profileSurface, /<ProfileHeader/)
+  // V2 后成长进度渲染在顶部资料区的经验条上，单位保持 EXP。
+  const experience = read('components/profile/ProfileExperience.tsx')
+  assert.match(experience, /\{growth\.experience\} \/ \{growth\.nextRequiredExp \?\? growth\.experience\} EXP/)
+  assert.doesNotMatch(experience, /\{growth\.experience\} \/ \{growth\.nextRequiredExp \?\? growth\.experience\} XP/)
   assert.match(profileSummary, /\{experience\} \/ \{nextRequiredExp \?\? experience\} EXP/)
   assert.doesNotMatch(profileSummary, /\{experience\} \/ \{nextRequiredExp \?\? experience\} XP/)
 })

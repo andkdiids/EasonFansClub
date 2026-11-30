@@ -17,6 +17,7 @@ const legacyReviewPage = read('app/admin/posts/review/page.tsx')
 const reviewRoute = read('app/api/admin/review/route.ts')
 // —— 个人主页 ——
 const profileModules = read('components/PublicUserModules.tsx')
+const profileExperience = read('components/profile/ProfileExperience.tsx')
 const postActions = read('components/PostActions.tsx')
 const profileSurface = read('components/ProfilePageSurface.tsx')
 const profileUserPage = read('app/user/[uid]/page.tsx')
@@ -264,10 +265,12 @@ test('服务端把 URL 的 module/page/groupId 透传给客户端初始状态', 
   assert.match(profileUserPage, /initialModule=\{initialModule\}/)
   assert.match(profileUserPage, /initialPage=\{urlPage\}/)
   assert.match(profileUserPage, /initialGroupId=\{urlGroupId\}/)
-  assert.match(profileSurface, /initialModule=\{initialModule\}/)
-  assert.match(profileSurface, /initialPage=\{initialPage\}/)
+  // V2 后表面把 URL 参数映射为板块初始状态：module → 一级/二级板块，
+  // page/groupId → 作品网格的分页与分组。
+  assert.match(profileSurface, /initialModule && collectionModules\[initialModule\]/)
+  assert.match(profileSurface, /initialPostsPage=\{Math\.max\(1, Math\.trunc\(initialPage \|\| 1\) \|\| 1\)\}/)
   assert.match(profileSurface, /initialGroupId=\{initialGroupId\}/)
-  assert.match(profileModules, /initialModule === 'posts' \? Math\.max\(1, Math\.trunc\(initialPage \|\| 1\) \|\| 1\) : 1/)
+  assert.match(profileExperience, /initialPage=\{initialPostsPage\} initialGroupId=\{initialGroupId\}/)
 })
 
 test('进入详情前 sessionStorage 缓存 scrollY，返回后按 URL 匹配恢复滚动', () => {

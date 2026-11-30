@@ -41,10 +41,10 @@ test('单密保迁移先备份和统计，再在同一事务中清理', () => {
 })
 
 test('个人主页保持自己的代码布局并直接渲染业务模块', () => {
-  const profile = readFileSync('components/ProfilePageSurface.tsx', 'utf8')
+  const profile = readFileSync('components/profile/ProfileExperience.tsx', 'utf8')
   const page = readFileSync('app/profile/page.tsx', 'utf8')
   assert.match(profile, /<PublicUserModules/)
-  assert.equal((profile.match(/<PublicUserModules/g) || []).length, 1)
+  assert.equal((profile.match(/<PublicUserModules/g) || []).length, 2)
   assert.match(page, /<ProfilePageSurface/)
   assert.doesNotMatch(page, /PageLayoutRenderer|getPublishedPageLayoutConfig|layoutConfig/)
 })

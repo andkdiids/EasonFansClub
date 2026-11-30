@@ -23,6 +23,7 @@ export function FriendProfileActions({
   initialIsBlocked,
   initialIsFollowed,
   friendStatus,
+  onMessageWall,
 }: Readonly<{
   targetUserId: string
   targetUid: number
@@ -32,6 +33,8 @@ export function FriendProfileActions({
   initialIsBlocked: boolean
   initialIsFollowed: boolean
   friendStatus: FriendStatus
+  /** 新版主页把留言墙做成独立板块：优先切板块，再退回滚动锚点。 */
+  onMessageWall?: () => void
 }>) {
   const router = useRouter()
   const [isFriend, setIsFriend] = useState(initialIsFriend)
@@ -66,6 +69,10 @@ export function FriendProfileActions({
   }
 
   function scrollToMessageWall() {
+    if (onMessageWall) {
+      onMessageWall()
+      return
+    }
     document.getElementById('profile-wall')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 

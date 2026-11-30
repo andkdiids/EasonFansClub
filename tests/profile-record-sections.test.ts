@@ -55,12 +55,14 @@ test('沙龙隐私开关复用现有个人主页隐私白名单，所有人可�
   assert.match(form, /显示沙龙记录/)
 })
 
-test('个人主页先渲染完整记录区域，再渲染留言墙，留言墙仍复用原组件', () => {
-  const surface = source('components/ProfilePageSurface.tsx')
-  assert.ok(surface.indexOf('<PublicUserModules') >= 0)
-  assert.ok(surface.indexOf('<PublicUserModules') < surface.indexOf('id="profile-wall"'))
-  assert.match(surface, /<ProfileWall receiverUid=\{profile\.uid\} isOwner=\{isSelf\} \/>/)
-  assert.doesNotMatch(surface, /grid-cols-\[minmax\(0,0\.92fr\)/)
+test('个人主页 V2：作品/收藏馆复用公开模块组件，留言墙独立成板块且复用原组件', () => {
+  // V2 把记录区与留言墙拆进三个一级板块：模块渲染移入 ProfileExperience，
+  // 表面组件只做装配；复用关系不变（PublicUserModules / ProfileWall）。
+  const experience = source('components/profile/ProfileExperience.tsx')
+  assert.ok(experience.indexOf('<PublicUserModules') >= 0, '作品与收藏馆板块仍复用公开模块组件')
+  assert.ok(experience.indexOf('<PublicUserModules') < experience.indexOf('<ProfileWall'), '记录区在留言墙之前装配')
+  assert.match(experience, /<ProfileWall receiverUid=\{profile\.uid\} isOwner=\{isSelf\} focusId=\{wallFocusId\} compact focusComposer=\{wallAutoFocus\} \/>/)
+  assert.doesNotMatch(experience, /grid-cols-\[minmax\(0,0\.92fr\)/)
 })
 
 test('沙龙个人记录只查询服务端公开作品，分页并链接现有详情页', () => {

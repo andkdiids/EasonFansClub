@@ -37,7 +37,9 @@ test('本人和他人主页都传入真实等级称号且不显示 Lv', () => {
   assert.match(profile, /growth=\{growth\}/)
   assert.match(publicProfile, /getGrowthSummarySafe\(user\.experience\)/)
   assert.match(publicProfile, /growth=\{growth\}/)
-  assert.match(profileSurface, /levelName=\{growth\.levelName\}/)
+  // V2 后等级称号直接渲染在顶部资料区（profile-v2-level），不再走旧摘要卡。
+  const experience = read('components/profile/ProfileExperience.tsx')
+  assert.match(experience, /profile-v2-level">\{growth\.levelName\}/)
   assert.match(profileSummary, /resolveGrowthLevelName\(level, levelName\)/)
   assert.doesNotMatch(profileSummary + sidebarSummary, /Lv\./)
 })
@@ -51,7 +53,8 @@ test('个人主页身份信息不再使用会形成方框的胶囊背景且支�
 test('他人主页不查询或渲染帖子回复好友统计', () => {
   assert.doesNotMatch(publicProfile, /ProfileStatsGrid|friendCount|_count\.Post|_count\.Reply|Friendship_Friendship/)
   assert.match(publicProfile, /viewer\?\.id === user\.id/)
-  assert.match(profileSurface, /PublicUserModules/)
+  // V2 后模块渲染在 ProfileExperience 中（表面只装配）。
+  assert.match(read('components/profile/ProfileExperience.tsx'), /<PublicUserModules/)
 })
 
 test('好友头像打开安全资料卡且资料卡提供主页和私信', () => {

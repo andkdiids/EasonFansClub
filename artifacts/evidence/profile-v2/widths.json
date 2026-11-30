@@ -1,0 +1,26 @@
+[
+  {
+    "width": 360,
+    "cells": 3,
+    "cell": 117.3,
+    "overflow": 0
+  },
+  {
+    "width": 390,
+    "cells": 3,
+    "cell": 127.3,
+    "overflow": 0
+  },
+  {
+    "width": 430,
+    "cells": 3,
+    "cell": 140.7,
+    "overflow": 0
+  },
+  {
+    "width": 1280,
+    "cells": 3,
+    "cell": 209.6,
+    "overflow": 0
+  }
+]

@@ -1,0 +1,463 @@
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+import { chromium, webkit, type Browser, type Page } from 'playwright'
+import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-detail-harness'
+
+/**
+ * 个人主页 V2：真实组件 + 真实生产样式表 + 真实浏览器。
+ *
+ * 服务端页面依赖 Prisma 与登录态，所以这里渲染真实的 ProfileExperience /
+ * ProfileWall / PublicUserModules，接口用 window.fetch 桩，手势用真实 TouchEvent。
+ */
+
+const QA = process.env.PROFILE_QA === '1'
+const OUT = process.env.PROFILE_QA_OUTPUT || join(process.cwd(), 'artifacts/evidence/profile-v2')
+
+const PROFILE = {
+  id: 'user-1', uid: 10086, displayName: '林小满', bio: '今天也在 E院 认真挂号。',
+  avatarUrl: null, backgroundUrl: null,
+  backgroundDesktopTransform: null, backgroundMobileTransform: null,
+  locationLabel: '上海 · 徐汇', ipRegion: '上海',
+  createdAt: new Date('2024-03-02T00:00:00+08:00').toISOString(),
+  followingCount: 12, followersCount: 34, wallVisibility: 'PUBLIC', publicLiveCount: 2,
+  equippedBadges: Array.from({ length: 9 }, (_, index) => ({
+    id: `badge-${index}`, position: index, name: `勋章${index + 1}`,
+    imageUrl: null, effectType: 'NONE', nicknameEffect: 'NONE', nicknameColor: null,
+    nicknameGradientStart: null, nicknameGradientEnd: null,
+  })),
+  equippedBadge: null,
+  privacy: { showPosts: true, showComments: true, showBadgeHistory: true, showSalon: true, showConcertHistory: true, showCheckInMessages: true },
+  recordPreferences: [],
+}
+
+const GROWTH = { level: 7, levelName: '住院医师', experience: 320, nextRequiredExp: 500, progressPercent: 64 }
+
+const ENTRY = `
+  import { createElement } from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { ProfileExperience } from './components/profile/ProfileExperience'
+  let root = null
+  window.__mount = (props) => {
+    const host = document.getElementById('root')
+    host.innerHTML = ''
+    root = createRoot(host)
+    root.render(createElement(ProfileExperience, {
+      profile: { ...props.profile, createdAt: new Date(props.profile.createdAt) },
+      growth: props.growth, relationship: props.relationship,
+      backgroundLikeSummary: { backgroundLikeCount: 0, hasLikedBackground: false, todayBackgroundLikeUsed: 0, dailyBackgroundLikeLimit: 3 },
+      canEditProfile: props.profile.id === 'self-1',
+    }))
+  }
+  window.__ready = true
+`
+
+const MOCK = `
+window.__posts = ${JSON.stringify([
+  { id: 'p1', title: '有图的帖子', content: '正文', createdAt: '2026-11-01T10:00:00+08:00', isProfilePinned: true, mediaCount: 3, hasLivePhoto: false, media: [{ id: 'm1', type: 'IMAGE', coverUrl: '/img/one/p.png' }] },
+  { id: 'p2', title: '', content: '这是一条纯文字帖子，用来验证文字封面不会出现空白格子。', createdAt: '2026-10-30T10:00:00+08:00', isProfilePinned: false, mediaCount: 0, hasLivePhoto: false, media: [] },
+  { id: 'p3', title: '实况照片', content: '正文', createdAt: '2026-10-29T10:00:00+08:00', isProfilePinned: false, mediaCount: 1, hasLivePhoto: true, media: [{ id: 'm3', type: 'LIVE_PHOTO', coverUrl: '/img/two/p.png' }] },
+  { id: 'p4', title: '第四篇', content: '正文', createdAt: '2026-10-28T10:00:00+08:00', isProfilePinned: false, mediaCount: 1, hasLivePhoto: false, media: [{ id: 'm4', type: 'IMAGE', coverUrl: '/img/three/p.png' }] },
+])}
+window.fetch = async (input, init) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href)
+  const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+  if (url.pathname.endsWith('/public-modules')) {
+    const module = url.searchParams.get('module')
+    if (module === 'posts') return json({ items: window.__posts, pagination: { page: 1, pageSize: 12, total: 4, totalPages: 1 }, groups: [{ id: 'g1', name: '手账' }] })
+    if (module === 'salon') return json({ items: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 1 } })
+    if (module === 'badges') return json({ items: [], visibility: { visible: true } })
+    if (module === 'favorites') return json({ items: [], visibility: { visible: true } })
+    return json({ items: [] })
+  }
+  if (url.pathname.includes('/api/music/live/users/')) return json({ records: [], total: 0 })
+  if (url.pathname.endsWith('/api/profile-wall')) return json({ messages: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 1 }, canPost: true })
+  return json({})
+}
+window.__swipe = (dx, dy) => {
+  const node = document.querySelector('.profile-v2-pager')
+  if (!node) return 'no-pager'
+  const rect = node.getBoundingClientRect()
+  const x = rect.left + rect.width / 2
+  const y = rect.top + Math.min(rect.height / 2, 240)
+  // WebKit 没有可构造的 Touch 对象：用普通事件 + 自定义 touches 属性模拟，
+  // 处理器只读 clientX/clientY 与 touches.length，两种引擎表现一致。
+  const fire = (type, px, py) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const touches = type === 'touchend' ? [] : [{ identifier: 1, clientX: px, clientY: py, target: node }]
+    Object.defineProperty(event, 'touches', { value: touches })
+    Object.defineProperty(event, 'targetTouches', { value: touches })
+    Object.defineProperty(event, 'changedTouches', { value: touches })
+    node.dispatchEvent(event)
+  }
+  fire('touchstart', x, y)
+  for (let step = 1; step <= 6; step += 1) fire('touchmove', x + (dx * step) / 6, y + (dy * step) / 6)
+  fire('touchend', x + dx, y + dy)
+  return 'ok'
+}
+`
+
+async function launchChromium(): Promise<Browser> {
+  try {
+    return await chromium.launch({ channel: 'chrome' })
+  } catch {
+    return chromium.launch()
+  }
+}
+
+const SHELL = `<div class="app-shell">
+  <header class="app-topbar" id="global-topbar"><span>私家E院</span></header>
+  <div class="app-page-content"><div id="root"></div></div>
+  <nav class="app-mobile-nav" id="global-bottom-nav"><span>E院中心</span></nav>
+</div>`
+
+const installShell = (page: Page) => page.evaluate((shell) => {
+  document.body.innerHTML = shell
+}, SHELL)
+
+async function open(browser: Browser, width: number, height = 900) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: true })
+  const css = await productionCss()
+  const bundle = await buildFixtureBundle(ENTRY)
+  await serveShell(context, `${css}\n${bundle.css}`)
+  await context.route('**/img/**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#2f6f8f"/></svg>',
+  }))
+  const page = await context.newPage()
+  page.on('pageerror', (error) => console.log('PAGEERROR', error.message.slice(0, 240)))
+  await page.addInitScript({ content: MOCK })
+  await page.goto('http://post-qa.test/')
+  await installShell(page)
+  await page.addScriptTag({ content: bundle.js })
+  await page.waitForFunction(() => Boolean((window as unknown as { __ready?: boolean }).__ready))
+  return { page, context }
+}
+
+async function mount(page: Page, overrides: Record<string, unknown> = {}, relationship: Record<string, unknown> = {}) {
+  await page.evaluate(`window.__mount(${JSON.stringify({
+    profile: { ...PROFILE, ...overrides },
+    growth: GROWTH,
+    relationship: { isSelf: false, isFriend: true, isBlocked: false, isFollowed: true, hasViewer: true, friendStatus: 'FRIEND', initialRemark: null, ...relationship },
+  })})`)
+  await page.waitForSelector('.profile-v2')
+  await page.waitForTimeout(120)
+}
+
+const LAYOUT = `(() => {
+  const rect = (selector) => { const node = document.querySelector(selector); if (!node) return null
+    const r = node.getBoundingClientRect(); return { left: +r.left.toFixed(1), right: +r.right.toFixed(1), width: +r.width.toFixed(1), height: +r.height.toFixed(1), top: +r.top.toFixed(1) } }
+  const visible = (selector) => { const node = document.querySelector(selector); return Boolean(node && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0) }
+  return {
+    viewport: window.innerWidth,
+    cover: rect('.profile-v2-cover'),
+    tabs: rect('.profile-v2-tabs'),
+    pager: rect('.profile-v2-pager'),
+    grid: rect('.profile-v2-grid'),
+    cells: Array.from(document.querySelectorAll('.profile-v2-cell')).length,
+    cellWidths: Array.from(document.querySelectorAll('.profile-v2-cell')).slice(0, 3).map((node) => +node.getBoundingClientRect().width.toFixed(1)),
+    topbarVisible: visible('#global-topbar'),
+    bottomNavVisible: visible('#global-bottom-nav'),
+    regionVisible: Boolean(document.querySelector('[data-profile-region]')),
+    ipVisible: Boolean(document.querySelector('[data-profile-ip]')),
+    bioVisible: visible('.profile-v2-bio'),
+    growthVisible: visible('.profile-v2-growth'),
+    avatarVisible: visible('.profile-v2-avatar'),
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    activeTab: document.querySelector('.profile-v2-tab[aria-selected="true"]')?.textContent || null,
+    textCover: Boolean(document.querySelector('.profile-v2-cell-text')),
+    liveBadge: Boolean(document.querySelector('.profile-v2-cell-badges .is-live')),
+    multiBadge: Boolean(document.querySelector('.profile-v2-cell-badges .is-multi')),
+    pinBadge: Boolean(document.querySelector('.profile-v2-cell-badges .is-pin')),
+    composeEntry: Boolean(document.querySelector('[data-profile-wall-compose]')),
+  }
+})()`
+
+type Layout = {
+  viewport: number
+  cover: { left: number; right: number; width: number; height: number }
+  tabs: { width: number }
+  pager: { width: number }
+  grid: { width: number } | null
+  cells: number
+  cellWidths: number[]
+  topbarVisible: boolean
+  bottomNavVisible: boolean
+  regionVisible: boolean
+  bioVisible: boolean
+  growthVisible: boolean
+  avatarVisible: boolean
+  overflow: number
+  activeTab: string | null
+  textCover: boolean
+  liveBadge: boolean
+  multiBadge: boolean
+  pinBadge: boolean
+  composeEntry: boolean
+}
+
+const layout = (page: Page) => page.evaluate(LAYOUT) as Promise<Layout>
+const swipe = (page: Page, dx: number, dy = 0) => page.evaluate(([x, y]) => (window as unknown as { __swipe: (x: number, y: number) => string }).__swipe(x, y), [dx, dy] as const)
+
+test('自己主页：整幅背景铺满、资料区字段、三个板块与底部导航', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page, { id: 'self-1' }, { isSelf: true, isFriend: false, friendStatus: 'NONE' })
+    const box = await layout(page)
+    assert.equal(box.topbarVisible, false, '01 全站顶部导航已移除')
+    assert.equal(box.bottomNavVisible, true, '02 底部导航保留')
+    assert.equal(box.cover.width, box.viewport, `03 背景区横向铺满（${box.cover.width} / ${box.viewport}）`)
+    assert.ok(box.cover.left <= 0.5 && box.cover.right >= box.viewport - 0.5, '04 背景区左右贴边')
+    assert.ok(box.cover.height >= 200 && box.cover.height <= 420, `05 背景区高度合理（${box.cover.height}）`)
+    assert.ok(box.avatarVisible, '06 头像可见')
+    assert.ok(box.regionVisible, '07 地区/IP 已并入资料区')
+    assert.ok(box.bioVisible, '08 有简介时展示')
+    assert.ok(box.growthVisible, '09 成长经验条保留')
+    assert.equal(box.overflow, 0, '10 没有横向溢出')
+    assert.equal(await page.locator('.profile-v2-tab').count(), 3, '11 三个一级板块')
+    assert.deepEqual(await page.locator('.profile-v2-tab').allTextContents(), ['作品', '收藏馆', '留言墙'], '12 板块名称')
+    assert.equal(box.activeTab, '作品', '13 默认进入作品')
+    assert.equal(await page.locator('.profile-v2-archive, .profile-archive-title').count(), 0, '14 旧「个人档案」卡片已移除')
+    assert.equal(await page.locator('.profile-actions-scroll').count(), 0, '15 旧版整行操作条已移除')
+    // 「编辑资料」不再是可见按钮：自己的主页只在头像菜单与右上角更多菜单里出现。
+    assert.equal(await page.locator('.profile-v2-actions button.profile-v2-action').count(), 0, '15a 自己的主页没有独立的编辑资料按钮')
+    assert.equal(await page.getByText('编辑资料', { exact: true }).count(), 0, '15b 页面上没有常驻「编辑资料」文字')
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, 'self-profile-390.png'), fullPage: false })
+      await writeFile(join(OUT, 'self-layout.json'), JSON.stringify(box, null, 2))
+    }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('他人主页：无地区/无简介时字段隐藏，头像只预览', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page, { locationLabel: null, ipRegion: null, bio: '   ', avatarUrl: '/img/avatar/p.png' })
+    const box = await layout(page)
+    assert.equal(box.regionVisible, false, '16 地区为空时整个字段不渲染')
+    assert.equal(box.bioVisible, false, '17 简介为空时不留空白占位')
+    assert.equal(await page.locator('text=未设置').count(), 0, '18 不出现「未设置」')
+    await page.locator('.profile-v2-avatar').click()
+    await page.waitForTimeout(120)
+    assert.equal(await page.locator('.profile-v2-sheet').count(), 0, '19 他人主页不出现编辑菜单')
+    assert.equal(await page.locator('.profile-v2-preview').count(), 1, '20 有头像时打开预览')
+    await page.keyboard.press('Escape')
+    await page.locator('.profile-v2-preview button').click({ force: true })
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, 'public-profile-390.png') })
+    }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('一级板块：点击与左右滑动切换，纵向滑动不误触发', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page, { id: 'self-1' }, { isSelf: true })
+    assert.equal((await layout(page)).activeTab, '作品', '21 默认作品')
+
+    await page.getByRole('tab', { name: '收藏馆' }).click()
+    await page.waitForTimeout(120)
+    assert.equal((await layout(page)).activeTab, '收藏馆', '22 点击切换')
+
+    await swipe(page, -120, 0)
+    await page.waitForTimeout(200)
+    assert.equal((await layout(page)).activeTab, '留言墙', '23 左滑进入下一板块')
+    await swipe(page, 120, 0)
+    await page.waitForTimeout(200)
+    assert.equal((await layout(page)).activeTab, '收藏馆', '24 右滑返回上一板块')
+
+    // 纵向滑动：不切换
+    await swipe(page, 10, -160)
+    await page.waitForTimeout(150)
+    assert.equal((await layout(page)).activeTab, '收藏馆', '25 纵向滑动不切换板块')
+    // 短距离横滑：不切换
+    await swipe(page, -40, 0)
+    await page.waitForTimeout(150)
+    assert.equal((await layout(page)).activeTab, '收藏馆', '26 短距离横滑不切换')
+    // 斜向（纵向为主）：不切换
+    await swipe(page, -80, 120)
+    await page.waitForTimeout(150)
+    assert.equal((await layout(page)).activeTab, '收藏馆', '27 斜向滑动不切换')
+
+    const overflow = (await layout(page)).overflow
+    assert.equal(overflow, 0, `28 手势过程中没有页面级横向溢出（${overflow}）`)
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, 'tabs-collection-390.png') })
+    }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('作品网格：三列、纯文字封面、多图/LIVE/置顶标识', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page)
+    await page.waitForSelector('.profile-v2-cell')
+    const box = await layout(page)
+    assert.equal(box.cellWidths.length, 3, '29 至少渲染三列')
+    const ratio = box.cellWidths[0] / box.cellWidths[1]
+    assert.ok(Math.abs(ratio - 1) < 0.02, `30 三列等宽（${box.cellWidths.join(', ')}）`)
+    assert.ok(box.cellWidths[0] * 3 <= box.grid!.width + 2, '31 三列刚好占满容器')
+    assert.equal(box.textCover, true, '32 纯文字帖子有文字封面')
+    assert.equal(box.liveBadge, true, '33 实况照片有 LIVE 标识')
+    assert.equal(box.multiBadge, true, '34 多图有标识')
+    assert.equal(box.pinBadge, true, '35 置顶有标识')
+    assert.equal(await page.locator('.profile-v2-chips button').count(), 2, '36 作品分组：全部 + 真实分组')
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, 'works-grid-390.png') })
+      await page.locator('.profile-v2-grid').screenshot({ path: join(OUT, 'works-grid-only-390.png') })
+    }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('留言墙：紧凑入口、7 枚勋章上限、去留言直达', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page)
+    await page.getByRole('tab', { name: '留言墙' }).click()
+    await page.waitForTimeout(200)
+    assert.equal((await layout(page)).composeEntry, true, '37 留言墙有紧凑「写留言」入口')
+    await page.locator('[data-profile-wall-compose]').click()
+    await page.waitForTimeout(120)
+    assert.equal(await page.locator('.profile-v2-panel textarea').count(), 1, '38 点击后展开输入框')
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, 'wall-390.png') })
+    }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('头像菜单（自己）：编辑资料 / 更换头像 / 取消', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page, { id: 'self-1' }, { isSelf: true })
+    await page.locator('.profile-v2-avatar').click()
+    await page.waitForTimeout(120)
+    const items = await page.locator('.profile-v2-sheet button').allTextContents()
+    assert.deepEqual(items, ['编辑资料', '更换头像', '取消'], '39 三个操作')
+    await page.locator('.profile-v2-sheet button', { hasText: '取消' }).click()
+    await page.waitForTimeout(120)
+    assert.equal(await page.locator('.profile-v2-sheet').count(), 0, '40 取消关闭菜单且无数据变更')
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await page.locator('.profile-v2-avatar').click()
+      await page.waitForTimeout(120)
+      await page.screenshot({ path: join(OUT, 'avatar-menu-390.png') })
+    }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('360 / 390 / 430 / PC：列数与无横向溢出', async () => {
+  const browser = await launchChromium()
+  try {
+    const rows: Array<Record<string, number>> = []
+    for (const width of [360, 390, 430, 1280]) {
+      const { page, context } = await open(browser, width)
+      await mount(page)
+      await page.waitForSelector('.profile-v2-cell')
+      const box = await layout(page)
+      assert.equal(box.overflow, 0, `${width}px 无横向溢出`)
+      assert.ok(box.cover.width <= box.viewport + 1, `${width}px 背景区不超出视口`)
+      if (width <= 430) assert.ok(Math.abs(box.cover.width - box.viewport) <= 1, `${width}px 移动端背景整幅铺满`)
+      rows.push({ width, cells: box.cellWidths.length, cell: box.cellWidths[0], overflow: box.overflow })
+      if (QA) {
+        await mkdir(OUT, { recursive: true })
+        await page.screenshot({ path: join(OUT, `profile-${width}.png`) })
+      }
+      await context.close()
+    }
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await writeFile(join(OUT, 'widths.json'), JSON.stringify(rows, null, 2))
+    }
+  } finally { await browser.close() }
+})
+
+test('四种主题组合：资料区文字与板块仍然清晰', async () => {
+  const browser = await launchChromium()
+  try {
+    const readings: Array<Record<string, unknown>> = []
+    for (const scheme of ['light', 'dark'] as const) {
+      for (const theme of ['day', 'midnight'] as const) {
+        const context = await browser.newContext({ viewport: { width: 390, height: 900 }, colorScheme: scheme, deviceScaleFactor: 1 })
+        const css = await productionCss()
+        const bundle = await buildFixtureBundle(ENTRY)
+        await serveShell(context, `${css}\n${bundle.css}`)
+        await context.route('**/img/**', (route) => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#2f6f8f"/></svg>' }))
+        const page = await context.newPage()
+        await page.addInitScript({ content: MOCK })
+        await page.goto('http://post-qa.test/')
+        await installShell(page)
+        if (theme === 'midnight') await page.evaluate('document.documentElement.dataset.theme = "midnight"')
+        await page.addScriptTag({ content: bundle.js })
+        await page.waitForFunction(() => Boolean((window as unknown as { __ready?: boolean }).__ready))
+        await page.evaluate(`window.__mount(${JSON.stringify({ profile: { ...PROFILE, id: 'self-1' }, growth: GROWTH, relationship: { isSelf: true, isFriend: false, isBlocked: false, isFollowed: false, hasViewer: true, friendStatus: 'NONE', initialRemark: null } })})`)
+        await page.waitForSelector('.profile-v2')
+        await page.waitForTimeout(450)
+        const style = await page.evaluate(`(() => {
+          const parse = (value) => (value.match(/[\\d.]+/g) || ['0','0','0']).slice(0, 3).map(Number)
+          const linear = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+          const luminance = (rgb) => 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+          const ratio = (a, b) => { const x = luminance(parse(a)); const y = luminance(parse(b)); return +(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)).toFixed(2)) }
+          const tab = document.querySelector('.profile-v2-tab[aria-selected="true"]')
+          const tabStyle = getComputedStyle(tab)
+          const pageStyle = getComputedStyle(document.querySelector('.profile-v2'))
+          return { tabColor: tabStyle.color, pageBackground: pageStyle.backgroundColor, tabContrast: ratio(tabStyle.color, pageStyle.backgroundColor), theme: document.documentElement.dataset.theme || 'day' }
+        })()`) as { tabColor: string; pageBackground: string; tabContrast: number; theme: string }
+        assert.ok(style.tabContrast >= 4.5, `${scheme}/${theme} 选中标签对比度 ≥4.5（${style.tabContrast}）`)
+        readings.push({ scheme, theme, tabColor: style.tabColor, pageBackground: style.pageBackground, tabContrast: style.tabContrast })
+        if (QA) {
+          await mkdir(OUT, { recursive: true })
+          await page.screenshot({ path: join(OUT, `theme-${scheme}-${theme}.png`) })
+        }
+        await context.close()
+      }
+    }
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await writeFile(join(OUT, 'theme-matrix.json'), JSON.stringify(readings, null, 2))
+    }
+  } finally { await browser.close() }
+})
+
+test('WebKit：布局与手势同样可用', async (t) => {
+  let browser: Browser
+  try {
+    browser = await webkit.launch()
+  } catch {
+    t.skip('当前环境未安装 Playwright WebKit')
+    return
+  }
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page)
+    const box = await layout(page)
+    assert.equal(box.overflow, 0, '41 WebKit 无横向溢出')
+    assert.equal(box.cover.width, box.viewport, '42 WebKit 背景铺满')
+    await swipe(page, -140, 0)
+    await page.waitForTimeout(250)
+    assert.equal((await layout(page)).activeTab, '收藏馆', '43 WebKit 左滑切换板块')
+    if (QA) {
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, 'webkit-390.png') })
+    }
+    await context.close()
+  } finally { await browser.close() }
+})

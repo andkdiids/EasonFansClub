@@ -55,7 +55,8 @@ test('其他用户主页顶部把去留言/关注放左侧，删除好友单独�
   assert.match(actions, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/)
   assert.match(actions, /aria-controls="profile-wall"/)
   assert.doesNotMatch(surface, /<Link href=\{wallHref\}[^>]*>去留言<\/Link>/)
-  assert.match(surface, /id="profile-wall" className="min-w-0 scroll-mt-24"/)
+  // V2 后留言墙锚点移到 ProfileExperience 的板块上，供好友操作条与外部链接定位。
+  assert.match(read('components/profile/ProfileExperience.tsx'), /id="profile-wall" className="profile-v2-panel min-w-0 scroll-mt-24"/)
   assert.match(styles, /profile-actions-row > \.profile-actions-groups \{ flex:1 1 auto; min-width:0; \}/)
   assert.match(actions, /messageActionClass = '[^']*whitespace-nowrap/)
   assert.match(actions, /destructiveActionClass = '[^']*whitespace-nowrap/)

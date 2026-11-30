@@ -6,7 +6,6 @@ import { triggerBadgeEvaluation } from '@/lib/badge-rule-engine'
 import { getShanghaiDateKey } from '@/lib/checkin'
 import { getGrowthSummarySafe } from '@/lib/growth'
 import { profileImageUrl } from '@/lib/images'
-import { loadProfileRecentMessagesPage } from '@/lib/profile-page'
 import { prisma } from '@/lib/prisma'
 import { getDefaultAvatarOptions } from '@/lib/default-avatars'
 import { locationFromProfile } from '@/lib/user-location'
@@ -20,6 +19,7 @@ import { serializeNicknameChange } from '@/lib/nickname-change'
 import { getProfileBackgroundLikeSummary } from '@/lib/profile-background-likes'
 import { computeNicknameCooldownDays } from '@/lib/nickname-violation'
 import { profileBackgroundTransformFromFields } from '@/lib/profile-background'
+import { getProfileConnectionCounts } from '@/lib/profile-connections'
 import { ProfileEditorDrawer } from './ProfileEditorDrawer'
 
 export const dynamic = 'force-dynamic'
@@ -27,7 +27,7 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: '个人主页' }
 
 type ProfilePageProps = {
-  searchParams?: Promise<{ edit?: string; backgroundLikes?: string }>
+  searchParams?: Promise<{ edit?: string; backgroundLikes?: string; tab?: string }>
 }
 
 export default async function ProfilePage({ searchParams }: ProfilePageProps) {
@@ -86,9 +86,9 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   const backgroundDesktopTransform = profileBackgroundTransformFromFields(profile.Profile, 'desktop')
   const backgroundMobileTransform = profileBackgroundTransformFromFields(profile.Profile, 'mobile')
   const bio = profile.Profile.bio || profile.bio || ''
-  const [growth, recentMessagesPage, defaultAvatarOptions, equippedBadges, badgeSummary, recordPreferences, backgroundLikeSummary] = await Promise.all([
+  const [growth, connectionCounts, defaultAvatarOptions, equippedBadges, badgeSummary, recordPreferences, backgroundLikeSummary] = await Promise.all([
     getGrowthSummarySafe(profile.experience),
-    loadProfileRecentMessagesPage(profile.id, user.id),
+    getProfileConnectionCounts(profile.id),
     getDefaultAvatarOptions(),
     getEquippedBadgesForUser(profile.id, user.id),
     getBadgeProfileSummary(profile.id, user.id),
@@ -166,8 +166,9 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
           friendStatus: 'NONE',
           initialRemark: null,
         }}
-        recentMessages={recentMessagesPage.messages}
-        recentMessagesPagination={recentMessagesPage.pagination}
+        followingCount={connectionCounts.following}
+        followersCount={connectionCounts.followers}
+        initialTab={query?.tab === 'wall' ? 'wall' : query?.tab === 'collection' ? 'collection' : undefined}
         backgroundLikeSummary={backgroundLikeSummary}
         initialBackgroundLikeListOpen={query?.backgroundLikes === '1'}
       />
