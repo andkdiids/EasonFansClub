@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.36",
+  "versionCode": 49,
+  "mobileCommit": "e579b40d094df6c7700580bc2ab183f9102a4777",
+  "sha256": "9F516EC46E2C64B3693F68B24B1DE4425A22865FCB2CA9AC75C57C7814FD50B9",
+  "size": 185284866,
+  "sourceFile": "ECFC-1.0.0-beta.36-release-beta36-e579b40-run46277666247.apk",
+  "releaseNotes": [
+    "审核横图按比例全宽展示",
+    "审核竖图采用左图右文",
+    "同帖切换图片根据实际比例布局",
+    "预备下一张卡片以支持连续审核",
+    "审核请求在后台按安全上限提交",
+    "Beta.36 内测版本"
+  ],
+  "rollback": {
+    "versionCode": 48,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.35-internal-code48-8edd7730fd2c2754abd53c05472a62eaeb12a4bd-run46270085985-attempt1.apk",
+    "sha256": "1A8C5284D5CA360683163665B6DF04F3A26572AFD653BDE7A0D6C656077D0BED",
+    "size": 185280770
+  }
+}
