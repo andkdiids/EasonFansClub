@@ -104,7 +104,7 @@ test('个人主页服务端先判断隐私再查询记录，当前佩戴勋章�
   assert.match(moduleRoute, /isProfileModuleVisible\(visibility\.settings, typedModuleKey, visibility\.isSelf\)/)
   // 当前佩戴勋章仍由表面直接传给展示组件（独立于历史记录的隐私开关）。
   assert.match(surface, /equippedBadge: profile\.equippedBadge,/)
-  
+
   assert.match(experienceSurface, /badge=\{profile\.equippedBadge\}/)
   assert.match(modules, /visibleModules\?: readonly ModuleKey\[\]/)
   assert.match(modules, /visibleTabs\.map/)
@@ -125,7 +125,7 @@ test('公开帖子、公开评论、活动报名和本人娱乐数据不因主�
 test('隐私设置迁移使用安全默认值并建立一对一用户关系', () => {
   const schema = source('prisma/schema.prisma')
   const migration = source('prisma/migrations/20260828090000_add_user_privacy_settings/migration.sql')
-  assert.match(schema, /UserPrivacySetting\s+UserPrivacySetting\?/) 
+  assert.match(schema, /UserPrivacySetting\s+UserPrivacySetting\?/)
   assert.match(schema, /model UserPrivacySetting \{[\s\S]*?userId\s+String\s+@unique[\s\S]*?showRatings\s+Boolean\s+@default\(true\)[\s\S]*?showSalon\s+Boolean\s+@default\(true\)[\s\S]*?User\s+User\s+@relation\(/)
   assert.match(migration, /CREATE TABLE `UserPrivacySetting`/)
   assert.match(migration, /`showCheckInHistory` BOOLEAN NOT NULL DEFAULT true/)

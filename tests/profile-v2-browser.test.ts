@@ -422,7 +422,7 @@ test('四种主题组合：资料区文字与板块仍然清晰', async () => {
           return { tabColor: tabStyle.color, pageBackground: pageStyle.backgroundColor, tabContrast: ratio(tabStyle.color, pageStyle.backgroundColor), theme: document.documentElement.dataset.theme || 'day' }
         })()`) as { tabColor: string; pageBackground: string; tabContrast: number; theme: string }
         assert.ok(style.tabContrast >= 4.5, `${scheme}/${theme} 选中标签对比度 ≥4.5（${style.tabContrast}）`)
-        readings.push({ scheme, theme, ...style })
+        readings.push({ scheme, theme, tabColor: style.tabColor, pageBackground: style.pageBackground, tabContrast: style.tabContrast })
         if (QA) {
           await mkdir(OUT, { recursive: true })
           await page.screenshot({ path: join(OUT, `theme-${scheme}-${theme}.png`) })

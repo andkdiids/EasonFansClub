@@ -9893,8 +9893,8 @@ body:has(.forum-discovery-detail-shell) .app-mobile-nav { display:none; }
 
 /* ── 个人主页 V2（与 App 对齐的沉浸式版式） ───────────────────────────────── */
 /* 个人主页使用自己的顶部操作栏，不再叠一条全站导航；底部导航保留。 */
-body:has(.profile-v2) .app-topbar { display:none !important; }
-body:has(.profile-v2) .app-page-content { padding-top:0 !important; }
+body:has(.profile-v2) .app-topbar { display:none; }
+body:has(.profile-v2) .app-page-content { padding-top:0; }
 
 .profile-v2{--profile-topbar-h:52px;--profile-tabs-h:46px;--profile-drag:0px;position:relative;min-width:0;width:100%;max-width:100%;overflow-x:clip;background:var(--background);color:var(--foreground);padding-bottom:calc(var(--mobile-bottom-nav-total) + 8px)}
 
