@@ -98,7 +98,7 @@ jobs:
       - name: TypeScript check
         shell: bash
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           pnpm exec tsc --noEmit

@@ -113,7 +113,7 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
     '      - name: Next.js production build\n        shell: bash\n        env:\n          NODE_OPTIONS: --max-old-space-size=4096\n        run: |\n',
   ).replace(
     '      - name: TypeScript check\n        shell: bash\n        run: |\n',
-    '      - name: TypeScript check\n        shell: bash\n        env:\n          NODE_OPTIONS: --max-old-space-size=4096\n        run: |\n',
+    '      - name: TypeScript check\n        shell: bash\n        env:\n          NODE_OPTIONS: --max-old-space-size=6144\n        run: |\n',
   )
   assert.notEqual(expectedUnifiedCi, mainUnifiedCi, 'the main build step must match the reviewed insertion point')
   assert.equal(source('.github/workflows/unified-ci.yml'), expectedUnifiedCi, 'only the reviewed build and typecheck heap overrides may change unified release CI')
