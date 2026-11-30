@@ -10,6 +10,7 @@ const groupRoute = read('app/api/friend-groups/route.ts')
 const groupDetailRoute = read('app/api/friend-groups/[groupId]/route.ts')
 const moveRoute = read('app/api/friends/[userId]/group/route.ts')
 const deleteFriendRoute = read('app/api/friends/[userId]/route.ts')
+const friendCore = read('lib/friends.ts')
 const messagesRoute = read('app/api/direct-conversations/[conversationId]/messages/route.ts')
 const conversationsRoute = read('app/api/direct-conversations/route.ts')
 const clearRoute = read('app/api/direct-conversations/[conversationId]/clear/route.ts')
@@ -42,7 +43,9 @@ test('分组路由实际包含重命名/删除处理，移动接口校验 ownerI
   assert.match(moveRoute, /tx\.friendGroup\.findFirst\([\s\S]*ownerId: viewer\.id/)
   assert.match(moveRoute, /tx\.friendGroupMember\.upsert/)
   assert.match(moveRoute, /tx\.friendGroupMember\.deleteMany/)
-  assert.match(deleteFriendRoute, /tx\.friendGroupMember\.deleteMany/)
+  // 旧删除好友接口复用 unfollowUser，通讯录解除在核心层事务内完成。
+  assert.match(deleteFriendRoute, /unfollowUser\(viewer\.id, userId\)/)
+  assert.match(friendCore, /tx\.friendGroupMember\.deleteMany\(/)
 })
 
 test('好友列表返回真实总数、分组计数，搜索仍走独立跨分组结果', () => {

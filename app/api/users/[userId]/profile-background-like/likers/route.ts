@@ -19,6 +19,14 @@ export async function GET(request: Request, context: RouteContext) {
   if (!owner) return NextResponse.json({ ok: false, message: '用户不存在或不可用' }, { status: 404 })
 
   const viewer = await getCurrentUser()
+  // 隐私：点赞名单只允许主页所属用户读取。普通访问者只能拿到点赞总数与
+  // 自己的点赞状态（主接口），拿不到任何其他点赞用户的身份信息。
+  if (!viewer || viewer.id !== owner.id) {
+    return NextResponse.json({ ok: false, message: '只有主页所属用户可以查看点赞名单' }, {
+      status: 403,
+      headers: { 'Cache-Control': 'private, no-store, max-age=0' },
+    })
+  }
   const requestedPage = Number(new URL(request.url).searchParams.get('page'))
   const result = await listProfileBackgroundLikers({
     profileOwnerId: owner.id,

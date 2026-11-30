@@ -12,12 +12,10 @@ const friendDock = read('components/FriendDock.tsx')
 const profileCard = read('components/FriendProfileCard.tsx')
 const requestActions = read('components/FriendRequestActions.tsx')
 const reasonDialog = read('components/FriendRequestReasonDialog.tsx')
-const globalCss = read('app/globals.css')
 const requestRoute = read('app/api/friends/requests/route.ts')
 const friendService = read('lib/friends.ts')
 const friendsPage = read('app/friends/page.tsx')
 const friendListRoute = read('app/api/friends/list/route.ts')
-const receivedRoute = read('app/api/friends/requests/received/route.ts')
 const schema = read('prisma/schema.prisma')
 
 test('申请理由服务端/客户端共用 2 至 100 字 trim 校验', () => {
@@ -61,55 +59,34 @@ test('资料卡处理收到的申请只调用共享决策组件一次', () => {
   assert.doesNotMatch(friendDock, /onRequestDecision=/)
 })
 
-test('点击添加好友只打开统一申请理由弹窗，不直接发送', () => {
-  assert.match(requestActions, /<FriendRequestReasonDialog/)
-  assert.match(requestActions, /setReasonDialogOpen\(true\)/)
-  assert.match(requestActions, /body: JSON\.stringify\(\{ uid, message: reason \}\)/)
-  assert.match(reasonDialog, /validateFriendRequestReason\(reason\)/)
-  assert.match(reasonDialog, /maxLength={FRIEND_REQUEST_REASON_MAX_LENGTH}/)
+test('双向关注 V2：添加好友按钮直接关注，不再弹申请理由框', () => {
+  assert.doesNotMatch(requestActions, /<FriendRequestReasonDialog/)
+  assert.doesNotMatch(requestActions, /setReasonDialogOpen\(true\)/)
+  // 兼容层仍 POST /api/friends/request（内部执行 followUser）。
+  assert.match(requestActions, /body: JSON\.stringify\(\{ uid, message: '' \}\)/)
+  assert.match(requestActions, /data\.status === 'FRIEND' \? 'FRIEND' : 'FOLLOWED'/)
+  // 服务端：申请接口 = 关注，无需审核。
+  assert.match(friendService, /await followUser\(currentUser, receiver\.id\)/)
 })
 
-test('申请理由弹窗通过 body portal 脱离入口 stacking context，并使用独立顶层层级', () => {
+test('申请理由弹窗与输入样式仅保留历史能力，兼容路由不再强制理由', () => {
+  // 弹窗组件仍存在（历史展示/未来复用），但主流程不再打开。
   assert.match(reasonDialog, /createPortal\(content, document\.body\)/)
-  assert.match(reasonDialog, /className="friend-request-reason-layer"/)
-  assert.doesNotMatch(reasonDialog, /z-\[120\]/)
-  assert.match(globalCss, /--layer-friend-request-reason:\s*calc\(var\(--layer-friend-profile\) \+ 1\)/)
-  assert.match(globalCss, /\.friend-request-reason-layer \{[^}]*position:fixed;[^}]*z-index:var\(--layer-friend-request-reason\);[^}]*isolation:isolate;/)
-  assert.match(globalCss, /\.friend-request-reason-dialog \{[^}]*max-height:calc\(100dvh/)
+  assert.doesNotMatch(requestRoute, /validateFriendRequestReason/)
+  assert.match(requestRoute, /legacyReason/)
+  assert.doesNotMatch(friendService, /validateFriendRequestReason\(message\)/)
 })
 
-test('申请理由 textarea 在夜间模式白底上保持深色输入文字和可见光标', () => {
-  assert.match(reasonDialog, /className="[^\"]*friend-request-reason-input[^\"]*bg-white[^\"]*text-slate-900[^\"]*placeholder:text-slate-400[^\"]*caret-slate-900[^\"]*selection:bg-sky-200[^\"]*selection:text-slate-900/)
-  assert.match(globalCss, /\.friend-request-reason-dialog textarea\.friend-request-reason-input \{[^}]*color:#0f172a;[^}]*caret-color:#0f172a;[^}]*background-color:#fff;[^}]*color-scheme:light;/)
-  assert.match(globalCss, /\.friend-request-reason-dialog textarea\.friend-request-reason-input::placeholder \{[^}]*color:#94a3b8;[^}]*opacity:1;/)
-  assert.match(globalCss, /\.friend-request-reason-dialog textarea\.friend-request-reason-input::selection \{[^}]*color:#0f172a;[^}]*background-color:#bae6fd;/)
-  assert.match(globalCss, /:root\[data-theme='midnight'\] \.friend-request-reason-dialog textarea\.friend-request-reason-input \{[^}]*color:#0f172a;[^}]*background-color:#fff;/)
-  assert.match(globalCss, /textarea\.friend-request-reason-input:disabled \{[^}]*color:#64748b;[^}]*-webkit-text-fill-color:#64748b;/)
-  assert.match(globalCss, /textarea\.friend-request-reason-input:-webkit-autofill[\s\S]*-webkit-text-fill-color:#0f172a;/)
+test('关注通知只发一次且使用 FOLLOW 类型；重复关注幂等', () => {
+  assert.match(friendService, /type: 'FOLLOW'/)
+  assert.match(friendService, /关注了你/)
+  assert.match(friendService, /const existingFollow = await prisma\.friendFollow\.findUnique\(/)
+  assert.match(friendService, /status: 'FOLLOWED', request: null \}/)
 })
 
-test('申请理由 API 缺失、过短或超长时返回明确 400 错误码', () => {
-  assert.match(requestRoute, /body\?\.reason \?\? body\?\.message/)
-  assert.match(requestRoute, /validateFriendRequestReason/)
-  assert.match(requestRoute, /status: 400/)
-  assert.match(requestRoute, /reason\.code/)
-  assert.match(friendService, /validateFriendRequestReason\(message\)/)
-})
-
-test('好友申请持久化使用 FriendRequest.message，并且通知只关联 request key', () => {
-  assert.match(friendService, /message: reason\.reason/)
-  assert.match(friendService, /key: getFriendRequestNotificationKey\(friendRequest\.id\)/)
-  assert.match(friendService, /content: `\$\{currentUser\.nickname\} 向你发送了好友申请`/)
-  assert.doesNotMatch(friendService, /content: .*reason/)
-})
-
-test('同一方向 pending 申请由现有唯一约束和 409 分支幂等保护，反向申请不重复创建', () => {
+test('申请表唯一约束与 P2002 保护保留（历史数据与旧 App 兼容）', () => {
   assert.match(schema, /model FriendRequest\s*\{[\s\S]*?@@unique\(\[senderId, receiverId, status\]\)/)
-  assert.match(friendService, /status: 'PENDING'/)
-  assert.match(friendService, /senderId: currentUser\.id, receiverId: receiver\.id/)
-  assert.match(friendService, /senderId: receiver\.id, receiverId: currentUser\.id/)
   assert.match(friendService, /error\.code !== 'P2002'/)
-  assert.match(friendService, /status: 409 as const/)
 })
 
 test('好友申请发送继续尊重双方拉黑关系，搜索结果批量返回关系状态', () => {
@@ -122,25 +99,20 @@ test('好友申请发送继续尊重双方拉黑关系，搜索结果批量返�
   assert.doesNotMatch(friendListRoute, /users\.map\(async/)
 })
 
-test('好友申请接收方在好友中心显示纯文本理由，并兼容历史 null', () => {
-  assert.match(friendsPage, /message: true/)
-  assert.match(friendsPage, /message={request\.message}/)
-  assert.match(friendsPage, /message\?\.trim\(\)/)
-  assert.match(friendsPage, /申请理由/)
-  assert.match(friendsPage, /whitespace-pre-wrap break-words/)
-  assert.doesNotMatch(friendsPage, /dangerouslySetInnerHTML/)
-  assert.match(receivedRoute, /\.\.\.request/)
+test('好友中心改为关注/粉丝/好友列表，不再渲染申请卡', () => {
+  assert.match(friendsPage, /关注与好友/)
+  assert.match(friendsPage, /loadProfileConnections/)
+  assert.doesNotMatch(friendsPage, /FriendRequestDecision|申请理由/)
 })
 
-test('好友备注与申请理由保持分离，申请卡不会把 message 写入备注', () => {
+test('好友备注与旧申请数据保持分离，申请卡不会把 message 写入备注', () => {
   assert.doesNotMatch(profileCard + friendsPage + friendService, /friendRemark.*message|message.*friendRemark/)
-  assert.match(friendsPage, /FriendRequestDecision/)
 })
 
-test('发送成功后资料卡和搜索结果立即切换为已发送申请，重复提交按钮被禁用', () => {
-  assert.match(requestActions, /applyStatus\('PENDING'\)/)
-  assert.match(requestActions, /onStatusChange\?\.\(nextStatus\)/)
-  assert.match(requestActions, /disabled={status !== 'NONE'}/)
+test('关注成功后立即切换为已关注，重复提交被禁用', () => {
+  assert.match(requestActions, /applyStatus\(data\.status === 'FRIEND' \? 'FRIEND' : 'FOLLOWED'\)/)
+  assert.match(requestActions, /onStatusChange\?\./)
+  assert.match(requestActions, /disabled=\{followed \|\| isSubmitting\}/)
   assert.match(friendDock, /updateFriendRelationship/)
   assert.match(profileCard, /onStatusChange={reportRelationshipChange}/)
 })

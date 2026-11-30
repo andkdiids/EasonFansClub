@@ -1,5 +1,6 @@
 export type RelationshipStatus =
   | 'FRIEND'
+  | 'FOLLOWED'
   | 'OUTGOING_PENDING'
   | 'INCOMING_PENDING'
   | 'NONE'

@@ -15,44 +15,64 @@ test('好友关注使用独立单向模型和唯一约束，不修改 Friendship
   assert.doesNotMatch(schema, /model Friendship \{[\s\S]*?isFollowed/)
 })
 
-test('关注 API 服务端验证目标用户、自己关系和 Friendship，并以 upsert 保证幂等', () => {
+test('关注 API：无需好友资格即可关注，好友关系由核心层在事务内派生', () => {
   const route = read('app/api/friends/[userId]/follow/route.ts')
 
   assert.match(route, /requireUser\(\)/)
-  assert.match(route, /userId === viewer\.id/)
-  assert.match(route, /prisma\.user\.findFirst/)
-  assert.match(route, /normalizeFriendPair\(viewer\.id, target\.id\)/)
-  assert.match(route, /tx\.friendship\.findUnique/)
-  assert.match(route, /tx\.friendFollow\.upsert/)
-  assert.match(route, /friendFollow\.deleteMany/)
-  assert.doesNotMatch(route, /notification\.create|emitRealtime/)
+  assert.match(route, /followUser\(\{ id: viewer\.id, nickname: viewer\.nickname \}, userId\)/)
+  assert.match(route, /unfollowUser\(viewer\.id, userId\)/)
+  assert.doesNotMatch(route, /只有已经是好友的用户才能关注/)
+
+  // 核心层：自关注拒绝、屏蔽拒绝、upsert 幂等、互关时派生 Friendship。
+  const core = read('lib/friends.ts')
+  assert.match(core, /export async function followUser\(/)
+  assert.match(core, /不能关注自己/)
+  assert.match(core, /无法关注该用户/)
+  assert.match(core, /tx\.friendFollow\.upsert\(/)
+  assert.match(core, /tx\.friendship\.create\(\{ data: \{ userAId, userBId \}/)
+  assert.match(core, /error\.code !== 'P2002'/)
 })
 
-test('删除好友事务同时删除 Friendship 和双方 FriendFollow，且不通知、不删除历史内容', () => {
+test('删除好友兼容层统一为取消关注：解除派生关系与双方通讯录，保留对方单向关注与历史消息', () => {
   const route = read('app/api/friends/[userId]/route.ts')
+  const core = read('lib/friends.ts')
 
-  assert.match(route, /prisma\.\$transaction/)
-  assert.match(route, /tx\.friendship\.deleteMany/)
-  assert.match(route, /tx\.friendFollow\.deleteMany/)
-  assert.match(route, /followerId: userId, followedId: viewer\.id/)
-  assert.doesNotMatch(route, /notification\.create|emitRealtime|directMessage\.delete|dailyMessage\.delete|post\.delete/)
+  // 旧接口复用 unfollowUser，旧版 App 不会绕过新规则。
+  assert.match(route, /unfollowUser\(viewer\.id, userId\)/)
+  assert.doesNotMatch(route, /prisma\.\$transaction/)
+  // 核心层：删除自己的关注 → 派生好友关系与双方通讯录成员同步解除。
+  assert.match(core, /tx\.friendFollow\.deleteMany\(\{ where: \{ followerId: viewerId, followedId: targetId \} \}\)/)
+  assert.match(core, /tx\.friendship\.deleteMany\(\{ where: \{ userAId, userBId \} \}\)/)
+  assert.match(core, /tx\.friendGroupMember\.deleteMany\(/)
+  assert.match(core, /followerId: targetId, followedId: viewerId \}/, '对方的单向关注保留')
+  // 历史内容一律保留。
+  assert.doesNotMatch(core, /directMessage\.delete|dailyMessage\.delete|conversation\.delete/)
 })
 
-test('好友主页提供删除好友、二次确认，并将关注放在 TA 的现场左侧', () => {
+test('好友主页提供取消关注、二次确认，并将关注放在 TA 的现场左侧', () => {
   const surface = read('components/ProfilePageSurface.tsx')
   const actions = read('components/FriendProfileActions.tsx')
   const profile = read('app/user/[uid]/page.tsx')
 
+  // 双向关注：旧「删除好友」文案移除，统一为「取消关注」。
+  assert.doesNotMatch(actions, /删除好友|添加好友|申请好友|等待通过/)
+  assert.match(actions, /取消关注/)
+  assert.match(actions, /title="确定取消关注吗？"/)
+  // 四态按钮。
+  assert.match(actions, /互相关注/)
+  assert.match(actions, /已关注/)
+  assert.match(actions, /'回关' : '关注'/)
   assert.doesNotMatch(surface, />已好友</)
   // V2 后 FriendProfileActions 渲染在 ProfileExperience 的资料区。
   const experience = read('components/profile/ProfileExperience.tsx')
   assert.match(experience, /<FriendProfileActions/)
-  assert.match(actions, /删除好友/)
-  assert.match(actions, /title="确定删除该好友吗？"/)
-  assert.match(actions, /<FriendFollowButton[\s\S]*onChanged=\{setIsFollowed\}/)
-  assert.ok(actions.indexOf('<FriendFollowButton') < actions.indexOf('TA的现场'))
+  // 关注/取关走统一接口，互相关注时提供私聊入口。
+  assert.match(actions, /\/api\/friends\/\$\{encodeURIComponent\(targetUserId\)\}\/follow/)
+  assert.match(actions, /openChat\(\)/)
+  assert.ok(actions.indexOf('互相关注') < actions.indexOf('TA的现场'))
   assert.match(profile, /FriendFollow\.findUnique/)
   assert.match(profile, /isFollowed/)
+  assert.match(profile, /followsViewer/)
 })
 
 test('挂号留言快速关注按钮在用户名右侧，成功后隐藏并重新请求当前留言列表', () => {

@@ -4,6 +4,7 @@ import { SafeAvatar } from '@/components/SafeAvatar'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { profileImageUrl } from '@/lib/images'
+import { getCurrentUser } from '@/lib/auth'
 import { getProfileConnectionCounts, loadProfileConnections } from '@/lib/profile-connections'
 import { prisma } from '@/lib/prisma'
 import { formatUid, parseUidParam } from '@/lib/uid'
@@ -32,9 +33,10 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
   const query = await searchParams
   const kind = query.tab === 'followers' ? 'followers' : 'following'
   const page = Math.max(1, Number(query.page) || 1)
+  const viewer = await getCurrentUser()
   const [counts, list] = await Promise.all([
     getProfileConnectionCounts(owner.id),
-    loadProfileConnections(owner.id, kind, page),
+    loadProfileConnections(owner.id, kind, page, viewer?.id),
   ])
   const ownerName = getPublicUserDisplayName(owner)
   const ownerAvatar = profileImageUrl(owner.Profile?.avatarUrl || owner.avatarUrl)
@@ -78,6 +80,15 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
                     <UserDisplayName name={name} uid={user.uid} compact className="text-sm font-black text-[var(--foreground)]" />
                     <span className="mt-0.5 block text-xs font-bold text-[var(--foreground-muted)]">UID {formatUid(user.uid)}</span>
                   </span>
+                  {user.relation !== 'SELF' ? (
+                    <span className={`shrink-0 rounded-sm border px-2 py-1 text-xs font-black no-underline ${
+                      user.relation === 'MUTUAL' ? 'border-[var(--primary)] text-[var(--primary)]'
+                        : user.relation === 'FOLLOWING' ? 'border-[var(--border)] text-[var(--foreground-muted)]'
+                          : 'border-[var(--primary)] text-[var(--primary)]'
+                    }`}>
+                      {user.relation === 'MUTUAL' ? '互相关注' : user.relation === 'FOLLOWING' ? '已关注' : user.relation === 'FOLLOW_BACK' ? '回关' : '关注'}
+                    </span>
+                  ) : null}
                 </Link>
               </li>
             )

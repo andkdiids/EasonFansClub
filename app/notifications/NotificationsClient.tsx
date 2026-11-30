@@ -84,7 +84,8 @@ function getSmartEntry(item: UnifiedNotification): { label: string; href?: strin
       return target ? { label: '查看回复', href: target } : null
     case 'FRIEND_REQUEST':
     case 'FOLLOW':
-      return { label: '去好友', href: '/friends#received-requests' }
+      // 双向关注 V2：好友中心改为关注/粉丝/好友列表；旧申请通知保留历史展示。
+      return { label: '去关注与好友', href: '/friends#relations' }
     case 'ACTIVITY':
       if (item.key?.startsWith('global-points-grant:')) return { label: '查看挂号费', href: item.link || '/profile' }
       if (item.key?.startsWith('user-reward:')) return { label: '查看成长', href: item.link || '/profile' }

@@ -68,7 +68,8 @@ test('验收修复保持真实签到记录、整卡点击、申请过滤与通�
   assert.match(checkin, /withDbTimeout\(\s*'CheckIn\.findUnique checkinApi\.todayCheckIn'/)
   assert.doesNotMatch(checkin, /isSameLocalDay|resolvedTodayCheckIn/)
   assert.match(cards, /absolute inset-0 z-20/)
-  assert.match(friends, /senderId: user\.id, User_FriendRequest_receiverIdToUser: activeUserFilter/)
+  // V2：好友中心改为关注/粉丝/好友列表，旧申请过滤断言随页面重构移除。
+  assert.match(friends, /loadProfileConnections/)
   assert.match(notifications, /export async function DELETE/)
 })
 
@@ -155,7 +156,7 @@ test('帖子摘要被压缩为空格并限制长度', () => {
 
 test('通知目标支持显式链接、好友、活动和无目标通知', () => {
   const base = { id: 'n1', source: 'personal' as const, link: null, targetUrl: null }
-  assert.equal(getNotificationTarget({ ...base, type: 'FRIEND_REQUEST' }), '/friends#received-requests')
+  assert.equal(getNotificationTarget({ ...base, type: 'FRIEND_REQUEST' }), '/friends#relations')
   assert.equal(getNotificationTarget({ ...base, type: 'ACTIVITY' }), '/activities')
   assert.equal(getNotificationTarget({ ...base, type: 'MESSAGE' }), null)
   assert.equal(getNotificationTarget({ ...base, source: 'system', type: 'SYSTEM' }), '/notifications#notification-n1')
@@ -232,7 +233,8 @@ test('好友入口、申请锚点和个人资料卡结构保持统一', () => {
   const friendsPage = readFileSync('app/friends/page.tsx', 'utf8')
   const profile = readFileSync('components/ProfileSummary.tsx', 'utf8')
   assert.match(menu, />我的好友<Badge/)
-  assert.match(friendsPage, /id="received-requests"/)
+  // V2：好友中心的关系列表锚点。
+  assert.match(friendsPage, /id="relations"/)
   assert.match(profile, /admissionInfo\.date/)
   assert.match(profile, /已入院 \{admissionInfo\.days\} 天/)
   assert.match(profile, /w-40 max-w-full sm:w-56/)

@@ -52,6 +52,7 @@ export type ProfileExperienceRelationship = {
   isFriend: boolean
   isBlocked: boolean
   isFollowed: boolean
+  followsViewer?: boolean
   hasViewer: boolean
   friendStatus: 'NONE' | 'PENDING' | 'FRIEND' | 'RECEIVED'
   initialRemark: string | null
@@ -136,6 +137,7 @@ export function ProfileExperience({
   canEditProfile: boolean
 }) {
   const { isSelf, isFriend, isBlocked, hasViewer, friendStatus } = relationship
+  // 双向关注：followsViewer = 对方已关注我（用于「回关」按钮态）。
   const admission = formatAdmission(profile.createdAt)
   const [tab, setTab] = useState<ProfileTabKey>(initialTab || 'works')
   const [worksTab, setWorksTab] = useState<WorksTabKey>(initialWorksTab)
@@ -373,15 +375,16 @@ export function ProfileExperience({
           {/* 自己的主页不再显示独立「编辑资料」按钮：入口在头像菜单与右上角更多菜单。 */}
           {!isSelf ? (
           <div className="profile-v2-actions">
-            <FriendProfileActions
+<FriendProfileActions
                 targetUserId={profile.id}
                 targetUid={profile.uid}
                 publicLiveCount={profile.publicLiveCount}
                 hasViewer={hasViewer}
-                initialIsFriend={isFriend}
                 initialIsBlocked={isBlocked}
                 initialIsFollowed={relationship.isFollowed}
-                friendStatus={friendStatus}
+                followsViewer={relationship.followsViewer ?? false}
+                targetName={profile.displayName}
+                targetAvatarUrl={profile.avatarUrl}
                 onMessageWall={goWallAndCompose}
               />
           </div>
@@ -570,33 +573,109 @@ function MoreMenu({ isSelf, hasViewer, uid, onClose, onCompose }: {
 }
 
 function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid: string; isSelf: boolean; initialPage?: number; initialGroupId?: string }) {
-  const [page, setPage] = useState(initialPage)
-  const [groupId, setGroupId] = useState(initialGroupId)
   const [state, setState] = useState<{ loading: boolean; failed: boolean; items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[] }>({
     loading: true, failed: false, items: [], groups: [],
   })
+  const [groupId, setGroupId] = useState(initialGroupId)
+  const [page, setPage] = useState(initialPage)
+  const [hasMore, setHasMore] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
   const requestId = useRef(0)
+  // 会话级缓存：从详情页返回时恢复已加载内容、分类与滚动位置。
+  const cacheKey = `profile-works:${uid}`
+  const restoredRef = useRef(false)
 
   useEffect(() => {
+    if (restoredRef.current) return
+    restoredRef.current = true
+    try {
+      const raw = window.sessionStorage.getItem(cacheKey)
+      if (!raw) return
+      const saved = JSON.parse(raw) as { items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[]; groupId: string; page: number; scrollY: number; hasMore: boolean }
+      if (saved.groupId !== initialGroupId || !saved.items?.length) return
+      setState({ loading: false, failed: false, items: saved.items, pagination: saved.pagination, groups: saved.groups || [] })
+      setGroupId(saved.groupId)
+      setPage(saved.page)
+      setHasMore(Boolean(saved.hasMore))
+      window.requestAnimationFrame(() => window.scrollTo({ top: saved.scrollY || 0, behavior: 'auto' }))
+    } catch {
+      // 缓存不可用时按首次加载处理。
+    }
+  // 仅挂载时恢复一次。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 持久化已加载内容：返回主页时无网络请求即可还原。
+  useEffect(() => {
+    if (!state.items.length && page <= 1) return
+    try {
+      window.sessionStorage.setItem(cacheKey, JSON.stringify({
+        items: state.items, pagination: state.pagination, groups: state.groups,
+        groupId, page, scrollY: window.scrollY, hasMore,
+      }))
+    } catch {
+      // 超出配额时静默放弃，下次返回按首屏加载。
+    }
+  }, [state.items, state.pagination, state.groups, groupId, page, hasMore, cacheKey])
+
+  const loadPage = useCallback((targetPage: number, targetGroupId: string, append: boolean) => {
     const current = ++requestId.current
-    setState((previous) => ({ ...previous, loading: true, failed: false }))
-    const query = new URLSearchParams({ module: 'posts', postsPage: String(page) })
-    if (groupId) query.set('groupId', groupId)
+    setLoadingMore(true)
+    if (!append) setState((previous) => ({ ...previous, loading: !previous.items.length, failed: false }))
+    const query = new URLSearchParams({ module: 'posts', postsPage: String(targetPage) })
+    if (targetGroupId) query.set('groupId', targetGroupId)
     fetch(`/api/users/${uid}/public-modules?${query.toString()}`, { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('load failed')
         return await response.json() as PostPage
       })
       .then((data) => {
-        // 快速切换分组/翻页时，旧请求不得覆盖新状态。
         if (current !== requestId.current) return
-        setState({ loading: false, failed: false, items: data.items || [], pagination: data.pagination, groups: data.groups || [] })
+        const fresh: PostCard[] = data.items || []
+        setState((previous) => {
+          // 追加时按 id 去重；分组切换 / 刷新时整表替换。
+          const merged = append
+            ? [...previous.items, ...fresh.filter((item) => !previous.items.some((existing) => existing.id === item.id))]
+            : fresh
+          return { loading: false, failed: false, items: merged, pagination: data.pagination, groups: data.groups || previous.groups }
+        })
+        setHasMore(Boolean(data.pagination && targetPage < data.pagination.totalPages))
+        setLoadingMore(false)
       })
       .catch(() => {
         if (current !== requestId.current) return
-        setState((previous) => ({ ...previous, loading: false, failed: true }))
+        if (!append) setState((previous) => ({ ...previous, loading: false, failed: true }))
+        setLoadingMore(false)
+        if (append) setHasMore(false)
       })
-  }, [groupId, page, uid])
+  }, [uid])
+
+  useEffect(() => {
+    loadPage(page, groupId, page > initialPage)
+  }, [groupId, page, loadPage, initialPage])
+
+  // 无限滚动：接近底部自动加载下一批；首屏不足时继续补齐。
+  useEffect(() => {
+    const node = sentinelRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[0]
+      if (!entry?.isIntersecting || loadingMore || !hasMore || state.loading || state.failed) return
+      setPage((value) => value + 1)
+    }, { rootMargin: '600px 0px' })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [loadingMore, hasMore, state.loading, state.failed])
+
+  // 首批内容填不满视口且还有更多时自动继续，避免出现半屏空白网格。
+  useEffect(() => {
+    if (state.loading || state.failed || loadingMore || !hasMore) return
+    if (document.documentElement.scrollHeight < window.innerHeight * 1.5) {
+      const timer = window.setTimeout(() => setPage((value) => value + 1), 120)
+      return () => window.clearTimeout(timer)
+    }
+  }, [state.items, state.loading, state.failed, loadingMore, hasMore])
 
   const groups = useMemo(() => state.groups || [], [state.groups])
 
@@ -604,15 +683,20 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     <div className="profile-v2-works">
       {groups.length ? (
         <div className="profile-v2-chips" data-no-swipe>
-          <button type="button" className={groupId ? '' : 'is-active'} onClick={() => { setPage(1); setGroupId('') }}>全部</button>
+          <button type="button" className={groupId ? '' : 'is-active'} onClick={() => { setPage(1); setHasMore(true); setGroupId('') }}>全部</button>
           {groups.map((group) => (
-            <button key={group.id} type="button" className={groupId === group.id ? 'is-active' : ''} onClick={() => { setPage(1); setGroupId(group.id) }}>{group.name}</button>
+            <button key={group.id} type="button" className={groupId === group.id ? 'is-active' : ''} onClick={() => { setPage(1); setHasMore(true); setGroupId(group.id) }}>{group.name}</button>
           ))}
         </div>
       ) : null}
 
       {state.loading && !state.items.length ? <p className="profile-v2-placeholder">正在加载作品…</p> : null}
-      {state.failed && !state.items.length ? <p className="profile-v2-placeholder">作品加载失败，请稍后重试。</p> : null}
+      {state.failed && !state.items.length ? (
+        <>
+          <p className="profile-v2-placeholder">作品加载失败，请稍后重试。</p>
+          <div className="profile-v2-more"><button type="button" onClick={() => loadPage(page, groupId, false)}>重试</button></div>
+        </>
+      ) : null}
       {!state.loading && !state.failed && !state.items.length ? <p className="profile-v2-placeholder">还没有发布作品</p> : null}
 
       <div className="profile-v2-grid">
@@ -638,13 +722,16 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
         })}
       </div>
 
-      {state.pagination && state.pagination.totalPages > 1 ? (
+      {/* 追加失败时的局部重试；成功加载中给出行内反馈。 */}
+      {state.failed && state.items.length ? (
         <div className="profile-v2-more">
-          {page > 1 ? <button type="button" onClick={() => setPage((value) => Math.max(1, value - 1))}>上一页</button> : null}
-          <span>{state.pagination.page} / {state.pagination.totalPages}</span>
-          {page < state.pagination.totalPages ? <button type="button" onClick={() => setPage((value) => value + 1)}>下一页</button> : null}
+          <span>加载失败</span>
+          <button type="button" onClick={() => { setHasMore(true); setPage((value) => value + 1) }}>重试</button>
         </div>
       ) : null}
+      {loadingMore && state.items.length ? <p className="profile-v2-hint" aria-live="polite">正在加载更多…</p> : null}
+      {!hasMore && state.items.length ? <p className="profile-v2-hint">已经到底啦</p> : null}
+      <div ref={sentinelRef} aria-hidden="true" />
       {isSelf && groups.length ? <p className="profile-v2-hint">分组与置顶来自现有作品管理，操作入口在帖子详情页。</p> : null}
     </div>
   )

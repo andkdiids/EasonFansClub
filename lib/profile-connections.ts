@@ -9,9 +9,16 @@ import { prisma } from '@/lib/prisma'
 export type ProfileConnectionCounts = { following: number; followers: number }
 
 export async function getProfileConnectionCounts(userId: string): Promise<ProfileConnectionCounts> {
+  // 只统计「有效用户」之间的关注：注销/封禁成员不计入主页数字。
+  const activeCounter = {
+    OR: [
+      { User_FriendFollow_followedIdToUser: activeUserWhere },
+      { User_FriendFollow_followerIdToUser: activeUserWhere },
+    ],
+  }
   const [following, followers] = await Promise.all([
-    prisma.friendFollow.count({ where: { followerId: userId } }),
-    prisma.friendFollow.count({ where: { followedId: userId } }),
+    prisma.friendFollow.count({ where: { followerId: userId, ...activeCounter } }),
+    prisma.friendFollow.count({ where: { followedId: userId, ...activeCounter } }),
   ])
   return { following, followers }
 }
@@ -49,11 +56,20 @@ const activeUserWhere = {
   Profile: { isNot: null },
 }
 
+export type ConnectionRelation = 'SELF' | 'NONE' | 'FOLLOWING' | 'FOLLOW_BACK' | 'MUTUAL'
+
+export type ProfileConnectionRow = ProfileConnectionUser & { relation: ConnectionRelation }
+
+/**
+ * 关注/粉丝列表：附带「当前登录用户与每一行的真实关系」，
+ * 供列表渲染 关注/已关注/回关/互相关注 状态（仅展示，不发请求）。
+ */
 export async function loadProfileConnections(
   userId: string,
   kind: 'following' | 'followers',
   page: number,
-): Promise<{ users: ProfileConnectionUser[]; total: number; page: number; totalPages: number }> {
+  viewerId?: string | null,
+): Promise<{ users: ProfileConnectionRow[]; total: number; page: number; totalPages: number }> {
   const safePage = Math.max(1, Math.trunc(page) || 1)
   const where = kind === 'following'
     ? { followerId: userId, User_FriendFollow_followedIdToUser: activeUserWhere }
@@ -71,7 +87,7 @@ export async function loadProfileConnections(
     }),
     prisma.friendFollow.count({ where }),
   ])
-  const users = rows.map((row) => {
+  const users: ProfileConnectionRow[] = rows.map((row) => {
     const user = kind === 'following' ? row.User_FriendFollow_followedIdToUser : row.User_FriendFollow_followerIdToUser
     return {
       id: user.id,
@@ -83,8 +99,32 @@ export async function loadProfileConnections(
       usernameModerationStatus: user.usernameModerationStatus,
       nicknameModerationStatus: user.nicknameModerationStatus,
       nicknameViolationDisplay: user.nicknameViolationDisplay,
+      relation: 'NONE',
     }
   })
+
+  // 批量补齐 viewer 关系：viewer → 各行的关注、各行 → viewer 的关注。
+  if (viewerId) {
+    const rowIds = users.map((user) => user.id).filter((id) => id !== viewerId)
+    const [viewerFollows, viewerFollowers] = rowIds.length ? await Promise.all([
+      prisma.friendFollow.findMany({
+        where: { followerId: viewerId, followedId: { in: rowIds } },
+        select: { followedId: true },
+      }),
+      prisma.friendFollow.findMany({
+        where: { followedId: viewerId, followerId: { in: rowIds } },
+        select: { followerId: true },
+      }),
+    ]) : [[], []]
+    const followedSet = new Set(viewerFollows.map((row) => row.followedId))
+    const followerSet = new Set(viewerFollowers.map((row) => row.followerId))
+    for (const user of users) {
+      if (user.id === viewerId) { user.relation = 'SELF'; continue }
+      const out = followedSet.has(user.id)
+      const back = followerSet.has(user.id)
+      user.relation = out && back ? 'MUTUAL' : out ? 'FOLLOWING' : back ? 'FOLLOW_BACK' : 'NONE'
+    }
+  }
   return {
     users,
     total,
