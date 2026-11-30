@@ -218,7 +218,7 @@ export async function getOwnedAsset(assetId: string, userId: string, isAdmin = f
 export async function canViewLivePhotoAsset(assetId: string, userId: string | null, isPrivileged: boolean, canReviewPosts = false) {
   const asset = await prisma.livePhotoAsset.findUnique({
     where: { id: assetId },
-    include: { PostMedia: { select: { Post: { select: { isDeleted: true, moderationStatus: true, publicationStatus: true } } } } },
+    include: { PostMedia: { select: { Post: { select: { isDeleted: true, moderationStatus: true, publicationStatus: true, visibility: true } } } } },
   })
   if (!asset) return null
   return mayViewLivePhoto(asset, userId, isPrivileged, canReviewPosts) ? asset : null
@@ -228,7 +228,7 @@ export async function isLivePhotoPublic(assetId: string) {
   const count = await prisma.postMedia.count({
     where: {
       url: { contains: `/api/media/live-photo/${assetId}/` },
-      Post: { isDeleted: false, moderationStatus: 'APPROVED', publicationStatus: 'PUBLISHED' },
+      Post: { isDeleted: false, moderationStatus: 'APPROVED', publicationStatus: 'PUBLISHED', visibility: 'PUBLIC' },
     },
   })
   return count > 0
