@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { formatUid } from '@/lib/uid'
 import type { FriendDockUser } from '@/lib/friend-types'
@@ -57,6 +58,10 @@ export function FriendProfileActions({
     return 'NONE'
   }
   const [relation, setRelation] = useState<PairRelation>(deriveRelation)
+  // 确认面板用 portal 挂到 body：主页 pager 带 transform（拖拽位移），
+  // 会创建堆叠上下文，把 z-[90] 的遮罩困在吸顶标签条之下导致无法点击。
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -187,8 +192,9 @@ export function FriendProfileActions({
           </div>
         ) : null}
       </div>
-      <ConfirmDialog
-        open={confirmOpen}
+      {mounted ? createPortal(
+        <ConfirmDialog
+          open={confirmOpen}
         title="确定取消关注吗？"
         description={isMutual
           ? '取消关注后你们将不再互相关注、不再是好友，也无法继续给对方发新的私聊消息；历史聊天记录会保留。'
@@ -196,10 +202,12 @@ export function FriendProfileActions({
         confirmLabel="取消关注"
         loading={isSubmitting}
         onConfirm={() => void unfollow()}
-        onCancel={() => {
-          if (!isSubmitting) setConfirmOpen(false)
-        }}
-      />
+          onCancel={() => {
+            if (!isSubmitting) setConfirmOpen(false)
+          }}
+        />,
+        document.body,
+      ) : null}
     </>
   )
 }
