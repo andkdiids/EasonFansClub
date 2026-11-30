@@ -129,7 +129,7 @@ function flattenReplies(children: WallMessage[], parentName: string) {
   return flattened
 }
 
-export function ProfileWall({ receiverUid, focusId, isOwner = false }: { receiverUid: number; focusId?: string; isOwner?: boolean }) {
+export function ProfileWall({ receiverUid, focusId, isOwner = false, compact = false, focusComposer = false }: { receiverUid: number; focusId?: string; isOwner?: boolean; compact?: boolean; focusComposer?: boolean }) {
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -145,10 +145,21 @@ export function ProfileWall({ receiverUid, focusId, isOwner = false }: { receive
   const [submitting, setSubmitting] = useState(false)
   const [replySubmitting, setReplySubmitting] = useState(false)
   const [error, setError] = useState('')
+  // 新版个人主页把留言墙做成独立板块：输入框收在「写留言」后面，展开后仍是同一个组件。
+  const [composerOpen, setComposerOpen] = useState(!compact)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const [pagination, setPagination] = useState<WallPagination>(EMPTY_WALL_PAGINATION)
   const replyComposerRef = useRef<HTMLTextAreaElement | null>(null)
   const contentLength = getReplyLengthMetrics(content)
   const replyContentLength = getReplyLengthMetrics(replyContent)
+
+  // 「去留言」直达：展开输入框并聚焦，不滚动整页。
+  useEffect(() => {
+    if (!focusComposer) return undefined
+    setComposerOpen(true)
+    const timer = window.setTimeout(() => composerRef.current?.focus(), 80)
+    return () => window.clearTimeout(timer)
+  }, [focusComposer])
 
   const replaceWallPage = useCallback((nextPage: number, clearFocus = false) => {
     const safePage = Math.max(1, Math.trunc(nextPage) || 1)
@@ -326,17 +337,35 @@ export function ProfileWall({ receiverUid, focusId, isOwner = false }: { receive
   }
 
   return (
-    <section ref={wallRef} className="rounded-none border border-[var(--border)] bg-[var(--surface)] p-4 shadow-none sm:p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-brand-700">留言墙</p>
-          <h2 className="mt-1 text-2xl font-black text-brand-950">个人留言墙</h2>
+    <section ref={wallRef} className={compact ? 'min-w-0' : 'rounded-none border border-[var(--border)] bg-[var(--surface)] p-4 shadow-none sm:p-5'}>
+      {compact ? null : (
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-black uppercase tracking-[0.18em] text-brand-700">留言墙</p>
+            <h2 className="mt-1 text-2xl font-black text-brand-950">个人留言墙</h2>
+          </div>
         </div>
-      </div>
+      )}
 
-      {canPost ? (
-        <div className="mt-4 rounded-none border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
+      {canPost && compact && !composerOpen ? (
+        <button
+          type="button"
+          data-profile-wall-compose
+          onClick={() => {
+            setComposerOpen(true)
+            window.requestAnimationFrame(() => composerRef.current?.focus())
+          }}
+          className="mb-3 flex w-full items-center gap-2 rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-left text-sm font-bold text-[var(--foreground-muted)]"
+        >
+          <span className="grid h-7 w-7 place-items-center rounded-full bg-[var(--surface-subtle)] text-base text-[var(--primary)]" aria-hidden>＋</span>
+          写留言…
+        </button>
+      ) : null}
+
+      {canPost && composerOpen ? (
+        <div className={compact ? 'mb-3 rounded-sm border border-[var(--border)] bg-[var(--surface)] p-3' : 'mt-4 rounded-none border border-[var(--border)] bg-[var(--surface-subtle)] p-3'}>
           <textarea
+            ref={composerRef}
             value={content}
             onChange={(event) => setContent(event.target.value)}
             className="min-h-20 w-full resize-none rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-bold leading-6 outline-none"
@@ -344,9 +373,12 @@ export function ProfileWall({ receiverUid, focusId, isOwner = false }: { receive
           />
           <div className="mt-2 flex items-center justify-between gap-3">
             <ReplyLengthCounter value={content} />
-            <button onClick={submitRoot} disabled={submitting || contentLength.exceededBy > 0 || !content.trim()} className="rounded-sm border border-[var(--primary)] bg-[var(--primary)] px-4 py-2 text-xs font-black text-[var(--primary-foreground)] disabled:opacity-50" type="button">
-              {submitting ? '发布中...' : '发布'}
-            </button>
+            <div className="flex items-center gap-2">
+              {compact ? <button onClick={() => { setComposerOpen(false); setContent('') }} className="rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-black text-[var(--foreground)]" type="button">取消</button> : null}
+              <button onClick={submitRoot} disabled={submitting || contentLength.exceededBy > 0 || !content.trim()} className="rounded-sm border border-[var(--primary)] bg-[var(--primary)] px-4 py-2 text-xs font-black text-[var(--primary-foreground)] disabled:opacity-50" type="button">
+                {submitting ? '发布中...' : '发布'}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -430,7 +462,7 @@ function WallMessageCard({ message, expanded, isOwner = false, canReply, replyTa
 function WallMessageHeader({ message, name }: { message: WallMessage; name: string }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <a href={`/user/${formatUid(message.sender.uid)}`} className="font-black text-brand-950"><UserDisplayName name={name} uid={message.sender.uid} badges={message.sender.equippedBadges} badge={message.sender.equippedBadge} compact /></a>
+      <a href={`/user/${formatUid(message.sender.uid)}`} className="font-black text-brand-950"><UserDisplayName name={name} uid={message.sender.uid} badges={message.sender.equippedBadges} badge={message.sender.equippedBadge} maxDisplay={7} compact /></a>
       <span className="rounded-sm bg-sky-50 px-2 py-1 text-xs font-black text-brand-700">UID {formatUid(message.sender.uid)}</span>
       <span className="text-xs font-bold text-slate-400">{new Date(message.createdAt).toLocaleString('zh-CN')}</span>
       <IpRegionLabel ipRegion={message.ipRegion} />

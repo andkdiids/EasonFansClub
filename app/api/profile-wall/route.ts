@@ -4,6 +4,7 @@ import { getCurrentUser } from '@/lib/auth'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { normalizeFriendPair } from '@/lib/friends'
 import { publicImageUrl } from '@/lib/images'
+import { getProfileVisibility } from '@/lib/user-privacy'
 import { prisma } from '@/lib/prisma'
 import { emitRealtime } from '@/lib/realtime'
 import { sanitizeText, unauthenticatedResponse } from '@/lib/security'
@@ -221,6 +222,12 @@ export async function GET(request: Request) {
 
   const canView = await canViewWall(viewer?.id || null, receiver)
   if (!canView) return NextResponse.json({ message: '你没有权限查看该留言墙' }, { status: 403 })
+  // 留言墙独立成板块后改为客户端直接拉取本接口：打卡消息的隐私开关
+  // （showCheckInMessages）必须在这里继续生效，不能只靠旧版服务端渲染隐藏。
+  const wallPrivacy = await getProfileVisibility(receiver.id, viewer?.id || null)
+  if (!wallPrivacy.isSelf && !wallPrivacy.settings.showCheckInMessages) {
+    return NextResponse.json({ message: '该用户未公开留言墙' }, { status: 403 })
+  }
 
   const isOwner = viewer?.id === receiver.id
   const rootWhere = { receiverId: receiver.id, parentId: null, deletedAt: null } as const

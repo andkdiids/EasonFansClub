@@ -112,7 +112,11 @@ test('museum URL state validates series and does not keep SECRET detail in the p
 test('museum and mini showcase are connected to the requested routes and profile surface', () => {
   assert.match(read('app/badges/page.tsx'), /getBadgeExhibitionGallery/)
   assert.match(read('components/BadgeExhibitionHall.tsx'), /badge-museum-cabinet/)
-  assert.match(read('components/ProfilePageSurface.tsx'), /BadgeMiniShowcase/)
+  // V2 重构后不再在资料区下方放巨大勋章小览卡片：勋章改由收藏馆面板承载，
+  // 佩戴中的勋章仍显示在顶部资料区。
+  assert.match(read('components/profile/ProfileExperience.tsx'), /visibleModules=\{\[collectionModule\]\}/)
+  assert.match(read('components/profile/ProfileExperience.tsx'), /badge=\{profile\.equippedBadge\}/)
+  assert.doesNotMatch(read('components/ProfilePageSurface.tsx'), /BadgeMiniShowcase/)
   assert.match(read('lib/navigation-registry.ts'), /featureKey: 'BADGE_MUSEUM',[\s\S]*href: '\/badges'/)
   assert.match(read('components/layout/MobileNavigation.tsx'), /ecenterFeatures\.filter/)
   assert.match(read('lib/site-config.ts'), /勋章展览馆.*\/badges/)

@@ -64,8 +64,10 @@ test('性别字段贯通资料编辑、公开资料卡和好友资料卡，侧�
   assert.match(adminForm, /name="admin-profile-gender"/)
   assert.match(adminForm, /\['PRIVATE', '保密'\]/)
   assert.match(adminForm, /data\?\.user\?\.gender === 'PRIVATE'/)
-  assert.match(surface, /getGenderDisplay\(profile\)/)
-  assert.match(surface, /性别/)
+  // V2 后性别并入顶部资料区：表面计算 genderLabel，展示组件渲染在 meta 行。
+  assert.match(surface, /genderLabel: getGenderDisplay\(profile\),/)
+  assert.match(read('components/profile/ProfileExperience.tsx'), /data-profile-gender/)
+  assert.match(read('components/profile/ProfileExperience.tsx'), /性别 \{profile\.genderLabel\}/)
   assert.match(friendCard, /getGenderDisplay\(friend\)/)
   assert.match(friendCard, /性别：\{genderDisplay\}/)
   assert.match(selfApi, /refreshProfileCompletion\(guard\.user\.id, now\)/)

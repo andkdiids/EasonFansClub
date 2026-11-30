@@ -44,7 +44,9 @@ test('好友主页提供删除好友、二次确认，并将关注放在 TA 的�
   const profile = read('app/user/[uid]/page.tsx')
 
   assert.doesNotMatch(surface, />已好友</)
-  assert.match(surface, /<FriendProfileActions/)
+  // V2 后 FriendProfileActions 渲染在 ProfileExperience 的资料区。
+  const experience = read('components/profile/ProfileExperience.tsx')
+  assert.match(experience, /<FriendProfileActions/)
   assert.match(actions, /删除好友/)
   assert.match(actions, /title="确定删除该好友吗？"/)
   assert.match(actions, /<FriendFollowButton[\s\S]*onChanged=\{setIsFollowed\}/)

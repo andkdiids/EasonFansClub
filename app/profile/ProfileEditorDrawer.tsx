@@ -70,6 +70,23 @@ export function ProfileEditorDrawer({
 
   useEffect(() => setMounted(true), [])
 
+  // 新版主页头像菜单的「更换头像」：直接打开同一个编辑器并滚到头像区块，
+  // 不重复实现头像选择/裁剪/上传。
+  useEffect(() => {
+    const openFromProfile = (event: Event) => {
+      const section = (event as CustomEvent<{ section?: string }>).detail?.section
+      setIsOpen(true)
+      if (section !== 'avatar') return
+      window.setTimeout(() => {
+        const node = document.querySelector<HTMLElement>('[data-profile-avatar-section]')
+        node?.scrollIntoView({ block: 'center' })
+        node?.querySelector<HTMLInputElement>('input[type="file"]')?.click()
+      }, 260)
+    }
+    window.addEventListener('ecfc-open-profile-editor', openFromProfile)
+    return () => window.removeEventListener('ecfc-open-profile-editor', openFromProfile)
+  }, [])
+
   useEffect(() => {
     if (!initialOpen) {
       editQueryConsumedRef.current = false

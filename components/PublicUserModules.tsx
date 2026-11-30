@@ -82,7 +82,7 @@ function moduleLabel(moduleKey: ModuleKey, isSelf: boolean) {
   return getProfileRecordLabel(moduleKey, isSelf)
 }
 
-export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferences, recentMessages = [], recentMessagesPagination, initialModule, initialPage, initialGroupId }: { uid: string; isSelf: boolean; visibleModules?: readonly ModuleKey[]; recordPreferences?: readonly ProfileRecordPreference[]; recentMessages?: ProfileRecentMessage[]; recentMessagesPagination?: ProfileRecordPagination; initialModule?: string; initialPage?: number;     initialGroupId?: string }) {
+export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferences, recentMessages = [], recentMessagesPagination, initialModule, initialPage, initialGroupId, hideTabBar = false }: { uid: string; isSelf: boolean; visibleModules?: readonly ModuleKey[]; recordPreferences?: readonly ProfileRecordPreference[]; recentMessages?: ProfileRecentMessage[]; recentMessagesPagination?: ProfileRecordPagination; initialModule?: string; initialPage?: number;     initialGroupId?: string; hideTabBar?: boolean }) {
   const router = useRouter()
   const pathname = usePathname()
   const [recordLayout, setRecordLayout] = useState<ProfileRecordPreference[]>(() => recordPreferences?.length ? [...recordPreferences] : normalizeProfileRecordPreferences([]))
@@ -531,8 +531,8 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
   return (
     <>
 <section ref={modulesSectionRef} id="profile-modules" className="h-full min-w-0 scroll-mt-24">
-{isSelf ? <ProfileRecordSettings initialPreferences={recordLayout} onSaved={setRecordLayout} /> : null}
-<div className="flex flex-wrap gap-2 border border-[var(--border)] border-b-0 bg-[var(--surface)] p-2">
+{isSelf && !hideTabBar ? <ProfileRecordSettings initialPreferences={recordLayout} onSaved={setRecordLayout} /> : null}
+{hideTabBar ? null : <div className="flex flex-wrap gap-2 border border-[var(--border)] border-b-0 bg-[var(--surface)] p-2">
           {visibleTabs.map((tab) => (
           <button
             key={tab.key}
@@ -550,9 +550,9 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
             {isSelf && recordLayout.find((preference) => preference.key === tab.key)?.visible === false ? '（已隐藏）' : null}
           </button>
         ))}
-      </div>
+      </div>}
 
-<div className="min-w-0 border-x border-b border-[var(--border)] bg-[var(--surface)] p-4 shadow-none sm:p-5">
+<div className={hideTabBar ? 'min-w-0' : 'min-w-0 border-x border-b border-[var(--border)] bg-[var(--surface)] p-4 shadow-none sm:p-5'}>
       {!visibleTabs.length ? <ModuleFallback title="该用户暂未公开个人记录。" /> : null}
       {recentMessageNotice ? <p role="status" className="mb-3 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-black text-emerald-700">{recentMessageNotice}</p> : null}
       {recentMessageError ? <p role="alert" className="mb-3 border border-red-200 bg-red-50 px-3 py-2 text-sm font-black text-red-600">{recentMessageError}</p> : null}

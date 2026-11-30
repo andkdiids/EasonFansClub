@@ -247,17 +247,21 @@ test('用户自定义地区使用全球国家列表与结构化一级地区', ()
 })
 
 test('个人档案与所有主要公开评论链路区分显示两个地区概念', () => {
-  assert.match(profileSurface, /地区/)
-  assert.match(profileSurface, /IP属地/)
+  // V2 后「地区 / IP 属地」并入顶部资料区：表面装配 locationLabel，
+  // 展示组件用 data-profile-region / data-profile-ip 分别渲染两个概念。
+  const experience = read('components/profile/ProfileExperience.tsx')
+  assert.match(experience, /data-profile-region/)
+  assert.match(experience, /data-profile-ip/)
+  assert.match(experience, /IP \{profile\.ipRegion\}/)
+  assert.match(profileSurface, /formatUserLocation\(profile\.location\) \|\| null/)
+  assert.match(profileSurface, /ipRegion: profile\.ipRegion,/)
+  assert.doesNotMatch(profileSurface, /profile\.location\s*\?\s*profile\.ipRegion/)
+  assert.doesNotMatch(profilePage, /updateUserIpRegion|resolveIpLocation/)
+  assert.match(profilePage, /publicProfileIpRegion\(profile\.ipRegion\)/)
   assert.match(replies, /IpRegionLabel ipRegion=\{reply\.ipRegion\}/)
   assert.match(checkinMessages, /IpRegionLabel ipRegion=\{item\.ipRegion\}/)
   assert.match(checkinMessages, /IpRegionLabel ipRegion=\{comment\.ipRegion\}/)
   assert.match(wall, /IpRegionLabel ipRegion=\{message\.ipRegion\}/)
-  assert.match(profileSurface, /formatUserLocation\(profile\.location\) \|\|/)
-  assert.match(profileSurface, /profile\.ipRegion \|\|/)
-  assert.doesNotMatch(profileSurface, /profile\.location\s*\?\s*profile\.ipRegion/)
-  assert.doesNotMatch(profilePage, /updateUserIpRegion|resolveIpLocation/)
-  assert.match(profilePage, /publicProfileIpRegion\(profile\.ipRegion\)/)
 })
 
 test('帖子保存发表时的独立省级 IP 属地并在广场、发现页和详情展示', () => {

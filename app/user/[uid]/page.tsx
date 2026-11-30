@@ -4,7 +4,6 @@ import { FriendRemarkEditor } from '@/components/FriendRemarkEditor'
 import { getCurrentUser } from '@/lib/auth'
 import { getGrowthSummarySafe } from '@/lib/growth'
 import { profileImageUrl } from '@/lib/images'
-import { loadProfileRecentMessagesPage } from '@/lib/profile-page'
 import { normalizeFriendPair } from '@/lib/friends'
 import { prisma } from '@/lib/prisma'
 import { parseUidParam } from '@/lib/uid'
@@ -13,7 +12,7 @@ import { locationFromProfile } from '@/lib/user-location'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getBadgeProfileSummary, getEquippedBadgesForUser } from '@/lib/badge-service'
-import { getProfileRecordPagination } from '@/lib/profile-page'
+import { getProfileConnectionCounts } from '@/lib/profile-connections'
 import { getProfileVisibility } from '@/lib/user-privacy'
 import { getProfileRecordPreferencesSafe } from '@/lib/profile-record-preferences'
 import { getProfileBackgroundLikeSummary } from '@/lib/profile-background-likes'
@@ -140,11 +139,9 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   const backgroundDesktopTransform = profileBackgroundTransformFromFields(user.Profile, 'desktop')
   const backgroundMobileTransform = profileBackgroundTransformFromFields(user.Profile, 'mobile')
   const bio = publicModerationText(user.Profile.bio || user.bio || '', user.Profile.bioModerationStatus === 'VIOLATION' || user.bioModerationStatus === 'VIOLATION' ? 'VIOLATION' : 'NORMAL')
-  const [growth, recentMessagesPage, equippedBadges, badgeSummary, publicLiveCount, recordPreferences, backgroundLikeSummary] = await Promise.all([
+  const [growth, connectionCounts, equippedBadges, badgeSummary, publicLiveCount, recordPreferences, backgroundLikeSummary] = await Promise.all([
     getGrowthSummarySafe(user.experience),
-    visibility.isSelf || visibility.settings.showCheckInMessages
-      ? loadProfileRecentMessagesPage(user.id, viewer?.id)
-      : Promise.resolve({ messages: [], pagination: getProfileRecordPagination(0, 1) }),
+    getProfileConnectionCounts(user.id),
     getEquippedBadgesForUser(user.id, viewer?.id),
     visibility.isSelf || visibility.settings.showBadgeHistory ? getBadgeProfileSummary(user.id, viewer?.id) : Promise.resolve(null),
     visibility.isSelf || visibility.settings.showConcertHistory
@@ -199,8 +196,9 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
         friendStatus,
         initialRemark,
       }}
-      recentMessages={recentMessagesPage.messages}
-      recentMessagesPagination={recentMessagesPage.pagination}
+      followingCount={connectionCounts.following}
+      followersCount={connectionCounts.followers}
+      initialTab={sp.tab === 'wall' ? 'wall' : sp.tab === 'collection' ? 'collection' : undefined}
       initialModule={initialModule}
       initialPage={urlPage}
       initialGroupId={urlGroupId}

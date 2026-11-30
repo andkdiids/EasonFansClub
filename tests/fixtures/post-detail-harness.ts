@@ -66,7 +66,11 @@ export async function buildFixtureBundle(entry: string): Promise<FixtureBundle> 
     format: 'iife',
     platform: 'browser',
     jsx: 'automatic',
-    alias: { '@': process.cwd(), 'next/link': './tests/fixtures/memoir-browser-link.tsx' },
+    alias: {
+      '@': process.cwd(),
+      'next/link': './tests/fixtures/memoir-browser-link.tsx',
+      'next/navigation': './tests/fixtures/next-navigation-stub.ts',
+    },
     define: {
       'process.env.NODE_ENV': '"production"',
       'process.env.SHUN_ITEMS_ENABLED': '"true"',

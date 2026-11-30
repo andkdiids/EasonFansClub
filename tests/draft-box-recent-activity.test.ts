@@ -60,6 +60,7 @@ test('最近点赞/评论使用真实关系表，评论按帖子聚合且只给�
   const service = read('lib/recent-activity.ts')
   const page = read('app/me/history/page.tsx')
   const surface = read('components/ProfilePageSurface.tsx')
+  const experience = read('components/profile/ProfileExperience.tsx')
   const schema = read('prisma/schema.prisma')
 
   assert.match(service, /prisma\.like\.findMany/u)
@@ -77,6 +78,7 @@ test('最近点赞/评论使用真实关系表，评论按帖子聚合且只给�
   assert.match(page, /最近评论/u)
   assert.match(page, /浏览历史/u)
   assert.match(page, /仅你可见/u)
-  assert.match(surface, /href="\/me\/history"/u)
+  // V2 后「最近足迹」入口收进右上角更多菜单（experience）。
+  assert.match(experience, /href="\/me\/history"/u)
   assert.doesNotMatch(schema, /model PostViewHistory\s*\{/u)
 })
