@@ -93,6 +93,18 @@ type Friend = {
 }
 type Filter = 'all' | 'acquired' | 'used' | 'gift'
 
+/**
+ * V4.2.6：百宝箱内部子页面改用互斥状态机。
+ * 此前的 detail / giftConfirm 是两个独立布尔值，渲染优先级把 detail 排在
+ * giftConfirm 前面：点「随机赠送」只设置 giftConfirm，detail 仍占据视图，
+ * 二次确认被详情页遮挡（点「返回」才露出）。任何时刻只有一个 kind 生效。
+ */
+type BoxView =
+  | { kind: 'list' }
+  | { kind: 'detail'; code: string }
+  | { kind: 'confirm'; code: string }
+  | { kind: 'friends' }
+
 const filters: { key: Filter; label: string }[] = [
   { key: 'all', label: '全部' }, { key: 'acquired', label: '获取' },
   { key: 'used', label: '使用' }, { key: 'gift', label: '赠送' },
@@ -102,16 +114,17 @@ function formatTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 }
 
-export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, delivery, onUse, onTarget }: {
+export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone }: {
   box: Extract<ShunBoxData, { enabled: true }>
   open: boolean
   onClose: () => void
   busy: boolean
   errorMessage: string
-  gifting: boolean
   delivery?: GiftDelivery
   onUse: (action: string, fields?: Record<string, unknown>) => Promise<void>
   onTarget: (friendId: string) => void
+  /** 清除已完成的赠礼展示状态并回到「我的道具」；不触发任何赠礼请求。 */
+  onDeliveryDone: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -119,9 +132,8 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
   const friendRequest = useRef(0)
   const friendLoadingRef = useRef(false)
   const [tab, setTab] = useState<'items' | 'guide' | 'history'>('items')
-  const [detail, setDetail] = useState<string>()
-  const [giftConfirm, setGiftConfirm] = useState(false)
-  const [selecting, setSelecting] = useState(false)
+  const [view, setView] = useState<BoxView>({ kind: 'list' })
+  const selecting = view.kind === 'friends'
   const [friends, setFriends] = useState<Friend[]>()
   const [friendQuery, setFriendQuery] = useState('')
   const [friendCursor, setFriendCursor] = useState<string | null>(null)
@@ -145,6 +157,19 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
     if (!open && isDialogOpen(dialog.current)) closeDialogSafely(dialog.current)
   }, [open])
 
+  // 重新打开百宝箱时默认回到「我的道具」：已完成赠礼展示状态由父组件在关闭
+  // 时清空（delivery → undefined），这里再把子页面状态复位，避免上一次的
+  // 详情/确认页残留。
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      setView({ kind: 'list' })
+      setTab('items')
+      setError('')
+    }
+    wasOpen.current = open
+  }, [open])
+
   // 弹窗打开时冻结背景滚动：H5 与微信内置浏览器都不会跟着滚。
   useEffect(() => {
     if (!open) return
@@ -153,7 +178,11 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
     return () => { document.body.style.overflow = previous }
   }, [open])
 
-  const detailItem = useMemo(() => box.items.find((item) => item.code === detail), [box.items, detail])
+  const detailCode = view.kind === 'detail' ? view.code : undefined
+  const detailItem = useMemo(
+    () => (detailCode ? box.items.find((item) => item.code === detailCode) : undefined),
+    [box.items, detailCode],
+  )
 
   const loadHistory = useCallback(async (next: Filter, cursor?: string) => {
     setHistoryBusy(true)
@@ -193,9 +222,7 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
    */
   function openFriendSelector() {
     savedBodyScroll.current = bodyRef.current?.scrollTop ?? 0
-    setDetail(undefined)
-    setGiftConfirm(false)
-    setSelecting(true)
+    setView({ kind: 'friends' })
     setFriendQuery('')
     setFriendCursor(null)
     setFriendTotal(0)
@@ -205,7 +232,7 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
   }
 
   function leaveFriendSelector(restoreScroll = true) {
-    setSelecting(false)
+    setView({ kind: 'list' })
     setFriendQuery('')
     setFriendCursor(null)
     setFriendSelected(undefined)
@@ -272,7 +299,7 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
       return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => void onUse('extra-attempt')}>使用</button>
     }
     if (item.code === 'FRIEND_GIFT') {
-      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => setGiftConfirm(true)}>随机赠送</button>
+      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => setView({ kind: 'confirm', code: item.code })}>随机赠送</button>
     }
     if (item.code === 'TARGET_FRIEND') {
       return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={openFriendSelector}>选择好友</button>
@@ -368,15 +395,14 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
       <div className={styles.itemBoxHeader}>
         <h2 id="shun-item-title">百宝箱 · {box.total}</h2>
         <div className={styles.itemHeaderActions}>
-          <button type="button" onClick={onClose}>关闭</button>
           <button type="button" className={styles.itemHeaderClose} aria-label="关闭百宝箱" onClick={onClose}>×</button>
         </div>
       </div>
-      {!detailItem && !giftConfirm && !delivery && <div className={styles.itemTabs} role="tablist" aria-label="百宝箱分页">
+      {view.kind === 'list' && !delivery && <div className={styles.itemTabs} role="tablist" aria-label="百宝箱分页">
         {([['items', '我的道具'], ['guide', '获取方式'], ['history', '历史记录']] as const).map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key}
             className={tab === key ? styles.itemTabActive : undefined}
-            onClick={() => { setTab(key); setDetail(undefined) }}>
+            onClick={() => { setTab(key); setView({ kind: 'list' }) }}>
             {label}
           </button>
         ))}
@@ -398,18 +424,12 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
             每位用户每日最多收到一次好友赠礼。
           </p>}
           {!detailItem.enabled && <p className={styles.itemFootnote}>该道具暂未开放。</p>}
+          {(errorMessage || error) && <p role="alert" className={styles.itemFootnote}>{errorMessage || error}</p>}
           <div className={styles.itemDetailActions}>
             {itemAction(detailItem)}
-            <button type="button" onClick={() => setDetail(undefined)}>返回</button>
+            <button type="button" onClick={() => setView({ kind: 'list' })}>返回</button>
           </div>
-        </section> : giftConfirm ? <section className={styles.itemConfirm} aria-label="确认赠送">
-          <h3>送出一份礼物，也为自己收获一份惊喜。</h3>
-          <p className={styles.itemFootnote}>系统会随机选择一位符合条件的通讯录好友，你也会收到一份随机回礼。</p>
-          <div className={styles.itemDetailActions}>
-            <button type="button" disabled={busy} onClick={() => { setGiftConfirm(false); void onUse('gift') }}>确认赠送</button>
-            <button type="button" onClick={() => setGiftConfirm(false)}>再想想</button>
-          </div>
-        </section> : !gifting && delivery ? <section className={styles.giftDelivery} role="status">
+        </section> : delivery ? <section className={styles.giftDelivery} role="status">
           <h3>礼物已送达！</h3>
           <p className={styles.giftReceiver}>
             {receiverAvatar && (
@@ -429,12 +449,25 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
             </div>}
           </div>
           <p className={styles.itemFootnote}>送出一份惊喜，也收获一份幸运。</p>
+          <div className={styles.itemDetailActions}>
+            <button type="button" disabled={busy} onClick={() => { setView({ kind: 'list' }); onDeliveryDone() }}>返回百宝箱</button>
+            <button type="button" disabled={busy} onClick={() => { setView({ kind: 'list' }); onDeliveryDone(); onClose() }}>关闭</button>
+          </div>
+        </section> : view.kind === 'confirm' ? <section className={styles.itemConfirm} aria-label="确认赠送">
+          <h3>送出一份礼物，也为自己收获一份惊喜。</h3>
+          <p className={styles.itemFootnote}>系统会随机选择一位符合条件的通讯录好友，你也会收到一份随机回礼。</p>
+          {(errorMessage || error) && <p role="alert" className={styles.itemFootnote}>{errorMessage || error}</p>}
+          <div className={styles.itemDetailActions}>
+            <button type="button" disabled={busy} onClick={() => void onUse('gift')}>确认赠送</button>
+            <button type="button" disabled={busy} onClick={() => setView({ kind: 'detail', code: view.code })}>再想想</button>
+          </div>
+          {busy && <p role="status" className={styles.itemFootnote}>正在送出这份惊喜…</p>}
         </section> : <>
           {(errorMessage || error) && <p role="alert">{errorMessage || error}</p>}
           {tab === 'items' && <>
             <ul className={styles.itemGrid} aria-label="道具图鉴">
               {box.items.map((item) => <li key={item.code}>
-                <button type="button" className={styles.itemCard} aria-label={`${item.name} 详情`} onClick={() => setDetail(item.code)}>
+                <button type="button" className={styles.itemCard} aria-label={`${item.name} 详情`} onClick={() => setView({ kind: 'detail', code: item.code })}>
                   <span className={`${styles.itemIcon} ${rarityClass[item.rarity] ?? ''}`} aria-hidden="true">
                     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
                       <path d={icons[item.icon] ?? icons[item.code]} />
@@ -503,7 +536,6 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, gifting, d
               onClick={() => { if (historyCursor) void loadHistory(filter, historyCursor) }}>加载更多</button>}
           </section>}
         </>}
-        {gifting && <p role="status" className={styles.itemFootnote}>正在送出这份惊喜…</p>}
       </div>
       </>}</>}
   </dialog>
