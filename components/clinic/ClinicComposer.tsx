@@ -1,5 +1,7 @@
 'use client'
 
+import { useClinicSubmission } from './useClinicSubmission'
+
 import Link from 'next/link'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -8,6 +10,7 @@ import { confirmSessionForAction } from '@/lib/client-auth'
 import type { ClinicCategory, ClinicIdentityMode, ClinicNeedType } from '@prisma/client'
 
 export function ClinicComposer({ isAuthenticated }: Readonly<{ isAuthenticated: boolean }>) {
+  const submission = useClinicSubmission()
   const router = useRouter()
   const [category, setCategory] = useState<ClinicCategory>('TREE_HOLE')
   const [needType, setNeedType] = useState<ClinicNeedType>('JUST_LISTEN')
@@ -28,13 +31,15 @@ export function ClinicComposer({ isAuthenticated }: Readonly<{ isAuthenticated: 
         setSaving(false)
         return
       }
+      const payload = JSON.stringify({ category, needType, identityMode, content })
       const response = await fetch('/api/clinic', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category, needType, identityMode, content }),
+        headers: submission.headersFor(payload),
+        body: payload,
       })
       const body = await response.json().catch(() => null) as { ok?: boolean; data?: { id?: string }; message?: string }
       if (!response.ok || !body?.ok || !body.data?.id) throw new Error(body?.message || '挂号失败，请稍后再试。')
+      submission.clear()
       router.push(`/clinic/${body.data.id}`)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : '挂号失败，请稍后再试。')

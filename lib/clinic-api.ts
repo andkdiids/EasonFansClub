@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { isAuthServiceUnavailableError } from '@/lib/auth'
 import { ClinicServiceError } from '@/lib/clinic-service'
 
 export const clinicPublicHeaders = {
   'Cache-Control': 'no-store',
-  Vary: 'Cookie',
+  Vary: 'Cookie, Authorization',
 }
 
 type ClinicErrorContext = {
@@ -46,4 +47,14 @@ export function clinicErrorResponse(error: unknown, context: ClinicErrorContext 
 
 export function clinicOk<T>(data: T, status = 200) {
   return NextResponse.json({ ok: true, data }, { status, headers: clinicPublicHeaders })
+}
+
+// The existing primary key is the commit marker for a submitted intent.
+export function clinicSubmissionId(request: Request, authorId: string, scope: string) {
+  const key = request.headers.get('Idempotency-Key')
+  if (key === null) return undefined
+  if (!/^[a-z0-9-]{16,128}$/i.test(key)) {
+    throw new ClinicServiceError('INVALID_SUBMISSION_KEY', '提交标识无效，请重新提交。', 400)
+  }
+  return 'c' + createHash('sha256').update(JSON.stringify([scope, authorId, key])).digest('hex').slice(0, 32)
 }
