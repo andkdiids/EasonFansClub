@@ -112,7 +112,7 @@ test('关系口径使用严格有效用户，并输出 mutual 计数', () => {
   assert.match(connections, /User_FriendFollow_followedIdToUser: activeUserWhere/)
   assert.match(connections, /User_FriendFollow_followerIdToUser: activeUserWhere/)
   assert.match(connections, /mutual: number/)
-  assert.match(connections, /friendship\.count/)
+  assert.match(connections, /getConnectionCounts\(userId\)/)
   const relationship = read('app/api/users/[userId]/relationship/route.ts')
   assert.match(relationship, /friendFollowers/)
   assert.match(relationship, /friendFollowing/)

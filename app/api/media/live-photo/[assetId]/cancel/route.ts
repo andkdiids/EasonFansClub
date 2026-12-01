@@ -17,7 +17,7 @@ export async function POST(request: Request, context: RouteContext) {
   if (!assetIdPattern.test(assetId)) return NextResponse.json({ code: 'INVALID_REQUEST', message: '媒体标识无效' }, { status: 400 })
   try {
     const asset = await getOwnedAsset(assetId, guard.user.id, isAdminRole(guard.user.role))
-    if (asset.status === 'READY') return deleteLivePhotoAsset(assetId, guard.user.id, isAdminRole(guard.user.role))
+    if (asset.status === 'READY') return NextResponse.json(await deleteLivePhotoAsset(assetId, guard.user.id, isAdminRole(guard.user.role)))
     await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'cancelled' } })
     const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
     await deleteLivePhotoObjects([

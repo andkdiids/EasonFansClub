@@ -365,6 +365,12 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   comparableBlocks.set('Post', comparableBlocks.get('Post')!.filter((field) =>
     field !== 'visibility PostVisibility @default(PUBLIC)'
     && field !== '@@index([authorId, visibility, isDeleted, createdAt])'))
+  // FRIEND_RELATION_V3 additive footprint: one quota table plus two User
+  // relation arrays. Nothing pre-existing is edited or removed.
+  assert.ok(newBlocks.has('OpeningMessageQuota'), 'V3 opening message quota model registered')
+  assert.ok(comparableBlocks.delete('OpeningMessageQuota'), 'V3 opening message quota model registered')
+  comparableBlocks.set('User', comparableBlocks.get('User')!.filter((field) =>
+    !field.startsWith('OpeningMessageQuota_OpeningMessageQuota_')))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

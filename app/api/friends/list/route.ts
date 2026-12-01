@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { activeUserWhere } from '@/lib/friends'
+import { getMutualFriendIds } from '@/lib/relation'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap, normalizeFriendRemark } from '@/lib/friend-remarks'
 import { getUndercoverPresenceForUsers } from '@/lib/undercover-star'
 import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@/lib/growth'
@@ -40,29 +41,53 @@ export async function GET(request: Request) {
 
   if (q) return searchUsers(user.id, q)
 
-  const friendshipWhere = {
-    OR: [
-      { userAId: user.id, User_Friendship_userBIdToUser: activeUserWhere },
-      { userBId: user.id, User_Friendship_userAIdToUser: activeUserWhere },
-    ],
-  }
-  const [rows, total, growthLevels] = await Promise.all([
-    prisma.friendship.findMany({
-      where: friendshipWhere,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      include: {
-        User_Friendship_userAIdToUser: { select: publicFriendSelect },
-        User_Friendship_userBIdToUser: { select: publicFriendSelect },
-      },
+  // FRIEND_RELATION_V3: 通讯录好友 = 两个方向的 FriendFollow 都存在且未拉黑。
+  // Friendship 只是兼容投影，不再作为好友资格来源。
+  const [outgoing, incoming, blockedRows, growthLevels] = await Promise.all([
+    prisma.friendFollow.findMany({
+      where: { followerId: user.id, User_FriendFollow_followedIdToUser: activeUserWhere },
+      select: { followedId: true, createdAt: true },
     }),
-    prisma.friendship.count({ where: friendshipWhere }),
+    prisma.friendFollow.findMany({
+      where: { followedId: user.id, User_FriendFollow_followerIdToUser: activeUserWhere },
+      select: { followerId: true, createdAt: true },
+    }),
+    prisma.block.findMany({
+      where: { OR: [{ blockerId: user.id }, { blockedId: user.id }] },
+      select: { blockerId: true, blockedId: true },
+    }),
     listGrowthLevels().catch(() => [...defaultGrowthLevels]),
   ])
-  // Load all friendships before paging.  Paging by friendship.createdAt first
-  // can hide a later friendship whose conversation just received a message.
+  const incomingAt = new Map(incoming.map((row) => [row.followerId, row.createdAt]))
+  const blockedIds = new Set(blockedRows.map((row) => (row.blockerId === user.id ? row.blockedId : row.blockerId)))
+  const mutualIds = outgoing
+    .filter((row) => incomingAt.has(row.followedId) && !blockedIds.has(row.followedId))
+    .map((row) => row.followedId)
+  const friendUsers = mutualIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: mutualIds }, ...activeUserWhere },
+        select: publicFriendSelect,
+      })
+    : []
+  const friendById = new Map(friendUsers.map((item) => [item.id, item]))
+  // Load all mutual relations before paging. Paging by follow.createdAt first
+  // can hide a later friend whose conversation just received a message.
   // The actual page is selected only after conversation ordering below.
-  const friendRows = rows
-  const friendIds = friendRows.map((row) => row.userAId === user.id ? row.userBId : row.userAId)
+  const friendRows = mutualIds.flatMap((friendId) => {
+    const friend = friendById.get(friendId)
+    if (!friend) return []
+    const fallbackAt = incomingAt.get(friendId) || new Date(0)
+    const outgoingAt = outgoing.find((row) => row.followedId === friendId)?.createdAt || fallbackAt
+    return [{
+      id: friendId,
+      createdAt: outgoingAt > fallbackAt ? outgoingAt : fallbackAt,
+      userAId: user.id,
+      userBId: friendId,
+      User_Friendship_userBIdToUser: friend,
+    }]
+  })
+  const total = friendRows.length
+  const friendIds = friendRows.map((row) => row.userBId)
   const [groupRows, groupMembers] = await Promise.all([
     prisma.friendGroup.findMany({
       where: { ownerId: user.id },
@@ -127,7 +152,7 @@ export async function GET(request: Request) {
 
   const orderedFriendRows = scopedFriendRows
     .map((row) => {
-      const friend = row.userAId === user.id ? row.User_Friendship_userBIdToUser : row.User_Friendship_userAIdToUser
+      const friend = row.User_Friendship_userBIdToUser
       const conversation = conversationByFriend.get(friend.id)
       return { row, friend, conversation }
     })
@@ -233,14 +258,8 @@ async function searchUsers(currentUserId: string, q: string) {
     })
     .slice(0, 20)
   const ids = users.map((item) => item.id)
-  const [friendships, requests, blocks] = ids.length ? await Promise.all([
-    prisma.friendship.findMany({
-      where: { OR: [
-        { userAId: currentUserId, userBId: { in: ids } },
-        { userBId: currentUserId, userAId: { in: ids } },
-      ] },
-      select: { userAId: true, userBId: true },
-    }),
+  const [mutualFriendIdsForSearch, requests, blocks] = ids.length ? await Promise.all([
+    getMutualFriendIds(currentUserId),
     prisma.friendRequest.findMany({
       where: {
         status: 'PENDING',
@@ -259,7 +278,7 @@ async function searchUsers(currentUserId: string, q: string) {
       select: { blockerId: true, blockedId: true },
     }),
   ]) : [[], [], []]
-  const friendIds = new Set(friendships.flatMap((item) => [item.userAId, item.userBId]).filter((id) => id !== currentUserId))
+  const friendIds = new Set(mutualFriendIdsForSearch.filter((id) => ids.includes(id)))
   const blockedIds = new Set(blocks.flatMap((item) => [item.blockerId, item.blockedId]).filter((id) => id !== currentUserId))
   const [remarkMap, groupMembers, equippedBadgesMap] = await Promise.all([
     loadFriendRemarkMap(currentUserId, friendIds),

@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { getConnectionCounts } from '@/lib/relation'
 
 /**
  * 个人主页的「关注 / 粉丝」计数。
@@ -9,26 +10,9 @@ import { prisma } from '@/lib/prisma'
 export type ProfileConnectionCounts = { following: number; followers: number; mutual: number }
 
 export async function getProfileConnectionCounts(userId: string): Promise<ProfileConnectionCounts> {
-  // Counts and lists must share one definition: both endpoints must be active,
-  // non-deleted accounts with a profile. The previous OR filter made the
-  // target-side check tautological, so deleted counterparts inflated counts
-  // while the list correctly hid them.
-  const [following, followers, mutual] = await Promise.all([
-    prisma.friendFollow.count({
-      where: { followerId: userId, User_FriendFollow_followedIdToUser: activeUserWhere },
-    }),
-    prisma.friendFollow.count({
-      where: { followedId: userId, User_FriendFollow_followerIdToUser: activeUserWhere },
-    }),
-    prisma.friendship.count({
-      where: {
-        OR: [{ userAId: userId }, { userBId: userId }],
-        User_Friendship_userAIdToUser: activeUserWhere,
-        User_Friendship_userBIdToUser: activeUserWhere,
-      },
-    }),
-  ])
-  return { following, followers, mutual }
+  // FRIEND_RELATION_V3: counts and lists must share the canonical relation layer
+  // (FriendFollow + Block). Friendship is only a compatibility projection.
+  return getConnectionCounts(userId)
 }
 
 export const PROFILE_CONNECTION_PAGE_SIZE = 30

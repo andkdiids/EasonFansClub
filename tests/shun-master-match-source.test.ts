@@ -106,10 +106,21 @@ test('the friend pool is a subset of the already eligible targets, never a bypas
 })
 
 test('a friendship is the undirected Friendship row and nothing weaker', () => {
-  assert.match(service, /where: \{ OR: \[\{ userAId: actorId \}, \{ userBId: actorId \}\] \}/,
-    '好友关系必须双向查询')
-  assert.match(service, /link\.userAId === actorId \? link\.userBId : link\.userAId/)
+  // FRIEND_RELATION_V3: the shun friend pool no longer runs its own inline
+  // Friendship query. It resolves friends through the canonical relation
+  // layer, which must still mean "undirected mutual relation", never a
+  // one-way follow and never a pending friend request.
+  assert.match(service, /getMutualFriendIds\(actorId\)/, '好友池必须走统一关系层')
   assert.doesNotMatch(service, /friendRequest|follow\.findMany/, '仅关注或待处理申请不得算作好友')
+
+  const relation = read('lib/relation.ts')
+  assert.match(relation, /getFollowingIds\(userId\)/, '好友判定必须读取关注方向')
+  assert.match(relation, /getFollowerIds\(userId\)/, '好友判定必须读取粉丝方向')
+  assert.match(
+    relation,
+    /following\.filter\(\(id\) => followerSet\.has\(id\) && !blockedSet\.has\(id\)\)/,
+    '好友必须是双向关注且未拉黑，单向关注不得算作好友',
+  )
 })
 
 test('the match source is recorded for admin statistics only', () => {

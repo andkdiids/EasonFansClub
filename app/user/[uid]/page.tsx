@@ -4,7 +4,7 @@ import { FriendRemarkEditor } from '@/components/FriendRemarkEditor'
 import { getCurrentUser } from '@/lib/auth'
 import { getGrowthSummarySafe } from '@/lib/growth'
 import { profileImageUrl } from '@/lib/images'
-import { normalizeFriendPair } from '@/lib/friends'
+import { getConversationRelation } from '@/lib/relation'
 import { prisma } from '@/lib/prisma'
 import { parseUidParam } from '@/lib/uid'
 import { withDbTimeout } from '@/lib/db-timeout'
@@ -79,12 +79,9 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
 
   if (viewer && !isSelf) {
     try {
-      const [userAId, userBId] = normalizeFriendPair(viewer.id, user.id)
-      const [friendshipResult, pendingResult, blockResult, followResult, followBackResult] = await Promise.all([
-        withDbTimeout('Friendship.findUnique publicUser.friendship', prisma.friendship.findUnique({
-          where: { userAId_userBId: { userAId, userBId } },
-          select: { id: true },
-        }), 2500),
+      // FRIEND_RELATION_V3: 页面只消费统一关系层，不再自行拼 Friendship/Follow/Block。
+      const [relation, pendingResult] = await Promise.all([
+        withDbTimeout('relation.getConversationRelation publicUser', getConversationRelation(viewer.id, user.id), 2500),
         withDbTimeout('FriendRequest.findFirst publicUser.pendingRequest', prisma.friendRequest.findFirst({
           where: {
             status: 'PENDING',
@@ -95,30 +92,13 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
           },
           select: { senderId: true, receiverId: true },
         }), 2500),
-        withDbTimeout('Block.findFirst publicUser.block', prisma.block.findFirst({
-          where: {
-            OR: [
-              { blockerId: viewer.id, blockedId: user.id },
-              { blockerId: user.id, blockedId: viewer.id },
-            ],
-          },
-          select: { id: true },
-        }), 2500),
-        withDbTimeout('FriendFollow.findUnique publicUser.follow', prisma.friendFollow.findUnique({
-          where: { followerId_followedId: { followerId: viewer.id, followedId: user.id } },
-          select: { id: true },
-        }), 2500),
-        withDbTimeout('FriendFollow.findUnique publicUser.followBack', prisma.friendFollow.findUnique({
-          where: { followerId_followedId: { followerId: user.id, followedId: viewer.id } },
-          select: { id: true },
-        }), 2500),
       ])
 
-      isFriend = Boolean(friendshipResult)
-      isFollowed = Boolean(followResult)
-      followsViewer = Boolean(followBackResult)
+      isFriend = relation.isMutual
+      isFollowed = relation.isFollowing
+      followsViewer = relation.isFollowedBy
+      isBlocked = relation.isBlocked
       pendingRequest = pendingResult
-      isBlocked = Boolean(blockResult)
 
       if (isFriend && !isBlocked) {
         const remark = await withDbTimeout('FriendRemark.findUnique publicUser.remark', prisma.friendRemark.findUnique({

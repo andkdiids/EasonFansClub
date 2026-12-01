@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { activeUserWhere, normalizeFriendPair } from '@/lib/friends'
+import { activeUserWhere } from '@/lib/friends'
+import { lockedMessagePermission } from '@/lib/relation'
 import { prisma } from '@/lib/prisma'
 import { requireRequestUser } from '@/lib/security'
 
@@ -21,11 +22,10 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const target = await prisma.user.findFirst({ where: { id: userId, ...activeUserWhere }, select: { id: true } })
   if (!target) return NextResponse.json({ ok: false, message: '好友不存在或不可用' }, { status: 404, headers: privateHeaders })
-  const [userAId, userBId] = normalizeFriendPair(viewer.id, target.id)
 
   const result = await prisma.$transaction(async (tx) => {
-    const friendship = await tx.friendship.findUnique({ where: { userAId_userBId: { userAId, userBId } }, select: { id: true } })
-    if (!friendship) return { error: 'NOT_FRIEND' as const }
+    const permission = await lockedMessagePermission(tx, viewer.id, target.id)
+    if (permission.mode !== 'NORMAL') return { error: 'NOT_FRIEND' as const }
 
     if (groupId) {
       const group = await tx.friendGroup.findFirst({ where: { id: groupId, ownerId: viewer.id }, select: { id: true } })

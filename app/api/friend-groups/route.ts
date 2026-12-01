@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
-import { activeUserWhere } from '@/lib/friends'
+import { getMutualFriendIds } from '@/lib/relation'
 import { buildFriendGroupIndex } from '@/lib/friend-grouping'
 import { prisma } from '@/lib/prisma'
 import { requireRequestUser, sanitizeText } from '@/lib/security'
@@ -22,23 +22,14 @@ export async function GET(request: Request) {
   if (!guard.user) return guard.response
   const user = guard.user
 
-  const [groups, friendships] = await Promise.all([
+  const [groups, friendIds] = await Promise.all([
     prisma.friendGroup.findMany({
       where: { ownerId: user.id },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true, name: true, sortOrder: true, createdAt: true },
     }),
-    prisma.friendship.findMany({
-      where: {
-        OR: [
-          { userAId: user.id, User_Friendship_userBIdToUser: activeUserWhere },
-          { userBId: user.id, User_Friendship_userAIdToUser: activeUserWhere },
-        ],
-      },
-      select: { userAId: true, userBId: true },
-    }),
+    getMutualFriendIds(user.id),
   ])
-  const friendIds = friendships.map((friendship) => friendship.userAId === user.id ? friendship.userBId : friendship.userAId)
   const members = friendIds.length
     ? await prisma.friendGroupMember.findMany({
         where: { ownerId: user.id, friendId: { in: friendIds } },

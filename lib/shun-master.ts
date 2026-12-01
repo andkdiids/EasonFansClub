@@ -16,6 +16,7 @@ import { drawShunItem, SHUN_GIFT_WEIGHTS, SHUN_ITEM_CATALOG } from './shun-item-
 import { lockShunItemUsers, postShunItemMovement, ShunItemInventoryError } from './shun-item-inventory'
 import { normalizeAttackCodes, resolveShunCombo, SHUN_ATTACK_CODES, type ShunAttackCode, type ShunCombo } from './shun-combo'
 import { matchesTargetFriend } from './shun-friend-search'
+import { getMutualFriendIds } from '@/lib/relation'
 
 // Re-exported for callers that historically imported it from the service.
 export { shunPerson } from './shun-person'
@@ -93,11 +94,10 @@ async function loadTargetPopulation(rangeStart: Date, day: string, now: Date): P
 
 /** Accepted, undirected friendships of one account. Pending requests and follows never appear here. */
 async function loadFriendIds(actorId: string) {
-  const links = await prisma.friendship.findMany({
-    where: { OR: [{ userAId: actorId }, { userBId: actorId }] },
-    select: { userAId: true, userBId: true },
-  })
-  return new Set(links.map((link) => link.userAId === actorId ? link.userBId : link.userAId))
+  // FRIEND_RELATION_V3: the shun friend pool must use the authoritative
+  // server-side friend qualification, not a second hand-maintained rule.
+  // getMutualFriendIds returns mutual-follow friends that are not blocked.
+  return new Set(await getMutualFriendIds(actorId))
 }
 
 /**
@@ -635,7 +635,9 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     if (targeted) {
       const [userAId, userBId] = [actorId, victim.id].sort()
       const friendship = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM Friendship WHERE userAId = ${userAId} AND userBId = ${userBId} FOR UPDATE`
+        SELECT f.id FROM FriendFollow f JOIN FriendFollow r
+        ON r.followerId = f.followedId AND r.followedId = f.followerId
+        WHERE f.followerId = ${userAId} AND f.followedId = ${userBId} FOR UPDATE`
       const blocked = await tx.block.findFirst({
         where: { OR: [{ blockerId: actorId, blockedId: victim.id }, { blockerId: victim.id, blockedId: actorId }] },
         select: { blockerId: true },

@@ -17,6 +17,6 @@ test('authenticated profile lookup selects and sanitizes only the public custom 
 
 test('the normal friend list query remains on its narrower pre-existing DTO', () => {
   const friendListCalls = [...route.matchAll(/select: publicFriendSelect/g)]
-  assert.equal(friendListCalls.length, 2)
+  assert.equal(friendListCalls.length, 1)
   assert.match(route, /const publicFriendSelect = \{[\s\S]*?Profile: \{ select: \{[^}]+bioModerationStatus: true \} \}/)
 })

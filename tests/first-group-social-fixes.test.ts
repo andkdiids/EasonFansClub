@@ -31,7 +31,7 @@ test('check-in, profile wall, friend count and content upload keep the first-gro
   assert.match(checkInButton, /cache:\s*'no-store'/)
   assert.match(wallRoute, /parentId:\s*parentMessage\?\.id\s*\|\|\s*null/)
   assert.match(wallRoute, /wallMessage/)
-  assert.match(friendRoute, /prisma\.friendship\.count/)
+  assert.match(friendRoute, /const total = friendRows\.length/)
   assert.match(uploadRoute, /isMultipartFile/)
   assert.doesNotMatch(uploadRoute, /file\s+instanceof\s+File/)
 })

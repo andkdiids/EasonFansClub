@@ -30,11 +30,10 @@ test('关注：无需审核；自关注与屏蔽拒绝；互关时在事务内�
   // 只在 friendship 真正 create 成功的事务里写消息（并发/重试不重复）。
   assert.match(core, /let created = false/)
   assert.match(core, /if \(created\) \{[\s\S]*ensureFriendConversation[\s\S]*writeMutualFollowSystemMessage/)
-  assert.match(core, /你们已经互相关注，成为好友啦！/)
-  // 系统消息幂等：clientMessageId 绑定好友关系行；冷却期去重。
-  // clientMessageId 绑定好友关系行。
+  assert.match(core, /我们已是好友，让我们开始聊天吧！/)
+  // 系统消息幂等：clientMessageId 只由用户对决定，重复回关不会重复发。
   assert.match(core, /mutualFollowMessageClientMessageId/)
-  assert.match(core, /MUTUAL_FOLLOW_MESSAGE_COOLDOWN_MS/)
+  assert.match(core, /return \`\$\{MUTUAL_FOLLOW_MESSAGE_PREFIX\}\$\{userAId\}:\$\{userBId\}\`/)
   assert.match(core, /type: 'SYSTEM'/)
   // 通知与首好友任务只发生在新建好友的事务之后。
   assert.match(core, /if \(outcome\.friendshipCreated\)/)
@@ -43,7 +42,7 @@ test('关注：无需审核；自关注与屏蔽拒绝；互关时在事务内�
 test('取关：删除自己关注 + 派生好友 + 双方通讯录成员；保留对方单向关注与历史消息', () => {
   assert.match(core, /tx\.friendFollow\.deleteMany\(\{ where: \{ followerId: viewerId, followedId: targetId \} \}\)/)
   assert.match(core, /tx\.friendship\.deleteMany\(\{ where: \{ userAId, userBId \} \}\)/)
-  assert.match(core, /followerId: targetId, followedId: viewerId \}/, '对方单向关注保留')
+  assert.match(core, /getCanonicalPairRelation\(viewerId, targetId\)/, '关系判定统一走 canonical 层')
   assert.doesNotMatch(core, /directMessage\.delete|conversation\.delete/)
 })
 
@@ -53,7 +52,7 @@ test('旧接口兼容层：申请=关注、同意=回关、拒绝=仅标记；�
   assert.match(core, /result\.body\.relation === 'MUTUAL' \? 'FRIEND' : 'FOLLOWED'/)
   // accept = 回关；reject 不改关系。
   assert.match(requestRoute, /export \{ POST \} from '\.\.\/requests\/route'/)
-  assert.match(core, /await followUser\(\{ id: userId, nickname: '' \}, request\.senderId\)/)
+  assert.match(core, /await followUser\(\{ id: userId, nickname: '' \}, request\.senderId, requestId\)/)
   assert.match(core, /action !== 'accept'/)
   assert.match(acceptRoute, /decideFriendRequest\(user\.id, requestId, 'accept'\)/)
   // 旧「删除好友」接口复用 unfollowUser。
@@ -75,9 +74,10 @@ test('主页关注按钮四态：关注 / 已关注 / 回关 / 互相关注 + �
   assert.match(actions, /互相关注/)
   assert.match(actions, /title="确定取消关注吗？"/)
   assert.doesNotMatch(actions, /删除好友|AddFriendButton|申请好友/)
-  // 私聊入口只出现在互相关注。
-  assert.match(actions, /isMutual && !initialIsBlocked \? \(/)
-  assert.match(actions, /onClick=\{openChat\}>私聊/)
+  // 私聊入口出现在互相关注，或单向关注（可发送一条主动消息）时。
+  assert.match(actions, /isMutual \|\| relation === 'FOLLOWING'/)
+  assert.match(actions, /!initialIsBlocked \? \(/)
+  assert.match(actions, /onClick=\{openChat\}>\s*\{isMutual \? '私聊' : '发消息'\}/)
 })
 
 test('迁移脚本：幂等、可预演、对账，且不动奖励与历史数据', () => {

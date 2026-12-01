@@ -21,8 +21,8 @@ test('备注 API 只允许有效好友本人修改，空值删除备注', () => 
 
   assert.match(route, /requireUser\(\)/)
   assert.match(route, /userId === viewer\.id/)
-  assert.match(route, /prisma\.friendship\.findUnique/)
-  assert.match(route, /if \(!friendship \|\| block\)/)
+  assert.match(route, /isMutualFriend\(viewer\.id, target\.id\)/)
+  assert.match(route, /if \(!\(await isMutualFriend\(viewer\.id, target\.id\)\)\)/)
   assert.match(route, /prisma\.friendRemark\.deleteMany/)
   assert.match(route, /ownerId_friendId/)
 })

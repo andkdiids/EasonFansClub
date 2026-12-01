@@ -1,6 +1,7 @@
+import { getMutualFriendIds, isMutualFriend } from '@/lib/relation'
 import type { Prisma } from '@prisma/client'
 import { getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
-import { activeUserWhere, normalizeFriendPair } from '@/lib/friends'
+import { activeUserWhere } from '@/lib/friends'
 import { getFriendDisplayName } from '@/lib/friend-display-name'
 import { getForumBoardDisplayName } from '@/lib/boards'
 import { publicImageUrl } from '@/lib/images'
@@ -189,15 +190,7 @@ export async function getRecentPostShareFriends(userId: string, limit = 12): Pro
 
   const candidateIds = [...new Set(candidateByUser.map((item) => item.friendId))]
   const [friendships, blockedRows, users] = await Promise.all([
-    prisma.friendship.findMany({
-      where: {
-        OR: [
-          { userAId: userId, userBId: { in: candidateIds }, User_Friendship_userAIdToUser: activeUserWhere, User_Friendship_userBIdToUser: activeUserWhere },
-          { userBId: userId, userAId: { in: candidateIds }, User_Friendship_userAIdToUser: activeUserWhere, User_Friendship_userBIdToUser: activeUserWhere },
-        ],
-      },
-      select: { userAId: true, userBId: true },
-    }),
+    getMutualFriendIds(userId),
     prisma.block.findMany({
       where: {
         OR: [
@@ -209,7 +202,7 @@ export async function getRecentPostShareFriends(userId: string, limit = 12): Pro
     }),
     prisma.user.findMany({ where: { id: { in: candidateIds }, ...activeUserWhere }, select: recentShareFriendUserSelect }),
   ])
-  const friendIds = new Set(friendships.map((row) => row.userAId === userId ? row.userBId : row.userAId))
+  const friendIds = new Set(friendships)
   const blockedIds = new Set(blockedRows.map((row) => row.blockerId === userId ? row.blockedId : row.blockerId))
   const userMap = new Map(users.map((user) => [user.id, user]))
   const remarkMap = await loadFriendRemarkMap(userId, friendIds)
@@ -240,10 +233,7 @@ export async function assertFriendShareTarget(userId: string, recipientId: strin
   if (!recipientId || recipientId === userId) return false
   const [recipient, friendship, block] = await Promise.all([
     prisma.user.findFirst({ where: { id: recipientId, ...activeUserWhere }, select: { id: true } }),
-    (() => {
-      const [userAId, userBId] = normalizeFriendPair(userId, recipientId)
-      return prisma.friendship.findUnique({ where: { userAId_userBId: { userAId, userBId } }, select: { id: true } })
-    })(),
+    isMutualFriend(userId, recipientId),
     prisma.block.findFirst({
       where: {
         OR: [

@@ -1657,6 +1657,7 @@ body.image-editor-open .back-to-top-button { display:none !important; }
 .friend-chat-composer>textarea:focus { border-color:var(--primary); }
 .friend-chat-composer>button[type='submit'] { flex:0 0 56px; height:44px; pointer-events:auto; touch-action:manipulation; border:0; border-radius:12px; color:#fff; background:var(--primary); font-size:12px; font-weight:900; }
 .friend-chat-composer button:disabled { opacity:.45; }
+.friend-chat-relation-notice { margin:0 12px 8px; padding:9px 11px; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle); color:var(--muted-foreground); font-size:12px; line-height:18px; }
 .friend-chat-composer>button:not([type='submit']) { flex:0 0 36px; height:36px; padding:0; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle); font-size:18px; line-height:1; align-self:flex-end; margin-bottom:4px; }
 .friend-chat-composer .emoji-picker { align-self:flex-end; margin-bottom:4px; }
 .friend-chat-composer .friend-chat-sticker-preview { width:36px; height:36px; padding:2px; align-self:flex-end; margin-bottom:4px; }

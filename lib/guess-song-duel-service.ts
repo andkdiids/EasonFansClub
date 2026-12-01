@@ -1,3 +1,4 @@
+import { isMutualFriend } from '@/lib/relation'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { Prisma, type GuessSongDuelFinishReason, type GuessSongDuelRewardReason } from '@prisma/client'
@@ -1324,7 +1325,7 @@ export async function createDuelInvite(userId: string, roomId: string, inviteeId
   if (inviteeId === userId) throw new GuessSongDuelServiceError('不能邀请自己', 400, 'INVITEE_INVALID')
 
   const [friendship, invitee, inviter] = await Promise.all([
-    prisma.friendship.findFirst({ where: { OR: [{ userAId: userId, userBId: inviteeId }, { userAId: inviteeId, userBId: userId }] }, select: { id: true } }),
+    isMutualFriend(userId, inviteeId),
     prisma.user.findFirst({ where: { id: inviteeId, status: 'ACTIVE', isDeleted: false }, select: { id: true } }),
     prisma.user.findUnique({ where: { id: userId }, select: publicUserSelect }),
   ])

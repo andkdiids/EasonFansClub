@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { compareFriendConversationOrder } from '@/lib/friend-conversation-order'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
-import { activeUserWhere, ensureFriendConversation, normalizeFriendPair } from '@/lib/friends'
+import { ensureFriendConversation } from '@/lib/friends'
+import { getConversationRelation, getConnectionCounts } from '@/lib/relation'
 import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@/lib/growth'
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
 import { publicImageUrl } from '@/lib/images'
@@ -23,12 +24,6 @@ export async function GET(request: Request) {
     user: { limit: 120, windowSeconds: 60 },
   })
   if (limited) return limited
-  const friendshipWhere = {
-    OR: [
-      { userAId: user.id, User_Friendship_userBIdToUser: activeUserWhere },
-      { userBId: user.id, User_Friendship_userAIdToUser: activeUserWhere },
-    ],
-  }
   const [conversationRows, friendTotal, growthLevels] = await Promise.all([
     prisma.conversation.findMany({
       where: { ConversationParticipant: { some: { userId: user.id, isDeleted: false } } },
@@ -37,7 +32,7 @@ export async function GET(request: Request) {
         DirectMessage: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { id: true, content: true, moderationStatus: true, createdAt: true, senderId: true, type: true, imageUrl: true, stickerId: true, metadata: true, isDeleted: true } },
       },
     }),
-    prisma.friendship.count({ where: friendshipWhere }),
+    getConnectionCounts(user.id).then(counts => counts.mutual),
     listGrowthLevels().catch(() => [...defaultGrowthLevels]),
   ])
   // Sort by the latest visible message, then page.  Conversation.updatedAt is
@@ -205,9 +200,18 @@ export async function POST(request: Request) {
   const targetUid = Number(body?.targetUid)
   const target = await prisma.user.findFirst({ where: { uid: targetUid, status: 'ACTIVE', isDeleted: false }, select: { id: true } })
   if (!target || target.id === user.id) return NextResponse.json({ message: '用户不存在' }, { status: 404, headers: privateHeaders })
-  const [userAId, userBId] = normalizeFriendPair(user.id, target.id)
-  const friendship = await prisma.friendship.findUnique({ where: { userAId_userBId: { userAId, userBId } }, select: { id: true } })
-  if (!friendship) return NextResponse.json({ code: 'MUTUAL_FOLLOW_REQUIRED', message: '只能给好友发送私信' }, { status: 403, headers: privateHeaders })
+  // FRIEND_RELATION_V3: conversation creation follows the unified relation
+  // layer. Mutual friends may chat freely. A one-way follower may open the
+  // conversation so that the single proactive-message quota can be consumed.
+  // The messages route still owns the actual send permission, so opening a
+  // conversation never grants more than one proactive message.
+  const relation = await getConversationRelation(user.id, target.id)
+  if (relation.isBlocked) {
+    return NextResponse.json({ code: 'BLOCKED', message: '关系限制，无法发送消息' }, { status: 403, headers: privateHeaders })
+  }
+  if (!relation.isMutual && !relation.isFollowing) {
+    return NextResponse.json({ code: 'NOT_FRIEND', message: '只能给好友发送私信' }, { status: 403, headers: privateHeaders })
+  }
   const conversation = await prisma.$transaction((tx) => ensureFriendConversation(tx, user.id, target.id), { timeout: 15_000, maxWait: 5_000 })
   return NextResponse.json({ conversation }, { headers: privateHeaders })
 }

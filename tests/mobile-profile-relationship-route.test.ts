@@ -12,6 +12,7 @@ const friendshipPairs = new Set<string>()
 let blocked = false
 let targetLookups = 0
 let missingTargetId: string | null = null
+let legacyFollowCountReads = 0
 
 function pair(a: string, b: string) { return `${a}:${b}` }
 function sessionUser(id: string) { return { id, uid: 42, username: id, nickname: id, role: 'USER' as const } }
@@ -45,13 +46,20 @@ const prismaFixture = {
       const { followerId, followingId } = where.followerId_followingId
       return followedPairs.has(pair(followerId, followingId)) ? { id: pair(followerId, followingId) } : null
     },
-    count: async ({ where }: { where: { followerId?: string; followingId?: string } }) =>
-      where.followingId === 'empty-target' || where.followerId === 'empty-target'
-        ? 0
-        : where.followingId === 'target' ? 12 : where.followerId === 'target' ? 9 : 0,
+    // FRIEND_RELATION_V3: the legacy Follow projection table must never be
+    // read for the profile counters. Reading it produced two contradictory
+    // count sets in the same payload (the table is empty in production).
+    count: async () => {
+      legacyFollowCountReads += 1
+      return 0
+    },
   },
   block: {
     findFirst: async () => blocked ? { id: 'block-1' } : null,
+    findMany: async () => blocked ? [{ blockerId: 'target', blockedId: 'some-other-user' }] : [],
+  },
+  openingMessageQuota: {
+    findUnique: async () => null,
   },
   friendship: {
     findUnique: async ({ where }: { where: { userAId_userBId: { userAId: string; userBId: string } } }) => {
@@ -62,6 +70,19 @@ const prismaFixture = {
       where.OR?.some((row) => row.userAId === 'target' || row.userBId === 'target') ? 3 : 0,
   },
   friendFollow: {
+    findUnique: async ({ where }: { where: { followerId_followedId: { followerId: string; followedId: string } } }) => {
+      const { followerId, followedId } = where.followerId_followedId
+      return followedPairs.has(pair(followerId, followedId)) ? { id: pair(followerId, followedId) } : null
+    },
+    findMany: async ({ where }: { where: { followerId?: string; followedId?: string } }) => {
+      const rows: Array<{ followedId?: string; followerId?: string }> = []
+      for (const key of followedPairs) {
+        const [followerId, followedId] = key.split(':')
+        if (where.followerId && followerId === where.followerId) rows.push({ followedId })
+        if (where.followedId && followedId === where.followedId) rows.push({ followerId })
+      }
+      return rows
+    },
     count: async ({ where }: { where: { followerId?: string; followedId?: string } }) =>
       where.followerId === 'target' ? 7 : where.followedId === 'target' ? 8 : 0,
   },
@@ -91,6 +112,7 @@ beforeEach(() => {
   friendshipPairs.clear()
   blocked = false
   targetLookups = 0
+  legacyFollowCountReads = 0
   missingTargetId = null
 })
 
@@ -125,9 +147,13 @@ test('valid Mobile Bearer returns real relationship and counts from the authenti
   assert.match(response.headers.get('cache-control') || '', /private, no-store/)
   assert.match(response.headers.get('vary') || '', /authorization/i)
   assert.deepEqual(await response.json(), {
-    relationship: { state: 'MUTUAL', viewerFollowsTarget: true, targetFollowsViewer: true, blocked: false, canMessage: true },
-    counts: { followers: 12, following: 9, friendFollowers: 8, friendFollowing: 7, mutual: 3 },
+    relationship: {
+      state: 'MUTUAL', viewerFollowsTarget: true, targetFollowsViewer: true, blocked: false,
+      canMessage: true, mutual: true, friendshipStatus: 'MUTUAL', canSendFirstMessage: false, firstMessageUsed: false,
+    },
+    counts: { followers: 8, following: 7, friendFollowers: 8, friendFollowing: 7, mutual: 1 },
   })
+  assert.equal(legacyFollowCountReads, 0, 'legacy Follow projection must not be read for profile counters')
 })
 
 test('Web Cookie remains supported and blocked users cannot message', async () => {
@@ -150,6 +176,10 @@ test('self profile is authenticated and reports the SELF relationship state', as
     targetFollowsViewer: false,
     blocked: false,
     canMessage: false,
+    mutual: false,
+    friendshipStatus: 'SELF',
+    canSendFirstMessage: false,
+    firstMessageUsed: false,
   })
 })
 
@@ -157,7 +187,10 @@ test('non-followed profiles and zero-count profiles return real zero values', as
   const response = await route.GET(request(await bearer('viewer-a')), context('empty-target'))
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), {
-    relationship: { state: 'NONE', viewerFollowsTarget: false, targetFollowsViewer: false, blocked: false, canMessage: false },
+    relationship: {
+      state: 'NONE', viewerFollowsTarget: false, targetFollowsViewer: false, blocked: false,
+      canMessage: false, mutual: false, friendshipStatus: 'NONE', canSendFirstMessage: false, firstMessageUsed: false,
+    },
     counts: { followers: 0, following: 0, friendFollowers: 0, friendFollowing: 0, mutual: 0 },
   })
 })

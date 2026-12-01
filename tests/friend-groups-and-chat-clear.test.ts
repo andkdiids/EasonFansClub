@@ -35,12 +35,13 @@ test('分组支持新建、重命名、删除与单好友移动，并限制在�
   assert.match(groupRoute, /ownerId: user\.id, name: parsed\.name/)
 })
 
-test('分组路由实际包含重命名/删除处理，移动接口校验 ownerId 与 Friendship', () => {
+test('分组路由实际包含重命名/删除处理，移动接口校验 ownerId 与事务内互关资格', () => {
   assert.match(groupDetailRoute, /export async function PATCH/)
   assert.match(groupDetailRoute, /export async function DELETE/)
   assert.match(groupDetailRoute, /ownerId: user\.id/)
-  assert.match(moveRoute, /tx\.friendship\.findUnique/)
+  assert.match(moveRoute, /lockedMessagePermission\(tx, viewer\.id, target\.id\)/)
   assert.match(moveRoute, /tx\.friendGroup\.findFirst\([\s\S]*ownerId: viewer\.id/)
+  assert.match(moveRoute, /permission\.mode !== 'NORMAL'/)
   assert.match(moveRoute, /tx\.friendGroupMember\.upsert/)
   assert.match(moveRoute, /tx\.friendGroupMember\.deleteMany/)
   // 旧删除好友接口复用 unfollowUser，通讯录解除在核心层事务内完成。

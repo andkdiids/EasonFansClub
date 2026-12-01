@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { normalizeFriendPair } from '@/lib/friends'
+import { isMutualFriend } from '@/lib/relation'
 import { prisma } from '@/lib/prisma'
 import { requireUser, sanitizeText } from '@/lib/security'
 import { normalizeFriendRemark } from '@/lib/friend-display-name'
@@ -27,20 +27,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   })
   if (!target) return NextResponse.json({ ok: false, message: '用户不存在' }, { status: 404 })
 
-  const [userAId, userBId] = normalizeFriendPair(viewer.id, target.id)
-  const [friendship, block] = await Promise.all([
-    prisma.friendship.findUnique({ where: { userAId_userBId: { userAId, userBId } }, select: { id: true } }),
-    prisma.block.findFirst({
-      where: {
-        OR: [
-          { blockerId: viewer.id, blockedId: target.id },
-          { blockerId: target.id, blockedId: viewer.id },
-        ],
-      },
-      select: { id: true },
-    }),
-  ])
-  if (!friendship || block) {
+  if (!(await isMutualFriend(viewer.id, target.id))) {
     return NextResponse.json({ ok: false, message: '只有当前有效好友可以设置备注' }, { status: 403 })
   }
 
