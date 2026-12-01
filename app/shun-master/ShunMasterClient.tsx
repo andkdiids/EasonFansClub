@@ -79,6 +79,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const [status, setStatus] = useState<Status>()
   const [box, setBox] = useState<ShunBoxData>()
   const [boxOpen, setBoxOpen] = useState(initialItemsOpen)
+  // 同步镜像：异步赠礼响应返回时，用 ref 判断百宝箱是否仍打开，
+  // 避免已关闭/重新打开的弹窗被陈旧响应强切到旧结果页。
+  const boxOpenRef = useRef(boxOpen)
+  boxOpenRef.current = boxOpen
   const [newItems, setNewItems] = useState(false)
   const [boxError, setBoxError] = useState('')
   const [delivery, setDelivery] = useState<GiftDelivery>()
@@ -609,8 +613,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       savePending(key, itemRequestId)
       try {
         if (action === 'gift') {
-          setDelivery(undefined)
-          setDelivery(await api<GiftDelivery>('gift', { requestId: itemRequestId }))
+          const outcome = await api<GiftDelivery>('gift', { requestId: itemRequestId })
+          // 响应期间百宝箱已被关闭：服务端结算照常生效（库存/历史照常刷新），
+          // 但不再把已关闭的弹窗切到旧结果页；重开时默认进入「我的道具」。
+          if (boxOpenRef.current) setDelivery(outcome)
         } else {
           await api(action, { ...fields, requestId: itemRequestId })
         }
@@ -1059,8 +1065,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             : null}
       </div>
     </header>
-    {box?.enabled && <ShunItemBox box={box} open={boxOpen} busy={!!busy} errorMessage={boxError} gifting={busy === 'gift'} delivery={delivery}
-      onClose={() => setBoxOpen(false)} onUse={submitBoxItem} onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
+    {box?.enabled && <ShunItemBox box={box} open={boxOpen} busy={!!busy} errorMessage={boxError} delivery={delivery}
+      onClose={() => { setBoxOpen(false); setDelivery(undefined); setBoxError('') }}
+      onDeliveryDone={() => { setDelivery(undefined); setBoxError('') }}
+      onUse={submitBoxItem} onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
     {error && <p className={styles.alert} role="alert">{error}</p>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
     <div className={styles.columns}>
