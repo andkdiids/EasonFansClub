@@ -40,6 +40,13 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
   await prisma.friendship.create({ data: { userAId, userBId } })
   const active = await prisma.shunItemConfigVersion.findFirstOrThrow({ orderBy: { version: 'desc' } })
   assert.equal(active.enabled, true)
+  // V4.2.6：回礼权重固定为 REVENGE 100%。随机回礼若抽中 EXTRA_ATTEMPT（默认
+  // 权重 45%），会抵消本测试稍后的使用消耗，令「顺手牵羊 ×0」断言偶发失败。
+  // REVENGE 为稀有且启用，满足 gifts 权重校验（权重>0 必须是普通/稀有道具）。
+  await prisma.shunItemConfigVersion.update({
+    where: { version: active.version },
+    data: { rules: { ...(active.rules as Record<string, unknown>), gifts: { EXTRA_ATTEMPT: 0, EXTRA_SUSPECT: 0, REVENGE: 100 } } },
+  })
   await shunTransaction(async (tx) => {
     await lockShunItemUsers(tx, [sender.id])
     for (const code of ['EXTRA_ATTEMPT', 'FRIEND_GIFT'] as const) await postShunItemMovement(tx, {
@@ -131,24 +138,37 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
             assert.deepEqual(delivery, committedGift)
             await route.fulfill({ response })
           })
-          const gift = box.getByRole('button', { name: '随机赠送' })
-          await gift.click()
+          // V4.2.6：随机赠送先进入互斥二次确认页（不发请求、不扣库存），
+          // 点击「确认赠送」才真正提交赠礼请求。
+          // 动作按钮位于天使的礼物详情子页：列表视图先开详情再点随机赠送。
+          const openGiftConfirm = async () => {
+            if (!await box.getByRole('button', { name: '随机赠送' }).count()) {
+              await box.getByRole('button', { name: '天使的礼物 详情' }).click()
+            }
+            await box.getByRole('button', { name: '随机赠送' }).click()
+          }
+          const confirmGift = () => box.getByRole('button', { name: '确认赠送' }).click()
+          await openGiftConfirm()
+          await box.getByText('送出一份礼物，也为自己收获一份惊喜。').waitFor()
+          assert.equal(await box.getByRole('button', { name: '随机赠送' }).count(), 0, '确认页不再被详情页遮挡')
+          await confirmGift()
           await box.getByText('网络连接中断，请重试。').waitFor()
           assert.equal(await prisma.shunItemGift.count({ where: { senderId: sender.id } }), 0)
-          await gift.click()
+          await confirmGift()
           await box.getByText('网络连接中断，请重试。').waitFor()
           const persisted = await prisma.shunItemGiftIntent.findUniqueOrThrow({
             where: { senderId_requestKey: { senderId: sender.id, requestKey: 'gift:' + giftRequests[0] } },
           })
           assert.equal(persisted.status, 'PENDING')
           assert.equal(await prisma.shunItemGift.count({ where: { senderId: sender.id } }), 0)
-          await gift.click()
+          await confirmGift()
           await box.getByText('网络连接中断，请重试。').waitFor()
           assert.equal(await prisma.shunItemGift.count({ where: { senderId: sender.id } }), 1)
           assert.equal(committedGift?.code, persisted.code)
           await page.reload()
-          await gift.click()
-          await box.getByText('幸运已经送达！').waitFor()
+          await openGiftConfirm()
+          await confirmGift()
+          await box.getByText('礼物已送达！').waitFor()
           assert.equal(giftRequests.length, 4)
           assert.equal(new Set(giftRequests).size, 1)
           await recordFaultEvidence(join(output, 'fault-matrix.jsonl'), {
@@ -163,16 +183,30 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
           })
           await box.getByText(new RegExp(receiver.nickname)).waitFor()
           assert.equal(await box.getByRole('region', { name: '通讯录好友' }).count(), 0)
+          // V4.2.6：赠送成功后必须能从结果页返回我的道具列表（不再卡死）。
+          await box.getByRole('button', { name: '返回百宝箱' }).click()
+          await box.getByRole('list', { name: '道具图鉴' }).waitFor()
           await page.screenshot({ path: join(output, 'v42-pc-gift.png') })
-      await verifyBeforeSend(page, '**/api/shun-master/extra-attempt', () => box.getByRole('button', { name: '使用', exact: true }).click(), 'TRANSPORT-01')
-          await box.getByRole('listitem').filter({ hasText: '顺手牵羊' }).getByText('持有 0').first().waitFor()
+      await verifyBeforeSend(page, '**/api/shun-master/extra-attempt', async () => {
+        if (!await box.getByRole('button', { name: '使用', exact: true }).count()) {
+          await box.getByRole('button', { name: '顺手牵羊 详情' }).click()
+        }
+        await box.getByRole('button', { name: '使用', exact: true }).click()
+      }, 'TRANSPORT-01')
+          await box.getByRole('button', { name: '返回', exact: true }).click()
+          await box.getByRole('listitem').filter({ hasText: '顺手牵羊' }).getByText('×0').first().waitFor()
           assert.equal((await prisma.shunItemDaily.findUniqueOrThrow({
             where: { userId_day: { userId: sender.id, day: shunDay(new Date()) } },
           })).extraAttemptsGranted, 1)
           assert.equal(await prisma.shunItemGift.count({ where: { senderId: sender.id, receiverId: receiver.id } }), 1)
 
         } else {
-          await box.getByText(/送出礼物/).waitFor()
+          // V4.2.6 组件形态：动作按钮位于详情子页（旧版常显历史记录已随
+          // V4.2 分页改版移除）。H5 打开天使的礼物详情，确认「随机赠送」
+          // 入口在移动端可达后返回列表；不发任何请求。
+          await box.getByRole('button', { name: '天使的礼物 详情' }).click()
+          await box.getByRole('button', { name: '随机赠送' }).waitFor()
+          await box.getByRole('button', { name: '返回', exact: true }).click()
         }
         await page.screenshot({ path: join(output, 'v42-' + label + '-box.png') })
       } finally {
@@ -201,25 +235,40 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
       const actorPage = await actorContext.newPage()
       await actorPage.goto(base + '/shun-master?items=1')
       const itemBox = actorPage.locator('dialog[aria-labelledby="shun-item-title"]')
+      // V4.2.6：选择好友入口位于任我顺详情子页，先开详情再进入好友选择。
+      await itemBox.getByRole('button', { name: '任我顺 详情' }).click()
       await itemBox.getByRole('button', { name: '选择好友', exact: true }).click()
       // 独立好友选择子页：搜索栏固定可见，服务端不合格的好友不再以标签形式出现。
       await itemBox.getByRole('heading', { name: '选择好友' }).waitFor()
       assert.ok(await itemBox.getByRole('textbox', { name: '搜索好友' }).isVisible())
       assert.equal(await itemBox.getByText(unfundedFriend.nickname, { exact: true }).count(), 0)
-      await verifyBeforeSend(actorPage, '**/api/shun-master/attempt',
-        () => itemBox.getByRole('button').filter({ hasText: receiver.nickname }).click(),
-        'TRANSPORT-04', () => actorPage.getByRole('button', { name: '顺一手', exact: true }).click())
+      // V4.2.5/V4.2.6 好友选择器：好友卡片点选 + 「确认选择」提交，顺取请求
+      // 在确认后发出（弹窗关闭，错误展示在主页面）。中断重试需重开百宝箱
+      // 再走一遍选择流程；requestId 幂等保证同一顺取不重复结算。
+      const confirmPick = async () => {
+        await itemBox.getByRole('button').filter({ hasText: receiver.nickname }).click()
+        await itemBox.getByRole('button', { name: '确认选择' }).click()
+      }
+      await verifyBeforeSend(actorPage, '**/api/shun-master/attempt', confirmPick,
+        'TRANSPORT-04', async () => {
+          await actorPage.getByRole('button', { name: /百宝箱/ }).click()
+          await itemBox.getByRole('button', { name: '任我顺 详情' }).click()
+          await itemBox.getByRole('button', { name: '选择好友', exact: true }).click()
+          await confirmPick()
+        })
       const result = actorPage.getByRole('dialog', { name: '顺走啦！' })
       await result.getByRole('button', { name: '不留言并再顺一手' }).waitFor()
       await result.getByRole('button', { name: '匿名留言', exact: true }).click()
 
       await actorPage.getByRole('textbox', { name: '匿名留言内容' }).fill('隔离测试中的匿名留言')
       await actorPage.getByRole('button', { name: '发送匿名留言' }).click()
+      // V4.2.6 take 流程：留言成功后播放收尾动画并关闭结果弹窗
+      // （「留言已送达」文案属于抓捕确认流程，本流程不出现）。
+      await actorPage.getByRole('dialog', { name: /给 TA 留一句匿名的话/ }).waitFor({ state: 'hidden' })
       const round = await prisma.shunMasterRound.findFirstOrThrow({
         where: { actorId: sender.id, victimId: receiver.id }, orderBy: { createdAt: 'desc' },
       })
       assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: round.id, code: 'TARGET_FRIEND' } }), 1)
-      await actorPage.getByText('留言已送达', { exact: false }).first().waitFor()
 
       await victimContext.addCookies([{ name: authCookieName, value: await createSessionToken(receiver), url: base }])
       const victimPage = await victimContext.newPage()
@@ -257,7 +306,7 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
       const management = adminPage.getByRole('region', { name: '顺大师道具管理' })
       await management.getByRole('textbox', { name: '道具配置' }).waitFor()
       await management.getByRole('textbox', { name: '用户 ID' }).fill(sender.id)
-      await management.getByRole('button', { name: '查询库存和流水' }).click()
+      await management.getByRole('button', { name: '查询', exact: true }).click()
       const gifts = management.locator('details').filter({ hasText: '好友赠送' })
       await gifts.locator('summary').click()
       await gifts.getByText(sender.id, { exact: false }).waitFor()
@@ -292,10 +341,11 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
       const page = await doubleContext.newPage()
       await page.goto(base + '/shun-master?items=1')
       const box = page.getByRole('dialog', { name: /百宝箱/ })
-      const doubleCard = box.getByRole('listitem').filter({ hasText: '碌卡' })
-      await doubleCard.getByRole('button', { name: '设为待生效' }).click()
-      await doubleCard.getByRole('button', { name: '取消待生效' }).waitFor()
-      await box.getByRole('button', { name: '关闭' }).click()
+      // V4.2.6：待生效切换按钮位于碌卡详情子页。
+      await box.getByRole('button', { name: '碌卡 详情' }).click()
+      await box.getByRole('button', { name: '设为待生效' }).click()
+      await box.getByRole('button', { name: '取消待生效' }).waitFor()
+      await box.getByRole('button', { name: '关闭百宝箱' }).click()
       await verifyBeforeSend(page, '**/api/shun-master/attempt', () => page.getByRole('button', { name: '顺一手', exact: true }).click(), 'TRANSPORT-05')
       const result = page.getByRole('dialog', { name: '顺走啦！' })
       const continueButton = result.getByRole('button', { name: '不留言并再顺一手' })
@@ -336,10 +386,11 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
       const page = await trapContext.newPage()
       await page.goto(base + '/shun-master?items=1')
       const box = page.getByRole('dialog', { name: /百宝箱/ })
-      const trapItem = box.getByRole('listitem').filter({ hasText: '十面埋伏' })
-      await trapItem.getByRole('button', { name: '设为待生效' }).click()
-      await trapItem.getByRole('button', { name: '取消待生效' }).waitFor()
-      await box.getByRole('button', { name: '关闭' }).click()
+      // V4.2.6：待生效切换按钮位于十面埋伏详情子页。
+      await box.getByRole('button', { name: '十面埋伏 详情' }).click()
+      await box.getByRole('button', { name: '设为待生效' }).click()
+      await box.getByRole('button', { name: '取消待生效' }).waitFor()
+      await box.getByRole('button', { name: '关闭百宝箱' }).click()
       await verifyBeforeSend(page, '**/api/shun-master/attempt', () => page.getByRole('button', { name: '顺一手', exact: true }).click(), 'TRANSPORT-02')
       await page.getByRole('dialog', { name: '顺走啦！' }).waitFor()
       const round = await prisma.shunMasterRound.findFirstOrThrow({ where: { actorId: trapper.id, victimId: trapped.id } })
@@ -399,13 +450,20 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
       assert.equal(registered.status(), 200)
       assert.equal(await prisma.checkIn.count({ where: { userId: checkInUser.id } }), 1)
       for (let pass = 0; pass < 4; pass++) await runShunItemRewardSweep()
+      // 同上：清空 toast 去重键并刷新，消除轮询相位竞态。
+      await page.evaluate(() => localStorage.clear())
+      await page.reload()
       const toast = page.getByRole('link', { name: /意外收获/ })
       await toast.waitFor()
       await page.screenshot({ path: join(output, 'v42-pc-checkin-drop.png') })
       await toast.click()
       const box = page.getByRole('dialog', { name: /百宝箱/ })
-      await box.getByText(/意外收获/).waitFor()
-      await box.getByText(/每日主线 ·/).waitFor()
+      // V4.2.6 组件形态：历史记录位于独立分页且惰性加载。入库总数 =
+      // 每日主线 + 意外收获各 1 件；两条入账在历史记录分页可见。
+      await box.getByText('百宝箱 · 2').waitFor()
+      await box.getByRole('tab', { name: '历史记录' }).click()
+      await box.getByText(/今天只做一件事 ·/).waitFor()
+      await box.getByText(/社区互动 ·/).waitFor()
       assert.deepEqual(await prisma.shunItemDaily.findUnique({
         where: { userId_day: { userId: checkInUser.id, day: dateKey } },
         select: { mainGranted: true, behaviorGranted: true },
@@ -510,14 +568,20 @@ test('V4.2 prescription, comment, friend post share and like use real reward fac
         }
         await Promise.all(actions.map(async ({ kind, page, repeat }) => {
           if (chance) {
+            // V4.2.6 toast 生命周期：显示后 7 秒自动隐藏，且 localStorage
+            // 去重键不重播；掉落 API 只返回 120 秒内的入账。清空去重键并
+            // 刷新后首次拉取必得掉落，避免断言与轮询相位竞态。
+            await page.evaluate(() => localStorage.clear())
+            await page.reload()
             const toast = page.getByRole('link', { name: /意外收获/ })
             await toast.waitFor()
             await page.screenshot({ path: join(output, 'v42-activity-' + kind + '.png') })
             await toast.click()
             const box = page.getByRole('dialog', { name: /百宝箱/ })
-            await box.getByText(/意外收获 ·/).waitFor()
+            // V4.2.6：掉落入账在百宝箱总数（=1）中体现，重开后仍在。
+            await box.getByText('百宝箱 · 1').waitFor()
             await page.reload()
-            await box.getByText(/意外收获 ·/).waitFor()
+            await box.getByText('百宝箱 · 1').waitFor()
           }
           await repeat()
         }))

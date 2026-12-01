@@ -223,10 +223,14 @@
 .itemDetailHead{display:flex;align-items:center;gap:8px}
 .itemDetailHead h3{flex:1 1 auto;font-size:.92rem;font-weight:700}
 .itemDetail p{font-size:.78rem;line-height:1.5;margin:6px 0 0}
-.itemDetailActions{display:grid;gap:6px;margin-top:10px}
-.itemDetailActions button{width:100%;padding:8px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;font-size:.84rem}
-.itemDetailActions button:first-child{background:#171411;color:#f9f4ec;border-color:#171411}
+.itemDetailActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+/* V4.2.6：横向等宽直角按钮，固定纸面配色（与好友选择子页/结果弹窗一致），
+   不再依赖 prefers-color-scheme 翻转：系统深色 × 网页深/浅色四种组合下
+   主次按钮文字与背景始终有对比。 */
+.itemDetailActions button{box-sizing:border-box;width:100%;min-height:44px;padding:8px;border:1px solid #9b7c52;border-radius:0;background:#fbf6ea;color:#171717;color-scheme:light;font:inherit;text-align:center;cursor:pointer}
+.itemDetailActions button:first-child{background:#171717;color:#f1e7d5;border-color:#171717;font-weight:650}
 .itemConfirm h3{font-size:.9rem;font-weight:700;margin-bottom:4px}
+.giftDelivery .itemDetailActions{margin-top:12px}
 .giftDelivery{margin-top:10px;padding:12px;border:1px solid #9b7952;border-radius:10px;background:#17141105}
 .giftDelivery h3{font-size:.95rem;font-weight:700;margin-bottom:6px}
 .giftReceiver{display:flex;align-items:center;gap:8px;font-size:.84rem}
@@ -244,7 +248,6 @@
 .itemHistory time{grid-column:2;font-size:.7rem;opacity:.6;white-space:nowrap}
 @media (min-width:720px){.itemGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:299px){.itemGrid{grid-template-columns:1fr}}
-@media (prefers-color-scheme:dark){.itemDetailActions button:first-child{background:#f9f4ec;color:#171411;border-color:#f9f4ec}}
 
 .itemDot{position:absolute;top:-4px;inset-inline-end:-4px;width:8px;height:8px;border-radius:50%;background:#b8292d;box-shadow:0 0 0 2px var(--background,#f9f4ec)}
 
@@ -406,10 +409,14 @@
 .itemDetailHead{display:flex;align-items:center;gap:8px}
 .itemDetailHead h3{flex:1 1 auto;font-size:.92rem;font-weight:700}
 .itemDetail p{font-size:.78rem;line-height:1.5;margin:6px 0 0}
-.itemDetailActions{display:grid;gap:6px;margin-top:10px}
-.itemDetailActions button{width:100%;padding:8px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;font-size:.84rem}
-.itemDetailActions button:first-child{background:#171411;color:#f9f4ec;border-color:#171411}
+.itemDetailActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+/* V4.2.6：横向等宽直角按钮，固定纸面配色（与好友选择子页/结果弹窗一致），
+   不再依赖 prefers-color-scheme 翻转：系统深色 × 网页深/浅色四种组合下
+   主次按钮文字与背景始终有对比。 */
+.itemDetailActions button{box-sizing:border-box;width:100%;min-height:44px;padding:8px;border:1px solid #9b7c52;border-radius:0;background:#fbf6ea;color:#171717;color-scheme:light;font:inherit;text-align:center;cursor:pointer}
+.itemDetailActions button:first-child{background:#171717;color:#f1e7d5;border-color:#171717;font-weight:650}
 .itemConfirm h3{font-size:.9rem;font-weight:700;margin-bottom:4px}
+.giftDelivery .itemDetailActions{margin-top:12px}
 .giftDelivery{margin-top:10px;padding:12px;border:1px solid #9b7952;border-radius:10px;background:#17141105}
 .giftDelivery h3{font-size:.95rem;font-weight:700;margin-bottom:6px}
 .giftReceiver{display:flex;align-items:center;gap:8px;font-size:.84rem}
@@ -427,7 +434,6 @@
 .itemHistory time{grid-column:2;font-size:.7rem;opacity:.6;white-space:nowrap}
 @media (min-width:720px){.itemGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:299px){.itemGrid{grid-template-columns:1fr}}
-@media (prefers-color-scheme:dark){.itemDetailActions button:first-child{background:#f9f4ec;color:#171411;border-color:#f9f4ec}}
 
 .itemDot{position:absolute;top:-4px;inset-inline-end:-4px;width:8px;height:8px;border-radius:50%;background:#b8292d;box-shadow:0 0 0 2px var(--background,#f9f4ec)}
 
