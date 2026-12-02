@@ -1,11 +1,14 @@
 'use client'
 
+import { useClinicSubmission } from './useClinicSubmission'
+
 import { useState } from 'react'
 import { clinicReportReasons } from '@/lib/clinic-config'
 
 type Target = { recordId: string } | { consultationId: string }
 
 export function ClinicReportDialog({ target, onClose }: Readonly<{ target: Target; onClose: () => void }>) {
+  const submission = useClinicSubmission()
   const [reason, setReason] = useState<string>(clinicReportReasons[0])
   const [detail, setDetail] = useState('')
   const [error, setError] = useState('')
@@ -16,13 +19,15 @@ export function ClinicReportDialog({ target, onClose }: Readonly<{ target: Targe
     setSaving(true)
     setError('')
     try {
+      const payload = JSON.stringify({ ...target, reason, detail })
       const response = await fetch('/api/clinic/reports', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...target, reason, detail }),
+        headers: submission.headersFor(payload),
+        body: payload,
       })
       const body = await response.json().catch(() => null) as { message?: string }
       if (!response.ok) throw new Error(body?.message || '举报提交失败，请稍后再试。')
+      submission.clear()
       onClose()
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : '举报提交失败，请稍后再试。')

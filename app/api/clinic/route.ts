@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
 import { hasAdminPermission } from '@/lib/admin-permissions'
-import { clinicErrorResponse, clinicOk, clinicPublicHeaders } from '@/lib/clinic-api'
+import { clinicErrorResponse, clinicOk, clinicPublicHeaders, clinicSubmissionId } from '@/lib/clinic-api'
 import { parseClinicCategory, parseClinicIdentityMode, parseClinicNeedType, parseClinicSort } from '@/lib/clinic-config'
 import { createClinicRecord, listPublicClinicRecords } from '@/lib/clinic-service'
-import { enforceApiRateLimit, requireUser, sanitizeText } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser, resolveRequestAuth, sanitizeText } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -12,7 +11,9 @@ export const revalidate = 0
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
-    const viewer = await getCurrentUser()
+    const auth = await resolveRequestAuth(request)
+    if (auth.response) return auth.response
+    const viewer = auth.user
     const limited = await enforceApiRateLimit(request, viewer?.id, {
       endpoint: '/api/clinic:GET',
       ip: { limit: 120, windowSeconds: 60 },
@@ -37,7 +38,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
     endpoint: '/api/clinic:POST',
@@ -52,6 +53,7 @@ export async function POST(request: Request) {
     if (!category || !needType) return NextResponse.json({ ok: false, code: 'INVALID_SELECTION', message: '请选择今日症状和患者诉求。' }, { status: 400, headers: clinicPublicHeaders })
     const record = await createClinicRecord({
       authorId: guard.user.id,
+      submissionId: clinicSubmissionId(request, guard.user.id, 'record'),
       content: sanitizeText(body?.content, 2000),
       category,
       needType,

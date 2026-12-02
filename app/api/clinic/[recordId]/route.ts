@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
 import { clinicErrorResponse, clinicOk, clinicPublicHeaders } from '@/lib/clinic-api'
-import { getPublicClinicRecordDetail, removeClinicRecord } from '@/lib/clinic-service'
+import { getPublicClinicRecordDetail, removeClinicRecord, editClinicRecord } from '@/lib/clinic-service'
 import { hasAdminPermission } from '@/lib/admin-permissions'
-import { enforceApiRateLimit, requireUser } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser, resolveRequestAuth } from '@/lib/security'
 
 type RouteContext = { params: Promise<{ recordId: string }> }
 
@@ -13,7 +12,9 @@ export const revalidate = 0
 export async function GET(_request: Request, context: RouteContext) {
   try {
     const { recordId } = await context.params
-    const viewer = await getCurrentUser()
+    const auth = await resolveRequestAuth(_request)
+    if (auth.response) return auth.response
+    const viewer = auth.user
     const limited = await enforceApiRateLimit(_request, viewer?.id, {
       endpoint: '/api/clinic/[recordId]:GET',
       ip: { limit: 240, windowSeconds: 60 },
@@ -30,7 +31,7 @@ export async function GET(_request: Request, context: RouteContext) {
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(_request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(_request, guard.user.id, {
     endpoint: '/api/clinic/[recordId]:DELETE',
@@ -51,6 +52,24 @@ export async function DELETE(_request: Request, context: RouteContext) {
       alreadyDeleted: result?.alreadyDeleted ?? false,
       moderated: canManage,
     })
+  } catch (error) {
+    return clinicErrorResponse(error)
+  }
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
+  const limited = await enforceApiRateLimit(request, guard.user.id, {
+    endpoint: '/api/clinic/[recordId]:PATCH',
+    ip: { limit: 40, windowSeconds: 60 },
+    user: { limit: 20, windowSeconds: 60 },
+  })
+  if (limited) return limited
+  try {
+    const params = await context.params
+    const body = await request.json().catch(() => null)
+    return clinicOk(await editClinicRecord(params.recordId, guard.user.id, body?.content))
   } catch (error) {
     return clinicErrorResponse(error)
   }

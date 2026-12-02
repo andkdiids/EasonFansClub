@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
 import { hasAdminPermission } from '@/lib/admin-permissions'
-import { clinicErrorResponse, clinicOk, clinicPublicHeaders } from '@/lib/clinic-api'
+import { clinicErrorResponse, clinicOk, clinicPublicHeaders, clinicSubmissionId } from '@/lib/clinic-api'
 import { parseClinicIdentityMode } from '@/lib/clinic-config'
 import { createClinicConsultation, getPublicClinicRecordDetail } from '@/lib/clinic-service'
-import { enforceApiRateLimit, requireUser, sanitizeText } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser, resolveRequestAuth, sanitizeText } from '@/lib/security'
 
 type RouteContext = { params: Promise<{ recordId: string }> }
 
@@ -15,7 +14,9 @@ export async function GET(_request: Request, context: RouteContext) {
   let recordId = ''
   try {
     ({ recordId } = await context.params)
-    const viewer = await getCurrentUser()
+    const auth = await resolveRequestAuth(_request)
+    if (auth.response) return auth.response
+    const viewer = auth.user
     const limited = await enforceApiRateLimit(_request, viewer?.id, {
       endpoint: '/api/clinic/[recordId]/consultations:GET',
       ip: { limit: 240, windowSeconds: 60 },
@@ -33,7 +34,7 @@ export async function GET(_request: Request, context: RouteContext) {
 }
 
 export async function POST(request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
     endpoint: '/api/clinic/[recordId]/consultations:POST',
@@ -48,6 +49,7 @@ export async function POST(request: Request, context: RouteContext) {
     body = await request.json().catch(() => null) as { content?: unknown; identityMode?: unknown; parentId?: unknown } | null
     const created = await createClinicConsultation({
       authorId: guard.user.id,
+      submissionId: clinicSubmissionId(request, guard.user.id, 'consultation:' + recordId),
       recordId,
       content: body?.content,
       identityMode: parseClinicIdentityMode(body?.identityMode),
