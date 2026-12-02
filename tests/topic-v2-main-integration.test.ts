@@ -135,7 +135,7 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
   assert.match(workerMysql, /tests\/instagram-worker-process\.mysql\.integration\.ts/)
   assert.match(workerMysql, /tests\/instagram-lease-generation-migration\.mysql\.integration\.ts/)
   const reviewedStaging = source('.github/workflows/publish-android-rc11.yml')
-  assert.equal(createHash('sha256').update(reviewedStaging.replace(/\r\n/g, '\n')).digest('hex'), 'a278a0b7fa56fbc035fd0abb2a50cab75d442afc1d8342bfa04cf3ca5b0cd74a', 'reviewed Android staging workflow must not change without updating this guard')
+  assert.equal(createHash('sha256').update(reviewedStaging.replace(/\r\n/g, '\n')).digest('hex'), '56ad002732902231d396c0029519d242f66a90265e77ee3ad02d3d511712050f', 'reviewed Android staging workflow must not change without updating this guard')
   const reviewedMetadata = source('.github/workflows/configure-android-version.yml')
   assert.equal(createHash('sha256').update(reviewedMetadata.replace(/\r\n/g, '\n')).digest('hex'), 'ff54f10afea927a5e5a9143680f97ce6bdce9bb4e0aa2bcc2707c75d92efdd89', 'reviewed Android metadata workflow must not change without updating this guard')
 })

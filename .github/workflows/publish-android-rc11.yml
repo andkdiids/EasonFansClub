@@ -830,7 +830,8 @@ jobs:
         with:
           run_install: false
           package_json_file: internal-beta-src-${{ github.run_id }}-${{ github.run_attempt }}/package.json
-      - run: pnpm install --prod --frozen-lockfile --ignore-scripts
+      - name: Install locked publisher dependencies in a job-owned cache
+        run: pnpm install --prod --frozen-lockfile --ignore-scripts --store-dir "$env:RUNNER_TEMP/internal-beta-pnpm-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
       - name: Verify reviewed APK and publish immutable candidate
         id: publish
         env:
