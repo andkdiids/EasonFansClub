@@ -111,7 +111,7 @@ export function DailyPrescriptionDetail() {
           </header>
           <PrescriptionArtwork data={status.draw} className="prescription-issued-artwork" />
           <div className="prescription-issued-summary">
-            <p>今日获得挂号费 <strong>+{status.draw.points}</strong> · 累计 {status.draw.totalPoints}</p>
+            <p>今日获得 <strong>+{status.draw.points} 挂号费</strong> · 累计 {status.draw.totalPoints}</p>
             {status.draw.weeklyMilestoneRewards?.length ? <small>本周里程碑奖励：{status.draw.weeklyMilestoneRewards.map((item) => `+${item.reward}`).join('、')} 挂号费</small> : null}
           </div>
           <footer className="daily-prescription-footer">
