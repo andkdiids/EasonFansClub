@@ -62,13 +62,14 @@ export async function GET(request: Request, context: RouteContext) {
     counts: {
       // Legacy fields stay for older App builds, but they now carry the same
       // unified numbers as the authoritative fields below.
-      // 好友关系与关系状态不受「隐藏关注和粉丝」影响；仅社交计数按隐私隐藏。
-      followers: socialVisible ? followers : null,
-      following: socialVisible ? following : null,
-      friendFollowers: socialVisible ? followers : null,
-      friendFollowing: socialVisible ? following : null,
+      // V1.1：关注/粉丝数量始终返回真实值；hideSocialConnections 只限制名单读取。
+      followers,
+      following,
+      friendFollowers: followers,
+      friendFollowing: following,
       mutual: counts.mutual,
       hidden: !socialVisible,
+      canViewConnections: socialVisible,
     },
   }, { headers: privateHeaders })
 }
