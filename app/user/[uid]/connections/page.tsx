@@ -8,8 +8,11 @@ import { getCurrentUser } from '@/lib/auth'
 import { getProfileConnectionCounts, loadProfileConnections } from '@/lib/profile-connections'
 import { prisma } from '@/lib/prisma'
 import { formatUid, parseUidParam } from '@/lib/uid'
+import { canViewSocialConnections, getProfileVisibility } from '@/lib/user-privacy'
+import { unstable_noStore as noStore } from 'next/cache'
 
 export const dynamic = 'force-dynamic'
+export const revalidate = 0
 
 type PageProps = {
   params: Promise<{ uid: string }>
@@ -17,6 +20,7 @@ type PageProps = {
 }
 
 export default async function ProfileConnectionsPage({ params, searchParams }: PageProps) {
+  noStore()
   const { uid } = await params
   const numericUid = parseUidParam(uid)
   if (numericUid === null || numericUid <= 0) notFound()
@@ -30,10 +34,14 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
   })
   if (!owner) notFound()
 
+  const viewer = await getCurrentUser()
+  const visibility = await getProfileVisibility(owner.id, viewer?.id)
+  // 服务端最终权限校验：隐私开启时旧链接、SSR、缓存都拿不到列表或计数。
+  if (!canViewSocialConnections(visibility.settings, visibility.isSelf)) notFound()
+
   const query = await searchParams
   const kind = query.tab === 'followers' ? 'followers' : 'following'
   const page = Math.max(1, Number(query.page) || 1)
-  const viewer = await getCurrentUser()
   const [counts, list] = await Promise.all([
     getProfileConnectionCounts(owner.id),
     loadProfileConnections(owner.id, kind, page, viewer?.id),

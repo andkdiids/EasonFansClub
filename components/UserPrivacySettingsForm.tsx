@@ -34,6 +34,12 @@ const sections: Array<{ title: string; items: Array<{ key: UserPrivacyKey; label
       { key: 'showRatings', label: '显示评分与榜单', description: '允许其他用户查看你个人主页中的评分和个人榜单。' },
     ],
   },
+  {
+    title: '社交关系',
+    items: [
+      { key: 'hideSocialConnections', label: '隐藏关注和粉丝', description: '开启后，其他用户无法查看你的关注和粉丝数量及列表。' },
+    ],
+  },
 ]
 
 function Switch({ checked, disabled, label, onChange }: { checked: boolean; disabled: boolean; label: string; onChange: () => void }) {
@@ -89,7 +95,7 @@ export function UserPrivacySettingsForm({ initialSettings }: Props) {
     </section>)}
     {notice ? <p role="status" className="rounded-xl border border-emerald-300/30 bg-emerald-500/10 px-4 py-3 text-sm font-black text-[var(--success)]">{notice}</p> : null}
     {error ? <p role="alert" className="rounded-xl border border-red-300/30 bg-red-500/10 px-4 py-3 text-sm font-black text-[var(--danger)]">{error}</p> : null}
-    <p className="text-xs font-bold leading-6 text-[var(--foreground-muted)]">这些设置只控制其他用户从你的个人主页看到的记录，不会删除原有数据，也不会改变公开帖子、评论、报名或勋章本身的公开规则。</p>
+    <p className="text-xs font-bold leading-6 text-[var(--foreground-muted)]">这些设置只控制其他用户从你的个人主页看到的记录，不会删除原有数据，也不会改变公开帖子、评论、报名或勋章本身的公开规则。「隐藏关注和粉丝」只影响展示与列表读取，不影响关注、互关、好友与私聊权限。</p>
     <span className="sr-only">{USER_PRIVACY_KEYS.length} 项隐私设置</span>
   </div>
 }

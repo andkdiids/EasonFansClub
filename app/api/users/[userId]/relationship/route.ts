@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireRequestUser } from '@/lib/security'
 import { getConnectionCounts, getConversationRelation } from '@/lib/relation'
+import { canViewSocialConnections, getProfileVisibility } from '@/lib/user-privacy'
 
 type RouteContext = { params: Promise<{ userId: string }> }
 
@@ -20,6 +21,9 @@ export async function GET(request: Request, context: RouteContext) {
     select: { id: true },
   })
   if (!target) return NextResponse.json({ message: '用户不存在或不可见' }, { status: 404, headers: privateHeaders })
+
+  const visibility = await getProfileVisibility(target.id, guard.user.id)
+  const socialVisible = canViewSocialConnections(visibility.settings, visibility.isSelf)
 
   const relation = guard.user.id === target.id
     ? null
@@ -58,12 +62,13 @@ export async function GET(request: Request, context: RouteContext) {
     counts: {
       // Legacy fields stay for older App builds, but they now carry the same
       // unified numbers as the authoritative fields below.
-      followers,
-      following,
-      // FRIEND_RELATION_V3 authoritative counters: FriendFollow relations.
-      friendFollowers: counts.followers,
-      friendFollowing: counts.following,
+      // 好友关系与关系状态不受「隐藏关注和粉丝」影响；仅社交计数按隐私隐藏。
+      followers: socialVisible ? followers : null,
+      following: socialVisible ? following : null,
+      friendFollowers: socialVisible ? followers : null,
+      friendFollowing: socialVisible ? following : null,
       mutual: counts.mutual,
+      hidden: !socialVisible,
     },
   }, { headers: privateHeaders })
 }

@@ -21,14 +21,14 @@ const PROFILE = {
   backgroundDesktopTransform: null, backgroundMobileTransform: null,
   locationLabel: '上海 · 徐汇', ipRegion: '上海',
   createdAt: new Date('2024-03-02T00:00:00+08:00').toISOString(),
-  followingCount: 12, followersCount: 34, mutualCount: 8, wallVisibility: 'PUBLIC', publicLiveCount: 2,
+  followingCount: 12, followersCount: 34, wallVisibility: 'PUBLIC', publicLiveCount: 2,
   equippedBadges: Array.from({ length: 9 }, (_, index) => ({
     id: `badge-${index}`, position: index, name: `勋章${index + 1}`,
     imageUrl: null, effectType: 'NONE', nicknameEffect: 'NONE', nicknameColor: null,
     nicknameGradientStart: null, nicknameGradientEnd: null,
   })),
   equippedBadge: null,
-  privacy: { showPosts: true, showComments: true, showBadgeHistory: true, showSalon: true, showConcertHistory: true, showCheckInMessages: true },
+  privacy: { showPosts: true, showComments: true, showBadgeHistory: true, showSalon: true, showConcertHistory: true, showCheckInMessages: true, hideSocialConnections: false },
   recordPreferences: [],
 }
 
@@ -253,6 +253,29 @@ test('他人主页：无地区/无简介时字段隐藏，头像只预览', asyn
       await mkdir(OUT, { recursive: true })
       await page.screenshot({ path: join(OUT, 'public-profile-390.png') })
     }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('社交可见性：默认显示关注/粉丝且不显示好友数，隐藏后没有数字与列表入口', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page)
+    const visibleText = await page.locator('.profile-v2-stats').innerText()
+    assert.equal(await page.locator('.profile-v2-stat').count(), 2, '21 只保留关注与粉丝两个数字位')
+    assert.equal(await page.locator('.profile-v2-stats a').count(), 2, '22 公开展示时两个数字都是列表入口')
+    assert.match(visibleText, /12/, '23 关注数可见')
+    assert.match(visibleText, /34/, '24 粉丝数可见')
+    assert.doesNotMatch(visibleText, /好友/, '25 头部不再显示好友数量')
+
+    await mount(page, { followingCount: null, followersCount: null })
+    const hiddenText = await page.locator('.profile-v2-stats').innerText()
+    assert.equal(await page.locator('.profile-v2-stat').count(), 2, '26 隐私开启保留两个标签位但不泄露数字')
+    assert.equal(await page.locator('.profile-v2-stats a').count(), 0, '27 隐私开启时不渲染列表入口')
+    assert.equal(await page.locator('.profile-v2-stat-private').count(), 2, '28 两个数字位进入隐藏态')
+    assert.doesNotMatch(hiddenText, /12|34|好友/, `29 隐私开启后 SSR/组件文本不含原数字：${hiddenText}`)
+    assert.match(hiddenText, /关注[\s\S]*粉丝/, '30 标签仍保留便于理解')
     await context.close()
   } finally { await browser.close() }
 })

@@ -13,6 +13,7 @@ export const USER_PRIVACY_SELECT = {
   showBadgeHistory: true,
   showRatings: true,
   showSalon: true,
+  hideSocialConnections: true,
 } as const
 
 const HIDDEN_USER_PRIVACY_SETTINGS = {
@@ -25,6 +26,8 @@ const HIDDEN_USER_PRIVACY_SETTINGS = {
   showBadgeHistory: false,
   showRatings: false,
   showSalon: false,
+  // fail-closed：隐私表不可用时，对他人先隐藏社交关系；本人仍走公开默认值。
+  hideSocialConnections: true,
 }
 
 function isPrivacyTableMissing(error: unknown) {

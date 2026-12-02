@@ -13,6 +13,7 @@ let blocked = false
 let targetLookups = 0
 let missingTargetId: string | null = null
 let legacyFollowCountReads = 0
+let hiddenSocial = false
 
 function pair(a: string, b: string) { return `${a}:${b}` }
 function sessionUser(id: string) { return { id, uid: 42, username: id, nickname: id, role: 'USER' as const } }
@@ -60,6 +61,9 @@ const prismaFixture = {
   },
   openingMessageQuota: {
     findUnique: async () => null,
+  },
+  userPrivacySetting: {
+    findUnique: async () => hiddenSocial ? { hideSocialConnections: true } : null,
   },
   friendship: {
     findUnique: async ({ where }: { where: { userAId_userBId: { userAId: string; userBId: string } } }) => {
@@ -114,6 +118,7 @@ beforeEach(() => {
   targetLookups = 0
   legacyFollowCountReads = 0
   missingTargetId = null
+  hiddenSocial = false
 })
 
 async function bearer(userId: string) {
@@ -151,9 +156,26 @@ test('valid Mobile Bearer returns real relationship and counts from the authenti
       state: 'MUTUAL', viewerFollowsTarget: true, targetFollowsViewer: true, blocked: false,
       canMessage: true, mutual: true, friendshipStatus: 'MUTUAL', canSendFirstMessage: false, firstMessageUsed: false,
     },
-    counts: { followers: 8, following: 7, friendFollowers: 8, friendFollowing: 7, mutual: 1 },
+    counts: { followers: 8, following: 7, friendFollowers: 8, friendFollowing: 7, mutual: 1, hidden: false },
   })
   assert.equal(legacyFollowCountReads, 0, 'legacy Follow projection must not be read for profile counters')
+})
+
+test('hidden social connections hide counts but keep relationship, friendship and messaging fields', async () => {
+  hiddenSocial = true
+  followedPairs.add(pair('viewer-a', 'target'))
+  followedPairs.add(pair('target', 'viewer-a'))
+  friendshipPairs.add(pair('target', 'viewer-a'))
+  const response = await route.GET(request(await bearer('viewer-a')), context())
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('cache-control') || '', /private, no-store/)
+  const payload = await response.json()
+  assert.deepEqual(payload.counts, {
+    followers: null, following: null, friendFollowers: null, friendFollowing: null, mutual: 1, hidden: true,
+  })
+  assert.equal(payload.relationship.state, 'MUTUAL')
+  assert.equal(payload.relationship.mutual, true)
+  assert.equal(payload.relationship.canMessage, true)
 })
 
 test('Web Cookie remains supported and blocked users cannot message', async () => {
@@ -183,6 +205,15 @@ test('self profile is authenticated and reports the SELF relationship state', as
   })
 })
 
+test('self keeps full counts even when social connections are hidden', async () => {
+  hiddenSocial = true
+  const response = await route.GET(request(await bearer('target')), context('target'))
+  const payload = await response.json()
+  assert.deepEqual(payload.counts, {
+    followers: 8, following: 7, friendFollowers: 8, friendFollowing: 7, mutual: 0, hidden: false,
+  })
+})
+
 test('non-followed profiles and zero-count profiles return real zero values', async () => {
   const response = await route.GET(request(await bearer('viewer-a')), context('empty-target'))
   assert.equal(response.status, 200)
@@ -191,7 +222,7 @@ test('non-followed profiles and zero-count profiles return real zero values', as
       state: 'NONE', viewerFollowsTarget: false, targetFollowsViewer: false, blocked: false,
       canMessage: false, mutual: false, friendshipStatus: 'NONE', canSendFirstMessage: false, firstMessageUsed: false,
     },
-    counts: { followers: 0, following: 0, friendFollowers: 0, friendFollowing: 0, mutual: 0 },
+    counts: { followers: 0, following: 0, friendFollowers: 0, friendFollowing: 0, mutual: 0, hidden: false },
   })
 })
 

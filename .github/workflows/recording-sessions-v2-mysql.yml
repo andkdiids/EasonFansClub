@@ -227,7 +227,15 @@ jobs:
           mkdir -p "$qa_dir/migrations/20261201000000_isolated_head_baseline" "$qa_dir/migrations/20261201210000_friend_relation_v3"
           pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script \
             > "$qa_dir/migrations/20261201000000_isolated_head_baseline/migration.sql"
-          cp prisma/migrations/20261201210000_friend_relation_v3/migration.sql "$qa_dir/migrations/20261201210000_friend_relation_v3/migration.sql"
+          # Once V3 is on main the base schema already contains OpeningMessageQuota;
+          # applying the incremental migration again would fail with MySQL 1050.
+          baseline_sql="$qa_dir/migrations/20261201000000_isolated_head_baseline/migration.sql"
+          if grep -q 'CREATE TABLE `OpeningMessageQuota`' "$baseline_sql"; then
+            echo 'Baseline already contains FRIEND_RELATION_V3; skipping incremental replay.'
+            rmdir "$qa_dir/migrations/20261201210000_friend_relation_v3"
+          else
+            cp prisma/migrations/20261201210000_friend_relation_v3/migration.sql "$qa_dir/migrations/20261201210000_friend_relation_v3/migration.sql"
+          fi
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"

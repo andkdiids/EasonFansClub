@@ -24,6 +24,7 @@ test('隐私默认值全部公开，历史用户无需批量创建设置记录',
     showBadgeHistory: true,
     showRatings: true,
     showSalon: true,
+    hideSocialConnections: false,
   })
   assert.deepEqual(getVisibleProfileModules(DEFAULT_USER_PRIVACY_SETTINGS, false), PUBLIC_PROFILE_MODULE_KEYS)
   assert.deepEqual(getVisibleProfileModules({ ...DEFAULT_USER_PRIVACY_SETTINGS, showPosts: false }, true), PUBLIC_PROFILE_MODULE_KEYS)
@@ -76,7 +77,7 @@ test('隐私设置页面和接口只允许当前登录用户更新白名单字�
   const form = source('components/UserPrivacySettingsForm.tsx')
   const route = source('app/api/settings/privacy/route.ts')
   assert.match(page, /隐私设置/)
-  for (const label of ['显示挂号记录', '显示挂号留言', '显示发帖记录', '显示评论记录', '显示沙龙记录', '显示演唱会记录', '显示活动记录', '显示勋章记录', '显示评分与榜单']) assert.match(form, new RegExp(label))
+  for (const label of ['显示挂号记录', '显示挂号留言', '显示发帖记录', '显示评论记录', '显示沙龙记录', '显示演唱会记录', '显示活动记录', '显示勋章记录', '显示评分与榜单', '隐藏关注和粉丝']) assert.match(form, new RegExp(label))
   assert.match(route, /rejectInvalidRequestOrigin\(request\)/)
   assert.match(route, /requireUser\(\)/)
   assert.match(route, /where: \{ userId: guard\.user\.id \}/)
