@@ -377,6 +377,15 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(newBlocks.get('UserPrivacySetting')?.includes(socialPrivacyField), 'social privacy field present')
   comparableBlocks.set('UserPrivacySetting', comparableBlocks.get('UserPrivacySetting')!.filter((field) =>
     field !== socialPrivacyField))
+  // ECFC_REDEMPTION_CENTER_V1 additive footprint: three new tables plus four
+  // enums. No existing table or column is altered.
+  for (const name of [
+    'RedemptionCampaign', 'RedemptionCode', 'RedemptionRecord',
+    'RedemptionCampaignStatus', 'RedemptionRewardType', 'RedemptionCodeStatus', 'RedemptionGrantStatus',
+  ]) {
+    assert.ok(newBlocks.has(name), `redemption center schema block present: ${name}`)
+    assert.ok(comparableBlocks.delete(name), `redemption center schema block registered: ${name}`)
+  }
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

@@ -70,6 +70,7 @@ export function MaterialRedemptionsClient() {
         <h1 className="mt-2 text-2xl font-black text-brand-950 sm:mt-3 sm:text-5xl">还有什么可以送给你</h1>
         <p className="mt-2 max-w-3xl text-sm font-bold leading-6 text-slate-600 sm:mt-4 sm:text-base sm:leading-7">限时物料兑换，具体资格与核销截止时间见详情。</p>
         <div className="mt-3 flex flex-wrap gap-2 sm:mt-5 sm:gap-3">
+          <Link href="/material-redemptions/redeem" className="inline-flex min-h-10 items-center bg-brand-950 px-3 text-sm font-black text-white sm:min-h-11 sm:px-4">兑换码兑换</Link>
           <Link href="/material-redemptions/me" className="inline-flex min-h-10 items-center border border-brand-700 px-3 text-sm font-black text-brand-700 sm:min-h-11 sm:px-4">我的兑换</Link>
           <Link href="/" className="inline-flex min-h-10 items-center border border-slate-200 px-3 text-xs font-bold text-slate-500 sm:min-h-11 sm:px-4 sm:text-sm">返回首页</Link>
         </div>
