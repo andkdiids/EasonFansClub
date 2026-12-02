@@ -6,11 +6,18 @@ import type { PrescriptionArtworkData } from '@/lib/prescription-canvas'
 export function mount(element: HTMLElement, data: PrescriptionArtworkData) {
   const root = createRoot(element)
   root.render(
-    <div className="prescription-issued">
-      <PrescriptionArtwork data={data} className="prescription-issued-artwork" />
-      <footer className="daily-prescription-footer">
-        <SavePrescriptionButton data={data} />
-      </footer>
+    <div className="daily-prescription-page-inner">
+      <a className="daily-prescription-back" href="#checkin">← 返回每日挂号</a>
+      <section className="daily-prescription-panel">
+        <header className="daily-prescription-page-header">
+          <h2>今日处方</h2>
+          <div className="daily-prescription-actions">
+            <SavePrescriptionButton data={data} />
+            <a className="daily-prescription-action" href="/prescription/history">查看历史处方</a>
+          </div>
+        </header>
+        <PrescriptionArtwork data={data} className="prescription-issued-artwork" />
+      </section>
     </div>,
   )
   return () => root.unmount()
