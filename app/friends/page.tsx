@@ -8,6 +8,7 @@ import { getCurrentUser } from '@/lib/auth'
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { activeUserWhere } from '@/lib/friends'
+import { getMutualFriendIds } from '@/lib/relation'
 import { profileImageUrl } from '@/lib/images'
 import { getProfileConnectionCounts, loadProfileConnections, type ConnectionRelation } from '@/lib/profile-connections'
 import { prisma } from '@/lib/prisma'
@@ -27,11 +28,12 @@ export default async function FriendsPage({ searchParams }: { searchParams: Prom
   const tab: RelationTab = params.relation === 'following' || params.relation === 'followers' ? params.relation : 'friends'
 
   // 好友 = 互相关注（派生 Friendship 表直接读取，含备注与徽章）。
+  const mutualIds = await getMutualFriendIds(user.id)
   const friendships = tab === 'friends'
     ? await prisma.friendship.findMany({
       where: {
         AND: [
-          { OR: [{ userAId: user.id }, { userBId: user.id }] },
+          { OR: [{ userAId: user.id, userBId: { in: mutualIds } }, { userBId: user.id, userAId: { in: mutualIds } }] },
           { User_Friendship_userAIdToUser: activeUserWhere },
           { User_Friendship_userBIdToUser: activeUserWhere },
         ],
@@ -61,7 +63,7 @@ export default async function FriendsPage({ searchParams }: { searchParams: Prom
     prisma.friendship.count({
       where: {
         AND: [
-          { OR: [{ userAId: user.id }, { userBId: user.id }] },
+          { OR: [{ userAId: user.id, userBId: { in: mutualIds } }, { userBId: user.id, userAId: { in: mutualIds } }] },
           { User_Friendship_userAIdToUser: activeUserWhere },
           { User_Friendship_userBIdToUser: activeUserWhere },
         ],

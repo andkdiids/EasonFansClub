@@ -44,7 +44,7 @@ test('删除好友兼容层统一为取消关注：解除派生关系与双方�
   assert.match(core, /tx\.friendFollow\.deleteMany\(\{ where: \{ followerId: viewerId, followedId: targetId \} \}\)/)
   assert.match(core, /tx\.friendship\.deleteMany\(\{ where: \{ userAId, userBId \} \}\)/)
   assert.match(core, /tx\.friendGroupMember\.deleteMany\(/)
-  assert.match(core, /followerId: targetId, followedId: viewerId \}/, '对方的单向关注保留')
+  assert.match(core, /getCanonicalPairRelation\(viewerId, targetId\)/, '关系判定统一走 canonical 层，不残留反向删除')
   // 历史内容一律保留。
   assert.doesNotMatch(core, /directMessage\.delete|dailyMessage\.delete|conversation\.delete/)
 })
@@ -70,7 +70,7 @@ test('好友主页提供取消关注、二次确认，并将关注放在 TA 的�
   assert.match(actions, /\/api\/friends\/\$\{encodeURIComponent\(targetUserId\)\}\/follow/)
   assert.match(actions, /openChat\(\)/)
   assert.ok(actions.indexOf('互相关注') < actions.indexOf('TA的现场'))
-  assert.match(profile, /FriendFollow\.findUnique/)
+  assert.match(profile, /getConversationRelation\(/)
   assert.match(profile, /isFollowed/)
   assert.match(profile, /followsViewer/)
 })
@@ -103,12 +103,12 @@ test('服务端分组分页实现自己优先、关注次之、普通最后，�
   assert.deepEqual(page.ordinary, { offset: 0, take: 2 })
 })
 
-test('好友留言读取仍然以 Friendship 为权限范围，关注只影响排序', () => {
+test('好友留言读取以统一互关关系为权限范围，关注只影响排序', () => {
   const friends = read('lib/friends.ts')
   const route = read('app/api/checkin/messages/route.ts')
   const block = read('app/api/users/[userId]/block/route.ts')
 
-  assert.match(friends, /prisma\.friendship\.findMany/)
+  assert.match(friends, /getMutualFriendIds\(userId\)/)
   assert.match(route, /getFriendIds\(user\.id\)/)
-  assert.match(block, /prisma\.friendFollow\.deleteMany/)
+  assert.match(block, /tx\.friendFollow\.deleteMany/)
 })

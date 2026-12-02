@@ -1,3 +1,4 @@
+import { createV3Friendship } from './fixtures/relation-v3'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -37,7 +38,7 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
   }
   const [sender, receiver] = await Promise.all([fixture(), fixture()])
   const [userAId, userBId] = [sender.id, receiver.id].sort()
-  await prisma.friendship.create({ data: { userAId, userBId } })
+  await createV3Friendship(prisma, { data: { userAId, userBId } })
   const active = await prisma.shunItemConfigVersion.findFirstOrThrow({ orderBy: { version: 'desc' } })
   assert.equal(active.enabled, true)
   // V4.2.6：回礼权重固定为 REVENGE 100%。随机回礼若抽中 EXTRA_ATTEMPT（默认
@@ -227,7 +228,7 @@ test('V4.2 authenticated PC and H5 item box, randomized gifting and refresh', {
     })
     const unfundedFriend = await fixture()
     const [unfundedA, unfundedB] = [sender.id, unfundedFriend.id].sort()
-    await prisma.friendship.create({ data: { userAId: unfundedA, userBId: unfundedB } })
+    await createV3Friendship(prisma, { data: { userAId: unfundedA, userBId: unfundedB } })
     const actorContext = await browser.newContext({ viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' })
     const victimContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })
     try {
@@ -523,7 +524,7 @@ test('V4.2 prescription, comment, friend post share and like use real reward fac
       const actors = await Promise.all(kinds.map(async (kind) => {
         const user = await fixture()
         const [userAId, userBId] = [owner.id, user.id].sort()
-        await prisma.friendship.create({ data: { userAId, userBId } })
+        await createV3Friendship(prisma, { data: { userAId, userBId } })
         const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
         await context.addCookies([{ name: authCookieName, value: await createSessionToken(user), url: base }])
         return { kind, user, context }

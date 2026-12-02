@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { getCurrentUser } from '@/lib/auth'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
-import { normalizeFriendPair } from '@/lib/friends'
+import { isMutualFriend } from '@/lib/relation'
 import { publicImageUrl } from '@/lib/images'
 import { getProfileVisibility } from '@/lib/user-privacy'
 import { prisma } from '@/lib/prisma'
@@ -86,12 +86,7 @@ function canManageWallMessage(user: { id: string; role: string } | null, senderI
 }
 
 async function isFriend(userId: string, targetId: string) {
-  const [userAId, userBId] = normalizeFriendPair(userId, targetId)
-  const friendship = await prisma.friendship.findUnique({
-    where: { userAId_userBId: { userAId, userBId } },
-    select: { id: true },
-  })
-  return Boolean(friendship)
+  return isMutualFriend(userId, targetId)
 }
 
 async function canViewWall(viewerId: string | null, receiver: { id: string; Profile: { wallVisibility: WallVisibility } | null }) {

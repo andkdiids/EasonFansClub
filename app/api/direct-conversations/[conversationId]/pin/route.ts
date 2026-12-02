@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getCurrentUser } from '@/lib/auth'
-import { normalizeFriendPair } from '@/lib/friends'
+import { isMutualFriend } from '@/lib/relation'
 import { emitRealtime } from '@/lib/realtime'
 import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, unauthenticatedResponse } from '@/lib/security'
@@ -36,12 +36,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     .filter((participant) => participant.userId !== user.id && !participant.isDeleted)
     .map((participant) => participant.userId)
   if (peerIds.length !== 1) return NextResponse.json({ message: '只能置顶好友会话' }, { status: 403, headers: privateHeaders })
-  const [userAId, userBId] = normalizeFriendPair(user.id, peerIds[0])
-  const friendship = await prisma.friendship.findUnique({
-    where: { userAId_userBId: { userAId, userBId } },
-    select: { id: true },
-  })
-  if (!friendship) return NextResponse.json({ message: '只能置顶好友会话' }, { status: 403, headers: privateHeaders })
+  if (!(await isMutualFriend(user.id, peerIds[0]))) return NextResponse.json({ message: '只能置顶好友会话' }, { status: 403, headers: privateHeaders })
 
   const pinnedAt = body.pinned ? new Date() : null
   const participant = await prisma.conversationParticipant.update({

@@ -171,8 +171,10 @@ export function FriendProfileActions({
             去留言
           </button>
           {followButton}
-          {hasViewer && isMutual && !initialIsBlocked ? (
-            <button type="button" className={liveActionClass} onClick={openChat}>私聊</button>
+          {hasViewer && (isMutual || relation === 'FOLLOWING') && !initialIsBlocked ? (
+            <button type="button" className={liveActionClass} onClick={openChat}>
+              {isMutual ? '私聊' : '发消息'}
+            </button>
           ) : null}
           {publicLiveCount > 0 ? <Link href={`/user/${formatUid(targetUid)}/live`} className={liveActionClass}>TA的现场</Link> : null}
           {error ? <p role="alert" className="w-full basis-full text-xs font-bold text-[var(--danger)]">{error}</p> : null}

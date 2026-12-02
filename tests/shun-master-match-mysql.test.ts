@@ -1,3 +1,4 @@
+import { createV3Friendship, deleteV3Friendship } from './fixtures/relation-v3'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test, { after } from 'node:test'
@@ -78,7 +79,7 @@ async function ensureSettings() {
 /** A real, accepted friendship stored with the same ordering the app uses. */
 function befriend(left: string, right: string) {
   const [userAId, userBId] = [left, right].sort()
-  return prisma.friendship.create({ data: { userAId, userBId } })
+  return createV3Friendship(prisma, { data: { userAId, userBId } })
 }
 
 
@@ -181,7 +182,7 @@ test('friend-first pool honours the chance, the real friendship relation and eve
   assert.equal(storedLonely.friendPoolSize, 0, '无好友时好友池大小必须为 0')
   assert.equal(storedLonely.friendPoolFallback, 'NO_FRIENDS', '无好友必须明确记录 NO_FRIENDS 而不是静默')
 
-  // --- Only a real Friendship row counts: pending requests and follows never do.
+  // --- Only mutual FriendFollow authority counts: pending requests and one-way follows never do.
   const relationActor = await createUser()
   const pending = await createUser(70)
   const follower = await createUser(70)
@@ -206,7 +207,7 @@ test('friend-first pool honours the chance, the real friendship relation and eve
   const storedFriendHit = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: friendHitRound.id } })
   assert.equal(storedFriendHit.friendHit, true, '正式好友关系必须进入好友池')
   assert.equal(storedFriendHit.victimId, exFriend.id, '好友池只剩这一位合格好友时目标必须是他')
-  await prisma.friendship.delete({ where: { id: link.id } })
+  await deleteV3Friendship(prisma, { where: { id: link.id } })
   await pinFundedTo(exFriend2.id)
   const afterDelete = await shunAttempt(relationActor.id, randomUUID())
   const storedAfterDelete = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: afterDelete.id } })

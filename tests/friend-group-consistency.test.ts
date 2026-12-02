@@ -28,12 +28,11 @@ test('two members in one group keep count and independently loaded list in sync'
   assert.equal(index.ungroupedCount, 0)
 })
 
-test('both Friendship directions are included before applying a group scope', () => {
-  assert.match(listRoute, /userAId: user\.id, User_Friendship_userBIdToUser/)
-  assert.match(listRoute, /userBId: user\.id, User_Friendship_userAIdToUser/)
-  assert.match(listRoute, /row\.userAId === user\.id \? row\.userBId : row\.userAId/)
-  assert.match(groupRoute, /userAId: user\.id, User_Friendship_userBIdToUser/)
-  assert.match(groupRoute, /userBId: user\.id, User_Friendship_userAIdToUser/)
+test('mutual Follow relations are included before applying a group scope', () => {
+  assert.match(listRoute, /const mutualIds = outgoing/)
+  assert.match(listRoute, /incomingAt\.has\(row\.followedId\)/)
+  assert.match(listRoute, /row\.User_Friendship_userBIdToUser/)
+  assert.match(groupRoute, /getMutualFriendIds\(user\.id\)/)
 })
 
 test('a group member outside the global first page remains visible in the group scope', () => {

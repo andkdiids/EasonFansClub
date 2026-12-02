@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { activeUserWhere } from '@/lib/friends'
+import { getMutualFriendIds } from '@/lib/relation'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
@@ -21,11 +22,12 @@ export async function GET(request: Request) {
   if (limited) return limited
   const q = sanitizeText(new URL(request.url).searchParams.get('q'), 50).toLocaleLowerCase('zh-CN')
 
+  const mutualIds = await getMutualFriendIds(user.id)
   const friendships = await prisma.friendship.findMany({
     where: {
       OR: [
-        { userAId: user.id, User_Friendship_userBIdToUser: activeUserWhere },
-        { userBId: user.id, User_Friendship_userAIdToUser: activeUserWhere },
+        { userAId: user.id, userBId: { in: mutualIds }, User_Friendship_userBIdToUser: activeUserWhere },
+        { userBId: user.id, userAId: { in: mutualIds }, User_Friendship_userAIdToUser: activeUserWhere },
       ],
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

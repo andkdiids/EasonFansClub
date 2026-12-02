@@ -1,3 +1,4 @@
+import { createV3Friendship, createManyV3Friendships } from './fixtures/relation-v3'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { appendFile, mkdir } from 'node:fs/promises'
@@ -86,7 +87,7 @@ test('V4.2 CONCURRENCY-REMAINING: five-device parallel matrix', {
       const sender = await fixture(), receiver = await fixture()
       await grant(sender, 'FRIEND_GIFT', 'conc-gift-' + sender.id)
       const [userAId, userBId] = [sender.id, receiver.id].sort()
-      await prisma.friendship.create({ data: { userAId, userBId } })
+      await createV3Friendship(prisma, { data: { userAId, userBId } })
       const key = randomUUID()
       const before = { gifts: await prisma.shunItemGift.count({ where: { senderId: sender.id } }) }
       const results = await Promise.all(Array.from({ length: 5 }, () => request(sender, '/api/shun-master/gift', { requestId: key })))
@@ -99,7 +100,7 @@ test('V4.2 CONCURRENCY-REMAINING: five-device parallel matrix', {
     {
       const victim = await fixture(200)
       const actors = await Promise.all(Array.from({ length: 5 }, () => fixture()))
-      await prisma.friendship.createMany({ data: actors.map(({ id }) => {
+      await createManyV3Friendships(prisma, { data: actors.map(({ id }) => {
         const [userAId, userBId] = [id, victim.id].sort()
         return { userAId, userBId }
       }) })

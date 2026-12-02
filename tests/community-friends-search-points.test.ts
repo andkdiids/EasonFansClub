@@ -23,15 +23,21 @@ test('留言墙点赞由唯一约束和服务端事务保护', () => {
   assert.match(route, /message\.senderId !== user\.id/)
 })
 
-test('私信只允许好友且一对用户只有一个 pairKey 会话', () => {
+test('私信权限走统一关系层且一对用户只有一个 pairKey 会话', () => {
   const schema = read('prisma/schema.prisma')
   const conversations = read('app/api/direct-conversations/route.ts')
   const messages = read('app/api/direct-conversations/[conversationId]/messages/route.ts')
+  const relation = read('lib/relation.ts')
   assert.match(schema, /pairKey\s+String\?\s+@unique/)
-  assert.match(conversations, /friendship\.findUnique/)
+  // FRIEND_RELATION_V3: conversation creation is decided by the unified
+  // relation layer; the raw Friendship lookup is gone.
+  assert.match(conversations, /getConversationRelation\(user\.id, target\.id\)/)
+  assert.doesNotMatch(conversations, /friendship\.findUnique/)
   assert.match(conversations, /ensureFriendConversation/)
   assert.match(conversations, /prisma\.\$transaction/)
-  assert.match(messages, /只能给好友发送私信/)
+  assert.match(messages, /getMessagePermission\(user\.id, otherUserId\)/)
+  assert.match(messages, /reserveFirstMessageQuota\(tx, user\.id, otherUserId/)
+  assert.match(relation, /只能给好友发送私信/)
   assert.match(messages, /lastReadAt/)
 })
 

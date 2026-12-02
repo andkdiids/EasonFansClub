@@ -55,8 +55,15 @@ test('Middleware allowlist covers only Mobile Growth and supported conversation 
 test('Conversation creation and message sending keep Server-side mutual-follow and participant checks', () => {
   const conversations = source('app/api/direct-conversations/route.ts')
   const messages = source('app/api/direct-conversations/[conversationId]/messages/route.ts')
-  assert.match(conversations, /const friendship = await prisma\.friendship\.findUnique/)
-  assert.match(conversations, /if \(!friendship\) return NextResponse\.json\(\{ code: 'MUTUAL_FOLLOW_REQUIRED', message: '只能给好友发送私信' \}, \{ status: 403/)
+  // FRIEND_RELATION_V3: conversation creation is decided by the unified
+  // relation layer, so a one-way follower can open the conversation and
+  // consume the single proactive message quota.
+  assert.match(conversations, /const relation = await getConversationRelation\(user\.id, target\.id\)/)
+  assert.match(conversations, /if \(relation\.isBlocked\)/)
+  assert.match(conversations, /if \(!relation\.isMutual && !relation\.isFollowing\)/)
+  assert.match(conversations, /code: 'NOT_FRIEND', message: '只能给好友发送私信'/)
+  assert.equal(conversations.includes('prisma.friendship.findUnique'), false)
   assert.match(messages, /ConversationParticipant: \{ some: \{ userId, isDeleted: false \} \}/)
-  assert.match(messages, /if \(!friendship\) return messageFailure\(403, 'NOT_FRIEND'/)
+  assert.match(messages, /const permission = await getMessagePermission\(user\.id, otherUserId\)/)
+  assert.match(messages, /if \(!permission\.allowed\) return messageFailure\(403, permission\.code, permission\.message\)/)
 })

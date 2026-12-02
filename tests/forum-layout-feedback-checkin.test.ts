@@ -223,9 +223,7 @@ test('好友挂号留言只查询当前用户好友且空好友缓存不与公�
   assert.match(messages, /friends:\$\{\[\.\.\.userIds\]\.sort\(\)\.join\(','\) \|\| 'none'\}/)
   assert.match(route, /scope === 'friends'/)
   assert.match(route, /getFriendIds\(user\.id\)/)
-  assert.match(friends, /prisma\.friendship\.findMany/)
-  assert.match(friends, /User_Friendship_userAIdToUser: activeUserWhere/)
-  assert.match(friends, /User_Friendship_userBIdToUser: activeUserWhere/)
+  assert.match(friends, /getMutualFriendIds\(userId\)/)
 })
 
 test('好友入口、申请锚点和个人资料卡结构保持统一', () => {

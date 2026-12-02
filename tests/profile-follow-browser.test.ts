@@ -60,12 +60,14 @@ const makePost = (index) => ({
 })
 window.__posts = Array.from({ length: ${POST_COUNT} }, (_, index) => makePost(index))
 window.__followLog = []
+window.__postPageLog = []
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url, location.href)
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const path = url.pathname
   if (path.endsWith('/public-modules') && url.searchParams.get('module') === 'posts') {
     const page = Number(url.searchParams.get('postsPage') || 1)
+    window.__postPageLog.push(page)
     const start = (page - 1) * ${PAGE_SIZE}
     const items = window.__posts.slice(start, start + ${PAGE_SIZE})
     return json({ items, pagination: { page, pageSize: ${PAGE_SIZE}, total: window.__posts.length, totalPages: Math.ceil(window.__posts.length / ${PAGE_SIZE}) }, groups: [] })
@@ -277,7 +279,16 @@ test('作品无限滚动：首批铺满、滚动追加、到底提示、无重�
         (previous) => document.querySelectorAll('.profile-v2-grid .profile-v2-cell').length > previous,
         loaded,
         { timeout: 15000 },
-      )
+      ).catch(async error => {
+        console.error('[scroll-failure]', await page.evaluate(() => ({
+          pages: (window as unknown as { __postPageLog: number[] }).__postPageLog,
+          cells: document.querySelectorAll('.profile-v2-grid .profile-v2-cell').length,
+          scrollY: window.scrollY, bodyHeight: document.body.scrollHeight,
+          documentHeight: document.documentElement.scrollHeight, viewport: window.innerHeight,
+          tail: document.querySelector('.profile-v2-works')?.textContent?.slice(-300),
+        })))
+        throw error
+      })
       loaded = await page.evaluate(`document.querySelectorAll('.profile-v2-grid .profile-v2-cell').length`) as number
     }
     // 等 React 渲染出到底提示。
@@ -285,6 +296,8 @@ test('作品无限滚动：首批铺满、滚动追加、到底提示、无重�
     assert.ok(await page.locator('text=已经到底啦').count() >= 1, '04 全部加载后显示已经到底啦')
     const finalCount = await page.evaluate(`document.querySelectorAll('.profile-v2-grid .profile-v2-cell').length`) as number
     assert.equal(finalCount, POST_COUNT, `05 全量加载（${finalCount}/${POST_COUNT}）`)
+    const pages = await page.evaluate('window.__postPageLog') as number[]
+    assert.deepEqual([...new Set(pages)].sort((a,b)=>a-b), [1,2,3,4], '首屏补齐与滚动并发时不能跳过任何一页')
     assert.equal(await page.locator('button', { hasText: '上一页' }).count(), 0, '06 无上一页按钮')
     assert.equal(await page.locator('button', { hasText: '下一页' }).count(), 0, '07 无下一页按钮')
     assert.equal(await page.evaluate(`window.scrollY > 0`) as unknown as boolean, true, '08 加载过程不跳回顶部')

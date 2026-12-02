@@ -1878,6 +1878,22 @@ model FriendFollow {
   @@index([followedId])
 }
 
+/// FRIEND_RELATION_V3：每个发送者对每个接收者最多一条主动消息，永久额度，不随取消关注重置。
+model OpeningMessageQuota {
+  id             String    @id @default(cuid())
+  senderId       String
+  recipientId    String
+  conversationId String?
+  messageId      String?
+  createdAt      DateTime  @default(now())
+  consumedAt     DateTime?
+  Sender         User      @relation("OpeningMessageQuotaSender", fields: [senderId], references: [id], onDelete: Cascade)
+  Recipient      User      @relation("OpeningMessageQuotaRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, recipientId])
+  @@index([recipientId])
+}
+
 model FriendRemark {
   id        String   @id @default(cuid())
   remark    String   @db.VarChar(20)
@@ -5264,6 +5280,8 @@ model User {
   FriendRequest_FriendRequest_senderIdToUser             FriendRequest[]                    @relation("FriendRequest_senderIdToUser")
   Friendship_Friendship_userAIdToUser                    Friendship[]                       @relation("Friendship_userAIdToUser")
   Friendship_Friendship_userBIdToUser                    Friendship[]                       @relation("Friendship_userBIdToUser")
+  OpeningMessageQuota_OpeningMessageQuota_recipientIdToUser OpeningMessageQuota[]           @relation("OpeningMessageQuotaRecipient")
+  OpeningMessageQuota_OpeningMessageQuota_senderIdToUser OpeningMessageQuota[]               @relation("OpeningMessageQuotaSender")
   GuessSongLeaderboardEntry                              GuessSongLeaderboardEntry[]
   GuessSongRiskLog                                       GuessSongRiskLog[]
   GuessSongSession                                       GuessSongSession[]

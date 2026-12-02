@@ -53,6 +53,14 @@ import { createUUID } from '@/lib/utils/uuid'
 
 type MessageStatus = 'SENDING' | 'SENT' | 'READ' | 'FAILED'
 type ComposerSendSource = 'text' | 'sticker' | 'image' | 'card' | 'link' | 'other'
+
+type ChatRelation = {
+  relation: string
+  canSendFirstMessage: boolean
+  canSendNormalMessage: boolean
+  firstMessageUsed: boolean
+  isBlocked: boolean
+}
 type FriendListViewMode = 'alphabetical' | 'groups'
 type FriendDockTab = 'chat' | 'contacts'
 type GrowthDockView = 'today' | 'new-life'
@@ -204,6 +212,7 @@ export function FriendDock({
   const [deleteChatTarget, setDeleteChatTarget] = useState<ConversationSummary | null>(null)
   const [deletingChatId, setDeletingChatId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [chatRelation, setChatRelation] = useState<ChatRelation | null>(null)
   const [content, setContent] = useState('')
   const [pendingSticker, setPendingSticker] = useState<PickerSticker | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -1522,6 +1531,7 @@ export function FriendDock({
     setChatActionsOpen(false)
     setConversationId(nextConversationId)
     setMessages([])
+    setChatRelation(null)
     cursorRef.current = ''
     beforeCursorRef.current = ''
     const messagesResponse = await fetch(`/api/direct-conversations/${nextConversationId}/messages`, { cache: 'no-store' })
@@ -1532,6 +1542,7 @@ export function FriendDock({
       return
     }
     const initial = Array.isArray(messagesData.messages) ? messagesData.messages as Message[] : []
+    setChatRelation(messagesData.relation && typeof messagesData.relation === 'object' ? messagesData.relation as ChatRelation : null)
     setMessages(initial.map((message) => ({ ...message, status: message.readAt ? 'READ' : 'SENT' })))
     cursorRef.current = messagesData.cursor || ''
     beforeCursorRef.current = messagesData.beforeCursor || ''
@@ -2115,13 +2126,21 @@ export function FriendDock({
               {!messages.length ? <p className="friend-chat-empty">还没有消息，打个招呼吧。</p> : null}
             </div>
             {newMessageNotice ? <button type="button" className="friend-chat-new-message" onClick={() => scrollToBottom('smooth')}>有新消息 ↓</button> : null}
+            {chatRelation?.canSendFirstMessage ? (
+              <div className="friend-chat-relation-notice">你们还不是好友，关注对方并获得回关后即可开始正常聊天。你还可以发送一条主动消息。</div>
+            ) : null}
+            {chatRelation && !chatRelation.canSendFirstMessage && !chatRelation.canSendNormalMessage ? (
+              <div className="friend-chat-relation-notice">
+                {chatRelation.isBlocked ? '关系限制，无法发送消息。' : '关注对方并等待回关，即可开始聊天。'}
+              </div>
+            ) : null}
             <form className="friend-chat-composer" onSubmit={submitMessage}>
               <button
                 type="button"
                 className="friend-chat-sticker-btn"
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={() => setPickerOpen((value) => !value)}
-                disabled={sending}
+                disabled={sending || Boolean(chatRelation && (chatRelation.isBlocked || (chatRelation.firstMessageUsed && !chatRelation.canSendNormalMessage)))}
                 aria-label="选择表情包"
                 aria-expanded={pickerOpen}
                 title="表情包"
@@ -2172,8 +2191,9 @@ export function FriendDock({
                 }}
                 placeholder="输入私信…"
                 aria-label="私信内容"
+                disabled={Boolean(chatRelation && (chatRelation.isBlocked || (chatRelation.firstMessageUsed && !chatRelation.canSendNormalMessage)))}
               />
-              <button type="submit" disabled={(!content.trim() && !pendingSticker) || sending}>{sending ? '发送中…' : '发送'}</button>
+              <button type="submit" disabled={(!content.trim() && !pendingSticker) || sending || Boolean(chatRelation && (chatRelation.isBlocked || (chatRelation.firstMessageUsed && !chatRelation.canSendNormalMessage)))}>{sending ? '发送中…' : '发送'}</button>
             </form>
             <div className="relative">
               <StickerPicker

@@ -1,3 +1,4 @@
+import { createV3Friendship } from './fixtures/relation-v3'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -176,7 +177,7 @@ test('V4.2 RESTART-01..07: real process restart recovery matrix', {
       const actor = await fixture(), victim = await fixture()
       await grant(actor, 'TARGET_FRIEND', 'restart-target-' + actor.id)
       const [userAId, userBId] = [actor.id, victim.id].sort()
-      await prisma.friendship.create({ data: { userAId, userBId } })
+      await createV3Friendship(prisma, { data: { userAId, userBId } })
       const before = await counts(actor.id)
       const key = randomUUID()
       const committed = await request(actor, '/api/shun-master/attempt', { requestId: key, friendId: victim.id })
@@ -194,7 +195,7 @@ test('V4.2 RESTART-01..07: real process restart recovery matrix', {
       const sender = await fixture(), receiver = await fixture()
       await grant(sender, 'FRIEND_GIFT', 'restart-gift-' + sender.id)
       const [userAId, userBId] = [sender.id, receiver.id].sort()
-      await prisma.friendship.create({ data: { userAId, userBId } })
+      await createV3Friendship(prisma, { data: { userAId, userBId } })
       const before = await counts(sender.id)
       const key = randomUUID()
       const committed = await request(sender, '/api/shun-master/gift', { requestId: key })

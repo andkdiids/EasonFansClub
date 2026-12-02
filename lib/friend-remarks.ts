@@ -10,7 +10,7 @@
  * `node:crypto` as well.
  */
 import { prisma } from '@/lib/prisma'
-import { activeUserWhere } from '@/lib/friends'
+import { getMutualFriendIds } from '@/lib/relation'
 import { normalizeFriendRemark } from '@/lib/friend-display-name'
 
 export * from '@/lib/friend-display'
@@ -21,15 +21,7 @@ export async function loadFriendRemarkMap(viewerId: string | null | undefined, t
   if (!viewerId || !ids.length) return result
 
   const [friendships, blocks, remarks] = await Promise.all([
-    prisma.friendship.findMany({
-      where: {
-        OR: [
-          { userAId: viewerId, userBId: { in: ids }, User_Friendship_userBIdToUser: activeUserWhere },
-          { userBId: viewerId, userAId: { in: ids }, User_Friendship_userAIdToUser: activeUserWhere },
-        ],
-      },
-      select: { userAId: true, userBId: true },
-    }),
+    getMutualFriendIds(viewerId),
     prisma.block.findMany({
       where: {
         OR: [
@@ -45,7 +37,7 @@ export async function loadFriendRemarkMap(viewerId: string | null | undefined, t
     }),
   ])
 
-  const friendIds = new Set(friendships.map((row) => row.userAId === viewerId ? row.userBId : row.userAId))
+  const friendIds = new Set(friendships)
   const blockedIds = new Set(blocks.map((row) => row.blockerId === viewerId ? row.blockedId : row.blockerId))
   remarks.forEach((row) => {
     const remark = normalizeFriendRemark(row.remark)

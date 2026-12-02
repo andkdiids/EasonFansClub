@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireRequestUser } from '@/lib/security'
-import { normalizeFriendPair } from '@/lib/friends'
+import { getConnectionCounts, getConversationRelation } from '@/lib/relation'
 
 type RouteContext = { params: Promise<{ userId: string }> }
 
@@ -21,32 +21,20 @@ export async function GET(request: Request, context: RouteContext) {
   })
   if (!target) return NextResponse.json({ message: '用户不存在或不可见' }, { status: 404, headers: privateHeaders })
 
-  const activeUser = { status: 'ACTIVE' as const, isDeleted: false, Profile: { isNot: null } }
-  const [viewerFollowsTarget, targetFollowsViewer, blocked, followers, following, friendship, friendFollowing, friendFollowers, mutual] = await Promise.all([
-    prisma.follow.findUnique({ where: { followerId_followingId: { followerId: guard.user.id, followingId: target.id } }, select: { id: true } }),
-    prisma.follow.findUnique({ where: { followerId_followingId: { followerId: target.id, followingId: guard.user.id } }, select: { id: true } }),
-    prisma.block.findFirst({ where: { OR: [{ blockerId: guard.user.id, blockedId: target.id }, { blockerId: target.id, blockedId: guard.user.id }] }, select: { id: true } }),
-    // Keep the legacy Follow counters for already-shipped mobile clients.
-    prisma.follow.count({ where: { followingId: target.id } }),
-    prisma.follow.count({ where: { followerId: target.id } }),
-    (() => {
-      const [userAId, userBId] = normalizeFriendPair(guard.user.id, target.id)
-      return prisma.friendship.findUnique({ where: { userAId_userBId: { userAId, userBId } }, select: { id: true } })
-    })(),
-    prisma.friendFollow.count({ where: { followerId: target.id, User_FriendFollow_followedIdToUser: activeUser } }),
-    prisma.friendFollow.count({ where: { followedId: target.id, User_FriendFollow_followerIdToUser: activeUser } }),
-    prisma.friendship.count({
-      where: {
-        OR: [{ userAId: target.id }, { userBId: target.id }],
-        User_Friendship_userAIdToUser: activeUser,
-        User_Friendship_userBIdToUser: activeUser,
-      },
-    }),
-  ])
+  const relation = guard.user.id === target.id
+    ? null
+    : await getConversationRelation(guard.user.id, target.id)
+  const counts = await getConnectionCounts(target.id)
+  // FRIEND_RELATION_V3: every counter in this payload comes from the unified
+  // relation layer (FriendFollow is authoritative). The legacy Follow
+  // projection table is empty in production, so reading it here would ship two
+  // contradictory count sets for the same user.
+  const followers = counts.followers
+  const following = counts.following
 
-  const isBlocked = Boolean(blocked)
-  const follows = Boolean(viewerFollowsTarget)
-  const followedBy = Boolean(targetFollowsViewer)
+  const isBlocked = relation?.isBlocked ?? false
+  const follows = relation?.isFollowing ?? false
+  const followedBy = relation?.isFollowedBy ?? false
   const state = guard.user.id === target.id
     ? 'SELF'
     : isBlocked ? 'BLOCKED'
@@ -60,16 +48,22 @@ export async function GET(request: Request, context: RouteContext) {
       viewerFollowsTarget: follows,
       targetFollowsViewer: followedBy,
       blocked: isBlocked,
-      canMessage: !isBlocked && Boolean(friendship),
+      canMessage: relation?.canSendNormalMessage ?? false,
+      // FRIEND_RELATION_V3 explicit fields; clients must not guess friendship.
+      mutual: relation?.isMutual ?? false,
+      friendshipStatus: guard.user.id === target.id ? 'SELF' : state,
+      canSendFirstMessage: relation?.canSendFirstMessage ?? false,
+      firstMessageUsed: relation?.firstMessageUsed ?? false,
     },
     counts: {
-      // Legacy fields stay for older App builds.
+      // Legacy fields stay for older App builds, but they now carry the same
+      // unified numbers as the authoritative fields below.
       followers,
       following,
-      // Web profile authoritative counters: FriendFollow + active users.
-      friendFollowers,
-      friendFollowing,
-      mutual,
+      // FRIEND_RELATION_V3 authoritative counters: FriendFollow relations.
+      friendFollowers: counts.followers,
+      friendFollowing: counts.following,
+      mutual: counts.mutual,
     },
   }, { headers: privateHeaders })
 }
