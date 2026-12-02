@@ -2,10 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-type CampaignStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'ENDED'
+type CampaignStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'ENDED' | 'ARCHIVED'
+type ViewMode = 'create' | 'edit'
 type RewardType = 'BADGE' | 'POINTS' | 'BADGE_AND_POINTS'
 
 type CampaignStats = { total: number; unused: number; redeemed: number; disabled?: number; records: number; failed?: number }
+function grantedCount(stats: CampaignStats | undefined) {
+  return Math.max(0, (stats?.records ?? 0) - (stats?.failed ?? 0))
+}
 
 type Campaign = {
   id: string
@@ -62,7 +66,7 @@ type Draft = {
   pointsAmount: string
 }
 
-const STATUS_LABELS: Record<CampaignStatus, string> = { DRAFT: '草稿', ACTIVE: '进行中', PAUSED: '已暂停', ENDED: '已结束' }
+const STATUS_LABELS: Record<CampaignStatus, string> = { DRAFT: '草稿', ACTIVE: '进行中', PAUSED: '已暂停', ENDED: '已结束', ARCHIVED: '已归档' }
 const CODE_STATUS_LABELS: Record<CodeRow['status'], string> = { UNUSED: '未兑换', REDEEMED: '已兑换', DISABLED: '已停用' }
 
 function toLocalInput(value?: string) {
@@ -111,8 +115,11 @@ function rewardLabel(reward: { badgeName: string | null; pointsAmount: number } 
 
 export function RedemptionCodeAdminManager() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
+  const [includeArchived, setIncludeArchived] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<Campaign | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Campaign | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [badges, setBadges] = useState<BadgeOption[]>([])
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [creating, setCreating] = useState(false)
@@ -135,8 +142,14 @@ export function RedemptionCodeAdminManager() {
   const [recordData, setRecordData] = useState<{ total: number; page: number; totalPages: number; records: RecordRow[] } | null>(null)
   const [tableLoading, setTableLoading] = useState(false)
 
-  const loadCampaigns = useCallback(async (preferredId?: string | null) => {
-    const response = await fetch('/api/admin/redemption-codes', { cache: 'no-store' })
+  // 根因修复：loadCampaigns 不得依赖 selectedId。此前它依赖 selectedId，
+  // 导致 startCreate() 将 selectedId 置空后本回调引用变化，useEffect 重新执行，
+  // 内部 `preferredId ?? selectedId ?? list[0].id` 回退选中第一个已有活动，
+  // 随即触发详情加载并 setCreating(false)，把新建表单覆盖为编辑表单。
+  // 现在：不依赖 selectedId；仅当显式传入 preferredId 时才改变选中。
+  const loadCampaigns = useCallback(async (preferredId?: string | null, includeArchived = false) => {
+    const query = includeArchived ? '?includeArchived=1' : ''
+    const response = await fetch(`/api/admin/redemption-codes${query}`, { cache: 'no-store' })
     const data = await response.json().catch(() => null) as { campaigns?: Campaign[]; message?: string } | null
     if (!response.ok) {
       setError(data?.message || '活动列表加载失败')
@@ -144,19 +157,18 @@ export function RedemptionCodeAdminManager() {
     }
     const list = data?.campaigns || []
     setCampaigns(list)
-    const nextId = preferredId ?? selectedId ?? list[0]?.id ?? null
-    setSelectedId(nextId)
-  }, [selectedId])
+    if (preferredId === undefined) setSelectedId(list[0]?.id ?? null)
+    else if (preferredId !== null) setSelectedId(preferredId)
+    return list
+  }, [])
 
   useEffect(() => {
     void (async () => {
       try {
-        const [badgeResponse] = await Promise.all([
-          fetch('/api/admin/redemption-codes/badges', { cache: 'no-store' }),
-          loadCampaigns(null),
-        ])
+        const badgeResponse = await fetch('/api/admin/redemption-codes/badges', { cache: 'no-store' })
         const badgeData = await badgeResponse.json().catch(() => null) as { badges?: BadgeOption[] } | null
         setBadges(badgeData?.badges || [])
+        await loadCampaigns(undefined)
       } finally {
         setLoading(false)
       }
@@ -217,7 +229,10 @@ export function RedemptionCodeAdminManager() {
     else void loadRecords(selectedId)
   }, [selectedId, tab, loadCodes, loadRecords, lastBatch])
 
+  const mode: ViewMode = creating ? 'create' : 'edit'
+
   function startCreate() {
+    if (saving || deleting) return
     setCreating(true)
     setSelectedId(null)
     setDetail(null)
@@ -226,6 +241,50 @@ export function RedemptionCodeAdminManager() {
     setError('')
     setCodeData(null)
     setRecordData(null)
+    setLastBatch(null)
+  }
+
+  function cancelCreate() {
+    if (draft.name.trim() && !window.confirm('新建活动尚未保存，确定取消吗？')) return
+    setCreating(false)
+    setDraft(detail ? draftFromCampaign(detail) : emptyDraft())
+    setNotice('')
+    setError('')
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting || saving) return
+    setDeleting(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch(`/api/admin/redemption-codes/${deleteTarget.id}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      })
+      const data = await response.json().catch(() => null) as {
+        result?: { outcome: 'deleted' | 'archived'; codes: number; records: number }
+        message?: string
+      } | null
+      if (!response.ok || !data?.result) throw new Error(data?.message || '删除活动失败')
+      const result = data.result
+      setNotice(result.outcome === 'deleted'
+        ? '活动已删除（该活动没有兑换码和兑换记录）'
+        : `活动已归档：保留 ${result.codes} 个兑换码、${result.records} 条兑换记录及全部奖品与账务历史`)
+      // 清除选中并刷新列表，自动选中其他有效活动；归档后不再展示旧活动
+      setCreating(false)
+      setSelectedId(null)
+      setDetail(null)
+      setDraft(emptyDraft())
+      setCodeData(null)
+      setRecordData(null)
+      await loadCampaigns(undefined, includeArchived)
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : '删除活动失败')
+    } finally {
+      setDeleting(false)
+      setDeleteTarget(null)
+    }
   }
 
   async function saveCampaign() {
@@ -318,14 +377,29 @@ export function RedemptionCodeAdminManager() {
       <section className="min-w-0 border border-sky-100 bg-white/90 p-3 shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-black text-brand-950">活动列表</h2>
-          <button type="button" onClick={startCreate} className="min-h-9 bg-brand-950 px-3 text-xs font-black text-white">新建活动</button>
+          <button type="button" onClick={startCreate} disabled={saving || deleting} className="min-h-9 bg-brand-950 px-3 text-xs font-black text-white disabled:opacity-50">新建活动</button>
         </div>
+        <label className="mt-2 flex items-center gap-2 text-xs font-bold text-slate-600">
+          <input
+            type="checkbox"
+            checked={includeArchived}
+            onChange={(event) => {
+              const next = event.target.checked
+              setIncludeArchived(next)
+              setCreating(false)
+              setSelectedId(null)
+              setDetail(null)
+              void loadCampaigns(undefined, next)
+            }}
+          />
+          查看历史归档活动
+        </label>
         <ul className="mt-3 grid list-none gap-2 p-0">
           {campaigns.map((campaign) => (
             <li key={campaign.id}>
               <button
                 type="button"
-                onClick={() => { setSelectedId(campaign.id); setNotice(''); setError('') }}
+                onClick={() => { setCreating(false); setSelectedId(campaign.id); setNotice(''); setError('') }}
                 className={`w-full border px-3 py-2 text-left ${selectedId === campaign.id ? 'border-brand-950 bg-brand-50' : 'border-slate-200 bg-white'}`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -346,17 +420,25 @@ export function RedemptionCodeAdminManager() {
 
         <div className="border border-sky-100 bg-white/90 p-4 shadow-sm sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-black text-brand-950">{creating ? '新建活动' : detail ? `编辑：${detail.name}` : '活动配置'}</h2>
-            {detail ? (
+            <h2 className="text-lg font-black text-brand-950">{mode === 'create' ? '新建活动' : detail ? `编辑：${detail.name}` : '活动配置'}</h2>
+            {detail && mode === 'edit' ? (
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => { void changeStatus('ACTIVE') }} disabled={saving || detail.status === 'ACTIVE'} className="min-h-9 border border-emerald-600 px-3 text-xs font-black text-emerald-700 disabled:opacity-40">启用</button>
-                <button type="button" onClick={() => { void changeStatus('PAUSED') }} disabled={saving || detail.status === 'PAUSED'} className="min-h-9 border border-amber-600 px-3 text-xs font-black text-amber-700 disabled:opacity-40">暂停</button>
-                <button type="button" onClick={() => { void changeStatus('ENDED') }} disabled={saving || detail.status === 'ENDED'} className="min-h-9 border border-slate-500 px-3 text-xs font-black text-slate-600 disabled:opacity-40">结束</button>
+                <button type="button" onClick={() => { void changeStatus('ACTIVE') }} disabled={saving || deleting || detail.status === 'ACTIVE' || detail.status === 'ARCHIVED'} className="min-h-9 border border-emerald-600 px-3 text-xs font-black text-emerald-700 disabled:opacity-40">启用</button>
+                <button type="button" onClick={() => { void changeStatus('PAUSED') }} disabled={saving || deleting || detail.status === 'PAUSED' || detail.status === 'ARCHIVED'} className="min-h-9 border border-amber-600 px-3 text-xs font-black text-amber-700 disabled:opacity-40">暂停</button>
+                <button type="button" onClick={() => { void changeStatus('ENDED') }} disabled={saving || deleting || detail.status === 'ENDED' || detail.status === 'ARCHIVED'} className="min-h-9 border border-slate-500 px-3 text-xs font-black text-slate-600 disabled:opacity-40">结束</button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(detail)}
+                  disabled={saving || deleting}
+                  className="min-h-9 border border-rose-700 bg-rose-50 px-3 text-xs font-black text-rose-700 disabled:opacity-40"
+                >
+                  删除
+                </button>
               </div>
             ) : null}
           </div>
 
-          {!creating && !detail ? (
+          {mode === 'edit' && !detail ? (
             <p className="mt-4 text-sm font-bold text-slate-500">从左侧选择活动，或新建一个活动。</p>
           ) : (
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -365,7 +447,7 @@ export function RedemptionCodeAdminManager() {
               </label>
               <label className="grid gap-1 text-xs font-black text-slate-600">状态
                 <select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as CampaignStatus })} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900">
-                  {(Object.keys(STATUS_LABELS) as CampaignStatus[]).map((status) => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
+                  {(Object.keys(STATUS_LABELS) as CampaignStatus[]).filter((status) => status !== 'ARCHIVED').map((status) => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
                 </select>
               </label>
               <label className="grid gap-1 text-xs font-black text-slate-600 sm:col-span-2">活动描述
@@ -394,8 +476,8 @@ export function RedemptionCodeAdminManager() {
                 </select>
               </label>
               <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => { void saveCampaign() }} disabled={saving} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{saving ? '保存中…' : creating ? '创建活动' : '保存修改'}</button>
-                {creating ? <button type="button" onClick={() => { setCreating(false); setDraft(detail ? draftFromCampaign(detail) : emptyDraft()) }} className="min-h-10 border border-slate-300 px-4 text-sm font-black text-slate-600">取消</button> : null}
+                <button type="button" onClick={() => { void saveCampaign() }} disabled={saving || deleting} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{saving ? '保存中…' : mode === 'create' ? '创建活动' : '保存修改'}</button>
+                {mode === 'create' ? <button type="button" onClick={cancelCreate} disabled={saving} className="min-h-10 border border-slate-300 px-4 text-sm font-black text-slate-600 disabled:opacity-50">取消</button> : null}
               </div>
               <p className="sm:col-span-2 text-xs font-bold leading-5 text-slate-500">修改奖品配置只影响之后生成的新兑换码；已生成兑换码使用生成时固定的奖品快照。</p>
             </div>
@@ -404,19 +486,25 @@ export function RedemptionCodeAdminManager() {
 
         {detail ? (
           <>
-            <div className="border border-sky-100 bg-white/90 p-4 shadow-sm sm:p-6">
-              <h2 className="text-lg font-black text-brand-950">批量生成</h2>
-              <div className="mt-3 grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)_auto] sm:items-end">
-                <label className="grid gap-1 text-xs font-black text-slate-600">生成数量
-                  <input type="number" min={1} max={1000} value={quantity} onChange={(event) => setQuantity(event.target.value)} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900" />
-                </label>
-                <label className="grid gap-1 text-xs font-black text-slate-600">备注（写入导出表）
-                  <input value={remark} onChange={(event) => setRemark(event.target.value)} maxLength={500} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900" />
-                </label>
-                <button type="button" onClick={() => { void generate() }} disabled={generating} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{generating ? '生成中…' : '生成兑换码'}</button>
+            {detail.status === 'ARCHIVED' ? (
+              <div className="border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-800 shadow-sm sm:p-6">
+                此活动已归档。兑换码不可再兑换，历史兑换记录、奖品快照与账务完整保留。归档活动不可重新启用或生成新兑换码。
               </div>
-              {lastBatch ? <p className="mt-2 text-xs font-bold text-slate-500">最近批次：{lastBatch.batchId}（{lastBatch.quantity} 个）</p> : null}
-            </div>
+            ) : (
+              <div className="border border-sky-100 bg-white/90 p-4 shadow-sm sm:p-6">
+                <h2 className="text-lg font-black text-brand-950">批量生成</h2>
+                <div className="mt-3 grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)_auto] sm:items-end">
+                  <label className="grid gap-1 text-xs font-black text-slate-600">生成数量
+                    <input type="number" min={1} max={1000} value={quantity} onChange={(event) => setQuantity(event.target.value)} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-black text-slate-600">备注（写入导出表）
+                    <input value={remark} onChange={(event) => setRemark(event.target.value)} maxLength={500} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900" />
+                  </label>
+                  <button type="button" onClick={() => { void generate() }} disabled={generating} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{generating ? '生成中…' : '生成兑换码'}</button>
+                </div>
+                {lastBatch ? <p className="mt-2 text-xs font-bold text-slate-500">最近批次：{lastBatch.batchId}（{lastBatch.quantity} 个）</p> : null}
+              </div>
+            )}
 
             <div className="border border-sky-100 bg-white/90 p-4 shadow-sm sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -500,6 +588,30 @@ export function RedemptionCodeAdminManager() {
           </>
         ) : null}
       </section>
+
+      {deleteTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="删除活动确认">
+          <div className="w-full max-w-md border border-rose-200 bg-white p-5 shadow-xl">
+            <h3 className="text-lg font-black text-rose-700">删除活动？</h3>
+            <p className="mt-2 break-words text-sm font-black text-slate-900">活动：{deleteTarget.name}</p>
+            <dl className="mt-3 grid grid-cols-2 gap-2 text-sm font-bold text-slate-700">
+              <div className="border border-slate-200 p-2">已生成兑换码<dd className="mt-1 text-base font-black text-brand-950">{deleteTarget.stats?.total ?? 0}</dd></div>
+              <div className="border border-slate-200 p-2">已兑换<dd className="mt-1 text-base font-black text-brand-950">{deleteTarget.stats?.redeemed ?? 0}</dd></div>
+              <div className="border border-slate-200 p-2">未兑换<dd className="mt-1 text-base font-black text-brand-950">{deleteTarget.stats?.unused ?? 0}</dd></div>
+              <div className="border border-slate-200 p-2">兑换记录<dd className="mt-1 text-base font-black text-brand-950">{deleteTarget.stats?.records ?? 0}</dd></div>
+              <div className="border border-slate-200 p-2">已发放奖品<dd className="mt-1 text-base font-black text-brand-950">{grantedCount(deleteTarget.stats)}</dd></div>
+            </dl>
+            <p className="mt-3 text-xs font-bold leading-5 text-slate-600">
+              没有任何兑换码与兑换记录的活动将被永久删除。已生成兑换码或已产生兑换记录的活动将改为归档：剩余兑换码立即失效，
+              活动信息、奖品快照、兑换码、兑换记录、奖励发放与后台审计全部保留，不会撤销任何已发放勋章或挂号费。此操作不可通过页面撤销。
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setDeleteTarget(null)} disabled={deleting} className="min-h-10 border border-slate-300 px-4 text-sm font-black text-slate-600 disabled:opacity-50">取消</button>
+              <button type="button" onClick={() => { void confirmDelete() }} disabled={deleting} className="min-h-10 bg-rose-700 px-4 text-sm font-black text-white disabled:opacity-50">{deleting ? '处理中…' : deleteTarget.stats?.total || deleteTarget.stats?.records ? '确认归档' : '确认删除'}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

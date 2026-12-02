@@ -7652,6 +7652,7 @@ enum RedemptionCampaignStatus {
   ACTIVE
   PAUSED
   ENDED
+  ARCHIVED
 }
 
 enum RedemptionRewardType {

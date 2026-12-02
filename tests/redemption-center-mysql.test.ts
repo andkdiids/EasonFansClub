@@ -261,3 +261,104 @@ test('历史补发：dry-run 不写入，apply 幂等且不重复发奖', { skip
   assert.equal(badgeAfter, badgeBefore)
   assert.equal(pointsAfter, pointsBefore)
 })
+
+test('V1.2 情况 A：无兑换码、无兑换记录的活动可物理删除', { skip }, async () => {
+  const campaign = await prisma.redemptionCampaign.create({
+    data: {
+      name: `QA V1.2 空活动 ${suffix()}`,
+      status: 'DRAFT',
+      startsAt: new Date(Date.now() - 60_000),
+      endsAt: new Date(Date.now() + 3_600_000),
+      rewardType: 'POINTS',
+      pointsAmount: 10,
+      createdById: 'qa-admin',
+    },
+  })
+  const result = await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  assert.equal(result.outcome, 'deleted')
+  assert.equal(result.reason, 'NO_ACTIVITY')
+  assert.equal(await prisma.redemptionCampaign.count({ where: { id: campaign.id } }), 0)
+})
+
+test('V1.2 情况 B：只有未兑换码的活动归档，兑换码完整保留且不可再兑换', { skip }, async () => {
+  const { campaign, codes } = await createCampaign(3)
+  const user = await createUser('qa-v12-archive')
+  const before = await prisma.redemptionCode.findMany({ where: { campaignId: campaign.id } })
+  const snapshotsBefore = before.map((code) => JSON.stringify(code.rewardSnapshot)).sort()
+
+  const result = await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  assert.equal(result.outcome, 'archived')
+  assert.equal(result.reason, 'HAS_CODES')
+  assert.equal(result.codes, 3)
+  assert.equal(result.records, 0)
+
+  const archived = await prisma.redemptionCampaign.findUniqueOrThrow({ where: { id: campaign.id } })
+  assert.equal(archived.status, 'ARCHIVED')
+  const after = await prisma.redemptionCode.findMany({ where: { campaignId: campaign.id } })
+  assert.equal(after.length, 3)
+  assert.deepEqual(after.map((code) => JSON.stringify(code.rewardSnapshot)).sort(), snapshotsBefore)
+  assert.equal(after.filter((code) => code.status === 'UNUSED').length, 3)
+  await assert.rejects(() => service.redeemCode(user.id, codes[0]), /活动已归档/)
+})
+
+test('V1.2 情况 C：有兑换记录的活动归档，历史记录与奖励账务完整保留', { skip }, async () => {
+  const { campaign, codes } = await createCampaign(2)
+  const user = await createUser('qa-v12-record')
+  const redeemed = await service.redeemCode(user.id, codes[0])
+  const recordBefore = await prisma.redemptionRecord.findUniqueOrThrow({ where: { id: redeemed.record.id } })
+  const codeBefore = await prisma.redemptionCode.findUniqueOrThrow({ where: { code: codes[0] } })
+  const badgeBefore = await prisma.userBadge.count({ where: { userId: user.id, badgeId } })
+  const pointsBefore = await prisma.pointLog.count({ where: { userId: user.id } })
+
+  const result = await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  assert.equal(result.outcome, 'archived')
+  assert.equal(result.reason, 'HAS_RECORDS')
+  assert.ok(result.records >= 1)
+
+  const archived = await prisma.redemptionCampaign.findUniqueOrThrow({ where: { id: campaign.id } })
+  assert.equal(archived.status, 'ARCHIVED')
+  const [recordAfter, codeAfter, badgeAfter, pointsAfter, codeCount, recordCount] = await Promise.all([
+    prisma.redemptionRecord.findUniqueOrThrow({ where: { id: redeemed.record.id } }),
+    prisma.redemptionCode.findUniqueOrThrow({ where: { code: codes[0] } }),
+    prisma.userBadge.count({ where: { userId: user.id, badgeId } }),
+    prisma.pointLog.count({ where: { userId: user.id } }),
+    prisma.redemptionCode.count({ where: { campaignId: campaign.id } }),
+    prisma.redemptionRecord.count({ where: { campaignId: campaign.id } }),
+  ])
+  assert.equal(codeCount, 2)
+  assert.ok(recordCount >= 1)
+  assert.equal(recordAfter.completedAt?.toISOString(), recordBefore.completedAt?.toISOString())
+  assert.equal(codeAfter.redeemedAt?.toISOString(), codeBefore.redeemedAt?.toISOString())
+  assert.equal(codeAfter.status, 'REDEEMED')
+  assert.equal(badgeAfter, badgeBefore)
+  assert.equal(pointsAfter, pointsBefore)
+  await assert.rejects(() => service.redeemCode(user.id, codes[1]), /活动已归档/)
+  await assert.rejects(
+    () => service.updateRedemptionCampaign('qa-admin', campaign.id, { name: '尝试恢复', status: 'ACTIVE' }),
+    /已归档活动不能恢复/,
+  )
+})
+
+test('V1.2 归档活动默认不出现在列表，includeArchived 时可查询', { skip }, async () => {
+  const { campaign } = await createCampaign(1)
+  await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  const normal = await service.listRedemptionCampaigns()
+  assert.equal(normal.some((item) => item.id === campaign.id), false)
+  const withArchived = await service.listRedemptionCampaigns({ includeArchived: true })
+  assert.equal(withArchived.some((item) => item.id === campaign.id && item.status === 'ARCHIVED'), true)
+})
+
+test('V1.2 并发删除与生成：归档后生成兑换码被拒绝', { skip }, async () => {
+  const { campaign } = await createCampaign(2)
+  const [first, second] = await Promise.allSettled([
+    service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id),
+    service.generateRedemptionCodes('qa-admin', campaign.id, 5, '并发测试'),
+  ])
+  const archived = first.status === 'fulfilled' && first.value.outcome === 'archived'
+  const generatedBlocked = second.status === 'rejected'
+  assert.ok(archived || generatedBlocked, '归档与生成必须有一个先完成且互斥')
+  if (archived) {
+    const codes = await prisma.redemptionCode.count({ where: { campaignId: campaign.id } })
+    assert.equal(codes, 2, '归档不应删除或新增兑换码')
+  }
+})

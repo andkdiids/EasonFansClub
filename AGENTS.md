@@ -710,3 +710,47 @@ UI：
 开始任何开发或发布任务时，先遵循 [默认开发与正式发布流程](docs/RELEASE_PROCESS.md)。普通发布沿用现有已验证的 PR/CI → 正式 Web 部署与必要迁移/Worker 维护恢复 → 正式签名 APK/COS 完整回读 → Version API CAS → 验收流程。
 
 不得擅自新增人工备份/PITR/恢复演练证明、附加 TLS 身份要求、重复严格只读预检、一次性风险接受、重复人工审批或功能相同的工作流；历史诊断与旧 RC 审计不自动成为后续版本发布门禁。保留现有正常 CI、部署锁、目标 SHA 校验及 CAS、迁移失败保护、Worker 协议、应用回滚、正式签名与版本 CAS。尊重实际数据库安全策略、强制审批和真实不可逆数据风险；具体任务中的既有明确发布授权持续有效，无需逐步重复询问。保留所有用户未提交内容，仅做与当前业务或真实故障直接必要的修改。
+
+---
+
+# 唯一正式仓库路径规范（2026-12-03，管理员确认，最高优先级）
+
+本仓库 `E:\ECFC-WEB` 是私家E院 Web（EasonFansClub）**唯一正式开发目录**。
+
+远端：
+https://github.com/andkdiids/EasonFansClub.git
+
+## 强制规范
+
+1. 今后所有私家E院 Web 开发任务必须在 `E:\ECFC-WEB` 内完成。
+2. 不再创建独立 Git Worktree。
+3. 不再重复克隆仓库。
+4. 不再创建临时项目副本。
+5. 保留 Git 功能分支机制。
+6. 保留 PR、CI、Squash Merge 和正式部署流程。
+7. 所有代码修改任务串行执行。
+8. 禁止多个开发工具同时修改本仓库。
+9. 每次开发前检查：
+   - `git status`（未提交修改）
+   - 远端最新 main（`git fetch origin main` + `git rev-parse origin/main`）
+10. 每次交付后安全切换回 main 并同步远端。
+
+## 保留与排除
+
+- 旧仓库及旧工作树暂时全部保留，不允许擅自删除。
+- App 仓库不受本次调整影响。
+- 个人主页 PROFILE_EXPERIENCE_V1_2 继续保持 ON_HOLD。
+
+## 环境约定
+
+- 依赖、构建产物、pnpm/npm 缓存尽可能存放于 E 盘。
+- `node_modules` 在本仓库内（E 盘）。
+- pnpm store-dir / npm cache 已在 `E:\Eason\build-cache`。
+- `.env` / `.env.local` 仅本地保存，已被 `.gitignore` 忽略，禁止提交。
+
+## 跨工具共享索引
+
+唯一正式仓库路径记录在：
+`E:\ECFC-PROJECT-INDEX.md`
+
+Codex 与 WorkBuddy 均须读取该文件确认仓库路径。
