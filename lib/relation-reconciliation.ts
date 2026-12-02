@@ -61,6 +61,8 @@ export async function reconcileRelationEntry(db: PrismaClient, entry: Reconcilia
     for (const row of target.follow) await tx.follow.upsert({ where: { id: row.id }, update: {}, create: { ...row, createdAt: new Date(row.createdAt) } })
     await tx.friendship.deleteMany({ where: { OR: [{ userAId: entry.a, userBId: entry.b }, { userAId: entry.b, userBId: entry.a }], id: { notIn: target.friendship.map(r => r.id) } } })
     for (const row of target.friendship) await tx.friendship.upsert({ where: { id: row.id }, update: { userAId: row.userAId, userBId: row.userBId }, create: { ...row, createdAt: new Date(row.createdAt) } })
+    const settled = await readRelationPair(tx, entry.a, entry.b)
+    if (relationFingerprint(settled) !== relationFingerprint(target)) throw new Error('PROJECTION_POSTCONDITION_FAILED')
     return 'APPLIED'
   }, { timeout: 15000, maxWait: 10000 }))
 }

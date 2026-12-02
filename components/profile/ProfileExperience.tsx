@@ -726,7 +726,9 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     }, { rootMargin: '600px 0px' })
     observer.observe(node)
     return () => observer.disconnect()
-  }, [requestNextPage])
+  // Fast responses can batch loading=true/false into one render. Reobserve
+  // after appended rows even when the loading flag never visibly changes.
+  }, [requestNextPage, state.items.length, state.pagination?.page])
 
   // 首批内容填不满视口且还有更多时自动继续，避免出现半屏空白网格。
   useEffect(() => {

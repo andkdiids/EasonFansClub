@@ -220,7 +220,10 @@ export async function followUser(
       const accepted = await tx.friendRequest.updateMany({ where: { id: acceptedRequestId, senderId: targetId, receiverId: currentUser.id, status: 'PENDING' }, data: { status: 'ACCEPTED' } })
       if (accepted.count !== 1) throw new Error('FRIEND_REQUEST_ALREADY_PROCESSED')
     }
-    await tx.friendFollow.upsert({
+    const previousFollow = await tx.friendFollow.findUnique({
+      where: { followerId_followedId: { followerId: currentUser.id, followedId: targetId } }, select: { id: true },
+    })
+    const writtenFollow = await tx.friendFollow.upsert({
       where: { followerId_followedId: { followerId: currentUser.id, followedId: targetId } },
       update: {},
       create: { followerId: currentUser.id, followedId: targetId },
@@ -236,7 +239,10 @@ export async function followUser(
       where: { followerId_followedId: { followerId: targetId, followedId: currentUser.id } },
       select: { id: true },
     })
-    if (!reverse) return { relation: 'FOLLOWING' as FollowRelation, friendshipCreated: false, conversationId: null }
+    if (!reverse) {
+      const used = await tx.openingMessageQuota.findUnique({ where: { senderId_recipientId: { senderId: currentUser.id, recipientId: targetId } }, select: { id: true } })
+      return { relation: 'FOLLOWING' as FollowRelation, friendshipCreated: false, conversationId: null, followCreated: !previousFollow, followId: writtenFollow.id, canSendFirstMessage: !used }
+    }
 
     // 互相关注：建立派生好友关系。唯一约束兜住并发——只有真正 create 成功的
     // 事务才负责会话、系统消息与通知（重复点击/网络重试不会重复生成）。
@@ -285,13 +291,14 @@ export async function followUser(
       { operation: 'mutual-follow-created', userId: targetId, notificationType: 'FOLLOW' },
     )
     emitRealtimeMany([currentUser.id, targetId], 'friend-request', {})
-  } else if (outcome.relation === 'FOLLOWING') {
+  } else if (outcome.relation === 'FOLLOWING' && 'followCreated' in outcome && outcome.followCreated) {
     await safeNotificationWrite(
       () => createNotification({
         data: {
           recipientId: targetId,
           actorId: currentUser.id,
           type: 'FOLLOW',
+          key: `follow:${outcome.followId}:${targetId}`,
           title: '新的关注',
           content: `${currentUser.nickname} 关注了你`,
           link: '/friends#relations',
@@ -314,7 +321,7 @@ export async function followUser(
       // new explicit fields let future clients avoid client-side guessing.
       mutual: outcome.relation === 'MUTUAL',
       friendshipStatus: outcome.relation === 'MUTUAL' ? 'FRIEND' : 'FOLLOWING',
-      canSendFirstMessage: outcome.relation === 'FOLLOWING',
+      canSendFirstMessage: Boolean(outcome.relation === 'FOLLOWING' && 'canSendFirstMessage' in outcome && outcome.canSendFirstMessage),
     },
   }
 }
