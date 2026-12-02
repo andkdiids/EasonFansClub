@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { PrescriptionArtwork } from './PrescriptionArtwork'
 import { SavePrescriptionButton } from './SavePrescriptionButton'
 import { PrescriptionUserBadge } from './PrescriptionUserBadge'
 import type { DailyPrescriptionUser } from '@/lib/daily-prescription-types'
@@ -101,18 +102,18 @@ export function DailyPrescriptionDetail() {
           {loading ? '正在读取…' : '领取今日处方'}
         </button>
       ) : (
-        <article>
+        <article className="prescription-issued">
           <header className="daily-prescription-card-header">
             <div>
-              <h3>今日处方</h3>
+              <h3>每日处方</h3>
             </div>
             <PrescriptionUserBadge user={status.draw.user} />
           </header>
-          <span>获得奖励</span>
-          <strong>+{status.draw.points} 挂号费</strong>
-          {status.draw.weeklyMilestoneRewards?.length ? <p>本周里程碑奖励：{status.draw.weeklyMilestoneRewards.map((item) => `+${item.reward}`).join('、')} 挂号费</p> : null}
-          {status.draw.lyric ? <blockquote>“{status.draw.lyric.text}”<cite>《{status.draw.lyric.songTitle}》</cite></blockquote> : null}
-          <small>处方编号：{status.draw.prescriptionCode}</small>
+          <PrescriptionArtwork data={status.draw} className="prescription-issued-artwork" />
+          <div className="prescription-issued-summary">
+            <p>今日获得 <strong>+{status.draw.points} 挂号费</strong> · 累计 {status.draw.totalPoints}</p>
+            {status.draw.weeklyMilestoneRewards?.length ? <small>本周里程碑奖励：{status.draw.weeklyMilestoneRewards.map((item) => `+${item.reward}`).join('、')} 挂号费</small> : null}
+          </div>
           <footer className="daily-prescription-footer">
             <SavePrescriptionButton data={status.draw} />
           </footer>
