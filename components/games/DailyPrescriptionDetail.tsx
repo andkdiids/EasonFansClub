@@ -93,7 +93,10 @@ export function DailyPrescriptionDetail() {
     <section className="daily-prescription-panel">
       <header className="daily-prescription-page-header">
         <h2>今日处方</h2>
-        <Link href="/prescription/history" className="daily-prescription-history-link">查看历史处方 →</Link>
+        <div className="daily-prescription-actions">
+          {status?.draw ? <SavePrescriptionButton data={status.draw} /> : null}
+          <Link href="/prescription/history" className="daily-prescription-action">查看历史处方</Link>
+        </div>
       </header>
       {error ? <p className="daily-prescription-error" role="alert">{error}</p> : null}
       {!status?.draw ? (
@@ -101,16 +104,7 @@ export function DailyPrescriptionDetail() {
           {loading ? '正在读取…' : '领取今日处方'}
         </button>
       ) : (
-        <article className="prescription-issued">
-          <PrescriptionArtwork data={status.draw} className="prescription-issued-artwork" />
-          <div className="prescription-issued-summary">
-            <p>今日获得 <strong>+{status.draw.points} 挂号费</strong> · 累计 {status.draw.totalPoints}</p>
-            {status.draw.weeklyMilestoneRewards?.length ? <small>本周里程碑奖励：{status.draw.weeklyMilestoneRewards.map((item) => `+${item.reward}`).join('、')} 挂号费</small> : null}
-          </div>
-          <footer className="daily-prescription-footer">
-            <SavePrescriptionButton data={status.draw} />
-          </footer>
-        </article>
+        <PrescriptionArtwork data={status.draw} className="prescription-issued-artwork" />
       )}
     </section>
   )
