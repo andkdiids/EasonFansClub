@@ -61,7 +61,7 @@ test('full mode keeps migration ledger and Instagram drain protections; skip-db 
   const modeStart = 'if [ "' + String.fromCharCode(36) + '{db_mode}" = skip-db ]; then\n'
   const buildIndex = deployScript.indexOf('pnpm_run build')
   const skipStart = deployScript.indexOf(modeStart, buildIndex)
-  const fullStart = deployScript.indexOf('\nelse\n', skipStart)
+  const fullStart = deployScript.indexOf('\nelse\n  log_step "5/8" "Stop legacy Web/Worker processes and establish the cross-instance maintenance drain"', skipStart)
   const fullEnd = deployScript.indexOf('\nfi\n}\n\natomic_switch()', fullStart)
 
   assert.ok(skipStart >= 0 && fullStart > skipStart && fullEnd > fullStart)
