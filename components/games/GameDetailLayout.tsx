@@ -15,13 +15,7 @@ export function GameDetailLayout({ game, actions, children }: Readonly<{
         <Link className={isDailyPrescription ? 'daily-prescription-back' : 'game-detail-back'} href={isDailyPrescription ? '/checkin' : '/games'}>
           {isDailyPrescription ? '← 返回每日挂号' : '← 返回游戏大厅'}
         </Link>
-        {isDailyPrescription ? (
-          <header className="daily-prescription-page-heading">
-            <p className="daily-prescription-kicker">E院每日功能</p>
-            <h1>{game.title}</h1>
-            <p>{game.longDescription}</p>
-          </header>
-        ) : (
+        {isDailyPrescription ? null : (
           <section className="game-detail-banner" data-accent={game.accent} data-slug={game.slug}>
             <div>
               <h1>{game.title}</h1>
