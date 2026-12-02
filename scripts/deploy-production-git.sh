@@ -795,7 +795,7 @@ fi
 pnpm_with_timeout() {
   local duration="$1"
   shift
-  timeout --foreground --signal=TERM --kill-after=30s "${duration}" "${PNPM_CMD[@]}" "$@"
+  timeout --foreground --signal=TERM --kill-after=30s "${duration}" "${PNPM_CMD[@]}" --config.store-dir="${pnpm_store_dir}" "$@"
 }
 
 pnpm_run() {
@@ -846,13 +846,14 @@ if [ "${db_mode}" = skip-db ]; then
   db_maintenance_hold_owned=true
 else
   log_step "5/8" "Stop legacy Web/Worker processes and establish the cross-instance maintenance drain"
+  # This filesystem-only gate must pass before stopping the live application.
+  pnpm_with_timeout 1m migration:check:mysql
   stop_legacy_web_app
   stop_legacy_instagram_worker
   start_instagram_maintenance_drain \
     || die "Instagram Worker maintenance drain could not be proven; refusing migration and release switch."
   log_step "6/8" "Apply migrations and verify database state before current switch"
   assert_instagram_maintenance_drain_live
-  pnpm_with_timeout 1m migration:check:mysql
   pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts before
   if ! lottery_migration_timeout_seconds="$(DEPLOY_SHA="${DEPLOY_SHA}" EXPECTED_PRODUCTION_SHA="${EXPECTED_PRODUCTION_SHA}" node scripts/check-topic-lottery-maintenance.mjs "${previous_target}" "${release_dir}")"; then
     die "Lottery migration maintenance approval is missing/invalid; refusing ALL migration execution."
