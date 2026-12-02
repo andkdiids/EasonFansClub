@@ -199,8 +199,10 @@ test('北京时间跨日生成新的 dateKey，历史奖励数字按原值动态
   assert.notEqual(getBeijingDateKey(new Date('2026-07-26T15:59:59Z')), getBeijingDateKey(new Date('2026-07-26T16:00:00Z')))
   assert.match(service, /const dateKey = getBeijingDateKey\(now\)/)
   assert.match(service, /dateKey,\s*points: requestedPoints/)
-  assert.match(detail, /\+\{status\.draw\.points\} 挂号费/)
-  assert.doesNotMatch(detail, /\+1 挂号费/)
+  const canvas = source('lib/prescription-canvas.ts')
+  assert.match(canvas, /data\.points/)
+  assert.match(detail, /<PrescriptionArtwork data=\{status\.draw\}/)
+  assert.doesNotMatch(detail, /今日获得|累计获取|\+\{status\.draw\.points\} 挂号费|\+1 挂号费/)
 })
 
 test('奖励只写入挂号费 points，不写入经验或听听排行榜', () => {
