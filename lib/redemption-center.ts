@@ -48,8 +48,10 @@ export type RedemptionErrorCode =
   | 'CAMPAIGN_NOT_STARTED'
   | 'CAMPAIGN_ENDED'
   | 'CAMPAIGN_PAUSED'
+  | 'CAMPAIGN_ARCHIVED'
   | 'PRIZE_UNAVAILABLE'
   | 'CAMPAIGN_NOT_FOUND'
+  | 'CAMPAIGN_HAS_ACTIVITY'
   | 'INVALID_INPUT'
 
 export class RedemptionCenterError extends Error {
@@ -78,7 +80,7 @@ type CampaignInput = {
   pointsAmount?: unknown
 }
 
-const CAMPAIGN_STATUSES: RedemptionCampaignStatus[] = ['DRAFT', 'ACTIVE', 'PAUSED', 'ENDED']
+const CAMPAIGN_STATUSES: RedemptionCampaignStatus[] = ['DRAFT', 'ACTIVE', 'PAUSED', 'ENDED', 'ARCHIVED']
 const REWARD_TYPES: RedemptionRewardType[] = ['BADGE', 'POINTS', 'BADGE_AND_POINTS']
 
 function parseDate(value: unknown, label: string, fallback?: Date) {
@@ -144,6 +146,11 @@ async function resolveCampaignInput(input: CampaignInput, base?: {
   const statusValue = input.status === undefined ? base?.status ?? 'DRAFT' : String(input.status)
   if (!CAMPAIGN_STATUSES.includes(statusValue as RedemptionCampaignStatus)) {
     throw new RedemptionCenterError('INVALID_INPUT', '活动状态无效')
+  }
+  if (base?.status === 'ARCHIVED') {
+    if (statusValue !== 'ARCHIVED') throw new RedemptionCenterError('CAMPAIGN_ARCHIVED', '已归档活动不能恢复或改状态')
+  } else if (statusValue === 'ARCHIVED') {
+    throw new RedemptionCenterError('INVALID_INPUT', '归档状态只能通过删除活动操作产生')
   }
   const status = statusValue as RedemptionCampaignStatus
   const startsAt = parseDate(input.startsAt, '开始时间', base?.startsAt)
@@ -234,6 +241,90 @@ export async function updateRedemptionCampaign(operatorId: string, campaignId: s
   })
 }
 
+export type DeleteRedemptionCampaignResult = {
+  campaignId: string
+  outcome: 'deleted' | 'archived'
+  codes: number
+  records: number
+  reason: 'NO_ACTIVITY' | 'HAS_CODES' | 'HAS_RECORDS'
+}
+
+/**
+ * 删除或归档兑换码活动。
+ *
+ * 规则：
+ * - 没有任何兑换码、没有任何兑换记录：物理删除。
+ * - 已生成兑换码但无兑换记录：归档（禁止级联删除兑换码历史）。
+ * - 已有兑换记录或已发放奖品：归档，保留活动、奖品快照、兑换码、兑换记录、
+ *   奖励发放记录与后台审计，绝不撤销或修改用户账务。
+ *
+ * 归档后兑换码不可再兑换（见 campaignAvailability），也不可再生成新码。
+ * 整个过程在单一事务内完成；关联数量在事务内重新统计，防止并发生成/兑换
+ * 与删除交错；物理删除由外键 onDelete: Restrict 兜底。
+ */
+export async function deleteOrArchiveRedemptionCampaign(
+  operatorId: string,
+  campaignId: string,
+): Promise<DeleteRedemptionCampaignResult> {
+  return prisma.$transaction(async (tx) => {
+    const campaign = await tx.redemptionCampaign.findUnique({ where: { id: campaignId } })
+    if (!campaign) throw new RedemptionCenterError('CAMPAIGN_NOT_FOUND', '活动不存在', 404)
+    if (campaign.status === 'ARCHIVED') {
+      return { campaignId, outcome: 'archived', codes: 0, records: 0, reason: 'HAS_CODES' }
+    }
+
+    const [codeCount, recordCount] = await Promise.all([
+      tx.redemptionCode.count({ where: { campaignId } }),
+      tx.redemptionRecord.count({ where: { campaignId } }),
+    ])
+
+    if (codeCount === 0 && recordCount === 0) {
+      try {
+        await tx.redemptionCampaign.delete({ where: { id: campaignId } })
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+          throw new RedemptionCenterError('CAMPAIGN_HAS_ACTIVITY', '活动存在关联数据，无法物理删除，请重试归档', 409)
+        }
+        throw error
+      }
+      await createAdminActionAudit(tx, {
+        operatorId,
+        action: 'UPDATE_SETTING',
+        operationType: 'REDEMPTION_CAMPAIGN_DELETE',
+        targetType: 'REDEMPTION_CAMPAIGN',
+        targetId: campaignId,
+        targetTitle: campaign.name,
+        metadata: { outcome: 'deleted', codeCount: 0, recordCount: 0, reason: 'NO_ACTIVITY' },
+      })
+      return { campaignId, outcome: 'deleted', codes: 0, records: 0, reason: 'NO_ACTIVITY' }
+    }
+
+    await tx.redemptionCampaign.update({
+      where: { id: campaignId },
+      data: { status: 'ARCHIVED' },
+    })
+    const reason: DeleteRedemptionCampaignResult['reason'] = recordCount > 0 ? 'HAS_RECORDS' : 'HAS_CODES'
+    await createAdminActionAudit(tx, {
+      operatorId,
+      action: 'UPDATE_SETTING',
+      operationType: 'REDEMPTION_CAMPAIGN_ARCHIVED',
+      targetType: 'REDEMPTION_CAMPAIGN',
+      targetId: campaignId,
+      targetTitle: campaign.name,
+      metadata: {
+        outcome: 'archived',
+        codeCount,
+        recordCount,
+        reason,
+        previousStatus: campaign.status,
+        note: '归档保留全部兑换码、兑换记录、奖品快照与奖励发放记录，未修改任何用户账务',
+        archivedAt: new Date().toISOString(),
+      },
+    })
+    return { campaignId, outcome: 'archived', codes: codeCount, records: recordCount, reason }
+  })
+}
+
 export async function generateRedemptionCodes(
   operatorId: string,
   campaignId: string,
@@ -246,6 +337,7 @@ export async function generateRedemptionCodes(
   const campaign = await prisma.redemptionCampaign.findUnique({ where: { id: campaignId } })
   if (!campaign) throw new RedemptionCenterError('CAMPAIGN_NOT_FOUND', '活动不存在', 404)
   if (campaign.status === 'ENDED') throw new RedemptionCenterError('INVALID_INPUT', '已结束的活动不能继续生成兑换码')
+  if (campaign.status === 'ARCHIVED') throw new RedemptionCenterError('CAMPAIGN_ARCHIVED', '已归档活动不能继续生成兑换码')
   if (campaign.rewardType !== 'POINTS' && campaign.badgeId) await resolveBadgeSnapshot(campaign.badgeId)
 
   const snapshot: RedemptionRewardSnapshot = {
@@ -307,8 +399,11 @@ function campaignStatsMap(campaignIds: string[], codeGroups: Array<{ campaignId:
   return stats
 }
 
-export async function listRedemptionCampaigns() {
-  const campaigns = await prisma.redemptionCampaign.findMany({ orderBy: { createdAt: 'desc' } })
+export async function listRedemptionCampaigns(options: { includeArchived?: boolean } = {}) {
+  const campaigns = await prisma.redemptionCampaign.findMany({
+    where: options.includeArchived ? undefined : { status: { not: 'ARCHIVED' } },
+    orderBy: { createdAt: 'desc' },
+  })
   const ids = campaigns.map((campaign) => campaign.id)
   if (!ids.length) return []
   const [codeGroups, recordGroups] = await Promise.all([
@@ -417,6 +512,7 @@ export async function listRedemptionRecords(campaignId: string, options: { page?
 }
 
 function campaignAvailability(campaign: { status: RedemptionCampaignStatus; startsAt: Date; endsAt: Date }, now: Date) {
+  if (campaign.status === 'ARCHIVED') throw new RedemptionCenterError('CAMPAIGN_ARCHIVED', '活动已归档，兑换码不可使用')
   if (campaign.status === 'PAUSED') throw new RedemptionCenterError('CAMPAIGN_PAUSED', '活动已暂停')
   if (campaign.status === 'ENDED') throw new RedemptionCenterError('CAMPAIGN_ENDED', '活动已结束')
   if (campaign.status === 'DRAFT' || now.getTime() < campaign.startsAt.getTime()) {

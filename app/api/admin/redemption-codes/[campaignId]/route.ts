@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
-import { getRedemptionCampaign, updateRedemptionCampaign } from '@/lib/redemption-center'
+import { deleteOrArchiveRedemptionCampaign, getRedemptionCampaign, updateRedemptionCampaign } from '@/lib/redemption-center'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -15,6 +15,20 @@ export async function GET(_request: Request, context: RouteContext) {
     return NextResponse.json({ campaign: await getRedemptionCampaign(campaignId) }, { headers: redemptionNoStoreHeaders })
   } catch (error) {
     return redemptionErrorResponse(error, 'admin.redemption-codes.detail')
+  }
+}
+
+export async function DELETE(_request: Request, context: RouteContext) {
+  const originError = rejectInvalidRequestOrigin(_request)
+  if (originError) return originError
+  const guard = await requireAdmin('redemption_code_manage')
+  if (!guard.user) return guard.response
+  try {
+    const { campaignId } = await context.params
+    const result = await deleteOrArchiveRedemptionCampaign(guard.user.id, campaignId)
+    return NextResponse.json({ result }, { headers: redemptionNoStoreHeaders })
+  } catch (error) {
+    return redemptionErrorResponse(error, 'admin.redemption-codes.delete')
   }
 }
 

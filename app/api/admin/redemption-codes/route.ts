@@ -5,11 +5,12 @@ import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+export async function GET(request: Request) {
   const guard = await requireAdmin('redemption_code_manage')
   if (!guard.user) return guard.response
   try {
-    return NextResponse.json({ campaigns: await listRedemptionCampaigns() }, { headers: redemptionNoStoreHeaders })
+    const includeArchived = new URL(request.url).searchParams.get('includeArchived') === '1'
+    return NextResponse.json({ campaigns: await listRedemptionCampaigns({ includeArchived }) }, { headers: redemptionNoStoreHeaders })
   } catch (error) {
     return redemptionErrorResponse(error, 'admin.redemption-codes.list')
   }
