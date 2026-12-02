@@ -32,9 +32,27 @@ test('个人主页头部只保留关注与粉丝，不再展示好友数量', ()
     assert.doesNotMatch(source, /mutualCount/, '好友数量不得注入个人主页头部')
   }
   assert.doesNotMatch(experience, /aria-label="互关好友数"/)
-  assert.match(experience, /followingCount: number \| null/)
-  assert.match(experience, /followersCount: number \| null/)
+  // V1.1：数量始终是真实数字，不再是 null 占位。
+  assert.match(experience, /followingCount: number/)
+  assert.match(experience, /followersCount: number/)
   assert.match(experience, /profile-v2-stat-private/)
+  // 隐私开启时只去掉 Link，数字仍渲染给所有访问者。
+  assert.match(experience, /canViewConnectionLists \? \(/)
+  assert.match(experience, /title="该用户已隐藏关注与粉丝名单"/)
+})
+
+test('主页三点菜单仅本人显示隐私设置，并与头像菜单共用同一页面', () => {
+  const experience = read('components/profile/ProfileExperience.tsx')
+  const menu = experience.slice(experience.indexOf('function MoreMenu'))
+  assert.match(menu, /\{isSelf \? <Link href="\/settings\/privacy" onClick=\{onClose\}>隐私设置<\/Link> : null\}/)
+  const order = ["'分享主页'", '>查看公开主页<', '>编辑资料<', '>最近足迹<', '>我的表情包<', '>我的现场<', '>隐私设置<']
+  const positions = order.map((token) => menu.indexOf(token))
+  assert.ok(positions.every((position) => position >= 0), '菜单项必须全部存在')
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, '菜单顺序需符合约定')
+  // 头像下拉菜单的原有入口保留，两者指向同一页面。
+  const avatarMenu = read('components/UserNotificationMenu.tsx')
+  assert.match(avatarMenu, /href="\/settings\/privacy"/)
+  assert.match(read('app/settings/privacy/page.tsx'), /隐私设置/)
 })
 
 test('服务端在 SSR 与列表页先判隐私，再读取计数与列表', () => {
@@ -42,8 +60,11 @@ test('服务端在 SSR 与列表页先判隐私，再读取计数与列表', () 
   const connections = read('app/user/[uid]/connections/page.tsx')
   assert.match(profile, /getProfileVisibility\(user\.id, viewer\?\.id\)/)
   assert.match(profile, /canViewSocialConnections\(visibility\.settings, visibility\.isSelf\)/)
-  assert.match(profile, /socialVisible \? getProfileConnectionCounts\(user\.id\) : Promise\.resolve\(null\)/)
-  assert.match(profile, /followingCount=\{connectionCounts\?\.following \?\? null\}/)
+  // V1.1：计数始终查询并展示，隐私只控制名单入口与读取权限。
+  assert.match(profile, /getProfileConnectionCounts\(user\.id\),/)
+  assert.doesNotMatch(profile, /Promise\.resolve\(null\)[\s\S]{0,80}getProfileConnectionCounts/)
+  assert.match(profile, /followingCount=\{connectionCounts\.following\}/)
+  assert.match(profile, /canViewConnectionLists=\{canViewConnectionLists\}/)
   assert.match(profile, /unstable_noStore as noStore/)
   assert.match(connections, /getProfileVisibility\(owner\.id, viewer\?\.id\)/)
   assert.match(connections, /if \(!canViewSocialConnections\(visibility\.settings, visibility\.isSelf\)\) notFound\(\)/)
@@ -62,12 +83,16 @@ test('关系统计 API 与新增列表 API 都有 no-store 与服务端隐藏逻
     assert.match(source, /canViewSocialConnections\(/)
   }
   // 兼容字段保留：mutual 与好友关系不被社交隐私关闭影响。
-  for (const field of ['followers', 'following', 'friendFollowers', 'friendFollowing', 'mutual']) {
-    assert.match(relationship, new RegExp(`${field}:`))
-  }
+  assert.match(relationship, /\bfollowers,/)
+  assert.match(relationship, /\bfollowing,/)
+  assert.match(relationship, /friendFollowers: followers/)
+  assert.match(relationship, /friendFollowing: following/)
+  assert.match(relationship, /\bmutual: counts\.mutual/)
+  // V1.1：计数始终是真实值，隐私只影响名单读取；hidden 仅表示名单是否受限。
   assert.match(relationship, /hidden: !socialVisible/)
-  assert.match(relationship, /socialVisible \? followers : null/)
-  assert.match(relationship, /friendFollowers: socialVisible \? followers : null/)
+  assert.match(relationship, /canViewConnections: socialVisible/)
+  assert.match(relationship, /followers,\r?\n\s+following,\r?\n\s+friendFollowers: followers,/)
+  assert.doesNotMatch(relationship, /socialVisible \? followers : null/)
   assert.match(connections, /loadProfileConnections\(target\.id, kind, page, auth\.user\?\.id\)/)
 })
 

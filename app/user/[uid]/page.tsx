@@ -129,11 +129,11 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   const backgroundDesktopTransform = profileBackgroundTransformFromFields(user.Profile, 'desktop')
   const backgroundMobileTransform = profileBackgroundTransformFromFields(user.Profile, 'mobile')
   const bio = publicModerationText(user.Profile.bio || user.bio || '', user.Profile.bioModerationStatus === 'VIOLATION' || user.bioModerationStatus === 'VIOLATION' ? 'VIOLATION' : 'NORMAL')
-  // 服务端先判定社交可见性；隐藏时连计数查询都不执行，避免任何数字进入 SSR payload。
-  const socialVisible = canViewSocialConnections(visibility.settings, visibility.isSelf)
+  // V1.1：关注/粉丝数量对所有访问者始终可见，隐私只限制「名单」入口与读取权限。
+  const canViewConnectionLists = canViewSocialConnections(visibility.settings, visibility.isSelf)
   const [growth, connectionCounts, equippedBadges, badgeSummary, publicLiveCount, recordPreferences, backgroundLikeSummary] = await Promise.all([
     getGrowthSummarySafe(user.experience),
-    socialVisible ? getProfileConnectionCounts(user.id) : Promise.resolve(null),
+    getProfileConnectionCounts(user.id),
     getEquippedBadgesForUser(user.id, viewer?.id),
     visibility.isSelf || visibility.settings.showBadgeHistory ? getBadgeProfileSummary(user.id, viewer?.id) : Promise.resolve(null),
     visibility.isSelf || visibility.settings.showConcertHistory
@@ -189,8 +189,9 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
         friendStatus,
         initialRemark,
       }}
-      followingCount={connectionCounts?.following ?? null}
-      followersCount={connectionCounts?.followers ?? null}
+      followingCount={connectionCounts.following}
+      followersCount={connectionCounts.followers}
+      canViewConnectionLists={canViewConnectionLists}
       initialTab={sp.tab === 'wall' ? 'wall' : sp.tab === 'collection' ? 'collection' : undefined}
       initialModule={initialModule}
       initialPage={urlPage}

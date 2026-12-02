@@ -65,6 +65,7 @@ export function ProfilePageSurface({
   wallFocusId,
   followingCount = null,
   followersCount = null,
+  canViewConnectionLists = true,
   backgroundLikeSummary,
   initialBackgroundLikeListOpen = false,
   remarkEditor,
@@ -81,6 +82,8 @@ export function ProfilePageSurface({
   wallFocusId?: string
   followingCount?: number | null
   followersCount?: number | null
+  /** 是否可进入关注/粉丝名单；隐私开启时数量仍展示，但入口不可点击。 */
+  canViewConnectionLists?: boolean
   backgroundLikeSummary: ProfileBackgroundLikeSummary
   initialBackgroundLikeListOpen?: boolean
   remarkEditor?: ReactNode
@@ -107,8 +110,9 @@ export function ProfilePageSurface({
     genderLabel: getGenderDisplay(profile),
     ipRegion: profile.ipRegion,
     createdAt: profile.createdAt,
-    followingCount,
-    followersCount,
+    followingCount: followingCount ?? 0,
+    followersCount: followersCount ?? 0,
+    canViewConnectionLists,
     wallVisibility: profile.wallVisibility,
     publicLiveCount: profile.publicLiveCount,
     equippedBadges: profile.equippedBadges,

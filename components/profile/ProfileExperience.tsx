@@ -40,9 +40,10 @@ export type ProfileExperienceProfile = {
   ipRegion: string | null
   genderLabel?: string | null
   createdAt: Date
-  // null 表示服务端已判定「社交关系不可见」：不渲染数字，也不渲染列表入口。
-  followingCount: number | null
-  followersCount: number | null
+  // 数量对所有访问者始终可见；canViewConnectionLists 仅控制名单入口是否可点击。
+  followingCount: number
+  followersCount: number
+  canViewConnectionLists?: boolean
   wallVisibility: 'PUBLIC' | 'FRIENDS' | 'CLOSED'
   publicLiveCount: number
   equippedBadges?: EquippedBadgeView[]
@@ -145,7 +146,8 @@ export function ProfileExperience({
   const { isSelf, isFriend, isBlocked, hasViewer, friendStatus } = relationship
   // 双向关注：followsViewer = 对方已关注我（用于「回关」按钮态）。
   const admission = formatAdmission(profile.createdAt)
-  const socialVisible = profile.followingCount !== null && profile.followersCount !== null
+  // 隐私开启只关闭「名单」入口；关注/粉丝数字继续展示给所有访问者。
+  const canViewConnectionLists = profile.canViewConnectionLists !== false
   const [tab, setTab] = useState<ProfileTabKey>(initialTab || 'works')
   const [worksTab, setWorksTab] = useState<WorksTabKey>(initialWorksTab)
   const [collectionTab, setCollectionTab] = useState<CollectionTabKey>(initialCollectionTab)
@@ -385,7 +387,7 @@ export function ProfileExperience({
           </div>
 
           <div className="profile-v2-stats">
-            {socialVisible ? (
+            {canViewConnectionLists ? (
               <>
                 <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=following`}>
                   <strong>{profile.followingCount}</strong><span>关注</span>
@@ -396,8 +398,12 @@ export function ProfileExperience({
               </>
             ) : (
               <>
-                <span className="profile-v2-stat profile-v2-stat-private" aria-label="关注数量已隐藏"><strong>—</strong><span>关注</span></span>
-                <span className="profile-v2-stat profile-v2-stat-private" aria-label="粉丝数量已隐藏"><strong>—</strong><span>粉丝</span></span>
+                <span className="profile-v2-stat profile-v2-stat-private" title="该用户已隐藏关注与粉丝名单" aria-label={`关注 ${profile.followingCount}，名单已隐藏`}>
+                  <strong>{profile.followingCount}</strong><span>关注</span>
+                </span>
+                <span className="profile-v2-stat profile-v2-stat-private" title="该用户已隐藏关注与粉丝名单" aria-label={`粉丝 ${profile.followersCount}，名单已隐藏`}>
+                  <strong>{profile.followersCount}</strong><span>粉丝</span>
+                </span>
               </>
             )}
           </div>
@@ -613,6 +619,7 @@ function MoreMenu({ isSelf, hasViewer, uid, onClose, onCompose }: {
         {isSelf ? <Link href="/me/history" onClick={onClose}>最近足迹</Link> : null}
         {isSelf ? <Link href="/profile/stickers" onClick={onClose}>我的表情包</Link> : null}
         {isSelf ? <Link href="/music/live/me" onClick={onClose}>我的现场</Link> : null}
+        {isSelf ? <Link href="/settings/privacy" onClick={onClose}>隐私设置</Link> : null}
         {!isSelf && hasViewer ? <button type="button" onClick={() => { onClose(); onCompose() }}>去留言</button> : null}
         <button type="button" className="is-cancel" onClick={onClose}>取消</button>
       </div>

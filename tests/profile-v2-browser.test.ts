@@ -257,7 +257,7 @@ test('他人主页：无地区/无简介时字段隐藏，头像只预览', asyn
   } finally { await browser.close() }
 })
 
-test('社交可见性：默认显示关注/粉丝且不显示好友数，隐藏后没有数字与列表入口', async () => {
+test('社交可见性：数量始终可见，隐私开启仅关闭名单入口', async () => {
   const browser = await launchChromium()
   try {
     const { page, context } = await open(browser, 390)
@@ -269,14 +269,45 @@ test('社交可见性：默认显示关注/粉丝且不显示好友数，隐藏�
     assert.match(visibleText, /34/, '24 粉丝数可见')
     assert.doesNotMatch(visibleText, /好友/, '25 头部不再显示好友数量')
 
-    await mount(page, { followingCount: null, followersCount: null })
+    await mount(page, { followingCount: 12, followersCount: 34, canViewConnectionLists: false })
     const hiddenText = await page.locator('.profile-v2-stats').innerText()
-    assert.equal(await page.locator('.profile-v2-stat').count(), 2, '26 隐私开启保留两个标签位但不泄露数字')
+    assert.equal(await page.locator('.profile-v2-stat').count(), 2, '26 隐私开启仍保留两个数字位')
     assert.equal(await page.locator('.profile-v2-stats a').count(), 0, '27 隐私开启时不渲染列表入口')
-    assert.equal(await page.locator('.profile-v2-stat-private').count(), 2, '28 两个数字位进入隐藏态')
-    assert.doesNotMatch(hiddenText, /12|34|好友/, `29 隐私开启后 SSR/组件文本不含原数字：${hiddenText}`)
-    assert.match(hiddenText, /关注[\s\S]*粉丝/, '30 标签仍保留便于理解')
+    assert.equal(await page.locator('.profile-v2-stat-private').count(), 2, '28 两个数字位进入不可点击态')
+    assert.match(hiddenText, /12/, '29 隐私开启后关注数量仍然可见')
+    assert.match(hiddenText, /34/, '30 隐私开启后粉丝数量仍然可见')
+    assert.doesNotMatch(hiddenText, /好友/, '31 头部仍然不显示好友数量')
+    const beforeUrl = page.url()
+    await page.locator('.profile-v2-stat-private').first().click()
+    await page.waitForTimeout(150)
+    assert.equal(page.url(), beforeUrl, '32 点击不可点击的数字不会跳转名单')
     await context.close()
+  } finally { await browser.close() }
+})
+
+test('右上角更多菜单：本人显示隐私设置，他人不显示（移动端与桌面端）', async () => {
+  const browser = await launchChromium()
+  try {
+    for (const width of [390, 1280]) {
+      const { page, context } = await open(browser, width)
+      await mount(page, {}, { isSelf: true, isFriend: false, friendStatus: 'NONE' })
+      await page.locator('button[aria-label="更多操作"]').click()
+      const menu = page.locator('.profile-v2-menu')
+      await menu.waitFor({ state: 'visible' })
+      const labels = (await menu.locator('a, button').allTextContents()).map((text) => text.trim())
+      assert.ok(labels.includes('隐私设置'), `${width}px 本人菜单包含隐私设置`)
+      assert.equal(await menu.locator('a[href="/settings/privacy"]').count(), 1, `${width}px 隐私设置指向现有设置页`)
+      assert.ok(labels.indexOf('隐私设置') < labels.indexOf('取消'), `${width}px 隐私设置在取消之前`)
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(120)
+
+      await mount(page, {}, { isSelf: false })
+      await page.locator('button[aria-label="更多操作"]').click()
+      await menu.waitFor({ state: 'visible' })
+      const otherLabels = (await menu.locator('a, button').allTextContents()).map((text) => text.trim())
+      assert.ok(!otherLabels.includes('隐私设置'), `${width}px 他人菜单不显示隐私设置`)
+      await context.close()
+    }
   } finally { await browser.close() }
 })
 
