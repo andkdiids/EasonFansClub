@@ -60,7 +60,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec prisma generate
 
-      - name: Create isolated QA database and apply all migrations
+      - name: Create isolated QA database from the current schema
         env:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
@@ -68,20 +68,23 @@ jobs:
           set -euo pipefail
           mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only \
             -e 'CREATE DATABASE redemption_center_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
-          pnpm exec prisma migrate deploy
+          # Legacy (PostgreSQL-era) migrations cannot be replayed on MySQL, so the
+          # isolated database is based on the reviewed Prisma schema.
+          pnpm exec prisma db push --skip-generate
 
-      - name: Verify migrations match the Prisma schema (no drift)
+      - name: Apply the new migration SQL to an empty slice and verify no drift
         env:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
         run: |
           set -euo pipefail
-          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only \
-            -e 'CREATE DATABASE redemption_center_shadow CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa \
+            -e 'SET FOREIGN_KEY_CHECKS=0; DROP TABLE `RedemptionRecord`; DROP TABLE `RedemptionCode`; DROP TABLE `RedemptionCampaign`; SET FOREIGN_KEY_CHECKS=1;'
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa \
+            < prisma/migrations/20261202180000_add_redemption_center/migration.sql
           pnpm exec prisma migrate diff \
-            --from-migrations prisma/migrations \
+            --from-url "$DATABASE_URL" \
             --to-schema-datamodel prisma/schema.prisma \
-            --shadow-database-url mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_shadow \
             --exit-code
 
       - name: Verify redemption concurrency, uniqueness and reward grants

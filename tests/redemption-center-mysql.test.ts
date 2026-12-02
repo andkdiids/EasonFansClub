@@ -22,6 +22,7 @@ async function createUser(label: string) {
   const user = await prisma.user.create({
     data: {
       username: key,
+      usernameNormalized: key.toLowerCase(),
       passwordHash: 'qa-only',
       nickname: key,
       points: 0,

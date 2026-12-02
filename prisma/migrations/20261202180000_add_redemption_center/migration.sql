@@ -77,4 +77,3 @@ ALTER TABLE `RedemptionRecord` ADD CONSTRAINT `RedemptionRecord_codeId_fkey` FOR
 
 -- AddForeignKey
 ALTER TABLE `RedemptionRecord` ADD CONSTRAINT `RedemptionRecord_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `RedemptionCampaign`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-
