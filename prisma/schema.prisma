@@ -5435,6 +5435,7 @@ model UserPrivacySetting {
   showRatings         Boolean  @default(true)
   showSalon           Boolean  @default(true)
   showFavorites       Boolean  @default(true)
+  hideSocialConnections Boolean @default(false)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
   User                User     @relation(fields: [userId], references: [id], onDelete: Cascade)

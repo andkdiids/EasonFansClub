@@ -1,0 +1,83 @@
+name: Profile social privacy MySQL migration
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/**'
+      - 'app/api/users/[userId]/connections/**'
+      - 'app/api/users/[userId]/relationship/route.ts'
+      - 'app/user/[uid]/connections/page.tsx'
+      - 'app/user/[uid]/page.tsx'
+      - 'components/UserPrivacySettingsForm.tsx'
+      - 'components/ProfilePageSurface.tsx'
+      - 'components/profile/ProfileExperience.tsx'
+      - 'lib/user-privacy.ts'
+      - 'lib/user-privacy-types.ts'
+      - 'tests/profile-social-privacy.test.ts'
+      - 'tests/profile-social-privacy-mysql.test.ts'
+      - '.github/workflows/profile-social-privacy-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-integration:
+    name: Verify social privacy column on isolated MySQL
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: social-privacy-qa-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -psocial-privacy-qa-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install locked dependencies and generate Prisma client
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+
+      - name: Create isolated QA database and apply current schema
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/profile_social_privacy_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only \
+            -e 'CREATE DATABASE profile_social_privacy_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+
+      - name: Verify old and new defaults plus persisted switch states
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/profile_social_privacy_qa
+          SOCIAL_PRIVACY_DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/profile_social_privacy_qa
+        shell: bash
+        run: pnpm exec tsx --test tests/profile-social-privacy-mysql.test.ts

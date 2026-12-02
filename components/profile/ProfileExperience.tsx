@@ -40,9 +40,9 @@ export type ProfileExperienceProfile = {
   ipRegion: string | null
   genderLabel?: string | null
   createdAt: Date
-  followingCount: number
-  followersCount: number
-  mutualCount: number
+  // null 表示服务端已判定「社交关系不可见」：不渲染数字，也不渲染列表入口。
+  followingCount: number | null
+  followersCount: number | null
   wallVisibility: 'PUBLIC' | 'FRIENDS' | 'CLOSED'
   publicLiveCount: number
   equippedBadges?: EquippedBadgeView[]
@@ -145,6 +145,7 @@ export function ProfileExperience({
   const { isSelf, isFriend, isBlocked, hasViewer, friendStatus } = relationship
   // 双向关注：followsViewer = 对方已关注我（用于「回关」按钮态）。
   const admission = formatAdmission(profile.createdAt)
+  const socialVisible = profile.followingCount !== null && profile.followersCount !== null
   const [tab, setTab] = useState<ProfileTabKey>(initialTab || 'works')
   const [worksTab, setWorksTab] = useState<WorksTabKey>(initialWorksTab)
   const [collectionTab, setCollectionTab] = useState<CollectionTabKey>(initialCollectionTab)
@@ -384,15 +385,21 @@ export function ProfileExperience({
           </div>
 
           <div className="profile-v2-stats">
-            <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=following`}>
-              <strong>{profile.followingCount}</strong><span>关注</span>
-            </Link>
-            <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=followers`}>
-              <strong>{profile.followersCount}</strong><span>粉丝</span>
-            </Link>
-            <span className="profile-v2-stat" aria-label="互关好友数">
-              <strong>{profile.mutualCount}</strong><span>好友</span>
-            </span>
+            {socialVisible ? (
+              <>
+                <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=following`}>
+                  <strong>{profile.followingCount}</strong><span>关注</span>
+                </Link>
+                <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=followers`}>
+                  <strong>{profile.followersCount}</strong><span>粉丝</span>
+                </Link>
+              </>
+            ) : (
+              <>
+                <span className="profile-v2-stat profile-v2-stat-private" aria-label="关注数量已隐藏"><strong>—</strong><span>关注</span></span>
+                <span className="profile-v2-stat profile-v2-stat-private" aria-label="粉丝数量已隐藏"><strong>—</strong><span>粉丝</span></span>
+              </>
+            )}
           </div>
 
           {profile.bio.trim() ? <p className="profile-v2-bio">{profile.bio}</p> : null}

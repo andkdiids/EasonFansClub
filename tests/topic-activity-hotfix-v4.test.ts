@@ -371,6 +371,12 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('OpeningMessageQuota'), 'V3 opening message quota model registered')
   comparableBlocks.set('User', comparableBlocks.get('User')!.filter((field) =>
     !field.startsWith('OpeningMessageQuota_OpeningMessageQuota_')))
+  // PROFILE_SOCIAL_VISIBILITY_PRIVACY_V1 additive footprint: one boolean column
+  // on UserPrivacySetting. Default false preserves historical public behaviour.
+  const socialPrivacyField = 'hideSocialConnections Boolean @default(false)'
+  assert.ok(newBlocks.get('UserPrivacySetting')?.includes(socialPrivacyField), 'social privacy field present')
+  comparableBlocks.set('UserPrivacySetting', comparableBlocks.get('UserPrivacySetting')!.filter((field) =>
+    field !== socialPrivacyField))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

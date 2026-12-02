@@ -13,7 +13,8 @@ import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getBadgeProfileSummary, getEquippedBadgesForUser } from '@/lib/badge-service'
 import { getProfileConnectionCounts } from '@/lib/profile-connections'
-import { getProfileVisibility } from '@/lib/user-privacy'
+import { canViewSocialConnections, getProfileVisibility } from '@/lib/user-privacy'
+import { unstable_noStore as noStore } from 'next/cache'
 import { getProfileRecordPreferencesSafe } from '@/lib/profile-record-preferences'
 import { getProfileBackgroundLikeSummary } from '@/lib/profile-background-likes'
 import { profileBackgroundTransformFromFields } from '@/lib/profile-background'
@@ -24,6 +25,8 @@ export const dynamic = 'force-dynamic'
 type PageProps = { params: Promise<{ uid: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }
 
 export default async function PublicUserPage({ params, searchParams }: PageProps) {
+  // 隐私判定后的数据不得被旧缓存复用。
+  noStore()
   const { uid } = await params
   const sp = await searchParams
   const urlModule = typeof sp.module === 'string' ? sp.module : undefined
@@ -126,9 +129,11 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
   const backgroundDesktopTransform = profileBackgroundTransformFromFields(user.Profile, 'desktop')
   const backgroundMobileTransform = profileBackgroundTransformFromFields(user.Profile, 'mobile')
   const bio = publicModerationText(user.Profile.bio || user.bio || '', user.Profile.bioModerationStatus === 'VIOLATION' || user.bioModerationStatus === 'VIOLATION' ? 'VIOLATION' : 'NORMAL')
+  // 服务端先判定社交可见性；隐藏时连计数查询都不执行，避免任何数字进入 SSR payload。
+  const socialVisible = canViewSocialConnections(visibility.settings, visibility.isSelf)
   const [growth, connectionCounts, equippedBadges, badgeSummary, publicLiveCount, recordPreferences, backgroundLikeSummary] = await Promise.all([
     getGrowthSummarySafe(user.experience),
-    getProfileConnectionCounts(user.id),
+    socialVisible ? getProfileConnectionCounts(user.id) : Promise.resolve(null),
     getEquippedBadgesForUser(user.id, viewer?.id),
     visibility.isSelf || visibility.settings.showBadgeHistory ? getBadgeProfileSummary(user.id, viewer?.id) : Promise.resolve(null),
     visibility.isSelf || visibility.settings.showConcertHistory
@@ -184,9 +189,8 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
         friendStatus,
         initialRemark,
       }}
-      followingCount={connectionCounts.following}
-      followersCount={connectionCounts.followers}
-      mutualCount={connectionCounts.mutual}
+      followingCount={connectionCounts?.following ?? null}
+      followersCount={connectionCounts?.followers ?? null}
       initialTab={sp.tab === 'wall' ? 'wall' : sp.tab === 'collection' ? 'collection' : undefined}
       initialModule={initialModule}
       initialPage={urlPage}
