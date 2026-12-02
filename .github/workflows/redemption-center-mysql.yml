@@ -1,0 +1,98 @@
+name: Redemption center MySQL migration
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/**'
+      - 'lib/redemption-center.ts'
+      - 'lib/xlsx-lite.ts'
+      - 'app/api/redemption-codes/**'
+      - 'app/api/admin/redemption-codes/**'
+      - 'tests/redemption-center.test.ts'
+      - 'tests/redemption-center-mysql.test.ts'
+      - '.github/workflows/redemption-center-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-integration:
+    name: Apply redemption migration and concurrency tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: redemption-qa-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -predemption-qa-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install locked dependencies and generate Prisma client
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+
+      - name: Create isolated QA database and apply all migrations
+        env:
+          DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only \
+            -e 'CREATE DATABASE redemption_center_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma migrate deploy
+
+      - name: Verify migrations match the Prisma schema (no drift)
+        env:
+          DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only \
+            -e 'CREATE DATABASE redemption_center_shadow CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma migrate diff \
+            --from-migrations prisma/migrations \
+            --to-schema-datamodel prisma/schema.prisma \
+            --shadow-database-url mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_shadow \
+            --exit-code
+
+      - name: Verify redemption concurrency, uniqueness and reward grants
+        env:
+          DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+          REDEMPTION_QA_DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+        shell: bash
+        run: pnpm exec tsx --test tests/redemption-center-mysql.test.ts
+
+      - name: Verify build-time contract and xlsx export
+        env:
+          DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+        shell: bash
+        run: pnpm exec tsx --test tests/redemption-center.test.ts

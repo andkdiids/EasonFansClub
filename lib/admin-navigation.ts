@@ -86,6 +86,7 @@ export const adminNavigationGroups: readonly AdminNavigationGroup[] = [
     desc: '维护限时物料、库存、兑换订单和现场核销。',
     items: [
       { href: '/admin/material-redemptions', title: '还有什么可以送给你', desc: '创建物料、设置资格条件、处理库存、订单、核销与退款。' },
+      { href: '/admin/redemption-codes', title: '兑换码管理', desc: '创建兑换码活动、批量生成、导出 Excel 并查看兑换记录。' },
     ],
   },
   {

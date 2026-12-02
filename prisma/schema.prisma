@@ -7646,3 +7646,98 @@ model ShunItemGrant {
   @@unique([taskId, userId])
   @@index([taskId, status, userId])
 }
+
+enum RedemptionCampaignStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ENDED
+}
+
+enum RedemptionRewardType {
+  BADGE
+  POINTS
+  BADGE_AND_POINTS
+}
+
+enum RedemptionCodeStatus {
+  UNUSED
+  REDEEMED
+  DISABLED
+}
+
+enum RedemptionGrantStatus {
+  PENDING
+  GRANTED
+  FAILED
+}
+
+/// “还有什么可以送给你”兑换码活动。奖励配置只用于生成新一批兑换码；
+/// 已生成兑换码在 RedemptionCode.rewardSnapshot 中固定奖品快照。
+model RedemptionCampaign {
+  id            String                   @id @default(cuid())
+  name          String                   @db.VarChar(120)
+  description   String?                  @db.VarChar(1000)
+  status        RedemptionCampaignStatus @default(DRAFT)
+  startsAt      DateTime
+  endsAt        DateTime
+  rewardType    RedemptionRewardType
+  badgeId       String?                  @db.VarChar(191)
+  badgeName     String?                  @db.VarChar(120)
+  badgeIconUrl  String?                  @db.VarChar(500)
+  pointsAmount  Int                      @default(0)
+  createdById   String                   @db.VarChar(191)
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  codes         RedemptionCode[]
+  records       RedemptionRecord[]
+
+  @@index([status, startsAt, endsAt])
+  @@index([createdAt])
+}
+
+model RedemptionCode {
+  id               String               @id @default(cuid())
+  campaignId       String
+  campaign         RedemptionCampaign   @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  code             String               @unique @db.VarChar(32)
+  status           RedemptionCodeStatus @default(UNUSED)
+  batchId          String               @db.VarChar(64)
+  remark           String?              @db.VarChar(500)
+  /// 生成时冻结的奖品：{ type, badgeId?, badgeName?, badgeIconUrl?, pointsAmount }
+  rewardSnapshot   Json
+  redeemedByUserId String?              @db.VarChar(191)
+  redeemedAt       DateTime?
+  createdAt        DateTime             @default(now())
+  record           RedemptionRecord?
+
+  @@index([campaignId, status, createdAt])
+  @@index([batchId])
+}
+
+/// 一次成功核销对应一条记录；codeId 全局唯一、campaignId+userId 唯一，
+/// 由数据库唯一索引兜底并发与重复兑换。
+model RedemptionRecord {
+  id                String                 @id @default(cuid())
+  codeId            String                 @unique
+  code              RedemptionCode         @relation(fields: [codeId], references: [id], onDelete: Restrict)
+  campaignId        String
+  campaign          RedemptionCampaign     @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  userId            String                 @db.VarChar(191)
+  idempotencyKey    String                 @unique @db.VarChar(191)
+  status            RedemptionGrantStatus  @default(PENDING)
+  rewardSnapshot    Json
+  badgeGranted      Boolean                @default(false)
+  badgeAlreadyOwned Boolean                @default(false)
+  pointsAmount      Int                    @default(0)
+  pointsBusinessKey String?                @unique @db.VarChar(191)
+  errorMessage      String?                @db.VarChar(500)
+  attempts          Int                    @default(0)
+  completedAt       DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  @@unique([campaignId, userId])
+  @@index([userId, createdAt])
+  @@index([campaignId, status, createdAt])
+}
