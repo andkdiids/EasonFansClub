@@ -1,3 +1,4 @@
+import { sameDirectMessageAttempt, type DirectMessageIdentity } from '@/lib/direct-message-idempotency'
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { toPublicMediaUrl } from '@/lib/media-url'
@@ -115,8 +116,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
 export async function POST(request: Request, { params }: { params: Promise<{ conversationId: string }> }) {
   let senderId = ''
   let idempotencyKey = ''
-  let normalizedContent = ''
   let messageMode: 'NORMAL' | 'FIRST' | null = null
+  let attempt: DirectMessageIdentity | null = null
   try {
     const guard = await requireRequestUser(request)
     if (!guard.user) return guard.response
@@ -132,6 +133,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     const body = await request.json().catch(() => null)
     const stickerId = body?.stickerId ? String(body.stickerId).trim() : ''
     const rawContent = String(body?.content ?? '').trim()
+    attempt = { conversationId, type: stickerId ? 'STICKER' : 'TEXT', content: '', stickerId: stickerId || null }
 
     // 表情消息：仅校验 stickerId 可见性，无需文本内容
     if (stickerId) {
@@ -169,14 +171,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       const permission = await getMessagePermission(user.id, otherUserId)
     if (!permission.allowed) return messageFailure(403, permission.code, permission.message)
     const now = new Date()
-      let message
+      let outcome
       try {
-        message = await withRelationRetry(() => prisma.$transaction(async (tx) => {
+        outcome = await withRelationRetry(() => prisma.$transaction(async (tx) => {
           await lockRelationPair(tx, user.id, otherUserId)
           const replay = await tx.directMessage.findUnique({ where: { senderId_clientMessageId: { senderId: user.id, clientMessageId } }, select: messageSelect })
           if (replay) {
-            if (replay.conversationId !== conversationId || replay.type !== (stickerId ? 'STICKER' : 'TEXT') || (stickerId ? replay.stickerId !== stickerId : replay.content !== normalizedContent)) throw new Error('DUPLICATE_MESSAGE')
-            return replay
+            if (!attempt || !sameDirectMessageAttempt(replay, attempt)) throw new Error('DUPLICATE_MESSAGE')
+            return { message: replay, duplicate: true }
           }
           const permission = await lockedMessagePermission(tx, user.id, otherUserId)
           if (!permission.allowed) throw Object.assign(new Error(permission.code), { relationCode: permission.code })
@@ -200,7 +202,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
             where: { conversationId, userId: user.id },
             data: { lastReadAt: now, isDeleted: false },
           })
-          return created
+          return { message: created, duplicate: false }
         }))
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -208,6 +210,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         }
         throw error
       }
+      const { message, duplicate } = outcome
+      if (duplicate) return NextResponse.json({ success: true, duplicate: true, message: serializeMessage(message, user.id, null) }, { headers: privateHeaders })
       await recordStickerUsage(user.id, stickerId)
       await queueDirectMessagePush(prisma, { userId: otherUserId, messageId: message.id, conversationId })
       emitRealtimeMany([user.id, otherUserId], 'message', { conversationId })
@@ -221,7 +225,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     if (!rawContent) return messageFailure(400, 'INVALID_CONTENT', '消息不能为空')
     if (rawContent.length > 1000) return messageFailure(413, 'INVALID_CONTENT', '消息不能超过1000个字符')
     const content = sanitizeText(rawContent, 1000)
-    normalizedContent = content
+    attempt.content = content
     if (!content) return messageFailure(400, 'INVALID_CONTENT', '消息不能为空')
     if ((await checkBannedWords(content)).blocked) return messageFailure(400, CONTENT_CONTAINS_BANNED_WORD, BANNED_WORD_MESSAGE)
     const clientMessageId = String(body?.clientMessageId || '').trim()
@@ -256,12 +260,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     const permission = await getMessagePermission(user.id, otherUserId)
     if (!permission.allowed) return messageFailure(403, permission.code, permission.message)
     const now = new Date()
-    const message = await withRelationRetry(() => prisma.$transaction(async (tx) => {
+    const outcome = await withRelationRetry(() => prisma.$transaction(async (tx) => {
       await lockRelationPair(tx, user.id, otherUserId)
           const replay = await tx.directMessage.findUnique({ where: { senderId_clientMessageId: { senderId: user.id, clientMessageId } }, select: messageSelect })
           if (replay) {
-            if (replay.conversationId !== conversationId || replay.type !== (stickerId ? 'STICKER' : 'TEXT') || (stickerId ? replay.stickerId !== stickerId : replay.content !== normalizedContent)) throw new Error('DUPLICATE_MESSAGE')
-            return replay
+            if (!attempt || !sameDirectMessageAttempt(replay, attempt)) throw new Error('DUPLICATE_MESSAGE')
+            return { message: replay, duplicate: true }
           }
           const permission = await lockedMessagePermission(tx, user.id, otherUserId)
       if (!permission.allowed) throw Object.assign(new Error(permission.code), { relationCode: permission.code })
@@ -292,8 +296,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         where: { conversationId, userId: user.id },
         data: { lastReadAt: now, isDeleted: false },
       })
-      return created
+      return { message: created, duplicate: false }
     }))
+    const { message, duplicate } = outcome
+    if (duplicate) return NextResponse.json({ success: true, duplicate: true, message: serializeMessage(message, user.id, null) }, { headers: privateHeaders })
     await queueDirectMessagePush(prisma, { userId: otherUserId, messageId: message.id, conversationId })
     emitRealtimeMany([user.id, otherUserId], 'message', { conversationId })
     return NextResponse.json({
@@ -302,6 +308,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       message: serializeMessage(message, user.id, null),
     }, { status: 201, headers: privateHeaders })
   } catch (error) {
+    if (error instanceof Error && error.message === 'DUPLICATE_MESSAGE') return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
     if (error instanceof Error && 'relationCode' in error) return messageFailure(403, String(error.relationCode), '关系已变更，无法发送消息')
     if (error instanceof Error && error.message === 'QUOTA_USED') {
       return messageFailure(403, 'QUOTA_USED', '关注对方并等待回关，即可开始聊天。')
@@ -311,7 +318,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         where: { senderId_clientMessageId: { senderId, clientMessageId: idempotencyKey } },
         select: messageSelect,
       }).catch(() => null)
-      if (duplicate?.content === normalizedContent) {
+      if (duplicate && attempt && sameDirectMessageAttempt(duplicate, attempt)) {
         return NextResponse.json({
           success: true,
           duplicate: true,
