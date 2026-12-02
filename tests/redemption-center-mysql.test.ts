@@ -11,6 +11,7 @@ const prisma = new PrismaClient(QA_URL ? { datasources: { db: { url: QA_URL } } 
 let service: typeof import('../lib/redemption-center')
 let notifications: typeof import('../lib/redemption-notifications')
 let badgeId = ''
+let qaOpsAdminId = ''
 const createdUserIds: string[] = []
 const createdCampaignIds: string[] = []
 
@@ -86,6 +87,8 @@ before(async () => {
     select: { id: true },
   })
   badgeId = badge.id
+  const opsAdmin = await createUser('qa-v12-ops-admin')
+  qaOpsAdminId = opsAdmin.id
 })
 
 after(async () => {
@@ -274,7 +277,7 @@ test('V1.2 情况 A：无兑换码、无兑换记录的活动可物理删除', {
       createdById: 'qa-admin',
     },
   })
-  const result = await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  const result = await service.deleteOrArchiveRedemptionCampaign(qaOpsAdminId, campaign.id)
   assert.equal(result.outcome, 'deleted')
   assert.equal(result.reason, 'NO_ACTIVITY')
   assert.equal(await prisma.redemptionCampaign.count({ where: { id: campaign.id } }), 0)
@@ -286,7 +289,7 @@ test('V1.2 情况 B：只有未兑换码的活动归档，兑换码完整保留�
   const before = await prisma.redemptionCode.findMany({ where: { campaignId: campaign.id } })
   const snapshotsBefore = before.map((code) => JSON.stringify(code.rewardSnapshot)).sort()
 
-  const result = await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  const result = await service.deleteOrArchiveRedemptionCampaign(qaOpsAdminId, campaign.id)
   assert.equal(result.outcome, 'archived')
   assert.equal(result.reason, 'HAS_CODES')
   assert.equal(result.codes, 3)
@@ -310,7 +313,7 @@ test('V1.2 情况 C：有兑换记录的活动归档，历史记录与奖励账�
   const badgeBefore = await prisma.userBadge.count({ where: { userId: user.id, badgeId } })
   const pointsBefore = await prisma.pointLog.count({ where: { userId: user.id } })
 
-  const result = await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  const result = await service.deleteOrArchiveRedemptionCampaign(qaOpsAdminId, campaign.id)
   assert.equal(result.outcome, 'archived')
   assert.equal(result.reason, 'HAS_RECORDS')
   assert.ok(result.records >= 1)
@@ -334,14 +337,14 @@ test('V1.2 情况 C：有兑换记录的活动归档，历史记录与奖励账�
   assert.equal(pointsAfter, pointsBefore)
   await assert.rejects(() => service.redeemCode(user.id, codes[1]), /活动已归档/)
   await assert.rejects(
-    () => service.updateRedemptionCampaign('qa-admin', campaign.id, { name: '尝试恢复', status: 'ACTIVE' }),
+    () => service.updateRedemptionCampaign(qaOpsAdminId, campaign.id, { name: '尝试恢复', status: 'ACTIVE' }),
     /已归档活动不能恢复/,
   )
 })
 
 test('V1.2 归档活动默认不出现在列表，includeArchived 时可查询', { skip }, async () => {
   const { campaign } = await createCampaign(1)
-  await service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id)
+  await service.deleteOrArchiveRedemptionCampaign(qaOpsAdminId, campaign.id)
   const normal = await service.listRedemptionCampaigns()
   assert.equal(normal.some((item) => item.id === campaign.id), false)
   const withArchived = await service.listRedemptionCampaigns({ includeArchived: true })
@@ -351,8 +354,8 @@ test('V1.2 归档活动默认不出现在列表，includeArchived 时可查询',
 test('V1.2 并发删除与生成：归档后生成兑换码被拒绝', { skip }, async () => {
   const { campaign } = await createCampaign(2)
   const [first, second] = await Promise.allSettled([
-    service.deleteOrArchiveRedemptionCampaign('qa-admin', campaign.id),
-    service.generateRedemptionCodes('qa-admin', campaign.id, 5, '并发测试'),
+    service.deleteOrArchiveRedemptionCampaign(qaOpsAdminId, campaign.id),
+    service.generateRedemptionCodes(qaOpsAdminId, campaign.id, 5, '并发测试'),
   ])
   const archived = first.status === 'fulfilled' && first.value.outcome === 'archived'
   const generatedBlocked = second.status === 'rejected'
