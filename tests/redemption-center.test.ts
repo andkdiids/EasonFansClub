@@ -116,6 +116,31 @@ test('后台接口全部使用兑换码管理权限，列表默认脱敏', () =>
   assert.match(read('lib/admin-permission-config.ts'), /redemption_code_manage/)
   assert.match(read('lib/admin-navigation.ts'), /\/admin\/redemption-codes/)
   assert.match(read('app/material-redemptions/redeem/page.tsx'), /redirect\('\/login/)
+  const notificationLib = read('lib/redemption-notifications.ts')
+  assert.match(notificationLib, /redemption-success:/)
+  assert.match(notificationLib, /REDEMPTION_NOTIFICATION_LINK = '\/material-redemptions\/redeem#history'/)
+  assert.match(read('app/material-redemptions/redeem/RedemptionCodeClient.tsx'), /id="history"/)
+  assert.match(read('app/api/admin/redemption-codes/notifications/backfill/route.ts'), /requireAdmin\('redemption_code_manage'\)/)
+})
+
+test('通知内容按实际奖品生成，不出现空字段或 0 挂号费', async () => {
+  const { buildRedemptionNotificationContent } = await import('../lib/redemption-notifications')
+  const badgeOnly = buildRedemptionNotificationContent({ campaignName: 'A', newBadgeNames: ['勋章甲'], pointsAmount: 0 })
+  assert.match(badgeOnly.content, /勋章「勋章甲」/)
+  assert.doesNotMatch(badgeOnly.content, /挂号费/)
+  assert.doesNotMatch(badgeOnly.content, /本次获得：\n\n/)
+
+  const pointsOnly = buildRedemptionNotificationContent({ campaignName: 'B', newBadgeNames: [], pointsAmount: 25 })
+  assert.match(pointsOnly.content, /25 挂号费/)
+  assert.doesNotMatch(pointsOnly.content, /勋章/)
+
+  const combo = buildRedemptionNotificationContent({ campaignName: 'C', newBadgeNames: ['甲', '乙'], pointsAmount: 5 })
+  assert.match(combo.content, /勋章「甲」\n勋章「乙」\n5 挂号费/)
+
+  const owned = buildRedemptionNotificationContent({ campaignName: 'D', newBadgeNames: [], alreadyOwnedBadgeNames: ['甲'], pointsAmount: 0 })
+  assert.match(owned.content, /你已拥有勋章「甲」，本次未重复发放。/)
+  assert.doesNotMatch(owned.content, /本次获得：/)
+  assert.equal(owned.title, '还有什么可以送给你')
 })
 
 type CodeFixture = {
@@ -134,6 +159,8 @@ let updateCount: number
 let grantedInputs: Array<Record<string, unknown>>
 let awardedInputs: Array<Record<string, unknown>>
 let createError: Error | null
+let notificationWrites: Array<Record<string, unknown>> = []
+let notificationError: Error | null = null
 
 const originalLoad = (Module as unknown as { _load: (request: string, parent?: unknown, isMain?: boolean) => unknown })._load
 let service: typeof import('../lib/redemption-center')
@@ -153,6 +180,10 @@ const txFixture = {
   },
   badge: {
     findFirst: async () => badgeExists ? { id: 'badge-1' } : null,
+    findMany: async () => [{ name: '派生勋章' }],
+  },
+  notification: {
+    findUnique: async () => null,
   },
 }
 
@@ -169,6 +200,8 @@ function resetFixtures(now = Date.now()) {
   grantedInputs = []
   awardedInputs = []
   createError = null
+  notificationWrites = []
+  notificationError = null
   codeFixture = {
     id: 'code-1',
     code: 'ECFC-ABCD2345',
@@ -201,7 +234,7 @@ before(async () => {
         BadgeServiceError: FakeBadgeServiceError,
         grantBadgeWithTransaction: async (_tx: unknown, input: Record<string, unknown>) => {
           grantedInputs.push(input)
-          return { created: true, recordId: 'ub-1', userId: 'user-1', badgeId: 'badge-1', badgeName: '测试勋章' }
+          return { created: true, recordId: 'ub-1', userId: 'user-1', badgeId: 'badge-1', badgeName: '测试勋章', derivedGrants: [{ badgeId: 'badge-2', recordId: 'ub-2' }] }
         },
       }
     }
@@ -214,6 +247,17 @@ before(async () => {
       }
     }
     if (request === '@/lib/admin-audit') return { createAdminActionAudit: async () => ({ id: 'audit-1' }) }
+    if (request === '@/lib/notification-write') {
+      const recordNotification = async (_db: unknown, args: Record<string, unknown>) => {
+        if (notificationError) throw notificationError
+        notificationWrites.push(args)
+        return { id: 'notification-1' }
+      }
+      return {
+        createNotificationWithDb: recordNotification,
+        upsertNotificationWithDb: recordNotification,
+      }
+    }
     return originalLoad.call(this, request, parent, isMain)
   }
   try {
@@ -235,6 +279,36 @@ test('兑换事务：勋章与挂号费同时发放后记录才成功', async ()
   assert.equal(awardedInputs[0].businessKey, 'redemption:record-1')
   assert.equal(awardedInputs[0].action, 'USER_REWARD')
   assert.deepEqual(result.messages, ['已发放勋章「测试勋章」', '已发放挂号费 10'])
+  assert.equal(notificationWrites.length, 1)
+  const write = notificationWrites[0] as { data: Record<string, unknown> }
+  assert.equal(write.data.key, 'redemption-success:record-1')
+  assert.equal(write.data.recipientId, 'user-1')
+  assert.equal(write.data.type, 'SYSTEM')
+  assert.equal(write.data.title, '还有什么可以送给你')
+  assert.equal(write.data.link, '/material-redemptions/redeem#history')
+  assert.equal(write.data.isRead, false)
+  const content = String(write.data.content)
+  assert.match(content, /恭喜你成功兑换「测试活动」！/)
+  assert.match(content, /本次获得：\n勋章「测试勋章」\n勋章「派生勋章」\n10 挂号费/)
+  assert.doesNotMatch(content, /(^|\D)0 挂号费|null|undefined/)
+})
+
+test('已拥有勋章不描述为新获得；通知写入失败时整笔兑换回滚', async () => {
+  // 直接校验内容构建器的已拥有分支（勋章不写成新获得）。
+  const { buildRedemptionNotificationContent } = await import('../lib/redemption-notifications')
+  const content = buildRedemptionNotificationContent({
+    campaignName: '测试活动',
+    newBadgeNames: [],
+    alreadyOwnedBadgeNames: ['测试勋章'],
+    pointsAmount: 0,
+  }).content
+  assert.match(content, /你已拥有勋章「测试勋章」，本次未重复发放。/)
+  assert.doesNotMatch(content, /本次获得：/)
+  assert.doesNotMatch(content, /0 挂号费/)
+
+  notificationError = new Error('notification write failed')
+  await assert.rejects(() => service.redeemCode('user-1', 'ECFC-ABCD2345'), /notification write failed/)
+  assert.equal(notificationWrites.length, 0)
 })
 
 test('兑换失败分类：已使用、已参与、暂停、未开始、结束、奖品不可用、格式错误', async () => {
@@ -268,6 +342,7 @@ test('兑换失败分类：已使用、已参与、暂停、未开始、结束�
   resetFixtures()
   badgeExists = false
   await assert.rejects(() => service.redeemCode('user-1', 'ECFC-ABCD2345'), /奖品暂不可领取/)
+  assert.equal(notificationWrites.length, 0, '发奖失败不得写入成功通知')
 
   resetFixtures()
   await assert.rejects(() => service.redeemCode('user-1', 'NOT-A-CODE'), /兑换码格式不正确/)

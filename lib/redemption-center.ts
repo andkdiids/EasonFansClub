@@ -5,6 +5,8 @@ import { BadgeServiceError, grantBadgeWithTransaction } from '@/lib/badge-servic
 import { prisma } from '@/lib/prisma'
 import { awardRegistrationFee } from '@/lib/registration-fee'
 import { buildXlsx } from '@/lib/xlsx-lite'
+import { describeReward, parseRewardSnapshot, type RedemptionRewardSnapshot } from '@/lib/redemption-reward'
+import { notifyRedemptionSuccess } from '@/lib/redemption-notifications'
 
 export const REDEMPTION_CODE_PREFIX = 'ECFC-'
 /** 排除 O/0/I/1 等易混淆字符。 */
@@ -62,35 +64,8 @@ export class RedemptionCenterError extends Error {
   }
 }
 
-export type RedemptionRewardSnapshot = {
-  type: RedemptionRewardType
-  badgeId: string | null
-  badgeName: string | null
-  badgeIconUrl: string | null
-  pointsAmount: number
-}
-
-export function parseRewardSnapshot(value: Prisma.JsonValue | null | undefined): RedemptionRewardSnapshot | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const record = value as Record<string, unknown>
-  const type = record.type
-  if (type !== 'BADGE' && type !== 'POINTS' && type !== 'BADGE_AND_POINTS') return null
-  const pointsAmount = Number(record.pointsAmount)
-  return {
-    type,
-    badgeId: typeof record.badgeId === 'string' ? record.badgeId : null,
-    badgeName: typeof record.badgeName === 'string' ? record.badgeName : null,
-    badgeIconUrl: typeof record.badgeIconUrl === 'string' ? record.badgeIconUrl : null,
-    pointsAmount: Number.isFinite(pointsAmount) && pointsAmount > 0 ? Math.trunc(pointsAmount) : 0,
-  }
-}
-
-export function describeReward(snapshot: RedemptionRewardSnapshot) {
-  const parts: string[] = []
-  if (snapshot.type !== 'POINTS' && snapshot.badgeName) parts.push(`勋章「${snapshot.badgeName}」`)
-  if (snapshot.type !== 'BADGE' && snapshot.pointsAmount > 0) parts.push(`${snapshot.pointsAmount} 挂号费`)
-  return parts.join(' + ') || '奖品'
-}
+export type { RedemptionRewardSnapshot } from '@/lib/redemption-reward'
+export { describeReward, parseRewardSnapshot } from '@/lib/redemption-reward'
 
 type CampaignInput = {
   name?: unknown
@@ -506,6 +481,8 @@ export async function redeemCode(userId: string, rawCode: string) {
 
         let badgeGranted = false
         let badgeAlreadyOwned = false
+        const newBadgeNames: string[] = []
+        const alreadyOwnedBadgeNames: string[] = []
         if (snapshot.type !== 'POINTS' && snapshot.badgeId) {
           try {
             const grant = await grantBadgeWithTransaction(tx, {
@@ -522,6 +499,15 @@ export async function redeemCode(userId: string, rawCode: string) {
             }
             badgeGranted = true
             badgeAlreadyOwned = Boolean(grant.alreadyOwned)
+            if (snapshot.badgeName) {
+              if (badgeAlreadyOwned) alreadyOwnedBadgeNames.push(snapshot.badgeName)
+              else newBadgeNames.push(snapshot.badgeName)
+            }
+            const derivedIds = (grant.derivedGrants || []).map((item) => item.badgeId)
+            if (derivedIds.length) {
+              const derivedBadges = await tx.badge.findMany({ where: { id: { in: derivedIds } }, select: { name: true } })
+              for (const badge of derivedBadges) newBadgeNames.push(badge.name)
+            }
           } catch (error) {
             if (error instanceof RedemptionCenterError) throw error
             if (error instanceof BadgeServiceError) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
@@ -554,6 +540,15 @@ export async function redeemCode(userId: string, rawCode: string) {
             pointsBusinessKey,
             completedAt: now,
           },
+        })
+
+        await notifyRedemptionSuccess(tx, {
+          recordId: redemption.id,
+          userId,
+          campaignName: record.campaign.name,
+          newBadgeNames,
+          alreadyOwnedBadgeNames,
+          pointsAmount: pointsAwarded,
         })
 
         const messages: string[] = []

@@ -185,7 +185,7 @@ export function RedemptionCodeClient() {
         </section>
       ) : null}
 
-      <section className="border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
+      <section id="history" className="scroll-mt-24 border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-black text-[var(--foreground)]">兑换记录</h2>
           <button type="button" onClick={() => { setHistoryLoading(true); void loadHistory() }} className="text-xs font-black text-[var(--primary)]">刷新</button>
