@@ -9,6 +9,7 @@ if (QA_URL) process.env.DATABASE_URL = QA_URL
 
 const prisma = new PrismaClient(QA_URL ? { datasources: { db: { url: QA_URL } } } : undefined)
 let service: typeof import('../lib/redemption-center')
+let notifications: typeof import('../lib/redemption-notifications')
 let badgeId = ''
 const createdUserIds: string[] = []
 const createdCampaignIds: string[] = []
@@ -74,6 +75,7 @@ async function createCampaign(codeCount: number) {
 before(async () => {
   if (skip) return
   service = await import('../lib/redemption-center')
+  notifications = await import('../lib/redemption-notifications')
   const badge = await prisma.badge.create({
     data: {
       name: `QA 兑换勋章 ${suffix()}`,
@@ -121,6 +123,15 @@ test('同一兑换码并发：仅一个用户成功，账务与勋章只发放�
   assert.equal(codeRow.status, 'REDEEMED')
   assert.equal(records, 1)
   assert.equal(logs, 1)
+  const noticeCount = await prisma.notification.count({
+    where: { recipientId: { in: [userA.id, userB.id] }, key: { startsWith: 'redemption-success:' } },
+  })
+  assert.equal(noticeCount, 1)
+  const notice = await prisma.notification.findFirstOrThrow({
+    where: { recipientId: { in: [userA.id, userB.id] }, key: { startsWith: 'redemption-success:' } },
+  })
+  assert.equal(notice.isRead, false)
+  assert.equal(notice.link, '/material-redemptions/redeem#history')
 })
 
 test('同一用户不同兑换码并发：仅一次成功，唯一键保护生效', { skip }, async () => {
@@ -142,6 +153,8 @@ test('同一用户不同兑换码并发：仅一次成功，唯一键保护生�
   assert.equal(logs, 1)
   const badges = await prisma.userBadge.count({ where: { userId: user.id, badgeId } })
   assert.ok(badges <= 1)
+  const notices = await prisma.notification.count({ where: { recipientId: user.id, key: { startsWith: 'redemption-success:' } } })
+  assert.equal(notices, 1)
 })
 
 test('不同用户不同兑换码：均成功并各自获得奖品', { skip }, async () => {
@@ -161,6 +174,13 @@ test('不同用户不同兑换码：均成功并各自获得奖品', { skip }, a
   assert.ok(pointRows.every((row) => Boolean(row.businessKey?.startsWith('redemption:'))))
   const refreshed = await prisma.user.findMany({ where: { id: { in: [userA.id, userB.id] } }, select: { points: true } })
   assert.deepEqual(refreshed.map((row) => row.points).sort((a, b) => a - b), [10, 10])
+  const notices = await prisma.notification.findMany({
+    where: { recipientId: { in: [userA.id, userB.id] }, key: { startsWith: 'redemption-success:' } },
+    select: { recipientId: true, key: true, content: true, isRead: true },
+  })
+  assert.equal(notices.length, 2)
+  assert.equal(new Set(notices.map((item) => item.key)).size, 2)
+  assert.ok(notices.every((item) => item.isRead === false && item.content?.includes('恭喜你成功兑换')))
 })
 
 test('批量生成：安全随机、批次审计、奖品快照不随活动编辑变化', { skip }, async () => {
@@ -195,4 +215,49 @@ test('批量生成：安全随机、批次审计、奖品快照不随活动编�
   const newCode = await prisma.redemptionCode.findFirstOrThrow({ where: { campaignId: campaign.id, batchId: second.batchId } })
   assert.equal((oldCode.rewardSnapshot as { pointsAmount?: number }).pointsAmount, 10)
   assert.equal((newCode.rewardSnapshot as { pointsAmount?: number }).pointsAmount, 99)
+})
+
+
+test('历史补发：dry-run 不写入，apply 幂等且不重复发奖', { skip }, async () => {
+  const admin = await createUser('qa-backfill-admin')
+  const { campaign, codes } = await createCampaign(1)
+  const user = await createUser('qa-backfill')
+  const redeemed = await service.redeemCode(user.id, codes[0])
+  const key = notifications.redemptionNotificationKey(redeemed.record.id)
+  await prisma.notification.deleteMany({ where: { recipientId: user.id, key } })
+
+  const [recordBefore, codeBefore, badgeBefore, pointsBefore] = await Promise.all([
+    prisma.redemptionRecord.findUniqueOrThrow({ where: { id: redeemed.record.id } }),
+    prisma.redemptionCode.findUniqueOrThrow({ where: { code: codes[0] } }),
+    prisma.userBadge.count({ where: { userId: user.id, badgeId } }),
+    prisma.pointLog.count({ where: { userId: user.id } }),
+  ])
+
+  const dry = await notifications.backfillRedemptionNotifications({ apply: false, operatorId: admin.id })
+  assert.equal(dry.applied, false)
+  assert.ok(dry.pending >= 1)
+  assert.equal(dry.sent, 0)
+  assert.equal(await prisma.notification.count({ where: { recipientId: user.id, key } }), 0)
+
+  const first = await notifications.backfillRedemptionNotifications({ apply: true, operatorId: admin.id })
+  assert.ok(first.sent >= 1)
+  const second = await notifications.backfillRedemptionNotifications({ apply: true, operatorId: admin.id })
+  assert.equal(second.sent, 0)
+
+  const [notices, recordAfter, codeAfter, badgeAfter, pointsAfter] = await Promise.all([
+    prisma.notification.findMany({ where: { recipientId: user.id, key } }),
+    prisma.redemptionRecord.findUniqueOrThrow({ where: { id: redeemed.record.id } }),
+    prisma.redemptionCode.findUniqueOrThrow({ where: { code: codes[0] } }),
+    prisma.userBadge.count({ where: { userId: user.id, badgeId } }),
+    prisma.pointLog.count({ where: { userId: user.id } }),
+  ])
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0].isRead, false)
+  assert.match(notices[0].content || '', new RegExp(`恭喜你成功兑换「${campaign.name}」`))
+  assert.equal(recordAfter.completedAt?.toISOString(), recordBefore.completedAt?.toISOString())
+  assert.equal(recordAfter.updatedAt.toISOString(), recordBefore.updatedAt.toISOString())
+  assert.equal(codeAfter.redeemedAt?.toISOString(), codeBefore.redeemedAt?.toISOString())
+  assert.equal(codeAfter.status, 'REDEEMED')
+  assert.equal(badgeAfter, badgeBefore)
+  assert.equal(pointsAfter, pointsBefore)
 })
