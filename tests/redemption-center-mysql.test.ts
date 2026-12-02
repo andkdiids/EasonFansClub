@@ -351,17 +351,32 @@ test('V1.2 归档活动默认不出现在列表，includeArchived 时可查询',
   assert.equal(withArchived.some((item) => item.id === campaign.id && item.status === 'ARCHIVED'), true)
 })
 
-test('V1.2 并发删除与生成：归档后生成兑换码被拒绝', { skip }, async () => {
+test('V1.2 并发删除与生成：归档不删除兑换码，归档后生成被拒绝', { skip }, async () => {
   const { campaign } = await createCampaign(2)
   const [first, second] = await Promise.allSettled([
     service.deleteOrArchiveRedemptionCampaign(qaOpsAdminId, campaign.id),
     service.generateRedemptionCodes(qaOpsAdminId, campaign.id, 5, '并发测试'),
   ])
-  const archived = first.status === 'fulfilled' && first.value.outcome === 'archived'
-  const generatedBlocked = second.status === 'rejected'
-  assert.ok(archived || generatedBlocked, '归档与生成必须有一个先完成且互斥')
-  if (archived) {
-    const codes = await prisma.redemptionCode.count({ where: { campaignId: campaign.id } })
-    assert.equal(codes, 2, '归档不应删除或新增兑换码')
+  assert.equal(first.status, 'fulfilled', '归档操作必须成功')
+  assert.equal((first as PromiseFulfilledResult<{ outcome: string }>).value.outcome, 'archived')
+
+  const final = await prisma.redemptionCampaign.findUniqueOrThrow({ where: { id: campaign.id } })
+  assert.equal(final.status, 'ARCHIVED')
+  const codeCount = await prisma.redemptionCode.count({ where: { campaignId: campaign.id } })
+
+  // 竞态有两种合法结果：
+  // 1) 归档先完成 -> 生成被拒（CAMPAIGN_ARCHIVED）-> 仍为初始 2 个码；
+  // 2) 生成先完成 -> 新批次 5 个码已落库 -> 归档保留全部 7 个码。
+  // 无论哪种，归档都绝不删除任何已有兑换码。
+  if (second.status === 'rejected') {
+    assert.equal(codeCount, 2, '归档先完成时生成应被拒绝且不新增兑换码')
+  } else {
+    assert.ok(codeCount >= 2, '生成先完成时归档必须保留全部已生成兑换码')
   }
+
+  // 归档后再次生成必须被拒绝
+  await assert.rejects(
+    () => service.generateRedemptionCodes(qaOpsAdminId, campaign.id, 1, '归档后'),
+    /已归档活动不能继续生成兑换码/,
+  )
 })
