@@ -312,6 +312,17 @@ export async function getPublicSocialPostComments(options: {
   }
 }
 
+/** Bounded lookup for an existing notification anchor, including off-page replies. */
+export async function getSocialCommentFocus(postId: string, commentId: string, viewerId: string): Promise<SocialCommentView | null> {
+  if (!/^[a-zA-Z0-9_-]{1,191}$/.test(commentId)) return null
+  const target = await prisma.socialPostComment.findFirst({ where: { id: commentId, postId, deletedAt: null }, include: { author: { select: commentAuthorSelect } } })
+  if (!target) return null
+  const root = target.parentId ? await prisma.socialPostComment.findFirst({ where: { id: target.parentId, postId, parentId: null, deletedAt: null }, include: { author: { select: commentAuthorSelect } } }) : target
+  if (!root) return null
+  const serialize = (row: typeof target) => ({ id: row.id, content: row.content, createdAt: row.createdAt.toISOString(), author: publicCommentAuthor(row.author), canDelete: row.authorId === viewerId })
+  return { ...serialize(root), replies: target.parentId ? [serialize(target)] : [], replyCount: await prisma.socialPostComment.count({ where: { postId, parentId: root.id, deletedAt: null } }), repliesNextCursor: null }
+}
+
 export async function getPublicSocialPostDetail(id: string, viewerId?: string | null): Promise<SocialPostDetailView | null> {
   const row = await prisma.socialPost.findFirst({ where: { id, status: 'READY' }, select: publicPostSelect })
   if (!row) return null

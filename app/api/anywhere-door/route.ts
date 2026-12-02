@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
+
 import { canAccessAnywhereDoor } from '@/lib/anywhere-door/access'
 import { getPublicSocialPostFeed, decodeSocialCursor } from '@/lib/social-posts'
-import { enforceApiRateLimit, unauthenticatedResponse } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
-  const user = await getCurrentUser()
-  if (!user) return unauthenticatedResponse()
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
+  const user = guard.user
   if (!(await canAccessAnywhereDoor(user))) return NextResponse.json({ ok: false, code: 'FEATURE_DISABLED', message: '随意门当前未开放' }, { status: 404 })
   const limited = await enforceApiRateLimit(request, user.id, {
     endpoint: '/api/anywhere-door:GET',
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
   const limit = Number(url.searchParams.get('limit') || 20)
   try {
     const feed = await getPublicSocialPostFeed({ cursor, limit, viewerId: user.id })
-    return NextResponse.json(feed, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } })
+    return NextResponse.json(feed, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
   } catch (error) {
     console.error('[anywhere-door.feed]', { errorName: error instanceof Error ? error.name : 'unknown' })
     return NextResponse.json({ ok: false, message: '随意门内容暂时无法加载' }, { status: 503 })

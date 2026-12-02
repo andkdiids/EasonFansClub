@@ -158,6 +158,10 @@ function isImmutablePublicPath(pathname: string) {
 
 function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (!/^Bearer\s+/i.test(request.headers.get('authorization') || '')) return false
+  const socialId = '[a-zA-Z0-9_-]{1,191}'
+  if (request.method === 'GET' && new RegExp(`^/api/anywhere-door(?:/${socialId}(?:/comments)?)?$`).test(pathname)) return true
+  if (request.method === 'POST' && new RegExp(`^/api/anywhere-door/${socialId}/(?:like|comments)$`).test(pathname)) return true
+  if (request.method === 'DELETE' && new RegExp(`^/api/anywhere-door/comments/${socialId}$`).test(pathname)) return true
   if (['GET', 'POST', 'PATCH', 'DELETE'].includes(request.method) &&
     /^\/api\/clinic(?:\/(?:records|me|reports|daily-report|[a-z0-9]{1,40}(?:\/(?:aspirin|consultations))?|consultations\/[a-z0-9]{1,40}(?:\/(?:aspirin|mouthpiece))?))?$/.test(pathname)) return true
   if (pathname === '/api/media/live-photo' && ['GET', 'POST'].includes(request.method)) return true
