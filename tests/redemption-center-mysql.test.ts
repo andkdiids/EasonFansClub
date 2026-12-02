@@ -180,7 +180,7 @@ test('不同用户不同兑换码：均成功并各自获得奖品', { skip }, a
   })
   assert.equal(notices.length, 2)
   assert.equal(new Set(notices.map((item) => item.key)).size, 2)
-  assert.ok(notices.every((item) => item.isRead === false && item.content?.includes('测试')))
+  assert.ok(notices.every((item) => item.isRead === false && item.content?.includes('恭喜你成功兑换')))
 })
 
 test('批量生成：安全随机、批次审计、奖品快照不随活动编辑变化', { skip }, async () => {
