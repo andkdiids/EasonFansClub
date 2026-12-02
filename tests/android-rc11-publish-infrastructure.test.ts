@@ -1447,6 +1447,14 @@ test('Beta29 metadata publication is pin-driven, keeps code41 CAS, and verifies 
   assert.match(script, /BETA29_ARTIFACT_PIN_NOT_READY/)
 })
 
+test('internal-beta publisher isolates its cache from interactive-user package ACLs', () => {
+  const stage = parse(read('.github/workflows/publish-android-rc11.yml')) as { jobs: Record<string, { steps: Array<{ run?: string }> }> }
+  const installs = stage.jobs.internal_beta.steps.filter(step => step.run?.includes('pnpm install'))
+  assert.equal(installs.length, 1)
+  assert.match(installs[0].run || '', /--prod --frozen-lockfile --ignore-scripts/)
+  assert.ok(installs[0].run?.includes('--store-dir "$env:RUNNER_TEMP/internal-beta-pnpm-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"'))
+})
+
 test('internal-beta publishing reads the UTF-8 release pin explicitly', () => {
   const workflow = read('.github/workflows/publish-android-rc11.yml')
   assert.match(workflow, /Get-Content -LiteralPath scripts\/android-internal-beta\.json -Raw -Encoding UTF8 \| ConvertFrom-Json/)
