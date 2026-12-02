@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
+import { PrescriptionArtwork } from '@/components/games/PrescriptionArtwork'
 import { SavePrescriptionButton } from '@/components/games/SavePrescriptionButton'
-import { PrescriptionUserBadge } from '@/components/games/PrescriptionUserBadge'
 import { PrescriptionHistoryPagination } from '@/components/games/PrescriptionHistoryPagination'
 import { PrescriptionHistorySearch } from '@/components/games/PrescriptionHistorySearch'
 import { getEntertainmentDailyDrawHistory } from '@/lib/entertainment'
@@ -51,29 +51,13 @@ export default async function PrescriptionHistoryPage({ searchParams }: Readonly
         {result.records.length ? (
           <div className="mt-4 space-y-3">
             {result.records.map((record) => (
-              <article key={record.id} id={`prescription-${record.id}`} className="prescription-card">
-                <header>
-                  <p>私家E院 · 历史处方</p>
-                  <PrescriptionUserBadge user={record.user} />
-                </header>
-                <div className="prescription-points">
-                  <span>获得奖励</span>
-                  <strong>{record.rewarded ? `+${record.points} 挂号费` : '未获得奖励'}</strong>
-                  <small>{record.rewardFromLedger ? '奖励来自当日挂号费流水' : '奖励来自处方记录快照'}</small>
-                </div>
-                <div className="prescription-lyric">
-                  <span>当日歌词处方</span>
-                  {record.lyric ? (
-                    <>
-                      <blockquote>「{record.lyric.text}」</blockquote>
-                      <cite>——《{record.lyric.songTitle}》</cite>
-                    </>
-                  ) : (
-                    <p>当天没有歌词处方内容。</p>
-                  )}
-                </div>
-                <footer>
-                  <span>处方编号：{record.prescriptionCode} · 开具时间：{record.issuedAtBeijing}</span>
+              <article key={record.id} id={`prescription-${record.id}`} className="prescription-history-item">
+                <PrescriptionArtwork data={record} />
+                <footer className="prescription-history-meta">
+                  <div>
+                    <strong>{record.rewarded ? `+${record.points} 挂号费` : '未获得奖励'}</strong>
+                    <small>{record.issuedAtBeijing} · {record.rewardFromLedger ? '奖励来自当日挂号费流水' : '奖励来自处方记录快照'}</small>
+                  </div>
                   <SavePrescriptionButton data={record} />
                 </footer>
               </article>
