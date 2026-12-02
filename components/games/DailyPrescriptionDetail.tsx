@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { PrescriptionArtwork } from './PrescriptionArtwork'
 import { SavePrescriptionButton } from './SavePrescriptionButton'
-import { PrescriptionUserBadge } from './PrescriptionUserBadge'
 import type { DailyPrescriptionUser } from '@/lib/daily-prescription-types'
 
 type DrawResult = {
@@ -103,12 +102,6 @@ export function DailyPrescriptionDetail() {
         </button>
       ) : (
         <article className="prescription-issued">
-          <header className="daily-prescription-card-header">
-            <div>
-              <h3>每日处方</h3>
-            </div>
-            <PrescriptionUserBadge user={status.draw.user} />
-          </header>
           <PrescriptionArtwork data={status.draw} className="prescription-issued-artwork" />
           <div className="prescription-issued-summary">
             <p>今日获得 <strong>+{status.draw.points} 挂号费</strong> · 累计 {status.draw.totalPoints}</p>
