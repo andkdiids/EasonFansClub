@@ -1,3 +1,4 @@
+import { createV3Friendship, createManyV3Friendships, deleteV3Friendship } from './fixtures/relation-v3'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -71,7 +72,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     await setShunEnabled(sender.id, true)
     for (const friend of [receiver, blocked]) {
       const [userAId, userBId] = [sender.id, friend.id].sort()
-      await prisma.friendship.create({ data: { userAId, userBId } })
+      await createV3Friendship(prisma, { data: { userAId, userBId } })
     }
     await prisma.block.create({ data: { blockerId: blocked.id, blockedId: sender.id } })
 
@@ -94,7 +95,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       const [userAId, userBId] = [retrySender.id, friendId].sort()
       return { userAId, userBId }
     }
-    await prisma.friendship.create({ data: link(retryFriend.id) })
+    await createV3Friendship(prisma, { data: link(retryFriend.id) })
     await shunTransaction(async (tx) => {
       await lockShunItemUsers(tx, [retrySender.id])
       for (const requestKey of ['gift-failure-one', 'gift-failure-two']) await postShunItemMovement(tx, {
@@ -118,7 +119,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemInventory.findUniqueOrThrow({
       where: { userId_code: { userId: retrySender.id, code: 'FRIEND_GIFT' } },
     }).then(({ available }) => available), 2)
-    await prisma.friendship.create({ data: link(alternate.id) })
+    await createV3Friendship(prisma, { data: link(alternate.id) })
 
     const midnight = new Date(day + 'T00:00:00+08:00')
     const beforeMidnight = new Date(midnight.getTime() + 86_399_000)
@@ -136,7 +137,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemDaily.findUniqueOrThrow({
       where: { userId_day: { userId: retryFriend.id, day: shunDay(afterMidnight) } },
     }).then(({ giftsReceived }) => giftsReceived), 1)
-    await prisma.friendship.delete({ where: { userAId_userBId: link(retryFriend.id) } })
+    await deleteV3Friendship(prisma, { where: { userAId_userBId: link(retryFriend.id) } })
     for (let attempt = 0; attempt < 2; attempt++) {
       await assert.rejects(sendShunItemGift(retrySender.id, retryIds[1], () => afterMidnight), { code: 'NO_GIFT_FRIEND' })
     }
@@ -287,7 +288,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     await prisma.block.create({ data: { blockerId: sender.id, blockedId: unrelated.id } })
     const target = await fixture(60)
     const [userAId, userBId] = [sender.id, target.id].sort()
-    await prisma.friendship.create({ data: { userAId, userBId } })
+    await createV3Friendship(prisma, { data: { userAId, userBId } })
     await shunTransaction(async (tx) => {
       await lockShunItemUsers(tx, [sender.id, target.id])
       for (const code of ['DOUBLE_AMOUNT', 'EXTRA_SUSPECT', 'TARGET_FRIEND'] as const) {
@@ -379,17 +380,17 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
 
     const chosen = await fixture(30)
     const [left, right] = [sender.id, chosen.id].sort()
-    await prisma.friendship.create({ data: { userAId: left, userBId: right } })
-    await prisma.friendship.delete({ where: { userAId_userBId: { userAId: left, userBId: right } } })
+    await createV3Friendship(prisma, { data: { userAId: left, userBId: right } })
+    await deleteV3Friendship(prisma, { where: { userAId_userBId: { userAId: left, userBId: right } } })
     await assert.rejects(shunAttempt(sender.id, randomUUID(), undefined, chosen.id), { code: 'FRIEND_UNAVAILABLE' })
-    await prisma.friendship.create({ data: { userAId: left, userBId: right } })
+    await createV3Friendship(prisma, { data: { userAId: left, userBId: right } })
     const directed = await shunAttempt(sender.id, randomUUID(), undefined, chosen.id)
     assert.equal(directed.person?.uid, chosen.uid)
     assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: directed.id, code: 'TARGET_FRIEND' } }), 1)
 
     const [drainedActor, compensatedVictim] = await Promise.all([fixture(), fixture(40)])
     const [pairA, pairB] = [drainedActor.id, compensatedVictim.id].sort()
-    await prisma.friendship.create({ data: { userAId: pairA, userBId: pairB } })
+    await createV3Friendship(prisma, { data: { userAId: pairA, userBId: pairB } })
     await shunTransaction(async (tx) => {
       await lockShunItemUsers(tx, [drainedActor.id, compensatedVictim.id])
       for (const [userId, code] of [[drainedActor.id, 'TARGET_FRIEND'], [compensatedVictim.id, 'RETRY_CAPTURE']] as const) {
@@ -432,7 +433,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     }
     assert.equal((await shunStatus(cappedVictim.id)).received, 4)
     const contenders = await Promise.all(Array.from({ length: 5 }, () => fixture()))
-    await prisma.friendship.createMany({ data: contenders.map(({ id }) => {
+    await createManyV3Friendships(prisma, { data: contenders.map(({ id }) => {
       const [userAId, userBId] = [id, cappedVictim.id].sort()
       return { userAId, userBId }
     }) })
@@ -544,7 +545,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       const codes = SHUN_ATTACK_CODES.filter((_, index) => Boolean(mask & (1 << index)))
       const [actor, victim] = await Promise.all([fixture(), fixture(42)])
       const [userAId, userBId] = [actor.id, victim.id].sort()
-      await prisma.friendship.create({ data: { userAId, userBId } })
+      await createV3Friendship(prisma, { data: { userAId, userBId } })
       const others = await prisma.user.findMany({ where: { points: { gt: 0 }, id: { not: victim.id } }, select: { id: true } })
       if (others.length) await prisma.block.createMany({ data: others.map(({ id }) => ({ blockerId: actor.id, blockedId: id })) })
       const friendId = codes.includes('TARGET_FRIEND') ? victim.id : undefined

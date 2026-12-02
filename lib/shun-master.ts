@@ -1311,10 +1311,17 @@ export async function sendShunItemGift(senderId: string, requestId: string, cloc
         throw new ShunError('DISABLED', '天使的礼物暂不可使用。')
       }
       const links = await tx.$queryRaw<Array<{ userAId: string; userBId: string }>>`
-        SELECT userAId, userBId FROM Friendship WHERE userAId = ${senderId} OR userBId = ${senderId} FOR UPDATE`
+        SELECT f.followerId AS userAId, f.followedId AS userBId FROM FriendFollow f
+        JOIN FriendFollow r ON r.followerId = f.followedId AND r.followedId = f.followerId
+        WHERE f.followerId = ${senderId}`
       const friends = [...new Set(links.map(({ userAId, userBId }) => userAId === senderId ? userBId : userAId))]
         .filter((id) => id !== senderId)
       await lockShunItemUsers(tx, [senderId, ...friends])
+      const currentLinks = friends.length ? await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT f.followedId AS id FROM FriendFollow f JOIN FriendFollow r
+        ON r.followerId = f.followedId AND r.followedId = f.followerId
+        WHERE f.followerId = ${senderId} AND f.followedId IN (${Prisma.join(friends)}) FOR UPDATE` : []
+      const currentFriendIds = currentLinks.map(row => row.id)
       const sender = await tx.user.findFirst({ where: { ...transactionAccount, id: senderId }, select: { id: true } })
       if (!sender) throw new ShunError('ACCOUNT', '当前账号无法参与顺大师。', 403)
       const inventory = await tx.shunItemInventory.findUnique({ where: { userId_code: { userId: senderId, code: 'FRIEND_GIFT' } } })
@@ -1323,7 +1330,7 @@ export async function sendShunItemGift(senderId: string, requestId: string, cloc
       const day = shunDay(clock())
       const rules = draft.rules
       const [eligibleFriends, blocks, full] = await Promise.all([
-        tx.user.findMany({ where: { ...transactionAccount, id: { in: friends } }, select: { id: true } }),
+        tx.user.findMany({ where: { ...transactionAccount, id: { in: currentFriendIds } }, select: { id: true } }),
         tx.block.findMany({
           where: { OR: [{ blockerId: senderId, blockedId: { in: friends } }, { blockedId: senderId, blockerId: { in: friends } }] },
           select: { blockerId: true, blockedId: true },
@@ -1378,15 +1385,17 @@ export async function sendShunItemGift(senderId: string, requestId: string, cloc
       }
       if (now.getTime() - intent.createdAt.getTime() >= 86_400_000) return terminate()
       const [userAId, userBId] = [senderId, receiverId].sort()
-      const links = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM Friendship WHERE userAId = ${userAId} AND userBId = ${userBId} FOR UPDATE`
-      if (!links.length) return terminate()
       try {
         await lockShunItemUsers(tx, [senderId, receiverId])
       } catch (error) {
         if (error instanceof ShunItemInventoryError && error.code === 'MISSING_USER') return terminate()
         throw error
       }
+      const links = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT f.id FROM FriendFollow f JOIN FriendFollow r
+        ON r.followerId = f.followedId AND r.followedId = f.followerId
+        WHERE f.followerId = ${userAId} AND f.followedId = ${userBId} FOR UPDATE`
+      if (!links.length) return terminate()
       if (await tx.user.count({ where: { ...transactionAccount, id: { in: [senderId, receiverId] } } }) !== 2) return terminate()
       const blocked = await tx.block.findFirst({ where: { OR: [
         { blockerId: senderId, blockedId: receiverId }, { blockerId: receiverId, blockedId: senderId },

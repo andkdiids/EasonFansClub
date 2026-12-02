@@ -623,6 +623,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const [loadingMore, setLoadingMore] = useState(false)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const requestId = useRef(0)
+  const nextPageRequested = useRef(false)
   // 会话级缓存：从详情页返回时恢复已加载内容、分类与滚动位置。
   const cacheKey = `profile-works:${uid}`
   const restoredRef = useRef(false)
@@ -669,6 +670,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   }, [state.items, state.pagination, state.groups, groupId, page, hasMore, cacheKey])
 
   const loadPage = useCallback((targetPage: number, targetGroupId: string, append: boolean) => {
+    nextPageRequested.current = true
     const current = ++requestId.current
     setLoadingMore(true)
     if (!append) setState((previous) => ({ ...previous, loading: !previous.items.length, failed: false }))
@@ -690,11 +692,13 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           return { loading: false, failed: false, items: merged, pagination: data.pagination, groups: data.groups || previous.groups }
         })
         setHasMore(Boolean(data.pagination && targetPage < data.pagination.totalPages))
+        nextPageRequested.current = false
         setLoadingMore(false)
       })
       .catch(() => {
         if (current !== requestId.current) return
         if (!append) setState((previous) => ({ ...previous, loading: false, failed: true }))
+        nextPageRequested.current = false
         setLoadingMore(false)
         if (append) setHasMore(false)
       })
@@ -704,27 +708,34 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     loadPage(page, groupId, page > initialPage)
   }, [groupId, page, loadPage, initialPage])
 
+  // The observer and short-page timer can fire in the same React batch. Reserve
+  // the next page synchronously so two callbacks cannot skip a page.
+  const requestNextPage = useCallback(() => {
+    if (nextPageRequested.current || loadingMore || !hasMore || state.loading || state.failed) return
+    nextPageRequested.current = true
+    setPage(value => value + 1)
+  }, [loadingMore, hasMore, state.loading, state.failed])
+
   // 无限滚动：接近底部自动加载下一批；首屏不足时继续补齐。
   useEffect(() => {
     const node = sentinelRef.current
     if (!node || typeof IntersectionObserver === 'undefined') return undefined
     const observer = new IntersectionObserver((entries) => {
       const entry = entries[0]
-      if (!entry?.isIntersecting || loadingMore || !hasMore || state.loading || state.failed) return
-      setPage((value) => value + 1)
+      if (entry?.isIntersecting) requestNextPage()
     }, { rootMargin: '600px 0px' })
     observer.observe(node)
     return () => observer.disconnect()
-  }, [loadingMore, hasMore, state.loading, state.failed])
+  }, [requestNextPage])
 
   // 首批内容填不满视口且还有更多时自动继续，避免出现半屏空白网格。
   useEffect(() => {
     if (state.loading || state.failed || loadingMore || !hasMore) return
     if (document.documentElement.scrollHeight < window.innerHeight * 1.5) {
-      const timer = window.setTimeout(() => setPage((value) => value + 1), 120)
+      const timer = window.setTimeout(requestNextPage, 120)
       return () => window.clearTimeout(timer)
     }
-  }, [state.items, state.loading, state.failed, loadingMore, hasMore])
+  }, [state.items, state.loading, state.failed, loadingMore, hasMore, requestNextPage])
 
   const groups = useMemo(() => state.groups || [], [state.groups])
 

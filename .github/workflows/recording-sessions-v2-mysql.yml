@@ -45,6 +45,15 @@ on:
       - 'app/api/music/listening/**'
       - 'tests/easmusic-listening.test.ts'
       - 'tests/music-listening.mysql.integration.ts'
+      - 'lib/relation.ts'
+      - 'lib/relation-lock.ts'
+      - 'lib/relation-reconciliation.ts'
+      - 'tests/friend-relation-v3-reconciliation-mysql.test.ts'
+      - 'lib/friends.ts'
+      - 'tests/friend-relation-v3-mysql.test.ts'
+      - 'scripts/database-migration/friend-relation-v3-backfill.ts'
+      - 'scripts/database-migration/friend-relation-v3-audit.ts'
+      - 'scripts/database-migration/friend-relation-v3-backup.ts'
       - '.github/workflows/recording-sessions-v2-mysql.yml'
 
 permissions:
@@ -191,7 +200,40 @@ jobs:
           if ! git cat-file -e "$BASE_SHA:$post_visibility_migration" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$post_visibility_migration"
           fi
+          # FRIEND_RELATION_V3 adds the persistent single proactive-message
+          # quota table. The base schema predates it, so apply this reviewed
+          # migration before starting the real HTTP server with the current
+          # Prisma client.
+          friend_relation_v3_migration=prisma/migrations/20261201210000_friend_relation_v3/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$friend_relation_v3_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$friend_relation_v3_migration"
+          fi
           pnpm exec tsx --test tests/shun-master-mysql.test.ts
+
+      - name: Verify FRIEND_RELATION_V3 formal migrations and reconciliation on isolated MySQL
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_relation_v3_qa?connection_limit=8
+          FRIEND_V3_DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_relation_v3_qa?connection_limit=8
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_relation_v3_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          qa_dir="$(mktemp -d "$RUNNER_TEMP/friend-v3-qa.XXXXXX")"
+          trap 'rm -rf -- "$qa_dir"; mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS ecfc_relation_v3_qa"' EXIT
+          git fetch --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:prisma/schema.prisma" > "$qa_dir/schema.prisma"
+          mkdir -p "$qa_dir/migrations/20261201000000_isolated_head_baseline" "$qa_dir/migrations/20261201210000_friend_relation_v3"
+          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script \
+            > "$qa_dir/migrations/20261201000000_isolated_head_baseline/migration.sql"
+          cp prisma/migrations/20261201210000_friend_relation_v3/migration.sql "$qa_dir/migrations/20261201210000_friend_relation_v3/migration.sql"
+          printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
+          pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+          pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_relation_v3_qa \
+            -e 'SHOW CREATE TABLE `OpeningMessageQuota`' | grep -q 'OpeningMessageQuota_senderId_recipientId_key'
+          pnpm exec tsx --test --test-concurrency=1 tests/friend-relation-v3-mysql.test.ts tests/friend-relation-v3-reconciliation-mysql.test.ts
 
       - name: Verify friend-pool observability and fallback reasons on a separate isolated database
         env:

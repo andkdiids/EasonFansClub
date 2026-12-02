@@ -20,7 +20,7 @@ test('同意申请（兼容层）= 回关：会话复用与系统消息由 follo
   assert.match(friendService, /writeMutualFollowSystemMessage\(tx, conversation\.id, userAId, userBId\)/)
   assert.match(friendService, /我们已是好友，让我们开始聊天吧！/)
   // accept 路径调用 followUser（互关时自动建好友）。
-  assert.match(friendService, /await followUser\(\{ id: userId, nickname: '' \}, request\.senderId\)/)
+  assert.match(friendService, /await followUser\(\{ id: userId, nickname: '' \}, request\.senderId, requestId\)/)
 })
 
 test('私信列表按当前用户的置顶状态优先，再按最新消息排序', () => {
@@ -41,7 +41,7 @@ test('私信列表按当前用户的置顶状态优先，再按最新消息排�
   assert.match(conversations, /isPinned: Boolean\(left\.ConversationParticipant\.find\([\s\S]*pinnedAt\)/)
   assert.match(pinRoute, /const user = await getCurrentUser\(\)/)
   assert.match(pinRoute, /conversationId_userId: \{ conversationId, userId: user\.id \}/)
-  assert.match(pinRoute, /normalizeFriendPair\(user\.id, peerIds\[0\]\)/)
+  assert.match(pinRoute, /isMutualFriend\(user\.id, peerIds\[0\]\)/)
   assert.match(pinRoute, /data: \{ pinnedAt \}/)
   assert.match(pinRoute, /emitRealtime\(user\.id, 'message'/)
   assert.match(schema, /pinnedAt\s+DateTime\?/)
