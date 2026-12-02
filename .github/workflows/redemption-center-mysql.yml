@@ -84,6 +84,9 @@ jobs:
             -e 'SET FOREIGN_KEY_CHECKS=0; DROP TABLE `RedemptionRecord`; DROP TABLE `RedemptionCode`; DROP TABLE `RedemptionCampaign`; SET FOREIGN_KEY_CHECKS=1;'
           mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa \
             < prisma/migrations/20261202180000_add_redemption_center/migration.sql
+          # V1.2 adds the ARCHIVED campaign status used by the safe delete/archive path.
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa \
+            < prisma/migrations/20261203100000_add_redemption_campaign_archived/migration.sql
           # Legacy emoji defaults make a whole-database diff noisy, so assert the
           # reviewed migration shape directly.
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('RedemptionCampaign','RedemptionCode','RedemptionRecord')")" = "3"
@@ -91,6 +94,7 @@ jobs:
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='RedemptionRecord' AND index_name='RedemptionRecord_campaignId_userId_key' AND non_unique=0")" = "2"
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='RedemptionRecord' AND index_name='RedemptionRecord_codeId_key' AND non_unique=0")" = "1"
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='RedemptionCode' AND column_name='rewardSnapshot' AND data_type='json'")" = "1"
+          test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='RedemptionCampaign' AND column_name='status' AND column_type LIKE '%ARCHIVED%'")" = "1"
 
       - name: Verify redemption concurrency, uniqueness and reward grants
         env:
