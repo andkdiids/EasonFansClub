@@ -123,7 +123,7 @@ test('production writers remain serialized without backup-attestation workflow',
 test('all bounded pnpm commands use the installed shared store and static migration checks precede downtime', () => {
   const script = read('scripts/deploy-production-git.sh')
   const wrapper = script.slice(script.indexOf('pnpm_with_timeout() {'), script.indexOf('pnpm_run() {'))
-  assert.ok(wrapper.includes('npm_config_store_dir="' + String.fromCharCode(36) + '{pnpm_store_dir}" timeout '))
+  assert.ok(wrapper.includes('--config.store-dir="' + String.fromCharCode(36) + '{pnpm_store_dir}" "$@"'))
   const check = script.indexOf('  pnpm_with_timeout 1m migration:check:mysql')
   const stop = script.indexOf('  stop_legacy_web_app', check)
   const migrate = script.indexOf('  pnpm_run prisma migrate deploy', stop)

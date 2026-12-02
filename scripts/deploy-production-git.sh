@@ -795,7 +795,7 @@ fi
 pnpm_with_timeout() {
   local duration="$1"
   shift
-  npm_config_store_dir="${pnpm_store_dir}" timeout --foreground --signal=TERM --kill-after=30s "${duration}" "${PNPM_CMD[@]}" "$@"
+  timeout --foreground --signal=TERM --kill-after=30s "${duration}" "${PNPM_CMD[@]}" --config.store-dir="${pnpm_store_dir}" "$@"
 }
 
 pnpm_run() {

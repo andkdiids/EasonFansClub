@@ -485,7 +485,7 @@ jobs:
             }
             const timeoutWrapper = functionBody('pnpm_with_timeout')
             const runWrapper = functionBody('pnpm_run')
-            const wrappers = timeoutWrapper.includes('timeout ') && timeoutWrapper.includes('"${PNPM_CMD[@]}" "$@"') && runWrapper.includes('pnpm_with_timeout') && runWrapper.includes('"$@"') && runWrapper.includes('= prisma') && runWrapper.includes('= migrate') && runWrapper.includes('= deploy')
+            const wrappers = timeoutWrapper.includes('timeout ') && timeoutWrapper.includes('"${PNPM_CMD[@]}" --config.store-dir="${pnpm_store_dir}" "$@"') && runWrapper.includes('pnpm_with_timeout') && runWrapper.includes('"$@"') && runWrapper.includes('= prisma') && runWrapper.includes('= migrate') && runWrapper.includes('= deploy')
             const pnpmAssignments = [...deploy.matchAll(/\bPNPM_CMD=\(([^)]*)\)/g)].map(x => x[1].trim()).sort()
             const pnpmCommandPinned = pnpmAssignments.join('|') === ['', 'corepack pnpm', 'pnpm'].sort().join('|') && !/\bPNPM_CMD\s*\+=|\bPNPM_CMD\s*\[[^\]]+\]\s*=/.test(deploy)
             const commandCount = (deploy.match(/\bpnpm_run\s+prisma\s+migrate\s+deploy\b/g) || []).length
