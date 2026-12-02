@@ -27,3 +27,5 @@ supabase/.temp/
 
 # Tailwind 编译产物（测试用，不提交）
 artifacts/.cache/
+
+/public/anywhere-native-qa/

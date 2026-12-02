@@ -1,22 +1,23 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
+
 import { canAccessAnywhereDoor } from '@/lib/anywhere-door/access'
 import { isAnywhereDoorEnabled } from '@/lib/anywhere-door/config'
 import { createNotification } from '@/lib/notification-write'
 import { prisma } from '@/lib/prisma'
 import { emitRealtime } from '@/lib/realtime'
-import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireUser, sanitizeText } from '@/lib/security'
+import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser, resolveRequestAuth, sanitizeText } from '@/lib/security'
 import { checkBannedWords, BANNED_WORD_MESSAGE, CONTENT_CONTAINS_BANNED_WORD } from '@/lib/content-moderation'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { decodeSocialCommentCursor, getPublicSocialPostComments } from '@/lib/social-posts'
 import { getReplyLengthMetrics, replyTooLongPayload } from '@/lib/reply-length'
+import { socialSubmissionId } from '@/lib/anywhere-door/submission'
 
 type RouteContext = { params: Promise<{ postId: string }> }
 
 export async function POST(request: Request, context: RouteContext) {
   const originError = rejectInvalidRequestOrigin(request)
   if (originError) return originError
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   if (!(await canAccessAnywhereDoor(guard.user))) return NextResponse.json({ ok: false, code: 'FEATURE_DISABLED', message: '随意门当前未开放' }, { status: 404 })
   const limited = await enforceApiRateLimit(request, guard.user.id, {
@@ -41,7 +42,19 @@ export async function POST(request: Request, context: RouteContext) {
   let notificationLink: string | null = null
   let notificationTitle = '有人回复了你的评论'
   try {
-    const comment = await prisma.$transaction(async (tx) => {
+    const submissionId = socialSubmissionId(request.headers.get('Idempotency-Key'), guard.user.id, postId)
+    const replay = async () => {
+      const existing = submissionId ? await prisma.socialPostComment.findUnique({ where: { id: submissionId } }) : null
+      if (!existing) return null
+      if (!(await prisma.socialPost.findFirst({ where: { id: postId, status: 'READY' }, select: { id: true } }))) throw new Error('SOCIAL_POST_NOT_FOUND')
+      if (existing.content !== content || existing.parentId !== (parentId || null) || existing.deletedAt) throw new Error('SOCIAL_SUBMISSION_CONFLICT')
+      return NextResponse.json({ comment: { id: existing.id, content: existing.content, createdAt: existing.createdAt.toISOString(), author: { id: guard.user.id, nickname: guard.user.nickname } } }, { status: 201 })
+    }
+    const previous = await replay()
+    if (previous) return previous
+    let comment
+    try {
+    comment = await prisma.$transaction(async (tx) => {
       const post = await tx.socialPost.findFirst({ where: { id: postId, status: 'READY' }, select: { id: true } })
       if (!post) throw new Error('SOCIAL_POST_NOT_FOUND')
       let parent: { id: string; authorId: string; parentId: string | null } | null = null
@@ -53,10 +66,16 @@ export async function POST(request: Request, context: RouteContext) {
       } else {
         notificationTitle = '你的随意门动态有新评论'
       }
-      const created = await tx.socialPostComment.create({ data: { postId, authorId: guard.user.id, parentId: parent?.id || null, content } })
+      const created = await tx.socialPostComment.create({ data: { ...(submissionId ? { id: submissionId } : {}), postId, authorId: guard.user.id, parentId: parent?.id || null, content } })
       notificationLink = `/anywhere-door/${postId}#comment-${created.id}`
       return created
     })
+    } catch (error) {
+      // A concurrent retry can win the primary-key race. Never insert again.
+      const previous = await replay()
+      if (previous) return previous
+      throw error
+    }
 
     if (recipientId && notificationLink) {
       const recipient = recipientId
@@ -79,6 +98,8 @@ export async function POST(request: Request, context: RouteContext) {
     }
     return NextResponse.json({ comment: { id: comment.id, content: comment.content, createdAt: comment.createdAt.toISOString(), author: { id: guard.user.id, nickname: guard.user.nickname } } }, { status: 201 })
   } catch (error) {
+    if (error instanceof Error && error.message === 'SOCIAL_SUBMISSION_KEY_INVALID') return NextResponse.json({ message: '提交标识无效' }, { status: 400 })
+    if (error instanceof Error && error.message === 'SOCIAL_SUBMISSION_CONFLICT') return NextResponse.json({ message: '同一提交标识不能用于不同评论或已删除评论' }, { status: 409 })
     if (error instanceof Error && error.message === 'SOCIAL_POST_NOT_FOUND') return NextResponse.json({ message: '动态不存在' }, { status: 404 })
     if (error instanceof Error && error.message === 'SOCIAL_COMMENT_NOT_FOUND') return NextResponse.json({ message: '不能回复不存在或已删除的评论' }, { status: 400 })
     if (error instanceof Error && error.message === 'SOCIAL_REPLY_NOT_ALLOWED') return NextResponse.json({ message: '回复只支持一级楼中楼' }, { status: 400 })
@@ -88,7 +109,9 @@ export async function POST(request: Request, context: RouteContext) {
 }
 
 export async function GET(request: Request, context: RouteContext) {
-  const viewer = await getCurrentUser()
+  const auth = await resolveRequestAuth(request)
+  if (auth.response) return auth.response
+  const viewer = auth.user
   if (!viewer && !isAnywhereDoorEnabled()) return NextResponse.json({ ok: false, code: 'FEATURE_DISABLED', message: '随意门当前未开放' }, { status: 404 })
   if (viewer && !(await canAccessAnywhereDoor(viewer))) return NextResponse.json({ ok: false, code: 'FEATURE_DISABLED', message: '随意门当前未开放' }, { status: 404 })
   const limited = await enforceApiRateLimit(request, viewer?.id, {
@@ -112,7 +135,7 @@ export async function GET(request: Request, context: RouteContext) {
       limit: url.searchParams.get('limit'),
       viewerId: viewer?.id,
     })
-    return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } })
+    return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
   } catch (error) {
     console.error('[anywhere-door.comments.list]', { errorName: error instanceof Error ? error.name : 'unknown' })
     return NextResponse.json({ message: '评论暂时无法加载' }, { status: 503 })
