@@ -98,9 +98,9 @@ async function main(){
     const refreshed=await req('/api/mobile/auth/refresh',200,'POST',{refreshToken:sessions[0].refreshToken});assert.ok(refreshed.accessToken);await req('/api/anywhere-door',200,'GET',undefined,{Authorization:'Bearer '+refreshed.accessToken});pass('real refresh token exchange and Bearer reread')
     const uiRoot=await req('/api/anywhere-door/qa-door-0/comments',201,'POST',{content:'真机页面联调通知主评论'},auth(0))
     const uiReply=await req('/api/anywhere-door/qa-door-0/comments',201,'POST',{content:'通知打开原生详情并定位到此回复',parentId:uiRoot.comment.id},auth(1))
-    writeFileSync(new URL('../uploads/anywhere-native-qa/ui-target.json','file:///'+process.cwd().replace(/\\/g,'/')+'/'),JSON.stringify({postId:'qa-door-0',commentId:uiReply.comment.id}))
+    writeFileSync(new URL('../anywhere-native-qa/ui-target.json','file:///'+process.cwd().replace(/\\/g,'/')+'/'),JSON.stringify({postId:'qa-door-0',commentId:uiReply.comment.id}))
     // Store no tokens. Credentials remain only in the protected local config.
-    writeFileSync(new URL('../uploads/anywhere-native-qa/http-results.json', 'file:///'+process.cwd().replace(/\\/g,'/')+'/'),JSON.stringify({baseUrl:config.baseUrl,database:'ecfc_anywhere_native_qa',checks,passed:checks.length,productionTouched:false},null,2))
+    writeFileSync(new URL('../anywhere-native-qa/http-results.json', 'file:///'+process.cwd().replace(/\\/g,'/')+'/'),JSON.stringify({baseUrl:config.baseUrl,database:'ecfc_anywhere_native_qa',checks,passed:checks.length,productionTouched:false},null,2))
     console.log('ANYWHERE_REAL_MYSQL_HTTP_CHECKS_PASS='+checks.length)
   }finally{await prisma.$disconnect()}
 }
