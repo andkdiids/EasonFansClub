@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.37",
+  "versionCode": 50,
+  "mobileCommit": "ce6dc2569b4b46324a670eccebe6c5be2d19c1d3",
+  "sha256": "89FD93FFC65C6BDCAA9C20D5533461E5CB4BE9D1F8490E6081CE12F3015819B4",
+  "size": 185502460,
+  "sourceFile": "ECFC-1.0.0-beta.37-release-beta37-ce6dc25-run46407472588.apk",
+  "releaseNotes": [
+    "相册中选择并发布动态照片",
+    "动态照片点击播放及声音控制",
+    "帖子详情及原图预览支持播放",
+    "审核中心查看动态画面和声音",
+    "兼容现有 Web 实况照片",
+    "Beta.37 内测版本"
+  ],
+  "rollback": {
+    "versionCode": 49,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.36-internal-code49-e579b40d094df6c7700580bc2ab183f9102a4777-run46284809647-attempt1.apk",
+    "sha256": "9F516EC46E2C64B3693F68B24B1DE4425A22865FCB2CA9AC75C57C7814FD50B9",
+    "size": 185284866
+  }
+}
