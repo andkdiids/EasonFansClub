@@ -10193,3 +10193,30 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
   .profile-v2-sheet-layer{align-items:center}
   .profile-v2-sheet{max-width:360px;border-radius:12px;margin-bottom:0;padding-bottom:8px}
 }
+
+/* ===== 头像框（ECFC_AVATAR_FRAME_SYSTEM_V1）===== */
+.avatar-frame-host{position:relative;display:inline-flex;line-height:0;vertical-align:middle}
+.avatar-frame-host>img{display:block;border-radius:inherit}
+.avatar-frame-layer{position:absolute;display:block;pointer-events:none;z-index:2}
+/* 收藏馆/后台卡片配色变量：浅色为白纸黑字，暗色主题下必须同步反转，否则会出现浅底浅字。 */
+:root{--rx-surface:#fff;--rx-border:rgba(15,23,42,.08);--rx-text:#0f172a;--rx-muted:#64748b}
+:root[data-theme='midnight']{--rx-surface:#0f1a2b;--rx-border:rgba(148,163,184,.24);--rx-text:#e2e8f0;--rx-muted:#94a3b8}
+.avatar-frame-layer>img{display:block;width:100%;height:100%;object-fit:contain}
+/* 个人主页大号头像：佩戴头像框时允许装饰超出圆形边界，头像本身保持圆形。 */
+.profile-v2-avatar-image{border-radius:50%}
+.profile-v2-avatar:has(.avatar-frame-host){overflow:visible;border-color:transparent;background:transparent;box-shadow:none}
+.profile-v2-avatar:has(.avatar-frame-host)>.avatar-frame-host{width:100%;height:100%}
+.avatar-frame-card{display:flex;flex-direction:column;gap:10px;border:1px solid var(--rx-border,rgba(15,23,42,.08));border-radius:18px;background:var(--rx-surface,#fff);padding:14px;transition:border-color .15s ease,box-shadow .15s ease}
+.avatar-frame-card[data-equipped='true']{border-color:#0ea5e9;box-shadow:0 0 0 3px rgba(14,165,233,.14)}
+.avatar-frame-card-preview{position:relative;width:100%;aspect-ratio:1/1;display:grid;place-items:center;border-radius:14px;background:radial-gradient(circle at 50% 45%,rgba(148,163,184,.18),transparent 70%)}
+.avatar-frame-preview-box{position:relative;display:block}
+.avatar-frame-preview-box>img{border-radius:50%;object-fit:cover;display:block}
+.avatar-frame-preview-box>.avatar-frame-layer{pointer-events:none}
+.avatar-frame-collection-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (min-width:768px){.avatar-frame-collection-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (min-width:1200px){.avatar-frame-collection-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.avatar-frame-tabs{display:flex;flex-wrap:wrap;gap:8px}
+.avatar-frame-tab{border-radius:999px;border:1px solid var(--rx-border,rgba(15,23,42,.1));padding:6px 14px;font-size:13px;font-weight:700;background:var(--rx-surface,#fff);color:var(--rx-text,#0f172a)}
+.avatar-frame-tab[aria-selected='true']{background:#0f172a;border-color:#0f172a;color:#fff}
+:root[data-theme='midnight'] .avatar-frame-tab[aria-selected='true']{background:#38bdf8;border-color:#38bdf8;color:#0b1220}
+.avatar-frame-empty{padding:32px 16px;text-align:center;font-size:13px;color:var(--rx-muted,#64748b)}

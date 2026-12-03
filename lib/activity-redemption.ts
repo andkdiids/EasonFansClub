@@ -433,6 +433,12 @@ export async function confirmActivityRedemption(activityId: string, rawToken: st
     // the durable retry path if badge issuance is temporarily unavailable.
     console.error('[activity.redemption.badge-reward]', { activityId, registrationId: transactionResult.registrationId, error })
   }
+  try {
+    const { grantEligibleActivityAvatarFrames } = await import('@/lib/activity-avatar-frame-rewards')
+    await grantEligibleActivityAvatarFrames({ activityId, registrationId: transactionResult.registrationId })
+  } catch (error) {
+    console.error('[activity.redemption.avatar-frame-reward]', { activityId, registrationId: transactionResult.registrationId, error })
+  }
   const lookup = await getActivityRedemptionLookup(activityId, token)
   return { ...lookup, results: transactionResult.itemResults }
 }
