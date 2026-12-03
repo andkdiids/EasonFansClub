@@ -1,0 +1,11 @@
+import { NextResponse } from 'next/server'
+import { requireUser,rejectInvalidRequestOrigin,enforceApiRateLimit } from '@/lib/security'
+import { submitFrameProject } from '@/lib/studio/frame-projects'
+import { FrameMarketError } from '@/lib/avatar-frame-market'
+export async function POST(request:Request){
+ const origin=rejectInvalidRequestOrigin(request);if(origin)return origin
+ const guard=await requireUser();if(!guard.user)return guard.response
+ const limited=await enforceApiRateLimit(request,guard.user.id,{endpoint:'/api/studio/avatar-frame/submit',user:{limit:30,windowSeconds:60},ip:{limit:90,windowSeconds:60}});if(limited)return limited
+ const raw=await request.text();if(raw.length>8192)return NextResponse.json({code:'BODY_TOO_LARGE'},{status:413})
+ try{const body=JSON.parse(raw);if(typeof body.projectId!=='string'||typeof body.finalAssetId!=='string'||!Number.isInteger(body.expectedVersion))return NextResponse.json({code:'INVALID_SUBMISSION'},{status:400});const submission=await submitFrameProject(guard.user.id,{projectId:body.projectId,expectedVersion:body.expectedVersion,finalAssetId:body.finalAssetId,copyrightDeclaration:body.copyrightDeclaration});return NextResponse.json({submission},{headers:{'Cache-Control':'no-store'}})}catch(error){return NextResponse.json({code:error instanceof FrameMarketError?error.code:'SUBMISSION_FAILED'},{status:error instanceof FrameMarketError?error.status:400})}
+}

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { frameRevenue, frameRenewalExpiry, frameRevenueMonth, completedFrameRevenueWeek, frameSettlementAmount } from '../lib/avatar-frame-market-rules'
 test('fixed rate and partial monthly cap are exact and never carry excluded units', () => {
- assert.equal(frameRevenue(74, 0n).effective, 1110n)
- assert.equal(frameRevenue(127, 0n).effective, 1905n)
- assert.deepEqual(frameRevenue(74, 1873500n), { theoretical: 1110n, effective: 500n, excluded: 610n })
- assert.equal(frameRevenue(127, 1874000n).effective, 0n)
- assert.throws(()=>frameRevenue(1.5,0n))
+ assert.equal(frameRevenue(74, BigInt(0)).effective, BigInt(1110))
+ assert.equal(frameRevenue(127, BigInt(0)).effective, BigInt(1905))
+ assert.deepEqual(frameRevenue(74, BigInt(1873500)), { theoretical: BigInt(1110), effective: BigInt(500), excluded: BigInt(610) })
+ assert.equal(frameRevenue(127, BigInt(1874000)).effective, BigInt(0))
+ assert.throws(()=>frameRevenue(1.5,BigInt(0)))
 })
 test('renewal boundary is inclusive, preserves time and closes the window after renewal', () => {
  const now = new Date('2026-12-01T16:00:00Z'), expiry = new Date(now.getTime()+72*3600000)
@@ -24,6 +24,6 @@ test('Beijing month and completed week retain original revenue attribution', () 
  assert.equal(w.start.toISOString(),'2026-11-29T16:00:00.000Z')
  assert.equal(w.end.toISOString(),'2026-12-06T16:00:00.000Z')
  assert.equal(w.dueAt.toISOString(),'2026-12-06T16:10:00.000Z')
- assert.deepEqual(frameSettlementAmount(127875n,350n),{payable:128n,carry:225n})
- assert.throws(()=>frameSettlementAmount(0n,1000n))
+ assert.deepEqual(frameSettlementAmount(BigInt(127875),BigInt(350)),{payable:BigInt(128),carry:BigInt(225)})
+ assert.throws(()=>frameSettlementAmount(BigInt(0),BigInt(1000)))
 })

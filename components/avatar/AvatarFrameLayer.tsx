@@ -41,7 +41,11 @@ export function useAvatarFrame(uid?: number | null, enabled = true) {
     if (!enabled || !uid) { setFrame(null); return undefined }
     setFrame(getCachedAvatarFrame(uid) ?? null)
     requestAvatarFrame(uid)
-    return subscribeAvatarFrameCache(() => setFrame(getCachedAvatarFrame(uid) ?? null))
+    return subscribeAvatarFrameCache(() => {
+      const cached = getCachedAvatarFrame(uid)
+      setFrame(cached ?? null)
+      if (cached === undefined) requestAvatarFrame(uid)
+    })
   }, [enabled, uid])
 
   useEffect(() => {

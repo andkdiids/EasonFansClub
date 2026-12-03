@@ -17,6 +17,9 @@ const listeners = new Set<() => void>()
 const pending = new Set<number>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let inFlight = false
+let generation = 0
+let refreshTimer: ReturnType<typeof setInterval> | null = null
+const REVALIDATE_MS = 30000
 
 const BATCH_SIZE = 120
 const FLUSH_DELAY_MS = 16
@@ -26,8 +29,16 @@ function emit() {
 }
 
 export function subscribeAvatarFrameCache(listener: () => void) {
+  const first = listeners.size === 0
   listeners.add(listener)
-  return () => { listeners.delete(listener) }
+  if (first) invalidateAvatarFrames()
+  if (typeof window !== 'undefined' && refreshTimer === null) refreshTimer = setInterval(() => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') invalidateAvatarFrames()
+  }, REVALIDATE_MS)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size && refreshTimer !== null) { clearInterval(refreshTimer); refreshTimer = null }
+  }
 }
 
 /** undefined 表示“尚未知”，null 表示“已知没有佩戴头像框”。 */
@@ -41,6 +52,7 @@ async function flush() {
   const uids = [...pending].slice(0, BATCH_SIZE)
   for (const uid of uids) pending.delete(uid)
   inFlight = true
+  const requestGeneration = generation
   try {
     const response = await fetch(`/api/avatar-frames/equipped?uids=${uids.join(',')}`, { cache: 'no-store' })
     if (!response.ok) {
@@ -48,6 +60,7 @@ async function flush() {
       return
     }
     const payload = await response.json() as { frames?: Record<string, AvatarFramePublicInfo> }
+    if (requestGeneration !== generation) return
     const frames = payload.frames || {}
     for (const uid of uids) cache.set(uid, frames[String(uid)] || null)
     emit()
@@ -73,6 +86,7 @@ export function requestAvatarFrame(uid?: number | null) {
 
 /** 佩戴/取消佩戴后调用：清空缓存并让所有可见头像重新拉取。 */
 export function invalidateAvatarFrames() {
+  generation += 1
   cache.clear()
   pending.clear()
   emit()
@@ -80,4 +94,6 @@ export function invalidateAvatarFrames() {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('avatar-frame-updated', invalidateAvatarFrames)
+  window.addEventListener('focus', invalidateAvatarFrames)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') invalidateAvatarFrames() })
 }

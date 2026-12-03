@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import sharp, { type Metadata } from 'sharp'
-import { AVATAR_FRAME_MAX_FILE_SIZE, AVATAR_FRAME_MAX_SIZE, AVATAR_FRAME_MIN_SIZE } from '@/lib/avatar-frame'
+import { validateAvatarFramePng, AvatarFrameImageError } from '@/lib/avatar-frame-image-validation'
+import { AVATAR_FRAME_MAX_FILE_SIZE } from '@/lib/avatar-frame'
 import { describeCosError, missingCosConfig, uploadToCos } from '@/lib/tencent-cos'
 import { requireAdmin, rejectInvalidRequestOrigin } from '@/lib/security'
 
@@ -33,26 +33,10 @@ export async function POST(request: Request) {
   }
 
   const buffer = Buffer.from(await file.arrayBuffer())
-  // 用真实字节判断类型，扩展名与 Content-Type 都不可信。
-  const signature = buffer.subarray(0, 8).toString('hex')
-  if (signature !== '89504e470d0a1a0a') {
-    return NextResponse.json({ message: '文件内容不是合法的 PNG 图片' }, { status: 415 })
-  }
-
-  let metadata: Metadata
-  try {
-    metadata = await sharp(buffer, { failOn: 'none', limitInputPixels: 40_000_000 }).metadata()
-  } catch (error) {
-    return NextResponse.json({ message: `无法解析 PNG：${error instanceof Error ? error.message : '未知错误'}` }, { status: 422 })
-  }
-  if (metadata.format !== 'png') return NextResponse.json({ message: '仅支持 PNG 格式的头像框素材' }, { status: 415 })
-  if (!metadata.hasAlpha) return NextResponse.json({ message: '头像框 PNG 必须包含透明通道（Alpha）' }, { status: 422 })
-  const width = metadata.width || 0
-  const height = metadata.height || 0
-  if (width !== height) return NextResponse.json({ message: `头像框必须是正方形透明画布（当前 ${width}×${height}）` }, { status: 422 })
-  if (width < AVATAR_FRAME_MIN_SIZE || width > AVATAR_FRAME_MAX_SIZE) {
-    return NextResponse.json({ message: `头像框尺寸需在 ${AVATAR_FRAME_MIN_SIZE}×${AVATAR_FRAME_MIN_SIZE} 到 ${AVATAR_FRAME_MAX_SIZE}×${AVATAR_FRAME_MAX_SIZE} 之间（当前 ${width}×${height}）` }, { status: 422 })
-  }
+  let dimensions: {width:number;height:number}
+  try { dimensions=await validateAvatarFramePng(buffer) }
+  catch(error){ return NextResponse.json({message:error instanceof Error?error.message:'图片校验失败'},{status:error instanceof AvatarFrameImageError?error.status:422}) }
+  const {width,height}=dimensions
 
   // 透明覆盖层：保留原始像素与 Alpha，仅做通道校验后原样上传。
   const key = `avatar-frames/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.png`

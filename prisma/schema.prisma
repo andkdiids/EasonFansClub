@@ -3807,6 +3807,8 @@ model PasswordResetToken {
 }
 
 model PointLog {
+  FrameMarketExchange FrameMarketExchange?
+  FrameRevenueSettlement FrameRevenueSettlement?
   id                     String                  @id @default(cuid())
   action                 PointActionType
   points                 Int
@@ -4812,6 +4814,9 @@ model Artist {
 }
 
 model StudioProject {
+  FrameAssetReferences FrameAssetReference[]
+  FrameSubmissions FrameSubmission[]
+  FrameMarketProduct FrameMarketProduct?
   id                    String                    @id @default(cuid())
   userId                String
   artistId              String?
@@ -5125,6 +5130,13 @@ model Task {
 }
 
 model User {
+  FrameMarketAssets FrameMarketAsset[]
+  FrameSubmissions FrameSubmission[]
+  FrameMarketProducts FrameMarketProduct[]
+  FrameMarketPurchases FrameMarketExchange[]
+  FrameRevenueMonths FrameRevenueMonth[]
+  FrameRevenueAccount FrameRevenueAccount?
+  FrameRevenueSettlements FrameRevenueSettlement[]
   annualMemoirReservations AnnualMemoirReservation[]
   annualMemoirSnapshots AnnualMemoirSnapshot[]
   id                                                     String                             @id @default(cuid())
@@ -6235,6 +6247,9 @@ enum PointActionType {
   LEADERBOARD_WEEKLY_REWARD
   /// Automatic entertainment leaderboard monthly extra reward.
   LEADERBOARD_MONTHLY_REWARD
+  AVATAR_FRAME_PURCHASE
+  AVATAR_FRAME_RENEWAL
+  AVATAR_FRAME_CREATOR_SETTLEMENT
 }
 
 enum PharmacyCampaignStatus {
@@ -7771,6 +7786,7 @@ model RedemptionRecord {
 /// 头像框定义：透明 PNG 装饰层 + 头像在框内的定位参数。
 /// 删除策略用 Restrict：只要仍有发放记录，素材不可删除，历史发放记录不会丢失。
 model AvatarFrame {
+  MarketProduct FrameMarketProduct?
   id                  String                 @id @default(cuid())
   name                String                 @db.VarChar(80)
   description         String?                @db.VarChar(500)
@@ -7799,6 +7815,7 @@ model AvatarFrame {
 
 /// 用户获得记录：每条记录独立保存有效期与来源，过期记录保留可查。
 model UserAvatarFrame {
+  MarketExchanges FrameMarketExchange[]
   id            String                @id @default(cuid())
   userId        String
   avatarFrameId String
@@ -7863,4 +7880,183 @@ enum UserAvatarFrameStatus {
   ACTIVE
   EXPIRED
   REVOKED
+}
+
+/// Private source/final assets. No arbitrary public URL is accepted from clients.
+model FrameMarketAsset {
+  References FrameAssetReference[]
+  id String @id @default(cuid())
+  ownerId String
+  storageKey String @unique @db.VarChar(191)
+  sha256 String @db.Char(64)
+  purpose String @db.VarChar(16)
+  width Int
+  height Int
+  bytes Int
+  createdAt DateTime @default(now())
+  Owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+  Submissions FrameSubmission[]
+  @@index([ownerId,createdAt])
+  @@index([sha256])
+}
+/// Immutable submission versions; the current approved version remains public during re-review.
+model FrameSubmission {
+  AssetReferences FrameAssetReference[]
+  id String @id @default(cuid())
+  projectId String
+  creatorId String
+  version Int
+  finalAssetId String
+  name String @db.VarChar(80)
+  description String @db.VarChar(500)
+  copyrightDeclaration String @db.VarChar(1000)
+  document Json
+  sourceAssetIds Json
+  status String @default("PENDING") @db.VarChar(16)
+  rejectReason String? @db.VarChar(1000)
+  reviewedById String?
+  reviewedAt DateTime?
+  submittedAt DateTime @default(now())
+  Project StudioProject @relation(fields:[projectId],references:[id],onDelete:Restrict)
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+  FinalAsset FrameMarketAsset @relation(fields:[finalAssetId],references:[id],onDelete:Restrict)
+  ActiveProduct FrameMarketProduct?
+  @@unique([projectId,version])
+  @@index([creatorId,status,submittedAt])
+  @@index([status,submittedAt])
+}
+model FrameMarketProduct {
+  id String @id @default(cuid())
+  projectId String @unique
+  avatarFrameId String @unique
+  creatorId String
+  activeSubmissionId String @unique
+  listed Boolean @default(true)
+  violationDisabled Boolean @default(false)
+  saleCount Int @default(0)
+  renewalCount Int @default(0)
+  listedAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  Project StudioProject @relation(fields:[projectId],references:[id],onDelete:Restrict)
+  AvatarFrame AvatarFrame @relation(fields:[avatarFrameId],references:[id],onDelete:Restrict)
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+  ActiveSubmission FrameSubmission @relation(fields:[activeSubmissionId],references:[id],onDelete:Restrict)
+  Exchanges FrameMarketExchange[]
+  @@index([listed,violationDisabled,listedAt])
+  @@index([creatorId,listed])
+  @@index([listed,saleCount])
+}
+/// Immutable rules: every transaction references its actual rule version.
+model FrameMarketRule {
+  id String @id @default(cuid())
+  version Int @unique
+  enabled Boolean @default(false)
+  price30 Int @default(74)
+  price60 Int @default(127)
+  revenueBasisPoints Int @default(150)
+  monthlyCapUnits BigInt @default(1874000)
+  capEffectiveMonth String @db.VarChar(7)
+  renewalHours Int @default(72)
+  effectiveAt DateTime
+  createdById String
+  createdAt DateTime @default(now())
+  Exchanges FrameMarketExchange[]
+  @@index([effectiveAt])
+}
+/// Each transaction preserves the old/new expiry while reusing V1 ownership.
+model FrameMarketExchange {
+  id String @id @default(cuid())
+  buyerId String
+  productId String
+  ruleId String
+  ownershipId String
+  pointLogId String @unique
+  requestKey String @db.VarChar(100)
+  durationDays Int
+  amount Int
+  renewal Boolean
+  previousExpiresAt DateTime?
+  expiresAt DateTime
+  confirmedAt DateTime @default(now())
+  Buyer User @relation(fields:[buyerId],references:[id],onDelete:Restrict)
+  Product FrameMarketProduct @relation(fields:[productId],references:[id],onDelete:Restrict)
+  Rule FrameMarketRule @relation(fields:[ruleId],references:[id],onDelete:Restrict)
+  Ownership UserAvatarFrame @relation(fields:[ownershipId],references:[id],onDelete:Restrict)
+  PointLog PointLog @relation(fields:[pointLogId],references:[id],onDelete:Restrict)
+  Revenue FrameRevenueEntry?
+  @@unique([buyerId,requestKey])
+  @@index([buyerId,confirmedAt])
+  @@index([productId,confirmedAt])
+}
+model FrameRevenueMonth {
+  id String @id @default(cuid())
+  creatorId String
+  month String @db.VarChar(7)
+  capUnits BigInt
+  effectiveUnits BigInt @default(0)
+  theoreticalUnits BigInt @default(0)
+  excludedUnits BigInt @default(0)
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+  Entries FrameRevenueEntry[]
+  @@unique([creatorId,month])
+}
+model FrameRevenueEntry {
+  id String @id @default(cuid())
+  exchangeId String @unique
+  monthId String
+  theoreticalUnits BigInt
+  effectiveUnits BigInt
+  excludedUnits BigInt
+  weekStart DateTime
+  earnedAt DateTime
+  settlementId String?
+  Exchange FrameMarketExchange @relation(fields:[exchangeId],references:[id],onDelete:Restrict)
+  Month FrameRevenueMonth @relation(fields:[monthId],references:[id],onDelete:Restrict)
+  Settlement FrameRevenueSettlement? @relation(fields:[settlementId],references:[id],onDelete:Restrict)
+  @@index([monthId,earnedAt])
+  @@index([settlementId,weekStart])
+}
+model FrameRevenueAccount {
+  creatorId String @id
+  carryUnits BigInt @default(0)
+  lifetimePaid BigInt @default(0)
+  updatedAt DateTime @updatedAt
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+}
+model FrameRevenueSettlement {
+  id String @id @default(cuid())
+  creatorId String
+  weekStart DateTime
+  weekEnd DateTime
+  status String @default("PENDING") @db.VarChar(16)
+  effectiveExchangeCount Int @default(0)
+  effectiveUnits BigInt @default(0)
+  carryBefore BigInt @default(0)
+  paidPoints Int @default(0)
+  carryAfter BigInt @default(0)
+  pointLogId String? @unique
+  attempts Int @default(0)
+  lastError String? @db.VarChar(1000)
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+  PointLog PointLog? @relation(fields:[pointLogId],references:[id],onDelete:Restrict)
+  Entries FrameRevenueEntry[]
+  @@unique([creatorId,weekStart])
+  @@index([status,weekStart])
+}
+
+/// Explicit lifecycle references prevent orphan cleanup from removing drafts or historical versions.
+model FrameAssetReference {
+  id String @id @db.VarChar(64)
+  assetId String
+  projectId String
+  submissionId String?
+  createdAt DateTime @default(now())
+  Asset FrameMarketAsset @relation(fields:[assetId],references:[id],onDelete:Restrict)
+  Project StudioProject @relation(fields:[projectId],references:[id],onDelete:Restrict)
+  Submission FrameSubmission? @relation(fields:[submissionId],references:[id],onDelete:Restrict)
+  @@index([projectId,submissionId])
+  @@index([assetId])
+  @@index([submissionId])
 }

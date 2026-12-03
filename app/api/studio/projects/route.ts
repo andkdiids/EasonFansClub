@@ -134,6 +134,7 @@ export async function POST(request: Request) {
     return errorResponse('INVALID_PROJECT_DATA', '作品数据格式错误，请重新尝试保存', 400)
   }
   const toolSlug = typeof body.toolSlug === 'string' ? body.toolSlug.trim() : ''
+  if (toolSlug === 'avatar-frame') return errorResponse('FRAME_WORKFLOW_REQUIRED', '头像框请使用专用草稿与审核流程', 409)
   const tool = getStudioTool(toolSlug)
   if (!tool || !tool.enabled || (tool.status !== 'AVAILABLE' && tool.status !== 'BETA')) return errorResponse('TOOL_UNAVAILABLE', '创作工具暂不可用', 400)
   const data = parseData(body.data, toolSlug)
@@ -146,7 +147,8 @@ export async function POST(request: Request) {
   const physicalCoverImage = physicalCover.value
   const requestedId = typeof body.projectId === 'string' ? body.projectId.trim() : ''
   try {
-    const existing = requestedId ? await prisma.studioProject.findFirst({ where: { id: requestedId, userId: guard.user.id }, select: { id: true, thumbnailUrl: true, artistId: true } }) : null
+    const existing = requestedId ? await prisma.studioProject.findFirst({ where: { id: requestedId, userId: guard.user.id }, select: { id: true, thumbnailUrl: true, artistId: true, toolSlug: true } }) : null
+    if (existing && existing.toolSlug !== toolSlug) return errorResponse('PROJECT_TOOL_IMMUTABLE', '不能改变已有作品类型', 409)
     // Core work data is persisted WITHOUT the preview image so a preview/upload
     // failure can never lose the saved work. The preview is attached only after
     // it is successfully generated and uploaded.

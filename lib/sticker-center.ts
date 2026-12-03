@@ -622,12 +622,16 @@ export async function getStorePacks(opts: {
   pageSize?: number
   sort?: StickerStoreSort
   category?: string | null
+  search?: string
+  ids?: string[]
 }): Promise<{ packs: StorePackItem[]; total: number; page: number; pageSize: number }> {
   const page = Math.max(1, opts.page ?? 1)
   const pageSize = Math.min(60, Math.max(8, opts.pageSize ?? 24))
   const sort = opts.sort ?? 'hot'
 
-  const where: { status: 'APPROVED'; moderationStatus: 'NORMAL'; category?: string; isOfficial?: boolean } = { status: 'APPROVED', moderationStatus: 'NORMAL' }
+  const where: Prisma.StickerPackWhereInput = { status: 'APPROVED', moderationStatus: 'NORMAL' }
+  if (opts.ids) where.id = { in: opts.ids }
+  if (opts.search?.trim()) where.OR = [{name:{contains:opts.search.trim().slice(0,100)}},{description:{contains:opts.search.trim().slice(0,100)}}]
   if (opts.category) where.category = opts.category
   if (sort === 'official') where.isOfficial = true
 

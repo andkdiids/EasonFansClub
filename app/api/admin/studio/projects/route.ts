@@ -49,8 +49,9 @@ export async function PATCH(request: Request) {
   const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : ''
   const reviewStatus = typeof body.reviewStatus === 'string' ? body.reviewStatus : ''
   if (!projectId || (reviewStatus !== 'APPROVED' && reviewStatus !== 'REJECTED')) return NextResponse.json({ ok: false, message: '审核状态不正确' }, { status: 400 })
-  const project = await prisma.studioProject.findUnique({ where: { id: projectId }, select: { id: true, title: true, userId: true, reviewStatus: true } })
+  const project = await prisma.studioProject.findUnique({ where: { id: projectId }, select: { id: true, title: true, userId: true, reviewStatus: true, toolSlug: true } })
   if (!project) return NextResponse.json({ ok: false, message: '项目不存在' }, { status: 404 })
+  if (project.toolSlug === 'avatar-frame') return NextResponse.json({ ok:false, code:'FRAME_REVIEW_WORKFLOW_REQUIRED', message:'头像框必须通过头像框审核与自动上架流程处理，不发放拼豆投稿奖励' },{status:409})
   if (project.reviewStatus === 'REJECTED' && reviewStatus === 'APPROVED') return NextResponse.json({ ok: false, code: 'REVIEW_CONFLICT_REJECT_WINS', message: '该内容已被拒绝，无法再次通过' }, { status: 409 })
   if (project.reviewStatus !== 'PENDING' && !(project.reviewStatus === 'APPROVED' && reviewStatus === 'REJECTED')) return NextResponse.json({ ok: false, code: 'ALREADY_REVIEWED', message: '该作品已被其他管理员处理，请刷新列表' }, { status: 409 })
   const reviewedAt = new Date()

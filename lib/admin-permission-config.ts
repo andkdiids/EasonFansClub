@@ -23,6 +23,7 @@ export const adminPermissionGroups = [
   { key: 'nav_manage', label: '导航栏管理', description: '管理导航入口、图标、名称和排序。' },
   { key: 'studio_manage', label: '贝多芬与我管理', description: '查看创作工具状态、项目数量并审核公开创作。' },
   { key: 'avatar_frame_manage', label: '头像框管理', description: '上传头像框素材、配置定位与有效期、发放头像框并查看发放记录。' },
+  { key: 'avatar_frame_violation_manage', label: '头像框违规处置', description: '独立处置违规商城素材并记录原因，可停用或恢复正式展示，不删除历史交易及使用权。' },
   { key: 'site_config_manage', label: '网站外观配置', description: '管理网站文案、颜色、Logo 和图片。' },
   { key: 'account_security_manage', label: '账号安全配置', description: '管理密保与邮箱密码重置功能开关。' },
   { key: 'feedback_manage', label: '反馈管理', description: '查看、回复和关闭用户反馈。' },
