@@ -17,7 +17,7 @@ test('每日处方卡片使用处方归属用户并移除余额与右上角日�
   assert.match(service, /nickname: true/)
   assert.doesNotMatch(service, /username: true/)
   assert.match(service, /Profile\?\.avatarUrl\) \|\| profileImageUrl\(user\.avatarUrl\)/)
-  assert.match(saveButton, /renderPrescriptionImage\(data\)/)
+  assert.match(saveButton, /renderPrescriptionImage\(data, theme\)/)
   assert.doesNotMatch(saveButton, /当前挂号费/)
   assert.match(canvas, /image\.crossOrigin = 'anonymous'/)
   assert.match(canvas, /UID \$\{String\(data\.user\.uid\)\.padStart\(5, '0'\)\}/)

@@ -1,10 +1,17 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { PrescriptionArtwork } from './PrescriptionArtwork'
+import { PrescriptionShelf } from './PrescriptionShelf'
+import { PrescriptionThemeSelector } from './PrescriptionThemeSelector'
 import { SavePrescriptionButton } from './SavePrescriptionButton'
 import type { DailyPrescriptionUser } from '@/lib/daily-prescription-types'
+import {
+  DEFAULT_DAILY_PRESCRIPTION_THEME,
+  normalizeDailyPrescriptionTheme,
+  type DailyPrescriptionTheme,
+} from '@/lib/daily-prescription-theme'
 
 type DrawResult = {
   dateKey: string
@@ -42,6 +49,14 @@ export function DailyPrescriptionDetail() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  // 账户默认款式与临时预览必须分开：预览只影响当前展示，不写账户设置。
+  const [accountTheme, setAccountTheme] = useState<DailyPrescriptionTheme>(DEFAULT_DAILY_PRESCRIPTION_THEME)
+  const [previewTheme, setPreviewTheme] = useState<DailyPrescriptionTheme>(DEFAULT_DAILY_PRESCRIPTION_THEME)
+  const [themeSaving, setThemeSaving] = useState(false)
+  const [themeError, setThemeError] = useState('')
+  // 今日处方领取成功后让处方架重新读取，保证新记录立即可见。
+  const [shelfVersion, setShelfVersion] = useState(0)
+
   useEffect(() => {
     let active = true
     const controller = new AbortController()
@@ -67,6 +82,25 @@ export function DailyPrescriptionDetail() {
     }
   }, [])
 
+  useEffect(() => {
+    let active = true
+    fetch('/api/profile/prescription-theme', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { theme?: unknown } | null) => {
+        if (!active) return
+        // 偏好接口异常或返回未知值时安全回退标准版，不阻塞处方页。
+        const resolved = normalizeDailyPrescriptionTheme(payload?.theme) ?? DEFAULT_DAILY_PRESCRIPTION_THEME
+        setAccountTheme(resolved)
+        setPreviewTheme(resolved)
+      })
+      .catch(() => {
+        if (!active) return
+        setAccountTheme(DEFAULT_DAILY_PRESCRIPTION_THEME)
+        setPreviewTheme(DEFAULT_DAILY_PRESCRIPTION_THEME)
+      })
+    return () => { active = false }
+  }, [])
+
   async function draw() {
     if (loading || status?.hasDrawn) return
     setLoading(true)
@@ -82,6 +116,7 @@ export function DailyPrescriptionDetail() {
       window.dispatchEvent(new CustomEvent('user:points-updated', {
         detail: { points: data.draw.totalPoints, gainedPoints: data.created ? data.draw.points : 0 },
       }))
+      if (data.created) setShelfVersion((version) => version + 1)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '领取失败')
     } finally {
@@ -89,23 +124,80 @@ export function DailyPrescriptionDetail() {
     }
   }
 
+  const handlePreview = useCallback((theme: DailyPrescriptionTheme) => {
+    setThemeError('')
+    setPreviewTheme(theme)
+  }, [])
+
+  const handleRevert = useCallback(() => {
+    setThemeError('')
+    setPreviewTheme(accountTheme)
+  }, [accountTheme])
+
+  const handleSaveTheme = useCallback(async (theme: DailyPrescriptionTheme) => {
+    if (themeSaving) return
+    setThemeSaving(true)
+    setThemeError('')
+    try {
+      const response = await fetch('/api/profile/prescription-theme', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ theme }),
+      })
+      const payload = await response.json().catch(() => null) as { theme?: unknown; message?: string } | null
+      if (!response.ok) throw new Error(payload?.message || '保存失败')
+      const saved = normalizeDailyPrescriptionTheme(payload?.theme) ?? theme
+      setAccountTheme(saved)
+      setPreviewTheme(saved)
+      window.dispatchEvent(new CustomEvent('prescription-theme-updated', { detail: { theme: saved } }))
+    } catch (reason) {
+      setThemeError(reason instanceof Error ? reason.message : '默认款式保存失败，请稍后重试')
+    } finally {
+      setThemeSaving(false)
+    }
+  }, [themeSaving])
+
+  const displayTheme = previewTheme
+
   return (
-    <section className="daily-prescription-panel">
-      <header className="daily-prescription-page-header">
-        <h2>今日处方</h2>
-        <div className="daily-prescription-actions">
-          {status?.draw ? <SavePrescriptionButton data={status.draw} /> : null}
-          <Link href="/prescription/history" className="daily-prescription-action">查看历史处方</Link>
+    <div className="daily-prescription-experience" data-prescription-theme={displayTheme}>
+      <section className="daily-prescription-main">
+        <div className="daily-prescription-panel">
+          <header className="daily-prescription-page-header">
+            <h2>今日处方</h2>
+            <div className="daily-prescription-actions">
+              <PrescriptionThemeSelector
+                accountTheme={accountTheme}
+                previewTheme={previewTheme}
+                sample={status?.draw ?? null}
+                saving={themeSaving}
+                error={themeError}
+                onPreview={handlePreview}
+                onSave={(theme) => void handleSaveTheme(theme)}
+                onRevert={handleRevert}
+              />
+              {status?.draw ? <SavePrescriptionButton data={status.draw} theme={displayTheme} /> : null}
+              <Link href="/prescription/history" className="daily-prescription-action">查看历史处方</Link>
+            </div>
+          </header>
+          {error ? <p className="daily-prescription-error" role="alert">{error}</p> : null}
+          {!status?.draw ? (
+            <button type="button" onClick={() => void draw()} disabled={loading}>
+              {loading ? '正在读取…' : '领取今日处方'}
+            </button>
+          ) : (
+            <>
+              <PrescriptionArtwork data={status.draw} theme={displayTheme} className="prescription-issued-artwork" />
+              <p className="daily-prescription-theme-hint" data-prescription-theme-hint="true">
+                当前展示 {displayTheme === 'CLINIC_MINIMAL' ? '简洁版' : '标准版'}
+                {displayTheme !== accountTheme ? '（临时预览，未保存）' : ' · 账户默认'}
+              </p>
+            </>
+          )}
         </div>
-      </header>
-      {error ? <p className="daily-prescription-error" role="alert">{error}</p> : null}
-      {!status?.draw ? (
-        <button type="button" onClick={() => void draw()} disabled={loading}>
-          {loading ? '正在读取…' : '领取今日处方'}
-        </button>
-      ) : (
-        <PrescriptionArtwork data={status.draw} className="prescription-issued-artwork" />
-      )}
-    </section>
+      </section>
+
+      <PrescriptionShelf theme={displayTheme} refreshKey={shelfVersion} />
+    </div>
   )
 }

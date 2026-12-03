@@ -3,6 +3,7 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useState } from 'react'
 import { renderPrescriptionImage, type PrescriptionArtworkData } from '@/lib/prescription-canvas'
+import type { DailyPrescriptionTheme } from '@/lib/daily-prescription-theme'
 
 export type PrescriptionImageData = PrescriptionArtworkData
 
@@ -10,7 +11,11 @@ type GeneratedPrescriptionImage = Readonly<{
   dataUrl: string
 }>
 
-export function SavePrescriptionButton({ data }: { data: PrescriptionImageData }) {
+export function SavePrescriptionButton({ data, theme = 'CLASSIC', label = '保存处方' }: {
+  data: PrescriptionImageData
+  theme?: DailyPrescriptionTheme
+  label?: string
+}) {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [preview, setPreview] = useState<GeneratedPrescriptionImage | null>(null)
@@ -40,7 +45,7 @@ export function SavePrescriptionButton({ data }: { data: PrescriptionImageData }
         if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => resolve())
         else window.setTimeout(resolve, 0)
       })
-      const image = await renderPrescriptionImage(data)
+      const image = await renderPrescriptionImage(data, theme)
       setPreview(image)
       setMessage('图片已生成')
     } catch (error) {
@@ -69,7 +74,7 @@ export function SavePrescriptionButton({ data }: { data: PrescriptionImageData }
           <p className="prescription-preview-hint prescription-preview-hint-mobile">长按图片可保存或转发</p>
           <div className="prescription-preview-image-wrap">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={preview.dataUrl} alt="今日处方图片" className="prescription-preview-image" />
+            <img src={preview.dataUrl} alt={`每日处方图片（${theme === 'CLINIC_MINIMAL' ? '简洁版' : '标准版'}）`} className="prescription-preview-image" />
           </div>
         </section>
       </div>,
@@ -88,7 +93,7 @@ export function SavePrescriptionButton({ data }: { data: PrescriptionImageData }
           disabled={saving}
           aria-busy={saving}
         >
-          {saving ? '正在生成图片…' : '保存处方'}
+          {saving ? '正在生成图片…' : label}
         </button>
         {message ? <span className="prescription-save-message" role="status">{message}</span> : null}
       </span>

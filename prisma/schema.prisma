@@ -5354,6 +5354,7 @@ model User {
   ProfileBackgroundLikeDailyActionsGiven                 ProfileBackgroundLikeDailyAction[] @relation("ProfileBackgroundLikeDailyActionLiker")
   ProfileBackgroundLikeDailyActionsReceived              ProfileBackgroundLikeDailyAction[] @relation("ProfileBackgroundLikeDailyActionOwner")
   UserPrivacySetting                                     UserPrivacySetting?
+  UserDisplayPreference                                  UserDisplayPreference?
   ProfileWallLike                                        ProfileWallLike[]
   ProfileWallMessage_ProfileWallMessage_receiverIdToUser ProfileWallMessage[]               @relation("ProfileWallMessage_receiverIdToUser")
   ProfileWallMessage_ProfileWallMessage_senderIdToUser   ProfileWallMessage[]               @relation("ProfileWallMessage_senderIdToUser")
@@ -5443,6 +5444,21 @@ model UserPrivacySetting {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
   User                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Web 展示偏好：与 App 共用同一账户，但只影响 Web 端渲染，不改变每日处方数据。
+model UserDisplayPreference {
+  id                     String                 @id @default(cuid())
+  userId                 String                 @unique
+  dailyPrescriptionTheme DailyPrescriptionTheme @default(CLASSIC)
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
+  User                   User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum DailyPrescriptionTheme {
+  CLASSIC
+  CLINIC_MINIMAL
 }
 
 model UserAchievement {

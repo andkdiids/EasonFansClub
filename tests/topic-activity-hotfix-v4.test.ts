@@ -424,6 +424,27 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     if (field === 'Post Post[] @relation("UserPostGroupPosts")') return ['Post Post[]']
     return [field]
   }))
+  // DAILY_PRESCRIPTION_THEME_SELECTOR_V1_1 additive footprint: one new
+  // per-user preference table, one enum and one User back-reference. No
+  // prescription, reward or point table is touched by the migration.
+  const themeModels = new Map([
+    ['UserDisplayPreference', [
+      'id String @id @default(cuid())',
+      'userId String @unique',
+      'dailyPrescriptionTheme DailyPrescriptionTheme @default(CLASSIC)',
+      'createdAt DateTime @default(now())',
+      'updatedAt DateTime @updatedAt',
+      'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+    ]],
+    ['DailyPrescriptionTheme', ['CLASSIC', 'CLINIC_MINIMAL']],
+  ])
+  for (const [name, fields] of themeModels) {
+    assert.deepEqual(newBlocks.get(name), fields, `V1.1 prescription theme block exact: ${name}`)
+    assert.ok(comparableBlocks.delete(name), `V1.1 prescription theme block registered: ${name}`)
+  }
+  const themeUserRelation = 'UserDisplayPreference UserDisplayPreference?'
+  assert.ok(newBlocks.get('User')?.includes(themeUserRelation), 'V1.1 preference back-reference present')
+  comparableBlocks.set('User', comparableBlocks.get('User')!.filter((field) => field !== themeUserRelation))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
