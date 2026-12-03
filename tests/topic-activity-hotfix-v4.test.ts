@@ -442,6 +442,105 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     assert.deepEqual(newBlocks.get(name), fields, `V1.1 prescription theme block exact: ${name}`)
     assert.ok(comparableBlocks.delete(name), `V1.1 prescription theme block registered: ${name}`)
   }
+  // ECFC_AVATAR_FRAME_SYSTEM_V1 additive footprint: three new tables (定义 /
+  // 获得记录 / 活动奖励配置), three enums, one nullable User column and its
+  // relations. No existing avatar column, reward or points table is rewritten.
+  const avatarFrameBlocks: Array<[string, string[]]> = [
+    ['AvatarFrame', [
+      "id String @id @default(cuid())",
+      "name String @db.VarChar(80)",
+      "description String? @db.VarChar(500)",
+      "imageUrl String @db.VarChar(500)",
+      "storageKey String? @db.VarChar(500)",
+      "avatarScale Float @default(1)",
+      "avatarOffsetX Float @default(0)",
+      "avatarOffsetY Float @default(0)",
+      "frameScale Float @default(1)",
+      "status AvatarFrameStatus @default(ACTIVE)",
+      "sortOrder Int @default(0)",
+      "defaultValidityType AvatarFrameValidityType @default(PERMANENT)",
+      "defaultValidityDays Int?",
+      "defaultExpiresAt DateTime?",
+      "createdAt DateTime @default(now())",
+      "updatedAt DateTime @updatedAt",
+      "UserAvatarFrame UserAvatarFrame[]",
+      "ActivityReward ActivityAvatarFrameReward[]",
+      "@@index([status, sortOrder])",
+      "@@index([createdAt])",
+    ]],
+    ['UserAvatarFrame', [
+      "id String @id @default(cuid())",
+      "userId String",
+      "avatarFrameId String",
+      "sourceType String @db.VarChar(32)",
+      "sourceId String? @db.VarChar(191)",
+      "sourceLabel String? @db.VarChar(120)",
+      "grantedAt DateTime @default(now())",
+      "expiresAt DateTime?",
+      "status UserAvatarFrameStatus @default(ACTIVE)",
+      "grantedBy String?",
+      "grantReason String? @db.VarChar(500)",
+      "grantKey String? @unique @db.VarChar(191)",
+      "notifiedAt DateTime?",
+      "createdAt DateTime @default(now())",
+      "updatedAt DateTime @updatedAt",
+      "User User @relation(\"UserAvatarFrameOwner\", fields: [userId], references: [id], onDelete: Cascade)",
+      "AvatarFrame AvatarFrame @relation(fields: [avatarFrameId], references: [id], onDelete: Restrict)",
+      "GrantedBy User? @relation(\"UserAvatarFrameGrantedBy\", fields: [grantedBy], references: [id], onDelete: SetNull)",
+      "EquippedByUsers User[] @relation(\"UserEquippedAvatarFrame\")",
+      "@@index([userId, status, expiresAt])",
+      "@@index([userId, grantedAt])",
+      "@@index([avatarFrameId, status])",
+      "@@index([grantedBy, createdAt])",
+    ]],
+    ['ActivityAvatarFrameReward', [
+      "id String @id @default(cuid())",
+      "activityId String @unique",
+      "avatarFrameId String",
+      "enabled Boolean @default(true)",
+      "validityType AvatarFrameValidityType @default(PERMANENT)",
+      "validityDays Int?",
+      "expiresAt DateTime?",
+      "allowRepeat Boolean @default(false)",
+      "grantAt DateTime?",
+      "createdAt DateTime @default(now())",
+      "updatedAt DateTime @updatedAt",
+      "Activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)",
+      "AvatarFrame AvatarFrame @relation(fields: [avatarFrameId], references: [id], onDelete: Restrict)",
+      "@@index([avatarFrameId])",
+      "@@index([enabled, grantAt])",
+    ]],
+    ['AvatarFrameStatus', [
+      "ACTIVE",
+      "DISABLED",
+    ]],
+    ['AvatarFrameValidityType', [
+      "PERMANENT",
+      "DAYS",
+      "FIXED_DATE",
+    ]],
+    ['UserAvatarFrameStatus', [
+      "ACTIVE",
+      "EXPIRED",
+      "REVOKED",
+    ]],
+  ]
+  for (const [name, fields] of avatarFrameBlocks) {
+    assert.deepEqual(newBlocks.get(name)?.filter((field) => !field.startsWith('///')), fields, `avatar frame schema block exact: ${name}`)
+    assert.ok(comparableBlocks.delete(name), `avatar frame schema block registered: ${name}`)
+  }
+  const avatarFrameUserFields = new Set([
+      "equippedAvatarFrameId String?",
+      "UserAvatarFrames UserAvatarFrame[] @relation(\"UserAvatarFrameOwner\")",
+      "UserAvatarFramesGrantedBy UserAvatarFrame[] @relation(\"UserAvatarFrameGrantedBy\")",
+      "EquippedAvatarFrame UserAvatarFrame? @relation(\"UserEquippedAvatarFrame\", fields: [equippedAvatarFrameId], references: [id], onDelete: SetNull)",
+    ])
+  assert.ok(newBlocks.get('User')?.includes('equippedAvatarFrameId String?'), 'avatar frame equip column present')
+  comparableBlocks.set('User', comparableBlocks.get('User')!.filter((field) => !avatarFrameUserFields.has(field)))
+  const avatarFrameActivityFields = new Set([
+      "AvatarFrameReward ActivityAvatarFrameReward?",
+    ])
+  comparableBlocks.set('Activity', comparableBlocks.get('Activity')!.filter((field) => !avatarFrameActivityFields.has(field)))
   const themeUserRelation = 'UserDisplayPreference UserDisplayPreference?'
   assert.ok(newBlocks.get('User')?.includes(themeUserRelation), 'V1.1 preference back-reference present')
   comparableBlocks.set('User', comparableBlocks.get('User')!.filter((field) => field !== themeUserRelation))

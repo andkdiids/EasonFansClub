@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { autoCheckInEndedActivityRegistrations } from '@/lib/activity-registration'
 import { drawDueActivityLotteries } from '@/lib/activity-lottery'
 import { grantEligibleActivityBadges } from '@/lib/activity-badge-rewards'
+import { grantEligibleActivityAvatarFrames } from '@/lib/activity-avatar-frame-rewards'
 import { expireUserBadges } from '@/lib/badge-expiration'
 import { scanSustainedBadgeQualifications } from '@/lib/aspirin-badge'
 import { dispatchDueTopicActivityRewards, expireTopicActivityPins } from '@/lib/topic-activity'
@@ -46,8 +47,12 @@ export async function POST(request: Request) {
       expireTopicActivityPins(),
       drawDueTopicLotteries({ activityId, batchSize }),
     ])
-    const [topicLotteryNotices, topicLotteryPii] = await Promise.all([deliverTopicLotteryNotices({ activityId, batchSize }), purgeExpiredTopicLotteryPII({ batchSize })])
-    const result = { ...checkInResult, lottery: lotteryResult, activityBadgeRewards: badgeRewardResult, badgeExpiration: expirationResult, sustainedBadgeQualifications: sustainedQualificationResult, topicActivityRewards: topicRewardResult, topicActivityPins: topicPinResult, topicLottery: topicLotteryResult, topicLotteryNotices, topicLotteryPii }
+    const [topicLotteryNotices, topicLotteryPii, avatarFrameRewardResult] = await Promise.all([
+      deliverTopicLotteryNotices({ activityId, batchSize }),
+      purgeExpiredTopicLotteryPII({ batchSize }),
+      grantEligibleActivityAvatarFrames({ activityId, batchSize }),
+    ])
+    const result = { ...checkInResult, lottery: lotteryResult, activityBadgeRewards: badgeRewardResult, activityAvatarFrameRewards: avatarFrameRewardResult, badgeExpiration: expirationResult, sustainedBadgeQualifications: sustainedQualificationResult, topicActivityRewards: topicRewardResult, topicActivityPins: topicPinResult, topicLottery: topicLotteryResult, topicLotteryNotices, topicLotteryPii }
     console.info('[daily-job.activity-auto-checkin.completed]', {
       event: 'daily_job.completed',
       jobKey: 'activity-auto-checkin',

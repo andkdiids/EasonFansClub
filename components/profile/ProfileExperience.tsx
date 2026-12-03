@@ -402,6 +402,12 @@ export function ProfileExperience({
 
           {profile.bio.trim() ? <p className="profile-v2-bio">{profile.bio}</p> : null}
 
+          {isSelf ? (
+            <div className="profile-v2-actions" data-profile-avatar-frame-entry="true">
+              <Link className="profile-v2-action" href="/profile/avatar-frames">我的头像框</Link>
+            </div>
+          ) : null}
+
           <div className="profile-v2-growth">
             <div className="profile-v2-growth-label">
               <span>成长经验</span>

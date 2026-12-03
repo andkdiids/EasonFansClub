@@ -157,6 +157,7 @@ model Activity {
   Notifications                Notification[]                    @relation("ActivityNotifications")
   ActivityRegistrationQuestion ActivityRegistrationQuestion[]
   ActivityReward               ActivityReward[]
+  AvatarFrameReward            ActivityAvatarFrameReward?
   linkedMaterial               MaterialRedemption?               @relation("ActivityMaterialLink")
   MaterialRedemptionOrders     MaterialRedemptionOrder[]         @relation("MaterialOrderLinkedActivity")
   Lottery                      Lottery[]
@@ -5184,6 +5185,7 @@ model User {
   usernameNormalized                                     String                             @unique
   usernameChangedAt                                      DateTime?
   equippedBadgeId                                        String?
+  equippedAvatarFrameId                                  String?
   checkinMoodEnabled                                     Boolean                            @default(true)
   showBadgeActivity                                      Boolean                            @default(true)
   showBadgeProgressNotifications                         Boolean                            @default(true)
@@ -5378,6 +5380,9 @@ model User {
   UserBadgeTracking                                      UserBadgeTracking[]
   EquippedBadges                                         UserEquippedBadge[]                @relation("UserEquippedBadges")
   EquippedBadge                                          Badge?                             @relation("UserEquippedBadge", fields: [equippedBadgeId], references: [id], onDelete: SetNull)
+  UserAvatarFrames                                       UserAvatarFrame[]                  @relation("UserAvatarFrameOwner")
+  UserAvatarFramesGrantedBy                              UserAvatarFrame[]                  @relation("UserAvatarFrameGrantedBy")
+  EquippedAvatarFrame                                    UserAvatarFrame?                   @relation("UserEquippedAvatarFrame", fields: [equippedAvatarFrameId], references: [id], onDelete: SetNull)
   UserBadgeGrantedBy                                     UserBadge[]                        @relation("UserBadgeGrantedBy")
   UserBadgeSourceGrantedBy                               UserBadgeSource[]                  @relation("UserBadgeSourceGrantedBy")
   UserSecurityQuestion                                   UserSecurityQuestion?
@@ -7761,4 +7766,101 @@ model RedemptionRecord {
   @@unique([campaignId, userId])
   @@index([userId, createdAt])
   @@index([campaignId, status, createdAt])
+}
+
+/// 头像框定义：透明 PNG 装饰层 + 头像在框内的定位参数。
+/// 删除策略用 Restrict：只要仍有发放记录，素材不可删除，历史发放记录不会丢失。
+model AvatarFrame {
+  id                  String                 @id @default(cuid())
+  name                String                 @db.VarChar(80)
+  description         String?                @db.VarChar(500)
+  imageUrl            String                 @db.VarChar(500)
+  storageKey          String?                @db.VarChar(500)
+  /// 头像在框内的缩放比例（相对框内可绘制直径），支持每个头像框独立设置。
+  avatarScale         Float                  @default(1)
+  /// 头像水平/垂直偏移，单位为头像框边长的百分比（-50 ~ 50）。
+  avatarOffsetX       Float                  @default(0)
+  avatarOffsetY       Float                  @default(0)
+  /// 头像框整体缩放比例。
+  frameScale          Float                  @default(1)
+  status              AvatarFrameStatus      @default(ACTIVE)
+  sortOrder           Int                    @default(0)
+  defaultValidityType AvatarFrameValidityType @default(PERMANENT)
+  defaultValidityDays Int?
+  defaultExpiresAt    DateTime?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+  UserAvatarFrame     UserAvatarFrame[]
+  ActivityReward      ActivityAvatarFrameReward[]
+
+  @@index([status, sortOrder])
+  @@index([createdAt])
+}
+
+/// 用户获得记录：每条记录独立保存有效期与来源，过期记录保留可查。
+model UserAvatarFrame {
+  id            String                @id @default(cuid())
+  userId        String
+  avatarFrameId String
+  /// ACTIVITY | ADMIN_GRANT | REDEMPTION_CODE
+  sourceType    String                @db.VarChar(32)
+  sourceId      String?               @db.VarChar(191)
+  sourceLabel   String?               @db.VarChar(120)
+  grantedAt     DateTime              @default(now())
+  expiresAt     DateTime?
+  status        UserAvatarFrameStatus @default(ACTIVE)
+  grantedBy     String?
+  grantReason   String?               @db.VarChar(500)
+  /// 幂等键：同一用户、同一头像框、同一次发放来源只允许一条记录。
+  grantKey      String?               @unique @db.VarChar(191)
+  notifiedAt    DateTime?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  User          User                  @relation("UserAvatarFrameOwner", fields: [userId], references: [id], onDelete: Cascade)
+  AvatarFrame   AvatarFrame           @relation(fields: [avatarFrameId], references: [id], onDelete: Restrict)
+  GrantedBy     User?                 @relation("UserAvatarFrameGrantedBy", fields: [grantedBy], references: [id], onDelete: SetNull)
+  EquippedByUsers User[]              @relation("UserEquippedAvatarFrame")
+
+  @@index([userId, status, expiresAt])
+  @@index([userId, grantedAt])
+  @@index([avatarFrameId, status])
+  @@index([grantedBy, createdAt])
+}
+
+/// 活动头像框奖励配置，与 ActivityReward（勋章）并列独立，避免改动既有奖励语义。
+model ActivityAvatarFrameReward {
+  id            String                 @id @default(cuid())
+  activityId    String                 @unique
+  avatarFrameId String
+  enabled       Boolean                @default(true)
+  validityType  AvatarFrameValidityType @default(PERMANENT)
+  validityDays  Int?
+  expiresAt     DateTime?
+  /// true：不同参与/核销事件可各自获得一次（用于续期）；false：同一活动对同一用户只发一次。
+  allowRepeat   Boolean                @default(false)
+  grantAt       DateTime?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  Activity      Activity               @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  AvatarFrame   AvatarFrame            @relation(fields: [avatarFrameId], references: [id], onDelete: Restrict)
+
+  @@index([avatarFrameId])
+  @@index([enabled, grantAt])
+}
+
+enum AvatarFrameStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum AvatarFrameValidityType {
+  PERMANENT
+  DAYS
+  FIXED_DATE
+}
+
+enum UserAvatarFrameStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
 }

@@ -14,6 +14,8 @@ import { ActivityMaterialConfigurationError, syncActivityLinkedMaterial } from '
 import { prisma } from '@/lib/prisma'
 import { requireAdmin, sanitizeText } from '@/lib/security'
 import { grantEligibleActivityBadges } from '@/lib/activity-badge-rewards'
+import { grantEligibleActivityAvatarFrames } from '@/lib/activity-avatar-frame-rewards'
+import { loadActivityAvatarFrameRewards, syncActivityAvatarFrameReward } from '@/lib/activity-avatar-frame-config'
 import { normalizeTopicActivityConfig } from '@/lib/topic-activity-config'
 import { syncActivityPostInTransaction } from '@/lib/topic-activity'
 
@@ -47,8 +49,10 @@ export async function GET(request: Request) {
     }),
   ])
 
+  const avatarFrameRewards = await loadActivityAvatarFrameRewards(prisma, rows.map((row) => row.id))
+
   return NextResponse.json({
-    activities: rows.map((row) => serializeActivityRow(row, new Date(), true)),
+    activities: rows.map((row) => ({ ...serializeActivityRow(row, new Date(), true), avatarFrameReward: avatarFrameRewards[row.id] || null })),
     pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
   }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }
@@ -106,6 +110,7 @@ export async function POST(request: Request) {
       await syncActivityLinkedMaterial(tx, { activityId: created.id, linkedMaterialId, startsAt: created.startsAt, endsAt: created.endsAt })
       if (Object.prototype.hasOwnProperty.call(input, 'registrationQuestions')) await syncActivityRegistrationQuestions(tx, created.id, input.registrationQuestions)
       if (Object.prototype.hasOwnProperty.call(input, 'activityReward')) await syncActivityReward(tx, created.id, input.activityReward, normalized.value.verificationMode)
+      if (Object.prototype.hasOwnProperty.call(input, 'avatarFrameReward')) await syncActivityAvatarFrameReward(tx, created.id, input.avatarFrameReward)
       if (topicConfig.value.rewardBadgeIds.length) {
         const availableBadges = await tx.badge.count({ where: { id: { in: topicConfig.value.rewardBadgeIds }, isEnabled: true, isActive: true } })
         if (availableBadges !== topicConfig.value.rewardBadgeIds.length) throw new ActivityConfigurationError('奖励勋章中包含不存在或已停用的勋章')
@@ -146,6 +151,11 @@ export async function POST(request: Request) {
         await grantEligibleActivityBadges({ activityId: activity.id })
       } catch (error) {
         console.error('[admin.activities.create.badge-reward-compensation]', { activityId: activity.id, error })
+      }
+      try {
+        await grantEligibleActivityAvatarFrames({ activityId: activity.id })
+      } catch (error) {
+        console.error('[admin.activities.create.avatar-frame-reward-compensation]', { activityId: activity.id, error })
       }
     }
     revalidatePath('/activities')

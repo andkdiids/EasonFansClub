@@ -208,6 +208,13 @@ jobs:
           if ! git cat-file -e "$BASE_SHA:$friend_relation_v3_migration" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$friend_relation_v3_migration"
           fi
+          # AVATAR_FRAME_SYSTEM_V1 adds User.equippedAvatarFrameId plus the frame
+          # tables. The base schema predates it, so apply this reviewed migration
+          # before starting the real HTTP server with the current Prisma client.
+          avatar_frame_migration=prisma/migrations/20261203200000_add_avatar_frame_system/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$avatar_frame_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$avatar_frame_migration"
+          fi
           pnpm exec tsx --test tests/shun-master-mysql.test.ts
 
       - name: Verify FRIEND_RELATION_V3 formal migrations and reconciliation on isolated MySQL
@@ -239,6 +246,13 @@ jobs:
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+          # AVATAR_FRAME_SYSTEM_V1 adds User.equippedAvatarFrameId; the isolated
+          # baseline is built from the base schema, so replay it before the
+          # Prisma client creates any User row.
+          avatar_frame_migration=prisma/migrations/20261203200000_add_avatar_frame_system/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$avatar_frame_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$avatar_frame_migration"
+          fi
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_relation_v3_qa \
             -e 'SHOW CREATE TABLE `OpeningMessageQuota`' | grep -q 'OpeningMessageQuota_senderId_recipientId_key'
           pnpm exec tsx --test --test-concurrency=1 tests/friend-relation-v3-mysql.test.ts tests/friend-relation-v3-reconciliation-mysql.test.ts
