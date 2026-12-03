@@ -38,7 +38,7 @@ export default async function StickerStorePage({ searchParams }: { searchParams:
               </p>
             </div>
             <Link
-              href="/stickers/upload"
+              href="/studio/stickers"
               className="flat-button-primary hidden shrink-0 sm:inline-flex"
             >
               上传表情包

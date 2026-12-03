@@ -37,6 +37,13 @@ export type StudioToolDefinition = {
  */
 export const STUDIO_TOOLS: readonly StudioToolDefinition[] = [
   {
+    slug: 'stickers', name: '表情包制作及投稿', description: '上传与陈奕迅相关的表情包，查看投稿审核进度。',
+    icon: 'palette', route: '/studio/stickers', category: 'image', status: 'AVAILABLE',
+    enabled: true, featured: true, isNew: true, isBeta: false, requiresLogin: true,
+    supportsSave: false, supportsShare: false, supportsExport: false, supportsCraftMode: false,
+    supportsMobile: true, supportedExportFormats: [], sortOrder: 2,
+  },
+  {
     slug: 'beads',
     name: '拼豆图纸',
     description: '把喜欢的画面，一颗一颗拼出来。',
