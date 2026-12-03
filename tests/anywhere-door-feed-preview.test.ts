@@ -3,7 +3,7 @@ import test from 'node:test'
 import { addFeedCommentPreviews } from '../lib/anywhere-door/feed-preview'
 import { decodeSocialCommentCursor, type SocialPostView } from '../lib/social-posts'
 
-const post = { id:'p', authorUsername:'local', authorAvatarUrl:null, caption:null, publishedAt:'2026-11-28T00:00:00Z', media:[], mediaType:'TEXT', likeCount:0, commentCount:5, viewerLiked:false } as SocialPostView
+const post: SocialPostView = { id:'p', externalId:'p', shortcode:null, permalink:null, authorUsername:'local', authorAvatarUrl:null, caption:null, publishedAt:'2026-11-28T00:00:00Z', media:[], mediaType:'TEXT', likeCount:0, commentCount:5, viewerLiked:false }
 type Database = NonNullable<Parameters<typeof addFeedCommentPreviews>[2]>
 const root = (i:number) => ({id:'c'+i,content:'comment '+i,createdAt:new Date('2026-11-28T00:00:00Z'),authorId:i%2?'other':'viewer',author:{id:i%2?'other':'viewer',nickname:'院友'},_count:{replies:i}})
 test('empty feed does not read comment relations',async()=>{
