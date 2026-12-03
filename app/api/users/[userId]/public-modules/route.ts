@@ -17,6 +17,7 @@ import { getProfileSalonPosts } from '@/lib/salon'
 import { buildProfilePostWhere, buildPublicPostWhere as publicPostWhere } from '@/lib/post-moderation'
 import { postContentPlainText } from '@/lib/share-metadata'
 import { PROFILE_POST_GROUP_UNGROUPED } from '@/lib/profile-post-groups'
+import { loadProfilePostGroupViews } from '@/lib/profile-post-group-views'
 import { getProfileVisibility, isProfileModuleVisible, PUBLIC_PROFILE_MODULE_KEYS, type PublicProfileModuleKey } from '@/lib/user-privacy'
 import { resolveRequestAuth } from '@/lib/security'
 import { activeUserBadgeWhere } from '@/lib/badge-validity'
@@ -77,11 +78,7 @@ export async function GET(request: Request, context: RouteContext) {
     const requestedGroupId = searchParams.get('groupId')
     const groups = await safeDb(
       'userModules.postGroups',
-      prisma.userPostGroup.findMany({
-        where: { userId: target.id },
-        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-        select: { id: true, name: true, sortOrder: true },
-      }),
+      loadProfilePostGroupViews({ ownerId: target.id, canViewPendingPosts, isSelf: visibility.isSelf }),
       [],
     )
     if (requestedGroupId && requestedGroupId !== PROFILE_POST_GROUP_UNGROUPED && !groups.some((group) => group.id === requestedGroupId)) {
@@ -89,8 +86,12 @@ export async function GET(request: Request, context: RouteContext) {
     }
     const postWhere = buildProfilePostWhere(target.id, canViewPendingPosts)
     if (!canViewPendingPosts) Object.assign(postWhere, { status: 'PUBLISHED' as const })
-    if (requestedGroupId === PROFILE_POST_GROUP_UNGROUPED) Object.assign(postWhere, { userPostGroupId: null })
-    else if (requestedGroupId) Object.assign(postWhere, { userPostGroupId: requestedGroupId })
+    // 默认列表只显示未归集帖子；归入合集的帖子必须进入对应合集查看。
+    if (requestedGroupId && requestedGroupId !== PROFILE_POST_GROUP_UNGROUPED) {
+      Object.assign(postWhere, { userPostGroupId: requestedGroupId })
+    } else {
+      Object.assign(postWhere, { userPostGroupId: null })
+    }
     const total = await safeDb('userModules.posts.count', prisma.post.count({ where: postWhere }), 0)
     const pagination = paginationFor(total, page)
     const posts = await safeDb(

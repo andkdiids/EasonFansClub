@@ -4097,6 +4097,7 @@ model Post {
   authorId              String
   boardId               String
   userPostGroupId       String?
+  coverOfGroup          UserPostGroup[]         @relation("UserPostGroupCover")
   contentType           PostContentType         @default(NORMAL)
   favoriteCount         Int                     @default(0)
   isLocked              Boolean                 @default(false)
@@ -4121,7 +4122,7 @@ model Post {
   Like                  Like[]
   Poll                  Poll?
   User                  User                    @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  UserPostGroup         UserPostGroup?          @relation(fields: [userPostGroupId], references: [id], onDelete: SetNull)
+  UserPostGroup         UserPostGroup?          @relation("UserPostGroupPosts", fields: [userPostGroupId], references: [id], onDelete: SetNull)
   ReviewedBy            User?                   @relation("PostReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
   Board                 Board                   @relation(fields: [boardId], references: [id])
   PostFavorite          PostFavorite[]
@@ -4207,14 +4208,17 @@ model PostDraft {
 }
 
 model UserPostGroup {
-  id        String   @id @default(cuid())
-  userId    String
-  name      String   @db.VarChar(20)
-  sortOrder Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  User      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  Post      Post[]
+  id           String   @id @default(cuid())
+  userId       String
+  name         String   @db.VarChar(20)
+  coverPostId  String?
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  User         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // 显式封面：必须指向自己的帖子；帖子被删除或移出后安全回退到可见首图。
+  CoverPost    Post?    @relation("UserPostGroupCover", fields: [coverPostId], references: [id], onDelete: SetNull)
+  Post         Post[]   @relation("UserPostGroupPosts")
 
   @@unique([userId, name])
   @@index([userId, sortOrder, createdAt])

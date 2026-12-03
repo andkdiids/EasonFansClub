@@ -3,6 +3,8 @@
 import { useState } from 'react'
 import { PROFILE_POST_GROUP_UNGROUPED, type ProfilePostGroupView } from '@/lib/profile-post-groups'
 
+type CoverChoice = { id: string; title: string; coverUrl: string | null }
+
 type GroupBarProps = {
   groups: ProfilePostGroupView[]
   activeGroupId: string
@@ -91,7 +93,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
     try {
       const response = await fetch(`/api/profile/post-groups/${encodeURIComponent(group.id)}`, { method: 'DELETE' })
       if (!response.ok) throw new Error(await readError(response, '分组删除失败'))
-      if (activeGroupId === group.id) onSelect('')
+      if (activeGroupId === group.id) onSelect(PROFILE_POST_GROUP_UNGROUPED)
       else onChanged()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '分组删除失败')
@@ -103,8 +105,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
   return (
     <section className="mb-4 min-w-0 border-b border-[var(--border)] pb-3" aria-label="个人帖子分组">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <button type="button" aria-pressed={activeGroupId === ''} onClick={() => onSelect('')} className={`rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === '' ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>全部</button>
-        <button type="button" aria-pressed={activeGroupId === PROFILE_POST_GROUP_UNGROUPED} onClick={() => onSelect(PROFILE_POST_GROUP_UNGROUPED)} className={`rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === PROFILE_POST_GROUP_UNGROUPED ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>未分组</button>
+        <button type="button" aria-pressed={activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED} onClick={() => onSelect(PROFILE_POST_GROUP_UNGROUPED)} className={`rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>未分组</button>
         {groups.map((group) => (
           <button key={group.id} type="button" aria-pressed={activeGroupId === group.id} onClick={() => onSelect(group.id)} className={`max-w-full truncate rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === group.id ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>{group.name}</button>
         ))}
@@ -144,6 +145,184 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
         </div>
       ) : null}
     </section>
+  )
+}
+
+/**
+ * 合集卡片：显示封面、名称与「当前访问者可见」帖子数量。
+ * 复用现有 /api/profile/post-groups 与 /api/posts/[id]/profile-group，不新增第二套模型或接口。
+ */
+export function ProfilePostCollectionCards({
+  groups,
+  activeGroupId,
+  isSelf,
+  uid,
+  onSelect,
+  onChanged,
+}: Readonly<{
+  groups: ProfilePostGroupView[]
+  activeGroupId: string
+  isSelf: boolean
+  uid: string
+  onSelect: (groupId: string) => void
+  onChanged: () => void
+}>) {
+  const [coverPickerId, setCoverPickerId] = useState<string | null>(null)
+  const [coverChoices, setCoverChoices] = useState<CoverChoice[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function openCoverPicker(group: ProfilePostGroupView) {
+    setError('')
+    setCoverChoices([])
+    setCoverPickerId(group.id)
+    try {
+      const response = await fetch(`/api/users/${encodeURIComponent(uid)}/public-modules?module=posts&groupId=${encodeURIComponent(group.id)}&postsPage=1`, { cache: 'no-store' })
+      if (!response.ok) throw new Error('合集内容加载失败')
+      const data = await response.json() as { items?: Array<{ id: string; title: string; media?: Array<{ coverUrl: string }> }> }
+      setCoverChoices((data.items || []).slice(0, 24).map((item) => ({
+        id: item.id,
+        title: item.title,
+        coverUrl: item.media?.[0]?.coverUrl || null,
+      })))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '合集内容加载失败')
+    }
+  }
+
+  async function saveCover(groupId: string, coverPostId: string | null) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch(`/api/profile/post-groups/${encodeURIComponent(groupId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coverPostId }),
+      })
+      if (!response.ok) throw new Error(await readError(response, '封面设置失败'))
+      setCoverPickerId(null)
+      onChanged()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '封面设置失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!groups.length) return null
+  return (
+    <section className="profile-collection-cards" aria-label="帖子合集">
+      <div className="profile-collection-card-row">
+        <button
+          type="button"
+          className={`profile-collection-card${activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED ? ' is-active' : ''}`}
+          onClick={() => onSelect(PROFILE_POST_GROUP_UNGROUPED)}
+        >
+          <span className="profile-collection-card-thumb is-ungrouped">未分组</span>
+          <span className="profile-collection-card-meta"><strong>未分组作品</strong><em>默认展示</em></span>
+        </button>
+        {groups.map((group) => (
+          <button
+            key={group.id}
+            type="button"
+            className={`profile-collection-card${activeGroupId === group.id ? ' is-active' : ''}`}
+            onClick={() => onSelect(group.id)}
+          >
+            {group.coverUrl
+              ? <img className="profile-collection-card-thumb" src={group.coverUrl} alt="" loading="lazy" />
+              : <span className="profile-collection-card-thumb is-empty">无封面</span>}
+            <span className="profile-collection-card-meta">
+              <strong>{group.name}</strong>
+              <em>{group.postCount ?? 0} 篇可见</em>
+            </span>
+          </button>
+        ))}
+      </div>
+      {isSelf ? (
+        <div className="profile-collection-manage">
+          <button type="button" onClick={() => setCoverPickerId((value) => value ? null : (groups[0]?.id || null))} disabled={!groups.length}>
+            {coverPickerId ? '收起封面设置' : '设置合集封面'}
+          </button>
+        </div>
+      ) : null}
+      {isSelf && coverPickerId ? (
+        <div className="profile-collection-cover-picker">
+          <label>
+            合集
+            <select value={coverPickerId} onChange={(event) => { setCoverPickerId(event.target.value); setCoverChoices([]); void openCoverPicker(groups.find((group) => group.id === event.target.value)!) }}>
+              {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select>
+          </label>
+          {coverChoices.length ? (
+            <div className="profile-collection-cover-grid">
+              {coverChoices.map((post) => (
+                <button key={post.id} type="button" disabled={busy} onClick={() => void saveCover(coverPickerId, post.id)} title={`设为封面：${post.title}`}>
+                  {post.coverUrl ? <img src={post.coverUrl} alt="" loading="lazy" /> : <span>{post.title.slice(0, 6)}</span>}
+                </button>
+              ))}
+            </div>
+          ) : <p className="profile-collection-cover-empty">该合集暂无可选封面帖子</p>}
+          <button type="button" disabled={busy} onClick={() => void saveCover(coverPickerId, null)}>恢复自动封面</button>
+          {error ? <p role="alert" className="profile-collection-cover-error">{error}</p> : null}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+/** 批量整理：跨合集移动 / 移出合集，全部走服务端事务接口。 */
+export function ProfilePostBatchBar({
+  groupId,
+  selectedIds,
+  groups,
+  onDone,
+  onClear,
+}: Readonly<{
+  groupId: string
+  selectedIds: string[]
+  groups: ProfilePostGroupView[]
+  onDone: () => void
+  onClear: () => void
+}>) {
+  const [targetGroupId, setTargetGroupId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(mode: 'add' | 'remove') {
+    if (busy || !selectedIds.length) return
+    const target = mode === 'add' ? targetGroupId : groupId
+    if (!target) { setError('请选择目标合集'); return }
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch(`/api/profile/post-groups/${encodeURIComponent(target)}/posts`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postIds: selectedIds, mode }),
+      })
+      if (!response.ok) throw new Error(await readError(response, '整理失败'))
+      onClear()
+      onDone()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '整理失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="profile-post-batch-bar" data-no-swipe>
+      <span>已选 {selectedIds.length} 篇</span>
+      <select aria-label="目标合集" value={targetGroupId} onChange={(event) => setTargetGroupId(event.target.value)}>
+        <option value="">选择目标合集</option>
+        {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+      </select>
+      <button type="button" disabled={busy || !selectedIds.length} onClick={() => void submit('add')}>移入所选合集</button>
+      {groupId ? <button type="button" disabled={busy || !selectedIds.length} onClick={() => void submit('remove')}>移出当前合集</button> : null}
+      <button type="button" disabled={busy} onClick={onClear}>取消选择</button>
+      {error ? <span role="alert" className="profile-post-batch-error">{error}</span> : null}
+    </div>
   )
 }
 

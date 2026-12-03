@@ -56,18 +56,18 @@ test('个人主页使用 postsPage 保留帖子详情返回页码，不重置留
   assert.match(modules, /postDetailHref\(post\.id, postReturnTo\)/)
 })
 
-test('其他用户主页顶部把去留言/关注放左侧，取消关注单独放右侧', () => {
-  assert.match(actions, /profile-actions-groups[\s\S]*profile-actions-main[\s\S]*去留言/)
-  // 双向关注：左侧是关注/回关/互相关注，右下是取消关注。
+test('其他用户主页社交按钮：左侧去聊天/修改备注，右侧关注态', () => {
+  assert.match(actions, /profile-actions-groups[\s\S]*profile-actions-main[\s\S]*去聊天/)
+  assert.doesNotMatch(actions, /去留言/)
+  // 关注状态统一收敛为右侧「关注 / 回关 / 取消关注」。
   assert.match(actions, /profile-actions-main[\s\S]*profile-actions-danger[\s\S]*取消关注/)
-  assert.match(actions, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/)
-  assert.match(actions, /aria-controls="profile-wall"/)
   assert.doesNotMatch(surface, /<Link href=\{wallHref\}[^>]*>去留言<\/Link>/)
   // V2 后留言墙锚点移到 ProfileExperience 的板块上，供好友操作条与外部链接定位。
   assert.match(read('components/profile/ProfileExperience.tsx'), /id="profile-wall" className="profile-v2-panel min-w-0 scroll-mt-24"/)
   assert.match(styles, /profile-actions-row > \.profile-actions-groups \{ flex:1 1 auto; min-width:0; \}/)
-  assert.match(actions, /messageActionClass = '[^']*whitespace-nowrap/)
-  assert.match(actions, /destructiveActionClass = '[^']*whitespace-nowrap/)
+  assert.match(styles, /\.profile-v2-actions \.profile-actions-groups\.profile-v2-social-row\{[\s\S]*?flex-wrap:nowrap/)
+  assert.match(actions, /socialButtonBase = '[^']*h-\[31px\][^']*whitespace-nowrap[^']*rounded-sm[^']*text-xs/)
+  assert.match(actions, /destructiveActionClass = `\$\{socialButtonBase\}/)
 })
 
 test('取消关注确认与关注接口沿用统一调用链', () => {

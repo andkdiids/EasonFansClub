@@ -1,0 +1,44 @@
+[
+  {
+    "width": 360,
+    "cells": 3,
+    "cell": 108,
+    "overflow": 0
+  },
+  {
+    "width": 390,
+    "cells": 3,
+    "cell": 118,
+    "overflow": 0
+  },
+  {
+    "width": 768,
+    "cells": 3,
+    "cell": 177,
+    "overflow": 0
+  },
+  {
+    "width": 1024,
+    "cells": 3,
+    "cell": 190.4,
+    "overflow": 0
+  },
+  {
+    "width": 1280,
+    "cells": 3,
+    "cell": 209.6,
+    "overflow": 0
+  },
+  {
+    "width": 1440,
+    "cells": 3,
+    "cell": 173.7,
+    "overflow": 0
+  },
+  {
+    "width": 1920,
+    "cells": 3,
+    "cell": 173.7,
+    "overflow": 0
+  }
+]

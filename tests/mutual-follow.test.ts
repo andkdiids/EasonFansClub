@@ -67,17 +67,22 @@ test('关注/粉丝数量只统计有效用户，互相关注好友同时计入�
   assert.match(connections, /relation = out && back \? 'MUTUAL' : out \? 'FOLLOWING' : back \? 'FOLLOW_BACK' : 'NONE'/)
 })
 
-test('主页关注按钮四态：关注 / 已关注 / 回关 / 互相关注 + 私聊，取消关注有确认面板', () => {
+test('主页社交按钮：去聊天与备注同排，右侧关注/取消关注，关系语义保持不变', () => {
   const actions = read('components/FriendProfileActions.tsx')
   assert.match(actions, /relation === 'FOLLOW_BACK' \? '回关' : '关注'/)
-  assert.match(actions, /已关注/)
-  assert.match(actions, /互相关注/)
+  assert.match(actions, /<ChatIcon \/>去聊天/)
+  assert.match(actions, /profile-v2-social-row/)
+  assert.match(actions, /profile-v2-social-left/)
+  assert.match(actions, /profile-v2-social-right/)
+  assert.match(actions, /profile-v2-remark-inline/)
+  assert.match(actions, /取消关注/)
   assert.match(actions, /title="确定取消关注吗？"/)
-  assert.doesNotMatch(actions, /删除好友|AddFriendButton|申请好友/)
-  // 私聊入口出现在互相关注，或单向关注（可发送一条主动消息）时。
+  assert.doesNotMatch(actions, /删除好友|AddFriendButton|申请好友|去留言/)
+  assert.doesNotMatch(actions, /'互相关注'|'私聊'|'发消息'/)
+  // V3 权限入口仍由互关或单向关注决定，只改文案与排布。
   assert.match(actions, /isMutual \|\| relation === 'FOLLOWING'/)
   assert.match(actions, /!initialIsBlocked \? \(/)
-  assert.match(actions, /onClick=\{openChat\}>\s*\{isMutual \? '私聊' : '发消息'\}/)
+  assert.match(actions, /onClick=\{openChat\}/)
 })
 
 test('迁移脚本：幂等、可预演、对账，且不动奖励与历史数据', () => {

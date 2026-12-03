@@ -39,6 +39,7 @@ const ENTRY = `
       profile: { ...props.profile, createdAt: new Date(props.profile.createdAt) },
       growth: props.growth, relationship: props.relationship,
       backgroundLikeSummary: props.like,
+      remarkEditor: props.remarkEditor ? createElement('button', { type: 'button' }, '修改备注') : null,
       canEditProfile: props.relationship.isSelf,
     }))
   }
@@ -132,27 +133,29 @@ async function open(browser: Browser, width: number, height = 900) {
   return { page, context }
 }
 
-async function mount(page: Page, overrides: Record<string, unknown> = {}, relationship: Record<string, unknown> = {}, like: Record<string, unknown> = {}) {
+async function mount(page: Page, overrides: Record<string, unknown> = {}, relationship: Record<string, unknown> = {}, like: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
   await page.evaluate(`window.__mount(${JSON.stringify({
     profile: { ...PROFILE, ...overrides },
     growth: GROWTH,
     relationship: { isSelf: false, isFriend: false, isBlocked: false, isFollowed: false, followsViewer: false, hasViewer: true, friendStatus: 'NONE', initialRemark: null, ...relationship },
     like: { backgroundLikeCount: 5, hasLikedBackground: false, todayBackgroundLikeUsed: 0, dailyBackgroundLikeLimit: 3, ...like },
+    ...extra,
   })})`)
   await page.waitForSelector('.profile-v2')
   await page.waitForTimeout(150)
 }
 
-const followButton = (page: Page) => page.locator('.profile-actions-main button', { hasText: /^(关注|已关注|回关|互相关注|处理中…)$/ }).first()
+const followButton = (page: Page) => page.locator('.profile-actions-danger button').first()
+const chatButton = (page: Page) => page.locator('.profile-v2-social-left button', { hasText: '去聊天' })
 
-test('关注按钮四态与取关确认：互相关注 → 取关 → 回关 → 关注', async () => {
+test('关注按钮状态与取关确认：取消关注 → 回关 → 取消关注', async () => {
   const browser = await launchChromium()
   try {
     const { page, context } = await open(browser, 390)
     // 起步：互相关注（我已关注 + 对方已关注我）
     await mount(page, { backgroundUrl: '/img/cover/p.png' }, { isFollowed: true, followsViewer: true })
-    assert.equal(await followButton(page).textContent(), '互相关注', '01 互相关注态')
-    assert.equal(await page.locator('.profile-actions-main button', { hasText: '私聊' }).count(), 1, '02 互相关注提供私聊入口')
+    assert.equal(await followButton(page).textContent(), '取消关注', '01 已关注态右侧显示取消关注')
+    assert.equal(await chatButton(page).count(), 1, '02 互相关注提供去聊天入口')
     // 取关：确认面板 → 对方仍关注我 → 回关
     await followButton(page).click()
     await page.waitForTimeout(150)
@@ -160,29 +163,68 @@ test('关注按钮四态与取关确认：互相关注 → 取关 → 回关 →
     await page.waitForFunction(() => (window as unknown as { __followLog: string[] }).__followLog.includes('DELETE'))
     await page.waitForTimeout(150)
     assert.equal(await followButton(page).textContent(), '回关', '03 取关后对方仍关注显示回关')
-    // 回关：POST → 互相关注
+    assert.equal(await chatButton(page).count(), 0, '04 回关态不显示去聊天')
+    // 回关：POST → 重新显示取消关注
     await followButton(page).click()
+    await page.waitForFunction(() => (window as unknown as { __followLog: string[] }).__followLog.filter((entry) => entry === 'POST').length >= 1)
     await page.waitForTimeout(150)
-    assert.equal(await followButton(page).textContent(), '互相关注', '04 回关后互相关注')
-    // 再次取关 → 回关；随后重新关注但服务端返回单向（对方未回）→ 已关注
+    assert.equal(await followButton(page).textContent(), '取消关注', '05 回关成功后立即切换')
+    assert.equal(await chatButton(page).count(), 1, '05a 互关后去聊天恢复')
+    // 再次取关；随后服务端返回单向关注，按钮仍收敛为取消关注。
     await followButton(page).click()
     await page.waitForTimeout(150)
     await page.getByRole('button', { name: '取消关注' }).last().click()
     await page.waitForFunction(() => (window as unknown as { __followLog: string[] }).__followLog.filter((entry) => entry === 'DELETE').length >= 2)
     await page.waitForTimeout(150)
-    assert.equal(await followButton(page).textContent(), '回关', '05a 再次取关后仍显示回关')
+    assert.equal(await followButton(page).textContent(), '回关', '05b 再次取关后仍显示回关')
     await page.evaluate('window.__followResponse = { ok: true, relation: "FOLLOWING", isFriend: false, followed: true, friendshipCreated: false }')
+    const before = await page.evaluate('window.__followLog.filter((entry) => entry === "POST").length') as number
     await followButton(page).click()
+    await page.waitForFunction((count) => (window as unknown as { __followLog: string[] }).__followLog.filter((entry) => entry === 'POST').length > count, before)
     await page.waitForTimeout(150)
-    assert.equal(await followButton(page).textContent(), '已关注', '05 单向关注显示已关注')
+    assert.equal(await followButton(page).textContent(), '取消关注', '06 单向关注同样显示取消关注')
+    assert.equal(await chatButton(page).count(), 1, '06a 单向关注保留聊天权限')
     await followButton(page).click()
     await page.waitForTimeout(120)
-    assert.ok(await page.getByRole('button', { name: '取消关注', exact: true }).count() >= 1, '06 取关需要确认面板（避免误触）')
+    assert.ok(await page.getByRole('button', { name: '取消关注', exact: true }).count() >= 1, '07 取关需要确认面板（避免误触）')
     await page.screenshot({ path: join(OUT, 'follow-states-390.png') })
     if (QA) {
       await mkdir(OUT, { recursive: true })
       await writeFile(join(OUT, 'follow-log.json'), JSON.stringify(await page.evaluate('window.__followLog'), null, 2))
     }
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('360px 社交按钮：去聊天/修改备注与取消关注同行且不溢出', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 360)
+    await mount(page, {}, { isFollowed: true, followsViewer: true, isFriend: true }, {}, { remarkEditor: true })
+    const box = await page.evaluate(`(() => {
+      const row = document.querySelector('.profile-v2-social-row')
+      const chat = row.querySelector('.profile-v2-social-left button')
+      const remark = row.querySelector('.profile-v2-remark-inline button')
+      const follow = row.querySelector('.profile-v2-social-right button')
+      const rect = (node) => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } }
+      return {
+        wrap: row ? getComputedStyle(row).flexWrap : '',
+        chat: chat ? rect(chat) : null,
+        remark: remark ? rect(remark) : null,
+        follow: follow ? rect(follow) : null,
+        rowRight: row ? rect(row).right : 0,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })()`) as { wrap: string; chat: { top: number; height: number }; remark: { top: number; height: number }; follow: { top: number; right: number; height: number }; rowRight: number; overflow: number }
+    assert.equal(box.wrap, 'nowrap', '08 360px 社交行不换行')
+    assert.ok(box.chat && box.remark && box.follow, '09 三个按钮均渲染')
+    assert.ok(box.chat.height >= 29 && box.chat.height <= 34, `10 去聊天按钮高度紧凑（${box.chat.height}）`)
+    assert.ok(box.remark.height >= 29 && box.remark.height <= 34, `11 修改备注按钮高度紧凑（${box.remark.height}）`)
+    assert.ok(box.follow.height >= 29 && box.follow.height <= 34, `12 关注按钮高度紧凑（${box.follow.height}）`)
+    assert.ok(Math.abs(box.chat.top - box.follow.top) <= 6, '13 去聊天与关注同一行')
+    assert.ok(Math.abs(box.remark.top - box.follow.top) <= 6, '14 修改备注没有掉到第二行')
+    assert.ok(box.follow.right <= 360, `15 右侧按钮不超出视口（${box.follow.right}）`)
+    assert.equal(box.overflow, 0, '16 360px 无横向溢出')
     await context.close()
   } finally { await browser.close() }
 })
