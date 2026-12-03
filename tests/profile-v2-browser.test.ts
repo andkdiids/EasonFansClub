@@ -423,7 +423,13 @@ test('贝多芬与我无作品时显示独立空状态，不回退到我的现�
     await page.evaluate(`window.__studioWorks = ${JSON.stringify({ items: [], pagination: { page: 1, totalPages: 1 } })}`)
     await mount(page)
     await page.locator('.profile-v2-subtab', { hasText: '贝多芬与我' }).click()
-    await page.waitForSelector('.profile-v2-placeholder')
+    // 占位符在加载态与空态共用同一个 class：必须等到空态文案出现再断言，
+    // 否则会在“正在加载作品…”阶段抢先读到文案（CI 高负载下必现）。
+    await page.waitForFunction(
+      () => document.querySelector('.profile-v2-placeholder')?.textContent === '还没有发布贝多芬与我作品',
+      undefined,
+      { timeout: 15000 },
+    )
     assert.equal(await page.locator('.profile-v2-placeholder').first().textContent(), '还没有发布贝多芬与我作品')
     assert.equal(await page.locator('.profile-v2-grid.is-studio .profile-v2-cell').count(), 0)
     assert.equal(await page.evaluate('window.__liveCalled'), false, '空状态也不读取现场数据')
