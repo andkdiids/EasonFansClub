@@ -9,13 +9,18 @@ import {
   loadPrescriptionAvatar,
   type PrescriptionArtworkData,
 } from '@/lib/prescription-canvas'
+import { drawClinicMinimalPrescriptionCanvas } from '@/lib/prescription-canvas-minimal'
+import type { DailyPrescriptionTheme } from '@/lib/daily-prescription-theme'
 
 type Props = Readonly<{
   data: PrescriptionArtworkData
   className?: string
+  theme?: DailyPrescriptionTheme
+  /** 缩略图按比例降采样渲染，版式与 1080×1536 导出图一致。 */
+  scale?: number
 }>
 
-export function PrescriptionArtwork({ data, className = '' }: Props) {
+export function PrescriptionArtwork({ data, className = '', theme = 'CLASSIC', scale = 1 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [ready, setReady] = useState(false)
 
@@ -27,7 +32,8 @@ export function PrescriptionArtwork({ data, className = '' }: Props) {
         if (document.fonts?.ready) await document.fonts.ready
         const avatar = await loadPrescriptionAvatar(data.user.avatarUrl)
         if (cancelled || !canvasRef.current) return
-        drawPrescriptionCanvas(canvasRef.current, data, { avatar })
+        if (theme === 'CLINIC_MINIMAL') drawClinicMinimalPrescriptionCanvas(canvasRef.current, data, { avatar, scale })
+        else drawPrescriptionCanvas(canvasRef.current, data, { avatar, scale })
         setReady(true)
       } catch (error) {
         console.error('[prescription-artwork]', error)
@@ -44,21 +50,25 @@ export function PrescriptionArtwork({ data, className = '' }: Props) {
     data.user.uid,
     data.user.nickname,
     data.user.avatarUrl,
+    theme,
+    scale,
   ])
 
   return (
     <div
       className={`prescription-artwork ${className}`.trim()}
+      data-prescription-theme={theme}
       style={{ aspectRatio: `${PRESCRIPTION_IMAGE_WIDTH} / ${PRESCRIPTION_IMAGE_HEIGHT}` }}
     >
       <canvas
         ref={canvasRef}
-        width={PRESCRIPTION_IMAGE_WIDTH}
-        height={PRESCRIPTION_IMAGE_HEIGHT}
+        width={Math.round(PRESCRIPTION_IMAGE_WIDTH * scale)}
+        height={Math.round(PRESCRIPTION_IMAGE_HEIGHT * scale)}
         role="img"
-        aria-label={`每日处方：${data.lyric?.songTitle || '今日处方'}`}
+        aria-label={`每日处方（${theme === 'CLINIC_MINIMAL' ? '简洁版' : '标准版'}）：${data.lyric?.songTitle || '今日处方'}`}
         className={`prescription-artwork-canvas${ready ? ' is-ready' : ''}`}
         data-prescription-code={data.prescriptionCode}
+        data-prescription-theme={theme}
         style={{ aspectRatio: String(PRESCRIPTION_IMAGE_ASPECT) }}
       />
       {!ready ? <span className="prescription-artwork-loading" aria-hidden="true">正在生成处方…</span> : null}

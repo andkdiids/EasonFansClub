@@ -6,6 +6,7 @@ import { PrescriptionHistoryPagination } from '@/components/games/PrescriptionHi
 import { PrescriptionHistorySearch } from '@/components/games/PrescriptionHistorySearch'
 import { getEntertainmentDailyDrawHistory } from '@/lib/entertainment'
 import { getCurrentUser } from '@/lib/auth'
+import { getUserDailyPrescriptionTheme } from '@/lib/daily-prescription-theme-server'
 import { parsePrescriptionHistoryDateQuery } from '@/lib/prescription-history-search'
 
 export const dynamic = 'force-dynamic'
@@ -30,6 +31,8 @@ export default async function PrescriptionHistoryPage({ searchParams }: Readonly
         getEntertainmentDailyDrawHistory(user.id, page, { query, dateKey }),
       ])
     : [await getEntertainmentDailyDrawHistory(user.id, page), null]
+  // 历史处方按账户当前默认款式重新渲染，内容、编号与奖励记录保持原样。
+  const theme = await getUserDailyPrescriptionTheme(user.id)
   const initialSearchData = searchResult || result
   const initialSearchQuery = dateKey || query
 
@@ -47,18 +50,18 @@ export default async function PrescriptionHistoryPage({ searchParams }: Readonly
         </div>
       </header>
 
-      <PrescriptionHistorySearch initialData={initialSearchData} initialQuery={initialSearchQuery} initialDateKey={dateKey}>
+      <PrescriptionHistorySearch initialData={initialSearchData} initialQuery={initialSearchQuery} initialDateKey={dateKey} theme={theme}>
         {result.records.length ? (
           <div className="mt-4 space-y-3">
             {result.records.map((record) => (
               <article key={record.id} id={`prescription-${record.id}`} className="prescription-history-item">
-                <PrescriptionArtwork data={record} />
+                <PrescriptionArtwork data={record} theme={theme} />
                 <footer className="prescription-history-meta">
                   <div>
                     <strong>{record.rewarded ? `+${record.points} 挂号费` : '未获得奖励'}</strong>
                     <small>{record.issuedAtBeijing} · {record.rewardFromLedger ? '奖励来自当日挂号费流水' : '奖励来自处方记录快照'}</small>
                   </div>
-                  <SavePrescriptionButton data={record} />
+                  <SavePrescriptionButton data={record} theme={theme} />
                 </footer>
               </article>
             ))}
