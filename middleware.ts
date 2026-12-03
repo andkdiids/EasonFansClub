@@ -125,6 +125,9 @@ function normalizeHost(value: string) {
 function isPublicPath(pathname: string) {
   if (publicExactPaths.has(pathname)) return true
   if (pathname === '/api/auth') return true
+  // 头像框公开展示参数只包含装饰层所需的展示字段（不含发放记录/来源/有效期），
+  // 供未登录访客在公开页面同样看到头像框，因此不需要会话。
+  if (pathname === '/api/avatar-frames/equipped') return true
   // The scheduled publication endpoint authenticates its non-browser caller with DAILY_JOB_SECRET.
   if (pathname === '/api/internal/daily-jobs/scheduled-post-publication') return true
   // The leaderboard reward settlement endpoint authenticates its cron caller with DAILY_JOB_SECRET.

@@ -181,6 +181,9 @@ test('全站头像统一接入：只有 SafeAvatar 一个渲染入口，避免�
   assert.match(client, /\/api\/avatar-frames\/equipped\?uids=\$\{uids\.join\(','\)\}/)
   assert.match(client, /BATCH_SIZE = 120/)
   assert.match(client, /invalidateAvatarFrames/)
+
+  // 未登录访客同样要看到头像框：公开批量接口必须在中间件放行名单里。
+  assert.match(read('middleware.ts'), /pathname === '\/api\/avatar-frames\/equipped'\) return true/)
 })
 
 test('活动奖励：只在核销/活动结束后发放，幂等且不因仅报名提前发放', () => {
