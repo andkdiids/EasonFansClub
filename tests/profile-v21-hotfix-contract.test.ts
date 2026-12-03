@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { buildProfilePostWhere, buildPublicPostWhere } from '../lib/post-moderation'
-import { normalizeProfileMusicRecords } from '../lib/profile-music-records'
 import { removePostFromProfileWorksCaches, PROFILE_WORKS_CACHE_PREFIX } from '../lib/profile-works-cache'
 import { removePostFromDiscoveryFeedSessions, FORUM_DISCOVERY_SESSION_PREFIX } from '../lib/forum-discovery-session'
 
@@ -87,24 +86,19 @@ test('个人主页吸顶导航不透明并让开标题栏', () => {
   assert.match(profile, /data-header-stuck=\{headerStuck \? 'true' : 'false'\}/)
 })
 
-test('贝多芬与我在客户端归一化，坏记录局部跳过，分类边界隔离', () => {
-  const records = normalizeProfileMusicRecords({
-    not: 'array',
-  })
-  assert.deepEqual(records, [])
-  const normalized = normalizeProfileMusicRecords([
-    { concertId: 'c1', title: '演唱会', concertDate: '2026-01-01', city: '香港', photos: [{ imageUrl: '/a.jpg' }] },
-    { title: '缺少 concertId' },
-    { concertId: 'c2', title: null, photos: [] },
-  ])
-  assert.equal(normalized.length, 2)
-  assert.equal(normalized[0].concertId, 'c1')
-  assert.equal(normalized[0].coverUrl, '/a.jpg')
-  assert.equal(normalized[1].title, '现场记录')
+test('贝多芬与我使用 Studio 作品数据源，与我的现场完全隔离', () => {
   const profile = read('components/profile/ProfileExperience.tsx')
-  assert.match(profile, /normalizeProfileMusicRecords\(data\.records\)/)
-  assert.doesNotMatch(profile, /row\.concert\.id/)
+  const studioRoute = read('app/api/users/[userId]/studio-works/route.ts')
   assert.match(profile, /<ProfilePanelBoundary label="贝多芬与我">/)
+  assert.match(profile, /<StudioWorks uid=\{formatUid\(profile\.uid\)\} \/>/)
+  assert.match(profile, /fetch\(`\/api\/users\/\$\{uid\}\/studio-works\?page=\$\{targetPage\}`/)
+  assert.match(profile, /href=\{`\/studio\/project\/\$\{row\.id\}`\}/)
+  assert.match(profile, /还没有发布贝多芬与我作品/)
+  assert.doesNotMatch(profile, /normalizeProfileMusicRecords|ProfileMusicCard|row\.concert\.id|\/api\/music\/live\/users\//)
+  assert.match(studioRoute, /PUBLIC_STUDIO_PROJECT_WHERE/)
+  assert.match(studioRoute, /prisma\.studioProject\.findMany/)
+  const studioCode = studioRoute.replace(/\/\*[\s\S]*?\*\//g, '')
+  assert.doesNotMatch(studioCode, /UserMusicConcert|music\/live\/users/)
 })
 
 test('关系口径使用严格有效用户，并输出 mutual 计数', () => {

@@ -123,10 +123,27 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   // Preserve every field already on current main, while separately ensuring
   // the reviewed V2 source fields remain present. Comparing cbc directly to
   // current main would incorrectly reject unrelated additive fields added later.
+  // PROFILE_EXPERIENCE_V1_2 only names the existing UserPostGroup relation so a
+  // second cover relation can coexist; columns, FK and onDelete stay identical.
+  const namedRelationEquivalents: Record<string, Record<string, string>> = {
+    Post: {
+      'UserPostGroup UserPostGroup? @relation(fields: [userPostGroupId], references: [id], onDelete: SetNull)':
+        'UserPostGroup UserPostGroup? @relation("UserPostGroupPosts", fields: [userPostGroupId], references: [id], onDelete: SetNull)',
+    },
+    UserPostGroup: {
+      'Post Post[]': 'Post Post[] @relation("UserPostGroupPosts")',
+    },
+  }
   for (const [name, fields] of currentMainBlocks) {
     assert.ok(newBlocks.has(name), `existing model/enum ${name} retained`)
     if (name === 'MusicPlayRecord') continue // Exact full model comparison above.
-    for (const field of fields) assert.ok(newBlocks.get(name)!.includes(field), `existing field/index unchanged: ${name}.${field}`)
+    for (const field of fields) {
+      const equivalent = namedRelationEquivalents[name]?.[field]
+      assert.ok(
+        newBlocks.get(name)!.includes(field) || (equivalent ? newBlocks.get(name)!.includes(equivalent) : false),
+        `existing field/index unchanged: ${name}.${field}`,
+      )
+    }
   }
   const v2Models = ['TopicActivityPollVote', 'TopicActivityRewardEntry', 'TopicActivityTestAttempt',
     'TopicActivityLottery', 'TopicActivityLotteryEligibility', 'TopicActivityLotteryDraw', 'TopicActivityLotterySlot',
@@ -386,6 +403,27 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     assert.ok(newBlocks.has(name), `redemption center schema block present: ${name}`)
     assert.ok(comparableBlocks.delete(name), `redemption center schema block registered: ${name}`)
   }
+  // PROFILE_EXPERIENCE_V1_2 additive footprint: one nullable cover column on
+  // UserPostGroup, one back-reference on Post, and explicit names on the two
+  // existing UserPostGroup relations. Columns/FK/onDelete are unchanged.
+  const v12PostRelation = 'UserPostGroup UserPostGroup? @relation("UserPostGroupPosts", fields: [userPostGroupId], references: [id], onDelete: SetNull)'
+  const originalPostRelation = 'UserPostGroup UserPostGroup? @relation(fields: [userPostGroupId], references: [id], onDelete: SetNull)'
+  const v12CoverBackref = 'coverOfGroup UserPostGroup[] @relation("UserPostGroupCover")'
+  const v12CoverField = 'coverPostId String?'
+  const v12CoverRelation = 'CoverPost Post? @relation("UserPostGroupCover", fields: [coverPostId], references: [id], onDelete: SetNull)'
+  assert.ok(newBlocks.get('Post')?.includes(v12CoverBackref), 'V1.2 Post cover back-reference present')
+  assert.ok(newBlocks.get('UserPostGroup')?.includes(v12CoverField), 'V1.2 cover column present')
+  assert.ok(newBlocks.get('UserPostGroup')?.includes(v12CoverRelation), 'V1.2 cover relation present')
+  comparableBlocks.set('Post', comparableBlocks.get('Post')!.flatMap((field) => {
+    if (field === v12CoverBackref) return []
+    if (field === v12PostRelation) return [originalPostRelation]
+    return [field]
+  }))
+  comparableBlocks.set('UserPostGroup', comparableBlocks.get('UserPostGroup')!.flatMap((field) => {
+    if (field.startsWith('//') || field === v12CoverField || field === v12CoverRelation) return []
+    if (field === 'Post Post[] @relation("UserPostGroupPosts")') return ['Post Post[]']
+    return [field]
+  }))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

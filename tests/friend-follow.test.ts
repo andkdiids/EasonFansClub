@@ -49,30 +49,30 @@ test('删除好友兼容层统一为取消关注：解除派生关系与双方�
   assert.doesNotMatch(core, /directMessage\.delete|dailyMessage\.delete|conversation\.delete/)
 })
 
-test('好友主页提供取消关注、二次确认，并将关注放在 TA 的现场左侧', () => {
+test('好友主页紧凑社交按钮：去聊天/备注同排，右侧关注态，TA 的现场保留', () => {
   const surface = read('components/ProfilePageSurface.tsx')
   const actions = read('components/FriendProfileActions.tsx')
   const profile = read('app/user/[uid]/page.tsx')
 
   // 双向关注：旧「删除好友」文案移除，统一为「取消关注」。
-  assert.doesNotMatch(actions, /删除好友|添加好友|申请好友|等待通过/)
+  assert.doesNotMatch(actions, /删除好友|添加好友|申请好友|等待通过|去留言/)
   assert.match(actions, /取消关注/)
   assert.match(actions, /title="确定取消关注吗？"/)
-  // 四态按钮。
-  assert.match(actions, /互相关注/)
-  assert.match(actions, /已关注/)
-  assert.match(actions, /'回关' : '关注'/)
+  assert.match(actions, /去聊天/)
+  assert.match(actions, /profile-v2-remark-inline/)
+  assert.match(actions, /relation === 'FOLLOW_BACK' \? '回关' : '关注'/)
   assert.doesNotMatch(surface, />已好友</)
   // V2 后 FriendProfileActions 渲染在 ProfileExperience 的资料区。
   const experience = read('components/profile/ProfileExperience.tsx')
   assert.match(experience, /<FriendProfileActions/)
-  // 关注/取关走统一接口，互相关注时提供私聊入口。
+  // 关注/取关走统一接口，聊天入口只改文案不改权限。
   assert.match(actions, /\/api\/friends\/\$\{encodeURIComponent\(targetUserId\)\}\/follow/)
   assert.match(actions, /openChat\(\)/)
-  assert.ok(actions.indexOf('互相关注') < actions.indexOf('TA的现场'))
+  assert.ok(actions.indexOf('去聊天') < actions.indexOf('TA的现场'))
   assert.match(profile, /getConversationRelation\(/)
   assert.match(profile, /isFollowed/)
   assert.match(profile, /followsViewer/)
+  assert.match(read('app/globals.css'), /\.profile-v2-actions \.profile-actions-groups\.profile-v2-social-row\{[\s\S]*?flex-wrap:nowrap/)
 })
 
 test('挂号留言快速关注按钮在用户名右侧，成功后隐藏并重新请求当前留言列表', () => {

@@ -6,6 +6,7 @@ import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
 import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
 import { ProfileWall } from '@/components/ProfileWall'
 import { PublicUserModules } from '@/components/PublicUserModules'
+import { ProfilePostBatchBar, ProfilePostCollectionCards } from '@/components/ProfilePostGroups'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { FriendProfileActions } from '@/components/FriendProfileActions'
@@ -13,7 +14,6 @@ import { ProfileBackgroundLikeControl } from '@/components/ProfileBackgroundLike
 import { postDetailHref } from '@/lib/post-navigation'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { consumeDeletedPostId } from '@/lib/profile-works-cache'
-import { normalizeProfileMusicRecords, type ProfileMusicCard } from '@/lib/profile-music-records'
 import { formatUid } from '@/lib/uid'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import type { ProfileBackgroundTransform } from '@/lib/profile-background'
@@ -63,7 +63,7 @@ export type ProfileExperienceRelationship = {
   initialRemark: string | null
 }
 
-type PostGroup = { id: string; name: string; sortOrder?: number }
+type PostGroup = { id: string; name: string; sortOrder: number; coverUrl?: string | null; postCount?: number }
 type PostCard = {
   id: string
   title: string
@@ -74,9 +74,14 @@ type PostCard = {
   isProfilePinned: boolean
   mediaCount: number
   hasLivePhoto: boolean
+  likeCount?: number
+  replyCount?: number
+  userPostGroupId?: string | null
   media: Array<{ id: string; type: string; coverUrl: string }>
 }
 type PostPage = { items: PostCard[]; pagination?: { page: number; totalPages: number; total: number }; groups?: PostGroup[] }
+type StudioWork = { id: string; title: string; coverUrl: string | null; likeCount: number }
+const UNGROUPED = '__ungrouped__'
 
 const TABS: Array<{ key: ProfileTabKey; label: string }> = [
   { key: 'works', label: '作品' },
@@ -156,7 +161,7 @@ export function ProfileExperience({
   const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [headerStuck, setHeaderStuck] = useState(false)
-  const [wallAutoFocus, setWallAutoFocus] = useState(Boolean(wallFocusId))
+  const wallAutoFocus = Boolean(wallFocusId)
   const rootRef = useRef<HTMLDivElement>(null)
   const pagerRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
@@ -168,24 +173,22 @@ export function ProfileExperience({
   // the sticky bar. Once the cover leaves, the bar must become fully opaque so
   // grid images can never show through the title or the section tabs.
   useEffect(() => {
-    let frame = 0
     const update = () => {
-      frame = 0
       const root = rootRef.current
       if (!root) return
       const cover = root.querySelector<HTMLElement>('.profile-v2-cover')
       const topbar = root.querySelector<HTMLElement>('.profile-v2-topbar')
       const threshold = Math.max(8, (cover?.offsetHeight ?? 0) - (topbar?.offsetHeight ?? 52))
-      setHeaderStuck(window.scrollY >= threshold)
+      const next = window.scrollY >= threshold
+      // 状态未变化时不触发 React 更新，滚动回调保持同步以避免遮挡闪烁。
+      setHeaderStuck((previous) => previous === next ? previous : next)
     }
-    const onScroll = () => { if (!frame) frame = window.requestAnimationFrame(update) }
     update()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('resize', onScroll)
+    window.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
     return () => {
-      if (frame) window.cancelAnimationFrame(frame)
-      window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('resize', onScroll)
+      window.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
     }
   }, [])
 
@@ -218,17 +221,6 @@ export function ProfileExperience({
       else if (barTop < 80) window.scrollTo({ top: Math.max(0, headerOffset), behavior: 'auto' })
     })
   }, [])
-
-  const goWallAndCompose = useCallback(() => {
-    setWallAutoFocus(true)
-    selectTab('wall')
-    window.requestAnimationFrame(() => {
-      window.setTimeout(() => {
-        document.querySelector<HTMLElement>('[data-profile-wall-compose]')?.click()
-        document.querySelector<HTMLTextAreaElement>('[data-profile-wall-compose]')?.scrollIntoView({ block: 'center' })
-      }, 80)
-    })
-  }, [selectTab])
 
   // 横滑切换：只在明确横向且超过阈值时吞掉手势，纵向滚动完全不受影响。
   useEffect(() => {
@@ -433,11 +425,10 @@ export function ProfileExperience({
                 followsViewer={relationship.followsViewer ?? false}
                 targetName={profile.displayName}
                 targetAvatarUrl={profile.avatarUrl}
-                onMessageWall={goWallAndCompose}
+                remarkEditor={remarkEditor && isFriend && !isBlocked ? remarkEditor : null}
               />
           </div>
           ) : null}
-          {remarkEditor && isFriend && !isBlocked ? <div className="profile-v2-remark">{remarkEditor}</div> : null}
         </div>
       </header>
 
@@ -490,7 +481,7 @@ export function ProfileExperience({
               </ProfilePanelBoundary>
             ) : (
               <ProfilePanelBoundary label="贝多芬与我">
-                <MusicWorks uid={formatUid(profile.uid)} />
+                <StudioWorks uid={formatUid(profile.uid)} />
               </ProfilePanelBoundary>
             )}
           </section>
@@ -559,10 +550,8 @@ export function ProfileExperience({
       {moreOpen ? (
         <MoreMenu
           isSelf={isSelf}
-          hasViewer={hasViewer}
           uid={formatUid(profile.uid)}
           onClose={() => setMoreOpen(false)}
-          onCompose={goWallAndCompose}
         />
       ) : null}
     </div>
@@ -592,12 +581,10 @@ function AvatarActionSheet({ isSelf, canChangeAvatar, onClose, onEdit, onChangeA
   )
 }
 
-function MoreMenu({ isSelf, hasViewer, uid, onClose, onCompose }: {
+function MoreMenu({ isSelf, uid, onClose }: {
   isSelf: boolean
-  hasViewer: boolean
   uid: string
   onClose: () => void
-  onCompose: () => void
 }) {
   const [copied, setCopied] = useState(false)
   const share = async () => {
@@ -620,7 +607,6 @@ function MoreMenu({ isSelf, hasViewer, uid, onClose, onCompose }: {
         {isSelf ? <Link href="/profile/stickers" onClick={onClose}>我的表情包</Link> : null}
         {isSelf ? <Link href="/music/live/me" onClick={onClose}>我的现场</Link> : null}
         {isSelf ? <Link href="/settings/privacy" onClick={onClose}>隐私设置</Link> : null}
-        {!isSelf && hasViewer ? <button type="button" onClick={() => { onClose(); onCompose() }}>去留言</button> : null}
         <button type="button" className="is-cancel" onClick={onClose}>取消</button>
       </div>
     </div>
@@ -631,7 +617,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const [state, setState] = useState<{ loading: boolean; failed: boolean; items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[] }>({
     loading: true, failed: false, items: [], groups: [],
   })
-  const [groupId, setGroupId] = useState(initialGroupId)
+  const defaultGroupId = initialGroupId || UNGROUPED
+  const [groupId, setGroupId] = useState(defaultGroupId)
   const [page, setPage] = useState(initialPage)
   const [hasMore, setHasMore] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -639,7 +626,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const requestId = useRef(0)
   const nextPageRequested = useRef(false)
   // 会话级缓存：从详情页返回时恢复已加载内容、分类与滚动位置。
-  const cacheKey = `profile-works:${uid}`
+  const cacheKey = `profile-works:${uid}:${groupId === UNGROUPED ? 'default' : groupId}`
   const restoredRef = useRef(false)
 
   useEffect(() => {
@@ -657,9 +644,10 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           saved.pagination = { ...saved.pagination, total: Math.max(0, saved.pagination.total - (before - saved.items.length)) }
         }
       }
-      if (saved.groupId !== initialGroupId || !saved.items?.length) return
+      const savedGroupId = saved.groupId || UNGROUPED
+      if (savedGroupId !== defaultGroupId || !saved.items?.length) return
       setState({ loading: false, failed: false, items: saved.items, pagination: saved.pagination, groups: saved.groups || [] })
-      setGroupId(saved.groupId)
+      setGroupId(savedGroupId)
       setPage(saved.page)
       setHasMore(Boolean(saved.hasMore))
       window.requestAnimationFrame(() => window.scrollTo({ top: saved.scrollY || 0, behavior: 'auto' }))
@@ -754,16 +742,49 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   }, [state.items, state.loading, state.failed, loadingMore, hasMore, requestNextPage])
 
   const groups = useMemo(() => state.groups || [], [state.groups])
+  const [batchMode, setBatchMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+
+  const selectGroup = useCallback((target: string) => {
+    setPage(1); setHasMore(true); setGroupId(target)
+    setSelectedIds([]); setBatchMode(false)
+  }, [])
+
+  const toggleSelected = useCallback((postId: string) => {
+    setSelectedIds((previous) => previous.includes(postId) ? previous.filter((id) => id !== postId) : [...previous, postId])
+  }, [])
 
   return (
     <div className="profile-v2-works">
+      <ProfilePostCollectionCards
+        groups={groups}
+        activeGroupId={groupId}
+        isSelf={isSelf}
+        uid={uid}
+        onSelect={selectGroup}
+        onChanged={() => loadPage(1, groupId, false)}
+      />
       {groups.length ? (
         <div className="profile-v2-chips" data-no-swipe>
-          <button type="button" className={groupId ? '' : 'is-active'} onClick={() => { setPage(1); setHasMore(true); setGroupId('') }}>全部</button>
+          <button type="button" className={groupId === UNGROUPED ? 'is-active' : ''} onClick={() => selectGroup(UNGROUPED)}>未分组</button>
           {groups.map((group) => (
-            <button key={group.id} type="button" className={groupId === group.id ? 'is-active' : ''} onClick={() => { setPage(1); setHasMore(true); setGroupId(group.id) }}>{group.name}</button>
+            <button key={group.id} type="button" className={groupId === group.id ? 'is-active' : ''} onClick={() => selectGroup(group.id)}>{group.name}</button>
           ))}
         </div>
+      ) : null}
+      {isSelf && groups.length ? (
+        <div className="profile-v2-batch-toggle" data-no-swipe>
+          <button type="button" onClick={() => { setBatchMode((value) => !value); setSelectedIds([]) }}>{batchMode ? '退出整理' : '批量整理帖子'}</button>
+        </div>
+      ) : null}
+      {isSelf && batchMode ? (
+        <ProfilePostBatchBar
+          groupId={groupId === UNGROUPED ? '' : groupId}
+          selectedIds={selectedIds}
+          groups={groups}
+          onClear={() => setSelectedIds([])}
+          onDone={() => loadPage(1, groupId, false)}
+        />
       ) : null}
 
       {state.loading && !state.items.length ? <p className="profile-v2-placeholder">正在加载作品…</p> : null}
@@ -779,22 +800,45 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
         {state.items.map((post) => {
           const cover = post.media[0]?.coverUrl
           const multi = post.mediaCount > 1
+          const caption = post.title.trim() || post.content.trim().slice(0, 60)
           return (
-            <Link key={post.id} href={postDetailHref(post.id, `/user/${uid}`)} className="profile-v2-cell" aria-label={post.title || '文字作品'}>
-              {cover ? (
-                <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
-              ) : (
-                <span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }}>
-                  <span>{post.title || post.content.slice(0, 60) || '无标题作品'}</span>
+            <div key={post.id} className="profile-v2-cell-wrap">
+              <Link href={postDetailHref(post.id, `/user/${uid}`)} className="profile-v2-cell" aria-label={post.title || '文字作品'}>
+                {cover ? (
+                  <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
+                ) : (
+                  <span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }}>
+                    <span>{post.title || post.content.slice(0, 60) || '无标题作品'}</span>
+                  </span>
+                )}
+                {post.isProfilePinned ? <i className="profile-v2-cell-pin" title="置顶">置顶</i> : null}
+                <span className="profile-v2-cell-badges">
+                  {post.isPrivate ? <i className="is-private" title="仅自己可见" aria-label="仅自己可见">仅自己</i> : null}
+                  {post.hasLivePhoto ? <i className="is-live">LIVE</i> : null}
+                  {multi ? <i className="is-multi" aria-label={`${post.mediaCount} 张图片`}>⧉</i> : null}
                 </span>
-              )}
-              {post.isProfilePinned ? <i className="profile-v2-cell-pin" title="置顶">置顶</i> : null}
-              <span className="profile-v2-cell-badges">
-                {post.isPrivate ? <i className="is-private" title="仅自己可见" aria-label="仅自己可见">🔒 仅自己</i> : null}
-                {post.hasLivePhoto ? <i className="is-live">LIVE</i> : null}
-                {multi ? <i className="is-multi" aria-label={`${post.mediaCount} 张图片`}>⧉</i> : null}
-              </span>
-            </Link>
+                {caption ? (
+                  <span className="profile-v2-cell-info" aria-hidden="true">
+                    <span className="profile-v2-cell-info-title">{caption}</span>
+                    <span className="profile-v2-cell-info-stats">
+                      <span className="profile-v2-cell-info-stat">
+                        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 13.6 2.4 8.2a3.2 3.2 0 0 1 4.5-4.5l1.1 1.1 1.1-1.1a3.2 3.2 0 1 1 4.5 4.5L8 13.6Z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
+                        <span>{post.likeCount ?? 0}</span>
+                      </span>
+                      <span className="profile-v2-cell-info-stat">
+                        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3.2h11v7.4H7.8l-3.1 2.4v-2.4H2.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
+                        <span>{post.replyCount ?? 0}</span>
+                      </span>
+                    </span>
+                  </span>
+                ) : null}
+              </Link>
+              {isSelf && batchMode ? (
+                <label className="profile-v2-cell-select" onClick={(event) => event.stopPropagation()}>
+                  <input type="checkbox" checked={selectedIds.includes(post.id)} onChange={() => toggleSelected(post.id)} aria-label={`选择作品 ${post.title || post.id}`} />
+                </label>
+              ) : null}
+            </div>
           )
         })}
       </div>
@@ -809,50 +853,76 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
       {loadingMore && state.items.length ? <p className="profile-v2-hint" aria-live="polite">正在加载更多…</p> : null}
       {!hasMore && state.items.length ? <p className="profile-v2-hint">已经到底啦</p> : null}
       <div ref={sentinelRef} aria-hidden="true" />
-      {isSelf && groups.length ? <p className="profile-v2-hint">分组与置顶来自现有作品管理，操作入口在帖子详情页。</p> : null}
+      {isSelf && groups.length ? <p className="profile-v2-hint">归入合集的帖子只在对应合集内展示；删除合集不会删除原帖子。</p> : null}
     </div>
   )
 }
 
-function MusicWorks({ uid }: { uid: string }) {
-  const [state, setState] = useState<{ loading: boolean; failed: boolean; items: ProfileMusicCard[] }>({ loading: true, failed: false, items: [] })
+/**
+ * 「贝多芬与我」只展示用户在本模块发布并通过审核的 Studio 作品。
+ * 数据源 /api/users/[uid]/studio-works 与「我的现场」观演记录完全隔离；
+ * 没有作品时显示正确空状态，绝不回退到现场数据。
+ */
+function StudioWorks({ uid }: { uid: string }) {
+  const [state, setState] = useState<{ loading: boolean; failed: boolean; items: StudioWork[]; page: number; totalPages: number }>({
+    loading: true, failed: false, items: [], page: 1, totalPages: 1,
+  })
   const [reloadKey, setReloadKey] = useState(0)
-  useEffect(() => {
-    let alive = true
-    setState({ loading: true, failed: false, items: [] })
-    fetch(`/api/music/live/users/${uid}`, { cache: 'no-store' })
+  const requestId = useRef(0)
+
+  const load = useCallback((targetPage: number, append: boolean) => {
+    const current = ++requestId.current
+    setState((previous) => ({ ...previous, loading: append ? previous.loading : true, failed: false }))
+    fetch(`/api/users/${uid}/studio-works?page=${targetPage}`, { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('load failed')
-        return await response.json() as { records?: unknown }
+        return await response.json() as { items?: StudioWork[]; pagination?: { page: number; totalPages: number } }
       })
       .then((data) => {
-        if (!alive) return
-        setState({ loading: false, failed: false, items: normalizeProfileMusicRecords(data.records) })
+        if (current !== requestId.current) return
+        const fresh = data.items || []
+        setState((previous) => ({
+          loading: false,
+          failed: false,
+          items: append
+            ? [...previous.items, ...fresh.filter((item) => !previous.items.some((existing) => existing.id === item.id))]
+            : fresh,
+          page: data.pagination?.page || targetPage,
+          totalPages: data.pagination?.totalPages || 1,
+        }))
       })
-      .catch(() => { if (alive) setState({ loading: false, failed: true, items: [] }) })
-    return () => { alive = false }
-  }, [uid, reloadKey])
+      .catch(() => { if (current === requestId.current) setState((previous) => ({ ...previous, loading: false, failed: true })) })
+  }, [uid])
 
-  if (state.loading) return <p className="profile-v2-placeholder">正在加载…</p>
-  if (state.failed) {
+  useEffect(() => { load(1, false) }, [load, reloadKey])
+
+  if (state.loading && !state.items.length) return <p className="profile-v2-placeholder">正在加载作品…</p>
+  if (state.failed && !state.items.length) {
     return (
       <div className="profile-v2-more">
-        <span>现场记录暂不可见</span>
+        <span>作品暂不可见</span>
         <button type="button" onClick={() => setReloadKey((value) => value + 1)}>重试</button>
       </div>
     )
   }
-  if (!state.items.length) return <p className="profile-v2-placeholder">还没有现场记录</p>
+  if (!state.items.length) return <p className="profile-v2-placeholder">还没有发布贝多芬与我作品</p>
   return (
-    <div className="profile-v2-grid is-music">
-      {state.items.map((row) => (
-        <Link key={row.id} href={`/music/live/concerts/${row.concertId}`} className="profile-v2-cell">
-          {row.coverUrl
-            ? <img src={row.coverUrl} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
-            : <span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }}><span>{row.title}</span></span>}
-          <span className="profile-v2-cell-caption">{row.title}</span>
-        </Link>
-      ))}
+    <div className="profile-v2-works">
+      <div className="profile-v2-grid is-studio">
+        {state.items.map((row) => (
+          <Link key={row.id} href={`/studio/project/${row.id}`} className="profile-v2-cell" aria-label={row.title || '贝多芬与我作品'}>
+            {row.coverUrl
+              ? <img src={row.coverUrl} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
+              : <span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }}><span>{row.title}</span></span>}
+            <span className="profile-v2-cell-caption">{row.title}</span>
+          </Link>
+        ))}
+      </div>
+      {state.page < state.totalPages ? (
+        <div className="profile-v2-more">
+          <button type="button" onClick={() => load(state.page + 1, true)}>加载更多</button>
+        </div>
+      ) : <p className="profile-v2-hint">已经到底啦</p>}
     </div>
   )
 }

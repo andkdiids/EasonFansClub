@@ -739,7 +739,7 @@ https://github.com/andkdiids/EasonFansClub.git
 
 - 旧仓库及旧工作树暂时全部保留，不允许擅自删除。
 - App 仓库不受本次调整影响。
-- 个人主页 PROFILE_EXPERIENCE_V1_2 继续保持 ON_HOLD。
+- 个人主页 PROFILE_EXPERIENCE_V1_2 已解除暂停，状态为 ACTIVE；按正式功能分支、PR、CI、部署流程交付。
 
 ## 环境约定
 

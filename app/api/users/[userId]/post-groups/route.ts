@@ -4,6 +4,8 @@ import { getProfileVisibility, isProfileModuleVisible } from '@/lib/user-privacy
 import { prisma } from '@/lib/prisma'
 import { parseUidParam } from '@/lib/uid'
 import { resolveRequestAuth } from '@/lib/security'
+import { hasAdminPermission } from '@/lib/admin-permissions'
+import { loadProfilePostGroupViews } from '@/lib/profile-post-group-views'
 
 type RouteContext = { params: Promise<{ userId: string }> }
 
@@ -28,14 +30,11 @@ export async function GET(request: Request, context: RouteContext) {
     return NextResponse.json({ groups: [] })
   }
 
+  const canViewPendingPosts = Boolean(viewer && (visibility.isSelf || await hasAdminPermission(viewer, 'post_manage')))
   const groups = await safeDb(
     'userPostGroups.list',
-    prisma.userPostGroup.findMany({
-      where: { userId: target.id },
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, name: true, sortOrder: true },
-    }),
+    loadProfilePostGroupViews({ ownerId: target.id, canViewPendingPosts, isSelf: visibility.isSelf }),
     [],
   )
-  return NextResponse.json({ groups })
+  return NextResponse.json({ groups }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }

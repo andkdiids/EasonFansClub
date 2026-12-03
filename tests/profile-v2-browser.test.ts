@@ -55,23 +55,30 @@ const ENTRY = `
 
 const MOCK = `
 window.__posts = ${JSON.stringify([
-  { id: 'p1', title: '有图的帖子', content: '正文', createdAt: '2026-11-01T10:00:00+08:00', isProfilePinned: true, mediaCount: 3, hasLivePhoto: false, media: [{ id: 'm1', type: 'IMAGE', coverUrl: '/img/one/p.png' }] },
-  { id: 'p2', title: '', content: '这是一条纯文字帖子，用来验证文字封面不会出现空白格子。', createdAt: '2026-10-30T10:00:00+08:00', isProfilePinned: false, mediaCount: 0, hasLivePhoto: false, media: [] },
-  { id: 'p3', title: '实况照片', content: '正文', createdAt: '2026-10-29T10:00:00+08:00', isProfilePinned: false, mediaCount: 1, hasLivePhoto: true, media: [{ id: 'm3', type: 'LIVE_PHOTO', coverUrl: '/img/two/p.png' }] },
-  { id: 'p4', title: '第四篇', content: '正文', createdAt: '2026-10-28T10:00:00+08:00', isProfilePinned: false, mediaCount: 1, hasLivePhoto: false, media: [{ id: 'm4', type: 'IMAGE', coverUrl: '/img/three/p.png' }] },
+  { id: 'p1', title: '有图的帖子', content: '正文', createdAt: '2026-11-01T10:00:00+08:00', isProfilePinned: true, mediaCount: 3, hasLivePhoto: false, likeCount: 12, replyCount: 3, userPostGroupId: null, media: [{ id: 'm1', type: 'IMAGE', coverUrl: '/img/one/p.png' }] },
+  { id: 'p2', title: '', content: '这是一条纯文字帖子，用来验证文字封面不会出现空白格子。', createdAt: '2026-10-30T10:00:00+08:00', isProfilePinned: false, mediaCount: 0, hasLivePhoto: false, likeCount: 0, replyCount: 7, userPostGroupId: null, media: [] },
+  { id: 'p3', title: '实况照片', content: '正文', createdAt: '2026-10-29T10:00:00+08:00', isProfilePinned: false, mediaCount: 1, hasLivePhoto: true, likeCount: 5, replyCount: 1, userPostGroupId: null, media: [{ id: 'm3', type: 'LIVE_PHOTO', coverUrl: '/img/two/p.png' }] },
+  { id: 'p4', title: '第四篇', content: '正文', createdAt: '2026-10-28T10:00:00+08:00', isProfilePinned: false, mediaCount: 1, hasLivePhoto: false, likeCount: 2, replyCount: 0, userPostGroupId: null, media: [{ id: 'm4', type: 'IMAGE', coverUrl: '/img/three/p.png' }] },
 ])}
+window.__profileQueries = []
+window.__liveCalled = false
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url, location.href)
   const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
   if (url.pathname.endsWith('/public-modules')) {
+    window.__profileQueries.push(url.pathname + url.search)
     const module = url.searchParams.get('module')
-    if (module === 'posts') return json({ items: window.__posts, pagination: { page: 1, pageSize: 12, total: 4, totalPages: 1 }, groups: [{ id: 'g1', name: '手账' }] })
+    if (module === 'posts') return json({ items: window.__posts, pagination: { page: 1, pageSize: 12, total: 4, totalPages: 1 }, groups: [{ id: 'g1', name: '手账', sortOrder: 0, coverUrl: '/img/one/p.png', postCount: 2 }] })
     if (module === 'salon') return json({ items: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 1 } })
     if (module === 'badges') return json({ items: [], visibility: { visible: true } })
     if (module === 'favorites') return json({ items: [], visibility: { visible: true } })
     return json({ items: [] })
   }
-  if (url.pathname.includes('/api/music/live/users/')) return json({ records: [], total: 0 })
+  if (url.pathname.includes('/api/music/live/users/')) {
+    window.__liveCalled = true
+    return json({ records: [], total: 0 })
+  }
+  if (url.pathname.includes('/studio-works')) return json(window.__studioWorks || { items: [], pagination: { page: 1, totalPages: 1 } })
   if (url.pathname.endsWith('/api/profile-wall')) return json({ messages: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 1 }, canPost: true })
   return json({})
 }
@@ -382,33 +389,44 @@ test('滚动吸顶：标题栏离开封面后不透明，板块导航始终不�
   } finally { await browser.close() }
 })
 
-test('贝多芬与我：真实扁平记录正常渲染，缺 concertId 的坏记录局部跳过', async () => {
+test('贝多芬与我：只渲染 Studio 作品，详情链接独立且不读取我的现场', async () => {
   const browser = await launchChromium()
   try {
     const { page, context } = await open(browser, 390)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.evaluate(`(() => {
-      const original = window.fetch
-      window.fetch = async (input, init) => {
-        const url = new URL(typeof input === 'string' ? input : input.url, location.href)
-        if (url.pathname.includes('/api/music/live/users/')) {
-          return new Response(JSON.stringify({ records: [
-            { concertId: 'c1', title: '香港站', concertDate: '2026-11-01', city: '香港', venue: '红馆', mood: '开心', photos: [{ imageUrl: '/img/one/p.png' }], tour: { name: '巡演' } },
-            { title: '历史坏数据，没有 concertId' },
-          ] }), { status: 200, headers: { 'content-type': 'application/json' } })
-        }
-        return original(input, init)
-      }
-    })()`)
+    await page.evaluate(`window.__studioWorks = ${JSON.stringify({
+      items: [
+        { id: 's1', title: '练习曲 No.1', coverUrl: '/img/one/p.png', likeCount: 9 },
+        { id: 's2', title: '月光', coverUrl: null, likeCount: 2 },
+      ],
+      pagination: { page: 1, totalPages: 1 },
+    })}`)
     await mount(page)
     await page.locator('.profile-v2-subtab', { hasText: '贝多芬与我' }).click()
-    await page.waitForSelector('.profile-v2-grid.is-music .profile-v2-cell')
+    await page.waitForSelector('.profile-v2-grid.is-studio .profile-v2-cell')
     assert.equal(errors.length, 0, `贝多芬与我没有渲染异常：${errors.join(' | ')}`)
-    const link = page.locator('.profile-v2-grid.is-music .profile-v2-cell').first()
-    assert.equal(await link.getAttribute('href'), '/music/live/concerts/c1')
-    assert.equal(await link.locator('.profile-v2-cell-caption').textContent(), '香港站')
-    assert.equal(await page.locator('.profile-v2-grid.is-music .profile-v2-cell').count(), 1, '坏记录被局部跳过')
+    const links = page.locator('.profile-v2-grid.is-studio .profile-v2-cell')
+    assert.equal(await links.count(), 2, '只显示 Studio 作品')
+    assert.equal(await links.first().getAttribute('href'), '/studio/project/s1')
+    assert.equal(await links.first().locator('.profile-v2-cell-caption').textContent(), '练习曲 No.1')
+    assert.equal(await page.locator('.profile-v2-grid.is-music').count(), 0, '不再使用现场网格')
+    assert.equal(await page.evaluate('window.__liveCalled'), false, '没有读取我的现场接口')
+    await context.close()
+  } finally { await browser.close() }
+})
+
+test('贝多芬与我无作品时显示独立空状态，不回退到我的现场', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await page.evaluate(`window.__studioWorks = ${JSON.stringify({ items: [], pagination: { page: 1, totalPages: 1 } })}`)
+    await mount(page)
+    await page.locator('.profile-v2-subtab', { hasText: '贝多芬与我' }).click()
+    await page.waitForSelector('.profile-v2-placeholder')
+    assert.equal(await page.locator('.profile-v2-placeholder').first().textContent(), '还没有发布贝多芬与我作品')
+    assert.equal(await page.locator('.profile-v2-grid.is-studio .profile-v2-cell').count(), 0)
+    assert.equal(await page.evaluate('window.__liveCalled'), false, '空状态也不读取现场数据')
     await context.close()
   } finally { await browser.close() }
 })
@@ -465,11 +483,23 @@ test('作品网格：三列、纯文字封面、多图/LIVE/置顶标识', async
     const ratio = box.cellWidths[0] / box.cellWidths[1]
     assert.ok(Math.abs(ratio - 1) < 0.02, `30 三列等宽（${box.cellWidths.join(', ')}）`)
     assert.ok(box.cellWidths[0] * 3 <= box.grid!.width + 2, '31 三列刚好占满容器')
+    const firstCell = await page.locator('.profile-v2-cell').first().boundingBox()
+    assert.ok(firstCell && Math.abs(firstCell.width / firstCell.height - 0.75) < 0.06, `31a 信息层不改变 3:4 封面比例（${firstCell?.width.toFixed(1)}/${firstCell?.height.toFixed(1)}）`)
     assert.equal(box.textCover, true, '32 纯文字帖子有文字封面')
     assert.equal(box.liveBadge, true, '33 实况照片有 LIVE 标识')
     assert.equal(box.multiBadge, true, '34 多图有标识')
     assert.equal(box.pinBadge, true, '35 置顶有标识')
-    assert.equal(await page.locator('.profile-v2-chips button').count(), 2, '36 作品分组：全部 + 真实分组')
+    assert.equal(await page.locator('.profile-v2-chips button').count(), 2, '36 作品分组：未分组 + 真实分组')
+    assert.equal((await page.locator('.profile-v2-chips button').first().textContent())?.trim(), '未分组', '37 默认入口是未分组')
+    const queries = await page.evaluate('window.__profileQueries') as string[]
+    assert.ok(queries.some((query) => query.includes('groupId=__ungrouped__')), '38 默认列表请求明确排除已归集帖子')
+    assert.equal(await page.locator('.profile-collection-card').count(), 2, '39 合集卡片包含未分组入口与真实合集')
+    assert.match(await page.locator('.profile-collection-card').nth(1).innerText(), /2 篇可见/, '40 合集显示访问者可见数量')
+    const overlay = page.locator('.profile-v2-cell-info').first()
+    assert.equal(await page.locator('.profile-v2-cell-info').count(), 4, '41 每张帖子卡片都有透明信息层')
+    assert.equal((await overlay.locator('.profile-v2-cell-info-title').textContent())?.trim(), '有图的帖子', '42 信息层显示真实标题')
+    assert.equal(await overlay.locator('.profile-v2-cell-info-stat svg').count(), 2, '43 线性爱心与评论图标')
+    assert.deepEqual(await overlay.locator('.profile-v2-cell-info-stat span:last-child').allTextContents(), ['12', '3'], '44 显示真实点赞与评论数')
     if (QA) {
       await mkdir(OUT, { recursive: true })
       await page.screenshot({ path: join(OUT, 'works-grid-390.png') })
@@ -479,7 +509,7 @@ test('作品网格：三列、纯文字封面、多图/LIVE/置顶标识', async
   } finally { await browser.close() }
 })
 
-test('留言墙：紧凑入口、7 枚勋章上限、去留言直达', async () => {
+test('留言墙：紧凑入口、7 枚勋章上限、写留言直达', async () => {
   const browser = await launchChromium()
   try {
     const { page, context } = await open(browser, 390)
@@ -520,11 +550,11 @@ test('头像菜单（自己）：编辑资料 / 更换头像 / 取消', async ()
   } finally { await browser.close() }
 })
 
-test('360 / 390 / 430 / PC：列数与无横向溢出', async () => {
+test('360 / 390 / 768 / 1024 / 1280 / 1440 / 1920：列数与无横向溢出', async () => {
   const browser = await launchChromium()
   try {
     const rows: Array<Record<string, number>> = []
-    for (const width of [360, 390, 430, 1280]) {
+    for (const width of [360, 390, 768, 1024, 1280, 1440, 1920]) {
       const { page, context } = await open(browser, width)
       await mount(page)
       await page.waitForSelector('.profile-v2-cell')

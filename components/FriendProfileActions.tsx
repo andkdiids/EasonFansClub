@@ -18,11 +18,19 @@ import type { FriendDockUser } from '@/lib/friend-types'
  */
 type PairRelation = 'NONE' | 'FOLLOWING' | 'FOLLOW_BACK' | 'MUTUAL'
 
-const messageActionClass = 'inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-sm border border-[var(--primary)] bg-[var(--primary)] px-3 py-2.5 text-sm font-black text-[var(--primary-foreground)] transition hover:opacity-90 sm:px-4'
-const liveActionClass = 'inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-black text-[var(--primary)] transition hover:bg-[var(--surface-subtle)] sm:px-4'
-const followPrimaryClass = 'inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-sm border border-[var(--primary)] bg-[var(--primary)] px-3 py-2.5 text-sm font-black text-[var(--primary-foreground)] transition hover:opacity-90 disabled:cursor-wait disabled:opacity-60 sm:px-4'
-const followMutedClass = 'inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-black text-[var(--primary)] transition hover:bg-[var(--surface-subtle)] disabled:cursor-wait disabled:opacity-60 sm:px-4'
-const destructiveActionClass = 'inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-sm border border-[var(--danger)] bg-transparent px-3 py-2.5 text-sm font-black text-[var(--danger)] transition hover:bg-[var(--surface-subtle)] sm:px-4'
+/**
+ * V1.2 紧凑操作条：高度 30–32px、字号 12–13px、图标 14px、统一圆角与内边距。
+ * 左侧「去聊天 / 修改备注」，右侧「关注 / 取消关注」；360px 窄屏保持同行。
+ */
+const socialButtonBase = 'inline-flex h-[31px] min-w-0 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm border px-2.5 text-xs font-black transition disabled:cursor-wait disabled:opacity-60'
+const chatActionClass = `${socialButtonBase} border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90`
+const followPrimaryClass = `${socialButtonBase} border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90`
+const followMutedClass = `${socialButtonBase} border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]`
+const destructiveActionClass = `${socialButtonBase} border-[var(--danger)] bg-transparent text-[var(--danger)] hover:bg-[var(--surface-subtle)]`
+
+function ChatIcon() {
+  return <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.2 2.8h11.6v8.1H7.6L4.1 13.4v-2.5H2.2z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
+}
 
 export function FriendProfileActions({
   targetUserId,
@@ -34,7 +42,7 @@ export function FriendProfileActions({
   initialIsBlocked,
   targetName,
   targetAvatarUrl = null,
-  onMessageWall,
+  remarkEditor,
 }: Readonly<{
   targetUserId: string
   targetUid: number
@@ -47,8 +55,8 @@ export function FriendProfileActions({
   initialIsBlocked: boolean
   targetName?: string
   targetAvatarUrl?: string | null
-  /** 新版主页把留言墙做成独立板块：优先切板块，再退回滚动锚点。 */
-  onMessageWall?: () => void
+  /** 修改备注编辑器：由主页按 isFriend && !isBlocked 权限决定是否传入。 */
+  remarkEditor?: React.ReactNode
 }>) {
   const router = useRouter()
   const deriveRelation = (): PairRelation => {
@@ -67,14 +75,6 @@ export function FriendProfileActions({
   const [error, setError] = useState('')
 
   const isMutual = relation === 'MUTUAL'
-
-  function scrollToMessageWall() {
-    if (onMessageWall) {
-      onMessageWall()
-      return
-    }
-    document.getElementById('profile-wall')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
 
   function openChat() {
     // 复用好友面板的会话打开器：POST /api/direct-conversations 会复用已有会话。
@@ -140,19 +140,12 @@ export function FriendProfileActions({
   }
 
   const followButton = (() => {
-    if (!hasViewer) return <Link href="/login" className={liveActionClass}>登录后关注</Link>
+    if (!hasViewer) return <Link href="/login" className={followMutedClass}>登录后关注</Link>
     if (initialIsBlocked) return null
-    if (relation === 'MUTUAL') {
+    if (relation === 'MUTUAL' || relation === 'FOLLOWING') {
       return (
-        <button type="button" className={followMutedClass} disabled={isSubmitting} onClick={() => { setError(''); setConfirmOpen(true) }}>
-          互相关注
-        </button>
-      )
-    }
-    if (relation === 'FOLLOWING') {
-      return (
-        <button type="button" className={followMutedClass} disabled={isSubmitting} onClick={() => { setError(''); setConfirmOpen(true) }}>
-          已关注
+        <button type="button" className={destructiveActionClass} disabled={isSubmitting} aria-label="取消关注" onClick={() => { setError(''); setConfirmOpen(true) }}>
+          取消关注
         </button>
       )
     }
@@ -165,34 +158,20 @@ export function FriendProfileActions({
 
   return (
     <>
-      <div className="profile-actions-groups flex min-w-full items-start justify-between gap-3">
-        <div className="profile-actions-main flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <button type="button" onClick={scrollToMessageWall} className={messageActionClass} aria-controls="profile-wall">
-            去留言
-          </button>
-          {followButton}
+      <div className="profile-actions-groups profile-v2-social-row">
+        <div className="profile-actions-main profile-v2-social-left">
           {hasViewer && (isMutual || relation === 'FOLLOWING') && !initialIsBlocked ? (
-            <button type="button" className={liveActionClass} onClick={openChat}>
-              {isMutual ? '私聊' : '发消息'}
+            <button type="button" className={chatActionClass} onClick={openChat}>
+              <ChatIcon />去聊天
             </button>
           ) : null}
-          {publicLiveCount > 0 ? <Link href={`/user/${formatUid(targetUid)}/live`} className={liveActionClass}>TA的现场</Link> : null}
-          {error ? <p role="alert" className="w-full basis-full text-xs font-bold text-[var(--danger)]">{error}</p> : null}
+          {remarkEditor ? <span className="profile-v2-remark-inline">{remarkEditor}</span> : null}
         </div>
-        {hasViewer && (relation === 'MUTUAL' || relation === 'FOLLOWING') && !initialIsBlocked ? (
-          <div className="profile-actions-danger shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setError('')
-                setConfirmOpen(true)
-              }}
-              className={destructiveActionClass}
-            >
-              取消关注
-            </button>
-          </div>
-        ) : null}
+        <div className="profile-actions-danger profile-v2-social-right">
+          {followButton}
+        </div>
+        {error ? <p role="alert" className="profile-v2-social-error">{error}</p> : null}
+        {publicLiveCount > 0 ? <Link href={`/user/${formatUid(targetUid)}/live`} className="profile-v2-social-live">TA的现场</Link> : null}
       </div>
       {mounted ? createPortal(
         <ConfirmDialog
