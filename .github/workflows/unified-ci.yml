@@ -212,6 +212,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-shard-${{ matrix.shard }}
+          # A rerun must replace its own shard report, not merge with stale failures.
+          overwrite: true
           path: |
             test-shard-results/shard-${{ matrix.shard }}.files.json
             test-shard-results/shard-${{ matrix.shard }}.result.json
