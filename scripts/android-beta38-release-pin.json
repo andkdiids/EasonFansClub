@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.38",
+  "versionCode": 51,
+  "mobileCommit": "5c64173c869970ebb4715fdcc2285f1471643429",
+  "sha256": "CEFDDD8C060C07A59A3225D7860C982F828A661D69E66ACAFFE1721B65793B80",
+  "size": 185527036,
+  "sourceFile": "ECFC-1.0.0-beta.38-release-clinic-ubuntu-v6-5c64173-run46777288815.apk",
+  "releaseNotes": [
+    "阿士匹灵门诊部现已正式接入私家E院 App，支持原生挂号、会诊、病例互动及勋章进度同步。",
+    "支持病例列表、分类排序、日报及个人门诊。",
+    "支持匿名会诊、嵌套回复、给药、喉舌及举报。",
+    "支持病例与会诊编辑删除及跨端刷新。",
+    "支持站内通知定位、分享及作者主页跳转。",
+    "Beta.38 内测版本"
+  ],
+  "rollback": {
+    "versionCode": 50,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.37-internal-code50-ce6dc2569b4b46324a670eccebe6c5be2d19c1d3-run46417381425-attempt1.apk",
+    "sha256": "89FD93FFC65C6BDCAA9C20D5533461E5CB4BE9D1F8490E6081CE12F3015819B4",
+    "size": 185502460
+  }
+}
