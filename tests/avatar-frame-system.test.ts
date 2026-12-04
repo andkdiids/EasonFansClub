@@ -143,11 +143,13 @@ test('用户与后台接口：各自独立鉴权，收藏馆不能读他人数�
   assert.match(adminDetail, /不能删除；可改为停用/)
 
   // 上传：真实字节校验、透明通道、尺寸与大小限制，禁止外部地址。
-  assert.match(upload, /89504e470d0a1a0a/)
-  assert.match(upload, /metadata\.format !== 'png'/)
-  assert.match(upload, /metadata\.hasAlpha/)
+  assert.match(upload, /validateAvatarFramePng\(buffer\)/)
+  const pngValidation=read('lib/avatar-frame-image-validation.ts')
+  assert.match(pngValidation, /89504e470d0a1a0a/)
+  assert.match(pngValidation, /metadata\.format !== 'png'/)
+  assert.match(pngValidation, /metadata\.hasAlpha/)
   assert.match(upload, /AVATAR_FRAME_MAX_FILE_SIZE/)
-  assert.match(upload, /width !== height/)
+  assert.match(pngValidation, /width !== height/)
   assert.doesNotMatch(upload, /imageUrl: body|body\.imageUrl/)
 
   // 后台发放允许只传 UID：有效期必须回落到头像框默认配置，
@@ -228,4 +230,13 @@ test('收藏馆入口与后台入口已注册，权限独立于外观配置', ()
   assert.match(permissions, /'\/admin\/avatar-frames': 'avatar_frame_manage'/)
   assert.match(navigation, /href: '\/admin\/avatar-frames'/)
   assert.match(profile, /href="\/profile\/avatar-frames">我的头像框/)
+})
+
+// The mobile post top bar has a separate server-provided author slot, not the desktop identity.
+test('mobile post author slot uses the same SafeAvatar and keeps decorations outside the circular avatar',()=>{
+ const post=read('app/posts/[postId]/page.tsx')
+ assert.match(post,/const authorAvatarNode = <SafeAvatar/)
+ assert.match(post,/uid=\{isArchivedAuthor\?undefined:post.User.uid\}/)
+ assert.match(post,/showFrame=\{!isArchivedAuthor\}/)
+ assert.match(read('app/globals.css'),/\.post-detail-author-avatar:has\(>\.avatar-frame-host\)\{overflow:visible/)
 })

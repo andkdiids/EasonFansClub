@@ -14,7 +14,7 @@ export type AvatarFrameValidityType = (typeof AVATAR_FRAME_VALIDITY_TYPES)[numbe
 export const USER_AVATAR_FRAME_STATUSES = ['ACTIVE', 'EXPIRED', 'REVOKED'] as const
 export type UserAvatarFrameStatus = (typeof USER_AVATAR_FRAME_STATUSES)[number]
 
-export const AVATAR_FRAME_SOURCE_TYPES = ['ACTIVITY', 'ADMIN_GRANT', 'REDEMPTION_CODE'] as const
+export const AVATAR_FRAME_SOURCE_TYPES = ['ACTIVITY', 'ADMIN_GRANT', 'REDEMPTION_CODE', 'MARKET', 'CREATOR'] as const
 export type AvatarFrameSourceType = (typeof AVATAR_FRAME_SOURCE_TYPES)[number]
 
 export const AVATAR_FRAME_MAX_FILE_SIZE = 2 * 1024 * 1024
@@ -146,6 +146,8 @@ export const AVATAR_FRAME_SOURCE_LABELS: Readonly<Record<AvatarFrameSourceType, 
   ACTIVITY: '活动奖励',
   ADMIN_GRANT: '后台发放',
   REDEMPTION_CODE: '兑换码兑换',
+  MARKET: '跳蚤市场兑换',
+  CREATOR: '创作者本人作品',
 })
 
 export function isAvatarFrameValidityType(value: unknown): value is AvatarFrameValidityType {

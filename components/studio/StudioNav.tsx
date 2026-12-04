@@ -11,6 +11,8 @@ const items = [
   { href: '/studio/gallery', label: '创作广场' },
   { href: '/studio/my', label: '我的创作' },
   { href: '/studio/history', label: '最近使用' },
+  { href: '/studio/revenue', label: '创作收益' },
+  { href: '/market', label: '跳蚤市场' },
 ]
 
 export function StudioNav({ isAuthenticated }: Readonly<{ isAuthenticated: boolean }>) {

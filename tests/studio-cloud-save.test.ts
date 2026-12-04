@@ -21,7 +21,7 @@ const knownIds = new Set<string>()
 const prismaStub = {
   studioProject: {
     findFirst: async ({ where }: { where: { id?: string } }) => {
-      if (where?.id && knownIds.has(where.id)) return { id: where.id, thumbnailUrl: null }
+      if (where?.id && knownIds.has(where.id)) return { id: where.id, thumbnailUrl: null, toolSlug: 'beads' }
       return null
     },
     create: async ({ data }: { data: Record<string, unknown> }) => {

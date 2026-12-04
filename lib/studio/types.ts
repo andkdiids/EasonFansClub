@@ -10,6 +10,8 @@ export type StudioProjectData = {
 }
 
 export type StudioProjectSummary = {
+  frameSubmission?: {status:string;rejectReason:string|null;submittedAt:string;version:number}|null
+  frameProduct?: {id:string;listed:boolean;saleCount:number;violationDisabled:boolean}|null
   id: string
   toolSlug: string
   title: string

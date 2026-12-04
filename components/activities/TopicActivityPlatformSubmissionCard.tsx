@@ -51,7 +51,7 @@ export function TopicActivityPlatformSubmissionCard({ activityId, commentId, sub
   const assets = canViewPrivate ? (submission.taskAssets || []) : []
   return <article id={`reply-${commentId}`} data-platform-submission={submission.id} className="min-w-0 scroll-mt-20 space-y-3 border border-[var(--border)] p-3 sm:p-4">
     <header className="flex min-w-0 items-center gap-2">
-      <span className="h-8 w-8 shrink-0 overflow-hidden rounded-full"><SafeAvatar src={profileImageUrl(author.profile?.avatarUrl || author.avatarUrl)} name={author.nickname} uid={author.uid} /></span>
+      <span className="h-8 w-8 shrink-0 rounded-full"><SafeAvatar src={profileImageUrl(author.profile?.avatarUrl || author.avatarUrl)} name={author.nickname} uid={author.uid} /></span>
       <span className="min-w-0 flex-1 truncate text-sm font-bold">{author.nickname}</span>
       <time dateTime={new Date(createdAt).toISOString()} className="shrink-0 text-xs text-[var(--foreground-muted)]">{formatDate(new Date(createdAt))}</time>
     </header>

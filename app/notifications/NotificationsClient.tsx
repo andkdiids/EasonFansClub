@@ -13,7 +13,6 @@ import { useNotificationSummary } from '@/components/NotificationProvider'
 import { getNotificationTarget } from '@/lib/notification-target'
 import { isReplyLikeSupported, normalizeReplyLikeResponse, resolveReplyLikeEndpoint } from '@/lib/reply-like'
 import { ImageViewer } from '@/components/ImageViewer'
-import { profileImageUrl } from '@/lib/images'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { parseNotificationCategory, type NotificationCategory } from '@/lib/notification-categories'
 import type { UnifiedNotification, UnreadSummary } from '@/lib/notifications'
@@ -148,9 +147,7 @@ function formatTime(value: Date | string) {
   }).format(date)
 }
 
-function getInitial(uid?: number | null) {
-  return uid ? String(uid).padStart(5, '0').slice(0, 1) : 'E'
-}
+
 
 // 通知来源标签：基于真实 replyTarget.kind（由 lib/notifications 根据通知数据推导），
 // 不依赖文案猜测。需求要求展示的范围为「帖子回复 / 评论回复 / 留言墙」，
@@ -1139,7 +1136,7 @@ export function NotificationsClient({
             ) : actorCardFriend ? (
               <button
                 type="button"
-                className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-xl bg-brand-950 p-0 text-xs font-black text-white sm:h-9 sm:w-9"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-950 p-0 text-xs font-black text-white sm:h-9 sm:w-9"
                 aria-label={`查看${item.actorName || '该用户'}的资料卡`}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
@@ -1164,8 +1161,8 @@ export function NotificationsClient({
                 <SafeAvatar src={item.actorAvatarUrl} name={item.actorName || item.title} uid={item.actorUid} className="h-full w-full" textClassName="text-xs" />
               </button>
             ) : (
-              <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-xl bg-brand-950 text-xs font-black text-white sm:h-9 sm:w-9">
-                {profileImageUrl(item.actorAvatarUrl) ? <img src={publicImageVariantUrl(item.actorAvatarUrl, 'avatar-md') || profileImageUrl(item.actorAvatarUrl)!} alt={item.actorName || item.title} className="h-full w-full object-cover" loading="lazy" /> : getInitial(item.actorUid)}
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-950 text-xs font-black text-white sm:h-9 sm:w-9">
+                <SafeAvatar src={item.actorAvatarUrl} name={item.actorName || item.title} uid={item.actorUid} className="h-full w-full" textClassName="text-xs" />
               </span>
             )}
             {!systemLike && !isBirthday ? (

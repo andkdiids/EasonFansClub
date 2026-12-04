@@ -15,6 +15,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
   const guard = await requireAdmin('avatar_frame_manage')
   if (!guard.user) return guard.response
   const { frameId } = await params
+  if (await prisma.frameMarketProduct.findUnique({where:{avatarFrameId:frameId},select:{id:true}})) return NextResponse.json({code:'MARKET_FRAME_WORKFLOW_REQUIRED',message:'商城作品请在投稿审核及跳蚤市场管理中处理，不能直接替换已审核素材或删除交易关联定义'},{status:409})
   if (!idPattern.test(frameId)) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
 
   const current = await prisma.avatarFrame.findUnique({ where: { id: frameId }, select: { id: true, imageUrl: true, storageKey: true } })
@@ -97,6 +98,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ f
   const guard = await requireAdmin('avatar_frame_manage')
   if (!guard.user) return guard.response
   const { frameId } = await params
+  if (await prisma.frameMarketProduct.findUnique({where:{avatarFrameId:frameId},select:{id:true}})) return NextResponse.json({code:'MARKET_FRAME_WORKFLOW_REQUIRED',message:'商城作品请在投稿审核及跳蚤市场管理中处理，不能直接替换已审核素材或删除交易关联定义'},{status:409})
   if (!idPattern.test(frameId)) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
 
   const body = await request.json().catch(() => null) as { confirm?: unknown } | null

@@ -1,5 +1,7 @@
 'use client'
 
+import { SafeAvatar } from '@/components/SafeAvatar'
+
 import { useCallback, useEffect, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ActivityRegistrationScanner } from '@/components/activities/ActivityRegistrationScanner'
@@ -215,7 +217,7 @@ export function ActivityRegistrationManager({ activityId, activityTitle, verific
       <div role="dialog" aria-modal="true" className="mt-4 rounded-2xl border-2 border-emerald-300 bg-white p-4 shadow-lg dark:border-emerald-700 dark:bg-slate-950 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="size-12 shrink-0 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">{redemptionPreview.user.avatarUrl ? <img src={redemptionPreview.user.avatarUrl} alt="" className="size-full object-cover" /> : null}</div>
+            <div className="size-12 shrink-0 rounded-full bg-slate-100 dark:bg-slate-800"><SafeAvatar src={redemptionPreview.user.avatarUrl} name={redemptionPreview.user.nickname} uid={redemptionPreview.user.uid} /></div>
             <div><h3 className="font-black text-brand-950 dark:text-slate-100">核销确认</h3><p className="mt-1 text-sm font-bold text-slate-700 dark:text-slate-200">{redemptionPreview.user.nickname} · E院ID {redemptionPreview.user.uid}</p></div>
           </div>
           <button type="button" onClick={() => { setRedemptionPreview(null); setSelectedEntitlements([]) }} className="min-h-9 rounded-full border border-slate-200 px-3 text-sm font-black text-slate-600 dark:border-slate-700 dark:text-slate-300">取消</button>

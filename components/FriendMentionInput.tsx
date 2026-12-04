@@ -243,7 +243,7 @@ export function FriendMentionInput({
               onClick={() => selectFriend(friend)}
               className="flex min-h-12 w-full items-center gap-3 border-b border-[var(--border)] px-3 py-2 text-left last:border-b-0 hover:bg-[var(--navigation-active)]"
             >
-              <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-950 text-white">
                 <SafeAvatar src={friend.avatarUrl} name={getFriendDisplayName({ nickname: friend.nickname || friend.name, friendRemark: friend.friendRemark, isFriendContext: true })} uid={friend.uid} />
               </span>
               <span className="min-w-0 truncate text-sm font-black text-[var(--foreground)]">{getFriendDisplayName({ nickname: friend.nickname || friend.name, friendRemark: friend.friendRemark, isFriendContext: true })}</span>

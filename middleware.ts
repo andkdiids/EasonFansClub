@@ -132,6 +132,8 @@ function isPublicPath(pathname: string) {
   if (pathname === '/api/internal/daily-jobs/scheduled-post-publication') return true
   // The leaderboard reward settlement endpoint authenticates its cron caller with DAILY_JOB_SECRET.
   if (pathname === '/api/internal/daily-jobs/leaderboard-rewards') return true
+  // Exact market job routes use constant-time DAILY_JOB_SECRET verification, not a user cookie.
+  if (pathname === '/api/internal/daily-jobs/frame-creator-revenue' || pathname === '/api/internal/daily-jobs/frame-studio-maintenance') return true
   // The published activity's form schema contains no user submissions or
   // private data, so anonymous visitors may render the login-gated form UI.
   if (/^\/api\/activities\/[^/]+\/form$/.test(pathname)) return true

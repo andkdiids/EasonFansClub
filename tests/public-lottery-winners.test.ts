@@ -86,7 +86,7 @@ test('V2 前台：展示"名单公开：已公开"、头像、昵称主页入口
   assert.doesNotMatch(component, /仅本人可见/)
   assert.doesNotMatch(component, /config\.publishWinners/)
   assert.match(component, /const showWinners = payload\.state === 'DRAWN' && winnerTotal > 0/)
-  assert.match(component, /item\.avatarUrl \? <img src=\{item\.avatarUrl\}/)
+  assert.match(component, /<SafeAvatar src=\{item\.avatarUrl\} name=\{item\.nickname\} uid=\{Number\.isSafeInteger\(Number\(item\.uid\)\)/)
   assert.match(component, /'\/user\/' \+ encodeURIComponent\(item\.uid\)/)
   assert.match(component, /中奖名单分页/)
   assert.match(component, /奖品：\{item\.prizeName\}/)

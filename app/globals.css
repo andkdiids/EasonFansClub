@@ -10197,6 +10197,8 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 /* ===== 头像框（ECFC_AVATAR_FRAME_SYSTEM_V1）===== */
 .avatar-frame-host{position:relative;display:inline-flex;line-height:0;vertical-align:middle}
 .avatar-frame-host>img{display:block;border-radius:inherit}
+.avatar-frame-host>:not(.avatar-frame-layer){border-radius:50%}
+.post-detail-author-avatar:has(>.avatar-frame-host){overflow:visible;background:transparent}
 .avatar-frame-layer{position:absolute;display:block;pointer-events:none;z-index:2}
 /* 收藏馆/后台卡片配色变量：浅色为白纸黑字，暗色主题下必须同步反转，否则会出现浅底浅字。 */
 :root{--rx-surface:#fff;--rx-border:rgba(15,23,42,.08);--rx-text:#0f172a;--rx-muted:#64748b}
@@ -10220,3 +10222,6 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .avatar-frame-tab[aria-selected='true']{background:#0f172a;border-color:#0f172a;color:#fff}
 :root[data-theme='midnight'] .avatar-frame-tab[aria-selected='true']{background:#38bdf8;border-color:#38bdf8;color:#0b1220}
 .avatar-frame-empty{padding:32px 16px;text-align:center;font-size:13px;color:var(--rx-muted,#64748b)}
+
+/* Avatar-only hosts must not clip the shared frame decoration. */
+.friend-dock-avatar-button:has(>.avatar-frame-host),.friend-profile-card-avatar:has(>.avatar-frame-host),.clinic-public-avatar:has(>.avatar-frame-host){overflow:visible}

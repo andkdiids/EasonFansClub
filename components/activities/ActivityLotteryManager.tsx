@@ -1,4 +1,6 @@
 'use client'
+
+import { SafeAvatar } from '@/components/SafeAvatar'
 /* eslint-disable @next/next/no-img-element */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -536,7 +538,7 @@ export function ActivityLotteryManager({ activityId, activityTitle, activityEndA
                             <div><h5 className="font-black text-slate-900 dark:text-slate-100">{prize.tierName || '中奖奖项'} · {prize.name}</h5><p className="mt-1 text-xs font-bold text-slate-500">{prize.prizeType === 'VIRTUAL' ? `虚拟奖励：${prize.virtualPrizeType === 'BADGE' ? prize.badge?.name || '勋章' : `挂号费 ${prize.registrationFeeAmount ?? 0}`}` : '实物奖品'} · 设定名额 {prize.quantity} · 本奖中奖人数 {prize.winnerCount}</p>{prize.description ? <p className="mt-1 whitespace-pre-wrap text-xs text-slate-600 dark:text-slate-300">{prize.description}</p> : null}</div>
                           </div>
                           {prizeWinners.length ? <ul className="mt-3 divide-y divide-slate-200 dark:divide-slate-800">{prizeWinners.map((winner) => <li key={winner.id} className="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
-                            <div className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-violet-100 text-xs font-black text-violet-800 dark:bg-violet-950 dark:text-violet-200">{winner.avatarUrl ? <img src={winner.avatarUrl} alt="" className="size-full object-cover" loading="lazy" /> : winner.nickname.slice(0, 1)}</div>
+                            <div className="grid size-10 shrink-0 place-items-center rounded-full bg-violet-100 text-xs font-black text-violet-800 dark:bg-violet-950 dark:text-violet-200"><SafeAvatar src={winner.avatarUrl} name={winner.nickname} uid={winner.uid} /></div>
                             <div className="min-w-0 flex-1 text-xs font-bold text-slate-700 dark:text-slate-200">
                               <p className="break-words text-sm font-black">{winner.nickname} · 用户 ID：<span className="break-all">{winner.userId}</span> · E院 ID：{winner.uid}</p>
                               <p className="mt-1">中奖资格：已确认 · 记录创建：{formatDate(winner.createdAt)} · 中奖时间：{formatDate(winner.wonAt)}</p>

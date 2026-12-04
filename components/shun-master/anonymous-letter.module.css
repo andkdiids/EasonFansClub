@@ -1,3 +1,4 @@
+.personAvatar{width:34px;height:34px}
 /* Mystery letter overlay — black ink, cream paper, one deep wine accent.
    Everything animates with transform/opacity only so low-end phones stay smooth. */
 
@@ -211,7 +212,7 @@
 
 .verdictPerson span { min-width: 0; overflow-wrap: anywhere; }
 
-.verdictPerson img {
+.personAvatar {
   flex: none;
   width: 34px;
   height: 34px;

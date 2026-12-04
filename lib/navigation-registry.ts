@@ -176,11 +176,11 @@ export const NAVIGATION_REGISTRY = [
     activePrefixes: ['/material-redemptions'],
   },
   {
-    featureKey: 'STICKERS', label: '表情包商店', href: '/stickers', icon: 'sticker', title: '表情包商店',
+    featureKey: 'STICKERS', label: '跳蚤市场', href: '/market', icon: 'sticker', title: '跳蚤市场',
     defaultSortOrder: 19, defaultEnabled: true, isManageable: true,
     showInCenter: true, showInQuickNavigation: true, showInDesktopSidebar: true,
     sidebarSection: 'quick', editable: true, hideable: true,
-    activePrefixes: ['/stickers', '/profile/stickers'],
+    activePrefixes: ['/market', '/stickers', '/profile/stickers'],
   },
   {
     featureKey: 'FRIEND_ACTIVITY', label: '好友动态', href: '/friends/activity', icon: 'friends', title: '好友动态',

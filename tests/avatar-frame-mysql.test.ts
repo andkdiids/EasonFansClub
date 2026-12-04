@@ -36,12 +36,15 @@ test('头像框：真实 schema 约束与发放/佩戴/过期/活动奖励语义
   const ownerId = `rx-af-owner-${suffix}`
   const otherId = `rx-af-other-${suffix}`
   try {
+    // MySQL on Windows exposes physical names in lowercase; Linux keeps declared case.
+    const casing=await prisma.$queryRaw<Array<{lowerCaseTables:bigint|number}>>`SELECT @@lower_case_table_names AS lowerCaseTables`
+    const tableName=(name:string)=>Number(casing[0].lowerCaseTables)===0?name:name.toLowerCase()
     // ---------- 结构：迁移产物是否符合设计 ----------
     const tableRows = await prisma.$queryRawUnsafe<Array<{ TABLE_NAME: string }>>(
       `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${TABLES.map(() => '?').join(',')})`,
       ...TABLES,
     )
-    assert.deepEqual(tableRows.map((row) => row.TABLE_NAME).sort(), [...TABLES].sort(), '三张新表必须存在')
+    assert.deepEqual(tableRows.map((row) => tableName(row.TABLE_NAME)).sort(), TABLES.map(tableName).sort(), '三张新表必须存在')
 
     const fkRows = await prisma.$queryRawUnsafe<Array<{ CONSTRAINT_NAME: string; TABLE_NAME: string; DELETE_RULE: string }>>(
       `SELECT CONSTRAINT_NAME, TABLE_NAME, DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS
@@ -50,7 +53,7 @@ test('头像框：真实 schema 约束与发放/佩戴/过期/活动奖励语义
     for (const [name, table, deleteRule] of EXPECTED_FOREIGN_KEYS) {
       const row = fkRows.find((item) => item.CONSTRAINT_NAME === name)
       assert.ok(row, `缺少外键 ${name}`)
-      assert.equal(row!.TABLE_NAME, table, `${name} 所属表不正确`)
+      assert.equal(tableName(row!.TABLE_NAME), tableName(table), `${name} 所属表不正确`)
       assert.equal(row!.DELETE_RULE, deleteRule, `${name} 的删除策略应为 ${deleteRule}`)
     }
 

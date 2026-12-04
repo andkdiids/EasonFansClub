@@ -1,3 +1,4 @@
+import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { createHash } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
@@ -205,6 +206,8 @@ export async function sweepExpiredAvatarFrames(now = new Date()) {
 }
 
 export type AvatarFrameCollectionItem = {
+  renderDisabled?:boolean
+  market?: {productId:string;creatorUid:number;creatorName:string;canRenew:boolean;canRepurchase:boolean;listed:boolean}|null
   frameId: string
   name: string
   description: string | null
@@ -234,7 +237,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       sourceLabel: true,
       avatarFrameId: true,
       AvatarFrame: {
-        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, status: true },
+        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, status: true,MarketProduct:{select:{id:true,listed:true,violationDisabled:true,Creator:{select:{uid:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true,status:true,isDeleted:true}}}} },
       },
     },
   })
@@ -247,6 +250,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
     byFrame.set(record.avatarFrameId, list)
   }
 
+  const marketRule=records.some(record=>record.AvatarFrame.MarketProduct)?await prisma.frameMarketRule.findFirst({where:{effectiveAt:{lte:now}},orderBy:[{effectiveAt:'desc'},{version:'desc'}],select:{enabled:true,renewalHours:true}}):null
   const items: AvatarFrameCollectionItem[] = []
   for (const [frameId, list] of byFrame) {
     const frame = list[0].AvatarFrame
@@ -255,8 +259,10 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       .sort((a, b) => (b.expiresAt?.getTime() ?? Number.POSITIVE_INFINITY) - (a.expiresAt?.getTime() ?? Number.POSITIVE_INFINITY))
     const primary = usable[0] || list[0]
     const status = resolveUserAvatarFrameStatus(primary, now)
+    const market=frame.MarketProduct,marketAvailable=Boolean(marketRule?.enabled&&market?.listed&&!market.violationDisabled&&frame.status==='ACTIVE'&&market.Creator.status==='ACTIVE'&&!market.Creator.isDeleted&&!list.some(record=>record.sourceType==='MARKET'&&record.status==='REVOKED'))
     items.push({
       frameId,
+      renderDisabled:frame.status!=='ACTIVE',
       name: frame.name,
       description: frame.description,
       imageUrl: publicImageUrl(frame.imageUrl) || frame.imageUrl,
@@ -274,6 +280,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       sourceType: primary.sourceType,
       sourceLabel: primary.sourceLabel,
       recordCount: list.length,
+      market:frame.MarketProduct?{productId:frame.MarketProduct.id,creatorUid:frame.MarketProduct.Creator.uid,creatorName:getPublicUserDisplayName(frame.MarketProduct.Creator),listed:marketAvailable,canRenew:status==='ACTIVE'&&primary.expiresAt!==null&&primary.expiresAt.getTime()-now.getTime()<=(marketRule?.renewalHours??72)*3600000&&marketAvailable,canRepurchase:status==='EXPIRED'&&marketAvailable}:null,
     })
   }
 

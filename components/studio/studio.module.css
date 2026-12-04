@@ -628,8 +628,8 @@
   .navMark { width: 32px; height: 32px; }
   .navBrandCopy strong { font-size: 13px; }
   .navBrandSub { display: none; }
-  .navLinks { position: absolute; top: 60px; right: 14px; left: 14px; justify-content: space-between; border: 1px solid var(--studio-line-strong); background: var(--studio-card); box-shadow: 0 8px 20px rgba(0,0,0,.08); }
-  .navLink { flex: 1; justify-content: center; padding: 0 6px; font-size: 10px; }
+  .navLinks { overflow-x:auto; position: absolute; top: 60px; right: 14px; left: 14px; justify-content: space-between; border: 1px solid var(--studio-line-strong); background: var(--studio-card); box-shadow: 0 8px 20px rgba(0,0,0,.08); }
+  .navLink { flex: 1 0 auto; white-space:nowrap; justify-content: center; padding: 0 6px; font-size: 10px; }
   .navBack { max-width: 86px; overflow: hidden; padding: 0 8px; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
   .platformPage, .projectsPage { padding-top: 74px; padding-bottom: calc(54px + var(--mobile-bottom-nav-total, 0px)); }
   .homeHero { display: block; height: auto; min-height: 0; max-height: none; }

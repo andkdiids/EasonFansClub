@@ -3,10 +3,13 @@
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
+import { formatUid } from '@/lib/uid'
 import { AvatarFramePreview } from '@/components/avatar/AvatarFramePreview'
 import { formatAvatarFrameRemaining, type AvatarFramePlacement } from '@/lib/avatar-frame'
 
 export type AvatarFrameCollectionEntry = {
+  renderDisabled?:boolean
+  market?: {productId:string;creatorUid:number;creatorName:string;canRenew:boolean;canRepurchase:boolean;listed:boolean}|null
   frameId: string
   name: string
   description: string | null
@@ -139,26 +142,27 @@ export function AvatarFrameCollection({ initialFrames, initialEquippedRecordId, 
             <button type="button" onClick={() => setSelected(null)} aria-label="关闭预览" className="rounded-full px-2 text-xl leading-none text-slate-400">×</button>
           </header>
           <div className="mt-4 grid place-items-center">
-            <AvatarFramePreview
+            {selected.renderDisabled?<p>该素材已停止展示，历史权益记录仍保留。</p>:<AvatarFramePreview
               frameImageUrl={selected.imageUrl}
               frameName={selected.name}
               avatarUrl={avatarUrl}
               avatarFallback={avatarFallback}
               placement={selected.placement}
               size={200}
-            />
+            />}
           </div>
           <p className="mt-3 text-center text-xs text-slate-500 dark:text-slate-400">
             {selected.status === 'ACTIVE'
               ? `有效期至 ${formatDate(selected.expiresAt)} · ${formatAvatarFrameRemaining(selected.expiresAt, now)}`
               : selected.status === 'EXPIRED' ? '该头像框已过期，无法佩戴' : '该头像框已收回'}
           </p>
+          {selected.market&&<p className="mt-3 text-sm"><Link href={'/user/'+formatUid(selected.market.creatorUid)}>创作者：{selected.market.creatorName}</Link> · <Link href={'/market/avatar-frames/'+selected.market.productId}>{selected.market.canRenew?'续期':selected.market.canRepurchase?'重新兑换':'查看商品'}</Link></p>}
           <div className="mt-5 flex gap-2">
             <Link href="/profile" className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-center text-sm font-bold dark:border-slate-700">返回个人主页</Link>
             <button
               type="button"
               data-avatar-frame-equip={selected.frameId}
-              disabled={busy || selected.status !== 'ACTIVE'}
+              disabled={busy || selected.status !== 'ACTIVE'||selected.renderDisabled}
               onClick={() => void equip(selected)}
               className="flex-1 rounded-xl bg-slate-900 px-3 py-2 text-sm font-black text-white disabled:opacity-50 dark:bg-sky-400 dark:text-slate-900"
             >
@@ -209,14 +213,14 @@ export function AvatarFrameCollection({ initialFrames, initialEquippedRecordId, 
           {visible.map((entry) => (
             <article key={entry.frameId} className="avatar-frame-card" data-equipped={entry.equipped} data-avatar-frame-card={entry.frameId}>
               <button type="button" className="avatar-frame-card-preview" onClick={() => setSelected(entry)} aria-label={`查看 ${entry.name}`}>
-                <AvatarFramePreview
+                {entry.renderDisabled?<span>素材停止展示</span>:<AvatarFramePreview
                   frameImageUrl={entry.imageUrl}
                   frameName={entry.name}
                   avatarUrl={avatarUrl}
                   avatarFallback={avatarFallback}
                   placement={entry.placement}
                   size={110}
-                />
+                />}
               </button>
               <div className="min-w-0">
                 <strong className="block truncate text-sm font-black">{entry.name}</strong>

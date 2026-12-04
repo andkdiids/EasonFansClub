@@ -91,7 +91,7 @@
 .skipItems:hover .skipBox{border-color:#7b5a2f}
 .skipLabel{color:#171717}
 .person{display:inline-flex;gap:7px;align-items:center;vertical-align:middle;overflow-wrap:anywhere}
-.person img{object-fit:cover;border-radius:50%;flex:none;background:#d1ae77}
+.personAvatar{object-fit:cover;border-radius:50%;flex:none;background:#d1ae77}
 .person:is(a){text-decoration:underline;text-underline-offset:3px}
 .record,.capture,.result{border-top:1px solid #c4a983;padding:10px 0;display:grid;gap:8px;color:#171717;color-scheme:light}
 .capture label{display:flex;align-items:center;gap:8px;min-height:44px}
@@ -234,7 +234,7 @@
 .giftDelivery{margin-top:10px;padding:12px;border:1px solid #9b7952;border-radius:10px;background:#17141105}
 .giftDelivery h3{font-size:.95rem;font-weight:700;margin-bottom:6px}
 .giftReceiver{display:flex;align-items:center;gap:8px;font-size:.84rem}
-.giftReceiver img{width:32px;height:32px;border-radius:50%;object-fit:cover}
+.giftAvatar{width:32px;height:32px;border-radius:50%;object-fit:cover}
 .giftPair{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:8px}
 .giftPair div{display:grid;gap:2px;padding:8px;border:1px solid #9b795233;border-radius:8px}
 .giftPair small{font-size:.7rem;opacity:.72}
@@ -277,7 +277,7 @@
 .panel .extraConfirmActions button:disabled{opacity:.55;cursor:default}
 .panel .extraConfirmActions button:focus-visible{outline:2px solid #7b2233;outline-offset:2px}
 .person{display:inline-flex;gap:7px;align-items:center;vertical-align:middle;overflow-wrap:anywhere}
-.person img{object-fit:cover;border-radius:50%;flex:none;background:#d1ae77}
+.personAvatar{object-fit:cover;border-radius:50%;flex:none;background:#d1ae77}
 .person:is(a){text-decoration:underline;text-underline-offset:3px}
 .record,.capture,.result{border-top:1px solid #c4a983;padding:10px 0;display:grid;gap:8px;color:#171717;color-scheme:light}
 .capture label{display:flex;align-items:center;gap:8px;min-height:44px}
@@ -420,7 +420,7 @@
 .giftDelivery{margin-top:10px;padding:12px;border:1px solid #9b7952;border-radius:10px;background:#17141105}
 .giftDelivery h3{font-size:.95rem;font-weight:700;margin-bottom:6px}
 .giftReceiver{display:flex;align-items:center;gap:8px;font-size:.84rem}
-.giftReceiver img{width:32px;height:32px;border-radius:50%;object-fit:cover}
+.giftAvatar{width:32px;height:32px;border-radius:50%;object-fit:cover}
 .giftPair{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:8px}
 .giftPair div{display:grid;gap:2px;padding:8px;border:1px solid #9b795233;border-radius:8px}
 .giftPair small{font-size:.7rem;opacity:.72}
@@ -504,7 +504,7 @@
 .friendList button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;
   min-height:56px;padding:7px 9px;border:1px solid #c4a983;border-radius:6px;background:#fbf6ea;color:#171717;text-align:start}
 .friendList button[aria-pressed=true]{border-color:#c8a878;box-shadow:inset 0 0 0 1px #c8a878;background:#fdf6e3}
-.friendList img,.friendAvatar{width:36px;height:36px;border-radius:4px;object-fit:cover;background:#d1ae77;flex:none}
+.friendAvatar{width:36px;height:36px;border-radius:4px;object-fit:cover;background:#d1ae77;flex:none}
 .friendAvatar{display:grid;place-items:center;color:#171717;font-size:.72rem;font-weight:700}
 .friendMeta{min-width:0;display:grid;gap:2px}
 .friendMeta strong{font-size:.84rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -549,7 +549,7 @@
   align-items:center;gap:8px;width:100%;min-width:0;min-height:64px;padding:7px;border:1px solid #9b795266;
   border-radius:8px;background:#fbf6ea;color:#171717;color-scheme:light;text-align:start}
 .friendGrid button[aria-pressed=true]{border-color:#c8a878;box-shadow:inset 0 0 0 1px #c8a878;background:#fdf6e3}
-.friendGrid img,.friendGrid .friendAvatar{width:36px;height:36px;border-radius:4px;object-fit:cover;background:#d1ae77;flex:none}
+.friendGrid .friendAvatar{width:36px;height:36px;border-radius:4px;object-fit:cover;background:#d1ae77;flex:none}
 .friendGrid .friendAvatar{display:grid;place-items:center;color:#171717;font-size:.72rem;font-weight:700}
 .friendGrid .friendMeta{min-width:0;display:grid;gap:2px}
 .friendGrid .friendMeta strong{font-size:.84rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -562,3 +562,5 @@
 .friendFooter{flex:none;display:grid;gap:6px;padding:8px clamp(12px,3vw,18px) max(10px,env(safe-area-inset-bottom));border-top:1px solid #9b795233;font-size:.78rem;color:#585049}
 .friendFooter .pickFooter{margin-top:0}
 @media (max-width:360px){.friendGrid button{min-height:58px;gap:6px;padding:5px}.friendGrid .friendMeta strong{font-size:.78rem}}
+
+.personAvatar{width:28px;height:28px}.giftAvatar{width:32px;height:32px}

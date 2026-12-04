@@ -215,6 +215,18 @@ jobs:
           if ! git cat-file -e "$BASE_SHA:$avatar_frame_migration" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$avatar_frame_migration"
           fi
+          frame_market_migration=prisma/migrations/20261204030000_add_beethoven_frame_market/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_market_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_market_migration"
+          fi
+          frame_rule_seed=prisma/migrations/20261204040000_initialize_frame_market_rules/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_rule_seed" 2>/dev/null; then
+            pnpm exec prisma db execute --url "$DATABASE_URL" --file "$frame_rule_seed"
+          fi
+          frame_review_migration=prisma/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_review_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_review_migration"
+          fi
           pnpm exec tsx --test tests/shun-master-mysql.test.ts
 
       - name: Verify FRIEND_RELATION_V3 formal migrations and reconciliation on isolated MySQL
@@ -252,6 +264,18 @@ jobs:
           avatar_frame_migration=prisma/migrations/20261203200000_add_avatar_frame_system/migration.sql
           if ! git cat-file -e "$BASE_SHA:$avatar_frame_migration" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$avatar_frame_migration"
+          fi
+          frame_market_migration=prisma/migrations/20261204030000_add_beethoven_frame_market/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_market_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_market_migration"
+          fi
+          frame_rule_seed=prisma/migrations/20261204040000_initialize_frame_market_rules/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_rule_seed" 2>/dev/null; then
+            pnpm exec prisma db execute --url "$DATABASE_URL" --file "$frame_rule_seed"
+          fi
+          frame_review_migration=prisma/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_review_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_review_migration"
           fi
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_relation_v3_qa \
             -e 'SHOW CREATE TABLE `OpeningMessageQuota`' | grep -q 'OpeningMessageQuota_senderId_recipientId_key'
@@ -305,3 +329,52 @@ jobs:
           done
           pnpm exec tsx --test tests/shun-master-http.integration.ts
           pnpm exec tsx --test tests/admin-user-profile-http.integration.ts
+
+      - name: Verify avatar frame market formal migration, drift and real financial faults
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/beethoven_market_qa?connection_limit=8
+          FRAME_MARKET_DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/beethoven_market_qa?connection_limit=8
+          MYSQL_BINARY: /usr/bin/mysql
+          FRAME_MARKET_EVIDENCE_PATH: artifacts/beethoven-market/mysql-ci-matrix.jsonl
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE beethoven_market_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          qa_dir="$(mktemp -d "$RUNNER_TEMP/beethoven-market-qa.XXXXXX")"
+          trap 'rm -rf -- "$qa_dir"; mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS beethoven_market_qa"' EXIT
+          git fetch --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:prisma/schema.prisma" > "$qa_dir/schema.prisma"
+          mkdir -p "$qa_dir/migrations/20261204000000_isolated_base"
+          printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
+          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/migrations/20261204000000_isolated_base/migration.sql"
+          pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/before.sql"
+          migration=prisma/migrations/20261204030000_add_beethoven_frame_market/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$migration" 2>/dev/null; then
+            mkdir -p "$qa_dir/migrations/20261204030000_add_beethoven_frame_market"
+            cp "$migration" "$qa_dir/migrations/20261204030000_add_beethoven_frame_market/migration.sql"
+          fi
+          seed=prisma/migrations/20261204040000_initialize_frame_market_rules/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$seed" 2>/dev/null; then
+            mkdir -p "$qa_dir/migrations/20261204040000_initialize_frame_market_rules"
+            cp "$seed" "$qa_dir/migrations/20261204040000_initialize_frame_market_rules/migration.sql"
+          fi
+          review_migration=prisma/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$review_migration" 2>/dev/null; then
+            mkdir -p "$qa_dir/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes"
+            cp "$review_migration" "$qa_dir/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql"
+          fi
+          pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+          pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
+          diff -u "$qa_dir/before.sql" "$qa_dir/after.sql"
+          pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts
+
+      - name: Preserve avatar market real MySQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beethoven-market-mysql-evidence
+          path: artifacts/beethoven-market/*.jsonl
+          if-no-files-found: warn

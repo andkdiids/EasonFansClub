@@ -54,10 +54,13 @@ async function putRecord(storeName: string, value: unknown, key?: string) {
     const transaction = db.transaction(storeName, 'readwrite')
     const store = transaction.objectStore(storeName)
     const request = key ? store.put(value, key) : store.put(value)
-    request.onsuccess = () => resolve(true)
-    request.onerror = () => resolve(false)
-    transaction.oncomplete = () => db.close()
-    transaction.onerror = () => resolve(false)
+    // A successful request can still be followed by a transaction abort (quota or disk failure).
+    // Only the transaction commit makes navigation after saving safe.
+    const failed=()=>{db.close();resolve(false)}
+    request.onerror = failed
+    transaction.oncomplete = () => {db.close();resolve(true)}
+    transaction.onerror = failed
+    transaction.onabort = failed
   })
 }
 
