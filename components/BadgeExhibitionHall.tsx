@@ -4,8 +4,11 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { BadgeCenterTabs } from '@/components/BadgeCenterTabs'
 import { BadgeDetailDialog } from '@/components/BadgeCollectionPanel'
+import { BadgeMuseumPreview } from '@/components/BadgeMuseumPreview'
+import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
+import './badgeMuseumHall.css'
 import { BadgeImage, BadgeName } from '@/components/UserDisplayName'
-import { chunkMuseumShelves, orderMuseumBadges } from '@/lib/badge-museum'
+import { orderMuseumBadges } from '@/lib/badge-museum'
 import { canTrackBadgeView, type BadgeGalleryView, type BadgeView } from '@/lib/badge-types'
 
 type Props = { gallery: BadgeGalleryView }
@@ -29,7 +32,7 @@ function BadgeMuseumItem({ badge, onOpen }: { badge: BadgeView; onOpen: () => vo
       onClick={onOpen}
       aria-label={`${hidden ? '隐藏勋章' : badge.name}详情`}
     >
-      <span className="badge-museum-item-image"><BadgeImage badge={badge} size="wall" grayscale={badge.isGrayed} /></span>
+      <span className="badge-museum-item-image"><BadgeImage badge={{ ...badge, effectType: 'NONE' }} size="wall" grayscale={badge.isGrayed} /></span>
       <span className="badge-museum-item-name">{hidden ? '???' : <BadgeName badge={badge} />}</span>
       {obtained ? <span className="badge-museum-item-state">{badge.isGrayed ? '暂时失效' : badge.isEquipped ? '佩戴中' : '已获得'}</span> : hidden ? <span className="badge-museum-item-state">隐藏勋章</span> : <span className="badge-museum-item-state">{limited || (badge.progress ? `${badge.progress.current}/${badge.progress.target}` : '未获得')}</span>}
       {limited ? <span className="badge-museum-item-tag">{limited}</span> : null}
@@ -59,7 +62,7 @@ export function BadgeExhibitionHall({ gallery }: Props) {
     const badgeId = params.get('badge')
     if (badgeId) {
       const requestedBadge = gallery.items.find((item) => item.id === badgeId)
-      const canOpenInInitialView = initialView === 'obtained' || initialView === 'mine' || requestedBadge?.visibility !== 'SECRET'
+      const canOpenInInitialView = requestedBadge?.visibility !== 'SECRET' || (gallery.isAuthenticated && requestedBadge.status === 'OBTAINED' && (initialView === 'obtained' || initialView === 'mine'))
       setSelected(canOpenInInitialView ? requestedBadge || null : null)
     }
   }, [gallery])
@@ -100,7 +103,7 @@ export function BadgeExhibitionHall({ gallery }: Props) {
     })
     return [...groups.values()]
       .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'zh-CN'))
-      .map((section) => ({ ...section, items: orderMuseumBadges(section.items), shelves: chunkMuseumShelves(section.items, 6) }))
+      .map((section) => ({ ...section, items: orderMuseumBadges(section.items) }))
   }, [visibleItems])
 
   const updateView = (next: MuseumView) => {
@@ -174,11 +177,11 @@ export function BadgeExhibitionHall({ gallery }: Props) {
         const completion = gallery.series.find((entry) => entry.series.id === section.id)
         return <section key={section.id} id={`badge-series-${section.id}`} className="badge-museum-series">
           <header className="badge-museum-series-header"><div className="badge-museum-series-title"><span className="badge-museum-series-number">{String(sectionIndex + 1).padStart(2, '0')}</span><div><h2>{section.name}</h2>{completion ? <p>{completion.completed ? '系列完成 ✓' : `已获得 ${completion.collected} / ${completion.total}`} · {completion.percentage}%</p> : <p>荣誉陈列</p>}</div></div>{completion?.reward ? <span className="badge-museum-reward">{completion.reward.status === 'HIDDEN' ? '完成奖励 · ???' : completion.reward.status === 'OBTAINED' ? '已解锁系列奖励' : '完成奖励 · 未解锁'}</span> : null}</header>
-          <div className="badge-museum-cabinet"><div className="badge-museum-cabinet-cap" />{section.shelves.map((shelf, shelfIndex) => <div className="badge-museum-shelf" key={`${section.id}-${shelfIndex}`}><span className="badge-museum-shelf-number">Shelf {String(shelfIndex + 1).padStart(2, '0')}</span><div className="badge-museum-shelf-display">{shelf.map((badge) => <BadgeMuseumItem key={badge.id} badge={badge} onOpen={() => openBadge(badge)} />)}</div><div className="badge-museum-shelf-board" /></div>)}<div className="badge-museum-cabinet-base" /></div>
+          <div className="badge-museum-cabinet badge-museum-compact-grid">{section.items.map((badge) => <BadgeMuseumItem key={badge.id} badge={badge} onOpen={() => openBadge(badge)} />)}</div>
         </section>
       })}</div> : <MuseumEmptyState />}
 
-      {selected ? <BadgeDetailDialog badge={selected} tierItems={selectedTierItems} onClose={closeBadge} canEquip={false} canTrack={gallery.isAuthenticated && canTrackBadgeView(selected)} refreshProgress={gallery.isAuthenticated} onEquip={() => undefined} onUnequip={() => undefined} busy={false} /> : null}
+      {selected ? <BadgeDetailDialog badge={selected} museumPreview={selected.status !== 'HIDDEN' && !selected.isGrayed && selected.imageUrl ? <BadgeMuseumPreview key={selected.id} name={selected.name} imageUrl={selected.imageUrl} maskUrl={getMuseumFoilMask(selected.imageUrl)} /> : undefined} tierItems={selectedTierItems} onClose={closeBadge} canEquip={false} canTrack={gallery.isAuthenticated && canTrackBadgeView(selected)} refreshProgress={gallery.isAuthenticated} onEquip={() => undefined} onUnequip={() => undefined} busy={false} /> : null}
     </section>
   )
 }

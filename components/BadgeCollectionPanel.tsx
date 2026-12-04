@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BadgeImage, BadgeName } from '@/components/UserDisplayName'
 import { BADGE_RARITY_LABELS, canTrackBadgeView, type BadgeCollectionView, type BadgeShowcaseItemView, type BadgeView, type EquippedBadgeView } from '@/lib/badge-types'
 
@@ -23,7 +23,7 @@ function remainingLabel(value: string | null) {
   return `剩余 ${Math.ceil(remainingMs / 86400000)} 天`
 }
 
-export type BadgeDetailDialogProps = { badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean }
+export type BadgeDetailDialogProps = { museumPreview?: ReactNode; badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean }
 
 async function readBadgeTrackingState(badgeId: string) {
   const response = await fetch('/api/users/me/badge-tasks', { cache: 'no-store' })
@@ -37,8 +37,35 @@ async function readBadgeTrackingState(badgeId: string) {
   }
 }
 
-export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrack = false, refreshProgress = false, onEquip, onUnequip, onShare, busy }: BadgeDetailDialogProps) {
+export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrack = false, refreshProgress = false, onEquip, onUnequip, onShare, busy, museumPreview }: BadgeDetailDialogProps) {
   const [displayBadge, setDisplayBadge] = useState(badge)
+  const dialogRef = useRef<HTMLElement>(null)
+  const museum = Boolean(museumPreview)
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose }, [onClose])
+  useEffect(() => {
+    if (!museum || !dialogRef.current) return
+    const dialog = dialogRef.current
+    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const priorOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    dialog.querySelector('button')?.focus()
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return }
+      if (event.key !== 'Tab') return
+      const nodes = Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],[tabindex="0"]')).filter(node=>node.getClientRects().length)
+      const first = nodes[0], last = nodes.at(-1)
+      if (!first || !last) return
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown',key)
+    return () => {
+      document.removeEventListener('keydown',key)
+      document.body.style.overflow = priorOverflow
+      if (origin?.isConnected) origin.focus({ preventScroll: true })
+    }
+  }, [museum])
   const [progressLoading, setProgressLoading] = useState(false)
   const [tracked, setTracked] = useState(false)
   const [trackingCount, setTrackingCount] = useState(0)
@@ -125,9 +152,9 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
   }
   return (
     <div className="badge-detail-backdrop" role="presentation" onMouseDown={onClose}>
-      <section className="badge-detail-dialog max-w-md" role="dialog" aria-modal="true" aria-label={`${displayBadge.name}勋章详情`} onMouseDown={(event) => event.stopPropagation()}>
+      <section ref={dialogRef} className={museum ? "badge-detail-dialog badge-museum-immersive" : "badge-detail-dialog max-w-md"} role="dialog" aria-modal="true" aria-label={`${displayBadge.name}勋章详情`} onMouseDown={(event) => event.stopPropagation()}>
         <button type="button" className="badge-detail-close" onClick={onClose} aria-label="关闭勋章详情">×</button>
-        <BadgeImage badge={displayBadge} size="detail" grayscale={displayBadge.isGrayed} />
+        {museumPreview ?? <BadgeImage badge={displayBadge} size="detail" grayscale={displayBadge.isGrayed} />}
         <h3><BadgeName badge={displayBadge} /></h3>
         <p className="badge-detail-rarity">{BADGE_RARITY_LABELS[displayBadge.rarity]} · {displayBadge.series?.name || '未分类'} · {displayBadge.status === 'OBTAINED' ? (displayBadge.isGrayed ? '暂时失效' : '已获得') : displayBadge.status === 'HIDDEN' ? '隐藏勋章' : '尚未获得'}</p>
         {displayBadge.tierGroupCode && displayBadge.tierLevel ? <p className="badge-detail-rarity">{displayBadge.tierGroupCode} · 第 {displayBadge.tierLevel} 级{displayBadge.isHighestTier ? ' · 当前最高等级' : ''}</p> : null}
