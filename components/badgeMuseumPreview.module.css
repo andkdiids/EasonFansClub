@@ -15,7 +15,9 @@
 @media(forced-colors:active){.cardTitle,.cardCaption{color:CanvasText;text-shadow:none}}
 .artArea,.shadow{position:absolute;left:9%;top:16.8%;width:82%;aspect-ratio:1;pointer-events:none}
 .artArea{transform:translateZ(var(--badge-depth,8px)) translate(var(--badge-x,0px),var(--badge-y,0px)) rotateY(var(--badge-yaw,0deg)) rotateX(var(--badge-pitch,0deg))}
-.art{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain}
+.art,.artFallback{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain}
+.artFallback{pointer-events:none;filter:brightness(1.75) saturate(.75) sepia(.28);opacity:var(--badge-shine,0);--shine-band:linear-gradient(115deg,transparent calc(var(--badge-sweep,50%) - 24%),#0003 calc(var(--badge-sweep,50%) - 10%),#000 var(--badge-sweep,50%),#0003 calc(var(--badge-sweep,50%) + 10%),transparent calc(var(--badge-sweep,50%) + 24%));-webkit-mask-image:var(--shine-band);mask-image:var(--shine-band)}
+@supports not ((mask-image:linear-gradient(#000,transparent)) or (-webkit-mask-image:linear-gradient(#000,transparent))){.artFallback{display:none}}
 .shadow{box-sizing:border-box;padding:3.28%;object-fit:contain;transform:translate3d(var(--shadow-x,2px),var(--shadow-y,3px),2px);filter:brightness(0) blur(4px);opacity:.28}
 .unavailable{position:absolute;inset:0;display:grid;place-items:center;color:var(--foreground-muted);font-size:.85rem}
 :root[data-theme='light'] .plate{background:linear-gradient(145deg,#f4ecdc,#dfcfad 57%,#c8b38c);color:#39271b;box-shadow:0 9px 26px #503b292e}
