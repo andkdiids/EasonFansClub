@@ -63,8 +63,8 @@ test('月度 API 只返回当前用户指定月份的轻量记录，详情 API �
   assert.match(detailRoute, /Cache-Control.*no-store/)
 })
 
-test('挂号记录按钮、年月选择、日期详情和缓存都在弹窗内完成', () => {
-  assert.match(surface, /CheckInHistoryDialog initialDate=\{todayValue\}/)
+test('挂号日历嵌入每日手账，保留年月选择、个人详情和缓存', () => {
+  assert.match(surface, /CheckInHistoryDialog initialDate=\{dateKey\} embedded/)
   assert.match(dialog, /挂号记录/)
   assert.match(dialog, /data-checkin-history-dialog/)
   assert.match(dialog, /fetch\(`\/api\/checkin\/history\?year=\$\{year\}&month=\$\{month\}`/)
