@@ -15,6 +15,7 @@ const editor = read('app/profile/ProfileEditorDrawer.tsx')
 const form = read('app/profile/ProfileSettingsForm.tsx')
 const locationPicker = read('components/UserLocationPicker.tsx')
 const css = read('app/globals.css')
+const editorCss = read('app/profile/profile-edit-studio.css')
 
 test('个人主页 V2：表面只做数据装配，直角容器与主题 token 在样式层', () => {
   // V2 重构后表面组件只负责装配并渲染 ProfileExperience，不再有自己的卡片容器。
@@ -48,10 +49,14 @@ test('管理记录改为分割线区域，性别选择使用矩形选中态', ()
 })
 
 test('编辑资料容器、控件、地区弹层和底部操作栏使用轻量圆角', () => {
-  assert.match(editor, /profile-editor-drawer ml-auto[\s\S]*overflow-hidden md:max-w-2xl/)
+  assert.match(editor, /className="profile-editor-drawer[^"]*overflow-hidden"/)
+  assert.match(editorCss, /\.profile-edit-studio\s*\{[^}]*place-items:center/)
+  assert.match(editorCss, /\.profile-edit-studio \.profile-editor-drawer\s*\{[^}]*max-width:1060px;[^}]*border-radius:11px;/)
   assert.match(editor, /rounded-sm border border-\[var\(--border\)\][\s\S]*关闭/)
   assert.doesNotMatch(editor, /shadow-(lg|xl|2xl)|rounded-(xl|2xl|3xl)|rounded-\[(24|28)px\]/)
-  assert.match(form, /profile-settings-form space-y-5 rounded-none border p-6 shadow-none/)
+  assert.match(form, /className="profile-settings-form profile-edit-form-v2"/)
+  assert.match(editorCss, /\.profile-edit-fields > section\s*\{[^}]*border-radius:8px;/)
+  assert.match(editorCss, /\.profile-edit-actions button\s*\{[^}]*min-height:44px;[^}]*border-radius:6px;/)
   assert.match(form, /profile-settings-actions[\s\S]*rounded-sm border border-\[var\(--primary\)\]/)
   assert.doesNotMatch(form, /rounded-(xl|2xl|3xl)|rounded-\[(24|28)px\]|shadow-(lg|xl|2xl)/)
   assert.match(locationPicker, /overflow-hidden rounded-none border border-\[var\(--border\)\][\s\S]*shadow-none/)

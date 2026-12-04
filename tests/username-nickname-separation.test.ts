@@ -40,13 +40,16 @@ test('登录入口仅支持手机号 / 邮箱（username 不再是登录入口�
 
 test('编辑资料页只展示昵称，删除用户名编辑区域', () => {
   // InitialProfile 类型已无 username / usernameChange
-  assert.match(profileForm, /type InitialProfile = \{\s*\n\s*nickname: string/)
+  const fields = profileForm.match(/export type InitialProfile = \{([\s\S]*?)^\}/m)?.[1]
+  assert.ok(fields)
+  assert.match(fields, /^\s*nickname: string/m)
   assert.doesNotMatch(profileForm, /更改用户名/)
   // 整个文件不再引用 username
   assert.doesNotMatch(profileForm, /username/i)
   // 抽屉组件同样精简
   assert.doesNotMatch(profileDrawer, /username/i)
-  assert.match(profileDrawer, /type InitialProfile = \{\s*\n\s*nickname: string/)
+  assert.match(profileDrawer, /import \{ ProfileSettingsForm, type InitialProfile \} from '\.\/ProfileSettingsForm'/)
+  assert.match(profileDrawer, /initialProfile: InitialProfile/)
 })
 
 test('profile 页面不再查询 / 传递 username 给编辑器', () => {

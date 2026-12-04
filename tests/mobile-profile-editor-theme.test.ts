@@ -37,13 +37,14 @@ test('资料编辑底栏固定、等宽、安全区适配并为内容预留空�
   assert.match(css, /@media \(max-width:767px\)[\s\S]*\.profile-settings-form \.profile-settings-actions \{ left:0; width:100%; \}/)
 })
 
-test('移动端隐藏重复的个人资料编辑器眉标题但保留编辑资料主标题', () => {
+test('资料编辑器只保留一个主标题，移动端单列', () => {
   const drawer = read('app/profile/ProfileEditorDrawer.tsx')
   const form = read('app/profile/ProfileSettingsForm.tsx')
-  const css = read('app/globals.css')
-  assert.match(drawer, /profile-editor-eyebrow[\s\S]*个人资料编辑器/)
-  assert.match(form, /profile-settings-intro[\s\S]*profile-editor-eyebrow[\s\S]*个人资料编辑器/)
-  assert.match(css, /@media \(max-width:767px\)[\s\S]*\.profile-editor-header \.profile-editor-eyebrow \{ display:none; \}[\s\S]*\.profile-editor-header h2 \{ margin-top:0; \}[\s\S]*\.profile-settings-intro \{ display:none; \}/)
+  const studioCss = read('app/profile/profile-edit-studio.css')
+  assert.match(drawer, /<h2 id="profile-editor-title"[^>]*>编辑资料<\/h2>/)
+  assert.doesNotMatch(form, /profile-settings-intro|个人资料编辑器/)
+  assert.doesNotMatch(drawer, /profile-editor-eyebrow/)
+  assert.match(studioCss, /@media\(max-width:767px\)[\s\S]*\.profile-edit-workspace \{ grid-template-columns:minmax\(0,1fr\)/)
 })
 
 test('背景设置器复用单一源图并提供桌面端与移动端独立变换', () => {

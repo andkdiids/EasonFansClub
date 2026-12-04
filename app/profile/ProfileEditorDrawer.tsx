@@ -2,40 +2,7 @@
 
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ProfileSettingsForm } from './ProfileSettingsForm'
-import type { UserLocation } from '@/lib/user-location'
-import type { GenderValue } from '@/lib/gender'
-import type { NicknameChangeView } from '@/lib/nickname-change'
-import type { ProfileBackgroundTransform } from '@/lib/profile-background'
-
-type InitialProfile = {
-  nickname: string
-  nicknameChange: NicknameChangeView
-  nicknameViolation: boolean
-  avatarUrl: string
-  defaultAvatarOptions: Array<{ id: string; url: string }>
-  backgroundUrl: string
-  backgroundDesktopTransform?: ProfileBackgroundTransform | null
-  backgroundMobileTransform?: ProfileBackgroundTransform | null
-  bio: string
-  gender: GenderValue | null
-  customGender: string
-  bioViolation: boolean
-  location: UserLocation | null
-  email: string
-  phone: string
-  emailVerifiedAt: string | null
-  phoneVerifiedAt: string | null
-  wallVisibility: 'PUBLIC' | 'FRIENDS' | 'CLOSED'
-  birthMonth: number | null
-  birthDay: number | null
-  birthdaySetAt: string | null
-  birthdateSelfEditCount: number
-  canEditBirthdate: boolean
-  birthdayPublic: boolean
-  showBadgeActivity: boolean
-  showBadgeProgressNotifications: boolean
-}
+import { ProfileSettingsForm, type InitialProfile } from './ProfileSettingsForm'
 
 export function ProfileEditorDrawer({
   initialOpen = false,
@@ -49,6 +16,13 @@ export function ProfileEditorDrawer({
   const [isOpen, setIsOpen] = useState(initialOpen)
   const [mounted, setMounted] = useState(false)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const drawerRef = useRef<HTMLElement>(null)
+  const editorState = useRef({ dirty: false, busy: false })
+  const [preventUnload, setPreventUnload] = useState(false)
+  const updateEditorState = useCallback((dirty: boolean, busy: boolean) => {
+    editorState.current = { dirty, busy }
+    setPreventUnload(dirty || busy)
+  }, [])
   const editQueryConsumedRef = useRef(false)
 
   const replaceEditQuery = useCallback((open: boolean) => {
@@ -61,12 +35,19 @@ export function ProfileEditorDrawer({
 
   const closeEditor = useCallback(() => {
     setIsOpen(false)
+    updateEditorState(false, false)
     replaceEditQuery(false)
-  }, [replaceEditQuery])
+  }, [replaceEditQuery, updateEditorState])
 
-  const cancelEditor = useCallback(() => {
-    if (window.confirm('放弃未保存的资料修改吗？')) closeEditor()
-  }, [closeEditor])
+  const confirmLeave = useCallback(() => !editorState.current.busy && (!editorState.current.dirty || window.confirm('放弃未保存的资料修改吗？')), [])
+  const cancelEditor = useCallback(() => { if (confirmLeave()) closeEditor() }, [closeEditor, confirmLeave])
+
+  useEffect(() => {
+    if (!isOpen || !preventUnload) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [isOpen, preventUnload])
 
   useEffect(() => setMounted(true), [])
 
@@ -107,6 +88,8 @@ export function ProfileEditorDrawer({
     const root = document.documentElement
     const body = document.body
     const scrollY = window.scrollY
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const editorUrl = location.href
     const rootOverflow = root.style.overflow
     const bodyOverflow = body.style.overflow
     const bodyPosition = body.style.position
@@ -122,11 +105,47 @@ export function ProfileEditorDrawer({
     window.requestAnimationFrame(() => closeButtonRef.current?.focus())
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') cancelEditor()
+      const modal = drawerRef.current?.querySelector<HTMLElement>('section[aria-modal="true"]')
+      if (event.key === 'Escape' && !event.defaultPrevented && !modal) { event.preventDefault(); cancelEditor(); return }
+      if (event.key !== 'Tab') return
+      const scope = modal || drawerRef.current
+      if (!scope) return
+      const focusable = [...scope.querySelectorAll<HTMLElement>('a[href],button,input,textarea,select,[tabindex]')]
+        .filter((node) => !node.matches(':disabled,[tabindex="-1"]') && node.getClientRects().length)
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (!scope.contains(document.activeElement) || (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+      }
+    }
+    const onLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return
+      const link = event.target.closest<HTMLAnchorElement>('a[href]')
+      if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return
+      const next = new URL(link.href, location.href)
+      if (next.origin !== location.origin || (next.pathname === location.pathname && next.search === location.search)) return
+      if (!confirmLeave()) { event.preventDefault(); event.stopPropagation() }
+      else updateEditorState(false, false)
+    }
+    const onBack = (event: PopStateEvent) => {
+      if (location.href === editorUrl) return
+      if (!confirmLeave()) {
+        event.stopImmediatePropagation()
+        window.history.pushState(window.history.state, '', editorUrl)
+      } else {
+        updateEditorState(false, false)
+        setIsOpen(false)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('click', onLink, true)
+    window.addEventListener('popstate', onBack, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('click', onLink, true)
+      window.removeEventListener('popstate', onBack, true)
       delete root.dataset.profileEditorOpen
       root.style.overflow = rootOverflow
       body.style.overflow = bodyOverflow
@@ -134,8 +153,9 @@ export function ProfileEditorDrawer({
       body.style.top = bodyTop
       body.style.width = bodyWidth
       window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' })
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
     }
-  }, [cancelEditor, isOpen])
+  }, [cancelEditor, confirmLeave, isOpen, updateEditorState])
 
   function openEditor() {
     setIsOpen(true)
@@ -144,17 +164,18 @@ export function ProfileEditorDrawer({
 
   const drawer = mounted && isOpen
     ? createPortal(
-      <div className="profile-editor-overlay fixed inset-0 z-[var(--layer-dialog)] overflow-hidden bg-slate-950/65">
+      <div className="profile-editor-overlay profile-edit-studio fixed inset-0 z-[var(--layer-dialog)] overflow-hidden bg-slate-950/65">
         <aside
+          ref={drawerRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="profile-editor-title"
-          className="profile-editor-drawer ml-auto flex h-full min-h-0 w-full flex-col overflow-hidden md:max-w-2xl"
+          className="profile-editor-drawer flex h-full min-h-0 w-full flex-col overflow-hidden"
         >
           <div className="profile-editor-header flex shrink-0 items-center justify-between border-b px-5 py-4">
             <div className="min-w-0">
-              <p className="profile-editor-eyebrow text-xs font-black tracking-[0.18em] text-sky-700">个人资料编辑器</p>
-              <h2 id="profile-editor-title" className="mt-1 text-xl font-black text-brand-950">编辑资料</h2>
+              <h2 id="profile-editor-title" className="text-xl font-black text-brand-950">编辑资料</h2>
+              <p className="profile-edit-header-text">预览你的个人主页，并管理现有资料。</p>
             </div>
             <button
               ref={closeButtonRef}
@@ -166,7 +187,7 @@ export function ProfileEditorDrawer({
             </button>
           </div>
           <div className="profile-editor-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 sm:px-6">
-            <ProfileSettingsForm initialProfile={initialProfile} onCancel={cancelEditor} onSaved={closeEditor} />
+            <ProfileSettingsForm initialProfile={initialProfile} onCancel={cancelEditor} onEditorStateChange={updateEditorState} />
           </div>
         </aside>
       </div>,
