@@ -49,9 +49,9 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
   const objects = new Map<string, Buffer>()
   const storage = {
     readAsset: async (key: string) => { assert.equal(key, finalAsset.storageKey); return png },
-    publishAsset: async ({ key, body }: { key: string; body: Buffer }) => {
+    publishAsset: async ({ key, body }: { key: string; body: Uint8Array }) => {
       if (fail) throw Error('isolated storage failure')
-      objects.set(key, body)
+      objects.set(key, Buffer.from(body))
       return 'https://example.invalid/' + key
     },
   }
