@@ -1000,7 +1000,7 @@ function clinicCategoryOrder(rows: Array<{ category: ClinicCategory; count: numb
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'))
 }
 
-export async function getClinicMe(userId: string) {
+export async function getClinicMe(userId: string, options?: { includeWebMetadata: boolean }) {
   const [records, consultations] = await Promise.all([
     prisma.clinicRecord.findMany({
       where: { authorId: userId },
@@ -1035,6 +1035,7 @@ export async function getClinicMe(userId: string) {
         identityMode: true,
         anonymousNumber: true,
         createdAt: true,
+        parentId: true,
         record: { select: { category: true, content: true, status: true } },
       },
     }),
@@ -1044,7 +1045,10 @@ export async function getClinicMe(userId: string) {
   const equippedBadgeMap = await getEquippedBadgesForUsers(records.map((row) => row.author.id))
   return {
     records: records.map((row) => {
-      const base = toPublicRecord(row, userId, aspirinIds, publicWords, equippedBadgeMap)
+      const base = {
+        ...toPublicRecord(row, userId, aspirinIds, publicWords, equippedBadgeMap),
+        ...(options?.includeWebMetadata ? { status: row.status } : {}),
+      }
       if (row.status === 'ACTIVE') return base
       return { ...base, content: row.status === 'DELETED' ? '这份病历已经被患者烧掉了。' : '这份病历暂时无法公开。', canEdit: false, canDelete: false }
     }),
@@ -1058,6 +1062,7 @@ export async function getClinicMe(userId: string) {
       createdAt: publicDate(row.createdAt),
       isDeleted: row.status !== 'ACTIVE',
       identityMode: row.identityMode,
+      ...(options?.includeWebMetadata ? { status: row.status, parentId: row.parentId, recordIsPublic: row.record.status === 'ACTIVE' } : {}),
     })),
   }
 }

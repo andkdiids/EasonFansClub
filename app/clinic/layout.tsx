@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import './clinic-studio.css'
 
 export const metadata: Metadata = {
   title: '阿士匹灵门诊部 | 私家E院',
@@ -6,5 +7,5 @@ export const metadata: Metadata = {
 }
 
 export default function ClinicLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return children
+  return <div className="clinic-studio">{children}</div>
 }

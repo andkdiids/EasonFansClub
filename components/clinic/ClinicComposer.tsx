@@ -1,6 +1,7 @@
 'use client'
 
 import { useClinicSubmission } from './useClinicSubmission'
+import { clinicReadingBody, clinicReadingTitle } from './clinicReadingTitle'
 
 import Link from 'next/link'
 import { useState } from 'react'
@@ -51,12 +52,18 @@ export function ClinicComposer({ isAuthenticated }: Readonly<{ isAuthenticated: 
   return (
     <main className="clinic-page-shell clinic-new-page">
       <div className="clinic-detail-back"><Link href="/clinic">← 返回门诊部</Link></div>
-      <header className="clinic-form-heading"><h1>我要挂号</h1><p>哪里不舒服？慢慢讲。</p></header>
+      <header className="clinic-form-heading"><h1>我要挂号</h1><p>先选分类和身份，写好病历后，可先预览再挂号。</p></header>
       <section className="clinic-form-panel">
         <section className="clinic-form-step"><h2 className="clinic-form-step-title">1. 今日症状</h2><div className="clinic-option-fieldset"><div className="clinic-option-grid">{clinicCategoryOptions.map((item) => <label key={item.value} className={category === item.value ? 'is-selected' : ''}><input type="radio" name="clinic-category" value={item.value} checked={category === item.value} onChange={() => setCategory(item.value)} /><span><b>{item.label}</b><small>{item.description}</small></span></label>)}</div></div></section>
         <section className="clinic-form-step"><h2 className="clinic-form-step-title">2. 我现在需要</h2><div className="clinic-option-fieldset"><div className="clinic-need-grid">{clinicNeedOptions.map((item) => <label key={item.value} className={needType === item.value ? 'is-selected' : ''}><input type="radio" name="clinic-need" value={item.value} checked={needType === item.value} onChange={() => setNeedType(item.value)} /><span>{item.label}</span></label>)}</div></div></section>
         <section className="clinic-form-step"><h2 className="clinic-form-step-title">3. 身份</h2><div className="clinic-option-fieldset"><div className="clinic-identity-options">{clinicIdentityOptions.map((item) => <label key={item.value} className={identityMode === item.value ? 'is-selected' : ''}><input type="radio" name="clinic-identity" value={item.value} checked={identityMode === item.value} onChange={() => setIdentityMode(item.value)} /><span><b>{item.label}</b>{item.value === 'ANONYMOUS' ? <small>普通病友无法看到你的真实身份。</small> : null}</span></label>)}</div></div></section>
         <label className="clinic-field clinic-content-field"><span>4. 病情描述</span><textarea value={content} onChange={(event) => setContent(event.target.value)} maxLength={2000} placeholder="今天发生什么了？" aria-label="病情描述" /><small>{content.length} / 2000</small></label>
+        <details className="clinic-studio-preview">
+          <summary>预览病历</summary>
+          <small>{clinicCategoryOptions.find((item) => item.value === category)?.label} · {identityMode === 'ANONYMOUS' ? '匿名展示' : '公开身份'}</small>
+          <h2 className="clinic-reading-title">{clinicReadingTitle(content)}</h2>
+          {content.trim() ? <p>{clinicReadingBody(content)}</p> : <p>写下病情描述后，正文会出现在这里。</p>}
+        </details>
         <p className="clinic-privacy-note">请勿公开手机号、住址、身份证、真实姓名等敏感个人信息。</p>
         {!isAuthenticated ? <p className="clinic-login-note">请先<Link href="/login?redirect=%2Fclinic%2Fnew">登录</Link>，再向病友挂号。</p> : null}
         {error ? <p className="clinic-form-error" role="alert">{error}</p> : null}

@@ -3,6 +3,7 @@
 import { useClinicSubmission } from './useClinicSubmission'
 
 import Link from 'next/link'
+import { clinicReadingBody, clinicReadingTitle } from './clinicReadingTitle'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { UiIcon } from '@/components/UiIcon'
@@ -41,6 +42,11 @@ function findParentName(items: ClinicPublicConsultation[], id: string) {
   return item?.author?.displayName || '这位医师'
 }
 
+function scrollToConsultationComposer() {
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  document.getElementById('clinic-consultation-composer')?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' })
+}
+
 function notifyAspirinBadgeProgressChanged() {
   window.dispatchEvent(new Event('eason-badge-progress-updated'))
 }
@@ -55,6 +61,7 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
   const [sending, setSending] = useState(false)
   const [recordAspirinPending, setRecordAspirinPending] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [sendFeedback, setSendFeedback] = useState('')
   const [reportTarget, setReportTarget] = useState<{ recordId: string } | { consultationId: string } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'record' } | { type: 'consultation'; item: ClinicPublicConsultation } | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -66,6 +73,15 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
     // the detail history entry or into a later fresh visit to /clinic.
     window.history.replaceState(updateAspirinClinicListHistoryState(window.history.state, null), '', window.location.href)
   }, [])
+
+  useEffect(() => {
+    if (!focusId) return
+    const target = document.getElementById(`clinic-consultation-${focusId}`)
+    for (let parent = target?.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true
+    }
+    target?.scrollIntoView({ block: 'nearest' })
+  }, [focusId])
 
   function handleReturnToClinic(event: MouseEvent<HTMLAnchorElement>) {
     if (!returnHref || window.history.length <= 1 || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -100,6 +116,7 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
 
   async function submitConsultation() {
     if (sending) return
+    setSendFeedback('')
     const length = getReplyLengthMetrics(draft)
     if (length.exceededBy > 0) {
       setActionError(replyTooLongMessage(length, '会诊内容'))
@@ -134,6 +151,7 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
       // The response is committed on the server before this signal is emitted;
       // badge details use their no-store endpoint to read the live clinic stream.
       notifyAspirinBadgeProgressChanged()
+      setSendFeedback(replyTo ? '回复已发送。' : '会诊已发送。')
       setDraft('')
       setReplyTo(null)
     } catch (error) {
@@ -252,7 +270,8 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
   async function openReply(item: ClinicPublicConsultation) {
     if (!(await requireLogin())) return
     setReplyTo(item.id)
-    document.getElementById('clinic-consultation-composer')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    scrollToConsultationComposer()
+    document.querySelector<HTMLTextAreaElement>('#clinic-consultation-composer textarea')?.focus({ preventScroll: true })
   }
 
   async function openReport(target: { recordId: string } | { consultationId: string }) {
@@ -289,12 +308,13 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
       <div className="clinic-detail-back"><Link href={returnLinkHref} onClick={handleReturnToClinic}>← 返回候诊大厅</Link></div>
       <article className="clinic-detail-record">
         <header className="clinic-detail-header"><div><span className="clinic-category-label">{record.categoryLabel}</span><span className="clinic-record-time"><ClinicTime value={record.createdAt} /></span></div><div className="clinic-detail-header-actions"><ClinicItemMenu ariaLabel="病历更多操作" canDelete={record.canDelete} deleteLabel={record.canModerateDelete ? '删除该病例（管理员）' : '烧掉这份病历'} onReport={() => { void openReport({ recordId: record.id }) }} onDelete={askDeleteRecord} />{record.canDelete ? <button type="button" className="clinic-danger-link" onClick={askDeleteRecord}>{record.canModerateDelete ? '删除该病例' : '烧掉这份病历'}</button> : null}</div></header>
-        <div className="clinic-detail-author"><ClinicIdentityBadge identity={record.author} /><span className="clinic-detail-separator">·</span><span>患者诉求：{record.needLabel}</span></div>
-        <p className="clinic-detail-content">{record.content}</p>
+        <h1 className="clinic-detail-title">{clinicReadingTitle(record.content, record.categoryLabel)}</h1>
+        <div className="clinic-detail-author"><ClinicIdentityBadge identity={record.author} showUid /><span className="clinic-detail-separator">·</span><span>患者诉求：{record.needLabel}</span></div>
+        {clinicReadingBody(record.content) ? <p className="clinic-detail-content">{clinicReadingBody(record.content)}</p> : null}
         {record.canEdit ? <ClinicEditForm endpoint={'/api/clinic/' + encodeURIComponent(record.id)} onSaved={refreshEditedRecord} /> : null}
         <footer className="clinic-detail-actions">
-          <button type="button" className={`clinic-action-button ${record.viewerHasAspirin ? 'is-active' : ''}`} onClick={() => void toggleRecordAspirin()} disabled={recordAspirinPending} aria-label={record.viewerHasAspirin ? '取消阿士匹灵' : '给颗阿士匹灵'}><UiIcon name="pill" /><span>{record.viewerHasAspirin ? '已经给药' : '给颗阿士匹灵'}</span><b>{record.aspirinCount}</b></button>
-          <button type="button" className="clinic-action-button" onClick={() => document.getElementById('clinic-consultation-composer')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}><UiIcon name="stethoscope" /><span>参与会诊</span><b>{record.consultationCount}</b></button>
+          <button type="button" className={`clinic-action-button ${record.viewerHasAspirin ? 'is-active' : ''}`} onClick={() => void toggleRecordAspirin()} disabled={recordAspirinPending} aria-pressed={record.viewerHasAspirin} aria-label={record.viewerHasAspirin ? '取消阿士匹灵' : '给颗阿士匹灵'}><UiIcon name="pill" /><span>{record.viewerHasAspirin ? '已经给药' : '给颗阿士匹灵'}</span><b>{record.aspirinCount}</b></button>
+          <button type="button" className="clinic-action-button" onClick={scrollToConsultationComposer}><UiIcon name="stethoscope" /><span>参与会诊</span><b>{record.consultationCount}</b></button>
           <ShareButton data={clinicShareCardData} linkTitle={clinicShareCardData.title} linkText={record.content} label="分享病历" triggerClassName="clinic-action-button" messageClassName="clinic-inline-message" />
         </footer>
       </article>
@@ -310,6 +330,7 @@ export function ClinicDetailClient({ record: initialRecord, isAuthenticated, ini
         <div className="clinic-identity-switch" role="group" aria-label="会诊身份"><button type="button" className={identityMode === 'PUBLIC' ? 'is-active' : ''} onClick={() => setIdentityMode(parseClinicIdentityMode('PUBLIC'))}>用自己的身份</button><button type="button" className={identityMode === 'ANONYMOUS' ? 'is-active' : ''} onClick={() => setIdentityMode(parseClinicIdentityMode('ANONYMOUS'))}>匿名会诊</button></div>
         <textarea rows={4} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="跟患者说点什么……" aria-label="会诊内容" />
         <div className="clinic-composer-footer"><span>{record.category === 'ASK_DOCTORS' ? `要计入阿士匹灵进度，请填写至少 ${ASPIRIN_MIN_LENGTH} 个有效字符。` : '普通病友无法看到匿名医师的真实身份。'}</span><div className="clinic-composer-submit"><ReplyLengthCounter value={draft} /><button type="button" className="clinic-primary-button" disabled={sending || countReplyCharacters(draft) > REPLY_MAX_LENGTH} onClick={() => void submitConsultation()}>{sending ? '提交中…' : '参与会诊'}</button></div></div>
+        {sendFeedback ? <p className="clinic-studio-success" role="status">{sendFeedback}</p> : null}
       </section>
 
       {actionError ? <p className="clinic-inline-message" role="status">{actionError}</p> : null}
@@ -343,8 +364,8 @@ function ClinicConsultationItem({ item, focusId, onEdited, onAspirin, onMouthpie
       {item.replyToName ? <p className="clinic-consultation-target">回复 @{item.replyToName}</p> : null}
       <p className="clinic-consultation-content">{item.content}</p>
       {item.canEdit ? <ClinicEditForm endpoint={'/api/clinic/consultations/' + encodeURIComponent(item.id)} onSaved={onEdited} /> : null}
-      {!item.isDeleted ? <footer className="clinic-consultation-actions"><button type="button" className={`clinic-action-button ${item.viewerHasAspirin ? 'is-active' : ''}`} onClick={() => onAspirin(item.id)} aria-label={item.viewerHasAspirin ? '取消会诊阿士匹灵' : '给会诊一颗阿士匹灵'}><UiIcon name="pill" /><span>阿士匹灵</span><b>{item.aspirinCount}</b></button><button type="button" className={`clinic-action-button clinic-mouthpiece-button ${item.viewerHasMouthpiece ? 'is-active' : ''}`} onClick={() => onMouthpiece(item.id)} aria-label={item.viewerHasMouthpiece ? '取消嘴替' : '你是我的嘴替'}>🗣️ <span>{item.viewerHasMouthpiece ? '已标记嘴替' : '你是我的嘴替'}</span><b>{item.mouthpieceCount}</b></button><button type="button" className="clinic-action-button" onClick={() => onReply(item.id)}>回复</button></footer> : null}
-      {item.replies.length ? <div className="clinic-replies">{item.replies.map((reply) => <ClinicConsultationItem key={reply.id} item={reply} focusId={focusId} onEdited={onEdited} onAspirin={onAspirin} onMouthpiece={onMouthpiece} onReply={onReply} onDelete={onDelete} onReport={onReport} />)}</div> : null}
+      {!item.isDeleted ? <footer className="clinic-consultation-actions"><button type="button" className={`clinic-action-button ${item.viewerHasAspirin ? 'is-active' : ''}`} onClick={() => onAspirin(item.id)} aria-pressed={item.viewerHasAspirin} aria-label={item.viewerHasAspirin ? '取消会诊阿士匹灵' : '给会诊一颗阿士匹灵'}><UiIcon name="pill" /><span>阿士匹灵</span><b>{item.aspirinCount}</b></button><button type="button" className={`clinic-action-button clinic-mouthpiece-button ${item.viewerHasMouthpiece ? 'is-active' : ''}`} onClick={() => onMouthpiece(item.id)} aria-pressed={item.viewerHasMouthpiece} aria-label={item.viewerHasMouthpiece ? '取消嘴替' : '你是我的嘴替'}>🗣️ <span>{item.viewerHasMouthpiece ? '已标记嘴替' : '你是我的嘴替'}</span><b>{item.mouthpieceCount}</b></button><button type="button" className="clinic-action-button" onClick={() => onReply(item.id)}>回复</button></footer> : null}
+      {item.replies.length ? <details className="clinic-reply-thread" open><summary>回复（{item.replies.length}）</summary><div className="clinic-replies">{item.replies.map((reply) => <ClinicConsultationItem key={reply.id} item={reply} focusId={focusId} onEdited={onEdited} onAspirin={onAspirin} onMouthpiece={onMouthpiece} onReply={onReply} onDelete={onDelete} onReport={onReport} />)}</div></details> : null}
     </article>
   )
 }
