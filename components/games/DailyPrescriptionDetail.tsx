@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { PrescriptionArtwork } from './PrescriptionArtwork'
+import { MusicPrescriptionPrinter } from './MusicPrescriptionPrinter'
 import { PrescriptionShelf } from './PrescriptionShelf'
 import { PrescriptionThemeSelector } from './PrescriptionThemeSelector'
 import { SavePrescriptionButton } from './SavePrescriptionButton'
@@ -53,6 +53,7 @@ export function DailyPrescriptionDetail() {
   const [accountTheme, setAccountTheme] = useState<DailyPrescriptionTheme>(DEFAULT_DAILY_PRESCRIPTION_THEME)
   const [previewTheme, setPreviewTheme] = useState<DailyPrescriptionTheme>(DEFAULT_DAILY_PRESCRIPTION_THEME)
   const [themeSaving, setThemeSaving] = useState(false)
+  const [themeReady, setThemeReady] = useState(false)
   const [themeError, setThemeError] = useState('')
   // 今日处方领取成功后让处方架重新读取，保证新记录立即可见。
   const [shelfVersion, setShelfVersion] = useState(0)
@@ -98,6 +99,7 @@ export function DailyPrescriptionDetail() {
         setAccountTheme(DEFAULT_DAILY_PRESCRIPTION_THEME)
         setPreviewTheme(DEFAULT_DAILY_PRESCRIPTION_THEME)
       })
+      .finally(() => { if (active) setThemeReady(true) })
     return () => { active = false }
   }, [])
 
@@ -181,19 +183,17 @@ export function DailyPrescriptionDetail() {
             </div>
           </header>
           {error ? <p className="daily-prescription-error" role="alert">{error}</p> : null}
-          {!status?.draw ? (
-            <button type="button" onClick={() => void draw()} disabled={loading}>
-              {loading ? '正在读取…' : '领取今日处方'}
+          <MusicPrescriptionPrinter data={themeReady ? status?.draw ?? null : null} theme={displayTheme}>
+            <button type="button" className="daily-prescription-action" onClick={() => void draw()} disabled={loading || !themeReady || status?.hasDrawn}>
+              {loading || !themeReady ? '正在读取…' : '领取今日处方'}
             </button>
-          ) : (
-            <>
-              <PrescriptionArtwork data={status.draw} theme={displayTheme} className="prescription-issued-artwork" />
-              <p className="daily-prescription-theme-hint" data-prescription-theme-hint="true">
-                当前展示 {displayTheme === 'CLINIC_MINIMAL' ? '简洁版' : '标准版'}
-                {displayTheme !== accountTheme ? '（临时预览，未保存）' : ' · 账户默认'}
-              </p>
-            </>
-          )}
+          </MusicPrescriptionPrinter>
+          {status?.draw ? (
+            <p className="daily-prescription-theme-hint" data-prescription-theme-hint="true">
+              当前展示 {displayTheme === 'CLINIC_MINIMAL' ? '简洁版' : '标准版'}
+              {displayTheme !== accountTheme ? '（临时预览，未保存）' : ' · 账户默认'}
+            </p>
+          ) : null}
         </div>
       </section>
 

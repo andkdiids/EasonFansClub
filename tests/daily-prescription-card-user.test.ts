@@ -25,7 +25,7 @@ test('每日处方卡片使用处方归属用户并移除余额与右上角日�
   assert.doesNotMatch(canvas, /user\.username|username:/)
   assert.match(canvas, /处方编号 \$\{data\.prescriptionCode\}/)
   assert.doesNotMatch(detail, /PrescriptionUserBadge/)
-  assert.match(detail, /<PrescriptionArtwork data=\{status\.draw\}/)
+  assert.match(detail, /<MusicPrescriptionPrinter data=\{themeReady \? status\?\.draw/)
   assert.match(detail, /daily-prescription-actions/)
   assert.match(detail, /<SavePrescriptionButton[\s\S]*查看历史处方/)
   assert.doesNotMatch(detail, /prescription-issued-summary|daily-prescription-footer|今日获得|累计/)

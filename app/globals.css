@@ -10225,3 +10225,92 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 
 /* Avatar-only hosts must not clip the shared frame decoration. */
 .friend-dock-avatar-button:has(>.avatar-frame-host),.friend-profile-card-avatar:has(>.avatar-frame-host),.clinic-public-avatar:has(>.avatar-frame-host){overflow:visible}
+
+/* Daily prescription music printer: machine and moving paper are separate layers. */
+.rx-printer { --rx-feed-duration: 2110ms; --rx-warmup: 630ms; min-width: 0; margin-top: 8px; }
+.rx-printer-bench {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 5px 10px 16px;
+  background:
+    radial-gradient(ellipse 75% 37% at 50% 27%, #c8934b36, transparent 100%),
+    repeating-linear-gradient(90deg, transparent 0 23px, #8a694d0b 23px 24px),
+    var(--surface-subtle);
+}
+.rx-printer-stage { position: relative; display: grid; justify-items: center; width: min(100%, 448px); margin-inline: auto; }
+.rx-printer-chassis { display: block; width: 100%; height: auto; position: relative; z-index: 1; }
+.rx-printer-feed {
+  transform-origin: center top;
+  isolation: isolate;
+  z-index: 2;
+  position: relative;
+  width: 59.5%;
+  min-width: 0;
+  margin-top: -11.9%;
+  overflow: hidden;
+  box-shadow: 0 9px 15px #17213238;
+}
+.rx-printer[data-printer-phase="idle"] .rx-printer-feed[data-printer-ready="true"] { clip-path: inset(0 0 100%); }
+.rx-printer-feed::after {
+  position: absolute; z-index: 1; inset: 0 0 auto; height: 8px; pointer-events: none; content: '';
+  background: linear-gradient(180deg, #18253641, transparent);
+}
+.rx-printer .rx-printer-feed .prescription-artwork { display: block; max-width: none; margin: 0; box-shadow: none; border-radius: 0; }
+.rx-printer-retry { position: absolute; z-index: 3; inset: auto 5px 10% 5px; justify-content: center; margin-inline: auto; }
+.rx-printer-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.rx-printer-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 8px; min-height: 42px; }
+.rx-printer-controls button { min-width: 84px; min-height: 40px; }
+.rx-printer-controls button:disabled { opacity: .61; cursor: not-allowed; }
+.rx-printer-status { display: flex; gap: 7px; align-items: center; color: var(--foreground-muted); font-size: 12px; font-weight: 700; }
+.rx-printer-status::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: #9c7444; }
+.rx-printer-vinyl { transform-origin: 145px 104px; }
+.rx-printer-glow { opacity: .62; }
+.rx-printer-meter { transform-box: fill-box; transform-origin: center bottom; }
+.rx-printer-light { opacity: .57; }
+.rx-printer[data-printer-phase="starting"] .rx-printer-status::before,
+.rx-printer[data-printer-phase="printing"] .rx-printer-status::before { background: #dbab55; box-shadow: 0 0 6px #ffbc67; }
+.rx-printer:is([data-printer-phase="starting"],[data-printer-phase="printing"]) .rx-printer-vinyl { animation: rx-printer-spin calc(var(--rx-warmup) + var(--rx-feed-duration)) both; }
+.rx-printer:is([data-printer-phase="starting"],[data-printer-phase="printing"]) .rx-printer-glow,
+.rx-printer:is([data-printer-phase="starting"],[data-printer-phase="printing"]) .rx-printer-light { animation: rx-printer-glow calc(var(--rx-warmup) + var(--rx-feed-duration)) ease-in-out both; }
+.rx-printer:is([data-printer-phase="starting"],[data-printer-phase="printing"]) .rx-printer-light { animation-delay: 130ms; }
+.rx-printer:is([data-printer-phase="starting"],[data-printer-phase="printing"]) .rx-printer-meter { animation: rx-printer-meter 510ms ease-in-out 5 alternate both; }
+.rx-printer-meter:nth-of-type(2n) { animation-delay: 100ms !important; }
+.rx-printer-meter:nth-of-type(3n) { animation-delay: 220ms !important; }
+.rx-printer:is([data-printer-phase="starting"],[data-printer-phase="printing"]) .rx-printer-feed { animation: rx-printer-reveal var(--rx-feed-duration) var(--rx-warmup) linear both; }
+.rx-printer:is([data-printer-phase="starting"],[data-printer-phase="printing"]) .rx-printer-feed > :is(.prescription-artwork,.rx-printer-ink) { animation: rx-printer-paper var(--rx-feed-duration) var(--rx-warmup) linear both; }
+.rx-printer[data-printer-paused="true"] * { animation-play-state: paused !important; }
+@keyframes rx-printer-spin {
+  0% { transform: rotate(0deg); animation-timing-function: ease-in; }
+  24% { transform: rotate(50deg); animation-timing-function: linear; }
+  75% { transform: rotate(280deg); animation-timing-function: ease-out; }
+  100% { transform: rotate(360deg); }
+}
+@keyframes rx-printer-meter { from { transform: scaleY(.49); } to { transform: scaleY(1); } }
+@keyframes rx-printer-glow { 0%,100% { opacity: .59; } 21%,76% { opacity: 1; } }
+@keyframes rx-printer-paper {
+  0% { transform: translateY(-100%); }
+  18% { transform: translateY(-86%); }
+  21% { transform: translateY(-85%); }
+  60% { transform: translateY(-35%); }
+  65% { transform: translateY(-32%); }
+  95% { transform: translateY(-1.2%); }
+  100% { transform: translateY(0); }
+}
+@keyframes rx-printer-reveal {
+  0% { clip-path: inset(0 0 100%); }
+  18% { clip-path: inset(0 0 86%); }
+  21% { clip-path: inset(0 0 85%); }
+  60% { clip-path: inset(0 0 35%); }
+  65% { clip-path: inset(0 0 32%); }
+  95% { clip-path: inset(0 0 1.2%); }
+  100% { clip-path: inset(0); }
+}
+@media (max-width: 480px) {
+  .rx-printer-bench { padding-inline: 3px; }
+  .rx-printer-controls button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rx-printer *, .rx-printer *::after { animation: none !important; }
+}
