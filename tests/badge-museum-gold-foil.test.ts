@@ -2,7 +2,25 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 import sharp from 'sharp'
+import { fitMuseumBadgeRelief } from '../lib/badge-museum-foil'
 import { getMuseumFoilMask } from '../lib/badge-museum-foil-registry'
+
+test('thin relief keeps every artwork corner above the card in both axes and still allows independent motion', () => {
+  for (const cardWidth of [132, 180, 260, 322]) {
+    const half = Math.round(cardWidth * .82) / 2
+    for (let pitch = -11; pitch <= 11; pitch++) for (let yaw = -13; yaw <= 13; yaw++) {
+      const fitted = fitMuseumBadgeRelief({ pitch, yaw }, half * 2, half * 2, cardWidth)
+      const xAngle = fitted.pitch * Math.PI / 180, yAngle = fitted.yaw * Math.PI / 180
+      for (const x of [-half, half]) for (const y of [-half, half]) {
+        const z = fitted.depth - Math.sin(yAngle) * x + Math.cos(yAngle) * Math.sin(xAngle) * y
+        assert.ok(z >= 2.5 - 1e-10, 'Art layer must clear the card')
+      }
+      assert.ok(fitted.depth <= 14)
+      if (pitch) assert.equal(Math.sign(fitted.pitch), Math.sign(pitch))
+      if (yaw) assert.equal(Math.sign(fitted.yaw), Math.sign(yaw))
+    }
+  }
+})
 
 const shunSource = 'https://media.ecfc.fans/media/badges/cmrdg98zx0000tqzczojza8iy/21b8b448-35ab-4b7e-a354-d19e6916be67.png'
 

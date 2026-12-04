@@ -1,5 +1,14 @@
 // Gallery-only foil overlay. The card ornament and untouched badge art are separate layers.
 export type FoilPose = { pitch: number; yaw: number }
+// In card-local space the entire art layer stays above the card, including foil pixels.
+export function fitMuseumBadgeRelief(desired: FoilPose, width: number, height: number, cardWidth: number) {
+  const depth = Math.max(8, Math.min(14, cardWidth * .045))
+  const clearance = 2.5
+  // |sin(angle)| <= |angle in radians|; this bounds all four corners under rotateY * rotateX.
+  const travel = (Math.abs(desired.yaw) * width + Math.abs(desired.pitch) * height) * Math.PI / 360
+  const scale = travel > depth - clearance ? (depth - clearance) / travel : 1
+  return { pitch: desired.pitch * scale, yaw: desired.yaw * scale, depth }
+}
 export type FoilStyle = { strength: number; roughness: number; bloomThreshold: number; bloomStrength: number; bloomRadius: number }
 export const museumFoilDefaults: FoilStyle = { strength: 2.55, roughness: .56, bloomThreshold: .31, bloomStrength: .92, bloomRadius: 8.2 }
 
@@ -19,6 +28,7 @@ uniform sampler2D uMask;
 uniform sampler2D uCardMask;
 uniform vec2 uExtent;
 uniform vec2 uPitchYaw;
+uniform vec2 uSweepPitchYaw;
 uniform vec2 uPixel;
 uniform float uMaskPresent;
 uniform float uCard;
@@ -71,6 +81,27 @@ float highlight(vec2 uv) {
 float glowAt(vec2 uv) {
   return max(0.,highlight(uv)-uBloomThreshold) / max(.1,1.-uBloomThreshold);
 }
+float sweepingReflection(vec2 uv) {
+  // Share the plate's angle and coordinates across both independent art layers.
+  vec2 cardUv = uCard > .5 ? uv : vec2(.09,.246286) + uv * vec2(.82,.585714);
+  float heading = uSweepPitchYaw.y + uSweepPitchYaw.x * .52;
+  float position = .50 + .65*sin(heading*1.65);
+  float distanceToBand = abs(cardUv.x + (cardUv.y-.5)*.35 - position);
+  float band = exp(-65.*distanceToBand*distanceToBand);
+  float power = smoothstep(.035,.23,length(uSweepPitchYaw));
+  if (uCard > .5) {
+    // Protect the rounded corners; quiet away from the moving light.
+    vec2 edge = max(abs(uv-.5)-vec2(.444,.460),0.)*vec2(1.,1.4);
+    return band * power * .37 * (1.-smoothstep(.043,.056,length(edge)));
+  }
+  vec2 artUv = (uv-.5)/uExtent + .5;
+  if (min(artUv.x,artUv.y)<0. || max(artUv.x,artUv.y)>1.) return 0.;
+  vec4 art = texture2D(uArt,artUv);
+  float value = dot(art.rgb,vec3(.2126,.7152,.0722));
+  float relief = smoothstep(.14,.82,value);
+  // The soft reflection catches interior details, while the mask still drives peak sparkle.
+  return band * power * art.a * (.19 + .31*relief);
+}
 void main() {
   vec2 uv = vPosition;
   float h = highlight(uv);
@@ -88,9 +119,11 @@ void main() {
   vec2 ray = b * 1.70;
   float flare = max(max(glowAt(uv+vec2(ray.x,0.)),glowAt(uv-vec2(ray.x,0.))),
                     max(glowAt(uv+vec2(0.,ray.y)),glowAt(uv-vec2(0.,ray.y)))) * .16;
+  float sweep = sweepingReflection(uv);
   float lit = max(h,hot);
-  float alpha = clamp(max(lit,bloom+flare*.8) + min(.13,bloom*.17),0.,.995);
+  float alpha = clamp(max(max(lit,bloom+flare*.8),sweep) + min(.13,bloom*.17),0.,.995);
   vec3 gold = mix(vec3(1.,.66,.18),vec3(1.,.988,.94),smoothstep(.24,.76,lit));
+  gold = mix(gold,vec3(1.,.932,.79),smoothstep(.03,.36,sweep)*(1.-smoothstep(.32,.64,lit)));
   gl_FragColor = vec4(gold * alpha, alpha);
 }`
 
@@ -175,7 +208,7 @@ export function createMuseumFoil(
     texture(0,image); texture(1,mask); texture(2,cardOrnaments)
     if (context.getError() !== context.NO_ERROR) throw new Error('Cannot load foil texture')
     function uniform(name: string) { return context.getUniformLocation(program, name) }
-    const extent = uniform('uExtent'), pixel = uniform('uPixel'), angle = uniform('uPitchYaw')
+    const extent = uniform('uExtent'), pixel = uniform('uPixel'), angle = uniform('uPitchYaw'), sweepAngle = uniform('uSweepPitchYaw')
     context.uniform1i(uniform('uArt'),0)
     context.uniform1i(uniform('uMask'),1)
     context.uniform1i(uniform('uCardMask'),2)
@@ -187,7 +220,7 @@ export function createMuseumFoil(
     context.uniform1f(uniform('uBloomStrength'),style.bloomStrength)
     context.uniform1f(uniform('uBloomRadius'),style.bloomRadius)
     return {
-      render(pose: FoilPose, size: number, height: number) {
+      render(pose: FoilPose, size: number, height: number, sweepPose = pose) {
         if (disposed || context.isContextLost()) return
         const ceiling = matchMedia('(pointer: coarse)').matches ? 350 : 444
         const resolution = Math.max(1,Math.min(ceiling,Math.round(size * (devicePixelRatio > 1 ? 1.24 : 1))))
@@ -203,6 +236,7 @@ export function createMuseumFoil(
         context.uniform2f(extent,w,h)
         context.uniform2f(pixel,1/resolution,1/vertical)
         context.uniform2f(angle,pose.pitch*Math.PI/180,pose.yaw*Math.PI/180)
+        context.uniform2f(sweepAngle, sweepPose.pitch * Math.PI / 180, sweepPose.yaw * Math.PI / 180)
         context.drawArrays(context.TRIANGLE_STRIP,0,4)
       },
       dispose,

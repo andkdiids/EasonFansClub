@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import type { FoilPose, createMuseumFoil } from '@/lib/badge-museum-foil'
+import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
 import styles from './badgeMuseumPreview.module.css'
 
 type Props = { name: string; imageUrl: string; maskUrl?: string }
@@ -62,22 +62,28 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
       const goal=less.current ? current : {pitch:pending.pitch*.81,yaw:pending.yaw*.84}
       const badgeRested=less.current || Math.hypot(goal.pitch-priorBadge.pitch,goal.yaw-priorBadge.yaw)<.12
       badgePose.current=badgeRested ? goal : {pitch:priorBadge.pitch+(goal.pitch-priorBadge.pitch)*.17,yaw:priorBadge.yaw+(goal.yaw-priorBadge.yaw)*.17}
-      const localPitch=clamp(badgePose.current.pitch-pitch,11), localYaw=clamp(badgePose.current.yaw-yaw,13)
-      const lightPose={pitch:pitch+localPitch,yaw:yaw+localYaw}
+      const artWidth=art.current?.clientWidth ?? 0, artHeight=art.current?.clientHeight ?? 0
+      const relative={pitch:clamp(badgePose.current.pitch-pitch,11),yaw:clamp(badgePose.current.yaw-yaw,13)}
+      const relief=fitMuseumBadgeRelief(relative,artWidth,artHeight,stage.current?.clientWidth ?? 0)
+      const slipX=relative.yaw*.28, slipY=-relative.pitch*.28
+      const lightPose={pitch:pitch+relief.pitch,yaw:yaw+relief.yaw}
       if (art.current) {
-        art.current.style.setProperty("--badge-pitch", String(localPitch)+"deg")
-        art.current.style.setProperty("--badge-yaw", String(localYaw)+"deg")
+        art.current.style.setProperty('--badge-depth', `${relief.depth}px`)
+        art.current.style.setProperty('--badge-pitch', `${relief.pitch}deg`)
+        art.current.style.setProperty('--badge-yaw', `${relief.yaw}deg`)
+        art.current.style.setProperty('--badge-x', `${slipX}px`)
+        art.current.style.setProperty('--badge-y', `${slipY}px`)
       }
       if (scene.current) {
         scene.current.style.transform=`rotateY(${yaw}deg) rotateX(${pitch}deg)`
-        scene.current.style.setProperty('--shadow-x',`${2-yaw*.085}px`)
-        scene.current.style.setProperty('--shadow-y',`${3+pitch*.09}px`)
+        scene.current.style.setProperty('--shadow-x',`${2-yaw*.085+slipX}px`)
+        scene.current.style.setProperty('--shadow-y',`${3+pitch*.09+slipY}px`)
         scene.current.style.setProperty('--fallback-x',`${50+yaw*1.28}%`)
         scene.current.style.setProperty('--fallback-y',`${50-pitch*1.24}%`)
         scene.current.style.setProperty('--fallback-opacity',String(Math.min(.39,Math.hypot(pitch,yaw)/115)))
       }
       if (stage.current?.clientWidth) card.current?.render(current,stage.current.clientWidth,stage.current.clientHeight)
-      if (art.current?.clientWidth) badge.current?.render(lightPose,art.current.clientWidth,art.current.clientHeight)
+      if (artWidth) badge.current?.render(lightPose,artWidth,artHeight,current)
       if (!rested || !badgeRested) raf.current=requestAnimationFrame(tick)
     })
   }
