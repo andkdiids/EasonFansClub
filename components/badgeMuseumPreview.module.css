@@ -1,0 +1,40 @@
+.preview{min-width:0;display:grid;justify-items:center;gap:8px;width:100%;margin:0 auto;color:var(--foreground)}
+.stage{display:grid;width:min(100%,420px,62vh);width:min(100%,420px,62svh);aspect-ratio:1;place-items:center;perspective:870px;outline-offset:3px;user-select:none}
+.stage:focus-visible{outline:2px solid var(--primary);border-radius:12px}
+.drag{touch-action:none;cursor:grab}
+.drag:active{cursor:grabbing}
+.plane{position:relative;width:100%;height:100%;transform-style:preserve-3d;backface-visibility:hidden;will-change:transform}
+.art{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain;object-position:center;pointer-events:none}
+.foil{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.foil[hidden]{display:none}
+.fallbackAlpha{position:absolute;inset:4%;mask-size:contain;mask-position:center;mask-repeat:no-repeat;-webkit-mask-size:contain;-webkit-mask-position:center;-webkit-mask-repeat:no-repeat;pointer-events:none}
+.unavailable{position:absolute;inset:0;display:grid;place-items:center;color:var(--foreground-muted);font-size:.85rem}
+.art[hidden]{display:none}
+.fallback{position:absolute;inset:0;mask-mode:luminance;mask-size:contain;mask-position:center;mask-repeat:no-repeat;-webkit-mask-size:contain;-webkit-mask-position:center;-webkit-mask-repeat:no-repeat;pointer-events:none;background:radial-gradient(ellipse at var(--fallback-x,50%) var(--fallback-y,50%),#fff9dc,#d1a465 30%,transparent 65%);opacity:var(--fallback-opacity,0)}
+.controls{display:flex;justify-content:center;flex-wrap:wrap;gap:5px}
+.controls button{min-height:38px;padding:5px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--foreground);font:inherit;font-size:.82rem;line-height:1.14}
+.controls button:disabled{opacity:.5;cursor:not-allowed}
+.controls button[aria-pressed=true]{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 11%,var(--surface))}
+.controls button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.hint{font-size:.75rem;line-height:1.3;color:var(--foreground-muted);min-height:1.3em;margin:0}
+@media(max-width:520px){.stage{width:min(100%,350px,56vh);width:min(100%,350px,56svh)}.controls button{min-height:42px;padding-inline:7px}}
+@media(prefers-reduced-motion:reduce){.plane{will-change:auto}}
+
+/* The entire collectible plate rotates. The foil canvas follows that plate, while the badge
+   remains in a transparent square tray and is never flattened into the card art. */
+.stage{width:min(100%,328px,42vh);width:min(100%,328px,42svh);aspect-ratio:5/7}
+.plane{box-sizing:border-box;isolation:isolate;border-radius:17px;background:linear-gradient(144deg,#243447,#152333 58%,#131f30);color:#f8e8c6;box-shadow:0 8px 24px #0a121e50}
+.engraving,.cardFallback{position:absolute;inset:0;pointer-events:none;mask:url('/badge-foil/card-engraving.svg') center/100% 100% no-repeat;-webkit-mask:url('/badge-foil/card-engraving.svg') center/100% 100% no-repeat}
+.engraving{background:#ddc096;opacity:.46}
+.cardFallback{background:radial-gradient(ellipse at var(--fallback-x,50%) var(--fallback-y,50%),#fff9dc,#d1a465 30%,transparent 57%);opacity:var(--fallback-opacity,0)}
+.cardTitle,.cardCaption{position:absolute;right:9%;left:9%;display:grid;justify-items:center;text-align:center;overflow-wrap:anywhere;pointer-events:none}
+.cardTitle{top:8%;font-size:clamp(12px,4vw,19px);line-height:1.15;font-weight:850}
+.cardTitle span,.cardCaption span{display:block;margin-top:4px;color:#dfcfae;font-size:clamp(9px,2.7vw,11px);font-weight:550;letter-spacing:.14em}
+.cardCaption{top:81%;bottom:8%;align-content:center;row-gap:0}
+.cardCaption strong{font-size:clamp(12px,4.1vw,19px);line-height:1.15;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.artArea{position:absolute;top:17%;left:7%;width:86%;aspect-ratio:1}
+.original{background:none!important;border-color:transparent;box-shadow:none!important}
+:root[data-theme='light'] .plane:not(.original){background:linear-gradient(142deg,#f1e6d6,#d9c6a9 52%,#c5b18f);color:#372518;box-shadow:0 9px 26px #503b292e}
+:root[data-theme='light'] .engraving{background:#876539;opacity:.58}
+:root[data-theme='light'] .cardTitle span,:root[data-theme='light'] .cardCaption span{color:#5f4937}
+@media(max-width:520px){.stage{width:min(100%,282px,43vh);width:min(100%,282px,43svh)}}
