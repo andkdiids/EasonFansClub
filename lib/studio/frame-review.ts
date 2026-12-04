@@ -12,20 +12,26 @@ async function requireReviewAuthority(tx:Prisma.TransactionClient,adminId:string
  const admin=await tx.user.findUnique({where:{id:adminId},select:{role:true,status:true,isDeleted:true}})
  if(!admin||admin.status!=='ACTIVE'||admin.isDeleted)throw new FrameMarketError('REVIEW_PERMISSION_REVOKED',403)
  if(admin.role==='SUPER_ADMIN')return
+ if(admin.role!=='ADMIN')throw new FrameMarketError('REVIEW_PERMISSION_REVOKED',403)
  const permissions=await tx.$queryRaw<Array<{enabled:boolean|number}>>`SELECT enabled FROM AdminPermission WHERE userId=${adminId} AND permissionKey='avatar_frame_manage' FOR UPDATE`
  if(!permissions.some(p=>Boolean(p.enabled)))throw new FrameMarketError('REVIEW_PERMISSION_REVOKED',403)
 }
 /** A durable APPROVING state separates reviewed intent from recoverable COS publication. */
-export async function reviewFrameSubmission(adminId:string,submissionId:string,decision:'APPROVED'|'REJECTED',reason=''){
+export async function reviewFrameSubmission(adminId:string,submissionId:string,decision:'APPROVED'|'REJECTED',reason='',
+ { db=prisma, readAsset=getCosObject, publishAsset=uploadToCos }={}){
  if(decision==='REJECTED'&&(!reason.trim()||reason.length>1000))throw new FrameMarketError('REJECTION_REASON_REQUIRED',400)
- const source=await prisma.frameSubmission.findUnique({where:{id:submissionId},select:{creatorId:true}})
+ const source=await db.frameSubmission.findUnique({where:{id:submissionId},select:{creatorId:true}})
  if(!source)throw new FrameMarketError('SUBMISSION_NOT_FOUND',404)
- const intent=await withFrameTransactionRetry(()=>prisma.$transaction(async tx=>{
+ const intent=await withFrameTransactionRetry(()=>db.$transaction(async tx=>{
   for(const id of [...new Set([source.creatorId,adminId])].sort())await tx.$queryRaw`SELECT id FROM User WHERE id=${id} FOR UPDATE`
   await requireReviewAuthority(tx,adminId)
   await tx.$queryRaw`SELECT id FROM FrameSubmission WHERE id=${submissionId} FOR UPDATE`
-  const current=await tx.frameSubmission.findUniqueOrThrow({where:{id:submissionId},include:{FinalAsset:true}})
-  if(current.status==='APPROVED')return current
+  const current=await tx.frameSubmission.findUniqueOrThrow({where:{id:submissionId},include:{FinalAsset:true,Project:{select:{toolSlug:true,userId:true}}}})
+  if(current.Project.toolSlug!=='avatar-frame'||current.Project.userId!==current.creatorId)throw new FrameMarketError('SUBMISSION_NOT_FOUND',404)
+  if(current.status==='APPROVED'){
+   if(decision==='REJECTED')throw new FrameMarketError('ALREADY_REVIEWED',409)
+   return current
+  }
   if(current.status==='REJECTED'){
    if(decision==='REJECTED')return current
    throw new FrameMarketError('REJECTED_VERSION_MUST_BE_RESUBMITTED')
@@ -40,27 +46,32 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
    await upsertNotificationWithDb(tx,{where:{recipientId_key:{recipientId:current.creatorId,key}},create:{recipientId:current.creatorId,type:'SYSTEM',key,title:'头像框投稿审核结果',content:`「${current.name}」未通过审核：${reason.trim()}`,link:`/studio/avatar-frame?project=${current.projectId}`},update:{}},{operation:'frame.review.rejected'})
    return rejected
   }
+  if(current.FinalAsset.ownerId!==current.creatorId||current.FinalAsset.purpose!=='FINAL')throw new FrameMarketError('ASSET_OWNERSHIP_INVALID',409)
+  if(!Array.isArray(current.sourceAssetIds)||current.sourceAssetIds.some(id=>typeof id!=='string'))throw new FrameMarketError('ASSET_OWNERSHIP_INVALID',409)
+  const ids=[...new Set(current.sourceAssetIds as string[])]
+  const sources=await tx.frameMarketAsset.count({where:{id:{in:ids},ownerId:current.creatorId,purpose:{in:['ORIGINAL','DECORATION']}}})
+  if(sources!==ids.length)throw new FrameMarketError('ASSET_OWNERSHIP_INVALID',409)
   if(current.status==='APPROVING')return current
   const approving=await tx.frameSubmission.update({where:{id:submissionId},data:{status:'APPROVING',reviewedById:adminId,reviewedAt:new Date()},include:{FinalAsset:true}})
   await tx.adminActionLog.create({data:{adminId,targetUserId:current.creatorId,action:'FRAME_SUBMISSION_APPROVAL_INTENT',detail:{submissionId,version:current.version}}})
   return approving
  },{timeout:20000,maxWait:15000}))
  if(intent.status==='REJECTED')return {submission:intent,product:null}
- if(intent.status==='APPROVED')return {submission:intent,product:await prisma.frameMarketProduct.findUnique({where:{projectId:intent.projectId}})}
+ if(intent.status==='APPROVED')return {submission:intent,product:await db.frameMarketProduct.findUnique({where:{projectId:intent.projectId}})}
  let publicUrl:string,publicKey:string
  try{
-  const bytes=await getCosObject(intent.FinalAsset.storageKey)
-  if(createHash('sha256').update(bytes).digest('hex')!==intent.FinalAsset.sha256)throw new FrameMarketError('REVIEW_ASSET_CHANGED')
+  const bytes=await readAsset(intent.FinalAsset.storageKey)
+  if(bytes.length!==intent.FinalAsset.bytes||createHash('sha256').update(bytes).digest('hex')!==intent.FinalAsset.sha256)throw new FrameMarketError('REVIEW_ASSET_CHANGED')
   await validateAvatarFramePng(bytes)
   const prefix=process.env.FRAME_MARKET_PUBLIC_PREFIX||'avatar-frames/market'
   if(!/^avatar-frames\/[a-zA-Z0-9/_-]+$/.test(prefix))throw new FrameMarketError('INVALID_PUBLIC_STORAGE_PREFIX',503)
   publicKey=`${prefix}/${intent.projectId}/${intent.id}-${intent.FinalAsset.sha256.slice(0,20)}.png`
-  publicUrl=await uploadToCos({key:publicKey,body:bytes,contentType:'image/png'})
+  publicUrl=await publishAsset({key:publicKey,body:bytes,contentType:'image/png'})
  }catch(error){
-  await prisma.adminActionLog.create({data:{adminId,targetUserId:intent.creatorId,action:'FRAME_SUBMISSION_STORAGE_RETRY_NEEDED',detail:{submissionId,error:error instanceof FrameMarketError?error.code:'COS_UNAVAILABLE'}}})
+  await db.adminActionLog.create({data:{adminId,targetUserId:intent.creatorId,action:'FRAME_SUBMISSION_STORAGE_RETRY_NEEDED',detail:{submissionId,error:error instanceof FrameMarketError?error.code:'COS_UNAVAILABLE'}}})
   throw new FrameMarketError('APPROVAL_STORAGE_RETRY_NEEDED',503)
  }
- return withFrameTransactionRetry(()=>prisma.$transaction(async tx=>{
+ return withFrameTransactionRetry(()=>db.$transaction(async tx=>{
   for(const id of [...new Set([intent.creatorId,adminId])].sort())await tx.$queryRaw`SELECT id FROM User WHERE id=${id} FOR UPDATE`
   await requireReviewAuthority(tx,adminId)
   await tx.$queryRaw`SELECT id FROM StudioProject WHERE id=${intent.projectId} FOR UPDATE`

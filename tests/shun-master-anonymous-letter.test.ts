@@ -244,7 +244,8 @@ test('the animation only starts after the server confirms the letter', () => {
 // --------------------------------------------------------------- auto open gate
 
 test('a letter flag without a target never opens anything', () => {
-  assert.match(page, /const autoLetterId = focus && letter === '1' \? focus/)
+  assert.match(page, /const captureFocus = focus && !focus\.startsWith\('revenge-'\) \? focus : undefined/)
+  assert.match(page, /const autoLetterId = captureFocus && letter === '1' \? captureFocus/)
   assert.match(page, /letter !== '1' && \/\^\[a-z0-9\]\{1,40\}\$\/\.test\(letter\)/, '只接受合法 id')
 })
 
@@ -303,7 +304,7 @@ test('the original capture button survives a closed letter', () => {
   assert.match(client, /function closeLetter\(\) \{[\s\S]*setLetter\(undefined\)/, '关闭后记录列表仍可用')
   assert.match(client, /openCapture\(row\.id\)\)\}>\{capture\?\.id === row\.id \? '收起调查' : '立即调查'\}/,
     '记录入口可原地展开或收起')
-  assert.match(client, /<article[\s\S]*?\{investigation\(row\.id\)\}\s*<\/article>/)
+  assert.match(client, /<article[\s\S]*?row\.recordKind === 'REVENGE' \? <p>[\s\S]*?<\/p> : <>[\s\S]*?\{investigation\(row\.id\)\}\s*<\/>\}\s*<\/article>/)
 })
 
 // ---------------------------------------------------------------- letter visuals

@@ -1160,6 +1160,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {rows.map((row) => <article className={styles.record} key={row.id} id={`shun-record-${row.id}`} tabIndex={-1}>
           <PersonLabel person={row.person} link />
           <p>{formatShunTime(myTime, row.createdAt)} · {side === 'in' ? '−' : '+'}{row.amount} 挂号费</p>
+          {row.recordKind === 'REVENGE' ? <p>最佳损友 · {side === 'out' ? '反击成功' : '被反击'}</p> : <>
           {row.result && <p>{row.result === 'SUCCESS' ? `已追回 ${row.recovered} 挂号费` : '抓捕失败 · 未追回'}</p>}
           {side === 'in' && row.hasLetter && (
             // Re-read entry: the letter is fetched again from the recipient-only
@@ -1180,6 +1181,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             !row.itemOutcomes?.some(({ code }) => code === 'REVENGE') && usableItem('REVENGE') &&
             <button type="button" disabled={!!busy} onClick={() => void submitBoxItem(`capture/${row.id}/revenge-item`)}>使用最佳损友</button>}
           {investigation(row.id)}
+          </>}
         </article>)}
         {![capture?.id, caught?.id].some((id) => id && rows.some((row) => row.id === id)) && investigation(capture?.id ?? caught?.id)}
         {loading && <p role="status">记录加载中…</p>}

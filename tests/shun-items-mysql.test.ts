@@ -7,7 +7,7 @@ import { prisma } from '../lib/prisma'
 import { consumeRegistrationFee } from '../lib/registration-fee'
 import { defaultShunItemDefinitions, defaultShunItemRules } from '../lib/shun-item-config'
 import { lockShunItemUsers, postShunItemMovement, reconcileShunItemInventory } from '../lib/shun-item-inventory'
-import { sendShunItemGift, setShunEnabled, shunStatus, shunTransaction, updateShunConfig, applyShunExtraAttempt, shunAttempt, shunCapture, shunSendNotification, shunItemBox, setShunItemPending, retryShunCapture, settleShunRevenge, shunTargetFriends } from '../lib/shun-master'
+import { sendShunItemGift, setShunEnabled, shunStatus, shunRecords, shunTransaction, updateShunConfig, applyShunExtraAttempt, shunAttempt, shunCapture, shunSendNotification, shunItemBox, setShunItemPending, retryShunCapture, settleShunRevenge, shunTargetFriends } from '../lib/shun-master'
 import { defaultShunConfig, shunDay } from '../lib/shun-master-rules'
 import { runShunItemRewardSweep } from '../lib/shun-item-rewards'
 import { getTodayTasks } from '../lib/growth-tasks/registry'
@@ -326,11 +326,28 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.deepEqual(recovery, [{ recovered: actual.amount }, { recovered: actual.amount }])
     assert.equal((await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: doubled.id } })).result, 'FAILED')
     const beforeRevenge = await prisma.user.findUniqueOrThrow({ where: { id: sender.id }, select: { points: true } })
+    const poolBefore = await prisma.shunItemDaily.findUnique({ where: { userId_day: { userId: target.id, day } } })
+    const victimStatusBefore = await shunStatus(sender.id)
+    const actorStatusBefore = await shunStatus(target.id)
     await rejectNotificationFor(sender.id, () => settleShunRevenge(target.id, doubled.id))
+    assert.deepEqual(await prisma.shunItemDaily.findUnique({ where: { userId_day: { userId: target.id, day } } }), poolBefore)
     assert.deepEqual(await prisma.user.findUniqueOrThrow({ where: { id: sender.id }, select: { points: true } }), beforeRevenge)
     assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: doubled.id, code: 'REVENGE' } }), 0)
     const revenge = await Promise.all([settleShunRevenge(target.id, doubled.id), settleShunRevenge(target.id, doubled.id)])
     assert.deepEqual(revenge[0], revenge[1])
+    const pool = await prisma.shunItemDaily.findUniqueOrThrow({ where: { userId_day: { userId: target.id, day } } })
+    assert.equal(pool.extraAttemptsGranted, (poolBefore?.extraAttemptsGranted ?? 0) + 1)
+    assert.equal(pool.extraAttemptsUsed, (poolBefore?.extraAttemptsUsed ?? 0) + 1)
+    assert.equal((await shunStatus(target.id)).remaining, actorStatusBefore.remaining)
+    assert.equal((await shunStatus(sender.id)).received, victimStatusBefore.received + 1)
+    const senderHistory = await shunRecords(sender.id, 'in')
+    const reverse = senderHistory.records.find(row => row.id.startsWith('revenge-'))
+    assert.ok(reverse)
+    assert.equal(reverse.amount, revenge[0].amount)
+    assert.deepEqual((await shunRecords(sender.id, 'in', undefined, reverse.id)).focused, reverse)
+    assert.equal((await shunRecords(target.id, 'out', undefined, reverse.id)).focused?.id, reverse.id)
+    assert.equal((await shunRecords(blocked.id, 'in', undefined, reverse.id)).focused, null)
+    await assert.rejects(shunRecords(blocked.id, 'in', reverse.id), { code: 'CURSOR' })
     assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: doubled.id } }), 3)
     const wallets = await prisma.user.findMany({ where: { id: { in: [sender.id, target.id] } }, select: { points: true } })
     assert.equal(wallets.reduce((total, row) => total + row.points, 0), 70)

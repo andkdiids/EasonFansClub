@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { PATCH as patchPostReview } from '@/app/api/admin/posts/review/route'
 import { PATCH as patchSalonReview } from '@/app/api/admin/salon/route'
+import { POST as postFrameReview } from '@/app/api/admin/avatar-frame-market/review/route'
+import { frameQueueWhere, loadFrameQueue } from '@/lib/studio/frame-review-queue'
 import { PATCH as patchStudioReview } from '@/app/api/admin/studio/projects/route'
 import { PATCH as patchStickerReview } from '@/app/api/admin/stickers/[id]/route'
 import { PATCH as patchTodayReview } from '@/app/api/admin/today/[eventId]/route'
@@ -129,6 +131,7 @@ function salonWhere(status: ReviewStatus | 'ALL', keyword: string, category?: Sa
 function studioWhere(status: ReviewStatus | 'ALL', keyword: string): Prisma.StudioProjectWhereInput {
   const uid = numericKeyword(keyword)
   return {
+    toolSlug: { not: 'avatar-frame' },
     reviewStatus: status === 'ALL' ? { in: reviewStatuses } : status,
     ...(keyword ? {
       OR: [
@@ -377,35 +380,49 @@ export async function GET(request: Request) {
   const targetId = sanitizeText(params.get('targetId') || params.get('sourceId') || params.get('reviewId'), 200).trim() || null
   const rawPage = Number(params.get('page') || '1')
   const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1
-  const definitions = (await accessibleDefinitions(guard.user)).filter(definition =>
-    params.get('excludeConcert') !== '1' || definition.type !== 'CONCERT')
+  const [baseDefinitions, canReviewFrames] = await Promise.all([
+    accessibleDefinitions(guard.user), hasAdminPermission(guard.user, 'avatar_frame_manage'),
+  ])
+  const canReviewStudio = baseDefinitions.some((definition) => definition.type === 'CREATION')
+  const definitions = reviewSourceDefinitions.filter(definition =>
+    (baseDefinitions.includes(definition) || (definition.type === 'CREATION' && canReviewFrames)) &&
+    (params.get('excludeConcert') !== '1' || definition.type !== 'CONCERT'))
   const selected = sourceType === 'ALL' ? definitions : definitions.filter((item) => item.type === sourceType)
   const prefetchSize = Math.max(PAGE_SIZE * 3, PAGE_SIZE * page)
   // The normal queue is always loaded from the requested type/status/page.
   // A notification target is supplemental metadata only: it can tell the
   // client which status tab to use, but it must never replace the queue with
   // a target-only query.
-  const [batches, targetBatches, countRows] = await Promise.all([
-    Promise.all(selected.map((definition) => salonCategory
+  const ordinary = selected.filter(definition => definition.type !== 'CREATION' || canReviewStudio)
+  const includeFrames = canReviewFrames && selected.some(({ type }) => type === 'CREATION')
+  const [batches, targetBatches, countRows, frames, frameTargets] = await Promise.all([
+    Promise.all(ordinary.map((definition) => salonCategory
       ? loadTypeItems(definition.type, status, keyword, prefetchSize, null, salonCategory)
       : loadTypeItems(definition.type, status, keyword, prefetchSize))),
     targetId
-      ? Promise.all(selected.map((definition) => loadTypeItems(definition.type, 'ALL', keyword, 1, targetId)))
+      ? Promise.all(ordinary.map((definition) => loadTypeItems(definition.type, 'ALL', keyword, 1, targetId)))
       : Promise.resolve([] as ReviewItem[][]),
     Promise.all(definitions.map(async (definition) => {
-      const [total, pending, approved, rejected] = await Promise.all([
-        countType(definition.type, 'ALL', keyword, salonCategory), countType(definition.type, 'PENDING', keyword, salonCategory),
-        countType(definition.type, 'APPROVED', keyword, salonCategory), countType(definition.type, 'REJECTED', keyword, salonCategory),
-      ])
+      const count = async (tab: ReviewStatus | 'ALL') => {
+        const ordinaryCount = definition.type !== 'CREATION' || canReviewStudio
+          ? countType(definition.type, tab, keyword, salonCategory) : 0
+        const frameCount = definition.type === 'CREATION' && canReviewFrames
+          ? prisma.frameSubmission.count({ where: frameQueueWhere(tab, keyword) }) : 0
+        const [a, b] = await Promise.all([ordinaryCount, frameCount])
+        return a + b
+      }
+      const [total, pending, approved, rejected] = await Promise.all([count('ALL'), count('PENDING'), count('APPROVED'), count('REJECTED')])
       return { type: definition.type, label: definition.label, total, pending, approved, rejected }
     })),
+    includeFrames ? loadFrameQueue(status, keyword, prefetchSize) : [],
+    includeFrames && targetId ? loadFrameQueue('ALL', '', 1, targetId) : [],
   ])
-  const allItems = batches.flat().sort((a, b) => (Date.parse(b.reviewedAt || b.createdAt) || 0) - (Date.parse(a.reviewedAt || a.createdAt) || 0))
+  const allItems = [...batches.flat(), ...frames].sort((a, b) => (Date.parse(b.reviewedAt || b.createdAt) || 0) - (Date.parse(a.reviewedAt || a.createdAt) || 0))
   // Counts are database counts, not the bounded list batch. This keeps the
   // status totals and pagination truthful even when a queue exceeds the
   // adapter's bounded prefetch window.
   const scopedCounts = countRows.filter((row) => selected.some((definition) => definition.type === row.type))
-  const targetItem = targetBatches.flat().find((item) => item.sourceId === targetId) || null
+  const targetItem = targetBatches.flat().find((item) => item.sourceId === targetId) || frameTargets[0] || null
   const targetWithHistory = await withReviewTargetHistory(targetItem, loadPostModerationHistoryByPostIds)
   const total = scopedCounts.reduce((sum, row) => sum + row[status.toLowerCase() as 'pending' | 'approved' | 'rejected'], 0)
   const start = (page - 1) * PAGE_SIZE
@@ -419,6 +436,7 @@ export async function GET(request: Request) {
     targetId,
     targetFound: targetId ? Boolean(targetItem) : undefined,
     targetStatus: targetItem?.status,
+    targetSourceId: targetItem?.sourceId,
     targetItem: targetWithHistory,
     type: sourceType,
     status,
@@ -482,6 +500,9 @@ export async function PATCH(request: Request) {
   const reason = sanitizeText(body?.rejectReason ?? body?.rejectionReason, 2000).trim()
   if (sourceType === 'ALL' || !sourceId || !decision) return NextResponse.json({ ok: false, code: 'INVALID_REVIEW_ACTION', message: '审核操作无效' }, { status: 400 })
   if (decision === 'REJECT' && !reason) return NextResponse.json({ ok: false, code: 'REJECTION_REASON_REQUIRED', message: '拒绝时必须填写原因' }, { status: 400 })
+  if (sourceType === 'CREATION' && body?.frameReview === true) {
+    return delegate(request, { submissionId: sourceId, decision: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', reason }, postFrameReview, undefined, 'POST')
+  }
   const definition = reviewSourceDefinitions.find((item) => item.type === sourceType) as ReviewSourceDefinition | undefined
   if (!definition || !await hasAdminPermission(guard.user, definition.permission)) return NextResponse.json({ ok: false, code: 'FORBIDDEN', message: '当前管理员未获得此审核权限' }, { status: 403 })
 

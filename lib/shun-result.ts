@@ -6,12 +6,17 @@
  * 归一化只做类型收敛与默认值补全，不改写金额、次数、道具等业务语义。
  */
 
+export function isShunHistoryRecordId(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:revenge-)?[a-z0-9]{1,40}$/.test(value)
+}
+
 export type ShunPerson = { uid: number; nickname: string; avatarUrl: string | null }
 export type ShunItemOutcome = { code: string; amount: number }
 export type ShunUsedItem = { code: string; name: string }
 
 export type NormalizedRound = {
   id: string
+  recordKind?: 'REVENGE'
   amount: number
   recovered: number
   result: 'SUCCESS' | 'FAILED' | null
@@ -86,6 +91,7 @@ export function normalizeShunResult(value: unknown): NormalizedRound | null {
   const outcome = raw.result
   return {
     id: asString(raw.id),
+    ...(raw.recordKind === 'REVENGE' ? { recordKind: 'REVENGE' as const } : {}),
     amount: asFiniteNumber(raw.amount),
     recovered: asFiniteNumber(raw.recovered),
     result: outcome === 'SUCCESS' || outcome === 'FAILED' ? outcome : null,
