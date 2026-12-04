@@ -10,7 +10,7 @@ import { EcenterEditButton, EcenterShortcutEditorPanel } from './EcenterShortcut
 import { UserProfileSummary, type AppShellGrowth } from '@/components/UserProfileSummary'
 import type { SessionShellUser } from '@/lib/auth'
 import type { EcenterFeatureItem } from '@/lib/ecenter-features'
-import { isAppNavigationActive, type AppNavigationItem } from './navigation'
+import { isAppNavigationActive, marketBeforeStudio, type AppNavigationItem } from './navigation'
 
 type NavLeafItem = Pick<AppNavigationItem, 'href' | 'label' | 'icon' | 'activePrefixes' | 'showsUnread'> & { featureKey: string }
 type NavLeafProps = { item: NavLeafItem; pathname: string; unreadCount: number | null }
@@ -73,11 +73,15 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
     && item.isEnabled
     && (!item.requiresAdmin || canAccessAdmin)
   ))
-  const primaryNavigation = visibleFeatures.filter((item) => (
+  const primaryItems = visibleFeatures.filter((item) => (
     item.showInDesktopSidebar && item.sidebarSection === 'primary'
   ))
+  const market = primaryItems.some((item) => item.featureKey === 'STUDIO')
+    ? visibleFeatures.find((item) => item.featureKey === 'STICKERS' && item.showInDesktopSidebar)
+    : undefined
+  const primaryNavigation = market ? marketBeforeStudio([...primaryItems, market]) : primaryItems
   const quickNavigation = visibleFeatures.filter((item) => (
-    item.showInDesktopSidebar && item.sidebarSection === 'quick' && item.showInQuickNavigation
+    item !== market && item.showInDesktopSidebar && item.sidebarSection === 'quick' && item.showInQuickNavigation
   ))
 
   return <>

@@ -33,7 +33,7 @@ export function StudioHome() {
   }, [])
 
   return (
-    <main className={styles.platformPage}>
+    <main className={`${styles.platformPage} ${styles.compactHome}`}>
       <section className={styles.homeHero}>
         <div className={styles.heroCopy}>
           <span className={styles.eyebrow}>私家E院 · 创作平台</span>
