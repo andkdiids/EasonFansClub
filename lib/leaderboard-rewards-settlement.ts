@@ -57,6 +57,7 @@ const defaultCandidatesProvider: CandidatesProvider = {
 import {
   decideCap,
   resolveBadgeAwards,
+  resolveThankYouBadgeAwards,
   rewardBusinessKey,
   badgeGrantKey,
   rewardNotificationKey,
@@ -100,14 +101,26 @@ async function ensureRun(
   // Use an atomic INSERT ... ON DUPLICATE KEY UPDATE so concurrent workers get
   // one row deterministically. The snapshot is never overwritten on conflict.
   const { randomUUID } = await import('node:crypto')
-  await db.$executeRaw`
-    INSERT INTO LeaderboardSettlementRun
-      (id, kind, periodKey, status, attempts, configSnapshot, createdAt, updatedAt)
-    VALUES
-      (${randomUUID()}, ${kind}, ${period.periodKey}, ${STATUS.pending}, 0,
-       ${JSON.stringify(snapshot)}, NOW(3), NOW(3))
-    ON DUPLICATE KEY UPDATE id = id
-  `
+  // The unique insert is safe to replay when InnoDB rolls back a deadlock.
+  // This happens before any payout or claim; the immutable config stays intact.
+  for (let retry = 0; ; retry++) {
+    try {
+      await db.$executeRaw`
+        INSERT INTO LeaderboardSettlementRun
+          (id, kind, periodKey, status, attempts, configSnapshot, createdAt, updatedAt)
+        VALUES
+          (${randomUUID()}, ${kind}, ${period.periodKey}, ${STATUS.pending}, 0,
+           ${JSON.stringify(snapshot)}, NOW(3), NOW(3))
+        ON DUPLICATE KEY UPDATE id = id
+      `
+      break
+    } catch (error) {
+      const deadlock = error instanceof Prisma.PrismaClientKnownRequestError
+        && (error.code === 'P2034' || (error.code === 'P2010' && String(error.meta?.code) === '1213'))
+      if (!deadlock || db !== prisma || retry >= 3) throw error
+      await new Promise(resolve => setTimeout(resolve, 30 * (retry + 1)))
+    }
+  }
   const row = await db.leaderboardSettlementRun.findUnique({
     where: { kind_periodKey: { kind, periodKey: period.periodKey } },
   })
@@ -437,10 +450,10 @@ export async function runLeaderboardSettlement(input: {
             }
           }
         }
-        // 谢谢侬: top-3 of the comment board with rollover, cross-user dedup.
+        // 谢谢侬：只看绝对前三名；已有合法勋章者不重复发奖，也不向后顺延。
         if (config.comment.thankYouEnabled && config.comment.thankYouBadgeId && dashboard) {
           const owned = await ownedUserIds(tx, config.comment.thankYouBadgeId, now)
-          const awards = resolveBadgeAwards([dashboard.comment], owned, 3)
+          const awards = resolveThankYouBadgeAwards(dashboard.comment, owned)
           for (const award of awards) {
             const ok = await grantBadgeOne(tx, {
               runId: run.id, period, badgeKey: 'thankYou', badgeId: config.comment.thankYouBadgeId,

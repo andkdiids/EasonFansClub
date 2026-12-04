@@ -1659,8 +1659,13 @@ export async function revokeBadgeAcquisitionSource(input: {
   /** Internal guard/context for chained BADGE_OWNERSHIP evaluation. */
   deferOwnershipRecheck?: boolean
   ownershipVisitedBadgeIds?: ReadonlySet<string>
+  /** A managed repair may use existing row locks in its outer transaction. */
+  transaction?: Prisma.TransactionClient
+  expectedSource?: { id: string; updatedAt: Date }
 }) {
-  const result = await prisma.$transaction(async (tx) => {
+  if (input.expectedSource && !input.transaction) throw new Error('Expected source requires a managed transaction')
+  if (input.transaction && !input.deferOwnershipRecheck) throw new Error('Managed source revoke requires a deferred ownership recheck')
+  const revokeWithin = async (tx: Prisma.TransactionClient) => {
     await lockUserForMutation(tx, input.userId)
     await lockBadgeForMutation(tx, input.badgeId)
     const now = new Date()
@@ -1674,6 +1679,7 @@ export async function revokeBadgeAcquisitionSource(input: {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { id: true, userBadgeId: true, isActive: true },
       })
+    if (input.expectedSource && (!source?.isActive || source.id !== input.expectedSource.id)) throw new Error('Approved badge source no longer matches')
     if (!source || !source.isActive) return { revoked: false, ownershipChanged: false }
 
     const aggregate = await tx.userBadge.findFirst({
@@ -1681,7 +1687,12 @@ export async function revokeBadgeAcquisitionSource(input: {
       select: { id: true, expiresAt: true },
     })
     const revokeReason: BadgeRevokeReason = isBadgeRevokeReason(input.revokeReason) ? input.revokeReason : 'SYSTEM_REVOKED'
-    await tx.userBadgeSource.update({ where: { id: source.id }, data: { isActive: false, revokedAt: now, revokeReason, grantReason: input.reason?.trim().slice(0, 500) || null } })
+    if (input.expectedSource) {
+      const changed = await tx.userBadgeSource.updateMany({ where: { id: source.id, updatedAt: input.expectedSource.updatedAt, isActive: true }, data: { isActive: false, revokedAt: now, revokeReason } })
+      if (changed.count !== 1) throw new Error('Approved badge source changed; no action committed')
+    } else {
+      await tx.userBadgeSource.update({ where: { id: source.id }, data: { isActive: false, revokedAt: now, revokeReason, grantReason: input.reason?.trim().slice(0, 500) || null } })
+    }
     const refreshed = await refreshBadgeAggregate(tx, input.userId, input.badgeId, now)
     if (!refreshed.owned && aggregate) {
       const status = aggregate.expiresAt && aggregate.expiresAt <= now ? 'EXPIRED' : 'REVOKED'
@@ -1692,7 +1703,8 @@ export async function revokeBadgeAcquisitionSource(input: {
     // runs. Treat the loss of the last valid source as an ownership change
     // even when the runtime ACTIVE query no longer sees that stale row.
     return { revoked: true, ownershipChanged: Boolean(aggregate && !refreshed.owned) }
-  })
+  }
+  const result = input.transaction ? await revokeWithin(input.transaction) : await prisma.$transaction(revokeWithin)
   if (result.ownershipChanged && !input.deferOwnershipRecheck) {
     try {
       const { triggerBadgeOwnershipRecheck } = await import('@/lib/badge-ownership')

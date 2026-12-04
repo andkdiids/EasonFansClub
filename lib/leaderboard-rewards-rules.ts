@@ -89,6 +89,19 @@ export function resolveBadgeAwards(
   return result
 }
 
+/**
+ * Thank You is an absolute ranking entitlement, not a pool of three new owners.
+ * The source supplies the official order; resolve equal ranks in that same order
+ * and cap the qualifying rows before deduplication. Unfilled slots do not roll over.
+ */
+export function resolveThankYouBadgeAwards(
+  board: { boardKey: string; candidates: RankedCandidate[] },
+  alreadyOwned: ReadonlySet<string>,
+): BadgeAward[] {
+  const eligible = board.candidates.filter(candidate => Number.isInteger(candidate.rank) && candidate.rank >= 1 && candidate.rank <= 3).slice(0, 3)
+  return resolveBadgeAwards([{ ...board, candidates: eligible }], alreadyOwned, 3)
+}
+
 /** Stable idempotency key for a wallet reward: type + period + board + user. */
 export function rewardBusinessKey(
   kind: 'weekly' | 'monthly',
