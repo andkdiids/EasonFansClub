@@ -23,6 +23,13 @@ export const primaryNavigation: AppNavigationItem[] = NAVIGATION_REGISTRY
     showsUnread: 'showsUnread' in item ? item.showsUnread : undefined,
   }))
 
+/** Move only the market link; leave relative ordering and saved preferences intact. */
+export function marketBeforeStudio<T extends { featureKey: string }>(items: readonly T[]): readonly T[] {
+  const market = items.find((item) => item.featureKey === 'STICKERS')
+  if (!market || !items.some((item) => item.featureKey === 'STUDIO')) return items
+  return items.flatMap((item) => item === market ? [] : item.featureKey === 'STUDIO' ? [market, item] : [item])
+}
+
 export function isAppNavigationActive(pathname: string, item: AppNavigationItem) {
   if (item.featureKey === 'ENTERTAINMENT' && (pathname === '/games/daily-prescription' || pathname.startsWith('/games/daily-prescription/'))) return false
   const prefixes = item.activePrefixes || [item.href]
