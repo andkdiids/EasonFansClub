@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
@@ -139,7 +140,7 @@ test('简洁版处方：内容完整、纯白纸张黑白油墨、编号固定�
     const darkPixels = [...codeRegion].filter((value) => value < 150).length
     assert.ok(darkPixels > 60, `实际图片编号区域有文字像素：${darkPixels}`)
 
-    const outDir = join(process.cwd(), 'artifacts', 'evidence', 'prescription-v1-1')
+    const outDir = process.env.RX_EVIDENCE_DIR || join(tmpdir(), 'ecfc-prescription-browser')
     await mkdir(outDir, { recursive: true })
     await writeFile(join(outDir, 'minimal-canvas.png'), png)
   } finally {

@@ -6,6 +6,7 @@ type MockState = {
   theme: 'CLASSIC' | 'CLINIC_MINIMAL'
   themePatchCalls: string[]
   historyRequests: string[]
+  drawPosts: number
 }
 
 const today: PrescriptionArtworkData = {
@@ -17,7 +18,7 @@ const today: PrescriptionArtworkData = {
   user: {
     uid: 1,
     nickname: 'Andkdiids',
-    avatarUrl: 'https://media.ecfc.fans/media/avatars/cmrdg98zx0000tqzczojza8iy/c5174d67-68fd-43b4-a917-c2d4b870f412/source.webp',
+    avatarUrl: null,
   },
 }
 
@@ -44,13 +45,14 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 export function mount(element: HTMLElement, initialTheme: 'CLASSIC' | 'CLINIC_MINIMAL' = 'CLASSIC') {
-  const state: MockState = { theme: initialTheme, themePatchCalls: [], historyRequests: [] }
+  const state: MockState = { theme: initialTheme, themePatchCalls: [], historyRequests: [], drawPosts: 0 }
   ;(window as unknown as { __prescriptionMock: MockState }).__prescriptionMock = state
   const realFetch = window.fetch.bind(window)
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, location.href)
     if (url.pathname === '/api/entertainment/daily-draw') {
+      if (init?.method === 'POST') state.drawPosts++
       return jsonResponse({ ok: true, data: { hasDrawn: true, remainingCount: 0, totalPoints: 120, draw: { ...today, totalPoints: 120 } } })
     }
     if (url.pathname === '/api/profile/prescription-theme') {

@@ -18,15 +18,19 @@ type Props = Readonly<{
   theme?: DailyPrescriptionTheme
   /** 缩略图按比例降采样渲染，版式与 1080×1536 导出图一致。 */
   scale?: number
+  onStatus?: (status: 'ready' | 'failed') => void
 }>
 
-export function PrescriptionArtwork({ data, className = '', theme = 'CLASSIC', scale = 1 }: Props) {
+export function PrescriptionArtwork({ data, className = '', theme = 'CLASSIC', scale = 1, onStatus }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     let cancelled = false
     setReady(false)
+    setFailed(false)
     void (async () => {
       try {
         if (document.fonts?.ready) await document.fonts.ready
@@ -35,7 +39,11 @@ export function PrescriptionArtwork({ data, className = '', theme = 'CLASSIC', s
         if (theme === 'CLINIC_MINIMAL') drawClinicMinimalPrescriptionCanvas(canvasRef.current, data, { avatar, scale })
         else drawPrescriptionCanvas(canvasRef.current, data, { avatar, scale })
         setReady(true)
+        onStatus?.('ready')
       } catch (error) {
+        if (cancelled) return
+        setFailed(true)
+        onStatus?.('failed')
         console.error('[prescription-artwork]', error)
       }
     })()
@@ -52,6 +60,8 @@ export function PrescriptionArtwork({ data, className = '', theme = 'CLASSIC', s
     data.user.avatarUrl,
     theme,
     scale,
+    retry,
+    onStatus,
   ])
 
   return (
@@ -71,7 +81,8 @@ export function PrescriptionArtwork({ data, className = '', theme = 'CLASSIC', s
         data-prescription-theme={theme}
         style={{ aspectRatio: String(PRESCRIPTION_IMAGE_ASPECT) }}
       />
-      {!ready ? <span className="prescription-artwork-loading" aria-hidden="true">正在生成处方…</span> : null}
+      {!ready ? <span className="prescription-artwork-loading" aria-hidden="true">{failed ? '处方纸暂未生成' : '正在生成处方…'}</span> : null}
+      {failed && onStatus ? <button type="button" className="rx-printer-retry daily-prescription-action" onClick={() => setRetry((previous) => previous + 1)}>重试生成处方纸</button> : null}
     </div>
   )
 }
