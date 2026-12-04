@@ -150,6 +150,19 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
         const { context, page } = await mount(browser, source, css, { width, height: width < 800 ? 760 : 800, dark, touch: width < 500 })
         try {
           await assertViewport(page, width >= 1024)
+          const mast = page.locator('.registration-mast')
+          const prescriptionEntry = mast.getByRole('link')
+          assert.equal(await prescriptionEntry.getAttribute('href'), '/games/daily-prescription')
+          assert.equal(await page.locator('.registration-sidebar a[href="/games/daily-prescription"]').count(), 0)
+          const headerBox = await mast.boundingBox()
+          const linkBox = await prescriptionEntry.boundingBox()
+          assert.ok(headerBox && linkBox && Math.abs(headerBox.x + headerBox.width - (linkBox.x + linkBox.width)) < 22, '处方入口贴近挂号横幅右侧')
+          assert.ok(headerBox && linkBox && Math.abs(headerBox.y + headerBox.height - (linkBox.y + linkBox.height)) < 22, '处方入口贴近挂号横幅底部')
+          if (!dark) {
+            for (const selector of ['body', '.registration-mast', '.registration-sheet', '.registration-note', '.registration-side-card']) {
+              assert.equal(await page.locator(selector).first().evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(255, 255, 255)', selector + ' 使用白底')
+            }
+          }
           await page.getByText('星期五', { exact: true }).waitFor()
           assert.equal(await page.getByRole('group', { name: '今天的心情' }).getByRole('button').count(), DAILY_MOODS.length + 1)
           if (width === 1440 && !dark) await page.screenshot({ path: join(evidence, '02-after-desktop.png') })

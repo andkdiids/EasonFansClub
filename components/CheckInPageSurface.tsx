@@ -165,6 +165,12 @@ export function CheckInPageSurface({
             <time dateTime={dateKey}>{date.label}<span>{date.weekday}</span></time>
             <span className="registration-day-state" data-issued={!!todayCheckIn} aria-live="polite">{todayCheckIn ? '今日已挂号' : '今日待挂号'}</span>
           </div>
+          <Link href="/games/daily-prescription" className="registration-prescription" data-prescription-registration-status={rxStatus}
+            aria-label={rxCopy === '尚未满足领取条件' ? '每日处方，尚未满足领取条件' : rxCopy} title="给今天的自己，开一首歌。">
+            <RegistrationMoodIcon mood="looping" />
+            <span>{rxStatus === 'unknown' || rxStatus === 'unavailable' ? '每日处方' : rxCopy}</span>
+            <span aria-hidden="true">↗</span>
+          </Link>
         </header>
         <div className="registration-layout">
           <section data-checkin-main-card="true" className="registration-sheet">
@@ -179,11 +185,6 @@ export function CheckInPageSurface({
             </div>
           </section>
           <aside className="registration-sidebar" aria-label="处方和挂号足迹">
-            <Link href="/games/daily-prescription" className="registration-prescription" data-prescription-registration-status={rxStatus}>
-              <span className="registration-record-art" aria-hidden="true"><RegistrationMoodIcon mood="looping"/></span>
-              <span className="registration-prescription-copy"><small>每日音乐 / 01</small><strong>每日处方</strong><span>给今天的自己，开一首歌。</span></span>
-              <span className="registration-prescription-cta">{rxCopy}<span aria-hidden="true"> ↗</span></span>
-            </Link>
             <section className="registration-side-card" aria-labelledby="registration-stats-title">
               <h2 id="registration-stats-title">我的挂号足迹</h2>
               <CheckInStatsCard activeUsers={activeUsers} todayCount={todayCount} consecutiveDays={stats.consecutiveDays ?? consecutiveDays} totalCheckIns={totalCheckIns} monthCount={monthCount} todayPoints={todayCheckIn?.points ?? null}/>
@@ -210,11 +211,11 @@ export function CheckInPageSurface({
                 <div className="checkin-page-actions"><CheckInMakeupEntry /></div>
               </section>
             ) : null}
+            <div className="registration-balance"><TodayRegistrationFeePanel /></div>
           </aside>
         </div>
         <div className="registration-extras">
           <CheckInGrowthGuideCard />
-          <TodayRegistrationFeePanel />
         </div>
 
         <section className="mt-5">
