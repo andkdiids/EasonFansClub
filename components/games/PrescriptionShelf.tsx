@@ -30,7 +30,7 @@ function formatDate(dateKey: string) {
   return dateKey.replace(/^(\d{4})-(\d{2})-(\d{2})$/u, '$1.$2.$3')
 }
 
-export function PrescriptionShelf({ theme, refreshKey = 0 }: Readonly<{ theme: DailyPrescriptionTheme; refreshKey?: number }>) {
+export function PrescriptionShelf({ theme, refreshKey = 0, pendingDate }: Readonly<{ theme: DailyPrescriptionTheme; refreshKey?: number; pendingDate?: string }>) {
   const [records, setRecords] = useState<DailyPrescriptionHistoryRecord[]>([])
   const [pagination, setPagination] = useState<ShelfPagination | null>(null)
   const [status, setStatus] = useState<ShelfStatus>('loading')
@@ -148,7 +148,7 @@ export function PrescriptionShelf({ theme, refreshKey = 0 }: Readonly<{ theme: D
       {status === 'ready' ? (
         <>
           <div className="prescription-shelf-grid">
-            {records.map((record) => (
+            {records.filter((record) => record.dateKey !== pendingDate).map((record) => (
               <button
                 key={record.id}
                 type="button"

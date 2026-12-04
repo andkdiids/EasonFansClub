@@ -78,7 +78,7 @@ test('每日处方页面使用桌面双栏、移动纵向的紧凑容器与语�
   assert.match(styles, /@media \(min-width:1024px\) \{[\s\S]*\.daily-prescription-experience \{ grid-template-columns:minmax\(0,1\.4fr\) minmax\(320px,1fr\)/)
   assert.match(styles, /\.prescription-shelf-grid \{[^}]*grid-template-columns:repeat\(2, minmax\(0, 1fr\)\)/)
   assert.match(styles, /@media \(min-width:1024px\) \{[\s\S]*\.prescription-shelf-grid,[\s\S]*repeat\(3, minmax\(0, 1fr\)\)/)
-  assert.match(detail, /<PrescriptionShelf theme=\{displayTheme\} refreshKey=\{shelfVersion\} \/>/)
+  assert.match(detail, /<PrescriptionShelf theme=\{displayTheme\} refreshKey=\{shelfVersion\} pendingDate=\{claimPrint\?\.dateKey\} \/>/)
   assert.match(detail, /<PrescriptionThemeSelector/)
 })
 

@@ -5,7 +5,6 @@ import type { DailyPrescriptionTheme } from '@/lib/daily-prescription-theme'
 import type { PrescriptionArtworkData } from '@/lib/prescription-canvas'
 import { PrescriptionArtwork } from './PrescriptionArtwork'
 
-type Phase = 'idle' | 'starting' | 'printing' | 'completed'
 type Ink = 'normal' | 'light' | 'medium'
 
 export function prescriptionInkLevel(chance: number): Ink {
@@ -85,28 +84,42 @@ function InkVariation({ level, seed }: { level: Ink; seed: number }) {
   </svg>
 }
 
-export function MusicPrescriptionPrinter({ data, theme, children }: Readonly<{
+type PrintJob = { code: string; origin: 'claim' | 'reprint'; run: number; phase: 'retracting' | 'starting' | 'printing' | 'completed'; ink: Ink; seed: number }
+
+function inkForRun() {
+  return { ink: prescriptionInkLevel(Math.random()), seed: Math.floor(Math.random() * 65536) }
+}
+
+export function MusicPrescriptionPrinter({ data, theme, claiming = false, claimCode, onClaimPrinted, children }: Readonly<{
   data: PrescriptionArtworkData | null
   theme: DailyPrescriptionTheme
+  claiming?: boolean
+  claimCode?: string
+  onClaimPrinted?: (code: string) => void
   children?: ReactNode
 }>) {
-  const identity = data ? data.user.uid + ':' + data.prescriptionCode : ''
-  const sheetIdentity = identity + ':' + theme
-  const [job, setJob] = useState({ run: 0, phase: 'idle' as Phase, ink: 'normal' as Ink, seed: 0, sheet: '' })
+  const code = data?.prescriptionCode || ''
+  const sheet = code + ':' + theme
+  const [job, setJob] = useState<PrintJob | null>(null)
   const [readySheet, setReadySheet] = useState('')
   const [failedSheet, setFailedSheet] = useState('')
+  const [retry, setRetry] = useState(0)
   const onArtworkStatus = useCallback((state: 'ready' | 'failed') => {
-    setReadySheet(state === 'ready' ? sheetIdentity : '')
-    setFailedSheet(state === 'failed' ? sheetIdentity : '')
-  }, [sheetIdentity])
+    setReadySheet(state === 'ready' ? sheet : '')
+    setFailedSheet(state === 'failed' ? sheet : '')
+  }, [sheet])
   const [screenActive, setScreenActive] = useState(true)
   const [reducedMotion, setReducedMotion] = useState(false)
-  const played = useRef(new Set<string>())
-  const [armed, setArmed] = useState('')
-  const busy = job.sheet === sheetIdentity && (job.phase === 'starting' || job.phase === 'printing')
-  const ready = !!data && readySheet === sheetIdentity
-  const failed = !!data && failedSheet === sheetIdentity
-  const phase = busy ? job.phase : ready && armed === identity ? 'completed' : 'idle'
+  const deliveredClaim = useRef('')
+  const active = code && job?.code === code ? job : null
+  const requiresFirstPrint = !!code && claimCode === code && active?.origin !== 'claim'
+  const ready = !!data && readySheet === sheet
+  const failed = !!data && failedSheet === sheet
+  // A new POST ticket is a closed gate even before effects run. Existing GET data
+  // is already printed; neither storage nor canvas readiness may consume a ticket.
+  const phase = claiming && !data ? 'claiming' : !data ? 'idle'
+    : requiresFirstPrint ? 'claimed' : active?.phase ?? (ready ? 'completed' : 'idle')
+  const busy = phase === 'claimed' || phase === 'retracting' || phase === 'starting' || phase === 'printing'
 
   useEffect(() => {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -127,63 +140,73 @@ export function MusicPrescriptionPrinter({ data, theme, children }: Readonly<{
   }, [])
 
   useEffect(() => {
-    if (!identity || !ready || !screenActive) return
-    if (played.current.has(identity)) { setArmed(identity); return }
-    const storageKey = 'ecfc:rx-printer:v1:' + identity
-    played.current.add(identity)
-    let seen = false
-    try {
-      seen = window.sessionStorage.getItem(storageKey) === '1'
-      window.sessionStorage.setItem(storageKey, '1')
-    } catch { /* in-memory guard still handles re-renders */ }
-    setArmed(identity)
-    if (seen) return
-    const chance = Math.random()
-    const seed = Math.floor(Math.random() * 65536)
-    setJob((previous) => ({ run: previous.run + 1, phase: reducedMotion ? 'completed' : 'starting', ink: prescriptionInkLevel(chance), seed, sheet: sheetIdentity }))
-  }, [identity, ready, reducedMotion, screenActive, sheetIdentity])
+    if (!requiresFirstPrint || !ready || !screenActive) return
+    const noMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const ink = inkForRun()
+    setJob((current) => current?.code === code && current.origin === 'claim' ? current : {
+      code, origin: 'claim', run: (current?.run ?? 0) + 1, phase: noMotion ? 'completed' : 'starting', ...ink,
+    })
+  }, [code, requiresFirstPrint, ready, screenActive])
 
   useEffect(() => {
-    if (reducedMotion) setJob((current) => current.phase === 'starting' || current.phase === 'printing' ? { ...current, phase: 'completed' } : current)
+    if (reducedMotion) setJob((current) => current && current.phase !== 'completed' ? { ...current, phase: 'completed' } : current)
   }, [reducedMotion])
 
-  // Invalidate an interrupted job on a theme change; switching back never resumes it.
   useEffect(() => {
-    setJob((current) => current.sheet && current.sheet !== sheetIdentity && current.phase !== 'completed' ? { ...current, phase: 'completed' } : current)
-  }, [sheetIdentity])
+    if (active?.origin === 'claim' && active.phase === 'completed' && claimCode === code && deliveredClaim.current !== code) {
+      deliveredClaim.current = code
+      onClaimPrinted?.(code)
+    }
+  }, [active, claimCode, code, onClaimPrinted])
 
   function reprint() {
-    if (!ready) return
-    const chance = Math.random()
-    const seed = Math.floor(Math.random() * 65536)
-    setJob((previous) => previous.sheet === sheetIdentity && (previous.phase === 'starting' || previous.phase === 'printing') ? previous : {
-      run: previous.run + 1, phase: reducedMotion ? 'completed' : 'starting', ink: prescriptionInkLevel(chance), seed, sheet: sheetIdentity,
+    if (!ready || phase !== 'completed') return
+    const noMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const ink = inkForRun()
+    setJob((current) => current?.code === code && current.phase !== 'completed' ? current : {
+      code, origin: 'reprint', run: (current?.run ?? 0) + 1, phase: noMotion ? 'completed' : 'retracting', ...ink,
     })
   }
 
-  return <section className="rx-printer" data-printer-phase={phase} data-printer-run={job.run} data-printer-paused={!screenActive} aria-label="每日处方音乐打印机">
+  function advance(expected: PrintJob['phase'], next: PrintJob['phase']) {
+    if (!active) return
+    setJob((current) => current?.code === code && current.run === active.run && current.phase === expected ? { ...current, phase: next } : current)
+  }
+
+  return <section className="rx-printer" data-printer-phase={phase} data-printer-run={job?.run ?? 0} data-printer-paused={!screenActive} aria-label="每日处方音乐打印机">
     <div className="rx-printer-bench">
       <div className="rx-printer-stage">
         <PrinterChassis />
-        {data ? <div className="rx-printer-feed" data-printer-ready={ready} aria-busy={busy}
-          onAnimationStart={(event) => {
-            if (event.target !== event.currentTarget || !busy) return
-            setJob((current) => current.run === job.run && current.phase === 'starting' ? { ...current, phase: 'printing' } : current)
-          }}
-          onAnimationEnd={(event) => {
-            if (event.target !== event.currentTarget || !busy) return
-            setJob((current) => current.run === job.run ? { ...current, phase: 'completed' } : current)
-          }}>
-          <PrescriptionArtwork key={sheetIdentity} data={data} theme={theme} scale={.60} className="prescription-issued-artwork" onStatus={onArtworkStatus}/>
-          {ready && theme === 'CLINIC_MINIMAL' && job.sheet === sheetIdentity ? <InkVariation level={job.ink} seed={job.seed}/> : null}
-        </div> : null}
+        <div className="rx-printer-bay" inert={phase !== 'completed'} aria-hidden={phase !== 'completed'}>
+          {data ? <div className="rx-printer-feed" data-printer-ready={ready} aria-busy={busy}
+            onAnimationStart={(event) => {
+              if (event.target === event.currentTarget && event.animationName === 'rx-printer-reveal') advance('starting', 'printing')
+            }}
+            onAnimationEnd={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.animationName === 'rx-printer-retract') advance('retracting', 'starting')
+              if (event.animationName === 'rx-printer-reveal') advance('printing', 'completed')
+            }}>
+            <div className="rx-printer-sheet">
+              <PrescriptionArtwork key={sheet + ':' + retry} data={data} theme={theme} scale={.60} className="prescription-issued-artwork" onStatus={onArtworkStatus}/>
+              {ready && theme === 'CLINIC_MINIMAL' && active && phase !== 'retracting' ? <InkVariation level={active.ink} seed={active.seed}/> : null}
+            </div>
+          </div> : null}
+        </div>
       </div>
     </div>
     <div className="rx-printer-controls">
       <span className="rx-printer-status" role="status">
-        {phase === 'starting' ? '唱盘启动中…' : phase === 'printing' ? '正在打印…' : phase === 'completed' ? '打印完成 · 待机' : failed ? '暂时无法生成处方纸' : data ? '正在准备处方纸…' : '音乐打印机 · 待机'}
+        {phase === 'claiming' ? '正在领取处方…' : phase === 'retracting' ? '正在收回处方纸…' : phase === 'starting' ? '唱盘启动中…'
+          : phase === 'printing' ? '正在打印…' : phase === 'completed' ? '打印完成 · 待机'
+            : failed ? '暂时无法生成处方纸' : data ? '正在准备处方纸…' : '音乐打印机 · 待机'}
       </span>
-      {data ? <button type="button" className="daily-prescription-action" disabled={phase !== 'completed'} onClick={reprint}>重新打印</button> : children}
+      {failed ? <button type="button" className="daily-prescription-action" onClick={() => {
+        setFailedSheet('')
+        setRetry((previous) => previous + 1)
+      }}>重试生成处方纸</button> : phase === 'completed' || active?.origin === 'reprint'
+        ? <button type="button" className="daily-prescription-action" disabled={busy || !ready} onClick={reprint}>重新打印</button>
+        : !data ? children : null}
     </div>
   </section>
 }
