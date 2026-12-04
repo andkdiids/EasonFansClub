@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
+import { isShunHistoryRecordId } from '@/lib/shun-result'
 import { shunTargetFriends, recentShunItemDrop, setShunItemPending, sendShunItemGift, shunItemBox, shunItemHistory, ShunError, shunAttempt, shunPermanentOptOut, shunRecords, shunStatus, applyShunExtraAttempt } from '@/lib/shun-master'
 import { normalizeAttackCodes, SHUN_ATTACK_CODES, comboEffectLines } from '@/lib/shun-combo'
 import { RegistrationFeeHistoryQueryError } from '@/lib/registration-fee'
@@ -74,7 +75,7 @@ export async function GET(request: Request, { params }: Context) {
       const side = query.get('side')
       const cursor = query.get('cursor')
       const focus = query.get('record')
-      if ((side !== 'in' && side !== 'out') || [cursor, focus].some((id) => id && !/^(?:revenge-)?[a-z0-9]{1,40}$/.test(id))) {
+      if ((side !== 'in' && side !== 'out') || [cursor, focus].some((id) => id && !isShunHistoryRecordId(id))) {
         return json({ message: '查询参数无效。' }, 400)
       }
       const range = query.get('range') || 'all'

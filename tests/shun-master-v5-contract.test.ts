@@ -135,7 +135,7 @@ test('the note is only rendered for its owner, through a dedicated endpoint', ()
   assert.match(captureLetterRoute, /status: 404/, '其它情形统一 404')
   assert.match(captureLetter, /where: \{ recipientId: userId, hiddenAt: null, OR: \[\{ id \}, \{ roundId: id \}\] \}/)
   assert.match(client, /api<CaptureLetterData>\('capture-letter\/' \+ encodeURIComponent\(id\)\)/)
-  assert.match(page, /captureLetter === '1' \? focus : undefined/)
+  assert.match(page, /captureLetter === '1' \? captureFocus : undefined/)
 })
 
 // --------------------------------------------------------------- animation
