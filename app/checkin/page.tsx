@@ -1,3 +1,4 @@
+import './journal.css'
 import { redirect } from 'next/navigation'
 import { CheckInPageSurface } from '@/components/CheckInPageSurface'
 import { getCurrentUser } from '@/lib/auth'
@@ -107,7 +108,7 @@ export default async function CheckInPage({ searchParams }: { searchParams: Prom
       'CheckIn.findUnique checkin.todayCheckIn',
       prisma.checkIn.findUnique({
         where: { userId_checkinDateKey: { userId: sessionUser.id, checkinDateKey: todayKey } },
-        select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true } } },
+        select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true, createdAt: true, editedAt: true, isDeleted: true } } },
       }),
       8000,
     ),
@@ -230,6 +231,9 @@ export default async function CheckInPage({ searchParams }: { searchParams: Prom
         return {
           ...checkIn,
           dailyMessageId: DailyMessage?.id ?? null,
+          dailyMessageCreatedAt: DailyMessage?.createdAt.toISOString(),
+          dailyMessageEditedAt: DailyMessage?.editedAt?.toISOString() ?? null,
+          dailyMessageDeleted: DailyMessage?.isDeleted ?? false,
           checkDate: todayCheckIn.checkDate.toISOString(),
           createdAt: todayCheckIn.createdAt.toISOString(),
         }
@@ -254,6 +258,7 @@ export default async function CheckInPage({ searchParams }: { searchParams: Prom
           friendFollowedUserIds={followedFriendIds}
           selectedDateValue={selectedDateValue}
           todayValue={todayValue}
+          checkinHistoryKeys={checkInHistory.map((record) => record.checkinDateKey)}
           sort={sort}
           stats={{
             level: user.level,
