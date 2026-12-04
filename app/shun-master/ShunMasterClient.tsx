@@ -115,6 +115,9 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const [recordFocusSide, setRecordFocusSide] = useState(initialSide)
   const incomingPage = investigationPages[investigationFilter]
   const [listState, setListState] = useState<{ key: string; data: Records }>()
+  const recordsPanel = useRef<HTMLElement>(null)
+  const viewportAnchor = useRef<number | null>(null)
+  const [recordsMinHeight, setRecordsMinHeight] = useState(0)
   const [result, setResult] = useState<Round>()
   const [capture, setCapture] = useState<{ id: string; data: Capture }>()
   const [caught, setCaught] = useState<Round>()
@@ -207,6 +210,25 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       if (error instanceof RequestError && error.status === 401) { setGuest(true); return }
       setError(error instanceof Error ? error.message : '状态加载失败。')
     }
+  }, [])
+  // Keep the record viewport tall enough before React removes the previous
+  // list. Otherwise an empty response (or just loading) clamps document scroll.
+  function reserveRecordViewport() {
+    const panel = recordsPanel.current
+    if (!panel || window.scrollY < 1) return
+    const { top } = panel.getBoundingClientRect()
+    if (top >= window.innerHeight) return
+    viewportAnchor.current = window.scrollY
+    setRecordsMinHeight(Math.ceil(window.innerHeight - top))
+  }
+  useEffect(() => {
+    function releaseWhenLeavingRecords() {
+      if (viewportAnchor.current === null || window.scrollY + 36 >= viewportAnchor.current) return
+      viewportAnchor.current = null
+      setRecordsMinHeight(0)
+    }
+    window.addEventListener('scroll', releaseWhenLeavingRecords, { passive: true })
+    return () => window.removeEventListener('scroll', releaseWhenLeavingRecords)
   }, [])
   const displayedRecords = useRef('')
   const recordCache = useRef(new Map<string, { data: Records; saved: number }>())
@@ -1210,19 +1232,20 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       </section>
       <ShunLocalBoundary label="records" resetKey={recordKey}
         fallback={<section className={styles.panel} aria-label="历史记录"><p>记录暂时无法显示，其他功能不受影响。</p></section>}>
-      {status && <section className={styles.panel + ' ' + styles.recordsPanel} aria-label="历史记录" id="shun-records" tabIndex={-1}>
+      {status && <section className={styles.panel + ' ' + styles.recordsPanel} aria-label="历史记录" id="shun-records" tabIndex={-1}
+        ref={recordsPanel} style={recordsMinHeight ? { minHeight: recordsMinHeight } : undefined}>
         <div className={styles.tabs} aria-label="记录类别">
-          <button aria-pressed={side === 'out'} onClick={() => { setRecordFocus(undefined); setSide('out'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>我顺了谁</button>
-          <button aria-pressed={side === 'in'} onClick={() => { setRecordFocus(undefined); setSide('in'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>谁顺了我</button>
+          <button aria-pressed={side === 'out'} onClick={() => { if (side === 'out') return; reserveRecordViewport(); setRecordFocus(undefined); setSide('out'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>我顺了谁</button>
+          <button aria-pressed={side === 'in'} onClick={() => { if (side === 'in') return; reserveRecordViewport(); setRecordFocus(undefined); setSide('in'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>谁顺了我</button>
         </div>
         {side === 'in' ? <div className={styles.tabs + ' ' + styles.investigationFilters} aria-label="调查状态">
           {(['uninvestigated', 'investigated'] as const).map(filter => <button type="button" key={filter}
-            aria-pressed={investigationFilter === filter} onClick={() => { setRecordFocus(undefined); setInvestigationFilter(filter); setCapture(undefined) }}>
+            aria-pressed={investigationFilter === filter} onClick={() => { if (investigationFilter === filter) return; reserveRecordViewport(); setRecordFocus(undefined); setInvestigationFilter(filter); setCapture(undefined) }}>
             {filter === 'uninvestigated' ? '未调查' : '已调查'}
           </button>)}
         </div> : <div className={styles.recordDate} aria-live="polite">
           {list?.day && <strong>{list.day === list.today ? '今日记录' : '历史记录'} · {formatRecordDay(list.day, list.day === list.today)}</strong>}
-          {recordDay && <button type="button" onClick={() => { setRecordDay(null); setOutPage(1); setRecordFocus(undefined) }}>返回今日</button>}
+          {recordDay && <button type="button" onClick={() => { reserveRecordViewport(); setRecordDay(null); setOutPage(1); setRecordFocus(undefined) }}>返回今日</button>}
         </div>}
         {shownRows.map((row) => <article className={styles.record} key={row.id} id={`shun-record-${row.id}`} tabIndex={-1}>
           <div className={styles.transactionTop}>
@@ -1265,6 +1288,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {list && <nav className={styles.recordPager} aria-label="记录分页">
           <button type="button" disabled={loading || (side === 'out' ? !list.previousDate : (list.page || 1) <= 1)}
             onClick={() => {
+              reserveRecordViewport()
               setRecordFocus(undefined)
               if (side === 'out' && list.previousDate) { setRecordDay(list.previousDate === list.today ? null : list.previousDate); setOutPage(page => Math.max(1, page - 1)) }
               if (side === 'in') setInvestigationPages(pages => ({ ...pages, [investigationFilter]: Math.max(1, (list.page || 1) - 1) }))
@@ -1272,6 +1296,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           <span>{side === 'out' ? '第 ' + outPage + ' 页' : (list.page || 1) + ' / ' + (list.maxPage || 1)}</span>
           <button type="button" disabled={loading || (side === 'out' ? !list.nextDate : (list.page || 1) >= (list.maxPage || 1))}
             onClick={() => {
+              reserveRecordViewport()
               setRecordFocus(undefined)
               if (side === 'out' && list.nextDate) { setRecordDay(list.nextDate); setOutPage(page => page + 1) }
               if (side === 'in') setInvestigationPages(pages => ({ ...pages, [investigationFilter]: (list.page || 1) + 1 }))

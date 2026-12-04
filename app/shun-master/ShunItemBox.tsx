@@ -145,6 +145,8 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
   onDeliveryDone: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [fallbackBackdrop, setFallbackBackdrop] = useState(false)
+  const outsidePress = useRef(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const savedBodyScroll = useRef(0)
   const friendRequest = useRef(0)
@@ -173,6 +175,8 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
     // 变成未捕获异常；统一走特性检测与 CSS 降级路径。
     if (open && !isDialogOpen(dialog.current)) openDialogSafely(dialog.current)
     if (!open && isDialogOpen(dialog.current)) closeDialogSafely(dialog.current)
+    setFallbackBackdrop(open && dialog.current?.dataset.dialogFallback === 'true')
+    outsidePress.current = false
   }, [open])
 
   // 重新打开百宝箱时默认回到「我的道具」：已完成赠礼展示状态由父组件在关闭
@@ -357,7 +361,20 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
 
   // 关闭态只保留 <dialog> 骨架，内容整体不挂载：既保证不可见、不可交互，
   // 也不会出现第二个实例或上一次的残留结果。
-  return <dialog ref={dialog} className={styles.itemBox} aria-labelledby="shun-item-title" onCancel={(event) => {
+  function isOutside(node: HTMLDialogElement, x: number, y: number) {
+    const { left, right, top, bottom } = node.getBoundingClientRect()
+    return x < left || x > right || y < top || y > bottom
+  }
+  return <>
+    {open && fallbackBackdrop && <button type="button" tabIndex={-1} aria-hidden="true" className={styles.itemBoxFallbackBackdrop} onClick={onClose} />}
+    <dialog ref={dialog} className={styles.itemBox} aria-labelledby="shun-item-title"
+      onPointerDown={event => { outsidePress.current = event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY) }}
+      onPointerCancel={() => { outsidePress.current = false }}
+      onClick={event => {
+        const dismiss = outsidePress.current && event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY)
+        outsidePress.current = false
+        if (dismiss) onClose()
+      }} onCancel={(event) => {
     event.preventDefault()
     if (selecting) leaveFriendSelector()
     else onClose()
@@ -558,5 +575,6 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
         </>}
       </div>
       </>}</>}
-  </dialog>
+    </dialog>
+  </>
 }
