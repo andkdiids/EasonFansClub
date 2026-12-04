@@ -115,8 +115,11 @@ window.fetch = async (input, init) => {
     return json(box)
   }
   if ((path.endsWith('/records') || path.endsWith('/record-pages'))) {
-    const rows = (qa.records && qa.records.length ? qa.records : window.__seedRecords) || []
-    return json({ records: rows, focused: null, nextCursor: null, windowAt: new Date().toISOString() })
+    const seeded = qa.records || window.__seedRecords || []
+    const side = url.searchParams.get('side')
+    const investigation = url.searchParams.get('investigation')
+    const rows = side === 'in' && investigation ? seeded.filter(row => investigation === 'investigated' ? row.result : !row.result) : seeded
+    return json({ records: rows, focused: null, page: 1, maxPage: 1, nextCursor: null, windowAt: new Date().toISOString() })
   }
   if (path.endsWith('/attempt')) {
     qa.attempts += 1
@@ -133,7 +136,12 @@ window.fetch = async (input, init) => {
   }
   if (path.includes('/capture/') && path.endsWith('/guess')) {
     qa.guesses += 1
-    return json({ record: ${JSON.stringify(round('round-1', { result: 'SUCCESS', recovered: 6 }))} })
+    const id = path.split('/').at(-2)
+    const records = qa.records || window.__seedRecords || []
+    const original = records.find(row => row.id === id)
+    const outcome = { amount: 6, createdAt: new Date().toISOString(), ...original, id, result: 'SUCCESS', recovered: 6 }
+    qa.records = records.map(row => row.id === id ? outcome : row)
+    return json({ record: outcome })
   }
   if (path.endsWith('/opt-out')) return json({ optedOut: true })
   return json({ message: 'not mocked: ' + path }, 404)
