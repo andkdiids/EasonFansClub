@@ -92,6 +92,7 @@
 .heroArtCell:nth-child(7n) { background: #198b82; }
 .heroArtCell:nth-child(11n) { background: #1d3f73; }
 .heroArtNote { position: absolute; z-index: 2; top: 17%; right: 15%; color: #162338; font-size: 42px; font-weight: 950; transform: rotate(8deg); }
+:global(:root[data-theme='midnight']) .heroArtNote, :global(:root[data-theme='midnight']) .heroArtLabel { color: #c2daf4; }
 .heroArtLabel { position: absolute; z-index: 2; bottom: 22px; left: 25px; color: rgba(22,35,56,.7); font-size: 10px; font-weight: 950; letter-spacing: .15em; }
 
 .section { margin-top: 54px; }
