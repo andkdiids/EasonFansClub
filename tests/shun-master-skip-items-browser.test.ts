@@ -114,7 +114,7 @@ window.fetch = async (input, init) => {
     if (qa.pending) for (const item of box.items) if (qa.pending.includes(item.code)) { item.pending = 1; item.available = Math.max(0, item.available - 1) }
     return json(box)
   }
-  if (path.endsWith('/records')) {
+  if ((path.endsWith('/records') || path.endsWith('/record-pages'))) {
     const rows = (qa.records && qa.records.length ? qa.records : window.__seedRecords) || []
     return json({ records: rows, focused: null, nextCursor: null, windowAt: new Date().toISOString() })
   }

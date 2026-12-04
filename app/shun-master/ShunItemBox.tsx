@@ -315,7 +315,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
 
   function itemAction(item: ShunItem) {
     if (item.code === 'EXTRA_ATTEMPT') {
-      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => void onUse('extra-attempt')}>使用</button>
+      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => setView({ kind: 'confirm', code: item.code })}>使用</button>
     }
     if (item.code === 'FRIEND_GIFT') {
       return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => setView({ kind: 'confirm', code: item.code })}>随机赠送</button>
@@ -465,6 +465,13 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
           <div className={styles.itemDetailActions}>
             <button type="button" disabled={busy} onClick={() => { setView({ kind: 'list' }); onDeliveryDone() }}>返回百宝箱</button>
             <button type="button" disabled={busy} onClick={() => { setView({ kind: 'list' }); onDeliveryDone(); onClose() }}>关闭</button>
+          </div>
+        </section> : view.kind === 'confirm' && view.code === 'EXTRA_ATTEMPT' ? <section className={styles.itemConfirm} aria-label="确认使用顺手牵羊">
+          <h3>增加一次今日主动顺取机会？</h3>
+          {errorMessage && <p role="alert" className={styles.itemFootnote}>{errorMessage}</p>}
+          <div className={styles.extraConfirmActions}>
+            <button type="button" className={styles.extraConfirmPrimary} disabled={busy || !box.items.some(item => item.code === 'EXTRA_ATTEMPT' && item.enabled && item.available > 0)} onClick={() => void onUse('extra-attempt').then(() => setView({ kind: 'detail', code: 'EXTRA_ATTEMPT' }))}>确认使用</button>
+            <button type="button" className={styles.extraConfirmSecondary} disabled={busy} onClick={() => setView({ kind: 'detail', code: 'EXTRA_ATTEMPT' })}>取消</button>
           </div>
         </section> : view.kind === 'confirm' ? <section className={styles.itemConfirm} aria-label="确认赠送">
           <h3>送出一份礼物，也为自己收获一份惊喜。</h3>

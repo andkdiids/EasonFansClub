@@ -684,3 +684,31 @@
   .pageV5 .gameControls > .skipItems { margin-block:0; }
   .pageV5 .gameControls .stats dd { line-height:1.35; }
 }
+
+/* V3: the original illustration and both three-column summaries share one center axis. */
+.pageV5.pageV3 .gamePanel { grid-template-columns:minmax(0,1fr); gap:clamp(8px,2vw,16px); padding:clamp(12px,3vw,24px); }
+.pageV5.pageV3 .gameArt { grid-column:auto; grid-row:auto; min-height:0; }
+.pageV5.pageV3 .gameArt :global(.shun-art) { width:clamp(155px,62%,390px); max-width:100%; display:block; height:auto; margin-inline:auto; }
+.pageV5.pageV3 .gameControls { display:grid; gap:10px; width:min(100%,620px); margin-inline:auto; }
+.pageV5.pageV3 .gameControls > * { grid-column:auto; grid-row:auto; }
+.pageV5.pageV3 .stats,.pageV5.pageV3 .dailyLedger dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0; gap:clamp(4px,1vw,12px); text-align:center; }
+.pageV5.pageV3 :is(.stats,.dailyLedger dl,.balanceSummary) div { display:grid; grid-template-rows:auto auto; min-width:0; gap:3px; align-content:start; text-align:center; }
+.pageV5.pageV3 :is(.stats,.dailyLedger dl) dt { min-height:2.6em; display:grid; place-items:end center; line-height:1.25; font-size:clamp(11px,2.9vw,14px); }
+.pageV5.pageV3 :is(.stats,.dailyLedger dl) dd { display:flex; justify-content:center; margin:0; gap:.25em; font-size:clamp(15px,4vw,23px); line-height:1.24; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pageV5.pageV3 .balanceSummary { text-align:center; margin:0; }
+.pageV5.pageV3 .balanceSummary dd { display:flex; align-items:center; justify-content:center; gap:.25em; font-size:clamp(21px,6vw,32px); font-weight:700; margin:0; }
+.pageV5.pageV3 .balanceSummary .longBalance { font-size:clamp(15px,4vw,25px); }
+.pageV5.pageV3 .dailyLedger { border-block-start:1px solid #9b795245; padding-block-start:9px; }
+.pageV5.pageV3 .dailyLedger h2 { margin:0 0 3px; font-size:clamp(14px,3.5vw,17px); text-align:center; }
+.pageV5.pageV3 :is(.dailyLedger,.balanceSummary) dt { color:inherit; }
+.pageV5.pageV3 .recordsPanel { scroll-margin-block:12px calc(var(--mobile-bottom-nav-total,0px) + 68px); }
+
+.pageV3 .recordDate,.pageV3 .recordPager { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:44px; font-variant-numeric:tabular-nums; }
+.pageV3 .recordPager { margin-top:4px; }
+.pageV3 .recordPager button,.pageV3 .recordDate button,.pageV3 .investigationFilters button { min-height:42px; min-width:44px; }
+.pageV3 .recordsPanel .record { min-height:60px; }
+.pageV3 .transactionIdentity { display:grid; min-width:0; gap:3px; }
+.pageV3 .transactionTop .transactionAmount { grid-column:2; grid-row:1; justify-self:end; white-space:nowrap; }
+.pageV3 .transactionIdentity a { text-decoration:none; }
+.pageV3 .transactionIdentity a:is(:hover,:focus-visible) { text-decoration:underline; }
+.pageV3 .locatedRecord { font-size:11px; }

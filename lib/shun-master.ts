@@ -871,6 +871,18 @@ export async function shunRecords(userId: string, side: 'out' | 'in', cursor?: s
   ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()
     || (a.kind !== b.kind ? (a.kind === 'revenge' ? -1 : 1) : a.id === b.id ? 0 : a.id > b.id ? -1 : 1))
   const page = merged.slice(0, 20)
+  const result = await readShunRecordPage(userId, side, page, focused)
+
+  const last = page.at(-1)
+  return { ...result,
+    nextCursor: merged.length > 20 && last ? (last.kind === 'revenge' ? revengePrefix : '') + last.id : null, windowAt: now.toISOString() }
+}
+
+export type ShunHistoryEntry =
+  | { kind: 'round'; id: string; createdAt: Date; round: Round }
+  | { kind: 'revenge'; id: string; createdAt: Date; effect: { amount: number; round: { actorId: string; victimId: string } } }
+
+export async function readShunRecordPage(userId: string, side: 'in' | 'out', page: readonly ShunHistoryEntry[], focused: ShunHistoryEntry | null, availability?: ReadonlyMap<string, boolean>) {
   const pageRows = page.flatMap((record) => record.kind === 'round' ? [record.round] : [])
   const focusedRound = focused?.kind === 'round' ? focused.round : null
   // One extra ownership-scoped query instead of one per row, and only for the
@@ -892,17 +904,19 @@ export async function shunRecords(userId: string, side: 'out' | 'in', cursor?: s
         select: { roundId: true },
       })).map((row) => row.roundId))
     : new Set<string>()
-  async function renderHistory(record: typeof merged[number]) {
-    if (record.kind === 'round') return present(prisma, record.round, side, letterRoundIds.has(record.id), captureLetterRoundIds.has(record.id))
+  async function renderHistory(record: ShunHistoryEntry) {
+    if (record.kind === 'round') {
+      const row = await present(prisma, record.round, side, letterRoundIds.has(record.id), captureLetterRoundIds.has(record.id))
+      const actionable = availability?.get(record.id)
+      return actionable === undefined ? row : { ...row, canCapture: actionable }
+    }
     return {
-      id: revengePrefix + record.id, recordKind: 'REVENGE' as const,
+      id: 'revenge-' + record.id, recordKind: 'REVENGE' as const,
       createdAt: record.createdAt, amount: record.effect.amount,
       person: await shunPerson(prisma, side === 'out' ? record.effect.round.actorId : record.effect.round.victimId),
     }
   }
-  const last = page.at(-1)
-  return { records: await Promise.all(page.map(renderHistory)), focused: focused && await renderHistory(focused),
-    nextCursor: merged.length > 20 && last ? (last.kind === 'revenge' ? revengePrefix : '') + last.id : null, windowAt: now.toISOString() }
+  return { records: await Promise.all(page.map(renderHistory)), focused: focused && await renderHistory(focused) }
 }
 
 export function shunCapture(userId: string, id: string, guess?: { mode: number; uid: number }) {

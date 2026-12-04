@@ -93,7 +93,7 @@ window.fetch = async (input, init) => {
   const path = url.pathname
   if (path.endsWith('/shun-master/status')) return json(${JSON.stringify(STATUS)})
   if (path.endsWith('/shun-master/items')) return json(${JSON.stringify(boxData())})
-  if (path.endsWith('/records')) return json({ records: [], focused: null, nextCursor: null, windowAt: new Date().toISOString() })
+  if ((path.endsWith('/records') || path.endsWith('/record-pages'))) return json({ records: [], focused: null, nextCursor: null, windowAt: new Date().toISOString() })
   if (path.endsWith('/target-friends')) {
     const q = url.searchParams.get('q') || ''
     qa.friendQueries.push(q)

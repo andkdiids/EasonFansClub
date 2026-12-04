@@ -66,7 +66,7 @@ window.fetch = async (input, init) => {
     qa.itemReads += 1
     return json(qa.box || ${BOX_TEMPLATE})
   }
-  if (path.endsWith('/records')) {
+  if ((path.endsWith('/records') || path.endsWith('/record-pages'))) {
     qa.recordReads += 1
     return json({ records: qa.records || [], focused: null, nextCursor: null, windowAt: new Date().toISOString() })
   }
@@ -162,7 +162,9 @@ test('顺手牵羊二次确认：确认使用与取消都是直角四边形、�
         const { page, context } = await open(browser, 390, {
           colorScheme: scheme, theme, box: [item('EXTRA_ATTEMPT', '顺手牵羊')],
         })
-        await page.getByRole('button', { name: '顺手牵羊 · 增加 1 次顺取机会', exact: true }).click()
+        await page.getByRole('button', { name: /百宝箱 ·/ }).click()
+        await page.getByRole('button', { name: '顺手牵羊 详情', exact: true }).click()
+        await page.getByRole('button', { name: '使用', exact: true }).click()
         await page.getByText('增加一次今日主动顺取机会？').waitFor()
         const geometry = await page.evaluate(`(() => {
           const wrap = document.querySelector('[class*="extraConfirmActions"]')
