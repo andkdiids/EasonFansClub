@@ -141,19 +141,28 @@ function Properties({ w }: { w: Workspace }) {
 }
 
 function LayerManager({ w }: { w: Workspace }) {
-  const [drag, setDrag] = useState('')
+  const dragSource = useRef('')
   const [over, setOver] = useState('')
   return <section className={styles.inspectorSection} aria-label="图层管理">
     <header className={styles.panelHeader}><span className={styles.kicker}>04 / LAYERS</span><h2>图层 <small>{w.doc.layers.length + 1}</small></h2><p>上方图层绘制在前面。拖动排序，或使用上下按钮。</p></header>
     <ol className={styles.layers}>
       {[...w.doc.layers].reverse().map((layer,index) => {
         const lower = w.doc.layers.at(-index-2), upper = index > 0 ? w.doc.layers.at(-index) : undefined
-        return <li key={layer.id} data-over={over === layer.id && drag !== over} data-selected={w.selected === layer.id}
-          onDragOver={event => { if (drag && !layer.locked) { event.preventDefault(); setOver(layer.id) } }}
-          onDrop={event => { event.preventDefault(); if (drag) w.arrange(drag, layer.id); setDrag(''); setOver('') }}>
+        return <li key={layer.id} data-over={over === layer.id && dragSource.current !== over} data-selected={w.selected === layer.id}
+          onDragOver={event => { if (dragSource.current && !layer.locked) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setOver(layer.id) } }}
+          onDrop={event => {
+            event.preventDefault()
+            const current = dragSource.current
+            if (current && event.dataTransfer.getData('application/x-ecfc-frame-layer') === current) w.arrange(current, layer.id)
+            dragSource.current = ''; setOver('')
+          }}>
           <button type="button" className={styles.layerPick} draggable={w.editable && !layer.locked} aria-pressed={w.selected === layer.id}
-            onClick={() => w.setSelected(layer.id)} onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain',layer.id);setDrag(layer.id) }}
-            onDragEnd={() => { setDrag(''); setOver('') }}><span aria-hidden="true" className={styles.grip}>⠿</span><AssetImage url={w.assets.get(layer.assetId)?.url} /><span title={layer.name}>{layer.name || '未命名图层'}</span></button>
+            onClick={() => w.setSelected(layer.id)} onDragStart={event => {
+              if (!w.editable || layer.locked) { event.preventDefault(); return }
+              dragSource.current = layer.id
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('application/x-ecfc-frame-layer',layer.id)
+            }} onDragEnd={() => { dragSource.current = ''; setOver('') }}><span aria-hidden="true" className={styles.grip}>⠿</span><AssetImage url={w.assets.get(layer.assetId)?.url} /><span title={layer.name}>{layer.name || '未命名图层'}</span></button>
           <div className={styles.layerActions}>
             <button type="button" disabled={!w.editable} aria-label={(layer.visible ? '隐藏 ' : '显示 ') + layer.name} title={layer.visible ? '隐藏' : '显示'} onClick={() => w.patch({ visible: !layer.visible }, layer.id, true)}>{layer.visible ? '显示中' : '已隐藏'}</button>
             <button type="button" disabled={!w.editable} aria-label={(layer.locked ? '解锁 ' : '锁定 ') + layer.name} onClick={() => w.patch({ locked: !layer.locked }, layer.id, true)}>{layer.locked ? '已锁定' : '锁定'}</button>
