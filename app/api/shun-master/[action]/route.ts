@@ -4,6 +4,7 @@ import { isShunHistoryRecordId } from '@/lib/shun-result'
 import { shunTargetFriends, recentShunItemDrop, setShunItemPending, sendShunItemGift, shunItemBox, shunItemHistory, ShunError, shunAttempt, shunPermanentOptOut, shunRecords, shunStatus, applyShunExtraAttempt } from '@/lib/shun-master'
 import { normalizeAttackCodes, SHUN_ATTACK_CODES, comboEffectLines } from '@/lib/shun-combo'
 import { RegistrationFeeHistoryQueryError } from '@/lib/registration-fee'
+import { shunIncomingWebPage, shunOutgoingWebDay } from '@/lib/shun-web-records'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -70,6 +71,28 @@ export async function GET(request: Request, { params }: Context) {
         endpoint: 'shun-master:item-history', user: { limit: 40, windowSeconds: 60 }, ip: { limit: 240, windowSeconds: 60 },
       })
       return limited ?? json(await shunItemHistory(guard.user.id, filter, cursor || undefined, limit))
+    }
+    if (action === 'record-pages') {
+      const query = new URL(request.url).searchParams
+      const side = query.get('side')
+      const focus = query.get('record') || undefined
+      if (focus && !isShunHistoryRecordId(focus)) return json({ message: '查询参数无效。' }, 400)
+      const limited = await enforceApiRateLimit(request, guard.user.id, {
+        endpoint: 'shun-master:record-pages', user: { limit: 70, windowSeconds: 60 }, ip: { limit: 360, windowSeconds: 60 },
+      })
+      if (limited) return limited
+      if (side === 'out') {
+        const day = query.get('day') || undefined
+        if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return json({ message: '请选择有效日期。' }, 400)
+        const data = await shunOutgoingWebDay(guard.user.id, day, focus)
+        return data ? json(data) : json({ message: '请选择有效日期。' }, 400)
+      }
+      const status = query.get('investigation') || 'uninvestigated'
+      const page = query.get('page') || '1'
+      if (side !== 'in' || !['uninvestigated', 'investigated'].includes(status) || !/^[1-9]\d{0,5}$/.test(page)) {
+        return json({ message: '查询参数无效。' }, 400)
+      }
+      return json(await shunIncomingWebPage(guard.user.id, status === 'investigated' ? 'investigated' : 'uninvestigated', Number(page), focus))
     }
     if (action === 'records') {
       const query = new URL(request.url).searchParams

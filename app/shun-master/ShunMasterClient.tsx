@@ -29,7 +29,7 @@ import {
   readSettledResult, saveSettledResult, type NormalizedRound, type ShunPerson,
 } from '@/lib/shun-result'
 import { ShunLocalBoundary } from '@/components/shun-master/ShunLocalBoundary'
-import { ShunInventoryGrid, ShunItemBox, type GiftDelivery, type ShunBoxData } from './ShunItemBox'
+import { ShunItemBox, type GiftDelivery, type ShunBoxData } from './ShunItemBox'
 import styles from './shun.module.css'
 
 const MESSAGE_MAX = 60
@@ -45,7 +45,8 @@ type Status = { enabled: boolean; optedOut: boolean; balance: number; remaining:
   /** V6: the daily window exactly as the server judged it for `serverNow`. */
   openHours?: OpenHours
   serverNow: string }
-type Records = { records: Round[]; focused: Round | null; nextCursor: string | null; windowAt: string }
+type Filter = 'uninvestigated' | 'investigated'
+type Records = { records: Round[]; focused: Round | null; day?: string; today?: string; previousDate?: string | null; nextDate?: string | null; page?: number; maxPage?: number; counts?: Record<Filter, number> }
 type Capture = { mode: number; golden?: boolean; candidates: Person[]; serverNow: string; goldenUntil: string }
 type Side = 'in' | 'out'
 
@@ -62,6 +63,19 @@ async function api<T>(path: string, body?: object, method?: 'POST'): Promise<T> 
   const data = await response.json().catch(() => null)
   if (!response.ok) throw new RequestError(data?.message || '请求失败，请重试。', data?.code, response.status)
   return data
+}
+
+const balanceFormatter = new Intl.NumberFormat('zh-CN')
+const recordClock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const recordCalendar = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric' })
+const recordToday = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' })
+function formatRecordDay(value: string, today: boolean) {
+  const date = new Date(value + 'T00:00:00+08:00')
+  return Number.isFinite(date.getTime()) ? (today ? recordToday : recordCalendar).format(date) : value
+}
+function formatRecordTime(value: string) {
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) ? recordClock.format(date) : '时间未知'
 }
 
 function PersonLabel({ person, link = false }: { person: Person | null; link?: boolean }) {
@@ -93,12 +107,18 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const targetRequest = useRef<string | undefined>(undefined)
   const attemptItems = useRef<string[] | undefined>(undefined)
   const [side, setSide] = useState<Side>(initialSide)
-  const [range, setRange] = useState('all')
-  const [dateKey, setDateKey] = useState('')
-  const [list, setList] = useState<Records>()
+  const [recordDay, setRecordDay] = useState<string | null>(null)
+  const [outPage, setOutPage] = useState(1)
+  const [investigationFilter, setInvestigationFilter] = useState<Filter>('uninvestigated')
+  const [investigationPages, setInvestigationPages] = useState<Record<Filter, number>>({ uninvestigated: 1, investigated: 1 })
+  const [recordFocus, setRecordFocus] = useState(focusedRecord)
+  const [recordFocusSide, setRecordFocusSide] = useState(initialSide)
+  const incomingPage = investigationPages[investigationFilter]
+  const [listState, setListState] = useState<{ key: string; data: Records }>()
   const [result, setResult] = useState<Round>()
   const [capture, setCapture] = useState<{ id: string; data: Capture }>()
   const [caught, setCaught] = useState<Round>()
+  const caughtRowIndex = useRef(0)
   const [selected, setSelected] = useState<number>()
   const [now, setNow] = useState<number>()
   const [clockOffset, setClockOffset] = useState(0)
@@ -188,52 +208,60 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       setError(error instanceof Error ? error.message : '状态加载失败。')
     }
   }, [])
-  const listQuery = useRef('')
-  const loadRecords = useCallback(async (cursor?: string, windowAt?: string) => {
+  const displayedRecords = useRef('')
+  const recordCache = useRef(new Map<string, { data: Records; saved: number }>())
+  const recordKey = side === 'out' ? (recordDay ? 'day:' + recordDay : 'today') : investigationFilter + ':' + incomingPage
+  const list = listState?.key === recordKey ? listState.data : undefined
+  const currentRecordQuery = useRef({ recordKey, side, recordDay, investigationFilter, incomingPage, recordFocus, recordFocusSide })
+  currentRecordQuery.current = { recordKey, side, recordDay, investigationFilter, incomingPage, recordFocus, recordFocusSide }
+  const loadRecords = useCallback(async (refresh = true) => {
+    const q = currentRecordQuery.current
     const version = ++sequence.current
-    const signature = `${side}:${range}:${range === 'date' ? dateKey : ''}`
+    const current = () => version === sequence.current && currentRecordQuery.current.recordKey === q.recordKey
+      && currentRecordQuery.current.recordFocus === q.recordFocus
+    const query = new URLSearchParams({ side: q.side })
+    if (q.side === 'out' && q.recordDay) query.set('day', q.recordDay)
+    if (q.side === 'in') { query.set('investigation', q.investigationFilter); query.set('page', String(q.incomingPage)) }
+    if (q.recordFocus && q.side === q.recordFocusSide && !focusOnce.current) query.set('record', q.recordFocus)
+    if (refresh) recordCache.current.clear()
     setLoading(true)
     setRecordError('')
-    // 只有切换分类 / 日期才清空列表。同一查询下的刷新（抓捕、道具、留言后）
-    // 必须保留现有行：整块卸载会让页面高度瞬间塌到 0，浏览器把 scrollTop
-    // 夹到顶部，这正是「确认抓捕后自动回到顶部」的根因。
-    if (!cursor && listQuery.current !== signature) {
-      listQuery.current = signature
-      setList(undefined)
+    if (displayedRecords.current !== q.recordKey) {
+      displayedRecords.current = q.recordKey
+      const cached = recordCache.current.get(q.recordKey)
+      setListState(cached && Date.now() - cached.saved < 30_000 ? { key: q.recordKey, data: cached.data } : undefined)
     }
-    if (range === 'date' && !dateKey) { setLoading(false); return }
-    const query = new URLSearchParams({ side, range })
-    if (range === 'date') query.set('dateKey', dateKey)
-    if (cursor) query.set('cursor', cursor)
-    if (cursor && windowAt) query.set('windowAt', windowAt)
-    if (focusedRecord && side === initialSide) query.set('record', focusedRecord)
     try {
-      const next = await api<Records>('records?' + query)
-      // 记录里任何一条字段异常都不应在 rows.map 渲染阶段把页面带进全局错误页。
-      const safe: Records = {
-        ...next,
-        records: normalizeShunRecords(next?.records),
-        focused: next?.focused ? normalizeShunResult(next.focused) : null,
+      const next = await api<Records>('record-pages?' + query)
+      if (!current()) return
+      const safe: Records = { ...next, records: normalizeShunRecords(next?.records),
+        focused: next?.focused ? normalizeShunResult(next.focused) : null }
+      recordCache.current.set(q.recordKey, { data: { ...safe, focused: null }, saved: Date.now() })
+      while (recordCache.current.size > 8) {
+        const oldest = recordCache.current.keys().next().value
+        if (oldest === undefined) break
+        recordCache.current.delete(oldest)
       }
-      if (version === sequence.current) setList((previous) => !cursor ? safe : {
-        ...safe, records: [...(previous?.records || []), ...safe.records],
-      })
+      setListState({ key: q.recordKey, data: safe })
+      if (q.side === 'in' && safe.page && safe.page !== q.incomingPage) {
+        setInvestigationPages(prev => ({ ...prev, [q.investigationFilter]: safe.page! }))
+      }
     } catch (error) {
-      if (version === sequence.current) setRecordError(error instanceof Error ? error.message : '记录加载失败。')
+      if (current()) setRecordError(error instanceof Error ? error.message : '记录加载失败。')
     } finally {
-      if (version === sequence.current) setLoading(false)
+      if (current()) setLoading(false)
     }
-  }, [side, focusedRecord, initialSide, range, dateKey])
+  }, [])
   useEffect(() => { if (!initialGuest) { void loadStatus(); void loadItems() } }, [initialGuest, loadStatus, loadItems])
   const signedIn = !!status
-  useEffect(() => { if (signedIn) void loadRecords() }, [signedIn, loadRecords])
+  useEffect(() => { if (signedIn) void loadRecords(false) }, [signedIn, loadRecords, recordKey, recordFocus, side])
   // 「前往调查」从通知里带着 roundId 进来：记录加载完成后滚到对应那条，
   // 让点击一定落在看得见、可操作的目标上（未抓捕时同一行就有「抓捕追回」）。
   useEffect(() => {
-    if (focusOnce.current || !focusedRecord || !list?.focused) return
+    if (focusOnce.current || !recordFocus || list?.focused?.id !== recordFocus) return
     focusOnce.current = true
-    setPendingFocus([`shun-record-${focusedRecord}`, 'shun-records'])
-  }, [focusedRecord, list])
+    setPendingFocus(['shun-record-' + recordFocus, 'shun-records'])
+  }, [recordFocus, list])
   const openLetter = useCallback(async (id: string, instant = false) => {
     setLetterInstant(instant)
     try {
@@ -455,7 +483,6 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const [friendSelected, setFriendSelected] = useState<string>()
   const friendRequest = useRef(0)
   const [pickError, setPickError] = useState('')
-  const [extraConfirm, setExtraConfirm] = useState(false)
   // 「不使用道具」：只控制普通顺取是否自动弹出道具选择窗，不禁用道具系统。
   // 按账号隔离持久化在 localStorage；读写失败时安全降级为当前页面内存状态。
   const [skipItems, setSkipItems] = useState(false)
@@ -866,13 +893,18 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     }
   }
   /** Closes the settled letter and lands on its row in the record list. */
-  function showRecord(roundId: string) {    closeLetter()
+  function showRecord(roundId: string) {
+    closeLetter()
+    focusOnce.current = false
+    setRecordFocus(roundId)
+    setRecordFocusSide('in')
     setSide('in')
     setPendingFocus([side === 'in' ? `shun-record-${roundId}` : 'shun-records', 'shun-records'])
   }
   function confirmCapture() {
     if (!capture || selected === undefined) return
     const recordId = capture.id
+    caughtRowIndex.current = Math.max(0, rows.findIndex(row => row.id === recordId))
     return perform('capture', async () => {
       // 结果面板就地展开在这一行下面：以该行做锚点，滚动位置保持不变。
       holdScrollPosition(`shun-record-${recordId}`)
@@ -980,8 +1012,13 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     viewport.addEventListener('scroll', sync)
     return () => { viewport.removeEventListener('resize', sync); viewport.removeEventListener('scroll', sync) }
   }, [])
-  const rows = list?.focused && !list.records.some((round) => round.id === list.focused?.id)
-    ? [list.focused, ...list.records] : list?.records || []
+  const rows = list?.records ?? []
+  const locatedRecord = list?.focused && !rows.some(row => row.id === list.focused?.id) ? list.focused : null
+  // A confirmed result stays anchored at its old visual position until dismissed.
+  // It is not part of the filter, count, or server pagination.
+  const pinned = side === 'in' && caught && locatedRecord?.id !== caught.id && !rows.some(row => row.id === caught.id) ? caught : null
+  const shownRows = locatedRecord ? [locatedRecord, ...rows] : [...rows]
+  if (pinned) shownRows.splice(caughtRowIndex.current, 0, pinned)
   const myTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
   const remaining = (deadline: string) => Math.max(0, Math.ceil((Date.parse(deadline) - (now ?? Date.now())) / 1000))
   const countdown = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
@@ -1070,7 +1107,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           </>}
         </div>}
   </>
-  return <main id="shun-master-v5" className={styles.page + ' ' + styles.pageV5} data-shun-visible={pageVisible}>
+  return <main id="shun-master-v5" className={styles.page + ' ' + styles.pageV5 + ' ' + styles.pageV3} data-shun-visible={pageVisible}>
     {/* 标题区从首屏就固定左对齐，右侧动作位始终存在，加载中只显示固定宽度占位，
         避免库存回来后标题从居中跳到左侧。 */}
     <header className={styles.heading}>
@@ -1104,23 +1141,14 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {guest && <Link href="/login?callbackUrl=%2Fshun-master">登录参与顺大师</Link>}
         {!guest && !status && <button onClick={() => void loadStatus()}>刷新状态</button>}
         {status && <>
-          <dl className={styles.stats}>
-            <div><dt>我的挂号费</dt><dd className={String(status.balance).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{status.balance}</dd></div>
-            {typeof status.ordinaryRemaining === 'number' && typeof status.extraRemaining === 'number' ? <><div><dt>普通剩余</dt><dd>{status.ordinaryRemaining}</dd></div><div><dt>额外机会</dt><dd>{status.extraRemaining}</dd></div></> : <div><dt>今日剩余</dt><dd>{status.remaining}</dd></div>}
+          <dl className={styles.balanceSummary}>
+            <div><dt>我的挂号费</dt><dd className={String(status.balance).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance)}</dd></div>
+          </dl>
+          <dl className={styles.stats} aria-label="今日次数">
+            <div><dt>普通剩余</dt><dd>{status.ordinaryRemaining ?? status.remaining}</dd></div>
+            {typeof status.extraRemaining === 'number' && <div><dt>额外机会</dt><dd>{status.extraRemaining}</dd></div>}
             <div><dt>今日被顺</dt><dd>{status.received}</dd></div>
           </dl>
-          {/* V4.2.1 顺手牵羊快捷入口：仅在持有且当天可参与时出现，服务端仍校验每日上限。 */}
-          {!status.optedOut && status.enabled && openNow && usableItem('EXTRA_ATTEMPT') && <div className={styles.quickRow}>
-            {extraConfirm ? <>
-              <span>增加一次今日主动顺取机会？</span>
-              <span className={styles.extraConfirmActions}>
-                <button type="button" className={styles.extraConfirmPrimary} disabled={!!busy}
-                  onClick={() => { void submitBoxItem('extra-attempt').then(() => setExtraConfirm(false)) }}>确认使用</button>
-                <button type="button" className={styles.extraConfirmSecondary} disabled={!!busy} onClick={() => setExtraConfirm(false)}>取消</button>
-              </span>
-            </> : <button type="button" className={styles.quickItem} disabled={!!busy}
-              onClick={() => { setError(''); setExtraConfirm(true) }}>顺手牵羊 · 增加 1 次顺取机会</button>}
-          </div>}
           {status.optedOut ? <p className={styles.optedOut} role="status">
             <strong>你已永久退出顺大师</strong>
             <span>今后你不会再被顺取挂号费，也无法继续顺取其他 EF。</span>
@@ -1153,9 +1181,9 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {box?.enabled && box.items.some(item => item.pending > 0) && <p className={styles.activeItems} role="status">
           已激活：{box.items.filter(item => item.pending > 0).map(item => item.name + (item.code === 'DOUBLE_AMOUNT' ? ' ×2' : '')).join(' · ')}
         </p>}
-        {status?.todayLedger && <details className={styles.dailyLedger}><summary>今日收支</summary>
+        {status?.todayLedger && <section className={styles.dailyLedger} aria-labelledby="shun-today-ledger"><h2 id="shun-today-ledger">今日收支</h2>
           <dl><div><dt>顺取收益</dt><dd>+{status.todayLedger.taken}</dd></div><div><dt>被顺损失</dt><dd>−{status.todayLedger.lost}</dd></div><div><dt>追回挂号费</dt><dd>+{status.todayLedger.recovered}</dd></div></dl>
-        </details>}
+        </section>}
         <details><summary>玩法说明</summary>
           {typeof status?.ordinaryUsed === 'number' && <p>今日已使用 {status.ordinaryUsed} 次普通顺取机会。</p>}
           <h2>顺大师 · 玩法说明</h2>
@@ -1180,31 +1208,33 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         </details>
         </div>
       </section>
-      {box?.enabled && <section className={styles.panel + ' ' + styles.inventoryPanel} aria-label="我的道具">
-        <header className={styles.inventoryHead}><h2>我的道具</h2><span>持有 {box.total} 件</span></header>
-        <ShunInventoryGrid items={box.items} onSelect={code => { setBoxError(''); setBoxItem(code); setBoxOpen(true); void loadItems() }} />
-      </section>}
-      <ShunLocalBoundary label="records" resetKey={`${side}:${range}:${dateKey}:${list?.records.length ?? 0}`}
+      <ShunLocalBoundary label="records" resetKey={recordKey}
         fallback={<section className={styles.panel} aria-label="历史记录"><p>记录暂时无法显示，其他功能不受影响。</p></section>}>
-      {status && <section className={styles.panel} aria-label="历史记录" id="shun-records" tabIndex={-1}>
+      {status && <section className={styles.panel + ' ' + styles.recordsPanel} aria-label="历史记录" id="shun-records" tabIndex={-1}>
         <div className={styles.tabs} aria-label="记录类别">
-          <button aria-pressed={side === 'out'} onClick={() => { setSide('out'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>我顺了谁</button>
-          <button aria-pressed={side === 'in'} onClick={() => { setSide('in'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>谁顺了我</button>
+          <button aria-pressed={side === 'out'} onClick={() => { setRecordFocus(undefined); setSide('out'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>我顺了谁</button>
+          <button aria-pressed={side === 'in'} onClick={() => { setRecordFocus(undefined); setSide('in'); setCapture(undefined); setCaught(undefined); setCaptureStep('result'); setCaptureMessage('') }}>谁顺了我</button>
         </div>
-        <div className={styles.filters}>
-          <label>记录日期 <select value={range} onChange={(event) => setRange(event.target.value)}>
-            <option value="all">全部记录</option><option value="today">今天</option><option value="yesterday">昨天</option>
-            <option value="week">本周</option><option value="date">选择日期</option>
-          </select></label>
-          {range === 'date' && <input type="date" aria-label="选择北京时间日期" value={dateKey} onChange={(event) => setDateKey(event.target.value)} />}
-        </div>
-        {rows.map((row) => <article className={styles.record} key={row.id} id={`shun-record-${row.id}`} tabIndex={-1}>
+        {side === 'in' ? <div className={styles.tabs + ' ' + styles.investigationFilters} aria-label="调查状态">
+          {(['uninvestigated', 'investigated'] as const).map(filter => <button type="button" key={filter}
+            aria-pressed={investigationFilter === filter} onClick={() => { setRecordFocus(undefined); setInvestigationFilter(filter); setCapture(undefined) }}>
+            {filter === 'uninvestigated' ? '未调查' : '已调查'}
+          </button>)}
+        </div> : <div className={styles.recordDate} aria-live="polite">
+          {list?.day && <strong>{list.day === list.today ? '今日记录' : '历史记录'} · {formatRecordDay(list.day, list.day === list.today)}</strong>}
+          {recordDay && <button type="button" onClick={() => { setRecordDay(null); setOutPage(1); setRecordFocus(undefined) }}>返回今日</button>}
+        </div>}
+        {shownRows.map((row) => <article className={styles.record} key={row.id} id={`shun-record-${row.id}`} tabIndex={-1}>
           <div className={styles.transactionTop}>
-            <PersonLabel person={row.person} link />
-            <time dateTime={row.createdAt}>{formatShunTime(myTime, row.createdAt)}</time>
+            <div className={styles.transactionIdentity}>
+              {locatedRecord?.id === row.id && <span className={styles.locatedRecord}>通知定位 · 不计入本页</span>}
+              {pinned?.id === row.id && <span className={styles.locatedRecord}>本次调查结果 · 不计入本页</span>}
+              <PersonLabel person={row.person} link />
+              <time title={formatShunTime(myTime, row.createdAt)} dateTime={row.createdAt}>{formatRecordTime(row.createdAt)}</time>
+            </div>
             <strong className={styles.transactionAmount}>{side === 'in' ? '−' : '+'}{row.amount} 挂号费</strong>
           </div>
-          {row.recordKind === 'REVENGE' ? <p>最佳损友 · {side === 'out' ? '反击成功' : '被反击'}</p> : <>
+          {row.recordKind === 'REVENGE' ? <p>最佳损友 · {side === 'out' ? '反击成功' : '被反击 · 无需调查'}</p> : <>
           {row.result && <p>{row.result === 'SUCCESS' ? `已追回 ${row.recovered} 挂号费` : '抓捕失败 · 未追回'}</p>}
           {side === 'in' && row.hasLetter && (
             // Re-read entry: the letter is fetched again from the recipient-only
@@ -1227,12 +1257,26 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           {investigation(row.id)}
           </>}
         </article>)}
-        {![capture?.id, caught?.id].some((id) => id && rows.some((row) => row.id === id)) && investigation(capture?.id ?? caught?.id)}
+        {![capture?.id, caught?.id].some((id) => id && shownRows.some((row) => row.id === id)) && investigation(capture?.id ?? caught?.id)}
         {loading && <p role="status">记录加载中…</p>}
         {recordError && <p role="alert">{recordError} <button onClick={() => void loadRecords()}>重试</button></p>}
-        {range === 'date' && !dateKey && <p>请选择日期。</p>}
-        {list && !rows.length && !loading && <p>还没有记录。</p>}
-        {list?.nextCursor && <button disabled={loading} onClick={() => void loadRecords(list.nextCursor!, list.windowAt)}>加载更多</button>}
+        {list && !rows.length && !loading && <p>{side === 'out' ? (recordDay ? '这一天没有顺取记录。' : '今日暂无顺取记录。')
+          : investigationFilter === 'uninvestigated' ? '暂时没有需要调查的记录。' : '暂无已调查记录。'}</p>}
+        {list && <nav className={styles.recordPager} aria-label="记录分页">
+          <button type="button" disabled={loading || (side === 'out' ? !list.previousDate : (list.page || 1) <= 1)}
+            onClick={() => {
+              setRecordFocus(undefined)
+              if (side === 'out' && list.previousDate) { setRecordDay(list.previousDate === list.today ? null : list.previousDate); setOutPage(page => Math.max(1, page - 1)) }
+              if (side === 'in') setInvestigationPages(pages => ({ ...pages, [investigationFilter]: Math.max(1, (list.page || 1) - 1) }))
+            }}>上一页</button>
+          <span>{side === 'out' ? '第 ' + outPage + ' 页' : (list.page || 1) + ' / ' + (list.maxPage || 1)}</span>
+          <button type="button" disabled={loading || (side === 'out' ? !list.nextDate : (list.page || 1) >= (list.maxPage || 1))}
+            onClick={() => {
+              setRecordFocus(undefined)
+              if (side === 'out' && list.nextDate) { setRecordDay(list.nextDate); setOutPage(page => page + 1) }
+              if (side === 'in') setInvestigationPages(pages => ({ ...pages, [investigationFilter]: (list.page || 1) + 1 }))
+            }}>下一页</button>
+        </nav>}
       </section>}
       </ShunLocalBoundary>
     </div>
