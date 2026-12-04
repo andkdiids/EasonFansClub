@@ -13,7 +13,6 @@ function author(id: string, uid: number, nickname: string): ResolverInput['autho
     nicknameModerationStatus: 'VISIBLE',
     avatarUrl: null,
     Profile: null,
-    EquippedBadge: null,
   }
 }
 

@@ -2,8 +2,8 @@
 
 import { useRef, useState } from 'react'
 
-export function ClinicEditForm({ endpoint, onSaved }: Readonly<{ endpoint: string; onSaved: () => Promise<void> }>) {
-  const [open, setOpen] = useState(false)
+export function ClinicEditForm({ endpoint, onSaved, onClose }: Readonly<{ endpoint: string; onSaved: () => Promise<void>; onClose?: () => void }>) {
+  const [open, setOpen] = useState(Boolean(onClose))
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -25,6 +25,7 @@ export function ClinicEditForm({ endpoint, onSaved }: Readonly<{ endpoint: strin
       setOpen(false)
       setDraft('')
       await onSaved()
+      onClose?.()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '保存失败，请重试。')
     } finally {
@@ -34,7 +35,7 @@ export function ClinicEditForm({ endpoint, onSaved }: Readonly<{ endpoint: strin
   }
 
   return <div>
-    <button className="clinic-text-link" type="button" onClick={() => setOpen(!open)} disabled={pending}>
+    <button className="clinic-text-link" type="button" onClick={() => { if (onClose) onClose(); else setOpen(!open) }} disabled={pending}>
       {open ? '取消编辑' : '编辑正文'}
     </button>
     {open ? <div className="clinic-composer-section">

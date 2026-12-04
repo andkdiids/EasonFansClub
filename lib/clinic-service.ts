@@ -6,7 +6,6 @@ import { getClinicCategoryOption, getClinicNeedLabel, clinicAnonymousName, CLINI
 import { checkClinicModeration, clinicModerationStorageValue, maskClinicTextWithWords } from '@/lib/clinic-moderation'
 import { getEnabledBannedWords, type ModerationWord } from '@/lib/content-moderation'
 import { publicImageUrl, profileImageUrl } from '@/lib/images'
-import { toPublicMediaUrl } from '@/lib/media-url'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
 import { emitRealtime } from '@/lib/realtime'
@@ -34,7 +33,6 @@ const clinicAuthorSelect = {
       avatarUrl: true,
     },
   },
-  EquippedBadge: { select: { id: true, code: true, name: true, iconUrl: true, isEnabled: true, isActive: true, effectType: true, nicknameEffect: true, nicknameColor: true, nicknameGradientStart: true, nicknameGradientEnd: true, rarity: true } },
 } as const
 
 type ClinicAuthorRow = {
@@ -47,20 +45,6 @@ type ClinicAuthorRow = {
     displayName: string | null
     displayNameModerationStatus: string
     avatarUrl: string | null
-  } | null
-  EquippedBadge: {
-    id: string
-    code: string
-    name: string
-    iconUrl: string | null
-    isEnabled: boolean
-    isActive: boolean
-    effectType: EquippedBadgeView['effectType']
-    nicknameEffect: EquippedBadgeView['nicknameEffect']
-    nicknameColor: string | null
-    nicknameGradientStart: string | null
-    nicknameGradientEnd: string | null
-    rarity: EquippedBadgeView['rarity']
   } | null
 }
 
@@ -439,6 +423,7 @@ export async function listPublicClinicRecords(input: {
   viewerId?: string | null
   authorId?: string
   canManage?: boolean
+  omitDisplayBadges?: boolean
 }) {
   const page = Math.max(1, input.page || 1)
   const pageSize = Math.min(Math.max(1, input.pageSize || CLINIC_PAGE_SIZE), 50)
@@ -484,7 +469,7 @@ export async function listPublicClinicRecords(input: {
     : []
   const aspirinIds = new Set(aspirinRows.map((row) => row.recordId).filter((value): value is string => Boolean(value)))
   const publicWords = await getEnabledBannedWords()
-  const equippedBadgeMap = await getEquippedBadgesForUsers(rows.map((row) => row.author.id))
+  const equippedBadgeMap = input.omitDisplayBadges ? undefined : await getEquippedBadgesForUsers(rows.map((row) => row.author.id))
 
   return {
     items: rows.map((row) => toPublicRecord(row, input.viewerId || null, aspirinIds, publicWords, equippedBadgeMap, Boolean(input.canManage))),
@@ -637,7 +622,7 @@ function buildConsultationTree(rows: ClinicConsultationRow[], recordAuthorId: st
 export async function getPublicClinicRecordDetail(
   recordId: string,
   viewerId?: string | null,
-  options?: { canManage?: boolean },
+  options?: { canManage?: boolean; omitDisplayBadges?: boolean },
 ): Promise<ClinicPublicRecordDetail | { unavailable: true; status: ClinicContentStatus } | null> {
   const canManage = Boolean(options?.canManage)
   const row = await prisma.clinicRecord.findUnique({
@@ -692,7 +677,7 @@ export async function getPublicClinicRecordDetail(
   const aspirinIds = new Set(aspirinRows.map((item) => item.consultationId).filter((value): value is string => Boolean(value)))
   const mouthpieceIds = new Set(mouthpieceRows.map((item) => item.consultationId))
   const category = getClinicCategoryOption(row.category)
-  const equippedBadgeMap = await getEquippedBadgesForUsers([row.author.id, ...row.consultations.map((item) => item.author.id)])
+  const equippedBadgeMap = options?.omitDisplayBadges ? undefined : await getEquippedBadgesForUsers([row.author.id, ...row.consultations.map((item) => item.author.id)])
   const bestMouthpieceRow = row.consultations
     .filter((item) => item.status === 'ACTIVE' && item.parentId === null)
     .sort((left, right) => right.mouthpieceCount - left.mouthpieceCount || left.createdAt.getTime() - right.createdAt.getTime())[0]
@@ -1042,7 +1027,7 @@ export async function getClinicMe(userId: string, options?: { includeWebMetadata
   ])
   const aspirinIds = new Set<string>()
   const publicWords = await getEnabledBannedWords()
-  const equippedBadgeMap = await getEquippedBadgesForUsers(records.map((row) => row.author.id))
+  const equippedBadgeMap = options?.includeWebMetadata ? undefined : await getEquippedBadgesForUsers(records.map((row) => row.author.id))
   return {
     records: records.map((row) => {
       const base = {

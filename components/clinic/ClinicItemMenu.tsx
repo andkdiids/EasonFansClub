@@ -18,14 +18,17 @@ export function ClinicItemMenu({
   deleteLabel,
   onReport,
   onDelete,
+  onEdit,
 }: Readonly<{
   ariaLabel: string
   canDelete: boolean
   deleteLabel: string
   onReport: () => void
   onDelete: () => void
+  onEdit?: () => void
 }>) {
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -35,7 +38,7 @@ export function ClinicItemMenu({
       if (root && event.target instanceof Node && !root.contains(event.target)) setOpen(false)
     }
     function handleKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') { setOpen(false); triggerRef.current?.focus() }
     }
     document.addEventListener('mousedown', handlePointer)
     document.addEventListener('touchstart', handlePointer)
@@ -50,6 +53,7 @@ export function ClinicItemMenu({
   return (
     <div className="clinic-item-menu" ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className="clinic-more-button"
         aria-label={ariaLabel}
@@ -62,6 +66,7 @@ export function ClinicItemMenu({
       {open ? (
         <div className="clinic-item-menu-panel" role="menu">
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onReport() }}>举报</button>
+          {onEdit ? <button type="button" role="menuitem" onClick={() => { setOpen(false); onEdit() }}>编辑正文</button> : null}
           {canDelete ? (
             <button type="button" role="menuitem" className="clinic-item-menu-danger" onClick={() => { setOpen(false); onDelete() }}>{deleteLabel}</button>
           ) : null}
