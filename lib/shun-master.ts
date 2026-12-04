@@ -361,9 +361,16 @@ async function present(tx: Tx, round: Round, side: 'out' | 'in', hasLetter = fal
   }
 }
 
-export async function shunStatus(userId: string) {
+export async function shunStatus(userId: string, includeWebLedger = false) {
   const serverNow = new Date()
   const day = shunDay(serverNow)
+  const window = includeWebLedger ? getRegistrationFeeHistoryWindow({ range: 'today', now: serverNow }) : undefined
+  const summary = window?.start && window.end ? await prisma.$queryRaw<Array<{ taken: bigint | string | number; lost: bigint | string | number; recovered: bigint | string | number }>>`SELECT
+    COALESCE(SUM(CASE WHEN action = 'SHUN_STEAL' AND points > 0 THEN points ELSE 0 END), 0) AS taken,
+    COALESCE(SUM(CASE WHEN action = 'SHUN_STEAL' AND points < 0 THEN -points ELSE 0 END), 0) AS lost,
+    COALESCE(SUM(CASE WHEN action IN ('SHUN_RECOVERY', 'SHUN_COMPENSATION') AND points > 0 THEN points ELSE 0 END), 0) AS recovered
+    FROM PointLog WHERE userId = ${userId} AND createdAt >= ${window.start} AND createdAt < ${window.end}
+    AND action IN ('SHUN_STEAL', 'SHUN_RECOVERY', 'SHUN_COMPENSATION')` : []
   const [state, account, attempts, received, itemDaily, revengesReceived] = await Promise.all([
     prisma.shunMasterSettings.findUnique({ where: { id: 1 } }),
     prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, permanentlyOptedOutAt: true } }),
@@ -374,9 +381,15 @@ export async function shunStatus(userId: string) {
   ])
   const config = validateShunConfig(state?.config) || defaultShunConfig
   const optedOut = account.permanentlyOptedOutAt !== null
+  const ordinaryRemaining = Math.max(0, config.attempts - attempts)
+  const extraRemaining = shunExtraRemaining(itemDaily)
   return { enabled: config.enabled, optedOut,
     balance: account.points,
-    remaining: Math.max(0, config.attempts - attempts) + shunExtraRemaining(itemDaily), received: received + revengesReceived, attempts: config.attempts,
+    remaining: ordinaryRemaining + extraRemaining,
+    ...(includeWebLedger ? { ordinaryUsed: config.attempts - ordinaryRemaining, ordinaryRemaining, extraRemaining,
+      ...(summary[0] ? { todayLedger: { taken: Number(summary[0].taken), lost: Number(summary[0].lost), recovered: Number(summary[0].recovered) } } : {}),
+    } : {}),
+    received: received + revengesReceived, attempts: config.attempts,
     victimCap: config.victimCap, goldenMinutes: config.goldenMinutes,
     // V4.2.4: the 任我顺 allowance is per victim and shared by the whole site.
     targetFriendVictimCap: 1, totalVictimCap: config.victimCap + 1,
