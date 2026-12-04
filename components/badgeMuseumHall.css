@@ -21,8 +21,6 @@
 .badge-museum-immersive p{overflow-wrap:anywhere}
 @media(max-width:520px){.badge-museum-page .badge-museum-compact-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,77px),1fr));gap:4px}.badge-museum-page .badge-museum-compact-grid .badge-museum-item{min-height:99px}}
 
-/* Locked but public art stays in its original colors. Only genuinely inactive badges are gray. */
-.badge-museum-page .badge-museum-compact-grid .badge-museum-item:not(.is-obtained):not(.is-hidden) .badge-museum-item-image .badge-visual:not(.badge-visual-grayscale) .user-badge-image{filter:drop-shadow(0 4px 3px rgba(30,22,15,.20));opacity:1}
 @media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
   .badge-museum-page .badge-museum-compact-grid .badge-museum-item:not(.is-hidden):hover .badge-visual:not(.badge-visual-grayscale) .user-badge-image{filter:drop-shadow(0 4px 4px rgba(207,170,107,.27))}
 }
