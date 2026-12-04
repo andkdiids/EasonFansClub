@@ -1,9 +1,11 @@
 'use client'
 
 import Link from 'next/link'
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { ImageViewer } from '@/components/ImageViewer'
+import { isTodayEventType, todayEventTypeLabels, todayEventTypes } from '@/lib/today'
+import styles from './todayArchive.module.css'
 import { formatCalendarDate, parseCalendarDate } from '@/lib/calendar-date'
-import { publicImageVariantUrl } from '@/lib/image-variants'
 import { todayImageFileKey } from '@/lib/today-image'
 import { TodayImageUploader, uploadTodayImage, type TodayImageSelection, type TodayImageUploadStatus } from '@/components/TodayImageUploader'
 
@@ -17,38 +19,33 @@ export type TodayEventView = {
   title: string
   content: string
   imageUrl: string | null
+  previewImageUrl?: string | null
+  originalImageUrl?: string | null
   source: 'AUTO' | 'ADMIN'
   reference: string | null
   status: 'APPROVED'
   href: string | null
 }
 
-const types = [
-  ['ALBUM', '专辑发行'],
-  ['CONCERT', '演唱会'],
-  ['SONG', '歌曲发行'],
-  ['CAREER', '事业节点'],
-  ['AWARD', '获奖'],
-  ['CUSTOM', '自定义'],
-  ['BIRTHDAY', '生日'],
-  ['DEBUT', '出道'],
-  ['ROOKIE_CONTEST', '新秀比赛'],
-  ['ALBUM_RELEASE', '专辑发行'],
-  ['OTHER', '其他'],
-] as const
 
 const emptyForm = { date: '', type: 'CUSTOM', title: '', content: '', reference: '' }
 const emptySelection: TodayImageSelection = { file: null, removed: false }
 
-function yearsFromToday(year: number) {
-  return Math.max(0, parseCalendarDate(new Date()).year - year)
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December']
+
+function ArchiveDescription({ text }: { text: string }) {
+  const id = useId()
+  const [expanded, setExpanded] = useState(false)
+  const long = text.length > 200 || text.split('\n').length > 5
+  return text ? <div className={styles.description}>
+    <p id={id} className={long && !expanded ? styles.clamped : undefined}>{text}</p>
+    {long && <button type="button" className={styles.textButton} aria-expanded={expanded} aria-controls={id}
+      onClick={() => setExpanded((value) => !value)}>{expanded ? '收起正文' : '展开全文'}</button>}
+  </div> : null
 }
 
-function formatEventDate(event: TodayEventView) {
-  return formatCalendarDate(event.date)
-}
-
-export function TodayPageClient({ month, day, initialEvents }: { month: number; day: number; initialEvents: TodayEventView[] }) {
+export function TodayPageClient({ month, day, year, initialEvents }: { month: number; day: number; year?: number; initialEvents: TodayEventView[] }) {
   const [open, setOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -58,7 +55,26 @@ export function TodayPageClient({ month, day, initialEvents }: { month: number; 
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const [form, setForm] = useState(emptyForm)
-  const events = [...initialEvents].sort((a, b) => b.year - a.year || b.date.localeCompare(a.date) || a.title.localeCompare(b.title, 'zh-CN'))
+  const currentYear = year ?? parseCalendarDate(new Date()).year
+  const groups = useMemo(() => {
+    const ordered = [...initialEvents].sort((a, b) => b.year - a.year || b.date.localeCompare(a.date) || a.title.localeCompare(b.title, 'zh-CN'))
+    const grouped = new Map<number, TodayEventView[]>()
+    for (const event of ordered) {
+      const existing = grouped.get(event.year)
+      if (existing) existing.push(event)
+      else grouped.set(event.year, [event])
+    }
+    return [...grouped]
+  }, [initialEvents])
+  const submissionButton = useRef<HTMLButtonElement>(null)
+  const submissionTitle = useRef<HTMLHeadingElement>(null)
+
+  function toggleSubmission(force?: boolean) {
+    const show = force ?? !open
+    setOpen(show)
+    if (show) requestAnimationFrame(() => submissionTitle.current?.focus())
+    else requestAnimationFrame(() => submissionButton.current?.focus({ preventScroll: true }))
+  }
 
   function handleImageSelection(nextSelection: TodayImageSelection) {
     setSelection(nextSelection)
@@ -109,7 +125,7 @@ export function TodayPageClient({ month, day, initialEvents }: { month: number; 
       }
 
       setMessage(data?.message || '已提交，等待管理员审核。')
-      setOpen(false)
+      toggleSubmission(false)
       resetForm()
     } catch (submitError) {
       if (selection.file) setUploadStatus('error')
@@ -121,66 +137,89 @@ export function TodayPageClient({ month, day, initialEvents }: { month: number; 
   }
 
   return (
-    <main className="site-page-main flat-page mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-5 sm:py-9">
-      <section className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-4xl font-black text-brand-950 sm:text-6xl">历史上的今天</h1>
-          <p className="mt-3 text-lg font-black text-slate-600">{month} 月 {day} 日 · 记录 Eason 与 E 友的时间线</p>
+    <main className={'site-page-main flat-page ' + styles.archive}>
+      <header className={styles.masthead}>
+        <time className={styles.date} dateTime={String(currentYear) + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0')}>
+          <span aria-hidden="true">{MONTHS[month - 1]}</span>
+          <strong aria-hidden="true">{String(day).padStart(2, '0')}</strong>
+          <small>{month}月{day}日</small>
+        </time>
+        <div className={styles.intro}>
+          <span className={styles.kicker}>EASON · 音乐档案</span>
+          <h1>历史上的今天</h1>
+          <p>在时间里，重遇那些熟悉的旋律。</p>
         </div>
-        <button type="button" onClick={() => setOpen((value) => !value)} disabled={saving} className="rounded-full bg-brand-950 px-5 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-60">提交今日内容</button>
-      </section>
-      {message ? <p className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-700">{message}</p> : null}
-      {error ? <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-black text-red-700">{error}</p> : null}
-      {open ? (
-        <form onSubmit={submit} className="rounded-[28px] border border-sky-100 bg-white/90 p-6 shadow-sm">
-          <h2 className="text-2xl font-black text-brand-950">提交历史记录</h2>
-          <p className="mt-2 text-sm font-bold leading-6 text-slate-500">提交后会进入 PENDING 状态，管理员审核通过后才会公开。</p>
-          <div className="mt-5 grid gap-4 md:grid-cols-3">
-            <label className="text-sm font-black text-slate-600">日期<input required type="date" value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value })} className="mt-2 w-full rounded-xl border border-sky-100 px-3 py-2" /></label>
-            <label className="text-sm font-black text-slate-600">类型<select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })} className="mt-2 w-full rounded-xl border border-sky-100 bg-white px-3 py-2">{types.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-            <label className="text-sm font-black text-slate-600">参考来源<input value={form.reference} onChange={(event) => setForm({ ...form, reference: event.target.value })} className="mt-2 w-full rounded-xl border border-sky-100 px-3 py-2" /></label>
-          </div>
-          <label className="mt-4 block text-sm font-black text-slate-600">标题<input required minLength={2} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} className="mt-2 w-full rounded-xl border border-sky-100 px-3 py-2" /></label>
-          <label className="mt-4 block text-sm font-black text-slate-600">内容<textarea required minLength={5} rows={4} value={form.content} onChange={(event) => setForm({ ...form, content: event.target.value })} className="mt-2 w-full rounded-xl border border-sky-100 px-3 py-2" /></label>
-          <div className="mt-4">
+        <button ref={submissionButton} type="button" onClick={() => toggleSubmission()} disabled={saving} aria-expanded={open}
+          aria-controls={open ? 'today-submission' : undefined} className={styles.primary}>提交今日内容</button>
+      </header>
+
+      {message && <p role="status" className={styles.notice}>{message}</p>}
+      {open && (
+        <form id="today-submission" onSubmit={submit} className={styles.submission}>
+          <h2 ref={submissionTitle} tabIndex={-1}>提交历史记录</h2>
+          <p>补上一段与 Eason 有关的往事。一般投稿审核通过后才会公开。</p>
+          {error && <p role="alert" className={styles.error}>{error}</p>}
+          <fieldset disabled={saving}>
+            <div className={styles.formGrid}>
+              <label>事件日期<input required type="date" value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value })} /></label>
+              <label>事件分类<select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}>
+                {todayEventTypes.map((value) => <option key={value} value={value}>{todayEventTypeLabels[value]}</option>)}
+              </select></label>
+            </div>
+            <div className={styles.field}><label htmlFor="today-title">标题</label><input id="today-title" aria-describedby="today-title-counter" required minLength={2} maxLength={160} placeholder="例如：某张唱片正式发行" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /><small className={styles.counter} id="today-title-counter">{form.title.length} / 160</small></div>
+            <div className={styles.field}><label htmlFor="today-content">内容</label><textarea id="today-content" aria-describedby="today-content-counter" required minLength={5} maxLength={10000} placeholder="写下事件经过和相关背景" rows={5} value={form.content} onChange={(event) => setForm({ ...form, content: event.target.value })} /><small className={styles.counter} id="today-content-counter">{form.content.length} / 10000</small></div>
+            <label>参考来源（选填）<input maxLength={500} value={form.reference} onChange={(event) => setForm({ ...form, reference: event.target.value })} /></label>
             <TodayImageUploader disabled={saving} status={uploadStatus} onSelectionChange={handleImageSelection} />
-          </div>
-          <div className="mt-5 flex items-center gap-3">
-            <button type="submit" disabled={saving} className="rounded-full bg-brand-950 px-6 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-60">{saving ? '保存中...' : '提交记录'}</button>
-            <button type="button" disabled={saving} onClick={() => { setOpen(false); resetForm() }} className="rounded-full border border-sky-100 px-6 py-3 text-sm font-black text-slate-500 disabled:cursor-not-allowed disabled:opacity-60">取消</button>
+          </fieldset>
+          <div className={styles.actions}>
+            <button type="submit" disabled={saving} className={styles.primary}>{saving ? '正在提交…' : '提交记录'}</button>
+            <button type="button" disabled={saving} onClick={() => { toggleSubmission(false); resetForm(); setError('') }} className={styles.secondary}>取消</button>
           </div>
         </form>
-      ) : null}
+      )}
 
-      <section className="today-poster-wall">
-        {events.map((item) => (
-          <article key={item.id} className="today-poster-card overflow-hidden rounded-2xl border border-sky-100 bg-white/90 shadow-sm">
-            {item.imageUrl ? (
-              <div className="today-poster-image-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', padding: '8px' }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={publicImageVariantUrl(item.imageUrl, 'card') || item.imageUrl} alt={item.title} className="today-poster-image" style={{ display: 'block', maxWidth: '100%', maxHeight: '640px', width: 'auto', height: 'auto', objectFit: 'contain' }} loading="lazy" />
-              </div>
-            ) : (
-              <div className="today-poster-image today-poster-image-empty" style={{ height: '240px', background: 'linear-gradient(135deg,#e0f2fe,#f1f5f9)' }} />
-            )}
-            <div className="today-poster-body">
-              <div className="today-poster-row">
-                <time className="today-poster-date">{formatEventDate(item)}</time>
-                <div className="today-poster-title">
-                  <h2 className="break-words text-lg font-black text-brand-950">{item.title}</h2>
-                  {item.content ? <p className="mt-1 break-words text-sm font-bold leading-6 text-slate-500">{item.content}</p> : null}
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-sky-50 px-3 py-1 text-xs font-black text-brand-700">{types.find(([value]) => value === item.type)?.[1] || item.type}</span>
-                    {item.reference ? <span className="text-xs font-bold text-slate-400">{item.reference}</span> : null}
+      <section className={styles.records} aria-label="历史时间轴">
+        <div className={styles.recordsHeading}><h2>这一天的记录</h2><span>{initialEvents.length} 条档案</span></div>
+        {groups.length ? groups.map(([eventYear, events], groupIndex) => (
+          <section className={styles.year} key={eventYear} aria-label={eventYear + ' 年'}>
+            <h3>{eventYear}<small>年</small></h3>
+            <div className={styles.yearEvents}>
+              {events.map((item, index) => {
+                const album = item.type === 'ALBUM' || item.type === 'ALBUM_RELEASE'
+                const label = isTodayEventType(item.type) ? todayEventTypeLabels[item.type] : item.type
+                const cover = item.imageUrl
+                const anniversary = Math.max(0, currentYear - item.year)
+                return <article key={item.id} className={styles.event + (cover ? ' ' + styles.hasCover : '')}>
+                  {cover && item.imageUrl && <div className={album ? styles.album : styles.media}>
+                    <ImageViewer src={item.imageUrl} alt={item.title}
+                      previewSrc={item.previewImageUrl ?? undefined}
+                      originalUrl={item.originalImageUrl ?? undefined}
+                      loading={groupIndex === 0 && index === 0 ? 'eager' : 'lazy'}
+                      buttonClassName={styles.coverButton} imageClassName={styles.coverImage} />
+                  </div>}
+                  <div className={styles.eventBody}>
+                    <div className={styles.meta}>
+                      <span>{label}</span><time dateTime={item.date}>{formatCalendarDate(item.date)}</time>
+                      <span className={styles.anniversary}>{anniversary} 周年</span>
+                    </div>
+                    <h4>{item.title}</h4>
+                    <ArchiveDescription text={item.content} />
+                    {(item.reference || item.href) && <footer>
+                      {item.reference && <span>来源：{item.reference}</span>}
+                      {item.href && <Link href={item.href} prefetch={false} className={styles.textButton}>
+                        {album ? '查看专辑' : item.type === 'CONCERT' ? '查看演出资料' : '查看相关资料'} <span aria-hidden="true">↗</span>
+                      </Link>}
+                    </footer>}
                   </div>
-                </div>
-                <div className="today-poster-anniversary">{yearsFromToday(item.year)} 周年</div>
-              </div>
-              {item.href ? <Link href={item.href} className="mt-3 inline-flex text-sm font-black text-brand-700">查看相关资料 →</Link> : null}
+                </article>
+              })}
             </div>
-          </article>
-        ))}
-        {!events.length ? <div className="rounded-[26px] border border-dashed border-sky-200 bg-white/70 p-10 text-center"><p className="text-4xl">✦</p><h2 className="mt-3 text-2xl font-black text-brand-950">今天还没有已收录内容</h2><p className="mt-2 text-sm font-bold text-slate-500">欢迎提交一条与 Eason 有关的历史记录。</p></div> : null}
+          </section>
+        )) : <div className={styles.empty}>
+          <h3>这一天的故事，还等待被记下。</h3>
+          <p>暂无已收录的档案。你可以提交一条与 Eason 有关的历史记录。</p>
+          {!open && <button type="button" className={styles.secondary} onClick={() => toggleSubmission(true)}>提交今日内容</button>}
+        </div>}
       </section>
     </main>
   )

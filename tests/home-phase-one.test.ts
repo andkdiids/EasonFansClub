@@ -42,7 +42,7 @@ test('today content has a PENDING/APPROVED/REJECTED review workflow and admin en
   assert.match(review, /requireAdmin\('today_manage'\)/)
   assert.match(read('app/admin/today/page.tsx'), /requireAdminPage\('\/admin\/today', 'today_manage'\)/)
   assert.match(read('components/HomeLayoutSurface.tsx'), /homeText\.noToday|todayEvent \? /)
-  assert.match(read('app/today/page.tsx'), /getTodayEventRecords\(\)/)
+  assert.match(read('app/today/page.tsx'), /getTodayArchiveEventRecords\(now\)/)
 })
 
 test('post review creates an admin notification and public home query only accepts reviewed posts', () => {
