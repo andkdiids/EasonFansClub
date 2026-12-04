@@ -19,7 +19,8 @@ import { createUUID } from '@/lib/utils/uuid'
 
 // ProfileBackgroundEditor preserves the existing FormData contract: body.append('kind', 'background').
 
-type InitialProfile = {
+export type InitialProfile = {
+  uid?: number
   nickname: string
   nicknameChange: NicknameChangeView
   nicknameViolation: boolean
@@ -229,25 +230,28 @@ function sameProfileValue(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-async function cropAvatarToWebp(crop: CropState) {
-  const image = await loadImage(crop.url)
+function drawAvatarCrop(image: HTMLImageElement, crop: CropState, dimension: number) {
   const canvas = document.createElement('canvas')
-  canvas.width = 512
-  canvas.height = 512
+  canvas.width = dimension
+  canvas.height = dimension
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('浏览器暂时无法处理这张图片')
 
   ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, 512, 512)
+  ctx.fillRect(0, 0, dimension, dimension)
 
-  const baseScale = Math.max(512 / image.naturalWidth, 512 / image.naturalHeight)
+  const baseScale = Math.max(dimension / image.naturalWidth, dimension / image.naturalHeight)
   const scale = baseScale * crop.scale
   const width = image.naturalWidth * scale
   const height = image.naturalHeight * scale
-  const x = (512 - width) / 2 + crop.x
-  const y = (512 - height) / 2 + crop.y
+  const x = (dimension - width) / 2 + crop.x * dimension / 512
+  const y = (dimension - height) / 2 + crop.y * dimension / 512
   ctx.drawImage(image, x, y, width, height)
+  return canvas
+}
 
+async function cropAvatarToWebp(crop: CropState) {
+  const canvas = drawAvatarCrop(await loadImage(crop.url), crop, 512)
   const output = await canvasToBlobWithFallback(canvas)
   if (!output.blob.size) throw new Error('图片处理失败，请重新选择 JPG、PNG 或 WebP 图片')
 
@@ -258,14 +262,17 @@ async function cropAvatarToWebp(crop: CropState) {
 export function ProfileSettingsForm({
   initialProfile,
   onCancel,
-  onSaved,
+  onEditorStateChange,
 }: {
   initialProfile: InitialProfile
   onCancel?: () => void
-  onSaved?: () => void
+  onEditorStateChange?: (dirty: boolean, busy: boolean) => void
 }) {
   const router = useRouter()
   const [form, setForm] = useState(initialProfile)
+  const [savedForm, setSavedForm] = useState(initialProfile)
+  const savingRef = useRef(false)
+  const avatarUploadingRef = useRef(false)
   const setProfileForm = setForm
   // form.birthMonth / form.birthDay are draft selections only. Locking is
   // driven exclusively by this server-backed snapshot.
@@ -300,11 +307,32 @@ export function ProfileSettingsForm({
   const [emailVerifying, setEmailVerifying] = useState(false)
   const [emailCooldown, setEmailCooldown] = useState(0)
   const [crop, setCrop] = useState<CropState | null>(null)
+  const [localCropPreview, setLocalCropPreview] = useState<{ url: string; source: string } | null>(null)
+  const [cropAspect, setCropAspect] = useState(1)
   const dragRef = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null)
   const mountedRef = useRef(true)
   const avatarInputRef = useRef<HTMLInputElement>(null)
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false)
   const [pendingDefaultAvatarUrl, setPendingDefaultAvatarUrl] = useState<string | null>(null)
+
+  const normalizedDraftPhone = phoneValue.trim() ? normalizePhoneNumber(phoneValue, phoneCountry)?.e164 ?? null : ''
+  const hasChanges = (
+    (['nickname', 'bio', 'wallVisibility', 'gender', 'customGender', 'birthdayPublic', 'showBadgeActivity', 'showBadgeProgressNotifications'] as const)
+      .some((key) => form[key] !== savedForm[key]) ||
+    !sameProfileValue(form.location, savedForm.location) ||
+    !sameProfileValue(form.backgroundDesktopTransform ?? null, savedForm.backgroundDesktopTransform ?? null) ||
+    !sameProfileValue(form.backgroundMobileTransform ?? null, savedForm.backgroundMobileTransform ?? null) ||
+    form.avatarUrl !== savedImageUrlsRef.current.avatarUrl || form.backgroundUrl !== savedImageUrlsRef.current.backgroundUrl ||
+    form.birthMonth !== persistedBirthday.birthMonth || form.birthDay !== persistedBirthday.birthDay ||
+    normalizedDraftPhone !== savedForm.phone
+  )
+  const emailDraft = form.email.trim().toLowerCase() !== savedForm.email.trim().toLowerCase()
+  const busy = isSaving || uploading !== null || backgroundUploading || emailVerifying || emailSending
+  const dirty = hasChanges || emailDraft || Boolean(crop || (avatarPickerOpen && pendingDefaultAvatarUrl && pendingDefaultAvatarUrl !== form.avatarUrl))
+  const invalidName = form.nickname !== savedForm.nickname && !!validateNicknameValue(form.nickname).error
+  const bioTooLong = form.bio.length > 300
+
+  useEffect(() => onEditorStateChange?.(dirty, busy), [busy, dirty, onEditorStateChange])
 
   useEffect(() => {
     mountedRef.current = true
@@ -322,6 +350,17 @@ export function ProfileSettingsForm({
   }, [emailCooldown])
 
   useEffect(() => {
+    if (!crop) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void loadImage(crop.url).then((image) => {
+        if (!cancelled) setLocalCropPreview({ url: drawAvatarCrop(image, crop, 160).toDataURL(), source: crop.url })
+      }).catch(() => {})
+    }, 90)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [crop])
+
+  useEffect(() => {
     return () => {
       if (crop?.url) URL.revokeObjectURL(crop.url)
     }
@@ -329,6 +368,7 @@ export function ProfileSettingsForm({
 
   function update<K extends keyof InitialProfile>(key: K, value: InitialProfile[K]) {
     setForm((current) => ({ ...current, [key]: value }))
+    setMessage('')
     setFieldErrors((current) => {
       if (!current[key as string]) return current
       const next = { ...current }
@@ -339,11 +379,11 @@ export function ProfileSettingsForm({
 
   function updateEmailDraft(value: string) {
     const normalized = value.trim().toLowerCase()
-    const initialEmail = initialProfile.email.trim().toLowerCase()
+    const initialEmail = savedForm.email.trim().toLowerCase()
     setForm((current) => ({
       ...current,
       email: value,
-      emailVerifiedAt: normalized && normalized === initialEmail ? initialProfile.emailVerifiedAt : null,
+      emailVerifiedAt: normalized && normalized === initialEmail ? savedForm.emailVerifiedAt : null,
     }))
     setEmailCode('')
     setEmailCodeSent(false)
@@ -380,6 +420,7 @@ export function ProfileSettingsForm({
 
   function applyDefaultAvatar() {
     if (!pendingDefaultAvatarUrl) return
+    if (pendingDefaultAvatarUrl === form.avatarUrl) { setAvatarPickerOpen(false); return }
     if (crop?.url) resetCrop()
     update('avatarUrl', pendingDefaultAvatarUrl)
     setAvatarPickerOpen(false)
@@ -390,6 +431,8 @@ export function ProfileSettingsForm({
   function resetCrop() {
     if (crop?.url) URL.revokeObjectURL(crop.url)
     setCrop(null)
+    setLocalCropPreview(null)
+    dragRef.current = null
     if (avatarInputRef.current) avatarInputRef.current.value = ''
   }
 
@@ -419,6 +462,7 @@ export function ProfileSettingsForm({
     }
 
     if (crop?.url) URL.revokeObjectURL(crop.url)
+    setCropAspect(1)
     setCrop({ file, url: URL.createObjectURL(file), scale: 1, x: 0, y: 0 })
   }
 
@@ -431,16 +475,18 @@ export function ProfileSettingsForm({
   function onCropPointerMove(event: PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current
     if (!crop || !drag) return
-    setCrop({ ...crop, x: drag.startX + event.clientX - drag.x, y: drag.startY + event.clientY - drag.y })
+    const scaleToCanvas = 512 / Math.max(1, event.currentTarget.getBoundingClientRect().width)
+    setCrop({ ...crop, x: drag.startX + (event.clientX - drag.x) * scaleToCanvas, y: drag.startY + (event.clientY - drag.y) * scaleToCanvas })
   }
 
   function onCropPointerUp(event: PointerEvent<HTMLDivElement>) {
-    event.currentTarget.releasePointerCapture(event.pointerId)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
     dragRef.current = null
   }
 
   async function confirmAvatarUpload() {
-    if (!crop || uploading) return
+    if (!crop || uploading || avatarUploadingRef.current) return
+    avatarUploadingRef.current = true
     setUploading('avatar')
     setError('')
     setMessage('')
@@ -474,6 +520,7 @@ export function ProfileSettingsForm({
             : '头像上传失败，请换一张图片再试'
       setError(message)
     } finally {
+      avatarUploadingRef.current = false
       if (mountedRef.current) setUploading(null)
     }
   }
@@ -562,6 +609,7 @@ export function ProfileSettingsForm({
         email: verifiedEmail,
         emailVerifiedAt: typeof data?.profile?.emailVerifiedAt === 'string' ? data.profile.emailVerifiedAt : new Date().toISOString(),
       }))
+      setSavedForm((current) => ({ ...current, email: verifiedEmail }))
       setEmailCode('')
       setEmailCodeSent(false)
       setEmailCooldown(0)
@@ -575,48 +623,49 @@ export function ProfileSettingsForm({
   }
 
   async function saveProfile(birthdayToSave: BirthdayDraft | null, partialBirthdayDraft = false) {
+    if (savingRef.current) return
     setMessage('')
     setError('')
     setFieldErrors({})
 
     const payload: Record<string, unknown> = {}
-    const nicknamePayload = form.nickname !== initialProfile.nickname
+    const nicknamePayload = form.nickname !== savedForm.nickname
       ? { nickname: form.nickname }
       : {}
     Object.assign(payload, nicknamePayload)
-    if (form.bio !== initialProfile.bio) payload.bio = form.bio
-    const locationPayload = !sameProfileValue(form.location, initialProfile.location)
+    if (form.bio !== savedForm.bio) payload.bio = form.bio
+    const locationPayload = !sameProfileValue(form.location, savedForm.location)
       ? { location: form.location }
       : {}
     Object.assign(payload, locationPayload)
     if (form.avatarUrl !== savedImageUrlsRef.current.avatarUrl) payload.avatarUrl = form.avatarUrl
     if (form.backgroundUrl !== savedImageUrlsRef.current.backgroundUrl) payload.backgroundUrl = form.backgroundUrl
-    if (!sameProfileValue(form.backgroundDesktopTransform ?? null, initialProfile.backgroundDesktopTransform ?? null)) {
+    if (!sameProfileValue(form.backgroundDesktopTransform ?? null, savedForm.backgroundDesktopTransform ?? null)) {
       payload.backgroundDesktopTransform = form.backgroundDesktopTransform ?? null
     }
-    if (!sameProfileValue(form.backgroundMobileTransform ?? null, initialProfile.backgroundMobileTransform ?? null)) {
+    if (!sameProfileValue(form.backgroundMobileTransform ?? null, savedForm.backgroundMobileTransform ?? null)) {
       payload.backgroundMobileTransform = form.backgroundMobileTransform ?? null
     }
 
     const rawPhone = phoneValue.trim()
     const normalizedPhone = rawPhone ? normalizePhoneNumber(rawPhone, phoneCountry) : null
     const nextPhone = normalizedPhone?.e164 || ''
-    if (nextPhone !== initialProfile.phone) {
+    if (nextPhone !== savedForm.phone) {
       payload.phone = nextPhone
       payload.phoneCountry = normalizedPhone?.country || phoneCountry
     }
-    if (form.wallVisibility !== initialProfile.wallVisibility) payload.wallVisibility = form.wallVisibility
-    if (form.gender !== initialProfile.gender || form.customGender !== initialProfile.customGender) {
+    if (form.wallVisibility !== savedForm.wallVisibility) payload.wallVisibility = form.wallVisibility
+    if (form.gender !== savedForm.gender || form.customGender !== savedForm.customGender) {
       payload.gender = form.gender
       payload.customGender = form.gender === 'CUSTOM' ? form.customGender : ''
     }
-    if (form.birthdayPublic !== initialProfile.birthdayPublic) {
+    if (form.birthdayPublic !== savedForm.birthdayPublic) {
       Object.assign(payload, { birthdayPublic: Boolean(form.birthdayPublic) })
     }
-    if (form.showBadgeActivity !== initialProfile.showBadgeActivity) {
+    if (form.showBadgeActivity !== savedForm.showBadgeActivity) {
       Object.assign(payload, { showBadgeActivity: Boolean(form.showBadgeActivity) })
     }
-    if (form.showBadgeProgressNotifications !== initialProfile.showBadgeProgressNotifications) {
+    if (form.showBadgeProgressNotifications !== savedForm.showBadgeProgressNotifications) {
       payload.showBadgeProgressNotifications = Boolean(form.showBadgeProgressNotifications)
     }
     // 只有确认弹窗后才添加生日；未完成的 draft 永远不会进入请求。
@@ -628,16 +677,14 @@ export function ProfileSettingsForm({
     if (Object.keys(payload).length === 0) {
       setBirthdayConfirmation(null)
       if (partialBirthdayDraft) {
-        setMessage('资料已保存。生日尚未完整设置，本次不会保存生日。')
+        setError('生日需要同时填写月份和日期。')
         return
       }
-      // Saving with no pending profile fields is still a successful edit
-      // completion. In particular, this is the normal path after an avatar
-      // or background upload has already been persisted.
-      onSaved?.()
+      // There is no PATCH, success, or forced close for an unchanged draft.
       return
     }
 
+    savingRef.current = true
     setIsSaving(true)
     try {
       const response = await fetch('/api/users/me', {
@@ -665,9 +712,13 @@ export function ProfileSettingsForm({
           canEditBirthdate: typeof data.profile.canEditBirthdate === 'boolean' ? data.profile.canEditBirthdate : persistedBirthday.canEditBirthdate,
         }
         setPersistedBirthday(nextBirthday)
-        setForm((current) => ({
+        const current = form
+        const nextForm: InitialProfile = {
           ...current,
           nickname: typeof data.profile.nickname === 'string' ? data.profile.nickname : current.nickname,
+          nicknameViolation: typeof data.nicknameViolation === 'boolean' ? data.nicknameViolation : current.nicknameViolation,
+          bio: typeof data.profile.bio === 'string' ? data.profile.bio : current.bio,
+          avatarUrl: typeof data.profile.avatarUrl === 'string' ? data.profile.avatarUrl : current.avatarUrl,
           backgroundUrl: typeof data.profile.backgroundUrl === 'string' ? data.profile.backgroundUrl : current.backgroundUrl,
           backgroundDesktopTransform: profileBackgroundTransformFromFields(data.profile, 'desktop'),
           backgroundMobileTransform: profileBackgroundTransformFromFields(data.profile, 'mobile'),
@@ -679,12 +730,15 @@ export function ProfileSettingsForm({
           gender: data.profile.gender === 'MALE' || data.profile.gender === 'FEMALE' || data.profile.gender === 'CUSTOM' || data.profile.gender === 'PRIVATE' ? data.profile.gender : null,
           customGender: typeof data.profile.customGender === 'string' ? data.profile.customGender : '',
           location: data.profile.location || null,
-          birthMonth: typeof data.profile.birthMonth === 'number' ? data.profile.birthMonth : current.birthMonth,
-          birthDay: typeof data.profile.birthDay === 'number' ? data.profile.birthDay : current.birthDay,
+          birthMonth: partialBirthdayDraft ? current.birthMonth : nextBirthday.birthMonth,
+          birthDay: partialBirthdayDraft ? current.birthDay : nextBirthday.birthDay,
           birthdaySetAt: nextBirthday.birthdaySetAt || current.birthdaySetAt,
           birthdayPublic: typeof data.profile.birthdayPublic === 'boolean' ? data.profile.birthdayPublic : current.birthdayPublic,
-        }))
-        const nextPhone = data.profile.phone || ''
+        }
+        setForm(nextForm)
+        setSavedForm({ ...nextForm, email: savedForm.email })
+        savedImageUrlsRef.current = { avatarUrl: nextForm.avatarUrl, backgroundUrl: nextForm.backgroundUrl }
+        const nextPhone = nextForm.phone
         const nextPhoneParts = getPhoneInputParts(nextPhone, phoneCountry)
         setPhoneCountry(nextPhoneParts.country)
         setPhoneValue(nextPhoneParts.value)
@@ -715,20 +769,25 @@ export function ProfileSettingsForm({
         ? '资料已保存。生日尚未完整设置，本次不会保存生日。'
         : data?.nicknameMessage || '资料已保存。')
       router.refresh()
-      onSaved?.()
     } catch (saveError) {
       setBirthdayConfirmation(null)
       setError(saveError instanceof TypeError ? '网络连接中断，请检查网络后重试' : saveError instanceof Error ? saveError.message : '保存失败，请稍后再试')
     } finally {
+      savingRef.current = false
       if (mountedRef.current) setIsSaving(false)
     }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (isSaving || uploading !== null || backgroundUploading) return
+    if (savingRef.current || busy || crop || !hasChanges) return
     setFieldErrors({})
-    const genderChanged = form.gender !== initialProfile.gender || form.customGender !== initialProfile.customGender
+    if (bioTooLong) {
+      setFieldErrors({ bio: '个人简介最多 300 字。' })
+      setError('个人简介最多 300 字。')
+      return
+    }
+    const genderChanged = form.gender !== savedForm.gender || form.customGender !== savedForm.customGender
     if (genderChanged) {
       const genderValidation = validateGenderInput(form.gender, form.customGender)
       if (genderValidation.error) {
@@ -737,7 +796,7 @@ export function ProfileSettingsForm({
         return
       }
     }
-    const nicknameValidation = form.nickname !== initialProfile.nickname
+    const nicknameValidation = form.nickname !== savedForm.nickname
       ? validateNicknameValue(form.nickname)
       : null
     if (nicknameValidation?.error) {
@@ -775,7 +834,7 @@ export function ProfileSettingsForm({
   }
 
   async function confirmBirthday() {
-    if (!birthdayConfirmation || isSaving) return
+    if (!birthdayConfirmation || savingRef.current || busy) return
     await saveProfile(birthdayConfirmation)
   }
 
@@ -785,6 +844,7 @@ export function ProfileSettingsForm({
   }
 
   const avatarPreview = profileImageUrl(form.avatarUrl)
+  const draftAvatarPreview = crop && localCropPreview?.source === crop.url ? localCropPreview.url : avatarPreview
   const birthdayConfigured = isBirthdayConfigured(persistedBirthday)
   const birthdateSelfEditCount = persistedBirthday.birthdateSelfEditCount ?? 0
   const canEditBirthday = persistedBirthday.canEditBirthdate
@@ -824,24 +884,85 @@ export function ProfileSettingsForm({
 
   return (
     <>
-      <form onSubmit={handleSubmit} className="profile-settings-form space-y-5 rounded-none border p-6 shadow-none">
-        <div className="profile-settings-intro">
-          <p className="profile-editor-eyebrow text-sm font-black tracking-[0.18em] text-sky-700">个人资料编辑器</p>
-          <h2 className="mt-2 text-2xl font-black text-brand-950">编辑资料</h2>
-          <p className="mt-2 text-sm font-bold text-slate-500">编辑内容只会更新你的个人资料；手机号和邮箱仅在这里自己可见。</p>
-        </div>
-
-        {(initialProfile.nicknameViolation || initialProfile.bioViolation) ? (
+      <form onSubmit={handleSubmit} className="profile-settings-form profile-edit-form-v2">
+        <div className="profile-edit-workspace">
+          <aside className="profile-edit-sidebar" aria-label="个人资料即时预览">
+            <div className="profile-edit-preview">
+              <h3>主页预览</h3>
+              <div className="profile-edit-preview-identity">
+                <span className="profile-edit-preview-avatar">
+                  <SafeAvatar key={draftAvatarPreview || 'initial'} src={draftAvatarPreview} uid={form.uid} name={form.nickname || '我的头像'} className="h-full w-full rounded-full" textClassName="text-2xl" />
+                </span>
+                <div className="profile-edit-preview-copy">
+                  <strong data-profile-preview-name>{form.nickname.trim() || '未填写昵称'}</strong>
+                  {typeof form.uid === 'number' ? <small>UID {form.uid}</small> : null}
+                </div>
+              </div>
+              <p data-profile-preview-bio>{form.bio.trim() || '个人简介尚未填写。'}</p>
+              <small>{dirty ? '预览含未保存内容' : '当前公开资料预览'}</small>
+            </div>
+            <nav className="profile-edit-section-nav" aria-label="编辑资料分区">
+              {([['profile-basics', '基础资料'], ['profile-display', '留言墙显示'], ['profile-birthday', '生日纪念'], ['profile-contact', '账户验证']] as const).map(([id, label]) => (
+                <button type="button" key={id} onClick={() => document.getElementById(id)?.scrollIntoView({ block: 'start' })}>{label}</button>
+              ))}
+            </nav>
+          </aside>
+          <fieldset className="profile-edit-fields" disabled={busy}>
+            <legend className="sr-only">可编辑资料</legend>
+        {(form.nicknameViolation || form.bioViolation) ? (
           <div className="rounded-sm border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-black leading-6 text-rose-700">
             你的资料包含违规内容，请修改后保存。
           </div>
         ) : null}
 
-        <section className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+        <section id="profile-basics" className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
           <div>
-            <p className="text-xs font-black tracking-[0.18em] text-sky-700">个人资料</p>
-            <h3 className="mt-1 text-lg font-black text-brand-950">个人资料</h3>
+            <h3 className="text-lg font-black text-brand-950">基础资料</h3>
+            <p className="mt-1 text-sm text-slate-500">头像、昵称、简介与其他个人信息。</p>
           </div>
+
+          <label className="block">
+            <span className="profile-edit-field-label"><span className="text-sm font-black text-slate-700">昵称</span><small aria-hidden="true">{form.nickname.length}/16</small></span>
+            <input
+              value={form.nickname}
+              onChange={(event) => {
+                update('nickname', event.target.value)
+                const nicknameError = event.target.value === savedForm.nickname ? '' : validateNicknameValue(event.target.value).error || ''
+                setFieldErrors((current) => ({ ...current, ...(nicknameError ? { nickname: nicknameError } : {}) }))
+                setError(nicknameError)
+              }}
+              minLength={2}
+              maxLength={16}
+              className="mt-2 w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-bold outline-none transition focus:border-[var(--primary)]"
+              aria-label="昵称"
+              aria-invalid={Boolean(fieldErrors.nickname || invalidName)}
+              placeholder="请输入昵称"
+            />
+            {fieldErrors.nickname ? <span className="mt-2 block text-xs font-black leading-5 text-rose-600">{fieldErrors.nickname}</span> : null}
+            <span className="mt-2 block text-xs font-bold leading-5 text-slate-500">
+              用于个人主页展示、帖子显示、好友搜索。{nicknameChange.opportunityAvailable
+                ? '本次修改成功后，30 天内无法再次修改。'
+                : nicknameChange.canChange
+                  ? '当前可以修改昵称。'
+                  : nicknameChange.nextAllowedAt
+                    ? `下次可修改：${new Date(nicknameChange.nextAllowedAt).toLocaleString('zh-CN')}`
+                    : '当前暂时无法修改。'}
+            </span>
+          </label>
+          <label className="block">
+            <span className="profile-edit-field-label"><span className="text-sm font-black text-slate-700">个人简介</span><small aria-hidden="true">{form.bio.length}/300</small></span>
+            <textarea
+              value={form.bio}
+              onChange={(event) => update('bio', event.target.value)}
+              aria-label="个人简介"
+              aria-invalid={Boolean(fieldErrors.bio || bioTooLong)}
+              rows={4}
+              maxLength={300}
+              className="mt-2 w-full resize-none rounded-sm border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-bold leading-7 outline-none transition focus:border-[var(--primary)]"
+              placeholder="写一点关于你的 Eason 故事"
+            />
+            {fieldErrors.bio ? <span className="mt-2 block text-xs font-black leading-5 text-rose-600">{fieldErrors.bio}</span> : null}
+          </label>
 
           <div className="grid items-start gap-4 md:grid-cols-2">
             <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4" data-profile-avatar-section>
@@ -936,45 +1057,6 @@ export function ProfileSettingsForm({
             </div>
           </div>
 
-          <label className="block">
-            <span className="text-sm font-black text-slate-700">昵称</span>
-            <input
-              value={form.nickname}
-              onChange={(event) => {
-                update('nickname', event.target.value)
-                const nicknameError = event.target.value === initialProfile.nickname ? '' : validateNicknameValue(event.target.value).error || ''
-                setFieldErrors((current) => ({ ...current, ...(nicknameError ? { nickname: nicknameError } : {}) }))
-                setError(nicknameError)
-              }}
-              minLength={2}
-              maxLength={16}
-              className="mt-2 w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-bold outline-none transition focus:border-[var(--primary)]"
-              placeholder="请输入昵称"
-            />
-            {fieldErrors.nickname ? <span className="mt-2 block text-xs font-black leading-5 text-rose-600">{fieldErrors.nickname}</span> : null}
-            <span className="mt-2 block text-xs font-bold leading-5 text-slate-500">
-              用于个人主页展示、帖子显示、好友搜索。{nicknameChange.opportunityAvailable
-                ? '本次修改成功后，30 天内无法再次修改。'
-                : nicknameChange.canChange
-                  ? '当前可以修改昵称。'
-                  : nicknameChange.nextAllowedAt
-                    ? `下次可修改：${new Date(nicknameChange.nextAllowedAt).toLocaleString('zh-CN')}`
-                    : '当前暂时无法修改。'}
-            </span>
-          </label>
-          <label className="block">
-            <span className="text-sm font-black text-slate-700">个人简介</span>
-            <textarea
-              value={form.bio}
-              onChange={(event) => update('bio', event.target.value)}
-              rows={5}
-              maxLength={300}
-              className="mt-2 w-full resize-none rounded-sm border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-bold leading-7 outline-none transition focus:border-[var(--primary)]"
-              placeholder="写一点关于你的 Eason 故事"
-            />
-            {fieldErrors.bio ? <span className="mt-2 block text-xs font-black leading-5 text-rose-600">{fieldErrors.bio}</span> : null}
-          </label>
-
           <fieldset className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4">
             <legend className="px-1 text-sm font-black text-slate-700">性别</legend>
             <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="性别">
@@ -1030,9 +1112,8 @@ export function ProfileSettingsForm({
           </label>
         </section>
 
-        <section className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface)] p-4">
+        <section id="profile-display" className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface)] p-4">
           <div>
-            <p className="text-xs font-black tracking-[0.18em] text-sky-700">隐私设置</p>
             <h3 className="mt-1 text-lg font-black text-brand-950">留言墙隐私</h3>
             <p className="mt-1 text-sm font-bold leading-6 text-slate-500">选择谁可以查看你的个人病历留言墙并发布留言。</p>
           </div>
@@ -1051,9 +1132,8 @@ export function ProfileSettingsForm({
           </label>
         </section>
 
-        <section className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+        <section id="profile-birthday" className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
           <div>
-            <p className="text-xs font-black tracking-[0.18em] text-sky-700">生日纪念</p>
             <h3 className="mt-1 text-lg font-black text-brand-950">我的生日</h3>
             <p className="mt-1 text-sm font-bold leading-6 text-slate-500">生日仅用于「生日纪念」徽章与今日生日统计。</p>
             {birthdayConfigured ? <p className="mt-1 text-xs font-black text-slate-400">本人修改次数 {Math.min(1, Math.max(0, birthdateSelfEditCount))}/1</p> : null}
@@ -1104,9 +1184,8 @@ export function ProfileSettingsForm({
           </label>
         </section>
 
-        <section className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface)] p-4">
+        <section id="profile-contact" className="space-y-4 rounded-none border border-[var(--border)] bg-[var(--surface)] p-4">
           <div>
-            <p className="text-xs font-black tracking-[0.18em] text-sky-700">账户安全</p>
             <h3 className="mt-1 text-lg font-black text-brand-950">账户安全</h3>
             <p className="mt-1 text-sm font-bold leading-6 text-slate-500">邮箱和手机号只在编辑资料中可见；修改邮箱后仍沿用现有验证规则。</p>
           </div>
@@ -1206,16 +1285,20 @@ export function ProfileSettingsForm({
           </div>
         </section>
 
-        {message ? <p className="rounded-sm border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-black text-emerald-700">{message}</p> : null}
-        {error ? <p className="rounded-sm border border-red-200 bg-red-50 px-4 py-2 text-sm font-black text-red-600">{error}</p> : null}
-
-        <div className="profile-settings-actions">
+          </fieldset>
+        </div>
+        <div className="profile-settings-actions profile-edit-actions">
+        <div className="profile-edit-feedback" aria-live="polite">
+          {message ? <p className="profile-edit-success">{message}</p> : null}
+          {error ? <p className="profile-edit-error" role="alert">{error}</p> : null}
+        </div>
+          <span className="profile-edit-save-status" role="status">{isSaving ? '正在保存…' : dirty ? '有未保存的修改' : '没有待保存的修改'}</span>
           {onCancel ? (
             <button type="button" onClick={onCancel} disabled={isSaving || uploading !== null || backgroundUploading} className="flex-1 rounded-sm border border-[var(--border)] bg-[var(--surface)] px-5 py-3 text-sm font-black text-[var(--foreground)] transition hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-60">
               取消
             </button>
           ) : null}
-          <button type="submit" disabled={isSaving || uploading !== null || backgroundUploading} className="flex-1 rounded-sm border border-[var(--primary)] bg-[var(--primary)] px-5 py-3 text-sm font-black text-[var(--primary-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60">
+          <button type="submit" disabled={busy || !hasChanges || invalidName || bioTooLong || Boolean(crop)} className="flex-1 rounded-sm border border-[var(--primary)] bg-[var(--primary)] px-5 py-3 text-sm font-black text-[var(--primary-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60">
             {isSaving ? '保存中...' : uploading || backgroundUploading ? '等待上传完成...' : '保存资料'}
           </button>
         </div>
@@ -1227,6 +1310,7 @@ export function ProfileSettingsForm({
             role="dialog"
             aria-modal="true"
             aria-labelledby="birthday-confirm-title"
+            onKeyDown={(event) => { if (event.key === 'Escape' && !isSaving) { event.stopPropagation(); cancelBirthdayConfirmation() } }}
             className="w-full max-w-md rounded-sm border border-[var(--border)] bg-[var(--surface-elevated)] p-6 shadow-none"
           >
             <h2 id="birthday-confirm-title" className="text-xl font-black text-brand-950">{birthdayConfigured ? '确认修改生日？' : '确认生日？'}</h2>
@@ -1248,29 +1332,35 @@ export function ProfileSettingsForm({
 
       {crop ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 px-4">
-          <section className="profile-avatar-crop w-full max-w-md rounded-sm p-5 shadow-none">
-            <h3 className="text-xl font-black text-brand-950">调整头像</h3>
+          <section role="dialog" aria-modal="true" aria-labelledby="profile-avatar-crop-title" className="profile-avatar-crop w-full max-w-md rounded-sm p-5 shadow-none" onKeyDown={(event) => { if (event.key === 'Escape' && !uploading) { event.stopPropagation(); resetCrop() } }}>
+            <h3 id="profile-avatar-crop-title" className="text-xl font-black text-brand-950">调整头像</h3>
             <p className="mt-1 text-sm font-bold text-slate-500">拖动图片调整位置，使用滑块缩放。</p>
             <div
-              className="relative mx-auto mt-5 h-72 w-72 touch-none overflow-hidden rounded-full bg-sky-50"
+              className="profile-edit-crop-stage relative mx-auto mt-4 touch-none overflow-hidden rounded-full bg-sky-50"
               onPointerDown={onCropPointerDown}
               onPointerMove={onCropPointerMove}
               onPointerUp={onCropPointerUp}
+              onPointerCancel={onCropPointerUp}
             >
+              {/* A local Blob preview needs no image optimizer. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={crop.url}
                 alt="头像裁剪"
-                className="absolute left-1/2 top-1/2 max-w-none select-none"
+                className="absolute max-w-none select-none"
+                onLoad={(event) => { const image = event.currentTarget; if(image.naturalHeight) setCropAspect(image.naturalWidth / image.naturalHeight) }}
                 style={{
-                  width: `${100 * crop.scale}%`,
-                  transform: `translate(calc(-50% + ${crop.x / 2}px), calc(-50% + ${crop.y / 2}px))`,
+                  width: `${100 * Math.max(1, cropAspect) * crop.scale}%`,
+                  height: `${100 * Math.max(1, 1 / cropAspect) * crop.scale}%`,
+                  left: `${50 + crop.x / 512 * 100}%`, top: `${50 + crop.y / 512 * 100}%`,
+                  transform: 'translate(-50%,-50%)',
                 }}
                 draggable={false}
               />
               <div className="pointer-events-none absolute inset-0 rounded-full ring-4 ring-white/80" />
             </div>
             <label className="mt-5 block">
-              <span className="text-sm font-black text-slate-700">缩放</span>
+              <span className="profile-edit-field-label"><span className="text-sm font-black text-slate-700">缩放</span><small>{Math.round(crop.scale * 100)}%</small></span>
               <input
                 type="range"
                 min="1"
@@ -1281,10 +1371,14 @@ export function ProfileSettingsForm({
                 className="mt-2 w-full"
               />
             </label>
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={resetCrop} className="rounded-sm border border-[var(--border)] bg-[var(--surface)] px-5 py-2 text-sm font-black text-[var(--foreground)]">取消</button>
+            <div className="profile-edit-crop-preview"><span className="profile-edit-crop-avatar"><SafeAvatar key={draftAvatarPreview || 'crop'} src={draftAvatarPreview} uid={form.uid} name="裁剪后头像和当前头像框" className="h-full w-full rounded-full" /></span><small>裁剪预览 · 确认上传后立即更新头像</small></div>
+            {error ? <p className="profile-edit-error" role="alert">{error}</p> : null}
+            {uploading ? <p className="profile-edit-uploading" role="status">正在上传头像，稍等片刻…</p> : null}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={Boolean(uploading)} className="profile-edit-pick-again" onClick={() => { if (avatarInputRef.current) { avatarInputRef.current.value = ''; avatarInputRef.current.click() } }}>重新选择</button>
+              <button type="button" disabled={Boolean(uploading)} onClick={resetCrop} className="rounded-sm border border-[var(--border)] bg-[var(--surface)] px-5 py-2 text-sm font-black text-[var(--foreground)]">取消</button>
               <button type="button" onClick={confirmAvatarUpload} disabled={uploading === 'avatar'} className="rounded-sm border border-[var(--primary)] bg-[var(--primary)] px-5 py-2 text-sm font-black text-[var(--primary-foreground)] disabled:opacity-60">
-                {uploading === 'avatar' ? '上传中...' : '使用此头像'}
+                {uploading === 'avatar' ? '上传中...' : '确认并上传'}
               </button>
             </div>
           </section>
