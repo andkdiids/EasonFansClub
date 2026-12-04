@@ -155,15 +155,13 @@ export function CheckInPageSurface({
     <CheckInLikeProvider>
       <div className="registration-journal">
         <header className="registration-mast">
-              <div className="registration-mast-copy">
-            <p className="registration-eyebrow"><span aria-hidden="true">✚</span> 私家E院 <span aria-hidden="true">/</span> DAILY JOURNAL</p>
+          <div className="registration-mast-copy">
             <h1>每日挂号</h1>
             <p className="registration-greeting">今天，也来E院坐坐。</p>
-            <p className="registration-lede">记录此刻的心情，给今天留下一点痕迹。</p>
           </div>
           <div className="registration-date">
             <time dateTime={dateKey}>{date.label}<span>{date.weekday}</span></time>
-            <span className="registration-day-state" data-issued={!!todayCheckIn} aria-live="polite">{todayCheckIn ? '今日已挂号' : '今日待挂号'}</span>
+            {!todayCheckIn ? <span className="registration-day-state">今日待挂号</span> : null}
           </div>
           <div className="registration-mast-actions">
             <CheckInGrowthGuideCard />

@@ -473,7 +473,7 @@ export function CheckInButton({
       <div data-checkin-mood-card="true" className="registration-result" data-accent={!!message}>
         <header className="registration-result-head">
           <span className="registration-stamp" aria-hidden="true">E</span>
-          <div><p className="registration-eyebrow">今日已挂号</p><h2>今日心情</h2></div>
+          <h2>今日心情</h2>
         </header>
         <div className="registration-result-mood">
           {selectedMood.isCustom && selectedMood.icon ? <span>{selectedMood.icon}</span>
@@ -482,7 +482,6 @@ export function CheckInButton({
           <small>挂号时间：{formatBeijingTime(todayCheckIn.createdAt)}</small>
         </div>
         <div className="registration-result-note">
-          <p className="registration-eyebrow">今天留的话</p>
           {displayedMessage ? <p data-registration-saved-message>{displayedMessage}</p> : <p className="registration-muted">今天没有填写留言。</p>}
           {displayedMessage && todayCheckIn.dailyMessageCreatedAt ? <small>留言提交于 {formatBeijingTime(todayCheckIn.dailyMessageCreatedAt)}</small> : null}
           {canEdit && displayedMessage ? <RegistrationMessageEdit key={messageId} id={messageId} dateKey={todayValue || knownDateRef.current} message={displayedMessage}
@@ -498,7 +497,6 @@ export function CheckInButton({
           {renderMessageSupplement()}
         </div>
         <p className="registration-reward" role="status">{message || formatCheckInResultMessage(todayCheckIn)}</p>
-        {todayCheckIn.streakDay >= 7 ? <p className="registration-muted">长期患者奖励已生效：每日额外 +7 挂号费。</p> : null}
         {supplementNotice || editNotice ? <p className="registration-muted" role="status">{supplementNotice || editNotice}</p> : null}
       </div>
     )
