@@ -54,10 +54,11 @@ float material(vec2 cardUv) {
   vec4 mask = texture2D(uMask, uv);
   // Read independent linear mask intensity. Its own alpha and the art's alpha are separate gates.
   float grayscale = dot(mask.rgb, vec3(.2126,.7152,.0722)) * mask.a;
-  // Unmapped art uses opaque interior contrast and luminance, not just near-white pixels.
+  // Every artwork reflects from opaque relief. Reviewed stencils can add sharp glints,
+  // but must never replace or dim the intrinsic highlights in unstencilled areas.
   float value = dot(art.rgb,vec3(.2126,.7152,.0722));
   float fallback = .20 + .53*smoothstep(.10,.77,value);
-  return mix(fallback,grayscale,uMaskPresent) * art.a;
+  return max(fallback,grayscale*uMaskPresent) * art.a;
 }
 
 float highlight(vec2 uv) {
@@ -99,14 +100,19 @@ float sweepingReflection(vec2 uv) {
   vec4 art = texture2D(uArt,artUv);
   float value = dot(art.rgb,vec3(.2126,.7152,.0722));
   float relief = smoothstep(.14,.82,value);
-  // The soft reflection catches interior details, while the mask still drives peak sparkle.
-  float sheen = .19 + .31*relief;
-  if (uMaskPresent < .5) {
-    vec4 nearby = texture2D(uArt, clamp(artUv + vec2(.009,.007),.0,1.));
-    float contrast = abs(value - dot(nearby.rgb,vec3(.2126,.7152,.0722)));
-    sheen = .28 + .36*relief + .22*smoothstep(.02,.24,contrast)*nearby.a;
-  }
-  return band * power * art.a * sheen;
+  // The stencil selects sharp glints, not the underlying metal response. Give all art the
+  // luminance/relief response, even when a reviewed stencil has mostly edge highlights.
+  vec4 nearby = texture2D(uArt, clamp(artUv + vec2(.009,.007),.0,1.));
+  float contrast = abs(value - dot(nearby.rgb,vec3(.2126,.7152,.0722)));
+  float grain = smoothstep(.02,.24,contrast)*nearby.a;
+  float sheen = .28 + .36*relief + .22*grain;
+  // Ease the weak base on sparsely stencilled artwork towards the brighter shoulders,
+  // with a warm-white moving core over solid areas rather than widening the actual glints.
+  // New dark artwork without a stencil also needs a visible body sweep.
+  float darkSupport = .32*(1.-smoothstep(.07,.29,value));
+  float bodyCore = max(uMaskPresent,darkSupport) * exp(-155.*distanceToBand*distanceToBand);
+  float bodyLight = band*sheen + bodyCore*(.10 + .13*relief);
+  return power * art.a * min(.82,bodyLight);
 }
 void main() {
   vec2 uv = vPosition;

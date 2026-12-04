@@ -66,7 +66,11 @@ test('the collection card preview never becomes the global badge image or change
   assert.doesNotMatch(badgeImage, /BadgeMuseumPreview|createMuseumFoil/)
   const shader = readFileSync('lib/badge-museum-foil.ts', 'utf8')
   assert.match(shader, /texture2D\(uCardMask, cardUv\)/)
-  assert.match(shader, /mix\(fallback,grayscale,uMaskPresent\) \* art\.a/)
+  assert.match(shader, /max\(fallback,grayscale\*uMaskPresent\) \* art\.a/)
+  assert.match(shader, /float sheen = \.28 \+ \.36\*relief \+ \.22\*grain/)
+  assert.match(shader, /float darkSupport = \.32\*\(1\.-smoothstep\(\.07,\.29,value\)\)/)
+  assert.match(shader, /float bodyCore = max\(uMaskPresent,darkSupport\) \* exp\(-155\.\*distanceToBand\*distanceToBand\)/)
+  assert.match(shader, /return power \* art\.a \* min\(\.82,bodyLight\)/)
 })
 
 
