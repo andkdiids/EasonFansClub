@@ -105,6 +105,7 @@ async function boot(browser: Awaited<ReturnType<typeof chromium.launch>>, width:
   waitForPrint?: boolean
   unclaimed?: boolean
   failOnce?: boolean
+  dark?: boolean
 } = {}) {
   const context = await browser.newContext({
     viewport: { width, height },
@@ -123,6 +124,7 @@ async function boot(browser: Awaited<ReturnType<typeof chromium.launch>>, width:
   await page.evaluate(`globalThis.process = { env: { NODE_ENV: 'production' } }`)
   await page.evaluate('Object.assign(globalThis, { __name: (target) => target })')
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+  if (options.dark) await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight' })
   await page.addStyleTag({ content: css })
   await page.evaluate(`(() => {
     const compiled = ${JSON.stringify(compiled)};
@@ -215,14 +217,14 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
 
 
     // Printer sessions run against controlled API responses; video captures the real browser.
-    for (const [theme, chance, expectedInk, label] of [
-      ['CLASSIC', .1, null, 'classic'],
-      ['CLINIC_MINIMAL', .1, null, 'simple-normal'],
-      ['CLINIC_MINIMAL', .75, 'light', 'simple-light'],
-      ['CLINIC_MINIMAL', .95, 'medium', 'simple-medium'],
+    for (const [theme, chance, expectedInk, label, width, height, dark] of [
+      ['CLASSIC', .1, null, 'classic', 1280, 850, false],
+      ['CLINIC_MINIMAL', .1, null, 'simple-normal', 360, 640, false],
+      ['CLINIC_MINIMAL', .75, 'light', 'simple-light', 1920, 900, true],
+      ['CLINIC_MINIMAL', .95, 'medium', 'simple-medium', 390, 844, true],
     ] as const) {
       const video = process.env.RX_RECORD_VIDEO === '1' && (label === 'classic' || label === 'simple-medium')
-      const { context, page } = await boot(browser, 1160, 850, css, compiled, { theme, videoDir: video ? outDir : undefined, chance, waitForPrint: false, unclaimed: true, failOnce: label === 'classic' })
+      const { context, page } = await boot(browser, width, height, css, compiled, { theme, dark, videoDir: video ? outDir : undefined, chance, waitForPrint: false, unclaimed: true, failOnce: label === 'classic' })
       const printer = page.locator('.rx-printer')
       try {
         const claim = page.getByRole('button', { name: '领取今日处方' })
