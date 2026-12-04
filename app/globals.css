@@ -10252,7 +10252,7 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
   overflow: clip;
 }
 .rx-printer-feed { position: relative; overflow: hidden; clip-path: inset(0 0 100%); }
-.rx-printer-sheet { position: relative; transform-origin: center top; }
+.rx-printer-sheet { position: relative; }
 .rx-printer[data-printer-phase="completed"] .rx-printer-bay { height: auto; overflow: visible; box-shadow: 0 9px 15px #17213238; }
 .rx-printer[data-printer-phase="completed"] .rx-printer-feed { clip-path: none; }
 .rx-printer-feed::after {
@@ -10295,9 +10295,12 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 @keyframes rx-printer-meter { from { transform: scaleY(.47); } to { transform: scaleY(1); } }
 @keyframes rx-printer-glow { 0%,100% { opacity: .59; } 9%,76% { opacity: 1; } }
 @keyframes rx-printer-light { 0%,100% { opacity: .57; } 9%,68% { opacity: 1; } }
+/* The bay is a fixed outlet, not a wipe over a still image. Start with the
+   entire canvas upstream: its bottom edge travels with the visible opening.
+   Reverse the same movement when the printer takes an existing sheet back. */
 @keyframes rx-printer-paper {
-  from { transform: perspective(700px) translateY(-7%) rotateX(-3deg); }
-  to { transform: perspective(700px) translateY(0) rotateX(0); }
+  from { transform: translateY(-100%); }
+  to { transform: translateY(0); }
 }
 @keyframes rx-printer-extend { from { height: 0; } to { height: var(--rx-sheet-height); } }
 @keyframes rx-printer-reveal { from { clip-path: inset(0 0 100%); } to { clip-path: inset(0); } }

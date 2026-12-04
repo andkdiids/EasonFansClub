@@ -97,6 +97,21 @@ async function readLayout(page: Page): Promise<Layout> {
   })
 }
 
+// The paper clips below a fixed slot, but the artwork itself must travel.
+async function assertFeedingBottomFirst(page: Page) {
+  const snapshot = await page.waitForFunction(() => {
+    const bay = document.querySelector('.rx-printer-bay')?.getBoundingClientRect()
+    const canvas = document.querySelector('.rx-printer-sheet canvas')?.getBoundingClientRect()
+    if (!bay || !canvas || bay.height <= 22 || bay.height >= canvas.height / 2) return null
+    return { artworkTop: canvas.top, artworkBottom: canvas.bottom, outlet: bay.top, paperEdge: bay.bottom, visible: bay.height }
+  })
+  const sample = await snapshot.jsonValue()
+  await snapshot.dispose()
+  assert.ok(sample.artworkTop < sample.outlet - sample.visible, '上半张仍在出纸口上方')
+  assert.ok(Math.abs(sample.artworkBottom - sample.paperEdge) < 2, '纸张真实底边与当前露出的边缘一起移动')
+  return sample
+}
+
 async function boot(browser: Awaited<ReturnType<typeof chromium.launch>>, width: number, height: number, css: string, compiled: string, options: {
   theme?: 'CLASSIC' | 'CLINIC_MINIMAL'
   chance?: number
@@ -262,6 +277,7 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
         assert.notEqual(animated.transform, 'none')
         assert.equal(animated.vinyl, 'rx-printer-spin')
         assert.equal(animated.meter, 'rx-printer-meter')
+        const firstFeed = await assertFeedingBottomFirst(page)
         if (label === 'classic') {
           await page.evaluate(() => {
             Object.defineProperty(document, 'hidden', { configurable: true, value: true })
@@ -278,6 +294,8 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
           })
         }
         await page.waitForSelector('[data-printer-phase="completed"]')
+        const finished = await feed.locator('canvas').boundingBox()
+        assert.ok(finished && Math.abs(finished.y - firstFeed.outlet) < 2, '出完后原处方纸顶边正好回到出纸口')
         assert.equal(await feed.evaluate((element) => getComputedStyle(element).clipPath), 'none')
         await page.waitForSelector('[data-prescription-shelf-item="2026-12-03"]')
         assert.equal(await page.locator('.rx-printer-vinyl').evaluate((element) => getComputedStyle(element).animationName), 'none')
@@ -294,8 +312,10 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
         } else assert.equal(await feed.locator('[data-printer-ink]').count(), 0)
         await page.getByRole('button', { name: '重新打印' }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); button.click() })
         await page.waitForSelector('[data-printer-phase="retracting"]')
+        await assertFeedingBottomFirst(page)
         await page.waitForSelector('[data-printer-phase="starting"]')
         await page.waitForSelector('[data-printer-phase="printing"]')
+        await assertFeedingBottomFirst(page)
         assert.equal(await printer.getAttribute('data-printer-run'), '2', '连续点击只打印一份')
         await page.waitForSelector('[data-printer-phase="completed"]')
         assert.equal(await page.evaluate(() => (window as unknown as { __prescriptionMock: { drawPosts: number } }).__prescriptionMock.drawPosts), label === 'classic' ? 2 : 1)
