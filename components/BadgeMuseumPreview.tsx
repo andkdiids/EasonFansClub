@@ -252,6 +252,8 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
       <div className={styles.scene} ref={scene}>
         <div className={styles.plate}>
           <div className={styles.engraving} aria-hidden="true" />
+          <div className={styles.cardTitle} aria-hidden="true">私家E院</div>
+          <div className={styles.cardCaption} aria-hidden="true"><strong>{name}</strong></div>
           <canvas ref={cardCanvas} className={styles.cardFoil} aria-hidden="true" hidden={!ready.card} />
           {!ready.card ? <div className={styles.cardFallback} aria-hidden="true" /> : null}
         </div>
