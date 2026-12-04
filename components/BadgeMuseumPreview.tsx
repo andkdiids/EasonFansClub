@@ -37,6 +37,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
   const drag = useRef<{ id: number; x:number; y:number; base:FoilPose } | null>(null)
   const inputUntil = useRef(0)
   const returningFromDrag = useRef(false)
+  const releasePose = useRef<{ at: number; card: FoilPose; badge: FoilPose } | null>(null)
   const sensorSeen = useRef(0)
   const origin = useRef<{ beta:number; gamma:number; orientation:number; base:FoilPose } | null>(null)
   const permission = useRef<'idle'|'pending'|'granted'|'denied'>('idle')
@@ -48,21 +49,30 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
 
   function redraw() {
     if (raf.current || document.hidden) return
-    raf.current = requestAnimationFrame(function tick() {
+    raf.current = requestAnimationFrame(function tick(now) {
       raf.current = 0
       if (document.hidden) return
       const pending = target.current
       const previous = pose.current
-      const rested = less.current || Math.hypot(pending.pitch-previous.pitch,pending.yaw-previous.yaw)<.1
-      const current = rested ? pending : {pitch:previous.pitch+(pending.pitch-previous.pitch)*.29,yaw:previous.yaw+(pending.yaw-previous.yaw)*.29}
+      const release = releasePose.current
+      const elapsed = Math.max(0, now-(release?.at ?? now))
+      // Time-based easing keeps release motion consistent across 60/120 Hz displays.
+      const cardReturnMs=860, badgeReturnMs=980
+      const remaining=(ms:number)=>Math.max(0,1-elapsed/ms)**2
+      const rested = less.current || (release ? elapsed>=cardReturnMs : Math.hypot(pending.pitch-previous.pitch,pending.yaw-previous.yaw)<.1)
+      const current = rested ? pending
+        : release ? {pitch:release.card.pitch*remaining(cardReturnMs),yaw:release.card.yaw*remaining(cardReturnMs)}
+        : {pitch:previous.pitch+(pending.pitch-previous.pitch)*.29,yaw:previous.yaw+(pending.yaw-previous.yaw)*.29}
       pose.current = current
       const {pitch,yaw}=current
       // The thin relief follows the same gesture with its own damped orientation.
       // Keeping the small relative turn separate makes it read as an object, not a printed decal.
       const priorBadge=badgePose.current
       const goal=less.current ? current : {pitch:pending.pitch*.81,yaw:pending.yaw*.84}
-      const badgeRested=less.current || Math.hypot(goal.pitch-priorBadge.pitch,goal.yaw-priorBadge.yaw)<.12
-      badgePose.current=badgeRested ? goal : {pitch:priorBadge.pitch+(goal.pitch-priorBadge.pitch)*.17,yaw:priorBadge.yaw+(goal.yaw-priorBadge.yaw)*.17}
+      const badgeRested=less.current || (release ? elapsed>=badgeReturnMs : Math.hypot(goal.pitch-priorBadge.pitch,goal.yaw-priorBadge.yaw)<.12)
+      badgePose.current=badgeRested ? goal
+        : release ? {pitch:release.badge.pitch*remaining(badgeReturnMs),yaw:release.badge.yaw*remaining(badgeReturnMs)}
+        : {pitch:priorBadge.pitch+(goal.pitch-priorBadge.pitch)*.17,yaw:priorBadge.yaw+(goal.yaw-priorBadge.yaw)*.17}
       const artWidth=art.current?.clientWidth ?? 0, artHeight=art.current?.clientHeight ?? 0
       const relative={pitch:clamp(badgePose.current.pitch-pitch,11),yaw:clamp(badgePose.current.yaw-yaw,13)}
       const relief=fitMuseumBadgeRelief(relative,artWidth,artHeight,stage.current?.clientWidth ?? 0)
@@ -90,6 +100,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
       if (artWidth) badge.current?.render(lightPose,artWidth,artHeight,current)
       if (!rested || !badgeRested) raf.current=requestAnimationFrame(tick)
       else returningFromDrag.current=false
+      if(rested && badgeRested)releasePose.current=null
     })
   }
   const draw = useRef(redraw)
@@ -209,8 +220,11 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
     origin.current=null
     // Release the manual pose, then let the next sensor sample establish a new baseline.
     target.current=center
+    const now=performance.now()
+    const hasTilt=Math.hypot(pose.current.pitch,pose.current.yaw,badgePose.current.pitch,badgePose.current.yaw)>.1
+    releasePose.current=hasTilt && !less.current ? {at:now,card:pose.current,badge:badgePose.current} : null
     returningFromDrag.current=true
-    inputUntil.current=performance.now()+420
+    inputUntil.current=now+420
     redraw()
   }
   return <figure className={styles.preview}>
@@ -221,6 +235,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
         if(!event.isPrimary||event.button!==0)return
         event.currentTarget.setPointerCapture(event.pointerId)
         returningFromDrag.current=false
+        releasePose.current=null
         drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,base:{...pose.current}}
       }}
       onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
@@ -229,6 +244,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
         if(!key)return
         event.preventDefault()
         returningFromDrag.current=false
+        releasePose.current=null
         origin.current=null;inputUntil.current=performance.now()+550
         target.current={pitch:clamp(target.current.pitch+key[0],46),yaw:clamp(target.current.yaw+key[1],62)}
         redraw()
