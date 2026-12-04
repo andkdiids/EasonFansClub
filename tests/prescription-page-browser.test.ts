@@ -107,6 +107,7 @@ async function assertFeedingBottomFirst(page: Page) {
   })
   const sample = await snapshot.jsonValue()
   await snapshot.dispose()
+  assert.ok(sample, '等待中的出纸几何必须有采样值')
   assert.ok(sample.artworkTop < sample.outlet - sample.visible, '上半张仍在出纸口上方')
   assert.ok(Math.abs(sample.artworkBottom - sample.paperEdge) < 2, '纸张真实底边与当前露出的边缘一起移动')
   return sample
