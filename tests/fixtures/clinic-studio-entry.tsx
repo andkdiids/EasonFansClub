@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { createRoot } from 'react-dom/client'
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime'
 import { ClinicHomeClient } from '@/components/clinic/ClinicHomeClient'
@@ -25,6 +26,6 @@ export function mount(target: HTMLElement, screen: keyof Fixture | 'new', props:
         screen === 'new' ? <ClinicComposer isAuthenticated /> :
           <main className="clinic-page-shell clinic-me-page"><ClinicPersonalCenter {...props.personal} /></main>
   }{
-    screen === 'detail' && props.detail.isAuthenticated ? <><div className="friend-dock" aria-label="合成活跃症入口"><div className="friend-dock-actions"><button className="friend-dock-toggle">活跃症</button><button className="friend-dock-collapse" type="button">›</button></div></div><nav className="mobile-bottom-nav app-mobile-nav" data-mobile-main-nav="true" aria-label="合成手机导航"><a href="/clinic">门诊部</a></nav></> : null
+    screen === 'detail' && props.detail.isAuthenticated ? <><div className="friend-dock" aria-label="合成活跃症入口"><div className="friend-dock-actions"><button className="friend-dock-toggle">活跃症</button><button className="friend-dock-collapse" type="button">›</button></div></div><nav className="mobile-bottom-nav app-mobile-nav" data-mobile-main-nav="true" aria-label="合成手机导航"><Link href="/clinic">门诊部</Link></nav></> : null
   }</div></AppRouterContext.Provider>)
 }
