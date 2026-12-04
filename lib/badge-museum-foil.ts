@@ -1,7 +1,7 @@
 // Gallery-only foil overlay. The card ornament and untouched badge art are separate layers.
 export type FoilPose = { pitch: number; yaw: number }
 export type FoilStyle = { strength: number; roughness: number; bloomThreshold: number; bloomStrength: number; bloomRadius: number }
-export const museumFoilDefaults: FoilStyle = { strength: 1.40, roughness: .38, bloomThreshold: .41, bloomStrength: .69, bloomRadius: 5.6 }
+export const museumFoilDefaults: FoilStyle = { strength: 2.55, roughness: .56, bloomThreshold: .31, bloomStrength: .92, bloomRadius: 8.2 }
 
 const vertexSource = `
 attribute vec2 aPosition;
@@ -59,13 +59,13 @@ float highlight(vec2 uv) {
   vec3 key = normalize(vec3(.49,.56,1.18)-surface);
   vec2 grain = vec2(sin(uv.y*31.4 + uv.x*8.3),cos(uv.x*27.5 - uv.y*11.));
   vec3 n = rotated(normalize(vec3(.07*grain + p*.14,1.)),uPitchYaw);
-  float exponent = mix(61.,16.,uRoughness);
+  float exponent = mix(52.,12.,uRoughness);
   float mainLight = pow(max(0.,dot(n,normalize(key+view))), exponent);
   vec3 fill = normalize(vec3(-.82,-.38,.96)-surface);
-  float secondLight = pow(max(0.,dot(n,normalize(fill+view))), exponent+7.) * .75;
+  float secondLight = pow(max(0.,dot(n,normalize(fill+view))), exponent+5.) * .83;
   float tilt = length(uPitchYaw);
   float reflectance = 1. + .11*pow(1.-abs(dot(n,view)),2.);
-  return clamp(intensity*max(mainLight,secondLight)*smoothstep(.025,.27,tilt)*reflectance*uStrength,0.,.96);
+  return clamp(intensity*max(mainLight,secondLight)*smoothstep(.033,.24,tilt)*reflectance*uStrength,0.,1.);
 }
 
 float glowAt(vec2 uv) {
@@ -74,15 +74,23 @@ float glowAt(vec2 uv) {
 void main() {
   vec2 uv = vPosition;
   float h = highlight(uv);
-  // Small angle-linked bloom from only the bright portions of the masked artwork.
+  // A high-energy warm core, a short optical glow and thin diagonally spread glints.
+  // All samples start on a lit stencil, so there is no full-plane or timed flash.
+  vec2 core = uPixel*1.55;
+  float hot = max(h,max(max(highlight(uv+vec2(core.x,0.)),highlight(uv-vec2(core.x,0.))),
+                        max(highlight(uv+vec2(0.,core.y)),highlight(uv-vec2(0.,core.y))))) * .94;
   vec2 b = uPixel * uBloomRadius;
-  float bloom = (glowAt(uv)*2. + glowAt(uv+vec2(b.x,0.)) + glowAt(uv-vec2(b.x,0.))
-    + glowAt(uv+vec2(0.,b.y)) + glowAt(uv-vec2(0.,b.y))
-    + .6*(glowAt(uv+b)+glowAt(uv-b)+glowAt(uv+vec2(b.x,-b.y))+glowAt(uv+vec2(-b.x,b.y)))) / 8.4;
-  vec2 ray = uPixel * (uBloomRadius*2.1);
-  float flare = (glowAt(uv+vec2(ray.x,0.)) + glowAt(uv-vec2(ray.x,0.)) + glowAt(uv+vec2(0.,ray.y)) + glowAt(uv-vec2(0.,ray.y))) * .055;
-  float alpha = clamp(max(h*.99, bloom*uBloomStrength + flare),0.,.98);
-  vec3 gold = mix(vec3(.985,.76,.38),vec3(1.,.99,.925),smoothstep(.22,.78,max(h,bloom)));
+  float gx = max(glowAt(uv+vec2(b.x,0.)),glowAt(uv-vec2(b.x,0.)));
+  float gy = max(glowAt(uv+vec2(0.,b.y)),glowAt(uv-vec2(0.,b.y)));
+  float d1 = max(glowAt(uv+b*.65),glowAt(uv-b*.65));
+  float d2 = max(glowAt(uv+vec2(b.x,-b.y)*.65),glowAt(uv+vec2(-b.x,b.y)*.65));
+  float bloom = (glowAt(uv)*.45 + (gx+gy)*.26 + (d1+d2)*.22) * uBloomStrength;
+  vec2 ray = b * 1.70;
+  float flare = max(max(glowAt(uv+vec2(ray.x,0.)),glowAt(uv-vec2(ray.x,0.))),
+                    max(glowAt(uv+vec2(0.,ray.y)),glowAt(uv-vec2(0.,ray.y)))) * .16;
+  float lit = max(h,hot);
+  float alpha = clamp(max(lit,bloom+flare*.8) + min(.13,bloom*.17),0.,.995);
+  vec3 gold = mix(vec3(1.,.66,.18),vec3(1.,.988,.94),smoothstep(.24,.76,lit));
   gl_FragColor = vec4(gold * alpha, alpha);
 }`
 

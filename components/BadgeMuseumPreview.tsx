@@ -31,6 +31,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
   const badge = useRef<Driver | null>(null)
   const target = useRef<FoilPose>(center)
   const pose = useRef<FoilPose>(center)
+  const badgePose = useRef<FoilPose>(center)
   const raf = useRef(0)
   const less = useRef(false)
   const drag = useRef<{ id: number; x:number; y:number; base:FoilPose } | null>(null)
@@ -55,17 +56,29 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
       const current = rested ? pending : {pitch:previous.pitch+(pending.pitch-previous.pitch)*.29,yaw:previous.yaw+(pending.yaw-previous.yaw)*.29}
       pose.current = current
       const {pitch,yaw}=current
+      // The thin relief follows the same gesture with its own damped orientation.
+      // Keeping the small relative turn separate makes it read as an object, not a printed decal.
+      const priorBadge=badgePose.current
+      const goal=less.current ? current : {pitch:pending.pitch*.81,yaw:pending.yaw*.84}
+      const badgeRested=less.current || Math.hypot(goal.pitch-priorBadge.pitch,goal.yaw-priorBadge.yaw)<.12
+      badgePose.current=badgeRested ? goal : {pitch:priorBadge.pitch+(goal.pitch-priorBadge.pitch)*.17,yaw:priorBadge.yaw+(goal.yaw-priorBadge.yaw)*.17}
+      const localPitch=clamp(badgePose.current.pitch-pitch,11), localYaw=clamp(badgePose.current.yaw-yaw,13)
+      const lightPose={pitch:pitch+localPitch,yaw:yaw+localYaw}
+      if (art.current) {
+        art.current.style.setProperty("--badge-pitch", String(localPitch)+"deg")
+        art.current.style.setProperty("--badge-yaw", String(localYaw)+"deg")
+      }
       if (scene.current) {
         scene.current.style.transform=`rotateY(${yaw}deg) rotateX(${pitch}deg)`
-        scene.current.style.setProperty('--shadow-x',`${7-yaw*.26}px`)
-        scene.current.style.setProperty('--shadow-y',`${11+pitch*.26}px`)
+        scene.current.style.setProperty('--shadow-x',`${2-yaw*.085}px`)
+        scene.current.style.setProperty('--shadow-y',`${3+pitch*.09}px`)
         scene.current.style.setProperty('--fallback-x',`${50+yaw*1.28}%`)
         scene.current.style.setProperty('--fallback-y',`${50-pitch*1.24}%`)
         scene.current.style.setProperty('--fallback-opacity',String(Math.min(.39,Math.hypot(pitch,yaw)/115)))
       }
       if (stage.current?.clientWidth) card.current?.render(current,stage.current.clientWidth,stage.current.clientHeight)
-      if (art.current?.clientWidth) badge.current?.render(current,art.current.clientWidth,art.current.clientHeight)
-      if (!rested) raf.current=requestAnimationFrame(tick)
+      if (art.current?.clientWidth) badge.current?.render(lightPose,art.current.clientWidth,art.current.clientHeight)
+      if (!rested || !badgeRested) raf.current=requestAnimationFrame(tick)
     })
   }
   const draw = useRef(redraw)
@@ -207,7 +220,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
         <div className={styles.plate}>
           <div className={styles.engraving} aria-hidden="true" />
           <div className={styles.cardTitle}>私家E院</div>
-          <div className={styles.cardCaption}><strong>{name}</strong><span>展览馆藏品</span></div>
+          <div className={styles.cardCaption}><strong>{name}</strong></div>
           <canvas ref={cardCanvas} className={styles.cardFoil} aria-hidden="true" hidden={!ready.card} />
           {!ready.card ? <div className={styles.cardFallback} aria-hidden="true" /> : null}
         </div>
@@ -221,6 +234,5 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
         </div>
       </div>
     </div>
-    <figcaption className={styles.hint}>拖动卡片，或倾斜手机看光泽</figcaption>
   </figure>
 }

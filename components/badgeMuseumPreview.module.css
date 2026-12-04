@@ -1,4 +1,4 @@
-.preview{min-width:0;display:grid;justify-items:center;gap:10px;width:100%;margin:0 auto;color:var(--foreground)}
+.preview{min-width:0;display:grid;justify-items:center;gap:0;padding-block:10px;width:100%;margin:0 auto;color:var(--foreground)}
 .stage{width:min(100%,322px,40vh);width:min(100%,322px,40svh);aspect-ratio:5/7;position:relative;perspective:670px;touch-action:none;cursor:grab;user-select:none;outline-offset:5px}
 .stage:active{cursor:grabbing}.stage:focus-visible{outline:2px solid var(--primary);border-radius:16px}
 .scene{position:relative;width:100%;height:100%;transform-style:preserve-3d;backface-visibility:hidden}
@@ -11,15 +11,12 @@
 .cardTitle,.cardCaption{position:absolute;right:9%;left:9%;display:grid;justify-items:center;text-align:center;overflow-wrap:anywhere;pointer-events:none}
 .cardTitle{top:10%;font-size:clamp(15px,4vw,23px);line-height:1.15;font-weight:850;letter-spacing:.085em}
 .cardCaption{top:83%;bottom:6%;align-content:center}.cardCaption strong{font-size:clamp(13px,4vw,19px);line-height:1.15;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.cardCaption span{margin-top:4px;color:#decba4;font-size:clamp(9px,2.7vw,11px);letter-spacing:.14em}
 .artArea,.shadow{position:absolute;left:9%;top:16.8%;width:82%;aspect-ratio:1;pointer-events:none}
-.artArea{transform:translateZ(clamp(36px,9vw,55px))}
+.artArea{transform:translateZ(clamp(8px,2.6vw,14px)) rotateY(var(--badge-yaw,0deg)) rotateX(var(--badge-pitch,0deg))}
 .art{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain}
-.shadow{box-sizing:border-box;padding:3.28%;object-fit:contain;transform:translate3d(var(--shadow-x,7px),var(--shadow-y,11px),2px);filter:brightness(0) blur(9px);opacity:.62}
+.shadow{box-sizing:border-box;padding:3.28%;object-fit:contain;transform:translate3d(var(--shadow-x,2px),var(--shadow-y,3px),2px);filter:brightness(0) blur(4px);opacity:.28}
 .unavailable{position:absolute;inset:0;display:grid;place-items:center;color:var(--foreground-muted);font-size:.85rem}
-.hint{margin:0;font-size:.75rem;line-height:1.3;color:var(--foreground-muted);text-align:center}
 :root[data-theme='light'] .plate{background:linear-gradient(145deg,#f4ecdc,#dfcfad 57%,#c8b38c);color:#39271b;box-shadow:0 9px 26px #503b292e}
 :root[data-theme='light'] .engraving{background:#876539;opacity:.57}
-:root[data-theme='light'] .cardCaption span{color:#5f4937}
-:root[data-theme='light'] .shadow{opacity:.35}
+:root[data-theme='light'] .shadow{opacity:.18}
 @media(max-width:520px){.stage{width:min(100%,278px,41vh);width:min(100%,278px,41svh)}}
