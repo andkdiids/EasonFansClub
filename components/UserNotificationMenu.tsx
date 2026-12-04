@@ -62,7 +62,7 @@ export function UserNotificationMenu({
   return <details data-user-menu className="relative z-[var(--layer-popover)] shrink-0">
     <summary className="site-user-menu-trigger flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-sm border border-sky-100 bg-white px-1.5 py-1 pr-3">
       <span className="relative">
-        <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-brand-950 text-sm font-black text-white">
+        <span className="grid h-9 w-9 place-items-center rounded-full bg-brand-950 text-sm font-black text-white">
           <SafeAvatar src={avatarUrl} name={displayName} uid={uid} />
         </span>
         {summaryAvailable && summary.total > 0 ? <span className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full border-2 border-sky-50 bg-red-500" /> : null}

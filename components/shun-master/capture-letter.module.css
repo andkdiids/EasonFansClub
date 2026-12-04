@@ -1,3 +1,4 @@
+.personAvatar{width:40px;height:40px}
 /* Reading view for a capture counter note.
  *
  * Same paper palette as the anonymous letter: the global midnight theme
@@ -57,7 +58,7 @@
   color: #1b1a17;
 }
 
-.person img {
+.personAvatar {
   width: 40px;
   height: 40px;
   border-radius: 50%;

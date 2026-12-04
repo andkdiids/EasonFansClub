@@ -1,5 +1,7 @@
 'use client'
 
+import { SafeAvatar } from '@/components/SafeAvatar'
+
 import Link from 'next/link'
 import { publicImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
@@ -38,10 +40,7 @@ export function CaptureLetter({ letter, busy, error, onInvestigate, onClose }: {
       <p className={styles.eyebrow}>抓获你的这位 EF 留言了</p>
       <h2 id="capture-letter-title">{letter.person?.nickname || '一位 EF'}</h2>
       <div className={styles.person}>
-        {avatar
-          // eslint-disable-next-line @next/next/no-img-element
-          ? <img src={avatar} alt="" width={40} height={40} />
-          : <span className={styles.avatarFallback} aria-hidden="true">E</span>}
+        <SafeAvatar src={avatar} name={letter.person?.nickname || "EF"} uid={letter.person?.uid} className={styles.personAvatar} />
         {letter.person
           ? <Link href={`/user/${formatUid(letter.person.uid)}`}>{letter.person.nickname}</Link>
           : <span>这位 EF 暂时无法展示</span>}

@@ -178,7 +178,7 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
           return (
             <article key={item.id} className="border border-sky-100 bg-sky-50/60 p-4">
               <div className="flex gap-3">
-                <a href={`/user/${formatUid(item.actor.uid)}`} className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full bg-white">
+                <a href={`/user/${formatUid(item.actor.uid)}`} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white">
                   <SafeAvatar src={avatar} name={name} uid={item.actor.uid} className="h-full w-full" />
                 </a>
                 <div className="min-w-0 flex-1">

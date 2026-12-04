@@ -1,5 +1,7 @@
 'use client'
 
+import { SafeAvatar } from '@/components/SafeAvatar'
+
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { publicImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
@@ -42,7 +44,7 @@ export type GiftDelivery = {
   id: string
   name: string
   rewardName?: string | null
-  receiver: { nickname: string; avatarUrl: string | null } | null
+  receiver: { uid?: number; nickname: string; avatarUrl: string | null } | null
 }
 
 export type ShunItem = {
@@ -364,10 +366,7 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
           return <li key={friend.id}>
             <button type="button" aria-pressed={active} className={active ? styles.friendActive : undefined}
               disabled={busy} onClick={() => setFriendSelected(friend.id)}>
-              {avatar
-                // eslint-disable-next-line @next/next/no-img-element
-                ? <img src={avatar} alt="" width={36} height={36} />
-                : <span className={styles.friendAvatar} aria-hidden="true">EF</span>}
+              <SafeAvatar src={avatar} name={friend.displayName || friend.nickname} uid={friend.uid} className={styles.friendAvatar} />
               <span className={styles.friendMeta}>
                 <strong>{friend.displayName || friend.nickname}</strong>
                 <small>UID {formatUid(friend.uid)}{friend.remark ? ` · ${friend.remark}` : ''}</small>
@@ -432,10 +431,7 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
         </section> : delivery ? <section className={styles.giftDelivery} role="status">
           <h3>礼物已送达！</h3>
           <p className={styles.giftReceiver}>
-            {receiverAvatar && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={receiverAvatar} alt="" width={32} height={32} />
-            )}
+            <SafeAvatar src={receiverAvatar} name={delivery.receiver?.nickname || "EF"} uid={delivery.receiver?.uid} className={styles.giftAvatar} />
             <span>{delivery.receiver?.nickname ?? 'EF'}</span>
           </p>
           <div className={styles.giftPair}>

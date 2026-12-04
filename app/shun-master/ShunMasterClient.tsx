@@ -1,5 +1,7 @@
 'use client'
 
+import { SafeAvatar } from '@/components/SafeAvatar'
+
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { comboEffectLines, SHUN_ATTACK_CODES } from '@/lib/shun-combo'
@@ -62,10 +64,7 @@ async function api<T>(path: string, body?: object, method?: 'POST'): Promise<T> 
 
 function PersonLabel({ person, link = false }: { person: Person | null; link?: boolean }) {
   const avatar = publicImageUrl(person?.avatarUrl)
-  const content = <>{avatar && (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={avatar} alt="" width={28} height={28} />
-  )}<span>{person?.nickname || '神秘 EF'}</span></>
+  const content = <>{person && <SafeAvatar src={avatar} name={person.nickname} uid={person.uid} className={styles.personAvatar} />}<span>{person?.nickname || '神秘 EF'}</span></>
   return person && link
     ? <Link className={styles.person} href={`/user/${formatUid(person.uid)}`}>{content}</Link>
     : <span className={styles.person}>{content}</span>
@@ -1328,10 +1327,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
               return <li key={friend.id}>
                 <button type="button" aria-pressed={active} className={active ? styles.friendActive : undefined}
                   onClick={() => setFriendSelected(friend.id)}>
-                  {avatar
-                    // eslint-disable-next-line @next/next/no-img-element
-                    ? <img src={avatar} alt="" width={36} height={36} />
-                    : <span className={styles.friendAvatar} aria-hidden="true">EF</span>}
+                  <SafeAvatar src={avatar} name={friend.displayName} uid={friend.uid} className={styles.friendAvatar} />
                   <span className={styles.friendMeta}>
                     <strong>{friend.displayName}</strong>
                     <small>UID {formatUid(friend.uid)}{friend.remark ? ` · ${friend.remark}` : ''}</small>

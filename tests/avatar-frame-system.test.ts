@@ -231,3 +231,12 @@ test('收藏馆入口与后台入口已注册，权限独立于外观配置', ()
   assert.match(navigation, /href: '\/admin\/avatar-frames'/)
   assert.match(profile, /href="\/profile\/avatar-frames">我的头像框/)
 })
+
+// The mobile post top bar has a separate server-provided author slot, not the desktop identity.
+test('mobile post author slot uses the same SafeAvatar and keeps decorations outside the circular avatar',()=>{
+ const post=read('app/posts/[postId]/page.tsx')
+ assert.match(post,/const authorAvatarNode = <SafeAvatar/)
+ assert.match(post,/uid=\{isArchivedAuthor\?undefined:post.User.uid\}/)
+ assert.match(post,/showFrame=\{!isArchivedAuthor\}/)
+ assert.match(read('app/globals.css'),/\.post-detail-author-avatar:has\(>\.avatar-frame-host\)\{overflow:visible/)
+})

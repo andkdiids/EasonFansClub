@@ -1,5 +1,7 @@
 'use client'
 
+import { SafeAvatar } from '@/components/SafeAvatar'
+
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { publicImageUrl } from '@/lib/images'
@@ -137,10 +139,7 @@ export function AnonymousLetter({ letter, busy, error, instant = false, onInvest
           </p>
           {sender
             ? <Link className={styles.verdictPerson} href={`/user/${formatUid(sender.uid)}`}>
-              {avatar && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={avatar} alt="" width={34} height={34} />
-              )}
+              <SafeAvatar src={avatar} name={sender.nickname} uid={sender.uid} className={styles.personAvatar} />
               <span>{sender.nickname}</span>
             </Link>
             : <p className={styles.verdictPerson}>对方账号已不可展示</p>}

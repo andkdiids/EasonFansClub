@@ -1,3 +1,4 @@
+import { SafeAvatar } from '@/components/SafeAvatar'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Prisma } from '@prisma/client'
@@ -1304,9 +1305,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   // The author moved to the top bar; level is intentionally not rendered there.
   const authorProfileHref = isArchivedAuthor ? null : `/user/${formatUid(post.User.uid)}`
   const authorBadges = equippedBadgeMap.get(post.User.id) || []
-  const authorAvatarNode = authorAvatar
-    ? <img src={authorAvatar} alt={authorName} className="post-detail-author-avatar-image" />
-    : <span aria-hidden="true">{isArchivedAuthor ? 'E' : (authorName || formatUid(post.User.uid)).slice(0, 1)}</span>
+  const authorAvatarNode = <SafeAvatar src={authorAvatar} name={authorName} uid={isArchivedAuthor?undefined:post.User.uid} className="post-detail-author-avatar-image h-full w-full" showFrame={!isArchivedAuthor} />
   const authorIdentity = (
     <>
       {authorProfileHref ? (
