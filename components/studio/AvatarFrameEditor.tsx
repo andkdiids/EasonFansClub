@@ -47,7 +47,7 @@ export function AvatarFrameEditor({ avatarUrl,viewerUid,projectId }: { avatarUrl
   }
   async function download(){try{const blob=await makePng(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`avatar-frame-${exportSize}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('已下载透明PNG，头像及辅助线不会被导出。')}catch(e){setMessage(e instanceof Error?e.message:'导出失败')}}
   const point=(e:React.PointerEvent<HTMLCanvasElement>)=>{const r=e.currentTarget.getBoundingClientRect();return {x:(e.clientX-r.left)*1024/r.width,y:(e.clientY-r.top)*1024/r.height}}
-  return <main className="site-page-main flat-page mx-auto max-w-6xl space-y-4 p-4 pt-20 md:pt-4">
+  return <main className="site-page-main flat-page mx-auto max-w-6xl space-y-4 p-4 pt-20 md:pt-4 [&_button]:min-h-11 [&_button]:rounded-lg [&_button]:border [&_button]:border-current/20 [&_button]:bg-white [&_button]:px-3 [&_button]:py-2 [&_button]:text-sm dark:[&_button]:bg-slate-900 [&_input]:max-w-full [&_input:not([type=checkbox])]:min-h-11 [&_select]:min-h-11 [&_select]:max-w-full [&_textarea]:max-w-full [&_textarea]:rounded-lg">
     <h1 className="text-2xl font-bold">头像框制作</h1><p>1024×1024透明画布 · 拖动选中图层，双指缩放。辅助头像区域与V1统一定位。</p>
     <fieldset disabled={cloudDraft.busy||!cloudDraft.ready} className="contents"><div className="flex flex-wrap gap-3">
       <label>制作模式 <select value={doc.mode} onChange={e=>{change({...doc,mode:e.target.value as FrameDocument['mode']});setMessage('模式切换会改变适配与裁剪效果；原素材、位置、挂件均保留，可撤销。')}}><option value="FREE_PNG">自由PNG</option><option value="AUTO_CROP">自动裁剪</option></select></label>
