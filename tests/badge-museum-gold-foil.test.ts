@@ -61,6 +61,7 @@ test('the four checked-in foil masks are independent grayscale overlays with unp
 test('the collection card preview never becomes the global badge image or changes museum API rules', () => {
   const hall = readFileSync('components/BadgeExhibitionHall.tsx', 'utf8')
   const badgeImage = readFileSync('components/UserDisplayName.tsx', 'utf8')
+  assert.match(hall, /grayscale=\{!obtained \|\| badge\.isGrayed\}/)
   assert.match(hall, /museumPreview=\{selected\.status !== 'HIDDEN' && !selected\.isGrayed && selected\.imageUrl/)
   assert.doesNotMatch(badgeImage, /BadgeMuseumPreview|createMuseumFoil/)
   const shader = readFileSync('lib/badge-museum-foil.ts', 'utf8')
@@ -83,7 +84,9 @@ test('the raised artwork and plate each render their own foil and the preview ne
   const styles = readFileSync('components/badgeMuseumPreview.module.css', 'utf8')
   assert.match(source, /<canvas ref=\{cardCanvas\}/)
   assert.match(source, /<canvas ref=\{artCanvas\}/)
-  assert.match(source, /className=\{styles\.cardTitle\}>私家E院<\/div>/)
+  assert.doesNotMatch(source, /styles\.card(?:Title|Caption)|>私家E院</)
+  assert.match(source, /<img src=\{imageUrl\} alt=\{name\}/)
+  assert.doesNotMatch(styles, /\.cardTitle|\.cardCaption/)
   assert.doesNotMatch(source, /<button|恢复正面|查看原图|>勋章展览馆<|展览馆藏品|<figcaption/)
   assert.match(styles, /\.artArea\{transform:translateZ\(/)
   assert.match(styles, /\.scene\{[^}]*transform-style:preserve-3d/)
