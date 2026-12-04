@@ -4,7 +4,7 @@
   --journal-muted: #526172; --journal-rule: #e0d7c5; --journal-gold: #735526;
   --journal-wash: #f1e8d6; --journal-blue: #224c69; --journal-inverse: #fffbef;
   --journal-success: #275d48; --journal-error: #a03036;
-  width: min(100%, 1150px); margin-inline: auto; min-width: 0; color: var(--journal-ink);
+  width: min(100%, 1060px); margin-inline: auto; min-width: 0; color: var(--journal-ink);
 }
 :root[data-theme="midnight"] .registration-journal, :root.dark .registration-journal {
   --journal-paper: #172234; --journal-panel: #131d2c; --journal-ink: #e9eef5;
@@ -12,9 +12,9 @@
   --journal-wash: #293549; --journal-blue: #c7daeb; --journal-inverse: #172b40;
   --journal-success: #a8d7bc; --journal-error: #ffb0b6;
 }
-.registration-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+.registration-layout { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; align-items: start; }
 .registration-sheet,.registration-side-card { min-width: 0; background: var(--journal-panel); border: 1px solid var(--journal-rule); border-radius: 6px; }
-.registration-mast { min-height: 121px; display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; position: relative; isolation: isolate; padding: 17px 20px 14px; border-bottom: 1px solid var(--journal-rule); overflow: hidden; background: var(--journal-paper); border-radius: 6px 6px 0 0; }
+.registration-mast { min-height: 100px; display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; position: relative; isolation: isolate; padding: 13px 17px 11px; margin-bottom: 13px; border: 1px solid var(--journal-rule); overflow: hidden; background: var(--journal-paper); border-radius: 6px; }
 .registration-mast::after { content: ''; position: absolute; pointer-events: none; z-index: -1; right: -10px; bottom: 10px; width: min(48%, 280px); height: 45px; opacity: .75; background: repeating-linear-gradient(to bottom, transparent 0 8px,var(--journal-rule) 8px 9px); transform: rotate(-8deg); }
 .registration-eyebrow { margin: 0; font-size: 10px; line-height: 1.45; font-weight: 800; letter-spacing: .13em; color: var(--journal-gold); }
 .registration-eyebrow > span:first-child { font-size: 12px; margin-right: 2px; }
@@ -25,7 +25,7 @@
 .registration-date time span { display: block; margin-top: 2px; font-size: 11px; color: var(--journal-muted); }
 .registration-day-state { display: inline-block; margin-top: 10px; border: 1px solid var(--journal-rule); border-radius: 2px; background: var(--journal-panel); padding: 3px 6px; color: var(--journal-gold); font-size: 10px; }
 .registration-day-state[data-issued="true"] { color: var(--journal-success); }
-.registration-entry { padding: 15px 20px 18px; }
+.registration-entry { padding: 13px 14px; }
 .registration-form { display: grid; gap: 13px; }
 .registration-form-title { display: flex; align-items: baseline; gap: 9px; font-size: 15px; font-weight: 820; margin: 0 0 7px; color: var(--journal-ink); }
 .registration-form-title small,.registration-note-meta small { font-size: 11px; font-weight: 600; color: var(--journal-muted); }
@@ -85,8 +85,18 @@
 .registration-stat-grid dt,.registration-public-stats,.registration-level { font-size: 11px; color: var(--journal-muted); }
 .registration-public-stats,.registration-level { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 7px 0 0; }
 .registration-level { font-weight: 700; color: var(--journal-blue); }
-.registration-extras { margin-top: 14px; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
-.registration-calendar .checkin-page-actions { margin-top: 8px; }
+.registration-extras { margin-top: 10px; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+.registration-extras > [aria-labelledby="today-registration-fee-title"] { margin-top: 0; }
+.registration-calendar { padding: 0 11px 9px; }
+.registration-calendar-toggle { display: flex; align-items: center; gap: 8px; min-height: 50px; width: 100%; padding: 5px 2px; text-align: left; color: var(--journal-ink); }
+.registration-calendar-toggle > svg { flex: none; width: 19px; height: 19px; color: var(--journal-gold); }
+.registration-calendar-toggle small { margin-left: auto; color: var(--journal-muted); font-weight: 650; }
+.registration-calendar-toggle > .registration-calendar-chevron { width: 15px; height: 15px; transition: transform .18s; }
+.registration-calendar-toggle[aria-expanded="true"] > .registration-calendar-chevron { transform: rotate(180deg); }
+.registration-calendar-toggle:focus-visible { outline: 2px solid var(--journal-blue); outline-offset: 2px; }
+.registration-calendar-body { border-top: 1px solid var(--journal-rule); }
+.registration-calendar-body[hidden] { display: none; }
+.registration-calendar .checkin-page-actions { margin-top: 3px; }
 .registration-history-inline .checkin-history-dialog { display: block; width: 100%; height: auto; max-height: none; overflow: visible; border: 0; padding: 0; border-radius: 0; box-shadow: none; background: transparent; }
 .registration-history-inline .checkin-history-dialog-header { min-height: 0; margin-top: 3px; padding: 0; background: transparent; }
 .registration-history-inline .checkin-history-month-title { min-height: 36px; font-size: 13px; }
@@ -127,5 +137,5 @@
   .registration-history-inline .checkin-history-day-cell { min-height: 39px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .registration-mood-choice,.registration-mood-choice svg,.registration-primary,.registration-stamp { animation: none !important; transition: none !important; }
+  .registration-mood-choice,.registration-mood-choice svg,.registration-primary,.registration-stamp,.registration-calendar-chevron { animation: none !important; transition: none !important; }
 }

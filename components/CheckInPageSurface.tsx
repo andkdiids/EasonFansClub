@@ -101,6 +101,7 @@ export function CheckInPageSurface({
   const [todayCount, setTodayCount] = useState(initialTodayCount)
   const [totalCheckIns, setTotalCheckIns] = useState(initialTotalCheckIns)
   const [dateKey, setDateKey] = useState(todayValue)
+  const [calendarOpen, setCalendarOpen] = useState(false)
   const [newDateKeys, setNewDateKeys] = useState<string[]>([])
   const [prescriptionSnapshot, setPrescriptionSnapshot] = useState<{ date: string; status: RegistrationPrescriptionStatus }>({ date: '', status: 'unknown' })
 
@@ -153,20 +154,20 @@ export function CheckInPageSurface({
   return (
     <CheckInLikeProvider>
       <div className="registration-journal">
+        <header className="registration-mast">
+              <div className="registration-mast-copy">
+            <p className="registration-eyebrow"><span aria-hidden="true">✚</span> 私家E院 <span aria-hidden="true">/</span> DAILY JOURNAL</p>
+            <h1>每日挂号</h1>
+            <p className="registration-greeting">今天，也来E院坐坐。</p>
+            <p className="registration-lede">记录此刻的心情，给今天留下一点痕迹。</p>
+          </div>
+          <div className="registration-date">
+            <time dateTime={dateKey}>{date.label}<span>{date.weekday}</span></time>
+            <span className="registration-day-state" data-issued={!!todayCheckIn} aria-live="polite">{todayCheckIn ? '今日已挂号' : '今日待挂号'}</span>
+          </div>
+        </header>
         <div className="registration-layout">
           <section data-checkin-main-card="true" className="registration-sheet">
-            <header className="registration-mast">
-              <div className="registration-mast-copy">
-                <p className="registration-eyebrow"><span aria-hidden="true">✚</span> 私家E院 <span aria-hidden="true">/</span> DAILY JOURNAL</p>
-                <h1>每日挂号</h1>
-                <p className="registration-greeting">今天，也来E院坐坐。</p>
-                <p className="registration-lede">记录此刻的心情，给今天留下一点痕迹。</p>
-              </div>
-              <div className="registration-date">
-                <time dateTime={dateKey}>{date.label}<span>{date.weekday}</span></time>
-                <span className="registration-day-state" data-issued={!!todayCheckIn} aria-live="polite">{todayCheckIn ? '今日已挂号' : '今日待挂号'}</span>
-              </div>
-            </header>
             <div className="registration-entry">
               <CheckInButton
                 initialCheckIn={todayCheckIn}
@@ -192,8 +193,20 @@ export function CheckInPageSurface({
             </section>
             {sessionUserId ? (
               <section className="registration-side-card registration-calendar" aria-labelledby="registration-calendar-title">
-                <h2 id="registration-calendar-title">挂号日历</h2>
-                <CheckInHistoryDialog initialDate={dateKey} embedded />
+                <h2 id="registration-calendar-title">
+                  <button type="button" className="registration-calendar-toggle" aria-expanded={calendarOpen} aria-controls="registration-calendar-body"
+                    onClick={() => setCalendarOpen((open) => !open)}>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 11h16m-11 4h2m3 0h2"/>
+                    </svg>
+                    <span>挂号日历</span>
+                    <small>{calendarOpen ? '收起' : '展开'}</small>
+                    <svg className="registration-calendar-chevron" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m4 6 4 4 4-4"/></svg>
+                  </button>
+                </h2>
+                <div id="registration-calendar-body" hidden={!calendarOpen} className="registration-calendar-body">
+                  <CheckInHistoryDialog initialDate={dateKey} embedded enabled={calendarOpen} />
+                </div>
                 <div className="checkin-page-actions"><CheckInMakeupEntry /></div>
               </section>
             ) : null}
