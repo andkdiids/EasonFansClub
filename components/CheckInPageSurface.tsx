@@ -165,12 +165,15 @@ export function CheckInPageSurface({
             <time dateTime={dateKey}>{date.label}<span>{date.weekday}</span></time>
             <span className="registration-day-state" data-issued={!!todayCheckIn} aria-live="polite">{todayCheckIn ? '今日已挂号' : '今日待挂号'}</span>
           </div>
-          <Link href="/games/daily-prescription" className="registration-prescription" data-prescription-registration-status={rxStatus}
+          <div className="registration-mast-actions">
+            <CheckInGrowthGuideCard />
+            <Link href="/games/daily-prescription" className="registration-prescription" data-prescription-registration-status={rxStatus}
             aria-label={rxCopy === '尚未满足领取条件' ? '每日处方，尚未满足领取条件' : rxCopy} title="给今天的自己，开一首歌。">
             <RegistrationMoodIcon mood="looping" />
             <span>{rxStatus === 'unknown' || rxStatus === 'unavailable' ? '每日处方' : rxCopy}</span>
             <span aria-hidden="true">↗</span>
-          </Link>
+            </Link>
+          </div>
         </header>
         <div className="registration-layout">
           <section data-checkin-main-card="true" className="registration-sheet">
@@ -214,9 +217,7 @@ export function CheckInPageSurface({
             <div className="registration-balance"><TodayRegistrationFeePanel /></div>
           </aside>
         </div>
-        <div className="registration-extras">
-          <CheckInGrowthGuideCard />
-        </div>
+
 
         <section className="mt-5">
           <CheckInMessagesPanel

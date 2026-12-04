@@ -274,6 +274,30 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
       const { context, page, calls } = await mount(browser, source, css, { width: 360, height: 800, touch: true, unavailable: true })
       try {
         await page.locator('[data-prescription-registration-status="unavailable"]').waitFor()
+        const help = page.locator('.registration-mast').getByRole('button', { name: '了解经验值与挂号费' })
+        await page.evaluate(() => {
+          const state = document.body.dataset
+          window.addEventListener('friend-dock:open', (event) => {
+            state.registrationGuideDockAction = (event as CustomEvent<{ action: string }>).detail.action
+          })
+        })
+        await help.focus()
+        await help.press('Enter')
+        const dialog = page.getByRole('dialog', { name: '了解经验值与挂号费' })
+        await dialog.getByRole('heading', { name: '【如何获取挂号费】' }).waitFor()
+        const box = await dialog.boundingBox()
+        assert.ok(box && box.width <= 360 && box.x >= 0)
+        await page.screenshot({ path: join(evidence, '10-growth-guide-mobile.png') })
+        await page.keyboard.press('Escape')
+        assert.equal(await dialog.count(), 0)
+        assert.equal(await help.evaluate((node) => node === document.activeElement), true)
+        await help.tap()
+        await dialog.getByRole('button', { name: '打开活跃症' }).tap()
+        assert.equal(await page.locator('body').getAttribute('data-registration-guide-dock-action'), 'open')
+        await help.tap()
+        await dialog.getByRole('button', { name: '前往今天只做一件事' }).tap()
+        assert.equal(await page.locator('body').getAttribute('data-registration-guide-dock-action'), 'growth-today')
+        assert.equal(await dialog.count(), 0)
         await page.getByRole('group', { name: '今天的心情' }).getByRole('button', { name: '平静', exact: true }).tap()
         assert.equal(await page.getByRole('button', { name: '平静', exact: true }).getAttribute('aria-pressed'), 'true')
         assert.equal(calls.posts, 0)
