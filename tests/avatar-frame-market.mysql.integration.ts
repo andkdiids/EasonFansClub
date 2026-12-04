@@ -165,5 +165,18 @@ test('real MySQL avatar market financial transactions and recovery',async t=>{
     assert.equal(await db.userAvatarFrame.count({where:{userId:fresh.id}}),0)
     assert.equal((await db.frameMarketProduct.findUniqueOrThrow({where:{id:item.id}})).saleCount,0)
   })
+  await scenario('collection renewal uses the effective configured window and closes after extension',async()=>{
+    const fresh=await user('configured-window'),item=await product('window-'+suffix)
+    const first=await purchaseFrame({buyerId:fresh.id,productId:item.id,durationDays:30,requestKey:randomUUID()},{db,clock:()=>now})
+    const at=new Date(first.exchange.expiresAt.getTime()-80*3600000)
+    await db.frameMarketRule.create({data:{version:rule.version+3,enabled:true,effectiveAt:new Date(at.getTime()-1000),capEffectiveMonth:'2000-01',createdById:'isolated-test',renewalHours:96}})
+    const {getAvatarFrameCollection}=await import('../lib/avatar-frame-service')
+    const before=await getAvatarFrameCollection(fresh.id,at)
+    assert.equal(before.items.find(row=>row.frameId===item.avatarFrameId)?.market?.canRenew,true)
+    await purchaseFrame({buyerId:fresh.id,productId:item.id,durationDays:30,requestKey:randomUUID()},{db,clock:()=>at})
+    const after=await getAvatarFrameCollection(fresh.id,at)
+    assert.equal(after.items.find(row=>row.frameId===item.avatarFrameId)?.market?.canRenew,false)
+    assert.equal(after.items.length,1)
+  })
  }finally{await db.$disconnect()}
 })

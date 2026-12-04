@@ -237,7 +237,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       sourceLabel: true,
       avatarFrameId: true,
       AvatarFrame: {
-        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, status: true,MarketProduct:{select:{id:true,listed:true,violationDisabled:true,Creator:{select:{uid:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true}}}} },
+        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, status: true,MarketProduct:{select:{id:true,listed:true,violationDisabled:true,Creator:{select:{uid:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true,status:true,isDeleted:true}}}} },
       },
     },
   })
@@ -250,6 +250,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
     byFrame.set(record.avatarFrameId, list)
   }
 
+  const marketRule=records.some(record=>record.AvatarFrame.MarketProduct)?await prisma.frameMarketRule.findFirst({where:{effectiveAt:{lte:now}},orderBy:[{effectiveAt:'desc'},{version:'desc'}],select:{enabled:true,renewalHours:true}}):null
   const items: AvatarFrameCollectionItem[] = []
   for (const [frameId, list] of byFrame) {
     const frame = list[0].AvatarFrame
@@ -258,6 +259,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       .sort((a, b) => (b.expiresAt?.getTime() ?? Number.POSITIVE_INFINITY) - (a.expiresAt?.getTime() ?? Number.POSITIVE_INFINITY))
     const primary = usable[0] || list[0]
     const status = resolveUserAvatarFrameStatus(primary, now)
+    const market=frame.MarketProduct,marketAvailable=Boolean(marketRule?.enabled&&market?.listed&&!market.violationDisabled&&frame.status==='ACTIVE'&&market.Creator.status==='ACTIVE'&&!market.Creator.isDeleted&&!list.some(record=>record.sourceType==='MARKET'&&record.status==='REVOKED'))
     items.push({
       frameId,
       renderDisabled:frame.status!=='ACTIVE',
@@ -278,7 +280,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       sourceType: primary.sourceType,
       sourceLabel: primary.sourceLabel,
       recordCount: list.length,
-      market:frame.MarketProduct?{productId:frame.MarketProduct.id,creatorUid:frame.MarketProduct.Creator.uid,creatorName:getPublicUserDisplayName(frame.MarketProduct.Creator),listed:frame.MarketProduct.listed&&!frame.MarketProduct.violationDisabled,canRenew:status==='ACTIVE'&&primary.expiresAt!==null&&primary.expiresAt.getTime()-now.getTime()<=72*3600000&&frame.MarketProduct.listed&&!frame.MarketProduct.violationDisabled,canRepurchase:status==='EXPIRED'&&frame.MarketProduct.listed&&!frame.MarketProduct.violationDisabled}:null,
+      market:frame.MarketProduct?{productId:frame.MarketProduct.id,creatorUid:frame.MarketProduct.Creator.uid,creatorName:getPublicUserDisplayName(frame.MarketProduct.Creator),listed:marketAvailable,canRenew:status==='ACTIVE'&&primary.expiresAt!==null&&primary.expiresAt.getTime()-now.getTime()<=(marketRule?.renewalHours??72)*3600000&&marketAvailable,canRepurchase:status==='EXPIRED'&&marketAvailable}:null,
     })
   }
 
