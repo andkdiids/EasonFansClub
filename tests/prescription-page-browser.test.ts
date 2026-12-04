@@ -103,6 +103,9 @@ async function boot(browser: Awaited<ReturnType<typeof chromium.launch>>, width:
   videoDir?: string
   reducedMotion?: 'reduce'
   waitForPrint?: boolean
+  unclaimed?: boolean
+  failOnce?: boolean
+  dark?: boolean
 } = {}) {
   const context = await browser.newContext({
     viewport: { width, height },
@@ -121,22 +124,23 @@ async function boot(browser: Awaited<ReturnType<typeof chromium.launch>>, width:
   await page.evaluate(`globalThis.process = { env: { NODE_ENV: 'production' } }`)
   await page.evaluate('Object.assign(globalThis, { __name: (target) => target })')
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+  if (options.dark) await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight' })
   await page.addStyleTag({ content: css })
   await page.evaluate(`(() => {
     const compiled = ${JSON.stringify(compiled)};
     const module = { exports: {} };
     new Function('module', 'exports', compiled)(module, module.exports);
-    window.__mountPrescription = (theme) => {
+    window.__mountPrescription = (theme, unclaimed, failOnce) => {
       if (window.__unmountPrescription) window.__unmountPrescription();
       document.getElementById('root').innerHTML = '';
-      window.__unmountPrescription = module.exports.mount(document.getElementById('root'), theme || 'CLASSIC');
+      window.__unmountPrescription = module.exports.mount(document.getElementById('root'), theme || 'CLASSIC', unclaimed, failOnce);
     };
   })()`)
   if (options.chance !== undefined) await page.evaluate((chance) => { Math.random = () => chance }, options.chance)
-  await page.evaluate('window.__mountPrescription(' + JSON.stringify(options.theme ?? 'CLASSIC') + ')')
-  await page.waitForSelector('.daily-prescription-main .prescription-artwork-canvas.is-ready', { timeout: 30000 })
+  await page.evaluate('window.__mountPrescription(' + JSON.stringify(options.theme ?? 'CLASSIC') + ',' + !!options.unclaimed + ',' + !!options.failOnce + ')')
   await page.waitForSelector('[data-prescription-shelf-item]', { timeout: 30000 })
-  if (options.waitForPrint !== false) await page.waitForSelector('[data-printer-phase="completed"]')
+  if (options.unclaimed) await page.getByRole('button', { name: '领取今日处方' }).waitFor()
+  else if (options.waitForPrint !== false) await page.waitForSelector('[data-printer-phase="completed"]')
   return { context, page }
 }
 
@@ -213,23 +217,44 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
 
 
     // Printer sessions run against controlled API responses; video captures the real browser.
-    for (const [theme, chance, expectedInk, label] of [
-      ['CLASSIC', .1, null, 'classic'],
-      ['CLINIC_MINIMAL', .1, null, 'simple-normal'],
-      ['CLINIC_MINIMAL', .75, 'light', 'simple-light'],
-      ['CLINIC_MINIMAL', .95, 'medium', 'simple-medium'],
+    for (const [theme, chance, expectedInk, label, width, height, dark] of [
+      ['CLASSIC', .1, null, 'classic', 1280, 850, false],
+      ['CLINIC_MINIMAL', .1, null, 'simple-normal', 360, 640, false],
+      ['CLINIC_MINIMAL', .75, 'light', 'simple-light', 1920, 900, true],
+      ['CLINIC_MINIMAL', .95, 'medium', 'simple-medium', 390, 844, true],
     ] as const) {
       const video = process.env.RX_RECORD_VIDEO === '1' && (label === 'classic' || label === 'simple-medium')
-      const { context, page } = await boot(browser, 1160, 850, css, compiled, { theme, videoDir: video ? outDir : undefined, chance, waitForPrint: false })
+      const { context, page } = await boot(browser, width, height, css, compiled, { theme, dark, videoDir: video ? outDir : undefined, chance, waitForPrint: false, unclaimed: true, failOnce: label === 'classic' })
       const printer = page.locator('.rx-printer')
       try {
+        const claim = page.getByRole('button', { name: '领取今日处方' })
+        const trigger = () => claim.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); button.click() })
+        await trigger()
+        await page.waitForSelector('[data-printer-phase="claiming"]')
+        assert.equal(await page.getByRole('button', { name: '正在领取处方…' }).isDisabled(), true)
+        if (label === 'classic') {
+          await page.getByRole('alert').filter({ hasText: '领取暂时失败' }).waitFor()
+          assert.equal(await claim.isEnabled(), true)
+          await trigger()
+        }
+        await page.waitForSelector('[data-printer-phase="starting"]')
+        const startBox = await page.locator('.rx-printer-bay').boundingBox()
+        assert.equal(startBox?.height, 0, '首次启动时没有纸张占位跳变')
+        assert.equal(await page.locator('.rx-printer-feed').evaluate(e => getComputedStyle(e).clipPath), 'inset(0px 0px 100%)')
+        assert.equal(await page.locator('[data-prescription-shelf-item="2026-12-03"]').count(), 0)
+        assert.equal(await page.getByRole('button', { name: '保存处方' }).count(), 0)
         await page.waitForSelector('[data-printer-phase="printing"]')
+        await page.waitForFunction(() => (document.querySelector('.rx-printer-bay')?.getBoundingClientRect().height || 0) > 22)
+        const partial = (await page.locator('.rx-printer-bay').boundingBox())?.height || 0
+        const full = (await page.locator('.rx-printer-feed').boundingBox())?.height || 0
+        assert.ok(partial > 0 && partial < full, '打印中实际可见高度在 0 与完整高度之间')
+        assert.equal(await page.locator('[data-prescription-shelf-item="2026-12-03"]').count(), 0)
+        assert.equal(await printer.getByRole('button', { name: '重新打印' }).count(), 0)
         assert.equal(await printer.getAttribute('data-printer-run'), '1')
-        assert.equal(await printer.getByRole('button', { name: '重新打印' }).isDisabled(), true)
         const feed = page.locator('.rx-printer-feed')
         const animated = await feed.evaluate((element) => ({
           clip: getComputedStyle(element).clipPath,
-          transform: getComputedStyle(element.querySelector('.prescription-artwork')!).transform,
+          transform: getComputedStyle(element.querySelector('.rx-printer-sheet')!).transform,
           vinyl: getComputedStyle(document.querySelector('.rx-printer-vinyl')!).animationName,
           meter: getComputedStyle(document.querySelector('.rx-printer-meter')!).animationName,
         }))
@@ -254,6 +279,7 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
         }
         await page.waitForSelector('[data-printer-phase="completed"]')
         assert.equal(await feed.evaluate((element) => getComputedStyle(element).clipPath), 'none')
+        await page.waitForSelector('[data-prescription-shelf-item="2026-12-03"]')
         assert.equal(await page.locator('.rx-printer-vinyl').evaluate((element) => getComputedStyle(element).animationName), 'none')
         if (expectedInk) {
           assert.equal(await feed.locator('[data-printer-ink]').getAttribute('data-printer-ink'), expectedInk)
@@ -267,10 +293,12 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
           await printer.screenshot({ path: join(outDir, 'printer-ink-' + expectedInk + '.png') })
         } else assert.equal(await feed.locator('[data-printer-ink]').count(), 0)
         await page.getByRole('button', { name: '重新打印' }).evaluate((button: HTMLButtonElement) => { button.click(); button.click(); button.click() })
+        await page.waitForSelector('[data-printer-phase="retracting"]')
+        await page.waitForSelector('[data-printer-phase="starting"]')
         await page.waitForSelector('[data-printer-phase="printing"]')
         assert.equal(await printer.getAttribute('data-printer-run'), '2', '连续点击只打印一份')
         await page.waitForSelector('[data-printer-phase="completed"]')
-        assert.equal(await page.evaluate(() => (window as unknown as { __prescriptionMock: { drawPosts: number } }).__prescriptionMock.drawPosts), 0)
+        assert.equal(await page.evaluate(() => (window as unknown as { __prescriptionMock: { drawPosts: number } }).__prescriptionMock.drawPosts), label === 'classic' ? 2 : 1)
         await page.evaluate('window.__mountPrescription(' + JSON.stringify(theme) + ')')
         await page.waitForSelector('[data-printer-phase="completed"]')
         assert.equal(await printer.getAttribute('data-printer-run'), '0', '同 tab 重挂载不自动重播')
@@ -286,8 +314,9 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
       }
     }
 
-    const reduced = await boot(browser, 390, 844, css, compiled, { reducedMotion: 'reduce' })
+    const reduced = await boot(browser, 390, 844, css, compiled, { reducedMotion: 'reduce', unclaimed: true })
     try {
+      await reduced.page.getByRole('button', { name: '领取今日处方' }).click()
       await reduced.page.waitForSelector('[data-printer-phase="completed"]')
       assert.equal(await reduced.page.locator('.rx-printer-feed').evaluate((element) => element.getAnimations().length), 0)
       await reduced.page.getByRole('button', { name: '重新打印' }).click()

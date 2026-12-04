@@ -107,7 +107,7 @@ test('处方架按页读取结构化历史，切换款式不重新请求也不�
   assert.match(detail, /const \[previewTheme, setPreviewTheme\]/)
   assert.match(detail, /const displayTheme = previewTheme/)
   assert.match(detail, /临时预览，未保存/)
-  assert.match(detail, /<PrescriptionShelf theme=\{displayTheme\} refreshKey=\{shelfVersion\} \/>/)
+  assert.match(detail, /<PrescriptionShelf theme=\{displayTheme\} refreshKey=\{shelfVersion\} pendingDate=\{claimPrint\?\.dateKey\} \/>/)
   assert.match(detail, /cache: 'no-store'/)
 
   // 历史页使用账户默认款式重新渲染，但读取的是同一批历史记录。

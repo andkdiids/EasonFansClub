@@ -7,6 +7,7 @@ type MockState = {
   themePatchCalls: string[]
   historyRequests: string[]
   drawPosts: number
+  drawn: boolean
 }
 
 const today: PrescriptionArtworkData = {
@@ -44,16 +45,26 @@ function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-export function mount(element: HTMLElement, initialTheme: 'CLASSIC' | 'CLINIC_MINIMAL' = 'CLASSIC') {
-  const state: MockState = { theme: initialTheme, themePatchCalls: [], historyRequests: [], drawPosts: 0 }
+export function mount(element: HTMLElement, initialTheme: 'CLASSIC' | 'CLINIC_MINIMAL' = 'CLASSIC', unclaimed = false, failOnce = false) {
+  const state: MockState = { theme: initialTheme, themePatchCalls: [], historyRequests: [], drawPosts: 0, drawn: !unclaimed }
   ;(window as unknown as { __prescriptionMock: MockState }).__prescriptionMock = state
   const realFetch = window.fetch.bind(window)
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, location.href)
     if (url.pathname === '/api/entertainment/daily-draw') {
-      if (init?.method === 'POST') state.drawPosts++
-      return jsonResponse({ ok: true, data: { hasDrawn: true, remainingCount: 0, totalPoints: 120, draw: { ...today, totalPoints: 120 } } })
+      if (init?.method === 'POST') {
+        state.drawPosts++
+        await new Promise((resolve) => window.setTimeout(resolve, 190))
+        if (failOnce && state.drawPosts === 1) return jsonResponse({ ok: false, error: '领取暂时失败' }, 500)
+        const created = !state.drawn
+        state.drawn = true
+        return jsonResponse({ ok: true, data: { created, draw: { ...today, totalPoints: 120 } } })
+      }
+      return jsonResponse({
+        ok: true,
+        data: { hasDrawn: state.drawn, remainingCount: state.drawn ? 0 : 1, totalPoints: state.drawn ? 120 : 107, draw: state.drawn ? { ...today, totalPoints: 120 } : null },
+      })
     }
     if (url.pathname === '/api/profile/prescription-theme') {
       if ((init?.method || 'GET').toUpperCase() === 'PATCH') {
@@ -70,20 +81,21 @@ export function mount(element: HTMLElement, initialTheme: 'CLASSIC' | 'CLINIC_MI
       const page = Number(url.searchParams.get('page') || '1')
       const limit = Number(url.searchParams.get('limit') || '6')
       state.historyRequests.push(`${page}:${limit}`)
+      const items = unclaimed && state.drawn ? [{ ...history[0], ...today, id: 'today' }, ...history] : history
       const start = (page - 1) * limit
       return jsonResponse({
         ok: true,
         data: {
-          records: history.slice(start, start + limit),
+          records: items.slice(start, start + limit),
           query: '',
           dateKey: null,
           pagination: {
             page,
             pageSize: limit,
-            total: history.length,
-            totalPages: Math.ceil(history.length / limit),
+            total: items.length,
+            totalPages: Math.ceil(items.length / limit),
             hasPrevious: page > 1,
-            hasNext: start + limit < history.length,
+            hasNext: start + limit < items.length,
           },
         },
       })

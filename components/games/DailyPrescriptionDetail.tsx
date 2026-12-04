@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MusicPrescriptionPrinter } from './MusicPrescriptionPrinter'
 import { PrescriptionShelf } from './PrescriptionShelf'
@@ -48,6 +48,10 @@ export function DailyPrescriptionDetail() {
   const [status, setStatus] = useState<DrawStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const claimingRef = useRef(false)
+  const claimAccepted = useRef(false)
+  const [claiming, setClaiming] = useState(false)
+  const [claimPrint, setClaimPrint] = useState<{ code: string; dateKey: string; created: boolean } | null>(null)
 
   // 账户默认款式与临时预览必须分开：预览只影响当前展示，不写账户设置。
   const [accountTheme, setAccountTheme] = useState<DailyPrescriptionTheme>(DEFAULT_DAILY_PRESCRIPTION_THEME)
@@ -62,10 +66,11 @@ export function DailyPrescriptionDetail() {
     let active = true
     const controller = new AbortController()
     const load = () => {
+      if (claimingRef.current) return
       setLoading(true)
       setError('')
       request<DrawStatus>({ cache: 'no-store', signal: controller.signal }).then((data) => {
-        if (active) setStatus(data)
+        if (active && !claimingRef.current && (!claimAccepted.current || data.hasDrawn)) setStatus(data)
       }).catch((reason: unknown) => {
         if (!active || (reason instanceof DOMException && reason.name === 'AbortError')) return
         setError(reason instanceof Error ? reason.message : '读取今日状态失败')
@@ -104,11 +109,14 @@ export function DailyPrescriptionDetail() {
   }, [])
 
   async function draw() {
-    if (loading || status?.hasDrawn) return
-    setLoading(true)
+    if (loading || claimingRef.current || claimAccepted.current || status?.hasDrawn) return
+    claimingRef.current = true
+    setClaiming(true)
     setError('')
     try {
       const data = await request<IssueDrawResult>({ method: 'POST' })
+      claimAccepted.current = true
+      setClaimPrint({ code: data.draw.prescriptionCode, dateKey: data.draw.dateKey, created: data.created })
       setStatus({
         hasDrawn: true,
         remainingCount: 0,
@@ -118,13 +126,19 @@ export function DailyPrescriptionDetail() {
       window.dispatchEvent(new CustomEvent('user:points-updated', {
         detail: { points: data.draw.totalPoints, gainedPoints: data.created ? data.draw.points : 0 },
       }))
-      if (data.created) setShelfVersion((version) => version + 1)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '领取失败')
     } finally {
-      setLoading(false)
+      claimingRef.current = false
+      setClaiming(false)
     }
   }
+
+  const handleClaimPrinted = useCallback((code: string) => {
+    if (claimPrint?.code !== code) return
+    setClaimPrint(null)
+    if (claimPrint.created) setShelfVersion((version) => version + 1)
+  }, [claimPrint])
 
   const handlePreview = useCallback((theme: DailyPrescriptionTheme) => {
     setThemeError('')
@@ -171,21 +185,21 @@ export function DailyPrescriptionDetail() {
               <PrescriptionThemeSelector
                 accountTheme={accountTheme}
                 previewTheme={previewTheme}
-                sample={status?.draw ?? null}
+                sample={claimPrint ? null : status?.draw ?? null}
                 saving={themeSaving}
                 error={themeError}
                 onPreview={handlePreview}
                 onSave={(theme) => void handleSaveTheme(theme)}
                 onRevert={handleRevert}
               />
-              {status?.draw ? <SavePrescriptionButton data={status.draw} theme={displayTheme} /> : null}
+              {status?.draw && !claimPrint ? <SavePrescriptionButton data={status.draw} theme={displayTheme} /> : null}
               <Link href="/prescription/history" className="daily-prescription-action">查看历史处方</Link>
             </div>
           </header>
           {error ? <p className="daily-prescription-error" role="alert">{error}</p> : null}
-          <MusicPrescriptionPrinter data={themeReady ? status?.draw ?? null : null} theme={displayTheme}>
-            <button type="button" className="daily-prescription-action" onClick={() => void draw()} disabled={loading || !themeReady || status?.hasDrawn}>
-              {loading || !themeReady ? '正在读取…' : '领取今日处方'}
+          <MusicPrescriptionPrinter data={themeReady ? status?.draw ?? null : null} theme={displayTheme} claiming={claiming} claimCode={claimPrint?.code} onClaimPrinted={handleClaimPrinted}>
+            <button type="button" className="daily-prescription-action" onClick={() => void draw()} disabled={claiming || loading || !themeReady || status?.hasDrawn}>
+              {claiming ? '正在领取处方…' : loading || !themeReady ? '正在读取…' : '领取今日处方'}
             </button>
           </MusicPrescriptionPrinter>
           {status?.draw ? (
@@ -197,7 +211,7 @@ export function DailyPrescriptionDetail() {
         </div>
       </section>
 
-      <PrescriptionShelf theme={displayTheme} refreshKey={shelfVersion} />
+      <PrescriptionShelf theme={displayTheme} refreshKey={shelfVersion} pendingDate={claimPrint?.dateKey} />
     </div>
   )
 }
