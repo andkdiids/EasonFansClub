@@ -7,254 +7,220 @@ import styles from './badgeMuseumPreview.module.css'
 type Props = { name: string; imageUrl: string; maskUrl?: string }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
-const center = { pitch: 0, yaw: 0 }
-const cardEngraving = '/badge-foil/card-engraving.svg'
+const center: FoilPose = { pitch: 0, yaw: 0 }
+const engraving = '/badge-foil/card-engraving.svg'
 const clamp = (n: number, max: number) => Math.max(-max, Math.min(max, n))
 const signedDistance = (n: number, from: number) => ((n-from+540)%360)-180
-
 function prepareImage(src: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
-    const image = new Image()
-    image.crossOrigin = 'anonymous'
-    image.onload = () => resolve(image)
-    image.onerror = () => reject(new Error('Preview texture could not load'))
-    image.src = src
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('Cannot load foil texture'))
+    img.src = src
   })
 }
 
 export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
-  const plane = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
-  const glCanvas = useRef<HTMLCanvasElement>(null)
-  const driver = useRef<Driver | null>(null)
-  const frame = useRef(0)
-  const pose = useRef<FoilPose>(center)
+  const scene = useRef<HTMLDivElement>(null)
+  const art = useRef<HTMLDivElement>(null)
+  const cardCanvas = useRef<HTMLCanvasElement>(null)
+  const artCanvas = useRef<HTMLCanvasElement>(null)
+  const card = useRef<Driver | null>(null)
+  const badge = useRef<Driver | null>(null)
   const target = useRef<FoilPose>(center)
-  const drag = useRef<{ id:number; x:number; y:number; pitch:number; yaw:number } | null>(null)
-  const hovering = useRef(false)
-  const calibration = useRef<{ beta:number; gamma:number; screen:number } | null>(null)
-  const reduced = useRef(false)
-  const [canOrient, setCanOrient] = useState(false)
-  const [gyro, setGyro] = useState(false)
-  const [foil, setFoil] = useState(true)
-  const [gpu, setGpu] = useState(false)
+  const pose = useRef<FoilPose>(center)
+  const raf = useRef(0)
+  const less = useRef(false)
+  const drag = useRef<{ id: number; x:number; y:number; base:FoilPose } | null>(null)
+  const inputUntil = useRef(0)
+  const sensorSeen = useRef(0)
+  const origin = useRef<{ beta:number; gamma:number; orientation:number; base:FoilPose } | null>(null)
+  const permission = useRef<'idle'|'pending'|'granted'|'denied'>('idle')
+  const alive = useRef(false)
+  const [sensorEnabled, setSensorEnabled] = useState(false)
   const [restore, setRestore] = useState(0)
-  const [feedback, setFeedback] = useState('')
-  const [artFailed, setArtFailed] = useState(false)
-  const [manual, setManual] = useState(true)
-  const [usingOriginal, setUsingOriginal] = useState(false)
-  const permission = useRef(false)
-  const mounted = useRef(false)
+  const [ready, setReady] = useState({card:false,badge:false})
+  const [imageFailed, setImageFailed] = useState(false)
 
-  function schedule() {
-    if (frame.current || document.hidden) return
-    frame.current = requestAnimationFrame(function tick() {
-      frame.current = 0
+  function redraw() {
+    if (raf.current || document.hidden) return
+    raf.current = requestAnimationFrame(function tick() {
+      raf.current = 0
       if (document.hidden) return
-      const wanted = target.current
-      const current = pose.current
-      const settle = reduced.current || (Math.abs(current.pitch-wanted.pitch)<.06 && Math.abs(current.yaw-wanted.yaw)<.06)
-      pose.current = settle ? wanted : { pitch:current.pitch+(wanted.pitch-current.pitch)*.24, yaw:current.yaw+(wanted.yaw-current.yaw)*.24 }
-      const { pitch, yaw } = pose.current
-      if (plane.current) {
-        plane.current.style.transform = `rotateY(${yaw}deg) rotateX(${pitch}deg)`
-        plane.current.style.setProperty('--fallback-x', `${50+yaw*.9}%`)
-        plane.current.style.setProperty('--fallback-y', `${50-pitch*.9}%`)
-        plane.current.style.setProperty('--fallback-opacity', String(Math.min(.22,Math.hypot(pitch,yaw)/175)))
+      const pending = target.current
+      const previous = pose.current
+      const rested = less.current || Math.hypot(pending.pitch-previous.pitch,pending.yaw-previous.yaw)<.1
+      const current = rested ? pending : {pitch:previous.pitch+(pending.pitch-previous.pitch)*.29,yaw:previous.yaw+(pending.yaw-previous.yaw)*.29}
+      pose.current = current
+      const {pitch,yaw}=current
+      if (scene.current) {
+        scene.current.style.transform=`rotateY(${yaw}deg) rotateX(${pitch}deg)`
+        scene.current.style.setProperty('--shadow-x',`${7-yaw*.26}px`)
+        scene.current.style.setProperty('--shadow-y',`${11+pitch*.26}px`)
+        scene.current.style.setProperty('--fallback-x',`${50+yaw*1.28}%`)
+        scene.current.style.setProperty('--fallback-y',`${50-pitch*1.24}%`)
+        scene.current.style.setProperty('--fallback-opacity',String(Math.min(.39,Math.hypot(pitch,yaw)/115)))
       }
-      const size = stage.current?.clientWidth || 0
-      const height = stage.current?.clientHeight || 0
-      if (size && height) driver.current?.render(pose.current,size,height)
-      if (!settle) frame.current = requestAnimationFrame(tick)
+      if (stage.current?.clientWidth) card.current?.render(current,stage.current.clientWidth,stage.current.clientHeight)
+      if (art.current?.clientWidth) badge.current?.render(current,art.current.clientWidth,art.current.clientHeight)
+      if (!rested) raf.current=requestAnimationFrame(tick)
     })
   }
-  const invalidate = useRef(schedule)
+  const draw = useRef(redraw)
 
-  useEffect(() => {
-    mounted.current = true
-    const m = matchMedia('(prefers-reduced-motion: reduce)')
-    const sync = () => { reduced.current = m.matches }
-    const visible = () => {
-      if (document.hidden) { cancelAnimationFrame(frame.current); frame.current=0; calibration.current=null }
-      else invalidate.current()
+  useEffect(()=>{
+    alive.current=true
+    const m=matchMedia('(prefers-reduced-motion: reduce)')
+    const media=()=>{less.current=m.matches}
+    const visibility=()=>{
+      if(document.hidden){cancelAnimationFrame(raf.current);raf.current=0;origin.current=null;sensorSeen.current=0}
+      else draw.current()
     }
-    sync()
-    // Sensors are opt-in. Some desktop browsers expose the constructor without a device;
-    // the opt-in screen handles missing readings without disabling manual rotation.
-    setCanOrient(window.isSecureContext && typeof DeviceOrientationEvent !== 'undefined')
-    m.addEventListener?.('change',sync)
-    document.addEventListener('visibilitychange',visible)
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => invalidate.current())
-    if (stage.current) observer?.observe(stage.current)
-    window.addEventListener('resize',visible)
-    return () => {
-      mounted.current=false
-      cancelAnimationFrame(frame.current)
-      frame.current=0
-      observer?.disconnect()
-      m.removeEventListener?.('change',sync)
-      window.removeEventListener('resize',visible)
-      document.removeEventListener('visibilitychange',visible)
+    media()
+    m.addEventListener?.('change',media)
+    document.addEventListener('visibilitychange',visibility)
+    const resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>draw.current())
+    if(stage.current) resize?.observe(stage.current)
+    window.addEventListener('resize',visibility)
+    if(window.isSecureContext && typeof DeviceOrientationEvent!=='undefined' && typeof (DeviceOrientationEvent as Orientation).requestPermission!=='function'){
+      permission.current='granted'
+      setSensorEnabled(true)
+    }
+    return ()=>{
+      alive.current=false
+      cancelAnimationFrame(raf.current);raf.current=0
+      resize?.disconnect()
+      window.removeEventListener('resize',visibility)
+      document.removeEventListener('visibilitychange',visibility)
+      m.removeEventListener?.('change',media)
     }
   },[])
 
-  useEffect(() => {
-    if (!foil || usingOriginal || !glCanvas.current) return
-    let stopped = false
-    const canvas = glCanvas.current
-    let renderer: Driver | null = null
-    const lost = (ev: Event) => { ev.preventDefault(); renderer?.dispose(); driver.current=null; setGpu(false) }
-    const recovered = () => setRestore(n=>n+1)
-    canvas.addEventListener('webglcontextlost',lost)
-    canvas.addEventListener('webglcontextrestored',recovered)
-    void Promise.all([
-      import('@/lib/badge-museum-foil'), prepareImage(imageUrl), maskUrl ? prepareImage(maskUrl).catch(()=>null) : null,
-      prepareImage(cardEngraving).catch(()=>null),
-    ]).then(([module,art,mask,cardMask]) => {
-      if (stopped) return
-      renderer=module.createMuseumFoil(canvas,art,mask,cardMask)
-      driver.current=renderer
-      setGpu(true)
-      invalidate.current()
-    }).catch(() => { if (!stopped) setGpu(false) })
-    return () => {
-      stopped=true
-      renderer?.dispose()
-      if (driver.current===renderer) driver.current=null
-      canvas.removeEventListener('webglcontextlost',lost)
-      canvas.removeEventListener('webglcontextrestored',recovered)
+  useEffect(()=>{
+    if(!cardCanvas.current || !artCanvas.current)return
+    const c=cardCanvas.current,a=artCanvas.current
+    let stopped=false
+    let cardRenderer:Driver|null=null, badgeRenderer:Driver|null=null
+    const lostCard=(ev:Event)=>{ev.preventDefault();cardRenderer?.dispose();card.current=null;setReady(r=>({...r,card:false}))}
+    const lostBadge=(ev:Event)=>{ev.preventDefault();badgeRenderer?.dispose();badge.current=null;setReady(r=>({...r,badge:false}))}
+    const recover=()=>setRestore(n=>n+1)
+    c.addEventListener('webglcontextlost',lostCard);a.addEventListener('webglcontextlost',lostBadge)
+    c.addEventListener('webglcontextrestored',recover);a.addEventListener('webglcontextrestored',recover)
+    setReady({card:false,badge:false})
+    const engine=import('@/lib/badge-museum-foil')
+    void Promise.all([engine,prepareImage(engraving)]).then(([module,mat])=>{
+      if(stopped)return
+      cardRenderer=module.createMuseumFoil(c,mat,null,mat,'card')
+      card.current=cardRenderer
+      setReady(r=>({...r,card:true}));draw.current()
+    }).catch(()=>{})
+    void Promise.all([engine,prepareImage(imageUrl),maskUrl?prepareImage(maskUrl).catch(()=>null):null]).then(([module,photo,mask])=>{
+      if(stopped)return
+      badgeRenderer=module.createMuseumFoil(a,photo,mask,null,'badge')
+      badge.current=badgeRenderer
+      setReady(r=>({...r,badge:true}));draw.current()
+    }).catch(()=>{})
+    return ()=>{
+      stopped=true;cardRenderer?.dispose();badgeRenderer?.dispose()
+      if(card.current===cardRenderer) card.current=null
+      if(badge.current===badgeRenderer) badge.current=null
+      c.removeEventListener('webglcontextlost',lostCard);a.removeEventListener('webglcontextlost',lostBadge)
+      c.removeEventListener('webglcontextrestored',recover);a.removeEventListener('webglcontextrestored',recover)
     }
-  },[foil,imageUrl,maskUrl,restore,usingOriginal])
+  },[imageUrl,maskUrl,restore])
 
-  useEffect(() => {
-    if (!gyro) return
-    let received=false
-    const read=(ev: DeviceOrientationEvent) => {
-      if (document.hidden || drag.current || ev.beta===null || ev.gamma===null) return
-      received=true
-      const screenAngle=window.screen.orientation?.angle ?? Number((window as Window & { orientation?: number }).orientation || 0)
-      if (!calibration.current || calibration.current.screen!==screenAngle) {
-        calibration.current={beta:ev.beta,gamma:ev.gamma,screen:screenAngle}
-        target.current=center
-        setFeedback('已校准，倾斜手机查看光泽')
-        invalidate.current()
+  useEffect(()=>{
+    if(!sensorEnabled)return
+    const listen=(event:DeviceOrientationEvent)=>{
+      if(document.hidden || drag.current || performance.now()<inputUntil.current || less.current)return
+      const {beta,gamma}=event
+      if(beta==null||gamma==null||!Number.isFinite(beta)||!Number.isFinite(gamma))return
+      sensorSeen.current=performance.now()
+      const angle=screen.orientation?.angle ?? Number((window as Window & {orientation?:number}).orientation||0)
+      const base=origin.current
+      if(!base||base.orientation!==angle){
+        origin.current={beta,gamma,orientation:angle,base:{...target.current}}
         return
       }
-      const y=signedDistance(ev.beta,calibration.current.beta)
-      const x=signedDistance(ev.gamma,calibration.current.gamma)
-      const a=screenAngle*Math.PI/180
-      const wanted={pitch:clamp((-y*Math.cos(a)-x*Math.sin(a))*.85,38),yaw:clamp((x*Math.cos(a)-y*Math.sin(a))*.9,50)}
-      target.current={pitch:target.current.pitch*.72+wanted.pitch*.28,yaw:target.current.yaw*.72+wanted.yaw*.28}
-      invalidate.current()
+      const x=signedDistance(gamma,base.gamma), y=signedDistance(beta,base.beta), a=angle*Math.PI/180
+      const expected={pitch:clamp(base.base.pitch+(-y*Math.cos(a)-x*Math.sin(a))*.86,46),yaw:clamp(base.base.yaw+(x*Math.cos(a)-y*Math.sin(a))*.93,54)}
+      target.current={pitch:target.current.pitch*.63+expected.pitch*.37,yaw:target.current.yaw*.63+expected.yaw*.37}
+      draw.current()
     }
-    let timer=0
-    const stop=()=>{window.clearTimeout(timer);window.removeEventListener('deviceorientation',read)}
-    const syncSensor=()=>{
-      stop()
-      calibration.current=null
-      if (document.hidden) return
-      received=false
-      window.addEventListener('deviceorientation',read,{passive:true})
-      timer=window.setTimeout(()=>{
-        if (!received) { setGyro(false); setFeedback('未收到手机姿态数据，可继续手动旋转') }
-      },3200)
+    const active=()=>{
+      window.removeEventListener('deviceorientation',listen)
+      if(!document.hidden)window.addEventListener('deviceorientation',listen,{passive:true})
     }
-    syncSensor()
-    document.addEventListener('visibilitychange',syncSensor)
-    return ()=>{stop();document.removeEventListener('visibilitychange',syncSensor)}
-  },[gyro])
+    active()
+    document.addEventListener('visibilitychange',active)
+    return ()=>{document.removeEventListener('visibilitychange',active);window.removeEventListener('deviceorientation',listen)}
+  },[sensorEnabled])
 
-  async function toggleGyro() {
-    if (gyro) { setGyro(false); setFeedback('已关闭陀螺仪'); return }
-    if (!canOrient || permission.current) return
-    permission.current=true
+  async function requestSensorOnce() {
+    if(permission.current!=='idle'||!window.isSecureContext||typeof DeviceOrientationEvent==='undefined')return
+    const api=DeviceOrientationEvent as Orientation
+    if(typeof api.requestPermission!=='function')return
+    permission.current='pending'
     try {
-      const sensor=DeviceOrientationEvent as Orientation
-      const result=await (sensor.requestPermission?.() ?? Promise.resolve('granted'))
-      if (!mounted.current) return
-      if (result!=='granted') { setFeedback('未授予姿态权限，仍可手动旋转');return }
-      calibration.current=null
-      setFeedback('保持手机正面，正在校准…')
-      setGyro(true)
-    } catch { if (mounted.current) setFeedback('无法读取手机姿态，仍可手动旋转') }
-    finally { permission.current=false }
+      const answer=await api.requestPermission()
+      permission.current=answer
+      if(alive.current&&answer==='granted'){origin.current=null;setSensorEnabled(true)}
+    } catch { permission.current='denied' }
   }
-  function move(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!manual || usingOriginal) return
-    const started=drag.current
-    if (started && started.id===event.pointerId) {
-      hovering.current=false
-      target.current={ pitch:clamp(started.pitch+(event.clientY-started.y)*.31,42),yaw:clamp(started.yaw+(event.clientX-started.x)*.42,65) }
-    } else if (event.pointerType==='mouse' && !gyro && !reduced.current && !started) {
-      hovering.current=true
-      const bounds=event.currentTarget.getBoundingClientRect()
-      target.current={ pitch:clamp((event.clientY-bounds.top-bounds.height/2)*.25,30),yaw:clamp((event.clientX-bounds.left-bounds.width/2)*.31,40) }
-    } else return
-    schedule()
+  function move(event:ReactPointerEvent<HTMLDivElement>) {
+    const d=drag.current
+    if(d && d.id===event.pointerId){
+      target.current={pitch:clamp(d.base.pitch+(event.clientY-d.y)*.35,46),yaw:clamp(d.base.yaw+(event.clientX-d.x)*.46,62)}
+    }else if(!d && !less.current && event.pointerType==='mouse' && (!sensorSeen.current||performance.now()-sensorSeen.current>450)){
+      const b=event.currentTarget.getBoundingClientRect()
+      target.current={pitch:clamp((event.clientY-b.top-b.height/2)*.24,30),yaw:clamp((event.clientX-b.left-b.width/2)*.34,41)}
+    }else return
+    redraw()
   }
-  function stopDrag(event: ReactPointerEvent<HTMLDivElement>) {
-    if (drag.current?.id!==event.pointerId) return
+  function end(event:ReactPointerEvent<HTMLDivElement>){
+    if(drag.current?.id!==event.pointerId)return
     drag.current=null
-    if (gyro) calibration.current=null
+    origin.current=null
+    inputUntil.current=performance.now()+360
   }
-  function reset() {
-    hovering.current=false
-    target.current=center
-    calibration.current=null
-    schedule()
-  }
-  const renderGpu = gpu && foil && !usingOriginal
-  return <div className={styles.preview}>
-    <div
-      ref={stage}
-      tabIndex={0}
-      role="group"
-      aria-label={`${name}立体预览，可用方向键旋转，Home 恢复正面`}
-      className={`${styles.stage} ${manual && !usingOriginal ? styles.drag : ''}`}
-      onPointerDown={event => {
-        if (!manual || usingOriginal || !event.isPrimary || event.button!==0) return
+  return <figure className={styles.preview}>
+    <div ref={stage} role="group" tabIndex={0}
+      aria-label={`${name}浮雕收藏卡，拖动、倾斜手机或使用方向键旋转`}
+      className={styles.stage} onClick={()=>void requestSensorOnce()} onPointerMove={move}
+      onPointerDown={event=>{
+        if(!event.isPrimary||event.button!==0)return
         event.currentTarget.setPointerCapture(event.pointerId)
-        drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,...pose.current}
+        drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,base:{...pose.current}}
       }}
-      onPointerMove={move}
-      onPointerUp={stopDrag}
-      onPointerCancel={stopDrag}
-      onLostPointerCapture={stopDrag}
-      onPointerLeave={() => { if (!gyro && !drag.current && hovering.current) reset() }}
+      onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       onKeyDown={event=>{
-        if(event.key==='Home'){event.preventDefault();reset();return}
-        if(!manual || usingOriginal) return
-        const shift={ArrowRight:[0,7],ArrowLeft:[0,-7],ArrowUp:[-7,0],ArrowDown:[7,0]}[event.key]
-        if(!shift) return
+        const key={ArrowRight:[0,7],ArrowLeft:[0,-7],ArrowDown:[7,0],ArrowUp:[-7,0]}[event.key]
+        if(!key)return
         event.preventDefault()
-        target.current={pitch:clamp(target.current.pitch+shift[0],42),yaw:clamp(target.current.yaw+shift[1],65)}
-        schedule()
-      }}
-    >
-      <div className={usingOriginal ? styles.original + " " + styles.plane : styles.plane} ref={plane}>
-        {!usingOriginal ? <><div aria-hidden="true" className={styles.engraving} />
-          <div className={styles.cardTitle}>私家E院 <span>勋章展览馆</span></div>
-          <div className={styles.cardCaption}><strong>{name}</strong><span>展览馆藏品</span></div></> : null}
-        <div className={styles.artArea}>
-        {/* The original transparency and art are never replaced by the canvas. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={imageUrl} className={styles.art} alt={name} draggable={false} hidden={artFailed} onError={()=>setArtFailed(true)}/>
-        {artFailed ? <span className={styles.unavailable}>暂时无法加载勋章原图</span> : null}
-
-        {foil && !renderGpu && !usingOriginal && maskUrl ?
-          <span aria-hidden="true" className={styles.fallbackAlpha} style={{maskImage:`url(${JSON.stringify(imageUrl)})`,WebkitMaskImage:`url(${JSON.stringify(imageUrl)})`}}><span aria-hidden="true" className={styles.fallback} style={{maskImage:`url(${JSON.stringify(maskUrl)})`,WebkitMaskImage:`url(${JSON.stringify(maskUrl)})`}} /></span> : null}
+        origin.current=null;inputUntil.current=performance.now()+550
+        target.current={pitch:clamp(target.current.pitch+key[0],46),yaw:clamp(target.current.yaw+key[1],62)}
+        redraw()
+      }}>
+      <div className={styles.scene} ref={scene}>
+        <div className={styles.plate}>
+          <div className={styles.engraving} aria-hidden="true" />
+          <div className={styles.cardTitle}>私家E院</div>
+          <div className={styles.cardCaption}><strong>{name}</strong><span>展览馆藏品</span></div>
+          <canvas ref={cardCanvas} className={styles.cardFoil} aria-hidden="true" hidden={!ready.card} />
+          {!ready.card ? <div className={styles.cardFallback} aria-hidden="true" /> : null}
         </div>
-        <canvas ref={glCanvas} aria-hidden="true" className={styles.foil} hidden={!renderGpu}/>
-        {foil && !renderGpu && !usingOriginal ? <div aria-hidden="true" className={styles.cardFallback} /> : null}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {!imageFailed ? <img src={imageUrl} alt="" className={styles.shadow} aria-hidden="true" draggable={false} /> : null}
+        <div ref={art} className={styles.artArea}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed} onError={()=>setImageFailed(true)} />
+          {imageFailed ? <span className={styles.unavailable}>暂时无法加载勋章</span> : null}
+          <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge} />
+        </div>
       </div>
     </div>
-    <div className={styles.controls} role="group" aria-label="勋章预览工具">
-      <button type="button" aria-pressed={manual} onClick={()=>{setManual(!manual);if(manual)reset()}}>手动旋转</button>
-      <button type="button" aria-pressed={gyro} disabled={!canOrient || usingOriginal} onClick={()=>void toggleGyro()}>陀螺仪</button>
-      <button type="button" aria-pressed={foil && !usingOriginal} disabled={usingOriginal} onClick={()=>{setGpu(false);setFoil(!foil)}}>烫金效果</button>
-      <button type="button" onClick={reset}>恢复正面</button>
-      <button type="button" aria-pressed={usingOriginal} onClick={()=>{setGyro(false);setGpu(false);setUsingOriginal(!usingOriginal);reset()}}>查看原图</button>
-    </div>
-    <p className={styles.hint} aria-live="polite">{feedback || (usingOriginal ? '原图 · 不加光效' : '拖动或使用方向键改变角度')}</p>
-  </div>
+    <figcaption className={styles.hint}>拖动卡片，或倾斜手机看光泽</figcaption>
+  </figure>
 }

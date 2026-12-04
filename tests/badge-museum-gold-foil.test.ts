@@ -49,3 +49,17 @@ test('the collection card preview never becomes the global badge image or change
   assert.match(shader, /texture2D\(uCardMask, cardUv\)/)
   assert.match(shader, /mix\(fallback,grayscale,uMaskPresent\) \* art\.a/)
 })
+
+
+test('the raised artwork and plate each render their own foil and the preview needs no mode controls', () => {
+  const source = readFileSync('components/BadgeMuseumPreview.tsx', 'utf8')
+  const styles = readFileSync('components/badgeMuseumPreview.module.css', 'utf8')
+  assert.match(source, /<canvas ref=\{cardCanvas\}/)
+  assert.match(source, /<canvas ref=\{artCanvas\}/)
+  assert.match(source, /className=\{styles\.cardTitle\}>私家E院<\/div>/)
+  assert.doesNotMatch(source, /<button|恢复正面|查看原图|>勋章展览馆</)
+  assert.match(styles, /\.artArea\{transform:translateZ\(/)
+  assert.match(styles, /\.scene\{[^}]*transform-style:preserve-3d/)
+  assert.match(source, /onClick=\{\(\)=>void requestSensorOnce\(\)\}/)
+  assert.match(source, /document\.hidden \|\| drag\.current \|\| performance\.now\(\)<inputUntil\.current/)
+})

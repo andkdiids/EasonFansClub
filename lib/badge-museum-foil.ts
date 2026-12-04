@@ -1,7 +1,7 @@
 // Gallery-only foil overlay. The card ornament and untouched badge art are separate layers.
 export type FoilPose = { pitch: number; yaw: number }
 export type FoilStyle = { strength: number; roughness: number; bloomThreshold: number; bloomStrength: number; bloomRadius: number }
-export const museumFoilDefaults: FoilStyle = { strength: 1.06, roughness: .35, bloomThreshold: .45, bloomStrength: .43, bloomRadius: 4.4 }
+export const museumFoilDefaults: FoilStyle = { strength: 1.40, roughness: .38, bloomThreshold: .41, bloomStrength: .69, bloomRadius: 5.6 }
 
 const vertexSource = `
 attribute vec2 aPosition;
@@ -21,6 +21,7 @@ uniform vec2 uExtent;
 uniform vec2 uPitchYaw;
 uniform vec2 uPixel;
 uniform float uMaskPresent;
+uniform float uCard;
 uniform float uStrength;
 uniform float uRoughness;
 uniform float uBloomThreshold;
@@ -36,9 +37,9 @@ vec3 rotated(vec3 p, vec2 a) {
 float material(vec2 cardUv) {
   if (min(cardUv.x,cardUv.y)<0. || max(cardUv.x,cardUv.y)>1.) return 0.;
   vec4 ornament = texture2D(uCardMask, cardUv);
-  float engraving = ornament.a * .82;
-  vec2 uv = (cardUv-vec2(.5,.522857))/uExtent + .5;
-  if (min(uv.x,uv.y)<0. || max(uv.x,uv.y)>1.) return engraving;
+  if (uCard > .5) return ornament.a * .94;
+  vec2 uv = (cardUv-.5)/uExtent + .5;
+  if (min(uv.x,uv.y)<0. || max(uv.x,uv.y)>1.) return 0.;
   vec4 art = texture2D(uArt, uv);
   vec4 mask = texture2D(uMask, uv);
   // Read independent linear mask intensity. Its own alpha and the art's alpha are separate gates.
@@ -46,13 +47,13 @@ float material(vec2 cardUv) {
   // No mask is never a full-foil badge: only a very low-level existing bright neutral/metal sheen.
   float low = min(art.r,min(art.g,art.b));
   float fallback = smoothstep(.54,.91,low) * .13;
-  return max(engraving*(1.-art.a),mix(fallback,grayscale,uMaskPresent) * art.a);
+  return mix(fallback,grayscale,uMaskPresent) * art.a;
 }
 
 float highlight(vec2 uv) {
   float intensity = material(uv);
   if (intensity < .003) return 0.;
-  vec2 p = (uv-.5)*vec2(1.,1.4);
+  vec2 p = (uv-.5)*mix(vec2(.86,.86),vec2(1.,1.4),uCard);
   vec3 surface = rotated(vec3(p*1.9,0.),uPitchYaw);
   vec3 view = normalize(vec3(0.,0.,2.75)-surface);
   vec3 key = normalize(vec3(.49,.56,1.18)-surface);
@@ -78,9 +79,11 @@ void main() {
   float bloom = (glowAt(uv)*2. + glowAt(uv+vec2(b.x,0.)) + glowAt(uv-vec2(b.x,0.))
     + glowAt(uv+vec2(0.,b.y)) + glowAt(uv-vec2(0.,b.y))
     + .6*(glowAt(uv+b)+glowAt(uv-b)+glowAt(uv+vec2(b.x,-b.y))+glowAt(uv+vec2(-b.x,b.y)))) / 8.4;
-  float alpha = max(h*.82, bloom*uBloomStrength);
-  vec3 gold = mix(vec3(.91,.73,.41),vec3(1.,.976,.855),smoothstep(.32,.87,h));
-  gl_FragColor = vec4(gold * alpha, min(.91,alpha));
+  vec2 ray = uPixel * (uBloomRadius*2.1);
+  float flare = (glowAt(uv+vec2(ray.x,0.)) + glowAt(uv-vec2(ray.x,0.)) + glowAt(uv+vec2(0.,ray.y)) + glowAt(uv-vec2(0.,ray.y))) * .055;
+  float alpha = clamp(max(h*.99, bloom*uBloomStrength + flare),0.,.98);
+  vec3 gold = mix(vec3(.985,.76,.38),vec3(1.,.99,.925),smoothstep(.22,.78,max(h,bloom)));
+  gl_FragColor = vec4(gold * alpha, alpha);
 }`
 
 export function createMuseumFoil(
@@ -88,6 +91,7 @@ export function createMuseumFoil(
   image: HTMLImageElement,
   mask: HTMLImageElement | null,
   cardOrnaments: HTMLImageElement | null,
+  surface: 'card' | 'badge',
   style = museumFoilDefaults,
 ) {
   if (mask && (mask.naturalWidth !== image.naturalWidth || mask.naturalHeight !== image.naturalHeight)) {
@@ -167,6 +171,7 @@ export function createMuseumFoil(
     context.uniform1i(uniform('uArt'),0)
     context.uniform1i(uniform('uMask'),1)
     context.uniform1i(uniform('uCardMask'),2)
+    context.uniform1f(uniform('uCard'),surface==='card'?1:0)
     context.uniform1f(uniform('uMaskPresent'),mask?1:0)
     context.uniform1f(uniform('uStrength'),style.strength)
     context.uniform1f(uniform('uRoughness'),style.roughness)
@@ -176,7 +181,8 @@ export function createMuseumFoil(
     return {
       render(pose: FoilPose, size: number, height: number) {
         if (disposed || context.isContextLost()) return
-        const resolution = Math.max(1,Math.min(430,Math.round(size * (devicePixelRatio > 1 ? 1.28 : 1))))
+        const ceiling = matchMedia('(pointer: coarse)').matches ? 350 : 444
+        const resolution = Math.max(1,Math.min(ceiling,Math.round(size * (devicePixelRatio > 1 ? 1.24 : 1))))
         const vertical = Math.max(1,Math.round(resolution * height / size))
         if (canvas.width !== resolution || canvas.height !== vertical) {
           canvas.width = resolution
@@ -184,8 +190,8 @@ export function createMuseumFoil(
         }
         context.viewport(0,0,resolution,vertical)
         const max = Math.max(image.naturalHeight,image.naturalWidth)
-        // Match the card's 86%-wide square art tray and its inner object-fit box.
-        const w=(.86*.92)*image.naturalWidth/max, h=(.86*.92*5/7)*image.naturalHeight/max
+        // The badge canvas lives on the raised square itself, so its stencil remains aligned.
+        const w=.92*image.naturalWidth/max, h=.92*image.naturalHeight/max
         context.uniform2f(extent,w,h)
         context.uniform2f(pixel,1/resolution,1/vertical)
         context.uniform2f(angle,pose.pitch*Math.PI/180,pose.yaw*Math.PI/180)
