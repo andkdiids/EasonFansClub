@@ -42,7 +42,7 @@ async function mount(browser: Browser, source: string, css: string, options: { w
   await page.clock.setFixedTime(testNow)
   let today = initialDay
   let checkin = options.issued ? { ...initialEntry, dailyMessageEditedAt: options.locked ? stamp : null } : null
-  const calls = { posts: 0, edits: 0, rxWrites: 0, lastMood: '', lastMessage: '' }
+  const calls = { posts: 0, edits: 0, rxWrites: 0, calendarReads: 0, lastMood: '', lastMessage: '' }
   await context.route('https://fixture.ecfc.test/**', async (route) => {
     const url = new URL(route.request().url())
     const method = route.request().method()
@@ -74,6 +74,7 @@ async function mount(browser: Browser, source: string, css: string, options: { w
       return json({ ok: true, dailyMessage: { content, editedAt: stamp } })
     }
     if (url.pathname === '/api/checkin/history') {
+      calls.calendarReads++
       const month = Number(url.searchParams.get('month')) || 12, year = Number(url.searchParams.get('year')) || 2026
       const monthKey = year + '-' + String(month).padStart(2, '0')
       const records = [{ id: 'record-old', dateKey: monthKey + '-02', mood: 'calm', hasMessage: true }]
@@ -83,6 +84,9 @@ async function mount(browser: Browser, source: string, css: string, options: { w
     }
     if (url.pathname.startsWith('/api/checkin/history/')) return json({ record: {
       ...initialEntry, id: 'record-old', dateKey: url.pathname.split('/').at(-1), mood: 'calm', message: '只有本人可见的测试记录。',
+    } })
+    if (url.pathname === '/api/points/today') return json({ ok: true, data: {
+      currentBalance: checkin ? 741 : 727, todayEarned: checkin ? 14 : 0, dateKey: today, records: [],
     } })
     if (url.pathname === '/api/checkin/messages') return json({ messages: [], pagination: { page: 1, total: 0, totalPages: 1, hasMore: false } })
     return json({})
@@ -100,7 +104,11 @@ async function mount(browser: Browser, source: string, css: string, options: { w
     sort: 'latest', sessionUserId: 'fixture-user', sessionUserRole: 'USER', stats: initialStats, checkinHistoryKeys: ['2026-11-26', '2026-12-02', '2026-12-03'],
   } })
   await page.getByRole('heading', { name: '每日挂号', exact: true }).waitFor()
-  await page.locator('.registration-history-inline [data-registration-day="registered"]').first().waitFor()
+  await page.getByText('今日共获取', { exact: true }).waitFor()
+  const calendarToggle = page.getByRole('button', { name: /挂号日历/ })
+  assert.equal(await calendarToggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('.registration-history-inline').count(), 0)
+  assert.equal(calls.calendarReads, 0)
   return { context, page, calls, advance: async () => {
     today = '2026-12-05'
     checkin = null
@@ -114,11 +122,14 @@ async function assertViewport(page: Page, desktop: boolean) {
     const main = root.querySelector('.registration-sheet')!.getBoundingClientRect()
     const side = root.querySelector('.registration-sidebar')!.getBoundingClientRect()
     const cta = root.querySelector('[data-registration-submit]')?.getBoundingClientRect()
-    return { mainRight: main.right, mainBottom: main.bottom, sideLeft: side.left, sideTop: side.top, ctaBottom: cta?.bottom, height: innerHeight, overflow: document.documentElement.scrollWidth > innerWidth }
+    return { mainRight: main.right, mainBottom: main.bottom, mainTop: main.top, mainWidth: main.width, sideLeft: side.left, sideTop: side.top, sideWidth: side.width, sideBottom: side.bottom, ctaBottom: cta?.bottom, height: innerHeight, overflow: document.documentElement.scrollWidth > innerWidth }
   })
   assert.equal(box.overflow, false)
   if (desktop) {
     assert.ok(box.mainRight <= box.sideLeft)
+    assert.ok(Math.abs(box.mainWidth - box.sideWidth) < 2, '两栏等宽')
+    assert.ok(Math.abs(box.mainTop - box.sideTop) < 2, '两栏同起点')
+    assert.ok(Math.abs(box.mainBottom - box.sideBottom) < 135, '默认不留过长的空白列')
     assert.ok(box.ctaBottom && box.ctaBottom <= box.height, '桌面首屏可见主操作')
   } else assert.ok(box.mainBottom <= box.sideTop)
 }
@@ -139,6 +150,19 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
         const { context, page } = await mount(browser, source, css, { width, height: width < 800 ? 760 : 800, dark, touch: width < 500 })
         try {
           await assertViewport(page, width >= 1024)
+          const mast = page.locator('.registration-mast')
+          const prescriptionEntry = mast.getByRole('link')
+          assert.equal(await prescriptionEntry.getAttribute('href'), '/games/daily-prescription')
+          assert.equal(await page.locator('.registration-sidebar a[href="/games/daily-prescription"]').count(), 0)
+          const headerBox = await mast.boundingBox()
+          const linkBox = await prescriptionEntry.boundingBox()
+          assert.ok(headerBox && linkBox && Math.abs(headerBox.x + headerBox.width - (linkBox.x + linkBox.width)) < 22, '处方入口贴近挂号横幅右侧')
+          assert.ok(headerBox && linkBox && Math.abs(headerBox.y + headerBox.height - (linkBox.y + linkBox.height)) < 22, '处方入口贴近挂号横幅底部')
+          if (!dark) {
+            for (const selector of ['body', '.registration-mast', '.registration-sheet', '.registration-note', '.registration-side-card']) {
+              assert.equal(await page.locator(selector).first().evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(255, 255, 255)', selector + ' 使用白底')
+            }
+          }
           await page.getByText('星期五', { exact: true }).waitFor()
           assert.equal(await page.getByRole('group', { name: '今天的心情' }).getByRole('button').count(), DAILY_MOODS.length + 1)
           if (width === 1440 && !dark) await page.screenshot({ path: join(evidence, '02-after-desktop.png') })
@@ -196,6 +220,19 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
         assert.equal(await page.locator('[data-registration-saved-message]').textContent(), '编辑后仍可换行。\nDone.')
         assert.equal(calls.edits, 1)
         assert.equal(await page.getByRole('button', { name: '编辑留言', exact: true }).count(), 0)
+        const toggle = page.getByRole('button', { name: /挂号日历/ })
+        assert.equal(calls.calendarReads, 0)
+        await toggle.click()
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+        await page.getByRole('button', { name: /2026-12-02，平静/ }).waitFor()
+        assert.equal(calls.calendarReads, 1)
+        await page.screenshot({ path: join(evidence, '09-calendar-expanded.png') })
+        await toggle.click()
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+        assert.equal(await page.locator('.registration-history-inline').count(), 0)
+        await toggle.click()
+        await page.getByRole('button', { name: /2026-12-02，平静/ }).waitFor()
+        assert.equal(calls.calendarReads, 1, '重新展开直接使用已读取日历')
         await page.getByRole('button', { name: '上一个月' }).click()
         await page.getByRole('button', { name: /2026-11-02，平静/ }).click()
         await page.getByText('只有本人可见的测试记录。').waitFor()
@@ -237,6 +274,30 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
       const { context, page, calls } = await mount(browser, source, css, { width: 360, height: 800, touch: true, unavailable: true })
       try {
         await page.locator('[data-prescription-registration-status="unavailable"]').waitFor()
+        const help = page.locator('.registration-mast').getByRole('button', { name: '了解经验值与挂号费' })
+        await page.evaluate(() => {
+          const state = document.body.dataset
+          window.addEventListener('friend-dock:open', (event) => {
+            state.registrationGuideDockAction = (event as CustomEvent<{ action: string }>).detail.action
+          })
+        })
+        await help.focus()
+        await help.press('Enter')
+        const dialog = page.getByRole('dialog', { name: '了解经验值与挂号费' })
+        await dialog.getByRole('heading', { name: '【如何获取挂号费】' }).waitFor()
+        const box = await dialog.boundingBox()
+        assert.ok(box && box.width <= 360 && box.x >= 0)
+        await page.screenshot({ path: join(evidence, '10-growth-guide-mobile.png') })
+        await page.keyboard.press('Escape')
+        assert.equal(await dialog.count(), 0)
+        assert.equal(await help.evaluate((node) => node === document.activeElement), true)
+        await help.tap()
+        await dialog.getByRole('button', { name: '打开活跃症' }).tap()
+        assert.equal(await page.locator('body').getAttribute('data-registration-guide-dock-action'), 'open')
+        await help.tap()
+        await dialog.getByRole('button', { name: '前往今天只做一件事' }).tap()
+        assert.equal(await page.locator('body').getAttribute('data-registration-guide-dock-action'), 'growth-today')
+        assert.equal(await dialog.count(), 0)
         await page.getByRole('group', { name: '今天的心情' }).getByRole('button', { name: '平静', exact: true }).tap()
         assert.equal(await page.getByRole('button', { name: '平静', exact: true }).getAttribute('aria-pressed'), 'true')
         assert.equal(calls.posts, 0)

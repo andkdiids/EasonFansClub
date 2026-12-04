@@ -1077,7 +1077,8 @@ export function FriendDock({
     const openDock = (event: Event) => {
       const detail = (event as CustomEvent<{ action?: string; friend?: FriendDockUser }>).detail
       openFriendList()
-      if (detail?.action === 'chat' && detail.friend) void openChatRef.current(detail.friend)
+      if (detail?.action === 'growth-today') openGrowthView('today')
+      else if (detail?.action === 'chat' && detail.friend) void openChatRef.current(detail.friend)
     }
     const closeFromOtherOverlay = () => closeDock()
     const updateRemark = (event: Event) => {
@@ -1164,7 +1165,7 @@ export function FriendDock({
       window.removeEventListener('friend-dock:refresh', refresh)
       window.removeEventListener('realtime:event', refreshFromRealtime)
     }
-  }, [activeTab, currentUserId, open, chatFriend, friendListViewMode, invalidateAllGroupCaches, isSearchMode, loadConversations, loadFriends, openFriendList, closeDock])
+  }, [activeTab, currentUserId, open, chatFriend, friendListViewMode, invalidateAllGroupCaches, isSearchMode, loadConversations, loadFriends, openFriendList, openGrowthView, closeDock])
 
   useEffect(() => {
     if (!open || !isMobileDrawer) return

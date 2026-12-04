@@ -60,11 +60,11 @@ function cellClassName(cell: CheckInCalendarCell, record: CheckInHistoryMonthRec
   ].filter(Boolean).join(' ')
 }
 
-export function CheckInHistoryDialog({ initialDate, embedded = false }: Readonly<{ initialDate: string; embedded?: boolean }>) {
+export function CheckInHistoryDialog({ initialDate, embedded = false, enabled = true }: Readonly<{ initialDate: string; embedded?: boolean; enabled?: boolean }>) {
   const initialMonth = useMemo(() => parseInitialMonth(initialDate), [initialDate])
   const currentMonthFallback = useMemo(() => ({ ...initialMonth, dateKey: initialDate || getCurrentCheckInMonth().dateKey }), [initialDate, initialMonth])
   const [isOpen, setIsOpen] = useState(false)
-  const visible = embedded || isOpen
+  const visible = embedded ? enabled : isOpen
   const [view, setView] = useState(initialMonth)
   const [monthData, setMonthData] = useState<MonthResponse | null>(null)
   const [isLoading, setIsLoading] = useState(false)
