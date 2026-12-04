@@ -730,3 +730,7 @@
 
 .itemBoxFallbackBackdrop { position:fixed; inset:0; z-index:119; display:block; width:100%; height:100%; border:0; padding:0; background:#16120cb3; }
 .pageV5.pageV3 .itemBox[data-dialog-fallback='true'] { box-shadow:none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pageV5 .modal[open], .pageV5 .itemBox[open] { animation:none; }
+}
