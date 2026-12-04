@@ -88,7 +88,7 @@ test('通知 deep-link 只解析目标状态，主列表仍按正常状态查询
   const center = read('app/admin/review/ReviewCenter.tsx')
   const api = read('app/api/admin/review/route.ts')
 
-  assert.match(api, /const \[batches, targetBatches, countRows\]/u)
+  assert.match(api, /const \[batches, targetBatches, countRows, frames, frameTargets\]/u)
   assert.match(api, /loadTypeItems\(definition\.type, status, keyword, prefetchSize\)/u)
   assert.match(api, /loadTypeItems\(definition\.type, 'ALL', keyword, 1, targetId\)/u)
   assert.match(api, /const targetItem = targetBatches\.flat\(\)\.find\(\(item\) => item\.sourceId === targetId\)/u)

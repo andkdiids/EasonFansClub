@@ -74,7 +74,7 @@ export async function GET(request: Request, { params }: Context) {
       const side = query.get('side')
       const cursor = query.get('cursor')
       const focus = query.get('record')
-      if ((side !== 'in' && side !== 'out') || [cursor, focus].some((id) => id && !/^[a-z0-9]{1,40}$/.test(id))) {
+      if ((side !== 'in' && side !== 'out') || [cursor, focus].some((id) => id && !/^(?:revenge-)?[a-z0-9]{1,40}$/.test(id))) {
         return json({ message: '查询参数无效。' }, 400)
       }
       const range = query.get('range') || 'all'

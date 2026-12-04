@@ -831,7 +831,7 @@ export function PostRepliesSection({
               <span className="font-bold text-slate-400">{formatDate(new Date(reply.createdAt))}</span>
               <IpRegionLabel ipRegion={reply.ipRegion} />
             </div>
-            <p className="mt-1 break-words whitespace-pre-wrap text-sm leading-6 text-slate-700">
+            <p className="post-reply-body mt-1 min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-6 text-slate-700">
               {replyToName ? <span className="font-black text-brand-700">回复 @{replyToName}：</span> : null}
               <MentionText text={replyBody.text} mentions={reply.mentions} />
             </p>
@@ -906,8 +906,8 @@ export function PostRepliesSection({
     const canShowReviewActions = Boolean(submission && canShowTopicActivityCommentReviewActions({ canReview: canReviewTopicActivity, isV2Activity: topicActivityV2Enabled, status: submission.status, rewardEntryId: submission.rewardEntryId }))
 
     return (
-      <article key={reply.id} id={`reply-${reply.id}`} className="scroll-mt-20">
-        <div className="post-reply-card rounded-xl border p-5 shadow-sm">
+      <article key={reply.id} id={`reply-${reply.id}`} className="min-w-0 scroll-mt-20">
+        <div className="post-reply-card min-w-0 rounded-xl border p-5 shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3 text-sm font-bold text-slate-500">
             <Link href={`/user/${formatUid(reply.author.uid)}`} className="flex min-w-0 items-center gap-2 text-brand-950">
               <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
@@ -919,7 +919,7 @@ export function PostRepliesSection({
             <span>{reply.parentId === null && reply.floorNumber !== null ? `${reply.floorNumber}楼 · ` : ''}{formatDate(new Date(reply.createdAt))}</span>
             <IpRegionLabel ipRegion={reply.ipRegion} />
           </div>
-          <p className="whitespace-pre-wrap leading-7 text-slate-700">
+          <p className="post-reply-body min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-7 text-slate-700">
             <MentionText text={replyBody.text} mentions={reply.mentions} />
           </p>
           {reply.stickerUrl ? (
