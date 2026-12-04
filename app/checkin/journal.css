@@ -18,17 +18,13 @@
 }
 .registration-layout { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; align-items: start; }
 .registration-sheet,.registration-side-card { min-width: 0; background: var(--journal-panel); border: 1px solid var(--journal-rule); border-radius: 6px; }
-.registration-mast { min-height: 100px; display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "heading date" "heading prescription"; align-items: start; gap: 5px 12px; position: relative; isolation: isolate; padding: 13px 17px 11px; margin-bottom: 13px; border: 1px solid var(--journal-rule); overflow: hidden; background: var(--journal-paper); border-radius: 6px; }
+.registration-mast { min-height: 82px; display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "heading date" "heading prescription"; align-items: start; gap: 5px 12px; position: relative; isolation: isolate; padding: 10px 16px 8px; margin-bottom: 12px; border: 1px solid var(--journal-rule); overflow: hidden; background: var(--journal-paper); border-radius: 6px; }
 .registration-mast-copy { grid-area: heading; min-width: 0; }
-.registration-eyebrow { margin: 0; font-size: 10px; line-height: 1.45; font-weight: 800; letter-spacing: .13em; color: var(--journal-gold); }
-.registration-eyebrow > span:first-child { font-size: 12px; margin-right: 2px; }
 .registration-mast h1 { margin: 3px 0 0; font-family: 'Noto Serif SC', 'Songti SC', 'SimSun', serif; font-size: clamp(29px, 3.15vw, 42px); line-height: 1.12; font-weight: 900; letter-spacing: -.045em; }
 .registration-greeting { margin: 7px 0 0; font-size: 14px; font-weight: 750; }
-.registration-lede { margin: 3px 0 0; color: var(--journal-muted); font-size: 12px; line-height: 1.4; }
 .registration-date { grid-area: date; align-self: start; text-align: right; font-weight: 730; font-size: 12px; font-variant-numeric: tabular-nums; }
 .registration-date time span { display: block; margin-top: 2px; font-size: 11px; color: var(--journal-muted); }
 .registration-day-state { display: inline-block; margin-top: 10px; border: 1px solid var(--journal-rule); border-radius: 2px; background: var(--journal-panel); padding: 3px 6px; color: var(--journal-gold); font-size: 10px; }
-.registration-day-state[data-issued="true"] { color: var(--journal-success); }
 .registration-entry { padding: 13px 14px; }
 .registration-form { display: grid; gap: 10px; }
 .registration-form-title { display: flex; align-items: baseline; gap: 9px; font-size: 15px; font-weight: 820; margin: 0 0 7px; color: var(--journal-ink); }
@@ -56,16 +52,16 @@
 .registration-primary:not(:disabled):active { transform: translateY(1px); }
 .registration-error { margin: 0; color: var(--journal-error); font-size: 13px; font-weight: 680; }
 .registration-muted { color: var(--journal-muted); font-size: 12px; }
-.registration-result { display: grid; gap: 11px; min-width: 0; }
+.registration-result { display: grid; gap: 8px; min-width: 0; }
 .registration-result-head { display: flex; gap: 9px; align-items: center; }
-.registration-result-head h2 { font-size: 21px; font-weight: 840; line-height: 1.15; margin: 3px 0 0; }
-.registration-stamp { width: 43px; height: 43px; display: grid; place-items: center; flex: none; border: 3px double var(--journal-success); color: var(--journal-success); border-radius: 50%; font: 800 24px Georgia,serif; transform: rotate(-12deg); }
+.registration-result-head h2 { font-size: 20px; font-weight: 840; line-height: 1.15; margin: 0; }
+.registration-stamp { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border: 3px double var(--journal-success); color: var(--journal-success); border-radius: 50%; font: 800 21px Georgia,serif; transform: rotate(-12deg); }
 .registration-result[data-accent="true"] .registration-stamp { animation: registration-stamp .42s ease-out both; }
 @keyframes registration-stamp { from { opacity: .25; transform: scale(1.13) rotate(-9deg); } }
 .registration-result-mood { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
 .registration-result-mood small { color: var(--journal-muted); margin-left: auto; }
-.registration-result-note { display: grid; justify-items: start; gap: 6px; background: var(--journal-paper); padding: 10px 12px; border-left: 2px solid var(--journal-rule); min-width: 0; }
-.registration-result-note > p:not(.registration-eyebrow) { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.registration-result-note { display: grid; justify-items: start; gap: 4px; background: var(--journal-paper); padding: 7px 10px; border-left: 2px solid var(--journal-rule); min-width: 0; }
+.registration-result-note > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .registration-result-note small { color: var(--journal-muted); }
 .registration-reward { margin: 0; color: var(--journal-success); font-size: 13px; font-weight: 780; }
 .registration-subtle-button { background: var(--journal-panel); color: var(--journal-blue); border: 1px solid var(--journal-rule); border-radius: 3px; padding: 4px 9px; min-height: 36px; font-size: 12px; font-weight: 730; }
@@ -135,9 +131,8 @@ dialog.registration-guide-dialog { position: fixed; inset: 0; margin: auto; widt
 }
 @media (max-width: 520px) {
   .registration-journal { width: 100%; }
-  .registration-mast { min-height: auto; padding: 11px 10px 10px; gap: 5px; }
+  .registration-mast { min-height: auto; padding: 9px 10px 7px; gap: 3px 5px; }
   .registration-mast h1 { font-size: 28px; }
-  .registration-lede { font-size: 11px; }
   .registration-date { font-size: 10px; }
   .registration-mast-actions { gap: 6px; }
   .registration-guide-trigger,.registration-prescription { min-height: 44px; font-size: 11px; }

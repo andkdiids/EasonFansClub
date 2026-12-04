@@ -17,7 +17,7 @@ const initialStats = { level: 9, points: 727, exp: 220, consecutiveDays: 5 }
 const noteText = '今天想念一首歌。\nWriting a little memory. ' + 'LongWord'.repeat(28)
 const initialEntry = {
   checkDate: stamp, createdAt: stamp, points: 14, exp: 7, mood: 'happy', moodType: 'PRESET',
-  message: noteText, dailyMessageId: 'message-test', type: 'NORMAL', isMakeUp: false, streakDay: 6,
+  message: noteText as string | null, dailyMessageId: 'message-test' as string | null, type: 'NORMAL', isMakeUp: false, streakDay: 6,
   dailyMessageCreatedAt: stamp, dailyMessageEditedAt: null as string | null,
 }
 
@@ -31,7 +31,7 @@ test('挂号手账按真实北京时间展示星期、本月天数和处方状�
   assert.equal(registrationPrescriptionStatus({ hasDrawn: false, remainingCount: 0 }), 'unavailable')
 })
 
-async function mount(browser: Browser, source: string, css: string, options: { width: number; height: number; dark?: boolean; touch?: boolean; issued?: boolean; failFirst?: boolean; reduced?: boolean; locked?: boolean; claimed?: boolean; unavailable?: boolean; editedElsewhere?: boolean }) {
+async function mount(browser: Browser, source: string, css: string, options: { width: number; height: number; dark?: boolean; touch?: boolean; issued?: boolean; failFirst?: boolean; reduced?: boolean; locked?: boolean; claimed?: boolean; unavailable?: boolean; editedElsewhere?: boolean; longTerm?: boolean; noNote?: boolean }) {
   const context = await browser.newContext({
     viewport: { width: options.width, height: options.height },
     hasTouch: options.touch,
@@ -41,8 +41,9 @@ async function mount(browser: Browser, source: string, css: string, options: { w
   const page = await context.newPage()
   await page.clock.setFixedTime(testNow)
   let today = initialDay
-  let checkin = options.issued ? { ...initialEntry, dailyMessageEditedAt: options.locked ? stamp : null } : null
-  const calls = { posts: 0, edits: 0, rxWrites: 0, calendarReads: 0, lastMood: '', lastMessage: '' }
+  const baseEntry = options.longTerm ? { ...initialEntry, streakDay: 8 } : initialEntry
+  let checkin = options.issued ? { ...baseEntry, ...(options.noNote ? { message: null, dailyMessageId: null } : {}), dailyMessageEditedAt: options.locked ? stamp : null } : null
+  const calls = { posts: 0, edits: 0, supplements: 0, rxWrites: 0, calendarReads: 0, lastMood: '', lastMessage: '' }
   await context.route('https://fixture.ecfc.test/**', async (route) => {
     const url = new URL(route.request().url())
     const method = route.request().method()
@@ -58,10 +59,17 @@ async function mount(browser: Browser, source: string, css: string, options: { w
       calls.lastMessage = payload.message
       await new Promise((resolve) => setTimeout(resolve, 160))
       if (options.failFirst && calls.posts === 1) return json({ message: '模拟网络故障，请重试' }, 503)
-      checkin = { ...initialEntry, mood: payload.mood, message: payload.message }
-      return json({ checkedToday: true, checkDate: today, todayCheckIn: checkin, ...initialStats, points: 741, exp: 227, consecutiveDays: 6, todayCount: 722, totalCheckIns: 114, weeklyMilestoneRewards: [{ reward: 50 }] })
+      checkin = { ...baseEntry, mood: payload.mood, message: payload.message }
+      return json({ checkedToday: true, checkDate: today, todayCheckIn: checkin, ...initialStats, points: 741, exp: 227, consecutiveDays: baseEntry.streakDay, todayCount: 722, totalCheckIns: 114, streakBonusRegistrationFee: options.longTerm ? 7 : 0, weeklyMilestoneRewards: [{ reward: 50 }] })
     }
     if (url.pathname === '/api/checkin') return json({ checkedToday: !!checkin, todayCheckIn: checkin, todayValue: today, ...initialStats })
+    if (url.pathname === '/api/checkin/message' && method === 'POST') {
+      calls.supplements++
+      if (!checkin || checkin.dailyMessageId) return json({ message: '不能重复补写' }, 409)
+      const content = route.request().postDataJSON().message
+      checkin = { ...checkin, message: content, dailyMessageId: 'message-test' }
+      return json({ ok: true, code: 'MESSAGE_SUPPLEMENTED', checkDate: today, todayCheckIn: checkin, dailyMessageId: 'message-test', dailyMessage: null })
+    }
     if (url.pathname === '/api/entertainment/daily-draw') {
       if (method === 'POST') calls.rxWrites++
       return json({ ok: true, data: { todayDateKey: today, hasDrawn: !!options.claimed, remainingCount: options.unavailable || options.claimed ? 0 : 1 } })
@@ -151,6 +159,8 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
         try {
           await assertViewport(page, width >= 1024)
           const mast = page.locator('.registration-mast')
+          assert.doesNotMatch((await mast.textContent()) || '', /DAILY JOURNAL|记录此刻的心情|今日已挂号/)
+          await mast.getByText('今天，也来E院坐坐。', { exact: true }).waitFor()
           const prescriptionEntry = mast.getByRole('link')
           assert.equal(await prescriptionEntry.getAttribute('href'), '/games/daily-prescription')
           assert.equal(await page.locator('.registration-sidebar a[href="/games/daily-prescription"]').count(), 0)
@@ -170,8 +180,45 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
         } finally { await context.close() }
       }
     }
+    for (const width of [360, 390, 768, 1280, 1440, 1920]) for (const dark of [false, true]) {
+      const { context, page } = await mount(browser, source, css, { width, height: 860, dark, issued: true, claimed: true, longTerm: true })
+      try {
+        const body = page.locator('.registration-journal')
+        await body.getByRole('heading', { name: '今日心情', exact: true }).waitFor()
+        const summary = await body.innerText()
+        assert.doesNotMatch(summary, /DAILY JOURNAL|记录此刻的心情|今日已挂号|今天留的话|长期患者奖励已生效/)
+        assert.equal((summary.match(/今日挂号成功/g) || []).length, 1)
+        assert.equal((summary.match(/长期患者奖励/g) || []).length, 1)
+        assert.match((await body.locator('.registration-reward').textContent()) || '', /\+14 挂号费、\+7 经验.*长期患者奖励 \+7 挂号费/)
+        await body.getByText(/挂号时间：/).waitFor()
+        await body.getByRole('heading', { name: '我的挂号足迹' }).waitFor()
+        await body.locator('[data-prescription-registration-status="claimed"]').waitFor()
+        assert.equal(await body.locator('[data-registration-saved-message]').textContent(), noteText)
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+      } finally { await context.close() }
+    }
     {
-      const { context, page, calls, advance } = await mount(browser, source, css, { width: 1440, height: 900, failFirst: true })
+      const { context, page, calls } = await mount(browser, source, css, { width: 390, height: 860, dark: true, touch: true, issued: true, noNote: true, longTerm: true })
+      try {
+        await page.getByText('今天没有填写留言。', { exact: true }).waitFor()
+        await page.getByRole('button', { name: '补写留言', exact: true }).click()
+        await page.getByLabel('补写今日留言').fill('补写同一天的独立测试留言。')
+        await page.getByRole('button', { name: '保存留言', exact: true }).click()
+        try {
+          await page.locator('[data-registration-saved-message]').waitFor({ timeout: 5000 })
+        } catch {
+          assert.fail('补写请求数=' + calls.supplements + '，界面=' + await page.locator('body').innerText())
+        }
+        assert.equal(calls.supplements, 1)
+        assert.equal(calls.posts, 0)
+        assert.equal(await page.locator('[data-registration-saved-message]').textContent(), '补写同一天的独立测试留言。')
+        await page.getByRole('button', { name: '编辑留言', exact: true }).waitFor()
+        assert.equal((await page.locator('.registration-reward').all()).length, 1)
+        assert.match((await page.locator('.registration-reward').textContent()) || '', /长期患者奖励 \+7 挂号费/)
+      } finally { await context.close() }
+    }
+    {
+      const { context, page, calls, advance } = await mount(browser, source, css, { width: 1440, height: 900, failFirst: true, longTerm: true })
       try {
         const group = page.getByRole('group', { name: '今天的心情' })
         for (const mood of DAILY_MOODS) {
@@ -200,6 +247,8 @@ test('真实 Chromium：每日挂号手账、跨日、一次编辑、日历和�
         await submit.click()
         await page.getByRole('status').filter({ hasText: '本周里程碑奖励 +50' }).waitFor()
         assert.equal(calls.posts, 2)
+        assert.equal((await page.locator('.registration-reward').all()).length, 1)
+        assert.equal(((await page.locator('.registration-entry').textContent()) || '').match(/长期患者奖励/g)?.length, 1)
         assert.equal(calls.lastMood, 'blessed')
         assert.equal(calls.lastMessage, noteText)
         assert.equal(await page.locator('[data-registration-saved-message]').textContent(), noteText)
