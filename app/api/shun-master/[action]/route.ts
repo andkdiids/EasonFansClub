@@ -20,7 +20,8 @@ export async function GET(request: Request, { params }: Context) {
   const { action } = await params
   try {
     if (action === 'status' || action === 'config') {
-      const status = await shunStatus(guard.user.id)
+      const includeLedger = action === 'status' && new URL(request.url).searchParams.get('view') === 'web-v5'
+      const status = await shunStatus(guard.user.id, includeLedger)
       if (action === 'status') return json(status)
       const { enabled, attempts, victimCap, goldenMinutes } = status
       return json({ enabled, attempts, victimCap, goldenMinutes, maxAmount: 7 })

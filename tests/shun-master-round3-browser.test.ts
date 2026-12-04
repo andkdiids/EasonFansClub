@@ -162,7 +162,7 @@ test('顺手牵羊二次确认：确认使用与取消都是直角四边形、�
         const { page, context } = await open(browser, 390, {
           colorScheme: scheme, theme, box: [item('EXTRA_ATTEMPT', '顺手牵羊')],
         })
-        await page.getByRole('button', { name: /顺手牵羊/ }).click()
+        await page.getByRole('button', { name: '顺手牵羊 · 增加 1 次顺取机会', exact: true }).click()
         await page.getByText('增加一次今日主动顺取机会？').waitFor()
         const geometry = await page.evaluate(`(() => {
           const wrap = document.querySelector('[class*="extraConfirmActions"]')
@@ -228,7 +228,10 @@ test('勾选与取消「不使用道具」：页面不滚动、不刷新记录�
     })()`)
 
     const positions: Array<{ at: number; before: number; after: number; calls: string[] }> = []
-    for (const target of [0, 120, 300]) {
+    // Layout can now move the checkbox. Exercise top and two partially scrolled positions while the real control is visible.
+    const controlTop = await page.locator('.skipItems').evaluate(el => el.getBoundingClientRect().top + window.scrollY)
+    assert.ok(controlTop >= 96, 'the control remains clear of the top navigation')
+    for (const target of [0, Math.round(controlTop / 2), Math.max(0, Math.floor(controlTop - 16))]) {
       await page.evaluate((value) => window.scrollTo(0, value), target)
       await page.waitForTimeout(160)
       // 勾选框必须完整出现在视口里：这才是用户真实的点击场景。

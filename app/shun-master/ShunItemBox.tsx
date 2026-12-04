@@ -116,9 +116,25 @@ function formatTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 }
 
-export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone }: {
+export function ShunInventoryGrid({ items, onSelect }: Readonly<{ items: ShunItem[]; onSelect: (code: string) => void }>) {
+  return <ul className={styles.inventoryGrid} aria-label="七种顺大师道具">
+    {items.map(item => {
+      const count = item.available + item.pending
+      return <li key={item.code}>
+        <button type="button" className={styles.inventoryTile} data-stock={count ? 'available' : 'empty'} data-active={item.pending > 0} onClick={() => onSelect(item.code)} aria-label={item.name + '，持有 ' + count + (item.pending > 0 ? '，待生效' : '')}>
+          <span className={styles.inventoryIcon} aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d={icons[item.icon] ?? icons[item.code]} /></svg></span>
+          <strong>{item.name}</strong><span className={styles.inventoryCount}>×{count}</span>
+          {item.pending > 0 ? <small>{item.code === 'DOUBLE_AMOUNT' ? '×2 待生效' : '待生效'}</small> : null}
+        </button>
+      </li>
+    })}
+  </ul>
+}
+
+export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone }: {
   box: Extract<ShunBoxData, { enabled: true }>
   open: boolean
+  initialItemCode?: string
   onClose: () => void
   busy: boolean
   errorMessage: string
@@ -167,10 +183,11 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
     if (open && !wasOpen.current) {
       setView({ kind: 'list' })
       setTab('items')
+      if (initialItemCode) setView({ kind: 'detail', code: initialItemCode })
       setError('')
     }
     wasOpen.current = open
-  }, [open])
+  }, [open, initialItemCode])
 
   // 弹窗打开时冻结背景滚动：H5 与微信内置浏览器都不会跟着滚。
   useEffect(() => {
@@ -428,8 +445,8 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
             {itemAction(detailItem)}
             <button type="button" onClick={() => setView({ kind: 'list' })}>返回</button>
           </div>
-        </section> : delivery ? <section className={styles.giftDelivery} role="status">
-          <h3>礼物已送达！</h3>
+        </section> : delivery ? <section className={styles.giftDelivery} data-shun-outcome="gift" role="status">
+          <h3><svg className={styles.giftOpenIcon} viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d={icons.FRIEND_GIFT}/></svg>礼物已送达！</h3>
           <p className={styles.giftReceiver}>
             <SafeAvatar src={receiverAvatar} name={delivery.receiver?.nickname || "EF"} uid={delivery.receiver?.uid} className={styles.giftAvatar} />
             <span>{delivery.receiver?.nickname ?? 'EF'}</span>
