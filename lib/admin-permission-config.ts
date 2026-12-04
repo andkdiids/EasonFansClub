@@ -51,6 +51,7 @@ export const adminModulePermissions: Record<string, AdminPermissionKey> = {
   '/admin/checkin-makeup': 'checkin_manage',
   '/admin/default-avatars': 'site_config_manage',
   '/admin/avatar-frames': 'avatar_frame_manage',
+  '/admin/avatar-frame-market': 'avatar_frame_manage',
   '/admin/settings': 'account_security_manage',
   '/admin/security-settings': 'account_security_manage',
   '/admin/ehospital': 'account_security_manage',

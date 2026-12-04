@@ -33,7 +33,7 @@ export function SafeAvatar({
   const fallback = uid !== undefined && uid !== null
     ? String(uid).padStart(5, '0').slice(0, 1)
     : 'E'
-  const { frame: resolvedFrame, hostRef, size } = useAvatarFrame(uid, showFrame)
+  const { frame: resolvedFrame, hostRef, size } = useAvatarFrame(uid, showFrame, frame)
   const activeFrame = showFrame ? (frame === undefined ? resolvedFrame : frame) : null
 
   const avatar = url

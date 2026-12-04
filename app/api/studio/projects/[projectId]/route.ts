@@ -60,8 +60,11 @@ export async function DELETE(_request: Request, context: RouteContext) {
   const guard = await requireUser()
   if (!guard.user) return guard.response
   const { projectId } = await context.params
-  const existing = await prisma.studioProject.findFirst({ where: { id: projectId, userId: guard.user.id }, select: { id: true } })
+  const existing = await prisma.studioProject.findFirst({ where: { id: projectId, userId: guard.user.id }, select: { id: true,toolSlug:true,FrameSubmissions:{take:1,select:{id:true}} } })
   if (!existing) return NextResponse.json({ ok: false, message: '项目不存在' }, { status: 404 })
-  await prisma.studioProject.delete({ where: { id: existing.id } })
+  if(existing.toolSlug==='avatar-frame'){
+    if(existing.FrameSubmissions.length)return NextResponse.json({message:'已投稿作品保留历史审核与权益，请使用下架流程。'},{status:409})
+    await prisma.$transaction(async tx=>{await tx.$queryRaw`SELECT id FROM User WHERE id=${guard.user.id} FOR UPDATE`;const refs=await tx.frameSubmission.count({where:{projectId:existing.id}});if(refs)throw Error('SUBMISSION_HISTORY_RETAINED');await tx.frameAssetReference.deleteMany({where:{projectId:existing.id,submissionId:null}});await tx.studioProject.delete({where:{id:existing.id}})})
+  }else await prisma.studioProject.delete({ where: { id: existing.id } })
   return NextResponse.json({ ok: true })
 }

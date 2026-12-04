@@ -1,3 +1,4 @@
+import { framePerceptualHash } from '@/lib/studio/frame-similarity'
 import { createHash, randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { prisma } from '@/lib/prisma'
@@ -30,11 +31,12 @@ export async function storePrivateFrameAsset(ownerId:string,file:File,purpose:'O
       width=metadata.width;height=metadata.height;mime='image/'+metadata.format
     }catch(error){if(error instanceof AvatarFrameImageError)throw error;throw new AvatarFrameImageError('图片数据无法完整解码或像素过大',422)}
   }
+  const perceptualHash=purpose==='FINAL'?await framePerceptualHash(bytes):null
   const id=randomUUID(),owner=createHash('sha256').update(ownerId).digest('hex').slice(0,24),sha256=createHash('sha256').update(bytes).digest('hex')
   const extension=mime==='image/jpeg'?'jpg':mime==='image/webp'?'webp':'png'
   const storageKey=`avatar-frame-studio-private/${owner}/${id}.${extension}`
   // Reserve before COS: abandoned uploads remain discoverable by the orphan cleanup job.
-  const asset=await prisma.frameMarketAsset.create({data:{id,ownerId,storageKey,sha256,purpose,width,height,bytes:bytes.length}})
+  const asset=await prisma.frameMarketAsset.create({data:{id,ownerId,storageKey,sha256,perceptualHash,purpose,width,height,bytes:bytes.length}})
   await uploadPrivateSiteImage({key:storageKey,body:bytes,contentType:mime})
   return {id:asset.id,purpose,width,height,bytes:bytes.length,url:`/api/studio/frame-assets/${id}`}
 }

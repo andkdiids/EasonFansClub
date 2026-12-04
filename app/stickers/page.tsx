@@ -27,7 +27,7 @@ export default async function StickerStorePage({ searchParams }: { searchParams:
   return (
     <>
       
-      <main className="site-page-main flat-page mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-5 sm:py-8">
+      <main className="site-page-main flat-page mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-5 sm:py-8"><p>表情包商店已接入 <Link href="/market?type=stickers">跳蚤市场 · 表情包</Link>。原有合集与使用权限保持不变。</p>
         <section className="rounded-[28px] border border-sky-100 bg-white/90 p-6 shadow-sm sm:p-8">
           <div className="flex items-start justify-between gap-3">
             <div>

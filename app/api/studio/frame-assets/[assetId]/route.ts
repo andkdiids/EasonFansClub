@@ -10,7 +10,7 @@ export async function GET(_request:Request,{params}:{params:Promise<{assetId:str
  const guard=await requireUser();if(!guard.user)return guard.response
  const {assetId}=await params
  const asset=await prisma.frameMarketAsset.findUnique({where:{id:assetId}})
- if(!asset||(asset.ownerId!==guard.user.id&&!await hasAdminPermission(guard.user,'avatar_frame_manage')))return NextResponse.json({code:'ASSET_NOT_FOUND'},{status:404})
+ if(!asset||asset.purpose==='DELETING'||(asset.ownerId!==guard.user.id&&!await hasAdminPermission(guard.user,'avatar_frame_manage')))return NextResponse.json({code:'ASSET_NOT_FOUND'},{status:404})
  try{
   const bytes=await getCosObject(asset.storageKey)
   if(bytes.length!==asset.bytes||createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw Error('ASSET_INTEGRITY_FAILED')

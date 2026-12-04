@@ -50,9 +50,10 @@ export async function purchaseFrame(input:PurchaseInput, options:{db?:PrismaClie
     let expiresAt:Date
     try{expiresAt=frameRenewalExpiry(now,{permanent,expiresAt:latest},input.durationDays,rule.renewalHours)}catch(e){throw new FrameMarketError(e instanceof Error?e.message:'OWNERSHIP_INELIGIBLE')}
     const amount=input.durationDays===30?rule.price30:rule.price60
-    const renewal=owned.length>0
+    const renewal=latest!==null&&latest.getTime()>now.getTime()
     const businessKey=`avatar-frame-purchase:${input.buyerId}:${input.requestKey}`
-    await consumeRegistrationFee(tx,{userId:input.buyerId,amount,action:renewal?'AVATAR_FRAME_RENEWAL':'AVATAR_FRAME_PURCHASE',reason:`跳蚤市场 · ${product.AvatarFrame.name} · ${input.durationDays}天`,businessKey,now})
+    const debit=await consumeRegistrationFee(tx,{userId:input.buyerId,amount,action:renewal?'AVATAR_FRAME_RENEWAL':'AVATAR_FRAME_PURCHASE',reason:`跳蚤市场 · ${product.AvatarFrame.name} · ${input.durationDays}天`,businessKey,now})
+    if(debit.duplicate)throw new FrameMarketError('PURCHASE_LEDGER_RECONCILIATION_REQUIRED',503)
     const pointLog=await tx.pointLog.findUniqueOrThrow({where:{businessKey},select:{id:true}})
     const scope=`market-product:${product.id}`
     const grantKey=avatarFrameGrantKey({userId:input.buyerId,avatarFrameId:product.avatarFrameId,scope})

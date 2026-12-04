@@ -106,15 +106,17 @@ function projectView(project: { id: string; toolSlug: string; title: string; des
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const guard = await requireUser()
   if (!guard.user) return guard.response
+  const page=Math.min(100000,Math.max(1,Number(new URL(request.url).searchParams.get('page'))||1))
   const projects = await prisma.studioProject.findMany({
     where: { userId: guard.user.id },
     orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-    take: 100,
+    take: 100,skip:(Math.trunc(page)-1)*100,
+    include:{FrameSubmissions:{orderBy:{version:'desc'},take:1,select:{status:true,rejectReason:true,submittedAt:true,finalAssetId:true,version:true}},FrameMarketProduct:{select:{id:true,listed:true,saleCount:true,violationDisabled:true}}},
   })
-  return NextResponse.json({ projects: projects.map((project) => projectView(project)) }, { headers: { 'Cache-Control': 'private, no-store' } })
+  return NextResponse.json({page,hasMore:projects.length===100,projects:projects.map((project) => ({...projectView(project),...(project.toolSlug==='avatar-frame'?{frameSubmission:project.FrameSubmissions?.[0]??null,frameProduct:project.FrameMarketProduct??null,thumbnailUrl:project.FrameSubmissions?.[0]?'/api/studio/frame-assets/'+project.FrameSubmissions[0].finalAssetId:null}:{})})) }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
 
 export async function POST(request: Request) {

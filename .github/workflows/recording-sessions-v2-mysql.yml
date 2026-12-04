@@ -219,6 +219,14 @@ jobs:
           if ! git cat-file -e "$BASE_SHA:$frame_market_migration" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_market_migration"
           fi
+          frame_rule_seed=prisma/migrations/20261204040000_initialize_frame_market_rules/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_rule_seed" 2>/dev/null; then
+            pnpm exec prisma db execute --url "$DATABASE_URL" --file "$frame_rule_seed"
+          fi
+          frame_review_migration=prisma/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_review_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_review_migration"
+          fi
           pnpm exec tsx --test tests/shun-master-mysql.test.ts
 
       - name: Verify FRIEND_RELATION_V3 formal migrations and reconciliation on isolated MySQL
@@ -260,6 +268,14 @@ jobs:
           frame_market_migration=prisma/migrations/20261204030000_add_beethoven_frame_market/migration.sql
           if ! git cat-file -e "$BASE_SHA:$frame_market_migration" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_market_migration"
+          fi
+          frame_rule_seed=prisma/migrations/20261204040000_initialize_frame_market_rules/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_rule_seed" 2>/dev/null; then
+            pnpm exec prisma db execute --url "$DATABASE_URL" --file "$frame_rule_seed"
+          fi
+          frame_review_migration=prisma/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$frame_review_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_review_migration"
           fi
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_relation_v3_qa \
             -e 'SHOW CREATE TABLE `OpeningMessageQuota`' | grep -q 'OpeningMessageQuota_senderId_recipientId_key'
@@ -339,11 +355,21 @@ jobs:
             mkdir -p "$qa_dir/migrations/20261204030000_add_beethoven_frame_market"
             cp "$migration" "$qa_dir/migrations/20261204030000_add_beethoven_frame_market/migration.sql"
           fi
+          seed=prisma/migrations/20261204040000_initialize_frame_market_rules/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$seed" 2>/dev/null; then
+            mkdir -p "$qa_dir/migrations/20261204040000_initialize_frame_market_rules"
+            cp "$seed" "$qa_dir/migrations/20261204040000_initialize_frame_market_rules/migration.sql"
+          fi
+          review_migration=prisma/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$review_migration" 2>/dev/null; then
+            mkdir -p "$qa_dir/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes"
+            cp "$review_migration" "$qa_dir/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql"
+          fi
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
           diff -u "$qa_dir/before.sql" "$qa_dir/after.sql"
-          pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts
+          pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts
 
       - name: Preserve avatar market real MySQL evidence
         if: always()

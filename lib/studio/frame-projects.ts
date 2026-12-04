@@ -16,6 +16,7 @@ export async function saveFrameDraft(ownerId:string,input:{projectId?:string;req
   await tx.$queryRaw`SELECT id FROM User WHERE id=${ownerId} FOR UPDATE`
   for(const assetId of assetIds)await tx.$queryRaw`SELECT id FROM FrameMarketAsset WHERE id=${assetId} FOR UPDATE`
   const assets=await tx.frameMarketAsset.findMany({where:{id:{in:assetIds},ownerId,purpose:{in:['ORIGINAL','DECORATION']}}})
+  if(assets.reduce((total,asset)=>total+asset.bytes,0)>10*1024*1024)throw new FrameMarketError('PROJECT_ASSETS_TOO_LARGE',413)
   if(assets.length!==assetIds.length)throw new FrameMarketError('ASSET_OWNERSHIP_INVALID',403)
   const current=await tx.studioProject.findUnique({where:{id}})
   if(current&&(current.userId!==ownerId||current.toolSlug!=='avatar-frame'))throw new FrameMarketError('PROJECT_NOT_FOUND',404)
@@ -23,7 +24,11 @@ export async function saveFrameDraft(ownerId:string,input:{projectId?:string;req
     if(JSON.stringify(parseFrameDocument(current.data))!==JSON.stringify(document)||current.title!==title||current.description!==description)throw new FrameMarketError('DRAFT_IDEMPOTENCY_CONFLICT')
     return current
   }
-  if(current&&current.version!==input.expectedVersion)throw new FrameMarketError('DRAFT_VERSION_CHANGED')
+  if(current&&current.version!==input.expectedVersion){
+    // A lost update response may be retried once against precisely the same saved snapshot.
+    if(current.version===(input.expectedVersion??-2)+1&&JSON.stringify(parseFrameDocument(current.data))===JSON.stringify(document)&&current.title===title&&current.description===description)return current
+    throw new FrameMarketError('DRAFT_VERSION_CHANGED')
+  }
   if(input.projectId&&!current)throw new FrameMarketError('PROJECT_NOT_FOUND',404)
   const project=current?await tx.studioProject.update({where:{id},data:{title,description,data,version:{increment:1},visibility:'PRIVATE',reviewStatus:'NONE'}}):await tx.studioProject.create({data:{id,userId:ownerId,toolSlug:'avatar-frame',title,description,data,visibility:'PRIVATE'}})
   // Draft references are separate from immutable submission-version references.

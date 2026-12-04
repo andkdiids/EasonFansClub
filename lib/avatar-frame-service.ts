@@ -1,3 +1,4 @@
+import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { createHash } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
@@ -205,6 +206,8 @@ export async function sweepExpiredAvatarFrames(now = new Date()) {
 }
 
 export type AvatarFrameCollectionItem = {
+  renderDisabled?:boolean
+  market?: {productId:string;creatorUid:number;creatorName:string;canRenew:boolean;canRepurchase:boolean;listed:boolean}|null
   frameId: string
   name: string
   description: string | null
@@ -234,7 +237,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       sourceLabel: true,
       avatarFrameId: true,
       AvatarFrame: {
-        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, status: true },
+        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, status: true,MarketProduct:{select:{id:true,listed:true,violationDisabled:true,Creator:{select:{uid:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true}}}} },
       },
     },
   })
@@ -257,6 +260,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
     const status = resolveUserAvatarFrameStatus(primary, now)
     items.push({
       frameId,
+      renderDisabled:frame.status!=='ACTIVE',
       name: frame.name,
       description: frame.description,
       imageUrl: publicImageUrl(frame.imageUrl) || frame.imageUrl,
@@ -274,6 +278,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       sourceType: primary.sourceType,
       sourceLabel: primary.sourceLabel,
       recordCount: list.length,
+      market:frame.MarketProduct?{productId:frame.MarketProduct.id,creatorUid:frame.MarketProduct.Creator.uid,creatorName:getPublicUserDisplayName(frame.MarketProduct.Creator),listed:frame.MarketProduct.listed&&!frame.MarketProduct.violationDisabled,canRenew:status==='ACTIVE'&&primary.expiresAt!==null&&primary.expiresAt.getTime()-now.getTime()<=72*3600000&&frame.MarketProduct.listed&&!frame.MarketProduct.violationDisabled,canRepurchase:status==='EXPIRED'&&frame.MarketProduct.listed&&!frame.MarketProduct.violationDisabled}:null,
     })
   }
 

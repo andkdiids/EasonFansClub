@@ -511,3 +511,18 @@ test('定时发布内部 API 只绕过浏览器会话层，仍要求专用任务
     else process.env.DAILY_JOB_SECRET = previousSecret
   }
 })
+
+test('market cron routes bypass cookie auth only and still require their independent job secret',async()=>{
+ const old=process.env.DAILY_JOB_SECRET;process.env.DAILY_JOB_SECRET='isolated-market-secret-test'
+ try{
+  for(const path of ['/api/internal/daily-jobs/frame-creator-revenue','/api/internal/daily-jobs/frame-studio-maintenance']){
+   const allowed=await middleware(makeMutationRequest(path,'POST'));assert.equal(allowed.headers.get('x-middleware-next'),'1')
+  }
+  const revenue=await import('../app/api/internal/daily-jobs/frame-creator-revenue/route'),maintenance=await import('../app/api/internal/daily-jobs/frame-studio-maintenance/route')
+  for(const handler of [revenue.POST,maintenance.POST]){
+   assert.equal((await handler(new Request('http://localhost/job',{method:'POST'}))).status,403)
+   assert.equal((await handler(new Request('http://localhost/job',{method:'POST',headers:{'x-daily-job-secret':'incorrect'}}))).status,403)
+  }
+  assert.equal((await middleware(makeMutationRequest('/api/internal/daily-jobs/frame-creator-revenue/other','POST'))).status,401)
+ }finally{if(old===undefined)delete process.env.DAILY_JOB_SECRET;else process.env.DAILY_JOB_SECRET=old}
+})

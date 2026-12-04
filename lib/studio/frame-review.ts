@@ -8,6 +8,13 @@ import { grantAvatarFrameWithDb } from '@/lib/avatar-frame-service'
 import { upsertNotificationWithDb } from '@/lib/notification-write'
 import { FrameMarketError, withFrameTransactionRetry } from '@/lib/avatar-frame-market'
 
+async function requireReviewAuthority(tx:Prisma.TransactionClient,adminId:string){
+ const admin=await tx.user.findUnique({where:{id:adminId},select:{role:true,status:true,isDeleted:true}})
+ if(!admin||admin.status!=='ACTIVE'||admin.isDeleted)throw new FrameMarketError('REVIEW_PERMISSION_REVOKED',403)
+ if(admin.role==='SUPER_ADMIN')return
+ const permissions=await tx.$queryRaw<Array<{enabled:boolean|number}>>`SELECT enabled FROM AdminPermission WHERE userId=${adminId} AND permissionKey='avatar_frame_manage' FOR UPDATE`
+ if(!permissions.some(p=>Boolean(p.enabled)))throw new FrameMarketError('REVIEW_PERMISSION_REVOKED',403)
+}
 /** A durable APPROVING state separates reviewed intent from recoverable COS publication. */
 export async function reviewFrameSubmission(adminId:string,submissionId:string,decision:'APPROVED'|'REJECTED',reason=''){
  if(decision==='REJECTED'&&(!reason.trim()||reason.length>1000))throw new FrameMarketError('REJECTION_REASON_REQUIRED',400)
@@ -15,6 +22,7 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
  if(!source)throw new FrameMarketError('SUBMISSION_NOT_FOUND',404)
  const intent=await withFrameTransactionRetry(()=>prisma.$transaction(async tx=>{
   for(const id of [...new Set([source.creatorId,adminId])].sort())await tx.$queryRaw`SELECT id FROM User WHERE id=${id} FOR UPDATE`
+  await requireReviewAuthority(tx,adminId)
   await tx.$queryRaw`SELECT id FROM FrameSubmission WHERE id=${submissionId} FOR UPDATE`
   const current=await tx.frameSubmission.findUniqueOrThrow({where:{id:submissionId},include:{FinalAsset:true}})
   if(current.status==='APPROVED')return current
@@ -54,6 +62,7 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
  }
  return withFrameTransactionRetry(()=>prisma.$transaction(async tx=>{
   for(const id of [...new Set([intent.creatorId,adminId])].sort())await tx.$queryRaw`SELECT id FROM User WHERE id=${id} FOR UPDATE`
+  await requireReviewAuthority(tx,adminId)
   await tx.$queryRaw`SELECT id FROM StudioProject WHERE id=${intent.projectId} FOR UPDATE`
   const current=await tx.frameSubmission.findUniqueOrThrow({where:{id:submissionId}})
   let product=await tx.frameMarketProduct.findUnique({where:{projectId:current.projectId},include:{ActiveSubmission:{select:{version:true}}}})

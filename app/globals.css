@@ -10197,6 +10197,7 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 /* ===== 头像框（ECFC_AVATAR_FRAME_SYSTEM_V1）===== */
 .avatar-frame-host{position:relative;display:inline-flex;line-height:0;vertical-align:middle}
 .avatar-frame-host>img{display:block;border-radius:inherit}
+.avatar-frame-host>:not(.avatar-frame-layer){border-radius:50%}
 .avatar-frame-layer{position:absolute;display:block;pointer-events:none;z-index:2}
 /* 收藏馆/后台卡片配色变量：浅色为白纸黑字，暗色主题下必须同步反转，否则会出现浅底浅字。 */
 :root{--rx-surface:#fff;--rx-border:rgba(15,23,42,.08);--rx-text:#0f172a;--rx-muted:#64748b}

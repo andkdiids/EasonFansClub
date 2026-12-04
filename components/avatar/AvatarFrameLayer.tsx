@@ -32,7 +32,7 @@ export function AvatarFrameLayer({ frame, size }: Readonly<{ frame: AvatarFrameP
  * 读取某个 uid 的佩戴头像框；未命中时进入批量队列，不阻塞首屏渲染。
  * 尺寸用于计算头像在框内的位置（与后台配置的定位参数一致）。
  */
-export function useAvatarFrame(uid?: number | null, enabled = true) {
+export function useAvatarFrame(uid?: number | null, enabled = true, explicitFrame?: AvatarFramePublicInfo | null) {
   const hostRef = useRef<HTMLSpanElement>(null)
   const [frame, setFrame] = useState<AvatarFramePublicInfo | null>(() => (uid ? getCachedAvatarFrame(uid) ?? null : null))
   const [size, setSize] = useState(0)
@@ -57,7 +57,7 @@ export function useAvatarFrame(uid?: number | null, enabled = true) {
     const observer = new ResizeObserver(measure)
     observer.observe(host)
     return () => observer.disconnect()
-  }, [frame])
+  }, [frame, explicitFrame])
 
   return { frame: enabled ? frame : null, hostRef, size }
 }

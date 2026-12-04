@@ -7889,6 +7889,7 @@ model FrameMarketAsset {
   ownerId String
   storageKey String @unique @db.VarChar(191)
   sha256 String @db.Char(64)
+  perceptualHash String? @db.Char(16)
   purpose String @db.VarChar(16)
   width Int
   height Int
@@ -7898,6 +7899,8 @@ model FrameMarketAsset {
   Submissions FrameSubmission[]
   @@index([ownerId,createdAt])
   @@index([sha256])
+  @@index([purpose,createdAt])
+  @@index([createdAt])
 }
 /// Immutable submission versions; the current approved version remains public during re-review.
 model FrameSubmission {

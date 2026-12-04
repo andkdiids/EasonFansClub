@@ -146,5 +146,24 @@ test('real MySQL avatar market financial transactions and recovery',async t=>{
     assert.equal((await db.frameRevenueAccount.findUniqueOrThrow({where:{creatorId:author.id}})).carryUnits,BigInt(110))
     assert.equal(await db.notification.count({where:{recipientId:author.id,key:'avatar-frame-settlement:'+recovered.run.id}}),1)
   })
+  await scenario('expired repurchase is not a renewal and retains the single V1 right',async()=>{
+    const fresh=await user('expired'),item=await product('expired-'+suffix),key=randomUUID()
+    const first=await purchaseFrame({buyerId:fresh.id,productId:item.id,durationDays:30,requestKey:key},{db,clock:()=>now})
+    const at=new Date(first.exchange.expiresAt.getTime()+1)
+    const second=await purchaseFrame({buyerId:fresh.id,productId:item.id,durationDays:30,requestKey:randomUUID()},{db,clock:()=>at})
+    assert.equal(second.exchange.renewal,false);assert.equal(second.exchange.expiresAt.getTime(),at.getTime()+30*86400000)
+    const right=await db.userAvatarFrame.findUniqueOrThrow({where:{id:second.exchange.ownershipId}})
+    assert.equal(right.sourceType,'MARKET');assert.equal(second.exchange.ownershipId,first.exchange.ownershipId)
+    assert.equal((await db.frameMarketProduct.findUniqueOrThrow({where:{id:item.id}})).renewalCount,0)
+  })
+  await scenario('orphaned debit business key cannot mint a second entitlement or revenue',async()=>{
+    const fresh=await user('orphan'),item=await product('orphan-'+suffix),key=randomUUID(),before=(await db.user.findUniqueOrThrow({where:{id:fresh.id}})).points
+    await db.$transaction(async tx=>{const {consumeRegistrationFee}=await import('../lib/registration-fee');await consumeRegistrationFee(tx,{userId:fresh.id,amount:74,action:'AVATAR_FRAME_PURCHASE',reason:'isolated corruption recovery fixture',businessKey:`avatar-frame-purchase:${fresh.id}:${key}`,now})})
+    await assert.rejects(purchaseFrame({buyerId:fresh.id,productId:item.id,durationDays:30,requestKey:key},{db,clock:()=>now}),/PURCHASE_LEDGER_RECONCILIATION_REQUIRED/)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:fresh.id}})).points,before-74)
+    assert.equal(await db.frameMarketExchange.count({where:{buyerId:fresh.id}}),0)
+    assert.equal(await db.userAvatarFrame.count({where:{userId:fresh.id}}),0)
+    assert.equal((await db.frameMarketProduct.findUniqueOrThrow({where:{id:item.id}})).saleCount,0)
+  })
  }finally{await db.$disconnect()}
 })

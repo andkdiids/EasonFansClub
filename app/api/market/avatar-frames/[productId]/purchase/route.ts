@@ -1,3 +1,4 @@
+import { readFrameJson } from '@/lib/studio/frame-request'
 import { frameMarketMessage } from '@/lib/frame-market-messages'
 import { NextResponse } from 'next/server'
 import { requireUser, rejectInvalidRequestOrigin, enforceApiRateLimit } from '@/lib/security'
@@ -7,9 +8,8 @@ export async function POST(request:Request,{params}:{params:Promise<{productId:s
  const origin=rejectInvalidRequestOrigin(request);if(origin)return origin
  const guard=await requireUser();if(!guard.user)return guard.response
  const limited=await enforceApiRateLimit(request,guard.user.id,{endpoint:'/api/market/avatar-frames/purchase',ip:{limit:90,windowSeconds:60},user:{limit:30,windowSeconds:60}});if(limited)return limited
- const text=await request.text();if(text.length>4096)return NextResponse.json({code:'BODY_TOO_LARGE'},{status:413})
  let body:Record<string,unknown>
- try{body=JSON.parse(text);if(!body||typeof body!=='object'||Array.isArray(body))throw Error()}catch{return NextResponse.json({code:'INVALID_REQUEST'},{status:400})}
+ try{body=await readFrameJson(request,4096);if(!body||typeof body!=='object'||Array.isArray(body))throw Error()}catch{return NextResponse.json({code:'INVALID_REQUEST'},{status:400})}
  if(Object.keys(body).some(k=>!['durationDays','requestKey','ruleVersion'].includes(k))||![30,60].includes(Number(body.durationDays))||typeof body.durationDays!=='number'||!Number.isSafeInteger(body.ruleVersion))return NextResponse.json({code:'INVALID_PURCHASE_OPTIONS',message:'请选择30天或60天，不可自行指定价格或收益'},{status:400})
  const requestKey=request.headers.get('Idempotency-Key')||body.requestKey
  if(typeof requestKey!=='string'||(body.requestKey&&body.requestKey!==requestKey))return NextResponse.json({code:'INVALID_IDEMPOTENCY_KEY'},{status:400})

@@ -262,7 +262,9 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     '/// Automatic leaderboard weekly reward (entertainment / comment / aspirin).',
     'LEADERBOARD_WEEKLY_REWARD',
     '/// Automatic entertainment leaderboard monthly extra reward.',
-    'LEADERBOARD_MONTHLY_REWARD'])
+    'LEADERBOARD_MONTHLY_REWARD',
+    // Market ledger actions are appended; every historical enum ordinal above is unchanged.
+    'AVATAR_FRAME_PURCHASE','AVATAR_FRAME_RENEWAL','AVATAR_FRAME_CREATOR_SETTLEMENT'])
   comparableBlocks.set('PointActionType', pointActions)
   // Leaderboard automatic reward additive models (config / run gate / cap / audit).
   for (const name of ['LeaderboardRewardSettings', 'LeaderboardSettlementRun', 'LeaderboardWeeklyCapUsage',
@@ -445,6 +447,25 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   // ECFC_AVATAR_FRAME_SYSTEM_V1 additive footprint: three new tables (定义 /
   // 获得记录 / 活动奖励配置), three enums, one nullable User column and its
   // relations. No existing avatar column, reward or points table is rewritten.
+  // Explicitly approved market extension: no second ownership or equip model.
+  const marketRelations:Record<string,string[]>={
+    AvatarFrame:['MarketProduct FrameMarketProduct?'],
+    UserAvatarFrame:['MarketExchanges FrameMarketExchange[]'],
+    StudioProject:['FrameAssetReferences FrameAssetReference[]','FrameSubmissions FrameSubmission[]','FrameMarketProduct FrameMarketProduct?'],
+    User:['FrameMarketAssets FrameMarketAsset[]','FrameSubmissions FrameSubmission[]','FrameMarketProducts FrameMarketProduct[]','FrameMarketPurchases FrameMarketExchange[]','FrameRevenueMonths FrameRevenueMonth[]','FrameRevenueAccount FrameRevenueAccount?','FrameRevenueSettlements FrameRevenueSettlement[]'],
+    PointLog:['FrameMarketExchange FrameMarketExchange?','FrameRevenueSettlement FrameRevenueSettlement?'],
+  }
+  for(const [model,fields] of Object.entries(marketRelations)){
+    for(const field of fields)assert.equal(newBlocks.get(model)!.filter(value=>value===field).length,1,model+'.'+field)
+    newBlocks.set(model,newBlocks.get(model)!.filter(field=>!fields.includes(field)))
+    comparableBlocks.set(model,comparableBlocks.get(model)!.filter(field=>!fields.includes(field)))
+  }
+  const marketMigration=read('prisma/migrations/20261204030000_add_beethoven_frame_market/migration.sql')
+  for(const model of ['FrameMarketAsset','FrameSubmission','FrameMarketProduct','FrameMarketRule','FrameMarketExchange','FrameRevenueMonth','FrameRevenueEntry','FrameRevenueAccount','FrameRevenueSettlement','FrameAssetReference']){
+    assert.ok(comparableBlocks.delete(model),'market additive model registered: '+model)
+    assert.ok(marketMigration.includes('CREATE TABLE `'+model+'`'),'formal market DDL exists: '+model)
+  }
+  assert.doesNotMatch(marketMigration,/\b(?:DROP|RENAME|TRUNCATE|DELETE\s+FROM)\b/i)
   const avatarFrameBlocks: Array<[string, string[]]> = [
     ['AvatarFrame', [
       "id String @id @default(cuid())",
