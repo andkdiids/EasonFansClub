@@ -1,5 +1,7 @@
 'use client'
 
+import { clinicWebDisplayHeaders } from '@/lib/clinic-display'
+
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Pagination } from '@/components/ui/Pagination'
@@ -82,7 +84,7 @@ export function ClinicHomeClient({
     const params = new URLSearchParams({ page: String(page), sort: nextSort })
     if (nextCategory) params.set('category', nextCategory)
     try {
-      const response = await fetch(`/api/clinic/records?${params.toString()}`, { cache: 'no-store' })
+      const response = await fetch(`/api/clinic/records?${params.toString()}`, { cache: 'no-store', headers: clinicWebDisplayHeaders })
       const body = await response.json().catch(() => null) as { ok?: boolean; data?: ClinicListData; message?: string }
       if (!response.ok || !body?.ok || !body.data) throw new Error(body?.message || '门诊系统暂时有点忙，请稍后再试。')
       if (request !== latestListRequest.current) return

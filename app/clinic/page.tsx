@@ -18,6 +18,7 @@ export default async function ClinicPage({ searchParams }: { searchParams: Promi
     category,
     sort,
     viewerId: user?.id || null,
+    omitDisplayBadges: true,
   })
   return <ClinicHomeClient initialData={initialData} initialCategory={category} initialSort={sort} isAuthenticated={Boolean(user)} restoreOnMount={params.restore === '1'} />
 }

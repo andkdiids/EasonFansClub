@@ -18,7 +18,7 @@ export default async function ClinicRecordPage({ params, searchParams }: { param
   // Moderators get an inline "delete consultation" action on every row. The API
   // re-checks this permission, so the flag only controls what the UI offers.
   const canManageClinic = user ? await hasAdminPermission(user, 'clinic_manage') : false
-  const record = await getPublicClinicRecordDetail(recordId, user?.id || null, { canManage: canManageClinic })
+  const record = await getPublicClinicRecordDetail(recordId, user?.id || null, { canManage: canManageClinic, omitDisplayBadges: true })
   if (!record) notFound()
   if (user) {
     const marked = await markPersonalNotificationsForTargetRead({ userId: user.id, linkPrefix: `/clinic/${recordId}`, types: ['REPLY'] })

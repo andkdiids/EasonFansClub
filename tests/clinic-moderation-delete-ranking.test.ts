@@ -169,12 +169,12 @@ test('字数门槛读取自勋章配置而非硬编码', () => {
 // Source-contract pins for the surfaces we cannot exercise without a browser.
 // ---------------------------------------------------------------------------
 
-test('§1/§2 管理员看得到「删除评论」，普通用户只看到「删除」', () => {
+test('§1/§2 三点菜单仅显示有权限的删除操作，并区分管理员和作者', () => {
   const ui = read('components/clinic/ClinicDetailClient.tsx')
-  assert.match(ui, /item\.canModerateDelete \? '删除评论' : '删除'/)
-  assert.match(ui, /aria-label=\{item\.canModerateDelete \? '删除评论（管理员）' : '删除我的会诊'\}/)
-  // The button only renders when the server said the viewer may delete.
-  assert.match(ui, /\{item\.canDelete \? <button[^>]*clinic-danger-link/)
+  const menu = read('components/clinic/ClinicItemMenu.tsx')
+  assert.match(ui, /<ClinicItemMenu[^>]*canDelete=\{item\.canDelete\}[^>]*deleteLabel=\{item\.canModerateDelete \? '删除该问诊回复（管理员）' : '删除我的会诊'\}/)
+  assert.match(menu, /\{canDelete \? \([\s\S]*role="menuitem"[^>]*clinic-item-menu-danger/)
+  assert.doesNotMatch(ui, /clinic-danger-link/)
 })
 
 test('§3.2 管理员二次确认使用项目统一确认文案', () => {

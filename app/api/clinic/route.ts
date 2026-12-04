@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { omitClinicDisplayBadges } from '@/lib/clinic-display'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { clinicErrorResponse, clinicOk, clinicPublicHeaders, clinicSubmissionId } from '@/lib/clinic-api'
 import { parseClinicCategory, parseClinicIdentityMode, parseClinicNeedType, parseClinicSort } from '@/lib/clinic-config'
@@ -30,6 +31,7 @@ export async function GET(request: Request) {
       sort: parseClinicSort(searchParams.get('sort')),
       viewerId: viewer?.id || null,
       canManage,
+      omitDisplayBadges: omitClinicDisplayBadges(request),
     })
     return NextResponse.json({ ok: true, data: result }, { headers: clinicPublicHeaders })
   } catch (error) {
