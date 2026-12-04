@@ -32,6 +32,19 @@ export function CheckInGrowthGuideCard({ compact = false }: Readonly<{ compact?:
           <p className="mt-1 text-xs font-bold text-slate-500 sm:text-sm">经验值记录成长，挂号费用于权益，两套资源独立计算。</p>
         </div>
 
+        <div className="mt-3">
+          <GuideSection eyebrow="每日奖励" title="如何获取挂号费">
+            <p>想查看今天能做哪些任务，可以前往「活跃症」里的「今天只做一件事」。</p>
+            <div className="registration-guide-actions">
+              <button type="button" onClick={() => openDock(false)}>打开活跃症</button>
+              <button type="button" onClick={() => openDock(true)}>前往今天只做一件事</button>
+            </div>
+            <GuideFact label="每日挂号" value="每日首次完成挂号，获得 3～7 挂号费。" />
+            <GuideFact label="连续挂号奖励" value="连续挂号达到 7 天后解锁“长期患者奖励”，之后每日额外获得 +7 挂号费。" />
+            <p className="checkin-growth-guide-note border-l-2 border-amber-400 px-3 py-2 text-xs text-amber-800">中断后需重新连续挂号 7 天，奖励会按各自规则完整发放。</p>
+          </GuideSection>
+        </div>
+
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <GuideSection eyebrow="成长档案" title="经验值 EXP">
             <p>经验值代表你在私家E院的成长等级。</p>
@@ -49,17 +62,6 @@ export function CheckInGrowthGuideCard({ compact = false }: Readonly<{ compact?:
         </div>
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">
-          <GuideSection eyebrow="每日奖励" title="如何获取挂号费">
-            <p>想查看今天能做哪些任务，可以前往「活跃症」里的「今天只做一件事」。</p>
-            <div className="registration-guide-actions">
-              <button type="button" onClick={() => openDock(false)}>打开活跃症</button>
-              <button type="button" onClick={() => openDock(true)}>前往今天只做一件事</button>
-            </div>
-            <GuideFact label="每日挂号" value="每日首次完成挂号，获得 3～7 挂号费。" />
-            <GuideFact label="连续挂号奖励" value="连续挂号达到 7 天后解锁“长期患者奖励”，之后每日额外获得 +7 挂号费。" />
-            <p className="checkin-growth-guide-note border-l-2 border-amber-400 px-3 py-2 text-xs text-amber-800">中断后需重新连续挂号 7 天，奖励会按各自规则完整发放。</p>
-          </GuideSection>
-
           <GuideSection eyebrow="更多途径" title="其他获取方式">
             <GuideList items={[
               '每日任务：根据任务内容获得挂号费',
@@ -70,7 +72,7 @@ export function CheckInGrowthGuideCard({ compact = false }: Readonly<{ compact?:
             <p className="text-xs text-slate-500">具体奖励以任务页面和活动页面显示为准。</p>
           </GuideSection>
 
-          <GuideSection eyebrow="长期档案" title="特别成就" wide>
+          <GuideSection eyebrow="长期档案" title="特别成就">
             <p>连续挂号 100 天，可获得“百日病历”成就、徽章、专属称号和一次性挂号费奖励。</p>
           </GuideSection>
         </div>
