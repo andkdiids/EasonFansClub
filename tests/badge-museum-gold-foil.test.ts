@@ -69,6 +69,15 @@ test('the collection card preview never becomes the global badge image or change
 })
 
 
+test('pointer release and cancellation return both layers to center before handoff', () => {
+  const source = readFileSync('components/BadgeMuseumPreview.tsx', 'utf8')
+  assert.match(source, /onPointerUp=\{end\} onPointerCancel=\{end\} onLostPointerCapture=\{end\}/)
+  const release = source.slice(source.indexOf('  function end('), source.indexOf('  return <figure'))
+  assert.match(release, /origin.current=null[^]*target.current=center[^]*returningFromDrag.current=true[^]*redraw\(\)/)
+  assert.match(source, /else returningFromDrag.current=false/)
+  assert.match(source, /inputUntil.current \|\| returningFromDrag.current \|\| less.current/)
+})
+
 test('the raised artwork and plate each render their own foil and the preview needs no mode controls', () => {
   const source = readFileSync('components/BadgeMuseumPreview.tsx', 'utf8')
   const styles = readFileSync('components/badgeMuseumPreview.module.css', 'utf8')

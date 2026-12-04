@@ -54,9 +54,9 @@ float material(vec2 cardUv) {
   vec4 mask = texture2D(uMask, uv);
   // Read independent linear mask intensity. Its own alpha and the art's alpha are separate gates.
   float grayscale = dot(mask.rgb, vec3(.2126,.7152,.0722)) * mask.a;
-  // No mask is never a full-foil badge: only a very low-level existing bright neutral/metal sheen.
-  float low = min(art.r,min(art.g,art.b));
-  float fallback = smoothstep(.54,.91,low) * .13;
+  // Unmapped art uses opaque interior contrast and luminance, not just near-white pixels.
+  float value = dot(art.rgb,vec3(.2126,.7152,.0722));
+  float fallback = .20 + .53*smoothstep(.10,.77,value);
   return mix(fallback,grayscale,uMaskPresent) * art.a;
 }
 
@@ -100,7 +100,13 @@ float sweepingReflection(vec2 uv) {
   float value = dot(art.rgb,vec3(.2126,.7152,.0722));
   float relief = smoothstep(.14,.82,value);
   // The soft reflection catches interior details, while the mask still drives peak sparkle.
-  return band * power * art.a * (.19 + .31*relief);
+  float sheen = .19 + .31*relief;
+  if (uMaskPresent < .5) {
+    vec4 nearby = texture2D(uArt, clamp(artUv + vec2(.009,.007),.0,1.));
+    float contrast = abs(value - dot(nearby.rgb,vec3(.2126,.7152,.0722)));
+    sheen = .28 + .36*relief + .22*smoothstep(.02,.24,contrast)*nearby.a;
+  }
+  return band * power * art.a * sheen;
 }
 void main() {
   vec2 uv = vPosition;

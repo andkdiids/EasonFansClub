@@ -36,6 +36,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
   const less = useRef(false)
   const drag = useRef<{ id: number; x:number; y:number; base:FoilPose } | null>(null)
   const inputUntil = useRef(0)
+  const returningFromDrag = useRef(false)
   const sensorSeen = useRef(0)
   const origin = useRef<{ beta:number; gamma:number; orientation:number; base:FoilPose } | null>(null)
   const permission = useRef<'idle'|'pending'|'granted'|'denied'>('idle')
@@ -73,6 +74,9 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
         art.current.style.setProperty('--badge-yaw', `${relief.yaw}deg`)
         art.current.style.setProperty('--badge-x', `${slipX}px`)
         art.current.style.setProperty('--badge-y', `${slipY}px`)
+        const sweep = Math.sin((yaw+pitch*.52)*Math.PI/180*1.65)
+        art.current.style.setProperty('--badge-sweep', `${50 + 82*sweep}%`)
+        art.current.style.setProperty('--badge-shine', String(Math.min(.83,Math.max(0,Math.hypot(pitch,yaw)-2)/23)))
       }
       if (scene.current) {
         scene.current.style.transform=`rotateY(${yaw}deg) rotateX(${pitch}deg)`
@@ -85,6 +89,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
       if (stage.current?.clientWidth) card.current?.render(current,stage.current.clientWidth,stage.current.clientHeight)
       if (artWidth) badge.current?.render(lightPose,artWidth,artHeight,current)
       if (!rested || !badgeRested) raf.current=requestAnimationFrame(tick)
+      else returningFromDrag.current=false
     })
   }
   const draw = useRef(redraw)
@@ -153,7 +158,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
   useEffect(()=>{
     if(!sensorEnabled)return
     const listen=(event:DeviceOrientationEvent)=>{
-      if(document.hidden || drag.current || performance.now()<inputUntil.current || less.current)return
+      if(document.hidden || drag.current || performance.now()<inputUntil.current || returningFromDrag.current || less.current)return
       const {beta,gamma}=event
       if(beta==null||gamma==null||!Number.isFinite(beta)||!Number.isFinite(gamma))return
       sensorSeen.current=performance.now()
@@ -192,7 +197,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
     const d=drag.current
     if(d && d.id===event.pointerId){
       target.current={pitch:clamp(d.base.pitch+(event.clientY-d.y)*.35,46),yaw:clamp(d.base.yaw+(event.clientX-d.x)*.46,62)}
-    }else if(!d && !less.current && event.pointerType==='mouse' && (!sensorSeen.current||performance.now()-sensorSeen.current>450)){
+    }else if(!d && !less.current && !returningFromDrag.current && performance.now()>=inputUntil.current && event.pointerType==='mouse' && (!sensorSeen.current||performance.now()-sensorSeen.current>450)){
       const b=event.currentTarget.getBoundingClientRect()
       target.current={pitch:clamp((event.clientY-b.top-b.height/2)*.24,30),yaw:clamp((event.clientX-b.left-b.width/2)*.34,41)}
     }else return
@@ -202,7 +207,11 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
     if(drag.current?.id!==event.pointerId)return
     drag.current=null
     origin.current=null
-    inputUntil.current=performance.now()+360
+    // Release the manual pose, then let the next sensor sample establish a new baseline.
+    target.current=center
+    returningFromDrag.current=true
+    inputUntil.current=performance.now()+420
+    redraw()
   }
   return <figure className={styles.preview}>
     <div ref={stage} role="group" tabIndex={0}
@@ -211,6 +220,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
       onPointerDown={event=>{
         if(!event.isPrimary||event.button!==0)return
         event.currentTarget.setPointerCapture(event.pointerId)
+        returningFromDrag.current=false
         drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,base:{...pose.current}}
       }}
       onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
@@ -218,6 +228,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
         const key={ArrowRight:[0,7],ArrowLeft:[0,-7],ArrowDown:[7,0],ArrowUp:[-7,0]}[event.key]
         if(!key)return
         event.preventDefault()
+        returningFromDrag.current=false
         origin.current=null;inputUntil.current=performance.now()+550
         target.current={pitch:clamp(target.current.pitch+key[0],46),yaw:clamp(target.current.yaw+key[1],62)}
         redraw()
@@ -235,6 +246,9 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
         <div ref={art} className={styles.artArea}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed} onError={()=>setImageFailed(true)} />
+          {/* A plain image keeps its original alpha even when a source cannot be uploaded to WebGL. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {!ready.badge && !imageFailed ? <img src={imageUrl} alt="" className={styles.artFallback} aria-hidden="true" draggable={false} /> : null}
           {imageFailed ? <span className={styles.unavailable}>暂时无法加载勋章</span> : null}
           <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge} />
         </div>
