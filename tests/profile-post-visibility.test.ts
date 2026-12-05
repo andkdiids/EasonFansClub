@@ -71,7 +71,7 @@ test('作者私有列表包含审核态和计划态，拒绝及删除帖子仍�
 })
 
 test('个人主页列表和数量共用同一个服务端 where，审核/删除后失效个人主页缓存', () => {
-  assert.match(publicModulesRoute, /const postWhere = buildProfilePostWhere\(target\.id, canViewPendingPosts\)/)
+  assert.match(publicModulesRoute, /const postWhere = scope\.where\(buildProfilePostWhere\(target\.id, canViewPendingPosts, now\)\)/)
   assert.match(publicModulesRoute, /prisma\.post\.count\(\{ where: postWhere \}\)/)
   assert.match(publicModulesRoute, /prisma\.post\.findMany\(\{[\s\S]*?where: postWhere/)
   assert.match(reviewRoute, /revalidatePath\('\/user\/\[uid\]', 'page'\)/)

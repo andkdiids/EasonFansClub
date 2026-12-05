@@ -142,7 +142,7 @@ test('public post filters fail closed until publicationStatus and publishedAt ar
   assert.match(moderation, /publicationStatus:\s*'PUBLISHED'/)
   assert.match(moderation, /publishedAt:\s*\{\s*not:\s*null\s*\}/)
   assert.match(postList, /buildPublicPostWhere as publicPostWhere/)
-  assert.match(profileModules, /buildProfilePostWhere\(target\.id, canViewPendingPosts\)/)
+  assert.match(profileModules, /scope\.where\(buildProfilePostWhere\(target\.id, canViewPendingPosts, now\)\)/)
   assert.match(detailApi, /publicationStatus:\s*'PUBLISHED'[\s\S]{0,100}publishedAt:\s*\{\s*not:\s*null\s*\}/)
 })
 
