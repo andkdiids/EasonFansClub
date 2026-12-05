@@ -37,7 +37,7 @@ export default async function NewPostPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <main className="site-page-main flat-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
+      <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
         <PostCreateForm boards={normalizeForumBoards(boards)} userId={user.id} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
       </main>
     </>

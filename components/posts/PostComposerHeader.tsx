@@ -8,12 +8,13 @@ export const composerLabel = 'text-sm font-semibold text-slate-700 dark:text-sla
 export const composerSubmit = 'min-h-11 shrink-0 rounded-xl bg-brand-700 px-3.5 py-2 text-sm font-bold text-white transition hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none'
 
 export function PostComposerHeader({
-  title, cancelHref, children, onCancel,
+  title, cancelHref, children, onCancel, hideTitle = false,
 }: {
   title: string
   cancelHref: string
   children: ReactNode
   onCancel?: React.MouseEventHandler<HTMLAnchorElement>
+  hideTitle?: boolean
 }) {
   return (
     <header className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-3 sm:px-7 dark:border-slate-800">
@@ -21,7 +22,7 @@ export function PostComposerHeader({
         <Link href={cancelHref} onClick={onCancel} className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-1 text-sm font-semibold text-slate-600 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-300">
           取消
         </Link>
-        <h1 className="text-lg font-bold leading-tight text-slate-950 sm:text-xl dark:text-slate-50">{title}</h1>
+        <h1 className={hideTitle ? "sr-only" : "text-lg font-bold leading-tight text-slate-950 sm:text-xl dark:text-slate-50"}>{title}</h1>
       </div>
       {children}
     </header>

@@ -141,6 +141,7 @@ export function PostCreateForm({
   }, [boardId, title, content, richContent, imageUrls, pendingSticker, topicNames, expiryType])
 
   const persistLocal = useCallback((payload: PostDraftPayload, serverVersion = draftVersionRef.current, key = localStorageKey) => {
+    if (!hasMeaningfulPostDraftContent(payload)) return
     try {
       window.localStorage.setItem(key, JSON.stringify(createStoredPostDraft(payload, serverVersion)))
     } catch {
@@ -175,7 +176,7 @@ export function PostCreateForm({
   }
 
   async function saveServerDraft(payload: PostDraftPayload) {
-    if (draftPublishedRef.current) return
+    if (draftPublishedRef.current || !hasMeaningfulPostDraftContent(payload)) return
     queuedSaveRef.current = payload
     if (saveInFlightRef.current) return saveInFlightRef.current
 
@@ -184,10 +185,7 @@ export function PostCreateForm({
         const nextPayload = queuedSaveRef.current
         queuedSaveRef.current = null
         if (draftConflictRef.current) break
-        if (!hasMeaningfulPostDraftContent(nextPayload)) {
-          persistLocal(nextPayload)
-          continue
-        }
+
         if (lastSyncedPayloadKeyRef.current === postDraftPayloadKey(nextPayload) && draftVersionRef.current !== null) {
           persistLocal(nextPayload)
           continue
@@ -357,6 +355,10 @@ export function PostCreateForm({
     const payload = currentPayload()
     currentPayloadRef.current = payload
     if (!draftReady || draftPublishedRef.current) return
+    if (!hasMeaningfulPostDraftContent(payload)) {
+      queuedSaveRef.current = null
+      return
+    }
 
     const localTimer = window.setTimeout(() => {
       if (!draftPublishedRef.current) persistLocal(payload)
@@ -365,7 +367,6 @@ export function PostCreateForm({
       if (draftPublishedRef.current) return
       persistLocal(payload)
       if (draftConflictRef.current) return
-      if (!hasMeaningfulPostDraftContent(payload) && draftVersionRef.current === null) return
       void saveServerDraftRef.current(payload)
     }, POST_DRAFT_AUTOSAVE_DEBOUNCE_MS)
     return () => {
@@ -436,9 +437,10 @@ export function PostCreateForm({
       return
     }
     const payload = currentPayloadRef.current
+    if (!hasMeaningfulPostDraftContent(payload)) return
     persistLocal(payload)
-    if (!hasMeaningfulPostDraftContent(payload)) {
-      setDraftStatus('本地草稿已保存')
+    if (draftVersionRef.current !== null && lastSyncedPayloadKeyRef.current === postDraftPayloadKey(payload)) {
+      setDraftStatus('草稿已保存')
       return
     }
     setDraftStatus('正在保存…')
@@ -588,16 +590,26 @@ export function PostCreateForm({
     }
   }
 
+  const hasDraftContent = hasMeaningfulPostDraftContent(currentPayload())
+
   return (
     <form onSubmit={submitPost} className={composerPanel}>
-      <PostComposerHeader title="发布帖子" cancelHref={returnTo || '/forum'}>
+      <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'}>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
+            {draftStatus && hasDraftContent ? <span className="max-w-44 text-right text-[11px] font-medium text-slate-500 dark:text-slate-400" role="status">{draftStatus}</span> : null}
+            <button type="button" onClick={() => void saveDraftNow()} disabled={!draftReady || isSubmitting || imagesUploading || !hasDraftContent} className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-sky-200 px-2.5 text-sm font-semibold text-brand-700 hover:bg-sky-50 disabled:opacity-45 dark:border-slate-700 dark:hover:bg-slate-800">
+              保存草稿
+            </button>
+          </div>
         <button type="submit" disabled={isSubmitting || imagesUploading || !draftReady} className={composerSubmit}>
           {isSubmitting ? '提交中...' : imagesUploading ? '图片处理中...' : publishMode === 'SCHEDULED' ? '提交定时发布' : '发布帖子'}
         </button>
+        </div>
       </PostComposerHeader>
-      <div className={composerSection + ' space-y-5'}>
+      <div className={composerSection + ' post-composer-workspace'}>
+      <div className="post-composer-main min-w-0 space-y-5">
       {errors.form ? <p className="text-sm font-bold text-red-600">{errors.form}</p> : null}
-      {draftStatus ? <p className="text-xs font-medium text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {draftConflict ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="alert">
           <p className="font-black">这份草稿已在另一台设备更新。</p>
@@ -631,7 +643,7 @@ export function PostCreateForm({
         </div>
         {errors.content ? <p className="mt-2 text-sm font-bold text-red-600">{errors.content}</p> : null}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-0.5 rounded-xl bg-slate-100 px-1.5 dark:bg-slate-900" aria-label="创作工具">
+      <div className="relative flex min-w-0 flex-wrap items-center gap-x-0.5 rounded-xl bg-slate-100 px-1.5 dark:bg-slate-900" aria-label="创作工具">
         <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={() => setPhotoOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> 图片{imageUrls.length ? ' ' + imageUrls.length : ''}
         </button>
@@ -641,6 +653,15 @@ export function PostCreateForm({
         <button type="button" className={composerTool} aria-expanded={pickerOpen} onPointerDown={(event) => event.stopPropagation()} onClick={() => setPickerOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">☺</span> 表情
         </button>
+        <StickerPicker
+          open={pickerOpen}
+          onClose={() => setPickerOpen(false)}
+          onSelectSticker={(sticker) => {
+            setPendingSticker(sticker)
+            setPickerOpen(false)
+          }}
+          onSelectEmoji={(emoji) => editorRef.current?.insertText(emoji)}
+        />
       </div>
       <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
         <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
@@ -649,6 +670,7 @@ export function PostCreateForm({
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={errors.topicNames} />
       </div>
       {!topicOpen && topicNames.length ? <p className="flex min-w-0 flex-wrap gap-2 text-sm text-sky-700 dark:text-sky-400">{topicNames.map((name) => <span key={name} className="[overflow-wrap:anywhere]">#{name}</span>)}</p> : null}
+      </div>
       <PostComposerSettings>
       <PostComposerSetting title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'} forceOpen={Boolean(errors.boardId)}>
       <label className="block">
@@ -741,30 +763,13 @@ export function PostCreateForm({
       </PostComposerSetting>
       </PostComposerSettings>
       {pendingSticker ? (
-        <div className="mb-3 flex items-center gap-3 rounded-xl border border-brand-100 bg-sky-50 px-3 py-2">
+        <div className="post-composer-footer mb-3 flex items-center gap-3 rounded-xl border border-brand-100 bg-sky-50 px-3 py-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={publicImageVariantUrl(pendingSticker.url, 'thumb-sm') || pendingSticker.url} alt={pendingSticker.name || '表情'} className="h-10 w-10 rounded-lg bg-white object-contain" />
           <span className="text-sm font-bold text-slate-600">已选择表情，点击发布发送</span>
           <button type="button" onClick={() => setPendingSticker(null)} className="ml-auto text-sm font-black text-slate-400 hover:text-red-500">移除</button>
         </div>
       ) : null}
-      <div className="relative flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={() => void saveDraftNow()} className="inline-flex h-10 items-center rounded-lg border border-sky-200 px-3 text-sm font-black text-brand-700 transition hover:bg-sky-50">
-            保存草稿
-          </button>
-        </div>
-
-        <StickerPicker
-          open={pickerOpen}
-          onClose={() => setPickerOpen(false)}
-          onSelectSticker={(sticker) => {
-            setPendingSticker(sticker)
-            setPickerOpen(false)
-          }}
-          onSelectEmoji={(emoji) => editorRef.current?.insertText(emoji)}
-        />
-      </div>
       </div>
     </form>
   )

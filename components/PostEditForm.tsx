@@ -248,7 +248,8 @@ export function PostEditForm({
           {submitting ? '保存中...' : imagesUploading ? '图片处理中...' : '保存修改'}
         </button>
       </PostComposerHeader>
-      <fieldset className={composerSection + ' space-y-5'} disabled={!draftReady || submitting} aria-label="帖子编辑">
+      <fieldset className={composerSection + ' post-composer-workspace'} disabled={!draftReady || submitting} aria-label="帖子编辑">
+      <div className="post-composer-main min-w-0 space-y-5">
       {draftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
@@ -350,6 +351,7 @@ export function PostEditForm({
         />
       </section>
 
+      </div>
       <PostComposerSettings>
       <PostComposerSetting title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'}>
       <label className="block">
