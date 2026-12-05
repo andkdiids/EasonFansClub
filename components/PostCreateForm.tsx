@@ -1,5 +1,7 @@
 'use client'
 
+import { PostComposerSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
@@ -9,6 +11,7 @@ import { StickerPicker, type PickerSticker } from '@/components/StickerPicker'
 import { getPostCreateInitialBoardId } from '@/lib/boards'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { postDetailHref } from '@/lib/post-navigation'
+import { createUUID } from '@/lib/utils/uuid'
 import {
   createStoredPostDraft,
   hasMeaningfulPostDraftContent,
@@ -74,6 +77,11 @@ export function PostCreateForm({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [imagesUploading, setImagesUploading] = useState(false)
+  const submitGuard = useRef(false)
+  const attemptRef = useRef<{ key: string; fingerprint: string } | null>(null)
+  const attemptStorageKey = 'post-create-attempt:' + userId
+  const [photoOpen, setPhotoOpen] = useState(false)
+  const [topicOpen, setTopicOpen] = useState(false)
   const draftPublishedRef = useRef(false)
   const draftVersionRef = useRef<number | null>(null)
   const lastServerUpdatedAtRef = useRef<string | null>(null)
@@ -350,8 +358,11 @@ export function PostCreateForm({
     currentPayloadRef.current = payload
     if (!draftReady || draftPublishedRef.current) return
 
-    const localTimer = window.setTimeout(() => persistLocal(payload), POST_DRAFT_LOCAL_CACHE_DEBOUNCE_MS)
+    const localTimer = window.setTimeout(() => {
+      if (!draftPublishedRef.current) persistLocal(payload)
+    }, POST_DRAFT_LOCAL_CACHE_DEBOUNCE_MS)
     const serverTimer = window.setTimeout(() => {
+      if (draftPublishedRef.current) return
       persistLocal(payload)
       if (draftConflictRef.current) return
       if (!hasMeaningfulPostDraftContent(payload) && draftVersionRef.current === null) return
@@ -440,7 +451,7 @@ export function PostCreateForm({
 
   async function submitPost(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (isSubmitting) return
+    if (submitGuard.current || !draftReady || draftPublishedRef.current) return
     if (imagesUploading) {
       setErrors({ form: '图片仍在处理中，请等待上传完成后再发布。' })
       return
@@ -459,12 +470,11 @@ export function PostCreateForm({
         return
       }
     }
+    const submissionDraftKey = postDraftPayloadKey(currentPayload())
+    submitGuard.current = true
     setIsSubmitting(true)
     try {
-      const response = await fetch('/api/posts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const body = JSON.stringify({
           boardId,
           title,
           content,
@@ -476,10 +486,38 @@ export function PostCreateForm({
           visibility,
           publishMode,
           ...(scheduledPublishAt ? { scheduledPublishAt: scheduledPublishAt.toISOString() } : {}),
-        }),
+      })
+      // Keep only a digest and request key in this tab; no post body, media or token.
+      const fingerprint = window.crypto?.subtle
+        ? Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))), (byte) => byte.toString(16).padStart(2, '0')).join('')
+        : ''
+      if (!attemptRef.current && fingerprint) {
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(attemptStorageKey) || 'null')
+          if (typeof saved?.key === 'string' && typeof saved?.fingerprint === 'string') attemptRef.current = saved
+        } catch { /* this tab may not allow storage */ }
+      }
+      if (attemptRef.current && attemptRef.current.fingerprint !== fingerprint) {
+        if (!window.confirm('上一次发布结果还未确认，且内容已更改。确定把修改后的内容作为一篇新帖发布？')) return
+        attemptRef.current = null
+      }
+      const attempt = attemptRef.current || { key: createUUID(), fingerprint }
+      attemptRef.current = attempt
+      if (fingerprint) {
+        try { sessionStorage.setItem(attemptStorageKey, JSON.stringify(attempt)) } catch { /* in-memory retry still works */ }
+      }
+      const response = await fetch('/api/posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Post-Create-Key': attempt.key },
+        body,
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) {
+        // Clear the intent only for a definite rejection, not loss of state.
+        if ([400, 401, 403, 404, 413, 422].includes(response.status)) {
+          attemptRef.current = null
+          try { sessionStorage.removeItem(attemptStorageKey) } catch { /* unavailable storage */ }
+        }
         setErrors({ form: typeof data?.message === 'string' ? data.message : '发布帖子暂时失败，请稍后重试', ...data?.errors })
         return
       }
@@ -494,16 +532,34 @@ export function PostCreateForm({
 
       // A successful Post create comes first. Only then clear the private
       // draft; a failed create therefore leaves both server and local copies.
+      draftPublishedRef.current = true
+      queuedSaveRef.current = null
+      await saveInFlightRef.current?.catch(() => undefined)
       let draftCleared = false
       try {
-        const clearResponse = await fetch('/api/posts/draft', { method: 'DELETE' })
-        draftCleared = clearResponse.ok
-        if (!draftCleared) console.error('[post:draft:clear-after-publish]', { status: clearResponse.status })
+        if (!draftConflictRef.current && draftVersionRef.current !== null && lastServerUpdatedAtRef.current !== null
+          && postDraftPayloadKey(currentPayloadRef.current) === submissionDraftKey) {
+          const clearResponse = await fetch('/api/posts/draft', {
+            method: 'DELETE',
+            headers: { 'X-Post-Draft-Version': String(draftVersionRef.current), 'X-Post-Draft-Updated-At': lastServerUpdatedAtRef.current },
+          })
+          draftCleared = clearResponse.ok
+          if (!draftCleared && clearResponse.status !== 409) console.error('[post:draft:clear-after-publish]', { status: clearResponse.status })
+        } else if (!draftConflictRef.current && draftVersionRef.current === null) {
+          // No acknowledged server draft; leave any unobserved remote copy alone.
+          draftCleared = true
+        }
       } catch (error) {
         console.error('[post:draft:clear-after-publish]', { name: error instanceof Error ? error.name : 'unknown' })
       }
-      draftPublishedRef.current = true
-      if (draftCleared) removeLocalDrafts()
+      if (draftCleared) {
+        try {
+          const latest = parseStoredPostDraft(window.localStorage.getItem(localStorageKey))
+          if (!latest || postDraftPayloadKey(latest) === submissionDraftKey) removeLocalDrafts()
+        } catch { /* leave unknown local data intact */ }
+        attemptRef.current = null
+        try { sessionStorage.removeItem(attemptStorageKey) } catch { /* unavailable storage */ }
+      }
 
       if (isPending || isScheduled) {
         const submittedParams = new URLSearchParams({
@@ -523,14 +579,21 @@ export function PostCreateForm({
       })
       setErrors({ form: '网络连接失败，请检查网络后重试' })
     } finally {
+      submitGuard.current = false
       setIsSubmitting(false)
     }
   }
 
   return (
-    <form onSubmit={submitPost} className="space-y-5 rounded-xl border border-sky-100 bg-white/82 p-6 shadow-sm">
+    <form onSubmit={submitPost} className={composerPanel}>
+      <PostComposerHeader title="发布帖子" cancelHref={returnTo || '/forum'}>
+        <button type="submit" disabled={isSubmitting || imagesUploading || !draftReady} className={composerSubmit}>
+          {isSubmitting ? '提交中...' : imagesUploading ? '图片处理中...' : publishMode === 'SCHEDULED' ? '提交定时发布' : '发布帖子'}
+        </button>
+      </PostComposerHeader>
+      <div className={composerSection + ' space-y-5'}>
       {errors.form ? <p className="text-sm font-bold text-red-600">{errors.form}</p> : null}
-      {draftStatus ? <p className="rounded-lg bg-sky-50 px-4 py-2 text-sm font-bold text-brand-700" role="status">{draftStatus}</p> : null}
+      {draftStatus ? <p className="text-xs font-medium text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {draftConflict ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="alert">
           <p className="font-black">这份草稿已在另一台设备更新。</p>
@@ -541,24 +604,14 @@ export function PostCreateForm({
           </div>
         </div>
       ) : null}
-      <label className="block">
-        <span className="text-sm font-black text-slate-700">选择板块</span>
-        <select value={boardId} onChange={(event) => setBoardId(event.target.value)} className="mt-2 w-full rounded-lg border border-sky-100 px-4 py-2">
-          {boards.map((board) => (
-            <option key={board.id} value={board.id}>{board.name}</option>
-          ))}
-        </select>
-        {errors.boardId ? <p className="mt-2 text-sm font-bold text-red-600">{errors.boardId}</p> : null}
-      </label>
-      <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} onChange={setImageUrls} onBusyChange={setImagesUploading} />
-      <label className="block">
-        <span className="text-sm font-black text-slate-700">标题</span>
-        <input value={title} onChange={(event) => setTitle(event.target.value)} className="mt-2 w-full rounded-lg border border-sky-100 px-4 py-2" placeholder="请输入帖子标题" />
+      <label className="block border-b border-slate-100 pb-3 focus-within:border-sky-500 dark:border-slate-800">
+        <span className="sr-only">标题</span>
+        <input value={title} onChange={(event) => setTitle(event.target.value)} className={composerTitle} placeholder="请输入帖子标题" />
         {errors.title ? <p className="mt-2 text-sm font-bold text-red-600">{errors.title}</p> : null}
       </label>
-      <div className="block">
-        <span className="text-sm font-black text-slate-700">正文</span>
-        <div className="mt-2">
+      <div className="post-composer-writing min-w-0">
+        <span className="sr-only">正文</span>
+        <div className="min-w-0">
           {draftReady ? (
             <RichTextEditor
               ref={editorRef}
@@ -575,14 +628,44 @@ export function PostCreateForm({
         </div>
         {errors.content ? <p className="mt-2 text-sm font-bold text-red-600">{errors.content}</p> : null}
       </div>
-      <PostTopicPicker value={topicNames} onChange={setTopicNames} error={errors.topicNames} />
+      <div className="flex min-w-0 flex-wrap items-center gap-x-0.5 rounded-xl bg-slate-100 px-1.5 dark:bg-slate-900" aria-label="创作工具">
+        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={() => setPhotoOpen((value) => !value)}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> 图片{imageUrls.length ? ' ' + imageUrls.length : ''}
+        </button>
+        <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="composer-topics" onClick={() => setTopicOpen((value) => !value)}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
+        </button>
+        <button type="button" className={composerTool} aria-expanded={pickerOpen} onPointerDown={(event) => event.stopPropagation()} onClick={() => setPickerOpen((value) => !value)}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">☺</span> 表情
+        </button>
+      </div>
+      <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
+        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
+      </div>
+      <div id="composer-topics" hidden={!topicOpen && !errors.topicNames}>
+        <PostTopicPicker value={topicNames} onChange={setTopicNames} error={errors.topicNames} />
+      </div>
+      {!topicOpen && topicNames.length ? <p className="flex min-w-0 flex-wrap gap-2 text-sm text-sky-700 dark:text-sky-400">{topicNames.map((name) => <span key={name} className="[overflow-wrap:anywhere]">#{name}</span>)}</p> : null}
+      <PostComposerSettings>
+      <PostComposerSetting title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'} forceOpen={Boolean(errors.boardId)}>
       <label className="block">
-        <span className="text-sm font-black text-slate-700">限时发布</span>
+        <span className={composerLabel}>选择板块</span>
+        <select value={boardId} onChange={(event) => setBoardId(event.target.value)} className={composerControl}>
+          {boards.map((board) => (
+            <option key={board.id} value={board.id}>{board.name}</option>
+          ))}
+        </select>
+        {errors.boardId ? <p className="mt-2 text-sm font-bold text-red-600">{errors.boardId}</p> : null}
+      </label>
+      </PostComposerSetting>
+      <PostComposerSetting title="限时发布" icon="expiry" value={POST_EXPIRY_OPTIONS.find((option) => option.value === expiryType)?.label || '不限时'}>
+      <label className="block">
+        <span className="sr-only">限时发布</span>
         <select
           value={expiryType}
           onChange={(event) => { setDraftExpiryNotice(null); setExpiryType(event.target.value as PostExpiryType | '') }}
           disabled={!draftReady}
-          className="mt-2 w-full border border-sky-100 px-4 py-2 disabled:opacity-60"
+          className={composerControl + ' disabled:opacity-60'}
         >
           <option value="">普通帖子（永久）</option>
           {POST_EXPIRY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -591,14 +674,16 @@ export function PostCreateForm({
         {draftExpiryNotice ? <span className="mt-1 block text-xs font-bold text-amber-600" role="status">{draftExpiryNotice}</span> : null}
         <span className="mt-1 block text-xs font-bold text-slate-400">普通用户帖子从审核通过公开时开始计算；编辑不能延长时限。</span>
       </label>
-      <fieldset className="space-y-3 border border-sky-100 p-4">
-        <legend className="px-1 text-sm font-black text-slate-700">可见范围</legend>
+      </PostComposerSetting>
+      <PostComposerSetting title="可见范围" icon="visibility" value={visibility === 'PRIVATE' ? '仅自己可见' : '公开可见'} forceOpen={Boolean(!errors.boardId && errors.visibility)}>
+      <fieldset className="min-w-0 space-y-3">
+        <legend className="sr-only">可见范围</legend>
         <div className="flex flex-wrap gap-5">
-          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
             <input type="radio" name="visibility" value="PUBLIC" checked={visibility === 'PUBLIC'} onChange={() => setVisibility('PUBLIC')} disabled={!draftReady} />
             公开可见
           </label>
-          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
             <input type="radio" name="visibility" value="PRIVATE" checked={visibility === 'PRIVATE'} onChange={() => setVisibility('PRIVATE')} disabled={!draftReady} />
             仅自己可见
           </label>
@@ -606,21 +691,23 @@ export function PostCreateForm({
         <span className="block text-xs font-bold text-slate-400">仅自己可见不会出现在广场、搜索、话题、推荐、热门、收藏或他人主页；恢复公开后按现有审核规则重新审核。</span>
         {errors.visibility ? <span className="block text-xs font-bold text-red-600">{errors.visibility}</span> : null}
       </fieldset>
-      <fieldset className="space-y-3 border border-sky-100 p-4">
-        <legend className="px-1 text-sm font-black text-slate-700">发布时间</legend>
+      </PostComposerSetting>
+      <PostComposerSetting title="发布时间" icon="schedule" value={publishMode === 'SCHEDULED' ? (scheduledPublishLocal ? scheduledPublishLocal.replace('T', ' ') : '定时发布') : '立即发布'} forceOpen={Boolean(!errors.boardId && !errors.visibility && errors.scheduledPublishAt)}>
+      <fieldset className="min-w-0 space-y-3">
+        <legend className="sr-only">发布时间</legend>
         <div className="flex flex-wrap gap-5">
-          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
             <input type="radio" name="publishMode" value="IMMEDIATE" checked={publishMode === 'IMMEDIATE'} onChange={() => setPublishMode('IMMEDIATE')} disabled={!draftReady} />
             立即发布
           </label>
-          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
+          <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
             <input type="radio" name="publishMode" value="SCHEDULED" checked={publishMode === 'SCHEDULED'} onChange={() => setPublishMode('SCHEDULED')} disabled={!draftReady} />
             定时发布
           </label>
         </div>
         {publishMode === 'SCHEDULED' ? (
           <label className="block max-w-sm">
-            <span className="text-sm font-bold text-slate-700">计划发布时间（北京时间）</span>
+            <span className="text-sm font-bold text-slate-700 dark:text-slate-200">计划发布时间（北京时间）</span>
             <input
               type="datetime-local"
               step={60}
@@ -648,6 +735,8 @@ export function PostCreateForm({
           </label>
         ) : null}
       </fieldset>
+      </PostComposerSetting>
+      </PostComposerSettings>
       {pendingSticker ? (
         <div className="mb-3 flex items-center gap-3 rounded-xl border border-brand-100 bg-sky-50 px-3 py-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -656,25 +745,13 @@ export function PostCreateForm({
           <button type="button" onClick={() => setPendingSticker(null)} className="ml-auto text-sm font-black text-slate-400 hover:text-red-500">移除</button>
         </div>
       ) : null}
-      <div className="relative flex items-center justify-between gap-3">
+      <div className="relative flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => void saveDraftNow()} className="inline-flex h-10 items-center rounded-lg border border-sky-200 px-3 text-sm font-black text-brand-700 transition hover:bg-sky-50">
             保存草稿
           </button>
-          <button
-            type="button"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => setPickerOpen((value) => !value)}
-            className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm font-black text-slate-600 transition hover:bg-slate-50"
-            aria-label="选择表情"
-            aria-expanded={pickerOpen}
-          >
-            😊 表情
-          </button>
         </div>
-        <button disabled={isSubmitting || imagesUploading || !draftReady} className="rounded-lg bg-brand-700 px-5 py-3 font-black text-white disabled:opacity-60">
-          {isSubmitting ? '提交中...' : imagesUploading ? '图片处理中...' : publishMode === 'SCHEDULED' ? '提交定时发布' : '发布帖子'}
-        </button>
+
         <StickerPicker
           open={pickerOpen}
           onClose={() => setPickerOpen(false)}
@@ -684,6 +761,7 @@ export function PostCreateForm({
           }}
           onSelectEmoji={(emoji) => editorRef.current?.insertText(emoji)}
         />
+      </div>
       </div>
     </form>
   )

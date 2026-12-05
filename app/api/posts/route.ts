@@ -1,3 +1,4 @@
+import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { getConfiguredForumBoardBySelectionId, withForumBoardDisplayName } from '@/lib/boards'
@@ -263,6 +264,39 @@ export async function POST(request: Request) {
   }, '发帖过于频繁，请稍后再试')
   if (limited) return limited
 
+  const requestKey = request.headers.get('X-Post-Create-Key')
+  const retryPostId = requestKey === null ? null : postIdForCreateRequest(user.id, requestKey)
+  if (requestKey !== null && !retryPostId) {
+    return NextResponse.json({ message: '提交标识无效，请重新打开发布页。' }, { status: 400 })
+  }
+  const authorId = user.id
+  async function priorSubmissionResponse() {
+    if (!retryPostId) return null
+    const post = await prisma.post.findFirst({
+      where: { id: retryPostId, authorId },
+      select: { id: true, status: true, visibility: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, isDeleted: true },
+    })
+    if (!post) return null
+    if (post.isDeleted) {
+      return NextResponse.json({ code: 'POST_SUBMISSION_REMOVED', message: '这次发布已处理，原帖已删除，请勿重复提交。' }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
+    }
+    const detailUrl = '/posts/' + post.id
+    return NextResponse.json({
+      post: { ...post, detailUrl }, detailUrl, moderationStatus: post.moderationStatus,
+      publicationStatus: post.publicationStatus, scheduledPublishAt: post.scheduledPublishAt?.toISOString() || null,
+      message: '已确认上次提交结果。',
+    }, { headers: { 'Cache-Control': 'private, no-store' } })
+  }
+  if (retryPostId) {
+    try {
+      const prior = await priorSubmissionResponse()
+      if (prior) return prior
+    } catch (error) {
+      logPostCreateError('retry-lookup', error, user.id)
+      return NextResponse.json({ message: '暂时无法确认提交结果，请稍后重试。' }, { status: 503 })
+    }
+  }
+
   phase = 'parse-request'
   let body: Record<string, unknown>
   try {
@@ -482,6 +516,7 @@ export async function POST(request: Request) {
       phase = 'post-transaction.post-create'
       const post = await tx.post.create({
         data: {
+          ...(retryPostId ? { id: retryPostId } : {}),
           boardId: board.id,
           authorId: user.id,
           title: input.title,
@@ -613,6 +648,15 @@ export async function POST(request: Request) {
     }
     const code = prismaErrorCode(error)
     if (code === 'P2002') {
+      if (retryPostId) {
+        try {
+          const prior = await priorSubmissionResponse()
+          if (prior) return prior
+        } catch (lookupError) {
+          logPostCreateError('retry-after-conflict', lookupError, user.id)
+          return NextResponse.json({ message: '暂时无法确认提交结果，请稍后重试。' }, { status: 503 })
+        }
+      }
       return NextResponse.json({ message: '\u5e16\u5b50\u63d0\u4ea4\u53d1\u751f\u51b2\u7a81\uff0c\u8bf7\u52ff\u91cd\u590d\u63d0\u4ea4' }, { status: 409 })
     }
     if (code === 'P2003') {

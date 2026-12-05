@@ -58,7 +58,8 @@ test('编辑服务端记录阶段和 Prisma 错误，并返回可识别的业务
   assert.match(route, /return postEditErrorResponse\(error, postId, guard\.user\.id, phase\)/)
   assert.match(form, /data\?\.message \|\| '保存失败，请稍后重试'/)
   assert.match(form, /router\.replace\(detailHref\)/)
-  assert.match(form, /disabled=\{submitting\}/)
+  assert.match(form, /disabled=\{!draftReady \|\| submitting \|\| imagesUploading\}/)
+  assert.match(form, /if \(!draftReady \|\| submitGuard\.current\) return/)
 })
 
 test('编辑不触发发帖奖励、频率限制或重复创建帖子', () => {

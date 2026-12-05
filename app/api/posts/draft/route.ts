@@ -285,6 +285,20 @@ export async function DELETE(request: Request) {
     user: { limit: 60, windowSeconds: 60 },
   })
   if (limited) return limited
+  const publishedVersion = request.headers.get('X-Post-Draft-Version')
+  const publishedUpdatedAt = request.headers.get('X-Post-Draft-Updated-At')
+  if (publishedVersion !== null || publishedUpdatedAt !== null) {
+    const version = Number(publishedVersion)
+    const updated = new Date(publishedUpdatedAt || '')
+    if (!publishedVersion || !Number.isSafeInteger(version) || version < 1 || !Number.isFinite(updated.getTime())
+      || updated.toISOString() !== publishedUpdatedAt) return json({ ok: false }, 400)
+    const result = await prisma.postDraft.deleteMany({ where: { userId: auth.user.id, version, updatedAt: updated } })
+    if (!result.count) {
+      const newer = await prisma.postDraft.findUnique({ where: { userId: auth.user.id }, select: { id: true } })
+      if (newer) return json({ ok: false, code: 'DRAFT_CONFLICT' }, 409)
+    }
+    return json({ ok: true })
+  }
   await prisma.postDraft.deleteMany({ where: { userId: auth.user.id } })
   return json({ ok: true })
 }
