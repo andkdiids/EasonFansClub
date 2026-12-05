@@ -595,7 +595,8 @@ export function PostCreateForm({
           {isSubmitting ? '提交中...' : imagesUploading ? '图片处理中...' : publishMode === 'SCHEDULED' ? '提交定时发布' : '发布帖子'}
         </button>
       </PostComposerHeader>
-      <div className={composerSection + ' space-y-5'}>
+      <div className={composerSection + ' post-composer-workspace'}>
+      <div className="post-composer-main min-w-0 space-y-5">
       {errors.form ? <p className="text-sm font-bold text-red-600">{errors.form}</p> : null}
       {draftStatus ? <p className="text-xs font-medium text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {draftConflict ? (
@@ -649,6 +650,7 @@ export function PostCreateForm({
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={errors.topicNames} />
       </div>
       {!topicOpen && topicNames.length ? <p className="flex min-w-0 flex-wrap gap-2 text-sm text-sky-700 dark:text-sky-400">{topicNames.map((name) => <span key={name} className="[overflow-wrap:anywhere]">#{name}</span>)}</p> : null}
+      </div>
       <PostComposerSettings>
       <PostComposerSetting title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'} forceOpen={Boolean(errors.boardId)}>
       <label className="block">
@@ -741,14 +743,14 @@ export function PostCreateForm({
       </PostComposerSetting>
       </PostComposerSettings>
       {pendingSticker ? (
-        <div className="mb-3 flex items-center gap-3 rounded-xl border border-brand-100 bg-sky-50 px-3 py-2">
+        <div className="post-composer-footer mb-3 flex items-center gap-3 rounded-xl border border-brand-100 bg-sky-50 px-3 py-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={publicImageVariantUrl(pendingSticker.url, 'thumb-sm') || pendingSticker.url} alt={pendingSticker.name || '表情'} className="h-10 w-10 rounded-lg bg-white object-contain" />
           <span className="text-sm font-bold text-slate-600">已选择表情，点击发布发送</span>
           <button type="button" onClick={() => setPendingSticker(null)} className="ml-auto text-sm font-black text-slate-400 hover:text-red-500">移除</button>
         </div>
       ) : null}
-      <div className="relative flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+      <div className="post-composer-footer relative flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => void saveDraftNow()} className="inline-flex h-10 items-center rounded-lg border border-sky-200 px-3 text-sm font-black text-brand-700 transition hover:bg-sky-50">
             保存草稿
