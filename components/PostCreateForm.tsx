@@ -594,7 +594,7 @@ export function PostCreateForm({
 
   return (
     <form onSubmit={submitPost} className={composerPanel}>
-      <PostComposerHeader title="发布帖子" cancelHref={returnTo || '/forum'}>
+      <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'}>
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
             {draftStatus && hasDraftContent ? <span className="max-w-44 text-right text-[11px] font-medium text-slate-500 dark:text-slate-400" role="status">{draftStatus}</span> : null}
