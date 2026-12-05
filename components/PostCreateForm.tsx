@@ -464,11 +464,6 @@ export function PostCreateForm({
         setErrors({ scheduledPublishAt: '请选择有效的计划发布时间' })
         return
       }
-      const validationError = getScheduledPostValidationError(scheduledPublishAt, canScheduleNextDay, new Date())
-      if (validationError) {
-        setErrors({ scheduledPublishAt: getScheduledPostValidationMessage(validationError) })
-        return
-      }
     }
     const submissionDraftKey = postDraftPayloadKey(currentPayload())
     submitGuard.current = true
@@ -500,6 +495,15 @@ export function PostCreateForm({
       if (attemptRef.current && attemptRef.current.fingerprint !== fingerprint) {
         if (!window.confirm('上一次发布结果还未确认，且内容已更改。确定把修改后的内容作为一篇新帖发布？')) return
         attemptRef.current = null
+      }
+      // A known submission may have crossed its scheduled cutoff while the
+      // connection was down. Let the server check its original receipt first.
+      if (!attemptRef.current && scheduledPublishAt) {
+        const validationError = getScheduledPostValidationError(scheduledPublishAt, canScheduleNextDay, new Date())
+        if (validationError) {
+          setErrors({ scheduledPublishAt: getScheduledPostValidationMessage(validationError) })
+          return
+        }
       }
       const attempt = attemptRef.current || { key: createUUID(), fingerprint }
       attemptRef.current = attempt
