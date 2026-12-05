@@ -613,8 +613,7 @@ export function PostCreateForm({
         <input value={title} onChange={(event) => setTitle(event.target.value)} className={composerTitle} placeholder="请输入帖子标题" />
         {errors.title ? <p className="mt-2 text-sm font-bold text-red-600">{errors.title}</p> : null}
       </label>
-      <div className="post-composer-writing min-w-0">
-        <span className="sr-only">正文</span>
+      <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
         <div className="min-w-0">
           {draftReady ? (
             <RichTextEditor

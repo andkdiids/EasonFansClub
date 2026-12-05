@@ -111,12 +111,14 @@ test('editor input does not reconfigure the view or focus-scroll as a side effec
 test('forms keep the editor and toolbar outside label activation behavior', () => {
   const createForm = readFileSync('components/PostCreateForm.tsx', 'utf8')
   const editForm = readFileSync('components/PostEditForm.tsx', 'utf8')
-  const editorLabelPattern = /<label className="block">\s*<span className="text-sm font-black text-slate-700">正文<\/span>[\s\S]*?<RichTextEditor/u
-  const editorGroupPattern = /<div className="block">\s*<span className="text-sm font-black text-slate-700">正文<\/span>[\s\S]*?<RichTextEditor/u
-  assert.doesNotMatch(createForm, editorLabelPattern)
-  assert.doesNotMatch(editForm, editorLabelPattern)
-  assert.match(createForm, editorGroupPattern)
-  assert.match(editForm, editorGroupPattern)
+  // The editor belongs to a named group, never to a label that can steal a
+  // click from the formatting toolbar or attach a different control.
+  const editorGroupPattern = /<div className="post-composer-writing[^"]*" role="group" aria-label="正文">(?:(?!<\/div>|<label\b)[\s\S])*?<RichTextEditor\b/u
+  const editorInLabelPattern = /<label\b(?:(?!<\/label>)[\s\S])*?<RichTextEditor\b/u
+  for (const form of [createForm, editForm]) {
+    assert.match(form, editorGroupPattern)
+    assert.doesNotMatch(form, editorInLabelPattern)
+  }
 })
 
 test('music insertion uses the saved selection rather than forcing the document start or end', () => {

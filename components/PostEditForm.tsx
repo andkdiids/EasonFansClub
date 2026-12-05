@@ -262,8 +262,7 @@ export function PostEditForm({
         />
       </label>
 
-      <div className="post-composer-writing min-w-0">
-        <span className="sr-only">正文</span>
+      <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
         <div className="min-w-0">
           {draftReady ? <RichTextEditor
             initialContent={content}
