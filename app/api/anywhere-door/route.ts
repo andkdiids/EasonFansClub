@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { addFeedCommentPreviews } from '@/lib/anywhere-door/feed-preview'
 
 import { canAccessAnywhereDoor } from '@/lib/anywhere-door/access'
 import { getPublicSocialPostFeed, decodeSocialCursor } from '@/lib/social-posts'
@@ -24,7 +25,9 @@ export async function GET(request: Request) {
   const limit = Number(url.searchParams.get('limit') || 20)
   try {
     const feed = await getPublicSocialPostFeed({ cursor, limit, viewerId: user.id })
-    return NextResponse.json(feed, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
+    const response = url.searchParams.get('commentsPreview') === '1'
+      ? { ...feed, items: await addFeedCommentPreviews(feed.items, user.id) } : feed
+    return NextResponse.json(response, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
   } catch (error) {
     console.error('[anywhere-door.feed]', { errorName: error instanceof Error ? error.name : 'unknown' })
     return NextResponse.json({ ok: false, message: '随意门内容暂时无法加载' }, { status: 503 })
