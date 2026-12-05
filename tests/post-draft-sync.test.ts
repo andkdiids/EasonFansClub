@@ -94,3 +94,22 @@ test('草稿同步契约：服务端归属、乐观版本冲突、本地迁移�
   assert.equal(POST_DRAFT_AUTOSAVE_DEBOUNCE_MS, 1000)
   assert.equal(POST_DRAFT_LOCAL_CACHE_DEBOUNCE_MS, 250)
 })
+
+test('blank editor scaffolding and setting changes do not create drafts', () => {
+  const blank: PostDraftPayload = {
+    ...payload,
+    title: '  ',
+    content: '\n ',
+    richContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '  ' }] }, { type: 'paragraph' }] },
+    imageUrls: [],
+    pendingSticker: null,
+  }
+  assert.equal(hasMeaningfulPostDraftContent(blank), false)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, title: '只写了标题' }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, content: '只写了正文' }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, imageUrls: payload.imageUrls }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, pendingSticker: payload.pendingSticker }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, richContent: { type: 'doc', content: [{
+    type: 'paragraph', content: [{ type: 'musicReference', attrs: { songId: 'song-1', title: '歌曲' } }],
+  }] } }), true)
+})
