@@ -175,13 +175,12 @@ function CabinetBadgeDialog({ badge, onClose }: { badge: { name: string; imageUr
     dialog.showModal()
     return () => { if (dialog.open) dialog.close(); previous?.focus() }
   }, [])
-  return <dialog ref={dialogRef} className={styles.cabinetDialog} aria-labelledby="angel-cabinet-badge-title" onCancel={(event) => { event.preventDefault(); onClose() }}
+  return <dialog ref={dialogRef} className={styles.cabinetDialog} aria-label={badge.name + "勋章收藏卡"} onCancel={(event) => { event.preventDefault(); onClose() }}
     onClick={(event) => {
       if (event.target !== event.currentTarget) return
       const bounds = event.currentTarget.getBoundingClientRect()
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
     }}>
-    <h2 id="angel-cabinet-badge-title">{badge.name}</h2>
     <button type="button" onClick={onClose} aria-label="关闭勋章卡">×</button>
     <BadgeMuseumPreview name={badge.name} imageUrl={badge.imageUrl} maskUrl={getMuseumFoilMask(badge.imageUrl)} />
   </dialog>
@@ -749,7 +748,7 @@ export function AngelGiftClient({ initialData }: Props) {
   return (
     <section className={`angel-gift-page ${styles.editorial}`} aria-labelledby="angel-gift-title">
       <header className="angel-gift-heading">
-        <div><h1 id="angel-gift-title">天使的礼物</h1></div>
+        <h1 id="angel-gift-title">天使的礼物</h1>
       </header>
 
       {!data.isAuthenticated ? <div className="angel-gift-login-note"><span>登录后才能执药、收藏勋章并保留余药。</span><Link href="/login?redirect=%2Fangel-gift">登录后进入药房 →</Link></div> : null}
@@ -806,7 +805,6 @@ export function AngelGiftClient({ initialData }: Props) {
         {statusHint() ? <p className="angel-gift-controls">{statusHint()}</p> : null}
         <div className="angel-gift-limits">{campaign.dailyDrawLimit !== null ? <span>今日 {user?.todayCount || 0} / {campaign.dailyDrawLimit}</span> : null}{user ? <span>本期累计抽取 {user.totalCount} 次</span> : null}{campaign.totalDrawLimit !== null ? <span>本期上限 {user?.totalCount || 0} / {campaign.totalDrawLimit}</span> : null}{campaign.probabilityPublic ? <span>本期概率公开</span> : null}</div>
 
-        <details className={styles.rules}><summary>本期参与规则</summary><p>每次执药消耗 {formatFee(campaign.drawCost)} 挂号费。{campaign.endsAt ? `本期至 ${formatDate(campaign.endsAt, true)}。` : ''}{campaign.probabilityPublic ? '可在本期处方索引查看公开概率。' : ''}</p></details>
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
           <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div><strong>{collectionProgress.collected} <em>/ {collectionProgress.total}</em></strong></div>
