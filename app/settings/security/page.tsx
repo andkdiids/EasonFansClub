@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { PasswordManagement } from '@/components/PasswordManagement'
+import { NavigationCacheControl } from '@/components/NavigationCacheControl'
 import { getAccountSecuritySettings } from '@/lib/account-security'
 import { getCurrentUser } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -88,6 +89,7 @@ export default async function SecurityPage() {
           </div>
           <PasswordManagement question={user.UserSecurityQuestion?.question || null} securityResetAvailable={securityResetAvailable} />
         </section>
+        <NavigationCacheControl viewerId={session.id} />
       </main>
     </>
   )

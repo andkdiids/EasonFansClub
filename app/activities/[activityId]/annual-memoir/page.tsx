@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/auth'
 import { readMemoir } from '@/lib/annual-memoir-report'
@@ -13,5 +14,7 @@ export default async function Page({ params }: { params: Promise<{ activityId: s
   if (!user) redirect('/login?next=' + encodeURIComponent(activityUrl))
   const snapshot = await readMemoir(activityId, user.id)
   if (!snapshot) redirect(activityUrl)
-  return <MemoirReader activityId={activityId} year={snapshot.year} initialReport={snapshot.payload as unknown as MemoirAlbum} />
+  // Only the chapter coordinate is persisted. The report is always authorized and read above.
+  const positionScope = createHash('sha256').update(JSON.stringify([user.id, activityId, snapshot.id, snapshot.templateVersion, snapshot.createdAt.toISOString()])).digest('hex').slice(0, 32)
+  return <MemoirReader key={positionScope} activityId={activityId} year={snapshot.year} positionScope={positionScope} initialReport={snapshot.payload as unknown as MemoirAlbum} />
 }

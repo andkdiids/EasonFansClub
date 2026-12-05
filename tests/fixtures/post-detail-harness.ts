@@ -70,7 +70,7 @@ export type FixtureBundle = { js: string; css: string }
  * mapped one-to-one (`styles.panel` → `panel`) and the module stylesheet is
  * injected verbatim, so computed styles match production selectors.
  */
-export async function buildFixtureBundle(entry: string): Promise<FixtureBundle> {
+export async function buildFixtureBundle(entry: string, sourceOverrides: ReadonlyMap<string, string> = new Map()): Promise<FixtureBundle> {
   const modules: string[] = []
   const result = await esbuild.build({
     stdin: { loader: 'tsx', resolveDir: process.cwd(), contents: entry },
@@ -92,6 +92,12 @@ export async function buildFixtureBundle(entry: string): Promise<FixtureBundle> 
     plugins: [{
       name: 'css-modules',
       setup(build: { onLoad(options: { filter: RegExp }, callback: (args: { path: string }) => Promise<unknown>): void }) {
+        if (sourceOverrides.size) {
+          build.onLoad({ filter: /\.[cm]?tsx?$/ }, async (args) => {
+            const source = sourceOverrides.get(args.path)
+            return source === undefined ? undefined : { contents: source, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: dirname(args.path) }
+          })
+        }
         build.onLoad({ filter: /\.module\.css$/ }, async (args) => {
           modules.push(await readFile(args.path, 'utf8'))
           return {

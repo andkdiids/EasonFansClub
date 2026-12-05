@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PostFeatureConfirmDialog } from '@/components/PostFeatureConfirmDialog'
 import { redirectToLoginAfterConfirmedSessionInvalid } from '@/lib/client-auth'
-import { notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
+import { notifyForumDiscoveryFeedChanged, notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
 import { postEditHref } from '@/lib/post-navigation'
 import { markPostDeleted, removePostFromProfileWorksCaches, updatePostInProfileWorksCaches } from '@/lib/profile-works-cache'
 
@@ -328,6 +328,7 @@ export function PostManagementMenu({
       const appliedVisibility = data.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC'
       setVisibility(appliedVisibility)
       updatePostInProfileWorksCaches(postId, { visibility: appliedVisibility, isPrivate: appliedVisibility === 'PRIVATE' })
+      notifyForumDiscoveryFeedChanged({ postId, allBoards: true })
       setMenuOpen(false)
       router.refresh()
     } catch (reason) {
@@ -529,6 +530,7 @@ export function PersonalPostPinMenu({
       const appliedVisibility = data.visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC'
       setVisibility(appliedVisibility)
       updatePostInProfileWorksCaches(postId, { visibility: appliedVisibility, isPrivate: appliedVisibility === 'PRIVATE' })
+      notifyForumDiscoveryFeedChanged({ postId, allBoards: true })
       setMenuOpen(false)
       onChanged?.()
     } catch (reason) {

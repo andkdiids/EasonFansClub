@@ -1,5 +1,7 @@
 'use client'
 
+import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RealtimeClient, type RealtimeClientStatus, type RealtimeEventSource } from '@/lib/realtime-client'
 import { isRealtimeEvent, type RealtimeEvent } from '@/lib/realtime-protocol'
@@ -213,10 +215,15 @@ export function NotificationProvider({
     realtimeChannel?.addEventListener('message', onRealtimeMessage)
     if (privateChannel) {
       privateChannel.onmessage = (event) => {
+        if (event.data?.type === 'clear-navigation-cache' && event.data?.userId === userId) {
+          void clearNavigationCache()
+          return
+        }
         if (event.data?.type === 'logout' && event.data?.userId === userId) {
+          const cleared = clearNavigationCache()
           client.stop()
           setSummary(emptySummary)
-          window.location.reload()
+          void cleared.finally(() => window.location.reload())
           return
         }
         void refresh()

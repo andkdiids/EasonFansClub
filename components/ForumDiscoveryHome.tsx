@@ -8,6 +8,9 @@ import { ForumFishModePostRow, type FishModeOpenOptions } from '@/components/For
 import { ForumFishModePreview } from '@/components/ForumFishModePreview'
 import {
   FORUM_DISCOVERY_FEED_CHANGED_EVENT,
+  clearLegacyForumSnapshots,
+  forumNavigationMemory,
+  type DiscoverySession,
   forumFeedAffectedByChange,
   type ForumDiscoveryFeedChangeDetail,
 } from '@/lib/forum-discovery-session'
@@ -18,7 +21,6 @@ import {
   FORUM_DISCOVERY_PAGE_SIZE,
   FORUM_FISH_MINIMAL_STORAGE_KEY,
   FORUM_PRESENTATION_MODE_STORAGE_KEY,
-  FORUM_DISCOVERY_RECENT_RECOMMENDATION_LIMIT,
   mergeRecentRecommendedPostIds,
   type ForumDiscoveryMode,
   type ForumDiscoveryPost,
@@ -28,60 +30,10 @@ import {
 } from '@/lib/forum-discovery'
 import { postCreateHref, postDetailHref } from '@/lib/post-navigation'
 
-type DiscoverySession = {
-  posts: ForumDiscoveryPost[]
-  boards: ForumDiscoveryResponse['boards']
-  permissions: ForumDiscoveryResponse['permissions']
-  hasMore: boolean
-  nextCursor: string | null
-  feedSeed?: string | null
-  seenPostIds: string[]
-  seenAuthorIds: string[]
-  recentRecommendedPostIds?: string[]
-  scrollY: number
-  savedAt?: number
-}
-
-const DISCOVERY_SESSION_MAX_AGE_MS = 30 * 60_000
-const DISCOVERY_RECENT_STORAGE_KEY = 'forum-discovery-recent-recommendations'
-
 type DiscoveryRequest = {
   key: string
   controller: AbortController
   promise: Promise<void>
-}
-
-function readSession(key: string) {
-  try {
-    const value = window.sessionStorage.getItem(key)
-    if (!value) return null
-    const parsed = JSON.parse(value) as Partial<DiscoverySession>
-    if (!Array.isArray(parsed.posts) || !Array.isArray(parsed.boards)) return null
-    return parsed as DiscoverySession
-  } catch {
-    return null
-  }
-}
-
-function readRecentRecommendedPostIds() {
-  try {
-    const raw = window.sessionStorage.getItem(DISCOVERY_RECENT_STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string' && value.length > 0).slice(0, FORUM_DISCOVERY_RECENT_RECOMMENDATION_LIMIT)
-      : []
-  } catch {
-    return []
-  }
-}
-
-function writeRecentRecommendedPostIds(values: ReadonlyArray<string>) {
-  try {
-    window.sessionStorage.setItem(DISCOVERY_RECENT_STORAGE_KEY, JSON.stringify(values))
-  } catch {
-    // Recent recommendation history is only an enhancement; the feed remains usable without storage.
-  }
 }
 
 const DISCOVERY_SKELETON_KEYS = ['one', 'two', 'three', 'four', 'five', 'six'] as const
@@ -103,7 +55,7 @@ function currentUrlWithoutFishPreview() {
   return `${url.pathname}${url.search}`
 }
 
-export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ showDesktopRefresh?: boolean }>) {
+export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: Readonly<{ showDesktopRefresh?: boolean; viewerScope: string }>) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -151,6 +103,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
   const refreshingRef = useRef(false)
   const autoLoadBlockedRef = useRef(false)
   const initializedSessionKeyRef = useRef('')
+  const memoryGeneration = useRef(-1)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const touchStartRef = useRef<number | null>(null)
   const pullDistanceRef = useRef(0)
@@ -162,13 +115,10 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
   const createHref = postCreateHref(activeBoard, discoveryReturnTo)
   const presentationMode: ForumPresentationMode = isDesktop && presentationPreference === 'fish' ? 'fish' : 'xiaochenshu'
 
-  const persistSession = useCallback((session: DiscoverySession) => {
-    try {
-      window.sessionStorage.setItem(sessionKey, JSON.stringify(session))
-    } catch {
-      // Feed restoration is best effort; browsing remains usable when storage is disabled.
-    }
-  }, [sessionKey])
+  const persistSession = useCallback((session: DiscoverySession, expected = memoryGeneration.current) => {
+    // Never renew payload freshness just because a visitor clicked a row.
+    forumNavigationMemory.put(viewerScope, expected, sessionKey, session, session.savedAt)
+  }, [sessionKey, viewerScope])
 
   const openFishPreview = useCallback((postId: string, options?: FishModeOpenOptions) => {
     if (!isDesktop || presentationMode !== 'fish') return
@@ -227,6 +177,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
     }
 
     const sequence = ++requestSequence.current
+    const expectedMemoryGeneration = forumNavigationMemory.generationFor(viewerScope)
     const controller = new AbortController()
     setError('')
     const request = (async () => {
@@ -278,7 +229,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
           ? mergeRecentRecommendedPostIds(recentRecommendedPostIdsRef.current, incoming.map((post) => post.id))
           : recentRecommendedPostIdsRef.current
         recentRecommendedPostIdsRef.current = nextRecentRecommendedPostIds
-        if (mode === 'recommend') writeRecentRecommendedPostIds(nextRecentRecommendedPostIds)
         hasMoreRef.current = payload.hasMore
         setPosts(merged)
         setBoards(payload.boards)
@@ -286,9 +236,11 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
         setPermissions(payload.permissions)
         setNextCursor(payload.nextCursor)
         setHasMore(payload.hasMore)
+        memoryGeneration.current = expectedMemoryGeneration
         persistSession({
           posts: merged,
           boards: payload.boards,
+          trendingTopics: payload.trendingTopics || [],
           permissions: payload.permissions,
           hasMore: payload.hasMore,
           nextCursor: payload.nextCursor,
@@ -298,7 +250,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
           recentRecommendedPostIds: nextRecentRecommendedPostIds,
           scrollY: window.scrollY,
           savedAt: Date.now(),
-        })
+        }, expectedMemoryGeneration)
       } catch (reason) {
         if (controller.signal.aborted) return
         if (sequence === requestSequence.current) {
@@ -320,7 +272,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
       if (requestRef.current?.promise === request) requestRef.current = null
     })
     return request
-  }, [boardValue, mode, persistSession, query, sessionKey])
+  }, [boardValue, mode, persistSession, query, sessionKey, viewerScope])
 
   useEffect(() => setSearchValue(query), [query])
 
@@ -524,20 +476,15 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
       request?.controller.abort()
       if (requestRef.current === request) requestRef.current = null
     }
-    const stored = readSession(sessionKey)
-    recentRecommendedPostIdsRef.current = mergeRecentRecommendedPostIds(
-      stored?.recentRecommendedPostIds || [],
-      readRecentRecommendedPostIds(),
-    )
-    const storedAge = stored && typeof stored.savedAt === 'number' ? Date.now() - stored.savedAt : Number.POSITIVE_INFINITY
-    const canRestoreStoredFeed = stored
-      && stored.posts.length > 0
-      && storedAge >= 0
-      && storedAge <= DISCOVERY_SESSION_MAX_AGE_MS
-      && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
+    clearLegacyForumSnapshots()
+    memoryGeneration.current = forumNavigationMemory.open(viewerScope)
+    const stored = forumNavigationMemory.get(viewerScope, sessionKey)
+    recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
+    const canRestoreStoredFeed = stored && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
       setPosts(stored.posts)
       setBoards(stored.boards)
+      setTrendingTopics(stored.trendingTopics)
       setPermissions(stored.permissions)
       setNextCursor(stored.nextCursor)
       setHasMore(stored.hasMore)
@@ -557,7 +504,19 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
     }
     void loadPage(true)
     return cleanupRequest
-  }, [loadPage, mode, sessionKey])
+  }, [loadPage, mode, sessionKey, viewerScope])
+
+  useEffect(() => {
+    if (!error) return
+    const recover = () => {
+      if (requestRef.current) return
+      const resume = postsRef.current.length > 0
+      if (resume && !hasMoreRef.current) return
+      void loadPage(!resume, true)
+    }
+    window.addEventListener('online', recover)
+    return () => window.removeEventListener('online', recover)
+  }, [error, loadPage])
 
   useEffect(() => {
     if (restoreScrollY === null || !posts.length || loading) return
@@ -719,9 +678,11 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
   }
 
   function openPost(postId: string) {
-    persistSession({
+    const previous = forumNavigationMemory.get(viewerScope, sessionKey)
+    if (previous) persistSession({
       posts,
       boards,
+      trendingTopics,
       permissions,
       hasMore,
       nextCursor,
@@ -730,7 +691,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false }: Readonly<{ sh
       seenAuthorIds: [...seenAuthorIdsRef.current],
       recentRecommendedPostIds: recentRecommendedPostIdsRef.current,
       scrollY: window.scrollY,
-      savedAt: Date.now(),
+      savedAt: previous.savedAt,
     })
     router.push(postDetailHref(postId, discoveryReturnTo), { scroll: false })
   }

@@ -33,7 +33,7 @@ const ENTRY = `
   let root = null
   window.__mount = (props) => {
     const host = document.getElementById('root')
-    host.innerHTML = ''
+    root?.unmount()
     root = createRoot(host)
     root.render(createElement(ProfileExperience, {
       profile: { ...props.profile, createdAt: new Date(props.profile.createdAt) },
@@ -367,4 +367,39 @@ test('WebKit：无限滚动与关注按钮同样可用', async (t) => {
     await page.screenshot({ path: join(OUT, 'webkit-follow-390.png') })
     await context.close()
   } finally { await browser.close() }
+})
+
+test('return to profile restores owner position only after fresh pages and never paints a legacy snapshot', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390, 760)
+    await page.evaluate(() => {
+      sessionStorage.setItem('profile-works:10086:default', JSON.stringify({ items: [{ id: 'revoked', title: 'STALE_ONLY', media: [] }] }))
+      sessionStorage.setItem('ecfc:profile-position:v1:' + JSON.stringify(['10086', '__ungrouped__']), JSON.stringify({ page: 3, scrollY: 950, savedAt: Date.now() }))
+      const realFetch = window.fetch
+      window.fetch = async (...args) => {
+        if (String(args[0]).includes('module=posts')) await new Promise((resolve) => window.setTimeout(resolve, 400))
+        return realFetch(...args)
+      }
+    })
+    await mount(page, {}, { isSelf: true })
+    assert.equal(await page.getByText('STALE_ONLY', { exact: true }).count(), 0)
+    assert.equal(await page.locator('.profile-v2-cell').count(), 0, 'no cached content before server response')
+    await page.waitForFunction(() => document.querySelectorAll('.profile-v2-cell').length >= 54 && window.scrollY > 800)
+    assert.deepEqual((await page.evaluate('window.__postPageLog') as number[]).slice(0, 3), [1, 2, 3])
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('profile-works:10086:default')), null)
+    await page.evaluate(() => {
+      const fixture = window as unknown as { __postPageLog: number[] }
+      fixture.__postPageLog.length = 0
+      window.scrollTo(0, 0)
+    })
+    await mount(page, {}, { isSelf: false })
+    assert.equal(await page.locator('.profile-v2-cell').count(), 0, 'not signed in as owner, no replay')
+    await page.waitForFunction(() => document.querySelectorAll('.profile-v2-cell').length >= 18)
+    assert.deepEqual(await page.evaluate('window.__postPageLog'), [1])
+    assert.equal(await page.evaluate(() => window.scrollY), 0)
+    await context.close()
+  } finally {
+    await browser.close()
+  }
 })

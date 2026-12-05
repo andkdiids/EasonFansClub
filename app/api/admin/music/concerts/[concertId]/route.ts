@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { buildConcertSequenceUpdates, cloneSetlistItems, combineDateAndTime, DEFAULT_CONCERT_COUNTRY } from '@/lib/music-concert-admin'
@@ -115,6 +116,7 @@ export async function PATCH(request: Request, { params }: Context) {
       return tx.musicConcert.findUniqueOrThrow({ where: { id: updated.id } })
     })
     concert.posterUrl = toPublicMediaUrl(concert.posterUrl)
+    invalidatePublicSalonOptions()
     return NextResponse.json({ concert, message: concert.status === 'PUBLISHED' ? '场次已发布并保存' : '场次草稿已保存' })
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return NextResponse.json({ message: '演唱会场次不存在' }, { status: 404 })
@@ -142,6 +144,7 @@ export async function DELETE(_request: Request, { params }: Context) {
       await tx.musicConcert.delete({ where: { id: concertId } })
       await normalizeTourConcerts(tx, concert.tourId)
     })
+    invalidatePublicSalonOptions()
     return NextResponse.json({ ok: true, message: '场次及其歌单、特别时刻已删除' })
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return NextResponse.json({ message: '演唱会场次不存在' }, { status: 404 })

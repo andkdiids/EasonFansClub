@@ -105,7 +105,7 @@ test('作品网格：无限滚动替代手动分页，首批 18 条，失败局�
   assert.match(grid, /IntersectionObserver/)
   assert.match(grid, /rootMargin: '600px 0px'/)
   assert.match(grid, /loadPage\(page, groupId, false\)/, '失败局部重试')
-  assert.match(grid, /profile-works:\$\{uid\}/, '会话级缓存用于返回恢复')
+  assert.match(grid, /isSelf \? readProfilePosition\(uid, groupId\)/)
   assert.match(grid, /existing\.id === item\.id/, '追加去重')
   const pageSize = read('lib/profile-page.ts')
   assert.match(pageSize, /PROFILE_POST_PAGE_SIZE = 18/)

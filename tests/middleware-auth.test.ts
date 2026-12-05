@@ -526,3 +526,15 @@ test('market cron routes bypass cookie auth only and still require their indepen
   assert.equal((await middleware(makeMutationRequest('/api/internal/daily-jobs/frame-creator-revenue/other','POST'))).status,401)
  }finally{if(old===undefined)delete process.env.DAILY_JOB_SECRET;else process.env.DAILY_JOB_SECRET=old}
 })
+
+test('only known bundled public fonts receive short revalidating cache headers', async () => {
+  for (const path of ['/fonts/museum-signature-name.woff2', '/fonts/museum-signature-brand.woff2', '/fonts/SourceHanSerifSC-SemiBold.ttf']) {
+    const response = await middleware(makeRequest(path))
+    assert.equal(response.headers.get('cache-control'), 'public, max-age=3600, must-revalidate', path)
+    assert.equal(response.headers.get('set-cookie'), null, path)
+  }
+  for (const path of ['/fonts/unknown.woff2', '/uploads/profile/avatar.png', '/api/auth/login', '/api/health/live']) {
+    const response = await middleware(makeRequest(path))
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/, path)
+  }
+})

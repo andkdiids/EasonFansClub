@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import { NextResponse } from 'next/server'
 import { buildConcertSequenceUpdates, cloneSetlistItems, DEFAULT_CONCERT_COUNTRY, parseConcertDates } from '@/lib/music-concert-admin'
 import { toPublicMediaUrl } from '@/lib/media-url'
@@ -118,6 +119,7 @@ export async function POST(request: Request) {
       }
       return tx.musicConcert.findMany({ where: { id: { in: createdIds } }, orderBy: [{ sortOrder: 'asc' }, { concertDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] })
     })
+    invalidatePublicSalonOptions()
     created.forEach((concert) => { concert.posterUrl = toPublicMediaUrl(concert.posterUrl) })
     return NextResponse.json(
       { concerts: created, message: `已将 ${sourceCity} 各场次按日期顺序复制到 ${targetCity}，生成 ${created.length} 个草稿场次` },

@@ -5,6 +5,12 @@ import { buildPublicAbsoluteUrl, getPublicOrigin, isLocalHostname, safeInternalP
 import { isCrossSiteRequest, isStateChangingMethod } from '@/lib/csrf'
 const noStoreValue = 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
 const immutableCacheValue = 'public, max-age=31536000, immutable'
+const publicFontCacheValue = 'public, max-age=3600, must-revalidate'
+const cacheablePublicFonts = new Set([
+  '/fonts/museum-signature-brand.woff2',
+  '/fonts/museum-signature-name.woff2',
+  '/fonts/SourceHanSerifSC-SemiBold.ttf',
+])
 const jwtSecret = new TextEncoder().encode(process.env.JWT_SECRET || 'dev-secret-change-before-production')
 
 // 滚动续期：JWT 剩余有效期不足该阈值时重签 cookie（仍沿用 30 天有效期）。
@@ -617,6 +623,14 @@ export async function middleware(request: NextRequest) {
   // are opened: status/cancel/convert stay behind the session guard.
   if (/^\/api\/media\/live-photo\/[^/]+\/(?:cover|video)$/.test(pathname)) {
     return NextResponse.next()
+  }
+
+  if ((request.method === 'GET' || request.method === 'HEAD') && cacheablePublicFonts.has(pathname)) {
+    const response = NextResponse.next()
+    response.headers.set('Cache-Control', publicFontCacheValue)
+    response.headers.set('CDN-Cache-Control', publicFontCacheValue)
+    response.headers.set('Cloudflare-CDN-Cache-Control', publicFontCacheValue)
+    return response
   }
 
   if (isPublicPath(pathname)) {
