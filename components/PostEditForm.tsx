@@ -1,8 +1,8 @@
 'use client'
 
-import Link from 'next/link'
+import { PostComposerSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 import { useRouter } from 'next/navigation'
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 import { RichTextEditor } from '@/components/posts/RichTextEditor'
@@ -18,6 +18,8 @@ export type ExistingTopic = { id: string; name: string }
 
 export function PostEditForm({
   postId,
+  viewerId,
+  revision,
   detailHref,
   initialTitle,
   initialContent,
@@ -29,6 +31,8 @@ export function PostEditForm({
   initialTopics,
 }: Readonly<{
   postId: string
+  viewerId: string
+  revision: string
   detailHref: string
   initialTitle: string
   initialContent: string
@@ -41,6 +45,7 @@ export function PostEditForm({
 }>) {
   const router = useRouter()
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
+  const submitGuard = useRef(false)
   const [title, setTitle] = useState(initialTitle)
   const [content, setContent] = useState(initialContent)
   const [richContent, setRichContent] = useState<RichTextContent | null>(() => {
@@ -55,10 +60,106 @@ export function PostEditForm({
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [imagesUploading, setImagesUploading] = useState(false)
+  const [draftReady, setDraftReady] = useState(false)
+  const [draftStatus, setDraftStatus] = useState('')
+  const [photoOpen, setPhotoOpen] = useState(false)
+  const [topicOpen, setTopicOpen] = useState(false)
+  const draftKey = 'ecfc:post-edit:v1:' + encodeURIComponent(viewerId) + ':' + encodeURIComponent(postId)
+  const finished = useRef(false)
+  const lastPersisted = useRef<string | null>(null)
+  const initialKey = useRef<string | null>(null)
+  const payloadKey = JSON.stringify({
+    title, content, richContent, boardId, visibility,
+    removedIds: media.filter((item) => item.removed).map((item) => item.id),
+    addImageUrls, topicNames,
+  })
+  if (initialKey.current === null) initialKey.current = payloadKey
+  const snapshot = useRef(payloadKey)
+  snapshot.current = payloadKey
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(draftKey)
+      if (raw && raw.length <= 384 * 1024) {
+        const { data, savedFor, savedAt } = JSON.parse(raw)
+        const isStrings = (value: unknown, max: number): value is string[] =>
+          Array.isArray(value) && value.length <= max && value.every((item) => typeof item === 'string')
+        if (savedFor === revision && Number.isFinite(savedAt) && savedAt <= Date.now()
+          && savedAt > Date.now() - 7 * 24 * 60 * 60 * 1000
+          && data && typeof data.title === 'string' && typeof data.content === 'string'
+          && isStrings(data.removedIds, MAX_CONTENT_IMAGES) && isStrings(data.addImageUrls, MAX_CONTENT_IMAGES)
+          && isStrings(data.topicNames, 30) && boards.some((board) => board.id === data.boardId)
+          && (data.visibility === 'PUBLIC' || data.visibility === 'PRIVATE')) {
+          const rich = validateRichPostContent(data.richContent)
+          if (data.richContent != null && !rich.valid) throw new Error('draft invalid')
+          lastPersisted.current = JSON.stringify(data)
+          setTitle(data.title)
+          setContent(data.content)
+          setRichContent(rich.valid ? rich.value : null)
+          setBoardId(data.boardId)
+          setVisibility(data.visibility)
+          setMedia((items) => items.map((item) => ({ ...item, removed: data.removedIds.includes(item.id) })))
+          setAddImageUrls(data.addImageUrls)
+          setTopicNames(data.topicNames)
+          setDraftStatus('已恢复本机编辑草稿')
+        } else {
+          setDraftStatus('帖子已更新或草稿已过期，未覆盖最新内容。')
+        }
+      }
+    } catch {
+      setDraftStatus('本机草稿不可用')
+    }
+    setDraftReady(true)
+  }, [boards, draftKey, revision])
+
+  const cacheEditDraft = useCallback(() => {
+    if (finished.current) return true
+    const value = snapshot.current
+    try {
+      if (value === initialKey.current) {
+        if (lastPersisted.current !== null) window.localStorage.removeItem(draftKey)
+        lastPersisted.current = null
+        return true
+      }
+      const serialized = JSON.stringify({ data: JSON.parse(value), savedFor: revision, savedAt: Date.now() })
+      if (serialized.length > 384 * 1024) return false
+      window.localStorage.setItem(draftKey, serialized)
+      lastPersisted.current = value
+      return true
+    } catch {
+      return false
+    }
+  }, [draftKey, revision])
+
+  useEffect(() => {
+    if (!draftReady) return
+    const flush = () => { cacheEditDraft() }
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [cacheEditDraft, draftReady])
+
+  useEffect(() => {
+    if (!draftReady || finished.current || payloadKey === lastPersisted.current ||
+        (payloadKey === initialKey.current && lastPersisted.current === null)) return
+    const timer = window.setTimeout(() => setDraftStatus(cacheEditDraft()
+      ? (payloadKey === initialKey.current ? '' : '编辑草稿已存于本机')
+      : '本机草稿未保存，请不要直接关闭页面。'), 500)
+    return () => window.clearTimeout(timer)
+  }, [cacheEditDraft, draftReady, payloadKey])
+
+  function cancelEdit(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (submitting) { event.preventDefault(); return }
+    if (!draftReady || payloadKey === initialKey.current) return
+    if (!window.confirm('离开编辑？当前修改会保存在本机草稿中。')) {
+      event.preventDefault()
+    } else if (!cacheEditDraft()) {
+      event.preventDefault()
+      setDraftStatus('本机草稿未保存，请先尝试保存修改。')
+    }
+  }
 
   const keptCount = media.filter((item) => !item.removed).length
   const totalImages = keptCount + addImageUrls.length
-  const canAddMore = totalImages < MAX_CONTENT_IMAGES
 
   function toggleRemove(id: string) {
     setMedia((prev) => prev.map((item) => (item.id === id ? { ...item, removed: !item.removed } : item)))
@@ -81,10 +182,6 @@ export function PostEditForm({
     }
   }
 
-  function removeAdded(index: number) {
-    setAddImageUrls((prev) => prev.filter((_, i) => i !== index))
-  }
-
   function addPastedImagesToAttachments(files: File[]) {
     if (imagesUploaderRef.current) {
       imagesUploaderRef.current.addFiles(files)
@@ -95,10 +192,12 @@ export function PostEditForm({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!draftReady || submitGuard.current) return
     if (imagesUploading) {
       setError('图片仍在处理中，请等待上传完成后再保存。')
       return
     }
+    submitGuard.current = true
     setSubmitting(true)
     setError('')
     try {
@@ -130,70 +229,68 @@ export function PostEditForm({
       }
       // Replace the editor entry so browser/system back returns to the
       // original plaza source instead of reopening the editor.
+      finished.current = true
+      try { window.localStorage.removeItem(draftKey) } catch { /* The server save succeeded. */ }
       router.replace(detailHref)
       router.refresh()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存失败')
     } finally {
+      submitGuard.current = false
       setSubmitting(false)
     }
   }
 
   return (
-    <form onSubmit={submit} className="space-y-5 rounded-2xl border border-sky-100 bg-white/85 p-7 shadow-sm">
-      <h1 className="text-2xl font-black text-brand-950">编辑帖子</h1>
+    <form onSubmit={submit} className={composerPanel}>
+      <PostComposerHeader title="编辑帖子" cancelHref={detailHref} onCancel={cancelEdit}>
+        <button type="submit" disabled={!draftReady || submitting || imagesUploading} className={composerSubmit}>
+          {submitting ? '保存中...' : imagesUploading ? '图片处理中...' : '保存修改'}
+        </button>
+      </PostComposerHeader>
+      <fieldset className={composerSection + ' post-composer-workspace'} disabled={!draftReady || submitting} aria-label="帖子编辑">
+      <div className="post-composer-main min-w-0 space-y-5">
+      {draftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
-      <label className="block">
-        <span className="text-sm font-black text-slate-700">标题</span>
+      <label className="block border-b border-slate-100 pb-3 focus-within:border-sky-500 dark:border-slate-800">
+        <span className="sr-only">标题</span>
         <input
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          className="mt-2 w-full rounded-lg border border-sky-100 px-4 py-2"
+          className={composerTitle}
           placeholder="请输入帖子标题"
         />
       </label>
 
-      <label className="block">
-        <span className="text-sm font-black text-slate-700">分类 / 分区</span>
-        <select value={boardId} onChange={(event) => setBoardId(event.target.value)} className="mt-2 w-full rounded-lg border border-sky-100 px-4 py-2">
-          {boards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
-        </select>
-      </label>
-
-      <fieldset className="space-y-2 border border-sky-100 p-4">
-        <legend className="px-1 text-sm font-black text-slate-700">可见范围</legend>
-        <label className="mr-5 inline-flex items-center gap-2 text-sm font-bold text-slate-700">
-          <input type="radio" name="edit-visibility" value="PUBLIC" checked={visibility === 'PUBLIC'} onChange={() => setVisibility('PUBLIC')} />
-          公开可见
-        </label>
-        <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
-          <input type="radio" name="edit-visibility" value="PRIVATE" checked={visibility === 'PRIVATE'} onChange={() => setVisibility('PRIVATE')} />
-          仅自己可见
-        </label>
-        <span className="block text-xs font-bold text-slate-400">恢复公开后，普通用户帖子会重新进入审核；仅自己可见不会从广场、搜索和他人主页泄露。</span>
-      </fieldset>
-
-      <div className="block">
-        <span className="text-sm font-black text-slate-700">正文</span>
-        <div className="mt-2">
-          <RichTextEditor
-            initialContent={initialContent}
-            initialRichContent={initialRichContent}
+      <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
+        <div className="min-w-0">
+          {draftReady ? <RichTextEditor
+            initialContent={content}
+            initialRichContent={richContent}
             onChange={(nextRichContent, plainText) => {
               setRichContent(nextRichContent)
               setContent(plainText)
             }}
             pasteImagesToAttachments
             onPasteImagesToAttachments={addPastedImagesToAttachments}
-          />
+          /> : <p className="rich-text-editor-loading" role="status">正在恢复编辑草稿…</p>}
         </div>
       </div>
 
-      <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
-
-      <section className="space-y-3">
-        <span className="text-sm font-black text-slate-700">图片（{totalImages}/{MAX_CONTENT_IMAGES}）</span>
+      <div className="flex flex-wrap items-center gap-x-0.5 rounded-xl bg-slate-100 px-1.5 dark:bg-slate-900" aria-label="创作工具">
+        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={() => setPhotoOpen((value) => !value)}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> 图片{totalImages ? ' ' + totalImages : ''}
+        </button>
+        <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="edit-topics" onClick={() => setTopicOpen((value) => !value)}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
+        </button>
+      </div>
+      <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
+        <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
+      </div>
+      <section className="space-y-3" id="edit-photos" hidden={!photoOpen && !imagesUploading}>
+        <span className={composerLabel}>图片（{totalImages}/{MAX_CONTENT_IMAGES}）</span>
 
         {media.length ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -243,52 +340,44 @@ export function PostEditForm({
           </div>
         ) : null}
 
-        {addImageUrls.length ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {addImageUrls.map((url, index) => (
-              <div key={url} className="relative overflow-hidden rounded-xl border border-brand-100">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={publicImageVariantUrl(url, 'thumb-md') || url} alt="新上传图片" className="h-28 w-full object-cover" loading="lazy" />
-                <button
-                  type="button"
-                  onClick={() => removeAdded(index)}
-                  className="absolute right-1 top-1 rounded-full bg-slate-950/80 px-2 py-1 text-xs font-black text-white"
-                >
-                  删除
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        {canAddMore ? (
-          <ContentImageUploader
-            ref={imagesUploaderRef}
-            value={addImageUrls}
-            onChange={setAddImageUrls}
-            existingCount={keptCount}
-            onBusyChange={setImagesUploading}
-          />
-        ) : (
-          <p className="text-sm font-bold text-slate-500">已达到图片数量上限，删除部分图片后可继续上传。</p>
-        )}
+        <ContentImageUploader
+          ref={imagesUploaderRef}
+          value={addImageUrls}
+          onChange={setAddImageUrls}
+          existingCount={keptCount}
+          onBusyChange={setImagesUploading}
+          showTransferProgress
+          composerGallery
+        />
       </section>
 
-      <div className="flex items-center justify-between gap-3 border-t border-sky-100 pt-5">
-        <Link
-          href={detailHref}
-          className="rounded-lg border border-slate-200 px-5 py-3 text-sm font-black text-slate-600 transition hover:bg-slate-50"
-        >
-          取消
-        </Link>
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-brand-700 px-6 py-3 text-sm font-black text-white disabled:opacity-60"
-        >
-          {submitting ? '保存中...' : '保存修改'}
-        </button>
       </div>
+      <PostComposerSettings>
+      <PostComposerSetting title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'}>
+      <label className="block">
+        <span className={composerLabel}>分类 / 分区</span>
+        <select value={boardId} onChange={(event) => setBoardId(event.target.value)} className={composerControl}>
+          {boards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
+        </select>
+      </label>
+      </PostComposerSetting>
+      <PostComposerSetting title="可见范围" icon="visibility" value={visibility === 'PRIVATE' ? '仅自己可见' : '公开可见'}>
+      <fieldset className="min-w-0 space-y-3">
+        <legend className="sr-only">可见范围</legend>
+        <label className="mr-5 inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
+          <input type="radio" name="edit-visibility" value="PUBLIC" checked={visibility === 'PUBLIC'} onChange={() => setVisibility('PUBLIC')} />
+          公开可见
+        </label>
+        <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
+          <input type="radio" name="edit-visibility" value="PRIVATE" checked={visibility === 'PRIVATE'} onChange={() => setVisibility('PRIVATE')} />
+          仅自己可见
+        </label>
+        <span className="block text-xs font-bold text-slate-400">恢复公开后，普通用户帖子会重新进入审核；仅自己可见不会从广场、搜索和他人主页泄露。</span>
+      </fieldset>
+
+      </PostComposerSetting>
+      </PostComposerSettings>
+      </fieldset>
     </form>
   )
 }

@@ -173,15 +173,21 @@ export function postDraftPayloadKey(payload: PostDraftPayload) {
   return JSON.stringify(serializePostDraftPayload(payload))
 }
 
+type DraftRichNode = { type: string; text?: string; content?: readonly DraftRichNode[] }
+
+function hasDraftRichContent(node: DraftRichNode): boolean {
+  if (node.type === 'text') return Boolean(node.text?.trim())
+  if (['image', 'musicReference', 'postReference', 'activityReference', 'materialReference', 'userMention'].includes(node.type)) return true
+  return node.content?.some(hasDraftRichContent) ?? false
+}
+
 export function hasMeaningfulPostDraftContent(payload: PostDraftPayload) {
   return Boolean(
     payload.title.trim()
     || payload.content.trim()
-    || payload.richContent?.content.length
     || payload.imageUrls.length
     || payload.pendingSticker
-    || payload.topicNames.length
-    || payload.expiryType,
+    || payload.richContent?.content.some(hasDraftRichContent),
   )
 }
 
