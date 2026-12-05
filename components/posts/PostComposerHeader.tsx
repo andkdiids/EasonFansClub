@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 
 export const composerPanel = 'post-composer mx-auto w-full min-w-0 max-w-[52rem] rounded-2xl bg-white text-slate-800 dark:bg-slate-950 dark:text-slate-100'
 export const composerSection = 'min-w-0 px-4 py-5 sm:px-7'
@@ -48,6 +48,16 @@ const settingIconPaths = {
   schedule: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 3v4M17 3v4M3 10h18M12 13v3l2 1',
 }
 
+const inlineSettingsMedia = '(min-width: 768px)'
+function watchSettingsLayout(onChange: () => void) {
+  const media = window.matchMedia(inlineSettingsMedia)
+  media.addEventListener('change', onChange)
+  return () => media.removeEventListener('change', onChange)
+}
+const useInlineSettings = () => useSyncExternalStore(
+  watchSettingsLayout, () => window.matchMedia(inlineSettingsMedia).matches, () => false,
+)
+
 export function PostComposerSetting({ title, value, icon, children, forceOpen = false }: {
   title: string
   value: string
@@ -58,30 +68,58 @@ export function PostComposerSetting({ title, value, icon, children, forceOpen = 
   const sheet = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
+  const inline = useInlineSettings()
+  const [expanded, setExpanded] = useState(false)
   const show = () => {
-    if (sheet.current && !sheet.current.open) sheet.current.showModal()
+    const dialog = sheet.current
+    if (!dialog || dialog.open) return
+    if (window.matchMedia(inlineSettingsMedia).matches) dialog.show()
+    else dialog.showModal()
+    setExpanded(true)
+  }
+  const toggle = () => {
+    if (sheet.current?.open) sheet.current.close()
+    else show()
   }
   useEffect(() => {
-    if (forceOpen && sheet.current && !sheet.current.open) sheet.current.showModal()
-  }, [forceOpen])
+    const dialog = sheet.current
+    if (!dialog || (!forceOpen && !dialog.open)) return
+    const reopen = dialog.open && dialog.matches(':modal') === inline
+    if (reopen) dialog.close()
+    if (!dialog.open) {
+      if (inline) dialog.show()
+      else dialog.showModal()
+      setExpanded(true)
+    }
+  }, [forceOpen, inline])
   return (
     <div className="min-w-0">
-      <button ref={trigger} type="button" aria-haspopup="dialog" aria-controls={id} onClick={show}
+      <button ref={trigger} type="button" id={id + "-trigger"} aria-haspopup={inline ? undefined : "dialog"} aria-expanded={expanded} aria-controls={id} onClick={toggle}
         className="flex min-h-12 w-full min-w-0 items-center gap-3 rounded-lg py-2.5 text-left text-sm hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:hover:bg-slate-900">
         <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-slate-500 dark:text-slate-400"><path d={settingIconPaths[icon]} /></svg>
         <span className="shrink-0 font-semibold text-slate-900 dark:text-slate-100">{title}</span>
         <span className="ml-auto min-w-0 truncate text-right text-slate-500 dark:text-slate-400" title={value}>{value}</span>
-        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" className="shrink-0 text-slate-400"><path d="m9 6 6 6-6 6" /></svg>
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" className="shrink-0 text-slate-400"><path d={inline ? (expanded ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6") : "m9 6 6 6-6 6"} /></svg>
       </button>
-      <dialog id={id} ref={sheet} aria-labelledby={id + '-title'} className="post-composer-setting-sheet"
+      <dialog id={id} ref={sheet} aria-labelledby={inline ? id + '-trigger' : id + '-title'} className="post-composer-setting-sheet"
         onInvalidCapture={show}
-        onClose={() => trigger.current?.focus({ preventScroll: true })}
+        onClose={() => {
+          if (sheet.current?.open) return
+          setExpanded(false)
+          trigger.current?.focus({ preventScroll: true })
+        }}
+        onKeyDown={(event) => {
+          if (inline && event.key === 'Escape') {
+            event.stopPropagation()
+            sheet.current?.close()
+          }
+        }}
         onClick={(event) => {
-          if (event.target !== event.currentTarget) return
+          if (inline || event.target !== event.currentTarget) return
           const box = event.currentTarget.getBoundingClientRect()
           if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) event.currentTarget.close()
         }}>
-        <div className="mb-4 flex items-center justify-between gap-4 border-b border-slate-100 pb-3 dark:border-slate-800">
+        <div className="post-composer-setting-sheet-heading mb-4 flex items-center justify-between gap-4 border-b border-slate-100 pb-3 dark:border-slate-800">
           <h3 id={id + '-title'} className="text-base font-bold">{title}</h3>
           <button type="button" onClick={() => sheet.current?.close()} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-700 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-sky-400 dark:hover:bg-slate-800">完成</button>
         </div>
