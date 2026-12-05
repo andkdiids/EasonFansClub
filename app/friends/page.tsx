@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { FriendActivityPanel } from '@/components/FriendActivityPanel'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { QuickConnectionAction } from '@/components/QuickConnectionAction'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { getCurrentUser } from '@/lib/auth'
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
@@ -100,7 +101,8 @@ export default async function FriendsPage({ searchParams }: { searchParams: Prom
           <ul className="m-0 grid list-none gap-2 p-0">
             {friendRows.map((row) => (
               <FriendRow
-                key={row.id}
+                key={user.id + ":" + row.id}
+                viewerId={user.id}
                 user={row}
                 relation="MUTUAL"
                 remark={remarkMap.get(row.id) || null}
@@ -115,7 +117,8 @@ export default async function FriendsPage({ searchParams }: { searchParams: Prom
           <ul className="m-0 grid list-none gap-2 p-0">
             {followList.users.map((row) => (
               <FriendRow
-                key={row.id}
+                key={user.id + ":" + row.id}
+                viewerId={user.id}
                 user={{ ...row, Profile: { displayName: row.displayName, avatarUrl: row.avatarUrl, displayNameModerationStatus: row.displayNameModerationStatus } }}
                 relation={row.relation}
                 remark={remarkMap.get(row.id) || null}
@@ -173,14 +176,8 @@ type FriendUserLike = {
   Profile: { displayName: string | null; avatarUrl: string | null; displayNameModerationStatus?: string | null } | null
 }
 
-function relationBadge(relation: ConnectionRelation) {
-  if (relation === 'MUTUAL') return '互相关注'
-  if (relation === 'FOLLOWING') return '已关注'
-  if (relation === 'FOLLOW_BACK') return '回关'
-  return '关注'
-}
-
 function FriendRow({
+  viewerId,
   user,
   relation,
   remark,
@@ -188,6 +185,7 @@ function FriendRow({
   equippedBadge,
   since,
 }: {
+  viewerId: string
   user: FriendUserLike
   relation: ConnectionRelation
   remark: string | null
@@ -198,8 +196,8 @@ function FriendRow({
   const name = getPublicUserDisplayName(user)
   const avatar = profileImageUrl(user.Profile?.avatarUrl || user.avatarUrl)
   return (
-    <li id="relations" className="scroll-mt-24">
-      <Link href={`/user/${formatUid(user.uid)}`} className="flex min-h-14 items-center gap-3 rounded-sm border border-sky-100 bg-white/85 px-3 py-2 no-underline">
+    <li id="relations" className="flex items-center gap-1 rounded-sm border border-sky-100 bg-white/85 scroll-mt-24">
+      <Link href={`/user/${formatUid(user.uid)}`} className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-sm px-3 py-2 no-underline">
         <SafeAvatar src={avatar} name={name} uid={user.uid} className="h-10 w-10 shrink-0 rounded-full" />
         <span className="min-w-0 flex-1">
           <UserDisplayName
@@ -215,10 +213,9 @@ function FriendRow({
             UID {formatUid(user.uid)}{remark ? ` · 备注 ${remark}` : ''}{since ? ` · 成为好友 ${since.toLocaleDateString('zh-CN')}` : ''}
           </span>
         </span>
-        <span className={`shrink-0 rounded-sm border px-2 py-1 text-xs font-black ${
-          relation === 'MUTUAL' ? 'border-brand-700 text-brand-700' : 'border-slate-300 text-slate-500'
-        }`}>{relationBadge(relation)}</span>
       </Link>
+      {relation !== 'SELF' ? <QuickConnectionAction viewerId={viewerId} targetId={user.id} targetName={name} initialRelation={relation} /> : null}
+
     </li>
   )
 }

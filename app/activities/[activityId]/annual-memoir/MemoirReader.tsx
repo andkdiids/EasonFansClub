@@ -5,6 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { describeMemoirPage, drawMemoirPage, memoirChapters, SHUN_MEMOIR_PAGE, type MemoirAlbum } from '@/lib/annual-memoir-art'
 import { loadMemoirBadges, loadMemoirImages, shunFaceUrls } from '@/lib/annual-memoir-badges'
 import { useMemoirSwipe } from '@/lib/annual-memoir-swipe'
+import { clearMemoirPosition } from '@/lib/annual-memoir-position'
+import { readNavigationBookmark, saveNavigationBookmark } from '@/lib/navigation-bookmark-db'
 import { MemoirImageGallery } from './MemoirImageGallery'
 
 const duration = 520
@@ -27,8 +29,8 @@ function AlbumPage({ report, year, page, layer, badgeImages, shunAvatars }: {
   </div>
 }
 
-export function MemoirReader({ activityId, year, initialReport, preview = false, previewCase = 'posts' }: {
-  activityId: string; year: number; initialReport: MemoirAlbum; preview?: boolean; previewCase?: string
+export function MemoirReader({ activityId, year, initialReport, positionScope, preview = false, previewCase = 'posts' }: {
+  activityId: string; year: number; initialReport: MemoirAlbum; positionScope?: string; preview?: boolean; previewCase?: string
 }) {
   const [report, setReport] = useState(initialReport)
   const [page, setPage] = useState(0)
@@ -37,6 +39,20 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
   const timer = useRef<number | null>(null)
   const position = useRef(0)
   const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    if (!positionScope || preview) return
+    let active = true
+    const before = position.current
+    clearMemoirPosition()
+    void readNavigationBookmark(positionScope, finalPage).then(stored => {
+      if (!active || position.current !== before) return
+      const saved = stored ?? 0
+      position.current = saved
+      setPage(saved)
+      setShowHint(saved === 0)
+    })
+    return () => { active = false }
+  }, [positionScope, preview])
   const [error, setError] = useState('')
   const exporting = useRef(false)
   const [exportProgress, setExportProgress] = useState<number | null>(null)
@@ -66,23 +82,26 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
     return preparedBadges.current.promise
   }, [])
   const collage = report?.badgeCollage
+  const nearBadges = Math.abs(page - memoirChapters.indexOf('闪闪发光')) <= 1
+  const nearShun = Math.abs(page - SHUN_MEMOIR_PAGE) <= 1
   useEffect(() => {
-    if (!collage?.length) return
+    if (!nearBadges || !collage?.length) return
     let current = true
     void prepareBadges(collage).then((images) => { if (current) setBadgeImages(images) })
     return () => { current = false }
-  }, [collage, prepareBadges])
+  }, [collage, nearBadges, prepareBadges])
   // 顺大师篇章的两位院友头像：与勋章共用同一套预加载与导出安全校验。
   const [shunAvatars, setShunAvatars] = useState<ReadonlyMap<string, HTMLImageElement>>()
   const faceUrls = shunFaceUrls(report?.shunMaster)
   const faceKey = faceUrls.join('|')
   useEffect(() => {
+    if (!nearShun) return
     if (!faceUrls.length) { setShunAvatars(undefined); return }
     let current = true
     void loadMemoirImages(faceUrls).then((images) => { if (current) setShunAvatars(images) })
     return () => { current = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceKey])
+  }, [faceKey, nearShun])
   const url = '/activities/' + encodeURIComponent(activityId)
   const exitUrl = preview ? '/admin' + url + '/annual-memoir-edit' : url
   const move = useCallback((offset: number) => {
@@ -91,6 +110,7 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
     const next = Math.min(finalPage, Math.max(0, current + offset))
     if (next === current) return
     position.current = next
+    if (positionScope && !preview) void saveNavigationBookmark(positionScope, next, finalPage)
     setShowHint(false)
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setPrevious(current)
@@ -100,7 +120,7 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
       }, duration)
     }
     setPage(next)
-  }, [gallery])
+  }, [gallery, positionScope, preview])
   const swipe = useMemoirSwipe(move)
   useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current) }, [])
   useEffect(() => {
@@ -159,7 +179,7 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
     onCancel={(event) => {
       event.preventDefault()
       if (gallery) setGallery(null)
-      else window.location.assign(exitUrl)
+      else dialog.current?.querySelector<HTMLAnchorElement>('.memoir-exit')?.click()
     }}>
     <style>{`
       .memoir-reader {
@@ -227,6 +247,9 @@ export function MemoirReader({ activityId, year, initialReport, preview = false,
         <button className="memoir-arrow" type="button" disabled={page === 0 || previous !== null} onClick={() => move(-1)}>上一页</button>
         <div className="memoir-footer-action">
           {showHint && page === 0 && <span className="memoir-swipe-hint">← 向左轻滑，翻开下一页</span>}
+          {page > 0 && positionScope && !preview && (
+            <button type="button" disabled={previous !== null || exportProgress !== null} onClick={() => move(-position.current)}>从头回顾</button>
+          )}
           {page === finalPage && <>
             {(!wechat || preview) && <button type="button" disabled={previous !== null || exportProgress !== null} onClick={() => void save(false)}>下载全部图片（ZIP）</button>}
             <button type="button" disabled={previous !== null || exportProgress !== null} onClick={() => void save(true)}>{wechat ? '逐张保存图片' : '查看单张 JPG'}</button>

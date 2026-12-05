@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAdmin, sanitizeText } from '@/lib/security'
@@ -51,5 +52,6 @@ export async function POST(request: Request) {
   })
 
   if ('message' in result) return NextResponse.json({ message: result.message }, { status: 400 })
+  invalidatePublicSalonOptions()
   return NextResponse.json({ ok: true, concerts: result.concerts })
 }

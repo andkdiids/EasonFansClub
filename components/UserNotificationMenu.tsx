@@ -1,5 +1,7 @@
 'use client'
 
+import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+
 import Link from 'next/link'
 import { useState } from 'react'
 import { useNotificationSummary } from '@/components/NotificationProvider'
@@ -46,6 +48,7 @@ export function UserNotificationMenu({
       throw new Error('退出登录失败')
     }
 
+    await clearNavigationCache()
     if ('BroadcastChannel' in window) {
       const channel = new BroadcastChannel(`eason-private-sync:${currentUserId}`)
       channel.postMessage({ type: 'logout', userId: currentUserId })

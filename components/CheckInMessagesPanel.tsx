@@ -638,6 +638,7 @@ export function CheckInMessagesPanel({
                     {scope === 'friends' && !anonymous && fullIdentity && fullIdentity.id !== sessionUserId && !followedUserIds.has(fullIdentity.id) ? (
                       <FriendFollowButton
                         userId={fullIdentity.id}
+                        viewerId={sessionUserId}
                         initialFollowed={false}
                         compact
                         hideWhenFollowed

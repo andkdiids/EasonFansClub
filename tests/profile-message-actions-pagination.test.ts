@@ -71,7 +71,9 @@ test('其他用户主页社交按钮：左侧去聊天/修改备注，右侧关�
 })
 
 test('取消关注确认与关注接口沿用统一调用链', () => {
-  assert.match(actions, /method: 'DELETE'/)
-  assert.match(actions, /\/follow`, \{/)
+  assert.match(actions, /requestQuickRelationship\(viewerId, targetUserId, false, relation\)/)
+  const transport = read('lib/quick-relationship.ts')
+  assert.match(transport, /encodeURIComponent\(targetId\) \+ '\/follow'/)
+  assert.match(transport, /method: follow \? 'POST' : 'DELETE'/)
   assert.match(actions, /<ConfirmDialog[\s\S]*title="确定取消关注吗？"/)
 })

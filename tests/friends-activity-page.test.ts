@@ -25,10 +25,12 @@ test('好友中心合并为好友、关注、粉丝三个分类', () => {
   assert.match(page, />好友 \{friendCountRows\}</)
   assert.match(page, />关注 \{counts\.following\}</)
   assert.match(page, />粉丝 \{counts\.followers\}/)
-  // 列表展示真实关系状态徽标。
-  assert.match(page, /互相关注/)
-  assert.match(page, /已关注/)
-  assert.match(page, /回关/)
+  // Preserve the real relationship labels and ensure row actions are outside links.
+  const action = read('components/QuickConnectionAction.tsx')
+  assert.match(page, /<\/Link>\s*\{relation !== 'SELF' \? <QuickConnectionAction/)
+  assert.match(action, /MUTUAL: '已互关'/)
+  assert.match(action, /FOLLOWING: '已关注'/)
+  assert.match(action, /FOLLOW_BACK: '回关'/)
   assert.doesNotMatch(page, /FriendRequestDecision|FriendRequestCancel/)
 })
 

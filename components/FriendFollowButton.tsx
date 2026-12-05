@@ -1,9 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { hasQuickFollow, observeQuickRelationship, requestQuickRelationship } from '@/lib/quick-relationship'
 
 export function FriendFollowButton({
   userId,
+  viewerId,
   initialFollowed,
   compact = false,
   hideWhenFollowed = false,
@@ -11,6 +13,7 @@ export function FriendFollowButton({
   buttonClassName,
 }: Readonly<{
   userId: string
+  viewerId?: string
   initialFollowed: boolean
   compact?: boolean
   hideWhenFollowed?: boolean
@@ -25,19 +28,16 @@ export function FriendFollowButton({
     setFollowed(initialFollowed)
   }, [initialFollowed])
 
+  useEffect(() => observeQuickRelationship(viewerId, userId, (next) => setFollowed(hasQuickFollow(next))), [viewerId, userId])
+
   async function toggleFollow() {
     if (isSubmitting) return
     setError('')
     setIsSubmitting(true)
     try {
-      const response = await fetch(`/api/friends/${encodeURIComponent(userId)}/follow`, {
-        method: followed ? 'DELETE' : 'POST',
-        credentials: 'same-origin',
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : '操作失败，请稍后重试')
-
-      const nextFollowed = data.followed === true
+      const next = await requestQuickRelationship(viewerId, userId, !followed, followed ? 'FOLLOWING' : 'NONE')
+      if (!next) return
+      const nextFollowed = hasQuickFollow(next)
       setFollowed(nextFollowed)
       onChanged?.(nextFollowed)
     } catch (toggleError) {

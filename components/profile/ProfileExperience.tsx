@@ -14,6 +14,7 @@ import { ProfileBackgroundLikeControl } from '@/components/ProfileBackgroundLike
 import { postDetailHref } from '@/lib/post-navigation'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { consumeDeletedPostId } from '@/lib/profile-works-cache'
+import { clearLegacyProfileSnapshots, currentProfilePositionGeneration, MAX_PROFILE_REPLAY_PAGES, readProfilePosition, saveProfilePosition } from '@/lib/profile-position'
 import { formatUid } from '@/lib/uid'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import type { ProfileBackgroundTransform } from '@/lib/profile-background'
@@ -59,6 +60,7 @@ export type ProfileExperienceRelationship = {
   isFollowed: boolean
   followsViewer?: boolean
   hasViewer: boolean
+  viewerId?: string
   friendStatus: 'NONE' | 'PENDING' | 'FRIEND' | 'RECEIVED'
   initialRemark: string | null
 }
@@ -423,6 +425,7 @@ export function ProfileExperience({
           <div className="profile-v2-actions">
 <FriendProfileActions
                 targetUserId={profile.id}
+                viewerId={relationship.viewerId}
                 targetUid={profile.uid}
                 publicLiveCount={profile.publicLiveCount}
                 hasViewer={hasViewer}
@@ -631,98 +634,116 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const requestId = useRef(0)
   const nextPageRequested = useRef(false)
-  // 会话级缓存：从详情页返回时恢复已加载内容、分类与滚动位置。
-  const cacheKey = `profile-works:${uid}:${groupId === UNGROUPED ? 'default' : groupId}`
-  const restoredRef = useRef(false)
+  const restoreScroll = useRef<number | undefined>(undefined)
+  const positionGeneration = useRef(currentProfilePositionGeneration())
+  const checkedPosition = useRef(false)
+  const activeRequest = useRef<AbortController | null>(null)
+  const deletedPost = useRef<string | null>(null)
+
+  const rememberPosition = useCallback(() => {
+    if (!isSelf || positionGeneration.current !== currentProfilePositionGeneration() ||
+      state.loading || state.failed || loadingMore || !state.pagination) return
+    saveProfilePosition(uid, groupId, state.pagination.page, window.scrollY)
+  }, [isSelf, state.loading, state.failed, state.pagination, loadingMore, uid, groupId])
 
   useEffect(() => {
-    if (restoredRef.current) return
-    restoredRef.current = true
-    const deletedPostId = consumeDeletedPostId()
-    try {
-      const raw = window.sessionStorage.getItem(cacheKey)
-      if (!raw) return
-      const saved = JSON.parse(raw) as { items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[]; groupId: string; page: number; scrollY: number; hasMore: boolean }
-      if (deletedPostId && saved.items?.length) {
-        const before = saved.items.length
-        saved.items = saved.items.filter((item) => item.id !== deletedPostId)
-        if (saved.pagination && saved.items.length < before) {
-          saved.pagination = { ...saved.pagination, total: Math.max(0, saved.pagination.total - (before - saved.items.length)) }
-        }
-      }
-      const savedGroupId = saved.groupId || UNGROUPED
-      if (savedGroupId !== defaultGroupId || !saved.items?.length) return
-      setState({ loading: false, failed: false, items: saved.items, pagination: saved.pagination, groups: saved.groups || [] })
-      setGroupId(savedGroupId)
-      setPage(saved.page)
-      setHasMore(Boolean(saved.hasMore))
-      window.requestAnimationFrame(() => window.scrollTo({ top: saved.scrollY || 0, behavior: 'auto' }))
-    } catch {
-      // 缓存不可用时按首次加载处理。
-    }
-  // 仅挂载时恢复一次。
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    window.addEventListener('pagehide', rememberPosition)
+    return () => window.removeEventListener('pagehide', rememberPosition)
+  }, [rememberPosition])
 
-  // 持久化已加载内容：返回主页时无网络请求即可还原。
   useEffect(() => {
-    if (!state.items.length && page <= 1) return
-    try {
-      window.sessionStorage.setItem(cacheKey, JSON.stringify({
-        items: state.items, pagination: state.pagination, groups: state.groups,
-        groupId, page, scrollY: window.scrollY, hasMore,
-      }))
-    } catch {
-      // 超出配额时静默放弃，下次返回按首屏加载。
-    }
-  }, [state.items, state.pagination, state.groups, groupId, page, hasMore, cacheKey])
+    if (restoreScroll.current === undefined || loadingMore || state.loading || state.failed) return
+    const scrollY = restoreScroll.current
+    const frame = window.requestAnimationFrame(() => {
+      restoreScroll.current = undefined
+      window.scrollTo({ top: scrollY, behavior: 'auto' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [loadingMore, state.loading, state.failed])
 
-  const loadPage = useCallback((targetPage: number, targetGroupId: string, append: boolean) => {
+  const loadPage = useCallback((targetPage: number, targetGroupId: string, append: boolean, replayFrom?: number) => {
+    activeRequest.current?.abort()
+    const controller = new AbortController()
+    activeRequest.current = controller
     nextPageRequested.current = true
     const current = ++requestId.current
     setLoadingMore(true)
-    if (!append) setState((previous) => ({ ...previous, loading: !previous.items.length, failed: false }))
-    const query = new URLSearchParams({ module: 'posts', postsPage: String(targetPage) })
-    if (targetGroupId) query.set('groupId', targetGroupId)
-    fetch(`/api/users/${uid}/public-modules?${query.toString()}`, { cache: 'no-store' })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('load failed')
-        return await response.json() as PostPage
+    if (!append) setState((previous) => ({ ...previous, items: [], loading: true, failed: false }))
+    const fetchPage = async (pageNumber: number) => {
+      const query = new URLSearchParams({ module: 'posts', postsPage: String(pageNumber) })
+      if (targetGroupId) query.set('groupId', targetGroupId)
+      const response = await fetch(`/api/users/${uid}/public-modules?${query.toString()}`, {
+        cache: 'no-store', signal: controller.signal,
       })
-      .then((data) => {
-        if (current !== requestId.current) return
-        const fresh: PostCard[] = data.items || []
-        setState((previous) => {
-          // 追加时按 id 去重；分组切换 / 刷新时整表替换。
-          const merged = append
-            ? [...previous.items, ...fresh.filter((item) => !previous.items.some((existing) => existing.id === item.id))]
-            : fresh
-          return { loading: false, failed: false, items: merged, pagination: data.pagination, groups: data.groups || previous.groups }
-        })
-        setHasMore(Boolean(data.pagination && targetPage < data.pagination.totalPages))
-        nextPageRequested.current = false
-        setLoadingMore(false)
-      })
-      .catch(() => {
-        if (current !== requestId.current) return
-        if (!append) setState((previous) => ({ ...previous, loading: false, failed: true }))
-        nextPageRequested.current = false
-        setLoadingMore(false)
-        if (append) setHasMore(false)
-      })
+      if (!response.ok) throw new Error('load failed')
+      return await response.json() as PostPage
+    }
+    const fetchCurrent = async () => {
+      if (replayFrom === undefined || replayFrom >= targetPage) return fetchPage(targetPage)
+      const first = await fetchPage(replayFrom)
+      const last = Math.min(targetPage, first.pagination?.totalPages ?? replayFrom)
+      const numbers = Array.from({ length: Math.max(0, last - replayFrom) }, (_, index) => replayFrom + index + 1)
+      const pages = [first]
+      for (let index = 0; index < numbers.length; index += 3) {
+        pages.push(...await Promise.all(numbers.slice(index, index + 3).map(fetchPage)))
+      }
+      const unique = new Map(pages.flatMap((entry) => entry.items || []).map((item) => [item.id, item]))
+      return { ...first, items: [...unique.values()], pagination: pages.at(-1)?.pagination ?? first.pagination }
+    }
+    void fetchCurrent().then((data) => {
+      if (controller.signal.aborted || current !== requestId.current) return
+      const deletedPostId = deletedPost.current
+      const fresh = (data.items || []).filter((item) => item.id !== deletedPostId)
+      setState((previous) => ({
+        loading: false, failed: false, pagination: data.pagination, groups: data.groups || previous.groups,
+        items: append ? [...previous.items, ...fresh.filter((item) => !previous.items.some((existing) => existing.id === item.id))] : fresh,
+      }))
+      const loadedPage = data.pagination?.page ?? targetPage
+      setHasMore(Boolean(data.pagination && loadedPage < data.pagination.totalPages))
+      nextPageRequested.current = false
+      setLoadingMore(false)
+    }).catch(() => {
+      if (controller.signal.aborted || current !== requestId.current) return
+      if (!append) setState((previous) => ({ ...previous, loading: false, failed: true }))
+      nextPageRequested.current = false
+      setLoadingMore(false)
+      if (append) setHasMore(false)
+    })
   }, [uid])
 
   useEffect(() => {
-    loadPage(page, groupId, page > initialPage)
-  }, [groupId, page, loadPage, initialPage])
+    let replayTo = page
+    let replayFrom: number | undefined
+    if (!checkedPosition.current) {
+      // Persist only view coordinates for the confirmed owner, never post payloads.
+      clearLegacyProfileSnapshots()
+      if (!deletedPost.current) deletedPost.current = consumeDeletedPostId()
+      checkedPosition.current = true
+      const saved = isSelf ? readProfilePosition(uid, groupId) : undefined
+      if (saved && page === initialPage) {
+        replayTo = Math.min(saved.page, initialPage + MAX_PROFILE_REPLAY_PAGES - 1)
+        if (replayTo >= page) {
+          replayFrom = initialPage
+          restoreScroll.current = saved.scrollY
+        }
+      }
+    }
+    loadPage(replayFrom === undefined ? page : replayTo, groupId, replayFrom === undefined && page > initialPage, replayFrom)
+    return () => {
+      requestId.current += 1
+      activeRequest.current?.abort()
+      // StrictMode's first setup/cleanup has not completed the initial restore.
+      if (restoreScroll.current !== undefined) checkedPosition.current = false
+    }
+  }, [groupId, page, loadPage, initialPage, isSelf, uid])
 
   // The observer and short-page timer can fire in the same React batch. Reserve
   // the next page synchronously so two callbacks cannot skip a page.
   const requestNextPage = useCallback(() => {
     if (nextPageRequested.current || loadingMore || !hasMore || state.loading || state.failed) return
     nextPageRequested.current = true
-    setPage(value => value + 1)
-  }, [loadingMore, hasMore, state.loading, state.failed])
+    setPage(value => Math.max(value, state.pagination?.page ?? value) + 1)
+  }, [loadingMore, hasMore, state.loading, state.failed, state.pagination?.page])
 
   // 无限滚动：接近底部自动加载下一批；首屏不足时继续补齐。
   useEffect(() => {
@@ -809,7 +830,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           const caption = post.title.trim() || post.content.trim().slice(0, 60)
           return (
             <div key={post.id} className="profile-v2-cell-wrap">
-              <Link href={postDetailHref(post.id, `/user/${uid}`)} className="profile-v2-cell" aria-label={post.title || '文字作品'}>
+              <Link href={postDetailHref(post.id, `/user/${uid}`)} className="profile-v2-cell" onClick={rememberPosition} aria-label={post.title || '文字作品'}>
                 {cover ? (
                   <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
                 ) : (
