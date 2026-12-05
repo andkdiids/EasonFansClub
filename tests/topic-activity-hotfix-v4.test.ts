@@ -565,6 +565,14 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const themeUserRelation = 'UserDisplayPreference UserDisplayPreference?'
   assert.ok(newBlocks.get('User')?.includes(themeUserRelation), 'V1.1 preference back-reference present')
   comparableBlocks.set('User', comparableBlocks.get('User')!.filter((field) => field !== themeUserRelation))
+  // Profile privacy V2 is additive: require its exact enum and one reviewed column,
+  // then keep the historical whole-schema equality for everything else.
+  assert.deepEqual(newBlocks.get('ProfilePostWindow'), ['ALL', 'SIX_MONTHS', 'THREE_MONTHS', 'ONE_MONTH', 'THREE_DAYS', 'ONLY_ME'])
+  assert.ok(comparableBlocks.delete('ProfilePostWindow'))
+  const rangeColumn = 'profilePostWindow ProfilePostWindow @default(ALL)'
+  const privacyFields = comparableBlocks.get('UserPrivacySetting')!
+  assert.equal(privacyFields.filter((field) => field === rangeColumn).length, 1)
+  comparableBlocks.set('UserPrivacySetting', privacyFields.filter((field) => field !== rangeColumn))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

@@ -105,7 +105,7 @@ test('拒绝后的公开访问与互动 API 统一使用公开审核条件，作
   assert.match(postApi, /moderationStatus: \{ in: \['APPROVED', 'VIOLATION'\]/)
   assert.match(postApi, /status: 'PUBLISHED',\s*publicationStatus: 'PUBLISHED',\s*publishedAt: \{ not: null \},\s*moderationStatus: \{ in: \['APPROVED', 'VIOLATION'\]/)
   assert.match(postApi, /\.\.\.\(viewer \? \[\{ authorId: viewer\.id \}\] : \[\]\)/)
-  assert.match(publicModules, /buildProfilePostWhere\(target\.id, canViewPendingPosts\)/)
+  assert.match(publicModules, /scope\.where\(buildProfilePostWhere\(target\.id, canViewPendingPosts, now\)\)/)
   assert.match(editPage, /where: \{ id: postId, isDeleted: false \}/)
   assert.match(editRoute, /moderationStatus: 'PENDING' as const/)
 
