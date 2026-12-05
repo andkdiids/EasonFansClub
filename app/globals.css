@@ -10374,11 +10374,15 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 /* Use wide desktop room for publishing settings without stretching the writing column across the whole desktop. */
 .post-composer-workspace { display: grid; min-width: 0; gap: 1.25rem; }
 @media (min-width: 1180px) {
-  .site-page-main.post-composer-page { max-width: 82rem; }
-  .post-composer-page .post-composer { max-width: 76rem; }
+  .site-page-main.post-composer-page { max-width: none; padding-inline: clamp(16px, 1.65vw, 32px); }
+  .post-composer-page .post-composer { max-width: none; }
 }
 @media (min-width: 1440px) {
   .post-composer-workspace { grid-template-columns: minmax(0, 1fr) clamp(15rem, 19vw, 18rem); column-gap: 1.75rem; align-items: start; }
   .post-composer-workspace > section { grid-row: 1; grid-column: 2; min-width: 0; border-top: 0; border-inline-start: 1px solid var(--border, #e5e9f0); padding-block-start: 0; padding-inline-start: 1.25rem; }
   .post-composer-workspace > .post-composer-footer { grid-column: 1; }
+  .post-composer-page .post-composer-writing .rich-text-editor-surface,
+  .post-composer-page .post-composer-writing .rich-text-editor-loading {
+    min-height: clamp(14rem, calc(100dvh - 30rem), 52rem);
+  }
 }
