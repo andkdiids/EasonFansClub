@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { DEFAULT_USER_PRIVACY_SETTINGS, normalizeUserPrivacySettings } from '@/lib/user-privacy-types'
+import { DEFAULT_USER_PRIVACY_SETTINGS, normalizeUserPrivacySettings, type UserPrivacySettings } from '@/lib/user-privacy-types'
 
 export * from '@/lib/user-privacy-types'
 
@@ -7,6 +7,7 @@ export const USER_PRIVACY_SELECT = {
   showCheckInHistory: true,
   showCheckInMessages: true,
   showPosts: true,
+  profilePostWindow: true,
   showComments: true,
   showConcertHistory: true,
   showActivityHistory: true,
@@ -16,10 +17,11 @@ export const USER_PRIVACY_SELECT = {
   hideSocialConnections: true,
 } as const
 
-const HIDDEN_USER_PRIVACY_SETTINGS = {
+const HIDDEN_USER_PRIVACY_SETTINGS: UserPrivacySettings = {
   showCheckInHistory: false,
   showCheckInMessages: false,
   showPosts: false,
+  profilePostWindow: 'ONLY_ME',
   showComments: false,
   showConcertHistory: false,
   showActivityHistory: false,
@@ -37,9 +39,13 @@ function isPrivacyTableMissing(error: unknown) {
   return code === 'P2021' || /UserPrivacySetting.*(does not exist|not exist)/i.test(message)
 }
 
+async function readUserPrivacy(userId: string) {
+  const row = await prisma.userPrivacySetting.findUnique({ where: { userId }, select: { ...USER_PRIVACY_SELECT, updatedAt: true } })
+  return { settings: normalizeUserPrivacySettings(row), privacyRevision: row?.updatedAt?.toISOString() ?? null }
+}
+
 export async function getUserPrivacySettings(userId: string) {
-  const row = await prisma.userPrivacySetting.findUnique({ where: { userId }, select: USER_PRIVACY_SELECT })
-  return normalizeUserPrivacySettings(row)
+  return (await readUserPrivacy(userId)).settings
 }
 
 /**
@@ -50,12 +56,13 @@ export async function getUserPrivacySettings(userId: string) {
 export async function getProfileVisibility(userId: string, viewerId?: string | null) {
   const isSelf = Boolean(viewerId && viewerId === userId)
   try {
-    return { isSelf, settings: await getUserPrivacySettings(userId), available: true }
+    return { isSelf, ...await readUserPrivacy(userId), available: true }
   } catch (error) {
     console.error('[user-privacy.read]', { userId, viewerId: viewerId || null, error })
     return {
       isSelf,
       settings: isSelf || isPrivacyTableMissing(error) ? DEFAULT_USER_PRIVACY_SETTINGS : HIDDEN_USER_PRIVACY_SETTINGS,
+      privacyRevision: null,
       available: false,
     }
   }
