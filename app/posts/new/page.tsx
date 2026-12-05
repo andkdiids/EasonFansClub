@@ -37,10 +37,7 @@ export default async function NewPostPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <main className="site-page-main flat-page mx-auto max-w-7xl px-5 py-8">
-        <div className="mb-6">
-          <h1 className="mt-2 text-4xl font-black text-brand-950">发布帖子</h1>
-        </div>
+      <main className="site-page-main flat-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
         <PostCreateForm boards={normalizeForumBoards(boards)} userId={user.id} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
       </main>
     </>

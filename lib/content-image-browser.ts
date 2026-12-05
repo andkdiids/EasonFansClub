@@ -18,6 +18,7 @@ const MAX_COMPRESSION_PASSES = 7
 export type ContentImageProcessingPhase = 'processing' | 'compressing'
 export type ContentImageUploadPhase = ContentImageProcessingPhase | 'queued' | 'uploading'
 export type ContentImageUploadOptions = Readonly<{
+  onTransferProgress?: (percent: number) => void
   signal?: AbortSignal
   timeoutMs?: number
 }>
@@ -453,7 +454,7 @@ function safeServerUploadMessage(value: unknown, code: ContentImageUploadErrorCo
   return message
 }
 
-function uploadErrorFromResponse(data: unknown, response: Response) {
+function uploadErrorFromResponse(data: unknown, response: Pick<Response, 'status'>) {
   const payload = data && typeof data === 'object' ? data as Record<string, unknown> : {}
   const code = isKnownContentImageErrorCode(payload.code)
     ? payload.code
@@ -462,6 +463,35 @@ function uploadErrorFromResponse(data: unknown, response: Response) {
       : 'UPLOAD_FAILED'
   const message = safeServerUploadMessage(payload.message, code)
   return new ContentImageClientError(code, message)
+}
+
+function uploadContentImageWithProgress(form: FormData, signal: AbortSignal, onProgress: (percent: number) => void): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const request = new XMLHttpRequest()
+    const abort = () => request.abort()
+    const cleanup = () => signal.removeEventListener('abort', abort)
+    request.open('POST', '/api/uploads/content-image')
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(Math.min(100, Math.floor(100 * event.loaded / event.total)))
+    }
+    request.onload = () => {
+      cleanup()
+      const status = request.status
+      if (status < 200 || status > 599) {
+        reject(new TypeError('Invalid upload response'))
+        return
+      }
+      resolve(new Response(status === 204 || status === 205 || status === 304 ? null : request.responseText, { status }))
+    }
+    request.onerror = () => { cleanup(); reject(new TypeError('Network upload failed')) }
+    request.onabort = () => { cleanup(); reject(new DOMException('Aborted', 'AbortError')) }
+    signal.addEventListener('abort', abort, { once: true })
+    try { request.send(form) } catch (reason) { cleanup(); reject(reason) }
+  })
 }
 
 /**
@@ -492,7 +522,9 @@ export async function uploadContentImage(
     // boundary, which is especially important in mobile WebViews.
     form.set('file', preparedFile)
 
-    const response = await fetch('/api/uploads/content-image', {
+    const response = options.onTransferProgress && typeof XMLHttpRequest !== 'undefined'
+      ? await uploadContentImageWithProgress(form, signal, options.onTransferProgress)
+      : await fetch('/api/uploads/content-image', {
       method: 'POST',
       body: form,
       cache: 'no-store',

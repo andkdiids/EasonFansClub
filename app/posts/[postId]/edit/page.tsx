@@ -31,6 +31,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
       content: true,
       richContent: true,
       authorId: true,
+      updatedAt: true,
       boardId: true,
       visibility: true,
       Board: { select: { id: true, name: true, slug: true } },
@@ -90,11 +91,13 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
   }
 
   return (
-    <main className="site-page-main flat-page mx-auto max-w-3xl px-5 py-10">
-      <BackButton fallbackHref={detailHref} targetHref={detailHref} />
-      <div className="mt-6">
+    <main className="site-page-main flat-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
+      <div>
         <PostEditForm
+          key={user.id + ':' + post.id + ':' + post.updatedAt.toISOString()}
           postId={post.id}
+          viewerId={user.id}
+          revision={post.updatedAt.toISOString()}
           detailHref={detailHref}
           initialTitle={post.title}
           initialContent={publicContentImageMarkers(post.content)}
