@@ -99,7 +99,7 @@ test('当前主题信息由主题卡承载，移除重复面板并保留下期�
   const styles = read('app/globals.css')
   const upcomingIndex = client.indexOf('{upcomingPreview}')
   const selectorIndex = client.indexOf('<section className="angel-gift-campaign-selector"')
-  const drawAreaIndex = client.indexOf('<section className={`angel-gift-pharmacy-box')
+  const drawAreaIndex = client.indexOf('<section className="angel-gift-pharmacy-box"')
   assert.ok(selectorIndex >= 0 && upcomingIndex > selectorIndex && drawAreaIndex > upcomingIndex)
   assert.doesNotMatch(client, /aria-labelledby="angel-gift-theme-title"|本期主题/u)
   assert.match(client, /angel-gift-theme-card angel-gift-upcoming-card/u)
