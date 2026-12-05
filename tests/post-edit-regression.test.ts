@@ -30,7 +30,7 @@ test('帖子编辑使用真实 PATCH 路由、白名单字段并保留帖子身�
   assert.match(route, /export async function PATCH\(request: Request, \{ params \}: Params\)/)
   assert.match(form, /fetch\(`\/api\/posts\/\$\{postId\}`,[\s\S]*method: 'PATCH'/)
   assert.match(form, /JSON\.stringify\(\{ title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls \}\)/)
-  assert.match(form, /removePendingPostFromDiscoverySessions/)
+  assert.match(form, /notifyForumDiscoveryFeedChanged\(\{ postId, allBoards: true \}\)/)
   assert.match(form, /data\?\.moderationStatus === 'PENDING'/)
   assert.doesNotMatch(editHandler, /body\.(id|authorId|createdAt|updatedAt|likeCount|replyCount|ipRegion|moderationStatus)/)
   assert.match(editHandler, /data: \{[\s\S]*title: rawTitle,[\s\S]*content: rawContent,[\s\S]*summary: createSummary\(rawContent\),[\s\S]*boardId: nextBoardId/)

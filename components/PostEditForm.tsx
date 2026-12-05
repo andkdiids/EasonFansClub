@@ -8,31 +8,13 @@ import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 import { RichTextEditor } from '@/components/posts/RichTextEditor'
 import { PostTopicPicker } from '@/components/posts/PostTopicPicker'
 import { MAX_CONTENT_IMAGES } from '@/lib/content-images'
-import { FORUM_DISCOVERY_SESSION_PREFIX, notifyForumDiscoveryFeedChanged } from '@/lib/forum-discovery-session'
+import { notifyForumDiscoveryFeedChanged } from '@/lib/forum-discovery-session'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { validateRichPostContent, type RichTextContent } from '@/lib/rich-text'
 
 export type ExistingMedia = { id: string; url: string; broken: boolean; livePhotoId?: string | null }
 export type EditableBoard = { id: string; name: string; slug: string }
 export type ExistingTopic = { id: string; name: string }
-
-function removePendingPostFromDiscoverySessions(postId: string) {
-  try {
-    for (let index = 0; index < window.sessionStorage.length; index += 1) {
-      const key = window.sessionStorage.key(index)
-      if (!key?.startsWith(FORUM_DISCOVERY_SESSION_PREFIX)) continue
-      const raw = window.sessionStorage.getItem(key)
-      if (!raw) continue
-      const session = JSON.parse(raw) as { posts?: Array<{ id?: string }>; [key: string]: unknown }
-      if (!Array.isArray(session.posts)) continue
-      const posts = session.posts.filter((post) => post?.id !== postId)
-      if (posts.length === session.posts.length) continue
-      window.sessionStorage.setItem(key, JSON.stringify({ ...session, posts }))
-    }
-  } catch {
-    // The server-side moderation filter remains authoritative when storage is unavailable.
-  }
-}
 
 export function PostEditForm({
   postId,
@@ -134,12 +116,11 @@ export function PostEditForm({
       if (!response.ok) {
         throw new Error(data?.message || '保存失败，请稍后重试')
       }
-      if (data?.moderationStatus === 'PENDING') removePendingPostFromDiscoverySessions(postId)
-      // 帖子改分区后，旧分区/新分区/全部列表的 feed 快照必须立即失效：
-      // 服务端已把单一真实字段 boardId 更新为新分区（动态查询恒读库），真正残留
-      // 旧帖的是客户端 sessionStorage 会话快照；在此统一广播并清理，避免返回旧
-      // 分区列表时仍显示这篇帖子。
-      if (boardId !== initialBoardId) {
+      // Hidden and pending rows must disappear from warm lists on this browser,
+      // including edits that did not move the post to another board.
+      if (data?.moderationStatus === 'PENDING' || visibility === 'PRIVATE') {
+        notifyForumDiscoveryFeedChanged({ postId, allBoards: true })
+      } else {
         const slugOf = (id: string) => boards.find((board) => board.id === id)?.slug ?? null
         notifyForumDiscoveryFeedChanged({
           postId,

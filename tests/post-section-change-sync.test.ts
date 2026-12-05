@@ -109,7 +109,7 @@ test('CASE 2/3 编辑 API 用单一真实字段 boardId 更新；详情读实时
 test('CASE 4/5 编辑保存成功后，前端通知并清理 feed 快照（含旧/新分区 slug）', () => {
   const form = read('components/PostEditForm.tsx')
   assert.match(form, /notifyForumDiscoveryFeedChanged/)
-  assert.match(form, /boardId !== initialBoardId/)
+  assert.match(form, /moderationStatus === .PENDING./)
   assert.match(form, /boardFrom:\s*slugOf\(initialBoardId\)/)
   assert.match(form, /boardTo:\s*slugOf\(boardId\)/)
 })
