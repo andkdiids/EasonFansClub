@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { publicImageUrl } from '@/lib/images'
+import { officialFrameOfferSchema } from '@/lib/official-frame-offer'
 
 export const avatarFrameAdminSelect = {
   id: true,
@@ -16,6 +17,8 @@ export const avatarFrameAdminSelect = {
   defaultValidityType: true,
   defaultValidityDays: true,
   defaultExpiresAt: true,
+  officialOffer: true,
+  MarketProduct: { select: { listed: true, violationDisabled: true } },
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.AvatarFrameSelect
@@ -25,8 +28,13 @@ export type AvatarFrameAdminRow = Prisma.AvatarFrameGetPayload<{ select: typeof 
 export type AvatarFrameAdminStatsView = { grantedUsers: number; equippedUsers: number; records: number }
 
 export function serializeAdminAvatarFrame(frame: AvatarFrameAdminRow, stats?: AvatarFrameAdminStatsView) {
+  const { officialOffer, MarketProduct, ...base } = frame
+  const parsed = officialFrameOfferSchema.safeParse(officialOffer)
   return {
-    ...frame,
+    ...base,
+    source: MarketProduct ? 'CREATOR' as const : 'OFFICIAL' as const,
+    distribution: parsed.success ? { mode: parsed.data.mode, visible: parsed.data.visible, enabled: parsed.data.enabled } : null,
+    creatorMarketStatus: !MarketProduct ? null : MarketProduct.violationDisabled ? 'BLOCKED' as const : MarketProduct.listed && frame.status === 'ACTIVE' ? 'LISTED' as const : 'UNLISTED' as const,
     imageUrl: publicImageUrl(frame.imageUrl) || frame.imageUrl,
     defaultExpiresAt: frame.defaultExpiresAt?.toISOString() ?? null,
     createdAt: frame.createdAt.toISOString(),

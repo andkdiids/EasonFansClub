@@ -16,11 +16,12 @@ const AUDIT = 'lib/admin-audit.ts'
 
 test('V1.2 根因修复：loadCampaigns 不再依赖 selectedId', () => {
   const component = read(COMPONENT)
-  const loadBlock = component.match(/const loadCampaigns = useCallback\([\s\S]*?\}, \[\]\)/)
-  assert.ok(loadBlock, 'loadCampaigns 必须是依赖数组为空的 useCallback')
+  const loadBlock = component.match(/const loadCampaigns = useCallback\([\s\S]*?\}, \[selectCampaign\]\)/)
+  assert.ok(loadBlock, 'loadCampaigns 只依赖稳定的 selectCampaign')
   assert.doesNotMatch(loadBlock![0], /selectedId/)
-  assert.match(component, /if \(preferredId === undefined\) setSelectedId\(list\[0\]\?\.id \?\? null\)/)
-  assert.match(component, /else if \(preferredId !== null\) setSelectedId\(preferredId\)/)
+  assert.match(component, /if \(preferredId === undefined\) selectCampaign\(list\[0\]\?\.id \?\? null\)/)
+  assert.doesNotMatch(loadBlock![0], /selectCampaign\(preferredId\)/)
+  assert.match(component, /const selectCampaign = useCallback\([\s\S]*?selectedIdRef\.current = id[\s\S]*?detailRequest\.current \+= 1[\s\S]*?setSelectedId\(id\)[\s\S]*?\}, \[\]\)/)
   assert.doesNotMatch(loadBlock![0], /preferredId \?\? selectedId/)
 })
 
@@ -30,7 +31,7 @@ test('V1.2 显式 CREATE / EDIT 状态分离', () => {
   assert.match(component, /const mode: ViewMode = creating \? 'create' : 'edit'/)
   assert.match(component, /mode === 'create' \? '新建活动' : detail \? `编辑：\$\{detail\.name\}` : '活动配置'/)
   assert.match(component, /function startCreate\(\)/)
-  assert.match(component, /setCreating\(true\)\s+setSelectedId\(null\)\s+setDetail\(null\)\s+setDraft\(emptyDraft\(\)\)/)
+  assert.match(component, /setCreating\(true\)\s+selectCampaign\(null\)\s+setDetail\(null\)\s+setDraft\(emptyDraft\(\)\)/)
   assert.match(component, /function cancelCreate\(\)/)
   assert.match(component, /新建活动尚未保存，确定取消吗？/)
 })
@@ -41,8 +42,16 @@ test('V1.2 创建调用 POST，编辑调用 PATCH，防重复提交', () => {
   assert.match(component, /method: creating \? 'POST' : 'PATCH'/)
   assert.match(component, /if \(saving\) return/)
   assert.match(component, /if \(saving \|\| deleting\) return/)
-  assert.match(component, /setCreating\(false\)\s+setSelectedId\(data\.campaign\.id\)/)
+  assert.match(component, /setCreating\(false\)\s+selectCampaign\(data\.campaign\.id\)\s+setDetail\(data\.campaign\)/)
   assert.match(component, /await loadCampaigns\(data\.campaign\.id\)/)
+})
+
+test('迟到的活动详情不能替换当前活动或写入错误的生成端点', () => {
+  const component = read(COMPONENT)
+  assert.match(component, /loadedDetail\?\.id === selectedId \? loadedDetail : null/)
+  assert.match(component, /sequence !== detailRequest\.current \|\| selectedIdRef\.current !== campaignId/)
+  assert.match(component, /!detail \|\| detail\.id !== selectedIdRef\.current \|\| generating \|\| saving \|\| deleting/)
+  assert.match(component, /\/api\/admin\/redemption-codes\/\$\{detail\.id\}\/generate/)
 })
 
 test('V1.2 删除二次确认弹窗显示全部关键统计', () => {
