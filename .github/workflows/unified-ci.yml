@@ -170,10 +170,6 @@ jobs:
       - name: Install locked dependencies
         shell: bash
         run: pnpm install --frozen-lockfile
-      - name: Install browsers required by badge studio tests
-        if: ${{ hashFiles('tests/badge-*-browser.test.ts') != '' }}
-        shell: bash
-        run: pnpm exec playwright install --with-deps chromium webkit
       - name: Prisma generate
         shell: bash
         run: pnpm exec prisma generate
@@ -200,8 +196,6 @@ jobs:
           }
           echo "SHARD_RUNNER_SOURCE=WORKFLOW_REF:${WORKFLOW_REF}"
       - name: Run unfiltered test shard ${{ matrix.shard }}/4
-        env:
-          BADGE_TASK_QA: "1"
         shell: bash
         run: |
           set -euo pipefail

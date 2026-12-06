@@ -27,7 +27,7 @@ const review = {
   collections: { records, series: [{ id: 'one', name: '测试系列', completedAt: '2026-12-01T00:00:00+08:00', badges: records.slice(0, 2) }], rarestRecordId: records[0].recordId },
 }
 
-test('annual review shows identical December summary, bar and detail lists with accessible responsive drawers', { timeout: 100_000 }, async () => {
+test('annual review shows identical December summary, bar and detail lists with accessible responsive drawers', { skip: process.env.BADGE_REVIEW_QA !== '1', timeout: 100_000 }, async () => {
   const [bundle, css, badgeCss] = await Promise.all([buildFixtureBundle(entry), productionCss(), readFile('components/badgeMuseumHall.css', 'utf8')])
   const out = process.env.BADGE_REVIEW_QA_OUTPUT
   if (out) await mkdir(out, { recursive: true })

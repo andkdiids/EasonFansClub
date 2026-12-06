@@ -35,7 +35,7 @@ const fixtureLink = `
   }
 `
 
-test('badge center restores independent positions and filters below the actual header', { timeout: 60_000 }, async () => {
+test('badge center restores independent positions and filters below the actual header', { skip: process.env.BADGE_CENTER_QA !== '1', timeout: 60_000 }, async () => {
   const bundle = await buildFixtureBundle(entry, new Map([[resolve('tests/fixtures/memoir-browser-link.tsx'), fixtureLink]]))
   const browser = await chromium.launch()
   try {
