@@ -1,10 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 type CampaignStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'ENDED' | 'ARCHIVED'
 type ViewMode = 'create' | 'edit'
-type RewardType = 'BADGE' | 'POINTS' | 'BADGE_AND_POINTS'
+type RewardType = 'BADGE' | 'POINTS' | 'BADGE_AND_POINTS' | 'AVATAR_FRAME'
 
 type CampaignStats = { total: number; unused: number; redeemed: number; disabled?: number; records: number; failed?: number }
 function grantedCount(stats: CampaignStats | undefined) {
@@ -19,6 +19,7 @@ type Campaign = {
   startsAt: string
   endsAt: string
   rewardType: RewardType
+  avatarFrameId: string | null
   badgeId: string | null
   badgeName: string | null
   badgeIconUrl: string | null
@@ -35,7 +36,7 @@ type CodeRow = {
   status: 'UNUSED' | 'REDEEMED' | 'DISABLED'
   batchId: string
   remark: string | null
-  reward: { badgeName: string | null; pointsAmount: number } | null
+  reward: { badgeName: string | null; pointsAmount: number; avatarFrame?: { name: string } } | null
   createdAt: string
   redeemedAt: string | null
   redeemedByUserId: string | null
@@ -45,7 +46,7 @@ type RecordRow = {
   id: string
   code: string
   status: 'PENDING' | 'GRANTED' | 'FAILED'
-  reward: { badgeName: string | null; pointsAmount: number } | null
+  reward: { badgeName: string | null; pointsAmount: number; avatarFrame?: { name: string } } | null
   badgeGranted: boolean
   badgeAlreadyOwned: boolean
   pointsAmount: number
@@ -62,6 +63,7 @@ type Draft = {
   startsAt: string
   endsAt: string
   rewardType: RewardType
+  avatarFrameId: string
   badgeId: string
   pointsAmount: string
 }
@@ -88,7 +90,7 @@ function emptyDraft(): Draft {
   const end = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000)
   return {
     name: '', description: '', status: 'DRAFT', startsAt: toLocalInput(start.toISOString()),
-    endsAt: toLocalInput(end.toISOString()), rewardType: 'BADGE', badgeId: '', pointsAmount: '0',
+    endsAt: toLocalInput(end.toISOString()), rewardType: 'BADGE', badgeId: '', avatarFrameId: '', pointsAmount: '0',
   }
 }
 
@@ -100,24 +102,35 @@ function draftFromCampaign(campaign: Campaign): Draft {
     startsAt: toLocalInput(campaign.startsAt),
     endsAt: toLocalInput(campaign.endsAt),
     rewardType: campaign.rewardType,
+    avatarFrameId: campaign.avatarFrameId || '',
     badgeId: campaign.badgeId || '',
     pointsAmount: String(campaign.pointsAmount || 0),
   }
 }
 
-function rewardLabel(reward: { badgeName: string | null; pointsAmount: number } | null) {
+function rewardLabel(reward: { badgeName: string | null; pointsAmount: number; avatarFrame?: { name: string } } | null) {
   if (!reward) return '奖品'
+  if (reward.avatarFrame) return '头像框「' + reward.avatarFrame.name + '」'
   const parts: string[] = []
   if (reward.badgeName) parts.push(`勋章「${reward.badgeName}」`)
   if (reward.pointsAmount > 0) parts.push(`${reward.pointsAmount} 挂号费`)
   return parts.join(' + ') || '奖品'
 }
 
-export function RedemptionCodeAdminManager() {
+export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; name: string }[] }) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [includeArchived, setIncludeArchived] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [detail, setDetail] = useState<Campaign | null>(null)
+  const selectedIdRef = useRef<string | null>(null)
+  const detailRequest = useRef(0)
+  const selectCampaign = useCallback((id: string | null) => {
+    if (selectedIdRef.current === id) return
+    selectedIdRef.current = id
+    detailRequest.current += 1
+    setSelectedId(id)
+  }, [])
+  const [loadedDetail, setDetail] = useState<Campaign | null>(null)
+  const detail = loadedDetail?.id === selectedId ? loadedDetail : null
   const [deleteTarget, setDeleteTarget] = useState<Campaign | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [badges, setBadges] = useState<BadgeOption[]>([])
@@ -157,10 +170,9 @@ export function RedemptionCodeAdminManager() {
     }
     const list = data?.campaigns || []
     setCampaigns(list)
-    if (preferredId === undefined) setSelectedId(list[0]?.id ?? null)
-    else if (preferredId !== null) setSelectedId(preferredId)
+    if (preferredId === undefined) selectCampaign(list[0]?.id ?? null)
     return list
-  }, [])
+  }, [selectCampaign])
 
   useEffect(() => {
     void (async () => {
@@ -176,9 +188,12 @@ export function RedemptionCodeAdminManager() {
   }, [loadCampaigns])
 
   const loadDetail = useCallback(async (campaignId: string) => {
+    if (selectedIdRef.current !== campaignId) return
+    const sequence = ++detailRequest.current
     const response = await fetch(`/api/admin/redemption-codes/${campaignId}`, { cache: 'no-store' })
     const data = await response.json().catch(() => null) as { campaign?: Campaign; message?: string } | null
-    if (!response.ok || !data?.campaign) {
+    if (sequence !== detailRequest.current || selectedIdRef.current !== campaignId) return
+    if (!response.ok || data?.campaign?.id !== campaignId) {
       setError(data?.message || '活动详情加载失败')
       return
     }
@@ -234,7 +249,7 @@ export function RedemptionCodeAdminManager() {
   function startCreate() {
     if (saving || deleting) return
     setCreating(true)
-    setSelectedId(null)
+    selectCampaign(null)
     setDetail(null)
     setDraft(emptyDraft())
     setNotice('')
@@ -273,7 +288,7 @@ export function RedemptionCodeAdminManager() {
         : `活动已归档：保留 ${result.codes} 个兑换码、${result.records} 条兑换记录及全部奖品与账务历史`)
       // 清除选中并刷新列表，自动选中其他有效活动；归档后不再展示旧活动
       setCreating(false)
-      setSelectedId(null)
+      selectCampaign(null)
       setDetail(null)
       setDraft(emptyDraft())
       setCodeData(null)
@@ -300,7 +315,8 @@ export function RedemptionCodeAdminManager() {
       startsAt: new Date(draft.startsAt).toISOString(),
       endsAt: new Date(draft.endsAt).toISOString(),
       rewardType: draft.rewardType,
-      badgeId: draft.rewardType === 'POINTS' ? null : draft.badgeId,
+      badgeId: draft.rewardType === 'BADGE' || draft.rewardType === 'BADGE_AND_POINTS' ? draft.badgeId : null,
+      avatarFrameId: draft.rewardType === 'AVATAR_FRAME' ? draft.avatarFrameId : null,
       pointsAmount: draft.rewardType === 'BADGE' ? 0 : Number(draft.pointsAmount || 0),
     }
     try {
@@ -316,7 +332,9 @@ export function RedemptionCodeAdminManager() {
       }
       setNotice(creating ? '活动已创建' : '活动已保存')
       setCreating(false)
-      setSelectedId(data.campaign.id)
+      selectCampaign(data.campaign.id)
+      setDetail(data.campaign)
+      setDraft(draftFromCampaign(data.campaign))
       await loadCampaigns(data.campaign.id)
       await loadDetail(data.campaign.id)
     } finally {
@@ -346,7 +364,7 @@ export function RedemptionCodeAdminManager() {
   }
 
   async function generate() {
-    if (!detail || generating) return
+    if (!detail || detail.id !== selectedIdRef.current || generating || saving || deleting) return
     const count = Number(quantity)
     if (!Number.isSafeInteger(count) || count < 1 || count > 1000) { setError('生成数量需在 1 到 1000 之间'); return }
     setGenerating(true)
@@ -360,6 +378,7 @@ export function RedemptionCodeAdminManager() {
       })
       const data = await response.json().catch(() => null) as { batchId?: string; quantity?: number; message?: string } | null
       if (!response.ok || !data?.batchId) { setError(data?.message || '生成失败'); return }
+      if (selectedIdRef.current !== detail.id) return
       setLastBatch({ batchId: data.batchId, quantity: data.quantity || count })
       setNotice(`已生成 ${data.quantity || count} 个兑换码`)
       setRemark('')
@@ -387,7 +406,7 @@ export function RedemptionCodeAdminManager() {
               const next = event.target.checked
               setIncludeArchived(next)
               setCreating(false)
-              setSelectedId(null)
+              selectCampaign(null)
               setDetail(null)
               void loadCampaigns(undefined, next)
             }}
@@ -399,7 +418,8 @@ export function RedemptionCodeAdminManager() {
             <li key={campaign.id}>
               <button
                 type="button"
-                onClick={() => { setCreating(false); setSelectedId(campaign.id); setNotice(''); setError('') }}
+                disabled={saving || generating || deleting}
+                onClick={() => { setCreating(false); selectCampaign(campaign.id); setNotice(''); setError('') }}
                 className={`w-full border px-3 py-2 text-left ${selectedId === campaign.id ? 'border-brand-950 bg-brand-50' : 'border-slate-200 bg-white'}`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -464,17 +484,28 @@ export function RedemptionCodeAdminManager() {
                   <option value="BADGE">指定勋章</option>
                   <option value="POINTS">挂号费</option>
                   <option value="BADGE_AND_POINTS">勋章 + 挂号费</option>
+                  <option value="AVATAR_FRAME">官方头像框</option>
                 </select>
               </label>
               <label className="grid gap-1 text-xs font-black text-slate-600">挂号费金额
-                <input type="number" min={0} max={1000000} value={draft.pointsAmount} onChange={(event) => setDraft({ ...draft, pointsAmount: event.target.value })} disabled={draft.rewardType === 'BADGE'} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900 disabled:bg-slate-100" />
+                <input type="number" min={0} max={1000000} value={draft.pointsAmount} onChange={(event) => setDraft({ ...draft, pointsAmount: event.target.value })} disabled={draft.rewardType === 'BADGE' || draft.rewardType === 'AVATAR_FRAME'} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900 disabled:bg-slate-100" />
               </label>
               <label className="grid gap-1 text-xs font-black text-slate-600 sm:col-span-2">指定勋章
-                <select value={draft.badgeId} onChange={(event) => setDraft({ ...draft, badgeId: event.target.value })} disabled={draft.rewardType === 'POINTS'} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900 disabled:bg-slate-100">
+                <select value={draft.badgeId} onChange={(event) => setDraft({ ...draft, badgeId: event.target.value })} disabled={draft.rewardType === 'POINTS' || draft.rewardType === 'AVATAR_FRAME'} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900 disabled:bg-slate-100">
                   <option value="">请选择勋章</option>
                   {badges.map((badge) => <option key={badge.id} value={badge.id}>{badge.name}</option>)}
                 </select>
               </label>
+              {draft.rewardType === 'AVATAR_FRAME' ? (
+                <label className="grid gap-1 text-xs font-black text-slate-600 sm:col-span-2">指定官方头像框
+                  <select value={draft.avatarFrameId} onChange={(event) => setDraft({ ...draft, avatarFrameId: event.target.value })} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900">
+                    <option value="">请选择头像框</option>
+                    {draft.avatarFrameId && !frames.some(frame => frame.id === draft.avatarFrameId) ? <option value={draft.avatarFrameId} disabled>原头像框已停用</option> : null}
+                    {frames.map(frame => <option key={frame.id} value={frame.id}>{frame.name}</option>)}
+                  </select>
+                  {!frames.length ? <span>先在头像框管理中启用「兑换码发放」。</span> : null}
+                </label>
+              ) : null}
               <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => { void saveCampaign() }} disabled={saving || deleting} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{saving ? '保存中…' : mode === 'create' ? '创建活动' : '保存修改'}</button>
                 {mode === 'create' ? <button type="button" onClick={cancelCreate} disabled={saving} className="min-h-10 border border-slate-300 px-4 text-sm font-black text-slate-600 disabled:opacity-50">取消</button> : null}
@@ -500,7 +531,7 @@ export function RedemptionCodeAdminManager() {
                   <label className="grid gap-1 text-xs font-black text-slate-600">备注（写入导出表）
                     <input value={remark} onChange={(event) => setRemark(event.target.value)} maxLength={500} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900" />
                   </label>
-                  <button type="button" onClick={() => { void generate() }} disabled={generating} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{generating ? '生成中…' : '生成兑换码'}</button>
+                  <button type="button" onClick={() => { void generate() }} disabled={generating || saving || deleting} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{generating ? '生成中…' : '生成兑换码'}</button>
                 </div>
                 {lastBatch ? <p className="mt-2 text-xs font-bold text-slate-500">最近批次：{lastBatch.batchId}（{lastBatch.quantity} 个）</p> : null}
               </div>

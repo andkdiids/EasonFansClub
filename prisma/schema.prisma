@@ -7699,6 +7699,7 @@ enum RedemptionRewardType {
   BADGE
   POINTS
   BADGE_AND_POINTS
+  AVATAR_FRAME
 }
 
 enum RedemptionCodeStatus {
@@ -7723,6 +7724,7 @@ model RedemptionCampaign {
   startsAt      DateTime
   endsAt        DateTime
   rewardType    RedemptionRewardType
+  avatarFrameId String?                  @db.VarChar(191)
   badgeId       String?                  @db.VarChar(191)
   badgeName     String?                  @db.VarChar(120)
   badgeIconUrl  String?                  @db.VarChar(500)
@@ -7803,6 +7805,7 @@ model AvatarFrame {
   sortOrder           Int                    @default(0)
   defaultValidityType AvatarFrameValidityType @default(PERMANENT)
   defaultValidityDays Int?
+  officialOffer       Json?
   defaultExpiresAt    DateTime?
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt
