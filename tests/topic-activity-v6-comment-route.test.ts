@@ -247,7 +247,14 @@ function eligibilityFor(activity: FixtureActivity, userId: string): TopicActivit
 }
 
 const txStub = {
-  $queryRaw: async () => [],
+  $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+    if (!query.join('?').includes('FROM Sticker s INNER JOIN StickerPack p') ||
+        values[0] !== state.currentUser.id || values[1] !== 'sticker-fixture') return []
+    return [{
+      status: 'APPROVED', lifecycle: 'LISTED', moderationStatus: 'NORMAL', assetsDisabled: false,
+      enabled: true, isHidden: false, stickerModerationStatus: 'NORMAL', membership: false,
+    }]
+  },
   activity: {
     findUnique: async () => state.activity,
   },
@@ -705,6 +712,7 @@ test('V6.1.1 server rejects one grapheme and whitespace but preserves sticker-on
     assert.match(String(result.body.message), /至少需要 2 个字符/)
   }
   assert.equal(state.submissions.length, 0)
+  assert.equal((await postJson({ content: '', stickerId: 'missing-sticker' })).response.status, 409)
   assert.equal((await postJson({ content: '', stickerId: 'sticker-fixture' })).response.status, 201)
 })
 
