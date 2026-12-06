@@ -22,7 +22,7 @@ test('全部已读：前端乐观更新 + keepalive 保证请求可靠', () => {
   assert.match(client, /setAllReadError\('操作失败，请重试'\)/)
 
   // 5) 按钮：处理中禁用 + 动态文案（处理中 / 已全部读 / 全部已读）。
-  assert.match(client, /disabled=\{isMarkingAllRead \|\| unreadCount === null \|\| unreadCount === 0\}/)
+  assert.match(client, /disabled=\{isMarkingAllRead \|\| isMarkingCategoryRead \|\| unreadCount === null \|\| unreadCount === 0\}/)
   assert.match(client, /isMarkingAllRead \? '处理中…' : unreadCount === null \? '未读数暂不可用' : unreadCount === 0 \? '已全部读' : '全部已读'/)
 })
 

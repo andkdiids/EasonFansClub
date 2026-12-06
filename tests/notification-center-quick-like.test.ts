@@ -107,3 +107,21 @@ test('评论点赞路由委托纯函数做幂等切换，并返回权威点赞�
   assert.match(route, /removeDailyMessageCommentLike\(prisma, commentId, guard\.user\.id\)/)
   assert.match(route, /return NextResponse\.json\(result\)/)
 })
+
+test('reply cards keep the heart above content and the original direct actions below', () => {
+  const card = client.slice(client.indexOf('function renderNotification('))
+  const upperHeart = card.indexOf('className="notification-card-heart"')
+  const title = card.indexOf('className={')
+  const content = card.indexOf('notification-title')
+  const composer = card.indexOf('className="notification-plain-action notification-paired-action notification-quick-reply"')
+  const slots = card.indexOf('className="notification-action-pair"')
+  assert.ok(title >= 0 && upperHeart > title && upperHeart < content && content < composer && composer < slots)
+  assert.match(card.slice(slots, slots + 1500), /: <span aria-hidden="true" \/>/)
+})
+
+test('reply notifications do not duplicate the open-reply action on the card', () => {
+  assert.match(client, /case 'REPLY':\s*\/\/[^\n]+\n\s*return null/)
+  const card = client.slice(client.indexOf('function renderNotification('))
+  assert.match(card, /else if \(target\) void navigateToNotification\(item, letterHref \|\| target\)/)
+  assert.match(card, /canDirectReply[\s\S]+直接回复/)
+})

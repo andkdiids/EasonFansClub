@@ -10402,3 +10402,25 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
     min-height: clamp(14rem, calc(100dvh - 30rem), 52rem);
   }
 }
+
+/* Keep the familiar notification cards and align the persistent action slots. */
+.notification-center .notification-card-heart { display: flex; margin-inline-start: auto; }
+.notification-center .notification-card-heart:empty { display: none; }
+.notification-center .notification-action-pair { display: grid; grid-template-columns: repeat(2, 3.25rem); gap: .375rem; }
+.notification-center .notification-paired-action {
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+  height: 2.5rem; border: 1px solid var(--border-strong); border-radius: .375rem;
+  color: var(--text-primary); background-color: var(--surface); font-size: .75rem;
+  font-weight: 600; line-height: 1;
+}
+.notification-center .notification-quick-reply { min-width: 4.5rem; padding-inline: .5rem; color: var(--primary); }
+.notification-center .notification-paired-action:not(:disabled):is(:hover,:focus-visible) {
+  border-color: var(--primary); background: var(--surface-subtle);
+}
+.notification-center .notification-quick-reply[aria-expanded='true'] { border-color: var(--primary); }
+.notification-center .notification-clear-action:not(:disabled):is(:hover,:focus-visible) {
+  border-color: var(--danger); color: var(--danger);
+}
+.notification-center .notification-paired-action:disabled { opacity: .5; }
+@media (pointer: coarse) { .notification-center .notification-paired-action { height: 2.75rem; } }
+@media (prefers-reduced-motion: reduce) { .notification-center .notification-list-item { transition: none; } }

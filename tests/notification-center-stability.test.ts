@@ -44,7 +44,7 @@ test('notification client uses server data for the initial render and has local 
   const syncHandler = client.slice(syncStart, syncEnd)
   assert.equal((syncHandler.match(/void refreshNotifications\(\)/g) || []).length, 1)
   assert.match(client, /通知加载失败，请重试/)
-  assert.match(client, /loadError \|\| \(loadWarning && notifications\.length === 0\)/)
+  assert.match(client, /\(loadError \|\| loadWarning\) && filteredNotifications\.length === 0/)
   assert.match(client, /onClick=\{\(\) => void refreshNotifications\(\)\}/)
 })
 
