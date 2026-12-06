@@ -23,9 +23,9 @@ export async function POST(
 
   const pack = await prisma.stickerPack.findUnique({
     where: { id: packId },
-    select: { id: true, name: true, creatorId: true, status: true, isOfficial: true },
+    select: { id: true, name: true, creatorId: true, status: true, lifecycle: true, isOfficial: true },
   })
-  if (!pack) return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
+  if (!pack || pack.lifecycle === 'DELETED') return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
   if (pack.creatorId !== guard.user.id) return NextResponse.json({ message: '无权提交该表情包' }, { status: 403 })
   if (pack.isOfficial) return NextResponse.json({ message: '官方表情包不能通过用户审核流程提交' }, { status: 403 })
   if (pack.status === 'PENDING') return NextResponse.json({ message: '该表情包已经在审核中' }, { status: 409 })
@@ -35,7 +35,7 @@ export async function POST(
     let administratorIds: string[] = []
     await prisma.$transaction(async (tx) => {
       const current = await tx.stickerPack.findFirst({
-        where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', isOfficial: false },
+        where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', lifecycle: { not: 'DELETED' }, isOfficial: false },
         select: { id: true, name: true, creatorId: true },
       })
       if (!current) throw new Error('STICKER_PACK_NOT_REJECTED')
@@ -45,7 +45,7 @@ export async function POST(
       if (stickerCount > 60) throw new Error('STICKER_PACK_TOO_MANY')
 
       const updated = await tx.stickerPack.updateMany({
-        where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', isOfficial: false },
+        where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', lifecycle: { not: 'DELETED' }, isOfficial: false },
         // Keep rejectionReason as the latest review feedback history. The
         // client only renders it while status is REJECTED.
         data: { status: 'PENDING', reviewedAt: null },

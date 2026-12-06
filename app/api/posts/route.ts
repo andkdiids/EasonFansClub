@@ -1,3 +1,4 @@
+import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -17,6 +18,7 @@ import { resolveLivePhotoMedia } from '@/lib/live-photo-service'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { contentImageSrc, splitContentImages } from '@/lib/content-images'
 import { isStickerVisible, recordStickerUsage } from '@/lib/sticker-center'
+import { assertStickerUsableInWrite, isStickerSendUnavailable } from '@/lib/sticker-pack-access'
 import { resolveIpLocation } from '@/lib/ip-region'
 import { CONTENT_CONTAINS_BANNED_WORD, checkPostForbiddenWords, formatPostForbiddenWordFieldErrors, formatPostForbiddenWordMessage, publicModerationText, shouldBypassForbiddenWords } from '@/lib/content-moderation'
 import { createManyNotifications } from '@/lib/notification-write'
@@ -189,7 +191,7 @@ export async function GET(request: Request) {
         Board: { select: { name: true, slug: true } },
         TopicActivity: { select: { id: true, type: true, title: true, endsAt: true, rewardPoints: true, rewardBadgeIds: true, coverUrl: true } },
         PostMedia: { where: { type: { in: ['IMAGE', 'LIVE_PHOTO'] } }, orderBy: { sortOrder: 'asc' }, take: 1, select: { url: true, thumbnail: true } },
-        sticker: { select: { url: true } },
+        sticker: { select: historicalStickerSelect },
       },
     })
     const hasMore = rows.length > take
@@ -199,7 +201,7 @@ export async function GET(request: Request) {
       const activityCover = TopicActivity?.type === 'TOPIC_ACTIVITY' && TopicActivity.coverUrl ? publicImageUrl(TopicActivity.coverUrl) || TopicActivity.coverUrl : null
       const firstContentImage = splitContentImages(content).images[0]
       const postImageCover = (firstContentImage ? contentImageSrc(firstContentImage) : null) || PostMedia[0]?.thumbnail || PostMedia[0]?.url || null
-      const coverSource = activityCover || postImageCover || publicImageUrl(sticker?.url)
+      const coverSource = activityCover || postImageCover || publicImageUrl(historicalStickerUrl(sticker))
       const coverUrl = coverSource ? publicImageVariantUrl(coverSource, 'card') || publicImageUrl(coverSource) || coverSource : null
       return ({
       ...post,
@@ -221,7 +223,7 @@ export async function GET(request: Request) {
       },
       board: withForumBoardDisplayName(Board),
       content: publicModerationText(summarizePlainText(summary || content), moderationStatus),
-      stickerUrl: publicImageUrl(sticker?.url),
+      stickerUrl: publicImageUrl(historicalStickerUrl(sticker)),
     })
     })
 
@@ -427,7 +429,7 @@ export async function POST(request: Request) {
     }
 
     phase = 'sticker-validation'
-    if (rawStickerId && !(await isStickerVisible(rawStickerId))) {
+    if (rawStickerId && !(await isStickerVisible(rawStickerId, user.id))) {
       return NextResponse.json({ message: '\u8d34\u56fe\u4e0d\u5b58\u5728\u6216\u5df2\u4e0b\u67b6', errors: { stickerId: '\u5f53\u524d\u8d34\u56fe\u4e0d\u53ef\u7528' } }, { status: 400 })
     }
 
@@ -514,6 +516,7 @@ export async function POST(request: Request) {
       if (!activeUser) throw new PostCreateBusinessError('AUTH_SESSION_EXPIRED')
 
       phase = 'post-transaction.post-create'
+      await assertStickerUsableInWrite(tx, user.id, rawStickerId)
       const post = await tx.post.create({
         data: {
           ...(retryPostId ? { id: retryPostId } : {}),
@@ -638,6 +641,7 @@ export async function POST(request: Request) {
         : moderationStatus === 'PENDING' ? '帖子已提交，待审核后将公开' : '帖子发布成功',
     }, { status: 201 })
   } catch (error) {
+    if (isStickerSendUnavailable(error)) return NextResponse.json({ code: 'STICKER_UNAVAILABLE', message: '该表情已不可发送，请刷新表情列表。' }, { status: 409 })
     logPostCreateError(phase, error, user.id, input.boardId)
     if (error instanceof PostCreateBusinessError && error.reason === 'AUTH_SESSION_EXPIRED') {
       return unauthenticatedResponse('登录状态已失效，请重新登录')

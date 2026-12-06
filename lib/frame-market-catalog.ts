@@ -38,7 +38,7 @@ export async function getMarketCatalog(input:{userId:string;type?:string;search?
  const type=['stickers','avatar-frames'].includes(input.type||'')?input.type:'all',page=Number.isFinite(input.page)?Math.min(100000,Math.max(1,Math.floor(input.page||1))):1,size=24
  const q=(input.search||'').trim().slice(0,100),like=`%${q}%`
  const frames=Prisma.sql`SELECT 'AVATAR_FRAME' kind,p.id,p.saleCount metric,p.listedAt publishedAt FROM FrameMarketProduct p JOIN AvatarFrame f ON f.id=p.avatarFrameId JOIN FrameSubmission s ON s.id=p.activeSubmissionId WHERE p.listed=1 AND p.violationDisabled=0 AND f.status='ACTIVE' AND s.status='APPROVED' AND (${q}='' OR f.name LIKE ${like} OR f.description LIKE ${like})`
- const stickers=Prisma.sql`SELECT 'STICKER' kind,p.id,(SELECT COUNT(*) FROM UserStickerPack u WHERE u.packId=p.id) metric,p.createdAt publishedAt FROM StickerPack p WHERE p.status='APPROVED' AND p.moderationStatus='NORMAL' AND (${q}='' OR p.name LIKE ${like} OR p.description LIKE ${like})`
+ const stickers=Prisma.sql`SELECT 'STICKER' kind,p.id,(SELECT COUNT(*) FROM UserStickerPack u WHERE u.packId=p.id) metric,p.createdAt publishedAt FROM StickerPack p WHERE p.status='APPROVED' AND p.moderationStatus='NORMAL' AND p.lifecycle='LISTED' AND p.assetsDisabled=0 AND (${q}='' OR p.name LIKE ${like} OR p.description LIKE ${like})`
  const combined=type==='stickers'?stickers:type==='avatar-frames'?frames:Prisma.sql`${frames} UNION ALL ${stickers}`
  const order=input.sort==='hot'?Prisma.sql`metric DESC,publishedAt DESC,kind,id`:Prisma.sql`publishedAt DESC,kind,id`
  const [rows,total]=await Promise.all([

@@ -4929,6 +4929,12 @@ enum StickerType {
   GIF
 }
 
+enum StickerPackLifecycle {
+  LISTED
+  DELISTED
+  DELETED
+}
+
 enum StickerPackStatus {
   PENDING
   APPROVED
@@ -4946,6 +4952,8 @@ model StickerPack {
   creatorId          String
   type               StickerType             @default(STATIC)
   status             StickerPackStatus       @default(PENDING)
+  lifecycle          StickerPackLifecycle    @default(LISTED)
+  assetsDisabled     Boolean                 @default(false)
   rejectionReason    String?                 @db.Text
   reviewedAt         DateTime?
   createdAt          DateTime                @default(now())

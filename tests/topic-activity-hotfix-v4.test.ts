@@ -587,6 +587,13 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const privacyFields = comparableBlocks.get('UserPrivacySetting')!
   assert.equal(privacyFields.filter((field) => field === rangeColumn).length, 1)
   comparableBlocks.set('UserPrivacySetting', privacyFields.filter((field) => field !== rangeColumn))
+  // Sticker-pack lifecycle is additive and must not change review status or media links.
+  assert.deepEqual(newBlocks.get('StickerPackLifecycle'), ['LISTED', 'DELISTED', 'DELETED'])
+  assert.ok(comparableBlocks.delete('StickerPackLifecycle'))
+  const lifecycleFields = new Set(['lifecycle StickerPackLifecycle @default(LISTED)', 'assetsDisabled Boolean @default(false)'])
+  const stickerFields = comparableBlocks.get('StickerPack')!
+  assert.equal(stickerFields.filter((field) => lifecycleFields.has(field)).length, 2)
+  comparableBlocks.set('StickerPack', stickerFields.filter((field) => !lifecycleFields.has(field)))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

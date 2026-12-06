@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { assertStickerUsableInWrite, listedStickerPackWhere, lockStickerPack, ownedUsableStickerPackWhere, usableStickerPackWhere } from '@/lib/sticker-pack-access'
 import { emitRealtime, emitRealtimeToAdmins } from '@/lib/realtime'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
@@ -13,7 +14,11 @@ const VISIBLE_STICKER_WHERE = {
   isHidden: false,
   enabled: true,
   moderationStatus: 'NORMAL' as const,
-  pack: { status: 'APPROVED' as const, moderationStatus: 'NORMAL' as const },
+  pack: listedStickerPackWhere,
+}
+
+function visibleStickerForUser(userId: string) {
+  return { ...VISIBLE_STICKER_WHERE, pack: usableStickerPackWhere(userId) }
 }
 
 export type StickerView = {
@@ -88,7 +93,7 @@ export async function getMyStickers(userId: string): Promise<StickerView[]> {
     where: {
       isHidden: false,
       moderationStatus: 'NORMAL',
-      pack: { creatorId: userId, status: 'APPROVED', moderationStatus: 'NORMAL' },
+      pack: { ...usableStickerPackWhere(userId), creatorId: userId },
     },
     orderBy: { createdAt: 'desc' },
     select: {
@@ -109,7 +114,7 @@ export async function getMyStickers(userId: string): Promise<StickerView[]> {
  */
 export async function getMyFavorites(userId: string): Promise<PickerSticker[]> {
   const rows = await prisma.stickerFavorite.findMany({
-    where: { userId, sticker: VISIBLE_STICKER_WHERE },
+    where: { userId, sticker: visibleStickerForUser(userId) },
     orderBy: { createdAt: 'desc' },
     select: { sticker: { select: { id: true, name: true, url: true, type: true } } },
   })
@@ -121,7 +126,7 @@ export async function getMyFavorites(userId: string): Promise<PickerSticker[]> {
  */
 export async function getRecentStickers(userId: string, limit = 28): Promise<PickerSticker[]> {
   const rows = await prisma.stickerUsage.findMany({
-    where: { userId, sticker: VISIBLE_STICKER_WHERE },
+    where: { userId, sticker: visibleStickerForUser(userId) },
     orderBy: { lastUsedAt: 'desc' },
     take: limit,
     select: { sticker: { select: { id: true, name: true, url: true, type: true } } },
@@ -151,7 +156,7 @@ export async function getOfficialStickers(): Promise<PickerSticker[]> {
 export async function getPickerData(userId: string): Promise<PickerData> {
   // 1. 用户的 UserStickerPack 列表（按最近添加时间倒序）
   const addedRows = await prisma.userStickerPack.findMany({
-    where: { user: { id: userId }, pack: VISIBLE_STICKER_WHERE.pack },
+    where: { userId, pack: ownedUsableStickerPackWhere },
     orderBy: { createdAt: 'desc' },
     select: {
       pack: {
@@ -222,7 +227,7 @@ export async function getPickerData(userId: string): Promise<PickerData> {
 /** 我的上传（选择器用，不含 usageCount）。 */
 export async function getMyUploadStickers(userId: string): Promise<PickerSticker[]> {
   const stickers = await prisma.sticker.findMany({
-    where: { isHidden: false, moderationStatus: 'NORMAL', pack: { creatorId: userId, status: 'APPROVED', moderationStatus: 'NORMAL' } },
+    where: { isHidden: false, moderationStatus: 'NORMAL', pack: { ...usableStickerPackWhere(userId), creatorId: userId } },
     orderBy: { createdAt: 'desc' },
     select: { id: true, name: true, url: true, type: true },
   })
@@ -235,7 +240,7 @@ export async function getMyUploadStickers(userId: string): Promise<PickerSticker
  */
 export async function recordStickerUsage(userId: string, stickerId: string): Promise<boolean> {
   const sticker = await prisma.sticker.findFirst({
-    where: { id: stickerId, ...VISIBLE_STICKER_WHERE },
+    where: { id: stickerId, ...visibleStickerForUser(userId) },
     select: { id: true },
   })
   if (!sticker) return false
@@ -255,16 +260,18 @@ export async function recordStickerUsage(userId: string, stickerId: string): Pro
  * 切换收藏：已收藏则取消，未收藏则添加。返回最新状态（isFavorited）。
  */
 export async function toggleStickerFavorite(userId: string, stickerId: string): Promise<{ isFavorited: boolean }> {
-  const existing = await prisma.stickerFavorite.findUnique({
-    where: { userId_stickerId: { userId, stickerId } },
-    select: { id: true },
+  return prisma.$transaction(async (tx) => {
+    await assertStickerUsableInWrite(tx, userId, stickerId)
+    const existing = await tx.stickerFavorite.findUnique({
+      where: { userId_stickerId: { userId, stickerId } }, select: { id: true },
+    })
+    if (existing) {
+      await tx.stickerFavorite.delete({ where: { userId_stickerId: { userId, stickerId } } })
+      return { isFavorited: false }
+    }
+    await tx.stickerFavorite.create({ data: { userId, stickerId } })
+    return { isFavorited: true }
   })
-  if (existing) {
-    await prisma.stickerFavorite.delete({ where: { userId_stickerId: { userId, stickerId } } })
-    return { isFavorited: false }
-  }
-  await prisma.stickerFavorite.create({ data: { userId, stickerId } })
-  return { isFavorited: true }
 }
 
 export type ReportStickerInput = {
@@ -296,9 +303,9 @@ export async function reportSticker(input: ReportStickerInput): Promise<{ report
 }
 
 /** 判断某表情是否对当前用户可见（用于发送前校验）。 */
-export async function isStickerVisible(stickerId: string): Promise<boolean> {
+export async function isStickerVisible(stickerId: string, userId?: string): Promise<boolean> {
   const sticker = await prisma.sticker.findFirst({
-    where: { id: stickerId, ...VISIBLE_STICKER_WHERE },
+    where: { id: stickerId, ...VISIBLE_STICKER_WHERE, pack: usableStickerPackWhere(userId) },
     select: { id: true },
   })
   return Boolean(sticker)
@@ -434,7 +441,8 @@ export async function setStickerEnabled(stickerId: string, enabled: boolean): Pr
  * 后台：删除单个表情（含其合集为空时保留合集）。级联删除收藏/使用/举报记录。
  */
 export async function deleteStickerAsAdmin(stickerId: string): Promise<void> {
-  await prisma.sticker.delete({ where: { id: stickerId } })
+  const removed = await prisma.sticker.deleteMany({ where: { id: stickerId, pack: { lifecycle: { not: 'DELETED' } } } })
+  if (!removed.count) throw new Error('STICKER_DELETE_NOT_ALLOWED')
 }
 
 export type StickerReportView = {
@@ -588,7 +596,7 @@ async function aggregatePackUsage(packIds: string[]): Promise<Map<string, { stic
   if (packIds.length === 0) return result
   const groups = await prisma.sticker.groupBy({
     by: ['packId'],
-    where: { packId: { in: packIds }, isHidden: false, enabled: true, moderationStatus: 'NORMAL', pack: { status: 'APPROVED', moderationStatus: 'NORMAL' } },
+    where: { packId: { in: packIds }, isHidden: false, enabled: true, moderationStatus: 'NORMAL', pack: ownedUsableStickerPackWhere },
     _count: { _all: true },
     _sum: { usageCount: true },
   })
@@ -629,7 +637,7 @@ export async function getStorePacks(opts: {
   const pageSize = Math.min(60, Math.max(8, opts.pageSize ?? 24))
   const sort = opts.sort ?? 'hot'
 
-  const where: Prisma.StickerPackWhereInput = { status: 'APPROVED', moderationStatus: 'NORMAL' }
+  const where: Prisma.StickerPackWhereInput = { ...listedStickerPackWhere }
   if (opts.ids) where.id = { in: opts.ids }
   if (opts.search?.trim()) where.OR = [{name:{contains:opts.search.trim().slice(0,100)}},{description:{contains:opts.search.trim().slice(0,100)}}]
   if (opts.category) where.category = opts.category
@@ -709,7 +717,7 @@ export type StorePackDetail = StorePackItem & {
  */
 export async function getStorePackDetail(packId: string, userId: string | null): Promise<StorePackDetail | null> {
   const pack = await prisma.stickerPack.findFirst({
-    where: { id: packId, status: 'APPROVED', moderationStatus: 'NORMAL' },
+    where: { id: packId, ...listedStickerPackWhere },
     select: {
       id: true,
       name: true,
@@ -759,7 +767,7 @@ export async function getStorePackDetail(packId: string, userId: string | null):
  */
 export async function getStoreCategories(): Promise<string[]> {
   const rows = await prisma.stickerPack.findMany({
-    where: { status: 'APPROVED', moderationStatus: 'NORMAL' },
+    where: listedStickerPackWhere,
     select: { category: true },
     distinct: ['category'],
   })
@@ -770,19 +778,15 @@ export async function getStoreCategories(): Promise<string[]> {
  * 添加表情包到用户表情库。已添加则幂等。
  */
 export async function addPackToLibrary(userId: string, packId: string): Promise<{ added: boolean }> {
-  const exists = await prisma.userStickerPack.findUnique({
-    where: { userId_packId: { userId, packId } },
-    select: { id: true },
+  return prisma.$transaction(async (tx) => {
+    if (!(await lockStickerPack(tx, packId))) throw new Error('PACK_NOT_LISTED')
+    const pack = await tx.stickerPack.findFirst({ where: { id: packId, ...listedStickerPackWhere }, select: { id: true } })
+    if (!pack) throw new Error('PACK_NOT_LISTED')
+    const existing = await tx.userStickerPack.findUnique({ where: { userId_packId: { userId, packId } }, select: { id: true } })
+    if (existing) return { added: false }
+    await tx.userStickerPack.create({ data: { userId, packId } })
+    return { added: true }
   })
-  if (exists) return { added: true }
-  // 校验合集存在且通过审核
-  const pack = await prisma.stickerPack.findFirst({
-    where: { id: packId, status: 'APPROVED', moderationStatus: 'NORMAL' },
-    select: { id: true },
-  })
-  if (!pack) throw new Error('表情包不存在或未上架')
-  await prisma.userStickerPack.create({ data: { userId, packId } })
-  return { added: true }
 }
 
 /**
@@ -803,7 +807,7 @@ export async function removePackFromLibrary(userId: string, packId: string): Pro
  */
 export async function getMyLibraryPacks(userId: string): Promise<StorePackItem[]> {
   const rows = await prisma.userStickerPack.findMany({
-    where: { userId, pack: { status: 'APPROVED', moderationStatus: 'NORMAL' } },
+    where: { userId, pack: ownedUsableStickerPackWhere },
     orderBy: { createdAt: 'desc' },
     select: {
       pack: {
