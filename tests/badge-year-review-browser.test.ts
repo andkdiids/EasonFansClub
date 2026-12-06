@@ -48,7 +48,7 @@ test('annual review shows identical December summary, bar and detail lists with 
           const p = await context.newPage()
           await p.goto('http://post-qa.test/')
           await p.addScriptTag({ content: bundle.js })
-          await p.evaluate((data) => (window as Window & { mountReview: (value: unknown) => void }).mountReview(data), review)
+          await p.evaluate((data) => (window as unknown as { mountReview: (value: unknown) => void }).mountReview(data), review)
           const summary = p.getByRole('button', { name: /当月获得 12 枚/ })
           await summary.waitFor()
           assert.equal(await p.locator('html').evaluate((el) => el.scrollWidth <= el.clientWidth), true, engine + ':' + width + ': no horizontal overflow')
