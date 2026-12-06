@@ -56,6 +56,7 @@ const publicPathPrefixes = [
   '/_next/',
   '/easmusic/',
   '/images/',
+  '/text-covers/v1/',
   '/fonts/',
   '/uploads/',
   '/icons/',
@@ -74,6 +75,7 @@ const guessSongMediaGatewayPaths = new Set([
 const immutablePublicPathPrefixes = [
   '/easmusic/',
   '/images/cassette/',
+  '/text-covers/v1/',
 ]
 
 type VerifiedSession = {

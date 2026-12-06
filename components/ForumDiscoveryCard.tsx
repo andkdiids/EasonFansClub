@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { LikeButton } from '@/components/PostActions'
+import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
 import { getForumDiscoveryCoverFit, type ForumDiscoveryPost } from '@/lib/forum-discovery'
 import { postDetailHref } from '@/lib/post-navigation'
 import { UserDisplayName } from '@/components/UserDisplayName'
@@ -14,6 +15,10 @@ function DiscoveryCover({ post, priority, onOpen }: Readonly<{ post: ForumDiscov
   const [fit, setFit] = useState<'cover' | 'contain'>(getForumDiscoveryCoverFit(post.cover?.width, post.cover?.height))
   const [failed, setFailed] = useState(false)
   const cover = post.cover
+
+  if (!cover && post.isArtisticTextCover) {
+    return <ArtisticTextPostCover postId={post.id} title={post.title} publishedAt={post.publishedAt} priority={priority} />
+  }
 
   if (!cover || failed) {
     return (

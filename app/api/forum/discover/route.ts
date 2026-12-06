@@ -18,6 +18,7 @@ import {
   type ForumDiscoveryMode,
 } from '@/lib/forum-discovery'
 import { prisma } from '@/lib/prisma'
+import { hasEmbeddedTextCoverMedia } from '@/lib/text-post-artistic-cover'
 import { buildPublicPostWhere as publicPostWhere } from '@/lib/post-moderation'
 import { resolveRequestAuth, sanitizeText } from '@/lib/security'
 import { publicModerationText } from '@/lib/content-moderation'
@@ -220,6 +221,9 @@ function serializePost(row: DiscoveryRow) {
       coverUrl: publicImageUrl(row.TopicActivity.coverUrl) || row.TopicActivity.coverUrl,
     } : null,
     createdAt: row.createdAt.toISOString(),
+    publishedAt: row.publishedAt?.toISOString() ?? null,
+    isArtisticTextCover: !cover && !row.TopicActivity && !row.sticker && !media.length && !contentImages.length
+      && !hasEmbeddedTextCoverMedia(row.content, row.richContent),
     updatedAt: row.updatedAt.toISOString(),
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
     topics: row.PostTopic.map(({ Topic }) => Topic),
@@ -256,6 +260,8 @@ const discoverySelect = {
   isFeatured: true,
   isRecommended: true,
   createdAt: true,
+  publishedAt: true,
+  richContent: true,
   updatedAt: true,
   expiresAt: true,
   PostTopic: { select: { Topic: { select: { id: true, name: true } } } },

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { withForumBoardDisplayName } from '@/lib/boards'
 import { safeDb } from '@/lib/db-timeout'
-import { publicContentImageMarkers } from '@/lib/content-images'
+import { publicContentImageMarkers, splitContentImages } from '@/lib/content-images'
+import { hasEmbeddedTextCoverMedia } from '@/lib/text-post-artistic-cover'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { toPublicMediaUrl } from '@/lib/media-url'
@@ -112,6 +113,7 @@ export async function GET(request: Request, context: RouteContext) {
           title: true,
           content: true,
           richContent: true,
+          stickerId: true,
           moderationStatus: true,
           publicationStatus: true,
           scheduledPublishAt: true,
@@ -139,7 +141,7 @@ export async function GET(request: Request, context: RouteContext) {
       [],
     )
     return NextResponse.json({
-      items: posts.map(({ Board, profilePinnedAt, visibility, richContent, PostMedia, _count, ...post }) => {
+      items: posts.map(({ Board, profilePinnedAt, visibility, richContent, stickerId, PostMedia, _count, ...post }) => {
         const media = (PostMedia || []).map((row) => ({
           id: row.id,
           type: row.type,
@@ -156,6 +158,8 @@ export async function GET(request: Request, context: RouteContext) {
           // 作品网格用的封面字段：没有媒体时前端渲染文字封面。
           media,
           mediaCount: _count?.PostMedia ?? media.length,
+          isArtisticTextCover: (_count?.PostMedia ?? media.length) === 0 && !stickerId
+            && splitContentImages(post.content).images.length === 0 && !hasEmbeddedTextCoverMedia(post.content, richContent),
           hasLivePhoto: media.some((row) => row.type === 'LIVE_PHOTO'),
         }
       }),
