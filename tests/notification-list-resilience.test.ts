@@ -52,6 +52,6 @@ test('notification client no longer renders a standalone degraded warning banner
   // 独立的 loadWarning 黄条 JSX 块已移除
   assert.doesNotMatch(client, /\{loadWarning \? \(/)
   // 但整页失败（failed）或「degraded 且列表为空」仍升级为错误提示
-  assert.match(client, /loadError \|\| \(loadWarning && notifications\.length === 0\)/)
+  assert.match(client, /\(loadError \|\| loadWarning\) && filteredNotifications\.length === 0/)
   assert.match(client, /通知加载失败，请重试/)
 })

@@ -2,6 +2,9 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { Prisma, type RedemptionCampaignStatus, type RedemptionCodeStatus, type RedemptionRewardType } from '@prisma/client'
 import { createAdminActionAudit } from '@/lib/admin-audit'
 import { BadgeServiceError, grantBadgeWithTransaction } from '@/lib/badge-service'
+import { grantAvatarFrameWithDb } from '@/lib/avatar-frame-service'
+import { resolveAvatarFrameExpiry } from '@/lib/avatar-frame'
+import { frameOfferIsClaimable, officialFrameOfferSchema } from '@/lib/official-frame-offer'
 import { prisma } from '@/lib/prisma'
 import { awardRegistrationFee } from '@/lib/registration-fee'
 import { buildXlsx } from '@/lib/xlsx-lite'
@@ -77,11 +80,12 @@ type CampaignInput = {
   endsAt?: unknown
   rewardType?: unknown
   badgeId?: unknown
+  avatarFrameId?: unknown
   pointsAmount?: unknown
 }
 
 const CAMPAIGN_STATUSES: RedemptionCampaignStatus[] = ['DRAFT', 'ACTIVE', 'PAUSED', 'ENDED', 'ARCHIVED']
-const REWARD_TYPES: RedemptionRewardType[] = ['BADGE', 'POINTS', 'BADGE_AND_POINTS']
+const REWARD_TYPES: RedemptionRewardType[] = ['BADGE', 'POINTS', 'BADGE_AND_POINTS', 'AVATAR_FRAME']
 
 function parseDate(value: unknown, label: string, fallback?: Date) {
   if (value === undefined) {
@@ -114,6 +118,18 @@ async function resolveBadgeSnapshot(badgeId: string) {
   return { id: badge.id, name: badge.name, iconUrl: badge.iconUrl }
 }
 
+async function resolveAvatarFrameSnapshot(id: string, db: Prisma.TransactionClient = prisma) {
+  const frame = await db.avatarFrame.findUnique({
+    where: { id },
+    select: { id: true, name: true, imageUrl: true, status: true, officialOffer: true,
+      defaultValidityType: true, defaultValidityDays: true, defaultExpiresAt: true, MarketProduct: { select: { id: true } } },
+  })
+  const offer = officialFrameOfferSchema.safeParse(frame?.officialOffer)
+  if (!frame || frame.status !== 'ACTIVE' || frame.MarketProduct || !offer.success ||
+      !offer.data.enabled || offer.data.mode !== 'REDEMPTION_CODE') return null
+  return { frame, offer: offer.data }
+}
+
 type ResolvedCampaignInput = {
   name: string
   description: string | null
@@ -121,6 +137,7 @@ type ResolvedCampaignInput = {
   startsAt: Date
   endsAt: Date
   rewardType: RedemptionRewardType
+  avatarFrameId: string | null
   badgeId: string | null
   badgeName: string | null
   badgeIconUrl: string | null
@@ -134,6 +151,7 @@ async function resolveCampaignInput(input: CampaignInput, base?: {
   startsAt: Date
   endsAt: Date
   rewardType: RedemptionRewardType
+  avatarFrameId: string | null
   badgeId: string | null
   badgeName: string | null
   badgeIconUrl: string | null
@@ -167,15 +185,16 @@ async function resolveCampaignInput(input: CampaignInput, base?: {
   if (!Number.isSafeInteger(rawPoints) || rawPoints < 0 || rawPoints > 1_000_000) {
     throw new RedemptionCenterError('INVALID_INPUT', '挂号费金额无效')
   }
-  const pointsAmount = rewardType === 'BADGE' ? 0 : rawPoints
-  if (rewardType !== 'BADGE' && pointsAmount <= 0) {
+  const hasPoints = rewardType === 'POINTS' || rewardType === 'BADGE_AND_POINTS'
+  const pointsAmount = hasPoints ? rawPoints : 0
+  if (hasPoints && pointsAmount <= 0) {
     throw new RedemptionCenterError('INVALID_INPUT', '挂号费金额必须大于 0')
   }
 
   let badgeId: string | null = null
   let badgeName: string | null = null
   let badgeIconUrl: string | null = null
-  if (rewardType !== 'POINTS') {
+  if (rewardType === 'BADGE' || rewardType === 'BADGE_AND_POINTS') {
     const rawBadgeId = input.badgeId === undefined ? base?.badgeId : input.badgeId
     if (typeof rawBadgeId !== 'string' || !rawBadgeId.trim()) {
       throw new RedemptionCenterError('INVALID_INPUT', '请选择要发放的勋章')
@@ -186,7 +205,16 @@ async function resolveCampaignInput(input: CampaignInput, base?: {
     badgeIconUrl = badge.iconUrl
   }
 
-  return { name, description, status, startsAt, endsAt, rewardType, badgeId, badgeName, badgeIconUrl, pointsAmount }
+  let avatarFrameId: string | null = null
+  if (rewardType === 'AVATAR_FRAME') {
+    const raw = input.avatarFrameId === undefined ? base?.avatarFrameId : input.avatarFrameId
+    const id = typeof raw === 'string' ? raw.trim() : ''
+    if (!id || id.length > 191 || !(await resolveAvatarFrameSnapshot(id))) {
+      throw new RedemptionCenterError('INVALID_INPUT', '请选择已启用兑换码发放的官方头像框')
+    }
+    avatarFrameId = id
+  }
+  return { name, description, status, startsAt, endsAt, rewardType, avatarFrameId, badgeId, badgeName, badgeIconUrl, pointsAmount }
 }
 
 export async function createRedemptionCampaign(operatorId: string, input: CampaignInput) {
@@ -205,6 +233,7 @@ export async function createRedemptionCampaign(operatorId: string, input: Campai
       metadata: {
         rewardType: resolved.rewardType,
         badgeId: resolved.badgeId,
+        avatarFrameId: resolved.avatarFrameId,
         pointsAmount: resolved.pointsAmount,
         status: resolved.status,
         startsAt: resolved.startsAt.toISOString(),
@@ -232,6 +261,7 @@ export async function updateRedemptionCampaign(operatorId: string, campaignId: s
         status: resolved.status,
         rewardType: resolved.rewardType,
         badgeId: resolved.badgeId,
+        avatarFrameId: resolved.avatarFrameId,
         pointsAmount: resolved.pointsAmount,
         startsAt: resolved.startsAt.toISOString(),
         endsAt: resolved.endsAt.toISOString(),
@@ -346,6 +376,16 @@ export async function generateRedemptionCodes(
     badgeName: campaign.badgeName,
     badgeIconUrl: campaign.badgeIconUrl,
     pointsAmount: campaign.pointsAmount,
+  }
+  if (campaign.rewardType === 'AVATAR_FRAME') {
+    const result = campaign.avatarFrameId ? await resolveAvatarFrameSnapshot(campaign.avatarFrameId) : null
+    if (!result) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '官方头像框暂不可领取')
+    const { frame } = result
+    snapshot.avatarFrame = { id: frame.id, name: frame.name, imageUrl: frame.imageUrl,
+      validity: frame.defaultValidityType, days: frame.defaultValidityDays, endsAt: frame.defaultExpiresAt?.toISOString() ?? null }
+    if (!parseRewardSnapshot(snapshot as Prisma.InputJsonValue as Prisma.JsonValue)) {
+      throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '头像框有效期配置无效')
+    }
   }
   const cleanRemark = typeof remark === 'string' && remark.trim() ? remark.trim().slice(0, 500) : null
 
@@ -547,13 +587,30 @@ export async function redeemCode(userId: string, rawCode: string) {
 
         const snapshot = parseRewardSnapshot(record.rewardSnapshot)
         if (!snapshot) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
-        if (snapshot.type !== 'POINTS') {
+        if (snapshot.type === 'BADGE' || snapshot.type === 'BADGE_AND_POINTS') {
           if (!snapshot.badgeId) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
           const badge = await tx.badge.findFirst({
             where: { id: snapshot.badgeId, isActive: true, isEnabled: true },
             select: { id: true },
           })
           if (!badge) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
+        }
+
+        const avatarFrame = snapshot.avatarFrame
+        if (avatarFrame) {
+          await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`
+          const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
+          await tx.$queryRaw`SELECT id FROM AvatarFrame WHERE id = ${avatarFrame.id} FOR UPDATE`
+          const configured = await resolveAvatarFrameSnapshot(avatarFrame.id, tx)
+          const expiresAt = resolveAvatarFrameExpiry({
+            validityType: avatarFrame.validity, validityDays: avatarFrame.days,
+            expiresAt: avatarFrame.endsAt ? new Date(avatarFrame.endsAt) : null, from: now,
+          })
+          if (!user || user.isDeleted || user.status !== 'ACTIVE' || !configured ||
+              !frameOfferIsClaimable(configured.offer, now) ||
+              (avatarFrame.validity !== 'PERMANENT' && (!expiresAt || expiresAt <= now))) {
+            throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '官方头像框暂不可领取')
+          }
         }
 
         const claimed = await tx.redemptionCode.updateMany({
@@ -574,6 +631,25 @@ export async function redeemCode(userId: string, rawCode: string) {
             attempts: 1,
           },
         })
+
+        let frameAlreadyOwned = false
+        if (avatarFrame) {
+          const held = await tx.userAvatarFrame.findFirst({
+            where: { userId, avatarFrameId: avatarFrame.id, status: 'ACTIVE', OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+            select: { id: true },
+          })
+          if (held) frameAlreadyOwned = true
+          else {
+            const grant = await grantAvatarFrameWithDb(tx, {
+              userId, avatarFrameId: avatarFrame.id, sourceType: 'REDEMPTION_CODE', sourceId: redemption.id,
+              idempotencyScope: 'official-avatar-frame:v1',
+              validityType: avatarFrame.validity, validityDays: avatarFrame.days,
+              expiresAt: avatarFrame.endsAt ? new Date(avatarFrame.endsAt) : null, grantedAt: now,
+            })
+            if (!grant.created) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '该头像框不能再次领取')
+            await tx.userAvatarFrame.update({ where: { id: grant.recordId }, data: { notifiedAt: now } })
+          }
+        }
 
         let badgeGranted = false
         let badgeAlreadyOwned = false
@@ -645,9 +721,11 @@ export async function redeemCode(userId: string, rawCode: string) {
           newBadgeNames,
           alreadyOwnedBadgeNames,
           pointsAmount: pointsAwarded,
+          avatarFrame: avatarFrame ? { name: avatarFrame.name, alreadyOwned: frameAlreadyOwned } : undefined,
         })
 
         const messages: string[] = []
+        if (avatarFrame) messages.push(frameAlreadyOwned ? '你已拥有头像框「' + avatarFrame.name + '」，未重复发放' : '已发放头像框「' + avatarFrame.name + '」')
         if (badgeGranted) {
           messages.push(badgeAlreadyOwned
             ? `你已拥有勋章「${snapshot.badgeName || ''}」，未重复发放`

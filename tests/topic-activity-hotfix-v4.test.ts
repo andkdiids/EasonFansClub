@@ -396,6 +396,19 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(newBlocks.get('UserPrivacySetting')?.includes(socialPrivacyField), 'social privacy field present')
   comparableBlocks.set('UserPrivacySetting', comparableBlocks.get('UserPrivacySetting')!.filter((field) =>
     field !== socialPrivacyField))
+  // Official avatar frame codes extend only the campaign reference and append one reward enum value.
+  const previousRedemption = blocks(execFileSync('git', ['show', 'b85b90eced1e3685f03646d04c7e5286ef1721f2:prisma/schema.prisma'], gitOptions))
+  const campaignFields = newBlocks.get('RedemptionCampaign')!
+  const frameReference = 'avatarFrameId String? @db.VarChar(191)'
+  assert.equal(campaignFields.filter((field) => field === frameReference).length, 1)
+  assert.deepEqual(campaignFields.filter((field) => field !== frameReference), previousRedemption.get('RedemptionCampaign'))
+  assert.deepEqual(newBlocks.get('RedemptionRewardType'), [...previousRedemption.get('RedemptionRewardType')!, 'AVATAR_FRAME'])
+  assert.deepEqual(newBlocks.get('RedemptionCode'), previousRedemption.get('RedemptionCode'))
+  assert.deepEqual(newBlocks.get('RedemptionRecord'), previousRedemption.get('RedemptionRecord'))
+  assert.equal(read('prisma/migrations/20261206134000_add_official_avatar_frame_offer/migration.sql').trim(),
+    'ALTER TABLE `AvatarFrame` ADD COLUMN `officialOffer` JSON NULL;')
+  assert.equal(read('prisma/migrations/20261206153500_redemption_avatar_frame_reward/migration.sql').trim(),
+    "ALTER TABLE `RedemptionCampaign`\n  MODIFY COLUMN `rewardType` ENUM('BADGE', 'POINTS', 'BADGE_AND_POINTS', 'AVATAR_FRAME') NOT NULL,\n  ADD COLUMN `avatarFrameId` VARCHAR(191) NULL;")
   // ECFC_REDEMPTION_CENTER_V1 additive footprint: three new tables plus four
   // enums. No existing table or column is altered.
   for (const name of [
@@ -481,6 +494,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
       "sortOrder Int @default(0)",
       "defaultValidityType AvatarFrameValidityType @default(PERMANENT)",
       "defaultValidityDays Int?",
+      "officialOffer Json?",
       "defaultExpiresAt DateTime?",
       "createdAt DateTime @default(now())",
       "updatedAt DateTime @updatedAt",

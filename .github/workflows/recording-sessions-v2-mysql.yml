@@ -256,6 +256,13 @@ jobs:
             cp prisma/migrations/20261201210000_friend_relation_v3/migration.sql "$qa_dir/migrations/20261201210000_friend_relation_v3/migration.sql"
           fi
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward; do
+            path="prisma/migrations/$entry/migration.sql"
+            if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
+              mkdir -p "$qa_dir/migrations/$entry"
+              cp "$path" "$qa_dir/migrations/$entry/migration.sql"
+            fi
+          done
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           # AVATAR_FRAME_SYSTEM_V1 adds User.equippedAvatarFrameId; the isolated
@@ -372,6 +379,13 @@ jobs:
             mkdir -p "$qa_dir/migrations/$privacy_dir"
             cp "$privacy_migration" "$qa_dir/migrations/$privacy_dir/migration.sql"
           fi
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward; do
+            path="prisma/migrations/$entry/migration.sql"
+            if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
+              mkdir -p "$qa_dir/migrations/$entry"
+              cp "$path" "$qa_dir/migrations/$entry/migration.sql"
+            fi
+          done
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"

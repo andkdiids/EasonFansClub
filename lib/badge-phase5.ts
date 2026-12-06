@@ -1,3 +1,4 @@
+import { badgeReviewMonth, summarizeBadgeReviewMonths } from './badge-review-months'
 import { Prisma } from '@prisma/client'
 import { calculateBadgeRuleProgress, badgeAvailabilityWhere, canExposeLiveBadgeProgress, getBadgeAvailability, getBadgeOwnershipStats, getUserBadgeRuleProgress } from '@/lib/badge-phase2'
 import { getUserBadgeMetric } from '@/lib/badge-metrics'
@@ -240,7 +241,7 @@ function yearBounds(year: number) {
   }
 }
 
-export async function getBadgeYearReview(userId: string, year: number) {
+export async function getBadgeYearReview(userId: string, year: number, includeCollections = false) {
   const now = new Date()
   const currentYear = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(now))
   if (!Number.isInteger(year) || year < 2000 || year > currentYear) return null
@@ -248,7 +249,7 @@ export async function getBadgeYearReview(userId: string, year: number) {
   const records = await prisma.userBadge.findMany({
     where: { userId, ...activeUserBadgeWhere(now), obtainedAt: { gte: start, lt: end } },
     orderBy: [{ obtainedAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, obtainedAt: true, Badge: { select: { id: true, name: true, iconUrl: true, rarity: true, effectType: true, availableFrom: true, availableUntil: true } } },
+    select: { id: true, obtainedAt: true, Badge: { select: { id: true, name: true, iconUrl: true, rarity: true, effectType: true, availableFrom: true, availableUntil: true, Series: { select: { name: true } } } } },
   })
   const stats = await getBadgeOwnershipStats(records.map((record) => record.Badge.id))
   const [requiredBadges, ownedRequired] = await Promise.all([
@@ -256,7 +257,7 @@ export async function getBadgeYearReview(userId: string, year: number) {
       where: { seriesId: { not: null }, countsTowardSeriesCompletion: true, isEnabled: true, isActive: true, visibility: { not: 'SECRET' } },
       select: { id: true, seriesId: true },
     }),
-    prisma.userBadge.findMany({ where: { userId, ...activeUserBadgeWhere(), Badge: { seriesId: { not: null }, countsTowardSeriesCompletion: true, isEnabled: true, isActive: true, visibility: { not: 'SECRET' } } }, select: { badgeId: true } }),
+    prisma.userBadge.findMany({ where: { userId, ...activeUserBadgeWhere(now), Badge: { seriesId: { not: null }, countsTowardSeriesCompletion: true, isEnabled: true, isActive: true, visibility: { not: 'SECRET' } } }, select: { badgeId: true } }),
   ])
   const ownedRequiredIds = new Set(ownedRequired.map((item) => item.badgeId))
   const requiredBySeries = new Map<string, string[]>()
@@ -265,14 +266,9 @@ export async function getBadgeYearReview(userId: string, year: number) {
     const ids = requiredBySeries.get(badge.seriesId) || []
     ids.push(badge.id); requiredBySeries.set(badge.seriesId, ids)
   }
-  const currentCompletedSeries = [...requiredBySeries.values()].filter((ids) => ids.length > 0 && ids.every((id) => ownedRequiredIds.has(id))).length
   const rarest = [...records].sort((left, right) => (stats.get(left.Badge.id)?.rate || 0) - (stats.get(right.Badge.id)?.rate || 0)
     || right.obtainedAt.getTime() - left.obtainedAt.getTime())[0]
-  const months = Array.from({ length: 12 }, (_, index) => ({ month: index + 1, count: 0 }))
-  for (const record of records) {
-    const month = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', month: 'numeric' }).format(record.obtainedAt))
-    months[month - 1].count += 1
-  }
+  const { months, calendarMonth, mostActiveMonth } = summarizeBadgeReviewMonths(records.map((record) => record.obtainedAt), now)
   const availableYears = await prisma.$queryRaw<Array<{ year: number }>>(Prisma.sql`
     SELECT DISTINCT YEAR(CONVERT_TZ(obtainedAt, '+00:00', '+08:00')) AS year
     FROM UserBadge
@@ -281,14 +277,49 @@ export async function getBadgeYearReview(userId: string, year: number) {
       AND (expiresAt IS NULL OR expiresAt > ${now})
     ORDER BY year DESC
   `)
+
+  const limited = (badge: { availableFrom: Date | null; availableUntil: Date | null; rarity: string }) =>
+    Boolean(badge.availableFrom || badge.availableUntil || badge.rarity === 'LIMITED')
+  const completedSeriesIds = [...requiredBySeries.entries()].filter(([, ids]) => ids.length > 0 && ids.every((id) => ownedRequiredIds.has(id))).map(([id]) => id)
+  const currentCompletedSeries = completedSeriesIds.length
+  const seriesRows = includeCollections && completedSeriesIds.length ? await prisma.badgeSeries.findMany({
+    where: { id: { in: completedSeriesIds } },
+    orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    select: { id: true, name: true, Badges: {
+      where: { isEnabled: true, isActive: true, OR: [{ visibility: 'PUBLIC' }, { visibility: 'HIDDEN', UserBadge: { some: { userId, ...activeUserBadgeWhere(now) } } }] },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      select: { id: true, name: true, iconUrl: true, rarity: true, effectType: true, availableFrom: true, availableUntil: true, countsTowardSeriesCompletion: true,
+        UserBadge: { where: { userId, ...activeUserBadgeWhere(now) }, orderBy: [{ obtainedAt: 'desc' }, { id: 'desc' }], take: 1, select: { obtainedAt: true } },
+      },
+    } },
+  }) : []
+  const present = (badge: { id: string; name: string; iconUrl: string | null; effectType: import('./badge-types').BadgeEffectType; availableFrom: Date | null; availableUntil: Date | null; rarity: string }, obtainedAt: Date | null, seriesName: string | null, ownershipRate?: string) => ({
+    id: badge.id, name: badge.name, imageUrl: toPublicMediaUrl(badge.iconUrl), effectType: badge.effectType,
+    obtainedAt: obtainedAt?.toISOString() ?? null, seriesName, limited: limited(badge), ownershipRate: ownershipRate ?? null,
+  })
+  const collections = includeCollections ? {
+    records: records.map((record) => ({
+      ...present(record.Badge, record.obtainedAt, record.Badge.Series?.name ?? null, stats.get(record.Badge.id)?.display),
+      recordId: record.id, month: badgeReviewMonth(record.obtainedAt),
+    })),
+    series: seriesRows.map((series) => {
+      const completionDates = series.Badges.filter((badge) => badge.countsTowardSeriesCompletion)
+        .map((badge) => badge.UserBadge[0]?.obtainedAt?.toISOString()).filter((value): value is string => Boolean(value))
+      return { id: series.id, name: series.name, completedAt: completionDates.sort().at(-1) ?? null,
+        badges: series.Badges.map((badge) => present(badge, badge.UserBadge[0]?.obtainedAt ?? null, series.name, stats.get(badge.id)?.display)),
+      }
+    }),
+    rarestRecordId: rarest?.id ?? null,
+  } : undefined
+
   return {
-    year, total: records.length, months,
+    year, total: records.length, months, calendarMonth,
     first: records[0] ? { name: records[0].Badge.name, obtainedAt: records[0].obtainedAt.toISOString() } : null,
     latest: records.at(-1) ? { name: records.at(-1)!.Badge.name, obtainedAt: records.at(-1)!.obtainedAt.toISOString() } : null,
     rarest: rarest ? { id: rarest.Badge.id, name: rarest.Badge.name, imageUrl: toPublicMediaUrl(rarest.Badge.iconUrl), effectType: rarest.Badge.effectType, ownershipRate: stats.get(rarest.Badge.id)?.display || '0%' } : null,
-    limitedCount: records.filter((record) => record.Badge.availableFrom || record.Badge.availableUntil || record.Badge.rarity === 'LIMITED').length,
-    currentCompletedSeries,
-    mostActiveMonth: [...months].sort((a, b) => b.count - a.count || a.month - b.month)[0] || null,
+    limitedCount: records.filter((record) => limited(record.Badge)).length,
+    currentCompletedSeries, collections,
+    mostActiveMonth,
     availableYears: availableYears.map((item) => Number(item.year)).filter(Number.isFinite),
   }
 }

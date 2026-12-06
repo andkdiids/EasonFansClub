@@ -380,3 +380,41 @@ test('V1.2 并发删除与生成：归档不删除兑换码，归档后生成被
     /已归档活动不能继续生成兑换码/,
   )
 })
+
+test('official frame code uses frozen validity and grants once under concurrent redemption', { skip }, async () => {
+  const recipient = await createUser('qa-official-frame-code')
+  const frame = await prisma.avatarFrame.create({ data: {
+    name: 'QA official code ' + suffix(), imageUrl: '/qa-avatar-frame.png',
+    defaultValidityType: 'DAYS', defaultValidityDays: 7,
+    officialOffer: { rotation: 'ALL', mode: 'REDEMPTION_CODE', visible: false, enabled: true, eligibility: {}, claims: {}, conditions: [] },
+  } })
+  try {
+    const campaign = await service.createRedemptionCampaign(qaOpsAdminId, {
+      name: 'QA official frame rewards', status: 'ACTIVE',
+      startsAt: new Date(Date.now() - 60000), endsAt: new Date(Date.now() + 600000),
+      rewardType: 'AVATAR_FRAME', avatarFrameId: frame.id,
+    })
+    createdCampaignIds.push(campaign.id)
+    await service.generateRedemptionCodes(qaOpsAdminId, campaign.id, 2)
+    const codes = await prisma.redemptionCode.findMany({ where: { campaignId: campaign.id }, orderBy: { id: 'asc' } })
+    assert.equal(codes.length, 2)
+    await prisma.avatarFrame.update({ where: { id: frame.id }, data: { defaultValidityDays: 30 } })
+    const outcomes = await Promise.allSettled(Array.from({ length: 5 }, () => service.redeemCode(recipient.id, codes[0].code)))
+    assert.equal(outcomes.filter(outcome => outcome.status === 'fulfilled').length, 1)
+    const holdings = await prisma.userAvatarFrame.findMany({ where: { userId: recipient.id, avatarFrameId: frame.id } })
+    assert.equal(holdings.length, 1)
+    assert.equal(holdings[0].sourceType, 'REDEMPTION_CODE')
+    assert.equal(holdings[0].expiresAt?.getTime(), holdings[0].grantedAt.getTime() + 7 * 86400000)
+    const record = await prisma.redemptionRecord.findFirstOrThrow({ where: { campaignId: campaign.id, userId: recipient.id } })
+    assert.equal(record.pointsAmount, 0)
+    assert.equal(await prisma.notification.count({ where: { recipientId: recipient.id, key: 'redemption-success:' + record.id } }), 1)
+
+    const other = await createUser('qa-inactive-frame-code')
+    await prisma.avatarFrame.update({ where: { id: frame.id }, data: { status: 'DISABLED' } })
+    await assert.rejects(service.redeemCode(other.id, codes[1].code), { code: 'PRIZE_UNAVAILABLE' })
+    assert.equal((await prisma.redemptionCode.findUniqueOrThrow({ where: { id: codes[1].id } })).status, 'UNUSED')
+  } finally {
+    await prisma.userAvatarFrame.deleteMany({ where: { avatarFrameId: frame.id } })
+    await prisma.avatarFrame.delete({ where: { id: frame.id } })
+  }
+})
