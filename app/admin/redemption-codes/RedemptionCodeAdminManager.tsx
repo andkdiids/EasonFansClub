@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 type CampaignStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'ENDED' | 'ARCHIVED'
 type ViewMode = 'create' | 'edit'
@@ -121,7 +121,16 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [includeArchived, setIncludeArchived] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [detail, setDetail] = useState<Campaign | null>(null)
+  const selectedIdRef = useRef<string | null>(null)
+  const detailRequest = useRef(0)
+  const selectCampaign = useCallback((id: string | null) => {
+    if (selectedIdRef.current === id) return
+    selectedIdRef.current = id
+    detailRequest.current += 1
+    setSelectedId(id)
+  }, [])
+  const [loadedDetail, setDetail] = useState<Campaign | null>(null)
+  const detail = loadedDetail?.id === selectedId ? loadedDetail : null
   const [deleteTarget, setDeleteTarget] = useState<Campaign | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [badges, setBadges] = useState<BadgeOption[]>([])
@@ -161,10 +170,9 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
     }
     const list = data?.campaigns || []
     setCampaigns(list)
-    if (preferredId === undefined) setSelectedId(list[0]?.id ?? null)
-    else if (preferredId !== null) setSelectedId(preferredId)
+    if (preferredId === undefined) selectCampaign(list[0]?.id ?? null)
     return list
-  }, [])
+  }, [selectCampaign])
 
   useEffect(() => {
     void (async () => {
@@ -180,9 +188,12 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
   }, [loadCampaigns])
 
   const loadDetail = useCallback(async (campaignId: string) => {
+    if (selectedIdRef.current !== campaignId) return
+    const sequence = ++detailRequest.current
     const response = await fetch(`/api/admin/redemption-codes/${campaignId}`, { cache: 'no-store' })
     const data = await response.json().catch(() => null) as { campaign?: Campaign; message?: string } | null
-    if (!response.ok || !data?.campaign) {
+    if (sequence !== detailRequest.current || selectedIdRef.current !== campaignId) return
+    if (!response.ok || data?.campaign?.id !== campaignId) {
       setError(data?.message || '活动详情加载失败')
       return
     }
@@ -238,7 +249,7 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
   function startCreate() {
     if (saving || deleting) return
     setCreating(true)
-    setSelectedId(null)
+    selectCampaign(null)
     setDetail(null)
     setDraft(emptyDraft())
     setNotice('')
@@ -277,7 +288,7 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
         : `活动已归档：保留 ${result.codes} 个兑换码、${result.records} 条兑换记录及全部奖品与账务历史`)
       // 清除选中并刷新列表，自动选中其他有效活动；归档后不再展示旧活动
       setCreating(false)
-      setSelectedId(null)
+      selectCampaign(null)
       setDetail(null)
       setDraft(emptyDraft())
       setCodeData(null)
@@ -321,7 +332,9 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
       }
       setNotice(creating ? '活动已创建' : '活动已保存')
       setCreating(false)
-      setSelectedId(data.campaign.id)
+      selectCampaign(data.campaign.id)
+      setDetail(data.campaign)
+      setDraft(draftFromCampaign(data.campaign))
       await loadCampaigns(data.campaign.id)
       await loadDetail(data.campaign.id)
     } finally {
@@ -351,7 +364,7 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
   }
 
   async function generate() {
-    if (!detail || generating) return
+    if (!detail || detail.id !== selectedIdRef.current || generating || saving || deleting) return
     const count = Number(quantity)
     if (!Number.isSafeInteger(count) || count < 1 || count > 1000) { setError('生成数量需在 1 到 1000 之间'); return }
     setGenerating(true)
@@ -365,6 +378,7 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
       })
       const data = await response.json().catch(() => null) as { batchId?: string; quantity?: number; message?: string } | null
       if (!response.ok || !data?.batchId) { setError(data?.message || '生成失败'); return }
+      if (selectedIdRef.current !== detail.id) return
       setLastBatch({ batchId: data.batchId, quantity: data.quantity || count })
       setNotice(`已生成 ${data.quantity || count} 个兑换码`)
       setRemark('')
@@ -392,7 +406,7 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
               const next = event.target.checked
               setIncludeArchived(next)
               setCreating(false)
-              setSelectedId(null)
+              selectCampaign(null)
               setDetail(null)
               void loadCampaigns(undefined, next)
             }}
@@ -404,7 +418,8 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
             <li key={campaign.id}>
               <button
                 type="button"
-                onClick={() => { setCreating(false); setSelectedId(campaign.id); setNotice(''); setError('') }}
+                disabled={saving || generating || deleting}
+                onClick={() => { setCreating(false); selectCampaign(campaign.id); setNotice(''); setError('') }}
                 className={`w-full border px-3 py-2 text-left ${selectedId === campaign.id ? 'border-brand-950 bg-brand-50' : 'border-slate-200 bg-white'}`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -516,7 +531,7 @@ export function RedemptionCodeAdminManager({ frames }: { frames: { id: string; n
                   <label className="grid gap-1 text-xs font-black text-slate-600">备注（写入导出表）
                     <input value={remark} onChange={(event) => setRemark(event.target.value)} maxLength={500} className="min-h-10 border border-slate-300 px-3 text-sm font-bold text-slate-900" />
                   </label>
-                  <button type="button" onClick={() => { void generate() }} disabled={generating} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{generating ? '生成中…' : '生成兑换码'}</button>
+                  <button type="button" onClick={() => { void generate() }} disabled={generating || saving || deleting} className="min-h-10 bg-brand-950 px-4 text-sm font-black text-white disabled:opacity-50">{generating ? '生成中…' : '生成兑换码'}</button>
                 </div>
                 {lastBatch ? <p className="mt-2 text-xs font-bold text-slate-500">最近批次：{lastBatch.batchId}（{lastBatch.quantity} 个）</p> : null}
               </div>
