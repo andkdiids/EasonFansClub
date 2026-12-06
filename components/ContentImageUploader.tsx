@@ -1095,7 +1095,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                   className="absolute bottom-1 right-1 z-[1] flex h-10 w-10 items-center justify-center rounded-full bg-slate-950/75 font-bold text-white [touch-action:none]"
                 >⠿</button>
               ) : null}
-              <span className="pointer-events-none absolute inset-x-1 bottom-1 rounded bg-emerald-700/85 px-1 py-0.5 text-center text-[11px] font-black text-white" role="status">上传成功</span>
+              {!composerGallery ? (<span className="pointer-events-none absolute inset-x-1 bottom-1 rounded bg-emerald-700/85 px-1 py-0.5 text-center text-[11px] font-black text-white" role="status">上传成功</span>) : null}
               {isLivePhotoMarker(url) ? (
                 <button
                   type="button"
