@@ -1,9 +1,11 @@
 'use client'
 
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type SetStateAction } from 'react'
+import { AdminAvatarFrameCanvas } from './AdminAvatarFrameCanvas'
+import { OfficialFrameOfferEditor } from './OfficialFrameOfferEditor'
+import { ADMIN_FRAME_SCALE, adminFrameOffsetLimit, readAdminFrameGeometry, writeAdminFrameGeometry, type AdminFrameGeometry } from '@/lib/avatar-frame-admin-geometry'
 import { AvatarFramePreview } from '@/components/avatar/AvatarFramePreview'
 import {
-  AVATAR_FRAME_LIMITS,
   AVATAR_FRAME_MAX_FILE_SIZE,
   AVATAR_FRAME_RECOMMENDED_SIZE,
   type AvatarFramePlacement,
@@ -56,6 +58,11 @@ type FormState = {
   defaultExpiresAt: string
 }
 
+type EditorDraft = { form: FormState | null; undo: AvatarFramePlacement[]; redo: AvatarFramePlacement[] }
+function geometrySnapshot({ avatarScale, avatarOffsetX, avatarOffsetY, frameScale }: FormState): AvatarFramePlacement {
+  return { avatarScale, avatarOffsetX, avatarOffsetY, frameScale }
+}
+
 const EMPTY_FORM: FormState = {
   id: null,
   name: '',
@@ -105,7 +112,14 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
   avatarFallback: string
 }) {
   const [frames, setFrames] = useState(initialFrames)
-  const [form, setForm] = useState<FormState | null>(null)
+  const [offerFrame, setOfferFrame] = useState<{ frameId: string; name: string } | null>(null)
+  const [editor, setEditor] = useState<EditorDraft>({ form: null, undo: [], redo: [] })
+  const { form } = editor
+  const activeRequest = useRef(false)
+  const rangeGesture = useRef<'first' | 'continuing' | null>(null)
+  const setForm = useCallback((next: SetStateAction<FormState | null>) => {
+    setEditor(current => ({ ...current, form: typeof next === 'function' ? next(current.form) : next }))
+  }, [])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -113,12 +127,38 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
   const [grantUid, setGrantUid] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const previewPlacement = useMemo<AvatarFramePlacement>(() => ({
-    avatarScale: form?.avatarScale ?? 1,
-    avatarOffsetX: form?.avatarOffsetX ?? 0,
-    avatarOffsetY: form?.avatarOffsetY ?? 0,
-    frameScale: form?.frameScale ?? 1,
-  }), [form])
+  function openEditor(next: FormState | null) {
+    if (activeRequest.current) return
+    rangeGesture.current = null
+    setEditor({ form: next, undo: [], redo: [] })
+    setError('')
+  }
+
+  const geometry = form ? readAdminFrameGeometry(form) : { scale: 1, x: 0, y: 0 }
+  const setGeometry = useCallback((change: Partial<AdminFrameGeometry>, record = true) => {
+    setEditor(current => {
+      if (!current.form) return current
+      const before = geometrySnapshot(current.form)
+      const after = writeAdminFrameGeometry({ ...readAdminFrameGeometry(current.form), ...change }, current.form)
+      if (Object.keys(before).every(key => before[key as keyof AvatarFramePlacement] === after[key as keyof AvatarFramePlacement])) return current
+      return { form: { ...current.form, ...after }, undo: record ? [...current.undo.slice(-39), before] : current.undo, redo: [] }
+    })
+  }, [])
+  const navigateGeometry = useCallback((direction: 'undo' | 'redo') => {
+    setEditor(current => {
+      const history = current[direction]
+      const next = history.at(-1)
+      if (!current.form || !next) return current
+      const other = direction === 'undo' ? 'redo' : 'undo'
+      return {
+        ...current,
+        form: { ...current.form, ...next },
+        [direction]: history.slice(0, -1),
+        [other]: [...current[other].slice(-39), geometrySnapshot(current.form)],
+      }
+    })
+  }, [])
+  const offsetLimit = adminFrameOffsetLimit(geometry.scale)
 
   async function reload() {
     const response = await fetch('/api/admin/avatar-frames', { cache: 'no-store' })
@@ -128,12 +168,13 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
   }
 
   async function upload(file: File) {
-    if (!form) return
+    if (!form || activeRequest.current) return
     setError('')
     if (file.size > AVATAR_FRAME_MAX_FILE_SIZE) {
       setError(`头像框不能超过 ${Math.round(AVATAR_FRAME_MAX_FILE_SIZE / 1024 / 1024)}MB`)
       return
     }
+    activeRequest.current = true
     setBusy(true)
     try {
       const body = new FormData()
@@ -141,29 +182,31 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
       const response = await fetch('/api/admin/avatar-frames/upload', { method: 'POST', body })
       const payload = await response.json().catch(() => null) as { imageUrl?: string; storageKey?: string; message?: string } | null
       if (!response.ok || !payload?.imageUrl) throw new Error(payload?.message || '上传失败')
-      setForm({ ...form, imageUrl: payload.imageUrl, storageKey: payload.storageKey || '' })
+      const imageUrl = payload.imageUrl
+      setForm(current => current ? { ...current, imageUrl, storageKey: payload.storageKey || '' } : current)
       setMessage('头像框已上传，请检查透明区域与头像位置是否对齐')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '上传失败')
     } finally {
+      activeRequest.current = false
       setBusy(false)
     }
   }
 
   async function save() {
-    if (!form) return
+    if (!form || activeRequest.current) return
+    activeRequest.current = true
     setBusy(true)
     setError('')
     try {
+      const original = form.id ? frames.find(frame => frame.id === form.id) : undefined
       const payload = {
         name: form.name,
         description: form.description,
-        imageUrl: form.imageUrl,
-        storageKey: form.storageKey,
-        avatarScale: form.avatarScale,
-        avatarOffsetX: form.avatarOffsetX,
-        avatarOffsetY: form.avatarOffsetY,
-        frameScale: form.frameScale,
+        ...((!original || original.imageUrl !== form.imageUrl || (original.storageKey || '') !== form.storageKey)
+          ? { imageUrl: form.imageUrl, storageKey: form.storageKey } : {}),
+        ...((!original || Object.entries(geometrySnapshot(form)).some(([key, value]) => original[key as keyof AvatarFramePlacement] !== value))
+          ? geometrySnapshot(form) : {}),
         status: form.status,
         sortOrder: form.sortOrder,
         defaultValidityType: form.defaultValidityType,
@@ -183,6 +226,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存失败')
     } finally {
+      activeRequest.current = false
       setBusy(false)
     }
   }
@@ -264,7 +308,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
             上传透明 PNG（推荐 {AVATAR_FRAME_RECOMMENDED_SIZE}×{AVATAR_FRAME_RECOMMENDED_SIZE}），设置头像缩放与偏移后保存。删除仍被持有或活动引用的素材会被拒绝。
           </p>
         </div>
-        <button type="button" onClick={() => { setForm({ ...EMPTY_FORM }); setError('') }} className="rounded-xl bg-brand-950 px-4 py-2 text-sm font-black text-white dark:bg-sky-400 dark:text-slate-900">
+        <button type="button" onClick={() => openEditor({ ...EMPTY_FORM })} className="rounded-xl bg-brand-950 px-4 py-2 text-sm font-black text-white dark:bg-sky-400 dark:text-slate-900">
           新建头像框
         </button>
       </header>
@@ -294,8 +338,9 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
               </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-bold">
-              <button type="button" onClick={() => { setForm(toForm(frame)); setError('') }} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">编辑 / 定位</button>
+              <button type="button" onClick={() => openEditor(toForm(frame))} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">编辑 / 定位</button>
               <button type="button" onClick={() => void toggleStatus(frame)} disabled={busy} className="rounded-lg border border-slate-200 px-2.5 py-1.5 disabled:opacity-50 dark:border-slate-700">{frame.status === 'ACTIVE' ? '停用' : '启用'}</button>
+              <button type="button" onClick={() => setOfferFrame({ frameId: frame.id, name: frame.name })} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">官方发放规则</button>
               <button type="button" onClick={() => void loadGrants(frame.id)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">发放记录</button>
               <button type="button" onClick={() => void remove(frame)} disabled={busy} className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-rose-600 disabled:opacity-50 dark:border-rose-900">删除</button>
             </div>
@@ -304,6 +349,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
         {!frames.length ? <p className="rounded-2xl bg-sky-50 p-6 text-sm font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-300">还没有头像框，先上传一个透明 PNG。</p> : null}
       </div>
 
+      {offerFrame ? <OfficialFrameOfferEditor {...offerFrame} onClose={() => setOfferFrame(null)} /> : null}
       {grants ? (
         <section className="rounded-2xl border border-sky-100 bg-white p-4 dark:border-slate-700 dark:bg-slate-900" data-avatar-frame-grants="true">
           <header className="flex flex-wrap items-center justify-between gap-2">
@@ -341,19 +387,15 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
 
       {form ? (
         <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-950/60 p-4" role="presentation">
-          <section role="dialog" aria-modal="true" aria-label="头像框配置" className="mx-auto w-full max-w-3xl rounded-2xl bg-white p-5 dark:bg-slate-900" data-avatar-frame-editor="true">
+          <section role="dialog" aria-modal="true" aria-label="头像框配置" className="mx-auto w-full max-w-6xl rounded-2xl bg-white p-4 sm:p-5 dark:bg-slate-900" data-avatar-frame-editor="true">
             <header className="flex items-center justify-between">
               <h2 className="text-base font-black">{form.id ? '编辑头像框' : '新建头像框'}</h2>
-              <button type="button" onClick={() => setForm(null)} aria-label="关闭" className="text-xl leading-none text-slate-400">×</button>
+              <button type="button" disabled={busy} onClick={() => openEditor(null)} aria-label="关闭" className="text-xl leading-none text-slate-400">×</button>
             </header>
 
-            <div className="mt-4 grid gap-4 md:grid-cols-[220px_minmax(0,1fr)]">
+            <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(260px,1fr)_minmax(0,1.2fr)]">
               <div className="space-y-2">
-                <div className="grid h-[220px] w-[220px] place-items-center rounded-2xl bg-[repeating-conic-gradient(#eef2f7_0%_25%,#ffffff_0%_50%)] bg-[length:16px_16px]">
-                  {form.imageUrl
-                    ? <AvatarFramePreview frameImageUrl={form.imageUrl} frameName={form.name || '预览'} avatarUrl={avatarUrl} avatarFallback={avatarFallback} placement={previewPlacement} size={200} />
-                    : <p className="px-4 text-center text-xs font-bold text-slate-400">上传 PNG 后可在此检查透明区域与头像位置</p>}
-                </div>
+                <AdminAvatarFrameCanvas imageUrl={form.imageUrl} avatarUrl={avatarUrl} frameName={form.name || '预览'} placement={form} onChange={setGeometry} onHistory={navigateGeometry} />
                 <input ref={fileRef} type="file" accept="image/png" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} />
                 <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-black disabled:opacity-50 dark:border-slate-700">
                   {form.imageUrl ? '重新上传透明 PNG' : '上传透明 PNG'}
@@ -369,20 +411,43 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
                   <input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} maxLength={500} className="mt-1 min-h-10 w-full rounded-xl border border-sky-100 px-3 dark:border-slate-600 dark:bg-slate-950" />
                 </label>
 
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">头像缩放 {form.avatarScale.toFixed(2)}
-                    <input type="range" min={AVATAR_FRAME_LIMITS.avatarScale.min} max={AVATAR_FRAME_LIMITS.avatarScale.max} step={0.01} value={form.avatarScale} onChange={(event) => setForm({ ...form, avatarScale: Number(event.target.value) })} className="mt-1 w-full" data-avatar-frame-field="avatarScale" />
-                  </label>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">头像框缩放 {form.frameScale.toFixed(2)}
-                    <input type="range" min={AVATAR_FRAME_LIMITS.frameScale.min} max={AVATAR_FRAME_LIMITS.frameScale.max} step={0.01} value={form.frameScale} onChange={(event) => setForm({ ...form, frameScale: Number(event.target.value) })} className="mt-1 w-full" data-avatar-frame-field="frameScale" />
-                  </label>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">水平偏移 {form.avatarOffsetX}%
-                    <input type="range" min={AVATAR_FRAME_LIMITS.avatarOffset.min} max={AVATAR_FRAME_LIMITS.avatarOffset.max} step={1} value={form.avatarOffsetX} onChange={(event) => setForm({ ...form, avatarOffsetX: Number(event.target.value) })} className="mt-1 w-full" data-avatar-frame-field="avatarOffsetX" />
-                  </label>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">垂直偏移 {form.avatarOffsetY}%
-                    <input type="range" min={AVATAR_FRAME_LIMITS.avatarOffset.min} max={AVATAR_FRAME_LIMITS.avatarOffset.max} step={1} value={form.avatarOffsetY} onChange={(event) => setForm({ ...form, avatarOffsetY: Number(event.target.value) })} className="mt-1 w-full" data-avatar-frame-field="avatarOffsetY" />
-                  </label>
-                </div>
+                <fieldset className="grid gap-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                  <legend className="px-1 text-sm font-bold">头像框校准</legend>
+                  {([
+                    ['scale', '头像框缩放', ADMIN_FRAME_SCALE.min, ADMIN_FRAME_SCALE.max, 0.01],
+                    ['x', '水平偏移（%）', -offsetLimit, offsetLimit, 0.1],
+                    ['y', '垂直偏移（%）', -offsetLimit, offsetLimit, 0.1],
+                  ] as const).map(([key, label, min, max, step]) => (
+                    <label key={key} className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-x-3 text-xs">
+                      <span>{label}</span>
+                      <input key={geometry[key]} type="number" aria-label={label} min={min} max={max} step={step}
+                        defaultValue={Number(geometry[key].toFixed(4))}
+                        onBlur={event => {
+                          const value = event.currentTarget.valueAsNumber
+                          if (Number.isFinite(value)) setGeometry({ [key]: value })
+                          event.currentTarget.value = String(Number(geometry[key].toFixed(4)))
+                        }}
+                        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }}
+                        className="min-w-0 rounded border border-slate-200 px-2 py-1 dark:border-slate-700 dark:bg-slate-950" />
+                      <input type="range" aria-label={label + '滑块'} min={min} max={max} step={step} value={geometry[key]}
+                        onPointerDown={() => { rangeGesture.current = 'first' }}
+                        onPointerUp={() => { rangeGesture.current = null }}
+                        onPointerCancel={() => { rangeGesture.current = null }}
+                        onBlur={() => { rangeGesture.current = null }}
+                        onChange={event => {
+                          setGeometry({ [key]: event.target.valueAsNumber }, rangeGesture.current !== 'continuing')
+                          if (rangeGesture.current === 'first') rangeGesture.current = 'continuing'
+                        }} className="col-span-2 w-full" />
+                    </label>
+                  ))}
+                  <div className="flex flex-wrap gap-2 text-xs font-bold text-blue-700 dark:text-blue-300">
+                    <button type="button" disabled={!editor.undo.length} onClick={() => navigateGeometry('undo')} className="disabled:opacity-40">撤销</button>
+                    <button type="button" disabled={!editor.redo.length} onClick={() => navigateGeometry('redo')} className="disabled:opacity-40">重做</button>
+                    <button type="button" onClick={() => setGeometry({ x: 0 })}>水平居中</button>
+                    <button type="button" onClick={() => setGeometry({ y: 0 })}>垂直居中</button>
+                    <button type="button" onClick={() => setGeometry({ scale: 1, x: 0, y: 0 })}>重置位置</button>
+                  </div>
+                </fieldset>
 
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">默认有效期
@@ -414,7 +479,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
                 </div>
 
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setForm(null)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">取消</button>
+                  <button type="button" disabled={busy} onClick={() => openEditor(null)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">取消</button>
                   <button type="button" onClick={() => void save()} disabled={busy || !form.imageUrl || !form.name.trim()} data-avatar-frame-save="true" className="rounded-xl bg-brand-950 px-4 py-2 text-xs font-black text-white disabled:opacity-50 dark:bg-sky-400 dark:text-slate-900">
                     {busy ? '保存中…' : '保存头像框'}
                   </button>
