@@ -152,7 +152,8 @@ test('恢复链路契约：merge + gate + 保留服务端同步键', () => {
   assert.match(form, /const effectiveDraft = applyRestoredDraft\(serverPayload\)/)
   assert.match(form, /lastSyncedPayloadKeyRef\.current = postDraftPayloadKey\(serverPayload\)/)
   // Controls must not be actionable while the async restore is in flight.
-  assert.match(form, /value=\{expiryType\}[\s\S]{0,300}disabled=\{!draftReady\}/)
+  assert.match(form, /actual=\{expiryType\}[^\n]+icon="expiry"/)
+  assert.match(form, /<ComposerChoiceList label="限时发布" [^\n]+value=\{pending\}[^\n]+disabled=\{!draftReady\}/)
   assert.match(form, /name="publishMode" value="SCHEDULED"[\s\S]{0,200}disabled=\{!draftReady\}/)
   assert.match(form, /disabled=\{isSubmitting \|\| imagesUploading \|\| !draftReady\}/)
   assert.match(form, /disabled=\{!scheduleWindowAvailable \|\| !draftReady\}/)
