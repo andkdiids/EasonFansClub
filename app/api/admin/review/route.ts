@@ -147,7 +147,7 @@ function studioWhere(status: ReviewStatus | 'ALL', keyword: string): Prisma.Stud
 
 function stickerWhere(status: ReviewStatus | 'ALL', keyword: string): Prisma.StickerPackWhereInput {
   const uid = numericKeyword(keyword)
-  return {
+  return { lifecycle: { not: 'DELETED' },
     status: status === 'ALL' ? { in: reviewStatuses } : status,
     ...(keyword ? {
       OR: [

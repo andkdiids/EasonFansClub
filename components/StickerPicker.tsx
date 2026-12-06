@@ -283,12 +283,16 @@ export function StickerPicker({
   // Keep one wrapped sticker entry point for pack, search, and recent views.
   const onSelectSticker = handleStickerClick
 
+  const pickerRequest = useRef(0)
   const fetchData = useCallback(async () => {
+    const sequence = ++pickerRequest.current
+    setData(null)
     setLoading(true)
     setError(null)
     try {
       const res = await fetch('/api/stickers/center?mode=picker', { cache: 'no-store' })
       const json = (await res.json()) as PickerDataResponse
+      if (sequence !== pickerRequest.current) return
       if (!res.ok || !json.success) {
         setError(json.error || '加载失败，请稍后重试')
         return
@@ -299,7 +303,8 @@ export function StickerPicker({
         ...normalized.searchIndex,
         ...Object.values(normalized.stickersByPack).flat(),
       ]
-      const storedRecent = hydrateRecentExpressions(readRecentExpressions(), availableStickers)
+      const availableIds = new Set(availableStickers.map((sticker) => sticker.id))
+      const storedRecent = hydrateRecentExpressions(readRecentExpressions().filter((expression) => expression.type === 'emoji' || availableIds.has(expression.id)), availableStickers)
       const recent = mergeRecentExpressions(
         storedRecent,
         normalized.recent.map((sticker) => createRecentSticker(sticker)),
@@ -314,21 +319,20 @@ export function StickerPicker({
       setActivePackId(firstPack ? firstPack.id : null)
       setView('emojis')
     } catch {
-      setError('网络错误，请稍后重试')
+      if (sequence === pickerRequest.current) setError('网络错误，请稍后重试')
     } finally {
-      setLoading(false)
+      if (sequence === pickerRequest.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    if (open && !data && !loading) {
-      void fetchData()
-    }
+    if (open) void fetchData()
     if (!open) {
       // 关闭时重置搜索态，避免下次打开带着旧 query
+      pickerRequest.current += 1
       setSearchQuery('')
     }
-  }, [open, data, loading, fetchData])
+  }, [open, fetchData])
 
   const currentPack = useMemo(
     () => data?.packs.find((p) => p.id === activePackId) || null,

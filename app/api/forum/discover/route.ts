@@ -1,3 +1,4 @@
+import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
@@ -162,7 +163,7 @@ function serializePost(row: DiscoveryRow) {
   const contentImages = splitContentImages(row.content).images
   const imageMedia = row.PostMedia.find((item) => item.type === 'IMAGE' || item.type === 'LIVE_PHOTO')
   const activityCover = row.TopicActivity?.type === 'TOPIC_ACTIVITY' && row.TopicActivity.coverUrl ? publicImageUrl(row.TopicActivity.coverUrl) || row.TopicActivity.coverUrl : null
-  const coverSource = activityCover || (contentImages[0] ? contentImageSrc(contentImages[0]) : null) || imageMedia?.thumbnail || imageMedia?.url || row.sticker?.url || null
+  const coverSource = activityCover || (contentImages[0] ? contentImageSrc(contentImages[0]) : null) || imageMedia?.thumbnail || imageMedia?.url || historicalStickerUrl(row.sticker) || null
   const cover = coverSource ? {
     url: publicImageVariantUrl(coverSource, 'card') || coverSource,
     width: contentImages[0] ? null : imageMedia?.width || null,
@@ -180,7 +181,7 @@ function serializePost(row: DiscoveryRow) {
     sortOrder: item.sortOrder,
     videoUrl: livePhotoIdFromUrl(item.url) ? `/api/media/live-photo/${livePhotoIdFromUrl(item.url)}/video` : null,
   }))
-  const sticker = row.sticker ? {
+  const sticker = row.sticker && historicalStickerUrl(row.sticker) ? {
     url: publicImageUrl(row.sticker.url) || row.sticker.url,
     type: row.sticker.type,
   } : null
@@ -285,7 +286,7 @@ const discoverySelect = {
     orderBy: { sortOrder: 'asc' as const },
     select: { id: true, type: true, url: true, thumbnail: true, width: true, height: true, sortOrder: true },
   },
-  sticker: { select: { url: true, type: true } },
+  sticker: { select: { ...historicalStickerSelect, type: true } },
   TopicActivity: { select: { id: true, type: true, title: true, startsAt: true, endsAt: true, participationRule: true, rewardGrantMode: true, rewardGrantAt: true, rewardPoints: true, rewardBadgeIds: true, coverUrl: true, status: true, pinToPlaza: true } },
 } satisfies Prisma.PostSelect
 

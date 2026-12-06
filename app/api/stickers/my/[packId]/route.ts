@@ -32,6 +32,7 @@ async function findPack(packId: string) {
       reviewedAt: true,
       createdAt: true,
       updatedAt: true,
+      lifecycle: true,
       category: true,
       isOfficial: true,
       creatorId: true,
@@ -75,6 +76,7 @@ function assertOwner(pack: NonNullable<PackForEdit>, userId: string) {
 }
 
 function assertEditable(pack: NonNullable<PackForEdit>) {
+  if (pack.lifecycle === 'DELETED') return NextResponse.json({ message: '该合集已删除' }, { status: 404 })
   if (isUserEditableStickerPackStatus(pack.status)) return null
   if (pack.status === 'PENDING') {
     return NextResponse.json({ message: '该表情包正在审核中，暂不能修改' }, { status: 409 })
@@ -93,7 +95,7 @@ export async function GET(
   if (!packId) return NextResponse.json({ message: '缺少合集标识' }, { status: 400 })
 
   const pack = await findPack(packId)
-  if (!pack) return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
+  if (!pack || pack.lifecycle === 'DELETED') return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
   const ownerError = assertOwner(pack, guard.user.id)
   if (ownerError) return ownerError
 
@@ -147,7 +149,7 @@ export async function PATCH(
     // Re-check the owner and status in the write condition so an old edit tab
     // cannot mutate a pack after another tab has submitted it for review.
     const updatedCount = await prisma.stickerPack.updateMany({
-      where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', isOfficial: false },
+      where: { lifecycle: { not: 'DELETED' }, id: packId, creatorId: guard.user.id, status: 'REJECTED', isOfficial: false },
       data: { name, description, category, coverUrl },
     })
     if (updatedCount.count === 0) {

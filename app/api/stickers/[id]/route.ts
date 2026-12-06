@@ -21,7 +21,7 @@ export async function DELETE(
   if (!id) return NextResponse.json({ message: '缺少表情标识' }, { status: 400 })
 
   const sticker = await prisma.sticker.findFirst({
-    where: { id, pack: { creatorId: user.id } },
+    where: { id, pack: { creatorId: user.id, lifecycle: { not: 'DELETED' } } },
     select: { id: true, pack: { select: { isOfficial: true, creatorId: true, status: true, id: true } } },
   })
   if (!sticker) return NextResponse.json({ message: '表情不存在或无权删除' }, { status: 404 })
@@ -39,7 +39,7 @@ export async function DELETE(
     const deleted = await prisma.sticker.deleteMany({
       where: {
         id,
-        pack: { creatorId: user.id, isOfficial: false, status: 'REJECTED' },
+        pack: { creatorId: user.id, isOfficial: false, status: 'REJECTED', lifecycle: { not: 'DELETED' } },
       },
     })
     if (deleted.count === 0) {

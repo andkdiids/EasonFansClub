@@ -35,9 +35,9 @@ export async function PATCH(
 
   const existing = await prisma.stickerPack.findUnique({
     where: { id },
-    select: { id: true, status: true, name: true, creatorId: true },
+    select: { id: true, status: true, lifecycle: true, name: true, creatorId: true },
   })
-  if (!existing) return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
+  if (!existing || existing.lifecycle === 'DELETED') return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
   if (existing.status === 'REJECTED' && action === 'approve') return NextResponse.json({ code: 'REVIEW_CONFLICT_REJECT_WINS', message: '该内容已被拒绝，无法再次通过' }, { status: 409 })
   if (existing.status === (action === 'approve' ? 'APPROVED' : 'REJECTED')) return NextResponse.json({ code: 'ALREADY_REVIEWED', message: '该表情包已经处理，不能重复审核' }, { status: 409 })
   if (existing.status !== 'PENDING' && !(existing.status === 'APPROVED' && action === 'reject')) return NextResponse.json({ code: 'REVIEW_NOT_ALLOWED', message: '该表情包当前状态不允许执行该审核操作' }, { status: 409 })
@@ -56,8 +56,8 @@ export async function PATCH(
   try {
     const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT \`id\` FROM \`StickerPack\` WHERE \`id\` = ${id} FOR UPDATE`
-      const current = await tx.stickerPack.findUnique({ where: { id }, select: { id: true, name: true, status: true, rejectionReason: true, reviewedAt: true, creatorId: true } })
-      if (!current) throw new Error('STICKER_PACK_NOT_FOUND')
+      const current = await tx.stickerPack.findUnique({ where: { id }, select: { id: true, name: true, status: true, lifecycle: true, rejectionReason: true, reviewedAt: true, creatorId: true } })
+      if (!current || current.lifecycle === 'DELETED') throw new Error('STICKER_PACK_NOT_FOUND')
       if (current.status === 'REJECTED' && action === 'approve') throw new Error('STICKER_REVIEW_CONFLICT_REJECT_WINS')
       if (current.status === (action === 'approve' ? 'APPROVED' : 'REJECTED')) throw new Error('STICKER_REVIEW_ALREADY_REVIEWED')
       if (current.status !== 'PENDING' && !(current.status === 'APPROVED' && action === 'reject')) throw new Error('STICKER_REVIEW_NOT_ALLOWED')
@@ -80,6 +80,10 @@ export async function PATCH(
       })
       if (!review) throw new Error('STICKER_PACK_NOT_FOUND')
 
+      await tx.adminActionLog.create({ data: { adminId: guard.user!.id, targetUserId: review.creatorId,
+        action: action === 'approve' ? 'STICKER_PACK_ADMIN_REVIEW_APPROVE' : 'STICKER_PACK_ADMIN_REVIEW_REJECT',
+        detail: { packId: id, before: current.status, after: review.status, reason: rejectionReason },
+      } })
       return review
     }, { timeout: 15_000, maxWait: 5_000 })
     const title = action === 'approve'
