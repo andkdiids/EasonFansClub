@@ -10403,23 +10403,24 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
   }
 }
 
-/* A single notification feed, with visible actions independent of row navigation. */
-.notification-center .notification-feed-row + .notification-feed-row { border-top: 1px solid var(--border); }
-.notification-center .notification-list-item.is-read { opacity: 1; box-shadow: none; background: transparent; }
-.notification-center .notification-list-item.is-unread { box-shadow: none; background: #f3f8ff; }
-:root[data-theme='midnight'] .notification-center .notification-list-item.is-read { opacity: 1; background: transparent !important; }
-:root[data-theme='midnight'] .notification-center .notification-list-item.is-unread { background: #172a41 !important; }
-.notification-center .notification-title { overflow-wrap: anywhere; }
-.notification-center .notification-unread-label::before { content: ''; display: inline-block; width: .35rem; height: .35rem; border-radius: 50%; background: currentColor; margin-inline-end: .3rem; vertical-align: .1rem; }
-.notification-center .notification-plain-action { min-height: 2.75rem; min-width: 2.75rem; padding-inline: .45rem; white-space: nowrap; font-size: .75rem; color: var(--text-secondary); }
-.notification-center .notification-plain-action:not(:disabled):is(:hover,:focus-visible) { color: var(--text-primary); background: var(--surface-subtle); }
-.notification-center .notification-clear-action:not(:disabled):is(:hover,:focus-visible) { color: var(--danger); }
-.notification-center .notification-plain-action:disabled { opacity: .5; }
-.notification-center .notification-row-layout { display: grid; gap: .125rem .9rem; }
-@media (min-width: 900px) {
-  .notification-center .notification-row-layout { grid-template-columns: minmax(0,1fr) minmax(8rem,max-content); align-items: start; }
-  .notification-center .notification-row-metadata { flex-direction: column; align-items: flex-end; min-width: 0; }
+/* Keep the familiar notification cards and align the persistent action slots. */
+.notification-center .notification-card-heart { display: flex; margin-inline-start: auto; }
+.notification-center .notification-card-heart:empty { display: none; }
+.notification-center .notification-action-pair { display: grid; grid-template-columns: repeat(2, 3.25rem); gap: .375rem; }
+.notification-center .notification-paired-action {
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+  height: 2.5rem; border: 1px solid var(--border-strong); border-radius: .375rem;
+  color: var(--text-primary); background-color: var(--surface); font-size: .75rem;
+  font-weight: 600; line-height: 1;
 }
-@media (prefers-reduced-motion: reduce) {
-  .notification-center .notification-list-item { transition: none; }
+.notification-center .notification-quick-reply { min-width: 4.5rem; padding-inline: .5rem; color: var(--primary); }
+.notification-center .notification-paired-action:not(:disabled):is(:hover,:focus-visible) {
+  border-color: var(--primary); background: var(--surface-subtle);
 }
+.notification-center .notification-quick-reply[aria-expanded='true'] { border-color: var(--primary); }
+.notification-center .notification-clear-action:not(:disabled):is(:hover,:focus-visible) {
+  border-color: var(--danger); color: var(--danger);
+}
+.notification-center .notification-paired-action:disabled { opacity: .5; }
+@media (pointer: coarse) { .notification-center .notification-paired-action { height: 2.75rem; } }
+@media (prefers-reduced-motion: reduce) { .notification-center .notification-list-item { transition: none; } }

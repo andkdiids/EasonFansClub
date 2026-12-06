@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { notificationNavigationMemory as listMemory, notificationReadMemory } from '@/lib/notification-navigation-memory'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SystemNotificationDialog } from '@/components/SystemNotificationDialog'
 import { NotificationReplyComposer, type NotificationReplyPayload } from '@/components/NotificationReplyComposer'
@@ -18,7 +18,6 @@ import { publicImageVariantUrl } from '@/lib/image-variants'
 import { parseNotificationCategory, type NotificationCategory } from '@/lib/notification-categories'
 import type { UnifiedNotification, UnreadSummary } from '@/lib/notifications'
 import { shouldRefreshNotificationList } from '@/lib/notification-refresh-policy'
-import { notificationDateGroup } from '@/lib/notification-date-group'
 import { safeInternalPathOrNull } from '@/lib/url-safety'
 import { ANONYMOUS_LETTER_ENTRY_LABEL, CAPTURE_LETTER_ENTRY_LABEL, CAPTURE_RESULT_ENTRY_LABEL, isShunCaptureKind, isShunLetterNotification, SHUN_INVESTIGATE_ENTRY_LABEL, captureLetterHref, captureResultHref, shunInvestigationHref, shunLetterHref, shunRoundNotification } from '@/lib/shun-letter-notification'
 import type { FriendDockUser } from '@/lib/friend-types'
@@ -649,14 +648,6 @@ export function NotificationsClient({
     [canReview],
   )
 
-  const [groupClock, setGroupClock] = useState<number | null>(null)
-  useEffect(() => {
-    const syncGroupClock = () => setGroupClock(Date.now())
-    syncGroupClock()
-    document.addEventListener('visibilitychange', syncGroupClock)
-    return () => document.removeEventListener('visibilitychange', syncGroupClock)
-  }, [])
-
   const filteredNotifications = useMemo(() => {
     if (activeCategory === 'all') return notifications
     return notifications.filter((item) => item.category === activeCategory)
@@ -1202,7 +1193,7 @@ export function NotificationsClient({
     const canDirectReply = isReplyNotification && Boolean(item.replyTarget && !item.replyDisabledReason)
     const smartEntry = getSmartEntry(item)
     // 生日通知轻微视觉强调：浅色背景 + 左侧主题色边框（保持扁平简洁 Windows 风格）
-    const emphasisClass = isBirthday && !isNotificationRead(item) ? 'notification-birthday-unread' : ''
+    const emphasisClass = isBirthday && !isNotificationRead(item) ? 'border-l-4 border-l-sky-400 bg-sky-50/70' : ''
     const titleClass = isNotificationRead(item) ? 'font-bold text-slate-700' : 'font-black text-slate-950'
     // 生日通知分类文字显示为「今日」（仅前端展示，不动数据库枚举）
     const displayLabel = (isBirthday ? '今日' : item.typeLabel)?.trim() || null
@@ -1228,7 +1219,7 @@ export function NotificationsClient({
     }
 
     return (
-      <div key={itemKey} id={'notification-' + item.id} className='notification-feed-row relative scroll-mt-20'>
+      <div key={itemKey} id={`notification-${item.id}`} className="notification-feed-row relative scroll-mt-20">
         <article
           role={target ? 'link' : 'button'}
           tabIndex={0}
@@ -1239,7 +1230,7 @@ export function NotificationsClient({
               handleCardActivate()
             }
           }}
-          className={`notification-list-item group flex min-w-0 gap-3 px-3 py-3 sm:gap-4 sm:px-5 sm:py-3.5 ${
+          className={`notification-list-item group flex min-w-0 gap-2 rounded-sm border p-2.5 transition sm:gap-2.5 sm:p-3 ${
             isNotificationRead(item) ? 'is-read' : 'is-unread'
           } ${emphasisClass} ${target || systemNotification ? 'cursor-pointer' : ''}`}
         >
@@ -1294,13 +1285,36 @@ export function NotificationsClient({
           </div>
 
           {/* 内容区：标题 + 正文 + 智能入口 */}
-          <div className="notification-row-layout min-w-0 flex-1">
-            <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              {hasDisplayLabel ? <span className="text-[11px] font-semibold text-brand-700">{displayLabel}</span> : null}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hasDisplayLabel ? <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-black text-brand-700 ring-1 ring-sky-100">{displayLabel}</span> : null}
               {/* 来源标签：与「未读」并列展示，但用中性描边样式与阅读状态（实心天蓝）明确区分，避免混淆通知来源与已读状态。 */}
-              {sourceLabel ? <span className="text-[11px] text-[var(--text-secondary)]">{sourceLabel}</span> : null}
-              {unreadLabel ? <span className="notification-unread-label text-[11px] font-semibold text-brand-700">{unreadLabel}</span> : null}
+              {sourceLabel ? <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-slate-500 ring-1 ring-slate-200">{sourceLabel}</span> : null}
+              {unreadLabel ? <span className="rounded-full bg-sky-500 px-2 py-0.5 text-[10px] font-black text-white">{unreadLabel}</span> : null}
+              <div className="notification-card-heart">
+                {item.replyLikeTargetId ? (
+                  <button
+                    type="button"
+                    disabled={commentLikePending.has(itemKey)}
+                    aria-pressed={item.replyLikeState?.liked ?? false}
+                    aria-label={item.replyLikeState?.liked ? '取消点赞' : '点赞'}
+                    onClick={(event) => {
+                      // 点赞不跳转详情，也不触发整卡已读/跳转。
+                      event.preventDefault()
+                      event.stopPropagation()
+                      void toggleReplyLike(item)
+                    }}
+                    className={`inline-flex min-h-8 items-center gap-1 rounded-sm border px-2.5 py-1 text-[11px] font-black ${
+                      item.replyLikeState?.liked
+                        ? 'border-rose-200 bg-rose-50 text-rose-600'
+                        : 'border-sky-100 bg-white text-brand-700 hover:bg-sky-50'
+                    } ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
+                  >
+                    <span aria-hidden>♥</span>
+                    <span>{item.replyLikeState?.likeCount ?? 0}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
             {item.actorRole ? <p className="flex items-center gap-2 text-xs text-slate-500"><strong>{item.actorName || '私家E院'}</strong><span>{item.actorRole}</span></p> : null}
             <h2 className={`notification-title mt-0.5 break-words text-sm sm:text-base ${titleClass} ${isReplyTitleOptimization ? 'line-clamp-2' : ''}`}>{titleContent}</h2>
@@ -1324,7 +1338,7 @@ export function NotificationsClient({
                   void markRead(item)
                   window.dispatchEvent(new Event('friend-dock:open'))
                 }}
-                className="mt-1 inline-flex w-fit items-center gap-1 text-xs font-semibold text-brand-700 hover:underline"
+                className="mt-1 inline-flex w-fit items-center gap-1 rounded-sm bg-sky-50 px-2.5 py-1 text-[11px] font-black text-brand-700 ring-1 ring-sky-100 hover:bg-sky-100"
               >
                 {smartEntry.label} →
               </button>
@@ -1335,78 +1349,58 @@ export function NotificationsClient({
                   event.stopPropagation()
                   openNotification(event, item)
                 }}
-                className="mt-1 inline-flex w-fit items-center gap-1 text-xs font-semibold text-brand-700 hover:underline"
+                className="mt-1 inline-flex w-fit items-center gap-1 rounded-sm bg-sky-50 px-2.5 py-1 text-[11px] font-black text-brand-700 ring-1 ring-sky-100 hover:bg-sky-100"
               >
                 {smartEntry.label} →
               </Link>
             ) : null}
 
-            </div>
-            {/* 电脑端时间与操作靠右，窄屏在正文下方。 */}
-            <div className="notification-row-metadata flex flex-wrap items-center justify-between gap-x-3">
-              <time className="whitespace-nowrap text-xs tabular-nums text-[var(--text-secondary)]">{formatTime(item.createdAt)}</time>
+            {/* 时间区（固定内容区底部）+ 操作按钮（流式排布，移动端自动换行，无横向滚动） */}
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 pt-1">
+              <time className="text-[11px] font-bold text-slate-400">{formatTime(item.createdAt)}</time>
               <div className="flex flex-wrap items-center gap-1">
                 {/* 回复类通知的快捷点赞：仅当 replyLikeTargetId 真实可访问时才展示按钮。
                     后端只会对可访问的点赞目标下发该字段，无效/已删除/不可访问时其为 null，按钮自动隐藏（需求三⑥）。
                     覆盖帖子回复、评论回复、留言墙三类，由 toggleReplyLike 按 replySourceKind 路由到各自端点。 */}
-                {item.replyLikeTargetId ? (
-                  <button
-                    type="button"
-                    disabled={commentLikePending.has(itemKey)}
-                    aria-pressed={item.replyLikeState?.liked ?? false}
-                    aria-label={item.replyLikeState?.liked ? '取消点赞' : '点赞'}
-                    onClick={(event) => {
-                      // 点赞不跳转详情，也不触发整卡已读/跳转。
-                      event.preventDefault()
-                      event.stopPropagation()
-                      void toggleReplyLike(item)
-                    }}
-                    className={`inline-flex min-h-8 items-center gap-1 rounded-sm border px-2.5 py-1 text-[11px] font-black ${
-                      item.replyLikeState?.liked
-                        ? 'border-rose-200 bg-rose-50 text-rose-600'
-                        : 'border-sky-100 bg-white text-brand-700 hover:bg-sky-50'
-                    } ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
-                  >
-                    <span aria-hidden>♥</span>
-                    <span>{item.replyLikeState?.likeCount ?? 0}</span>
-                  </button>
-                ) : null}
                 {canDirectReply ? (
                   <button
                     type="button"
+                    aria-expanded={replyingKey === itemKey}
                     onClick={(event) => {
                       event.stopPropagation()
                       setReplyingKey((current) => current === itemKey ? null : itemKey)
                     }}
-                    className="min-h-8 rounded-sm border border-sky-100 bg-white px-2.5 py-1 text-[11px] font-black text-brand-700"
+                    className="notification-plain-action notification-paired-action notification-quick-reply"
                   >
                     直接回复
                   </button>
                 ) : null}
-                {!isNotificationRead(item) ? (
-                  <button type="button" disabled={isUpdating}
-                    className="notification-plain-action"
+                <div className="notification-action-pair">
+                  {!isNotificationRead(item) ? (
+                    <button type="button" disabled={isUpdating}
+                      className="notification-plain-action notification-paired-action"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void markRead(item)
+                      }}>
+                      已读
+                    </button>
+                  ) : <span aria-hidden="true" />}
+                  <button type="button" aria-label="清除这条通知"
+                    className="notification-plain-action notification-paired-action notification-clear-action"
                     onClick={(event) => {
+                      event.preventDefault()
                       event.stopPropagation()
-                      void markRead(item)
+                      setActionError('')
+                      setClearConfirm({
+                        title: '确认清除这条通知？',
+                        description: '清除后，这条通知将从通知中心移除，此操作无法撤销。',
+                        items: [item],
+                      })
                     }}>
-                    已读
+                    清除
                   </button>
-                ) : null}
-                <button type="button" aria-label="清除这条通知"
-                  className="notification-plain-action notification-clear-action"
-                  onClick={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    setActionError('')
-                    setClearConfirm({
-                      title: '确认清除这条通知？',
-                      description: '清除后，这条通知将从通知中心移除，此操作无法撤销。',
-                      items: [item],
-                    })
-                  }}>
-                  清除
-                </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1432,8 +1426,8 @@ export function NotificationsClient({
   }
 
   return (
-    <section className="notification-center mx-auto w-full max-w-[75rem] space-y-2">
-      <div className="notification-page-header px-3 py-2 sm:px-5 sm:py-3">
+    <section className="notification-center space-y-3">
+      <div className="rounded-[28px] border border-sky-100 bg-white/78 px-5 py-4 shadow-sm shadow-sky-900/5 sm:px-7 sm:py-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-brand-950 sm:text-3xl">通知中心</h1>
@@ -1443,14 +1437,14 @@ export function NotificationsClient({
             type="button"
             onClick={markAllRead}
             disabled={isMarkingAllRead || isMarkingCategoryRead || unreadCount === null || unreadCount === 0}
-            className="notification-plain-action rounded-sm font-semibold text-brand-700"
+            className="inline-flex h-10 items-center justify-center rounded-xl bg-brand-950 px-4 text-sm font-bold text-white disabled:opacity-50"
           >
             {isMarkingAllRead ? '处理中…' : unreadCount === null ? '未读数暂不可用' : unreadCount === 0 ? '已全部读' : '全部已读'}
           </button>{activeCategory !== 'all' ? <button
             type="button"
             onClick={() => void markCurrentCategoryRead()}
             disabled={isMarkingAllRead || isMarkingCategoryRead || categoryCounts?.[activeCategory] === 0}
-            className="notification-plain-action rounded-sm"
+            className="inline-flex h-10 items-center justify-center rounded-xl border border-sky-100 bg-white px-4 text-sm font-bold text-slate-600 disabled:opacity-50"
           >
             {isMarkingCategoryRead ? '处理中…' : '此分类已读'}
           </button> : null}<button
@@ -1466,7 +1460,7 @@ export function NotificationsClient({
               })
             }}
             disabled={isUpdating || isMarkingAllRead || isMarkingCategoryRead || pagination.total === 0}
-            className="notification-plain-action notification-clear-action rounded-sm"
+            className="inline-flex h-10 items-center justify-center rounded-xl border border-sky-100 bg-white px-4 text-sm font-bold text-slate-600 disabled:opacity-50"
           >
             清除通知
           </button></div>
@@ -1504,7 +1498,7 @@ export function NotificationsClient({
         ))}
       </div>
 
-      <div className="notification-feed">
+      <div className="space-y-2">
         {isSwitchingList ? (
           <p className="px-3 py-6 text-center text-sm text-slate-500" role="status">正在载入通知…</p>
         ) : (loadError || loadWarning) && filteredNotifications.length === 0 ? (
@@ -1513,22 +1507,7 @@ export function NotificationsClient({
             <p className="mt-2 text-sm font-bold text-amber-800">通知数据暂时不可用，现有通知不会被删除。</p>
           </div>
         ) : filteredNotifications.length ? (
-          filteredNotifications.map((item, index) => {
-            const group = groupClock === null ? null : notificationDateGroup(item.createdAt, groupClock)
-            const previous = groupClock === null || index === 0
-              ? null
-              : notificationDateGroup(filteredNotifications[index - 1].createdAt, groupClock)
-            return (
-              <Fragment key={notificationKey(item)}>
-                {group && group !== previous ? (
-                  <h2 className="pt-2 pl-2 text-xs font-bold text-[var(--text-secondary)]">
-                    {{ today: '今天', yesterday: '昨天', older: '更早' }[group]}
-                  </h2>
-                ) : null}
-                {renderNotification(item)}
-              </Fragment>
-            )
-          })
+          filteredNotifications.map(renderNotification)
         ) : (
           <div className="rounded-[24px] border border-sky-100 bg-white/82 p-10 text-center">
             <p className="text-lg font-black text-brand-950">暂无通知</p>
