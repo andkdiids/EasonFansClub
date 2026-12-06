@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
-import { markAllUnifiedNotificationsRead } from '@/lib/notifications'
+import { markAllUnifiedNotificationsRead, markNotificationCategoryRead } from '@/lib/notifications'
+import { isNotificationCategory } from '@/lib/notification-categories'
+import { hasAdminPermission } from '@/lib/admin-permissions'
 import { emitRealtime } from '@/lib/realtime'
 import { logNotificationError } from '@/lib/notification-errors'
 import { requireRequestUser } from '@/lib/security'
@@ -14,7 +16,19 @@ export async function POST(request: Request) {
   if (!guard.user) return guard.response
 
   try {
-    await markAllUnifiedNotificationsRead(guard.user.id)
+    const category = new URL(request.url).searchParams.get('category')
+    if (category !== null && !isNotificationCategory(category)) {
+      return NextResponse.json({ ok: false, code: 'INVALID_CATEGORY' }, { status: 400, headers: privateHeaders })
+    }
+    if (category === null || category === 'all') {
+      await markAllUnifiedNotificationsRead(guard.user.id)
+    } else {
+      const canReview = category === 'review' && await hasAdminPermission(guard.user).catch(() => false)
+      if (category === 'review' && !canReview) {
+        return NextResponse.json({ ok: false, code: 'FORBIDDEN' }, { status: 403, headers: privateHeaders })
+      }
+      await markNotificationCategoryRead(guard.user.id, category, canReview)
+    }
     emitRealtime(guard.user.id, 'notification')
     return NextResponse.json({ ok: true }, { headers: privateHeaders })
   } catch (error) {

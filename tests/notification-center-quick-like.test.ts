@@ -19,7 +19,7 @@ test('通知来源标签来自真实 replySourceKind，覆盖帖子回复 / 评�
   assert.match(client, /'daily-message': '评论回复'/)
   assert.match(client, /'profile-wall': '留言墙'/)
   // 来源标签与「未读」并列渲染，且使用独立的中性描边样式，与阅读状态（实心天蓝）明确区分。
-  assert.match(client, /sourceLabel \? <span[^>]*ring-slate-200[^>]*>\{sourceLabel\}/)
+  assert.match(client, /sourceLabel \? <span[^>]*text-secondary[^>]*>\{sourceLabel\}/)
 })
 
 test('回复通知标题直接用「用户名：回复内容」，复用标题样式并限制两行', () => {
@@ -69,7 +69,7 @@ test('快捷点赞事件隔离：不触发跳转 / 已读，且阻止冒泡与�
 })
 
 test('桌面与移动端：按钮流式排布自动换行、可点击尺寸', () => {
-  assert.match(client, /mt-1 flex flex-wrap items-center justify-between gap-1\.5 pt-1/)
+  assert.match(client, /notification-row-metadata flex flex-wrap items-center justify-between gap-x-3/)
   assert.match(client, /flex flex-wrap items-center gap-1/)
   assert.match(client, /inline-flex min-h-8 items-center gap-1/)
 })

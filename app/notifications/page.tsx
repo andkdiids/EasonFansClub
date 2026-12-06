@@ -71,6 +71,8 @@ export default async function NotificationsPage({ searchParams }: { searchParams
     <>
       <main className="site-page-main flat-page mx-auto max-w-7xl px-4 py-6 sm:px-5 sm:py-8">
         <NotificationsClient
+          key={user.id}
+          viewerId={user.id}
           initialNotifications={notifications.items}
           initialPagination={initialPagination}
           initialCategory={category}
