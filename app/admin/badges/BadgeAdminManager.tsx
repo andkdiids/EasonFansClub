@@ -889,7 +889,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
     : []
 
   return (
-    <div className="badge-workspace space-y-4">
+    <div className="badge-workspace space-y-4" data-workspace-ready={workspaceRestored}>
       {message ? <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-700">{message}</p> : null}
       {error ? <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-black text-red-700">{error}</p> : null}
 
@@ -916,7 +916,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
 
       {section !== 'series' ? <section className="badge-workspace-panel p-3 sm:p-4" aria-label="筛选勋章">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-0 grow text-xs font-semibold text-slate-600 dark:text-slate-300">搜索勋章<input aria-label="搜索勋章" value={filters.query} onChange={(event) => changeFilters({ query: event.target.value })} placeholder="勋章名称或编号" className="admin-badge-input" /></label>
+          <label className="min-w-0 grow text-xs font-semibold text-slate-600 dark:text-slate-300">搜索勋章<input aria-label="搜索勋章" disabled={!workspaceRestored} value={filters.query} onChange={(event) => changeFilters({ query: event.target.value })} placeholder="勋章名称或编号" className="admin-badge-input" /></label>
           <button type="button" aria-expanded={showFilters} onClick={() => setShowFilters((current) => !current)} className="admin-badge-list-button">{showFilters ? '收起筛选' : '更多筛选'}</button>
           <button type="button" onClick={() => changeFilters(EMPTY_BADGE_FILTERS)} className="admin-badge-list-button">重置</button>
           <div className="badge-workspace-switch" aria-label="切换视图">
