@@ -81,7 +81,16 @@ type PostCard = {
   userPostGroupId?: string | null
   media: Array<{ id: string; type: string; coverUrl: string }>
 }
-type PostPage = { items: PostCard[]; pagination?: { page: number; totalPages: number; total: number }; groups?: PostGroup[] }
+type ProfilePostWindow = import('@/lib/profile-post-window').ProfilePostWindow
+const PROFILE_POST_RANGE_NOTICE: Partial<Record<ProfilePostWindow, string>> = {
+  SIX_MONTHS: '该用户仅展示最近半年的帖子',
+  THREE_MONTHS: '该用户仅展示最近三个月的帖子',
+  ONE_MONTH: '该用户仅展示最近一个月的帖子',
+  THREE_DAYS: '该用户仅展示最近三天的帖子',
+  ONLY_ME: '该用户的主页帖子仅自己可见',
+}
+
+type PostPage = { items: PostCard[]; pagination?: { page: number; totalPages: number; total: number }; groups?: PostGroup[]; profilePostWindow?: ProfilePostWindow | null; profilePostRevision?: string }
 type StudioWork = { id: string; title: string; coverUrl: string | null; likeCount: number }
 const UNGROUPED = '__ungrouped__'
 
@@ -623,7 +632,7 @@ function MoreMenu({ isSelf, uid, onClose }: {
 }
 
 function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid: string; isSelf: boolean; initialPage?: number; initialGroupId?: string }) {
-  const [state, setState] = useState<{ loading: boolean; failed: boolean; items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[] }>({
+  const [state, setState] = useState<{ loading: boolean; failed: boolean; items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[]; profilePostWindow?: ProfilePostWindow | null }>({
     loading: true, failed: false, items: [], groups: [],
   })
   const defaultGroupId = initialGroupId || UNGROUPED
@@ -638,6 +647,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const positionGeneration = useRef(currentProfilePositionGeneration())
   const checkedPosition = useRef(false)
   const activeRequest = useRef<AbortController | null>(null)
+  const activePostRevision = useRef<string | undefined>(undefined)
+  const visitorWorkContainer = useRef<HTMLDivElement | null>(null)
   const deletedPost = useRef<string | null>(null)
 
   const rememberPosition = useCallback(() => {
@@ -668,7 +679,10 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     nextPageRequested.current = true
     const current = ++requestId.current
     setLoadingMore(true)
-    if (!append) setState((previous) => ({ ...previous, items: [], loading: true, failed: false }))
+    if (!append) {
+      activePostRevision.current = undefined
+      setState((previous) => ({ ...previous, items: [], groups: isSelf ? previous.groups : [], profilePostWindow: undefined, loading: true, failed: false }))
+    }
     const fetchPage = async (pageNumber: number) => {
       const query = new URLSearchParams({ module: 'posts', postsPage: String(pageNumber) })
       if (targetGroupId) query.set('groupId', targetGroupId)
@@ -692,11 +706,23 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     }
     void fetchCurrent().then((data) => {
       if (controller.signal.aborted || current !== requestId.current) return
+      const revision = data.profilePostRevision
+      const sameRevision = revision !== undefined && activePostRevision.current === revision
+      if (!isSelf && append && activePostRevision.current !== undefined && revision !== undefined && !sameRevision) {
+        setState({ loading: true, failed: false, items: [], groups: [] })
+        activePostRevision.current = undefined
+        nextPageRequested.current = false
+        setLoadingMore(false)
+        setPage(1)
+        return
+      }
+      activePostRevision.current = revision
+      if (visitorWorkContainer.current) visitorWorkContainer.current.style.visibility = ''
       const deletedPostId = deletedPost.current
       const fresh = (data.items || []).filter((item) => item.id !== deletedPostId)
       setState((previous) => ({
-        loading: false, failed: false, pagination: data.pagination, groups: data.groups || previous.groups,
-        items: append ? [...previous.items, ...fresh.filter((item) => !previous.items.some((existing) => existing.id === item.id))] : fresh,
+        loading: false, failed: false, pagination: data.pagination, groups: data.groups || [], profilePostWindow: data.profilePostWindow,
+        items: append && (isSelf || sameRevision) ? [...previous.items, ...fresh.filter((item) => !previous.items.some((existing) => existing.id === item.id))] : fresh,
       }))
       const loadedPage = data.pagination?.page ?? targetPage
       setHasMore(Boolean(data.pagination && loadedPage < data.pagination.totalPages))
@@ -704,12 +730,38 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
       setLoadingMore(false)
     }).catch(() => {
       if (controller.signal.aborted || current !== requestId.current) return
-      if (!append) setState((previous) => ({ ...previous, loading: false, failed: true }))
+      if (!append) {
+        if (visitorWorkContainer.current) visitorWorkContainer.current.style.visibility = ''
+        setState((previous) => ({ ...previous, loading: false, failed: true }))
+      }
       nextPageRequested.current = false
       setLoadingMore(false)
       if (append) setHasMore(false)
     })
-  }, [uid])
+  }, [uid, isSelf])
+
+  useEffect(() => {
+    if (isSelf) return
+    const suspend = () => {
+      requestId.current += 1
+      activeRequest.current?.abort()
+      if (visitorWorkContainer.current) visitorWorkContainer.current.style.visibility = 'hidden'
+    }
+    const revalidate = () => {
+      if (document.visibilityState === 'hidden') { suspend(); return }
+      if (page === 1) loadPage(1, groupId, false)
+      else setPage(1)
+    }
+    document.addEventListener('visibilitychange', revalidate)
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) revalidate() }
+    window.addEventListener('pageshow', onPageShow)
+    window.addEventListener('pagehide', suspend)
+    return () => {
+      document.removeEventListener('visibilitychange', revalidate)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('pagehide', suspend)
+    }
+  }, [groupId, isSelf, loadPage, page])
 
   useEffect(() => {
     let replayTo = page
@@ -782,7 +834,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   }, [])
 
   return (
-    <div className="profile-v2-works">
+    <div ref={visitorWorkContainer} className="profile-v2-works">
       <ProfilePostCollectionCards
         groups={groups}
         activeGroupId={groupId}
@@ -821,7 +873,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           <div className="profile-v2-more"><button type="button" onClick={() => loadPage(page, groupId, false)}>重试</button></div>
         </>
       ) : null}
-      {!state.loading && !state.failed && !state.items.length ? <p className="profile-v2-placeholder">还没有发布作品</p> : null}
+      {!state.loading && !state.failed && !state.items.length && state.profilePostWindow !== 'ONLY_ME' ? <p className="profile-v2-placeholder">{state.profilePostWindow && state.profilePostWindow !== 'ALL' ? '这个范围内暂无可展示的帖子' : '还没有发布作品'}</p> : null}
 
       <div className="profile-v2-grid">
         {state.items.map((post) => {
@@ -879,6 +931,9 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
       ) : null}
       {loadingMore && state.items.length ? <p className="profile-v2-hint" aria-live="polite">正在加载更多…</p> : null}
       {!hasMore && state.items.length ? <p className="profile-v2-hint">已经到底啦</p> : null}
+      {!isSelf && !state.loading && !state.failed && !hasMore && state.profilePostWindow && PROFILE_POST_RANGE_NOTICE[state.profilePostWindow] ? (
+        <p className="profile-v2-hint">{PROFILE_POST_RANGE_NOTICE[state.profilePostWindow]}</p>
+      ) : null}
       <div ref={sentinelRef} aria-hidden="true" />
       {isSelf && groups.length ? <p className="profile-v2-hint">归入合集的帖子只在对应合集内展示；删除合集不会删除原帖子。</p> : null}
     </div>

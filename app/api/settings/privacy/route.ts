@@ -11,6 +11,8 @@ import {
   type UserPrivacySettings,
 } from '@/lib/user-privacy'
 
+import { isProfilePostWindow } from '@/lib/profile-post-window'
+
 const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -43,6 +45,10 @@ export async function PATCH(request: Request) {
 
   const updates: Partial<UserPrivacySettings> = {}
   for (const [key, value] of Object.entries(body)) {
+    if (key === 'profilePostWindow' && isProfilePostWindow(value)) {
+      updates.profilePostWindow = value
+      continue
+    }
     if (!(USER_PRIVACY_KEYS as readonly string[]).includes(key) || typeof value !== 'boolean') {
       return NextResponse.json({ message: '隐私设置参数无效' }, { status: 400, headers: PRIVATE_HEADERS })
     }

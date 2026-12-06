@@ -18,6 +18,7 @@ test('隐私默认值全部公开，历史用户无需批量创建设置记录',
     showCheckInHistory: true,
     showCheckInMessages: true,
     showPosts: true,
+    profilePostWindow: 'ALL',
     showComments: true,
     showConcertHistory: true,
     showActivityHistory: true,
@@ -116,7 +117,7 @@ test('个人主页服务端先判断隐私再查询记录，当前佩戴勋章�
 test('公开帖子、公开评论、活动报名和本人娱乐数据不因主页隐私开关被删除或改为私密', () => {
   const modules = source('app/api/users/[userId]/public-modules/route.ts')
   const live = source('app/api/music/live/users/[uid]/route.ts')
-  assert.match(modules, /buildProfilePostWhere\(target\.id, canViewPendingPosts\)/)
+  assert.match(modules, /scope\.where\(buildProfilePostWhere\(target\.id, canViewPendingPosts, now\)\)/)
   assert.doesNotMatch(modules, /prisma\.(post|reply|dailyMessage|userBadge|userAchievement)\.(update|delete|deleteMany)/)
   assert.match(live, /isPublic: true/)
   assert.doesNotMatch(live, /prisma\.userMusicConcert\.(update|delete|deleteMany)/)
