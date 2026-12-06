@@ -1,6 +1,6 @@
 'use client'
 
-import { PostComposerSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
@@ -253,7 +253,7 @@ export function PostEditForm({
       {draftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
-      <label className="block border-b border-slate-100 pb-3 focus-within:border-sky-500 dark:border-slate-800">
+      <label className="block">
         <span className="sr-only">标题</span>
         <input
           value={title}
@@ -276,15 +276,16 @@ export function PostEditForm({
             onPasteImagesToAttachments={addPastedImagesToAttachments}
           /> : <p className="rich-text-editor-loading" role="status">正在恢复编辑草稿…</p>}
         </div>
-      </div>
 
-      <div className="flex flex-wrap items-center gap-x-0.5 rounded-xl bg-slate-100 px-1.5 dark:bg-slate-900" aria-label="创作工具">
+
+      <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
         <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={() => setPhotoOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> 图片{totalImages ? ' ' + totalImages : ''}
         </button>
         <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="edit-topics" onClick={() => setTopicOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
         </button>
+      </div>
       </div>
       <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
@@ -353,29 +354,29 @@ export function PostEditForm({
 
       </div>
       <PostComposerSettings>
-      <PostComposerSetting title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'}>
-      <label className="block">
-        <span className={composerLabel}>分类 / 分区</span>
-        <select value={boardId} onChange={(event) => setBoardId(event.target.value)} className={composerControl}>
-          {boards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
-        </select>
-      </label>
-      </PostComposerSetting>
-      <PostComposerSetting title="可见范围" icon="visibility" value={visibility === 'PRIVATE' ? '仅自己可见' : '公开可见'}>
+      <PostComposerValueSetting actual={boardId} onApply={setBoardId} title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'}>
+      {(pending, propose) => (
+      <div className="min-w-0">
+        <ComposerChoiceList label="发布板块" options={boards.map((board) => ({ value: board.id, label: board.name }))} value={pending} onChange={propose} />
+      </div>
+      )}
+      </PostComposerValueSetting>
+      <PostComposerValueSetting actual={visibility} onApply={setVisibility} title="可见范围" icon="visibility" value={visibility === 'PRIVATE' ? '仅自己可见' : '公开可见'}>
+      {(pending, propose) => (
       <fieldset className="min-w-0 space-y-3">
         <legend className="sr-only">可见范围</legend>
         <label className="mr-5 inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
-          <input type="radio" name="edit-visibility" value="PUBLIC" checked={visibility === 'PUBLIC'} onChange={() => setVisibility('PUBLIC')} />
+          <input type="radio" name="edit-visibility" value="PUBLIC" checked={pending === 'PUBLIC'} onChange={() => propose('PUBLIC')} />
           公开可见
         </label>
         <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
-          <input type="radio" name="edit-visibility" value="PRIVATE" checked={visibility === 'PRIVATE'} onChange={() => setVisibility('PRIVATE')} />
+          <input type="radio" name="edit-visibility" value="PRIVATE" checked={pending === 'PRIVATE'} onChange={() => propose('PRIVATE')} />
           仅自己可见
         </label>
         <span className="block text-xs font-bold text-slate-400">恢复公开后，普通用户帖子会重新进入审核；仅自己可见不会从广场、搜索和他人主页泄露。</span>
       </fieldset>
-
-      </PostComposerSetting>
+      )}
+      </PostComposerValueSetting>
       </PostComposerSettings>
       </fieldset>
     </form>

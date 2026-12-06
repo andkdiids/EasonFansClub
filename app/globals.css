@@ -10330,10 +10330,36 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 }
 
 /* Full-height writing surface belongs only to the new/edit post composer. */
+.post-composer-header {
+  position: sticky;
+  top: var(--composer-header-offset, 54px);
+  z-index: var(--layer-sticky);
+  background: var(--surface);
+}
+.post-composer :is(input, textarea, [contenteditable='true']) {
+  scroll-margin-block-start: calc(var(--composer-focus-offset, 7rem) + .75rem);
+}
+.post-composer-writing {
+  min-width: 0;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: .875rem;
+  background: var(--surface-elevated);
+}
+.post-composer-writing:focus-within { border-color: var(--primary); }
+.post-composer-quick-tools {
+  border-top: 1px solid var(--border);
+  padding-inline: .375rem;
+  border-radius: 0 0 .875rem .875rem;
+  background: var(--surface-subtle);
+}
+@media (max-width: 767px) {
+  .post-composer-header { min-height: 3.5rem; gap: .375rem; padding-block: .375rem; }
+  .post-composer-page .post-composer-workspace { row-gap: 1rem; padding-block: 1rem; }
+}
 .post-composer-writing .rich-text-editor-shell { margin-inline: 0; border: 0; background: transparent; }
 .post-composer-writing .rich-text-editor-surface,
-.post-composer-writing .rich-text-editor-loading { min-height: 11rem; padding: .5rem .125rem 1rem; background: transparent; }
-.post-composer-writing .rich-text-toolbar { border: 0; border-radius: .75rem; padding: .375rem; box-shadow: none; margin-bottom: .5rem; }
+.post-composer-writing .rich-text-editor-loading { min-height: 11rem; padding: .625rem .75rem 1rem; background: transparent; }
+.post-composer-writing .rich-text-toolbar { border: 0; border-radius: .75rem; padding: .375rem; box-shadow: none; margin-bottom: 0; border-bottom: 1px solid var(--border); border-radius: .875rem .875rem 0 0; }
 .post-composer-writing .rich-text-toolbar-button { padding-inline: .5rem; white-space: nowrap; }
 @media (max-width: 640px) {
   .post-composer-writing .rich-text-toolbar { gap: .25rem; padding: .25rem; }
@@ -10377,16 +10403,28 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
   box-shadow: 0 14px 44px rgb(0 0 0 / 18%);
 }
 .post-composer-setting-sheet::backdrop { background: rgb(10 15 24 / 48%); }
-@media (max-width: 767px) {
-  .post-composer-setting-sheet {
-    inset: auto 0 0;
-    width: 100%;
-    margin: 0 auto;
-    border: 0;
-    border-radius: 1rem 1rem 0 0;
-    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
-  }
+.post-composer-conflict:modal,
+.post-composer-setting-sheet:modal {
+  position: fixed;
+  inset: auto;
+  top: calc(var(--composer-view-top, 0px) + var(--composer-view-height, 100dvh) / 2);
+  left: calc(var(--composer-view-left, 0px) + var(--composer-view-width, 100dvw) / 2);
+  translate: -50% -50%;
+  width: min(28rem, calc(var(--composer-view-width, 100dvw) - max(32px, env(safe-area-inset-left) + env(safe-area-inset-right))));
+  max-height: min(40rem, calc(var(--composer-view-height, 100dvh) - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface-elevated);
+  color: var(--foreground);
+  box-shadow: 0 14px 44px rgb(0 0 0 / 18%);
 }
+.post-composer-setting-sheet:modal { display: flex; flex-direction: column; overflow: hidden; }
+.post-composer-setting-sheet:modal :is(.post-composer-setting-sheet-heading, .post-composer-setting-actions) { flex: none; }
+.post-composer-setting-sheet:modal .post-composer-setting-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.post-composer-conflict:modal { overflow: auto; overscroll-behavior: contain; padding: 1rem; }
+.post-composer-conflict::backdrop { background: rgb(10 15 24 / 48%); }
+html:has(.post-composer-setting-sheet:modal, .post-composer-conflict:modal) { overflow: hidden; }
 @media (min-width: 768px) {
   .post-composer-setting-sheet[open]:not(:modal) {
     position: static;
@@ -10401,7 +10439,7 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
     color: var(--foreground, #111827);
     box-shadow: none;
   }
-  .post-composer-setting-sheet:not(:modal) .post-composer-setting-sheet-heading { display: none; }
+  .post-composer-setting-sheet:not(:modal) :is(.post-composer-setting-sheet-heading, .post-composer-setting-actions) { display: none; }
 }
 /* Use wide desktop room for publishing settings without stretching the writing column across the whole desktop. */
 .post-composer-workspace { display: grid; min-width: 0; gap: 1.25rem; }

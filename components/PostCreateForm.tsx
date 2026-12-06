@@ -1,6 +1,6 @@
 'use client'
 
-import { PostComposerSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -56,6 +56,7 @@ export function PostCreateForm({
   const router = useRouter()
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const editorRef = useRef<RichTextEditorHandle>(null)
+  const [editorRevision, setEditorRevision] = useState(0)
   const initialBoardIdRef = useRef(getPostCreateInitialBoardId(boards, initialBoardSlug))
   const [boardId, setBoardId] = useState(initialBoardIdRef.current)
   const [title, setTitle] = useState('')
@@ -405,6 +406,7 @@ export function PostCreateForm({
     const conflict = draftConflictRef.current
     if (!conflict) return
     applyDraftPayload(conflict.latest)
+    setEditorRevision((revision) => revision + 1)
     draftVersionRef.current = conflict.latest.version
     lastServerUpdatedAtRef.current = conflict.latest.updatedAt
     lastSyncedPayloadKeyRef.current = postDraftPayloadKey(conflict.latest)
@@ -421,14 +423,14 @@ export function PostCreateForm({
   function keepLocalDraft() {
     const conflict = draftConflictRef.current
     if (!conflict) return
-    applyDraftPayload(conflict.local)
+    const local = currentPayload()
     draftVersionRef.current = conflict.latest.version
     lastServerUpdatedAtRef.current = conflict.latest.updatedAt
     lastSyncedPayloadKeyRef.current = postDraftPayloadKey(conflict.latest)
     setConflict(null)
-    persistLocal(conflict.local, conflict.latest.version)
+    persistLocal(local, conflict.latest.version)
     setDraftStatus('正在保存本机版本…')
-    void saveServerDraftRef.current(conflict.local)
+    void saveServerDraftRef.current(local)
   }
 
   async function saveDraftNow() {
@@ -611,16 +613,17 @@ export function PostCreateForm({
       <div className="post-composer-main min-w-0 space-y-5">
       {errors.form ? <p className="text-sm font-bold text-red-600">{errors.form}</p> : null}
       {draftConflict ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="alert">
-          <p className="font-black">这份草稿已在另一台设备更新。</p>
-          <p className="mt-1">当前内容已保留在本机备份，请选择使用哪个版本。</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={useLatestServerDraft} className="rounded-lg bg-brand-700 px-3 py-2 font-black text-white">使用云端最新</button>
-            <button type="button" onClick={keepLocalDraft} className="rounded-lg border border-amber-300 px-3 py-2 font-black text-amber-900">保留当前内容并覆盖云端</button>
+        <ComposerDraftConflict>
+          <p className="text-sm font-semibold">这份草稿已在另一台设备更新。</p>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">当前内容已保留在本机备份，请选择使用哪个版本。</p>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">云端更新：{new Date(draftConflict.latest.updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" onClick={useLatestServerDraft} className={composerSubmit}>使用云端最新</button>
+            <button type="button" onClick={keepLocalDraft} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-semibold dark:border-slate-700">保留当前内容并覆盖云端</button>
           </div>
-        </div>
+        </ComposerDraftConflict>
       ) : null}
-      <label className="block border-b border-slate-100 pb-3 focus-within:border-sky-500 dark:border-slate-800">
+      <label className="block">
         <span className="sr-only">标题</span>
         <input value={title} onChange={(event) => setTitle(event.target.value)} className={composerTitle} placeholder="请输入帖子标题" />
         {errors.title ? <p className="mt-2 text-sm font-bold text-red-600">{errors.title}</p> : null}
@@ -629,6 +632,7 @@ export function PostCreateForm({
         <div className="min-w-0">
           {draftReady ? (
             <RichTextEditor
+              key={editorRevision}
               ref={editorRef}
               initialContent={content}
               initialRichContent={richContent}
@@ -642,8 +646,8 @@ export function PostCreateForm({
           ) : <div className="rich-text-editor-loading" aria-live="polite">正在恢复草稿…</div>}
         </div>
         {errors.content ? <p className="mt-2 text-sm font-bold text-red-600">{errors.content}</p> : null}
-      </div>
-      <div className="relative flex min-w-0 flex-wrap items-center gap-x-0.5 rounded-xl bg-slate-100 px-1.5 dark:bg-slate-900" aria-label="创作工具">
+
+      <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
         <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={() => setPhotoOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> 图片{imageUrls.length ? ' ' + imageUrls.length : ''}
         </button>
@@ -663,6 +667,7 @@ export function PostCreateForm({
           onSelectEmoji={(emoji) => editorRef.current?.insertText(emoji)}
         />
       </div>
+      </div>
       <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
         <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
       </div>
@@ -672,65 +677,58 @@ export function PostCreateForm({
       {!topicOpen && topicNames.length ? <p className="flex min-w-0 flex-wrap gap-2 text-sm text-sky-700 dark:text-sky-400">{topicNames.map((name) => <span key={name} className="[overflow-wrap:anywhere]">#{name}</span>)}</p> : null}
       </div>
       <PostComposerSettings>
-      <PostComposerSetting title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'} forceOpen={Boolean(errors.boardId)}>
-      <label className="block">
-        <span className={composerLabel}>选择板块</span>
-        <select value={boardId} onChange={(event) => setBoardId(event.target.value)} className={composerControl}>
-          {boards.map((board) => (
-            <option key={board.id} value={board.id}>{board.name}</option>
-          ))}
-        </select>
+      <PostComposerValueSetting actual={boardId} onApply={setBoardId} title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'} forceOpen={Boolean(errors.boardId)}>
+      {(pending, propose) => (
+      <div className="min-w-0">
+        <ComposerChoiceList label="发布板块" options={boards.map((board) => ({ value: board.id, label: board.name }))} value={pending} onChange={propose} />
         {errors.boardId ? <p className="mt-2 text-sm font-bold text-red-600">{errors.boardId}</p> : null}
-      </label>
-      </PostComposerSetting>
-      <PostComposerSetting title="限时发布" icon="expiry" value={POST_EXPIRY_OPTIONS.find((option) => option.value === expiryType)?.label || '不限时'}>
-      <label className="block">
-        <span className="sr-only">限时发布</span>
-        <select
-          value={expiryType}
-          onChange={(event) => { setDraftExpiryNotice(null); setExpiryType(event.target.value as PostExpiryType | '') }}
-          disabled={!draftReady}
-          className={composerControl + ' disabled:opacity-60'}
-        >
-          <option value="">普通帖子（永久）</option>
-          {POST_EXPIRY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
+      </div>
+      )}
+      </PostComposerValueSetting>
+      <PostComposerValueSetting actual={expiryType} onApply={(value) => { setDraftExpiryNotice(null); setExpiryType(value) }} title="限时发布" icon="expiry" value={POST_EXPIRY_OPTIONS.find((option) => option.value === expiryType)?.label || '不限时'}>
+      {(pending, propose) => (
+      <div className="min-w-0">
+        <ComposerChoiceList label="限时发布" options={[{ value: '', label: '普通帖子（永久）' }, ...POST_EXPIRY_OPTIONS]} value={pending} onChange={propose} disabled={!draftReady} />
         {!draftReady ? <span className="mt-1 block text-xs font-bold text-amber-600" role="status">正在恢复草稿，恢复完成后才能选择限时发布；草稿不会覆盖你已做的选择。</span> : null}
         {draftExpiryNotice ? <span className="mt-1 block text-xs font-bold text-amber-600" role="status">{draftExpiryNotice}</span> : null}
         <span className="mt-1 block text-xs font-bold text-slate-400">普通用户帖子从审核通过公开时开始计算；编辑不能延长时限。</span>
-      </label>
-      </PostComposerSetting>
-      <PostComposerSetting title="可见范围" icon="visibility" value={visibility === 'PRIVATE' ? '仅自己可见' : '公开可见'} forceOpen={Boolean(!errors.boardId && errors.visibility)}>
+      </div>
+      )}
+      </PostComposerValueSetting>
+      <PostComposerValueSetting actual={visibility} onApply={setVisibility} title="可见范围" icon="visibility" value={visibility === 'PRIVATE' ? '仅自己可见' : '公开可见'} forceOpen={Boolean(!errors.boardId && errors.visibility)}>
+      {(pending, propose) => (
       <fieldset className="min-w-0 space-y-3">
         <legend className="sr-only">可见范围</legend>
         <div className="flex flex-wrap gap-5">
           <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
-            <input type="radio" name="visibility" value="PUBLIC" checked={visibility === 'PUBLIC'} onChange={() => setVisibility('PUBLIC')} disabled={!draftReady} />
+            <input type="radio" name="visibility" value="PUBLIC" checked={pending === 'PUBLIC'} onChange={() => propose('PUBLIC')} disabled={!draftReady} />
             公开可见
           </label>
           <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
-            <input type="radio" name="visibility" value="PRIVATE" checked={visibility === 'PRIVATE'} onChange={() => setVisibility('PRIVATE')} disabled={!draftReady} />
+            <input type="radio" name="visibility" value="PRIVATE" checked={pending === 'PRIVATE'} onChange={() => propose('PRIVATE')} disabled={!draftReady} />
             仅自己可见
           </label>
         </div>
         <span className="block text-xs font-bold text-slate-400">仅自己可见不会出现在广场、搜索、话题、推荐、热门、收藏或他人主页；恢复公开后按现有审核规则重新审核。</span>
         {errors.visibility ? <span className="block text-xs font-bold text-red-600">{errors.visibility}</span> : null}
       </fieldset>
-      </PostComposerSetting>
-      <PostComposerSetting title="发布时间" icon="schedule" value={publishMode === 'SCHEDULED' ? (scheduledPublishLocal ? scheduledPublishLocal.replace('T', ' ') : '定时发布') : '立即发布'} forceOpen={Boolean(!errors.boardId && !errors.visibility && errors.scheduledPublishAt)}>
+      )}
+      </PostComposerValueSetting>
+      <PostComposerValueSetting actual={{ mode: publishMode, date: scheduledPublishLocal }} onApply={({ mode, date }) => { setPublishMode(mode); setScheduledPublishLocal(date); if (date !== scheduledPublishLocal) setErrors((current) => { const next = { ...current }; delete next.scheduledPublishAt; return next }) }} title="发布时间" icon="schedule" value={publishMode === 'SCHEDULED' ? (scheduledPublishLocal ? scheduledPublishLocal.replace('T', ' ') : '定时发布') : '立即发布'} forceOpen={Boolean(!errors.boardId && !errors.visibility && errors.scheduledPublishAt)}>
+      {(pending, propose) => (
       <fieldset className="min-w-0 space-y-3">
         <legend className="sr-only">发布时间</legend>
         <div className="flex flex-wrap gap-5">
           <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
-            <input type="radio" name="publishMode" value="IMMEDIATE" checked={publishMode === 'IMMEDIATE'} onChange={() => setPublishMode('IMMEDIATE')} disabled={!draftReady} />
+            <input type="radio" name="publishMode" value="IMMEDIATE" checked={pending.mode === 'IMMEDIATE'} onChange={() => propose({ ...pending, mode: 'IMMEDIATE' })} disabled={!draftReady} />
             立即发布
           </label>
           <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
-            <input type="radio" name="publishMode" value="SCHEDULED" checked={publishMode === 'SCHEDULED'} onChange={() => setPublishMode('SCHEDULED')} disabled={!draftReady} />
+            <input type="radio" name="publishMode" value="SCHEDULED" checked={pending.mode === 'SCHEDULED'} onChange={() => propose({ ...pending, mode: 'SCHEDULED' })} disabled={!draftReady} />
             定时发布
           </label>
         </div>
-        {publishMode === 'SCHEDULED' ? (
+        {pending.mode === 'SCHEDULED' ? (
           <label className="block max-w-sm">
             <span className="text-sm font-bold text-slate-700 dark:text-slate-200">计划发布时间（北京时间）</span>
             <input
@@ -738,16 +736,9 @@ export function PostCreateForm({
               step={60}
               min={minimumScheduledLocal}
               max={maximumScheduledLocal}
-              value={scheduledPublishLocal}
-              onChange={(event) => {
-                setScheduledPublishLocal(event.target.value)
-                setErrors((current) => {
-                  const next = { ...current }
-                  delete next.scheduledPublishAt
-                  return next
-                })
-              }}
-              className="mt-2 w-full border border-sky-100 px-3 py-2"
+              value={pending.date}
+              onChange={(event) => propose({ ...pending, date: event.target.value })}
+              className={composerControl}
               disabled={!scheduleWindowAvailable || !draftReady}
               required
             />
@@ -760,7 +751,8 @@ export function PostCreateForm({
           </label>
         ) : null}
       </fieldset>
-      </PostComposerSetting>
+      )}
+      </PostComposerValueSetting>
       </PostComposerSettings>
       {pendingSticker ? (
         <div className="post-composer-footer mb-3 flex items-center gap-3 rounded-xl border border-brand-100 bg-sky-50 px-3 py-2">

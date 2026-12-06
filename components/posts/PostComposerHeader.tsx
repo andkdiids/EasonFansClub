@@ -16,8 +16,26 @@ export function PostComposerHeader({
   onCancel?: React.MouseEventHandler<HTMLAnchorElement>
   hideTitle?: boolean
 }) {
+  const header = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const element = header.current
+    if (!element) return
+    const siteHeader = document.querySelector('.site-header-frame')
+    const form = element.closest('form')
+    const sync = () => {
+      const offset = siteHeader?.getBoundingClientRect().height ?? 0
+      element.style.setProperty('--composer-header-offset', offset + 'px')
+      form?.style.setProperty('--composer-focus-offset', (offset + element.getBoundingClientRect().height) + 'px')
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(sync)
+    observer.observe(element)
+    if (siteHeader) observer.observe(siteHeader)
+    return () => observer.disconnect()
+  }, [])
   return (
-    <header className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-3 sm:px-7 dark:border-slate-800">
+    <header ref={header} className="post-composer-header flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-3 sm:px-7 dark:border-slate-800">
       <div className="flex min-w-0 items-center gap-3 sm:gap-4">
         <Link href={cancelHref} onClick={onCancel} className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-1 text-sm font-semibold text-slate-600 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-300">
           取消
@@ -28,8 +46,28 @@ export function PostComposerHeader({
     </header>
   )
 }
-export const composerTitle = 'w-full min-w-0 bg-transparent py-1 text-2xl font-bold tracking-tight text-slate-950 outline-none placeholder:font-semibold placeholder:text-slate-400 focus-visible:outline-none sm:text-3xl dark:text-white dark:placeholder:text-slate-500'
+export const composerTitle = 'w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xl font-bold tracking-tight text-slate-950 outline-none placeholder:font-semibold placeholder:text-slate-400 focus:border-sky-500 focus:ring-1 focus:ring-sky-500/30 sm:text-3xl dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder:text-slate-500'
 export const composerTool = 'inline-flex min-h-11 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 text-sm font-semibold text-slate-700 hover:bg-white hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-200 dark:hover:bg-slate-800'
+
+export function ComposerChoiceList<T extends string>({ label, options, value, onChange, disabled }: {
+  label: string
+  options: ReadonlyArray<{ value: T; label: string }>
+  value: T
+  onChange: (value: T) => void
+  disabled?: boolean
+}) {
+  const id = useId()
+  return (
+    <fieldset aria-label={label} disabled={disabled} className="grid min-w-0 gap-1">
+      {options.map((choice) => (
+        <label key={choice.value} className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium transition has-[:checked]:border-sky-500 has-[:checked]:bg-sky-50 dark:border-slate-700 dark:has-[:checked]:bg-sky-950/60">
+          <input type="radio" name={id} value={choice.value} checked={value === choice.value} onChange={() => onChange(choice.value)} className="shrink-0 accent-sky-600" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{choice.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  )
+}
 
 export function PostComposerSettings({ children }: { children: ReactNode }) {
   const id = useId()
@@ -58,23 +96,97 @@ const useInlineSettings = () => useSyncExternalStore(
   watchSettingsLayout, () => window.matchMedia(inlineSettingsMedia).matches, () => false,
 )
 
-export function PostComposerSetting({ title, value, icon, children, forceOpen = false }: {
+function useComposerVisualViewport(active: boolean, dialog: { current: HTMLDialogElement | null }) {
+  useEffect(() => {
+    const element = dialog.current
+    const viewport = window.visualViewport
+    if (!active || !element || !viewport) return
+    const sync = () => {
+      element.style.setProperty('--composer-view-top', viewport.offsetTop + 'px')
+      element.style.setProperty('--composer-view-height', viewport.height + 'px')
+      element.style.setProperty('--composer-view-left', viewport.offsetLeft + 'px')
+      element.style.setProperty('--composer-view-width', viewport.width + 'px')
+    }
+    sync()
+    viewport.addEventListener('resize', sync)
+    viewport.addEventListener('scroll', sync)
+    return () => {
+      viewport.removeEventListener('resize', sync)
+      viewport.removeEventListener('scroll', sync)
+      for (const name of ['top', 'height', 'left', 'width']) element.style.removeProperty('--composer-view-' + name)
+    }
+  }, [active, dialog])
+}
+
+export function ComposerDraftConflict({ children }: { children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const id = useId()
+  useComposerVisualViewport(true, dialog)
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal()
+  }, [])
+  return (
+    <dialog ref={dialog} aria-labelledby={id} className="post-composer-conflict" onCancel={(event) => event.preventDefault()}>
+      <h2 id={id} className="mb-2 text-lg font-bold">草稿版本冲突</h2>
+      {children}
+    </dialog>
+  )
+}
+
+type ComposerSettingProps = {
   title: string
   value: string
   icon: keyof typeof settingIconPaths
-  children: ReactNode
   forceOpen?: boolean
+}
+
+export function PostComposerValueSetting<T>({
+  actual, onApply, children, ...props
+}: ComposerSettingProps & {
+  actual: T
+  onApply: (value: T) => void
+  children: (value: T, onChange: (value: T) => void) => ReactNode
+}) {
+  const [draft, setDraft] = useState<{ value: T; changed: boolean } | null>(null)
+  return (
+    <PostComposerSetting
+      {...props}
+      onMobileOpen={() => setDraft({ value: actual, changed: false })}
+      onMobileClose={() => setDraft(null)}
+      onMobileConfirm={() => { if (draft?.changed) onApply(draft.value) }}
+    >
+      {children(draft ? draft.value : actual, (value) => {
+        if (draft) setDraft({ value, changed: true })
+        else onApply(value)
+      })}
+    </PostComposerSetting>
+  )
+}
+
+export function PostComposerSetting({
+  title, value, icon, children, forceOpen = false, onMobileOpen, onMobileClose, onMobileConfirm,
+}: ComposerSettingProps & {
+  children: ReactNode
+  onMobileOpen?: () => void
+  onMobileClose?: () => void
+  onMobileConfirm?: () => void
 }) {
   const sheet = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   const inline = useInlineSettings()
   const [expanded, setExpanded] = useState(false)
+  useComposerVisualViewport(expanded && !inline, sheet)
+  const callbacks = useRef({ onMobileOpen, onMobileClose })
+  useEffect(() => { callbacks.current = { onMobileOpen, onMobileClose } }, [onMobileOpen, onMobileClose])
   const show = () => {
     const dialog = sheet.current
     if (!dialog || dialog.open) return
     if (window.matchMedia(inlineSettingsMedia).matches) dialog.show()
-    else dialog.showModal()
+    else {
+      callbacks.current.onMobileOpen?.()
+      dialog.showModal()
+    }
     setExpanded(true)
   }
   const toggle = () => {
@@ -87,8 +199,13 @@ export function PostComposerSetting({ title, value, icon, children, forceOpen = 
     const reopen = dialog.open && dialog.matches(':modal') === inline
     if (reopen) dialog.close()
     if (!dialog.open) {
-      if (inline) dialog.show()
-      else dialog.showModal()
+      if (inline) {
+        callbacks.current.onMobileClose?.()
+        dialog.show()
+      } else {
+        callbacks.current.onMobileOpen?.()
+        dialog.showModal()
+      }
       setExpanded(true)
     }
   }, [forceOpen, inline])
@@ -105,10 +222,12 @@ export function PostComposerSetting({ title, value, icon, children, forceOpen = 
         onInvalidCapture={show}
         onClose={() => {
           if (sheet.current?.open) return
+          callbacks.current.onMobileClose?.()
           setExpanded(false)
           trigger.current?.focus({ preventScroll: true })
         }}
         onKeyDown={(event) => {
+          if (!inline && event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault()
           if (inline && event.key === 'Escape') {
             event.stopPropagation()
             sheet.current?.close()
@@ -121,9 +240,13 @@ export function PostComposerSetting({ title, value, icon, children, forceOpen = 
         }}>
         <div className="post-composer-setting-sheet-heading mb-4 flex items-center justify-between gap-4 border-b border-slate-100 pb-3 dark:border-slate-800">
           <h3 id={id + '-title'} className="text-base font-bold">{title}</h3>
-          <button type="button" onClick={() => sheet.current?.close()} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-700 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-sky-400 dark:hover:bg-slate-800">完成</button>
+          <button type="button" aria-label="关闭" onClick={() => sheet.current?.close()} className="min-h-11 min-w-11 rounded-lg text-lg hover:bg-slate-100 dark:hover:bg-slate-800">×</button>
         </div>
-        {children}
+        <div className="post-composer-setting-body">{children}</div>
+        <div className="post-composer-setting-actions mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <button type="button" onClick={() => sheet.current?.close()} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold dark:border-slate-700">取消</button>
+          <button type="button" onClick={() => { onMobileConfirm?.(); sheet.current?.close() }} className={composerSubmit}>确定</button>
+        </div>
       </dialog>
     </div>
   )
