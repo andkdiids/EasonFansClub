@@ -133,7 +133,8 @@ test('Angel Gift Badge 来源由管理端动态 resolver 派生，后台实际�
   assert.match(badgeService, /resolveAdminBadgeAcquisition/)
   assert.match(badgeAdminManager, /resolvedAcquisitionDescription/)
   assert.match(badgeAdminManager, /当前最终获取方式/)
-  assert.match(badgeAdminManager, /当前获取方式：\{badge\.resolvedAcquisitionDescription/)
+  assert.match(badgeAdminManager, /const condition = badge\.resolvedAcquisitionDescription \|\| badge\.acquisitionDescription/)
+  assert.match(badgeAdminManager, /title=\{condition\}[^\n]*>\{condition\}<\/p>/)
 })
 
 test('Badge 的其他来源在 resolver 中保留，并按最后有效来源清理 Angel Gift 文案', () => {
