@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { officialFrameOfferSchema, type OfficialFrameCondition, type OfficialFrameOffer } from '@/lib/official-frame-offer'
 
-const modes: Record<OfficialFrameOffer['mode'], string> = {
+export const officialFrameModeChoices: Record<OfficialFrameOffer['mode'], string> = {
   FREE: '免费领取', POINTS: '挂号费兑换', CONDITIONAL_CLAIM: '达标后领取', CONDITIONAL_AUTO: '达标后自动发放',
   ADMIN: '仅管理后台发放', ACTIVITY: '活动奖励', REDEMPTION_CODE: '兑换码',
 }
@@ -26,10 +26,25 @@ const defaultCondition = (kind: OfficialFrameCondition['kind']): OfficialFrameCo
   }
 }
 
-export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: string; name: string; onClose: () => void }) {
+type RuleOption = { id: string; name: string }
+type RuleOptions = { badges: RuleOption[]; activities: RuleOption[]; games: RuleOption[] }
+const emptyOptions: RuleOptions = { badges: [], activities: [], games: [] }
+
+function RuleSelect({ label, value, options, onChange }: { label: string; value: string; options: RuleOption[]; onChange: (value: string) => void }) {
+  return <select aria-label={label} className={control + ' min-w-0 max-w-full'} value={value} onChange={event => onChange(event.target.value)}>
+    <option value="">请选择{label}</option>
+    {value && !options.some(item => item.id === value) ? <option value={value}>已保存的选项（当前列表未显示）</option> : null}
+    {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+  </select>
+}
+
+export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { frameId: string; name: string; onClose: () => void; onSaved?: () => void }) {
   const box = useRef<HTMLDialogElement>(null)
   const inFlight = useRef(false)
   const [draft, setDraft] = useState<OfficialFrameOffer | null>(null)
+  const [options, setOptions] = useState(emptyOptions)
+  const [filter, setFilter] = useState('')
+  const [filterError, setFilterError] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -40,7 +55,8 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: 
     fetch(endpoint, { cache: 'no-store', signal: stop.signal })
       .then(async res => {
         if (!res.ok) throw new Error('无法编辑该头像框的官方发放规则。')
-        const body = await res.json() as { offer: unknown }
+        const body = await res.json() as { offer: unknown; options?: RuleOptions }
+        if (body.options) setOptions(body.options)
         if (body.offer === null) { setDraft(empty); return }
         const parsed = officialFrameOfferSchema.safeParse(body.offer)
         if (!parsed.success) throw new Error('已保存的规则不兼容，未覆盖。')
@@ -49,6 +65,23 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: 
       .catch((err: unknown) => { if (!stop.signal.aborted) setError(err instanceof Error ? err.message : '读取失败。') })
     return () => stop.abort()
   }, [endpoint])
+  useEffect(() => {
+    if (!filter.trim()) return
+    const stop = new AbortController()
+    const timer = window.setTimeout(() => {
+      const query = new URLSearchParams({ search: filter.trim() })
+      void fetch(endpoint + '?' + query, { cache: 'no-store', signal: stop.signal }).then(async response => {
+        if (!response.ok) throw new Error('OPTIONS_UNAVAILABLE')
+        const body = await response.json() as { options?: RuleOptions }
+        if (body.options && !stop.signal.aborted) setOptions(previous => {
+          const next = body.options!
+          const merge = (found: RuleOption[], before: RuleOption[]) => [...new Map([...found, ...before].map(item => [item.id, item])).values()].slice(0, 400)
+          return { badges: merge(next.badges, previous.badges), activities: merge(next.activities, previous.activities), games: next.games }
+        })
+      }).catch(() => { if (!stop.signal.aborted) setFilterError(true) })
+    }, 250)
+    return () => { window.clearTimeout(timer); stop.abort() }
+  }, [endpoint, filter])
   function updateCondition(index: number, next: OfficialFrameCondition) {
     setDraft(old => old ? { ...old, conditions: old.conditions.map((item, i) => i === index ? next : item) } : old)
   }
@@ -63,6 +96,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: 
       if (!response.ok) throw new Error('保存失败，规则没有确认生效。')
       setDraft(parsed.data)
       setStatus('已保存')
+      onSaved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败。')
     } finally { inFlight.current = false; setSaving(false) }
@@ -83,7 +117,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: 
           const { points: oldPrice, ...rest } = draft
           setDraft({ ...rest, mode, conditions: conditional(mode) ? (draft.conditions.length ? draft.conditions : [defaultCondition('CHECKIN_DATE')]) : [],
             ...(mode === 'POINTS' ? { points: oldPrice || 1 } : {}) })
-        }}>{Object.entries(modes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
+        }}>{Object.entries(officialFrameModeChoices).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
       </label>
       <div className="flex flex-wrap gap-4">
         <label><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} /> 启用发放</label>
@@ -111,6 +145,11 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: 
             <option value="ALL">满足全部</option><option value="ANY">满足任一</option>
           </select>
         </label>
+        {draft.conditions.some(rule => rule.kind === 'BADGE' || rule.kind === 'ACTIVITY') ? <label className="grid gap-1">
+          按名称查找勋章或活动
+          <input className={control} value={filter} maxLength={80} onChange={event => { setFilter(event.target.value); setFilterError(false) }} />
+          {filterError ? <span role="alert">查找失败，已保留当前选项。</span> : null}
+        </label> : null}
         {draft.conditions.map((rule, index) => <div key={index} className="flex flex-wrap items-center gap-2">
           <select aria-label={'条件 ' + (index + 1)} value={rule.kind} className={control}
             onChange={event => updateCondition(index, defaultCondition(event.target.value as OfficialFrameCondition['kind']))}>
@@ -118,10 +157,11 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: 
           </select>
           {'date' in rule ? <input className={control} type="date" aria-label="挂号日期" value={rule.date}
             onChange={event => updateCondition(index, { ...rule, date: event.target.value })} /> : null}
-          {'id' in rule ? <input className={control} aria-label={rule.kind === 'BADGE' ? '勋章编号' : '活动编号'} value={rule.id}
-            onChange={event => updateCondition(index, { ...rule, id: event.target.value.trim() })} /> : null}
-          {'game' in rule ? <input className={control} aria-label="游戏代码" value={rule.game}
-            onChange={event => updateCondition(index, { ...rule, game: event.target.value.trim() })} /> : null}
+          {'id' in rule ? <RuleSelect label={rule.kind === 'BADGE' ? '勋章' : '活动'} value={rule.id}
+            options={rule.kind === 'BADGE' ? options.badges : options.activities}
+            onChange={id => updateCondition(index, { ...rule, id })} /> : null}
+          {'game' in rule ? <RuleSelect label="游戏" value={rule.game} options={options.games}
+            onChange={game => updateCondition(index, { ...rule, game })} /> : null}
           {'count' in rule ? <input className={control + ' w-20'} type="number" min="1" max="3650" aria-label="达标次数" value={rule.count}
             onChange={event => updateCondition(index, { ...rule, count: event.target.valueAsNumber || 0 })} /> : null}
           {'year' in rule ? <input className={control + ' w-24'} type="number" min="2020" max="2100" aria-label="年度" value={rule.year}
@@ -132,7 +172,8 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose }: { frameId: 
         <button type="button" className={control} disabled={draft.conditions.length >= 8}
           onClick={() => setDraft({ ...draft, conditions: [...draft.conditions, defaultCondition('CHECKIN_DATE')] })}>添加条件</button>
       </fieldset> : null}
-      {draft.mode === 'ACTIVITY' || draft.mode === 'REDEMPTION_CODE' ? <p className="text-slate-500">请在现有活动或兑换码后台关联该头像框。此处不会建立活动或兑换码。</p> : null}
+      {draft.mode === 'ACTIVITY' ? <p className="text-slate-500">到<a className="underline" href="/admin/activities">活动管理</a>关联活动奖励；在这里保存不会自行创建活动。</p> : null}
+      {draft.mode === 'REDEMPTION_CODE' ? <p className="text-slate-500">到<a className="underline" href="/admin/redemption-codes">兑换码管理</a>选择「官方头像框」奖品并生成兑换码。</p> : null}
       <p className="text-slate-500">佩戴有效期由头像框定义决定，与这里的领取时间分开。</p>
       <div className="flex items-center gap-3">
         <button disabled={saving} type="submit" className="rounded-lg bg-blue-700 px-4 py-2 font-bold text-white disabled:opacity-50">{saving ? '保存中…' : '保存规则'}</button>

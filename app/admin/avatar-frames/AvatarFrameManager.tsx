@@ -2,7 +2,8 @@
 
 import { useCallback, useRef, useState, type SetStateAction } from 'react'
 import { AdminAvatarFrameCanvas } from './AdminAvatarFrameCanvas'
-import { OfficialFrameOfferEditor } from './OfficialFrameOfferEditor'
+import { OfficialFrameOfferEditor, officialFrameModeChoices } from './OfficialFrameOfferEditor'
+import type { OfficialFrameOffer } from '@/lib/official-frame-offer'
 import { ADMIN_FRAME_SCALE, adminFrameOffsetLimit, readAdminFrameGeometry, writeAdminFrameGeometry, type AdminFrameGeometry } from '@/lib/avatar-frame-admin-geometry'
 import { AvatarFramePreview } from '@/components/avatar/AvatarFramePreview'
 import {
@@ -26,6 +27,9 @@ export type AdminAvatarFrame = AvatarFramePlacement & {
   createdAt: string
   updatedAt: string
   stats: { grantedUsers: number; equippedUsers: number; records: number }
+  source?: 'CREATOR' | 'OFFICIAL'
+  distribution?: Pick<OfficialFrameOffer, 'mode' | 'visible' | 'enabled'> | null
+  creatorMarketStatus?: 'BLOCKED' | 'LISTED' | 'UNLISTED' | null
 }
 
 type GrantRow = {
@@ -334,13 +338,20 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
                 <p className="mt-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                   获得 {frame.stats.grantedUsers} 人 · 佩戴 {frame.stats.equippedUsers} 人 · 记录 {frame.stats.records} 条
                 </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {frame.source === 'CREATOR' ? '创作者投稿' : '官方头像框'}
+                  {frame.source === 'CREATOR' ? ' · 商店状态：' + (frame.creatorMarketStatus === 'BLOCKED' ? '违规停用' : frame.creatorMarketStatus === 'LISTED' ? '已上架' : '未上架')
+                    : frame.distribution ? ' · ' + officialFrameModeChoices[frame.distribution.mode] +
+                      (frame.distribution.enabled ? ' · 发放启用' : ' · 发放关闭') +
+                      (frame.distribution.visible && frame.distribution.enabled && frame.status === 'ACTIVE' ? ' · 商店展示' : ' · 商店不显示') : ' · 未配置官方发放'}
+                </p>
                 <p className="text-[11px] text-slate-400">默认有效期：{frame.defaultValidityType === 'PERMANENT' ? '永久' : frame.defaultValidityType === 'DAYS' ? `${frame.defaultValidityDays} 天` : formatDate(frame.defaultExpiresAt)}</p>
               </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-bold">
               <button type="button" onClick={() => openEditor(toForm(frame))} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">编辑 / 定位</button>
               <button type="button" onClick={() => void toggleStatus(frame)} disabled={busy} className="rounded-lg border border-slate-200 px-2.5 py-1.5 disabled:opacity-50 dark:border-slate-700">{frame.status === 'ACTIVE' ? '停用' : '启用'}</button>
-              <button type="button" onClick={() => setOfferFrame({ frameId: frame.id, name: frame.name })} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">官方发放规则</button>
+              {frame.source !== 'CREATOR' ? <button type="button" onClick={() => setOfferFrame({ frameId: frame.id, name: frame.name })} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">官方发放规则</button> : null}
               <button type="button" onClick={() => void loadGrants(frame.id)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">发放记录</button>
               <button type="button" onClick={() => void remove(frame)} disabled={busy} className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-rose-600 disabled:opacity-50 dark:border-rose-900">删除</button>
             </div>
@@ -349,7 +360,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
         {!frames.length ? <p className="rounded-2xl bg-sky-50 p-6 text-sm font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-300">还没有头像框，先上传一个透明 PNG。</p> : null}
       </div>
 
-      {offerFrame ? <OfficialFrameOfferEditor {...offerFrame} onClose={() => setOfferFrame(null)} /> : null}
+      {offerFrame ? <OfficialFrameOfferEditor {...offerFrame} onClose={() => setOfferFrame(null)} onSaved={() => { void reload() }} /> : null}
       {grants ? (
         <section className="rounded-2xl border border-sky-100 bg-white p-4 dark:border-slate-700 dark:bg-slate-900" data-avatar-frame-grants="true">
           <header className="flex flex-wrap items-center justify-between gap-2">
