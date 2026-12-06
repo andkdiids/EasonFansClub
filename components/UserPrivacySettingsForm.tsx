@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { PROFILE_POST_WINDOWS, PROFILE_POST_WINDOW_LABELS, type ProfilePostWindow } from '@/lib/profile-post-window'
 import {
   USER_PRIVACY_KEYS,
   type UserPrivacyKey,
@@ -48,14 +49,16 @@ function Switch({ checked, disabled, label, onChange }: { checked: boolean; disa
 
 export function UserPrivacySettingsForm({ initialSettings }: Props) {
   const [settings, setSettings] = useState<UserPrivacySettings>(initialSettings)
-  const [saving, setSaving] = useState<UserPrivacyKey | null>(null)
+  const [saving, setSaving] = useState<keyof UserPrivacySettings | null>(null)
+  const savingRef = useRef(false)
+  const [showOptions, setShowOptions] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
-  async function updateSetting(key: UserPrivacyKey) {
-    if (saving) return
+  async function updateSetting<K extends keyof UserPrivacySettings>(key: K, next: UserPrivacySettings[K]) {
+    if (savingRef.current || settings[key] === next) return
+    savingRef.current = true
     const previous = settings[key]
-    const next = !previous
     setSettings((current) => ({ ...current, [key]: next }))
     setSaving(key)
     setNotice('')
@@ -76,20 +79,36 @@ export function UserPrivacySettingsForm({ initialSettings }: Props) {
       setSettings((current) => ({ ...current, [key]: previous }))
       setError(saveError instanceof Error ? saveError.message : '隐私设置保存失败，请稍后重试')
     } finally {
+      savingRef.current = false
       setSaving(null)
     }
   }
 
-  return <div className="mt-7 space-y-7">
+  return <div className="mt-6 space-y-7">
+    <section className="border-y border-[var(--border)] py-3" aria-labelledby="profile-post-window-heading">
+      <button type="button" className="flex min-h-12 w-full items-center justify-between gap-4 py-2 text-left" aria-expanded={showOptions} aria-controls="profile-post-window-options" onClick={() => setShowOptions((value) => !value)}>
+        <span id="profile-post-window-heading" className="font-semibold text-[var(--foreground)]">允许他人查看帖子的范围</span>
+        <span className="shrink-0 text-sm text-[var(--foreground-muted)]">{PROFILE_POST_WINDOW_LABELS[settings.profilePostWindow]} <span aria-hidden="true">{showOptions ? '▾' : '›'}</span></span>
+      </button>
+      <p className="pb-2 text-sm leading-6 text-[var(--foreground-muted)]">此设置仅影响他人通过你的个人主页查看历史帖子的范围，不影响已公开发布在社区中的内容。</p>
+      {showOptions ? <fieldset id="profile-post-window-options" disabled={saving !== null} className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+        <legend className="sr-only">允许他人查看帖子的范围</legend>
+        {PROFILE_POST_WINDOWS.map((value: ProfilePostWindow) => <label key={value} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2 text-sm text-[var(--foreground)]">
+          <span>{PROFILE_POST_WINDOW_LABELS[value]}</span>
+          <input type="radio" name="profilePostWindow" value={value} checked={settings.profilePostWindow === value} onChange={() => void updateSetting('profilePostWindow', value)} className="h-4 w-4 shrink-0 accent-[var(--primary)]" />
+        </label>)}
+      </fieldset> : null}
+      {saving === 'profilePostWindow' ? <p role="status" className="pb-2 text-xs text-[var(--foreground-muted)]">正在保存…</p> : null}
+    </section>
     {sections.map((section) => <section key={section.title} aria-labelledby={`privacy-${section.title}`}>
       <h2 id={`privacy-${section.title}`} className="text-sm font-black tracking-[0.12em] text-[var(--primary)]">{section.title}</h2>
-      <div className="mt-3 space-y-3">
-        {section.items.map((item) => <div key={item.key} className="flex min-w-0 items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-4 sm:px-5">
+      <div className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+        {section.items.map((item) => <div key={item.key} className="flex min-w-0 items-center justify-between gap-4 py-3">
           <div className="min-w-0">
             <p className="break-words font-black text-[var(--foreground)]">{item.label}</p>
             <p className="mt-1 break-words text-xs font-bold leading-5 text-[var(--foreground-muted)]">{item.description}</p>
           </div>
-          <Switch checked={settings[item.key]} disabled={saving !== null} label={`${item.label}${settings[item.key] ? '已开启' : '已关闭'}`} onChange={() => void updateSetting(item.key)} />
+          <Switch checked={settings[item.key]} disabled={saving !== null} label={`${item.label}${settings[item.key] ? '已开启' : '已关闭'}`} onChange={() => void updateSetting(item.key, !settings[item.key])} />
         </div>)}
       </div>
     </section>)}

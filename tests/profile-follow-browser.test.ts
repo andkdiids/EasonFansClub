@@ -71,7 +71,7 @@ window.fetch = async (input, init) => {
     window.__postPageLog.push(page)
     const start = (page - 1) * ${PAGE_SIZE}
     const items = window.__posts.slice(start, start + ${PAGE_SIZE})
-    return json({ items, pagination: { page, pageSize: ${PAGE_SIZE}, total: window.__posts.length, totalPages: Math.ceil(window.__posts.length / ${PAGE_SIZE}) }, groups: [] })
+    return json({ items, pagination: { page, pageSize: ${PAGE_SIZE}, total: window.__posts.length, totalPages: Math.ceil(window.__posts.length / ${PAGE_SIZE}) }, groups: [], profilePostWindow: 'ALL', profilePostRevision: 'synthetic-profile-revision' })
   }
   if (path.endsWith('/public-modules')) return json({ items: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 1 } })
   if (path.includes('/api/music/live/users/')) return json({ records: [], total: 0 })

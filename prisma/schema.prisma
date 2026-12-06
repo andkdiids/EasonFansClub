@@ -5444,12 +5444,22 @@ model User {
   @@index([equippedBadgeId])
 }
 
+enum ProfilePostWindow {
+  ALL
+  SIX_MONTHS
+  THREE_MONTHS
+  ONE_MONTH
+  THREE_DAYS
+  ONLY_ME
+}
+
 model UserPrivacySetting {
   id                  String   @id @default(cuid())
   userId              String   @unique
   showCheckInHistory  Boolean  @default(true)
   showCheckInMessages Boolean  @default(true)
   showPosts           Boolean  @default(true)
+  profilePostWindow   ProfilePostWindow @default(ALL)
   showComments        Boolean  @default(true)
   showConcertHistory  Boolean  @default(true)
   showActivityHistory Boolean  @default(true)

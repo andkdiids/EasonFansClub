@@ -15,10 +15,12 @@ export async function loadProfilePostGroupViews({
   ownerId,
   canViewPendingPosts,
   isSelf,
+  postWhere,
 }: {
   ownerId: string
   canViewPendingPosts: boolean
   isSelf: boolean
+  postWhere?: ReturnType<typeof buildProfilePostWhere>
 }): Promise<ProfilePostGroupView[]> {
   const groups = await prisma.userPostGroup.findMany({
     where: { userId: ownerId },
@@ -28,7 +30,7 @@ export async function loadProfilePostGroupViews({
   if (!groups.length) return []
 
   const groupIds = groups.map((group) => group.id)
-  const visibleWhere = buildProfilePostWhere(ownerId, canViewPendingPosts)
+  const visibleWhere = postWhere ?? buildProfilePostWhere(ownerId, canViewPendingPosts)
   const baseWhere = { ...visibleWhere, userPostGroupId: { in: groupIds } }
 
   const counts = await prisma.post.groupBy({

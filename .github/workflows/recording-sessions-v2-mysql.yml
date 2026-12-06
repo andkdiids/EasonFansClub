@@ -372,6 +372,13 @@ jobs:
             mkdir -p "$qa_dir/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes"
             cp "$review_migration" "$qa_dir/migrations/20261204050000_add_frame_asset_review_and_cleanup_indexes/migration.sql"
           fi
+          # The full-schema drift gate also needs the additive profile privacy migration.
+          privacy_dir=20261205160000_add_profile_post_window
+          privacy_migration="prisma/migrations/$privacy_dir/migration.sql"
+          if ! git cat-file -e "$BASE_SHA:$privacy_migration" 2>/dev/null; then
+            mkdir -p "$qa_dir/migrations/$privacy_dir"
+            cp "$privacy_migration" "$qa_dir/migrations/$privacy_dir/migration.sql"
+          fi
           for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward; do
             path="prisma/migrations/$entry/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
