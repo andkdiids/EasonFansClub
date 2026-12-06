@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import { getBadgeNicknameShineColor, isBadgeNicknameShineEnabled, normalizeBadgeColor } from '@/lib/badge-types'
 
@@ -107,16 +107,50 @@ export function BadgeName({ badge, className = '' }: { badge: BadgeNameBadge; cl
   )
 }
 
+let badgeMotionObserver: IntersectionObserver | undefined
+let observedBadges = 0
+
+function observeBadgeMotion(element: HTMLSpanElement) {
+  if (typeof IntersectionObserver === 'undefined') {
+    element.dataset.badgeMotion = 'play'
+    return
+  }
+  badgeMotionObserver ??= new IntersectionObserver(entries => {
+    for (const entry of entries) (entry.target as HTMLElement).dataset.badgeMotion = entry.isIntersecting ? 'play' : 'pause'
+  })
+  const observer = badgeMotionObserver
+  observer.observe(element)
+  observedBadges += 1
+  return () => {
+    observer.unobserve(element)
+    observedBadges -= 1
+    if (!observedBadges) {
+      observer.disconnect()
+      badgeMotionObserver = undefined
+    }
+  }
+}
+
 export function BadgeImage({ badge, size = 'inline', className = '', grayscale = false }: { badge: Pick<UserDisplayNameBadge, 'name' | 'imageUrl' | 'effectType'> & { isGrayed?: boolean }; size?: 'inline' | 'wall' | 'detail'; className?: string; grayscale?: boolean }) {
   const [failedSource, setFailedSource] = useState<string | null>(null)
+  const visual = useRef<HTMLSpanElement>(null)
   useEffect(() => setFailedSource(null), [badge.imageUrl])
   const sizeClass = size === 'detail' ? 'badge-image-detail' : size === 'wall' ? 'badge-image-wall' : 'badge-image-inline'
   const showGrayscale = grayscale || badge.isGrayed === true
   const hasImage = Boolean(badge.imageUrl && failedSource !== badge.imageUrl)
+  const animated = hasImage && !showGrayscale && badge.effectType !== 'NONE'
+  useEffect(() => {
+    if (animated && visual.current) return observeBadgeMotion(visual.current)
+  }, [animated])
   if (!hasImage) return <span className={`user-badge-placeholder ${sizeClass} ${showGrayscale ? 'badge-visual-grayscale' : ''} ${className}`} aria-label={badge.name}>?</span>
   const effectClass = badgeEffectClass(badge.effectType)
   return (
-    <span className={`badge-visual ${sizeClass} ${effectClass} ${showGrayscale ? 'badge-visual-grayscale' : ''} ${className}`.trim()}>
+    <span ref={visual} data-badge-motion="pause" className={`badge-visual ${sizeClass} ${effectClass} ${showGrayscale ? 'badge-visual-grayscale' : ''} ${className}`.trim()}>
+      {!showGrayscale && (badge.effectType === 'SHINE' || badge.effectType === 'GLOW') ? (
+        // The exterior halo takes only the artwork alpha, outside the interior scan.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={badge.imageUrl || ''} alt="" aria-hidden="true" loading="lazy" className="badge-exterior-halo" />
+      ) : null}
       {badge.effectType === 'SPARKLE' ? <span className="badge-visual-sparkles" aria-hidden="true"><i /><i /><i /><i /></span> : null}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={badge.imageUrl || ''} alt={badge.name} onError={() => { if (process.env.NODE_ENV === 'development') console.warn('[badge-image] failed to load', badge.imageUrl); setFailedSource(badge.imageUrl) }} className="user-badge-image" loading="lazy" />
@@ -124,7 +158,7 @@ export function BadgeImage({ badge, size = 'inline', className = '', grayscale =
         <span className="badge-shimmer-clip" aria-hidden="true">
           {/* The duplicate keeps the source PNG/WebP alpha; the scan can never paint the wrapper rectangle. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={badge.imageUrl || ''} alt="" className="badge-shimmer-layer" />
+          <img src={badge.imageUrl || ''} alt="" className="badge-shimmer-layer" loading="lazy" />
         </span>
       ) : null}
     </span>

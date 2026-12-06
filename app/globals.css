@@ -6489,15 +6489,24 @@ body:has(.duel-page) .app-page-content {
 .badge-visual.badge-image-detail { width:108px; height:108px; }
 .badge-visual .user-badge-image { position:relative; z-index:1; display:block; width:100%; height:100%; object-fit:contain; }
 .badge-visual-grayscale .user-badge-image { filter:grayscale(1) saturate(.2) !important; opacity:.62; animation:none !important; }
-.badge-visual-grayscale .badge-shimmer-clip,.badge-visual-grayscale .badge-visual-sparkles { display:none; }
+.badge-visual-grayscale .badge-shimmer-clip,.badge-visual-grayscale .badge-visual-sparkles,.badge-visual-grayscale .badge-exterior-halo { display:none; }
 .badge-shimmer-clip { position:absolute; z-index:2; inset:0; overflow:hidden; pointer-events:none; opacity:0; }
-.badge-shimmer-layer { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:contain; pointer-events:none; clip-path:polygon(-35% 0,0 0,42% 100%,7% 100%); filter:brightness(1.45) saturate(1.15) drop-shadow(0 0 2px rgba(255,231,157,.6)); opacity:0; transform:translate3d(-140%,0,0); will-change:transform,opacity; }
-.badge-effect-shine .user-badge-image { animation:eason-badge-shine-fallback 4s linear infinite; animation-play-state:running; }
-@supports (clip-path:polygon(0 0,100% 0,100% 100%,0 100%)) {
+.badge-shimmer-layer,.badge-exterior-halo { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:contain; pointer-events:none; }
+.badge-shimmer-layer { filter:brightness(1.7) saturate(1.15); opacity:0; }
+.badge-exterior-halo { z-index:0; opacity:.35; filter:brightness(0) invert(82%) sepia(56%) saturate(775%) hue-rotate(347deg) blur(var(--badge-halo-radius,2px)); }
+.badge-image-wall { --badge-halo-radius:3px; }
+.badge-image-detail { --badge-halo-radius:5px; }
+.badge-effect-shine .badge-exterior-halo { animation:eason-badge-halo-shine 4s linear infinite; }
+.badge-effect-glow .badge-exterior-halo { animation:eason-badge-halo-glow 3.8s ease-in-out infinite; }
+@supports ((mask-image:linear-gradient(90deg,transparent,black)) or (-webkit-mask-image:linear-gradient(90deg,transparent,black))) {
   .badge-effect-shine .badge-shimmer-clip { opacity:1; }
-  .badge-effect-shine .badge-shimmer-layer { animation:eason-badge-shine 4s linear infinite; animation-play-state:running; }
+  .badge-effect-shine .badge-shimmer-layer {
+    -webkit-mask-image:linear-gradient(115deg,transparent 39%,#000 50%,transparent 61%); mask-image:linear-gradient(115deg,transparent 39%,#000 50%,transparent 61%);
+    -webkit-mask-size:280% 100%; mask-size:280% 100%; -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat;
+    animation:eason-badge-shine 4s linear infinite;
+  }
 }
-.badge-effect-glow .user-badge-image { animation:eason-badge-glow 3.8s ease-in-out infinite; }
+.badge-visual[data-badge-motion='pause'] :is(.badge-shimmer-layer,.badge-exterior-halo,.badge-visual-sparkles i) { animation-play-state:paused; }
 .badge-visual-sparkles { position:absolute; z-index:3; inset:-12%; pointer-events:none; }
 .badge-visual-sparkles i { position:absolute; display:block; width:max(3px,7%); aspect-ratio:1; border-radius:50%; background:#fff6c8; box-shadow:0 0 4px 1px rgba(255,221,126,.95),0 0 8px rgba(255,255,255,.7); opacity:0; transform:scale(.45); animation:eason-badge-sparkle 2.6s ease-in-out infinite; }
 .badge-visual-sparkles i:nth-child(1) { top:5%; left:20%; animation-delay:-.2s; }
@@ -6513,10 +6522,14 @@ body:has(.duel-page) .app-page-content {
 .badge-name-glow { color:var(--badge-text-base,inherit); text-shadow:0 0 3px rgba(255,219,127,.55),0 0 9px rgba(238,177,67,.38); animation:eason-badge-name-glow 3.8s ease-in-out infinite; }
 .badge-name-sparkle { color:var(--badge-text-base,inherit); text-shadow:0 0 3px rgba(255,239,164,.58); }
 .badge-name-sparkle::after { display:inline-block; margin-left:3px; color:#e8b64d; content:'✦'; font-size:.72em; vertical-align:.18em; animation:eason-badge-name-sparkle 2.6s ease-in-out infinite; }
-/* The duplicate alpha image stays aligned to the badge; only its clipped scan moves. */
-@keyframes eason-badge-shine { 0%,12%,100% { opacity:0; transform:translate3d(-140%,0,0); } 42% { opacity:.82; transform:translate3d(0,0,0); } 58%,88% { opacity:0; transform:translate3d(140%,0,0); } }
-@keyframes eason-badge-shine-fallback { 0%,14%,100% { filter:drop-shadow(0 0 2px rgba(255,221,126,.32)); } 42% { filter:drop-shadow(0 0 4px rgba(255,231,157,.72)) drop-shadow(0 0 8px rgba(242,175,56,.28)); } }
-@keyframes eason-badge-glow { 0%,100% { filter:drop-shadow(0 0 3px rgba(255,215,119,.58)) drop-shadow(0 0 7px rgba(242,175,56,.2)); } 50% { filter:drop-shadow(0 0 5px rgba(255,231,157,.98)) drop-shadow(0 0 14px rgba(242,175,56,.62)); } }
+/* Move the mask over the artwork, not the artwork over the wrapper. */
+@keyframes eason-badge-shine {
+  0%,14% { opacity:0; -webkit-mask-position:100% 0; mask-position:100% 0; }
+  30%,52% { opacity:.85; }
+  66%,100% { opacity:0; -webkit-mask-position:0 0; mask-position:0 0; }
+}
+@keyframes eason-badge-halo-shine { 0%,14%,100% { opacity:.17; } 42% { opacity:.72; } 66% { opacity:.17; } }
+@keyframes eason-badge-halo-glow { 0%,100% { opacity:.32; } 50% { opacity:.82; } }
 @keyframes eason-badge-sparkle { 0%,62%,100% { opacity:0; transform:scale(.45); } 72% { opacity:.35; transform:scale(.72); } 82% { opacity:1; transform:scale(1.25); } 92% { opacity:0; transform:scale(.62); } }
 @keyframes badge-text-shimmer { 0% { background-position:200% 50%; } 100% { background-position:-100% 50%; } }
 @keyframes eason-badge-name-glow { 0%,100% { text-shadow:0 0 3px rgba(255,219,127,.48),0 0 7px rgba(238,177,67,.25); } 50% { text-shadow:0 0 5px rgba(255,239,164,.9),0 0 12px rgba(238,177,67,.58); } }
@@ -6532,8 +6545,7 @@ body:has(.duel-page) .app-page-content {
   .badge-detail-dialog { max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 24px); overflow-x:hidden; overflow-y:auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .badge-effect-shine .user-badge-image { animation:none; filter:drop-shadow(0 0 3px rgba(255,221,126,.52)); }
-  .badge-effect-glow .user-badge-image { animation:none; filter:drop-shadow(0 0 4px rgba(255,221,126,.75)) drop-shadow(0 0 9px rgba(242,175,56,.34)); }
+  .badge-effect-shine .badge-exterior-halo,.badge-effect-glow .badge-exterior-halo { animation:none; opacity:.46; }
   .badge-visual-sparkles i { animation:none; opacity:.72; transform:scale(1); }
   .user-display-name-highlight { display:none; animation:none; }
   .badge-text-shine,.badge-name-shine { animation:none; background-image:none; background-position:50% 50%; color:var(--badge-text-base,inherit); -webkit-text-fill-color:var(--badge-text-base,inherit); }
@@ -6541,7 +6553,7 @@ body:has(.duel-page) .app-page-content {
   .badge-name-sparkle::after { animation:none; opacity:.8; transform:none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .badge-effect-shine .badge-shimmer-layer { animation:none; opacity:0; transform:translate3d(0,0,0); }
+  .badge-effect-shine .badge-shimmer-layer { animation:none; opacity:0; }
 }
 @media (max-width: 767px) {
   .duel-room-player .user-display-name { max-width:100%; }
@@ -6686,7 +6698,7 @@ body:has(.duel-page) .app-page-content {
 .badge-museum-item-image .badge-visual { width:52px; height:52px; }
 .badge-mini-showcase-image .badge-visual { width:46px; height:46px; }
 .badge-museum-item:not(.is-obtained) .badge-visual.badge-effect-shine .user-badge-image { animation:none; filter:grayscale(.72) saturate(.5) drop-shadow(0 3px 2px rgba(30,22,15,.14)); }
-.badge-museum-item:not(.is-obtained) .badge-visual.badge-effect-shine .badge-shimmer-layer { animation:none; opacity:.16; transform:translate3d(0,0,0); }
+.badge-museum-item:not(.is-obtained) .badge-visual :is(.badge-shimmer-layer,.badge-exterior-halo) { display:none; animation:none; }
 .badge-museum-item:not(.is-obtained) .badge-visual.badge-effect-glow .user-badge-image { animation:none; filter:grayscale(.72) saturate(.5) drop-shadow(0 3px 2px rgba(30,22,15,.14)); }
 .badge-museum-item:not(.is-obtained) .badge-visual.badge-effect-sparkle .badge-visual-sparkles i { animation:none; opacity:.26; transform:scale(.8); }
 .badge-museum-item:not(.is-obtained) .badge-name-shine { animation:none; }
@@ -6695,10 +6707,6 @@ body:has(.duel-page) .app-page-content {
 @media (min-width:768px) {
   .badge-museum-item-image .badge-visual { width:60px; height:60px; }
 }
-
-/* The museum and mini showcase size rules must not cancel the shared GLOW animation. */
-.badge-museum-item-image .badge-visual.badge-effect-glow .user-badge-image,
-.badge-mini-showcase-image .badge-visual.badge-effect-glow .user-badge-image { animation:eason-badge-glow 3.8s ease-in-out infinite; }
 
 /* Per-user E院中心 shortcut editing. The registry still controls metadata;
    this surface only edits the current user's order and hidden state. */
@@ -10033,9 +10041,9 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .profile-v2-avatar:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .profile-v2-name-row{display:flex;min-width:0;align-items:center;gap:8px}
 .profile-v2-name{min-width:0;max-width:100%;margin:0;font-size:22px;font-weight:900;line-height:1.2;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,.45)}
-.profile-v2-name .user-display-name{min-width:0;max-width:100%;flex-wrap:nowrap;color:inherit}
-.profile-v2-name .user-display-name-text{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.profile-v2-name .user-display-badge-list{flex:none;min-width:0;overflow:hidden;flex-wrap:nowrap}
+.profile-v2-name .user-display-name{min-width:0;max-width:100%;flex-wrap:wrap;gap:6px 9px;color:inherit}
+.profile-v2-name .user-display-name-text{min-width:0;max-width:100%;flex:0 1 auto;overflow:visible;overflow-wrap:anywhere;text-overflow:clip;white-space:normal}
+.profile-v2-name .user-display-badge-list{flex:0 0 auto;min-width:0;max-width:100%;overflow:visible;gap:6px;flex-wrap:wrap}
 .profile-v2-meta{display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:11px;font-weight:800;line-height:1.5;color:rgba(255,255,255,.86)}
 .profile-v2-uid,.profile-v2-level{border:1px solid rgba(255,255,255,.26);border-radius:2px;padding:1px 6px;background:rgba(3,8,14,.32)}
 .profile-v2-meta-item{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -10176,8 +10184,9 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 @media (max-width:767px){
   body:has(.profile-v2) .back-to-top-button{bottom:calc(var(--mobile-bottom-nav-total) + 18px);right:12px;z-index:30;width:38px;height:38px}
   .profile-v2-cover{min-height:236px}
-  /* 点赞按钮悬在封面右下角：资料区在窄屏让出右侧空间，简介/经验条不与其重叠。 */
-  .profile-v2-identity{padding-right:112px}
+  /* 点赞按钮只占右下角；昵称及勋章可以用整行。 */
+  .profile-v2-cover:has(.profile-v2-cover-like) .profile-v2-identity > :not(.profile-v2-name-row){margin-inline-end:112px}
+  .profile-v2-cover:has(.profile-v2-cover-like) .profile-v2-growth{max-width:calc(100% - 112px)}
 }
 
 @media (min-width:768px){

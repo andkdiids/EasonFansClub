@@ -153,6 +153,52 @@ async function mount(page: Page, overrides: Record<string, unknown> = {}, relati
   await page.waitForTimeout(120)
 }
 
+test('个人主页长昵称完整换行，七枚勋章不压缩，动态徽章离开视口暂停', async () => {
+  const browser = await launchChromium()
+  const displayName = '中文长昵称EnglishAndNumbers1234567890不截断🎼混合昵称完整展示'
+  const imageUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#bf7c2b" fill-rule="evenodd" d="M20 1l19 11-5 24H6L1 12Zm-6 13h12v12H14Z"/></svg>')
+  const badges = PROFILE.equippedBadges.map((badge, index) => ({
+    ...badge, imageUrl, effectType: ['SHINE', 'GLOW', 'SPARKLE', 'NONE'][index % 4],
+  }))
+  try {
+    const { page, context } = await open(browser, 320)
+    await mount(page, { displayName, equippedBadges: badges })
+    const nickname = page.locator('.profile-v2-name .user-display-name-text')
+    await nickname.waitFor()
+    assert.equal(await nickname.innerText(), displayName)
+    const medals = page.locator('.profile-v2-name .user-display-badge-list')
+    assert.equal(await medals.locator(':scope > .user-display-badge').count(), 7)
+    const glow = medals.locator('.badge-effect-glow').first()
+    await glow.waitFor()
+    await page.waitForFunction(() => document.querySelector('.profile-v2-name .badge-effect-glow')?.getAttribute('data-badge-motion') === 'play')
+    for (const width of [320, 360, 390, 430, 1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      const nameBounds = await nickname.boundingBox()
+      const listBounds = await medals.boundingBox()
+      assert.ok(nameBounds && listBounds)
+      assert.ok(listBounds.y >= nameBounds.y + nameBounds.height - 1)
+      assert.equal(await nickname.evaluate(el => getComputedStyle(el).textOverflow), 'clip')
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+      for (const node of await medals.locator(':scope > .user-display-badge').all()) {
+        const box = await node.boundingBox()
+        assert.ok(box && box.width >= 18 && box.x + box.width <= width)
+      }
+      if (QA && (width === 390 || width === 1280)) {
+        await mkdir(OUT, { recursive: true })
+        await page.screenshot({ path: join(OUT, 'profile-long-name-badges-' + width + '.png') })
+      }
+    }
+    await page.evaluate(() => {
+      const tail = document.createElement('div')
+      tail.style.height = '200vh'
+      document.body.append(tail)
+      window.scrollTo(0, document.body.scrollHeight)
+    })
+    await page.waitForFunction(() => document.querySelector('.profile-v2-name .badge-effect-glow')?.getAttribute('data-badge-motion') === 'pause')
+    await context.close()
+  } finally { await browser.close() }
+})
+
 const LAYOUT = `(() => {
   const rect = (selector) => { const node = document.querySelector(selector); if (!node) return null
     const r = node.getBoundingClientRect(); return { left: +r.left.toFixed(1), right: +r.right.toFixed(1), width: +r.width.toFixed(1), height: +r.height.toFixed(1), top: +r.top.toFixed(1) } }
