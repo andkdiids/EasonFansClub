@@ -379,7 +379,7 @@ jobs:
             mkdir -p "$qa_dir/migrations/$privacy_dir"
             cp "$privacy_migration" "$qa_dir/migrations/$privacy_dir/migration.sql"
           fi
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle; do
             path="prisma/migrations/$entry/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"
