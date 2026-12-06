@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react'
 import { formatTextCoverDate, textCoverForPost, textCoverTitleLayout } from '@/lib/text-post-artistic-cover'
 
 type ArtisticTextPostCoverProps = {
@@ -9,12 +8,11 @@ type ArtisticTextPostCoverProps = {
 }
 
 export function ArtisticTextPostCover({ postId, title, publishedAt, priority = false }: ArtisticTextPostCoverProps) {
-  const [template, family, paper, ink, preferred] = textCoverForPost(postId)
+  const [template, family, , , preferred] = textCoverForPost(postId)
   const { layout, scale } = textCoverTitleLayout(title, preferred)
   const date = formatTextCoverDate(publishedAt)
-  const palette = { '--art-post-paper': paper, '--art-post-ink': ink } as CSSProperties
   return (
-    <span className="art-post-cover" data-template={template} data-family={family} data-layout={layout} data-scale={scale} style={palette}>
+    <span className="art-post-cover" data-template={template} data-family={family} data-art-layout={layout} data-scale={scale}>
       {/* Fixed-size local vector art is reused directly; no per-post generation or Next optimization. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img className="art-post-cover-art" aria-hidden="true" alt="" src={'/text-covers/v1/' + template + '.svg'}

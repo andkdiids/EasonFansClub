@@ -36,6 +36,7 @@ test('inline media is excluded even without attachment rows', () => {
 
 test('all fixed V1 images are local compact SVG with genuinely distinct paths and safe foreground contrast', () => {
   const signatures = new Set<string>()
+  const styles = readFileSync('app/globals.css', 'utf8')
   let bytes = 0
   const luminance = (color: string) => {
     const rgb = color.match(/[0-9a-f]{2}/gi)!.map((channel) => parseInt(channel, 16) / 255)
@@ -45,6 +46,7 @@ test('all fixed V1 images are local compact SVG with genuinely distinct paths an
   for (const [id, , paper, ink] of TEXT_COVER_V1) {
     const svg = readFileSync('public/text-covers/v1/' + id + '.svg', 'utf8')
     bytes += Buffer.byteLength(svg)
+    assert.ok(styles.includes('.art-post-cover[data-template="' + id + '"] { --art-post-paper: ' + paper + '; --art-post-ink: ' + ink + '; }'))
     assert.match(svg, /viewBox="0 0 90 120"/)
     assert.doesNotMatch(svg, /<script|<text\b|<image\b|\bhref=|\bon[a-z]+=/i)
     const geometry = svg.match(/<g opacity="\.24">(.+)<\/g>/)?.[1]
