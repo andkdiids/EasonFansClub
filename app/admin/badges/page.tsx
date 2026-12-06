@@ -9,7 +9,7 @@ import { BirthdayHistoryBackfill } from './BirthdayHistoryBackfill'
 export const dynamic = 'force-dynamic'
 
 export default async function AdminBadgesPage() {
-  await requireAdminPage('/admin/badges', 'achievement_manage')
+  const administrator = await requireAdminPage('/admin/badges', 'achievement_manage')
   const badges = await listBadgesForAdmin()
   const ownershipStats = await getBadgeOwnershipStats(badges.map((badge) => badge.id))
   const initialBadges: AdminBadge[] = badges.map((badge) => ({
@@ -50,6 +50,7 @@ export default async function AdminBadgesPage() {
     nicknameGradientStart: badge.nicknameGradientStart,
     nicknameGradientEnd: badge.nicknameGradientEnd,
     sortOrder: badge.sortOrder,
+    historyCount: badge._count.UserBadge,
     ownerCount: ownershipStats.get(badge.id)?.ownerCount ?? badge._count.UserBadge,
     ownershipStats: ownershipStats.get(badge.id) || null,
     announceOnGrant: badge.announceOnGrant,
@@ -64,15 +65,13 @@ export default async function AdminBadgesPage() {
     createdAt: badge.createdAt.toISOString(),
   }))
   return (
-    <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-5 sm:py-8">
-      <header className="rounded-[28px] border border-sky-100 bg-white/85 p-6 shadow-sm sm:p-8">
-        <p className="text-xs font-black uppercase tracking-[0.18em] text-brand-700">Badge / Honor</p>
-        <h1 className="mt-2 text-3xl font-black text-brand-950">E院勋章管理</h1>
+    <main className="mx-auto max-w-[110rem] space-y-4 px-3 py-4 sm:px-5 sm:py-5">
+      <header className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 sm:p-5">
+        <h1 className="text-2xl font-bold text-slate-950 dark:text-slate-100">E院勋章管理</h1>
         <p className="mt-3 max-w-3xl text-sm font-bold leading-7 text-slate-600">维护勋章图鉴、PNG 资源、可见性、昵称闪光、发放记录和佩戴规则。昵称闪光只在经过昵称时显示，不会改变原本颜色。已有用户获得的勋章不会被硬删除。</p>
         <Link href="/admin/badges/analytics" className="mt-4 inline-flex rounded-full bg-sky-50 px-4 py-2 text-xs font-black text-brand-700">查看勋章数据看板</Link>
       </header>
-      <BirthdayHistoryBackfill />
-      <BadgeAdminManager initialBadges={initialBadges} />
+      <BadgeAdminManager adminKey={administrator.id} initialBadges={initialBadges} ruleTools={<BirthdayHistoryBackfill />} />
     </main>
   )
 }

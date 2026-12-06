@@ -2017,24 +2017,41 @@ export async function listBadgesForAdmin({ query, enabled, visibility, grantType
   })
 }
 
+const badgeOwnerSelect = {
+  id: true,
+  awardedAt: true,
+  obtainedAt: true,
+  expiresAt: true,
+  expiredAt: true,
+  revokedAt: true,
+  revokeReason: true,
+  status: true,
+  grantReason: true,
+  sourceType: true,
+  sourceId: true,
+  User: { select: { id: true, uid: true, nickname: true, Profile: { select: { displayName: true } } } },
+} satisfies Prisma.UserBadgeSelect
+
+const badgeOwnerOrder = [{ obtainedAt: 'desc' }, { id: 'desc' }] satisfies Prisma.UserBadgeOrderByWithRelationInput[]
+
 export async function listBadgeOwners(badgeId: string) {
-  return prisma.userBadge.findMany({
-    where: { badgeId },
-    orderBy: [{ obtainedAt: 'desc' }, { id: 'desc' }],
-    select: {
-      id: true,
-      awardedAt: true,
-      obtainedAt: true,
-      expiresAt: true,
-      expiredAt: true,
-      revokedAt: true,
-      revokeReason: true,
-      status: true,
-      grantReason: true,
-      sourceType: true,
-      sourceId: true,
-      User: { select: { id: true, uid: true, nickname: true, Profile: { select: { displayName: true } } } },
-    },
+  return prisma.userBadge.findMany({ where: { badgeId }, orderBy: badgeOwnerOrder, select: badgeOwnerSelect })
+}
+
+export async function pageBadgeOwners(badgeId: string, filter: { start?: Date; end?: Date; keyword: string; uid?: number; page: number }) {
+  const where: Prisma.UserBadgeWhereInput = { badgeId }
+  if (filter.start || filter.end) where.obtainedAt = { gte: filter.start, lt: filter.end }
+  if (filter.keyword) where.User = { is: { OR: [
+    { nickname: { contains: filter.keyword } },
+    { Profile: { is: { displayName: { contains: filter.keyword } } } },
+    ...(filter.uid === undefined ? [] : [{ uid: filter.uid }]),
+  ] } }
+  const pageSize = 20
+  return prisma.$transaction(async (tx) => {
+    const total = await tx.userBadge.count({ where })
+    const page = Math.min(filter.page, Math.max(1, Math.ceil(total / pageSize)))
+    const owners = await tx.userBadge.findMany({ where, orderBy: badgeOwnerOrder, select: badgeOwnerSelect, take: pageSize, skip: (page - 1) * pageSize })
+    return { owners, page, pageSize, total }
   })
 }
 
