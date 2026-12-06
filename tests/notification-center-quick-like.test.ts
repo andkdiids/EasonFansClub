@@ -118,3 +118,10 @@ test('reply cards keep the heart above content and the original direct actions b
   assert.ok(title >= 0 && upperHeart > title && upperHeart < content && content < composer && composer < slots)
   assert.match(card.slice(slots, slots + 1500), /: <span aria-hidden="true" \/>/)
 })
+
+test('reply notifications do not duplicate the open-reply action on the card', () => {
+  assert.match(client, /case 'REPLY':\s*\/\/[^\n]+\n\s*return null/)
+  const card = client.slice(client.indexOf('function renderNotification('))
+  assert.match(card, /else if \(target\) void navigateToNotification\(item, letterHref \|\| target\)/)
+  assert.match(card, /canDirectReply[\s\S]+直接回复/)
+})

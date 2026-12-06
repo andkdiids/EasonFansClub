@@ -81,7 +81,8 @@ function getSmartEntry(item: UnifiedNotification): { label: string; href?: strin
     case 'PROFILE_BACKGROUND_LIKE':
       return { label: '查看主页获赞', href: item.link || '/profile?backgroundLikes=1' }
     case 'REPLY':
-      return target ? { label: '查看回复', href: target } : null
+      // The notification card already opens the exact reply and marks it read.
+      return null
     case 'FRIEND_REQUEST':
     case 'FOLLOW':
       // 双向关注 V2：好友中心改为关注/粉丝/好友列表；旧申请通知保留历史展示。
