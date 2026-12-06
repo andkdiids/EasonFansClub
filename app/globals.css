@@ -10478,3 +10478,114 @@ html:has(.post-composer-setting-sheet:modal, .post-composer-conflict:modal) { ov
 .notification-center .notification-paired-action:disabled { opacity: .5; }
 @media (pointer: coarse) { .notification-center .notification-paired-action { height: 2.75rem; } }
 @media (prefers-reduced-motion: reduce) { .notification-center .notification-list-item { transition: none; } }
+
+/* The immutable local art has its own palette in both themes. All art stays behind the three content areas. */
+.art-post-cover {
+  container-type: inline-size;
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  grid-template: 19% minmax(0, 1fr) 12% / minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--art-post-paper);
+  color: var(--art-post-ink);
+  pointer-events: none;
+}
+.art-post-cover-art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; z-index: -1; }
+.art-post-cover-brand {
+  grid-row: 1;
+  align-self: start;
+  justify-self: start;
+  display: grid;
+  gap: .25em;
+  margin: 9cqi 9cqi 0;
+  font: 700 clamp(7px, 5.15cqi, 22px)/1.05 system-ui, sans-serif;
+  letter-spacing: .03em;
+}
+.art-post-cover-brand span + span { font-size: .72em; letter-spacing: .19em; }
+.art-post-cover-title-zone {
+  grid-row: 2;
+  min-width: 0; min-height: 0;
+  display: grid; align-items: center;
+  padding-inline: 11%;
+  overflow: hidden;
+}
+.art-post-cover-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--art-title-lines, 5);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-family: "Songti SC", "Noto Serif CJK SC", SimSun, Georgia, "Times New Roman", serif;
+  font-weight: 700;
+  line-height: 1.2;
+  font-size: var(--art-title-size, clamp(12px, 12cqi, 46px));
+  text-wrap: pretty;
+  white-space: pre-wrap;
+}
+.art-post-cover[data-scale="display"] { --art-title-size: clamp(15px, 15cqi, 62px); --art-title-lines: 4; }
+.art-post-cover[data-scale="medium"] { --art-title-size: clamp(13px, 12.2cqi, 52px); --art-title-lines: 5; }
+.art-post-cover[data-scale="body"] { --art-title-size: clamp(11px, 9.6cqi, 39px); --art-title-lines: 7; }
+.art-post-cover[data-scale="dense"] { --art-title-size: clamp(9px, 7.25cqi, 29px); --art-title-lines: 10; }
+.art-post-cover[data-art-layout="center"] .art-post-cover-title { text-align: center; }
+.art-post-cover[data-art-layout="offset"] .art-post-cover-title-zone { align-items: end; padding-inline: 15% 10%; padding-bottom: 8%; }
+.art-post-cover[data-art-layout="left"] .art-post-cover-title { text-align: start; }
+.art-post-cover[data-art-layout="vertical"] .art-post-cover-title-zone { place-items: center end; padding-inline: 11% 16%; }
+.art-post-cover[data-art-layout="vertical"] .art-post-cover-title {
+  display: block; writing-mode: vertical-rl; text-orientation: upright;
+  align-content: center; max-width: 100%; max-height: 100%;
+  white-space: normal; word-break: break-all;
+  letter-spacing: .05em; font-size: clamp(12px, 10.25cqi, 43px);
+}
+.art-post-cover[data-family="geometric"] .art-post-cover-title,
+.art-post-cover[data-family="light"] .art-post-cover-title { font-family: system-ui, sans-serif; font-weight: 650; }
+.art-post-cover[data-family="line"] .art-post-cover-title { letter-spacing: .055em; }
+.art-post-cover-date {
+  grid-row: 3;
+  align-self: end; justify-self: end;
+  margin: 0 9cqi 7cqi;
+  font: 650 clamp(7px, 4.5cqi, 18px)/1.1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .065em;
+}
+.profile-v2-cell--art .profile-v2-cell-art-meta {
+  display: flex; align-items: center; justify-content: space-between; min-width: 0;
+  gap: 4px; padding: 4px 5px; background: var(--surface-elevated); color: var(--foreground);
+}
+.profile-v2-cell--art .profile-v2-cell-info-stat { text-shadow: none; }
+.profile-v2-cell--art .profile-v2-cell-pin,
+.profile-v2-cell--art .profile-v2-cell-badges { position: static; }
+.art-post-cover[data-template="willow-reeds"] { --art-post-paper: #e8e9dd; --art-post-ink: #27392e; }
+.art-post-cover[data-template="linen-fold"] { --art-post-paper: #e9e2dd; --art-post-ink: #42342f; }
+.art-post-cover[data-template="silt-rings"] { --art-post-paper: #e4e4e2; --art-post-ink: #353d3a; }
+.art-post-cover[data-template="lunar-orbit"] { --art-post-paper: #dfe5ee; --art-post-ink: #273346; }
+.art-post-cover[data-template="red-spine"] { --art-post-paper: #eadfdc; --art-post-ink: #493137; }
+.art-post-cover[data-template="silver-fern"] { --art-post-paper: #dce5e1; --art-post-ink: #29433e; }
+.art-post-cover[data-template="blue-tide"] { --art-post-paper: #e1ebee; --art-post-ink: #293b47; }
+.art-post-cover[data-template="charcoal-verse"] { --art-post-paper: #282b30; --art-post-ink: #f2eee9; }
+.art-post-cover[data-template="torn-index"] { --art-post-paper: #e9e6dc; --art-post-ink: #3d392d; }
+.art-post-cover[data-template="violet-shadow"] { --art-post-paper: #e7e2ea; --art-post-ink: #463647; }
+.art-post-cover[data-template="pine-bough"] { --art-post-paper: #e5e9e1; --art-post-ink: #263f38; }
+.art-post-cover[data-template="stone-window"] { --art-post-paper: #dedfda; --art-post-ink: #36372e; }
+.art-post-cover[data-template="rose-registration"] { --art-post-paper: #ece0e2; --art-post-ink: #4b333d; }
+.art-post-cover[data-template="shoji-shadow"] { --art-post-paper: #ebe7e0; --art-post-ink: #3f372f; }
+.art-post-cover[data-template="deep-orchard"] { --art-post-paper: #263b34; --art-post-ink: #ecede3; }
+.art-post-cover[data-template="river-map"] { --art-post-paper: #e0e7e2; --art-post-ink: #2f443e; }
+.art-post-cover[data-template="linen-ribbon"] { --art-post-paper: #e4e0eb; --art-post-ink: #403b56; }
+.art-post-cover[data-template="birch-edge"] { --art-post-paper: #e7e5dc; --art-post-ink: #3d3e35; }
+.art-post-cover[data-template="folded-horizon"] { --art-post-paper: #e1e4eb; --art-post-ink: #2d394f; }
+.art-post-cover[data-template="ink-pebble"] { --art-post-paper: #e5e6e9; --art-post-ink: #353744; }
+.art-post-cover[data-template="winter-stems"] { --art-post-paper: #e7e5e7; --art-post-ink: #443a45; }
+.art-post-cover[data-template="film-gate"] { --art-post-paper: #e4e2df; --art-post-ink: #403e42; }
+.art-post-cover[data-template="mist-over-water"] { --art-post-paper: #dce8e7; --art-post-ink: #2a423f; }
+.art-post-cover[data-template="slate-broadsheet"] { --art-post-paper: #293441; --art-post-ink: #f0ebdf; }
+.art-post-cover[data-template="bracket-study"] { --art-post-paper: #e7e3dd; --art-post-ink: #42362e; }
+.art-post-cover[data-template="paper-cut-moon"] { --art-post-paper: #e9e6ee; --art-post-ink: #412f45; }
+.art-post-cover[data-template="shell-contours"] { --art-post-paper: #e6e5dc; --art-post-ink: #3b4138; }
+.art-post-cover[data-template="garden-lattice"] { --art-post-paper: #e2e9e2; --art-post-ink: #324438; }
+.art-post-cover[data-template="blind-emboss"] { --art-post-paper: #e9e4e1; --art-post-ink: #3f3634; }
+.art-post-cover[data-template="woodblock-dusk"] { --art-post-paper: #e8dfdc; --art-post-ink: #4d373e; }

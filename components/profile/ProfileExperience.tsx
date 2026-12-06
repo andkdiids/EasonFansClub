@@ -8,6 +8,7 @@ import { ProfileWall } from '@/components/ProfileWall'
 import { PublicUserModules } from '@/components/PublicUserModules'
 import { ProfilePostBatchBar, ProfilePostCollectionCards } from '@/components/ProfilePostGroups'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { FriendProfileActions } from '@/components/FriendProfileActions'
 import { ProfileBackgroundLikeControl } from '@/components/ProfileBackgroundLikeControl'
@@ -71,6 +72,8 @@ type PostCard = {
   title: string
   content: string
   createdAt: string
+  publishedAt?: string | null
+  isArtisticTextCover?: boolean
   visibility: 'PUBLIC' | 'PRIVATE'
   isPrivate: boolean
   isProfilePinned: boolean
@@ -880,16 +883,29 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           const cover = post.media[0]?.coverUrl
           const multi = post.mediaCount > 1
           const caption = post.title.trim() || post.content.trim().slice(0, 60)
+          const art = !cover && post.isArtisticTextCover
           return (
             <div key={post.id} className="profile-v2-cell-wrap">
-              <Link href={postDetailHref(post.id, `/user/${uid}`)} className="profile-v2-cell" onClick={rememberPosition} aria-label={post.title || '文字作品'}>
+              <Link href={postDetailHref(post.id, `/user/${uid}`)} className={art ? "profile-v2-cell profile-v2-cell--art" : "profile-v2-cell"} onClick={rememberPosition} aria-label={post.title || '文字作品'}>
                 {cover ? (
                   <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
+                ) : art ? (
+                  <ArtisticTextPostCover postId={post.id} title={post.title} publishedAt={post.publishedAt} />
                 ) : (
                   <span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }}>
                     <span>{post.title || post.content.slice(0, 60) || '无标题作品'}</span>
                   </span>
                 )}
+                {art ? <span className="profile-v2-cell-art-meta">
+                  <span className="profile-v2-cell-badges">
+                    {post.isProfilePinned ? <i className="is-pin">置顶</i> : null}
+                    {post.isPrivate ? <i className="is-private">仅自己</i> : null}
+                  </span>
+                  <span className="profile-v2-cell-info-stats">
+                    <span className="profile-v2-cell-info-stat" aria-label={`点赞 ${post.likeCount ?? 0}`}>♡ {post.likeCount ?? 0}</span>
+                    <span className="profile-v2-cell-info-stat" aria-label={`评论 ${post.replyCount ?? 0}`}>▤ {post.replyCount ?? 0}</span>
+                  </span>
+                </span> : <>
                 {post.isProfilePinned ? <i className="profile-v2-cell-pin" title="置顶">置顶</i> : null}
                 <span className="profile-v2-cell-badges">
                   {post.isPrivate ? <i className="is-private" title="仅自己可见" aria-label="仅自己可见">仅自己</i> : null}
@@ -911,6 +927,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                     </span>
                   </span>
                 ) : null}
+                </>}
               </Link>
               {isSelf && batchMode ? (
                 <label className="profile-v2-cell-select" onClick={(event) => event.stopPropagation()}>
