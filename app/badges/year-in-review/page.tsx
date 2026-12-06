@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
+import { BadgeYearReview } from '@/components/BadgeYearReview'
 import { BadgeCenterTabs } from '@/components/BadgeCenterTabs'
 import { getCurrentUser } from '@/lib/auth'
 import { getBadgeYearReview } from '@/lib/badge-phase5'
@@ -13,9 +14,8 @@ export default async function BadgeYearReviewPage({ searchParams }: { searchPara
   const params = await searchParams
   const currentYear = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date()))
   const year = Number(params?.year || currentYear)
-  const review = await getBadgeYearReview(user.id, year)
+  const review = await getBadgeYearReview(user.id, year, true)
   if (!review) redirect('/badges/year-in-review')
-  const maxMonth = Math.max(1, ...review.months.map((item) => item.count))
   const isCurrent = year === currentYear
 
   return <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-5 sm:py-8">
@@ -26,11 +26,7 @@ export default async function BadgeYearReviewPage({ searchParams }: { searchPara
       </header>
       <BadgeCenterTabs active="review" />
       {review.availableYears.length ? <nav className="flex flex-wrap gap-2" aria-label="选择年度">{review.availableYears.map((item) => <Link key={item} href={`/badges/year-in-review?year=${item}`} className={`rounded-full border px-3 py-2 text-xs font-black ${item === year ? 'border-brand-700 bg-brand-950 text-white' : 'border-sky-100 bg-white/80 text-brand-700'}`}>{item}</Link>)}</nav> : null}
-      {review.total ? <>
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-5"><div className="badge-center-panel rounded-2xl p-4"><span className="text-xs font-bold text-slate-500">今年获得</span><strong className="mt-1 block text-2xl font-black text-brand-950">{review.total} 枚</strong></div><div className="badge-center-panel rounded-2xl p-4"><span className="text-xs font-bold text-slate-500">限定收藏</span><strong className="mt-1 block text-2xl font-black text-brand-950">{review.limitedCount} 枚</strong></div><div className="badge-center-panel rounded-2xl p-4"><span className="text-xs font-bold text-slate-500">当前完成系列</span><strong className="mt-1 block text-2xl font-black text-brand-950">{review.currentCompletedSeries} 个</strong></div><div className="badge-center-panel rounded-2xl p-4"><span className="text-xs font-bold text-slate-500">最活跃月份</span><strong className="mt-1 block text-2xl font-black text-brand-950">{review.mostActiveMonth?.month || '-'} 月</strong></div><div className="badge-center-panel rounded-2xl p-4"><span className="text-xs font-bold text-slate-500">当月获得</span><strong className="mt-1 block text-2xl font-black text-brand-950">{review.mostActiveMonth?.count || 0} 枚</strong></div></section>
-        <section className="grid gap-4 md:grid-cols-2"><article className="badge-center-panel rounded-2xl p-5"><h2 className="text-lg font-black text-brand-950">最稀有收藏</h2>{review.rarest ? <div className="mt-4 flex items-center gap-4">{review.rarest.imageUrl ? <img src={review.rarest.imageUrl} alt="" className="h-20 w-20 object-contain" /> : null}<div><strong className="text-xl font-black text-brand-950">{review.rarest.name}</strong><p className="mt-1 text-sm font-bold text-slate-500">全站获得率 {review.rarest.ownershipRate}</p></div></div> : null}</article><article className="badge-center-panel rounded-2xl p-5"><h2 className="text-lg font-black text-brand-950">年度首尾</h2><p className="mt-4 text-sm font-bold text-slate-600">第一枚：{review.first?.name || '-'}</p><p className="mt-2 text-sm font-bold text-slate-600">最近一枚：{review.latest?.name || '-'}</p></article></section>
-        <section className="badge-center-panel rounded-2xl p-5"><h2 className="text-lg font-black text-brand-950">每月获得趋势</h2><div className="mt-5 grid h-48 grid-cols-12 items-end gap-1">{review.months.map((item) => <div key={item.month} className="flex h-full flex-col justify-end text-center"><span className="mb-1 text-[10px] font-black text-brand-700">{item.count || ''}</span><span className="mx-auto w-full max-w-8 rounded-t bg-sky-300" style={{ height: `${Math.max(item.count ? 8 : 2, item.count / maxMonth * 100)}%` }} /><span className="mt-2 text-[9px] font-bold text-slate-500">{item.month}</span></div>)}</div></section>
-      </> : <section className="badge-center-empty rounded-2xl p-8 text-center"><h2 className="text-lg font-black text-brand-950">这一年还没有勋章记录</h2><p className="mt-2 text-sm font-bold text-slate-500">获得第一枚勋章后，会在这里留下你的年度荣誉。</p><Link href="/badges" className="mt-4 inline-flex min-h-10 items-center rounded-full bg-brand-950 px-4 text-sm font-black text-white">去展览馆看看</Link></section>}
+      <BadgeYearReview key={year} review={review} isCurrent={isCurrent} />
     </section>
   </main>
 }

@@ -1,0 +1,44 @@
+name: Badge center browser QA
+on:
+  pull_request:
+    paths:
+      - 'app/badges/**'
+      - 'app/globals.css'
+      - 'components/Badge*.tsx'
+      - 'components/Badge*.css'
+      - 'lib/badge-*.ts'
+      - 'tests/badge-*-browser.test.ts'
+      - 'tests/fixtures/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/badge-center-browser-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Run the three badge browser suites
+        env:
+          BADGE_CENTER_QA: "1"
+          BADGE_REVIEW_QA: "1"
+          BADGE_TASK_QA: "1"
+        run: node --import tsx --test --test-concurrency=1 tests/badge-center-navigation-browser.test.ts tests/badge-year-review-browser.test.ts tests/badge-task-center-browser.test.ts

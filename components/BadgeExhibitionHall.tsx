@@ -52,6 +52,7 @@ export function BadgeExhibitionHall({ gallery }: Props) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
+    setSearch(params.get('q')?.slice(0, 80) ?? '')
     const initialView = params.get('view')
     if ((initialView === 'obtained' || initialView === 'mine') && gallery.isAuthenticated) setView('obtained')
     const requestedSeries = params.get('series')
@@ -116,6 +117,14 @@ export function BadgeExhibitionHall({ gallery }: Props) {
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
   }
 
+  const updateSearch = (next: string) => {
+    setSearch(next)
+    const url = new URL(window.location.href)
+    if (next) url.searchParams.set('q', next)
+    else url.searchParams.delete('q')
+    window.history.replaceState(null, '', url.pathname + url.search)
+  }
+
   const updateSeriesFilter = (next: string) => {
     setSeriesFilter(next)
     const params = new URLSearchParams(window.location.search)
@@ -162,7 +171,7 @@ export function BadgeExhibitionHall({ gallery }: Props) {
       <BadgeCenterTabs active="all" />
 
       <div className="badge-museum-toolbar">
-        <label className="badge-museum-search"><span className="sr-only">搜索勋章</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索勋章" /></label>
+        <label className="badge-museum-search"><span className="sr-only">搜索勋章</span><input value={search} onChange={(event) => updateSearch(event.target.value)} maxLength={80} placeholder="搜索勋章" /></label>
         {gallery.isAuthenticated ? <div className="badge-museum-view-filters" role="tablist" aria-label="展览筛选">
           <button type="button" role="tab" aria-selected={view === 'all'} onClick={() => updateView('all')}>全部</button>
           <button type="button" role="tab" aria-selected={view === 'obtained'} onClick={() => updateView('obtained')}>已获得</button>

@@ -6585,6 +6585,13 @@ body:has(.duel-page) .app-page-content {
 .badge-center-tab { display:flex; min-height:40px; align-items:center; justify-content:center; border-bottom:2px solid transparent; color:var(--foreground-muted); font-size:13px; font-weight:900; text-decoration:none; transition:color 150ms ease,background 150ms ease,border-color 150ms ease; }
 .badge-center-tab:hover { color:var(--primary); background:color-mix(in srgb,var(--primary) 7%,transparent); }
 .badge-center-tab[aria-current='page'] { border-color:var(--primary); color:var(--primary); background:var(--surface); }
+.badge-center-page .badge-center-tabs,.badge-museum-page .badge-center-tabs { position:sticky; top:var(--badge-center-header,58px); z-index:2; isolation:isolate; background:var(--surface); --badge-tab-offset:0%; }
+.badge-center-tabs[data-badge-tab-index='1'] { --badge-tab-offset:100%; }
+.badge-center-tabs[data-badge-tab-index='2'] { --badge-tab-offset:200%; }
+.badge-center-indicator { position:absolute; pointer-events:none; bottom:0; left:4px; width:calc((100% - 8px)/3); height:2px; border-radius:2px; background:var(--primary); transform:translateX(var(--badge-tab-offset)); transition:transform 210ms ease; z-index:1; }
+.badge-center-tabs .badge-center-tab[aria-current='page'] { border-color:transparent; }
+.badge-center-tab:focus-visible { outline:2px solid var(--primary); outline-offset:-3px; }
+@media (prefers-reduced-motion:reduce) { .badge-center-indicator { transition:none; } }
 .badge-center-panel { border:1px solid var(--border); background:color-mix(in srgb,var(--surface) 92%,transparent); box-shadow:0 8px 22px rgba(15,23,42,.05); }
 .badge-center-empty { border:1px dashed var(--border); background:var(--surface-subtle); }
 .badge-center-page :where(.rounded-2xl,.rounded-3xl) { border-radius:10px; }
