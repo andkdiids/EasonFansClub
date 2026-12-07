@@ -42,6 +42,8 @@ test('composer mobile stays aligned and continues from acknowledged draft versio
       const title = page.getByPlaceholder('请输入帖子标题')
       await title.waitFor()
       await page.waitForFunction(() => (document.querySelector('input[placeholder="请输入帖子标题"]') as HTMLInputElement)?.value === 'Isolated cloud draft')
+      await page.getByRole('button', {name:'重做',exact:true}).waitFor()
+      await page.evaluate(async () => { await document.fonts.ready })
       for (const width of widths) {
         await page.setViewportSize({width,height:720})
         const boxes = await page.evaluate(() => {
@@ -51,7 +53,7 @@ test('composer mobile stays aligned and continues from acknowledged draft versio
         })
         assert.equal(boxes.buttons.length, 3)
         assert.ok(Math.max(...boxes.buttons) - Math.min(...boxes.buttons) < 4, 'header ' + width)
-        assert.ok(boxes.toolbar.length > 2 && Math.max(...boxes.toolbar) - Math.min(...boxes.toolbar) < 4, 'toolbar ' + width)
+        assert.ok(boxes.toolbar.length > 2 && Math.max(...boxes.toolbar) - Math.min(...boxes.toolbar) < 4, 'toolbar ' + width + ' ' + boxes.toolbar.join(', '))
         assert.equal(boxes.overflow,false,'overflow at '+width+' '+boxes.blockers.join(', '))
       }
       if (evidenceDir) {
