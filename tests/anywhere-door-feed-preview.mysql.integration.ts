@@ -16,7 +16,7 @@ async function main(){
  const prefix='qa-door-v4-'+randomUUID(),ids=[prefix+'-0',prefix+'-1',prefix+'-2'],userIds=[prefix+'-user-a',prefix+'-user-b']
  const pass=(s:string)=>{checks.push(s);console.log('CHECK_PASS '+s)}
  try{
-  for(const [i,id] of userIds.entries())await prisma.user.create({data:{id,username:id,usernameNormalized:id,passwordHash:await hashPassword(randomUUID()),nickname:'隔离预览院友'+i,email:id+'@example.invalid',emailVerifiedAt:new Date(),status:'ACTIVE'}})
+  for(const [i,id] of userIds.entries())await prisma.user.create({data:{id,username:id,usernameNormalized:id,passwordHash:await hashPassword(randomUUID()),nickname:'隔离预览院友'+i,email:id+'@example.invalid',emailVerifiedAt:new Date(),status:'ACTIVE',Profile:{create:{displayName:'隔离预览院友'+i}}}})
   for(let i=0;i<ids.length;i++)await prisma.socialPost.create({data:{id:ids[i],externalId:ids[i],authorUsername:'隔离预览作者',publishedAt:new Date(Date.UTC(2026,11,4,0,0,i)),mediaType:'TEXT',status:'READY',provider:'isolated-v4'}})
   for(const [p,total] of [[1,2],[2,5]])for(let i=0;i<total;i++)await prisma.socialPostComment.create({data:{id:ids[p]+'-c'+i,postId:ids[p],authorId:userIds[0],content:'隔离原地评论'+i,createdAt:new Date(Date.UTC(2026,11,1,0,0,i))}})
   await prisma.socialPostComment.create({data:{id:ids[2]+'-deleted',postId:ids[2],authorId:userIds[0],content:'已删除不可见',deletedAt:new Date(),createdAt:new Date('2026-11-30T00:00:00Z')}})
@@ -57,7 +57,7 @@ async function main(){
   const versions=await prisma.$queryRaw<{version:string}[]>`SELECT VERSION() AS version`
   writeFileSync(process.env.ANYWHERE_DOOR_QA_RESULT_FILE || join(tmpdir(),'anywhere-door-preview-qa-result.json'),JSON.stringify({productionTouched:false,database:'ecfc_anywhere_native_qa',mysqlVersion:versions[0].version,sourceHead:process.env.ANYWHERE_DOOR_QA_SOURCE_SHA || null,checks,oneQueries,threeQueries,passed:checks.length},null,2))
  }finally{
-  await prisma.socialPostComment.deleteMany({where:{postId:{in:ids},parentId:{not:null}}});await prisma.socialPostComment.deleteMany({where:{postId:{in:ids}}});await prisma.socialPost.deleteMany({where:{id:{in:ids}}});await prisma.mobileAuthSession.deleteMany({where:{userId:{in:userIds}}});await prisma.rateLimitLog.deleteMany({where:{key:{in:userIds.map(id=>'user:'+id)}}});await prisma.user.deleteMany({where:{id:{in:userIds}}});await db.$disconnect();await prisma.$disconnect()
+  await prisma.socialPostComment.deleteMany({where:{postId:{in:ids},parentId:{not:null}}});await prisma.socialPostComment.deleteMany({where:{postId:{in:ids}}});await prisma.socialPost.deleteMany({where:{id:{in:ids}}});await prisma.mobileAuthSession.deleteMany({where:{userId:{in:userIds}}});await prisma.rateLimitLog.deleteMany({where:{key:{in:userIds.map(id=>'user:'+id)}}});await prisma.profile.deleteMany({where:{userId:{in:userIds}}});await prisma.user.deleteMany({where:{id:{in:userIds}}});await db.$disconnect();await prisma.$disconnect()
  }
 }
 main().catch(e=>{console.error(e instanceof assert.AssertionError?e.message:e.name);process.exitCode=1})
