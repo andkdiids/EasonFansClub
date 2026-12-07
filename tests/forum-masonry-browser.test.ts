@@ -68,6 +68,11 @@ test('real discovery cards pack independently, preserve covers and keep position
           }
           await route.fulfill({ json: payload })
         })
+        await page.route('**/text-covers/v1/*.svg', async (route) => {
+          const name = new URL(route.request().url()).pathname.split('/').at(-1)!
+          assert.match(name, /^[a-z0-9-]+\.svg$/)
+          return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(join(process.cwd(), 'public', 'text-covers', 'v1', name)) })
+        })
         await page.route('**/media/*.svg', async (route) => {
           const kind = Number(route.request().url().slice(-5, -4))
           const portrait = kind === 2
@@ -91,6 +96,8 @@ test('real discovery cards pack independently, preserve covers and keep position
         }))
         const initial = await geometry()
         await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('.forum-discovery-card img.forum-discovery-cover-image')].slice(0, 2).every((image) => image.complete && image.naturalWidth > 0))
+        await page.waitForFunction(() => document.querySelector<HTMLImageElement>('.art-post-cover-art')?.naturalWidth === 360)
+        console.log(JSON.stringify({ version, width, engine: engine.name(), firstCardCount: initial.length, maxBottomWhitespace: Math.max(...initial.map((item) => item.aboveBottom)) }))
         if (out) await page.screenshot({ path: join(out, stem + '.png'), fullPage: false })
         if (version === 'before') {
           if (width === 1440) assert.ok(initial[1].aboveBottom > 20, 'old desktop stretches the card well below its footer')
