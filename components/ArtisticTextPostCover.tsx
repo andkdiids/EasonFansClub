@@ -1,4 +1,4 @@
-import { formatTextCoverDate, textCoverForPost, textCoverTitleLayout } from '@/lib/text-post-artistic-cover'
+import { formatTextCoverDate, TEXT_COVER_VERSION, textCoverForPost, textCoverTitleLayout } from '@/lib/text-post-artistic-cover'
 
 type ArtisticTextPostCoverProps = {
   postId: string
@@ -12,10 +12,10 @@ export function ArtisticTextPostCover({ postId, title, publishedAt, priority = f
   const { layout, scale } = textCoverTitleLayout(title, preferred)
   const date = formatTextCoverDate(publishedAt)
   return (
-    <span className="art-post-cover" data-template={template} data-family={family} data-art-layout={layout} data-scale={scale}>
+    <span className="art-post-cover" data-art-version={TEXT_COVER_VERSION} data-template={template} data-family={family} data-art-layout={layout} data-scale={scale}>
       {/* Fixed-size local vector art is reused directly; no per-post generation or Next optimization. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className="art-post-cover-art" aria-hidden="true" alt="" src={'/text-covers/v1/' + template + '.svg'}
+      <img className="art-post-cover-art" aria-hidden="true" alt="" src={'/text-covers/v' + TEXT_COVER_VERSION + '/' + template + '.svg'}
         width={360} height={480} loading={priority ? 'eager' : 'lazy'} decoding="async" fetchPriority={priority ? 'high' : 'auto'} />
       <span className="art-post-cover-brand"><span>私家E院</span><span>ECFC</span></span>
       <span className="art-post-cover-title-zone"><span className="art-post-cover-title" dir="auto" title={title}>{title}</span></span>

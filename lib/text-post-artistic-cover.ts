@@ -1,4 +1,4 @@
-export type TextCoverLayout = 'center' | 'left' | 'offset' | 'vertical'
+export type TextCoverLayout = 'center' | 'left' | 'offset' | 'vertical' | 'right'
 type FrozenCover = readonly [id: string, family: string, paper: string, ink: string, layout: TextCoverLayout]
 
 // Allocation contract: the V1 slots below are permanent. A future collection must
@@ -36,7 +36,44 @@ export const TEXT_COVER_V1 = [
   ["woodblock-dusk", "print", "#e8dfdc", "#4d373e", "offset"],
 ] as const satisfies readonly FrozenCover[]
 
-export function textCoverForPost(postId: string) {
+// V2 replaces the artwork at the same deterministic slot, including historical posts.
+// Neither the V1 collection nor the allocation hash is remapped.
+export const TEXT_COVER_V2 = [
+  ["vinyl-side","vinyl","#e7e4dc","#25282b","left"],
+  ["vinyl-corner","vinyl","#c7d4cd","#26382f","right"],
+  ["vinyl-center","vinyl","#e6d5d4","#502e3c","center"],
+  ["vinyl-sleeve","vinyl","#dce2e7","#26374a","left"],
+  ["vinyl-grooves","vinyl","#18232c","#eeeae0","offset"],
+  ["vinyl-label","vinyl","#262427","#f7eee4","center"],
+  ["cd-silver","cd","#dce3e6","#293947","center"],
+  ["cd-slice","cd","#e5deda","#423737","left"],
+  ["cd-brush","cd","#d7dce3","#303e56","right"],
+  ["cd-jewel","cd","#e4e7dc","#343a30","center"],
+  ["cd-prism","cd","#313443","#f7eff3","offset"],
+  ["tape-deck","cassette","#ded2c3","#513c37","center"],
+  ["tape-cut","cassette","#d1d9d6","#28413e","right"],
+  ["tape-ribbon","cassette","#e5d8dd","#4b3549","left"],
+  ["tape-box","cassette","#382a31","#f1e7e0","offset"],
+  ["sleeve-fold","sleeve","#eae3d5","#48392f","left"],
+  ["sleeve-diptych","sleeve","#d9e1e5","#253a47","right"],
+  ["sleeve-block","sleeve","#5a343c","#fff0e7","offset"],
+  ["sleeve-insert","sleeve","#d9dcd2","#354036","vertical"],
+  ["wave-horizontal","wave","#dce8e7","#2d4845","center"],
+  ["wave-spectrum","wave","#293443","#f0e9de","left"],
+  ["wave-echo","wave","#e2dce7","#473756","right"],
+  ["ticket-perforation","ticket","#ede3d2","#534136","left"],
+  ["ticket-minimal","ticket","#dce4ed","#263a4f","offset"],
+  ["stylus-overhead","stylus","#dadad3","#363634","right"],
+  ["stylus-closeup","stylus","#263831","#eef1de","left"],
+  ["score-paper","score","#eee8d6","#4d4635","vertical"],
+  ["score-nocturne","score","#2d2e3b","#f4edf3","center"],
+  ["stage-beam","stage","#202b3e","#f3eff4","center"],
+  ["stage-mic","stage","#dfd7df","#473448","left"],
+] as const satisfies readonly FrozenCover[]
+
+export const TEXT_COVER_VERSION = 2
+
+export function textCoverForPost(postId: string, version: 1 | 2 = TEXT_COVER_VERSION) {
   let hash = 0x811c9dc5
   for (let index = 0; index < postId.length; index++) {
     hash = Math.imul(hash ^ postId.charCodeAt(index), 0x01000193)
@@ -44,7 +81,7 @@ export function textCoverForPost(postId: string) {
   // Avalanche the sequential suffix used by some historical identifiers.
   hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b)
   hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35)
-  return TEXT_COVER_V1[((hash ^ (hash >>> 16)) >>> 0) % 30]
+  return (version === 1 ? TEXT_COVER_V1 : TEXT_COVER_V2)[((hash ^ (hash >>> 16)) >>> 0) % 30]
 }
 
 const coverDate = new Intl.DateTimeFormat('en-US', {
