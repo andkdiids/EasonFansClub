@@ -57,6 +57,7 @@ const publicPathPrefixes = [
   '/easmusic/',
   '/images/',
   '/text-covers/v1/',
+  '/text-covers/v2/',
   '/fonts/',
   '/uploads/',
   '/icons/',
@@ -76,6 +77,7 @@ const immutablePublicPathPrefixes = [
   '/easmusic/',
   '/images/cassette/',
   '/text-covers/v1/',
+  '/text-covers/v2/',
 ]
 
 type VerifiedSession = {

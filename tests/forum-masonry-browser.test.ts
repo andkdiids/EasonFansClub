@@ -68,10 +68,11 @@ test('real discovery cards pack independently, preserve covers and keep position
           }
           await route.fulfill({ json: payload })
         })
-        await page.route('**/text-covers/v1/*.svg', async (route) => {
-          const name = new URL(route.request().url()).pathname.split('/').at(-1)!
+        await page.route('**/text-covers/*/*.svg', async (route) => {
+          const [, , version, name] = new URL(route.request().url()).pathname.split('/')
+          assert.match(version, /^v[12]$/)
           assert.match(name, /^[a-z0-9-]+\.svg$/)
-          return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(join(process.cwd(), 'public', 'text-covers', 'v1', name)) })
+          return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(join(process.cwd(), 'public', 'text-covers', version, name)) })
         })
         await page.route('**/media/*.svg', async (route) => {
           const kind = Number(route.request().url().slice(-5, -4))

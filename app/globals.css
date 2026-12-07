@@ -10609,3 +10609,43 @@ html:has(.post-composer-setting-sheet:modal, .post-composer-conflict:modal) { ov
   top: var(--forum-masonry-y, 0px);
 }
 .forum-discovery-masonry .forum-discovery-card h2 { display: block; max-height: none; overflow-wrap: anywhere; }
+
+/* Music artwork has a dedicated title zone; V1 rules stay available for rollback. */
+.art-post-cover[data-art-version="2"] .art-post-cover-title-zone { align-items:start; padding:7% 10% 1%; }
+.art-post-cover[data-art-version="2"] .art-post-cover-title { text-wrap:balance; }
+.art-post-cover[data-art-version="2"][data-art-layout="right"] .art-post-cover-title { text-align:right; }
+.art-post-cover[data-art-version="2"][data-art-layout="offset"] .art-post-cover-title-zone { padding-inline:17% 10%; }
+.art-post-cover[data-art-version="2"][data-art-layout="vertical"] .art-post-cover-title-zone { place-items:center end; padding:0 13% 0 10%; }
+.art-post-cover[data-art-version="2"]:is([data-scale="body"],[data-scale="dense"]) .art-post-cover-title { background:color-mix(in srgb,var(--art-post-paper) 91%,transparent); box-shadow:0 0 .36em .21em color-mix(in srgb,var(--art-post-paper) 91%,transparent); border-radius:.08em; }
+.art-post-cover[data-art-version="2"] .art-post-cover-date { background:var(--art-post-paper); padding:.2em .25em; border-radius:.12em; }
+.art-post-cover[data-art-version="2"]:is([data-family="cd"],[data-family="wave"],[data-family="ticket"]) .art-post-cover-title { font-family:system-ui,sans-serif; font-weight:650; }
+.art-post-cover[data-template="vinyl-side"] { --art-post-paper: #e7e4dc; --art-post-ink: #25282b; }
+.art-post-cover[data-template="vinyl-corner"] { --art-post-paper: #c7d4cd; --art-post-ink: #26382f; }
+.art-post-cover[data-template="vinyl-center"] { --art-post-paper: #e6d5d4; --art-post-ink: #502e3c; }
+.art-post-cover[data-template="vinyl-sleeve"] { --art-post-paper: #dce2e7; --art-post-ink: #26374a; }
+.art-post-cover[data-template="vinyl-grooves"] { --art-post-paper: #18232c; --art-post-ink: #eeeae0; }
+.art-post-cover[data-template="vinyl-label"] { --art-post-paper: #262427; --art-post-ink: #f7eee4; }
+.art-post-cover[data-template="cd-silver"] { --art-post-paper: #dce3e6; --art-post-ink: #293947; }
+.art-post-cover[data-template="cd-slice"] { --art-post-paper: #e5deda; --art-post-ink: #423737; }
+.art-post-cover[data-template="cd-brush"] { --art-post-paper: #d7dce3; --art-post-ink: #303e56; }
+.art-post-cover[data-template="cd-jewel"] { --art-post-paper: #e4e7dc; --art-post-ink: #343a30; }
+.art-post-cover[data-template="cd-prism"] { --art-post-paper: #313443; --art-post-ink: #f7eff3; }
+.art-post-cover[data-template="tape-deck"] { --art-post-paper: #ded2c3; --art-post-ink: #513c37; }
+.art-post-cover[data-template="tape-cut"] { --art-post-paper: #d1d9d6; --art-post-ink: #28413e; }
+.art-post-cover[data-template="tape-ribbon"] { --art-post-paper: #e5d8dd; --art-post-ink: #4b3549; }
+.art-post-cover[data-template="tape-box"] { --art-post-paper: #382a31; --art-post-ink: #f1e7e0; }
+.art-post-cover[data-template="sleeve-fold"] { --art-post-paper: #eae3d5; --art-post-ink: #48392f; }
+.art-post-cover[data-template="sleeve-diptych"] { --art-post-paper: #d9e1e5; --art-post-ink: #253a47; }
+.art-post-cover[data-template="sleeve-block"] { --art-post-paper: #5a343c; --art-post-ink: #fff0e7; }
+.art-post-cover[data-template="sleeve-insert"] { --art-post-paper: #d9dcd2; --art-post-ink: #354036; }
+.art-post-cover[data-template="wave-horizontal"] { --art-post-paper: #dce8e7; --art-post-ink: #2d4845; }
+.art-post-cover[data-template="wave-spectrum"] { --art-post-paper: #293443; --art-post-ink: #f0e9de; }
+.art-post-cover[data-template="wave-echo"] { --art-post-paper: #e2dce7; --art-post-ink: #473756; }
+.art-post-cover[data-template="ticket-perforation"] { --art-post-paper: #ede3d2; --art-post-ink: #534136; }
+.art-post-cover[data-template="ticket-minimal"] { --art-post-paper: #dce4ed; --art-post-ink: #263a4f; }
+.art-post-cover[data-template="stylus-overhead"] { --art-post-paper: #dadad3; --art-post-ink: #363634; }
+.art-post-cover[data-template="stylus-closeup"] { --art-post-paper: #263831; --art-post-ink: #eef1de; }
+.art-post-cover[data-template="score-paper"] { --art-post-paper: #eee8d6; --art-post-ink: #4d4635; }
+.art-post-cover[data-template="score-nocturne"] { --art-post-paper: #2d2e3b; --art-post-ink: #f4edf3; }
+.art-post-cover[data-template="stage-beam"] { --art-post-paper: #202b3e; --art-post-ink: #f3eff4; }
+.art-post-cover[data-template="stage-mic"] { --art-post-paper: #dfd7df; --art-post-ink: #473448; }
