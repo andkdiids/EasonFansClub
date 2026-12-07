@@ -8,8 +8,10 @@ const create = readFileSync('components/PostCreateForm.tsx', 'utf8')
 const edit = readFileSync('components/PostEditForm.tsx', 'utf8')
 
 test('mobile composer dialogs stay in the native top layer and listen to the visual viewport', () => {
-  assert.match(shared, /dialog\.showModal\(\)/)
-  assert.match(shared, /if \(window\.matchMedia\(inlineSettingsMedia\)\.matches\) dialog\.show\(\)/)
+  assert.match(shared, /element\.showModal\(\)/)
+  assert.match(shared, /expanded && \(inline \?/);
+  assert.match(shared, /createPortal/)
+  assert.doesNotMatch(shared, /onInvalidCapture/)
   for (const event of ['resize', 'scroll']) {
     assert.ok(shared.includes("viewport.addEventListener('" + event + "', sync)"))
     assert.ok(shared.includes("viewport.removeEventListener('" + event + "', sync)"))

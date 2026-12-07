@@ -39,7 +39,7 @@ export default async function NewPostPage({ searchParams }: { searchParams: Prom
   return (
     <>
       <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
-        <PostCreateForm boards={normalizeForumBoards(boards)} key={user.id + ':' + (query.localDraft ?? '')} localCopyId={validPostDraftLocalCopyId(query.localDraft) ? query.localDraft : undefined} userId={user.id} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
+        <PostCreateForm boards={normalizeForumBoards(boards)} key={user.id + ':' + (query.localDraft ?? '')} localCopyId={validPostDraftLocalCopyId(query.localDraft) ? query.localDraft : undefined} userId={user.id} release={process.env.DEPLOY_SHA} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
       </main>
     </>
   )

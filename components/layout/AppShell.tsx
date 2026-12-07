@@ -25,6 +25,7 @@ function isImmersiveRoute(pathname: string) {
 
 export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecenterFeatures }: Readonly<{ children: ReactNode; user: SessionShellUser | null; growth: AppShellGrowth; logoUrl: string | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[] }>) {
   const pathname = usePathname()
+  const isPostComposerRoute = /^\/posts\/(?:new|[^/]+\/edit)\/?$/.test(pathname)
   const isMusicRoute = pathname === '/music' || pathname.startsWith('/music/')
   const isImmersiveGameRoute = /^\/games\/[^/]+\/play(?:\/|$)/.test(pathname) || pathname === '/games/guess-song/duel' || pathname.startsWith('/games/guess-song/duel/')
   const isEntertainmentRoute = isImmersiveRoute(pathname)
@@ -41,6 +42,7 @@ export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecen
 
   return <div
     className="app-shell"
+    data-post-composer-route={isPostComposerRoute || undefined}
     data-music-route={isMusicRoute || undefined}
     data-desktop-immersive={isEntertainmentRoute ? 'true' : undefined}
     data-sidebar-collapsed={isEntertainmentRoute && sidebarCollapsed ? 'true' : undefined}
@@ -52,8 +54,8 @@ export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecen
       <footer className="site-footer-info"><IcpRecord /></footer>
     </div>
     <MobileNavigation unreadCount={currentUnreadCount} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} />
-    <BackToTopButton />
-    <FriendDock currentUserId={user.id} unreadSummary={currentUnreadSummary} unreadSummaryAvailable={summaryAvailable} />
+    {!isPostComposerRoute && <BackToTopButton />}
+    {!isPostComposerRoute && <FriendDock currentUserId={user.id} unreadSummary={currentUnreadSummary} unreadSummaryAvailable={summaryAvailable} />}
     <DesktopImmersiveToggle
       visible={isEntertainmentRoute}
       collapsed={sidebarCollapsed}

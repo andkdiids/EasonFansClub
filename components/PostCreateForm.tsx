@@ -1,10 +1,10 @@
 'use client'
 
-import { ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
 import { PostTopicPicker } from '@/components/posts/PostTopicPicker'
@@ -41,6 +41,17 @@ import {
   parseDateTimeLocalInZone,
 } from '@/lib/post-scheduling'
 
+class ComposerEditorBoundary extends Component<{ children: ReactNode; fallback: (retry: () => void) => ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error: Error) {
+    // Only class/name and stage, never user-entered data, exception messages or request payloads.
+    console.warn('[composer:init]', { stage:'editor', outcome:'fallback', errorName:error.name })
+  }
+  render() {
+    return this.state.failed ? this.props.fallback(() => this.setState({ failed:false })) : this.props.children
+  }
+}
 type Board = { id: string; name: string; slug: string }
 
 type DraftConflict = {
@@ -56,8 +67,10 @@ export function PostCreateForm({
   initialBoardSlug,
   returnTo = null,
   localCopyId,
-}: Readonly<{ userId: string; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string }>) {
+  release,
+}: Readonly<{ userId: string; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string; release?: string }>) {
   const router = useRouter()
+  const formRef = useRef<HTMLFormElement>(null)
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const editorRef = useRef<RichTextEditorHandle>(null)
   const [editorRevision, setEditorRevision] = useState(0)
@@ -83,6 +96,15 @@ export function PostCreateForm({
   const [draftConflict, setDraftConflict] = useState<DraftConflict | null>(null)
   const [draftExpiryNotice, setDraftExpiryNotice] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [showPublishConfirm, setShowPublishConfirm] = useState(false)
+  const [draftReadIssue, setDraftReadIssue] = useState(false)
+  const [draftRestoreAttempt, setDraftRestoreAttempt] = useState(0)
+  useEffect(() => {
+    const resetConfirm = () => setShowPublishConfirm(false)
+    window.addEventListener('pagehide', resetConfirm)
+    window.addEventListener('popstate', resetConfirm)
+    return () => { window.removeEventListener('pagehide', resetConfirm); window.removeEventListener('popstate', resetConfirm) }
+  }, [])
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [imagesUploading, setImagesUploading] = useState(false)
   const submitGuard = useRef(false)
@@ -111,6 +133,15 @@ export function PostCreateForm({
   const queuedSaveRef = useRef<PostDraftPayload | null>(null)
   const saveInFlightRef = useRef<Promise<void> | null>(null)
   const draftConflictRef = useRef<DraftConflict | null>(null)
+  const diagnostic = useCallback((stage: 'draft' | 'assets' | 'confirmation', outcome: string) => {
+    const browser = navigator.userAgent.match(/(?:CriOS|Edg|Chrome|Firefox|FxiOS|Version|AppleWebKit)\/\d+/)?.[0] || 'other'
+    const build = /^[a-f0-9]{7,40}$/i.test(release || '') ? release?.slice(0, 12) : 'local'
+    console.info('[composer:diagnostic]', { build, browser, stage, outcome, draftSchema: 1 })
+  }, [release])
+  useEffect(() => {
+    const root = formRef.current
+    if (root && getComputedStyle(root).getPropertyValue('--composer-init-css').trim() !== '1') diagnostic('assets','style-marker-missing')
+  }, [diagnostic])
   const saveServerDraftRef = useRef<(payload: PostDraftPayload) => Promise<void>>(async () => undefined)
 
   const localCopyKey = localCopyId ? postDraftLocalCopyPrefix(userId) + localCopyId : null
@@ -280,6 +311,8 @@ export function PostCreateForm({
 
   useEffect(() => {
     let cancelled = false
+    const requestController = new AbortController()
+    const timeout = window.setTimeout(() => requestController.abort(), 5000)
     async function restoreDraft() {
       setDraftReady(false)
       setConflict(null)
@@ -316,11 +349,12 @@ export function PostCreateForm({
       const local = pendingConflict || scopedLocal
 
       try {
-        const response = await fetch('/api/posts/draft', { cache: 'no-store' })
+        const response = await fetch('/api/posts/draft', { cache: 'no-store', signal: requestController.signal })
         if (!response.ok) throw new Error(`draft GET ${response.status}`)
         const data = await response.json() as { draft?: unknown }
         const server = normalizeServerPostDraft(data.draft, validBoardIds)
         if (cancelled) return
+        setDraftReadIssue(false)
 
         if (server) {
           const serverPayload = server as PostDraftPayload
@@ -357,6 +391,8 @@ export function PostCreateForm({
         }
       } catch {
         if (cancelled) return
+        setDraftReadIssue(true)
+        diagnostic('draft', requestController.signal.aborted ? 'timeout' : 'unavailable')
         if (scopedLocal) {
           applyRestoredDraft(scopedLocal)
           draftIdRef.current = scopedLocal.serverDraftId
@@ -366,14 +402,17 @@ export function PostCreateForm({
           setDraftStatus('云端草稿暂时无法读取，当前内容仍可本地保存')
         }
       } finally {
+        window.clearTimeout(timeout)
         if (!cancelled) setDraftReady(true)
       }
     }
     void restoreDraft()
     return () => {
       cancelled = true
+      window.clearTimeout(timeout)
+      requestController.abort()
     }
-  }, [applyDraftPayload, conflictStorageKey, localCopyKey, localStorageKey, persistLocal, validBoardIds, validBoardIdsKey])
+  }, [applyDraftPayload, conflictStorageKey, diagnostic, draftRestoreAttempt, localCopyKey, localStorageKey, persistLocal, validBoardIds, validBoardIdsKey])
 
   useEffect(() => {
     const payload = currentPayload()
@@ -505,8 +544,27 @@ export function PostCreateForm({
     imagesUploaderRef.current?.addFiles(files)
   }
 
-  async function submitPost(event: React.FormEvent<HTMLFormElement>) {
+  function requestPublish(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submitGuard.current || !draftReady || draftPublishedRef.current || showPublishConfirm || imagesUploading) return
+    const issues: Record<string,string> = {}
+    if (!boardId) issues.boardId = '请选择有效发布板块'
+    if (title.trim().length < 3) issues.title = '标题不能少于 3 个字'
+    if (!pendingSticker && content.trim().length < 5) issues.content = '正文不能少于 5 个字'
+    if (publishMode === 'SCHEDULED' && !parseDateTimeLocalInZone(scheduledPublishLocal)) {
+      issues.scheduledPublishAt = '请选择有效的计划发布时间'
+    }
+    if (Object.keys(issues).length) {
+      setErrors({ form:'请检查标出的发帖内容。', ...issues })
+      return
+    }
+    setErrors({})
+    diagnostic('confirmation', 'opened-by-submit')
+    setShowPublishConfirm(true)
+  }
+
+  async function submitPost() {
+    setShowPublishConfirm(false)
     if (submitGuard.current || !draftReady || draftPublishedRef.current) return
     if (imagesUploading) {
       setErrors({ form: '图片仍在处理中，请等待上传完成后再发布。' })
@@ -635,7 +693,6 @@ export function PostCreateForm({
     } catch (error) {
       console.error('[post:create:request]', {
         name: error instanceof Error ? error.name : undefined,
-        message: error instanceof Error ? error.message : String(error),
       })
       setErrors({ form: '网络连接失败，请检查网络后重试' })
     } finally {
@@ -647,7 +704,7 @@ export function PostCreateForm({
   const hasDraftContent = hasMeaningfulPostDraftContent(currentPayload())
 
   return (
-    <form onSubmit={submitPost} className={composerPanel}>
+    <form ref={formRef} noValidate onSubmit={requestPublish} className={composerPanel} data-composer-ready={draftReady}>
       <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'}>
         <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
             <button type="button" onClick={() => void saveDraftNow()} disabled={!draftReady || isSubmitting || imagesUploading || !hasDraftContent} className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-sky-200 px-2.5 text-sm font-semibold text-brand-700 hover:bg-sky-50 disabled:opacity-45 dark:border-slate-700 dark:hover:bg-slate-800">
@@ -658,16 +715,18 @@ export function PostCreateForm({
         </button>
         </div>
       </PostComposerHeader>
+      {showPublishConfirm && draftReady ? <ComposerPublishConfirmation description={publishMode === 'SCHEDULED' ? ('计划发布时间：' + scheduledPublishLocal.replace('T', ' ') + '（北京时间）') : '确认提交这篇帖子。'} onConfirm={() => void submitPost()} onCancel={() => setShowPublishConfirm(false)} /> : null}
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400">
         {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>
           : <span role="status" className="min-w-0 break-words">{hasDraftContent ? draftStatus : ''}{draftDeleted ? '；需手动保存为新草稿。' : ''}</span>}
+        {draftReadIssue && draftReady ? <button type="button" className="shrink-0 underline" onClick={() => { if (hasDraftContent) void saveDraftNow(); else setDraftRestoreAttempt((attempt) => attempt + 1) }}>重试同步</button> : null}
         <Link href="/drafts" className="shrink-0 py-1 font-semibold text-brand-700 hover:underline dark:text-sky-300">云端草稿箱</Link>
       </div>
       <div className={composerSection + ' post-composer-workspace'}>
       <div className="post-composer-main min-w-0 space-y-5">
       {errors.form ? <p className="text-sm font-bold text-red-600">{errors.form}</p> : null}
       {draftConflict && showDraftConflict ? (
-        <ComposerDraftConflict>
+        <ComposerDraftConflict onClose={() => setShowDraftConflict(false)}>
           <p className="text-sm font-semibold">这份草稿已在另一台设备更新。</p>
           <div className="mt-2 grid gap-2 text-sm">
             <p className="[overflow-wrap:anywhere]"><strong>本机：</strong>{title || '未命名草稿'} · {content.slice(0, 100)}</p>
@@ -689,6 +748,11 @@ export function PostCreateForm({
       <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
         <div className="min-w-0">
           {draftReady ? (
+            <ComposerEditorBoundary key={editorRevision} fallback={(retry) => <div className="space-y-2 p-3">
+              <p role="status" className="text-sm">排版工具暂不可用，可继续编辑纯文字或重试。</p>
+              <textarea aria-label="正文（纯文字）" value={content} onChange={(event) => { setContent(event.target.value); setRichContent(null) }} className={composerControl} />
+              <button type="button" className={composerTool} onClick={retry}>重新加载编辑器</button>
+            </div>}>
             <RichTextEditor
               key={editorRevision}
               ref={editorRef}
@@ -701,6 +765,7 @@ export function PostCreateForm({
               pasteImagesToAttachments
               onPasteImagesToAttachments={addPastedImagesToAttachments}
             />
+            </ComposerEditorBoundary>
           ) : <div className="rich-text-editor-loading" aria-live="polite">正在恢复草稿…</div>}
         </div>
         {errors.content ? <p className="mt-2 text-sm font-bold text-red-600">{errors.content}</p> : null}

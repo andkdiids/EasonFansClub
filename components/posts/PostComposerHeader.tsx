@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { createPortal } from 'react-dom'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 
 export const composerPanel = 'post-composer mx-auto w-full min-w-0 max-w-[52rem] rounded-2xl bg-white text-slate-800 dark:bg-slate-950 dark:text-slate-100'
@@ -20,7 +21,7 @@ export function PostComposerHeader({
   useEffect(() => {
     const element = header.current
     if (!element) return
-    const siteHeader = document.querySelector('.site-header-frame')
+    const siteHeader = document.querySelector('.app-topbar, .site-header-frame')
     const form = element.closest('form')
     const sync = () => {
       const offset = siteHeader?.getBoundingClientRect().height ?? 0
@@ -89,14 +90,18 @@ const settingIconPaths = {
 const inlineSettingsMedia = '(min-width: 768px)'
 function watchSettingsLayout(onChange: () => void) {
   const media = window.matchMedia(inlineSettingsMedia)
-  media.addEventListener('change', onChange)
-  return () => media.removeEventListener('change', onChange)
+  if (typeof media.addEventListener === 'function') {
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }
+  media.addListener?.(onChange)
+  return () => media.removeListener?.(onChange)
 }
 const useInlineSettings = () => useSyncExternalStore(
   watchSettingsLayout, () => window.matchMedia(inlineSettingsMedia).matches, () => false,
 )
 
-function useComposerVisualViewport(active: boolean, dialog: { current: HTMLDialogElement | null }) {
+function useComposerVisualViewport(active: boolean, dialog: { current: HTMLElement | null }) {
   useEffect(() => {
     const element = dialog.current
     const viewport = window.visualViewport
@@ -118,19 +123,83 @@ function useComposerVisualViewport(active: boolean, dialog: { current: HTMLDialo
   }, [active, dialog])
 }
 
-export function ComposerDraftConflict({ children }: { children: ReactNode }) {
+function ComposerModal({ id, title, children, onClose, className = '', name }: {
+  id?: string
+  title: string
+  children: ReactNode
+  onClose?: () => void
+  className?: string
+  name?: string
+}) {
+  const label = useId()
   const dialog = useRef<HTMLDialogElement>(null)
-  const id = useId()
-  useComposerVisualViewport(true, dialog)
+  const legacy = useRef<HTMLDivElement>(null)
+  const [fallback, setFallback] = useState(false)
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose }, [onClose])
+  useComposerVisualViewport(!fallback, dialog)
+  useComposerVisualViewport(fallback, legacy)
   useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal()
+    const element = dialog.current
+    if (!element) return
+    try {
+      if (!element.open) element.showModal()
+    } catch {
+      // Older WebKit / embedded browsers may render <dialog> as an ordinary element.
+      setFallback(true)
+    }
+    return () => { if (element.open) element.close() }
   }, [])
-  return (
-    <dialog ref={dialog} aria-labelledby={id} className="post-composer-conflict" onCancel={(event) => event.preventDefault()}>
-      <h2 id={id} className="mb-2 text-lg font-bold">草稿版本冲突</h2>
-      {children}
-    </dialog>
-  )
+  useEffect(() => {
+    if (!fallback) return
+    const body = document.body
+    const previous = body.style.overflow
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    body.style.overflow = 'hidden'
+    legacy.current?.focus()
+    function keys(event: KeyboardEvent) {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current?.() }
+      if (event.key !== 'Tab') return
+      const focusables = legacy.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')
+      if (!focusables?.length) { event.preventDefault(); return }
+      const next = event.shiftKey ? focusables[focusables.length - 1] : focusables[0]
+      if ((event.shiftKey ? focusables[0] : focusables[focusables.length - 1]) === document.activeElement || !legacy.current?.contains(document.activeElement) || legacy.current === document.activeElement) {
+        event.preventDefault(); next.focus()
+      }
+    }
+    document.addEventListener('keydown', keys)
+    return () => { body.style.overflow = previous; document.removeEventListener('keydown', keys); active?.focus({ preventScroll: true }) }
+  }, [fallback])
+  if (typeof document === 'undefined') return null
+  const content = <><h2 id={label} className="composer-modal-title text-base font-bold">{title}</h2>{children}</>
+  return createPortal(fallback ? (
+    <div className="composer-modal-mask" onClick={(event) => { if (event.target === event.currentTarget) onClose?.() }}>
+      <div id={id} ref={legacy} aria-labelledby={label} role="dialog" aria-modal="true" tabIndex={-1} className={'composer-modal-fallback ' + className} data-composer-dialog={name}>{content}</div>
+    </div>
+  ) : (
+    <dialog id={id} ref={dialog} aria-labelledby={label} className={'composer-modal-native ' + className} data-composer-dialog={name}
+      onCancel={(event) => { event.preventDefault(); onClose?.() }}
+      onClose={() => { if (dialog.current && !dialog.current.open) onClose?.() }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return
+        const box = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose?.()
+      }}>{content}</dialog>
+  ), document.body)
+}
+
+export function ComposerDraftConflict({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
+  return <ComposerModal className="post-composer-conflict" name="draft-conflict" title="草稿版本冲突" onClose={onClose}>{children}</ComposerModal>
+}
+
+export function ComposerPublishConfirmation({ description, onConfirm, onCancel }: { description: string; onConfirm: () => void; onCancel: () => void }) {
+  return <ComposerModal name="publish-confirm" title="确认发布帖子" onClose={onCancel}>
+    <div className="composer-modal-body text-sm">{description}</div>
+    <div className="post-composer-setting-actions mt-4 flex justify-end gap-2">
+      <button type="button" onClick={onCancel} className="min-h-10 rounded-lg border px-4 text-sm">取消</button>
+      <button type="button" onClick={onConfirm} className={composerSubmit}>确认发布</button>
+    </div>
+  </ComposerModal>
 }
 
 type ComposerSettingProps = {
@@ -171,83 +240,56 @@ export function PostComposerSetting({
   onMobileClose?: () => void
   onMobileConfirm?: () => void
 }) {
-  const sheet = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   const inline = useInlineSettings()
   const [expanded, setExpanded] = useState(false)
-  useComposerVisualViewport(expanded && !inline, sheet)
-  const callbacks = useRef({ onMobileOpen, onMobileClose })
-  useEffect(() => { callbacks.current = { onMobileOpen, onMobileClose } }, [onMobileOpen, onMobileClose])
+  // Closed settings do not exist in the DOM: no hidden form validation or
+  // dependence on an old browser's user-agent dialog stylesheet.
+  const close = () => {
+    if (!inline) onMobileClose?.()
+    setExpanded(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
   const show = () => {
-    const dialog = sheet.current
-    if (!dialog || dialog.open) return
-    if (window.matchMedia(inlineSettingsMedia).matches) dialog.show()
-    else {
-      callbacks.current.onMobileOpen?.()
-      dialog.showModal()
-    }
+    if (!inline) onMobileOpen?.()
     setExpanded(true)
   }
-  const toggle = () => {
-    if (sheet.current?.open) sheet.current.close()
-    else show()
-  }
+  // A field error is set only as a result of an explicit submit, never draft restore.
+  const closeOnHistory = useRef(close)
+  useEffect(() => { closeOnHistory.current = close })
   useEffect(() => {
-    const dialog = sheet.current
-    if (!dialog || (!forceOpen && !dialog.open)) return
-    const reopen = dialog.open && dialog.matches(':modal') === inline
-    if (reopen) dialog.close()
-    if (!dialog.open) {
-      if (inline) {
-        callbacks.current.onMobileClose?.()
-        dialog.show()
-      } else {
-        callbacks.current.onMobileOpen?.()
-        dialog.showModal()
-      }
-      setExpanded(true)
-    }
-  }, [forceOpen, inline])
+    if (!expanded) return
+    const reset = () => closeOnHistory.current()
+    window.addEventListener('pagehide', reset)
+    window.addEventListener('popstate', reset)
+    return () => { window.removeEventListener('pagehide', reset); window.removeEventListener('popstate', reset) }
+  }, [expanded])
+  const showRef = useRef(show)
+  useEffect(() => { showRef.current = show })
+  useEffect(() => { if (forceOpen) showRef.current() }, [forceOpen])
   return (
     <div className="min-w-0">
-      <button ref={trigger} type="button" id={id + "-trigger"} aria-haspopup={inline ? undefined : "dialog"} aria-expanded={expanded} aria-controls={id} onClick={toggle}
+      <button ref={trigger} type="button" id={id + "-trigger"} aria-haspopup={inline ? undefined : "dialog"} aria-expanded={expanded} aria-controls={id} onClick={expanded ? close : show}
         className="flex min-h-12 w-full min-w-0 items-center gap-3 rounded-lg py-2.5 text-left text-sm hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:hover:bg-slate-900">
         <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-slate-500 dark:text-slate-400"><path d={settingIconPaths[icon]} /></svg>
         <span className="shrink-0 font-semibold text-slate-900 dark:text-slate-100">{title}</span>
         <span className="ml-auto min-w-0 truncate text-right text-slate-500 dark:text-slate-400" title={value}>{value}</span>
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" className="shrink-0 text-slate-400"><path d={inline ? (expanded ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6") : "m9 6 6 6-6 6"} /></svg>
       </button>
-      <dialog id={id} ref={sheet} aria-labelledby={inline ? id + '-trigger' : id + '-title'} className="post-composer-setting-sheet"
-        onInvalidCapture={show}
-        onClose={() => {
-          if (sheet.current?.open) return
-          callbacks.current.onMobileClose?.()
-          setExpanded(false)
-          trigger.current?.focus({ preventScroll: true })
-        }}
-        onKeyDown={(event) => {
-          if (!inline && event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault()
-          if (inline && event.key === 'Escape') {
-            event.stopPropagation()
-            sheet.current?.close()
-          }
-        }}
-        onClick={(event) => {
-          if (inline || event.target !== event.currentTarget) return
-          const box = event.currentTarget.getBoundingClientRect()
-          if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) event.currentTarget.close()
-        }}>
-        <div className="post-composer-setting-sheet-heading mb-4 flex items-center justify-between gap-4 border-b border-slate-100 pb-3 dark:border-slate-800">
-          <h3 id={id + '-title'} className="text-base font-bold">{title}</h3>
-          <button type="button" aria-label="关闭" onClick={() => sheet.current?.close()} className="min-h-11 min-w-11 rounded-lg text-lg hover:bg-slate-100 dark:hover:bg-slate-800">×</button>
-        </div>
-        <div className="post-composer-setting-body">{children}</div>
-        <div className="post-composer-setting-actions mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-          <button type="button" onClick={() => sheet.current?.close()} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold dark:border-slate-700">取消</button>
-          <button type="button" onClick={() => { onMobileConfirm?.(); sheet.current?.close() }} className={composerSubmit}>确定</button>
-        </div>
-      </dialog>
+      {expanded && (inline ? (
+        <div id={id} className="composer-setting-inline" aria-labelledby={id + '-trigger'} onKeyDown={(event) => { if (event.key === 'Escape') close() }}>{children}</div>
+      ) : (
+        <ComposerModal id={id} name="settings" title={title} onClose={close} className="post-composer-setting-sheet">
+          <div className="composer-modal-body post-composer-setting-body" onKeyDown={(event) => {
+            if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault()
+          }}>{children}</div>
+          <div className="post-composer-setting-actions mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+            <button type="button" onClick={close} className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold dark:border-slate-700">取消</button>
+            <button type="button" onClick={() => { onMobileConfirm?.(); close() }} className={composerSubmit}>确定</button>
+          </div>
+        </ComposerModal>
+      ))}
     </div>
   )
 }
