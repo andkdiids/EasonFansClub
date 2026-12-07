@@ -1,14 +1,20 @@
+import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
-import { BadgeTaskCenter } from '@/components/BadgeTaskCenter'
+import { BadgeCenterContent, BadgeCenterPending } from '@/components/BadgeCenterContent'
 import { getCurrentUser } from '@/lib/auth'
 import { getBadgeTaskCenter } from '@/lib/badge-phase5'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: '勋章任务 | 私家E院' }
 
+async function Tasks({ userId, scope }: { userId: string; scope: string }) {
+  const result = await getBadgeTaskCenter(userId)
+  return <BadgeCenterContent scope={scope} cacheKey="tasks" content={{ kind: 'tasks', result }} />
+}
+
 export default async function BadgeTasksPage() {
   const user = await getCurrentUser()
   if (!user) redirect('/login?next=/badges/tasks')
-  const result = await getBadgeTaskCenter(user.id)
-  return <main className="mx-auto max-w-6xl px-4 py-6 sm:px-5 sm:py-8"><BadgeTaskCenter initialTracking={result.tracking} initialRecommendations={result.recommendations} maxTracking={result.maxTracking} /></main>
+  const scope = 'user:' + user.id
+  return <Suspense fallback={<BadgeCenterPending scope={scope} cacheKey="tasks" />}><Tasks userId={user.id} scope={scope} /></Suspense>
 }

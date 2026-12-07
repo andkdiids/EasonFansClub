@@ -1,3 +1,4 @@
+import { badgeContentMemory, badgePositionMemory } from './badge-center-memory'
 import { clearProfilePositions } from './profile-position'
 import { clearMemoirPosition } from './annual-memoir-position'
 import { clearLegacyForumSnapshots, forumNavigationMemory } from './forum-discovery-session'
@@ -9,6 +10,9 @@ export function clearNavigationCache() {
   clearProfilePositions()
   clearMemoirPosition()
   // Only view caches, never drafts or user preferences.
+  badgeContentMemory.clear()
+  badgePositionMemory.clear()
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('ecfc:navigation-cleared'))
   forumNavigationMemory.clear()
   notificationNavigationMemory.clear()
   notificationReadMemory.clear()
