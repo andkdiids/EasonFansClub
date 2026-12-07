@@ -73,8 +73,19 @@ export function filterBadgeWorkspace<T extends BadgeWorkspaceRow>(badges: readon
   })
 }
 
-export function paginateBadgeWorkspace<T>(items: readonly T[], requestedPage: number, pageSize = 18) {
-  const pageCount = Math.max(1, Math.ceil(items.length / pageSize))
+export type BadgeWorkspacePageSize = 24 | 60 | 120 | 'all'
+
+export function parseBadgeWorkspacePageSize(value: string | null): BadgeWorkspacePageSize {
+  if (value === 'all') return 'all'
+  if (value === '24') return 24
+  if (value === '120') return 120
+  return 60
+}
+
+export function paginateBadgeWorkspace<T>(items: readonly T[], requestedPage: number, pageSize: BadgeWorkspacePageSize = 60) {
+  const size = pageSize === 'all' ? Math.max(1, items.length) : pageSize
+  const pageCount = Math.max(1, Math.ceil(items.length / size))
   const page = Math.max(1, Math.min(pageCount, Number.isSafeInteger(requestedPage) ? requestedPage : 1))
-  return { page, pageCount, rows: items.slice((page - 1) * pageSize, page * pageSize) }
+  const offset = (page - 1) * size
+  return { page, pageCount, rows: items.slice(offset, offset + size), first: items.length ? offset + 1 : 0, last: Math.min(offset + size, items.length) }
 }
