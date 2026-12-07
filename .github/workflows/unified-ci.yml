@@ -212,6 +212,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-shard-${{ matrix.shard }}
+          # A rerun must replace its own shard report, not merge with stale failures.
+          overwrite: true
           path: |
             test-shard-results/shard-${{ matrix.shard }}.files.json
             test-shard-results/shard-${{ matrix.shard }}.result.json
@@ -332,3 +334,92 @@ jobs:
           BASE="$(git merge-base origin/main HEAD)"
           echo "PR_MERGE_BASE=$BASE"
           git diff --check "$BASE" HEAD
+
+
+  anywhere-door-mysql-http:
+    name: Anywhere Door preview MySQL + HTTP
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_anywhere_native_qa
+        ports:
+          - '127.0.0.1:33389:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:33389/ecfc_anywhere_native_qa
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare disposable schema and private QA configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec prisma generate
+          # Only this fresh CI service is initialized. No existing DB is reset.
+          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/door-schema.sql"
+          pnpm exec prisma db execute --file "$RUNNER_TEMP/door-schema.sql" --schema prisma/schema.prisma
+          node <<'NODE'
+          const fs = require('node:fs'), crypto = require('node:crypto'), path = require('node:path')
+          const file = path.join(process.env.RUNNER_TEMP, 'door-qa-config.json')
+          fs.writeFileSync(file, JSON.stringify({databaseUrl:process.env.DATABASE_URL,baseUrl:'http://127.0.0.1:32189',jwtSecret:crypto.randomBytes(32).toString('hex'),mobileSecret:crypto.randomBytes(32).toString('hex')}), {mode:0o600})
+          NODE
+      - name: Start isolated HTTP API and execute real database checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANYWHERE_DOOR_QA_SECRET_FILE="$RUNNER_TEMP/door-qa-config.json"
+          export ANYWHERE_DOOR_QA_RESULT_FILE="$RUNNER_TEMP/door-qa-result.json"
+          node <<'NODE'
+          const fs = require('node:fs'), path = require('node:path'), {spawn} = require('node:child_process')
+          const config = JSON.parse(fs.readFileSync(process.env.ANYWHERE_DOOR_QA_SECRET_FILE,'utf8'))
+          if(config.databaseUrl !== 'mysql://root@127.0.0.1:33389/ecfc_anywhere_native_qa') throw Error('CI_QA_GUARD')
+          const log = fs.openSync(path.join(process.env.RUNNER_TEMP,'door-api.log'),'a')
+          const child = spawn(process.execPath,['--max-old-space-size=1536','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32189'], {detached:true,stdio:['ignore',log,log],env:{...process.env,NODE_ENV:'development',DATABASE_URL:config.databaseUrl,JWT_SECRET:config.jwtSecret,MOBILE_ACCESS_TOKEN_SECRET:config.mobileSecret,ANYWHERE_DOOR_ENABLED:'true',ANYWHERE_DOOR_SYNC_ENABLED:'false',ANYWHERE_DOOR_STORAGE_MODE:'poc'}})
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP,'door-api.pid'),String(child.pid));child.unref()
+          NODE
+          node <<'NODE'
+          ;(async()=>{for(let i=0;i<90;i++){try{const r=await fetch('http://127.0.0.1:32189/api/anywhere-door?commentsPreview=1',{signal:AbortSignal.timeout(5000)});if(r.status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error('ISOLATED_HTTP_NOT_READY')})().catch(e=>{console.error(e.name);process.exitCode=1})
+          NODE
+          export ANYWHERE_DOOR_QA_SOURCE_SHA="$(git rev-parse HEAD)"
+          pnpm exec tsx tests/anywhere-door-feed-preview.mysql.integration.ts
+      - name: Stop this job's isolated API
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/door-api.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/door-api.pid")" || true
+          fi
+      - name: Upload non-secret QA result and server diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anywhere-door-preview-qa
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/door-qa-result.json
+            ${{ runner.temp }}/door-api.log
+          if-no-files-found: warn
+          retention-days: 14

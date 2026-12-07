@@ -99,7 +99,7 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
     '.github/workflows/android-release-infra-ci.yml',
     '.github/workflows/production-server-rc-v3.yml', // remove the manual backup attestation gate; deployment and migration guards remain covered by deploy-policy tests
     '.github/workflows/recording-sessions-v2-mysql.yml', // expanded for the RC14 isolated Worker fencing integration suite
-    '.github/workflows/unified-ci.yml', // exact Node heap override for the RC14 Next.js build OOM
+    '.github/workflows/unified-ci.yml', // exact heap overrides plus additive preview QA; original gates separately frozen below
     '.github/workflows/publish-android-rc11.yml', // separately guarded below and by Android release tests
     '.github/workflows/configure-android-version.yml', // separately guarded below and by Android release tests
   ])
@@ -119,7 +119,24 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
     '      - name: TypeScript check\n        shell: bash\n        env:\n          NODE_OPTIONS: --max-old-space-size=6144\n        run: |\n',
   )
   assert.notEqual(expectedUnifiedCi, mainUnifiedCi, 'the main build step must match the reviewed insertion point')
-  assert.equal(source('.github/workflows/unified-ci.yml'), expectedUnifiedCi, 'only the reviewed heap overrides may change unified release CI')
+  // The original gates remain byte-for-byte frozen after their reviewed heap
+  // overrides and the exact shard upload replacement. Only the explicitly
+  // fingerprinted, disposable DB/HTTP job is appended; no old gate is removed.
+  const actualUnifiedCi = source('.github/workflows/unified-ci.yml')
+  const qaStart = actualUnifiedCi.indexOf('\n  anywhere-door-mysql-http:')
+  assert.ok(qaStart > 0, 'real preview HTTP checks remain an additional independent gate')
+  const qaJob = actualUnifiedCi.slice(qaStart).trim()
+  assert.equal(createHash('sha256').update(qaJob).digest('hex'), '66f39e91ce34a28edd510416489e14dc98724cdfeaad3de4bee482d255875a0c', 'exact reviewed non-production MySQL/HTTP job')
+  assert.match(qaJob, /mysql:8\.4/)
+  assert.match(qaJob, /127\.0\.0\.1:33389:3306/)
+  assert.match(qaJob, /--from-empty --to-schema-datamodel prisma\/schema\.prisma/)
+  assert.match(qaJob, /tests\/anywhere-door-feed-preview\.mysql\.integration\.ts/)
+  assert.doesNotMatch(qaJob, /secrets\.|pm2 |migrate deploy|migrate reset|db push|contents: write/)
+  const expectedExistingGates = expectedUnifiedCi.replace(
+    '          name: test-shard-${{ matrix.shard }}\n',
+    '          name: test-shard-${{ matrix.shard }}\n          # A rerun must replace its own shard report, not merge with stale failures.\n          overwrite: true\n',
+  )
+  assert.equal(actualUnifiedCi.slice(0, qaStart).trimEnd(), expectedExistingGates.trimEnd(), 'all original CI gates and failure conditions remain intact')
   const nextConfig = source('next.config.ts')
   const experimentalConfig = nextConfig.match(/experimental:\s*\{([\s\S]*?)\n\s*\},/)
   assert.ok(experimentalConfig, 'Next.js experimental build configuration exists')
