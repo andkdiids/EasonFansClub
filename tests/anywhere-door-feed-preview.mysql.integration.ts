@@ -1,42 +1,47 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 const config=JSON.parse(readFileSync(process.env.ANYWHERE_DOOR_QA_SECRET_FILE || '', 'utf8'))
 if(config.databaseUrl!=='mysql://root@127.0.0.1:33389/ecfc_anywhere_native_qa'||config.baseUrl!=='http://127.0.0.1:32189')throw Error('ISOLATED_QA_ONLY')
 process.env.DATABASE_URL=config.databaseUrl;process.env.JWT_SECRET=config.jwtSecret;process.env.MOBILE_ACCESS_TOKEN_SECRET=config.mobileSecret;process.env.ANYWHERE_DOOR_ENABLED='true'
 async function main(){
  const {PrismaClient}=await import('@prisma/client'),{prisma}=await import('../lib/prisma')
+ const {hashPassword}=await import('../lib/password')
  const {addFeedCommentPreviews}=await import('../lib/anywhere-door/feed-preview'),{getPublicSocialPostFeed}=await import('../lib/social-posts')
  const {getMobileUserById,issueMobileSession}=await import('../lib/mobile-auth'),{createSessionToken,authCookieName}=await import('../lib/auth')
  const db=new PrismaClient({log:[{emit:'event',level:'query'}]}),queries:string[]=[],checks:string[]=[]
  db.$on('query',event=>queries.push(event.query))
- const prefix='qa-door-v4-'+randomUUID(),ids=[prefix+'-0',prefix+'-1',prefix+'-2']
+ const prefix='qa-door-v4-'+randomUUID(),ids=[prefix+'-0',prefix+'-1',prefix+'-2'],userIds=[prefix+'-user-a',prefix+'-user-b']
  const pass=(s:string)=>{checks.push(s);console.log('CHECK_PASS '+s)}
  try{
+  for(const [i,id] of userIds.entries())await prisma.user.create({data:{id,username:id,passwordHash:await hashPassword(randomUUID()),nickname:'隔离预览院友'+i,email:id+'@example.invalid',emailVerifiedAt:new Date(),status:'ACTIVE'}})
   for(let i=0;i<ids.length;i++)await prisma.socialPost.create({data:{id:ids[i],externalId:ids[i],authorUsername:'隔离预览作者',publishedAt:new Date(Date.UTC(2026,11,4,0,0,i)),mediaType:'TEXT',status:'READY',provider:'isolated-v4'}})
-  for(const [p,total] of [[1,2],[2,5]])for(let i=0;i<total;i++)await prisma.socialPostComment.create({data:{id:ids[p]+'-c'+i,postId:ids[p],authorId:'qa-anywhere-a',content:'隔离原地评论'+i,createdAt:new Date(Date.UTC(2026,11,1,0,0,i))}})
-  await prisma.socialPostComment.create({data:{id:ids[2]+'-deleted',postId:ids[2],authorId:'qa-anywhere-a',content:'已删除不可见',deletedAt:new Date(),createdAt:new Date('2026-11-30T00:00:00Z')}})
-  await prisma.socialPostComment.create({data:{id:ids[2]+'-reply',postId:ids[2],authorId:'qa-anywhere-b',parentId:ids[2]+'-c0',content:'隔离一级回复'}})
-  const raw=(await getPublicSocialPostFeed({limit:50,viewerId:'qa-anywhere-a'})).items.filter(p=>ids.includes(p.id))
-  queries.length=0;await addFeedCommentPreviews(raw.slice(0,1),'qa-anywhere-a',db);const oneQueries=queries.length
-  queries.length=0;const result=await addFeedCommentPreviews(raw,'qa-anywhere-a',db);const threeQueries=queries.length
+  for(const [p,total] of [[1,2],[2,5]])for(let i=0;i<total;i++)await prisma.socialPostComment.create({data:{id:ids[p]+'-c'+i,postId:ids[p],authorId:userIds[0],content:'隔离原地评论'+i,createdAt:new Date(Date.UTC(2026,11,1,0,0,i))}})
+  await prisma.socialPostComment.create({data:{id:ids[2]+'-deleted',postId:ids[2],authorId:userIds[0],content:'已删除不可见',deletedAt:new Date(),createdAt:new Date('2026-11-30T00:00:00Z')}})
+  await prisma.socialPostComment.create({data:{id:ids[2]+'-reply',postId:ids[2],authorId:userIds[1],parentId:ids[2]+'-c0',content:'隔离一级回复'}})
+  const raw=(await getPublicSocialPostFeed({limit:50,viewerId:userIds[0]})).items.filter(p=>ids.includes(p.id))
+  queries.length=0;await addFeedCommentPreviews(raw.slice(0,1),userIds[0],db);const oneQueries=queries.length
+  queries.length=0;const result=await addFeedCommentPreviews(raw,userIds[0],db);const threeQueries=queries.length
   assert.equal(threeQueries,oneQueries);assert.ok(threeQueries<=5);pass('real MySQL query count stays constant for one versus three posts')
   const find=(id:string)=>result.find(p=>p.id===id)! as typeof result[number]&{commentsPreview:{id:string;canDelete:boolean;replyCount:number}[];commentsPreviewNextCursor:string|null}
   assert.equal(find(ids[0]).commentsPreview.length,0);assert.equal(find(ids[1]).commentsPreview.length,2);assert.equal(find(ids[2]).commentsPreview.length,3)
   assert.deepEqual(find(ids[2]).commentsPreview.map(c=>c.id),[0,1,2].map(i=>ids[2]+'-c'+i));assert.ok(find(ids[2]).commentsPreview.every(c=>c.canDelete));assert.equal(find(ids[2]).commentsPreview[0].replyCount,1);pass('zero/two/three roots, Web order, soft-delete exclusion and root reply counts')
-  const user=(await getMobileUserById('qa-anywhere-a'))!,session=await issueMobileSession(user)
+  const user=(await getMobileUserById(userIds[0]))!,session=await issueMobileSession(user)
   const principal=await prisma.user.findUniqueOrThrow({where:{id:user.id}}),cookie=await createSessionToken({id:principal.id,uid:principal.uid,username:principal.username,nickname:principal.nickname,role:principal.role})
-  async function get(path:string,headers:Record<string,string>,status=200){const r=await fetch(config.baseUrl+path,{headers});assert.equal(r.status,status);return r.json()}
+  async function get(path:string,headers:Record<string,string>,status=200){const r=await fetch(config.baseUrl+path,{headers,signal:AbortSignal.timeout(60000)});assert.equal(r.status,status);return r.json()}
   const auth={Authorization:'Bearer '+session.accessToken}
   const legacy=await get('/api/anywhere-door?limit=50',{Cookie:authCookieName+'='+cookie});assert.ok(legacy.items.every((p:object)=>!Object.hasOwn(p,'commentsPreview')));pass('existing Cookie feed remains unchanged')
   const native=await get('/api/anywhere-door?limit=50&commentsPreview=1',auth);assert.equal(native.items.find((p:{id:string})=>p.id===ids[2]).commentsPreview.length,3);pass('real HTTP opt-in Bearer feed includes bounded previews')
   const more=await get('/api/anywhere-door/'+ids[2]+'/comments?limit=20&cursor='+encodeURIComponent(find(ids[2]).commentsPreviewNextCursor!),auth)
   assert.deepEqual(more.comments.map((c:{id:string})=>c.id),[3,4].map(i=>ids[2]+'-c'+i));pass('preview cursor continues existing HTTP comment pagination without duplicates')
   await get('/api/anywhere-door?commentsPreview=1',{Authorization:'Bearer invalid'},401);pass('opt-in previews retain authentication')
-  const other=await addFeedCommentPreviews(raw,'qa-anywhere-b',db);assert.ok(other.every(p=>!('commentsPreview' in p)||p.commentsPreview.every(c=>!c.canDelete)));pass('preview delete permission follows the current viewer')
-  writeFileSync('C:/Users/Eason/Documents/ChatGPT/APP/anywhere-native-qa/v4-preview-mysql-http.json',JSON.stringify({productionTouched:false,database:'ecfc_anywhere_native_qa',checks,oneQueries,threeQueries,passed:checks.length},null,2))
+  const other=await addFeedCommentPreviews(raw,userIds[1],db);assert.ok(other.every(p=>!('commentsPreview' in p)||p.commentsPreview.every(c=>!c.canDelete)));pass('preview delete permission follows the current viewer')
+  const versions=await prisma.$queryRaw<{version:string}[]>`SELECT VERSION() AS version`
+  writeFileSync(process.env.ANYWHERE_DOOR_QA_RESULT_FILE || join(tmpdir(),'anywhere-door-preview-qa-result.json'),JSON.stringify({productionTouched:false,database:'ecfc_anywhere_native_qa',mysqlVersion:versions[0].version,sourceHead:process.env.ANYWHERE_DOOR_QA_SOURCE_SHA || null,checks,oneQueries,threeQueries,passed:checks.length},null,2))
  }finally{
-  await prisma.socialPostComment.deleteMany({where:{postId:{in:ids},parentId:{not:null}}});await prisma.socialPostComment.deleteMany({where:{postId:{in:ids}}});await prisma.socialPost.deleteMany({where:{id:{in:ids}}});await db.$disconnect();await prisma.$disconnect()
+  await prisma.socialPostComment.deleteMany({where:{postId:{in:ids},parentId:{not:null}}});await prisma.socialPostComment.deleteMany({where:{postId:{in:ids}}});await prisma.socialPost.deleteMany({where:{id:{in:ids}}});await prisma.mobileAuthSession.deleteMany({where:{userId:{in:userIds}}});await prisma.rateLimitLog.deleteMany({where:{key:{in:userIds.map(id=>'user:'+id)}}});await prisma.user.deleteMany({where:{id:{in:userIds}}});await db.$disconnect();await prisma.$disconnect()
  }
 }
 main().catch(e=>{console.error(e instanceof assert.AssertionError?e.message:e.name);process.exitCode=1})
