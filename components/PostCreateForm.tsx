@@ -73,6 +73,8 @@ export function PostCreateForm({
   const formRef = useRef<HTMLFormElement>(null)
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const editorRef = useRef<RichTextEditorHandle>(null)
+  const editorFallbackArchivedRef = useRef(false)
+  const [editorFallbackNotice, setEditorFallbackNotice] = useState('')
   const [editorRevision, setEditorRevision] = useState(0)
   const initialBoardIdRef = useRef(getPostCreateInitialBoardId(boards, initialBoardSlug))
   const [boardId, setBoardId] = useState(initialBoardIdRef.current)
@@ -205,6 +207,7 @@ export function PostCreateForm({
   const applyDraftPayload = useCallback((payload: PostDraftPayload) => {
     setBoardId(payload.boardId && validBoardIds.includes(payload.boardId) ? payload.boardId : initialBoardIdRef.current)
     setTitle(payload.title)
+    editorFallbackArchivedRef.current = false
     setRichContent(payload.richContent)
     setContent(payload.content)
     setImageUrls(payload.imageUrls)
@@ -750,7 +753,23 @@ export function PostCreateForm({
           {draftReady ? (
             <ComposerEditorBoundary key={editorRevision} fallback={(retry) => <div className="space-y-2 p-3">
               <p role="status" className="text-sm">排版工具暂不可用，可继续编辑纯文字或重试。</p>
-              <textarea aria-label="正文（纯文字）" value={content} onChange={(event) => { setContent(event.target.value); setRichContent(null) }} className={composerControl} />
+              <textarea aria-label="正文（纯文字）" value={content} onChange={(event) => {
+                if (richContent && !editorFallbackArchivedRef.current) {
+                  // Keep inline media and formatting in a recoverable account-scoped copy
+                  // before accepting the first plain-text-only edit.
+                  try {
+                    window.localStorage.setItem(postDraftLocalCopyPrefix(userId) + createUUID(), JSON.stringify(createStoredPostDraft(currentPayloadRef.current, null)))
+                    editorFallbackArchivedRef.current = true
+                    setEditorFallbackNotice('已在草稿箱留存原排版和正文图片；当前编辑只保存纯文字。')
+                  } catch {
+                    setEditorFallbackNotice('无法备份原排版，请先重试加载编辑器。')
+                    return
+                  }
+                }
+                setContent(event.target.value)
+                setRichContent(null)
+              }} className={composerControl} />
+              {editorFallbackNotice ? <p role="status" className="text-xs">{editorFallbackNotice}</p> : null}
               <button type="button" className={composerTool} onClick={retry}>重新加载编辑器</button>
             </div>}>
             <RichTextEditor
