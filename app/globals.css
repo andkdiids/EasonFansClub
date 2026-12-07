@@ -10589,3 +10589,23 @@ html:has(.post-composer-setting-sheet:modal, .post-composer-conflict:modal) { ov
 .art-post-cover[data-template="garden-lattice"] { --art-post-paper: #e2e9e2; --art-post-ink: #324438; }
 .art-post-cover[data-template="blind-emboss"] { --art-post-paper: #e9e4e1; --art-post-ink: #3f3634; }
 .art-post-cover[data-template="woodblock-dusk"] { --art-post-paper: #e8dfdc; --art-post-ink: #4d373e; }
+
+/* Forum discovery only: retain the normal grid for server render/skeletons. */
+.forum-discovery-masonry { --forum-masonry-columns: 2; align-items: start; }
+@media (min-width: 768px) and (max-width: 1099px) {
+  .forum-discovery-masonry { --forum-masonry-columns: 3; grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (min-width: 1100px) { .forum-discovery-masonry { --forum-masonry-columns: 4; } }
+.forum-discovery-masonry[data-forum-masonry='ready'] {
+  position: relative;
+  box-sizing: border-box;
+  height: var(--forum-masonry-height, auto);
+}
+.forum-discovery-masonry[data-forum-masonry='ready'] > .forum-discovery-card {
+  position: absolute;
+  box-sizing: border-box;
+  width: var(--forum-masonry-width);
+  inset-inline-start: var(--forum-masonry-x, 0px);
+  top: var(--forum-masonry-y, 0px);
+}
+.forum-discovery-masonry .forum-discovery-card h2 { display: block; max-height: none; overflow-wrap: anywhere; }

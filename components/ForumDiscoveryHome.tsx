@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ForumDiscoveryCard } from '@/components/ForumDiscoveryCard'
+import { ForumDiscoveryMasonry } from '@/components/ForumDiscoveryMasonry'
 import { ForumFishModePostRow, type FishModeOpenOptions } from '@/components/ForumFishModePostRow'
 import { ForumFishModePreview } from '@/components/ForumFishModePreview'
 import {
@@ -792,9 +793,9 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
               {posts.map((post) => <ForumFishModePostRow key={post.id} post={post} minimal={minimalMode} active={fishActivePostId === post.id} onOpen={openFishPreview} />)}
             </div>
           ) : (
-            <div className="forum-discovery-grid">
+            <ForumDiscoveryMasonry>
               {posts.map((post, index) => <ForumDiscoveryCard key={post.id} post={post} priority={index < 2} returnTo={discoveryReturnTo} onOpen={openPost} />)}
-            </div>
+            </ForumDiscoveryMasonry>
           )
         ) : null}
         {error && posts.length ? <div className="forum-discovery-load-error" role="alert"><span>{error}</span><button type="button" onClick={() => void loadPage(false, true)}>重试</button></div> : null}
