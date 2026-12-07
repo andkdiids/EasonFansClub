@@ -2,7 +2,6 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BadgeCenterTabs } from '@/components/BadgeCenterTabs'
 import { BadgeImage } from '@/components/UserDisplayName'
 import type { BadgeEffectType } from '@/lib/badge-types'
 import styles from './BadgeTaskCenter.module.css'
@@ -130,7 +129,7 @@ export function BadgeTaskCenter({ initialTracking, initialRecommendations, maxTr
       <article key={badge.id} className={styles.card}>
         <Link href={`/badges?badge=${encodeURIComponent(badge.id)}`} className={styles.cardIdentity}>
           <span className={styles.art}>
-            {badge.imageUrl ? <BadgeImage badge={badge} size="detail" /> : <span className={styles.fallback} aria-hidden="true">◇</span>}
+            {badge.imageUrl ? <BadgeImage badge={badge} size="detail" className={styles.badgeArt} /> : <span className={styles.fallback} aria-hidden="true">◇</span>}
           </span>
           <div className={styles.identityText}>
             <span className={styles.meta}>{badge.series?.name || badge.ruleLabel}</span>
@@ -159,10 +158,6 @@ export function BadgeTaskCenter({ initialTracking, initialRecommendations, maxTr
   }
 
   return <section className={'badge-center-page ' + styles.page}>
-    <header className="badge-center-heading">
-      <div><h1>勋章任务</h1><p>选出你想收藏的勋章，看看离达成条件还有多远。</p></div>
-    </header>
-    <BadgeCenterTabs active="tasks" />
     <section aria-labelledby="badge-task-tracking">
       <div className={styles.sectionHeading}>
         <h2 id="badge-task-tracking">正在追踪</h2>
@@ -170,7 +165,7 @@ export function BadgeTaskCenter({ initialTracking, initialRecommendations, maxTr
       </div>
       {atLimit ? <p className={styles.limit}>已达追踪上限，取消一个目标后即可继续添加。</p> : null}
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
-      {tracking.length ? <div className={styles.grid}>{tracking.map((badge) => renderCard(badge, true))}</div> : <p className={styles.empty}>还没有追踪目标。可从下方推荐或展览馆挑选勋章。</p>}
+      {tracking.length ? <div className={styles.grid + ' ' + styles.trackedGrid}>{tracking.map((badge) => renderCard(badge, true))}</div> : <p className={styles.empty}>还没有追踪目标。可从下方推荐或展览馆挑选勋章。</p>}
     </section>
     <section aria-labelledby="badge-task-recommended">
       <div className={styles.sectionHeading}><h2 id="badge-task-recommended">推荐给你</h2><span>按接近达成的程度推荐</span></div>

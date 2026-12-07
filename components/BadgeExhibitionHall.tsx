@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { BadgeCenterTabs } from '@/components/BadgeCenterTabs'
 import { BadgeDetailDialog } from '@/components/BadgeCollectionPanel'
 import { BadgeMuseumPreview } from '@/components/BadgeMuseumPreview'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
@@ -11,7 +10,7 @@ import { BadgeImage, BadgeName } from '@/components/UserDisplayName'
 import { orderMuseumBadges } from '@/lib/badge-museum'
 import { canTrackBadgeView, type BadgeGalleryView, type BadgeView } from '@/lib/badge-types'
 
-type Props = { gallery: BadgeGalleryView }
+type Props = { gallery: BadgeGalleryView; previewOnly?: boolean }
 type MuseumView = 'all' | 'obtained'
 
 function availabilityLabel(badge: BadgeView) {
@@ -44,29 +43,22 @@ function MuseumEmptyState() {
   return <div className="badge-museum-empty"><span className="badge-museum-empty-mark">✦</span><strong>展览馆正在布置中</strong><span>新的 E 院荣誉藏品即将陈列。</span></div>
 }
 
-export function BadgeExhibitionHall({ gallery }: Props) {
+export function BadgeExhibitionHall({ gallery, previewOnly = false }: Props) {
   const [view, setView] = useState<MuseumView>('all')
-  const [seriesFilter, setSeriesFilter] = useState('all')
+  const [requestedSeries, setSeriesFilter] = useState('all')
+  const seriesFilter = gallery.series.some((entry) => entry.series.id === requestedSeries) ? requestedSeries : 'all'
   const [search, setSearch] = useState('')
-  const [selected, setSelected] = useState<BadgeView | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const selected = selectedId ? gallery.items.find((item) => item.id === selectedId && (item.visibility !== 'SECRET' || (gallery.isAuthenticated && view === 'obtained' && item.status === 'OBTAINED'))) ?? null : null
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     setSearch(params.get('q')?.slice(0, 80) ?? '')
     const initialView = params.get('view')
-    if ((initialView === 'obtained' || initialView === 'mine') && gallery.isAuthenticated) setView('obtained')
-    const requestedSeries = params.get('series')
-    const validSeries = requestedSeries && gallery.series.some((entry) => entry.series.id === requestedSeries)
-      ? requestedSeries
-      : 'all'
-    setSeriesFilter(validSeries)
-    const badgeId = params.get('badge')
-    if (badgeId) {
-      const requestedBadge = gallery.items.find((item) => item.id === badgeId)
-      const canOpenInInitialView = requestedBadge?.visibility !== 'SECRET' || (gallery.isAuthenticated && requestedBadge.status === 'OBTAINED' && (initialView === 'obtained' || initialView === 'mine'))
-      setSelected(canOpenInInitialView ? requestedBadge || null : null)
-    }
-  }, [gallery])
+    setView(gallery.isAuthenticated && (initialView === 'obtained' || initialView === 'mine') ? 'obtained' : 'all')
+    setSeriesFilter(params.get('series') ?? 'all')
+    setSelectedId(previewOnly ? null : params.get('badge'))
+  }, [gallery.isAuthenticated, previewOnly])
 
   const selectedTierItems = useMemo(() => selected?.tierGroupCode
     ? gallery.items
@@ -109,8 +101,11 @@ export function BadgeExhibitionHall({ gallery }: Props) {
 
   const updateView = (next: MuseumView) => {
     setView(next)
-    if (next === 'all') setSelected((current) => current?.visibility === 'SECRET' ? null : current)
     const params = new URLSearchParams(window.location.search)
+    if (next === 'all' && selected?.visibility === 'SECRET') {
+      setSelectedId(null)
+      params.delete('badge')
+    }
     if (next === 'all') params.delete('view')
     else params.set('view', next)
     const query = params.toString()
@@ -134,14 +129,14 @@ export function BadgeExhibitionHall({ gallery }: Props) {
   }
 
   const openBadge = (badge: BadgeView) => {
-    setSelected(badge)
+    setSelectedId(badge.id)
     const params = new URLSearchParams(window.location.search)
     params.set('badge', badge.id)
     window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`)
   }
 
   const closeBadge = () => {
-    setSelected(null)
+    setSelectedId(null)
     const params = new URLSearchParams(window.location.search)
     params.delete('badge')
     const query = params.toString()
@@ -151,10 +146,6 @@ export function BadgeExhibitionHall({ gallery }: Props) {
   return (
     <section className="badge-museum-page">
       <header className="badge-center-heading">
-        <div>
-          <h1>勋章展览馆</h1>
-          <p className="badge-museum-intro">把每一份真实获得的荣誉，放进属于 E 院的陈列柜。</p>
-        </div>
         <div className="badge-center-heading-stat" aria-label="我的勋章完成度">
           <span>我的勋章</span>
           <strong>{gallery.collectibleObtainedCount} <em>/ {gallery.collectibleTotal}</em></strong>
@@ -167,8 +158,6 @@ export function BadgeExhibitionHall({ gallery }: Props) {
         <span><strong>天使的礼物</strong><small>去药房执一味不知道名字的药。</small></span>
         <span aria-hidden="true">→</span>
       </Link>
-
-      <BadgeCenterTabs active="all" />
 
       <div className="badge-museum-toolbar">
         <label className="badge-museum-search"><span className="sr-only">搜索勋章</span><input value={search} onChange={(event) => updateSearch(event.target.value)} maxLength={80} placeholder="搜索勋章" /></label>

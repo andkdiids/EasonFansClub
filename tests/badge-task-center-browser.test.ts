@@ -5,9 +5,11 @@ import test from 'node:test'
 import { chromium, webkit } from 'playwright'
 import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-detail-harness'
 
-test('task panel reflows, tracks in place from server truth, and rolls back failure', { skip: process.env.BADGE_TASK_QA !== '1', timeout: 120000 }, async () => {
-  const badge = { id: 'clinic', name: '阿士匹灵', description: null, imageUrl: null, effectType: 'NONE', rarity: 'COMMON', ruleType: 'CLINIC_CONSULTATION_STREAK', progress: { current: 2, target: 4, percentage: 50 }, remainingLabel: '还差 2 天', ruleLabel: '连续问诊', series: null }
-  const nextBadge = { ...badge, id: 'next', name: '其他任务', ruleType: 'OTHER' }
+test('task panel reflows, tracks in place from server truth, and rolls back failure', { skip: process.env.BADGE_TASK_QA !== '1', timeout: 180000 }, async () => {
+  const portrait = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 96"><path fill="#236bb5" d="M0 12 28 0v65L6 96 0 75Z"/></svg>')
+  const panorama = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 28"><path fill="#bb8a13" d="m0 21 22-21 74 15-19 13H5Z"/></svg>')
+  const badge = { id: 'clinic', name: '阿士匹灵', description: null, imageUrl: portrait, effectType: 'GLOW', rarity: 'COMMON', ruleType: 'CLINIC_CONSULTATION_STREAK', progress: { current: 2, target: 4, percentage: 50 }, remainingLabel: '还差 2 天', ruleLabel: '连续问诊', series: null }
+  const nextBadge = { ...badge, id: 'next', imageUrl: panorama, effectType: 'SHINE', name: '其他任务', ruleType: 'OTHER' }
   const js = 'import {createElement as e} from "react";import {createRoot} from "react-dom/client";import {BadgeTaskCenter as T} from "./components/BadgeTaskCenter";' +
     'createRoot(document.getElementById("root")).render(e("main",{style:{padding:"12px"}},e(T,' +
     JSON.stringify({ initialTracking: [], initialRecommendations: [badge, nextBadge], maxTracking: 1 }) + ')))'
@@ -27,7 +29,7 @@ test('task panel reflows, tracks in place from server truth, and rolls back fail
       let refreshes = 0
       await page.route('**/api/users/me/badge-tasks', route => {
         refreshes++
-        return route.fulfill({ json: { tracking: tracked ? [badge] : [], recommendations: tracked ? [nextBadge] : [badge, nextBadge] } })
+        return route.fulfill({ json: { tracking: tracked ? [{ ...badge, effectType: 'SPARKLE' }] : [], recommendations: tracked ? [nextBadge] : [badge, nextBadge] } })
       })
       await page.route('**/api/users/me/badge-tasks/clinic', async route => {
         calls++
@@ -47,6 +49,32 @@ test('task panel reflows, tracks in place from server truth, and rolls back fail
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
       assert.equal(await page.locator('main > section').evaluate(element => getComputedStyle(element).getPropertyValue('--task-surface').trim()), dark ? '#172339' : '#fff')
       assert.equal(await recommended.getByRole('link', { name: '前往完成' }).count(), 1)
+      const assertArtwork = async (region: typeof recommended, expected: number) => {
+        const cards = region.getByRole('article')
+        assert.equal(await cards.count(), expected)
+        for (const card of await cards.all()) {
+          await card.locator('img.user-badge-image').evaluate(async image => (image as HTMLImageElement).decode())
+          const measured = await card.evaluate(article => {
+            const image = article.querySelector<HTMLImageElement>('img.user-badge-image')!
+            const visual = image.parentElement!
+            const slot = visual.parentElement!
+            const title = article.querySelector('h3')!.parentElement!
+            const bar = article.querySelector('[role="progressbar"]')!
+            const [imageBounds, visualBounds, slotBounds, titleBounds, barBounds] = [image, visual, slot, title, bar].map(element => element.getBoundingClientRect().toJSON())
+            return { image: imageBounds, visual: visualBounds, slot: slotBounds, title: titleBounds, bar: barBounds, fit: getComputedStyle(image).objectFit, overflow: getComputedStyle(visual).overflow }
+          })
+          assert.ok(measured.visual.width >= 63.9 && measured.visual.width <= 80.1, JSON.stringify(measured))
+          assert.ok(Math.abs(measured.visual.width - measured.visual.height) < 0.1)
+          for (const edge of ['top', 'right', 'bottom', 'left']) assert.ok(Math.abs(measured.image[edge] - measured.visual[edge]) < 0.1)
+          assert.equal(measured.fit, 'contain')
+          assert.equal(measured.overflow, 'visible')
+          assert.ok(measured.visual.left - measured.slot.left >= 13)
+          assert.ok(measured.slot.right - measured.visual.right >= 13)
+          assert.ok(measured.slot.right < measured.title.left)
+          assert.ok(measured.slot.bottom < measured.bar.top)
+        }
+      }
+      await assertArtwork(recommended, 2)
       if (output) await page.screenshot({ path: join(output, 'badge-tasks-' + label + '.png'), fullPage: true })
       const button = () => recommended.getByRole('article').filter({ hasText: badge.name }).getByRole('button', { name: '追踪', exact: true })
       await button().click()
@@ -59,6 +87,14 @@ test('task panel reflows, tracks in place from server truth, and rolls back fail
       assert.equal(await recommended.getByRole('button', { name: '追踪', exact: true }).isDisabled(), true)
       assert.equal(await page.getByRole('status').textContent(), '1 / 1')
       assert.equal(page.url(), 'http://post-qa.test/')
+      await tracking.locator('.badge-visual-sparkles').waitFor()
+      await assertArtwork(tracking, 1)
+      if (label === 'desktop') {
+        const cardWidth = (await tracking.getByRole('article').boundingBox())!.width
+        const regionWidth = (await tracking.boundingBox())!.width
+        assert.ok(cardWidth <= regionWidth / 2, `Lone card width ${cardWidth} across ${regionWidth}px`)
+      }
+      if (output) await page.screenshot({ path: join(output, 'badge-tasks-tracked-' + label + '.png'), fullPage: true })
       await cancel.click()
       await button().waitFor()
       assert.equal(await page.getByRole('status').textContent(), '0 / 1')

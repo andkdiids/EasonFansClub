@@ -21,9 +21,11 @@ test('badge center uses one shared first-level navigation', () => {
   assert.match(tabs, /label: '全部'/)
   assert.match(tabs, /label: '任务'/)
   assert.match(tabs, /label: '回顾'/)
-  assert.match(read('components/BadgeExhibitionHall.tsx'), /<BadgeCenterTabs active="all" \/>/)
-  assert.match(read('components/BadgeTaskCenter.tsx'), /<BadgeCenterTabs active="tasks" \/>/)
-  assert.match(read('app/badges/year-in-review/page.tsx'), /<BadgeCenterTabs active="review" \/>/)
+  assert.match(read('app/badges/layout.tsx'), /<BadgeCenterShell/)
+  assert.match(read('components/BadgeCenterShell.tsx'), /<BadgeCenterTabs active={active} scope={scope}/)
+  for (const path of ['components/BadgeExhibitionHall.tsx', 'components/BadgeTaskCenter.tsx', 'app/badges/year-in-review/page.tsx', 'app/badges/loading.tsx']) {
+    assert.doesNotMatch(read(path), /<BadgeCenterTabs/)
+  }
 })
 
 test('museum uses obtained as an internal filter and removes the old split navigation', () => {

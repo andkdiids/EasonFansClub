@@ -24,9 +24,20 @@
 .sectionHeading > span { color:var(--task-sub); font-size:.8rem; }
 .count { border:1px solid var(--task-border); border-radius:999px; padding:3px 10px; background:var(--task-wash); font-variant-numeric:tabular-nums; }
 .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:10px; align-items:stretch; }
+.trackedGrid { grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); }
 .card { display:grid; align-content:start; gap:8px; padding:12px; border:1px solid var(--task-border); border-radius:12px; background:var(--task-surface); min-width:0; animation:taskEnter .18s ease-out both; }
-.cardIdentity { display:flex; min-width:0; align-items:center; gap:10px; border-radius:8px; color:inherit; text-decoration:none; }
-.art { width:clamp(58px,10vw,74px); min-height:64px; display:grid; place-items:center; flex:none; }
+.cardIdentity { display:grid; grid-template-columns:auto minmax(0,1fr); min-width:0; align-items:center; gap:10px; border-radius:8px; color:inherit; text-decoration:none; }
+.art {
+  --task-art-size:clamp(64px,8vw,80px);
+  --task-art-halo-gutter:14px;
+  display:grid; place-items:center;
+  box-sizing:content-box;
+  inline-size:var(--task-art-size); block-size:var(--task-art-size);
+  padding:var(--task-art-halo-gutter);
+  overflow:visible;
+}
+/* BadgeImage detail defaults to 108px; reserve the painted artwork and its halo separately. */
+.cardIdentity .art > .badgeArt { width:100%; height:100%; --badge-halo-radius:4px; }
 .fallback { font-size:1.6rem; color: var(--task-sub); }
 .identityText { overflow-wrap:anywhere; min-width:0; line-height:1.35; }
 .identityText h3 { color:var(--task-text); margin:2px 0 4px; font-weight:760; font-size:1rem; }
