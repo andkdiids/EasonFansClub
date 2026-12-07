@@ -1,7 +1,8 @@
 'use client'
 
-import { ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
@@ -15,15 +16,17 @@ import { createUUID } from '@/lib/utils/uuid'
 import {
   createStoredPostDraft,
   hasMeaningfulPostDraftContent,
+  isLocalContinuation,
   mergeRestoredPostDraft,
   normalizeServerPostDraft,
   parseStoredPostDraft,
   postDraftConflictStorageKey,
+  postDraftLocalCopyPrefix,
+  validPostDraftLocalCopyId,
   postDraftPayloadKey,
   postDraftStorageKey,
   POST_DRAFT_AUTOSAVE_DEBOUNCE_MS,
   POST_DRAFT_LOCAL_CACHE_DEBOUNCE_MS,
-  POST_DRAFT_STORAGE_KEY,
   type PostDraftPayload,
   type ServerPostDraft,
 } from '@/lib/post-draft'
@@ -52,7 +55,8 @@ export function PostCreateForm({
   initialScheduleNow,
   initialBoardSlug,
   returnTo = null,
-}: Readonly<{ userId: string; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null }>) {
+  localCopyId,
+}: Readonly<{ userId: string; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string }>) {
   const router = useRouter()
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const editorRef = useRef<RichTextEditorHandle>(null)
@@ -71,8 +75,11 @@ export function PostCreateForm({
   const [imageUrls, setImageUrls] = useState<string[]>([])
   const [pendingSticker, setPendingSticker] = useState<PickerSticker | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [draftDeleted, setDraftDeleted] = useState(false)
+  const remoteDeletedRef = useRef(false)
   const [draftReady, setDraftReady] = useState(false)
   const [draftStatus, setDraftStatus] = useState('')
+  const [showDraftConflict, setShowDraftConflict] = useState(false)
   const [draftConflict, setDraftConflict] = useState<DraftConflict | null>(null)
   const [draftExpiryNotice, setDraftExpiryNotice] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -84,6 +91,7 @@ export function PostCreateForm({
   const [photoOpen, setPhotoOpen] = useState(false)
   const [topicOpen, setTopicOpen] = useState(false)
   const draftPublishedRef = useRef(false)
+  const draftIdRef = useRef<string | undefined>(undefined)
   const draftVersionRef = useRef<number | null>(null)
   const lastServerUpdatedAtRef = useRef<string | null>(null)
   const lastSyncedPayloadKeyRef = useRef<string | null>(null)
@@ -105,8 +113,8 @@ export function PostCreateForm({
   const draftConflictRef = useRef<DraftConflict | null>(null)
   const saveServerDraftRef = useRef<(payload: PostDraftPayload) => Promise<void>>(async () => undefined)
 
-  const localStorageKey = postDraftStorageKey(userId)
-  const legacyLocalStorageKey = POST_DRAFT_STORAGE_KEY
+  const localCopyKey = localCopyId ? postDraftLocalCopyPrefix(userId) + localCopyId : null
+  const localStorageKey = localCopyKey || postDraftStorageKey(userId)
   const conflictStorageKey = postDraftConflictStorageKey(userId)
   const validBoardIds = useMemo(() => boards.map((board) => board.id), [boards])
   const validBoardIdsKey = validBoardIds.join('|')
@@ -143,17 +151,20 @@ export function PostCreateForm({
 
   const persistLocal = useCallback((payload: PostDraftPayload, serverVersion = draftVersionRef.current, key = localStorageKey) => {
     if (!hasMeaningfulPostDraftContent(payload)) return
+    const target = draftConflictRef.current ? conflictStorageKey : key
     try {
-      window.localStorage.setItem(key, JSON.stringify(createStoredPostDraft(payload, serverVersion)))
+      window.localStorage.setItem(target, JSON.stringify(createStoredPostDraft(payload, serverVersion, undefined, draftIdRef.current)))
+      return true
     } catch {
       // Quota/private-mode failures do not block server sync or publishing.
+      return false
     }
-  }, [localStorageKey])
+  }, [conflictStorageKey, localStorageKey])
 
   function removeLocalDrafts() {
     try {
       window.localStorage.removeItem(localStorageKey)
-      window.localStorage.removeItem(legacyLocalStorageKey)
+      if (localCopyKey) return
       window.localStorage.removeItem(conflictStorageKey)
     } catch {
       // Storage failures do not change the successful publish result.
@@ -174,10 +185,11 @@ export function PostCreateForm({
   function setConflict(value: DraftConflict | null) {
     draftConflictRef.current = value
     setDraftConflict(value)
+    if (!value) setShowDraftConflict(false)
   }
 
   async function saveServerDraft(payload: PostDraftPayload) {
-    if (draftPublishedRef.current || !hasMeaningfulPostDraftContent(payload)) return
+    if (localCopyKey || draftPublishedRef.current || remoteDeletedRef.current || !hasMeaningfulPostDraftContent(payload)) return
     queuedSaveRef.current = payload
     if (saveInFlightRef.current) return saveInFlightRef.current
 
@@ -201,10 +213,11 @@ export function PostCreateForm({
             body: JSON.stringify({
               ...nextPayload,
               expectedVersion: draftVersionRef.current,
+              expectedDraftId: draftIdRef.current,
             }),
           })
         } catch {
-          persistLocal(nextPayload)
+          persistLocal(currentPayloadRef.current)
           setDraftStatus('本地已保存，云端未同步；网络恢复后会自动重试')
           break
         }
@@ -213,12 +226,15 @@ export function PostCreateForm({
         if (response.status === 409 && data.code === 'DRAFT_CONFLICT') {
           const latest = normalizeServerPostDraft(data.draft, validBoardIds)
           if (latest) {
-            persistLocal(nextPayload, draftVersionRef.current, conflictStorageKey)
-            setConflict({ latest, local: nextPayload })
+            const local = currentPayloadRef.current
+            persistLocal(local, draftVersionRef.current, conflictStorageKey)
+            setConflict({ latest, local })
             setDraftStatus('这份草稿已在另一台设备更新；当前内容已保留在本机备份')
           } else {
-            persistLocal(nextPayload)
-            setDraftStatus('草稿版本发生冲突，本地内容已保留')
+            persistLocal(currentPayloadRef.current)
+            remoteDeletedRef.current = true
+            setDraftDeleted(true)
+            setDraftStatus('云端草稿已删除，本机内容仍保留')
           }
           break
         }
@@ -234,16 +250,17 @@ export function PostCreateForm({
           setDraftStatus('本地已保存，云端返回格式异常')
           break
         }
+        draftIdRef.current = saved.id
         draftVersionRef.current = saved.version
         lastServerUpdatedAtRef.current = saved.updatedAt
         lastSyncedPayloadKeyRef.current = postDraftPayloadKey(saved)
-        persistLocal(saved, saved.version)
+        // A slow acknowledgement must not replace more recent edits in local storage.
+        const current = currentPayloadRef.current
+        const newer = postDraftPayloadKey(current) !== postDraftPayloadKey(nextPayload)
+        persistLocal(newer ? current : saved, saved.version)
         setConflict(null)
         setDraftStatus('已保存')
         try {
-          // The legacy key has no account identity. It is removed only after
-          // the account-scoped server save succeeds.
-          window.localStorage.removeItem(legacyLocalStorageKey)
           window.localStorage.removeItem(conflictStorageKey)
         } catch {
           // The server is already authoritative; retaining a cache is safe.
@@ -281,15 +298,22 @@ export function PostCreateForm({
         }
         return effective
       }
+      let pendingConflict: ReturnType<typeof parseStoredPostDraft> = null
       let scopedLocal: ReturnType<typeof parseStoredPostDraft> = null
-      let legacyLocal: ReturnType<typeof parseStoredPostDraft> = null
       try {
+        pendingConflict = parseStoredPostDraft(window.localStorage.getItem(conflictStorageKey), validBoardIds)
         scopedLocal = parseStoredPostDraft(window.localStorage.getItem(localStorageKey), validBoardIds)
-        legacyLocal = parseStoredPostDraft(window.localStorage.getItem(legacyLocalStorageKey), validBoardIds)
       } catch {
         // Local storage can be unavailable in private browsing contexts.
       }
-      const local = scopedLocal || legacyLocal
+      if (localCopyKey) {
+        if (scopedLocal) applyRestoredDraft(scopedLocal)
+        setDraftStatus(scopedLocal ? '已恢复本机独立草稿' : '未找到本机草稿')
+        setDraftReady(true)
+        return
+      }
+      // Legacy storage has no account identity; never restore it into the signed-in account.
+      const local = pendingConflict || scopedLocal
 
       try {
         const response = await fetch('/api/posts/draft', { cache: 'no-store' })
@@ -301,42 +325,41 @@ export function PostCreateForm({
         if (server) {
           const serverPayload = server as PostDraftPayload
           const localDiffers = Boolean(local && postDraftPayloadKey(local) !== postDraftPayloadKey(serverPayload))
-          if (localDiffers && local) {
+          const localContinuesServerVersion = localDiffers && !pendingConflict && isLocalContinuation(scopedLocal, server)
+          if (localDiffers && local && !localContinuesServerVersion) {
             persistLocal(local, local.serverVersion, conflictStorageKey)
             setConflict({ latest: server, local })
           }
-          const effectiveDraft = applyRestoredDraft(serverPayload)
+          const effectiveDraft = applyRestoredDraft(localDiffers && local ? local : serverPayload)
+          draftIdRef.current = server.id
           draftVersionRef.current = server.version
           lastServerUpdatedAtRef.current = server.updatedAt
           // Keep the SERVER payload key: if a user choice was preserved above,
           // autosave will see the difference and persist the user's version
           // instead of silently leaving a stale TODAY draft on the server.
           lastSyncedPayloadKeyRef.current = postDraftPayloadKey(serverPayload)
-          persistLocal(effectiveDraft, server.version)
-          try {
-            // A server record is already authoritative, so an unscoped legacy
-            // cache no longer needs to participate in future restores. A
-            // differing copy was preserved above under the conflict key.
-            window.localStorage.removeItem(legacyLocalStorageKey)
-          } catch {
-            // Cache cleanup is best effort.
+          if (!localDiffers || localContinuesServerVersion) {
+            persistLocal(effectiveDraft, server.version)
+            try { window.localStorage.removeItem(conflictStorageKey) } catch { /* best effort */ }
           }
-          setDraftStatus(localDiffers ? '已恢复云端草稿；本机未同步内容已保留备份' : '已恢复云端草稿')
+          setDraftStatus(localContinuesServerVersion ? '已恢复本机未同步内容' : localDiffers ? '草稿版本冲突' : '已恢复云端草稿')
         } else if (local) {
           applyRestoredDraft(local)
+          draftIdRef.current = local.serverDraftId
           draftVersionRef.current = local.serverVersion
           lastServerUpdatedAtRef.current = null
           lastSyncedPayloadKeyRef.current = null
-          setDraftStatus('已恢复本地草稿，正在同步云端…')
+          if (local.serverDraftId || local.serverVersion !== null) {
+            remoteDeletedRef.current = true
+            setDraftDeleted(true)
+            setDraftStatus('云端草稿已删除，本机内容仍保留')
+          } else setDraftStatus('已恢复本地草稿，正在同步云端…')
         }
       } catch {
         if (cancelled) return
-        // The legacy key has no account identity. Only an account-scoped
-        // cache is safe to restore while the authenticated server lookup is
-        // unavailable; the legacy record remains for a successful migration
-        // after the server confirms that this account has no draft.
         if (scopedLocal) {
           applyRestoredDraft(scopedLocal)
+          draftIdRef.current = scopedLocal.serverDraftId
           draftVersionRef.current = scopedLocal.serverVersion
           setDraftStatus('本地已保存，云端暂时无法读取')
         } else {
@@ -350,7 +373,7 @@ export function PostCreateForm({
     return () => {
       cancelled = true
     }
-  }, [applyDraftPayload, conflictStorageKey, legacyLocalStorageKey, localStorageKey, persistLocal, validBoardIds, validBoardIdsKey])
+  }, [applyDraftPayload, conflictStorageKey, localCopyKey, localStorageKey, persistLocal, validBoardIds, validBoardIdsKey])
 
   useEffect(() => {
     const payload = currentPayload()
@@ -402,11 +425,12 @@ export function PostCreateForm({
     }
   }, [draftReady, persistLocal])
 
-  function useLatestServerDraft() {
+  function restoreLatestServerDraft() {
     const conflict = draftConflictRef.current
     if (!conflict) return
     applyDraftPayload(conflict.latest)
     setEditorRevision((revision) => revision + 1)
+    draftIdRef.current = conflict.latest.id
     draftVersionRef.current = conflict.latest.version
     lastServerUpdatedAtRef.current = conflict.latest.updatedAt
     lastSyncedPayloadKeyRef.current = postDraftPayloadKey(conflict.latest)
@@ -424,6 +448,7 @@ export function PostCreateForm({
     const conflict = draftConflictRef.current
     if (!conflict) return
     const local = currentPayload()
+    draftIdRef.current = conflict.latest.id
     draftVersionRef.current = conflict.latest.version
     lastServerUpdatedAtRef.current = conflict.latest.updatedAt
     lastSyncedPayloadKeyRef.current = postDraftPayloadKey(conflict.latest)
@@ -433,14 +458,41 @@ export function PostCreateForm({
     void saveServerDraftRef.current(local)
   }
 
+  function saveConflictAsLocalCopy() {
+    const conflict = draftConflictRef.current
+    const payload = currentPayloadRef.current
+    if (!conflict || !hasMeaningfulPostDraftContent(payload)) return
+    const id = createUUID()
+    if (!validPostDraftLocalCopyId(id)) return
+    try {
+      window.localStorage.setItem(postDraftLocalCopyPrefix(userId) + id, JSON.stringify(createStoredPostDraft(payload, null)))
+    } catch {
+      setDraftStatus('无法另存草稿，请检查浏览器存储空间')
+      return
+    }
+    restoreLatestServerDraft()
+    setDraftStatus('已另存为本机草稿，可在草稿箱打开')
+  }
+
   async function saveDraftNow() {
     if (draftConflictRef.current) {
+      setShowDraftConflict(true)
       setDraftStatus('请先处理另一台设备产生的草稿冲突')
       return
     }
     const payload = currentPayloadRef.current
     if (!hasMeaningfulPostDraftContent(payload)) return
-    persistLocal(payload)
+    if (remoteDeletedRef.current) {
+      // Only an explicit save may create a new draft after remote deletion.
+      remoteDeletedRef.current = false
+      setDraftDeleted(false)
+      draftIdRef.current = undefined
+      draftVersionRef.current = null
+      lastServerUpdatedAtRef.current = null
+      lastSyncedPayloadKeyRef.current = null
+    }
+    const persisted = persistLocal(payload)
+    if (localCopyKey) { setDraftStatus(persisted ? '独立草稿已保存在本机' : '本机存储不可用，未保存'); return }
     if (draftVersionRef.current !== null && lastSyncedPayloadKeyRef.current === postDraftPayloadKey(payload)) {
       setDraftStatus('草稿已保存')
       return
@@ -543,13 +595,13 @@ export function PostCreateForm({
       draftPublishedRef.current = true
       queuedSaveRef.current = null
       await saveInFlightRef.current?.catch(() => undefined)
-      let draftCleared = false
+      let draftCleared = Boolean(localCopyKey)
       try {
-        if (!draftConflictRef.current && draftVersionRef.current !== null && lastServerUpdatedAtRef.current !== null
+        if (!localCopyKey && !draftConflictRef.current && draftVersionRef.current !== null && lastServerUpdatedAtRef.current !== null
           && postDraftPayloadKey(currentPayloadRef.current) === submissionDraftKey) {
           const clearResponse = await fetch('/api/posts/draft', {
             method: 'DELETE',
-            headers: { 'X-Post-Draft-Version': String(draftVersionRef.current), 'X-Post-Draft-Updated-At': lastServerUpdatedAtRef.current },
+            headers: { 'X-Post-Draft-Version': String(draftVersionRef.current), 'X-Post-Draft-Updated-At': lastServerUpdatedAtRef.current, ...(draftIdRef.current ? { 'X-Post-Draft-Id': draftIdRef.current } : {}) },
           })
           draftCleared = clearResponse.ok
           if (!draftCleared && clearResponse.status !== 409) console.error('[post:draft:clear-after-publish]', { status: clearResponse.status })
@@ -597,29 +649,35 @@ export function PostCreateForm({
   return (
     <form onSubmit={submitPost} className={composerPanel}>
       <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'}>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
-            {draftStatus && hasDraftContent ? <span className="max-w-44 text-right text-[11px] font-medium text-slate-500 dark:text-slate-400" role="status">{draftStatus}</span> : null}
+        <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
             <button type="button" onClick={() => void saveDraftNow()} disabled={!draftReady || isSubmitting || imagesUploading || !hasDraftContent} className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-sky-200 px-2.5 text-sm font-semibold text-brand-700 hover:bg-sky-50 disabled:opacity-45 dark:border-slate-700 dark:hover:bg-slate-800">
               保存草稿
             </button>
-          </div>
         <button type="submit" disabled={isSubmitting || imagesUploading || !draftReady} className={composerSubmit}>
           {isSubmitting ? '提交中...' : imagesUploading ? '图片处理中...' : publishMode === 'SCHEDULED' ? '提交定时发布' : '发布帖子'}
         </button>
         </div>
       </PostComposerHeader>
+      <div className="flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400">
+        {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>
+          : <span role="status" className="min-w-0 break-words">{hasDraftContent ? draftStatus : ''}{draftDeleted ? '；需手动保存为新草稿。' : ''}</span>}
+        <Link href="/drafts" className="shrink-0 py-1 font-semibold text-brand-700 hover:underline dark:text-sky-300">云端草稿箱</Link>
+      </div>
       <div className={composerSection + ' post-composer-workspace'}>
       <div className="post-composer-main min-w-0 space-y-5">
       {errors.form ? <p className="text-sm font-bold text-red-600">{errors.form}</p> : null}
-      {draftConflict ? (
+      {draftConflict && showDraftConflict ? (
         <ComposerDraftConflict>
           <p className="text-sm font-semibold">这份草稿已在另一台设备更新。</p>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">当前内容已保留在本机备份，请选择使用哪个版本。</p>
+          <div className="mt-2 grid gap-2 text-sm">
+            <p className="[overflow-wrap:anywhere]"><strong>本机：</strong>{title || '未命名草稿'} · {content.slice(0, 100)}</p>
+            <p className="[overflow-wrap:anywhere]"><strong>云端：</strong>{draftConflict.latest.title || '未命名草稿'} · {draftConflict.latest.content.slice(0, 100)}</p>
+          </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">云端更新：{new Date(draftConflict.latest.updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（北京时间）</p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" onClick={useLatestServerDraft} className={composerSubmit}>使用云端最新</button>
+            <button type="button" onClick={restoreLatestServerDraft} className={composerSubmit}>使用云端最新</button>
             <button type="button" onClick={keepLocalDraft} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-semibold dark:border-slate-700">保留当前内容并覆盖云端</button>
+            <button type="button" onClick={saveConflictAsLocalCopy} className="min-h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold dark:border-slate-700">另存为本机草稿</button>
           </div>
         </ComposerDraftConflict>
       ) : null}

@@ -5,6 +5,7 @@ import type { SessionUser } from '@/lib/auth'
 import { hasTooManyContentImages, MAX_CONTENT_IMAGES, parseContentImageUrls } from '@/lib/content-images'
 import {
   normalizeServerPostDraft,
+  postDraftPayloadKey,
   parsePostDraftPayload,
   type PostDraftPayload,
   type ServerPostDraft,
@@ -207,6 +208,10 @@ export async function PUT(request: Request) {
 
   const expectedVersion = parseExpectedVersion(body)
   if (expectedVersion === undefined) return json({ ok: false, message: '草稿版本无效', errors: { expectedVersion: '版本号无效' } }, 400)
+  const expectedDraftId = body.expectedDraftId
+  if (expectedDraftId !== undefined && (typeof expectedDraftId !== 'string' || !expectedDraftId || expectedDraftId.length > 128 || expectedVersion === null)) {
+    return json({ ok: false, message: '草稿标识无效' }, 400)
+  }
   const input = parseDraftInput(body)
   if (!input.ok) return json({ ok: false, message: input.message, errors: input.errors }, 400)
 
@@ -218,6 +223,11 @@ export async function PUT(request: Request) {
     const result = await prisma.$transaction(async (tx) => {
       const current = await tx.postDraft.findUnique({ where: { userId: auth.user.id } })
       if (current) {
+        if (expectedDraftId && expectedDraftId !== current.id) return { kind: 'conflict' as const, draft: current }
+        // Retry after a lost acknowledgement: identical content is not another edit.
+        if (postDraftPayloadKey(serializeDraft(current)) === postDraftPayloadKey(input.value)) {
+          return { kind: 'saved' as const, draft: current }
+        }
         if (expectedVersion === null || expectedVersion !== current.version) {
           return { kind: 'conflict' as const, draft: current }
         }
@@ -287,15 +297,16 @@ export async function DELETE(request: Request) {
   if (limited) return limited
   const publishedVersion = request.headers.get('X-Post-Draft-Version')
   const publishedUpdatedAt = request.headers.get('X-Post-Draft-Updated-At')
-  if (publishedVersion !== null || publishedUpdatedAt !== null) {
+  const publishedId = request.headers.get('X-Post-Draft-Id')
+  if (publishedVersion !== null || publishedUpdatedAt !== null || publishedId !== null) {
     const version = Number(publishedVersion)
     const updated = new Date(publishedUpdatedAt || '')
-    if (!publishedVersion || !Number.isSafeInteger(version) || version < 1 || !Number.isFinite(updated.getTime())
+    if ((publishedId !== null && (!publishedId || publishedId.length > 128)) || !publishedVersion || !Number.isSafeInteger(version) || version < 1 || !Number.isFinite(updated.getTime())
       || updated.toISOString() !== publishedUpdatedAt) return json({ ok: false }, 400)
-    const result = await prisma.postDraft.deleteMany({ where: { userId: auth.user.id, version, updatedAt: updated } })
+    const result = await prisma.postDraft.deleteMany({ where: { userId: auth.user.id, version, updatedAt: updated, ...(publishedId ? { id: publishedId } : {}) } })
     if (!result.count) {
       const newer = await prisma.postDraft.findUnique({ where: { userId: auth.user.id }, select: { id: true } })
-      if (newer) return json({ ok: false, code: 'DRAFT_CONFLICT' }, 409)
+      if (newer) return json({ ok: false, code: 'DRAFT_CONFLICT', message: '草稿已在其他页面更新，请刷新草稿箱后再操作。' }, 409)
     }
     return json({ ok: true })
   }

@@ -67,7 +67,7 @@ export default async function DraftsPage() {
           </Link>
         </div>
       </section>
-      <DraftBox initialDraft={draft} />
+      <DraftBox initialDraft={draft} userId={user.id} key={draft?.id + '-' + draft?.version} />
     </main>
   )
 }

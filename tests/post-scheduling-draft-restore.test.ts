@@ -149,7 +149,7 @@ test('草稿保存仍保留 expiryType（服务端不变），但 UI 恢复不�
 test('恢复链路契约：merge + gate + 保留服务端同步键', () => {
   const form = read('components/PostCreateForm.tsx')
   assert.match(form, /mergeRestoredPostDraft\(restored, currentPayloadRef\.current, baselineAtMount\)/)
-  assert.match(form, /const effectiveDraft = applyRestoredDraft\(serverPayload\)/)
+  assert.match(form, /const effectiveDraft = applyRestoredDraft\(localDiffers && local \? local : serverPayload\)/)
   assert.match(form, /lastSyncedPayloadKeyRef\.current = postDraftPayloadKey\(serverPayload\)/)
   // Controls must not be actionable while the async restore is in flight.
   assert.match(form, /actual=\{expiryType\}[^\n]+icon="expiry"/)

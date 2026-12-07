@@ -2481,6 +2481,8 @@ export function FriendDock({
     document.body,
   ) : null
 
+  if (/^\/posts\/(?:new|[^/]+\/edit)\/?$/.test(pathname ?? '')) return null
+
   return (
     <div className={`friend-dock ${collapsed ? 'is-collapsed' : ''}`} data-friend-dock-open={open || undefined}>
       {overlay}

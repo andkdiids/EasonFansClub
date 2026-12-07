@@ -2028,7 +2028,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
         accept={CONTENT_IMAGE_ACCEPT}
         multiple
         onChange={handleImageFileSelection}
-        className="sr-only"
+        hidden
         aria-label="上传正文图片"
       />
       <EditorContent

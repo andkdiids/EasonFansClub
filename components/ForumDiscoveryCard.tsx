@@ -70,8 +70,8 @@ export function ForumDiscoveryCard({ post, priority = false, returnTo = null, on
   onOpen: (postId: string) => void
 }>) {
   return (
-    <article className="forum-discovery-card">
-      <Link href={postDetailHref(post.id, returnTo)} className="forum-discovery-card-link" onClick={(event) => { event.preventDefault(); onOpen(post.id) }}>
+    <article className="forum-discovery-card" data-post-return-anchor>
+      <Link href={postDetailHref(post.id, returnTo)} className="forum-discovery-card-link" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return; event.preventDefault(); onOpen(post.id) }}>
         <DiscoveryCover post={post} priority={priority} onOpen={() => onOpen(post.id)} />
         <div className="forum-discovery-card-body">
           <div className="forum-discovery-card-badges" aria-label="帖子标签">

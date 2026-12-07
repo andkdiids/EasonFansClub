@@ -2,7 +2,9 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
-import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
+import { createNavigationMemory } from '@/lib/navigation-memory'
+import { getPostReturnVisit } from '@/lib/post-return-visit'
 import { HomeHero } from '@/components/HomeHero'
 import { HomeUpdateModal } from '@/components/HomeUpdateModal'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -192,7 +194,9 @@ function HomeDailyMusicPreview({ music }: { music: DailyMusic }) {
   )
 }
 
-export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredConcert }: { siteConfig: SiteAppearanceConfig; slides: SiteHeroSlide[]; announcement: HomeUpdate | null; featuredConcert?: HomepageFeaturedConcert | null }) {
+const homeReturnMemory = createNavigationMemory<Payload>({ ttlMs: 120_000, maxEntries: 1, maxBytes: 300_000 })
+
+export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredConcert, viewerScope }: { siteConfig: SiteAppearanceConfig; slides: SiteHeroSlide[]; announcement: HomeUpdate | null; featuredConcert?: HomepageFeaturedConcert | null; viewerScope: string }) {
   const device = useDevice()
   const [data, setData] = useState<Payload>({ activities: [], anywhereDoor: null, salonPosts: [], albums: [], stats: null, dailyMusic: null, siteStats: null, checkedInToday: false, todayCheckInCount: 0, todayEvents: [], dailyPrescriptionReward: null, entertainmentRanking: loadingEntertainmentRanking })
   const [failed, setFailed] = useState(false)
@@ -203,6 +207,27 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   const [todaySwipeDirection, setTodaySwipeDirection] = useState<'next' | 'previous' | null>(null)
   const [todayEventsLoaded, setTodayEventsLoaded] = useState(false)
   const homeLoadSequence = useRef(0)
+  const warmReturn = useRef(false)
+  useLayoutEffect(() => {
+    homeReturnMemory.open(viewerScope)
+    const saved = getPostReturnVisit() && homeReturnMemory.get(viewerScope, 'home')
+    warmReturn.current = Boolean(saved)
+    if (!saved) return
+    setData(saved)
+    setTodayEventsLoaded(true)
+  }, [viewerScope])
+  useLayoutEffect(() => {
+    // Capture only when actually opening a linked detail, never persist home data.
+    const remember = (event: MouseEvent) => {
+      if (!todayEventsLoaded || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !(event.target instanceof Element)) return
+      const link = event.target.closest<HTMLAnchorElement>('a[href]')
+      if (link?.origin === window.location.origin && /^\/(?:anywhere-door|salon|posts)\/[^/]+$/.test(link.pathname)) {
+        homeReturnMemory.put(viewerScope, homeReturnMemory.generationFor(viewerScope), 'home', data)
+      }
+    }
+    document.addEventListener('click', remember, true)
+    return () => document.removeEventListener('click', remember, true)
+  }, [data, todayEventsLoaded, viewerScope])
   const todayTouchStart = useRef<{ x: number; y: number } | null>(null)
   const todayTouchCurrent = useRef<{ x: number; y: number } | null>(null)
   const fmt = (value: number) => new Intl.NumberFormat('zh-CN').format(value)
@@ -262,8 +287,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         void loadEntertainmentRanking()
       }
     }
-    void load()
-    void loadEntertainmentRanking()
+    if (!warmReturn.current) { void load(); void loadEntertainmentRanking() }
     window.addEventListener('checkin:completed', refresh)
     window.addEventListener('user:points-updated', refresh)
     window.addEventListener('focus', refresh)

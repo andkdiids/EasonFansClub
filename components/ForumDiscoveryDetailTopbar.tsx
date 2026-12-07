@@ -1,6 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
+import { canGoBackToPostSource } from '@/lib/post-return-visit'
 import { useState, type ReactNode } from 'react'
 import type { ShareCardData } from '@/lib/share-card'
 import { PostManagementMenu } from '@/components/PostActions'
@@ -51,12 +52,8 @@ export function ForumDiscoveryDetailTopbar({
   const [shareOpen, setShareOpen] = useState(false)
 
   function goBack() {
-    if (backHref) {
-      router.replace(backHref)
-      return
-    }
-    if (window.history.length > 1) router.back()
-    else router.push(fallbackHref)
+    if (canGoBackToPostSource()) router.back()
+    else router.replace(backHref || fallbackHref)
   }
 
   return (

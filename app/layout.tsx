@@ -1,3 +1,4 @@
+import { PostReturnBoundary } from '@/components/PostReturnBoundary'
 import { ShunDropToast } from '@/components/shun-master/ShunDropToast'
 import { shunItemsFeatureEnabled } from '@/lib/shun-item-config'
 import type { Metadata, Viewport } from 'next'
@@ -107,6 +108,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <PerformanceAudit />
         <AuthSessionRestore initialUserId={sessionUser?.id || null} />
         <VirtualKeyboardManager />
+        <PostReturnBoundary viewerScope={sessionUser ? 'viewer:' + sessionUser.id : 'guest'} />
         <NotificationProvider userId={sessionUser?.id || null} initialSummary={unreadSummary}>
           <MusicPlayerProvider>
             <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>

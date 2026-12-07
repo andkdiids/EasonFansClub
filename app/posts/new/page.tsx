@@ -3,12 +3,13 @@ import { PostCreateForm } from '@/components/PostCreateForm'
 import { getCurrentUser } from '@/lib/auth'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { mergeForumBoardOptions, normalizeForumBoards } from '@/lib/boards'
+import { validPostDraftLocalCopyId } from '@/lib/post-draft'
 import { normalizePostReturnTo } from '@/lib/post-navigation'
 import { prisma } from '@/lib/prisma'
 
 export const dynamic = 'force-dynamic'
 
-export default async function NewPostPage({ searchParams }: { searchParams: Promise<{ board?: string; returnTo?: string; concertShowId?: string }> }) {
+export default async function NewPostPage({ searchParams }: { searchParams: Promise<{ board?: string; returnTo?: string; concertShowId?: string; localDraft?: string }> }) {
   const query = await searchParams
   if (query.concertShowId) {
     const show = await prisma.concertShow.findFirst({
@@ -38,7 +39,7 @@ export default async function NewPostPage({ searchParams }: { searchParams: Prom
   return (
     <>
       <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
-        <PostCreateForm boards={normalizeForumBoards(boards)} userId={user.id} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
+        <PostCreateForm key={user.id + ':' + (query.localDraft ?? '')} localCopyId={validPostDraftLocalCopyId(query.localDraft) ? query.localDraft : undefined} boards={normalizeForumBoards(boards)} userId={user.id} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
       </main>
     </>
   )
