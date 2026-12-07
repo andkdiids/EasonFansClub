@@ -10649,3 +10649,34 @@ html:has(.post-composer-setting-sheet:modal, .post-composer-conflict:modal) { ov
 .art-post-cover[data-template="score-nocturne"] { --art-post-paper: #2d2e3b; --art-post-ink: #f4edf3; }
 .art-post-cover[data-template="stage-beam"] { --art-post-paper: #202b3e; --art-post-ink: #f3eff4; }
 .art-post-cover[data-template="stage-mic"] { --art-post-paper: #dfd7df; --art-post-ink: #473448; }
+
+/* Settings are mounted only for an explicit interaction, including on older embedded WebKit. */
+.composer-modal-native:not([open]) { display: none; }
+.composer-modal-native[open], .composer-modal-fallback {
+  position: fixed; inset: auto;
+  top: calc(var(--composer-view-top, 0px) + var(--composer-view-height, 100vh) / 2);
+  left: calc(var(--composer-view-left, 0px) + var(--composer-view-width, 100vw) / 2);
+  transform: translate(-50%, -50%); translate: none;
+  width: calc(100% - 32px); max-width: 28rem; max-height: calc(100vh - 32px);
+  max-height: calc(var(--composer-view-height, 100vh) - 32px - env(safe-area-inset-bottom, 0px));
+  margin: 0; padding: 1rem; overflow: hidden;
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border, #e5e9f0); border-radius: 1rem;
+  background: var(--surface-elevated, #fff); color: var(--foreground, #111827);
+  box-shadow: 0 14px 44px rgb(0 0 0 / 18%);
+}
+.composer-modal-native::backdrop, .composer-modal-mask { background: rgb(10 15 24 / 48%); }
+.composer-modal-mask { position: fixed; inset: 0; z-index: var(--layer-modal, 90); overscroll-behavior: contain; }
+.composer-modal-title, .composer-modal-native .post-composer-setting-actions, .composer-modal-fallback .post-composer-setting-actions { flex: none; }
+.composer-modal-title { margin-bottom: .75rem; }
+.composer-modal-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.composer-setting-inline { border-radius: .625rem; background: var(--surface-subtle, #f4f6fa); padding: .75rem; margin-block-end: .625rem; }
+html:has(.composer-modal-native[open]) { overflow: hidden; }
+@media (max-width: 767px) {
+  .app-shell[data-post-composer-route] .app-topbar,
+  .app-shell[data-post-composer-route] .mobile-bottom-nav { display: none; }
+  .app-shell[data-post-composer-route] .app-page-content { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .app-shell[data-post-composer-route] .post-composer-header { top: env(safe-area-inset-top, 0px); }
+}
+
+.post-composer { --composer-init-css: 1; }

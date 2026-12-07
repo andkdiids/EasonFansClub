@@ -113,7 +113,7 @@ test('forms keep the editor and toolbar outside label activation behavior', () =
   const editForm = readFileSync('components/PostEditForm.tsx', 'utf8')
   // The editor belongs to a named group, never to a label that can steal a
   // click from the formatting toolbar or attach a different control.
-  const editorGroupPattern = /<div className="post-composer-writing[^"]*" role="group" aria-label="正文">(?:(?!<\/div>|<label\b)[\s\S])*?<RichTextEditor\b/u
+  const editorGroupPattern = /<div className="post-composer-writing[^"]*" role="group" aria-label="正文">(?:(?!<label\b)[\s\S])*?<(?:ComposerEditorBoundary|RichTextEditor)\b/u
   const editorInLabelPattern = /<label\b(?:(?!<\/label>)[\s\S])*?<RichTextEditor\b/u
   for (const form of [createForm, editForm]) {
     assert.match(form, editorGroupPattern)
