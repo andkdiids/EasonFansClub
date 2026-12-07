@@ -1,4 +1,5 @@
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
+import { composerDraftIdForPost, finalizeComposerDraft, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -127,6 +128,25 @@ async function runPostCreateSideEffect(
 }
 
 export async function GET(request: Request) {
+  const submissionKey = request.headers.get('X-Post-Submission-Lookup')
+  if (new URL(request.url).searchParams.get('submission') === '1') {
+    const auth = await resolveRequestAuth(request)
+    if (auth.response) return auth.response
+    if (!auth.user) return unauthenticatedResponse()
+    const headers = { 'Cache-Control': 'private, no-store' }
+    const id = submissionKey ? postIdForCreateRequest(auth.user.id, submissionKey) : null
+    if (!id) return NextResponse.json({ code: 'INVALID_SUBMISSION_KEY' }, { status: 400, headers })
+    const post = await prisma.post.findFirst({
+      where: { id, authorId: auth.user.id },
+      select: { id: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, isDeleted: true },
+    })
+    if (!post) return NextResponse.json({ code: 'SUBMISSION_NOT_FOUND' }, { status: 404, headers })
+    if (post.isDeleted) return NextResponse.json({ code: 'POST_SUBMISSION_REMOVED' }, { status: 409, headers })
+    return NextResponse.json({
+      post: { id: post.id }, moderationStatus: post.moderationStatus,
+      publicationStatus: post.publicationStatus, scheduledPublishAt: post.scheduledPublishAt?.toISOString() || null,
+    }, { headers })
+  }
   const auth = await resolveRequestAuth(request)
   if (auth.response) return auth.response
   await expireTopicActivityPins(new Date())
@@ -499,8 +519,18 @@ export async function POST(request: Request) {
     }
     const ipRegion = ipLocation?.label || null
 
+    const draftId = request.headers.get('X-Post-Draft-Id')
+    const draftVersion = Number(request.headers.get('X-Post-Draft-Version'))
+    const draftTimeHeader = request.headers.get('X-Post-Draft-Updated-At')
+    const draftUpdatedAt = new Date(draftTimeHeader || '')
+    const exactDraft = draftId && /^[a-z0-9]{1,64}$/i.test(draftId) && Number.isSafeInteger(draftVersion) && draftVersion >= 1
+      && Number.isFinite(draftUpdatedAt.getTime()) && draftUpdatedAt.toISOString() === draftTimeHeader
+      ? { id: draftId, version: draftVersion, updatedAt: draftUpdatedAt } : null
+    const freshDraftId = retryPostId && request.headers.get('X-Post-Composer-Fresh') === '1' ? composerDraftIdForPost(retryPostId) : null
+
     phase = 'post-transaction'
     const result = await prisma.$transaction(async (tx) => {
+      if (freshDraftId) await lockComposerOwner(tx, user.id)
       const createdAt = new Date()
       // Repeat the server-clock boundary check immediately before persistence
       // so lengthy moderation/reference checks cannot consume the lead time.
@@ -574,6 +604,8 @@ export async function POST(request: Request) {
         }) })
       }
 
+      const completedDraft = exactDraft || (freshDraftId ? { id: freshDraftId, version: 1 } : null)
+      await finalizeComposerDraft(tx, user.id, completedDraft)
       return { post }
     })
 

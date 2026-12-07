@@ -36,14 +36,24 @@ export function DraftBox({ initialDraft, userId }: Readonly<{ initialDraft: Draf
           const id = key.slice(prefix.length)
           const copy = validPostDraftLocalCopyId(id) ? parseStoredPostDraft(window.localStorage.getItem(key)) : null
           return copy ? [{ id, title: copy.title, date: copy.localUpdatedAt }] : []
-        }).sort((a, b) => b.date.localeCompare(a.date))
+        })
+        for (const [id, key] of [
+          ['legacy-local-draft', postDraftStorageKey(userId)],
+          ['legacy-conflict-draft', postDraftConflictStorageKey(userId)],
+        ]) {
+          const backup = parseStoredPostDraft(window.localStorage.getItem(key))
+          if (backup && (id === 'legacy-conflict-draft' || !backup.serverDraftId || backup.serverDraftId !== draft?.id || backup.serverVersion !== draft.version)) {
+            rows.push({ id, title: backup.title, date: backup.localUpdatedAt })
+          }
+        }
+        rows.sort((a, b) => b.date.localeCompare(a.date))
         setCopies(rows)
       } catch { /* browser storage is optional */ }
     }
     refreshCopies()
     window.addEventListener('storage', refreshCopies)
     return () => window.removeEventListener('storage', refreshCopies)
-  }, [userId])
+  }, [draft, userId])
 
   const copyList = copies.length ? <section className="space-y-2 rounded border border-slate-200 p-4 dark:border-slate-700" aria-label="本机独立草稿">
     <h2 className="text-sm font-bold">本机独立草稿</h2>
@@ -130,7 +140,7 @@ export function DraftBox({ initialDraft, userId }: Readonly<{ initialDraft: Draf
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:justify-center">
-            <Link href="/posts/new?returnTo=%2Fdrafts" className="inline-flex min-h-10 flex-1 items-center justify-center rounded-sm bg-brand-700 px-4 text-sm font-black text-white transition hover:opacity-90 sm:flex-none">
+            <Link href={"/posts/new?returnTo=%2Fdrafts&draft=" + encodeURIComponent(draft.id)} className="inline-flex min-h-10 flex-1 items-center justify-center rounded-sm bg-brand-700 px-4 text-sm font-black text-white transition hover:opacity-90 sm:flex-none">
               继续编辑
             </Link>
             <button type="button" onClick={() => { setError(''); setDeleteOpen(true) }} className="inline-flex min-h-10 flex-1 items-center justify-center rounded-sm border border-red-200 px-4 text-sm font-black text-red-700 transition hover:bg-red-50 sm:flex-none">

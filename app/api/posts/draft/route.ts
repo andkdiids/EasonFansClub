@@ -1,3 +1,5 @@
+import { composerDraftIdForPost, isComposerSubmissionRecorded, lockComposerOwner } from '@/lib/post-composer-lifecycle'
+import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { getConfiguredForumBoardBySelectionId } from '@/lib/boards'
@@ -212,6 +214,9 @@ export async function PUT(request: Request) {
   if (expectedDraftId !== undefined && (typeof expectedDraftId !== 'string' || !expectedDraftId || expectedDraftId.length > 128 || expectedVersion === null)) {
     return json({ ok: false, message: '草稿标识无效' }, 400)
   }
+  const composerPostId = typeof body.composerKey === 'string' ? postIdForCreateRequest(auth.user.id, body.composerKey) : null
+  if (body.composerKey !== undefined && !composerPostId) return json({ ok: false, message: '编辑会话无效' }, 400)
+  const composerDraftId = composerPostId ? composerDraftIdForPost(composerPostId) : undefined
   const input = parseDraftInput(body)
   if (!input.ok) return json({ ok: false, message: input.message, errors: input.errors }, 400)
 
@@ -221,8 +226,13 @@ export async function PUT(request: Request) {
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      if (composerPostId) {
+        await lockComposerOwner(tx, auth.user.id)
+        if (await isComposerSubmissionRecorded(tx, auth.user.id, composerPostId)) return { kind: 'finalized' as const }
+      }
       const current = await tx.postDraft.findUnique({ where: { userId: auth.user.id } })
       if (current) {
+        if (composerDraftId && composerDraftId !== current.id) return { kind: 'conflict' as const, draft: current }
         if (expectedDraftId && expectedDraftId !== current.id) return { kind: 'conflict' as const, draft: current }
         // Retry after a lost acknowledgement: identical content is not another edit.
         if (postDraftPayloadKey(serializeDraft(current)) === postDraftPayloadKey(input.value)) {
@@ -253,12 +263,14 @@ export async function PUT(request: Request) {
         draft: await tx.postDraft.create({
           data: {
             userId: auth.user.id,
+            ...(composerDraftId ? { id: composerDraftId } : {}),
             ...draftWriteData(input.value),
           },
         }),
       }
     })
 
+    if (result.kind === 'finalized') return json({ ok: false, code: 'DRAFT_FINALIZED', message: '这次编辑已发布。' }, 409)
     if (result.kind === 'conflict') {
       return json({
         ok: false,

@@ -8,7 +8,7 @@ const entry = `
   import { createRoot } from 'react-dom/client'
   import { PostCreateForm } from './components/PostCreateForm'
   createRoot(document.getElementById('root')).render(<main className="post-composer-page">
-    <PostCreateForm userId="isolated-author" boards={[{id:'qa-board', name:'测试板块', slug:'forum'}]} initialScheduleNow="2026-12-07T12:00:00.000Z" canScheduleNextDay={false} />
+    <PostCreateForm userId="isolated-author" cloudDraftId="qa-stable-id" boards={[{id:'qa-board', name:'测试板块', slug:'forum'}]} initialScheduleNow="2026-12-07T12:00:00.000Z" canScheduleNextDay={false} />
   </main>)
 `
 

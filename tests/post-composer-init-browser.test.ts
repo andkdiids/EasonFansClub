@@ -6,7 +6,7 @@ import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-d
 const entry = `
 import { createRoot } from 'react-dom/client'
 import { PostCreateForm } from './components/PostCreateForm'
-createRoot(document.getElementById('root')).render(<PostCreateForm userId="p0-browser" boards={[{id:'qa-board', name:'隔离板块', slug:'forum'}]} initialScheduleNow={new Date().toISOString()} canScheduleNextDay />)
+createRoot(document.getElementById('root')).render(<PostCreateForm userId="p0-browser" cloudDraftId="historical-id" boards={[{id:'qa-board', name:'隔离板块', slug:'forum'}]} initialScheduleNow={new Date().toISOString()} canScheduleNextDay />)
 `
 
 test('legacy closed dialogs never mount; failed draft fetch does not block explicit publish', {
@@ -35,6 +35,7 @@ test('legacy closed dialogs never mount; failed draft fetch does not block expli
         submissions.push(route.request().postDataJSON())
         await route.fulfill({status:503,json:{message:'隔离：发布请求暂时失败'}})
       })
+      await ctx.route('**/api/posts?submission=1', route => route.fulfill({status:404,json:{}}))
       const page = await ctx.newPage()
       const mount = async () => { await page.goto('http://post-qa.test/'); await page.addScriptTag({content:bundle.js}); await page.locator('[data-composer-ready="true"]').waitFor() }
       await mount()
