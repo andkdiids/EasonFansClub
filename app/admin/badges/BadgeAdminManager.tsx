@@ -1,7 +1,7 @@
 'use client'
 
 import './badge-workspace.css'
-import { EMPTY_BADGE_FILTERS, filterBadgeWorkspace, isLimitedBadge, paginateBadgeWorkspace, type BadgeWorkspaceFilters, type BadgeWorkspacePageSize, parseBadgeWorkspacePageSize } from './badge-workspace'
+import { EMPTY_BADGE_FILTERS, filterBadgeWorkspace, isLimitedBadge, paginateBadgeWorkspace, type BadgeWorkspaceFilters, type BadgeWorkspacePageSize, DEFAULT_BADGE_WORKSPACE_PAGE_SIZE, parseBadgeWorkspacePageSize } from './badge-workspace'
 import dynamic from 'next/dynamic'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BadgeEffectType, BadgeGrantType, BadgeNicknameEffect, BadgeRarity, BadgeValidityType, BadgeVisibility } from '@/lib/badge-types'
@@ -278,7 +278,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
   const [view, setView] = useState<'cards' | 'table'>('cards')
   const [section, setSection] = useState<'inventory' | 'series' | 'rules' | 'history'>('inventory')
   const [showFilters, setShowFilters] = useState(false)
-  const [pageSize, setPageSize] = useState<BadgeWorkspacePageSize>(60)
+  const [pageSize, setPageSize] = useState<BadgeWorkspacePageSize>(DEFAULT_BADGE_WORKSPACE_PAGE_SIZE)
   const listMutation = useRef(false)
   const [selectedBadges, setSelectedBadges] = useState<string[]>([])
   const [batchSeriesId, setBatchSeriesId] = useState('')
@@ -344,10 +344,11 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
 
   useEffect(() => {
     try {
-      setPageSize(parseBadgeWorkspacePageSize(localStorage.getItem(pageSizeKey)))
+      const preferredSize = parseBadgeWorkspacePageSize(localStorage.getItem(pageSizeKey))
+      setPageSize(preferredSize)
       const encoded = sessionStorage.getItem(storageKey)
       if (encoded) {
-        const saved = JSON.parse(encoded) as { filters?: Partial<BadgeWorkspaceFilters>; page?: number; view?: string; section?: string; showFilters?: boolean; scroll?: number }
+        const saved = JSON.parse(encoded) as { filters?: Partial<BadgeWorkspaceFilters>; page?: number; view?: string; section?: string; showFilters?: boolean; scroll?: number; pageSize?: BadgeWorkspacePageSize }
         const safe = { ...EMPTY_BADGE_FILTERS }
         for (const key of Object.keys(safe) as Array<keyof BadgeWorkspaceFilters>) {
           if (key === 'order') {
@@ -359,7 +360,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
           }
         }
         setFilters(safe)
-        if (saved.page && Number.isSafeInteger(saved.page) && saved.page > 0) setPageNumber(saved.page)
+        if (saved.pageSize === preferredSize && saved.page && Number.isSafeInteger(saved.page) && saved.page > 0) setPageNumber(saved.page)
         if (saved.view === 'cards' || saved.view === 'table') setView(saved.view)
         if (saved.section === 'series' || saved.section === 'rules' || saved.section === 'history') setSection(saved.section)
         setShowFilters(saved.showFilters === true)
@@ -372,12 +373,12 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
   useEffect(() => {
     if (!workspaceRestored) return
     const persist = () => {
-      try { sessionStorage.setItem(storageKey, JSON.stringify({ filters, page: pageNumber, view, section, showFilters, scroll: draft ? sourceScroll.current : window.scrollY })) } catch { /* Optional preference only. */ }
+      try { sessionStorage.setItem(storageKey, JSON.stringify({ filters, page: pageNumber, pageSize, view, section, showFilters, scroll: draft ? sourceScroll.current : window.scrollY })) } catch { /* Optional preference only. */ }
     }
     persist()
     window.addEventListener('pagehide', persist)
     return () => window.removeEventListener('pagehide', persist)
-  }, [draft, filters, pageNumber, section, showFilters, storageKey, view, workspaceRestored])
+  }, [draft, filters, pageNumber, pageSize, section, showFilters, storageKey, view, workspaceRestored])
   const draftDirty = draft !== null && editableBadgeSnapshot(draft) !== draftSeed
 
   useEffect(() => {
@@ -1070,6 +1071,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
           <label className="text-xs">起始顺序<input disabled={busy} className="admin-badge-input w-24" type="number" step="1" min="0" value={firstSort} onChange={(event) => setFirstSort(event.target.value)} /></label>
           <button type="button" disabled={busy || !selectedBadges.length} onClick={() => void applyBadgeBatch('sort')} className="admin-badge-list-button">应用排序</button>
         </div> : null}
+        <div className="badge-compact-grid-wrap">
         {rows.length ? <div className={view === 'cards' ? 'badge-compact-grid' : 'badge-workspace-panel divide-y divide-slate-200 dark:divide-slate-700'} role={view === 'table' ? 'table' : undefined}>
           {view === 'table' ? <div role="row" className="badge-workspace-table-row badge-workspace-table-head"><span role="columnheader">勋章 / 编号</span><span role="columnheader">系列 / 类型 / 发放</span><span role="columnheader">获得条件</span><span role="columnheader">获得人数</span><span role="columnheader">状态 / 顺序</span><span role="columnheader">操作</span></div> : null}
           {rows.map((badge) => {
@@ -1078,7 +1080,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
             const isTable = view === 'table'
             const cell = isTable ? 'cell' : undefined
             const status = <span className={`badge-workspace-status ${badge.isEnabled ? 'is-active' : ''}`}>{badge.isEnabled ? '启用' : '停用'}</span>
-            const owners = <button type="button" onClick={() => void loadOwners(badge)} className="rounded py-1 text-sm font-semibold tabular-nums text-blue-700 hover:underline dark:text-blue-300" aria-label={`查看 ${badge.name} 的获得记录，${badge.ownerCount} 人`}>获得 {badge.ownerCount.toLocaleString('zh-CN')} 人</button>
+            const owners = <button type="button" onClick={() => void loadOwners(badge)} className="badge-owner-count rounded py-1 text-xs font-semibold tabular-nums text-blue-700 hover:underline dark:text-blue-300" aria-label={`查看 ${badge.name} 的获得记录，${badge.ownerCount} 人`}>获得 {badge.ownerCount.toLocaleString('zh-CN')} 人</button>
             return <article key={badge.id} role={isTable ? 'row' : undefined} className={isTable ? 'badge-workspace-table-row' : 'badge-workspace-panel badge-compact-card'}>
               <div className="flex min-w-0 items-center gap-3" role={cell}>
                 {isTable && section === 'inventory' ? <input type="checkbox" disabled={busy} aria-label={`选择 ${badge.name}`} checked={selectedBadges.includes(badge.id)} onChange={(event) => { const checked = event.target.checked; setSelectedBadges((previous) => checked ? [...previous, badge.id] : previous.filter((id) => id !== badge.id)) }} /> : null}
@@ -1103,16 +1105,17 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
             </article>
           })}
         </div> : <div className="badge-workspace-panel p-9 text-center text-sm text-slate-500 dark:text-slate-400"><p>没有符合条件的勋章。</p><button type="button" onClick={() => changeFilters(EMPTY_BADGE_FILTERS)} className="mt-2 text-blue-700 dark:text-blue-300">清除筛选</button></div>}
+        </div>
         <nav className="badge-compact-pagination" aria-label="勋章分页">
           <span className="text-sm tabular-nums">共 {visibleBadges.length} 枚{rows.length ? ` · 当前 ${first}–${last} 枚` : ''}</span>
-          <label className="flex items-center gap-2 text-sm">每页展示
+          <label className="badge-page-size flex items-center gap-2 text-sm">每页
             <select value={pageSize} className="admin-badge-input" onChange={(event) => {
               const size = parseBadgeWorkspacePageSize(event.target.value)
               setPageSize(size)
               setPageNumber(1)
               try { localStorage.setItem(pageSizeKey, String(size)) } catch { /* Optional preference only. */ }
             }}>
-              <option value={24}>24 枚</option><option value={60}>60 枚</option><option value={120}>120 枚</option><option value="all">全部</option>
+              <option value={50}>50 枚</option><option value={60}>60 枚</option><option value={120}>120 枚</option><option value="all">全部</option>
             </select>
           </label>
           {pageSize !== 'all' && pageCount > 1 ? <div className="badge-compact-actions">

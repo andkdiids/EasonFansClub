@@ -21,18 +21,18 @@ test('limited availability and sorting use actual data and do not mutate input',
 
 test('pagination clamps after filter or removal and handles an empty inventory', () => {
   assert.deepEqual(paginateBadgeWorkspace([], 3), { page: 1, pageCount: 1, rows: [], first: 0, last: 0 })
-  assert.deepEqual(paginateBadgeWorkspace(Array.from({ length: 25 }, (_, index) => index + 1), 30, 24), { page: 2, pageCount: 2, rows: [25], first: 25, last: 25 })
+  assert.deepEqual(paginateBadgeWorkspace(Array.from({ length: 51 }, (_, index) => index + 1), 30, 50), { page: 2, pageCount: 2, rows: [51], first: 51, last: 51 })
 })
 
-test('inventory defaults to sixty and each page size returns the full ordered result', () => {
+test('inventory defaults to fifty and each page size returns the full ordered result', () => {
   const inventory = Array.from({ length: 138 }, (_, index) => index + 1)
   const seventyEight = inventory.slice(0, 78)
   const firstPage = paginateBadgeWorkspace(seventyEight, 1)
-  assert.equal(firstPage.rows.length, 60)
+  assert.equal(firstPage.rows.length, 50)
   assert.equal(firstPage.pageCount, 2)
-  assert.equal(firstPage.last, 60)
-  assert.deepEqual(paginateBadgeWorkspace(seventyEight, 2).rows, seventyEight.slice(60))
-  for (const size of [24, 60, 120, 'all'] as const) {
+  assert.equal(firstPage.last, 50)
+  assert.deepEqual(paginateBadgeWorkspace(seventyEight, 2).rows, seventyEight.slice(50))
+  for (const size of [50, 60, 120, 'all'] as const) {
     const first = paginateBadgeWorkspace(inventory, 1, size)
     const pages = Array.from({ length: first.pageCount }, (_, index) => paginateBadgeWorkspace(inventory, index + 1, size))
     assert.deepEqual(pages.flatMap(({ rows }) => rows), inventory)
@@ -40,7 +40,9 @@ test('inventory defaults to sixty and each page size returns the full ordered re
     assert.equal(first.rows.length, size === 'all' ? 138 : size)
   }
   assert.equal(parseBadgeWorkspacePageSize('all'), 'all')
-  assert.equal(parseBadgeWorkspacePageSize('24'), 24)
+  assert.equal(parseBadgeWorkspacePageSize('24'), 50)
   assert.equal(parseBadgeWorkspacePageSize('120'), 120)
-  assert.equal(parseBadgeWorkspacePageSize('18'), 60)
+  assert.equal(parseBadgeWorkspacePageSize('60'), 60)
+  assert.equal(parseBadgeWorkspacePageSize('18'), 50)
+  assert.equal(parseBadgeWorkspacePageSize(null), 50)
 })

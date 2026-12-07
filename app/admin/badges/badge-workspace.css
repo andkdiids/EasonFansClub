@@ -56,16 +56,40 @@
 :root[data-theme='midnight'] .badge-editor .badge-editor-nickname.surface-light .user-display-name-text { color:#172943; }
 :root[data-theme='midnight'] .badge-editor .badge-editor-nickname.surface-dark .user-display-name-text { color:#e2e8f0; }
 
-.badge-compact-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,13.5rem),1fr)); align-items:start; gap:.65rem; }
-.badge-compact-card { display:grid; gap:.55rem; min-width:0; padding:.65rem; content-visibility:auto; contain-intrinsic-size:auto 135px; }
-.badge-compact-card > :first-child { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.5rem; }
+.badge-compact-grid { --badge-columns:1; --badge-gap:.65rem; display:flex; flex-wrap:wrap; align-items:stretch; gap:var(--badge-gap); }
+.badge-compact-card { flex:1 1 calc((100% + var(--badge-gap)) / var(--badge-columns) - var(--badge-gap)); display:flex; flex-direction:column; gap:.45rem; min-width:0; padding:.7rem; content-visibility:auto; contain-intrinsic-size:auto 125px; }
+.badge-compact-card > :first-child { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.55rem; align-items:start; }
 .badge-compact-card h3 { overflow-wrap:anywhere; }
 .badge-compact-card .badge-workspace-status { align-self:start; white-space:nowrap; }
 .badge-compact-actions,.badge-compact-pagination { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; }
-.badge-compact-pagination { justify-content:space-between; gap:.6rem 1rem; padding-inline:.25rem; }
+.badge-compact-pagination { justify-content:flex-start; gap:.5rem 1rem; padding-inline:.25rem; }
+.badge-compact-pagination > :last-child:not(label) { margin-inline-start:auto; }
+.badge-page-size,.badge-owner-count { white-space:nowrap; }
 .badge-workspace .badge-compact-actions .admin-badge-list-button { min-height:2rem; padding:.25rem .45rem; font-size:.75rem; line-height:1.25; white-space:nowrap; }
 .badge-workspace .badge-compact-actions [aria-current='page'] { color:#1d4ed8; border-color:#60a5fa; }
 .badge-workspace .badge-compact-actions .danger { color:#b91c1c; border-color:#fca5a5; }
 :is(.dark, :root[data-theme='midnight']) .badge-workspace .badge-compact-actions .danger { color:#fecaca; border-color:#9f3a43; }
 :is(.dark, :root[data-theme='midnight']) .badge-workspace .badge-compact-actions [aria-current='page'] { color:#bfdbfe; border-color:#60a5fa; }
 @media (max-width:767px) { .badge-workspace-table-row > :last-child { grid-column:1/-1; } }
+
+.badge-compact-grid-wrap { container-type:inline-size; }
+.badge-compact-card .badge-compact-actions {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.25rem .3rem;
+  border-top:1px solid #e2e8f0; padding-top:.35rem; margin-top:auto;
+}
+.badge-workspace .badge-compact-card .badge-compact-actions .admin-badge-list-button {
+  white-space:normal; border-color:transparent; background:transparent; min-height:1.9rem; padding:.2rem;
+  border-radius:.35rem; font-size:.73rem; line-height:1.2; color:#43536a;
+}
+.badge-workspace .badge-compact-card .badge-compact-actions .admin-badge-list-button:first-child { color:#1d4ed8; font-weight:650; }
+.badge-workspace .badge-compact-card .badge-compact-actions .danger { color:#9f2331; }
+.badge-workspace .badge-compact-card .badge-compact-actions .admin-badge-list-button:not(:disabled):hover { background:#eff6ff; border-color:#d4e4ff; }
+:is(.dark, :root[data-theme='midnight']) .badge-compact-card .badge-compact-actions { border-color:#334155; }
+:is(.dark, :root[data-theme='midnight']) .badge-workspace .badge-compact-card .badge-compact-actions .admin-badge-list-button { color:#cbd5e1; }
+:is(.dark, :root[data-theme='midnight']) .badge-workspace .badge-compact-card .badge-compact-actions .admin-badge-list-button:first-child { color:#bfdbfe; }
+:is(.dark, :root[data-theme='midnight']) .badge-workspace .badge-compact-card .badge-compact-actions .danger { color:#fecaca; }
+:is(.dark, :root[data-theme='midnight']) .badge-workspace .badge-compact-card .badge-compact-actions .admin-badge-list-button:not(:disabled):hover { background:#233654; border-color:#405979; }
+@container (min-width:29rem) { .badge-compact-grid { --badge-columns:2; } }
+@container (min-width:43rem) { .badge-compact-grid { --badge-columns:3; } }
+@container (min-width:56rem) { .badge-compact-grid { --badge-columns:4; } }
+@container (min-width:80rem) { .badge-compact-grid { --badge-columns:5; } }
