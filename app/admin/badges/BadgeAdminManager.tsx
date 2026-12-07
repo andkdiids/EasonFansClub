@@ -1,7 +1,7 @@
 'use client'
 
 import './badge-workspace.css'
-import { EMPTY_BADGE_FILTERS, filterBadgeWorkspace, isLimitedBadge, paginateBadgeWorkspace, type BadgeWorkspaceFilters } from './badge-workspace'
+import { EMPTY_BADGE_FILTERS, filterBadgeWorkspace, isLimitedBadge, paginateBadgeWorkspace, type BadgeWorkspaceFilters, type BadgeWorkspacePageSize, parseBadgeWorkspacePageSize } from './badge-workspace'
 import dynamic from 'next/dynamic'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BadgeEffectType, BadgeGrantType, BadgeNicknameEffect, BadgeRarity, BadgeValidityType, BadgeVisibility } from '@/lib/badge-types'
@@ -278,7 +278,8 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
   const [view, setView] = useState<'cards' | 'table'>('cards')
   const [section, setSection] = useState<'inventory' | 'series' | 'rules' | 'history'>('inventory')
   const [showFilters, setShowFilters] = useState(false)
-  const [moreId, setMoreId] = useState<string | null>(null)
+  const [pageSize, setPageSize] = useState<BadgeWorkspacePageSize>(60)
+  const listMutation = useRef(false)
   const [selectedBadges, setSelectedBadges] = useState<string[]>([])
   const [batchSeriesId, setBatchSeriesId] = useState('')
   const [firstSort, setFirstSort] = useState('0')
@@ -286,7 +287,6 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
   const changeFilters = (patch: Partial<BadgeWorkspaceFilters>) => {
     setFilters((current) => ({ ...current, ...patch }))
     setPageNumber(1)
-    setMoreId(null)
     setSelectedBadges([])
   }
   const [message, setMessage] = useState('')
@@ -340,9 +340,11 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
   const sourceScroll = useRef(0)
   const [workspaceRestored, setWorkspaceRestored] = useState(false)
   const storageKey = `ecfc:admin:badges:v2:${adminKey}`
+  const pageSizeKey = `${storageKey}:page-size`
 
   useEffect(() => {
     try {
+      setPageSize(parseBadgeWorkspacePageSize(localStorage.getItem(pageSizeKey)))
       const encoded = sessionStorage.getItem(storageKey)
       if (encoded) {
         const saved = JSON.parse(encoded) as { filters?: Partial<BadgeWorkspaceFilters>; page?: number; view?: string; section?: string; showFilters?: boolean; scroll?: number }
@@ -365,7 +367,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
       }
     } catch { /* The workspace still works when session storage is unavailable. */ }
     setWorkspaceRestored(true)
-  }, [storageKey])
+  }, [pageSizeKey, storageKey])
 
   useEffect(() => {
     if (!workspaceRestored) return
@@ -400,7 +402,6 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
     setPreviewSurface('checker')
     setShowMaterial(false)
     setFormSections({ basic: true, rules: true, display: false })
-    setMoreId(null)
     requestAnimationFrame(() => document.getElementById('badge-editor-heading')?.scrollIntoView({ block: 'start' }))
   }
 
@@ -411,10 +412,10 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
     requestAnimationFrame(() => window.scrollTo({ top: sourceScroll.current, behavior: 'instant' }))
   }
   const visibleBadges = useMemo(() => filterBadgeWorkspace(section === 'rules' ? badges.filter((badge) => badge.rule || badge.grantType === 'AUTO') : badges, filters), [badges, filters, section])
-  const { rows, page, pageCount } = useMemo(() => paginateBadgeWorkspace(visibleBadges, pageNumber), [visibleBadges, pageNumber])
+  const { rows, page, pageCount, first, last } = useMemo(() => paginateBadgeWorkspace(visibleBadges, pageNumber, pageSize), [visibleBadges, pageNumber, pageSize])
+  const pageLinks = [...new Set([1, pageCount, page - 1, page, page + 1])].filter((number) => number > 0 && number <= pageCount).sort((a, b) => a - b)
   function selectSection(next: typeof section) {
     setSection(next)
-    setMoreId(null)
     setSelectedBadges([])
   }
 
@@ -757,23 +758,44 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
   }
 
   async function toggleBadge(badge: AdminBadge) {
+    if (listMutation.current || busy) return
     if (badge.isEnabled && !window.confirm(`停用「${badge.name}」？正在佩戴的用户会自动卸下，但已有勋章和历史记录不会收回。`)) return
+    listMutation.current = true
+    setBusy(true)
     try {
       const response = await fetch(`/api/admin/badges/${badge.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isEnabled: !badge.isEnabled }) })
-      const data = await response.json().catch(() => null) as { message?: string } | null
+      const data = await response.json().catch(() => null) as { message?: string; badge?: Pick<AdminBadge, 'id' | 'isEnabled' | 'isActive'> } | null
       if (!response.ok) throw new Error(data?.message || '状态更新失败')
+      if (data?.badge?.id === badge.id && typeof data.badge.isEnabled === 'boolean') {
+        const isEnabled = data.badge.isEnabled && data.badge.isActive !== false
+        setBadges((current) => current.map((entry) => entry.id === badge.id ? { ...entry, isEnabled } : entry))
+      } else await reload()
       notify(badge.isEnabled ? '勋章已停用，当前佩戴已自动取消' : '勋章已启用')
-      await reload()
-    } catch (toggleError) { fail(toggleError instanceof Error ? toggleError.message : '状态更新失败') }
+    } catch (toggleError) {
+      fail(toggleError instanceof Error ? toggleError.message : '状态更新失败')
+    } finally {
+      listMutation.current = false
+      setBusy(false)
+    }
   }
 
   async function deleteBadge(badge: AdminBadge) {
-    if (!window.confirm(`确认删除「${badge.name}」吗？已有用户获得时会被阻止删除。`)) return
-    const response = await fetch(`/api/admin/badges/${badge.id}`, { method: 'DELETE' })
-    const data = await response.json().catch(() => null) as { message?: string } | null
-    if (!response.ok) return fail(data?.message || '删除失败')
-    notify('勋章已删除')
-    await reload()
+    if (listMutation.current || busy || !window.confirm(`确认删除「${badge.name}」吗？已有用户获得时会被阻止删除。`)) return
+    listMutation.current = true
+    setBusy(true)
+    try {
+      const response = await fetch(`/api/admin/badges/${badge.id}`, { method: 'DELETE' })
+      const data = await response.json().catch(() => null) as { message?: string; ok?: boolean } | null
+      if (!response.ok || data?.ok !== true) throw new Error(data?.message || '删除失败')
+      setBadges((current) => current.filter((entry) => entry.id !== badge.id))
+      setSelectedBadges((current) => current.filter((id) => id !== badge.id))
+      notify('勋章已删除')
+    } catch (deleteError) {
+      fail(deleteError instanceof Error ? deleteError.message : '删除失败')
+    } finally {
+      listMutation.current = false
+      setBusy(false)
+    }
   }
 
   async function requestBadgeOwners(badge: AdminBadge, current: typeof ownerFilter, page: number) {
@@ -1048,42 +1070,59 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
           <label className="text-xs">起始顺序<input disabled={busy} className="admin-badge-input w-24" type="number" step="1" min="0" value={firstSort} onChange={(event) => setFirstSort(event.target.value)} /></label>
           <button type="button" disabled={busy || !selectedBadges.length} onClick={() => void applyBadgeBatch('sort')} className="admin-badge-list-button">应用排序</button>
         </div> : null}
-        {rows.length ? <div className={view === 'cards' ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4' : 'badge-workspace-panel divide-y divide-slate-200 dark:divide-slate-700'} role={view === 'table' ? 'table' : undefined}>
+        {rows.length ? <div className={view === 'cards' ? 'badge-compact-grid' : 'badge-workspace-panel divide-y divide-slate-200 dark:divide-slate-700'} role={view === 'table' ? 'table' : undefined}>
           {view === 'table' ? <div role="row" className="badge-workspace-table-row badge-workspace-table-head"><span role="columnheader">勋章 / 编号</span><span role="columnheader">系列 / 类型 / 发放</span><span role="columnheader">获得条件</span><span role="columnheader">获得人数</span><span role="columnheader">状态 / 顺序</span><span role="columnheader">操作</span></div> : null}
           {rows.map((badge) => {
             const backfill = getBackfillUiState(badge)
             const condition = badge.resolvedAcquisitionDescription || badge.acquisitionDescription || (badge.rule ? formatRuleSummary(badge.rule) : '未设置获得说明')
             const isTable = view === 'table'
             const cell = isTable ? 'cell' : undefined
-            return <article key={badge.id} role={isTable ? 'row' : undefined} className={isTable ? 'badge-workspace-table-row' : 'badge-workspace-panel grid gap-3 p-4'}>
+            const status = <span className={`badge-workspace-status ${badge.isEnabled ? 'is-active' : ''}`}>{badge.isEnabled ? '启用' : '停用'}</span>
+            const owners = <button type="button" onClick={() => void loadOwners(badge)} className="rounded py-1 text-sm font-semibold tabular-nums text-blue-700 hover:underline dark:text-blue-300" aria-label={`查看 ${badge.name} 的获得记录，${badge.ownerCount} 人`}>获得 {badge.ownerCount.toLocaleString('zh-CN')} 人</button>
+            return <article key={badge.id} role={isTable ? 'row' : undefined} className={isTable ? 'badge-workspace-table-row' : 'badge-workspace-panel badge-compact-card'}>
               <div className="flex min-w-0 items-center gap-3" role={cell}>
                 {isTable && section === 'inventory' ? <input type="checkbox" disabled={busy} aria-label={`选择 ${badge.name}`} checked={selectedBadges.includes(badge.id)} onChange={(event) => { const checked = event.target.checked; setSelectedBadges((previous) => checked ? [...previous, badge.id] : previous.filter((id) => id !== badge.id)) }} /> : null}
                 <div className="badge-workspace-art">{badge.iconUrl ? <img src={badge.iconUrl} alt="" loading="lazy" decoding="async" className="h-12 w-12 object-contain" /> : <span aria-hidden="true">—</span>}</div>
-                <div className="min-w-0"><h3 className="break-words text-sm font-bold">{badge.name}</h3><p className="break-all text-xs text-slate-500 dark:text-slate-400">{badge.code}</p></div>
+                <div className="min-w-0"><h3 className="break-words text-sm font-bold">{badge.name}</h3>{isTable ? <p className="break-all text-xs text-slate-500 dark:text-slate-400">{badge.code}</p> : owners}</div>{isTable ? null : status}
               </div>
+              {isTable ? <>
               <div className="min-w-0 text-xs text-slate-600 dark:text-slate-300" role={cell}><p>{badge.series?.name || '未分系列'}</p><p>{isLimitedBadge(badge) ? '限定勋章' : '普通勋章'} · {BADGE_GRANT_TYPE_LABELS[badge.grantType]}</p></div>
               <p role={cell} aria-label={`获得方式：${condition}`} title={condition} className="line-clamp-2 min-w-0 break-words text-xs leading-5 text-slate-600 dark:text-slate-300">{condition}</p>
-              <div role={cell}><button type="button" onClick={() => void loadOwners(badge)} className="rounded px-1 py-1 text-sm font-semibold tabular-nums text-blue-700 hover:underline dark:text-blue-300" aria-label={`查看 ${badge.name} 的获得记录，${badge.ownerCount} 人`}>{badge.ownerCount.toLocaleString('zh-CN')} 人</button></div>
-              <div role={cell} className="flex flex-wrap items-center gap-2 text-xs"><span className={`badge-workspace-status ${badge.isEnabled ? 'is-active' : ''}`}>{badge.isEnabled ? '启用' : '停用'}</span><span className="text-slate-500 dark:text-slate-400">顺序 {badge.sortOrder}</span></div>
-              <div className="relative flex flex-wrap items-center gap-1.5" role={cell}>
-                <button type="button" onClick={() => { if (section === 'history') { void loadOwners(badge); return }; enterEditor(toDraft(badge)) }} className="admin-badge-list-button">{section === 'history' ? '查看记录' : '编辑'}</button>
-                <button type="button" aria-expanded={moreId === badge.id} aria-label={`${badge.name}的更多操作`} onClick={() => setMoreId((id) => id === badge.id ? null : badge.id)} className="admin-badge-list-button">更多</button>
-                {moreId === badge.id ? <div className="badge-workspace-more" onKeyDown={(event) => { if (event.key === 'Escape') setMoreId(null) }}>
-                  <button type="button" disabled={busy} onClick={() => { setMoreId(null); void toggleBadge(badge) }}>{badge.isEnabled ? '停用' : '启用'}</button>
-                  {badge.grantType === 'AUTO' && badge.rule ? <><button type="button" disabled={busy} onClick={() => { setMoreId(null); void previewBadgeRule(badge) }}>预览达标</button><button type="button" disabled={busy || !badge.rule.isEnabled || backfill.disabled} title={backfill.reason} onClick={() => { setMoreId(null); void backfillBadge(badge) }}>{backfill.label}</button></> : null}
-                  {isRevokePreviewBadge(badge) ? <button type="button" disabled={busy} onClick={() => { setMoreId(null); openRevokePreview(badge) }}>收回预览</button> : null}
-                  <button type="button" onClick={() => { setMoreId(null); setGrantBadgeTarget(badge); setGrantUsers([]); setGrantUserId(''); setGrantReason(''); setGrantConfirmed(false); setGrantUserStatus(null) }}>{badge.availableFrom || badge.availableUntil ? '手动补发' : '发放'}</button>
-                  <button type="button" onClick={() => { setMoreId(null); void loadOwners(badge) }}>获得用户</button>
-                  <button type="button" className="text-red-700 dark:text-red-300" onClick={() => { setMoreId(null); void deleteBadge(badge) }}>删除</button>
-                </div> : null}
+              <div role={cell}>{owners}</div>
+              <div role={cell} className="flex flex-wrap items-center gap-2 text-xs">{status}<span className="text-slate-500 dark:text-slate-400">顺序 {badge.sortOrder}</span></div>
+              </> : null}
+              <div className="badge-compact-actions" role={cell}>
+                <button type="button" disabled={busy} onClick={() => { if (section === 'history') { void loadOwners(badge); return }; enterEditor(toDraft(badge)) }} className="admin-badge-list-button">{section === 'history' ? '查看记录' : '编辑'}</button>
+                  <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { void toggleBadge(badge) }}>{badge.isEnabled ? '停用' : '启用'}</button>
+                  {badge.grantType === 'AUTO' && badge.rule ? <><button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { void previewBadgeRule(badge) }}>预览达标</button><button type="button" className="admin-badge-list-button" disabled={busy || !badge.rule.isEnabled || backfill.disabled} title={backfill.reason} onClick={() => { void backfillBadge(badge) }}>{backfill.label}</button></> : null}
+                  {isRevokePreviewBadge(badge) ? <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { openRevokePreview(badge) }}>收回预览</button> : null}
+                  <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { setGrantBadgeTarget(badge); setGrantUsers([]); setGrantUserId(''); setGrantReason(''); setGrantConfirmed(false); setGrantUserStatus(null) }}>{badge.availableFrom || badge.availableUntil ? '手动补发' : '发放'}</button>
+                  <button type="button" className="admin-badge-list-button" onClick={() => { void loadOwners(badge) }}>获得用户</button>
+                  <button type="button" className="admin-badge-list-button danger" disabled={busy} onClick={() => { void deleteBadge(badge) }}>删除</button>
               </div>
             </article>
           })}
         </div> : <div className="badge-workspace-panel p-9 text-center text-sm text-slate-500 dark:text-slate-400"><p>没有符合条件的勋章。</p><button type="button" onClick={() => changeFilters(EMPTY_BADGE_FILTERS)} className="mt-2 text-blue-700 dark:text-blue-300">清除筛选</button></div>}
-        <nav className="flex items-center justify-end gap-2 px-1" aria-label="勋章分页">
-          <button type="button" disabled={page <= 1} onClick={() => { setMoreId(null); setPageNumber(page - 1) }} className="admin-badge-list-button">上一页</button>
-          <span className="text-sm tabular-nums">{page} / {pageCount}</span>
-          <button type="button" disabled={page >= pageCount} onClick={() => { setMoreId(null); setPageNumber(page + 1) }} className="admin-badge-list-button">下一页</button>
+        <nav className="badge-compact-pagination" aria-label="勋章分页">
+          <span className="text-sm tabular-nums">共 {visibleBadges.length} 枚{rows.length ? ` · 当前 ${first}–${last} 枚` : ''}</span>
+          <label className="flex items-center gap-2 text-sm">每页展示
+            <select value={pageSize} className="admin-badge-input" onChange={(event) => {
+              const size = parseBadgeWorkspacePageSize(event.target.value)
+              setPageSize(size)
+              setPageNumber(1)
+              try { localStorage.setItem(pageSizeKey, String(size)) } catch { /* Optional preference only. */ }
+            }}>
+              <option value={24}>24 枚</option><option value={60}>60 枚</option><option value={120}>120 枚</option><option value="all">全部</option>
+            </select>
+          </label>
+          {pageSize !== 'all' && pageCount > 1 ? <div className="badge-compact-actions">
+            <button type="button" disabled={page <= 1} onClick={() => setPageNumber(page - 1)} className="admin-badge-list-button">上一页</button>
+            {pageLinks.map((number, index) => <span key={number} className="flex items-center gap-1">
+              {index > 0 && number > pageLinks[index - 1] + 1 ? <span aria-hidden="true">…</span> : null}
+              <button type="button" aria-label={`第 ${number} 页`} aria-current={number === page ? 'page' : undefined} onClick={() => setPageNumber(number)} className="admin-badge-list-button">{number}</button>
+            </span>)}
+            <button type="button" disabled={page >= pageCount} onClick={() => setPageNumber(page + 1)} className="admin-badge-list-button">下一页</button>
+          </div> : null}
         </nav>
       </section> : null}
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { EMPTY_BADGE_FILTERS, filterBadgeWorkspace, isLimitedBadge, paginateBadgeWorkspace, type BadgeWorkspaceRow } from '../app/admin/badges/badge-workspace'
+import { EMPTY_BADGE_FILTERS, filterBadgeWorkspace, isLimitedBadge, paginateBadgeWorkspace, parseBadgeWorkspacePageSize, type BadgeWorkspaceRow } from '../app/admin/badges/badge-workspace'
 
 const base: BadgeWorkspaceRow = { id: 'one', name: 'Read', code: 'B074', slug: 'read', isEnabled: true, visibility: 'PUBLIC', rarity: 'COMMON', grantType: 'AUTO', seriesId: 'songs', availabilityStatus: 'PERMANENT', availableFrom: null, availableUntil: null, createdAt: '2026-12-05T16:00:00.000Z', ownerCount: 5, ownershipStats: { rate: 2 }, sortOrder: 0 }
 
@@ -20,6 +20,27 @@ test('limited availability and sorting use actual data and do not mutate input',
 })
 
 test('pagination clamps after filter or removal and handles an empty inventory', () => {
-  assert.deepEqual(paginateBadgeWorkspace([], 3), { page: 1, pageCount: 1, rows: [] })
-  assert.deepEqual(paginateBadgeWorkspace([1, 2, 3], 30, 2), { page: 2, pageCount: 2, rows: [3] })
+  assert.deepEqual(paginateBadgeWorkspace([], 3), { page: 1, pageCount: 1, rows: [], first: 0, last: 0 })
+  assert.deepEqual(paginateBadgeWorkspace(Array.from({ length: 25 }, (_, index) => index + 1), 30, 24), { page: 2, pageCount: 2, rows: [25], first: 25, last: 25 })
+})
+
+test('inventory defaults to sixty and each page size returns the full ordered result', () => {
+  const inventory = Array.from({ length: 138 }, (_, index) => index + 1)
+  const seventyEight = inventory.slice(0, 78)
+  const firstPage = paginateBadgeWorkspace(seventyEight, 1)
+  assert.equal(firstPage.rows.length, 60)
+  assert.equal(firstPage.pageCount, 2)
+  assert.equal(firstPage.last, 60)
+  assert.deepEqual(paginateBadgeWorkspace(seventyEight, 2).rows, seventyEight.slice(60))
+  for (const size of [24, 60, 120, 'all'] as const) {
+    const first = paginateBadgeWorkspace(inventory, 1, size)
+    const pages = Array.from({ length: first.pageCount }, (_, index) => paginateBadgeWorkspace(inventory, index + 1, size))
+    assert.deepEqual(pages.flatMap(({ rows }) => rows), inventory)
+    assert.equal(pages.at(-1)?.last, 138)
+    assert.equal(first.rows.length, size === 'all' ? 138 : size)
+  }
+  assert.equal(parseBadgeWorkspacePageSize('all'), 'all')
+  assert.equal(parseBadgeWorkspacePageSize('24'), 24)
+  assert.equal(parseBadgeWorkspacePageSize('120'), 120)
+  assert.equal(parseBadgeWorkspacePageSize('18'), 60)
 })
