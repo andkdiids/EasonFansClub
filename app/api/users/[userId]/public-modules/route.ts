@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { withForumBoardDisplayName } from '@/lib/boards'
 import { safeDb } from '@/lib/db-timeout'
-import { publicContentImageMarkers } from '@/lib/content-images'
+import { publicContentImageMarkers, splitContentImages } from '@/lib/content-images'
+import { hasEmbeddedTextCoverMedia } from '@/lib/text-post-artistic-cover'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { toPublicMediaUrl } from '@/lib/media-url'
@@ -21,6 +22,8 @@ import { loadProfilePostGroupViews } from '@/lib/profile-post-group-views'
 import { getProfileVisibility, isProfileModuleVisible, PUBLIC_PROFILE_MODULE_KEYS, type PublicProfileModuleKey } from '@/lib/user-privacy'
 import { resolveRequestAuth } from '@/lib/security'
 import { activeUserBadgeWhere } from '@/lib/badge-validity'
+
+import { resolveProfilePostScope, PROFILE_POST_PRIVATE_HEADERS } from '@/lib/profile-post-access'
 
 type RouteContext = { params: Promise<{ userId: string }> }
 
@@ -59,7 +62,7 @@ export async function GET(request: Request, context: RouteContext) {
   )
   if (!isProfileModuleVisible(visibility.settings, typedModuleKey, visibility.isSelf)) {
     const pagination = typedModuleKey === 'posts' || typedModuleKey === 'recent-messages' ? paginationFor(0, page) : undefined
-    return NextResponse.json({ items: [], ...(pagination ? { pagination } : {}), visibility: { visible: false } })
+    return NextResponse.json({ items: [], ...(pagination ? { pagination } : {}), visibility: { visible: false } }, { headers: PROFILE_POST_PRIVATE_HEADERS })
   }
   let recordPreferences
   try {
@@ -70,22 +73,26 @@ export async function GET(request: Request, context: RouteContext) {
   }
   if (!visibility.isSelf && recordPreferences.find((preference) => preference.key === typedModuleKey)?.visible === false) {
     const pagination = typedModuleKey === 'posts' || typedModuleKey === 'recent-messages' || typedModuleKey === 'salon' ? paginationFor(0, page) : undefined
-    return NextResponse.json({ items: [], ...(pagination ? { pagination } : {}), visibility: { visible: false } })
+    return NextResponse.json({ items: [], ...(pagination ? { pagination } : {}), visibility: { visible: false } }, { headers: PROFILE_POST_PRIVATE_HEADERS })
   }
 
   if (typedModuleKey === 'posts') {
     const canViewPendingPosts = Boolean(viewer && (viewer.id === target.id || await hasAdminPermission(viewer, 'post_manage')))
+    const scope = await resolveProfilePostScope(target.id, viewer?.id, visibility, now)
+    if (!scope.allowed) {
+      return NextResponse.json({ items: [], pagination: paginationFor(0, page), groups: [], profilePostWindow: scope.window }, { headers: PROFILE_POST_PRIVATE_HEADERS })
+    }
+    const postWhere = scope.where(buildProfilePostWhere(target.id, canViewPendingPosts, now))
+    if (!canViewPendingPosts) Object.assign(postWhere, { status: 'PUBLISHED' as const })
     const requestedGroupId = searchParams.get('groupId')
     const groups = await safeDb(
       'userModules.postGroups',
-      loadProfilePostGroupViews({ ownerId: target.id, canViewPendingPosts, isSelf: visibility.isSelf }),
+      loadProfilePostGroupViews({ ownerId: target.id, canViewPendingPosts, isSelf: visibility.isSelf, postWhere }),
       [],
     )
     if (requestedGroupId && requestedGroupId !== PROFILE_POST_GROUP_UNGROUPED && !groups.some((group) => group.id === requestedGroupId)) {
-      return NextResponse.json({ items: [], pagination: paginationFor(0, page), groups })
+      return NextResponse.json({ items: [], pagination: paginationFor(0, page), groups, profilePostWindow: scope.window, profilePostRevision: scope.revision }, { headers: PROFILE_POST_PRIVATE_HEADERS })
     }
-    const postWhere = buildProfilePostWhere(target.id, canViewPendingPosts)
-    if (!canViewPendingPosts) Object.assign(postWhere, { status: 'PUBLISHED' as const })
     // 默认列表只显示未归集帖子；归入合集的帖子必须进入对应合集查看。
     if (requestedGroupId && requestedGroupId !== PROFILE_POST_GROUP_UNGROUPED) {
       Object.assign(postWhere, { userPostGroupId: requestedGroupId })
@@ -106,6 +113,7 @@ export async function GET(request: Request, context: RouteContext) {
           title: true,
           content: true,
           richContent: true,
+          stickerId: true,
           moderationStatus: true,
           publicationStatus: true,
           scheduledPublishAt: true,
@@ -133,7 +141,7 @@ export async function GET(request: Request, context: RouteContext) {
       [],
     )
     return NextResponse.json({
-      items: posts.map(({ Board, profilePinnedAt, visibility, richContent, PostMedia, _count, ...post }) => {
+      items: posts.map(({ Board, profilePinnedAt, visibility, richContent, stickerId, PostMedia, _count, ...post }) => {
         const media = (PostMedia || []).map((row) => ({
           id: row.id,
           type: row.type,
@@ -150,12 +158,16 @@ export async function GET(request: Request, context: RouteContext) {
           // 作品网格用的封面字段：没有媒体时前端渲染文字封面。
           media,
           mediaCount: _count?.PostMedia ?? media.length,
+          isArtisticTextCover: (_count?.PostMedia ?? media.length) === 0 && !stickerId
+            && splitContentImages(post.content).images.length === 0 && !hasEmbeddedTextCoverMedia(post.content, richContent),
           hasLivePhoto: media.some((row) => row.type === 'LIVE_PHOTO'),
         }
       }),
       pagination,
       groups,
-    })
+      profilePostWindow: scope.window,
+      profilePostRevision: scope.revision,
+    }, { headers: PROFILE_POST_PRIVATE_HEADERS })
   }
 
   if (typedModuleKey === 'recent-messages') {

@@ -1,12 +1,15 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import './badge-workspace.css'
+import { EMPTY_BADGE_FILTERS, filterBadgeWorkspace, isLimitedBadge, paginateBadgeWorkspace, type BadgeWorkspaceFilters, type BadgeWorkspacePageSize, DEFAULT_BADGE_WORKSPACE_PAGE_SIZE, parseBadgeWorkspacePageSize } from './badge-workspace'
+import dynamic from 'next/dynamic'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BadgeEffectType, BadgeGrantType, BadgeNicknameEffect, BadgeRarity, BadgeValidityType, BadgeVisibility } from '@/lib/badge-types'
 import { BADGE_EFFECT_TYPE_LABELS, BADGE_GRANT_TYPE_LABELS, BADGE_NICKNAME_SHINE_FALLBACK, BADGE_RARITY_LABELS, BADGE_VALIDITY_TYPE_LABELS, BADGE_VISIBILITY_LABELS, getBadgeNicknameShineColor, isBadgeNicknameShineEnabled } from '@/lib/badge-types'
 import { BADGE_ADMIN_RULE_TYPES, BADGE_RULE_REGISTRY, BADGE_RULE_TYPE_DESCRIPTIONS, BADGE_RULE_TYPE_LABELS, BADGE_RETENTION_POLICY_LABELS, BADGE_RETENTION_POLICY_DESCRIPTIONS, generateBadgeAcquisitionDescription, getDefaultBadgeRetentionPolicy, getZodiacFromRuleConfig, parseBadgeRuleInput, supportsBadgeRetentionPolicy, type BadgeRetentionPolicyValue, type BadgeRuleOperatorValue, type SupportedBadgeRuleType } from '@/lib/badge-rules'
 import { getBadgeOwnershipRuleConfig, type BadgeOwnershipMatchMode } from '@/lib/badge-ownership-config'
 import { formatZodiacDateRange, formatZodiacLabel, ZODIAC_LABELS, ZODIAC_SIGNS, type ZodiacSign } from '@/lib/zodiac'
-import { BadgeImage, BadgeName, UserDisplayName } from '@/components/UserDisplayName'
+import { BadgeImage, UserDisplayName } from '@/components/UserDisplayName'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { BIRTHDAY_BADGE_SLUG } from '@/lib/birthday-constants'
 import { BADGE_REVOKE_REASON_LABELS, type BadgeRevokeReason } from '@/lib/badge-revocation'
@@ -39,6 +42,10 @@ export type AdminBadge = {
   nicknameGradientStart: string | null
   nicknameGradientEnd: string | null
   sortOrder: number
+  isActive?: boolean
+  Series?: AdminBadge['series']
+  historyCount?: number
+  _count?: { UserBadge: number }
   ownerCount: number
   ownershipStats: { ownerCount: number; totalUsers: number; rate: number; display: string } | null
   seriesId: string | null
@@ -257,22 +264,42 @@ function formatDateTimeInput(value: string | null) {
   return values.year ? `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}` : ''
 }
 
-export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge[] }) {
+function editableBadgeSnapshot(draft: BadgeDraft) {
+  return JSON.stringify(draft, (key, value: unknown) => key === 'targetLabel' || key === 'ownershipBadgeNames' ? undefined : value)
+}
+
+const MuseumMaterialPreview = dynamic(() => import('@/components/BadgeMuseumPreview').then((module) => module.BadgeMuseumPreview), { ssr: false })
+
+export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { initialBadges: AdminBadge[]; ruleTools?: React.ReactNode; adminKey: string }) {
   const [badges, setBadges] = useState(initialBadges)
   const [draft, setDraft] = useState<BadgeDraft | null>(null)
-  const [query, setQuery] = useState('')
-  const [filterVisibility, setFilterVisibility] = useState('')
-  const [filterEnabled, setFilterEnabled] = useState('')
-  const [filterRarity, setFilterRarity] = useState('')
-  const [filterGrantType, setFilterGrantType] = useState('')
-  const [filterSeries, setFilterSeries] = useState('')
-  const [filterAvailability, setFilterAvailability] = useState('')
-  const [filterOrder, setFilterOrder] = useState('sortOrder')
+  const [filters, setFilters] = useState<BadgeWorkspaceFilters>({ ...EMPTY_BADGE_FILTERS })
+  const [pageNumber, setPageNumber] = useState(1)
+  const [view, setView] = useState<'cards' | 'table'>('cards')
+  const [section, setSection] = useState<'inventory' | 'series' | 'rules' | 'history'>('inventory')
+  const [showFilters, setShowFilters] = useState(false)
+  const [pageSize, setPageSize] = useState<BadgeWorkspacePageSize>(DEFAULT_BADGE_WORKSPACE_PAGE_SIZE)
+  const listMutation = useRef(false)
+  const [selectedBadges, setSelectedBadges] = useState<string[]>([])
+  const [batchSeriesId, setBatchSeriesId] = useState('')
+  const [firstSort, setFirstSort] = useState('0')
+  const [seriesLoaded, setSeriesLoaded] = useState(false)
+  const changeFilters = (patch: Partial<BadgeWorkspaceFilters>) => {
+    setFilters((current) => ({ ...current, ...patch }))
+    setPageNumber(1)
+    setSelectedBadges([])
+  }
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [uploading, setUploading] = useState(false)
   const [ownersBadge, setOwnersBadge] = useState<AdminBadge | null>(null)
   const [owners, setOwners] = useState<Array<{ id: string; awardedAt: string; obtainedAt: string; expiresAt: string | null; expiredAt: string | null; revokedAt: string | null; revokeReason: BadgeRevokeReason | null; status: BadgeOwnerStatus; grantReason: string | null; user: { uid: number; displayName: string } }>>([])
+  const [ownerFilter, setOwnerFilter] = useState({ query: '', from: '', through: '' })
+  const [ownerApplied, setOwnerApplied] = useState({ query: '', from: '', through: '' })
+  const [ownerPage, setOwnerPage] = useState({ page: 1, pageSize: 20, total: 0 })
+  const [ownerError, setOwnerError] = useState('')
+  const [ownerLoading, setOwnerLoading] = useState(false)
+  const ownerRequest = useRef<AbortController | null>(null)
   const [grantBadgeTarget, setGrantBadgeTarget] = useState<AdminBadge | null>(null)
   const [grantQuery, setGrantQuery] = useState('')
   const [grantUsers, setGrantUsers] = useState<Array<{ id: string; uid: number; displayName: string }>>([])
@@ -300,22 +327,104 @@ export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge
   const [ownershipOptions, setOwnershipOptions] = useState<OwnershipBadgeOption[]>(initialBadges.map(({ id, name, code, iconUrl, rarity }) => ({ id, name, code, iconUrl, rarity })))
   const [ownershipLoading, setOwnershipLoading] = useState(false)
 
-  const visibleBadges = useMemo(() => badges.filter((badge) => {
-    const matchesQuery = !query.trim() || badge.name.toLowerCase().includes(query.trim().toLowerCase())
-    const matchesVisibility = !filterVisibility || badge.visibility === filterVisibility
-    const matchesEnabled = !filterEnabled || (filterEnabled === 'true' ? badge.isEnabled : !badge.isEnabled)
-    const matchesRarity = !filterRarity || badge.rarity === filterRarity
-    const matchesGrantType = !filterGrantType || badge.grantType === filterGrantType
-    const matchesSeries = !filterSeries || badge.seriesId === filterSeries
-    const matchesAvailability = !filterAvailability || badge.availabilityStatus === filterAvailability
-    return matchesQuery && matchesVisibility && matchesEnabled && matchesRarity && matchesGrantType && matchesSeries && matchesAvailability
-  }), [badges, filterAvailability, filterEnabled, filterGrantType, filterRarity, filterSeries, filterVisibility, query])
+  const overview = useMemo(() => ({
+    total: badges.length,
+    enabled: badges.filter((badge) => badge.isEnabled).length,
+    disabled: badges.filter((badge) => !badge.isEnabled).length,
+    limited: badges.filter(isLimitedBadge).length,
+    recordedOwners: badges.reduce((sum, badge) => sum + (badge.historyCount ?? 0), 0),
+  }), [badges])
+  const [draftSeed, setDraftSeed] = useState('')
+  const [previewSurface, setPreviewSurface] = useState<'checker' | 'light' | 'dark'>('checker')
+  const [showMaterial, setShowMaterial] = useState(false)
+  const sourceScroll = useRef(0)
+  const [workspaceRestored, setWorkspaceRestored] = useState(false)
+  const storageKey = `ecfc:admin:badges:v2:${adminKey}`
+  const pageSizeKey = `${storageKey}:page-size`
+
+  useEffect(() => {
+    try {
+      const preferredSize = parseBadgeWorkspacePageSize(localStorage.getItem(pageSizeKey))
+      setPageSize(preferredSize)
+      const encoded = sessionStorage.getItem(storageKey)
+      if (encoded) {
+        const saved = JSON.parse(encoded) as { filters?: Partial<BadgeWorkspaceFilters>; page?: number; view?: string; section?: string; showFilters?: boolean; scroll?: number; pageSize?: BadgeWorkspacePageSize }
+        const safe = { ...EMPTY_BADGE_FILTERS }
+        for (const key of Object.keys(safe) as Array<keyof BadgeWorkspaceFilters>) {
+          if (key === 'order') {
+            const order = saved.filters?.order
+            if (order === 'sortOrder' || order === 'ownerCount' || order === 'rate' || order === 'createdAt') safe.order = order
+          } else {
+            const value = saved.filters?.[key]
+            if (typeof value === 'string') safe[key] = value.slice(0, 160)
+          }
+        }
+        setFilters(safe)
+        if (saved.pageSize === preferredSize && saved.page && Number.isSafeInteger(saved.page) && saved.page > 0) setPageNumber(saved.page)
+        if (saved.view === 'cards' || saved.view === 'table') setView(saved.view)
+        if (saved.section === 'series' || saved.section === 'rules' || saved.section === 'history') setSection(saved.section)
+        setShowFilters(saved.showFilters === true)
+        if (typeof saved.scroll === 'number' && saved.scroll > 0) requestAnimationFrame(() => window.scrollTo({ top: saved.scroll, behavior: 'instant' }))
+      }
+    } catch { /* The workspace still works when session storage is unavailable. */ }
+    setWorkspaceRestored(true)
+  }, [pageSizeKey, storageKey])
+
+  useEffect(() => {
+    if (!workspaceRestored) return
+    const persist = () => {
+      try { sessionStorage.setItem(storageKey, JSON.stringify({ filters, page: pageNumber, pageSize, view, section, showFilters, scroll: draft ? sourceScroll.current : window.scrollY })) } catch { /* Optional preference only. */ }
+    }
+    persist()
+    window.addEventListener('pagehide', persist)
+    return () => window.removeEventListener('pagehide', persist)
+  }, [draft, filters, pageNumber, pageSize, section, showFilters, storageKey, view, workspaceRestored])
+  const draftDirty = draft !== null && editableBadgeSnapshot(draft) !== draftSeed
+
+  useEffect(() => {
+    if (!draftDirty) return
+    const confirmPageExit = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    const confirmLinkExit = (event: MouseEvent) => {
+      const currentLink = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null
+      if (!currentLink || currentLink.target === '_blank' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      const next = new URL(currentLink.href, window.location.href)
+      if (next.origin === window.location.origin && next.pathname === window.location.pathname && next.search === window.location.search) return
+      if (!window.confirm('尚有未保存的勋章修改。离开并放弃修改？')) { event.preventDefault(); event.stopPropagation() }
+    }
+    window.addEventListener('beforeunload', confirmPageExit)
+    document.addEventListener('click', confirmLinkExit, true)
+    return () => { window.removeEventListener('beforeunload', confirmPageExit); document.removeEventListener('click', confirmLinkExit, true) }
+  }, [draftDirty])
+
+  function enterEditor(next: BadgeDraft) {
+    sourceScroll.current = window.scrollY
+    setDraftSeed(editableBadgeSnapshot(next))
+    setDraft(next)
+    setPreviewSurface('checker')
+    setShowMaterial(false)
+    setFormSections({ basic: true, rules: true, display: false })
+    requestAnimationFrame(() => document.getElementById('badge-editor-heading')?.scrollIntoView({ block: 'start' }))
+  }
+
+  function leaveEditor(saved = false) {
+    if (!saved && (busy || uploading || draftDirty && !window.confirm('放弃未保存的勋章修改？'))) return
+    setDraft(null)
+    setShowMaterial(false)
+    requestAnimationFrame(() => window.scrollTo({ top: sourceScroll.current, behavior: 'instant' }))
+  }
+  const visibleBadges = useMemo(() => filterBadgeWorkspace(section === 'rules' ? badges.filter((badge) => badge.rule || badge.grantType === 'AUTO') : badges, filters), [badges, filters, section])
+  const { rows, page, pageCount, first, last } = useMemo(() => paginateBadgeWorkspace(visibleBadges, pageNumber, pageSize), [visibleBadges, pageNumber, pageSize])
+  const pageLinks = [...new Set([1, pageCount, page - 1, page, page + 1])].filter((number) => number > 0 && number <= pageCount).sort((a, b) => a - b)
+  function selectSection(next: typeof section) {
+    setSection(next)
+    setSelectedBadges([])
+  }
 
   useEffect(() => {
     void (async () => {
       const response = await fetch('/api/admin/badges/series', { cache: 'no-store' })
       const data = await response.json().catch(() => null) as { series?: AdminSeries[] } | null
-      if (response.ok && data?.series) setSeries(data.series)
+      if (response.ok && data?.series) { setSeries(data.series); setSeriesLoaded(true) }
     })()
   }, [])
 
@@ -377,28 +486,11 @@ export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge
     }
   }
 
-  async function reload(overrides: Partial<{ query: string; filterVisibility: string; filterEnabled: string; filterRarity: string; filterGrantType: string; filterSeries: string; filterAvailability: string; filterOrder: string }> = {}) {
-    const params = new URLSearchParams()
-    const nextQuery = overrides.query ?? query
-    const nextVisibility = overrides.filterVisibility ?? filterVisibility
-    const nextEnabled = overrides.filterEnabled ?? filterEnabled
-    const nextRarity = overrides.filterRarity ?? filterRarity
-    const nextGrantType = overrides.filterGrantType ?? filterGrantType
-    const nextSeries = overrides.filterSeries ?? filterSeries
-    const nextAvailability = overrides.filterAvailability ?? filterAvailability
-    const nextOrder = overrides.filterOrder ?? filterOrder
-    if (nextQuery.trim()) params.set('q', nextQuery.trim())
-    if (nextVisibility) params.set('visibility', nextVisibility)
-    if (nextEnabled) params.set('enabled', nextEnabled)
-    if (nextRarity) params.set('rarity', nextRarity)
-    if (nextGrantType) params.set('grantType', nextGrantType)
-    if (nextSeries) params.set('seriesId', nextSeries)
-    if (nextAvailability) params.set('availability', nextAvailability)
-    if (nextOrder) params.set('order', nextOrder)
-    const response = await fetch(`/api/admin/badges?${params}`, { cache: 'no-store' })
+  async function reload() {
+    const response = await fetch('/api/admin/badges', { cache: 'no-store' })
     const data = await response.json().catch(() => null) as { badges?: AdminBadge[]; message?: string } | null
     if (!response.ok || !data?.badges) throw new Error(data?.message || '勋章列表加载失败')
-    setBadges(data.badges)
+    setBadges(data.badges.map((badge) => ({ ...badge, series: badge.series ?? badge.Series ?? null, isEnabled: badge.isEnabled && badge.isActive !== false, historyCount: badge.historyCount ?? badge._count?.UserBadge ?? 0 })))
   }
 
   async function saveSeries(event: React.FormEvent) {
@@ -487,7 +579,7 @@ export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge
       })
       const data = await response.json().catch(() => null) as { badge?: AdminBadge; message?: string } | null
       if (!response.ok || !data?.badge) throw new Error(data?.message || '保存失败')
-      setDraft(null)
+      leaveEditor(true)
       notify(draft.id ? '勋章已更新' : '勋章已创建')
       await reload()
     } catch (saveError) {
@@ -632,32 +724,120 @@ export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge
     } catch (uploadError) { fail(uploadError instanceof Error ? uploadError.message : '图片上传失败') } finally { setUploading(false) }
   }
 
+  async function applyBadgeBatch(operation: 'enable' | 'disable' | 'series' | 'sort') {
+    if (busy) return
+    const selected = visibleBadges.filter((badge) => selectedBadges.includes(badge.id))
+    const position = Number(firstSort)
+    if (!selected.length) return
+    if (operation === 'sort' && (!firstSort.trim() || !Number.isSafeInteger(position) || position < 0 || position + selected.length > 2147483647)) return fail('请输入有效的起始整数顺序')
+    if (operation === 'series' && selected.some((badge) => badge.tierGroupCode || badge.rule?.ruleType === 'BADGE_SERIES_COMPLETE' || series.some((item) => item.completionRewardBadgeId === badge.id))) return fail('成长分级或系列完成奖励，请在单枚勋章的编辑页管理')
+    const action = operation === 'enable' ? '启用' : operation === 'disable' ? '停用' : operation === 'series' ? '调整系列' : '调整顺序'
+    const detail = operation === 'disable' ? '停用沿用现有行为，正在佩戴的用户会自动卸下，但已发放记录不会被收回。'
+      : operation === 'series' ? '按现有系列规则计算完成度；不修改勋章本身的获得条件。'
+        : operation === 'sort' ? `以当前列表次序写入顺序 ${position} 至 ${position + selected.length - 1}。` : '不会修改已有持有或获得规则。'
+    if (!window.confirm(`${action} ${selected.length} 枚勋章？\n${detail}\n${selected.slice(0, 5).map((item) => item.name).join('、')}${selected.length > 5 ? '…' : ''}`)) return
+    setBusy(true)
+    const failed: string[] = []
+    let succeeded = 0
+    try {
+      for (const [index, badge] of selected.entries()) {
+        const changes = operation === 'series' ? { seriesId: batchSeriesId || null } : operation === 'sort' ? { sortOrder: position + index } : { isEnabled: operation === 'enable' }
+        try {
+          const response = await fetch(`/api/admin/badges/${badge.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) })
+          const data = await response.json().catch(() => null) as { message?: string } | null
+          if (!response.ok) throw new Error(data?.message || '更新失败')
+          succeeded += 1
+        } catch (problem) { failed.push(`${badge.name}：${problem instanceof Error ? problem.message : '网络异常'}`) }
+      }
+      setSelectedBadges([])
+      if (failed.length) fail(`${action}成功 ${succeeded} 枚，失败 ${failed.length} 枚。${failed.slice(0, 5).join('；')}${failed.length > 5 ? '；其余失败项请刷新检查。' : ''}`)
+      else notify(`${succeeded} 枚勋章已${action}`)
+      await reload()
+    } catch (problem) {
+      fail(`已确认更新 ${succeeded} 枚，但没有刷新列表：${problem instanceof Error ? problem.message : '请求失败'}`)
+    } finally { setBusy(false) }
+  }
+
   async function toggleBadge(badge: AdminBadge) {
+    if (listMutation.current || busy) return
+    if (badge.isEnabled && !window.confirm(`停用「${badge.name}」？正在佩戴的用户会自动卸下，但已有勋章和历史记录不会收回。`)) return
+    listMutation.current = true
+    setBusy(true)
     try {
       const response = await fetch(`/api/admin/badges/${badge.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isEnabled: !badge.isEnabled }) })
-      const data = await response.json().catch(() => null) as { message?: string } | null
+      const data = await response.json().catch(() => null) as { message?: string; badge?: Pick<AdminBadge, 'id' | 'isEnabled' | 'isActive'> } | null
       if (!response.ok) throw new Error(data?.message || '状态更新失败')
+      if (data?.badge?.id === badge.id && typeof data.badge.isEnabled === 'boolean') {
+        const isEnabled = data.badge.isEnabled && data.badge.isActive !== false
+        setBadges((current) => current.map((entry) => entry.id === badge.id ? { ...entry, isEnabled } : entry))
+      } else await reload()
       notify(badge.isEnabled ? '勋章已停用，当前佩戴已自动取消' : '勋章已启用')
-      await reload()
-    } catch (toggleError) { fail(toggleError instanceof Error ? toggleError.message : '状态更新失败') }
+    } catch (toggleError) {
+      fail(toggleError instanceof Error ? toggleError.message : '状态更新失败')
+    } finally {
+      listMutation.current = false
+      setBusy(false)
+    }
   }
 
   async function deleteBadge(badge: AdminBadge) {
-    if (!window.confirm(`确认删除「${badge.name}」吗？已有用户获得时会被阻止删除。`)) return
-    const response = await fetch(`/api/admin/badges/${badge.id}`, { method: 'DELETE' })
-    const data = await response.json().catch(() => null) as { message?: string } | null
-    if (!response.ok) return fail(data?.message || '删除失败')
-    notify('勋章已删除')
-    await reload()
+    if (listMutation.current || busy || !window.confirm(`确认删除「${badge.name}」吗？已有用户获得时会被阻止删除。`)) return
+    listMutation.current = true
+    setBusy(true)
+    try {
+      const response = await fetch(`/api/admin/badges/${badge.id}`, { method: 'DELETE' })
+      const data = await response.json().catch(() => null) as { message?: string; ok?: boolean } | null
+      if (!response.ok || data?.ok !== true) throw new Error(data?.message || '删除失败')
+      setBadges((current) => current.filter((entry) => entry.id !== badge.id))
+      setSelectedBadges((current) => current.filter((id) => id !== badge.id))
+      notify('勋章已删除')
+    } catch (deleteError) {
+      fail(deleteError instanceof Error ? deleteError.message : '删除失败')
+    } finally {
+      listMutation.current = false
+      setBusy(false)
+    }
   }
 
-  async function loadOwners(badge: AdminBadge) {
-    setOwnersBadge(badge)
-    const response = await fetch(`/api/admin/badges/${badge.id}/owners`, { cache: 'no-store' })
-    const data = await response.json().catch(() => null) as { owners?: typeof owners; message?: string } | null
-    if (!response.ok || !data?.owners) return fail(data?.message || '获得用户加载失败')
-    setOwners(data.owners)
+  async function requestBadgeOwners(badge: AdminBadge, current: typeof ownerFilter, page: number) {
+    ownerRequest.current?.abort()
+    const controller = new AbortController()
+    ownerRequest.current = controller
+    setOwnerError('')
+    setOwnerLoading(true)
+    const params = new URLSearchParams({ page: String(page), q: current.query, from: current.from, through: current.through })
+    try {
+      const response = await fetch(`/api/admin/badges/${badge.id}/owners?${params}`, { cache: 'no-store', signal: controller.signal })
+      const data = await response.json().catch(() => null) as { owners?: typeof owners; page?: number; pageSize?: number; total?: number; message?: string } | null
+      if (!response.ok || !data?.owners || data.total === undefined || !data.pageSize || !data.page) throw new Error(data?.message || '获得记录加载失败')
+      if (controller.signal.aborted) return
+      setOwners(data.owners)
+      setOwnerPage({ page: data.page, pageSize: data.pageSize, total: data.total })
+      setOwnerApplied(current)
+    } catch (error) {
+      if (!controller.signal.aborted) setOwnerError(error instanceof Error ? error.message : '获得记录加载失败')
+    } finally {
+      if (!controller.signal.aborted) setOwnerLoading(false)
+    }
   }
+
+  function loadOwners(badge: AdminBadge) {
+    const next = { query: '', from: '', through: '' }
+    setOwnersBadge(badge)
+    setOwners([])
+    setOwnerPage({ page: 1, pageSize: 20, total: 0 })
+    setOwnerFilter(next)
+    setOwnerApplied(next)
+    return requestBadgeOwners(badge, next, 1)
+  }
+
+  function closeOwners() {
+    ownerRequest.current?.abort()
+    setOwnerLoading(false)
+    setOwnersBadge(null)
+  }
+
+  useEffect(() => () => ownerRequest.current?.abort(), [])
 
   async function searchGrantUsers() {
     if (!grantQuery.trim()) return setGrantUsers([])
@@ -732,34 +912,85 @@ export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge
     : []
 
   return (
-    <div className="space-y-5">
+    <div className="badge-workspace space-y-4" data-workspace-ready={workspaceRestored}>
       {message ? <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-700">{message}</p> : null}
       {error ? <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-black text-red-700">{error}</p> : null}
-      <section className="rounded-[24px] border border-violet-100 bg-violet-50/60 p-4 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-[0.16em] text-violet-700">Badge series</p><h2 className="mt-1 text-lg font-black text-brand-950">勋章系列</h2><p className="mt-1 text-xs font-bold text-slate-500">系列内部标识由系统自动生成；停用不会删除勋章或历史荣誉。</p></div><button type="button" onClick={() => setSeriesDraft({ name: '', description: '', sortOrder: 0, isEnabled: true, completionRewardBadgeId: null })} className="rounded-xl bg-brand-950 px-3 py-2 text-xs font-black text-white">新建系列</button></div>
-         {seriesDraft ? <form onSubmit={saveSeries} className="mt-4 grid gap-2 rounded-2xl border border-violet-100 bg-white p-3 sm:grid-cols-[1.2fr_1fr_100px_1.4fr_auto_auto] sm:items-end"><label className="text-[11px] font-black text-slate-500">系列名称<input required value={seriesDraft.name} onChange={(event) => setSeriesDraft({ ...seriesDraft, name: event.target.value })} className="admin-badge-input" /></label><label className="text-[11px] font-black text-slate-500">简介<input value={seriesDraft.description} onChange={(event) => setSeriesDraft({ ...seriesDraft, description: event.target.value })} className="admin-badge-input" /></label><label className="text-[11px] font-black text-slate-500">排序<input type="number" value={seriesDraft.sortOrder} onChange={(event) => setSeriesDraft({ ...seriesDraft, sortOrder: Number(event.target.value) })} className="admin-badge-input" /></label><label className="text-[11px] font-black text-slate-500">系列完成奖励<select value={seriesDraft.completionRewardBadgeId || ''} onChange={(event) => setSeriesDraft({ ...seriesDraft, completionRewardBadgeId: event.target.value || null })} className="admin-badge-input"><option value="">不设置奖励</option>{badges.filter((badge) => badge.isEnabled && badge.grantType === 'AUTO' && (badge.id === seriesDraft.completionRewardBadgeId || !seriesDraft.id || badge.seriesId !== seriesDraft.id || !badge.tierGroupCode)).map((badge) => <option key={badge.id} value={badge.id}>{badge.name}</option>)}</select><span className="mt-1 block text-[10px] font-bold text-slate-400">奖励必须是启用的自动勋章。</span></label><label className="flex items-center gap-2 pb-2 text-[11px] font-black text-brand-950"><input type="checkbox" checked={seriesDraft.isEnabled} onChange={(event) => setSeriesDraft({ ...seriesDraft, isEnabled: event.target.checked })} />启用</label><div className="flex gap-2"><button type="submit" disabled={busy} className="rounded-xl bg-brand-950 px-3 py-2 text-xs font-black text-white">保存</button><button type="button" onClick={() => setSeriesDraft(null)} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-black text-slate-600">取消</button></div></form> : null}
-        {series.length ? <div className="mt-3 flex flex-wrap gap-2">{series.map((item) => <div key={item.id} className="flex items-center gap-2 rounded-full border border-violet-100 bg-white px-3 py-2 text-xs font-black text-brand-950"><span>{item.name}</span><span className="text-slate-400">{item._count?.Badges ?? '—'} 枚</span><span className={item.isEnabled ? 'text-emerald-600' : 'text-slate-400'}>{item.isEnabled ? '启用' : '停用'}</span>{item.completionRewardBadgeId ? <span className="text-amber-700">有完成奖励</span> : null}<button type="button" onClick={() => setSeriesDraft({ id: item.id, name: item.name, description: item.description || '', sortOrder: item.sortOrder, isEnabled: item.isEnabled, completionRewardBadgeId: item.completionRewardBadgeId })} className="text-brand-700">编辑</button><button type="button" onClick={() => void deleteSeries(item)} className="text-red-600">删除</button></div>)}</div> : <p className="mt-3 text-xs font-bold text-slate-500">还没有系列；历史勋章可以继续保持未分类。</p>}
-      </section>
-      <section className="rounded-[24px] border border-sky-100 bg-white/85 p-4 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-48 flex-1 text-xs font-black text-slate-500">搜索勋章<input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void reload() }} placeholder="输入勋章名称" className="mt-1 min-h-10 w-full rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950" /></label>
-          <label className="text-xs font-black text-slate-500">状态<select value={filterEnabled} onChange={(event) => { const value = event.target.value; setFilterEnabled(value); void reload({ filterEnabled: value }) }} className="mt-1 min-h-10 rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950"><option value="">全部</option><option value="true">启用</option><option value="false">停用</option></select></label>
-          <label className="text-xs font-black text-slate-500">可见性<select value={filterVisibility} onChange={(event) => { const value = event.target.value; setFilterVisibility(value); void reload({ filterVisibility: value }) }} className="mt-1 min-h-10 rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950"><option value="">全部</option>{Object.entries(BADGE_VISIBILITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label className="text-xs font-black text-slate-500">稀有度<select value={filterRarity} onChange={(event) => { const value = event.target.value; setFilterRarity(value); void reload({ filterRarity: value }) }} className="mt-1 min-h-10 rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950"><option value="">全部稀有度</option>{Object.entries(BADGE_RARITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label className="text-xs font-black text-slate-500">发放类型<select value={filterGrantType} onChange={(event) => { const value = event.target.value; setFilterGrantType(value); void reload({ filterGrantType: value }) }} className="mt-1 min-h-10 rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950"><option value="">全部发放</option>{Object.entries(BADGE_GRANT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label className="text-xs font-black text-slate-500">系列<select value={filterSeries} onChange={(event) => { const value = event.target.value; setFilterSeries(value); void reload({ filterSeries: value }) }} className="mt-1 min-h-10 rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950"><option value="">全部系列</option>{series.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <label className="text-xs font-black text-slate-500">限定<select value={filterAvailability} onChange={(event) => { const value = event.target.value; setFilterAvailability(value); void reload({ filterAvailability: value }) }} className="mt-1 min-h-10 rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950"><option value="">全部状态</option><option value="PERMANENT">永久</option><option value="UPCOMING">即将开放</option><option value="AVAILABLE">可获得</option><option value="ENDED">已绝版</option></select></label>
-          <label className="text-xs font-black text-slate-500">排序<select value={filterOrder} onChange={(event) => { const value = event.target.value; setFilterOrder(value); void reload({ filterOrder: value }) }} className="mt-1 min-h-10 rounded-xl border border-sky-200 px-3 text-sm font-bold text-brand-950"><option value="sortOrder">展示顺序</option><option value="ownerCount">获得人数</option><option value="rate">获得率</option><option value="createdAt">创建时间</option></select></label>
-          <button type="button" onClick={() => { setFormSections({ basic: true, rules: true, display: false }); setDraft({ ...emptyDraft }) }} className="min-h-10 rounded-xl bg-brand-950 px-4 text-sm font-black text-white">新增勋章</button>
-        </div>
-      </section>
 
-      {draft ? <form onSubmit={saveDraft} className="rounded-[24px] border border-sky-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-black text-brand-950">{draft.id ? '编辑勋章' : '新增勋章'}</h2><button type="button" onClick={() => setDraft(null)} className="text-sm font-black text-slate-500">取消</button></div>
+      <div hidden={Boolean(draft)} className="space-y-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6" aria-label="勋章数据概览">
+        {([
+          ['勋章总数', overview.total, () => { selectSection('inventory'); setFilters({ ...EMPTY_BADGE_FILTERS }); setPageNumber(1) }],
+          ['已启用', overview.enabled, () => { selectSection('inventory'); changeFilters({ ...EMPTY_BADGE_FILTERS, enabled: 'true' }) }],
+          ['已停用', overview.disabled, () => { selectSection('inventory'); changeFilters({ ...EMPTY_BADGE_FILTERS, enabled: 'false' }) }],
+          ['限定勋章', overview.limited, () => { selectSection('inventory'); changeFilters({ ...EMPTY_BADGE_FILTERS, availability: 'LIMITED' }) }],
+          ['勋章系列', seriesLoaded ? series.length : null, () => selectSection('series')],
+          ['累计获得记录', overview.recordedOwners, () => selectSection('history')],
+        ] as const).map(([name, value, action]) => <button key={name} type="button" onClick={action} className="badge-workspace-metric"><span>{name}</span><strong>{value === null ? '—' : value.toLocaleString('zh-CN')}</strong></button>)}
+      </div>
+      <div className="badge-workspace-nav" aria-label="成就勋章管理分区">
+        {([['inventory', '全部勋章'], ['series', '勋章系列'], ['rules', '获得规则'], ['history', '发放记录']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={section === value} onClick={() => selectSection(value)}>{label}</button>)}
+        <button type="button" className="badge-workspace-primary sm:ml-auto" onClick={() => enterEditor({ ...emptyDraft })}>新建勋章</button>
+      </div>
+      {section === 'series' ? <section className="badge-workspace-panel p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="mt-1 text-lg font-bold">勋章系列</h2><p className="mt-1 text-xs font-bold text-slate-500">系列内部标识由系统自动生成；停用不会删除勋章或历史荣誉。</p></div><button type="button" onClick={() => setSeriesDraft({ name: '', description: '', sortOrder: 0, isEnabled: true, completionRewardBadgeId: null })} className="rounded-xl bg-brand-950 px-3 py-2 text-xs font-black text-white">新建系列</button></div>
+         {seriesDraft ? <form onSubmit={saveSeries} className="mt-4 grid gap-2 rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900 sm:grid-cols-[1.2fr_1fr_100px_1.4fr_auto_auto] sm:items-end"><label className="text-[11px] font-black text-slate-500">系列名称<input required value={seriesDraft.name} onChange={(event) => setSeriesDraft({ ...seriesDraft, name: event.target.value })} className="admin-badge-input" /></label><label className="text-[11px] font-black text-slate-500">简介<input value={seriesDraft.description} onChange={(event) => setSeriesDraft({ ...seriesDraft, description: event.target.value })} className="admin-badge-input" /></label><label className="text-[11px] font-black text-slate-500">排序<input type="number" value={seriesDraft.sortOrder} onChange={(event) => setSeriesDraft({ ...seriesDraft, sortOrder: Number(event.target.value) })} className="admin-badge-input" /></label><label className="text-[11px] font-black text-slate-500">系列完成奖励<select value={seriesDraft.completionRewardBadgeId || ''} onChange={(event) => setSeriesDraft({ ...seriesDraft, completionRewardBadgeId: event.target.value || null })} className="admin-badge-input"><option value="">不设置奖励</option>{badges.filter((badge) => badge.isEnabled && badge.grantType === 'AUTO' && (badge.id === seriesDraft.completionRewardBadgeId || !seriesDraft.id || badge.seriesId !== seriesDraft.id || !badge.tierGroupCode)).map((badge) => <option key={badge.id} value={badge.id}>{badge.name}</option>)}</select><span className="mt-1 block text-[10px] font-bold text-slate-400">奖励必须是启用的自动勋章。</span></label><label className="flex items-center gap-2 pb-2 text-[11px] font-black text-brand-950"><input type="checkbox" checked={seriesDraft.isEnabled} onChange={(event) => setSeriesDraft({ ...seriesDraft, isEnabled: event.target.checked })} />启用</label><div className="flex gap-2"><button type="submit" disabled={busy} className="rounded-xl bg-brand-950 px-3 py-2 text-xs font-black text-white">保存</button><button type="button" onClick={() => setSeriesDraft(null)} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-black text-slate-600">取消</button></div></form> : null}
+        {series.length ? <div className="mt-3 flex flex-wrap gap-2">{series.map((item) => <div key={item.id} className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900 text-xs font-black text-brand-950"><span>{item.name}</span><span className="text-slate-400">{item._count?.Badges ?? '—'} 枚</span><span className={item.isEnabled ? 'text-emerald-600' : 'text-slate-400'}>{item.isEnabled ? '启用' : '停用'}</span>{item.completionRewardBadgeId ? <span className="text-amber-700">有完成奖励</span> : null}<button type="button" onClick={() => setSeriesDraft({ id: item.id, name: item.name, description: item.description || '', sortOrder: item.sortOrder, isEnabled: item.isEnabled, completionRewardBadgeId: item.completionRewardBadgeId })} className="text-brand-700">编辑</button><button type="button" onClick={() => void deleteSeries(item)} className="text-red-600">删除</button></div>)}</div> : <p className="mt-3 text-xs font-bold text-slate-500">还没有系列；历史勋章可以继续保持未分类。</p>}
+      </section> : null}
+
+      {section !== 'series' ? <section className="badge-workspace-panel p-3 sm:p-4" aria-label="筛选勋章">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-0 grow text-xs font-semibold text-slate-600 dark:text-slate-300">搜索勋章<input aria-label="搜索勋章" disabled={!workspaceRestored} value={filters.query} onChange={(event) => changeFilters({ query: event.target.value })} placeholder="勋章名称或编号" className="admin-badge-input" /></label>
+          <button type="button" aria-expanded={showFilters} onClick={() => setShowFilters((current) => !current)} className="admin-badge-list-button">{showFilters ? '收起筛选' : '更多筛选'}</button>
+          <button type="button" onClick={() => changeFilters(EMPTY_BADGE_FILTERS)} className="admin-badge-list-button">重置</button>
+          <div className="badge-workspace-switch" aria-label="切换视图">
+            <button type="button" aria-pressed={view === 'cards'} onClick={() => setView('cards')}>卡片</button>
+            <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>表格</button>
+          </div>
+        </div>
+        <div className={`${showFilters ? 'grid' : 'hidden'} mt-3 gap-2.5 border-t border-slate-200 pt-3 sm:grid-cols-3 xl:grid-cols-5 dark:border-slate-700`}>
+          <label className="text-xs font-semibold">启用状态<select value={filters.enabled} onChange={(event) => changeFilters({ enabled: event.target.value })} className="admin-badge-input"><option value="">任何状态</option><option value="true">启用</option><option value="false">停用</option></select></label>
+          <label className="text-xs font-semibold">所属系列<select value={filters.seriesId} onChange={(event) => changeFilters({ seriesId: event.target.value })} className="admin-badge-input"><option value="">全部系列</option>{series.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label className="text-xs font-semibold">发放方式<select value={filters.grantType} onChange={(event) => changeFilters({ grantType: event.target.value })} className="admin-badge-input"><option value="">所有方式</option>{Object.entries(BADGE_GRANT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label className="text-xs font-semibold">勋章类型<select aria-label="勋章类型" value={filters.availability} onChange={(event) => changeFilters({ availability: event.target.value })} className="admin-badge-input"><option value="">全部类型</option><option value="PERMANENT">无活动期限</option><option value="LIMITED">限定</option><option value="UPCOMING">即将开放</option><option value="AVAILABLE">开放中</option><option value="ENDED">已结束</option></select></label>
+          <label className="text-xs font-semibold">排序<select value={filters.order} onChange={(event) => changeFilters({ order: event.target.value as BadgeWorkspaceFilters['order'] })} className="admin-badge-input"><option value="sortOrder">展示顺序</option><option value="ownerCount">获得人数</option><option value="rate">获得率</option><option value="createdAt">最近创建</option></select></label>
+          <label className="text-xs font-semibold">可见性<select value={filters.visibility} onChange={(event) => changeFilters({ visibility: event.target.value })} className="admin-badge-input"><option value="">全部</option>{Object.entries(BADGE_VISIBILITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label className="text-xs font-semibold">稀有度<select value={filters.rarity} onChange={(event) => changeFilters({ rarity: event.target.value })} className="admin-badge-input"><option value="">全部</option>{Object.entries(BADGE_RARITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label className="text-xs font-semibold">创建起日<input type="date" value={filters.createdFrom} onChange={(event) => changeFilters({ createdFrom: event.target.value })} className="admin-badge-input" /></label>
+          <label className="text-xs font-semibold">创建止日<input type="date" value={filters.createdThrough} onChange={(event) => changeFilters({ createdThrough: event.target.value })} className="admin-badge-input" /></label>
+          <fieldset className="grid grid-cols-2 gap-2"><legend className="text-xs font-semibold">获得人数</legend><input min="0" type="number" aria-label="最少获得人数" placeholder="最少" value={filters.minOwners} onChange={(event) => changeFilters({ minOwners: event.target.value })} className="admin-badge-input" /><input min="0" type="number" aria-label="最多获得人数" placeholder="最多" value={filters.maxOwners} onChange={(event) => changeFilters({ maxOwners: event.target.value })} className="admin-badge-input" /></fieldset>
+        </div>
+      </section> : null}
+
+      </div>
+      {draft ? <form onSubmit={saveDraft} className="badge-workspace-panel badge-editor relative">
+        <div className="badge-editor-actions">
+          <div className="min-w-0"><p className="text-xs text-slate-500 dark:text-slate-400">勋章设置</p><h2 id="badge-editor-heading" className="break-words text-lg font-bold">{draft.id ? '编辑勋章' : '新建勋章'}</h2></div>
+          <div className="flex items-center gap-2">
+            {draftDirty ? <span className="hidden text-xs text-slate-500 sm:inline dark:text-slate-400">未保存</span> : null}
+            <button type="button" className="admin-badge-list-button" disabled={busy || uploading} onClick={() => leaveEditor()}>返回列表</button>
+            <button type="submit" disabled={busy || uploading || Boolean(getAutoRuleError(draft))} className="badge-workspace-primary min-h-10 rounded-lg text-sm font-semibold">{busy ? '保存中…' : '保存勋章'}</button>
+          </div>
+        </div>
+        <div className="badge-editor-grid">
+          <aside className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">素材与实时预览</h3><div className="badge-workspace-switch" aria-label="预览背景">{([['checker', '透明'], ['light', '浅色'], ['dark', '深色']] as const).map(([value, label]) => <button type="button" key={value} aria-label={value === 'light' ? '浅色页面预览' : value === 'dark' ? '深色页面预览' : '透明背景预览'} aria-pressed={previewSurface === value} onClick={() => setPreviewSurface(value)}>{label}</button>)}</div></div>
+            <div className={`badge-editor-stage surface-${previewSurface}`}>{draft.imageUrl || draft.iconUrl ? <><img src={draft.imageUrl || draft.iconUrl || ''} alt={draft.name || '勋章原图'} className="h-36 w-full object-contain" /><div className="flex flex-wrap items-center justify-center gap-4 pt-4">{([{size:'inline', label:'行内'},{size:'wall', label:'勋章墙'},{size:'detail', label:'详情'}] as const).map(({size,label}) => <div key={size} className="flex flex-col items-center justify-end gap-2"><BadgeImage badge={{ name: draft.name || '勋章预览', imageUrl: draft.imageUrl || draft.iconUrl, effectType: draft.effectType }} size={size} /><span className="text-xs">{label}</span></div>)}</div></> : <span className="text-sm">上传素材后预览</span>}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="admin-badge-list-button cursor-pointer focus-within:outline focus-within:outline-2">
+                {draft.imageUrl || draft.iconUrl ? '更换 PNG / WebP' : '上传 PNG / WebP'}
+                <input type="file" disabled={uploading || busy} accept="image/png,image/webp,.png,.webp" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadBadgeImage(file); event.target.value = '' }} />
+              </label>
+              {draft.imageUrl || draft.iconUrl ? <button type="button" onClick={() => { setShowMaterial(false); setDraft({ ...draft, imageUrl: null, iconUrl: null }) }} className="admin-badge-list-button">移除素材</button> : null}
+              <span role="status" className="text-xs text-slate-500 dark:text-slate-400">{uploading ? '上传中…' : '支持透明素材，最大 2MB'}</span>
+            </div>
+            {draft.imageUrl || draft.iconUrl ? <div><button type="button" aria-expanded={showMaterial} className="admin-badge-list-button" onClick={() => setShowMaterial((value) => !value)}>{showMaterial ? '关闭展览馆材质预览' : '预览展览馆烫金材质'}</button>{showMaterial ? <div className="badge-editor-material mt-3"><MuseumMaterialPreview name={draft.name || '勋章预览'} imageUrl={draft.imageUrl || draft.iconUrl || ''} /></div> : null}</div> : null}
+            {nicknamePreviewBadge ? <div className="badge-workspace-panel p-3"><p className="mb-2 text-xs font-semibold">佩戴时的昵称效果</p><div className={`badge-editor-nickname surface-${previewSurface}`}><UserDisplayName name="E院院友" badges={[nicknamePreviewBadge]} showBadgeIcon={false} /></div></div> : null}
+          </aside>
+          <div className="min-w-0">
+              <div className="badge-workspace-panel mb-3 p-3 text-sm" aria-label="获得方式摘要"><strong className="text-xs">获得方式摘要</strong><p className="mt-1 break-words leading-5">{draft.acquisitionDescription || defaultAcquisitionDescription(draft) || '未设置自动获得规则。'}</p></div>
         <details open={formSections.basic} onToggle={(event) => { const open = event.currentTarget.open; setFormSections((current) => current.basic === open ? current : { ...current, basic: open }) }} className="mt-4 rounded-2xl border border-sky-100 bg-sky-50/60 p-3"><summary className="cursor-pointer list-none text-sm font-black text-brand-950">基础信息与收藏设置</summary><p className="mt-1 text-[11px] font-bold text-slate-500">系列、成长等级、限定时间和获取说明决定这枚勋章如何被收藏与展示。</p>
         <div className="mt-3 grid gap-3 md:grid-cols-2">
           <label className="text-xs font-black text-slate-500">勋章名称<input required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} className="admin-badge-input" /></label>
-          <div className="text-xs font-black text-slate-500 md:col-span-2"><span>勋章图片</span><div className="mt-2 flex flex-wrap items-center gap-3">{draft.imageUrl || draft.iconUrl ? <img src={draft.imageUrl || draft.iconUrl || ''} alt="勋章图片预览" className="h-24 w-24 object-contain" /> : <div className="grid h-24 w-24 place-items-center rounded-xl border border-dashed border-sky-200 text-2xl">🏅</div>}<div><label className="inline-flex cursor-pointer rounded-xl bg-brand-950 px-4 py-2 text-xs font-black text-white">{draft.imageUrl || draft.iconUrl ? '更换图片' : '+ 上传 PNG / WebP'}<input type="file" accept="image/png,image/webp,.png,.webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadBadgeImage(file) }} className="sr-only" /></label>{draft.imageUrl || draft.iconUrl ? <button type="button" onClick={() => setDraft({ ...draft, imageUrl: null, iconUrl: null })} className="ml-2 rounded-xl bg-slate-100 px-3 py-2 text-xs font-black text-slate-600">删除</button> : null}<p className="mt-2 text-[11px] font-bold text-slate-400">{uploading ? '上传中…' : '支持透明 PNG / WebP，最大 2MB，不会转换成 JPEG'}</p></div></div></div>
            <label className="text-xs font-black text-slate-500">排序<input type="number" value={draft.sortOrder} onChange={(event) => setDraft({ ...draft, sortOrder: Number(event.target.value) })} className="admin-badge-input" /></label>
            <div className="rounded-xl border border-amber-100 bg-amber-50/70 p-3 md:col-span-2">
              <label className="text-xs font-black text-slate-500">有效期<select value={draft.validityType} onChange={(event) => { const validityType = event.target.value as BadgeValidityType; setDraft({ ...draft, validityType, validityDays: validityType === 'DAYS' ? draft.validityDays || 1 : null }) }} className="admin-badge-input"><option value="PERMANENT">{BADGE_VALIDITY_TYPE_LABELS.PERMANENT}</option><option value="DAYS">{BADGE_VALIDITY_TYPE_LABELS.DAYS}</option></select></label>
@@ -823,42 +1054,80 @@ export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge
           <label className="flex items-center gap-2 text-sm font-black text-brand-950"><input type="checkbox" checked={draft.countsTowardSeriesCompletion} onChange={(event) => setDraft({ ...draft, countsTowardSeriesCompletion: event.target.checked })} />计入系列完成度</label>
           <label className="flex items-center gap-2 text-sm font-black text-brand-950 md:col-span-2"><input type="checkbox" checked={draft.announceOnGrant} onChange={(event) => setDraft({ ...draft, announceOnGrant: event.target.checked })} />获得时发布好友动态 <span className="text-xs font-bold text-slate-400">SECRET 不会自动广播</span></label>
         </div></details>
-        <section className="mt-4 rounded-2xl border border-amber-100 bg-amber-50/60 p-4"><p className="text-xs font-black text-amber-800">勋章预览</p><div className="mt-3 flex items-center gap-4">{draft.imageUrl || draft.iconUrl ? <BadgeImage badge={{ name: draft.name || '勋章预览', imageUrl: draft.imageUrl || draft.iconUrl, effectType: draft.effectType }} size="detail" /> : <div className="grid h-20 w-20 place-items-center text-3xl">🏅</div>}<div><h3 className="font-black text-brand-950"><BadgeName badge={{ name: draft.name || '勋章名称', effectType: draft.effectType }} /></h3><p className="mt-1 whitespace-pre-line text-xs font-bold text-slate-600">{draft.resolvedAcquisitionDescription || draft.acquisitionDescription || '暂无自动获取规则'}</p><p className="mt-1 text-[11px] font-black text-amber-700">{BADGE_EFFECT_TYPE_LABELS[draft.effectType]}</p><p className="mt-1 text-[11px] font-black text-amber-700">有效期：{draft.validityType === 'DAYS' && draft.validityDays ? `获得后 ${draft.validityDays} 天有效` : BADGE_VALIDITY_TYPE_LABELS.PERMANENT}</p>{draft.tierEnabled ? <p className="mt-1 text-[11px] font-black text-violet-700">{series.find((item) => item.id === draft.seriesId)?.name || '请选择系列'} · {draft.tierLevel || 1}级</p> : null}</div></div><div className="mt-4 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border border-slate-200 bg-white p-3 text-slate-950"><p className="text-[11px] font-black text-slate-500">浅色页面预览</p><p className="mt-2 text-lg font-black"><UserDisplayName name="Jeremy" badge={nicknamePreviewBadge} badgeInteraction="static" showBadgeIcon={false} compact /></p></div><div className="rounded-xl border border-slate-700 bg-slate-900 p-3 text-white"><p className="text-[11px] font-black text-slate-300">深色页面预览</p><p className="mt-2 text-lg font-black"><UserDisplayName name="Jeremy" badge={nicknamePreviewBadge} badgeInteraction="static" showBadgeIcon={false} compact /></p></div></div><p className="mt-3 text-[11px] font-bold text-slate-500">昵称闪光颜色仅在局部闪光带经过时显示，基础文字始终继承页面原本颜色。</p></section>
-        <button type="submit" disabled={busy || uploading || Boolean(getAutoRuleError(draft))} className="mt-5 min-h-11 rounded-xl bg-brand-950 px-5 text-sm font-black text-white disabled:opacity-50">{busy ? '保存中…' : '保存勋章'}</button>
+        </div></div>
       </form> : null}
-      <section className="overflow-hidden rounded-[24px] border border-sky-100 bg-white/85 shadow-sm">
-        <div className="divide-y divide-sky-100">
-          {visibleBadges.map((badge) => <article key={badge.id} className="flex flex-wrap items-center gap-4 px-4 py-4 sm:px-5">
-            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-xl bg-sky-50">
-              {badge.iconUrl ? <BadgeImage badge={{ name: badge.name, imageUrl: badge.iconUrl, effectType: badge.effectType }} size="wall" /> : <span className="text-2xl">🏅</span>}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-black text-brand-950"><BadgeName badge={badge} /></h2>
-                <span className={`rounded-full px-2 py-1 text-[10px] font-black ${badge.isEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{badge.isEnabled ? '启用' : '停用'}</span>
+
+      {!draft && section === 'rules' ? ruleTools : null}
+      {!draft && section !== 'series' ? <section aria-label={section === 'history' ? '发放记录勋章列表' : '勋章列表'} className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1"><h2 className="text-base font-bold">{section === 'rules' ? '自动获得规则' : section === 'history' ? '按勋章查看发放记录' : '勋章列表'}</h2><span className="text-sm text-slate-500 dark:text-slate-400">{visibleBadges.length} 枚</span></div>
+
+        {view === 'table' && section === 'inventory' ? <div className="badge-workspace-panel flex flex-wrap items-end gap-2 p-3" aria-label="批量管理">
+          <label className="flex min-h-9 items-center gap-2 text-xs"><input type="checkbox" checked={rows.length > 0 && rows.every((badge) => selectedBadges.includes(badge.id))} disabled={busy || !rows.length} onChange={(event) => { const checked = event.target.checked; setSelectedBadges((previous) => checked ? [...new Set([...previous, ...rows.map((badge) => badge.id)])] : previous.filter((id) => !rows.some((badge) => badge.id === id))) }} />本页全选</label>
+          <span className="px-1 pb-2 text-xs tabular-nums">已选 {selectedBadges.length} 枚</span>
+          <button type="button" disabled={busy || !selectedBadges.length} onClick={() => void applyBadgeBatch('enable')} className="admin-badge-list-button">批量启用</button>
+          <button type="button" disabled={busy || !selectedBadges.length} onClick={() => void applyBadgeBatch('disable')} className="admin-badge-list-button">批量停用</button>
+          <label className="text-xs">目标系列<select disabled={busy} value={batchSeriesId} onChange={(event) => setBatchSeriesId(event.target.value)} className="admin-badge-input"><option value="">无系列</option>{series.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <button type="button" disabled={busy || !selectedBadges.length} onClick={() => void applyBadgeBatch('series')} className="admin-badge-list-button">调整系列</button>
+          <label className="text-xs">起始顺序<input disabled={busy} className="admin-badge-input w-24" type="number" step="1" min="0" value={firstSort} onChange={(event) => setFirstSort(event.target.value)} /></label>
+          <button type="button" disabled={busy || !selectedBadges.length} onClick={() => void applyBadgeBatch('sort')} className="admin-badge-list-button">应用排序</button>
+        </div> : null}
+        <div className="badge-compact-grid-wrap">
+        {rows.length ? <div className={view === 'cards' ? 'badge-compact-grid' : 'badge-workspace-panel divide-y divide-slate-200 dark:divide-slate-700'} role={view === 'table' ? 'table' : undefined}>
+          {view === 'table' ? <div role="row" className="badge-workspace-table-row badge-workspace-table-head"><span role="columnheader">勋章 / 编号</span><span role="columnheader">系列 / 类型 / 发放</span><span role="columnheader">获得条件</span><span role="columnheader">获得人数</span><span role="columnheader">状态 / 顺序</span><span role="columnheader">操作</span></div> : null}
+          {rows.map((badge) => {
+            const backfill = getBackfillUiState(badge)
+            const condition = badge.resolvedAcquisitionDescription || badge.acquisitionDescription || (badge.rule ? formatRuleSummary(badge.rule) : '未设置获得说明')
+            const isTable = view === 'table'
+            const cell = isTable ? 'cell' : undefined
+            const status = <span className={`badge-workspace-status ${badge.isEnabled ? 'is-active' : ''}`}>{badge.isEnabled ? '启用' : '停用'}</span>
+            const owners = <button type="button" onClick={() => void loadOwners(badge)} className="badge-owner-count rounded py-1 text-xs font-semibold tabular-nums text-blue-700 hover:underline dark:text-blue-300" aria-label={`查看 ${badge.name} 的获得记录，${badge.ownerCount} 人`}>获得 {badge.ownerCount.toLocaleString('zh-CN')} 人</button>
+            return <article key={badge.id} role={isTable ? 'row' : undefined} className={isTable ? 'badge-workspace-table-row' : 'badge-workspace-panel badge-compact-card'}>
+              <div className="flex min-w-0 items-center gap-3" role={cell}>
+                {isTable && section === 'inventory' ? <input type="checkbox" disabled={busy} aria-label={`选择 ${badge.name}`} checked={selectedBadges.includes(badge.id)} onChange={(event) => { const checked = event.target.checked; setSelectedBadges((previous) => checked ? [...previous, badge.id] : previous.filter((id) => id !== badge.id)) }} /> : null}
+                <div className="badge-workspace-art">{badge.iconUrl ? <img src={badge.iconUrl} alt="" loading="lazy" decoding="async" className="h-12 w-12 object-contain" /> : <span aria-hidden="true">—</span>}</div>
+                <div className="min-w-0"><h3 className="break-words text-sm font-bold">{badge.name}</h3>{isTable ? <p className="break-all text-xs text-slate-500 dark:text-slate-400">{badge.code}</p> : owners}</div>{isTable ? null : status}
               </div>
-              <p className="mt-1 line-clamp-2 text-xs font-bold text-slate-500">{badge.description || '暂无简介'}</p>
-              {badge.tierGroupCode ? <p className="mt-1 text-xs font-bold text-amber-700">成长等级：{badge.series?.name || '旧版成长系列'} · {badge.tierLevel}级</p> : null}
-              {badge.rule ? <p className="mt-1 text-xs font-bold text-violet-700">自动规则：{formatRuleSummary(badge.rule)}{badge.rule.isEnabled ? '' : ' · 已停用'}{badge.acquisitionDescriptionCustomized ? ' · 自定义文案' : ''}</p> : badge.grantType === 'AUTO' ? <p className="mt-1 text-xs font-bold text-amber-700">旧业务自动：由生日/演唱会等现有事件服务管理</p> : null}
-              <p className="mt-1 whitespace-pre-line text-xs font-bold text-emerald-700">当前获取方式：{badge.resolvedAcquisitionDescription || badge.acquisitionDescription || '暂无自动获取规则'}</p>
-              <p className="mt-1 text-xs font-bold text-amber-700">有效期：{badge.validityType === 'DAYS' && badge.validityDays ? `获得后 ${badge.validityDays} 天有效` : BADGE_VALIDITY_TYPE_LABELS.PERMANENT}</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => setDraft(toDraft(badge))} className="admin-badge-list-button">编辑</button>
-              <button type="button" onClick={() => void toggleBadge(badge)} className="admin-badge-list-button">{badge.isEnabled ? '停用' : '启用'}</button>
-              {badge.grantType === 'AUTO' && badge.rule ? <>
-                <button type="button" disabled={busy} onClick={() => void previewBadgeRule(badge)} className="admin-badge-list-button disabled:opacity-50">预览达标</button>
-                <button type="button" disabled={busy || !badge.rule.isEnabled || getBackfillUiState(badge).disabled} onClick={() => void backfillBadge(badge)} title={getBackfillUiState(badge).reason} className="admin-badge-list-button disabled:opacity-50">{getBackfillUiState(badge).label}</button>
+              {isTable ? <>
+              <div className="min-w-0 text-xs text-slate-600 dark:text-slate-300" role={cell}><p>{badge.series?.name || '未分系列'}</p><p>{isLimitedBadge(badge) ? '限定勋章' : '普通勋章'} · {BADGE_GRANT_TYPE_LABELS[badge.grantType]}</p></div>
+              <p role={cell} aria-label={`获得方式：${condition}`} title={condition} className="line-clamp-2 min-w-0 break-words text-xs leading-5 text-slate-600 dark:text-slate-300">{condition}</p>
+              <div role={cell}>{owners}</div>
+              <div role={cell} className="flex flex-wrap items-center gap-2 text-xs">{status}<span className="text-slate-500 dark:text-slate-400">顺序 {badge.sortOrder}</span></div>
               </> : null}
-              {isRevokePreviewBadge(badge) ? <button type="button" disabled={busy} onClick={() => openRevokePreview(badge)} className="admin-badge-list-button disabled:opacity-50">收回预览</button> : null}
-              <button type="button" onClick={() => { setGrantBadgeTarget(badge); setGrantUsers([]); setGrantUserId(''); setGrantReason(''); setGrantConfirmed(false); setGrantUserStatus(null) }} className="admin-badge-list-button">{badge.availableFrom || badge.availableUntil ? '手动补发' : '发放'}</button>
-              <button type="button" onClick={() => void loadOwners(badge)} className="admin-badge-list-button">获得用户</button>
-              <button type="button" onClick={() => void deleteBadge(badge)} className="admin-badge-list-button danger">删除</button>
-            </div>
-          </article>)}
+              <div className="badge-compact-actions" role={cell}>
+                <button type="button" disabled={busy} onClick={() => { if (section === 'history') { void loadOwners(badge); return }; enterEditor(toDraft(badge)) }} className="admin-badge-list-button">{section === 'history' ? '查看记录' : '编辑'}</button>
+                  <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { void toggleBadge(badge) }}>{badge.isEnabled ? '停用' : '启用'}</button>
+                  {badge.grantType === 'AUTO' && badge.rule ? <><button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { void previewBadgeRule(badge) }}>预览达标</button><button type="button" className="admin-badge-list-button" disabled={busy || !badge.rule.isEnabled || backfill.disabled} title={backfill.reason} onClick={() => { void backfillBadge(badge) }}>{backfill.label}</button></> : null}
+                  {isRevokePreviewBadge(badge) ? <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { openRevokePreview(badge) }}>收回预览</button> : null}
+                  <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { setGrantBadgeTarget(badge); setGrantUsers([]); setGrantUserId(''); setGrantReason(''); setGrantConfirmed(false); setGrantUserStatus(null) }}>{badge.availableFrom || badge.availableUntil ? '手动补发' : '发放'}</button>
+                  <button type="button" className="admin-badge-list-button" onClick={() => { void loadOwners(badge) }}>获得用户</button>
+                  <button type="button" className="admin-badge-list-button danger" disabled={busy} onClick={() => { void deleteBadge(badge) }}>删除</button>
+              </div>
+            </article>
+          })}
+        </div> : <div className="badge-workspace-panel p-9 text-center text-sm text-slate-500 dark:text-slate-400"><p>没有符合条件的勋章。</p><button type="button" onClick={() => changeFilters(EMPTY_BADGE_FILTERS)} className="mt-2 text-blue-700 dark:text-blue-300">清除筛选</button></div>}
         </div>
-        {!visibleBadges.length ? <p className="p-8 text-center text-sm font-bold text-slate-500">没有符合条件的勋章。</p> : null}
-      </section>
+        <nav className="badge-compact-pagination" aria-label="勋章分页">
+          <span className="text-sm tabular-nums">共 {visibleBadges.length} 枚{rows.length ? ` · 当前 ${first}–${last} 枚` : ''}</span>
+          <label className="badge-page-size flex items-center gap-2 text-sm">每页
+            <select value={pageSize} className="admin-badge-input" onChange={(event) => {
+              const size = parseBadgeWorkspacePageSize(event.target.value)
+              setPageSize(size)
+              setPageNumber(1)
+              try { localStorage.setItem(pageSizeKey, String(size)) } catch { /* Optional preference only. */ }
+            }}>
+              <option value={50}>50 枚</option><option value={60}>60 枚</option><option value={120}>120 枚</option><option value="all">全部</option>
+            </select>
+          </label>
+          {pageSize !== 'all' && pageCount > 1 ? <div className="badge-compact-actions">
+            <button type="button" disabled={page <= 1} onClick={() => setPageNumber(page - 1)} className="admin-badge-list-button">上一页</button>
+            {pageLinks.map((number, index) => <span key={number} className="flex items-center gap-1">
+              {index > 0 && number > pageLinks[index - 1] + 1 ? <span aria-hidden="true">…</span> : null}
+              <button type="button" aria-label={`第 ${number} 页`} aria-current={number === page ? 'page' : undefined} onClick={() => setPageNumber(number)} className="admin-badge-list-button">{number}</button>
+            </span>)}
+            <button type="button" disabled={page >= pageCount} onClick={() => setPageNumber(page + 1)} className="admin-badge-list-button">下一页</button>
+          </div> : null}
+        </nav>
+      </section> : null}
 
       {preview ? <div className="badge-detail-backdrop" role="presentation" onMouseDown={() => setPreview(null)}><section className="badge-admin-dialog max-w-md" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}><button type="button" onClick={() => setPreview(null)} className="float-right text-2xl text-slate-500" aria-label="关闭">×</button><h2 className="text-xl font-black text-brand-950">「{preview.name}」达标预览</h2><p className="mt-2 text-xs font-bold leading-5 text-slate-500">只读计算，不会授予勋章。规则修改也不会撤销已经获得的历史荣誉。</p>{preview.rule ? <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-black leading-5 text-amber-900">规则：{formatRuleSummary(preview.rule, preview.rule.ruleType === 'BIRTHDAY_ZODIAC' ? 'ADMIN_BACKFILL' : 'AUTO')}。</p> : null}{preview.rule?.ruleType === 'BIRTHDAY_ZODIAC' ? <p className="mt-2 rounded-xl bg-violet-50 p-3 text-xs font-bold leading-5 text-violet-800">自动发放预览要求：生日属于指定星座，且当前处于该星座周期；已合法获得的永久勋章按保留策略处理。</p> : null}{previewData ? <div className="mt-4 grid grid-cols-3 gap-2 text-center"><div className="rounded-xl bg-violet-50 p-3"><strong className="block text-xl font-black text-violet-800">{previewData.eligibleCount}</strong><span className="text-[11px] font-bold text-slate-500">符合条件</span></div><div className="rounded-xl bg-emerald-50 p-3"><strong className="block text-xl font-black text-emerald-800">{previewData.ownedCount}</strong><span className="text-[11px] font-bold text-slate-500">已获得</span></div><div className="rounded-xl bg-amber-50 p-3"><strong className="block text-xl font-black text-amber-800">{previewData.pendingCount}</strong><span className="text-[11px] font-bold text-slate-500">待补发</span></div></div> : <p className="mt-5 text-sm font-bold text-slate-500">正在聚合统计…</p>}{previewData ? <><p className="mt-3 text-center text-xs font-black text-slate-500">当前状态：{previewData.availability === 'PERMANENT' ? '永久可获得' : previewData.availability === 'AVAILABLE' ? '限定开放中' : previewData.availability === 'UPCOMING' ? '尚未开放' : '已绝版'}</p>{previewData.historical?.message ? <p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-bold leading-5 text-amber-800">{previewData.historical.message}；如需补发，请使用“手动补发”并填写原因。</p> : previewData.historical?.mode === 'HISTORICAL_WINDOW' ? <p className="mt-2 rounded-xl bg-violet-50 p-3 text-xs font-bold leading-5 text-violet-800">本次预览按限定期历史数据计算：{previewData.historical.basis}。</p> : null}</> : null}{previewData && preview.rule?.ruleType === 'BIRTHDAY_ZODIAC' ? <div className="mt-4 space-y-2"><p className="text-xs font-black text-slate-600">候选状态：可补发 {previewData.regrantableCount || 0} 人；正常撤回/未知原因跳过 {previewData.blockedByRevokeCount || 0} 人</p>{previewData.pendingUsers?.length ? <div className="max-h-48 space-y-1 overflow-auto rounded-xl border border-violet-100 bg-violet-50/50 p-2">{previewData.pendingUsers.map((candidate) => <div key={candidate.userId} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1.5 text-xs"><span className="min-w-0 truncate font-black text-brand-950">{candidate.displayName} · UID {candidate.uid}<span className="ml-1 font-bold text-slate-500">{candidate.birthday || '生日未设置'} · {candidate.zodiac ? (ZODIAC_LABELS[candidate.zodiac] || candidate.zodiac) : '星座未知'}</span></span><span className={`shrink-0 font-black ${candidate.status === 'INCIDENT_REGRANT' ? 'text-rose-700' : 'text-emerald-700'}`}>{candidate.status === 'INCIDENT_REGRANT' ? `事故撤回 · ${BADGE_REVOKE_REASON_LABELS.INCIDENT_INVALID_ZODIAC_PERIOD_GRANT}` : '可补发'}</span></div>)}</div> : <p className="rounded-xl bg-slate-50 p-3 text-xs font-bold text-slate-500">当前没有可补发候选。</p>}</div> : null}</section></div> : null}
       {revokePreview ? (
@@ -894,7 +1163,27 @@ export function BadgeAdminManager({ initialBadges }: { initialBadges: AdminBadge
           </section>
         </div>
       ) : null}
-      {ownersBadge ? <div className="badge-detail-backdrop" role="presentation" onMouseDown={() => setOwnersBadge(null)}><section className="badge-admin-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}><button type="button" onClick={() => setOwnersBadge(null)} className="float-right text-2xl text-slate-500" aria-label="关闭">×</button><h2 className="text-xl font-black text-brand-950">{ownersBadge.name} · 获得记录</h2><p className="mt-1 text-xs font-bold text-slate-500">共 {owners.length} 条历史记录</p><div className="mt-4 max-h-80 space-y-2 overflow-auto">{owners.map((owner) => <div key={owner.id} className="flex items-center justify-between gap-3 rounded-xl bg-sky-50 px-3 py-2 text-sm"><span className="font-black text-brand-950">{owner.user.displayName} <small className="text-slate-500">UID {owner.user.uid}</small></span><span className="flex items-center gap-2 text-right text-[11px] font-bold text-slate-500"><span><strong className={owner.status === 'ACTIVE' ? 'text-emerald-700' : owner.status === 'GRAYED' ? 'text-amber-700' : owner.status === 'EXPIRED' ? 'text-slate-600' : 'text-rose-700'}>{owner.status === 'ACTIVE' ? '有效' : owner.status === 'GRAYED' ? '暂时失效' : owner.status === 'EXPIRED' ? '已过期' : '已收回'}</strong><br />获得：{formatDateTime(owner.awardedAt)}{owner.expiresAt ? <><br />有效至：{formatDateTime(owner.expiresAt)}</> : null}{owner.revokeReason ? <><br />原因：{BADGE_REVOKE_REASON_LABELS[owner.revokeReason]}</> : null}{owner.grantReason ? <><br />{owner.grantReason}</> : null}</span>{owner.status === 'ACTIVE' || owner.status === 'GRAYED' ? <button type="button" onClick={() => void revokeOwner(owner)} disabled={busy} className="admin-badge-list-button danger">收回</button> : null}</span></div>)}</div></section></div> : null}
+
+      {ownersBadge ? <div className="badge-detail-backdrop" role="presentation" onMouseDown={closeOwners}>
+        <section className="badge-admin-dialog badge-workspace-panel badge-history-dialog" role="dialog" aria-modal="true" aria-labelledby="badge-history-title" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') closeOwners() }}>
+          <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 id="badge-history-title" className="break-words text-lg font-bold">{ownersBadge.name} · 发放记录</h2><p className="text-xs text-slate-500 dark:text-slate-400">保留有效、已过期及已收回记录；日期按北京时间。</p></div><button type="button" onClick={closeOwners} className="admin-badge-list-button">关闭</button></div>
+          <form className="mt-4 grid gap-2 sm:grid-cols-[1.4fr_1fr_1fr_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); void requestBadgeOwners(ownersBadge, ownerFilter, 1) }}>
+            <label className="text-xs">昵称 / UID<input autoFocus value={ownerFilter.query} onChange={(event) => setOwnerFilter({ ...ownerFilter, query: event.target.value })} className="admin-badge-input" /></label>
+            <label className="text-xs">获得起日<input type="date" value={ownerFilter.from} onChange={(event) => setOwnerFilter({ ...ownerFilter, from: event.target.value })} className="admin-badge-input" /></label>
+            <label className="text-xs">获得止日<input type="date" value={ownerFilter.through} onChange={(event) => setOwnerFilter({ ...ownerFilter, through: event.target.value })} className="admin-badge-input" /></label>
+            <button type="submit" disabled={ownerLoading} className="admin-badge-list-button">查找</button>
+          </form>
+          {ownerError ? <p className="mt-3 text-sm text-red-700 dark:text-red-300" role="alert">{ownerError} <button type="button" className="underline" onClick={() => void requestBadgeOwners(ownersBadge, ownerFilter, 1)}>重试</button></p> : null}
+          <div className="mt-3 max-h-[42dvh] divide-y divide-slate-200 overflow-auto dark:divide-slate-700" aria-live="polite" aria-busy={ownerLoading}>
+            {ownerLoading ? <div className="space-y-2 py-3"><p className="text-sm">正在读取记录…</p><div className="h-10 rounded bg-slate-100 dark:bg-slate-800" /><div className="h-10 rounded bg-slate-100 dark:bg-slate-800" /></div>
+              : owners.length ? owners.map((owner) => <div key={owner.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 py-3 text-sm">
+                <div className="min-w-0 break-words"><strong>{owner.user.displayName}</strong><p className="text-xs text-slate-500 dark:text-slate-400">UID {owner.user.uid} · 获得：{formatDateTime(owner.obtainedAt)}</p>{owner.expiresAt ? <p className="text-xs">有效至：{formatDateTime(owner.expiresAt)}</p> : null}{owner.revokeReason ? <p className="text-xs">{BADGE_REVOKE_REASON_LABELS[owner.revokeReason]}</p> : null}{owner.grantReason ? <p className="text-xs">{owner.grantReason}</p> : null}</div>
+                <div className="flex items-center gap-2 text-xs"><span className={`badge-workspace-status ${owner.status === 'ACTIVE' ? 'is-active' : ''}`}>{owner.status === 'ACTIVE' ? '有效' : owner.status === 'GRAYED' ? '暂时失效' : owner.status === 'EXPIRED' ? '已过期' : '已收回'}</span>{owner.status === 'ACTIVE' || owner.status === 'GRAYED' ? <button type="button" disabled={busy} onClick={() => void revokeOwner(owner)} className="admin-badge-list-button danger">收回</button> : null}</div>
+              </div>) : !ownerError ? <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">没有符合条件的发放记录。</p> : null}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><span className="text-sm">共 {ownerPage.total.toLocaleString('zh-CN')} 条记录</span><nav className="flex items-center gap-2" aria-label="发放记录分页"><button type="button" disabled={ownerLoading || ownerPage.page <= 1} className="admin-badge-list-button" onClick={() => void requestBadgeOwners(ownersBadge, ownerApplied, ownerPage.page - 1)}>上一页</button><span className="text-sm tabular-nums">{ownerPage.page} / {Math.max(1, Math.ceil(ownerPage.total / ownerPage.pageSize))}</span><button type="button" disabled={ownerLoading || ownerPage.page * ownerPage.pageSize >= ownerPage.total} className="admin-badge-list-button" onClick={() => void requestBadgeOwners(ownersBadge, ownerApplied, ownerPage.page + 1)}>下一页</button></nav></div>
+        </section>
+      </div> : null}
       {grantBadgeTarget ? <div className="badge-detail-backdrop" role="presentation" onMouseDown={() => setGrantBadgeTarget(null)}><section className="badge-admin-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}><button type="button" onClick={() => setGrantBadgeTarget(null)} className="float-right text-2xl text-slate-500" aria-label="关闭">×</button><h2 className="text-xl font-black text-brand-950">{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '手动补发' : '发放'}「{grantBadgeTarget.name}」</h2><p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">有效期：{grantBadgeTarget.validityType === 'DAYS' && grantBadgeTarget.validityDays ? `获得后 ${grantBadgeTarget.validityDays} 天有效` : BADGE_VALIDITY_TYPE_LABELS.PERMANENT}</p>{grantBadgeTarget.availabilityStatus === 'UPCOMING' ? <p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-bold leading-5 text-amber-800">该勋章限定期尚未开始；本次仅是管理员人工发放，不代表历史资格补发。</p> : null}<div className="mt-4 flex gap-2"><input value={grantQuery} onChange={(event) => setGrantQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void searchGrantUsers() } }} placeholder="昵称 / UID / 登录账号" className="admin-badge-input" /><button type="button" onClick={() => void searchGrantUsers()} className="admin-badge-list-button">搜索</button></div><div className="mt-2 space-y-1">{grantUsers.map((user) => <button type="button" key={user.id} onClick={() => void selectGrantUser(user)} className={`block w-full rounded-xl px-3 py-2 text-left text-sm font-black ${grantUserId === user.id ? 'bg-brand-950 text-white' : 'bg-sky-50 text-brand-950'}`}>{user.displayName} · UID {user.uid}</button>)}</div>{grantUserStatus ? <div className="mt-3 rounded-xl border border-sky-100 bg-sky-50 p-3 text-xs font-bold text-slate-600"><p className="font-black text-brand-950">{grantUserStatus.user.displayName} · E院ID {grantUserStatus.user.uid}</p><p className="mt-1">{grantUserStatus.ownership.owned ? '当前已拥有，可追加管理员授予来源' : '尚未获得'}</p>{grantUserStatus.badge ? <p className="mt-1 text-amber-800">{grantUserStatus.badge.validityLabel}{grantUserStatus.badge.previewExpiresAt ? `；预计失效：${formatDateTime(grantUserStatus.badge.previewExpiresAt)}` : ''}</p> : null}{grantUserStatus.rule && grantUserStatus.rule.threshold !== null && (grantUserStatus.historicalMetric !== null || grantUserStatus.currentMetric !== null) ? <p className="mt-1">{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '限定期历史进度' : '当前规则进度'}：{grantUserStatus.historicalMetric ?? grantUserStatus.currentMetric} / {grantUserStatus.rule.threshold}</p> : null}{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? <p className="mt-1 text-amber-800">{grantUserStatus.rule?.historicalSupported ? `历史依据：${grantUserStatus.rule.historicalBasis}` : '系统无法可靠证明限定期历史达标时间，请以人工核实为准。'}</p> : null}</div> : null}<textarea value={grantReason} onChange={(event) => setGrantReason(event.target.value)} placeholder={grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '限定勋章补发原因（必填）' : '发放原因（可选）'} className="admin-badge-input mt-3 min-h-20" />{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? <label className="mt-3 flex items-start gap-2 text-xs font-bold text-slate-600"><input type="checkbox" checked={grantConfirmed} onChange={(event) => setGrantConfirmed(event.target.checked)} className="mt-0.5" />我已核实该用户在限定时间内符合条件</label> : null}<button type="button" onClick={() => void grantSelected()} disabled={busy || !grantUserId || !grantUserStatus || Boolean((grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil) && (!grantReason.trim() || !grantConfirmed))} className="mt-3 min-h-10 rounded-xl bg-brand-950 px-4 py-2 text-sm font-black text-white disabled:opacity-50">{busy ? '处理中…' : grantUserStatus?.ownership.owned ? '追加管理员来源' : grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '确认手动补发' : '确认发放'}</button></section></div> : null}
     </div>
   )

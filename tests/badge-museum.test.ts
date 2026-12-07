@@ -105,8 +105,9 @@ test('museum service filters SECRET and redacts unearned HIDDEN before the clien
 test('museum URL state validates series and does not keep SECRET detail in the public view', () => {
   const hall = read('components/BadgeExhibitionHall.tsx')
   assert.match(hall, /gallery\.series\.some\(\(entry\) => entry\.series\.id === requestedSeries\)/)
-  assert.match(hall, /requestedBadge\?\.visibility !== 'SECRET'/)
-  assert.match(hall, /current\?\.visibility === 'SECRET' \? null : current/)
+  assert.match(hall, /item\.visibility !== 'SECRET' \|\| \(gallery\.isAuthenticated && view === 'obtained' && item\.status === 'OBTAINED'\)/)
+  assert.match(hall, /next === 'all' && selected\?\.visibility === 'SECRET'\) \{\s*setSelectedId\(null\)\s*params\.delete\('badge'\)/)
+  assert.match(hall, /setSelectedId\(previewOnly \? null : params\.get\('badge'\)\)/)
 })
 
 test('museum and mini showcase are connected to the requested routes and profile surface', () => {

@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -107,7 +108,8 @@ test('9 — both settled states render the verdict inside the paper', () => {
 test('10 — the revealed sender shows avatar and links to the profile', () => {
   assert.match(overlay, /const avatar = publicImageUrl\(sender\?\.avatarUrl\)/)
   assert.match(verdict, /href=\{`\/user\/\$\{formatUid\(sender\.uid\)\}`\}/)
-  assert.match(verdict, /<img src=\{avatar\} alt="" width=\{34\} height=\{34\} \/>/)
+  assert.match(verdict, /<SafeAvatar src=\{avatar\} name=\{sender\.nickname\} uid=\{sender\.uid\} className=\{styles\.personAvatar\} \/>/)
+  assert.match(readFileSync(join(process.cwd(), 'components/shun-master/anonymous-letter.module.css'), 'utf8'), /\.personAvatar\{width:34px;height:34px\}/)
   assert.match(verdict, /<span>\{sender\.nickname\}<\/span>/)
 })
 

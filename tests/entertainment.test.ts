@@ -201,7 +201,7 @@ test('北京时间跨日生成新的 dateKey，历史奖励数字按原值动态
   assert.match(service, /dateKey,\s*points: requestedPoints/)
   const canvas = source('lib/prescription-canvas.ts')
   assert.match(canvas, /data\.points/)
-  assert.match(detail, /<PrescriptionArtwork data=\{status\.draw\}/)
+  assert.match(detail, /<MusicPrescriptionPrinter data=\{themeReady \? status\?\.draw/)
   assert.doesNotMatch(detail, /今日获得|累计获取|\+\{status\.draw\.points\} 挂号费|\+1 挂号费/)
 })
 

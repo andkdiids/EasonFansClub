@@ -17,6 +17,7 @@ export type RedemptionNotificationContentInput = {
   newBadgeNames?: readonly string[]
   alreadyOwnedBadgeNames?: readonly string[]
   pointsAmount?: number
+  avatarFrame?: { name: string; alreadyOwned: boolean }
 }
 
 /** 只描述实际发放的奖品；已拥有勋章单独说明，不写成“新获得”。 */
@@ -31,6 +32,7 @@ export function buildRedemptionNotificationContent(input: RedemptionNotification
     for (const name of badges) lines.push(`勋章「${name}」`)
     if (points > 0) lines.push(`${points} 挂号费`)
   }
+  if (input.avatarFrame) lines.push((input.avatarFrame.alreadyOwned ? '你已拥有头像框「' : '已发放头像框「') + input.avatarFrame.name + '」')
   if (alreadyOwned.length) {
     lines.push(`你已拥有${alreadyOwned.map((name) => `勋章「${name}」`).join('、')}，本次未重复发放。`)
   }
@@ -47,6 +49,7 @@ export async function notifyRedemptionSuccess(
     newBadgeNames: readonly string[]
     alreadyOwnedBadgeNames: readonly string[]
     pointsAmount: number
+    avatarFrame?: { name: string; alreadyOwned: boolean }
   },
 ) {
   const { title, content } = buildRedemptionNotificationContent({
@@ -54,6 +57,7 @@ export async function notifyRedemptionSuccess(
     newBadgeNames: input.newBadgeNames,
     alreadyOwnedBadgeNames: input.alreadyOwnedBadgeNames,
     pointsAmount: input.pointsAmount,
+    avatarFrame: input.avatarFrame,
   })
   const key = redemptionNotificationKey(input.recordId)
   const existing = await tx.notification.findUnique({

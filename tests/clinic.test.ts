@@ -97,7 +97,8 @@ test('clinic aspirin interactions keep database count authoritative under duplic
   assert.match(service, /RECORD_NOT_FOUND', '[^']+', 404/)
   assert.match(home, /aspirinPendingId === record\.id/)
   assert.match(card, /disabled=\{isAspirinPending\}/)
-  assert.match(detail, /recordAspirinPending/)
+  assert.match(detail, /reserveAction\(key\)/)
+  assert.match(detail, /disabled=\{pending\.size > 0\}/)
 })
 
 test('clinic consultation input preserves business validation and safe diagnostics', () => {

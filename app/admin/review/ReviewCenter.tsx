@@ -26,6 +26,7 @@ type ReviewResponse = {
   counts?: ReviewCount
   targetFound?: boolean
   targetStatus?: ReviewStatus
+  targetSourceId?: string
   message?: string
 }
 
@@ -122,9 +123,10 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
       // first page, keep requesting normal pages until the target is present;
       // every fetched page remains in the queue so the target never becomes a
       // one-card view.
-      if (nextTargetId.trim() && data.targetFound && data.targetStatus === nextStatus && !loadedItems.some((item) => item.sourceId === nextTargetId.trim())) {
+      const resolvedTargetId = data.targetSourceId || nextTargetId.trim()
+      if (nextTargetId.trim() && data.targetFound && data.targetStatus === nextStatus && !loadedItems.some((item) => item.sourceId === resolvedTargetId)) {
         let nextPage = 2
-        while (loadedHasMore && !loadedItems.some((item) => item.sourceId === nextTargetId.trim())) {
+        while (loadedHasMore && !loadedItems.some((item) => item.sourceId === resolvedTargetId)) {
           const pageData = await fetchReviewPage(nextType, nextStatus, nextKeyword, nextPage)
           if (requestId !== loadRequestRef.current) return
           loadedItems = [...loadedItems, ...(Array.isArray(pageData.items) ? pageData.items : [])]
@@ -134,6 +136,10 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
       }
 
       setItems(loadedItems)
+      if (resolvedTargetId !== nextTargetId.trim()) {
+        focusTargetIdRef.current = resolvedTargetId
+        setFocusTargetId(resolvedTargetId)
+      }
       setHasMore(loadedHasMore)
       setTypes(Array.isArray(data?.types) ? data.types : [])
       setCounts(data?.counts || { total: 0, pending: 0, approved: 0, rejected: 0 })
@@ -236,6 +242,7 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
         body: JSON.stringify({
           sourceType: item.sourceType,
           sourceId: item.sourceId,
+          ...(item.frameReview ? { frameReview: true } : {}),
           decision,
           rejectReason: reason,
           ...(boardChanged && selectedPostBoardId ? { boardId: selectedPostBoardId } : {}),
@@ -243,7 +250,6 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
       })
       const data = await response.json().catch(() => null) as { message?: string; code?: string } | null
       if (!response.ok) {
-        setError(data?.message || '审核操作失败，请刷新后重试')
         // A 409 is a committed state change by another administrator. Reload
         // immediately so the card shows the final server state, never an
         // optimistic APPROVED value.
@@ -253,10 +259,11 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
         } else {
           await load()
         }
+        setError(data?.message || '审核操作失败，请刷新后重试')
         return
       }
       resolveSuccessfulReview(item, decision)
-      setMessage(decision === 'APPROVE' ? '已通过，已从当前审核列表移除。' : '已拒绝，已从当前审核列表移除。')
+      setMessage(decision === 'APPROVE' ? (item.frameReview ? '头像框审核完成，商品状态已更新。' : '已通过，已从当前审核列表移除。') : '已拒绝，已从当前审核列表移除。')
     } catch {
       setError('网络错误，请刷新后重试')
     } finally {
@@ -362,8 +369,29 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
       {!loading && !items.length ? <div className="border border-dashed border-sky-200 bg-white/80 p-10 text-center text-sm font-bold text-slate-500">当前筛选下暂无审核事项。</div> : null}
     </section>
 
-    {rejectTarget ? <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setRejectTarget(null) }}><section role="dialog" aria-modal="true" aria-labelledby="review-reject-title" className="w-full max-w-lg border border-red-100 bg-white p-5 shadow-2xl sm:p-7"><h2 id="review-reject-title" className="text-xl font-black text-brand-950">拒绝「{rejectTarget.title}」</h2><p className="mt-2 text-sm font-bold text-slate-500">拒绝原因会保存到对应业务模块，并展示给作者。</p><textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} maxLength={2000} rows={5} className="mt-4 w-full border border-slate-200 p-3 text-sm font-bold outline-none focus:border-red-400" placeholder="请输入拒绝原因" /><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setRejectTarget(null)} className="min-h-10 bg-slate-100 px-4 text-sm font-black text-slate-600">取消</button><button type="button" disabled={!rejectReason.trim() || busy} onClick={() => { const target = rejectTarget; setRejectTarget(null); void decide(target, 'REJECT', rejectReason.trim()) }} className="min-h-10 bg-red-700 px-4 text-sm font-black text-white disabled:opacity-50">确认拒绝</button></div></section></div> : null}
+    {rejectTarget ? <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setRejectTarget(null) }}><section role="dialog" aria-modal="true" aria-labelledby="review-reject-title" className="w-full max-w-lg border border-red-100 bg-white p-5 shadow-2xl sm:p-7"><h2 id="review-reject-title" className="text-xl font-black text-brand-950">拒绝「{rejectTarget.title}」</h2><p className="mt-2 text-sm font-bold text-slate-500">拒绝原因会保存到对应业务模块，并展示给作者。</p><textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} maxLength={rejectTarget.frameReview ? 1000 : 2000} rows={5} className="mt-4 w-full border border-slate-200 p-3 text-sm font-bold outline-none focus:border-red-400" placeholder="请输入拒绝原因" /><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setRejectTarget(null)} className="min-h-10 bg-slate-100 px-4 text-sm font-black text-slate-600">取消</button><button type="button" disabled={!rejectReason.trim() || busy} onClick={() => { const target = rejectTarget; setRejectTarget(null); void decide(target, 'REJECT', rejectReason.trim()) }} className="min-h-10 bg-red-700 px-4 text-sm font-black text-white disabled:opacity-50">确认拒绝</button></div></section></div> : null}
   </main>
+}
+
+function FrameReviewImage({ src, alt }: Readonly<{ src: string; alt: string }>) {
+  const [failed, setFailed] = useState(false)
+  return <div className="space-y-1">
+    <div className="flex size-24 items-center justify-center border border-sky-100 bg-slate-100">
+      {failed ? <span role="status" className="p-1 text-center text-xs text-red-800">素材加载失败</span> : (
+        // Private, same-origin preview. The browser must send the reviewer session.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={alt} loading="lazy" className="size-full object-contain" onError={() => setFailed(true)} />
+      )}
+    </div>
+    <a href={src} target="_blank" rel="noopener noreferrer" aria-label={alt + '：查看原图'} className="text-xs font-bold text-brand-700 underline">查看原图</a>
+  </div>
+}
+
+function FrameReviewImages({ media }: Readonly<{ media: NonNullable<ReviewItem['media']> }>) {
+  return <div className="flex flex-wrap gap-2 lg:flex-col" aria-label="头像框投稿素材">
+    {media.length ? media.map(({ id, src, alt }) => <FrameReviewImage key={id} src={src} alt={alt} />)
+      : <p role="status" className="text-xs font-bold text-red-800">投稿没有可用的预览素材</p>}
+  </div>
 }
 
 function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApprove, onReject, onDelete }: Readonly<{
@@ -386,7 +414,7 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
   const boardSelection = selectedBoardId || item.postDetails?.boardId || ''
   const boardChanged = Boolean(item.postDetails && boardSelection !== item.postDetails.boardId)
   return <article data-review-source={item.sourceType} data-review-target={item.sourceId} className={`grid gap-4 border border-sky-100 bg-white/95 p-4 shadow-sm sm:p-5 ${showMediaColumn ? 'lg:grid-cols-[96px_minmax(0,1fr)_auto]' : 'lg:grid-cols-[minmax(0,1fr)_auto]'} lg:items-start ${focused ? 'ring-2 ring-amber-300 ring-offset-2' : ''}`}>
-    {primaryMedia ? <div className="relative flex h-24 w-24 items-center justify-center overflow-hidden border border-sky-100 bg-sky-50/50">
+    {item.frameReview ? <FrameReviewImages media={mediaItems} /> : primaryMedia ? <div className="relative flex h-24 w-24 items-center justify-center overflow-hidden border border-sky-100 bg-sky-50/50">
       <div className="h-full w-full" aria-label={`${reviewSourceLabel(item.sourceType)}图片，共 ${mediaItems.length} 张`}>
         <ImageViewer
           src={primaryMedia.src}
@@ -425,7 +453,8 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
         </label> : null}
         {boardChanged ? <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-700">已调整分区：{item.postDetails.boardName} → {item.postDetails.boards.find((board) => board.id === boardSelection)?.name || boardSelection}</span> : null}
       </div> : null}
-      <p className="mt-2 break-words text-sm leading-6 text-slate-600">{item.summary || '暂无摘要'}</p>
+      <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-6 text-slate-600">{item.summary || (item.frameReview ? '未填写投稿说明' : '暂无摘要')}</p>
+      {item.frameReview?.publishing ? <p className="mt-2 text-xs font-bold text-amber-800">上架尚未完成，可重新点击通过继续处理，不会重复创建商品。</p> : null}
       <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs font-bold text-slate-400">{item.category ? <span>{item.sourceType === 'SALON' ? '分区：' : ''}{item.category}</span> : null}{item.relatedEntity ? <span>{item.sourceType === 'SALON' ? '关联演唱会：' : ''}{item.relatedEntity}</span> : null}<span>最终审核：{formatDate(item.reviewedAt)}</span>{item.reviewer ? <span>审核人：{item.reviewer.name}</span> : null}</p>
       {item.rejectReason ? <p className="mt-2 break-words border-l-2 border-red-300 pl-2 text-xs font-bold text-red-700">拒绝原因：{item.rejectReason}</p> : null}
     </div>

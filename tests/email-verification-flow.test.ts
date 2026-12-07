@@ -49,7 +49,8 @@ test('验证码邮件在发送前已插入真实验证码并使用绝对 Logo', 
 test('其他资料字段不依赖邮箱绑定流程', () => {
   const form = read('app/profile/ProfileSettingsForm.tsx')
   const route = read('app/api/users/me/route.ts')
-  assert.match(form, /if \(form\.bio !== initialProfile\.bio\) payload\.bio = form\.bio/)
+  assert.match(form, /const \[savedForm, setSavedForm\] = useState\(initialProfile\)/)
+  assert.match(form, /if \(form\.bio !== savedForm\.bio\) payload\.bio = form\.bio/)
   assert.doesNotMatch(form, /payload\.email = form\.email/)
   assert.match(route, /if \(emailChanged\) \{[\s\S]*?return profileFieldError\('email', 'EMAIL_VERIFICATION_REQUIRED'/)
 })

@@ -10,6 +10,8 @@ import { ActivityMaterialConfigurationError, syncActivityLinkedMaterial } from '
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 import { grantEligibleActivityBadges } from '@/lib/activity-badge-rewards'
+import { grantEligibleActivityAvatarFrames } from '@/lib/activity-avatar-frame-rewards'
+import { loadActivityAvatarFrameRewards, syncActivityAvatarFrameReward } from '@/lib/activity-avatar-frame-config'
 import { normalizeTopicActivityConfig } from '@/lib/topic-activity-config'
 import { syncActivityPostInTransaction } from '@/lib/topic-activity'
 import { assertTopicLotteryActivityWindow } from '@/lib/topic-activity-v2-lottery'
@@ -110,11 +112,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ act
   if (!activityIdPattern.test(activityId)) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
   const activity = await getActivity(activityId)
   if (!activity) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
-  const [questions, reward] = await Promise.all([
+  const [questions, reward, avatarFrameRewards] = await Promise.all([
     getActivityRegistrationQuestions(prisma, activityId),
     prisma.activityReward.findUnique({ where: { activityId_type: { activityId, type: 'BADGE' } }, select: { badgeId: true, enabled: true, badgeGrantAt: true, Badge: { select: { id: true, name: true, code: true } } } }),
+    loadActivityAvatarFrameRewards(prisma, [activityId]),
   ])
-  return NextResponse.json({ activity: serializeActivityRow(activity, new Date(), true), registrationQuestions: questions, formSchema: activity.formSchema, activityReward: reward ? { badgeId: reward.badgeId, enabled: reward.enabled, badgeGrantAt: reward.badgeGrantAt?.toISOString() || null, badge: reward.Badge } : null }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  return NextResponse.json({
+    activity: serializeActivityRow(activity, new Date(), true),
+    registrationQuestions: questions,
+    formSchema: activity.formSchema,
+    activityReward: reward ? { badgeId: reward.badgeId, enabled: reward.enabled, badgeGrantAt: reward.badgeGrantAt?.toISOString() || null, badge: reward.Badge } : null,
+    avatarFrameReward: avatarFrameRewards[activityId] || null,
+  }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ activityId: string }> }) {
@@ -255,6 +264,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
       await syncActivityPostInTransaction(tx, updated.id, now)
       if (Object.prototype.hasOwnProperty.call(input, 'registrationQuestions')) await syncActivityRegistrationQuestions(tx, activityId, input.registrationQuestions)
       if (Object.prototype.hasOwnProperty.call(input, 'activityReward')) await syncActivityReward(tx, activityId, input.activityReward, normalized.value.verificationMode)
+      if (Object.prototype.hasOwnProperty.call(input, 'avatarFrameReward')) await syncActivityAvatarFrameReward(tx, activityId, input.avatarFrameReward)
       await createAdminActionAudit(tx, {
         operatorId: guard.user.id,
         action: 'CREATE_ACTIVITY',
@@ -289,6 +299,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
         await grantEligibleActivityBadges({ activityId })
       } catch (error) {
         console.error('[admin.activities.update.badge-reward-compensation]', { activityId, error })
+      }
+      try {
+        await grantEligibleActivityAvatarFrames({ activityId })
+      } catch (error) {
+        console.error('[admin.activities.update.avatar-frame-reward-compensation]', { activityId, error })
       }
     }
     revalidatePath('/activities')

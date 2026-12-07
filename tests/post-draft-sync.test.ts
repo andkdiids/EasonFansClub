@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   createStoredPostDraft,
   hasMeaningfulPostDraftContent,
+  isLocalContinuation,
   normalizeServerPostDraft,
   parseStoredPostDraft,
   postDraftPayloadKey,
@@ -47,6 +48,15 @@ test('草稿 payload 保留富文本、图片、分区、引用歌曲和表情�
   assert.equal(postDraftPayloadKey(restored!), postDraftPayloadKey(payload))
 })
 
+test('same version is a continuation only when draft identity also matches', () => {
+  const local = createStoredPostDraft(payload, 7, '2026-09-08T12:00:00.000Z', 'draft-1')
+  const stored = parseStoredPostDraft(JSON.stringify(local))
+  assert.equal(isLocalContinuation(stored, { id: 'draft-1', version: 7 }), true)
+  assert.equal(isLocalContinuation(stored, { id: 'replacement', version: 7 }), false)
+  assert.equal(isLocalContinuation(stored, { id: 'draft-1', version: 8 }), false)
+  assert.equal(isLocalContinuation(createStoredPostDraft(payload, 7), { id: 'draft-1', version: 7 }), false)
+})
+
 test('服务端版本包含服务端 updatedAt，客户端时间只作为本地备份元数据', () => {
   const server = normalizeServerPostDraft({
     id: 'draft-1',
@@ -60,7 +70,7 @@ test('服务端版本包含服务端 updatedAt，客户端时间只作为本地�
   assert.deepEqual(server?.richContent, payload.richContent)
 })
 
-test('草稿同步契约：服务端归属、乐观版本冲突、本地迁移和发布后清理均存在', () => {
+test('草稿同步契约：服务端归属、乐观版本冲突、本机隔离和发布后清理均存在', () => {
   const route = read('app/api/posts/draft/route.ts')
   const form = read('components/PostCreateForm.tsx')
   const page = read('app/posts/new/page.tsx')
@@ -86,11 +96,36 @@ test('草稿同步契约：服务端归属、乐观版本冲突、本地迁移�
   assert.match(form, /fetch\('\/api\/posts\/draft'/u)
   assert.match(form, /POST_DRAFT_AUTOSAVE_DEBOUNCE_MS/u)
   assert.match(form, /POST_DRAFT_LOCAL_CACHE_DEBOUNCE_MS/u)
-  assert.match(form, /POST_DRAFT_STORAGE_KEY/u)
+  assert.match(form, /postDraftStorageKey\(userId\)/u)
+  assert.doesNotMatch(form, /POST_DRAFT_STORAGE_KEY/u)
   assert.match(form, /这份草稿已在另一台设备更新/u)
-  assert.match(form, /clearResponse = await fetch\('\/api\/posts\/draft'/u)
+  const publisher = read('app/api/posts/route.ts')
+  const lifecycle = read('lib/post-composer-lifecycle.ts')
+  assert.match(publisher, /post = await tx\.post\.create[\s\S]*finalizeComposerDraft\(tx, user\.id, completedDraft\)/u)
+  assert.match(lifecycle, /postDraft\.deleteMany\(\{ where: \{ userId, \.\.\.snapshot \} \}\)/u)
+  assert.match(route, /lockComposerOwner[\s\S]*isComposerSubmissionRecorded[\s\S]*DRAFT_FINALIZED/u)
+  assert.doesNotMatch(form, /clearResponse = await fetch\('\/api\/posts\/draft'/u)
   assert.match(form, /successful Post create comes first/u)
   assert.doesNotMatch(editForm, /\/api\/posts\/draft/u)
   assert.equal(POST_DRAFT_AUTOSAVE_DEBOUNCE_MS, 1000)
   assert.equal(POST_DRAFT_LOCAL_CACHE_DEBOUNCE_MS, 250)
+})
+
+test('blank editor scaffolding and setting changes do not create drafts', () => {
+  const blank: PostDraftPayload = {
+    ...payload,
+    title: '  ',
+    content: '\n ',
+    richContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '  ' }] }, { type: 'paragraph' }] },
+    imageUrls: [],
+    pendingSticker: null,
+  }
+  assert.equal(hasMeaningfulPostDraftContent(blank), false)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, title: '只写了标题' }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, content: '只写了正文' }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, imageUrls: payload.imageUrls }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, pendingSticker: payload.pendingSticker }), true)
+  assert.equal(hasMeaningfulPostDraftContent({ ...blank, richContent: { type: 'doc', content: [{
+    type: 'paragraph', content: [{ type: 'musicReference', attrs: { songId: 'song-1', title: '歌曲' } }],
+  }] } }), true)
 })

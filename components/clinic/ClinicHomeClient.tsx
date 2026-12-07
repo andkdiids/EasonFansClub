@@ -1,5 +1,7 @@
 'use client'
 
+import { clinicWebDisplayHeaders } from '@/lib/clinic-display'
+
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Pagination } from '@/components/ui/Pagination'
@@ -69,26 +71,29 @@ export function ClinicHomeClient({
   const [reportTarget, setReportTarget] = useState<{ recordId: string } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ClinicPublicRecord | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const latestListRequest = useRef(0)
   const skipFirstReload = useRef(true)
   const listTopRef = useRef<HTMLElement | null>(null)
   const pendingScrollTopRef = useRef(false)
   const restoreAttemptedRef = useRef(false)
 
   async function load(page = 1, nextCategory = category, nextSort = sort, options: { scrollToTop?: boolean } = {}) {
+    const request = ++latestListRequest.current
     setLoading(true)
     setError('')
     const params = new URLSearchParams({ page: String(page), sort: nextSort })
     if (nextCategory) params.set('category', nextCategory)
     try {
-      const response = await fetch(`/api/clinic/records?${params.toString()}`, { cache: 'no-store' })
+      const response = await fetch(`/api/clinic/records?${params.toString()}`, { cache: 'no-store', headers: clinicWebDisplayHeaders })
       const body = await response.json().catch(() => null) as { ok?: boolean; data?: ClinicListData; message?: string }
       if (!response.ok || !body?.ok || !body.data) throw new Error(body?.message || '门诊系统暂时有点忙，请稍后再试。')
+      if (request !== latestListRequest.current) return
       if (options.scrollToTop) pendingScrollTopRef.current = true
       setData(body.data)
     } catch (requestError) {
-      if (!(requestError instanceof DOMException && requestError.name === 'AbortError')) setError(requestError instanceof Error ? requestError.message : '门诊系统暂时有点忙，请稍后再试。')
+      if (request === latestListRequest.current && !(requestError instanceof DOMException && requestError.name === 'AbortError')) setError(requestError instanceof Error ? requestError.message : '门诊系统暂时有点忙，请稍后再试。')
     } finally {
-      setLoading(false)
+      if (request === latestListRequest.current) setLoading(false)
     }
   }
 
@@ -243,20 +248,25 @@ export function ClinicHomeClient({
             {isAuthenticated ? <Link href="/clinic/me" className="clinic-text-link">我的门诊 →</Link> : <Link href="/login?redirect=%2Fclinic" className="clinic-text-link">登录后参与互动 →</Link>}
           </div>
         </div>
-        <aside className="clinic-hero-info" aria-label="门诊说明">
+        <aside className="clinic-hero-info" aria-label="门诊概览">
+          <div className="clinic-studio-pulse">
+            <div><span>{category ? '当前分类病历' : '公开病历'}</span><strong>{loading || error ? '—' : data.total}</strong></div>
+            <svg viewBox="0 0 180 48" aria-hidden="true" focusable="false"><path className="clinic-pulse-grid" d="M0 12H180 M0 24H180 M0 36H180"/><path className="clinic-pulse-path" pathLength="100" d="M1 28H47l10-9 8 9h12l9 11 10-31 10 33 11-13h11l9-6 8 6h34"/></svg>
+          </div>
+          <details className="clinic-studio-about"><summary>门诊说明</summary>
           <div className="clinic-info-card">
-            <h2>门诊说明</h2>
             <p>这里是阿士匹灵门诊部。</p>
             <p>主要提供给需要挂号、会诊的 EF，聊聊最近的烦恼，听听大家的意见。</p>
             <p>门诊发帖及参与会诊不会获得任何挂号费、经验或其他奖励。</p>
             <p>如果只是想聊天、分享日常或水帖，请前往 E院广场。</p>
           </div>
+          </details>
         </aside>
       </header>
 
       <nav className="clinic-category-nav" aria-label="门诊分类">
-        <button type="button" className={!category ? 'is-active' : ''} onClick={() => changeCategory(undefined)}>候诊大厅</button>
-        {clinicCategoryOptions.map((item) => <button type="button" key={item.value} className={category === item.value ? 'is-active' : ''} onClick={() => changeCategory(item.value)}>{item.label}</button>)}
+        <button type="button" aria-pressed={!category} className={!category ? 'is-active' : ''} onClick={() => changeCategory(undefined)}>候诊大厅</button>
+        {clinicCategoryOptions.map((item) => <button type="button" key={item.value} aria-pressed={category === item.value} className={category === item.value ? 'is-active' : ''} onClick={() => changeCategory(item.value)}>{item.label}</button>)}
       </nav>
 
       <section className="clinic-toolbar" aria-label="病历排序">
@@ -267,9 +277,9 @@ export function ClinicHomeClient({
       </section>
 
       {error ? <p className="clinic-inline-message clinic-list-error" role="alert">{error}<button type="button" onClick={() => void load(data.page)}>重试</button></p> : null}
-      {loading && !data.items.length ? <div className="clinic-loading-state">正在读取候诊记录…</div> : null}
-      {!loading && !data.items.length ? <section className="clinic-empty-state"><UiIcon name="stethoscope" /><p>今天这里还没有患者挂号。</p><Link href="/clinic/new" className="clinic-secondary-button">来做第一位患者</Link></section> : null}
-      <section ref={listTopRef} className="clinic-record-list" aria-live="polite">
+      {loading ? <div className={`clinic-loading-state${data.items.length ? ' sr-only' : ' clinic-studio-skeleton'}`} role="status">正在读取候诊记录…</div> : null}
+      {!loading && !data.items.length ? <section className="clinic-empty-state"><UiIcon name="stethoscope" /><p>这个分类暂无公开病历。</p><Link href="/clinic/new" className="clinic-secondary-button">来做第一位患者</Link></section> : null}
+      <section ref={listTopRef} className="clinic-record-list clinic-studio-feed" aria-live="polite" aria-busy={loading}>
         {data.items.map((record) => <ClinicRecordCard key={record.id} record={record} isAuthenticated={isAuthenticated} isAspirinPending={aspirinPendingId === record.id} returnHref={listReturnHref} onOpenDetail={saveScrollStateBeforeDetail} onAspirin={(item) => void handleAspirin(item)} onReport={(target) => { void openReport(target) }} onDelete={(item) => { void (async () => { if (await requireLogin()) setDeleteTarget(item) })() }} />)}
       </section>
       {actionMessage ? <p className="clinic-inline-message clinic-action-message" role="status">{actionMessage}</p> : null}

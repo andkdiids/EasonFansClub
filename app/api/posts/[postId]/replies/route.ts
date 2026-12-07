@@ -1,3 +1,4 @@
+import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
@@ -13,6 +14,7 @@ import { publicModerationText } from '@/lib/content-moderation'
 import { BANNED_WORD_MESSAGE, CONTENT_CONTAINS_BANNED_WORD, checkBannedWords } from '@/lib/content-moderation'
 import { appendContentImages, parseContentImageUrls } from '@/lib/content-images'
 import { isStickerVisible, recordStickerUsage } from '@/lib/sticker-center'
+import { assertStickerUsableInWrite, isStickerSendUnavailable } from '@/lib/sticker-pack-access'
 import { resolveIpLocation, updateUserIpRegion } from '@/lib/ip-region'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { createManyNotifications } from '@/lib/notification-write'
@@ -76,7 +78,7 @@ const replySelect = {
   floorNumber: true,
   likeCount: true,
   User: { select: replyAuthorSelect },
-  sticker: { select: { url: true } },
+  sticker: { select: historicalStickerSelect },
 } as const
 
 type ReplyRecord = Prisma.ReplyGetPayload<{ select: typeof replySelect }>
@@ -93,7 +95,7 @@ function serializeReply(reply: ReplyRecord, likedIds: Set<string>) {
     isPinned: reply.isPinned,
     likeCount: reply.likeCount,
     liked: likedIds.has(reply.id),
-    stickerUrl: publicImageUrl(reply.sticker?.url),
+    stickerUrl: publicImageUrl(historicalStickerUrl(reply.sticker)),
     author: author.Profile
       ? {
           ...author,
@@ -290,7 +292,7 @@ export async function POST(request: Request, { params }: Params) {
   const { postId } = await params
   const body = await request.json().catch(() => null)
   const stickerId = body?.stickerId ? String(body.stickerId).trim() : ''
-  if (stickerId && !(await isStickerVisible(stickerId))) return NextResponse.json({ message: '该表情不可用或已被隐藏' }, { status: 400 })
+  if (stickerId && !(await isStickerVisible(stickerId, user.id))) return NextResponse.json({ message: '该表情不可用或已被隐藏' }, { status: 400 })
 
   const textLength = getReplyLengthMetrics(body?.content)
   if (textLength.exceededBy > 0) return NextResponse.json({ ok: false, ...replyTooLongPayload(textLength) }, { status: 400 })
@@ -395,10 +397,11 @@ export async function POST(request: Request, { params }: Params) {
     }
     const duplicateReply = await tx.reply.findFirst({ where: { postId, authorId: user.id, parentId: parentId || null, content, stickerId: stickerId || null, isDeleted: false, createdAt: { gte: new Date(Date.now() - 8_000) } }, select: { id: true } })
     if (duplicateReply) return { duplicateReplyId: duplicateReply.id }
+    await assertStickerUsableInWrite(tx, user.id, stickerId)
     const floorNumber = parentId ? null : await allocatePostCommentFloor(tx, postId)
     const createdReply = await tx.reply.create({
       data: { postId, authorId: user.id, content, stickerId: stickerId || null, parentId: parentId || null, floorNumber },
-      include: { User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, level: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true } } }, }, sticker: { select: { url: true } } },
+      include: { User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, level: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true } } }, }, sticker: { select: historicalStickerSelect } },
     })
     const topicSubmission = !parentId
       ? await createTopicSubmissionForCommentInTransaction(tx, { postId, commentId: createdReply.id, userId: user.id, isAdmin: isActivityAdmin, now })
@@ -414,8 +417,12 @@ export async function POST(request: Request, { params }: Params) {
       await completeTask(tx, { userId: post.authorId, taskCode: 'FIRST_RECEIVED_COMMENT', periodKey: 'ALL', sourceEventId: createdReply.id })
     }
     return { createdReply, topicSubmission, floorNumber, rewardPoints: communityReward.commenterRewardPoints, weeklyMilestoneRewards: weeklyMilestones.rewards, points: weeklyMilestones.balance, notificationRecipientIds: [...requestedMentions.map((mention) => mention.userId), ...(replyRecipientId !== user.id && !allowedMentionIds.has(replyRecipientId) ? [replyRecipientId] : [])] }
-  }, { timeout: 15_000, maxWait: 5_000 })
+  }, { timeout: 15_000, maxWait: 5_000 }).catch((error: unknown) => {
+    if (isStickerSendUnavailable(error)) return { stickerUnavailable: true as const }
+    throw error
+  })
 
+  if ('stickerUnavailable' in reply) return NextResponse.json({ code: 'STICKER_UNAVAILABLE', message: '该表情已不可发送，请刷新表情列表。' }, { status: 409 })
   if ('gateError' in reply) {
     const messages: Record<string, string> = {
       FORM_REQUIRED_BEFORE_COMMENT: '请先填写活动表单后再发表评论',
@@ -459,7 +466,7 @@ export async function POST(request: Request, { params }: Params) {
       content: publicContentImageMarkers(serializedReply.content),
       floorNumber,
       stickerId: createdReply.stickerId || null,
-      stickerUrl: publicImageUrl(replySticker?.url),
+      stickerUrl: publicImageUrl(historicalStickerUrl(replySticker)),
       createdAt: serializedReply.createdAt.toISOString(),
       updatedAt: serializedReply.updatedAt.toISOString(),
       author: { ...replyAuthor, nickname: getPublicUserDisplayName(replyAuthor), avatarUrl: publicImageUrl(replyAuthor.avatarUrl), profile: replyAuthor.Profile ? { ...replyAuthor.Profile, avatarUrl: publicImageUrl(replyAuthor.Profile.avatarUrl) } : null, Profile: undefined },

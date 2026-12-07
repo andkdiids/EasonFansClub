@@ -33,6 +33,7 @@ export type PostDraftPayload = {
 export type StoredPostDraft = PostDraftPayload & {
   localUpdatedAt: string
   serverVersion: number | null
+  serverDraftId?: string
 }
 
 export type ServerPostDraft = PostDraftPayload & {
@@ -138,7 +139,8 @@ export function parseStoredPostDraft(
     const serverVersion = Number.isInteger(parsed.serverVersion) && Number(parsed.serverVersion) > 0
       ? Number(parsed.serverVersion)
       : null
-    return { ...payload, localUpdatedAt, serverVersion }
+    const serverDraftId = typeof parsed.serverDraftId === 'string' ? parsed.serverDraftId : undefined
+    return { ...payload, localUpdatedAt, serverVersion, ...(serverDraftId ? { serverDraftId } : {}) }
   } catch {
     return null
   }
@@ -161,27 +163,47 @@ export function createStoredPostDraft(
   payload: PostDraftPayload,
   serverVersion: number | null,
   localUpdatedAt = new Date().toISOString(),
+  serverDraftId?: string,
 ): StoredPostDraft {
   return {
     ...serializePostDraftPayload(payload),
     localUpdatedAt,
     serverVersion,
+    ...(serverDraftId ? { serverDraftId } : {}),
   }
+}
+
+export function postDraftLocalCopyPrefix(userId: string) {
+  return postDraftStorageKey(userId) + ':copy:'
+}
+
+export function validPostDraftLocalCopyId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9-]{16,64}$/i.test(value)
+}
+
+export function isLocalContinuation(local: StoredPostDraft | null, server: Pick<ServerPostDraft, 'id' | 'version'>) {
+  return local?.serverDraftId === server.id && local?.serverVersion === server.version
 }
 
 export function postDraftPayloadKey(payload: PostDraftPayload) {
   return JSON.stringify(serializePostDraftPayload(payload))
 }
 
+type DraftRichNode = { type: string; text?: string; content?: readonly DraftRichNode[] }
+
+function hasDraftRichContent(node: DraftRichNode): boolean {
+  if (node.type === 'text') return Boolean(node.text?.trim())
+  if (['image', 'musicReference', 'postReference', 'activityReference', 'materialReference', 'userMention'].includes(node.type)) return true
+  return node.content?.some(hasDraftRichContent) ?? false
+}
+
 export function hasMeaningfulPostDraftContent(payload: PostDraftPayload) {
   return Boolean(
     payload.title.trim()
     || payload.content.trim()
-    || payload.richContent?.content.length
     || payload.imageUrls.length
     || payload.pendingSticker
-    || payload.topicNames.length
-    || payload.expiryType,
+    || payload.richContent?.content.some(hasDraftRichContent),
   )
 }
 

@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { parseConcertCategory, parseLiveDate, parseLiveInteger, parsePublicationStatus } from '@/lib/music-live'
@@ -64,6 +65,7 @@ export async function PATCH(request: Request, { params }: Context) {
      },
    })
     tour.posterUrl = toPublicMediaUrl(tour.posterUrl)
+    invalidatePublicSalonOptions()
     return NextResponse.json({ tour, message: tour.status === 'PUBLISHED' ? '巡演已发布' : '巡演草稿已保存' })
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return NextResponse.json({ message: '巡演不存在' }, { status: 404 })
@@ -79,5 +81,6 @@ export async function DELETE(_request: Request, { params }: Context) {
   if (!tour) return NextResponse.json({ message: '巡演不存在' }, { status: 404 })
   if (tour._count.MusicConcert > 0) return NextResponse.json({ message: `该巡演已有 ${tour._count.MusicConcert} 个场次，请先处理关联场次后再删除` }, { status: 409 })
   await prisma.musicTour.delete({ where: { id: tourId } })
+  invalidatePublicSalonOptions()
   return NextResponse.json({ ok: true, message: '巡演已删除' })
 }

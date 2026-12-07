@@ -1,6 +1,7 @@
 import { parseCalendarDate } from '@/lib/calendar-date'
-import { safeDb } from '@/lib/db-timeout'
+import { safeDb, withDbTimeout } from '@/lib/db-timeout'
 import { publicImageVariantUrl } from '@/lib/image-variants'
+import { publicImageUrl } from '@/lib/images'
 import { resolveConcertPoster } from '@/lib/music-concert-poster'
 import { buildConcertSlugPath } from '@/lib/music-slug'
 import { prisma } from '@/lib/prisma'
@@ -17,6 +18,8 @@ export type TodayEventRecord = {
   title: string
   content: string
   imageUrl: string | null
+  previewImageUrl?: string | null
+  originalImageUrl?: string | null
   source: TodayEventSourceValue
   reference: string | null
   status: 'APPROVED'
@@ -36,8 +39,16 @@ function sortTodayEvents(a: TodayEventRecord, b: TodayEventRecord) {
   return b.year - a.year || b.date.localeCompare(a.date) || a.title.localeCompare(b.title, 'zh-CN')
 }
 
-async function loadManualTodayEvents(month: number, day: number) {
-  const rows = await safeDb(
+function readTodayRows<T>(archive: boolean, label: string, operation: Promise<T[]>) {
+  return archive ? withDbTimeout(label, operation, 8000) : safeDb(label, operation, [], 8000)
+}
+
+function archiveImage(archive: boolean, url: string | null | undefined) {
+  return archive ? { previewImageUrl: publicImageVariantUrl(url, 'card'), originalImageUrl: publicImageUrl(url) } : {}
+}
+
+async function loadManualTodayEvents(month: number, day: number, archive: boolean) {
+  const rows = await readTodayRows(archive,
     'TodayEvent.findMany today.events',
     prisma.todayEvent.findMany({
       where: { month, day, status: 'APPROVED' },
@@ -58,8 +69,6 @@ async function loadManualTodayEvents(month: number, day: number) {
         status: true,
       },
     }),
-    [],
-    8000,
   )
 
   return rows.map((event) => {
@@ -74,6 +83,7 @@ async function loadManualTodayEvents(month: number, day: number) {
       title: publicModerationText(event.title, event.moderationStatus),
       content: publicModerationText(event.content, event.moderationStatus),
       imageUrl: publicImageVariantUrl(event.imageUrl, 'large'),
+      ...archiveImage(archive, event.imageUrl),
       source: event.source,
       reference: event.reference,
       status: 'APPROVED' as const,
@@ -82,9 +92,9 @@ async function loadManualTodayEvents(month: number, day: number) {
   })
 }
 
-async function loadAutomaticTodayEvents(month: number, day: number) {
+async function loadAutomaticTodayEvents(month: number, day: number, archive: boolean) {
   const [albums, concerts] = await Promise.all([
-    safeDb(
+    readTodayRows(archive,
       'MusicAlbum.findMany today.auto.albums',
       prisma.musicAlbum.findMany({
         where: { status: 'PUBLISHED', releaseDate: { not: null } },
@@ -92,10 +102,8 @@ async function loadAutomaticTodayEvents(month: number, day: number) {
         take: 5000,
         select: { id: true, name: true, artist: true, releaseDate: true, coverUrl: true },
       }),
-      [],
-      8000,
     ),
-    safeDb(
+    readTodayRows(archive,
       'MusicConcert.findMany today.auto.concerts',
       prisma.musicConcert.findMany({
         where: { status: 'PUBLISHED', MusicTour: { status: 'PUBLISHED' } },
@@ -112,8 +120,6 @@ async function loadAutomaticTodayEvents(month: number, day: number) {
           MusicTour: { select: { name: true, posterUrl: true } },
         },
       }),
-      [],
-      8000,
     ),
   ])
 
@@ -130,6 +136,7 @@ async function loadAutomaticTodayEvents(month: number, day: number) {
       title: `《${album.name}》发行`,
       content: `${album.artist}专辑《${album.name}》于${parts.year}年发行。`,
       imageUrl: publicImageVariantUrl(album.coverUrl, 'large'),
+      ...archiveImage(archive, album.coverUrl),
       source: 'AUTO',
       reference: 'EasMusic',
       status: 'APPROVED',
@@ -152,6 +159,7 @@ async function loadAutomaticTodayEvents(month: number, day: number) {
       title,
       content: `${concert.MusicTour.name} · ${concert.city}${concert.venue ? ` · ${concert.venue}` : ''}`,
       imageUrl: publicImageVariantUrl(posterUrl, 'large'),
+      ...archiveImage(archive, posterUrl),
       source: 'AUTO',
       reference: 'MusicConcert',
       status: 'APPROVED',
@@ -162,11 +170,20 @@ async function loadAutomaticTodayEvents(month: number, day: number) {
   return [...albumEvents, ...concertEvents]
 }
 
-export async function getTodayEventRecords(now = new Date()) {
+async function collectTodayRecords(now: Date, archive: boolean) {
   const { month, day } = getTodayMonthDay(now)
   const [manualEvents, automaticEvents] = await Promise.all([
-    loadManualTodayEvents(month, day),
-    loadAutomaticTodayEvents(month, day),
+    loadManualTodayEvents(month, day, archive),
+    loadAutomaticTodayEvents(month, day, archive),
   ])
   return [...manualEvents, ...automaticEvents].sort(sortTodayEvents)
+}
+
+export function getTodayEventRecords(now = new Date()) {
+  return collectTodayRecords(now, false)
+}
+
+/** The standalone archive surfaces failed reads instead of mislabelling them as empty days. */
+export function getTodayArchiveEventRecords(now: Date) {
+  return collectTodayRecords(now, true)
 }

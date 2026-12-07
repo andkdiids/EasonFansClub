@@ -3,12 +3,13 @@ import { PostCreateForm } from '@/components/PostCreateForm'
 import { getCurrentUser } from '@/lib/auth'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { mergeForumBoardOptions, normalizeForumBoards } from '@/lib/boards'
+import { validPostDraftLocalCopyId } from '@/lib/post-draft'
 import { normalizePostReturnTo } from '@/lib/post-navigation'
 import { prisma } from '@/lib/prisma'
 
 export const dynamic = 'force-dynamic'
 
-export default async function NewPostPage({ searchParams }: { searchParams: Promise<{ board?: string; returnTo?: string; concertShowId?: string }> }) {
+export default async function NewPostPage({ searchParams }: { searchParams: Promise<{ board?: string; returnTo?: string; concertShowId?: string; localDraft?: string; draft?: string }> }) {
   const query = await searchParams
   if (query.concertShowId) {
     const show = await prisma.concertShow.findFirst({
@@ -37,11 +38,8 @@ export default async function NewPostPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <main className="site-page-main flat-page mx-auto max-w-7xl px-5 py-8">
-        <div className="mb-6">
-          <h1 className="mt-2 text-4xl font-black text-brand-950">发布帖子</h1>
-        </div>
-        <PostCreateForm boards={normalizeForumBoards(boards)} userId={user.id} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
+      <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
+        <PostCreateForm boards={normalizeForumBoards(boards)} key={user.id + ':' + (query.localDraft ?? '') + ':' + (query.draft ?? '')} cloudDraftId={query.draft && /^[a-z0-9]{1,64}$/i.test(query.draft) ? query.draft : undefined} localCopyId={(validPostDraftLocalCopyId(query.localDraft) || query.localDraft === "legacy-local-draft" || query.localDraft === "legacy-conflict-draft") ? query.localDraft : undefined} userId={user.id} release={process.env.DEPLOY_SHA} canScheduleNextDay={canPostAnnouncement} initialScheduleNow={initialScheduleNow} initialBoardSlug={query.board} returnTo={returnTo} />
       </main>
     </>
   )

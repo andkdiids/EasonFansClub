@@ -1702,6 +1702,37 @@ export async function markPersonalNotificationsForTargetRead(input: {
   return result.count
 }
 
+export async function markNotificationCategoryRead(userId: string, category: Exclude<NotificationCategory, 'all'>, canReview = false) {
+  if (category === 'review' && !canReview) return
+  const now = new Date()
+
+  await prisma.$transaction(async (tx) => {
+    const unreadSystem = category === 'system' || category === 'feedback'
+      ? await tx.systemNotification.findMany({
+          where: getSystemNotificationWhere(now, category, userId, true),
+          select: { id: true },
+        })
+      : []
+
+    await tx.notification.updateMany({
+      where: getUnreadNotificationWhere(userId, getNotificationCategoryFilter(category, canReview)),
+      data: { isRead: true, readAt: now },
+    })
+    if (category === 'feedback') {
+      await tx.feedback.updateMany({
+        where: { userId, userUnread: true },
+        data: { userUnread: false },
+      })
+    }
+    if (unreadSystem.length) {
+      await tx.systemNotificationRead.createMany({
+        data: unreadSystem.map(({ id }) => ({ notificationId: id, userId, readAt: now })),
+        skipDuplicates: true,
+      })
+    }
+  })
+}
+
 export async function markAllUnifiedNotificationsRead(userId: string) {
   const now = new Date()
   const unreadSystem = await prisma.systemNotification.findMany({

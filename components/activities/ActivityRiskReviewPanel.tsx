@@ -1,5 +1,6 @@
 'use client'
-/* eslint-disable @next/next/no-img-element */
+
+import { SafeAvatar } from '@/components/SafeAvatar'
 
 import { useCallback, useEffect, useState } from 'react'
 import type { ActivityRiskPublicGroupView, ActivityRiskPublicReport, ActivityRiskLevel, ActivityRiskSignal } from '@/lib/activity-risk'
@@ -62,8 +63,8 @@ function RiskGroup({ group }: Readonly<{ group: ActivityRiskPublicGroupView }>) 
           {group.registrations.map((registration) => (
             <div key={registration.registrationId} className="border border-current/15 bg-white/60 p-3 dark:bg-slate-950/30">
               <div className="flex items-start gap-3">
-                <div className="size-10 shrink-0 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                  {registration.avatarUrl ? <img src={registration.avatarUrl} alt="" className="size-full object-cover" /> : null}
+                <div className="size-10 shrink-0 rounded-full bg-slate-200 dark:bg-slate-800">
+                  <SafeAvatar src={registration.avatarUrl} name={registration.nickname} uid={registration.uid} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="break-words text-sm font-black">{registration.nickname} · E院ID {registration.uid}</p>

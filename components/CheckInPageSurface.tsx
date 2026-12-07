@@ -1,7 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { BeijingClock } from '@/components/BeijingClock'
+import Link from 'next/link'
+import { RegistrationMoodIcon } from '@/components/RegistrationMoodIcon'
+import { countRegistrationMonth, registrationDateLabel, registrationPrescriptionStatus, type RegistrationPrescriptionStatus } from '@/lib/registration-journal'
 import { CheckInButton, type CheckInStateChange, type CheckInStats, type TodayCheckIn } from '@/components/CheckInButton'
 import { CheckInHistoryDialog } from '@/components/CheckInHistoryDialog'
 import { CheckInMakeupEntry } from '@/components/CheckInMakeupEntry'
@@ -28,6 +30,7 @@ export type CheckInPageSurfaceProps = {
   friendFollowedUserIds?: string[]
   selectedDateValue: string
   todayValue: string
+  checkinHistoryKeys?: string[]
   sort: CheckInMessageSort
   sessionUserId?: string
   sessionUserRole?: string
@@ -43,28 +46,29 @@ function publicMessagesTitle(title?: string | null) {
   return !title || title === 'E友留言' || title === '公开挂号留言' ? '病友留言' : title
 }
 
-function CheckInStatsCard({ activeUsers, todayCount, consecutiveDays, totalCheckIns }: Readonly<{
+function CheckInStatsCard({ activeUsers, todayCount, consecutiveDays, totalCheckIns, monthCount, todayPoints }: Readonly<{
   activeUsers: number
   todayCount: number
   consecutiveDays: number
   totalCheckIns: number
+  monthCount: number | null
+  todayPoints: number | null
 }>) {
   const items = [
-    ['E院人数', activeUsers],
-    ['今日挂号', todayCount],
     ['连续天数', consecutiveDays],
     ['累计天数', totalCheckIns],
-  ]
-
+    ['本月挂号', monthCount],
+    ['今日奖励', todayPoints === null ? null : '+' + todayPoints],
+  ] as const
   return (
-    <div data-checkin-stats-grid="true" className="mt-5 grid grid-cols-2 gap-2.5 sm:gap-3">
-      {items.map(([label, value]) => (
-        <div key={label} className="min-w-0 border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-3 text-center sm:py-3.5">
-          <p className="truncate text-[11px] font-black text-slate-500">{label}</p>
-          <p className="mt-1 text-xl font-black leading-tight text-brand-950">{value}</p>
-        </div>
-      ))}
-    </div>
+    <>
+      <dl data-checkin-stats-grid="true" className="registration-stat-grid">
+        {items.map(([label, value]) => (
+          <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>
+        ))}
+      </dl>
+      <p className="registration-public-stats">E院人数 <strong>{activeUsers.toLocaleString('zh-CN')}</strong><span>今日挂号 <strong>{todayCount.toLocaleString('zh-CN')}</strong></span></p>
+    </>
   )
 }
 
@@ -81,6 +85,7 @@ export function CheckInPageSurface({
   friendFollowedUserIds = [],
   selectedDateValue,
   todayValue,
+  checkinHistoryKeys,
   sort,
   sessionUserId,
   sessionUserRole,
@@ -95,6 +100,30 @@ export function CheckInPageSurface({
   const [stats, setStats] = useState(initialStats)
   const [todayCount, setTodayCount] = useState(initialTodayCount)
   const [totalCheckIns, setTotalCheckIns] = useState(initialTotalCheckIns)
+  const [dateKey, setDateKey] = useState(todayValue)
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [newDateKeys, setNewDateKeys] = useState<string[]>([])
+  const [prescriptionSnapshot, setPrescriptionSnapshot] = useState<{ date: string; status: RegistrationPrescriptionStatus }>({ date: '', status: 'unknown' })
+
+  useEffect(() => setDateKey(todayValue), [todayValue])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const readStatus = async () => {
+      try {
+        const response = await fetch('/api/entertainment/daily-draw', { cache: 'no-store', signal: controller.signal })
+        const json = await response.json().catch(() => null)
+        const status = response.ok && json?.data?.todayDateKey === dateKey ? registrationPrescriptionStatus(json.data) : 'unknown'
+        if (!controller.signal.aborted) setPrescriptionSnapshot({ date: dateKey, status })
+      } catch {
+        if (!controller.signal.aborted) setPrescriptionSnapshot({ date: dateKey, status: 'unknown' })
+      }
+    }
+    void readStatus()
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) void readStatus() }
+    window.addEventListener('pageshow', restore)
+    return () => { controller.abort(); window.removeEventListener('pageshow', restore) }
+  }, [dateKey])
 
   useEffect(() => {
     setTodayCheckIn(initialTodayCheckIn)
@@ -105,63 +134,88 @@ export function CheckInPageSurface({
 
   const handleStateChange = useCallback((next: CheckInStateChange) => {
     setTodayCheckIn(next.todayCheckIn)
+    if (next.todayValue) {
+      setDateKey(next.todayValue)
+      const key = next.todayValue
+      if (next.todayCheckIn) setNewDateKeys((keys) => keys.includes(key) ? keys : [...keys, key])
+    }
     setStats(next.stats)
     setTodayCount((current) => next.todayCount ?? (next.created ? current + 1 : current))
     setTotalCheckIns((current) => next.totalCheckIns ?? (next.created ? current + 1 : current))
   }, [])
 
+  const date = registrationDateLabel(dateKey)
+  const rxStatus = prescriptionSnapshot.date === dateKey ? prescriptionSnapshot.status : 'unknown'
+  const rxCopy = { available: '领取今日处方', claimed: '查看今日处方', unavailable: '尚未满足领取条件', unknown: '打开每日处方' }[rxStatus]
+  const monthKeys = [...(checkinHistoryKeys ?? []), ...newDateKeys, ...(todayCheckIn ? [dateKey] : [])]
+  const monthCount = checkinHistoryKeys ? countRegistrationMonth(monthKeys, dateKey) : null
   const canManageMessages = sessionUserRole === 'ADMIN' || sessionUserRole === 'SUPER_ADMIN'
 
   return (
     <CheckInLikeProvider>
-      <div className="mx-auto w-full max-w-[504px] md:max-w-[1040px]">
-        <section data-checkin-main-card="true" className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <div className="flex min-w-0 items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-xs font-black uppercase tracking-[0.16em] text-brand-700">Daily Clinic</p>
-              <h1 className="mt-1 text-2xl font-black leading-tight text-brand-950 sm:text-[1.65rem]">每日挂号</h1>
-            </div>
-            <div className="shrink-0 text-right">
-              <p className="text-xs font-black text-slate-500">北京时间</p>
-              <p className="mt-1 whitespace-nowrap text-base font-black text-brand-950 sm:text-lg"><BeijingClock /></p>
-            </div>
+      <div className="registration-journal">
+        <header className="registration-mast">
+          <div className="registration-mast-copy">
+            <h1>每日挂号</h1>
+            <p className="registration-greeting">今天，也来E院坐坐。</p>
           </div>
-
-          <CheckInStatsCard
-            activeUsers={activeUsers}
-            todayCount={todayCount}
-            consecutiveDays={stats.consecutiveDays || consecutiveDays}
-            totalCheckIns={totalCheckIns || initialTotalCheckIns}
-          />
-
-          <div className="mt-5 flex items-center gap-6 whitespace-nowrap text-[11px] font-black text-brand-700 sm:gap-8 sm:text-xs" data-checkin-level-row="true">
-            <span>Lv.{stats.level}</span>
-            <span>{stats.points} 挂号费</span>
-            <span>{stats.exp} 经验</span>
+          <div className="registration-date">
+            <time dateTime={dateKey}>{date.label}<span>{date.weekday}</span></time>
+            {!todayCheckIn ? <span className="registration-day-state">今日待挂号</span> : null}
           </div>
-
-          <div className="mt-5">
+          <div className="registration-mast-actions">
             <CheckInGrowthGuideCard />
+            <Link href="/games/daily-prescription" className="registration-prescription" data-prescription-registration-status={rxStatus}
+            aria-label={rxCopy === '尚未满足领取条件' ? '每日处方，尚未满足领取条件' : rxCopy} title="给今天的自己，开一首歌。">
+            <RegistrationMoodIcon mood="looping" />
+            <span>{rxStatus === 'unknown' || rxStatus === 'unavailable' ? '每日处方' : rxCopy}</span>
+            <span aria-hidden="true">↗</span>
+            </Link>
           </div>
-
-          <div className="mt-5">
-            <CheckInButton
-              initialCheckIn={todayCheckIn}
-              initialStats={stats}
-              checkinMoodEnabled={checkinMoodEnabled}
-              todayValue={todayValue}
-              onStateChange={handleStateChange}
-            />
-          </div>
-
-          {sessionUserId ? (
-            <div className="checkin-page-actions mt-5 grid gap-2">
-              <CheckInMakeupEntry />
-              <CheckInHistoryDialog initialDate={todayValue} />
+        </header>
+        <div className="registration-layout">
+          <section data-checkin-main-card="true" className="registration-sheet">
+            <div className="registration-entry">
+              <CheckInButton
+                initialCheckIn={todayCheckIn}
+                initialStats={stats}
+                checkinMoodEnabled={checkinMoodEnabled}
+                todayValue={dateKey}
+                onStateChange={handleStateChange}
+              />
             </div>
-          ) : null}
-          <TodayRegistrationFeePanel />
-        </section>
+          </section>
+          <aside className="registration-sidebar" aria-label="处方和挂号足迹">
+            <section className="registration-side-card" aria-labelledby="registration-stats-title">
+              <h2 id="registration-stats-title">我的挂号足迹</h2>
+              <CheckInStatsCard activeUsers={activeUsers} todayCount={todayCount} consecutiveDays={stats.consecutiveDays ?? consecutiveDays} totalCheckIns={totalCheckIns} monthCount={monthCount} todayPoints={todayCheckIn?.points ?? null}/>
+              <div className="registration-level" data-checkin-level-row="true">
+                <span>Lv.{stats.level}</span><span>{stats.points} 挂号费</span><span>{stats.exp} 经验</span>
+              </div>
+            </section>
+            {sessionUserId ? (
+              <section className="registration-side-card registration-calendar" aria-labelledby="registration-calendar-title">
+                <h2 id="registration-calendar-title">
+                  <button type="button" className="registration-calendar-toggle" aria-expanded={calendarOpen} aria-controls="registration-calendar-body"
+                    onClick={() => setCalendarOpen((open) => !open)}>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6m8-6v6M4 11h16m-11 4h2m3 0h2"/>
+                    </svg>
+                    <span>挂号日历</span>
+                    <small>{calendarOpen ? '收起' : '展开'}</small>
+                    <svg className="registration-calendar-chevron" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m4 6 4 4 4-4"/></svg>
+                  </button>
+                </h2>
+                <div id="registration-calendar-body" hidden={!calendarOpen} className="registration-calendar-body">
+                  <CheckInHistoryDialog initialDate={dateKey} embedded enabled={calendarOpen} />
+                </div>
+                <div className="checkin-page-actions"><CheckInMakeupEntry /></div>
+              </section>
+            ) : null}
+            <div className="registration-balance"><TodayRegistrationFeePanel /></div>
+          </aside>
+        </div>
+
 
         <section className="mt-5">
           <CheckInMessagesPanel
@@ -170,7 +224,7 @@ export function CheckInPageSurface({
             initialMessages={selectedMessages}
             initialPagination={selectedMessagesPagination}
             initialDate={selectedDateValue}
-            maxDate={todayValue}
+            maxDate={dateKey}
             initialSort={sort}
             sessionUserId={sessionUserId}
             focusMessageId={focusScope === 'friends' ? undefined : focusMessageId}
@@ -188,7 +242,7 @@ export function CheckInPageSurface({
             initialPagination={friendMessagesPagination}
             initialFollowedUserIds={friendFollowedUserIds}
             initialDate={selectedDateValue}
-            maxDate={todayValue}
+            maxDate={dateKey}
             initialSort={sort}
             sessionUserId={sessionUserId}
             focusMessageId={focusScope === 'friends' ? focusMessageId : undefined}

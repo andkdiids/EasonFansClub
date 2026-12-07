@@ -1,0 +1,155 @@
+/* Keep the entire daily registration canvas white in light mode without changing other pages. */
+:root:not([data-theme='midnight']):not(.dark) body:has(.registration-journal),
+:root:not([data-theme='midnight']):not(.dark) .app-page-content:has(.registration-journal),
+:root:not([data-theme='midnight']):not(.dark) .site-page-main:has(.registration-journal) { background-color: #fff; }
+/* Daily registration: a small music journal, scoped to /checkin. */
+.registration-journal {
+  --journal-paper: #fff; --journal-panel: #fff; --journal-ink: #192c43;
+  --journal-muted: #526172; --journal-rule: #dce3eb; --journal-gold: #365b7d;
+  --journal-wash: #fff; --journal-blue: #224c69; --journal-inverse: #fff;
+  --journal-success: #275d48; --journal-error: #a03036;
+  width: min(100%, 1060px); margin-inline: auto; min-width: 0; color: var(--journal-ink);
+}
+:root[data-theme="midnight"] .registration-journal, :root.dark .registration-journal {
+  --journal-paper: #172234; --journal-panel: #131d2c; --journal-ink: #e9eef5;
+  --journal-muted: #a8b5c6; --journal-rule: #35445a; --journal-gold: #e2c490;
+  --journal-wash: #293549; --journal-blue: #c7daeb; --journal-inverse: #172b40;
+  --journal-success: #a8d7bc; --journal-error: #ffb0b6;
+}
+.registration-layout { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; align-items: start; }
+.registration-sheet,.registration-side-card { min-width: 0; background: var(--journal-panel); border: 1px solid var(--journal-rule); border-radius: 6px; }
+.registration-mast { min-height: 82px; display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "heading date" "heading prescription"; align-items: start; gap: 5px 12px; position: relative; isolation: isolate; padding: 10px 16px 8px; margin-bottom: 12px; border: 1px solid var(--journal-rule); overflow: hidden; background: var(--journal-paper); border-radius: 6px; }
+.registration-mast-copy { grid-area: heading; min-width: 0; }
+.registration-mast h1 { margin: 3px 0 0; font-family: 'Noto Serif SC', 'Songti SC', 'SimSun', serif; font-size: clamp(29px, 3.15vw, 42px); line-height: 1.12; font-weight: 900; letter-spacing: -.045em; }
+.registration-greeting { margin: 7px 0 0; font-size: 14px; font-weight: 750; }
+.registration-date { grid-area: date; align-self: start; text-align: right; font-weight: 730; font-size: 12px; font-variant-numeric: tabular-nums; }
+.registration-date time span { display: block; margin-top: 2px; font-size: 11px; color: var(--journal-muted); }
+.registration-day-state { display: inline-block; margin-top: 10px; border: 1px solid var(--journal-rule); border-radius: 2px; background: var(--journal-panel); padding: 3px 6px; color: var(--journal-gold); font-size: 10px; }
+.registration-entry { padding: 13px 14px; }
+.registration-form { display: grid; gap: 10px; }
+.registration-form-title { display: flex; align-items: baseline; gap: 9px; font-size: 15px; font-weight: 820; margin: 0 0 7px; color: var(--journal-ink); }
+.registration-form-title small,.registration-note-meta small { font-size: 11px; font-weight: 600; color: var(--journal-muted); }
+.registration-mood-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 6px; }
+.registration-mood-choice { min-width: 0; min-height: 49px; padding: 3px 4px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 2px; text-align: center; font-size: 11px; line-height: 1.22; font-weight: 650; overflow-wrap: anywhere; border: 1px solid var(--journal-rule); border-radius: 4px; background: var(--journal-paper); color: var(--journal-ink); transition: background .18s,border-color .18s; }
+.registration-mood-choice svg,.registration-result-mood svg { width: 22px; height: 22px; color: var(--journal-gold); flex: none; }
+.registration-mood-choice svg { transition: transform .18s; }
+.registration-mood-choice .registration-custom-glyph { font-size: 20px; line-height: 22px; }
+.registration-mood-choice[aria-pressed="true"] { background: var(--journal-panel); border-color: var(--journal-blue); box-shadow: inset 0 0 0 1px var(--journal-blue); font-weight: 850; }
+.registration-mood-choice[aria-pressed="true"] svg { transform: scale(1.09); }
+@media (hover: hover) {
+  .registration-mood-choice:hover { background: var(--journal-wash); border-color: var(--journal-gold); }
+  .registration-mood-choice:hover svg { transform: translateY(-1px) scale(1.07); }
+}
+.registration-mood-choice:focus-visible,.registration-primary:focus-visible,.registration-subtle-button:focus-visible,.registration-prescription:focus-visible { outline: 2px solid var(--journal-blue); outline-offset: 2px; }
+.registration-mood-choice:disabled,.registration-primary:disabled,.registration-subtle-button:disabled { opacity: .62; cursor: wait; }
+.registration-note { width: 100%; min-width: 0; min-height: 70px; resize: vertical; display: block; padding: 6px 10px; font-size: 14px; line-height: 23px; border: 1px solid var(--journal-rule); border-radius: 4px; background: repeating-linear-gradient(transparent 0 22px, color-mix(in srgb,var(--journal-rule) 48%,transparent) 22px 23px) 0 7px / 100% 100%, var(--journal-paper); color: var(--journal-ink); overflow-wrap: anywhere; }
+.registration-note:focus { outline: 2px solid var(--journal-blue); outline-offset: 1px; }
+.registration-note::placeholder { color: var(--journal-muted); }
+.registration-note-meta { min-height: 36px; margin-top: 3px; display: flex; justify-content: space-between; align-items: center; }
+.registration-primary { min-height: 46px; width: 100%; padding: 8px 14px; background: var(--journal-blue); color: var(--journal-inverse); border: 1px solid transparent; border-radius: 5px; font-weight: 850; letter-spacing: .08em; transition: filter .18s,transform .18s; }
+.registration-primary span { padding-right: 9px; }
+.registration-primary:not(:disabled):hover { filter: brightness(1.13); }
+.registration-primary:not(:disabled):active { transform: translateY(1px); }
+.registration-error { margin: 0; color: var(--journal-error); font-size: 13px; font-weight: 680; }
+.registration-muted { color: var(--journal-muted); font-size: 12px; }
+.registration-result { display: grid; gap: 8px; min-width: 0; }
+.registration-result-head { display: flex; gap: 9px; align-items: center; }
+.registration-result-head h2 { font-size: 20px; font-weight: 840; line-height: 1.15; margin: 0; }
+.registration-stamp { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border: 3px double var(--journal-success); color: var(--journal-success); border-radius: 50%; font: 800 21px Georgia,serif; transform: rotate(-12deg); }
+.registration-result[data-accent="true"] .registration-stamp { animation: registration-stamp .42s ease-out both; }
+@keyframes registration-stamp { from { opacity: .25; transform: scale(1.13) rotate(-9deg); } }
+.registration-result-mood { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
+.registration-result-mood small { color: var(--journal-muted); margin-left: auto; }
+.registration-result-note { display: grid; justify-items: start; gap: 4px; background: var(--journal-paper); padding: 7px 10px; border-left: 2px solid var(--journal-rule); min-width: 0; }
+.registration-result-note > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.registration-result-note small { color: var(--journal-muted); }
+.registration-reward { margin: 0; color: var(--journal-success); font-size: 13px; font-weight: 780; }
+.registration-subtle-button { background: var(--journal-panel); color: var(--journal-blue); border: 1px solid var(--journal-rule); border-radius: 3px; padding: 4px 9px; min-height: 36px; font-size: 12px; font-weight: 730; }
+.registration-edit { width: 100%; }
+.registration-edit-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.registration-sidebar { display: grid; gap: 8px; min-width: 0; }
+.registration-side-card { padding: 11px 14px; }
+.registration-side-card h2 { margin: 0; color: var(--journal-ink); font-size: 14px; font-weight: 820; }
+.registration-mast-actions { grid-area: prescription; align-self: end; justify-self: end; display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+.registration-guide-trigger { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 4px 1px; color: var(--journal-blue); font-size: 12px; font-weight: 730; white-space: nowrap; }
+.registration-guide-trigger svg { width: 17px; height: 17px; }
+.registration-guide-short { display: none; }
+.registration-guide-trigger:hover, .registration-guide-trigger:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.registration-guide-dialog:not([open]) { display: none; }
+dialog.registration-guide-dialog { position: fixed; inset: 0; margin: auto; width: min(680px, calc(100% - 28px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--journal-rule); border-radius: 7px; background: var(--journal-panel); color: var(--journal-ink); overscroll-behavior: contain; }
+.registration-guide-dialog::backdrop { background: #0f1a2b88; }
+.registration-guide-header { display: flex; position: sticky; top: 0; z-index: 1; align-items: center; justify-content: space-between; background: var(--journal-panel); border-bottom: 1px solid var(--journal-rule); padding: 4px 12px; }
+.registration-guide-header h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.registration-guide-header button { min-width: 44px; min-height: 44px; color: var(--journal-blue); font-size: 24px; }
+.registration-guide-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.registration-guide-actions button { border: 1px solid var(--journal-rule); color: var(--journal-blue); border-radius: 3px; padding: 4px 8px; min-height: 42px; font-size: 12px; font-weight: 750; }
+.registration-guide-actions button:hover { border-color: var(--journal-blue); }
+.registration-prescription { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 40px; max-width: 100%; padding: 4px 0 3px 5px; color: var(--journal-blue); font-size: 12px; font-weight: 780; line-height: 1.25; text-align: right; }
+.registration-prescription svg { width: 18px; height: 18px; flex: none; }
+.registration-prescription:hover > span:first-of-type { text-decoration: underline; text-underline-offset: 3px; }
+.registration-prescription > span:last-of-type { font-size: 12px; }
+ .registration-stat-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: 7px 0 0; padding-block: 5px; border-block: 1px solid var(--journal-rule); font-variant-numeric: tabular-nums; }
+.registration-stat-grid > div { min-width: 0; display: flex; flex-direction: column-reverse; align-items: center; }
+.registration-stat-grid > div + div { border-left: 1px solid var(--journal-rule); }
+.registration-stat-grid dd { font-size: clamp(14px,1.8vw,21px); font-weight: 850; margin: 0; color: var(--journal-ink); }
+.registration-stat-grid dt,.registration-public-stats,.registration-level { font-size: 11px; color: var(--journal-muted); }
+.registration-public-stats,.registration-level { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 7px 0 0; }
+.registration-level { font-weight: 700; color: var(--journal-blue); }
+.registration-balance > [aria-labelledby="today-registration-fee-title"] { margin: 0; padding: 8px 12px; background: var(--journal-panel); }
+.registration-balance [aria-labelledby="today-registration-fee-title"] .bg-\[var\(--surface-subtle\)\] { background-color: var(--journal-paper); }
+.registration-calendar { padding: 0 11px 9px; }
+.registration-calendar-toggle { display: flex; align-items: center; gap: 8px; min-height: 50px; width: 100%; padding: 5px 2px; text-align: left; color: var(--journal-ink); }
+.registration-calendar-toggle > svg { flex: none; width: 19px; height: 19px; color: var(--journal-gold); }
+.registration-calendar-toggle small { margin-left: auto; color: var(--journal-muted); font-weight: 650; }
+.registration-calendar-toggle > .registration-calendar-chevron { width: 15px; height: 15px; transition: transform .18s; }
+.registration-calendar-toggle[aria-expanded="true"] > .registration-calendar-chevron { transform: rotate(180deg); }
+.registration-calendar-toggle:focus-visible { outline: 2px solid var(--journal-blue); outline-offset: 2px; }
+.registration-calendar-body { border-top: 1px solid var(--journal-rule); }
+.registration-calendar-body[hidden] { display: none; }
+.registration-calendar .checkin-page-actions { margin-top: 3px; }
+.registration-history-inline .checkin-history-dialog { display: block; width: 100%; height: auto; max-height: none; overflow: visible; border: 0; padding: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.registration-history-inline .checkin-history-dialog-header { min-height: 0; margin-top: 3px; padding: 0; background: transparent; }
+.registration-history-inline .checkin-history-month-title { min-height: 36px; font-size: 13px; }
+.registration-history-inline .checkin-history-toolbar { padding: 4px 0; margin: 0; min-height: 0; }
+.registration-history-inline .checkin-history-toolbar button { min-height: 32px; }
+.registration-history-inline .checkin-history-dialog-body { padding: 0; overflow: visible; }
+.registration-history-inline .checkin-history-picker { margin-inline: 0; }
+.registration-history-inline .checkin-history-calendar { min-width: 0; padding: 0; border: 0; background: transparent; }
+.registration-history-inline .checkin-history-weekdays { padding: 0; }
+.registration-history-inline .checkin-history-calendar-grid { gap: 2px; }
+.registration-history-inline .checkin-history-day-cell { min-width: 0; min-height: 34px; padding: 1px; border-radius: 2px; background: var(--journal-paper); border-color: var(--journal-rule); }
+.registration-history-inline .checkin-history-day-cell.has-record { background: var(--journal-wash); }
+.registration-history-inline .checkin-history-day-cell.has-record .checkin-history-day-number { display: grid; place-items: center; border: 1px solid var(--journal-success); color: var(--journal-success); border-radius: 50%; width: 19px; height: 19px; }
+.registration-history-inline .checkin-history-day-cell[data-registration-day="today"] { outline: 1px dashed var(--journal-gold); outline-offset: -2px; }
+.registration-history-inline .checkin-history-day-cell[data-registration-day="future"] { opacity: .43; }
+.registration-history-inline .checkin-history-mood { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; font-size: 8px; gap: 1px; }
+.registration-history-inline .checkin-history-detail-backdrop { position: fixed; z-index: 100001; padding: 12px; }
+.registration-calendar-key { display: flex; flex-wrap: wrap; gap: 4px 9px; margin-top: 7px; font-size: 10px; color: var(--journal-muted); }
+@media (max-width: 875px) {
+  .registration-layout { grid-template-columns: minmax(0,1fr); }
+  .registration-journal { max-width: 660px; }
+}
+@media (max-width: 520px) {
+  .registration-journal { width: 100%; }
+  .registration-mast { min-height: auto; padding: 9px 10px 7px; gap: 3px 5px; }
+  .registration-mast h1 { font-size: 28px; }
+  .registration-date { font-size: 10px; }
+  .registration-mast-actions { gap: 6px; }
+  .registration-guide-trigger,.registration-prescription { min-height: 44px; font-size: 11px; }
+  .registration-guide-label { display: none; }
+  .registration-guide-short { display: inline; }
+  .registration-guide-trigger svg,.registration-prescription svg { width: 14px; height: 14px; }
+  .registration-date time span,.registration-day-state { font-size: 9px; }
+  .registration-entry { padding: 10px; }
+  .registration-form { gap: 9px; }
+  .registration-mood-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+  .registration-mood-choice { font-size: 10px; min-height: 48px; }
+  .registration-mood-choice svg { width: 18px; height: 18px; }
+  .registration-note { font-size: 16px; min-height: 66px; }
+  .registration-result-mood small { margin-left: 0; }
+  .registration-subtle-button { min-height: 44px; }
+  .registration-history-inline .checkin-history-day-cell { min-height: 39px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .registration-mood-choice,.registration-mood-choice svg,.registration-primary,.registration-stamp,.registration-calendar-chevron { animation: none !important; transition: none !important; }
+}

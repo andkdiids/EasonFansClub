@@ -361,9 +361,16 @@ async function present(tx: Tx, round: Round, side: 'out' | 'in', hasLetter = fal
   }
 }
 
-export async function shunStatus(userId: string) {
+export async function shunStatus(userId: string, includeWebLedger = false) {
   const serverNow = new Date()
   const day = shunDay(serverNow)
+  const window = includeWebLedger ? getRegistrationFeeHistoryWindow({ range: 'today', now: serverNow }) : undefined
+  const summary = window?.start && window.end ? await prisma.$queryRaw<Array<{ taken: bigint | string | number; lost: bigint | string | number; recovered: bigint | string | number }>>`SELECT
+    COALESCE(SUM(CASE WHEN action = 'SHUN_STEAL' AND points > 0 THEN points ELSE 0 END), 0) AS taken,
+    COALESCE(SUM(CASE WHEN action = 'SHUN_STEAL' AND points < 0 THEN -points ELSE 0 END), 0) AS lost,
+    COALESCE(SUM(CASE WHEN action IN ('SHUN_RECOVERY', 'SHUN_COMPENSATION') AND points > 0 THEN points ELSE 0 END), 0) AS recovered
+    FROM PointLog WHERE userId = ${userId} AND createdAt >= ${window.start} AND createdAt < ${window.end}
+    AND action IN ('SHUN_STEAL', 'SHUN_RECOVERY', 'SHUN_COMPENSATION')` : []
   const [state, account, attempts, received, itemDaily, revengesReceived] = await Promise.all([
     prisma.shunMasterSettings.findUnique({ where: { id: 1 } }),
     prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, permanentlyOptedOutAt: true } }),
@@ -374,9 +381,15 @@ export async function shunStatus(userId: string) {
   ])
   const config = validateShunConfig(state?.config) || defaultShunConfig
   const optedOut = account.permanentlyOptedOutAt !== null
+  const ordinaryRemaining = Math.max(0, config.attempts - attempts)
+  const extraRemaining = shunExtraRemaining(itemDaily)
   return { enabled: config.enabled, optedOut,
     balance: account.points,
-    remaining: Math.max(0, config.attempts + (itemDaily?.extraAttemptsGranted ?? 0) - attempts), received: received + revengesReceived, attempts: config.attempts,
+    remaining: ordinaryRemaining + extraRemaining,
+    ...(includeWebLedger ? { ordinaryUsed: config.attempts - ordinaryRemaining, ordinaryRemaining, extraRemaining,
+      ...(summary[0] ? { todayLedger: { taken: Number(summary[0].taken), lost: Number(summary[0].lost), recovered: Number(summary[0].recovered) } } : {}),
+    } : {}),
+    received: received + revengesReceived, attempts: config.attempts,
     victimCap: config.victimCap, goldenMinutes: config.goldenMinutes,
     // V4.2.4: the 任我顺 allowance is per victim and shared by the whole site.
     targetFriendVictimCap: 1, totalVictimCap: config.victimCap + 1,
@@ -540,7 +553,8 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     const itemDaily = shunItemsFeatureEnabled()
       ? await tx.shunItemDaily.findUnique({ where: { userId_day: { userId: actorId, day } } })
       : null
-    if (played.length >= config.attempts + (itemDaily?.extraAttemptsGranted ?? 0)) {
+    const usesExtra = played.length >= config.attempts
+    if (usesExtra && shunExtraRemaining(itemDaily) === 0) {
       throw new ShunError('LIMIT', '今日收工，明天继续！')
     }
     const blocks = await tx.block.findMany({ where: { OR: [{ blockerId: actorId }, { blockedId: actorId }] },
@@ -721,12 +735,7 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
       }
       if (usedPending && pending) await tx.shunItemPending.delete({ where: { userId: actorId } })
     }
-    if (itemDaily && played.length >= config.attempts && itemDaily.extraAttemptsUsed < itemDaily.extraAttemptsGranted) {
-      await tx.shunItemDaily.update({
-        where: { userId_day: { userId: actorId, day } },
-        data: { extraAttemptsUsed: { increment: 1 } },
-      })
-    }
+    if (usesExtra) await moveShunExtraAttempts(tx, actorId, day, 0, 1)
     return present(tx, round, 'out')
   })
   if (!result) throw new ShunError('NO_TARGET', '暂时没有可顺取的 EF，今日次数不会扣除。')
@@ -817,36 +826,97 @@ export async function shunRecords(userId: string, side: 'out' | 'in', cursor?: s
   const now = period?.now ?? new Date()
   const { start, end } = getRegistrationFeeHistoryWindow({ ...period, now })
   const own = { ...owner, ...(start && end ? { createdAt: { gte: start, lt: end } } : {}) }
-  const anchor = cursor && await prisma.shunMasterRound.findFirst({ where: { ...own, id: cursor }, select: { id: true } })
+  const effectsEnabled = shunItemsFeatureEnabled()
+  const revengeOwn: Prisma.ShunItemRoundEffectWhereInput = {
+    code: 'REVENGE',
+    round: side === 'out' ? { victimId: userId } : { actorId: userId },
+    ...(own.createdAt ? { createdAt: own.createdAt } : {}),
+  }
+  const revengePrefix = 'revenge-'
+  const findOwnedRecord = async (key?: string) => {
+    if (!key) return null
+    if (key.startsWith(revengePrefix)) {
+      if (!effectsEnabled) return null
+      const effect = await prisma.shunItemRoundEffect.findFirst({
+        where: { ...revengeOwn, entryId: key.slice(revengePrefix.length) },
+        select: { entryId: true, createdAt: true, amount: true, round: { select: { actorId: true, victimId: true } } },
+      })
+      return effect ? { kind: 'revenge' as const, id: effect.entryId, createdAt: effect.createdAt, effect } : null
+    }
+    const round = await prisma.shunMasterRound.findFirst({ where: { ...own, id: key } })
+    return round ? { kind: 'round' as const, id: round.id, createdAt: round.createdAt, round } : null
+  }
+  const [anchor, focused] = await Promise.all([findOwnedRecord(cursor), findOwnedRecord(focus)])
   if (cursor && !anchor) throw new ShunError('CURSOR', '记录分页已失效。', 400)
-  const rows = await prisma.shunMasterRound.findMany({ where: own, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    take: 21, ...(anchor ? { cursor: anchor, skip: 1 } : {}) })
-  const focused = focus ? await prisma.shunMasterRound.findFirst({ where: { ...own, id: focus } }) : null
-  const pageRows = rows.slice(0, 20)
+  // Merge two independently bounded streams. At the same timestamp, revenge
+  // records precede ordinary rounds, then IDs descend within each stream.
+  const roundAfter: Prisma.ShunMasterRoundWhereInput = !anchor ? {} : { OR: [
+    { createdAt: { lt: anchor.createdAt } },
+    { createdAt: anchor.createdAt, ...(anchor.kind === 'round' ? { id: { lt: anchor.id } } : {}) },
+  ] }
+  const revengeAfter: Prisma.ShunItemRoundEffectWhereInput = !anchor ? {} : { OR: [
+    { createdAt: { lt: anchor.createdAt } },
+    ...(anchor.kind === 'revenge' ? [{ createdAt: anchor.createdAt, entryId: { lt: anchor.id } }] : []),
+  ] }
+  const [rows, effects] = await Promise.all([
+    prisma.shunMasterRound.findMany({ where: { ...own, ...roundAfter }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21 }),
+    effectsEnabled ? prisma.shunItemRoundEffect.findMany({
+      where: { ...revengeOwn, ...revengeAfter }, orderBy: [{ createdAt: 'desc' }, { entryId: 'desc' }], take: 21,
+      select: { entryId: true, createdAt: true, amount: true, round: { select: { actorId: true, victimId: true } } },
+    }) : [],
+  ])
+  const merged = [
+    ...rows.map((round) => ({ kind: 'round' as const, id: round.id, createdAt: round.createdAt, round })),
+    ...effects.map((effect) => ({ kind: 'revenge' as const, id: effect.entryId, createdAt: effect.createdAt, effect })),
+  ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()
+    || (a.kind !== b.kind ? (a.kind === 'revenge' ? -1 : 1) : a.id === b.id ? 0 : a.id > b.id ? -1 : 1))
+  const page = merged.slice(0, 20)
+  const result = await readShunRecordPage(userId, side, page, focused)
+
+  const last = page.at(-1)
+  return { ...result,
+    nextCursor: merged.length > 20 && last ? (last.kind === 'revenge' ? revengePrefix : '') + last.id : null, windowAt: now.toISOString() }
+}
+
+export type ShunHistoryEntry =
+  | { kind: 'round'; id: string; createdAt: Date; round: Round }
+  | { kind: 'revenge'; id: string; createdAt: Date; effect: { amount: number; round: { actorId: string; victimId: string } } }
+
+export async function readShunRecordPage(userId: string, side: 'in' | 'out', page: readonly ShunHistoryEntry[], focused: ShunHistoryEntry | null, availability?: ReadonlyMap<string, boolean>) {
+  const pageRows = page.flatMap((record) => record.kind === 'round' ? [record.round] : [])
+  const focusedRound = focused?.kind === 'round' ? focused.round : null
   // One extra ownership-scoped query instead of one per row, and only for the
   // recipient side: this drives the "read the letter again" entry.
-  const letterRoundIds = side === 'in' && (pageRows.length || focused)
+  const letterRoundIds = side === 'in' && (pageRows.length || focusedRound)
     ? new Set((await prisma.shunMasterAnonymousLetter.findMany({
         where: { recipientId: userId, hiddenAt: null,
-          roundId: { in: [...pageRows.map((row) => row.id), ...(focused ? [focused.id] : [])] } },
+          roundId: { in: [...pageRows.map((row) => row.id), ...(focusedRound ? [focusedRound.id] : [])] } },
         select: { roundId: true },
       })).map((row) => row.roundId))
     : new Set<string>()
   // Capturer-side counterpart: `senderId` is always the viewer (on 「我顺了谁」
   // they caught this take, on 「谁顺了我」 they caught the person who took from
   // them), so one ownership-scoped query covers both tabs and can never leak.
-  const captureLetterRoundIds = (pageRows.length || focused)
+  const captureLetterRoundIds = (pageRows.length || focusedRound)
     ? new Set((await prisma.shunMasterCaptureLetter.findMany({
         where: { senderId: userId, hiddenAt: null,
-          roundId: { in: [...pageRows.map((row) => row.id), ...(focused ? [focused.id] : [])] } },
+          roundId: { in: [...pageRows.map((row) => row.id), ...(focusedRound ? [focusedRound.id] : [])] } },
         select: { roundId: true },
       })).map((row) => row.roundId))
     : new Set<string>()
-  return { records: await Promise.all(pageRows.map((row) => present(prisma, row, side,
-      letterRoundIds.has(row.id), captureLetterRoundIds.has(row.id)))),
-    focused: focused && await present(prisma, focused, side,
-      letterRoundIds.has(focused.id), captureLetterRoundIds.has(focused.id)),
-    nextCursor: rows.length > 20 ? rows[19].id : null, windowAt: now.toISOString() }
+  async function renderHistory(record: ShunHistoryEntry) {
+    if (record.kind === 'round') {
+      const row = await present(prisma, record.round, side, letterRoundIds.has(record.id), captureLetterRoundIds.has(record.id))
+      const actionable = availability?.get(record.id)
+      return actionable === undefined ? row : { ...row, canCapture: actionable }
+    }
+    return {
+      id: 'revenge-' + record.id, recordKind: 'REVENGE' as const,
+      createdAt: record.createdAt, amount: record.effect.amount,
+      person: await shunPerson(prisma, side === 'out' ? record.effect.round.actorId : record.effect.round.victimId),
+    }
+  }
+  return { records: await Promise.all(page.map(renderHistory)), focused: focused && await renderHistory(focused) }
 }
 
 export function shunCapture(userId: string, id: string, guess?: { mode: number; uid: number }) {
@@ -1063,6 +1133,29 @@ export async function shunPermanentOptOut(userId: string) {
   })
 }
 
+type ShunExtraPool = { extraAttemptsGranted: number; extraAttemptsUsed: number }
+
+function shunExtraRemaining(pool: ShunExtraPool | null) {
+  return Math.max(0, (pool?.extraAttemptsGranted ?? 0) - (pool?.extraAttemptsUsed ?? 0))
+}
+
+/** One per-user/day ledger for deferred and immediate extra opportunities.
+ * Call inside the same serialized transaction as any transfer or inventory write.
+ */
+async function moveShunExtraAttempts(tx: Tx, userId: string, day: string, granted: 0 | 1, used: 0 | 1) {
+  const where = { userId_day: { userId, day } }
+  if (!granted) {
+    const daily = await tx.shunItemDaily.findUniqueOrThrow({ where })
+    if (shunExtraRemaining(daily) < used) throw new ShunError('LIMIT', '今日额外顺取次数已用完。')
+    await tx.shunItemDaily.update({ where, data: { extraAttemptsUsed: { increment: used } } })
+    return
+  }
+  await tx.shunItemDaily.upsert({
+    where, create: { userId, day, extraAttemptsGranted: granted, extraAttemptsUsed: used },
+    update: { extraAttemptsGranted: { increment: granted }, extraAttemptsUsed: { increment: used } },
+  })
+}
+
 export async function applyShunExtraAttempt(userId: string, requestId: string, clock = () => new Date()) {
   if (!shunItemsFeatureEnabled()) throw new ShunError('DISABLED', '顺大师道具暂未开放。', 404)
   try {
@@ -1084,18 +1177,15 @@ export async function applyShunExtraAttempt(userId: string, requestId: string, c
       const account = await tx.user.findFirst({ where: { id: userId, ...transactionAccount }, select: { id: true } })
       if (!account) throw new ShunError('ACCOUNT', '当前账号无法参与顺大师。', 403)
       const day = shunDay(clock())
-      const where = { userId_day: { userId, day } }
-      const daily = await tx.shunItemDaily.findUnique({ where })
+      // Preserve this item's existing daily activation limit. Immediate
+      // revenge grants count in the common pool but not against this item limit.
+      const activations = await tx.shunItemEntry.count({ where: { userId, day, type: 'USED', code: 'EXTRA_ATTEMPT' } })
       const limit = (validateShunItemDraft(active)?.rules ?? defaultShunItemRules).extraAttempts
-      if ((daily?.extraAttemptsGranted ?? 0) >= limit) {
+      if (activations >= limit) {
         throw new ShunError('LIMIT', '今天已达到顺手牵羊使用上限。')
       }
       await postShunItemMovement(tx, { userId, code: 'EXTRA_ATTEMPT', type: 'USED', requestKey, day, configVersion: active.version })
-      await tx.shunItemDaily.upsert({
-        where,
-        create: { userId, day, extraAttemptsGranted: 1 },
-        update: { extraAttemptsGranted: { increment: 1 } },
-      })
+      await moveShunExtraAttempts(tx, userId, day, 1, 0)
       return { applied: true, day }
     })
   } catch (error) {
@@ -1627,10 +1717,13 @@ export async function settleShunRevenge(userId: string, roundId: string, clock =
       })
       await ledger(tx, `${roundId}:revenge`, userId, receiver, amount, 'take')
       await ledger(tx, `${roundId}:revenge`, round.actorId, target, -amount, 'take')
+      // Revenge grants and spends its extra chance in this one transaction;
+      // it never mints a second, reusable chance for an already settled transfer.
+      await moveShunExtraAttempts(tx, userId, day, 1, 1)
       await tx.shunItemRoundEffect.create({ data: { roundId, code: 'REVENGE', entryId: entry.id, amount } })
       const person = await shunPerson(tx, userId)
       await notify(tx, roundId, round.actorId, '最佳损友', `「${person?.nickname ?? 'EF'}」反击，顺走了 ${amount} 挂号费。`,
-        'item-revenge', `/shun-master?record=${roundId}&side=out`)
+        'item-revenge', `/shun-master?record=revenge-${entry.id}&side=in`)
       return { amount }
     })
   } catch (error) {

@@ -28,17 +28,17 @@ function ProjectCard({ project, onDelete, onCopy, onShare }: Readonly<{ project:
     <div className={styles.projectContent}>
       <div className={styles.projectTopline}><strong className={styles.projectTitle} title={project.title}>{project.title}</strong><span className={styles.toolStatus}>{project.visibility === 'PRIVATE' ? '私密' : '公开'}</span></div>
       <p className={styles.projectMeta}>{tool?.name || '创作项目'} · {formatDate(project.updatedAt)}</p>
-      <div className={styles.projectStats}>
+      {project.toolSlug==='avatar-frame'?<div className={styles.projectStats}><p>{project.frameSubmission&&project.frameSubmission.version===project.version?({'PENDING':'待审核','APPROVING':'正在发布','APPROVED':'审核通过','REJECTED':'审核未通过'}[project.frameSubmission.status]||project.frameSubmission.status):'草稿'} · {project.frameProduct?(project.frameProduct.violationDisabled?'违规停用':project.frameProduct.listed?'已上架':'已下架'):'未上架'}{project.frameProduct?' · 有效兑换 '+project.frameProduct.saleCount+'次':''}</p>{project.frameSubmission?.version===project.version&&project.frameSubmission.rejectReason&&<p>驳回原因：{project.frameSubmission.rejectReason}</p>}{project.frameSubmission&&project.frameSubmission.version!==project.version&&<p>之前投稿版本{project.frameSubmission.version}：{project.frameSubmission.status==='APPROVED'?'审核通过':project.frameSubmission.status==='REJECTED'?'已驳回':'审核中'}；当前编辑为新草稿。</p>}<Link href={project.frameProduct?'/market/avatar-frames/'+project.frameProduct.id:'/studio/revenue'}>作品与收益</Link></div>:<div className={styles.projectStats}>
         <span className={styles.projectStat}><strong>{metadata.width || '—'} × {metadata.height || '—'}</strong>尺寸</span>
         <span className={styles.projectStat}><strong>{metadata.totalBeads ?? '—'}</strong>颗拼豆</span>
         <span className={styles.projectStat}><strong>{metadata.colorCount ?? '—'}</strong>种颜色</span>
-      </div>
+      </div>}
       <div className={styles.projectActions}>
         <Link href={editorHref} className={`${styles.projectAction} ${styles.projectActionPrimary}`}>继续编辑</Link>
         {tool?.supportsCraftMode ? <Link href={`${editorHref}&mode=craft`} className={styles.projectAction}>开始制作</Link> : null}
         {tool?.supportsExport ? <Link href={`${editorHref}&export=1`} className={styles.projectAction}>导出</Link> : null}
         {tool?.supportsShare ? <button type="button" className={styles.projectAction} onClick={() => onShare(project)}>分享</button> : null}
-        <button type="button" className={styles.projectAction} onClick={() => onCopy(project)}>复制</button>
+        {project.toolSlug!=='avatar-frame'&&<button type="button" className={styles.projectAction} onClick={() => onCopy(project)}>复制</button>}
         <button type="button" className={styles.projectAction} onClick={() => onDelete(project)}>删除</button>
       </div>
     </div>
@@ -50,6 +50,7 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
   const [filter, setFilter] = useState('all')
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
+  const [remotePage,setRemotePage]=useState(1),[hasMore,setHasMore]=useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -60,7 +61,8 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
         try {
           const response = await fetch('/api/studio/projects', { cache: 'no-store' })
           if (response.ok) {
-            const body = await response.json() as { projects?: StudioProjectSummary[] }
+            const body = await response.json() as { projects?: StudioProjectSummary[];hasMore?:boolean }
+            setHasMore(body.hasMore===true)
             remote = Array.isArray(body.projects) ? body.projects : []
           }
         } catch {
@@ -81,6 +83,7 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
   const visibleProjects = useMemo(() => filter === 'all' ? projects : projects.filter((project) => project.toolSlug === filter), [filter, projects])
   const filters = useMemo(() => [{ slug: 'all', label: '全部' }, ...[...new Set(projects.map((project) => project.toolSlug))].map((slug) => ({ slug, label: getStudioTool(slug)?.name || '创作项目' }))], [projects])
 
+  async function more(){try{const response=await fetch('/api/studio/projects?page='+(remotePage+1),{cache:'no-store'});if(!response.ok)throw Error();const body=await response.json();setProjects(current=>[...new Map([...current,...body.projects].map(p=>[p.id,p])).values()]);setRemotePage(p=>p+1);setHasMore(body.hasMore===true)}catch{setMessage('读取更多作品失败，请稍后重试。')}}
   async function remove(project: StudioProjectSummary) {
     if (!window.confirm(`确定删除“${project.title}”吗？此操作无法恢复。`)) return
     if (isAuthenticated && !project.id.startsWith('local-')) {
@@ -212,12 +215,13 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
   return <main className={styles.projectsPage}>
     <header className={styles.projectsIntro}>
       <div><span className={styles.sectionKicker}>your work / 03</span><h1 className={styles.projectsIntroTitle}>我的创作</h1><p className={styles.projectsIntroSub}>所有由「贝多芬与我」制作的作品，都在这里继续编辑、导出或整理。</p></div>
-      <div className={styles.projectsActions}><Link href="/studio/beads" className={`${styles.actionButton} ${styles.actionButtonPrimary}`}>＋ 开始新创作</Link></div>
+      <div className={styles.projectsActions}><Link href="/studio/avatar-frame" className={styles.actionButton}>继续本机头像框草稿</Link><Link href="/studio/stickers" className={styles.actionButton}>表情包投稿与进度</Link><Link href="/studio/revenue" className={styles.actionButton}>创作收益</Link><Link href="/studio/beads" className={`${styles.actionButton} ${styles.actionButtonPrimary}`}>＋ 开始新创作</Link></div>
     </header>
     <div className={styles.projectsFilter} role="tablist" aria-label="创作工具筛选">
       {filters.map((item) => <button key={item.slug} type="button" className={`${styles.filterButton} ${filter === item.slug ? styles.filterActive : ''}`} role="tab" aria-selected={filter === item.slug} onClick={() => setFilter(item.slug)}>{item.label}</button>)}
     </div>
     {message ? <div className={styles.notice} role="status">{message}</div> : null}
     {loading ? <div className={styles.emptyState}><p>正在读取本地作品…</p></div> : visibleProjects.length ? <div className={styles.projectGrid}>{visibleProjects.map((project) => <ProjectCard key={project.id} project={project} onDelete={remove} onCopy={copy} onShare={share} />)}</div> : <div className={`${styles.emptyState} ${styles.projectEmpty}`}><span className={styles.emptyMark}><UiIcon name="palette" /></span><p>{projects.length ? '这个分类还没有作品' : '还没有创作项目'}</p><small>先完成一张拼豆图纸，它会自动出现在这里。</small><Link href="/studio/beads" className={`${styles.actionButton} ${styles.actionButtonPrimary}`} style={{ marginTop: 16 }}>开始制作</Link></div>}
+    {hasMore&&<button className={styles.actionButton} onClick={()=>void more()}>加载更多作品</button>}
   </main>
 }

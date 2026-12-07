@@ -106,15 +106,17 @@ function projectView(project: { id: string; toolSlug: string; title: string; des
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const guard = await requireUser()
   if (!guard.user) return guard.response
+  const page=Math.min(100000,Math.max(1,Number(new URL(request.url).searchParams.get('page'))||1))
   const projects = await prisma.studioProject.findMany({
     where: { userId: guard.user.id },
     orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-    take: 100,
+    take: 100,skip:(Math.trunc(page)-1)*100,
+    include:{FrameSubmissions:{orderBy:{version:'desc'},take:1,select:{status:true,rejectReason:true,submittedAt:true,finalAssetId:true,version:true}},FrameMarketProduct:{select:{id:true,listed:true,saleCount:true,violationDisabled:true}}},
   })
-  return NextResponse.json({ projects: projects.map((project) => projectView(project)) }, { headers: { 'Cache-Control': 'private, no-store' } })
+  return NextResponse.json({page,hasMore:projects.length===100,projects:projects.map((project) => ({...projectView(project),...(project.toolSlug==='avatar-frame'?{frameSubmission:project.FrameSubmissions?.[0]??null,frameProduct:project.FrameMarketProduct??null,thumbnailUrl:project.FrameSubmissions?.[0]?'/api/studio/frame-assets/'+project.FrameSubmissions[0].finalAssetId:null}:{})})) }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
 
 export async function POST(request: Request) {
@@ -134,6 +136,7 @@ export async function POST(request: Request) {
     return errorResponse('INVALID_PROJECT_DATA', '作品数据格式错误，请重新尝试保存', 400)
   }
   const toolSlug = typeof body.toolSlug === 'string' ? body.toolSlug.trim() : ''
+  if (toolSlug === 'avatar-frame') return errorResponse('FRAME_WORKFLOW_REQUIRED', '头像框请使用专用草稿与审核流程', 409)
   const tool = getStudioTool(toolSlug)
   if (!tool || !tool.enabled || (tool.status !== 'AVAILABLE' && tool.status !== 'BETA')) return errorResponse('TOOL_UNAVAILABLE', '创作工具暂不可用', 400)
   const data = parseData(body.data, toolSlug)
@@ -146,7 +149,8 @@ export async function POST(request: Request) {
   const physicalCoverImage = physicalCover.value
   const requestedId = typeof body.projectId === 'string' ? body.projectId.trim() : ''
   try {
-    const existing = requestedId ? await prisma.studioProject.findFirst({ where: { id: requestedId, userId: guard.user.id }, select: { id: true, thumbnailUrl: true, artistId: true } }) : null
+    const existing = requestedId ? await prisma.studioProject.findFirst({ where: { id: requestedId, userId: guard.user.id }, select: { id: true, thumbnailUrl: true, artistId: true, toolSlug: true } }) : null
+    if (existing && existing.toolSlug !== toolSlug) return errorResponse('PROJECT_TOOL_IMMUTABLE', '不能改变已有作品类型', 409)
     // Core work data is persisted WITHOUT the preview image so a preview/upload
     // failure can never lose the saved work. The preview is attached only after
     // it is successfully generated and uploaded.

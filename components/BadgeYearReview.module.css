@@ -1,0 +1,50 @@
+
+.review{display:grid;gap:18px;color:var(--foreground)}
+.metrics{display:grid;grid-template-columns:1.35fr repeat(4,minmax(0,1fr));border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow:hidden}
+.metric,.primaryMetric{min-width:0;min-height:122px;padding:16px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;text-align:left;border-inline-start:1px solid var(--border);transition:background-color .2s ease}
+.primaryMetric{border-inline-start:0;background:color-mix(in srgb,var(--foreground) 3%,var(--surface));}
+.metric:hover,.primaryMetric:hover,.featured:hover:not(:disabled),.medalButton:hover{background:color-mix(in srgb,#3b82f6 10%,var(--surface))}
+.metric:focus-visible,.primaryMetric:focus-visible,.featured:focus-visible,.month:focus-visible,.medalButton:focus-visible{outline:2px solid #60a5fa;outline-offset:-2px}
+.metric strong,.primaryMetric strong{font-size:clamp(18px,3vw,32px);font-weight:800;font-variant-numeric:tabular-nums;line-height:1.15}
+.primaryMetric strong{font-size:clamp(27px,5vw,46px)}
+.metric small,.primaryMetric small,.heading p,.featured small,.drawerHead p,.medal small,.medalMeta,.series small{font-size:12px;color:var(--foreground-muted);line-height:1.45}
+.section{margin:0;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:clamp(12px,3vw,22px)}
+.heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.heading h2,.drawerHead h2{font-size:18px;font-weight:800;margin:0}
+.highlights{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.featured,.medalButton{display:flex;align-items:center;gap:10px;text-align:left;min-width:0;transition:background-color .2s ease}
+.featured{border-radius:9px;padding:8px;min-height:80px}
+.featured>span:last-child,.medalButton>span:last-child{min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
+.featured:disabled{cursor:default}
+.chart{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;border-bottom:1px solid var(--border)}
+.month{min-width:0;display:grid;grid-template-rows:20px minmax(72px,12vw) 22px;gap:4px;justify-items:center;align-items:end;font-size:12px;border-radius:5px}
+.month:hover,.month[aria-pressed=true]{background:color-mix(in srgb,#3b82f6 10%,var(--surface))}
+.chartCount,.monthLabel{font-variant-numeric:tabular-nums}
+.track{display:flex;align-items:end;width:100%;max-width:26px;height:100%}
+.track i{display:block;width:100%;background:#60a5fa;border-radius:4px 4px 0 0;transform-origin:bottom;animation:bar-in .28s ease-out both}
+.month[data-peak=true] .track i{background:#2563eb}
+.drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(100%,510px);max-width:none;height:100%;height:100dvh;max-height:none;border:0;background:var(--surface-elevated);color:var(--foreground);overscroll-behavior:contain;animation:drawer-in .28s ease both}
+.drawer::backdrop{background:rgb(15 23 42 / .38)}
+.drawerPanel{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);min-width:0}
+.drawerHead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px;border-bottom:1px solid var(--border)}
+.drawerHead button{width:42px;height:42px;border:1px solid var(--border);border-radius:9px;font-size:24px}
+.drawerBody{min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px max(18px,env(safe-area-inset-bottom));}
+.drawerBody ul{padding:0;margin:0;list-style:none}
+.medal{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)}
+.medalButton{flex:1;min-height:58px;border-radius:8px;padding:3px 5px}
+.medalMeta{flex:0 1 105px;text-align:right;overflow-wrap:anywhere}
+.medalMeta small{display:block}
+.series{margin:10px 0;border:1px solid var(--border);border-radius:9px;padding:8px 10px}
+.series summary{cursor:pointer;font-weight:750;padding:10px 3px}
+.series summary small{display:block;margin:5px 0 0 14px}
+.empty{text-align:center;margin-top:38px;color:var(--foreground-muted)}
+.more{display:block;margin:16px auto 0;padding:8px 16px;border:1px solid var(--border);border-radius:8px}
+@keyframes bar-in{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes drawer-in{from{transform:translateX(100%)}to{transform:none}}
+@keyframes sheet-in{from{transform:translateY(100%)}to{transform:none}}
+@media(max-width:760px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.primaryMetric{grid-column:1/-1}.metric{min-height:94px;border-top:1px solid var(--border);padding:12px}.metric:nth-child(even){border-inline-start:0}.highlights{grid-template-columns:1fr}.featured{min-height:60px}.chart{gap:2px}.month{font-size:10px}.monthLabel span{display:none}.drawer{inset:auto 0 0;width:100%;height:min(80vh,720px);height:min(80dvh,720px);border-radius:16px 16px 0 0;animation-name:sheet-in}}
+@media(prefers-reduced-motion:reduce){.drawer,.track i{animation:none}.metric,.primaryMetric,.featured,.medalButton{transition:none}}
+.preview{margin:0;padding:0;border:0;max-width:none;max-height:none;width:100%;height:100dvh;background:transparent;color:var(--foreground)}
+:global(html):has(.drawer:modal){overflow:hidden}
+
+.drawer:not([open]),.preview:not([open]){display:none}

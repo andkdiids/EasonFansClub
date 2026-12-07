@@ -36,6 +36,14 @@ export type StudioToolDefinition = {
  * A future generator only needs to add a definition and its own module here.
  */
 export const STUDIO_TOOLS: readonly StudioToolDefinition[] = [
+  {slug:'avatar-frame',name:'头像框制作',description:'制作透明头像框、保存云草稿并投稿，审核通过后在跳蚤市场展示。',icon:'palette',route:'/studio/avatar-frame',category:'design',status:'AVAILABLE',enabled:true,featured:true,isNew:true,isBeta:false,requiresLogin:false,supportsSave:true,supportsShare:false,supportsExport:true,supportsCraftMode:false,supportsMobile:true,supportedExportFormats:['PNG'],sortOrder:3},
+  {
+    slug: 'stickers', name: '表情包制作及投稿', description: '上传与陈奕迅相关的表情包，查看投稿审核进度。',
+    icon: 'palette', route: '/studio/stickers', category: 'image', status: 'AVAILABLE',
+    enabled: true, featured: true, isNew: true, isBeta: false, requiresLogin: true,
+    supportsSave: false, supportsShare: false, supportsExport: false, supportsCraftMode: false,
+    supportsMobile: true, supportedExportFormats: [], sortOrder: 2,
+  },
   {
     slug: 'beads',
     name: '拼豆图纸',

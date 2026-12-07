@@ -35,10 +35,10 @@
 .navInner {
   display: flex;
   width: min(1380px, calc(100% - 48px));
-  min-height: 72px;
+  min-height: 60px;
   margin: 0 auto;
   align-items: center;
-  gap: 32px;
+  gap: clamp(10px, 1.8vw, 24px);
 }
 
 .navBrand {
@@ -66,8 +66,8 @@
 .navBrandCopy strong { overflow: hidden; font-size: 16px; font-weight: 950; letter-spacing: .04em; text-overflow: ellipsis; white-space: nowrap; }
 .navBrandSub { margin-top: 2px; color: var(--studio-muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
 
-.navLinks { display: flex; min-width: 0; align-items: stretch; gap: 3px; }
-.navLink { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; border-bottom: 2px solid transparent; padding: 0 12px; color: var(--studio-muted); font-size: 12px; font-weight: 850; text-decoration: none; }
+.navLinks { display: flex; min-width: 0; align-items: stretch; gap: 3px; overflow-x: auto; }
+.navLink { display: inline-flex; flex: 0 0 auto; white-space: nowrap; min-height: 38px; align-items: center; gap: 7px; border-bottom: 2px solid transparent; padding: 0 12px; color: var(--studio-muted); font-size: 12px; font-weight: 850; text-decoration: none; }
 .navLink:hover { color: var(--studio-ink); background: var(--studio-blue-soft); }
 .navLinkActive { border-bottom-color: var(--studio-blue); color: var(--studio-blue); }
 .navRight { display: flex; min-width: 0; align-items: center; gap: 9px; margin-left: auto; }
@@ -92,6 +92,7 @@
 .heroArtCell:nth-child(7n) { background: #198b82; }
 .heroArtCell:nth-child(11n) { background: #1d3f73; }
 .heroArtNote { position: absolute; z-index: 2; top: 17%; right: 15%; color: #162338; font-size: 42px; font-weight: 950; transform: rotate(8deg); }
+:global(:root[data-theme='midnight']) .heroArtNote, :global(:root[data-theme='midnight']) .heroArtLabel { color: #c2daf4; }
 .heroArtLabel { position: absolute; z-index: 2; bottom: 22px; left: 25px; color: rgba(22,35,56,.7); font-size: 10px; font-weight: 950; letter-spacing: .15em; }
 
 .section { margin-top: 54px; }
@@ -628,8 +629,8 @@
   .navMark { width: 32px; height: 32px; }
   .navBrandCopy strong { font-size: 13px; }
   .navBrandSub { display: none; }
-  .navLinks { position: absolute; top: 60px; right: 14px; left: 14px; justify-content: space-between; border: 1px solid var(--studio-line-strong); background: var(--studio-card); box-shadow: 0 8px 20px rgba(0,0,0,.08); }
-  .navLink { flex: 1; justify-content: center; padding: 0 6px; font-size: 10px; }
+  .navLinks { overflow-x:auto; position: absolute; top: 60px; right: 14px; left: 14px; justify-content: space-between; border: 1px solid var(--studio-line-strong); background: var(--studio-card); box-shadow: 0 8px 20px rgba(0,0,0,.08); }
+  .navLink { flex: 1 0 auto; white-space:nowrap; justify-content: center; padding: 0 6px; font-size: 10px; }
   .navBack { max-width: 86px; overflow: hidden; padding: 0 8px; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
   .platformPage, .projectsPage { padding-top: 74px; padding-bottom: calc(54px + var(--mobile-bottom-nav-total, 0px)); }
   .homeHero { display: block; height: auto; min-height: 0; max-height: none; }
@@ -745,6 +746,57 @@
   .statsGrid { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .statCard:nth-child(2n) { border-right: 0; }
   .statCard:nth-last-child(-n+2) { border-bottom: 0; }
+}
+
+.compactHome { padding-top: 24px; }
+.compactHome .homeHero { height: clamp(160px, 14vw, 190px); min-height: 0; max-height: none; grid-template-columns: minmax(0, 45fr) minmax(0, 55fr); }
+.compactHome .heroCopy { min-width: 0; padding: clamp(16px, 2.2vw, 32px); }
+.compactHome .heroTitle { margin-top: 6px; font-size: clamp(30px, 4.3vw, 54px); }
+.compactHome .heroTitle span { display: inline; }
+.compactHome .heroSubtitle { margin-top: 7px; font-size: 13px; }
+.compactHome .heroArt { min-height: 0; }
+.compactHome .heroArtGrid { width: 108px; height: 108px; }
+.compactHome .heroArtNote { top: 10%; font-size: 30px; }
+.compactHome .heroArtLabel { bottom: 10px; left: 12px; }
+.compactHome .section { margin-top: 38px; }
+.compactHome .sectionTitle { font-size: clamp(22px, 2.4vw, 30px); }
+.compactHome .toolGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; }
+.compactHome .toolCard { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); min-height: 154px; }
+.compactHome .toolCardVisual { min-height: 0; }
+.compactHome .toolPreviewGrid { width: min(73%, 90px); height: auto; aspect-ratio: 1; }
+.compactHome .toolIcon { top: 9px; left: 9px; width: 29px; height: 29px; }
+.compactHome .toolIcon svg { width: 17px; height: 17px; }
+.compactHome .toolCardBody { padding: 11px 12px; }
+.compactHome .toolTopline { flex-wrap: wrap; justify-content: flex-start; gap: 4px 7px; }
+.compactHome .toolName { font-size: clamp(15px, 1.35vw, 19px); line-height: 1.2; }
+.compactHome .toolStatus { display: inline-flex; padding: 2px 4px; }
+.compactHome .toolDescription { display: -webkit-box; overflow: hidden; min-height: 0; margin-top: 6px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12px; line-height: 1.45; }
+.compactHome .toolTags { gap: 4px; padding-top: 6px; }
+.compactHome .toolTag { padding: 2px 4px; }
+.compactHome .toolArrow { gap: 4px; margin-top: 7px; }
+
+@media (max-width: 1023px) {
+  .compactHome .toolGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+  .navInner { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding-block: 7px; }
+  .navBrandSub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .navLinks { position: static; grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; box-shadow: none; }
+  .navRight { grid-column: 2; grid-row: 1; }
+  .platformPage, .projectsPage { padding-top: 19px; }
+  .compactHome { padding-top: 16px; }
+  .compactHome .homeHero { display: grid; height: auto; min-height: 142px; }
+  .compactHome .heroCopy { padding: 13px 10px; }
+  .compactHome .heroTitle { font-size: clamp(24px, 7vw, 36px); }
+  .compactHome .heroTitle span { display: block; }
+  .compactHome .heroSubtitle { font-size: 11px; }
+  .compactHome .heroArt { height: 100%; border-top: 0; border-left: 1px solid var(--studio-line); }
+  .compactHome .heroArtGrid { width: 74px; height: 74px; gap: 2px; padding: 4px; }
+  .compactHome .heroArtNote { font-size: 23px; }
+  .compactHome .heroArtLabel { bottom: 7px; font-size: 8px; }
+  .compactHome .section { margin-top: 24px; }
+  .compactHome .toolGrid { grid-template-columns: 1fr; gap: 10px; }
+  .compactHome .toolCard { grid-template-columns: minmax(0, 29fr) minmax(0, 71fr); min-height: 119px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

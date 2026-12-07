@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { buildConcertSequenceUpdates, cloneSetlistItems } from '@/lib/music-concert-admin'
@@ -93,6 +94,7 @@ export async function POST(request: Request) {
       const result = await tx.musicConcert.updateMany({ where: { id: { in: ids } }, data: data || {} })
       return result.count
     })
+    invalidatePublicSalonOptions()
     const label = action === 'publish' ? '发布' : action === 'poster' ? '更新海报' : action === 'delete' ? '删除' : action === 'copy-setlist' ? '复制歌单' : '转为草稿'
     return NextResponse.json({ ok: true, updated, message: `已${label} ${updated} 个场次` })
   } catch (error) {

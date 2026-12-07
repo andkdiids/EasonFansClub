@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import {
@@ -265,6 +266,7 @@ export async function POST(request: Request) {
     return { concerts }
   })
   if ('message' in result) return NextResponse.json({ message: result.message }, { status: 400 })
+  invalidatePublicSalonOptions()
   const publicConcerts = result.concerts.map((concert) => ({ ...concert, posterUrl: toPublicMediaUrl(concert.posterUrl) }))
   return NextResponse.json({
     concerts: publicConcerts,

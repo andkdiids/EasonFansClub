@@ -30,7 +30,7 @@ test('帖子编辑使用真实 PATCH 路由、白名单字段并保留帖子身�
   assert.match(route, /export async function PATCH\(request: Request, \{ params \}: Params\)/)
   assert.match(form, /fetch\(`\/api\/posts\/\$\{postId\}`,[\s\S]*method: 'PATCH'/)
   assert.match(form, /JSON\.stringify\(\{ title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls \}\)/)
-  assert.match(form, /removePendingPostFromDiscoverySessions/)
+  assert.match(form, /notifyForumDiscoveryFeedChanged\(\{ postId, allBoards: true \}\)/)
   assert.match(form, /data\?\.moderationStatus === 'PENDING'/)
   assert.doesNotMatch(editHandler, /body\.(id|authorId|createdAt|updatedAt|likeCount|replyCount|ipRegion|moderationStatus)/)
   assert.match(editHandler, /data: \{[\s\S]*title: rawTitle,[\s\S]*content: rawContent,[\s\S]*summary: createSummary\(rawContent\),[\s\S]*boardId: nextBoardId/)
@@ -58,7 +58,8 @@ test('编辑服务端记录阶段和 Prisma 错误，并返回可识别的业务
   assert.match(route, /return postEditErrorResponse\(error, postId, guard\.user\.id, phase\)/)
   assert.match(form, /data\?\.message \|\| '保存失败，请稍后重试'/)
   assert.match(form, /router\.replace\(detailHref\)/)
-  assert.match(form, /disabled=\{submitting\}/)
+  assert.match(form, /disabled=\{!draftReady \|\| submitting \|\| imagesUploading\}/)
+  assert.match(form, /if \(!draftReady \|\| submitGuard\.current\) return/)
 })
 
 test('编辑不触发发帖奖励、频率限制或重复创建帖子', () => {
@@ -95,11 +96,12 @@ test('帖子编辑来源 URL 在广场、编辑页和详情页之间保持不变
   assert.equal(normalizePostReturnTo('/posts/another-post'), null)
 })
 
-test('编辑保存使用 replace，详情显式来源优先，直接 URL 才走 history/fallback', () => {
+test('编辑保存使用 replace；详情只在已记录来源的情况下遍历历史', () => {
   assert.match(form, /router\.replace\(detailHref\)/)
   assert.doesNotMatch(form, /router\.push\(detailHref\)/)
-  assert.match(detailTopbar, /if \(backHref\)[\s\S]*router\.replace\(backHref\)/)
-  assert.match(detailTopbar, /window\.history\.length > 1[\s\S]*router\.back\(\)[\s\S]*router\.push\(fallbackHref\)/)
+  assert.match(detailTopbar, /if \(canGoBackToPostSource\(\)\) router\.back\(\)/)
+  assert.match(detailTopbar, /else router\.replace\(backHref \|\| fallbackHref\)/)
+  assert.doesNotMatch(detailTopbar, /window\.history\.length/)
   assert.match(detail, /const detailFallbackHref = postBoardFallbackHref\(post\.Board\?\.slug\)/)
   assert.match(detail, /backHref=\{returnTo \|\| undefined\}/)
   assert.match(detail, /fallbackHref=\{detailFallbackHref\}/)

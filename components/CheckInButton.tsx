@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { EmojiPicker } from '@/components/EmojiPicker'
+import { RegistrationMoodIcon } from '@/components/RegistrationMoodIcon'
+import { RegistrationMessageEdit } from '@/components/RegistrationMessageEdit'
 import { BEIJING_TIME_ZONE, formatBeijingDateTimeMinute } from '@/lib/beijing-time'
 import { CUSTOM_MOOD_INVALID_MESSAGE, CUSTOM_MOOD_MAX_GRAPHEMES, getMoodDisplay, NO_MOOD_LABEL, countGraphemes, truncateGraphemes, validateCustomMoodInput } from '@/lib/checkin-mood'
 import { DAILY_MOODS, getStreakBonus } from '@/lib/daily'
@@ -20,6 +22,9 @@ export type TodayCheckIn = {
   streakDay: number
   createdAt: string | Date
   dailyMessageId?: string | null
+  dailyMessageCreatedAt?: string | Date | null
+  dailyMessageEditedAt?: string | Date | null
+  dailyMessageDeleted?: boolean
   type?: 'NORMAL' | 'MAKEUP_FREE_QUIZ' | 'MAKEUP_PAID' | 'MAKEUP_ADMIN'
   isMakeUp?: boolean
 } | null
@@ -37,6 +42,7 @@ export type CheckInStateChange = {
   created: boolean
   todayCount?: number
   totalCheckIns?: number
+  todayValue?: string
 }
 
 function formatBeijingTime(value?: string | Date | null) {
@@ -89,6 +95,8 @@ export function CheckInButton({
   const [customMoodError, setCustomMoodError] = useState('')
   const [note, setNote] = useState('')
   const [message, setMessage] = useState('')
+  const [editUnavailableId, setEditUnavailableId] = useState('')
+  const [editNotice, setEditNotice] = useState('')
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [supplementDraft, setSupplementDraft] = useState('')
@@ -97,7 +105,7 @@ export function CheckInButton({
   const [supplementError, setSupplementError] = useState('')
   const [isSupplementing, setIsSupplementing] = useState(false)
   const [todayCheckIn, setTodayCheckIn] = useState<TodayCheckIn>(initialCheckIn)
-  const [stats, setStats] = useState(initialStats)
+  const statsRef = useRef(initialStats)
   const canSupplementToday = Boolean(
     todayCheckIn
       && todayCheckIn.type === 'NORMAL'
@@ -108,7 +116,7 @@ export function CheckInButton({
 
   useEffect(() => {
     setTodayCheckIn(initialCheckIn)
-    setStats(initialStats)
+    statsRef.current = initialStats
   }, [initialCheckIn, initialStats])
 
   useEffect(() => {
@@ -116,6 +124,7 @@ export function CheckInButton({
     setSupplementDraft('')
     setSupplementError('')
     setSupplementNotice('')
+    setEditNotice('')
   }, [todayCheckIn?.checkDate])
 
   useEffect(() => {
@@ -138,23 +147,23 @@ export function CheckInButton({
         const responseDateKey = typeof data.todayValue === 'string' ? data.todayValue : currentDateKey
         knownDateRef.current = responseDateKey
         setTodayCheckIn(nextCheckIn)
-        setStats((current) => {
-          const nextStats = {
-            level: data.level ?? current.level,
-            points: data.points ?? current.points,
-            exp: data.exp ?? current.exp,
-            consecutiveDays: data.consecutiveDays ?? current.consecutiveDays,
-          }
-          onStateChange?.({
-            todayCheckIn: nextCheckIn,
-            stats: nextStats,
-            created: false,
-            todayCount: typeof data.todayCount === 'number' ? data.todayCount : undefined,
-            totalCheckIns: typeof data.totalCheckIns === 'number' ? data.totalCheckIns : undefined,
-          })
-          return nextStats
+        const current = statsRef.current
+        const nextStats = {
+          level: data.level ?? current.level,
+          points: data.points ?? current.points,
+          exp: data.exp ?? current.exp,
+          consecutiveDays: data.consecutiveDays ?? current.consecutiveDays,
+        }
+        statsRef.current = nextStats
+        onStateChange?.({
+          todayCheckIn: nextCheckIn,
+          stats: nextStats,
+          created: false,
+          todayValue: responseDateKey,
+          todayCount: typeof data.todayCount === 'number' ? data.todayCount : undefined,
+          totalCheckIns: typeof data.totalCheckIns === 'number' ? data.totalCheckIns : undefined,
         })
-        if (responseDateKey !== previousDateKey) {
+         if (responseDateKey !== previousDateKey) {
           window.dispatchEvent(new CustomEvent('checkin:dayChanged', { detail: { date: responseDateKey } }))
         }
       })().finally(() => {
@@ -166,9 +175,12 @@ export function CheckInButton({
 
     const onFocus = () => void refresh()
     const onStorage = (event: StorageEvent) => { if (event.key === 'checkin:last-updated') void refresh(true) }
+    const onVisible = () => { if (!document.hidden) void refresh() }
+    document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onFocus)
     window.addEventListener('storage', onStorage)
     return () => {
+      document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('storage', onStorage)
     }
@@ -177,7 +189,7 @@ export function CheckInButton({
   useEffect(() => {
     if (todayValue) knownDateRef.current = todayValue
   }, [todayValue])
-  
+
   function selectPresetMood(key: string) {
     setMood((current) => current === key ? '' : key)
     setCustomMoodOpen(false)
@@ -235,7 +247,7 @@ export function CheckInButton({
 
     submittingRef.current = true
     setIsSubmitting(true)
-    const submittingStartTime = Date.now()
+
     try {
       const response = await fetch('/api/checkin', {
         method: 'POST',
@@ -263,33 +275,30 @@ export function CheckInButton({
 
       if (typeof data.checkDate === 'string') knownDateRef.current = data.checkDate
 
-      const elapsed = Date.now() - submittingStartTime
-      const remaining = 1000 - elapsed
-
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining))
+      const nextCheckIn = {
+        ...data.todayCheckIn,
+        dailyMessageCreatedAt: data.todayCheckIn.dailyMessageCreatedAt ?? data.dailyMessage?.createdAt ?? null,
       }
-      const nextCheckIn = data.todayCheckIn || null
-
       setTodayCheckIn(nextCheckIn)
 
       const nextStats = {
-        level: data.level ?? stats.level,
-        points: data.points ?? stats.points,
-        exp: data.exp ?? stats.exp,
-        consecutiveDays: data.consecutiveDays ?? stats.consecutiveDays,
+        level: data.level ?? statsRef.current.level,
+        points: data.points ?? statsRef.current.points,
+        exp: data.exp ?? statsRef.current.exp,
+        consecutiveDays: data.consecutiveDays ?? statsRef.current.consecutiveDays,
       }
 
-      setStats(nextStats)
+      statsRef.current = nextStats
 
       onStateChange?.({
         todayCheckIn: nextCheckIn,
         stats: nextStats,
         created: true,
+        todayValue: data.checkDate || currentDateKey,
         todayCount: typeof data.todayCount === 'number' ? data.todayCount : undefined,
         totalCheckIns: typeof data.totalCheckIns === 'number' ? data.totalCheckIns : undefined,
       })
-      
+
       const streakBonus = Number(data.streakBonusRegistrationFee) || 0
       const feeMessage = `今日挂号成功，获得 +${nextCheckIn.points} 挂号费、+${nextCheckIn.exp} 经验`
       const weeklyRewards = Array.isArray(data.weeklyMilestoneRewards)
@@ -348,6 +357,7 @@ export function CheckInButton({
         checkDate?: string
         todayCheckIn?: TodayCheckIn
         dailyMessage?: CheckInMessageItem | null
+        dailyMessageId?: string | null
       } | null
 
       if (!response.ok) {
@@ -355,8 +365,8 @@ export function CheckInButton({
         return
       }
 
-      const nextCheckIn = data?.todayCheckIn
-      if (!nextCheckIn || !nextCheckIn.message) {
+      const nextCheckIn = data?.todayCheckIn ? { ...data.todayCheckIn, dailyMessageId: data.dailyMessageId ?? data.todayCheckIn.dailyMessageId, dailyMessageCreatedAt: data.dailyMessage?.createdAt ?? null } : null
+      if (!data || !nextCheckIn || !nextCheckIn.message) {
         setSupplementError('留言状态异常，请刷新后重试')
         return
       }
@@ -366,7 +376,7 @@ export function CheckInButton({
       setSupplementOpen(false)
       setSupplementNotice('留言已补写')
       setMessage('')
-      onStateChange?.({ todayCheckIn: nextCheckIn, stats, created: false })
+      onStateChange?.({ todayCheckIn: nextCheckIn, stats: statsRef.current, created: false })
       window.dispatchEvent(new CustomEvent('checkin:completed', {
         detail: {
           date: data.checkDate || todayValue || getCurrentBeijingDateKey(),
@@ -455,64 +465,70 @@ export function CheckInButton({
 
   if (todayCheckIn) {
     const selectedMood = getMoodDisplay(todayCheckIn)
+    const messageId = todayCheckIn.dailyMessageId
+    const canEdit = !!messageId && todayCheckIn.type === 'NORMAL' && !todayCheckIn.isMakeUp
+      && !todayCheckIn.dailyMessageEditedAt && !todayCheckIn.dailyMessageDeleted && editUnavailableId !== messageId
+    const displayedMessage = !todayCheckIn.dailyMessageDeleted ? todayCheckIn.message : null
     return (
-      <div className="space-y-4">
-        <div data-checkin-mood-card="true" className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <p className="text-xs font-black tracking-[0.14em] text-brand-700 sm:text-sm">今日心情</p>
-          <h3 className="mt-2 text-3xl font-black text-brand-950">今日心情</h3>
-          <div className="mt-4 flex items-center gap-3">
-            {selectedMood.icon ? <span className="text-4xl">{selectedMood.icon}</span> : null}
-            <div>
-              <p className="font-black text-brand-950">{selectedMood.label || NO_MOOD_LABEL}</p>
-              <p className="text-xs font-bold text-slate-500">挂号时间：{formatBeijingTime(todayCheckIn.createdAt)}</p>
-            </div>
-          </div>
-          {todayCheckIn.message ? (
-            <p className="mt-5 whitespace-pre-wrap text-sm font-bold leading-7 text-slate-700">{todayCheckIn.message}</p>
-          ) : (
-            <p className="mt-5 text-sm font-bold text-slate-500">今天没有填写留言。</p>
-          )}
-          {renderMessageSupplement()}
-          <p className="mt-4 text-sm font-black text-emerald-700">本次获得 +{todayCheckIn.points} 挂号费、+{todayCheckIn.exp} 经验</p>
-          {todayCheckIn.streakDay >= 7 ? <p className="mt-1 text-xs font-black text-amber-700">长期患者奖励已生效：每日额外 +7 挂号费。</p> : null}
+      <div data-checkin-mood-card="true" className="registration-result" data-accent={!!message}>
+        <header className="registration-result-head">
+          <span className="registration-stamp" aria-hidden="true">E</span>
+          <h2>今日心情</h2>
+        </header>
+        <div className="registration-result-mood">
+          {selectedMood.isCustom && selectedMood.icon ? <span>{selectedMood.icon}</span>
+            : todayCheckIn.mood && selectedMood.icon ? <RegistrationMoodIcon mood={todayCheckIn.mood}/> : null}
+          <strong>{selectedMood.label || NO_MOOD_LABEL}</strong>
+          <small>挂号时间：{formatBeijingTime(todayCheckIn.createdAt)}</small>
         </div>
-        <p className="text-sm font-black text-brand-700">{message || formatCheckInResultMessage(todayCheckIn)}</p>
-        {supplementNotice ? <p className="text-sm font-black text-emerald-700">{supplementNotice}</p> : null}
+        <div className="registration-result-note">
+          {displayedMessage ? <p data-registration-saved-message>{displayedMessage}</p> : <p className="registration-muted">今天没有填写留言。</p>}
+          {displayedMessage && todayCheckIn.dailyMessageCreatedAt ? <small>留言提交于 {formatBeijingTime(todayCheckIn.dailyMessageCreatedAt)}</small> : null}
+          {canEdit && displayedMessage ? <RegistrationMessageEdit key={messageId} id={messageId} dateKey={todayValue || knownDateRef.current} message={displayedMessage}
+            onSaved={(content, editedAt) => {
+              const next = { ...todayCheckIn, message: content, dailyMessageEditedAt: editedAt }
+              setTodayCheckIn(next)
+              onStateChange?.({ todayCheckIn: next, stats: statsRef.current, created: false })
+              setEditNotice('留言已修改')
+            }}
+            onUnavailable={(notice) => { setEditUnavailableId(messageId); setEditNotice(notice) }}
+          /> : null}
+          {todayCheckIn.dailyMessageEditedAt && displayedMessage ? <small>已使用本日编辑机会</small> : null}
+          {renderMessageSupplement()}
+        </div>
+        <p className="registration-reward" role="status">{message || formatCheckInResultMessage(todayCheckIn)}</p>
+        {supplementNotice || editNotice ? <p className="registration-muted" role="status">{supplementNotice || editNotice}</p> : null}
       </div>
     )
   }
-
   return (
-    <div className="space-y-5">
+    <div className="registration-form">
       {checkinMoodEnabled ? <div>
-        <p className="text-sm font-black text-slate-700">今日心情（可选）</p>
-        <div data-checkin-mood-grid="true" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <h2 className="registration-form-title">今天的心情 <small>选填</small></h2>
+        <div data-checkin-mood-grid="true" className="registration-mood-grid" role="group" aria-label="今天的心情">
           {DAILY_MOODS.map((item) => (
             <button
               key={item.key}
               type="button"
               disabled={isSubmitting}
               onClick={() => selectPresetMood(item.key)}
-              className={`min-h-20 rounded-2xl p-3 border text-left transition ${
-                mood === item.key
-                  ? 'border-brand-500 bg-sky-100 shadow-lg shadow-sky-900/10'
-                  : 'border-sky-100 bg-white/80 hover:border-brand-200 hover:bg-sky-50'
-              } disabled:cursor-not-allowed disabled:opacity-70`}
+              className="registration-mood-choice"
+              aria-pressed={mood === item.key}
             >
-              <span className="text-3xl">{item.icon}</span>
-              <span className="mt-2 block text-sm font-black text-slate-800">{item.label}</span>
-            </button>
+              <RegistrationMoodIcon mood={item.key}/>
+              <span>{item.label}</span>
+             </button>
           ))}
           <button
             type="button"
             disabled={isSubmitting}
             onClick={openCustomMood}
-            className={`checkin-custom-mood-choice col-span-2 min-h-16 rounded-2xl p-3 border text-left transition sm:col-span-3 xl:col-span-5 ${mood === 'CUSTOM' ? 'border-brand-500 bg-sky-100 shadow-lg shadow-sky-900/10' : 'border-dashed border-sky-200 bg-white/70 hover:border-brand-200 hover:bg-sky-50'} disabled:cursor-not-allowed disabled:opacity-70`}
+            className="checkin-custom-mood-choice registration-mood-choice"
             aria-pressed={mood === 'CUSTOM'}
           >
-            <span className="text-2xl">{customMoodEmoji || '＋'}</span>
-            <span className="mt-1 block text-sm font-black text-slate-800">{customMoodText || '自定义'}</span>
-          </button>
+            {customMoodEmoji ? <span aria-hidden="true" className="registration-custom-glyph">{customMoodEmoji}</span> : <RegistrationMoodIcon mood="custom"/>}
+            <span>{customMoodText || '自定义'}</span>
+           </button>
         </div>
         {customMoodOpen ? (
           <div data-checkin-custom-mood="true" className="checkin-custom-mood-panel relative z-10 mt-3 space-y-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-3 sm:p-4">
@@ -562,34 +578,23 @@ export function CheckInButton({
         ) : null}
       </div> : null}
 
-      <label className="block">
-        <span className="text-sm font-black text-slate-700">今日留言</span>
-        <textarea
-          ref={textareaRef}
-          value={note}
-          onChange={(event) => setNote(event.target.value.slice(0, 300))}
-          disabled={isSubmitting}
-          rows={4}
-          placeholder="可以写一点今天的心情，也可以留空完成挂号。"
-          className="mt-3 w-full resize-none rounded-2xl border border-sky-100 bg-white/85 px-4 py-2 font-bold leading-7 text-slate-700 outline-none transition focus:border-brand-300 disabled:opacity-70"
-        />
-        <div className="mt-2 flex items-center justify-between">
-          <EmojiPicker textareaRef={textareaRef} value={note} onChange={setNote} maxLength={300} disabled={isSubmitting} />
-          <span className="text-xs font-bold text-slate-400">{note.length}/300</span>
+      <div className="registration-composer">
+        <label htmlFor="registration-note" className="registration-form-title">给今天留一句话 <small>选填</small></label>
+        <textarea id="registration-note" ref={textareaRef} value={note}
+          onChange={(event) => setNote(event.target.value.slice(0, CHECK_IN_MESSAGE_MAX_LENGTH))}
+          disabled={isSubmitting} rows={3} maxLength={CHECK_IN_MESSAGE_MAX_LENGTH}
+          placeholder="此刻的心情、想说的话，或是一句喜欢的歌词……"
+          className="registration-note" aria-describedby="registration-note-count"/>
+        <div className="registration-note-meta">
+          <EmojiPicker textareaRef={textareaRef} value={note} onChange={setNote} maxLength={CHECK_IN_MESSAGE_MAX_LENGTH} disabled={isSubmitting} />
+          <small id="registration-note-count">{note.length}/{CHECK_IN_MESSAGE_MAX_LENGTH}</small>
         </div>
-      </label>
-
-      <button
-        onClick={checkIn}
-        disabled={isSubmitting}
-        className="relative w-full overflow-hidden rounded-2xl bg-brand-700 px-6 py-4 text-lg font-black text-white shadow-xl shadow-sky-900/10 transition hover:bg-brand-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        
-        <span className="relative">{isSubmitting ? '挂号中...' : '完成今日挂号'}</span>
+      </div>
+      <button type="button" onClick={checkIn} disabled={isSubmitting} className="registration-primary" data-registration-submit>
+        <span aria-hidden="true">✚</span>{isSubmitting ? '正在挂号…' : '完成今日挂号'}
       </button>
-
-      {message ? <p className="text-sm font-bold text-brand-700">{message}</p> : null}
-      {error ? <p className="text-sm font-bold text-red-600">{error}</p> : null}
+      {message ? <p role="status" className="registration-muted">{message}</p> : null}
+      {error ? <p role="alert" className="registration-error">{error}</p> : null}
     </div>
   )
 }

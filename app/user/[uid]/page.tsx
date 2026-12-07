@@ -186,6 +186,7 @@ export default async function PublicUserPage({ params, searchParams }: PageProps
         isFollowed,
         followsViewer,
         hasViewer: Boolean(viewer),
+        viewerId: viewer?.id,
         friendStatus,
         initialRemark,
       }}

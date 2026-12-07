@@ -13,6 +13,9 @@ export const HUNDRED_DAY_RECORD_REWARD = 100
 // Legacy labels stay readable for historical PointLog rows. In particular,
 // POST_LIKE_RECEIVED is no longer written by any current like route.
 export const REGISTRATION_FEE_SOURCE_LABELS: Partial<Record<PointActionType, string>> = {
+  AVATAR_FRAME_PURCHASE: '跳蚤市场 · 头像框兑换',
+  AVATAR_FRAME_RENEWAL: '跳蚤市场 · 头像框续期',
+  AVATAR_FRAME_CREATOR_SETTLEMENT: '跳蚤市场 · 创作收益到账',
   POST_CREATE: '发帖奖励',
   REPLY_CREATE: '回复奖励',
   DAILY_CHECK_IN: '每日挂号',

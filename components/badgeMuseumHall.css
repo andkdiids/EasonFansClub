@@ -1,0 +1,37 @@
+/* Display-only overrides; user profile, badge tasks and existing global effects keep their defaults. */
+.badge-museum-page .badge-center-heading{margin-bottom:10px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:none}
+.badge-museum-page .badge-center-heading h1{font-size:clamp(23px,3vw,36px)}
+.badge-museum-page .badge-museum-angel-gift-entry{margin-bottom:10px;padding-block:8px}
+.badge-museum-page .badge-museum-series{margin-block:12px 18px}
+.badge-museum-page .badge-museum-series-header{padding:0 0 7px;margin:0;border-bottom:1px solid var(--border)}
+.badge-museum-page .badge-museum-series-title h2{font-size:clamp(16px,1.8vw,21px)}
+.badge-museum-page .badge-museum-compact-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,101px),1fr));gap:6px;padding:8px 0 0;margin:0;background:none;border:0;box-shadow:none;overflow:visible}
+.badge-museum-page .badge-museum-compact-grid::before,.badge-museum-page .badge-museum-compact-grid::after{display:none}
+.badge-museum-page .badge-museum-compact-grid .badge-museum-item{justify-content:center;gap:4px;min-height:112px;padding:11px 5px 7px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
+.badge-museum-page .badge-museum-compact-grid .badge-museum-item-name{font-size:11px;text-align:center}
+.badge-museum-page .badge-museum-compact-grid .badge-museum-item-state{font-size:9px}
+.badge-museum-page .badge-museum-compact-grid .badge-museum-item-tag{display:none}
+.badge-museum-page .badge-museum-compact-grid .badge-museum-item-image{perspective:240px}
+.badge-museum-page .badge-museum-compact-grid .badge-museum-item .badge-name-display,.badge-museum-page .badge-museum-compact-grid .badge-museum-item .badge-name-display::after{animation:none}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+  .badge-museum-page .badge-museum-compact-grid .badge-museum-item:not(.is-hidden):hover .user-badge-image{transform:rotateY(-13deg) rotateX(8deg) translateY(-2px);filter:drop-shadow(0 4px 4px rgba(207,170,107,.22))}
+}
+.badge-detail-dialog.badge-museum-immersive{width:min(100%,650px);max-height:calc(100vh - 36px);max-height:calc(100dvh - max(24px,env(safe-area-inset-top,0px)) - max(16px,env(safe-area-inset-bottom,0px)));min-height:0;overflow:auto;overscroll-behavior-y:contain;gap:6px;padding:16px clamp(10px,3vw,28px) 20px;border-radius:14px;background:var(--surface-elevated)}
+.badge-museum-immersive .text-slate-600,.badge-museum-immersive .text-slate-500{color:var(--foreground-muted)}
+.badge-museum-immersive p{overflow-wrap:anywhere}
+@media(max-width:520px){.badge-museum-page .badge-museum-compact-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,77px),1fr));gap:4px}.badge-museum-page .badge-museum-compact-grid .badge-museum-item{min-height:99px}}
+
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+  .badge-museum-page .badge-museum-compact-grid .badge-museum-item:not(.is-hidden):hover .badge-visual:not(.badge-visual-grayscale) .user-badge-image{filter:drop-shadow(0 4px 4px rgba(207,170,107,.27))}
+}
+.badge-museum-page .badge-museum-toolbar{margin-top:10px;gap:7px}
+.badge-museum-page .badge-museum-series-nav{margin:8px 0 12px}
+.badge-museum-page .badge-museum-sections{gap:6px}
+@media(max-width:767px){
+  .badge-museum-page .badge-center-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:10px}
+  .badge-museum-page .badge-center-heading-stat{text-align:right;white-space:nowrap}
+  .badge-museum-page .badge-museum-intro{line-height:1.35;margin-top:4px;font-size:12px}
+  .badge-museum-page .badge-museum-toolbar{grid-template-columns:minmax(0,1fr) auto}
+  .badge-museum-page .badge-museum-search{min-width:0}
+  .badge-museum-page .badge-museum-view-filters button{padding-inline:10px}
+}

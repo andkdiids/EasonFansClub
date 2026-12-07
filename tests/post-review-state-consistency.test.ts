@@ -112,6 +112,11 @@ test('普通用户编辑已审核帖子会开启新的审核周期，管理员�
   assert.match(postActions, /!canManage && !canProfilePin && !canDelete && !canEdit/)
   assert.match(publicModulesRoute, /canViewPendingPosts/)
   assert.match(publicModulesRoute, /viewer\.id === target\.id \|\| await hasAdminPermission\(viewer, 'post_manage'\)/)
-  assert.match(discoveryHome, /storedAge <= DISCOVERY_SESSION_MAX_AGE_MS/)
+  assert.match(discoveryHome, /forumNavigationMemory\.get\(viewerScope, sessionKey\)/)
+  assert.match(read('lib/forum-discovery-session.ts'), /ttlMs: 120_000/)
+  // Only an observed history return may use the longer in-tab snapshot.
+  assert.match(discoveryHome, /Boolean\(getPostReturnVisit\(\)\) \|\| Date\.now\(\) - \(stored\.savedAt \?\? 0\) <= 20_000/)
+  const editForm = read('components/PostEditForm.tsx')
+  assert.match(editForm, /moderationStatus === 'PENDING'[\s\S]{0,180}notifyForumDiscoveryFeedChanged\(\{ postId, allBoards: true \}\)/)
   assert.match(notifications, /split\(':', 1\)\[0\]/)
 })

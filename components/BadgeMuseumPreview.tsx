@@ -1,0 +1,274 @@
+'use client'
+
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
+import styles from './badgeMuseumPreview.module.css'
+
+type Props = { name: string; imageUrl: string; maskUrl?: string }
+type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
+type Driver = ReturnType<typeof createMuseumFoil>
+const center: FoilPose = { pitch: 0, yaw: 0 }
+const engraving = '/badge-foil/card-engraving.svg'
+const clamp = (n: number, max: number) => Math.max(-max, Math.min(max, n))
+const signedDistance = (n: number, from: number) => ((n-from+540)%360)-180
+function prepareImage(src: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('Cannot load foil texture'))
+    img.src = src
+  })
+}
+
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
+  const stage = useRef<HTMLDivElement>(null)
+  const scene = useRef<HTMLDivElement>(null)
+  const art = useRef<HTMLDivElement>(null)
+  const cardCanvas = useRef<HTMLCanvasElement>(null)
+  const artCanvas = useRef<HTMLCanvasElement>(null)
+  const card = useRef<Driver | null>(null)
+  const badge = useRef<Driver | null>(null)
+  const target = useRef<FoilPose>(center)
+  const pose = useRef<FoilPose>(center)
+  const badgePose = useRef<FoilPose>(center)
+  const raf = useRef(0)
+  const less = useRef(false)
+  const drag = useRef<{ id: number; x:number; y:number; base:FoilPose } | null>(null)
+  const inputUntil = useRef(0)
+  const returningFromDrag = useRef(false)
+  const releasePose = useRef<{ at: number; card: FoilPose; badge: FoilPose } | null>(null)
+  const sensorSeen = useRef(0)
+  const origin = useRef<{ beta:number; gamma:number; orientation:number; base:FoilPose } | null>(null)
+  const permission = useRef<'idle'|'pending'|'granted'|'denied'>('idle')
+  const alive = useRef(false)
+  const [sensorEnabled, setSensorEnabled] = useState(false)
+  const [restore, setRestore] = useState(0)
+  const [ready, setReady] = useState({card:false,badge:false})
+  const [imageFailed, setImageFailed] = useState(false)
+
+  function redraw() {
+    if (raf.current || document.hidden) return
+    raf.current = requestAnimationFrame(function tick(now) {
+      raf.current = 0
+      if (document.hidden) return
+      const pending = target.current
+      const previous = pose.current
+      const release = releasePose.current
+      const elapsed = Math.max(0, now-(release?.at ?? now))
+      // Time-based easing keeps release motion consistent across 60/120 Hz displays.
+      const cardReturnMs=860, badgeReturnMs=980
+      const remaining=(ms:number)=>Math.max(0,1-elapsed/ms)**2
+      const rested = less.current || (release ? elapsed>=cardReturnMs : Math.hypot(pending.pitch-previous.pitch,pending.yaw-previous.yaw)<.1)
+      const current = rested ? pending
+        : release ? {pitch:release.card.pitch*remaining(cardReturnMs),yaw:release.card.yaw*remaining(cardReturnMs)}
+        : {pitch:previous.pitch+(pending.pitch-previous.pitch)*.29,yaw:previous.yaw+(pending.yaw-previous.yaw)*.29}
+      pose.current = current
+      const {pitch,yaw}=current
+      // The thin relief follows the same gesture with its own damped orientation.
+      // Keeping the small relative turn separate makes it read as an object, not a printed decal.
+      const priorBadge=badgePose.current
+      const goal=less.current ? current : {pitch:pending.pitch*.81,yaw:pending.yaw*.84}
+      const badgeRested=less.current || (release ? elapsed>=badgeReturnMs : Math.hypot(goal.pitch-priorBadge.pitch,goal.yaw-priorBadge.yaw)<.12)
+      badgePose.current=badgeRested ? goal
+        : release ? {pitch:release.badge.pitch*remaining(badgeReturnMs),yaw:release.badge.yaw*remaining(badgeReturnMs)}
+        : {pitch:priorBadge.pitch+(goal.pitch-priorBadge.pitch)*.17,yaw:priorBadge.yaw+(goal.yaw-priorBadge.yaw)*.17}
+      const artWidth=art.current?.clientWidth ?? 0, artHeight=art.current?.clientHeight ?? 0
+      const relative={pitch:clamp(badgePose.current.pitch-pitch,11),yaw:clamp(badgePose.current.yaw-yaw,13)}
+      const relief=fitMuseumBadgeRelief(relative,artWidth,artHeight,stage.current?.clientWidth ?? 0)
+      const slipX=relative.yaw*.28, slipY=-relative.pitch*.28
+      const lightPose={pitch:pitch+relief.pitch,yaw:yaw+relief.yaw}
+      if (art.current) {
+        art.current.style.setProperty('--badge-depth', `${relief.depth}px`)
+        art.current.style.setProperty('--badge-pitch', `${relief.pitch}deg`)
+        art.current.style.setProperty('--badge-yaw', `${relief.yaw}deg`)
+        art.current.style.setProperty('--badge-x', `${slipX}px`)
+        art.current.style.setProperty('--badge-y', `${slipY}px`)
+        const sweep = Math.sin((yaw+pitch*.52)*Math.PI/180*1.65)
+        art.current.style.setProperty('--badge-sweep', `${50 + 82*sweep}%`)
+        art.current.style.setProperty('--badge-shine', String(Math.min(.83,Math.max(0,Math.hypot(pitch,yaw)-2)/23)))
+      }
+      if (scene.current) {
+        scene.current.style.transform=`rotateY(${yaw}deg) rotateX(${pitch}deg)`
+        scene.current.style.setProperty('--shadow-x',`${2-yaw*.085+slipX}px`)
+        scene.current.style.setProperty('--shadow-y',`${3+pitch*.09+slipY}px`)
+        scene.current.style.setProperty('--fallback-x',`${50+yaw*1.28}%`)
+        scene.current.style.setProperty('--fallback-y',`${50-pitch*1.24}%`)
+        scene.current.style.setProperty('--fallback-opacity',String(Math.min(.39,Math.hypot(pitch,yaw)/115)))
+      }
+      if (stage.current?.clientWidth) card.current?.render(current,stage.current.clientWidth,stage.current.clientHeight)
+      if (artWidth) badge.current?.render(lightPose,artWidth,artHeight,current)
+      if (!rested || !badgeRested) raf.current=requestAnimationFrame(tick)
+      else returningFromDrag.current=false
+      if(rested && badgeRested)releasePose.current=null
+    })
+  }
+  const draw = useRef(redraw)
+
+  useEffect(()=>{
+    alive.current=true
+    const m=matchMedia('(prefers-reduced-motion: reduce)')
+    const media=()=>{less.current=m.matches}
+    const visibility=()=>{
+      if(document.hidden){cancelAnimationFrame(raf.current);raf.current=0;origin.current=null;sensorSeen.current=0}
+      else draw.current()
+    }
+    media()
+    m.addEventListener?.('change',media)
+    document.addEventListener('visibilitychange',visibility)
+    const resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>draw.current())
+    if(stage.current) resize?.observe(stage.current)
+    window.addEventListener('resize',visibility)
+    if(window.isSecureContext && typeof DeviceOrientationEvent!=='undefined' && typeof (DeviceOrientationEvent as Orientation).requestPermission!=='function'){
+      permission.current='granted'
+      setSensorEnabled(true)
+    }
+    return ()=>{
+      alive.current=false
+      cancelAnimationFrame(raf.current);raf.current=0
+      resize?.disconnect()
+      window.removeEventListener('resize',visibility)
+      document.removeEventListener('visibilitychange',visibility)
+      m.removeEventListener?.('change',media)
+    }
+  },[])
+
+  useEffect(()=>{
+    if(!cardCanvas.current || !artCanvas.current)return
+    const c=cardCanvas.current,a=artCanvas.current
+    let stopped=false
+    let cardRenderer:Driver|null=null, badgeRenderer:Driver|null=null
+    const lostCard=(ev:Event)=>{ev.preventDefault();cardRenderer?.dispose();card.current=null;setReady(r=>({...r,card:false}))}
+    const lostBadge=(ev:Event)=>{ev.preventDefault();badgeRenderer?.dispose();badge.current=null;setReady(r=>({...r,badge:false}))}
+    const recover=()=>setRestore(n=>n+1)
+    c.addEventListener('webglcontextlost',lostCard);a.addEventListener('webglcontextlost',lostBadge)
+    c.addEventListener('webglcontextrestored',recover);a.addEventListener('webglcontextrestored',recover)
+    setReady({card:false,badge:false})
+    const engine=import('@/lib/badge-museum-foil')
+    void Promise.all([engine,prepareImage(engraving)]).then(([module,mat])=>{
+      if(stopped)return
+      cardRenderer=module.createMuseumFoil(c,mat,null,mat,'card')
+      card.current=cardRenderer
+      setReady(r=>({...r,card:true}));draw.current()
+    }).catch(()=>{})
+    void Promise.all([engine,prepareImage(imageUrl),maskUrl?prepareImage(maskUrl).catch(()=>null):null]).then(([module,photo,mask])=>{
+      if(stopped)return
+      badgeRenderer=module.createMuseumFoil(a,photo,mask,null,'badge')
+      badge.current=badgeRenderer
+      setReady(r=>({...r,badge:true}));draw.current()
+    }).catch(()=>{})
+    return ()=>{
+      stopped=true;cardRenderer?.dispose();badgeRenderer?.dispose()
+      if(card.current===cardRenderer) card.current=null
+      if(badge.current===badgeRenderer) badge.current=null
+      c.removeEventListener('webglcontextlost',lostCard);a.removeEventListener('webglcontextlost',lostBadge)
+      c.removeEventListener('webglcontextrestored',recover);a.removeEventListener('webglcontextrestored',recover)
+    }
+  },[imageUrl,maskUrl,restore])
+
+  useEffect(()=>{
+    if(!sensorEnabled)return
+    const listen=(event:DeviceOrientationEvent)=>{
+      if(document.hidden || drag.current || performance.now()<inputUntil.current || returningFromDrag.current || less.current)return
+      const {beta,gamma}=event
+      if(beta==null||gamma==null||!Number.isFinite(beta)||!Number.isFinite(gamma))return
+      sensorSeen.current=performance.now()
+      const angle=screen.orientation?.angle ?? Number((window as Window & {orientation?:number}).orientation||0)
+      const base=origin.current
+      if(!base||base.orientation!==angle){
+        origin.current={beta,gamma,orientation:angle,base:{...target.current}}
+        return
+      }
+      const x=signedDistance(gamma,base.gamma), y=signedDistance(beta,base.beta), a=angle*Math.PI/180
+      const expected={pitch:clamp(base.base.pitch+(-y*Math.cos(a)-x*Math.sin(a))*.86,46),yaw:clamp(base.base.yaw+(x*Math.cos(a)-y*Math.sin(a))*.93,54)}
+      target.current={pitch:target.current.pitch*.63+expected.pitch*.37,yaw:target.current.yaw*.63+expected.yaw*.37}
+      draw.current()
+    }
+    const active=()=>{
+      window.removeEventListener('deviceorientation',listen)
+      if(!document.hidden)window.addEventListener('deviceorientation',listen,{passive:true})
+    }
+    active()
+    document.addEventListener('visibilitychange',active)
+    return ()=>{document.removeEventListener('visibilitychange',active);window.removeEventListener('deviceorientation',listen)}
+  },[sensorEnabled])
+
+  async function requestSensorOnce() {
+    if(permission.current!=='idle'||!window.isSecureContext||typeof DeviceOrientationEvent==='undefined')return
+    const api=DeviceOrientationEvent as Orientation
+    if(typeof api.requestPermission!=='function')return
+    permission.current='pending'
+    try {
+      const answer=await api.requestPermission()
+      permission.current=answer
+      if(alive.current&&answer==='granted'){origin.current=null;setSensorEnabled(true)}
+    } catch { permission.current='denied' }
+  }
+  function move(event:ReactPointerEvent<HTMLDivElement>) {
+    const d=drag.current
+    if(d && d.id===event.pointerId){
+      target.current={pitch:clamp(d.base.pitch+(event.clientY-d.y)*.35,46),yaw:clamp(d.base.yaw+(event.clientX-d.x)*.46,62)}
+    }else if(!d && !less.current && !returningFromDrag.current && performance.now()>=inputUntil.current && event.pointerType==='mouse' && (!sensorSeen.current||performance.now()-sensorSeen.current>450)){
+      const b=event.currentTarget.getBoundingClientRect()
+      target.current={pitch:clamp((event.clientY-b.top-b.height/2)*.24,30),yaw:clamp((event.clientX-b.left-b.width/2)*.34,41)}
+    }else return
+    redraw()
+  }
+  function end(event:ReactPointerEvent<HTMLDivElement>){
+    if(drag.current?.id!==event.pointerId)return
+    drag.current=null
+    origin.current=null
+    // Release the manual pose, then let the next sensor sample establish a new baseline.
+    target.current=center
+    const now=performance.now()
+    const hasTilt=Math.hypot(pose.current.pitch,pose.current.yaw,badgePose.current.pitch,badgePose.current.yaw)>.1
+    releasePose.current=hasTilt && !less.current ? {at:now,card:pose.current,badge:badgePose.current} : null
+    returningFromDrag.current=true
+    inputUntil.current=now+420
+    redraw()
+  }
+  return <figure className={styles.preview}>
+    <div ref={stage} role="group" tabIndex={0}
+      aria-label={`${name}浮雕收藏卡，拖动、倾斜手机或使用方向键旋转`}
+      className={styles.stage} onClick={()=>void requestSensorOnce()} onPointerMove={move}
+      onPointerDown={event=>{
+        if(!event.isPrimary||event.button!==0)return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        returningFromDrag.current=false
+        releasePose.current=null
+        drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,base:{...pose.current}}
+      }}
+      onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
+      onKeyDown={event=>{
+        const key={ArrowRight:[0,7],ArrowLeft:[0,-7],ArrowDown:[7,0],ArrowUp:[-7,0]}[event.key]
+        if(!key)return
+        event.preventDefault()
+        returningFromDrag.current=false
+        releasePose.current=null
+        origin.current=null;inputUntil.current=performance.now()+550
+        target.current={pitch:clamp(target.current.pitch+key[0],46),yaw:clamp(target.current.yaw+key[1],62)}
+        redraw()
+      }}>
+      <div className={styles.scene} ref={scene}>
+        <div className={styles.plate}>
+          <div className={styles.engraving} aria-hidden="true" />
+          <div className={styles.cardTitle} aria-hidden="true">私家E院</div>
+          <div className={styles.cardCaption} aria-hidden="true"><strong>{name}</strong></div>
+          <canvas ref={cardCanvas} className={styles.cardFoil} aria-hidden="true" hidden={!ready.card} />
+          {!ready.card ? <div className={styles.cardFallback} aria-hidden="true" /> : null}
+        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {!imageFailed ? <img src={imageUrl} alt="" className={styles.shadow} aria-hidden="true" draggable={false} /> : null}
+        <div ref={art} className={styles.artArea}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed} onError={()=>setImageFailed(true)} />
+          {/* A plain image keeps its original alpha even when a source cannot be uploaded to WebGL. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {!ready.badge && !imageFailed ? <img src={imageUrl} alt="" className={styles.artFallback} aria-hidden="true" draggable={false} /> : null}
+          {imageFailed ? <span className={styles.unavailable}>暂时无法加载勋章</span> : null}
+          <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge} />
+        </div>
+      </div>
+    </div>
+  </figure>
+}

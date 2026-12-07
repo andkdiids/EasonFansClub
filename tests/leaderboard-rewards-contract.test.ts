@@ -30,7 +30,8 @@ test('结算引擎：三个独立类别上限、月榜不占额度、勋章顺�
   assert.match(engine, /weeklyCap: cfg\.weeklyCap/)
   // Monthly path explicitly passes null cap (no weekly budget consumed).
   assert.match(engine, /weeklyCap: null, capPeriodKey: '', now/)
-  assert.match(engine, /resolveBadgeAwards\(\[dashboard\.comment\], owned, 3\)/)
+  assert.match(engine, /resolveThankYouBadgeAwards\(dashboard\.comment, owned\)/)
+  assert.doesNotMatch(engine, /resolveBadgeAwards\(\[dashboard\.comment\]/)
   assert.match(engine, /resolveBadgeAwards\(entertainment, owned, 3\)/)
 })
 

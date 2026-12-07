@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import { NextResponse } from 'next/server'
 import { ContributionAlreadyProcessedError, ContributionDuplicateError, ContributionValidationError, approveConcertContribution } from '@/lib/music-contributions'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
@@ -13,6 +14,7 @@ export async function POST(request: Request, { params }: Context) {
   const body = await request.json().catch(() => null)
   try {
     const result = await approveConcertContribution({ contributionId: id, reviewerId: guard.user.id, allowDuplicate: body?.allowDuplicate === true, payloadOverride: body?.payload })
+    invalidatePublicSalonOptions()
     return NextResponse.json({ ok: true, result, message: '投稿已审核通过并进入正式资料' })
   } catch (error) {
     if (error instanceof ContributionAlreadyProcessedError) {

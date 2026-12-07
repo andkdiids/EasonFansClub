@@ -22,6 +22,7 @@ export async function POST(
     revalidatePath('/stickers')
     return NextResponse.json({ success: true, added: true })
   } catch (error) {
+    if (error instanceof Error && error.message === 'PACK_NOT_LISTED') return NextResponse.json({ code: 'PACK_NOT_LISTED', message: '该合集已不可添加，请刷新商店。' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } })
     console.error('[sticker.store.add]', error)
     return NextResponse.json(
       { message: error instanceof Error ? error.message : '添加失败' },

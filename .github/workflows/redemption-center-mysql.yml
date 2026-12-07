@@ -17,6 +17,7 @@ on:
       - 'app/api/admin/redemption-codes/**'
       - 'tests/redemption-center.test.ts'
       - 'tests/redemption-center-mysql.test.ts'
+      - 'tests/redemption-avatar-frame-reward.test.ts'
       - '.github/workflows/redemption-center-mysql.yml'
   workflow_dispatch:
 
@@ -87,6 +88,8 @@ jobs:
           # V1.2 adds the ARCHIVED campaign status used by the safe delete/archive path.
           mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa \
             < prisma/migrations/20261203100000_add_redemption_campaign_archived/migration.sql
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa \
+            < prisma/migrations/20261206153500_redemption_avatar_frame_reward/migration.sql
           # Legacy emoji defaults make a whole-database diff noisy, so assert the
           # reviewed migration shape directly.
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('RedemptionCampaign','RedemptionCode','RedemptionRecord')")" = "3"
@@ -107,4 +110,4 @@ jobs:
         env:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
-        run: pnpm exec tsx --test tests/redemption-center.test.ts
+        run: pnpm exec tsx --test tests/redemption-center.test.ts tests/redemption-avatar-frame-reward.test.ts

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { renewInstagramSyncLease, type SyncStateDb } from '../lib/instagram/sync-state'
 
-test('renewal atomically requires the current token, generation, and database-live lease', async () => {
+test('renewal atomically requires the current token, generation, and database-live lease', async (t) => {
+  // Test a database clock deterministically; scheduler pauses must not change the lease duration assertion.
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-04T00:00:00Z')})
   const now = new Date()
   let token = 'owner-a'
   let generation = BigInt(1)
@@ -18,7 +20,7 @@ test('renewal atomically requires the current token, generation, and database-li
   const db = { $transaction: async (callback: (tx: unknown) => Promise<number>) => callback({ $executeRaw: execute }) } as unknown as SyncStateDb
 
   assert.equal(await renewInstagramSyncLease({ target: 'test', token: 'owner-a', generation, now, leaseMs: 5000, db }), true)
-  assert.ok(expires.getTime() - Date.now() > 4_900 && expires.getTime() - Date.now() <= 5_000)
+  assert.equal(expires.getTime() - Date.now(), 5_000)
   token = 'owner-b'
   assert.equal(await renewInstagramSyncLease({ target: 'test', token: 'owner-a', generation, now, leaseMs: 5000, db }), false)
   expires = new Date(Date.now() - 1000)

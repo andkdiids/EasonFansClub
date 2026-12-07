@@ -23,7 +23,7 @@ test('每日处方只保留今日处方领取入口并脱离游戏详情 Hero', 
   assert.doesNotMatch(layout, /game-detail-banner.*daily-prescription/)
   assert.match(detail, /className="daily-prescription-panel"/)
   assert.equal(detail.match(/领取今日处方/g)?.length, 1)
-  assert.match(detail, /<SavePrescriptionButton data=\{status\.draw\}\s*\/>/)
+  assert.match(detail, /<SavePrescriptionButton data=\{status\.draw\}/)
   assert.match(detail, /<SavePrescriptionButton[\s\S]*查看历史处方/)
   assert.doesNotMatch(detail, /prescription-issued-summary|daily-prescription-footer|daily-prescription-card-header/)
   assert.doesNotMatch(layout, /E院每日功能|daily-prescription-page-heading/)
@@ -60,18 +60,26 @@ test('E院中心保留每日处方且每日处方页不会把娱乐天空标记�
   assert.match(read('components/layout/AppShell.tsx'), /daily-prescription.*return false/)
 })
 
-test('每日处方页面使用紧凑平面容器、语义主题变量和移动端横向操作区', () => {
+test('每日处方页面使用桌面双栏、移动纵向的紧凑容器与语义主题变量', () => {
   const styles = read('app/globals.css')
   const history = read('app/prescription/history/page.tsx')
-  assert.match(styles, /\.daily-prescription-panel \{[^}]*width:min\(100%, var\(--rx-preview-width\)\)/)
-  assert.match(styles, /--rx-preview-width:min\(360px, calc\(\(100dvh - 184px\) \* 0\.703125\)\)/)
-  assert.match(styles, /\.daily-prescription-panel \.prescription-artwork \{[^}]*max-width:none/)
+  const detail = read('components/games/DailyPrescriptionDetail.tsx')
+  assert.match(styles, /\.daily-prescription-experience \{[^}]*display:grid;[^}]*grid-template-columns:minmax\(0,1fr\)/)
+  assert.match(styles, /\.daily-prescription-panel \{[^}]*width:100%;/)
+  assert.match(styles, /--rx-preview-width:min\(360px, calc\(\(100dvh - 210px\) \* 0\.703125\)\)/)
+  assert.match(styles, /\.daily-prescription-panel \.prescription-artwork \{[^}]*max-width:var\(--rx-preview-width\)/)
   assert.match(styles, /\.daily-prescription-panel \.daily-prescription-page-header \{[^}]*align-items:center/)
   assert.match(styles, /@media \(max-width: 767px\)[\s\S]*\.daily-prescription-panel \.daily-prescription-page-header \{ align-items:center; flex-direction:row;/)
   assert.doesNotMatch(styles, /\.daily-prescription-panel article|\.prescription-issued-summary/)
   assert.match(styles, /:root\[data-theme='midnight'\]/)
   assert.match(history, /site-page-main flat-page daily-prescription-page prescription-history-page/)
   assert.doesNotMatch(history, /className="entertainment-page|className="entertainment-heading/)
+  // 桌面双栏：左今日处方、右处方架；移动端保持单列纵向。
+  assert.match(styles, /@media \(min-width:1024px\) \{[\s\S]*\.daily-prescription-experience \{ grid-template-columns:minmax\(0,1\.4fr\) minmax\(320px,1fr\)/)
+  assert.match(styles, /\.prescription-shelf-grid \{[^}]*grid-template-columns:repeat\(2, minmax\(0, 1fr\)\)/)
+  assert.match(styles, /@media \(min-width:1024px\) \{[\s\S]*\.prescription-shelf-grid,[\s\S]*repeat\(3, minmax\(0, 1fr\)\)/)
+  assert.match(detail, /<PrescriptionShelf theme=\{displayTheme\} refreshKey=\{shelfVersion\} pendingDate=\{claimPrint\?\.dateKey\} \/>/)
+  assert.match(detail, /<PrescriptionThemeSelector/)
 })
 
 test('每日处方领取 API、历史入口和奖励服务仍然存在，未改动数据功能边界', () => {

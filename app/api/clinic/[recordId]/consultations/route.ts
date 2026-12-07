@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { omitClinicDisplayBadges } from '@/lib/clinic-display'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { clinicErrorResponse, clinicOk, clinicPublicHeaders, clinicSubmissionId } from '@/lib/clinic-api'
 import { parseClinicIdentityMode } from '@/lib/clinic-config'
@@ -24,7 +25,7 @@ export async function GET(_request: Request, context: RouteContext) {
     })
     if (limited) return limited
     const canManage = viewer ? await hasAdminPermission(viewer, 'clinic_manage') : false
-    const record = await getPublicClinicRecordDetail(recordId, viewer?.id || null, { canManage })
+    const record = await getPublicClinicRecordDetail(recordId, viewer?.id || null, { canManage, omitDisplayBadges: omitClinicDisplayBadges(_request) })
     if (!record) return NextResponse.json({ ok: false, code: 'RECORD_NOT_FOUND', message: '这份病历不存在。' }, { status: 404, headers: clinicPublicHeaders })
     if ('unavailable' in record) return clinicOk({ consultations: [] })
     return clinicOk({ consultations: record.consultations })
@@ -57,6 +58,7 @@ export async function POST(request: Request, context: RouteContext) {
     })
     const record = await getPublicClinicRecordDetail(recordId, guard.user.id, {
       canManage: await hasAdminPermission(guard.user, 'clinic_manage'),
+      omitDisplayBadges: omitClinicDisplayBadges(request),
     })
     return clinicOk({ consultationId: created.id, record }, 201)
   } catch (error) {

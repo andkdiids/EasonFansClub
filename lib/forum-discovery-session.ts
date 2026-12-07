@@ -1,3 +1,34 @@
+import { createNavigationMemory } from './navigation-memory'
+import type { ForumDiscoveryPost, ForumDiscoveryResponse } from './forum-discovery'
+
+export type DiscoverySession = {
+  posts: ForumDiscoveryPost[]
+  boards: ForumDiscoveryResponse['boards']
+  trendingTopics: ForumDiscoveryResponse['trendingTopics']
+  permissions: ForumDiscoveryResponse['permissions']
+  hasMore: boolean
+  nextCursor: string | null
+  feedSeed?: string | null
+  seenPostIds: string[]
+  seenAuthorIds: string[]
+  recentRecommendedPostIds?: string[]
+  savedAt?: number
+}
+
+export const forumNavigationMemory = createNavigationMemory<DiscoverySession>({
+  ttlMs: 120_000, maxEntries: 8, maxBytes: 1_000_000,
+})
+
+export function clearLegacyForumSnapshots(storage: SessionStorageLike | null = defaultSessionStorage()) {
+  if (!storage) return
+  try {
+    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+    for (const key of keys) {
+      if (key?.startsWith(FORUM_DISCOVERY_SESSION_PREFIX) || key === 'forum-discovery-recent-recommendations') storage.removeItem(key)
+    }
+  } catch { /* optional storage */ }
+}
+
 // Client-side cache coordination for the Xiaochenshu forum discovery feed.
 //
 // The /forum feed (ForumDiscoveryHome) restores each board's rows from a
@@ -107,6 +138,7 @@ export function removePostFromDiscoveryFeedSessions(postId: string, storage: Ses
 }
 
 export function notifyForumDiscoveryPostDeleted(postId: string): void {
+  forumNavigationMemory.invalidate(() => true)
   const storage = defaultSessionStorage()
   if (storage) removePostFromDiscoveryFeedSessions(postId, storage as SessionStorageLike)
   if (typeof window === 'undefined' || !window.dispatchEvent) return
@@ -114,8 +146,7 @@ export function notifyForumDiscoveryPostDeleted(postId: string): void {
 }
 
 function defaultSessionStorage(): SessionStorageLike | null {
-  if (typeof window === 'undefined' || !window.sessionStorage) return null
-  return window.sessionStorage
+  try { return typeof window === 'undefined' ? null : window.sessionStorage } catch { return null }
 }
 
 /**
@@ -123,6 +154,7 @@ function defaultSessionStorage(): SessionStorageLike | null {
  * another board. Evicts affected feed snapshots and pings live feed instances.
  */
 export function notifyForumDiscoveryFeedChanged(detail: ForumDiscoveryFeedChangeDetail): void {
+  forumNavigationMemory.invalidate((key) => detail.allBoards === true || shouldEvictForumFeedSession(forumFeedSessionBoardParam(key), detail.boardFrom, detail.boardTo))
   const storage = defaultSessionStorage()
   if (storage) evictForumDiscoveryFeedSessions(detail, storage)
   if (typeof window === 'undefined' || !window.dispatchEvent) return

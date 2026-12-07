@@ -1,16 +1,49 @@
 'use client'
 
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
+import { createNavigationMemory } from '@/lib/navigation-memory'
+import { getPostReturnVisit } from '@/lib/post-return-visit'
 import { AnywhereDoorPostCard } from '@/components/anywhere-door/AnywhereDoorPostCard'
 import type { SocialPostView } from '@/lib/social-posts'
 
 type Feed = { items: SocialPostView[]; nextCursor: string | null }
 
-export function AnywhereDoorFeed({ initial }: Readonly<{ initial: Feed }>) {
+type CachedFeed = Feed & { initialIds: string[] }
+const returnFeeds = createNavigationMemory<CachedFeed>({ ttlMs: 120_000, maxEntries: 2, maxBytes: 550_000 })
+
+export function AnywhereDoorFeed({ initial, viewerScope, surface }: Readonly<{ initial: Feed; viewerScope: string; surface: 'desktop' | 'mobile' }>) {
   const [items, setItems] = useState(initial.items)
   const [nextCursor, setNextCursor] = useState(initial.nextCursor)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
+
+  useLayoutEffect(() => {
+    returnFeeds.open(viewerScope)
+    const initialIds = initial.items.map(({ id }) => id)
+    const saved = getPostReturnVisit() ? returnFeeds.get(viewerScope, surface) : undefined
+    // Current SSR authorization is authoritative and the first page must agree.
+    if (saved && saved.initialIds.join('|') === initialIds.join('|')) {
+      const latest = new Map(initial.items.map((item) => [item.id, item]))
+      setItems(saved.items.map((item) => latest.get(item.id) ?? item))
+      setNextCursor(saved.nextCursor)
+    }
+  }, [initial, surface, viewerScope])
+
+  useLayoutEffect(() => {
+    const saveBeforeLeaving = () => {
+      const generation = returnFeeds.generationFor(viewerScope)
+      returnFeeds.put(viewerScope, generation, surface, { items, nextCursor, initialIds: initial.items.map(({ id }) => id) })
+    }
+    const saveWhenOpeningDetail = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const link = event.target.closest<HTMLAnchorElement>('a[href]')
+      if (link?.origin === window.location.origin && /^\/anywhere-door\/[^/]+$/.test(link.pathname)) saveBeforeLeaving()
+    }
+    document.addEventListener('click', saveWhenOpeningDetail, true)
+    return () => {
+      document.removeEventListener('click', saveWhenOpeningDetail, true)
+    }
+  }, [initial, items, nextCursor, surface, viewerScope])
 
   async function loadMore() {
     if (!nextCursor || loading) return

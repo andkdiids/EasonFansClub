@@ -44,13 +44,12 @@ test('主要帖子列表入口统一使用来源感知的详情链接', () => {
   assert.match(postList, /postDetailHref\(post\.id, returnTo\)/)
 })
 
-test('详情返回顺序为显式来源、浏览器历史、分区安全回退', () => {
+test('详情返回使用已确认历史来源，否则显式站内回退', () => {
   const topbar = read('components/ForumDiscoveryDetailTopbar.tsx')
   const detail = read('app/posts/[postId]/page.tsx')
 
-  assert.match(topbar, /if \(backHref\)[\s\S]*router\.replace\(backHref\)/)
-  assert.match(topbar, /window\.history\.length > 1[\s\S]*router\.back\(\)/)
-  assert.match(topbar, /router\.push\(fallbackHref\)/)
+  assert.match(topbar, /if \(canGoBackToPostSource\(\)\) router\.back\(\)/)
+  assert.match(topbar, /router\.replace\(backHref \|\| fallbackHref\)/)
   assert.match(detail, /backHref=\{returnTo \|\| undefined\}/)
   assert.match(detail, /fallbackHref=\{detailFallbackHref\}/)
 })
@@ -60,6 +59,6 @@ test('沙龙作品列表已有来源与滚动恢复语义，保持不回广场',
   const salonDetail = read('components/salon/SalonDetail.tsx')
 
   assert.match(salonHome, /new URLSearchParams\(\{ from: returnHref \}\)/)
-  assert.match(salonDetail, /if \(!returnHref \|\| window\.history\.length <= 1/)
+  assert.match(salonDetail, /canGoBackToPostSource\(\)/)
   assert.match(salonDetail, /router\.back\(\)/)
 })

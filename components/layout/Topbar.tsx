@@ -1,5 +1,7 @@
 'use client'
 
+import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
@@ -39,6 +41,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
 
   async function logout() {
     if ((await fetch('/api/auth/logout', { method: 'POST' })).ok) {
+      await clearNavigationCache()
       if ('BroadcastChannel' in window) {
         const channel = new BroadcastChannel(`eason-private-sync:${user.id}`)
         channel.postMessage({ type: 'logout', userId: user.id })

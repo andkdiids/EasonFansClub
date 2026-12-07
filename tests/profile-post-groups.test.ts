@@ -60,7 +60,7 @@ test('public profile group filtering remains server-side and preserves paginatio
   assert.match(publicModules, /PROFILE_POST_GROUP_UNGROUPED/u)
   assert.match(publicModules, /userPostGroupId: null/u)
   assert.match(publicModules, /userPostGroupId: requestedGroupId/u)
-  assert.match(publicModules, /buildProfilePostWhere\(target\.id, canViewPendingPosts\)/u)
+  assert.match(publicModules, /scope\.where\(buildProfilePostWhere\(target\.id, canViewPendingPosts, now\)\)/u)
   assert.match(publicModules, /skip: \(pagination\.page - 1\) \* pagination\.pageSize/u)
   assert.match(publicModules, /take: pagination\.pageSize/u)
   assert.match(groupListRoute, /isProfileModuleVisible\(visibility\.settings, 'posts'/u)

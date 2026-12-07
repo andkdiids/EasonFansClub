@@ -1,5 +1,7 @@
 import { PROFILE_RECORD_SECTION_KEYS, type ProfileRecordSectionKey } from '@/lib/profile-record-sections'
 
+import { isProfilePostWindow, type ProfilePostWindow } from '@/lib/profile-post-window'
+
 export const USER_PRIVACY_KEYS = [
   'showCheckInHistory',
   'showCheckInMessages',
@@ -14,12 +16,13 @@ export const USER_PRIVACY_KEYS = [
 ] as const
 
 export type UserPrivacyKey = typeof USER_PRIVACY_KEYS[number]
-export type UserPrivacySettings = Record<UserPrivacyKey, boolean>
+export type UserPrivacySettings = Record<UserPrivacyKey, boolean> & { profilePostWindow: ProfilePostWindow }
 
 export const DEFAULT_USER_PRIVACY_SETTINGS: UserPrivacySettings = {
   showCheckInHistory: true,
   showCheckInMessages: true,
   showPosts: true,
+  profilePostWindow: 'ALL',
   showComments: true,
   showConcertHistory: true,
   showActivityHistory: true,
@@ -50,6 +53,7 @@ export function normalizeUserPrivacySettings(row: Partial<UserPrivacySettings> |
   for (const key of USER_PRIVACY_KEYS) {
     if (typeof row?.[key] === 'boolean') settings[key] = row[key] as boolean
   }
+  if (isProfilePostWindow(row?.profilePostWindow)) settings.profilePostWindow = row.profilePostWindow
   return settings
 }
 

@@ -5,6 +5,7 @@ import {
   type PrescriptionVisualSpec,
 } from '@/lib/prescription-visual'
 import { publicImageVariantUrl } from '@/lib/image-variants'
+import { DEFAULT_DAILY_PRESCRIPTION_THEME, type DailyPrescriptionTheme } from '@/lib/daily-prescription-theme'
 
 export const PRESCRIPTION_IMAGE_WIDTH = PRESCRIPTION_DESIGN_CANVAS.width
 export const PRESCRIPTION_IMAGE_HEIGHT = PRESCRIPTION_DESIGN_CANVAS.height
@@ -34,7 +35,7 @@ function fontWeight(weight: number) {
   return `${weight}`
 }
 
-function font(size: number, weight: number) {
+export function font(size: number, weight: number) {
   return `${fontWeight(weight)} ${size}px ${FONT_FAMILY}`
 }
 
@@ -55,7 +56,7 @@ function textTokens(text: string) {
   return tokens
 }
 
-function wrapText(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
+export function wrapText(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
   const lines: string[] = []
   let line = ''
   for (const token of textTokens(text.replace(/\s+/g, ' '))) {
@@ -71,7 +72,7 @@ function wrapText(context: CanvasRenderingContext2D, text: string, maxWidth: num
   return lines.length ? lines : ['']
 }
 
-function fitParagraph(
+export function fitParagraph(
   context: CanvasRenderingContext2D,
   text: string,
   sizes: readonly number[],
@@ -98,7 +99,7 @@ function fitParagraph(
   return { size, lines, lineHeight: size * LINE_HEIGHT_MULTIPLIER }
 }
 
-function fitSingleLine(context: CanvasRenderingContext2D, text: string, sizes: readonly number[], maxWidth: number, weight: number) {
+export function fitSingleLine(context: CanvasRenderingContext2D, text: string, sizes: readonly number[], maxWidth: number, weight: number) {
   for (const size of sizes) {
     context.font = font(size, weight)
     const width = context.measureText(text).width
@@ -110,7 +111,7 @@ function fitSingleLine(context: CanvasRenderingContext2D, text: string, sizes: r
   return { size, width, scale: Math.min(1, maxWidth / width) }
 }
 
-function drawLines(
+export function drawLines(
   context: CanvasRenderingContext2D,
   lines: readonly string[],
   size: number,
@@ -134,7 +135,7 @@ function drawLines(
   context.restore()
 }
 
-function drawParagraphBox(
+export function drawParagraphBox(
   context: CanvasRenderingContext2D,
   text: string,
   sizes: readonly number[],
@@ -149,7 +150,7 @@ function drawParagraphBox(
   drawLines(context, fitted.lines, fitted.size, fitted.lineHeight, box.x, box.y + (box.height - height) / 2, box.width, align, color, weight)
 }
 
-function drawRect(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, color: string, alpha = 1) {
+export function drawRect(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, color: string, alpha = 1) {
   context.save()
   context.globalAlpha = alpha
   context.fillStyle = color
@@ -157,7 +158,7 @@ function drawRect(context: CanvasRenderingContext2D, x: number, y: number, width
   context.restore()
 }
 
-function drawCircle(context: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string, alpha = 1, strokeWidth = 0) {
+export function drawCircle(context: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string, alpha = 1, strokeWidth = 0) {
   context.save()
   context.globalAlpha = alpha
   context.beginPath()
@@ -233,7 +234,7 @@ function drawStar(context: CanvasRenderingContext2D, x: number, y: number, radiu
   context.restore()
 }
 
-function drawAvatar(context: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, radius: number) {
+export function drawAvatar(context: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, radius: number) {
   const sourceSize = Math.min(image.naturalWidth, image.naturalHeight)
   if (!sourceSize) return
   context.save()
@@ -271,12 +272,15 @@ export function prescriptionArtworkTexts(data: PrescriptionArtworkData) {
 export function drawPrescriptionCanvas(
   canvas: HTMLCanvasElement,
   data: PrescriptionArtworkData,
-  options: { avatar?: HTMLImageElement | null } = {},
+  options: { avatar?: HTMLImageElement | null; scale?: number } = {},
 ) {
-  canvas.width = PRESCRIPTION_IMAGE_WIDTH
-  canvas.height = PRESCRIPTION_IMAGE_HEIGHT
+  // 缩略图按比例降采样渲染，保持与 1080×1536 导出图完全一致的版式。
+  const scale = Math.min(1, Math.max(0.15, options.scale ?? 1))
+  canvas.width = Math.round(PRESCRIPTION_IMAGE_WIDTH * scale)
+  canvas.height = Math.round(PRESCRIPTION_IMAGE_HEIGHT * scale)
   const context = canvas.getContext('2d')
   if (!context) throw new Error('CANVAS_CONTEXT_UNAVAILABLE')
+  context.setTransform(scale, 0, 0, scale, 0, 0)
 
   const spec = prescriptionArtworkSpec(data)
   const texts = prescriptionArtworkTexts(data)
@@ -409,14 +413,17 @@ function dataUrlToBlob(dataUrl: string) {
   return new Blob([bytes], { type: mimeType })
 }
 
-export async function renderPrescriptionImage(data: PrescriptionArtworkData) {
+export async function renderPrescriptionImage(data: PrescriptionArtworkData, theme: DailyPrescriptionTheme = DEFAULT_DAILY_PRESCRIPTION_THEME) {
   if (document.fonts?.ready) await document.fonts.ready
   const avatar = await loadPrescriptionAvatar(data.user.avatarUrl)
   const canvas = document.createElement('canvas')
-  const result = drawPrescriptionCanvas(canvas, data, { avatar })
+  // 简洁版单独成模块，避免把另一套版式压进标准版渲染路径。
+  const result = theme === 'CLINIC_MINIMAL'
+    ? await (await import('@/lib/prescription-canvas-minimal')).drawClinicMinimalPrescriptionCanvas(canvas, data, { avatar })
+    : drawPrescriptionCanvas(canvas, data, { avatar })
   const dataUrl = canvas.toDataURL('image/png')
   const blob = dataUrlToBlob(dataUrl)
-  return { ...result, blob, dataUrl, avatarRendered: Boolean(avatar), width: canvas.width, height: canvas.height }
+  return { ...result, theme, blob, dataUrl, avatarRendered: Boolean(avatar), width: canvas.width, height: canvas.height }
 }
 
 export { PRESCRIPTION_DESIGN_CANVAS }

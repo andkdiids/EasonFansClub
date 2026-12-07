@@ -102,8 +102,8 @@ test('analytics preview batches users and metric signatures instead of badge N+1
 })
 
 test('task center and year review are linked from the museum', () => {
-  const museum = read('components/BadgeExhibitionHall.tsx')
-  assert.match(museum, /BadgeCenterTabs/)
+  assert.match(read('app/badges/layout.tsx'), /<BadgeCenterShell/)
+  assert.match(read('components/BadgeCenterShell.tsx'), /<BadgeCenterTabs/)
   assert.match(read('components/BadgeCenterTabs.tsx'), /href: '\/badges\/tasks'/)
   assert.match(read('components/BadgeCenterTabs.tsx'), /href: '\/badges\/year-in-review'/)
   assert.match(read('components/BadgeCollectionPanel.tsx'), /追踪此勋章/)

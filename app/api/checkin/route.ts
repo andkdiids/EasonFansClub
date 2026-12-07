@@ -44,10 +44,16 @@ function logCheckInPostProcessError(input: { requestId: string; userId: string; 
   })
 }
 
-function serializeTodayCheckIn<T extends { DailyMessage: { id: string } | null }>(checkIn: T | null) {
+function serializeTodayCheckIn<T extends { DailyMessage: { id: string; createdAt: Date; editedAt: Date | null; isDeleted: boolean } | null }>(checkIn: T | null) {
   if (!checkIn) return null
   const { DailyMessage, ...payload } = checkIn
-  return { ...payload, dailyMessageId: DailyMessage?.id ?? null }
+  return {
+    ...payload,
+    dailyMessageId: DailyMessage?.id ?? null,
+    dailyMessageCreatedAt: DailyMessage?.createdAt ?? null,
+    dailyMessageEditedAt: DailyMessage?.editedAt ?? null,
+    dailyMessageDeleted: DailyMessage?.isDeleted ?? false,
+  }
 }
 
 async function runCheckInPostProcess(input: {
@@ -234,7 +240,7 @@ export async function GET(request: Request) {
       'CheckIn.findUnique checkinApi.todayCheckIn',
       prisma.checkIn.findUnique({
         where: { userId_checkinDateKey: { userId: user.id, checkinDateKey: todayKey } },
-        select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true } } },
+        select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true, createdAt: true, editedAt: true, isDeleted: true } } },
       }),
       8000,
     ),
@@ -338,7 +344,7 @@ export async function POST(request: Request) {
 
   const existing = await prisma.checkIn.findUnique({
     where: { userId_checkinDateKey: { userId: user.id, checkinDateKey: todayKey } },
-    select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true } } },
+    select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true, createdAt: true, editedAt: true, isDeleted: true } } },
   })
   if (existing) {
     const precheckMs = Date.now() - precheckStartedAt
@@ -502,7 +508,7 @@ export async function POST(request: Request) {
       const [todayCheckIn, profile, history] = await Promise.all([
         prisma.checkIn.findUnique({
           where: { userId_checkinDateKey: { userId: user.id, checkinDateKey: todayKey } },
-          select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true } } },
+          select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true, createdAt: true, editedAt: true, isDeleted: true } } },
         }),
         prisma.user.findUnique({ where: { id: user.id }, select: { points: true, exp: true, experience: true, level: true } }),
         prisma.checkIn.findMany({ where: { userId: user.id }, select: { checkinDateKey: true } }),

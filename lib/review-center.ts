@@ -137,6 +137,7 @@ export type ReviewItem = {
   reviewedAt: string | null
   rejectReason: string | null
   media?: ReviewMedia[]
+  frameReview?: { projectId: string; publishing: boolean }
   postDetails?: ReviewPostDetails
   actions: ReviewItemActions
 }

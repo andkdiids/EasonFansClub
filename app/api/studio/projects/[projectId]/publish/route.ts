@@ -15,7 +15,7 @@ export async function POST(request: Request, context: RouteContext) {
   if (!guard.user) return guard.response
   const { projectId } = await context.params
   let result: {
-    kind: 'NOT_FOUND' | 'ALREADY_APPROVED' | 'ALREADY_PENDING' | 'CONCURRENT_CHANGE' | 'SUBMITTED'
+    kind: 'FRAME_WORKFLOW_REQUIRED' | 'NOT_FOUND' | 'ALREADY_APPROVED' | 'ALREADY_PENDING' | 'CONCURRENT_CHANGE' | 'SUBMITTED'
     project?: { id: string; title: string; visibility: string; reviewStatus: string; updatedAt: Date }
     adminRecipientIds?: string[]
   }
@@ -23,9 +23,10 @@ export async function POST(request: Request, context: RouteContext) {
     result = await prisma.$transaction(async (tx) => {
       const project = await tx.studioProject.findFirst({
         where: { id: projectId, userId: guard.user.id },
-        select: { id: true, userId: true, title: true, visibility: true, reviewStatus: true },
+        select: { id: true, userId: true, toolSlug:true, title: true, visibility: true, reviewStatus: true },
       })
       if (!project) return { kind: 'NOT_FOUND' as const }
+      if(project.toolSlug==='avatar-frame')return {kind:'FRAME_WORKFLOW_REQUIRED' as const}
       if (project.visibility === 'PUBLIC' && project.reviewStatus === 'APPROVED') return { kind: 'ALREADY_APPROVED' as const, project: { ...project, updatedAt: new Date() } }
       if (project.reviewStatus === 'PENDING') return { kind: 'ALREADY_PENDING' as const, project: { ...project, updatedAt: new Date() } }
 
@@ -58,6 +59,7 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json({ ok: false, message: '提交公开审核失败，请稍后重试' }, { status: 500 })
   }
 
+  if(result.kind==='FRAME_WORKFLOW_REQUIRED')return NextResponse.json({ok:false,code:'FRAME_WORKFLOW_REQUIRED',message:'头像框请使用制作器专用投稿流程'},{status:409})
   if (result.kind === 'NOT_FOUND') return NextResponse.json({ ok: false, message: '项目不存在' }, { status: 404 })
   if (result.kind === 'CONCURRENT_CHANGE') {
     const latest = await prisma.studioProject.findFirst({ where: { id: projectId, userId: guard.user.id }, select: { visibility: true, reviewStatus: true } })

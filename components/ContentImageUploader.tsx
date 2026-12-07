@@ -2,6 +2,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ImageEditor } from '@/components/ImageEditor'
+import { PostComposerPhotoPreview } from '@/components/posts/PostComposerPhotoPreview'
 import {
   ClipboardImageReadError,
   ContentImageClientError,
@@ -33,6 +34,7 @@ type PointerDragState = {
   pointerId: number
   url: string
   currentIndex: number
+  holdUntil?: number
 }
 
 type PendingUploadPhase = ContentImageUploadPhase | 'failed'
@@ -275,6 +277,8 @@ type ContentImageUploaderProps = Readonly<{
   value: string[]
   onChange: (urls: string[]) => void
   existingCount?: number
+  showTransferProgress?: boolean
+  composerGallery?: boolean
   onBusyChange?: (busy: boolean) => void
   onUploadStateChange?: (state: ContentImageUploadState) => void
 }>
@@ -283,6 +287,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   value,
   onChange,
   existingCount = 0,
+  showTransferProgress = false,
+  composerGallery = false,
   onBusyChange,
   onUploadStateChange,
 }, ref) {
@@ -309,6 +315,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   const clipboardReadingRef = useRef(false)
   const draggingUrlRef = useRef<string | null>(null)
   const pointerDragRef = useRef<PointerDragState | null>(null)
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
   const localUploadedFilesRef = useRef(new Map<string, LocalUploadedFile>())
   const editingImageRef = useRef<EditingImage | null>(null)
@@ -579,7 +586,12 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         ? await submitLivePhotoAsset(runItem, controller)
         : (await uploadContentImage(item.file, (phase) => {
           updatePendingUpload(item.id, { phase })
-        }, { signal: controller.signal })).url
+        }, {
+          signal: controller.signal,
+          onTransferProgress: showTransferProgress ? (progress) => updatePendingUpload(item.id, {
+            progress, liveStage: progress < 100 ? '上传中 ' + progress + '%' : '已传输，正在保存…',
+          }) : undefined,
+        })).url
       if (!pendingUploadsRef.current.some((current) => current.id === item.id)) return
       patchDiagnostic(item.id, { mediaValue: runItem.kind === 'live-photo' ? 'live-marker' : 'image-url' })
 
@@ -859,7 +871,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       if (!element) continue
       const rect = element.getBoundingClientRect()
       if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) continue
-      return index + (clientY > rect.top + rect.height / 2 ? 1 : 0)
+      return index + ((composerGallery ? clientX > rect.left + rect.width / 2 : clientY > rect.top + rect.height / 2) ? 1 : 0)
     }
     return null
   }
@@ -878,6 +890,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = pointerDragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
+    if (drag.holdUntil !== undefined) {
+      if (performance.now() < drag.holdUntil) return
+      drag.holdUntil = undefined
+      setDragging(drag.url)
+    }
     const targetIndex = getTargetIndex(event.clientX, event.clientY)
     if (targetIndex === null || targetIndex === drag.currentIndex || targetIndex === drag.currentIndex + 1) return
     event.preventDefault()
@@ -932,7 +949,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             type="file"
             accept={CONTENT_IMAGE_ACCEPT}
             multiple
-            disabled={busy}
+            disabled={busy || (composerGallery && !canAddMore)}
             onChange={selectFiles}
             className="sr-only"
           />
@@ -984,7 +1001,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                       : `上传失败（${item.retryCount}/${CONTENT_IMAGE_MAX_RETRIES} 次重试）`
                     : item.liveStage || (item.phase === 'queued' ? '排队中…' : item.phase === 'compressing' ? '正在压缩…' : item.phase === 'uploading' ? '上传中…' : '处理中…')}
                 </p>
-                {item.kind === 'live-photo' && isBusyPhase(item.phase) && item.progress !== undefined ? (
+                {isBusyPhase(item.phase) && item.progress !== undefined ? (
                   <div className="h-1.5 overflow-hidden rounded bg-slate-100" role="progressbar" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
                     <div className="h-full bg-amber-500 transition-all" style={{ width: `${item.progress}%` }} />
                   </div>
@@ -1012,12 +1029,12 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
 
       {value.length ? (
         <div
-          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+          className={composerGallery ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2 sm:grid-cols-4"}
           onPointerMove={handlePointerMove}
           onPointerUp={finishPointerDrag}
           onPointerCancel={finishPointerDrag}
         >
-          {value.map((url) => {
+          {value.map((url, index) => {
             const local = localUploadedFilesRef.current.get(url)
             return <div
               key={url}
@@ -1027,7 +1044,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
               }}
               draggable
               aria-grabbed={draggingUrl === url}
-              onPointerDown={(event) => beginPointerDrag(url, event)}
+              onPointerDown={composerGallery ? undefined : (event) => beginPointerDrag(url, event)}
               onDragStart={(event) => handleHtmlDragStart(url, event)}
               onDragOver={(event) => handleHtmlDragOver(url, event)}
               onDrop={(event) => {
@@ -1036,7 +1053,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
               }}
               onDragEnd={finishHtmlDrag}
               className={`relative cursor-grab select-none ${draggingUrl === url ? 'z-10 opacity-60' : ''}`}
-              style={{ touchAction: 'none' }}
+              style={{ touchAction: composerGallery ? 'pan-y' : 'none' }}
             >
               {isLivePhotoMarker(url) ? (
                 <LivePhotoSurface
@@ -1050,7 +1067,35 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={local?.previewUrl || publicImageVariantUrl(url, 'thumb-md') || url} alt="已上传内容，拖拽可调整顺序" className="pointer-events-none h-24 w-full rounded-xl object-cover" loading="lazy" />
               )}
-              <span className="absolute inset-x-1 bottom-1 rounded bg-emerald-700/85 px-1 py-0.5 text-center text-[11px] font-black text-white" role="status">上传成功</span>
+              {composerGallery && !isLivePhotoMarker(url) ? (
+                <button type="button" aria-label={'预览第 ' + (index + 1) + ' 张图片'} onClick={() => setPreviewIndex(index)} className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500" />
+              ) : null}
+              {composerGallery && value.length > 1 ? (
+                <button
+                  type="button"
+                  aria-label={'调整第 ' + (index + 1) + ' 张图片顺序（方向键）'}
+                  onPointerDown={(event) => {
+                    if (event.pointerType === 'mouse') return
+                    const tile = itemRefs.current.get(url)
+                    if (!tile) return
+                    tile.setPointerCapture(event.pointerId)
+                    pointerDragRef.current = { pointerId: event.pointerId, url, currentIndex: index, holdUntil: performance.now() + 180 }
+                  }}
+                  onKeyDown={(event) => {
+                    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+                    event.preventDefault()
+                    const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1
+                    const current = valueRef.current
+                    const from = current.indexOf(url)
+                    if (from < 0 || from + step < 0 || from + step >= current.length) return
+                    const next = reorderContentImageUrls(current, from, step > 0 ? from + step + 1 : from + step)
+                    valueRef.current = next
+                    onChangeRef.current(next)
+                  }}
+                  className="absolute bottom-1 right-1 z-[1] flex h-10 w-10 items-center justify-center rounded-full bg-slate-950/75 font-bold text-white [touch-action:none]"
+                >⠿</button>
+              ) : null}
+              {!composerGallery ? (<span className="pointer-events-none absolute inset-x-1 bottom-1 rounded bg-emerald-700/85 px-1 py-0.5 text-center text-[11px] font-black text-white" role="status">上传成功</span>) : null}
               {isLivePhotoMarker(url) ? (
                 <button
                   type="button"
@@ -1085,6 +1130,16 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       {busy ? <p className="text-xs font-bold text-slate-500" role="status">图片处理完成后才能发布帖子。</p> : null}
       {canDiagnose ? <button type="button" onClick={() => void copyAllDiagnostics()} className="text-xs font-bold text-slate-500 underline underline-offset-2">{diagnosticCopied === 'all' ? '已复制全部诊断' : '复制全部诊断信息'}</button> : null}
       {pendingUploads.some((item) => item.phase === 'failed') ? <p className="text-xs font-bold text-red-600" role="alert">有图片上传失败，请重试或删除失败图片后再发布。</p> : null}
+      {previewIndex !== null ? (
+        <PostComposerPhotoPreview
+          sources={value.map((url) => {
+            const liveId = livePhotoIdFromMarker(url)
+            return liveId ? '/api/media/live-photo/' + liveId + '/cover' : localUploadedFilesRef.current.get(url)?.previewUrl || url
+          })}
+          selected={previewIndex}
+          onClose={() => setPreviewIndex(null)}
+        />
+      ) : null}
       {editingImage ? <ImageEditor file={editingImage.file} onCancel={() => setEditingImage(null)} onComplete={(editedFile) => editingImage.kind === 'pending' ? completePendingEdit(editingImage.id, editedFile) : void completeUploadedEdit(editingImage.url!, editedFile)} /> : null}
     </div>
   )

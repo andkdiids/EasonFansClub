@@ -18,6 +18,7 @@ import {
   badgeGrantKey,
   decideCap,
   resolveBadgeAwards,
+  resolveThankYouBadgeAwards,
   rewardBusinessKey,
   rewardNotificationKey,
 } from '../lib/leaderboard-rewards-rules'
@@ -199,4 +200,17 @@ test('幂等键包含奖励类型 + 周期 + 榜单 + 用户，且通知键绑�
     badgeGrantKey('thankYou', 'week:2026-11-23', 'comment:main', 'u1'),
     'leaderboard-badge:thankYou:week:2026-11-23:comment:main:u1',
   )
+})
+
+test('谢谢侬只看正式顺序前三，不因已有持有人顺延；并列不扩张', () => {
+  const candidate = (n: number, rank = n) => ({ userId: 'user-' + n, rank })
+  const candidates = Array.from({ length: 11 }, (_, index) => candidate(index + 1))
+  const board = { boardKey: 'comment:main', candidates }
+  assert.deepEqual(resolveThankYouBadgeAwards(board, new Set()).map(x => x.rank), [1, 2, 3])
+  assert.deepEqual(resolveThankYouBadgeAwards(board, new Set(['user-1', 'user-3'])).map(x => x.rank), [2])
+  assert.deepEqual(resolveThankYouBadgeAwards({ ...board, candidates: candidates.slice(0, 2) }, new Set()).map(x => x.rank), [1, 2])
+  assert.deepEqual(resolveThankYouBadgeAwards({ ...board, candidates: [] }, new Set()), [])
+  const tied = [candidate(1, 1), candidate(2, 2), candidate(3, 3), candidate(4, 3), candidate(5, 3)]
+  assert.deepEqual(resolveThankYouBadgeAwards({ ...board, candidates: tied }, new Set()).map(x => x.userId), ['user-1', 'user-2', 'user-3'])
+  assert.deepEqual(resolveThankYouBadgeAwards({ ...board, candidates: tied }, new Set(['user-3'])).map(x => x.userId), ['user-1', 'user-2'])
 })

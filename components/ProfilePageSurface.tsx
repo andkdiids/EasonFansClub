@@ -44,6 +44,7 @@ export type ProfilePageSurfaceRelationship = {
   isFollowed: boolean
   followsViewer?: boolean
   hasViewer: boolean
+  viewerId?: string
   friendStatus: FriendStatus
   initialRemark: string | null
 }
@@ -127,6 +128,7 @@ export function ProfilePageSurface({
     isFollowed: relationship.isFollowed,
     followsViewer: relationship.followsViewer ?? false,
     hasViewer: relationship.hasViewer,
+    viewerId: relationship.viewerId,
     friendStatus: relationship.friendStatus,
     initialRemark: relationship.initialRemark,
   }

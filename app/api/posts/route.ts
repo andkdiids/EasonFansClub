@@ -1,3 +1,6 @@
+import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
+import { composerDraftIdForPost, finalizeComposerDraft, lockComposerOwner } from '@/lib/post-composer-lifecycle'
+import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { getConfiguredForumBoardBySelectionId, withForumBoardDisplayName } from '@/lib/boards'
@@ -16,6 +19,7 @@ import { resolveLivePhotoMedia } from '@/lib/live-photo-service'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { contentImageSrc, splitContentImages } from '@/lib/content-images'
 import { isStickerVisible, recordStickerUsage } from '@/lib/sticker-center'
+import { assertStickerUsableInWrite, isStickerSendUnavailable } from '@/lib/sticker-pack-access'
 import { resolveIpLocation } from '@/lib/ip-region'
 import { CONTENT_CONTAINS_BANNED_WORD, checkPostForbiddenWords, formatPostForbiddenWordFieldErrors, formatPostForbiddenWordMessage, publicModerationText, shouldBypassForbiddenWords } from '@/lib/content-moderation'
 import { createManyNotifications } from '@/lib/notification-write'
@@ -124,6 +128,25 @@ async function runPostCreateSideEffect(
 }
 
 export async function GET(request: Request) {
+  const submissionKey = request.headers.get('X-Post-Submission-Lookup')
+  if (new URL(request.url).searchParams.get('submission') === '1') {
+    const auth = await resolveRequestAuth(request)
+    if (auth.response) return auth.response
+    if (!auth.user) return unauthenticatedResponse()
+    const headers = { 'Cache-Control': 'private, no-store' }
+    const id = submissionKey ? postIdForCreateRequest(auth.user.id, submissionKey) : null
+    if (!id) return NextResponse.json({ code: 'INVALID_SUBMISSION_KEY' }, { status: 400, headers })
+    const post = await prisma.post.findFirst({
+      where: { id, authorId: auth.user.id },
+      select: { id: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, isDeleted: true },
+    })
+    if (!post) return NextResponse.json({ code: 'SUBMISSION_NOT_FOUND' }, { status: 404, headers })
+    if (post.isDeleted) return NextResponse.json({ code: 'POST_SUBMISSION_REMOVED' }, { status: 409, headers })
+    return NextResponse.json({
+      post: { id: post.id }, moderationStatus: post.moderationStatus,
+      publicationStatus: post.publicationStatus, scheduledPublishAt: post.scheduledPublishAt?.toISOString() || null,
+    }, { headers })
+  }
   const auth = await resolveRequestAuth(request)
   if (auth.response) return auth.response
   await expireTopicActivityPins(new Date())
@@ -188,7 +211,7 @@ export async function GET(request: Request) {
         Board: { select: { name: true, slug: true } },
         TopicActivity: { select: { id: true, type: true, title: true, endsAt: true, rewardPoints: true, rewardBadgeIds: true, coverUrl: true } },
         PostMedia: { where: { type: { in: ['IMAGE', 'LIVE_PHOTO'] } }, orderBy: { sortOrder: 'asc' }, take: 1, select: { url: true, thumbnail: true } },
-        sticker: { select: { url: true } },
+        sticker: { select: historicalStickerSelect },
       },
     })
     const hasMore = rows.length > take
@@ -198,7 +221,7 @@ export async function GET(request: Request) {
       const activityCover = TopicActivity?.type === 'TOPIC_ACTIVITY' && TopicActivity.coverUrl ? publicImageUrl(TopicActivity.coverUrl) || TopicActivity.coverUrl : null
       const firstContentImage = splitContentImages(content).images[0]
       const postImageCover = (firstContentImage ? contentImageSrc(firstContentImage) : null) || PostMedia[0]?.thumbnail || PostMedia[0]?.url || null
-      const coverSource = activityCover || postImageCover || publicImageUrl(sticker?.url)
+      const coverSource = activityCover || postImageCover || publicImageUrl(historicalStickerUrl(sticker))
       const coverUrl = coverSource ? publicImageVariantUrl(coverSource, 'card') || publicImageUrl(coverSource) || coverSource : null
       return ({
       ...post,
@@ -220,7 +243,7 @@ export async function GET(request: Request) {
       },
       board: withForumBoardDisplayName(Board),
       content: publicModerationText(summarizePlainText(summary || content), moderationStatus),
-      stickerUrl: publicImageUrl(sticker?.url),
+      stickerUrl: publicImageUrl(historicalStickerUrl(sticker)),
     })
     })
 
@@ -262,6 +285,39 @@ export async function POST(request: Request) {
     user: { limit: 8, windowSeconds: 10 * 60 },
   }, '发帖过于频繁，请稍后再试')
   if (limited) return limited
+
+  const requestKey = request.headers.get('X-Post-Create-Key')
+  const retryPostId = requestKey === null ? null : postIdForCreateRequest(user.id, requestKey)
+  if (requestKey !== null && !retryPostId) {
+    return NextResponse.json({ message: '提交标识无效，请重新打开发布页。' }, { status: 400 })
+  }
+  const authorId = user.id
+  async function priorSubmissionResponse() {
+    if (!retryPostId) return null
+    const post = await prisma.post.findFirst({
+      where: { id: retryPostId, authorId },
+      select: { id: true, status: true, visibility: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, isDeleted: true },
+    })
+    if (!post) return null
+    if (post.isDeleted) {
+      return NextResponse.json({ code: 'POST_SUBMISSION_REMOVED', message: '这次发布已处理，原帖已删除，请勿重复提交。' }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
+    }
+    const detailUrl = '/posts/' + post.id
+    return NextResponse.json({
+      post: { ...post, detailUrl }, detailUrl, moderationStatus: post.moderationStatus,
+      publicationStatus: post.publicationStatus, scheduledPublishAt: post.scheduledPublishAt?.toISOString() || null,
+      message: '已确认上次提交结果。',
+    }, { headers: { 'Cache-Control': 'private, no-store' } })
+  }
+  if (retryPostId) {
+    try {
+      const prior = await priorSubmissionResponse()
+      if (prior) return prior
+    } catch (error) {
+      logPostCreateError('retry-lookup', error, user.id)
+      return NextResponse.json({ message: '暂时无法确认提交结果，请稍后重试。' }, { status: 503 })
+    }
+  }
 
   phase = 'parse-request'
   let body: Record<string, unknown>
@@ -393,7 +449,7 @@ export async function POST(request: Request) {
     }
 
     phase = 'sticker-validation'
-    if (rawStickerId && !(await isStickerVisible(rawStickerId))) {
+    if (rawStickerId && !(await isStickerVisible(rawStickerId, user.id))) {
       return NextResponse.json({ message: '\u8d34\u56fe\u4e0d\u5b58\u5728\u6216\u5df2\u4e0b\u67b6', errors: { stickerId: '\u5f53\u524d\u8d34\u56fe\u4e0d\u53ef\u7528' } }, { status: 400 })
     }
 
@@ -463,8 +519,18 @@ export async function POST(request: Request) {
     }
     const ipRegion = ipLocation?.label || null
 
+    const draftId = request.headers.get('X-Post-Draft-Id')
+    const draftVersion = Number(request.headers.get('X-Post-Draft-Version'))
+    const draftTimeHeader = request.headers.get('X-Post-Draft-Updated-At')
+    const draftUpdatedAt = new Date(draftTimeHeader || '')
+    const exactDraft = draftId && /^[a-z0-9]{1,64}$/i.test(draftId) && Number.isSafeInteger(draftVersion) && draftVersion >= 1
+      && Number.isFinite(draftUpdatedAt.getTime()) && draftUpdatedAt.toISOString() === draftTimeHeader
+      ? { id: draftId, version: draftVersion, updatedAt: draftUpdatedAt } : null
+    const freshDraftId = retryPostId && request.headers.get('X-Post-Composer-Fresh') === '1' ? composerDraftIdForPost(retryPostId) : null
+
     phase = 'post-transaction'
     const result = await prisma.$transaction(async (tx) => {
+      if (freshDraftId) await lockComposerOwner(tx, user.id)
       const createdAt = new Date()
       // Repeat the server-clock boundary check immediately before persistence
       // so lengthy moderation/reference checks cannot consume the lead time.
@@ -480,8 +546,10 @@ export async function POST(request: Request) {
       if (!activeUser) throw new PostCreateBusinessError('AUTH_SESSION_EXPIRED')
 
       phase = 'post-transaction.post-create'
+      await assertStickerUsableInWrite(tx, user.id, rawStickerId)
       const post = await tx.post.create({
         data: {
+          ...(retryPostId ? { id: retryPostId } : {}),
           boardId: board.id,
           authorId: user.id,
           title: input.title,
@@ -536,6 +604,8 @@ export async function POST(request: Request) {
         }) })
       }
 
+      const completedDraft = exactDraft || (freshDraftId ? { id: freshDraftId, version: 1 } : null)
+      await finalizeComposerDraft(tx, user.id, completedDraft)
       return { post }
     })
 
@@ -603,6 +673,7 @@ export async function POST(request: Request) {
         : moderationStatus === 'PENDING' ? '帖子已提交，待审核后将公开' : '帖子发布成功',
     }, { status: 201 })
   } catch (error) {
+    if (isStickerSendUnavailable(error)) return NextResponse.json({ code: 'STICKER_UNAVAILABLE', message: '该表情已不可发送，请刷新表情列表。' }, { status: 409 })
     logPostCreateError(phase, error, user.id, input.boardId)
     if (error instanceof PostCreateBusinessError && error.reason === 'AUTH_SESSION_EXPIRED') {
       return unauthenticatedResponse('登录状态已失效，请重新登录')
@@ -613,6 +684,15 @@ export async function POST(request: Request) {
     }
     const code = prismaErrorCode(error)
     if (code === 'P2002') {
+      if (retryPostId) {
+        try {
+          const prior = await priorSubmissionResponse()
+          if (prior) return prior
+        } catch (lookupError) {
+          logPostCreateError('retry-after-conflict', lookupError, user.id)
+          return NextResponse.json({ message: '暂时无法确认提交结果，请稍后重试。' }, { status: 503 })
+        }
+      }
       return NextResponse.json({ message: '\u5e16\u5b50\u63d0\u4ea4\u53d1\u751f\u51b2\u7a81\uff0c\u8bf7\u52ff\u91cd\u590d\u63d0\u4ea4' }, { status: 409 })
     }
     if (code === 'P2003') {

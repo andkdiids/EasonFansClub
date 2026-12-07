@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BadgeImage, BadgeName } from '@/components/UserDisplayName'
 import { BADGE_RARITY_LABELS, canTrackBadgeView, type BadgeCollectionView, type BadgeShowcaseItemView, type BadgeView, type EquippedBadgeView } from '@/lib/badge-types'
 
@@ -23,7 +23,7 @@ function remainingLabel(value: string | null) {
   return `剩余 ${Math.ceil(remainingMs / 86400000)} 天`
 }
 
-export type BadgeDetailDialogProps = { badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean }
+export type BadgeDetailDialogProps = { museumPreview?: ReactNode; badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean }
 
 async function readBadgeTrackingState(badgeId: string) {
   const response = await fetch('/api/users/me/badge-tasks', { cache: 'no-store' })
@@ -37,8 +37,35 @@ async function readBadgeTrackingState(badgeId: string) {
   }
 }
 
-export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrack = false, refreshProgress = false, onEquip, onUnequip, onShare, busy }: BadgeDetailDialogProps) {
+export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrack = false, refreshProgress = false, onEquip, onUnequip, onShare, busy, museumPreview }: BadgeDetailDialogProps) {
   const [displayBadge, setDisplayBadge] = useState(badge)
+  const dialogRef = useRef<HTMLElement>(null)
+  const museum = Boolean(museumPreview)
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose }, [onClose])
+  useEffect(() => {
+    if (!museum || !dialogRef.current) return
+    const dialog = dialogRef.current
+    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const priorOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    dialog.querySelector('button')?.focus()
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return }
+      if (event.key !== 'Tab') return
+      const nodes = Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],[tabindex="0"]')).filter(node=>node.getClientRects().length)
+      const first = nodes[0], last = nodes.at(-1)
+      if (!first || !last) return
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown',key)
+    return () => {
+      document.removeEventListener('keydown',key)
+      document.body.style.overflow = priorOverflow
+      if (origin?.isConnected) origin.focus({ preventScroll: true })
+    }
+  }, [museum])
   const [progressLoading, setProgressLoading] = useState(false)
   const [tracked, setTracked] = useState(false)
   const [trackingCount, setTrackingCount] = useState(0)
@@ -123,20 +150,29 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
       window.dispatchEvent(new CustomEvent('eason-badge-task-updated', { detail: { badgeId: displayBadge.id, tracked: state.tracked } }))
     } catch (error) { setTrackingMessage(error instanceof Error ? error.message : '操作失败') } finally { setTrackingBusy(false) }
   }
+  const meaning = displayBadge.description ? <p className="badge-detail-description mt-2 text-sm font-bold leading-6 text-slate-600">{displayBadge.description}</p> : null
+  // An acquisition window is not the expiry of an owned badge.
+  const museumDeadline = displayBadge.status === 'OBTAINED'
+    ? displayBadge.expiresAt && { label: '有效期至', date: displayBadge.expiresAt }
+    : displayBadge.status !== 'HIDDEN' && displayBadge.availabilityStatus !== 'PERMANENT' && displayBadge.availableUntil
+      ? { label: '获取截止', date: displayBadge.availableUntil }
+      : null
+
   return (
     <div className="badge-detail-backdrop" role="presentation" onMouseDown={onClose}>
-      <section className="badge-detail-dialog max-w-md" role="dialog" aria-modal="true" aria-label={`${displayBadge.name}勋章详情`} onMouseDown={(event) => event.stopPropagation()}>
+      <section ref={dialogRef} className={museum ? "badge-detail-dialog badge-museum-immersive" : "badge-detail-dialog max-w-md"} role="dialog" aria-modal="true" aria-label={`${displayBadge.name}勋章详情`} onMouseDown={(event) => event.stopPropagation()}>
         <button type="button" className="badge-detail-close" onClick={onClose} aria-label="关闭勋章详情">×</button>
-        <BadgeImage badge={displayBadge} size="detail" grayscale={displayBadge.isGrayed} />
-        <h3><BadgeName badge={displayBadge} /></h3>
-        <p className="badge-detail-rarity">{BADGE_RARITY_LABELS[displayBadge.rarity]} · {displayBadge.series?.name || '未分类'} · {displayBadge.status === 'OBTAINED' ? (displayBadge.isGrayed ? '暂时失效' : '已获得') : displayBadge.status === 'HIDDEN' ? '隐藏勋章' : '尚未获得'}</p>
+        {museumPreview ?? <BadgeImage badge={displayBadge} size="detail" grayscale={displayBadge.isGrayed} />}
+        {!museum ? <h3><BadgeName badge={displayBadge} /></h3> : meaning}
+        <p className="badge-detail-rarity">{BADGE_RARITY_LABELS[displayBadge.rarity]} · {displayBadge.series?.name || '未分类'}{!museum || displayBadge.status !== 'OBTAINED' || displayBadge.isGrayed ? <> · {displayBadge.status === 'OBTAINED' ? (displayBadge.isGrayed ? '暂时失效' : '已获得') : displayBadge.status === 'HIDDEN' ? '隐藏勋章' : '尚未获得'}</> : null}</p>
         {displayBadge.tierGroupCode && displayBadge.tierLevel ? <p className="badge-detail-rarity">{displayBadge.tierGroupCode} · 第 {displayBadge.tierLevel} 级{displayBadge.isHighestTier ? ' · 当前最高等级' : ''}</p> : null}
-        {displayBadge.description ? <p className="mt-2 text-sm font-bold leading-6 text-slate-600">{displayBadge.description}</p> : null}
+        {!museum ? meaning : null}
         {displayBadge.acquisitionDescription ? <p className="mt-1 text-xs font-bold leading-5 text-slate-500">获取方式：{displayBadge.acquisitionDescription}</p> : null}
-        {displayBadge.status === 'OBTAINED' ? <p className="mt-1 text-xs font-bold text-slate-500">有效期：{displayBadge.expiresAt ? `${formatDateTime(displayBadge.expiresAt)}${remainingLabel(displayBadge.expiresAt) ? ` · ${remainingLabel(displayBadge.expiresAt)}` : ''}` : '永久'}</p> : null}
+        {museum && museumDeadline ? <p className="badge-detail-deadline mt-1 text-xs font-bold text-slate-500">{museumDeadline.label}：{formatDateTime(museumDeadline.date)}</p> : null}
+        {!museum && displayBadge.status === 'OBTAINED' ? <p className="mt-1 text-xs font-bold text-slate-500">有效期：{displayBadge.expiresAt ? `${formatDateTime(displayBadge.expiresAt)}${remainingLabel(displayBadge.expiresAt) ? ` · ${remainingLabel(displayBadge.expiresAt)}` : ''}` : '永久'}</p> : null}
         {displayBadge.isGrayed ? <p className="mt-1 text-xs font-black text-amber-700">持续条件未达成，勋章暂时失效；重新完成当日问诊要求即可恢复。</p> : null}
-        {displayBadge.status !== 'HIDDEN' && displayBadge.availabilityStatus ? <p className="mt-1 text-xs font-black text-brand-700">状态：{displayBadge.availabilityStatus === 'PERMANENT' ? '永久可获得' : displayBadge.availabilityStatus === 'UPCOMING' ? '即将开放' : displayBadge.availabilityStatus === 'ENDED' ? '限定 · 已绝版' : '限定开放中'}</p> : null}
-        {displayBadge.status !== 'HIDDEN' && displayBadge.availabilityStatus && displayBadge.availabilityStatus !== 'PERMANENT' ? <p className="mt-1 text-xs font-bold text-slate-500">限定时间：{formatDateTime(displayBadge.availableFrom || null) || '不限开始'} – {formatDateTime(displayBadge.availableUntil || null) || '不限结束'}{displayBadge.availabilityStatus === 'AVAILABLE' && remainingLabel(displayBadge.availableUntil || null) ? ` · ${remainingLabel(displayBadge.availableUntil || null)}` : ''}</p> : null}
+        {!museum && displayBadge.status !== 'HIDDEN' && displayBadge.availabilityStatus ? <p className="mt-1 text-xs font-black text-brand-700">状态：{displayBadge.availabilityStatus === 'PERMANENT' ? '永久可获得' : displayBadge.availabilityStatus === 'UPCOMING' ? '即将开放' : displayBadge.availabilityStatus === 'ENDED' ? '限定 · 已绝版' : '限定开放中'}</p> : null}
+        {!museum && displayBadge.status !== 'HIDDEN' && displayBadge.availabilityStatus && displayBadge.availabilityStatus !== 'PERMANENT' ? <p className="mt-1 text-xs font-bold text-slate-500">限定时间：{formatDateTime(displayBadge.availableFrom || null) || '不限开始'} – {formatDateTime(displayBadge.availableUntil || null) || '不限结束'}{displayBadge.availabilityStatus === 'AVAILABLE' && remainingLabel(displayBadge.availableUntil || null) ? ` · ${remainingLabel(displayBadge.availableUntil || null)}` : ''}</p> : null}
         {progressLoading && !displayBadge.progress ? <p className="mt-3 text-left text-xs font-bold text-slate-500">正在读取当前进度…</p> : null}
         {displayBadge.progress && !displayBadge.progress.progressUnsupported ? <div className="mt-3 w-full text-left"><div className="flex justify-between text-xs font-black text-slate-600"><span>当前进度</span><span>{displayBadge.progress.current} / {displayBadge.progress.target}{displayBadge.progress.unitLabel ? ` ${displayBadge.progress.unitLabel}` : ''} · {displayBadge.progress.percentage}%</span></div><div className="mt-1 h-2 overflow-hidden rounded-full bg-sky-100"><span className="block h-full rounded-full bg-brand-700" style={{ width: `${displayBadge.progress.percentage}%` }} /></div></div> : null}
         {tierItems.length > 1 ? <div className="mt-3 text-left"><p className="text-xs font-black text-slate-600">成长等级</p><div className="mt-1 flex flex-wrap gap-2">{tierItems.map((tier) => <span key={tier.id} className={`rounded-sm px-2 py-1 text-[11px] font-black ${tier.id === displayBadge.id ? 'bg-brand-950 text-white' : 'bg-sky-50 text-brand-700'}`}>第 {tier.tierLevel} 级 {tier.status === 'OBTAINED' ? '✓' : tier.progress && !tier.progress.progressUnsupported ? `${tier.progress.current}/${tier.progress.target}` : '未获得'}</span>)}</div></div> : null}

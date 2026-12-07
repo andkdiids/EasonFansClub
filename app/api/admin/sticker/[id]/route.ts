@@ -84,6 +84,9 @@ export async function PATCH(
     }
     return NextResponse.json({ success: true })
   } catch (error) {
+    if (error instanceof Error && error.message === 'STICKER_DELETE_NOT_ALLOWED') {
+      return NextResponse.json({ message: '表情不存在，或属于已删除并保留历史素材的合集。' }, { status: 409 })
+    }
     console.error('[admin.sticker.action]', { id, action, error })
     return NextResponse.json({ message: '操作失败，请稍后重试' }, { status: 500 })
   }

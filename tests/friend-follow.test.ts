@@ -66,7 +66,8 @@ test('好友主页紧凑社交按钮：去聊天/备注同排，右侧关注态�
   const experience = read('components/profile/ProfileExperience.tsx')
   assert.match(experience, /<FriendProfileActions/)
   // 关注/取关走统一接口，聊天入口只改文案不改权限。
-  assert.match(actions, /\/api\/friends\/\$\{encodeURIComponent\(targetUserId\)\}\/follow/)
+  assert.match(actions, /requestQuickRelationship\(viewerId, targetUserId, true, relation\)/)
+  assert.match(read('lib/quick-relationship.ts'), /fetch\('\/api\/friends\/' \+ encodeURIComponent\(targetId\) \+ '\/follow'/)
   assert.match(actions, /openChat\(\)/)
   assert.ok(actions.indexOf('去聊天') < actions.indexOf('TA的现场'))
   assert.match(profile, /getConversationRelation\(/)

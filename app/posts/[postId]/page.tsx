@@ -1,3 +1,5 @@
+import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
+import { SafeAvatar } from '@/components/SafeAvatar'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Prisma } from '@prisma/client'
@@ -317,7 +319,7 @@ type PostLike = Prisma.LikeGetPayload<{ select: typeof postLikeSelect }>
 const postBoardSelect = { name: true, slug: true } satisfies Prisma.BoardSelect
 type PostBoard = Prisma.BoardGetPayload<{ select: typeof postBoardSelect }>
 
-const postStickerSelect = { url: true, name: true, moderationStatus: true, type: true } satisfies Prisma.StickerSelect
+const postStickerSelect = { ...historicalStickerSelect, name: true, moderationStatus: true, type: true } satisfies Prisma.StickerSelect
 type PostSticker = Prisma.StickerGetPayload<{ select: typeof postStickerSelect }>
 
 const postMediaSelect = {
@@ -476,7 +478,7 @@ async function loadPostSupport(post: PostCore, userId?: string | null): Promise<
   return {
     author,
     board: boardResult.status === 'fulfilled' ? boardResult.value : null,
-    sticker: stickerResult.status === 'fulfilled' ? stickerResult.value : null,
+    sticker: stickerResult.status === 'fulfilled' && historicalStickerUrl(stickerResult.value) ? stickerResult.value : null,
     likes: likesResult.status === 'fulfilled' ? likesResult.value : [],
     favorited: favoriteResult.status === 'fulfilled' && Boolean(favoriteResult.value),
     media: mediaResult.status === 'fulfilled' ? mediaResult.value : [],
@@ -518,7 +520,7 @@ const replyDetailSelect = {
   isPinned: true,
   ipRegion: true,
   stickerId: true,
-  sticker: { select: { url: true } },
+  sticker: { select: historicalStickerSelect },
   ReplyLike: {
     orderBy: { createdAt: 'desc' },
     take: 10,
@@ -753,7 +755,7 @@ type FocusedReply = {
   ipRegion: string | null
   createdAt: Date
   stickerId: string | null
-  sticker: { url: string } | null
+  sticker: import('@/lib/sticker-pack-history').HistoricalSticker | null
   mentions: Array<{
     id: string
     startIndex: number
@@ -784,7 +786,7 @@ type FocusedReplyQueryRow = {
   ipRegion: string | null
   createdAt: Date
   stickerId: string | null
-  sticker: { url: string } | null
+  sticker: import('@/lib/sticker-pack-history').HistoricalSticker | null
   User: Omit<FocusedReply['author'], 'profile'> & {
     Profile: FocusedReply['author']['profile']
   }
@@ -818,7 +820,7 @@ async function loadFocusedReplyChain(postId: string, focusId: string) {
          ipRegion: true,
          createdAt: true,
         stickerId: true,
-        sticker: { select: { url: true } },
+        sticker: { select: historicalStickerSelect },
         User: {
           select: {
             id: true,
@@ -1252,7 +1254,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
     ...reply,
     content: publicModerationText(publicContentImageMarkers(reply.content), reply.moderationStatus),
     stickerId: reply.stickerId ?? null,
-    stickerUrl: publicImageUrl(reply.sticker?.url),
+    stickerUrl: publicImageUrl(historicalStickerUrl(reply.sticker)),
     author: User.status === 'ACTIVE' && !User.isDeleted
       ? { ...User, nickname: getPublicUserDisplayName(User), equippedBadges: equippedBadgeMap.get(User.id) || [], equippedBadge: equippedBadgeMap.get(User.id)?.[0] || null, profile: User.Profile ? {
           ...User.Profile,
@@ -1304,9 +1306,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   // The author moved to the top bar; level is intentionally not rendered there.
   const authorProfileHref = isArchivedAuthor ? null : `/user/${formatUid(post.User.uid)}`
   const authorBadges = equippedBadgeMap.get(post.User.id) || []
-  const authorAvatarNode = authorAvatar
-    ? <img src={authorAvatar} alt={authorName} className="post-detail-author-avatar-image" />
-    : <span aria-hidden="true">{isArchivedAuthor ? 'E' : (authorName || formatUid(post.User.uid)).slice(0, 1)}</span>
+  const authorAvatarNode = <SafeAvatar src={authorAvatar} name={authorName} uid={isArchivedAuthor?undefined:post.User.uid} className="post-detail-author-avatar-image h-full w-full" showFrame={!isArchivedAuthor} />
   const authorIdentity = (
     <>
       {authorProfileHref ? (

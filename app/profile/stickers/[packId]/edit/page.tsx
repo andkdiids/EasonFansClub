@@ -22,6 +22,7 @@ export default async function StickerPackEditPage({ params }: { params: Promise<
       coverUrl: true,
       type: true,
       status: true,
+      lifecycle: true,
       rejectionReason: true,
       reviewedAt: true,
       createdAt: true,
@@ -36,7 +37,7 @@ export default async function StickerPackEditPage({ params }: { params: Promise<
     },
   })
 
-  if (!pack || pack.creatorId !== user.id || pack.isOfficial) notFound()
+  if (!pack || pack.lifecycle === 'DELETED' || pack.creatorId !== user.id || pack.isOfficial) notFound()
 
   const initialPack = {
     id: pack.id,

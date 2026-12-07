@@ -105,7 +105,7 @@ test('作品网格：无限滚动替代手动分页，首批 18 条，失败局�
   assert.match(grid, /IntersectionObserver/)
   assert.match(grid, /rootMargin: '600px 0px'/)
   assert.match(grid, /loadPage\(page, groupId, false\)/, '失败局部重试')
-  assert.match(grid, /profile-works:\$\{uid\}/, '会话级缓存用于返回恢复')
+  assert.match(grid, /isSelf \? readProfilePosition\(uid, groupId\)/)
   assert.match(grid, /existing\.id === item\.id/, '追加去重')
   const pageSize = read('lib/profile-page.ts')
   assert.match(pageSize, /PROFILE_POST_PAGE_SIZE = 18/)
@@ -121,5 +121,6 @@ test('点赞名单仅主页所属用户可读（服务端 403）；他人点击�
 test('经验条：约 50% 宽、PC 上限 280px；点赞按钮紧凑且独立', () => {
   assert.match(css, /\.profile-v2-growth\{width:50%;max-width:280px/)
   assert.match(css, /\.profile-background-like-heart \{[\s\S]*min-width: 40px;[\s\S]*font-size: 17px/)
-  assert.match(css, /\.profile-v2-identity\{padding-right:112px\}/, '窄屏资料区让出点赞按钮空间')
+  assert.match(css, /\.profile-v2-cover:has\(\.profile-v2-cover-like\) \.profile-v2-identity > :not\(\.profile-v2-name-row\)\{margin-inline-end:112px\}/, '窄屏保留点赞空间但不挤压昵称')
+  assert.match(css, /\.profile-v2-name \.user-display-name-text\{[^}]*overflow-wrap:anywhere;[^}]*white-space:normal/)
 })

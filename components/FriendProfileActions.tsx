@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { formatUid } from '@/lib/uid'
 import type { FriendDockUser } from '@/lib/friend-types'
+import { observeQuickRelationship, requestQuickRelationship } from '@/lib/quick-relationship'
 
 /**
  * 双向关注好友机制的主页操作条：
@@ -34,6 +35,7 @@ function ChatIcon() {
 
 export function FriendProfileActions({
   targetUserId,
+  viewerId,
   targetUid,
   publicLiveCount,
   hasViewer,
@@ -45,6 +47,7 @@ export function FriendProfileActions({
   remarkEditor,
 }: Readonly<{
   targetUserId: string
+  viewerId?: string
   targetUid: number
   publicLiveCount: number
   hasViewer: boolean
@@ -74,6 +77,8 @@ export function FriendProfileActions({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState('')
 
+  useEffect(() => observeQuickRelationship(viewerId, targetUserId, setRelation), [viewerId, targetUserId])
+
   const isMutual = relation === 'MUTUAL'
 
   function openChat() {
@@ -100,14 +105,9 @@ export function FriendProfileActions({
     setError('')
     setIsSubmitting(true)
     try {
-      const response = await fetch(`/api/friends/${encodeURIComponent(targetUserId)}/follow`, {
-        method: 'POST',
-        credentials: 'same-origin',
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : '关注失败，请稍后重试')
-      setRelation(data.relation === 'MUTUAL' ? 'MUTUAL' : 'FOLLOWING')
-      window.dispatchEvent(new Event('friend-dock:refresh'))
+      const next = await requestQuickRelationship(viewerId, targetUserId, true, relation)
+      if (!next) return
+      setRelation(next)
       router.refresh()
     } catch (followError) {
       setError(followError instanceof Error ? followError.message : '关注失败，请稍后重试')
@@ -121,16 +121,10 @@ export function FriendProfileActions({
     setError('')
     setIsSubmitting(true)
     try {
-      const response = await fetch(`/api/friends/${encodeURIComponent(targetUserId)}/follow`, {
-        method: 'DELETE',
-        credentials: 'same-origin',
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : '取关失败，请稍后重试')
-      setRelation(followsViewer ? 'FOLLOW_BACK' : 'NONE')
+      const next = await requestQuickRelationship(viewerId, targetUserId, false, relation)
+      if (!next) return
+      setRelation(next)
       setConfirmOpen(false)
-      window.dispatchEvent(new Event('friend-dock:refresh'))
-      window.dispatchEvent(new Event('unread-summary:refresh'))
       router.refresh()
     } catch (unfollowError) {
       setError(unfollowError instanceof Error ? unfollowError.message : '取关失败，请稍后重试')

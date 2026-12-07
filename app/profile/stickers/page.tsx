@@ -17,7 +17,7 @@ export default async function ProfileStickersPage() {
   const [myLibrary, myUploadsRaw] = await Promise.all([
     getMyLibraryPacks(user.id),
     prisma.stickerPack.findMany({
-      where: { creatorId: user.id },
+      where: { creatorId: user.id, lifecycle: { not: 'DELETED' } },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,

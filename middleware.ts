@@ -5,6 +5,12 @@ import { buildPublicAbsoluteUrl, getPublicOrigin, isLocalHostname, safeInternalP
 import { isCrossSiteRequest, isStateChangingMethod } from '@/lib/csrf'
 const noStoreValue = 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
 const immutableCacheValue = 'public, max-age=31536000, immutable'
+const publicFontCacheValue = 'public, max-age=3600, must-revalidate'
+const cacheablePublicFonts = new Set([
+  '/fonts/museum-signature-brand.woff2',
+  '/fonts/museum-signature-name.woff2',
+  '/fonts/SourceHanSerifSC-SemiBold.ttf',
+])
 const jwtSecret = new TextEncoder().encode(process.env.JWT_SECRET || 'dev-secret-change-before-production')
 
 // 滚动续期：JWT 剩余有效期不足该阈值时重签 cookie（仍沿用 30 天有效期）。
@@ -50,6 +56,8 @@ const publicPathPrefixes = [
   '/_next/',
   '/easmusic/',
   '/images/',
+  '/text-covers/v1/',
+  '/text-covers/v2/',
   '/fonts/',
   '/uploads/',
   '/icons/',
@@ -68,6 +76,8 @@ const guessSongMediaGatewayPaths = new Set([
 const immutablePublicPathPrefixes = [
   '/easmusic/',
   '/images/cassette/',
+  '/text-covers/v1/',
+  '/text-covers/v2/',
 ]
 
 type VerifiedSession = {
@@ -125,10 +135,15 @@ function normalizeHost(value: string) {
 function isPublicPath(pathname: string) {
   if (publicExactPaths.has(pathname)) return true
   if (pathname === '/api/auth') return true
+  // 头像框公开展示参数只包含装饰层所需的展示字段（不含发放记录/来源/有效期），
+  // 供未登录访客在公开页面同样看到头像框，因此不需要会话。
+  if (pathname === '/api/avatar-frames/equipped') return true
   // The scheduled publication endpoint authenticates its non-browser caller with DAILY_JOB_SECRET.
   if (pathname === '/api/internal/daily-jobs/scheduled-post-publication') return true
   // The leaderboard reward settlement endpoint authenticates its cron caller with DAILY_JOB_SECRET.
   if (pathname === '/api/internal/daily-jobs/leaderboard-rewards') return true
+  // Exact market job routes use constant-time DAILY_JOB_SECRET verification, not a user cookie.
+  if (pathname === '/api/internal/daily-jobs/frame-creator-revenue' || pathname === '/api/internal/daily-jobs/frame-studio-maintenance') return true
   // The published activity's form schema contains no user submissions or
   // private data, so anonymous visitors may render the login-gated form UI.
   if (/^\/api\/activities\/[^/]+\/form$/.test(pathname)) return true
@@ -612,6 +627,14 @@ export async function middleware(request: NextRequest) {
   // are opened: status/cancel/convert stay behind the session guard.
   if (/^\/api\/media\/live-photo\/[^/]+\/(?:cover|video)$/.test(pathname)) {
     return NextResponse.next()
+  }
+
+  if ((request.method === 'GET' || request.method === 'HEAD') && cacheablePublicFonts.has(pathname)) {
+    const response = NextResponse.next()
+    response.headers.set('Cache-Control', publicFontCacheValue)
+    response.headers.set('CDN-Cache-Control', publicFontCacheValue)
+    response.headers.set('Cloudflare-CDN-Cache-Control', publicFontCacheValue)
+    return response
   }
 
   if (isPublicPath(pathname)) {

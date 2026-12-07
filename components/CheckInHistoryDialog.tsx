@@ -60,10 +60,11 @@ function cellClassName(cell: CheckInCalendarCell, record: CheckInHistoryMonthRec
   ].filter(Boolean).join(' ')
 }
 
-export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: string }>) {
+export function CheckInHistoryDialog({ initialDate, embedded = false, enabled = true }: Readonly<{ initialDate: string; embedded?: boolean; enabled?: boolean }>) {
   const initialMonth = useMemo(() => parseInitialMonth(initialDate), [initialDate])
-  const currentMonthFallback = useMemo(() => getCurrentCheckInMonth(), [])
+  const currentMonthFallback = useMemo(() => ({ ...initialMonth, dateKey: initialDate || getCurrentCheckInMonth().dateKey }), [initialDate, initialMonth])
   const [isOpen, setIsOpen] = useState(false)
+  const visible = embedded ? enabled : isOpen
   const [view, setView] = useState(initialMonth)
   const [monthData, setMonthData] = useState<MonthResponse | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -100,7 +101,7 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
     const key = getCheckInMonthKey(year, month)
     const requestId = ++requestIdRef.current
     const cached = cacheRef.current.get(key)
-    if (cached) {
+    if (cached?.todayKey === initialDate) {
       setMonthData(cached)
       setLoadError('')
       setIsLoading(false)
@@ -126,24 +127,24 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
     } finally {
       if (requestId === requestIdRef.current) setIsLoading(false)
     }
-  }, [])
+  }, [initialDate])
 
   useEffect(() => {
-    if (isOpen) void loadMonth(view.year, view.month)
-  }, [isOpen, loadMonth, view.month, view.year])
+    if (visible) void loadMonth(view.year, view.month)
+  }, [visible, loadMonth, view.month, view.year])
 
   useEffect(() => {
     const clearHistoryCache = () => {
       cacheRef.current.clear()
       detailCacheRef.current.clear()
-      if (isOpen) setMonthData(null)
+      if (visible && getCheckInMonthKey(view.year, view.month) === initialDate.slice(0, 7)) void loadMonth(view.year, view.month)
     }
     window.addEventListener('checkin:completed', clearHistoryCache)
     return () => window.removeEventListener('checkin:completed', clearHistoryCache)
-  }, [isOpen])
+  }, [visible, initialDate, loadMonth, view.year, view.month])
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!visible || (embedded && !selectedRecord)) return
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const onKeyDown = (event: KeyboardEvent) => {
@@ -156,7 +157,7 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [isOpen, selectedRecord])
+  }, [embedded, visible, selectedRecord])
 
   function changeMonth(year: number, month: number) {
     setView({ year, month })
@@ -228,7 +229,7 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
 
   return (
     <>
-      <button
+      {!embedded ? <button
         type="button"
         className="checkin-history-trigger"
         onClick={() => setIsOpen(true)}
@@ -236,15 +237,15 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
       >
         <span aria-hidden="true">▦</span>
         挂号记录
-      </button>
+      </button> : null}
 
-      {isOpen ? (
+      {visible ? (
         <div
-          className="checkin-history-backdrop"
+          className={embedded ? "registration-history-inline" : "checkin-history-backdrop"}
           data-checkin-history-dialog="true"
-          onClick={(event) => { if (event.target === event.currentTarget) closeDialog() }}
+          onClick={(event) => { if (!embedded && event.target === event.currentTarget) closeDialog() }}
         >
-          <section className="checkin-history-dialog" role="dialog" aria-modal="true" aria-labelledby="checkin-history-title">
+          <section className="checkin-history-dialog" role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true} aria-labelledby="checkin-history-title">
             <header className="checkin-history-dialog-header">
               <div className="checkin-history-dialog-heading">
                 <button
@@ -257,12 +258,14 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
                   {view.year}年 {view.month}月 <span aria-hidden="true">⌄</span>
                 </button>
               </div>
-              <button type="button" className="checkin-history-close" onClick={closeDialog} aria-label="关闭挂号记录">×</button>
+              {!embedded ? <button type="button" className="checkin-history-close" onClick={closeDialog} aria-label="关闭挂号记录">×</button> : null}
             </header>
 
             <div className="checkin-history-toolbar">
               <button type="button" disabled={!canGoPrevious} onClick={goToPreviousMonth} aria-label="上一个月">←</button>
-              <span>{view.year}年 {view.month}月</span>
+              <span>{compareCheckInMonths(view, currentMonth) !== 0
+                ? <button type="button" className="checkin-history-today-link" onClick={goToToday}>回到本月</button>
+                : <span>本月记录</span>}</span>
               <button type="button" disabled={!canGoNext} onClick={goToNextMonth} aria-label="下一个月">→</button>
             </div>
 
@@ -298,6 +301,7 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
                   {calendarCells.map((cell) => {
                     const record = recordsByDate.get(cell.key)
                     const isFuture = cell.key > currentMonth.dateKey
+                    const status = isFuture ? 'future' : record ? 'registered' : monthData?.monthKey !== monthKey ? 'unknown' : cell.key === currentMonth.dateKey ? 'today' : 'missed'
                     const makeupDate = monthData?.makeup.availableDates.find((item) => item.dateKey === cell.key)
                     const canMakeUp = Boolean(makeupDate?.canUseNow !== false)
                     const hasMakeupDate = Boolean(makeupDate)
@@ -313,15 +317,15 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
                       </>
                     )
                     return visibleRecord ? (
-                      <button key={cell.key} type="button" className={cellClassName(cell, visibleRecord, currentMonth.dateKey)} onClick={() => void openDetail(visibleRecord)} aria-label={`${cell.key}，${madeUp ? '补签' : mood?.label || '已挂号'}`}>
+                      <button key={cell.key} type="button" data-registration-day={status} className={cellClassName(cell, visibleRecord, currentMonth.dateKey)} onClick={() => void openDetail(visibleRecord)} aria-label={`${cell.key}，${madeUp ? '补签' : mood?.label || '已挂号'}`}>
                         {content}
                       </button>
                     ) : hasMakeupDate ? (
-                      <button key={cell.key} type="button" disabled={!canMakeUp} className={`${cellClassName(cell, undefined, currentMonth.dateKey)} is-makeup-available`} onClick={() => { if (canMakeUp) setSelectedMakeupDate(cell.key) }} aria-label={`${cell.key}，未挂号，${canMakeUp ? '可补签' : '本周补签次数已用完'}`}>
+                      <button key={cell.key} type="button" data-registration-day={status} disabled={!canMakeUp} className={`${cellClassName(cell, undefined, currentMonth.dateKey)} is-makeup-available`} onClick={() => { if (canMakeUp) setSelectedMakeupDate(cell.key) }} aria-label={`${cell.key}，未挂号，${canMakeUp ? '可补签' : '本周补签次数已用完'}`}>
                         <span className="checkin-history-day-number">{cell.day}</span><span className="checkin-history-mood"><span className="checkin-history-mood-label">{canMakeUp ? '可补签' : '本周已用完'}</span></span>
                       </button>
                     ) : (
-                      <div key={cell.key} className={cellClassName(cell, undefined, currentMonth.dateKey)} aria-hidden={isFuture ? 'true' : undefined}>
+                      <div key={cell.key} data-registration-day={status} className={cellClassName(cell, undefined, currentMonth.dateKey)} aria-hidden={isFuture ? 'true' : undefined}>
                         {content}
                       </div>
                     )
@@ -331,6 +335,7 @@ export function CheckInHistoryDialog({ initialDate }: Readonly<{ initialDate: st
               {!isLoading && monthData?.monthKey === monthKey && monthData.records.length === 0 ? <p className="checkin-history-empty">这个月还没有挂号记录</p> : null}
             </div>
 
+            {embedded ? <p className="registration-calendar-key"><span>● 已挂号</span><span>◌ 今日待挂号</span><span>· 未挂号</span><span>— 未到日期</span></p> : null}
             {selectedRecord ? (
               <div className="checkin-history-detail-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setSelectedRecord(null) }}>
                 <article className="checkin-history-detail" role="dialog" aria-modal="true" aria-labelledby="checkin-history-detail-title">

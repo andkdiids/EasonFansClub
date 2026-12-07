@@ -28,9 +28,9 @@ export async function POST(
 
   const pack = await prisma.stickerPack.findUnique({
     where: { id: packId },
-    select: { id: true, creatorId: true, status: true, isOfficial: true },
+    select: { id: true, creatorId: true, status: true, lifecycle: true, isOfficial: true },
   })
-  if (!pack) return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
+  if (!pack || pack.lifecycle === 'DELETED') return NextResponse.json({ message: '表情包不存在' }, { status: 404 })
   if (pack.creatorId !== guard.user.id) return NextResponse.json({ message: '无权编辑该表情包' }, { status: 403 })
   if (pack.isOfficial) return NextResponse.json({ message: '官方表情包不能通过用户草稿流程编辑' }, { status: 403 })
   if (pack.status === 'PENDING') return NextResponse.json({ message: '该表情包正在审核中，暂不能新增表情' }, { status: 409 })
@@ -76,7 +76,7 @@ export async function POST(
       // The status check is repeated inside the write transaction. The file
       // may have been uploaded while another tab submitted the pack.
       const current = await tx.stickerPack.findFirst({
-        where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', isOfficial: false },
+        where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', lifecycle: { not: 'DELETED' }, isOfficial: false },
         select: { id: true, type: true },
       })
       if (!current) throw new Error('STICKER_PACK_NOT_EDITABLE')

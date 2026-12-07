@@ -1,7 +1,8 @@
+import { getPublicSalonOptions } from '@/lib/public-salon-options'
 import type { Metadata } from 'next'
 import { getCurrentUser } from '@/lib/auth'
 import { buildPageMetadata } from '@/lib/share-metadata'
-import { getSalonCategoryCounts, getSalonOptions, getSalonPosts, parseSalonFilters } from '@/lib/salon'
+import { getSalonCategoryCounts, getSalonPosts, parseSalonFilters } from '@/lib/salon'
 import { SalonHome } from '@/components/salon/SalonHome'
 
 export const dynamic = 'force-dynamic'
@@ -20,7 +21,7 @@ export default async function SalonPage({ searchParams }: { searchParams: Promis
   const filters = parseSalonFilters(params)
   const [feed, options, categoryCounts] = await Promise.all([
     getSalonPosts(filters, currentUser?.id),
-    getSalonOptions(),
+    getPublicSalonOptions(),
     getSalonCategoryCounts(),
   ])
   return <SalonHome initialPosts={feed.posts} initialHasMore={feed.hasMore} initialNextCursor={feed.nextCursor} initialFeedSeed={feed.feedSeed} initialCategoryCounts={categoryCounts} options={options} currentUserId={currentUser?.id || null} restoreOnMount={params.restore === '1'} />

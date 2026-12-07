@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
@@ -96,7 +97,7 @@ test('Web 处方按 App beta.38 规格渲染，编号写入图片底部', async 
     const darkPixels = [...codeRegion].filter((value) => value < 170).length
     assert.ok(darkPixels > 60, `编号区域应有可见文字像素：${darkPixels}`)
 
-    const outDir = join(process.cwd(), 'artifacts', 'evidence', 'prescription')
+    const outDir = process.env.RX_EVIDENCE_DIR || join(tmpdir(), 'ecfc-prescription-browser')
     await mkdir(outDir, { recursive: true })
     await writeFile(join(outDir, 'web-prescription-2026-12-02.png'), png)
     await page.setViewportSize({ width: 1080, height: 1536 })

@@ -21,6 +21,7 @@ import { computeNicknameCooldownDays } from '@/lib/nickname-violation'
 import { profileBackgroundTransformFromFields } from '@/lib/profile-background'
 import { getProfileConnectionCounts } from '@/lib/profile-connections'
 import { ProfileEditorDrawer } from './ProfileEditorDrawer'
+import './profile-edit-studio.css'
 
 export const dynamic = 'force-dynamic'
 
@@ -97,6 +98,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   ])
 
   const profileEditorInitialProfile = {
+    uid: profile.uid,
     nickname: profile.nickname,
     nicknameChange: serializeNicknameChange(
       profile.nicknameChangedAt,

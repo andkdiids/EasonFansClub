@@ -114,9 +114,12 @@ window.fetch = async (input, init) => {
     if (qa.pending) for (const item of box.items) if (qa.pending.includes(item.code)) { item.pending = 1; item.available = Math.max(0, item.available - 1) }
     return json(box)
   }
-  if (path.endsWith('/records')) {
-    const rows = (qa.records && qa.records.length ? qa.records : window.__seedRecords) || []
-    return json({ records: rows, focused: null, nextCursor: null, windowAt: new Date().toISOString() })
+  if ((path.endsWith('/records') || path.endsWith('/record-pages'))) {
+    const seeded = qa.records || window.__seedRecords || []
+    const side = url.searchParams.get('side')
+    const investigation = url.searchParams.get('investigation')
+    const rows = side === 'in' && investigation ? seeded.filter(row => investigation === 'investigated' ? row.result : !row.result) : seeded
+    return json({ records: rows, focused: null, page: 1, maxPage: 1, nextCursor: null, windowAt: new Date().toISOString() })
   }
   if (path.endsWith('/attempt')) {
     qa.attempts += 1
@@ -133,7 +136,12 @@ window.fetch = async (input, init) => {
   }
   if (path.includes('/capture/') && path.endsWith('/guess')) {
     qa.guesses += 1
-    return json({ record: ${JSON.stringify(round('round-1', { result: 'SUCCESS', recovered: 6 }))} })
+    const id = path.split('/').at(-2)
+    const records = qa.records || window.__seedRecords || []
+    const original = records.find(row => row.id === id)
+    const outcome = { amount: 6, createdAt: new Date().toISOString(), ...original, id, result: 'SUCCESS', recovered: 6 }
+    qa.records = records.map(row => row.id === id ? outcome : row)
+    return json({ record: outcome })
   }
   if (path.endsWith('/opt-out')) return json({ optedOut: true })
   return json({ message: 'not mocked: ' + path }, 404)
@@ -687,5 +695,120 @@ test('全站同类纸面控件在系统深色下不变色（弹窗、输入框�
     await context.close()
   } finally {
     await browser.close()
+  }
+})
+
+test('记录标签切换时从长列表到空列表也不会闪回上方', { skip: !QA, timeout: 90000 }, async () => {
+  const browser = await launch('chromium')
+  try {
+    for (const width of [360, 390, 430, 1366]) {
+      const records = Array.from({ length: 13 }, (_, i) => round('tab-record-' + i, { result: 'SUCCESS', recovered: 6 }))
+      const { page, context } = await open(browser, { viewport: { width, height: 720 }, records })
+      const outgoing = page.getByRole('button', { name: '我顺了谁' })
+      const incoming = page.getByRole('button', { name: '谁顺了我' })
+      await page.locator('#shun-record-tab-record-0').waitFor()
+      await page.evaluate(() => {
+        const records = document.getElementById('shun-records')!
+        window.scrollBy({ top: records.getBoundingClientRect().top - 24, behavior: 'instant' })
+      })
+      const sample = () => page.evaluate(() => ({ y: window.scrollY,
+        top: document.getElementById('shun-records')!.getBoundingClientRect().top }))
+      const before = await sample()
+      assert.ok(before.y > 130)
+      await page.evaluate(() => { (window as unknown as { __qa: { delay: number } }).__qa.delay = 320 })
+      // DOM click avoids Playwright's intentional auto-scroll, and each real
+      // frame is sampled during fetching to detect even a transient clamp.
+      const collect = page.evaluate(async () => {
+        const points: number[] = []
+        for (let frame = 0; frame < 36; frame++) {
+          await new Promise(requestAnimationFrame)
+          points.push(window.scrollY)
+        }
+        return points
+      })
+      await incoming.evaluate(el => (el as HTMLButtonElement).click())
+      await page.getByText('暂时没有需要调查的记录。').waitFor()
+      const points = await collect
+      const empty = await sample()
+      assert.ok(Math.abs(empty.top - before.top) < 2, 'empty page anchors the tabs ' + JSON.stringify({ width, before, empty }))
+      assert.ok(points.every(y => Math.abs(y - before.y) < 2), 'no frame flashes the upper page ' + JSON.stringify({ width, before, points }))
+      await outgoing.evaluate(el => (el as HTMLButtonElement).click())
+      await page.locator('#shun-record-tab-record-0').waitFor()
+      assert.ok(Math.abs((await sample()).top - before.top) < 2, 'scroll remains stable on returning to populated tab')
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+      assert.equal((await sample()).y, 0, 'manual return to top is not blocked')
+      await context.close()
+    }
+  } finally {
+    await browser.close()
+  }
+})
+
+
+test('顺一手结果弹窗在手机可视区域居中且四角边框完整', { skip: !QA, timeout: 120000 }, async () => {
+  for (const engine of ['chromium', 'webkit'] as const) {
+    const browser = await launch(engine)
+    try {
+      for (const [width, theme] of [[360, 'light'], [390, 'midnight'], [430, 'light']] as const) {
+        const { page, context } = await open(browser, { viewport: { width, height: 720 }, theme,
+          colorScheme: theme === 'midnight' ? 'dark' : 'light', reduced: true })
+        await toggleSkip(page)
+        await page.getByRole('button', { name: '顺一手', exact: true }).click()
+        const dialog = resultDialog(page)
+        await dialog.waitFor()
+        const geometry = await dialog.evaluate(el => {
+          const b = el.getBoundingClientRect(), css = getComputedStyle(el)
+          return { x: b.left + b.width / 2, y: b.top + b.height / 2, sw: innerWidth, sh: innerHeight,
+            top: b.top, bottom: b.bottom,
+            border: [css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth, css.borderLeftWidth],
+            radii: [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomLeftRadius, css.borderBottomRightRadius],
+          }
+        })
+        assert.ok(Math.abs(geometry.x - geometry.sw / 2) < 2 && Math.abs(geometry.y - geometry.sh / 2) < 2, JSON.stringify({ engine, width, theme, geometry }))
+        assert.ok(geometry.top >= 10 && geometry.bottom <= geometry.sh - 10)
+        assert.deepEqual(geometry.border, ['1px', '1px', '1px', '1px'])
+        assert.deepEqual(geometry.radii, ['13px', '13px', '13px', '13px'])
+        if (engine === 'chromium' && width === 390) await page.screenshot({ path: join(OUT, 'take-result-centered-390-midnight.png') })
+        await context.close()
+      }
+    } finally {
+      await browser.close()
+    }
+  }
+})
+
+
+test('百宝箱居中且原生和降级模式均可点击遮罩关闭', { skip: !QA, timeout: 120000 }, async () => {
+  for (const engine of ['chromium', 'webkit'] as const) {
+    const browser = await launch(engine)
+    try {
+      for (const fallback of [false, true]) {
+        const { page, context } = await open(browser, { viewport: { width: 390, height: 720 }, theme: 'midnight', colorScheme: 'dark', reduced: true })
+        if (fallback) await page.evaluate(() => {
+          Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { value: undefined, configurable: true })
+        })
+        const launchBox = page.getByRole('button', { name: /百宝箱 ·/ })
+        const dialog = page.locator('dialog[aria-labelledby="shun-item-title"]')
+        await launchBox.click()
+        await dialog.waitFor()
+        const pos = await dialog.evaluate(el => {
+          const b = el.getBoundingClientRect()
+          return { x: b.left + b.width / 2 - innerWidth / 2, y: b.top + b.height / 2 - innerHeight / 2,
+            above: b.top, legacy: el.getAttribute('data-dialog-fallback') === 'true' }
+        })
+        assert.ok(Math.abs(pos.x) < 2 && Math.abs(pos.y) < 2 && pos.above > 10, JSON.stringify({ engine, fallback, pos }))
+        assert.equal(pos.legacy, fallback)
+        await dialog.getByRole('button', { name: '任我顺 详情', exact: true }).click()
+        assert.equal(await dialog.isVisible(), true, 'inside selection does not dismiss')
+        await page.mouse.click(4, 4)
+        await dialog.waitFor({ state: 'hidden' })
+        await launchBox.click()
+        await dialog.getByRole('button', { name: '关闭百宝箱', exact: true }).click()
+        await dialog.waitFor({ state: 'hidden' })
+        await context.close()
+      }
+    } finally {
+      await browser.close()
+    }
   }
 })

@@ -23,6 +23,8 @@ export const adminNavigationGroups: readonly AdminNavigationGroup[] = [
       { href: '/admin/user-operations', title: '用户操作记录', desc: '查看今日重要操作、高风险用户，以及单个用户的统一审计时间线。' },
       { href: '/admin/checkin-makeup', title: '手动补签', desc: '免费为用户补历史挂号，并记录管理员审计原因。' },
       { href: '/admin/default-avatars', title: '默认头像管理', desc: '维护系统默认头像池。' },
+      { href: '/admin/avatar-frame-market', title: '跳蚤市场与创作收益', desc: '头像框投稿审核、商品、兑换、收益、结算与运营配置。' },
+      { href: '/admin/avatar-frames', title: '头像框管理', desc: '上传透明 PNG 头像框、设置定位与有效期、发放并查看记录。' },
       { href: '/admin/user-rewards', title: '用户奖励', desc: '用户投稿、建议或内容被采纳后，记录并发放贡献奖励。' },
       { href: '/admin/global-points-grants', title: '全站挂号费发放', desc: '向全站有效用户批量发放挂号费，并保留批次结果与审计记录。' },
     ],

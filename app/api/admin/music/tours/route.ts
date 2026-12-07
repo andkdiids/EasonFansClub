@@ -1,3 +1,4 @@
+import { invalidatePublicSalonOptions } from '@/lib/public-salon-options'
 import { NextResponse } from 'next/server'
 import { parseConcertCategory, parseLiveDate, parseLiveInteger, parsePublicationStatus } from '@/lib/music-live'
 import { CONCERT_CATEGORY_ENUM_TO_SLUG, slugToConcertCategoryEnum } from '@/lib/music-concert-category'
@@ -59,6 +60,7 @@ export async function POST(request: Request) {
      status: parsePublicationStatus(body?.status),
    },
  })
+  invalidatePublicSalonOptions()
   tour.posterUrl = toPublicMediaUrl(tour.posterUrl)
   return NextResponse.json({ tour, message: '巡演已创建' }, { status: 201 })
 }

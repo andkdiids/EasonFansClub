@@ -1,3 +1,5 @@
+
+import { SafeAvatar } from '@/components/SafeAvatar'
 /* eslint-disable @next/next/no-img-element */
 import Link from 'next/link'
 import { activityDateLabel } from '@/lib/activity'
@@ -78,10 +80,8 @@ export function ActivityLotteryPanel({ lotteries, isRegistered, embedded = false
                         <ul className="mt-2 space-y-2">
                           {prize.winners.map((winner, index) => {
                             const profileHref = winner.uid ? `/user/${encodeURIComponent(String(winner.uid))}` : null
-                            const avatar = winner.avatarUrl
-                              ? <img src={winner.avatarUrl} alt="" className="size-full object-cover" loading="lazy" />
-                              : winner.nickname.slice(0, 1)
-                            const avatarClass = 'grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-[var(--navigation-active)] text-xs font-black text-[var(--primary)]'
+                            const avatar = <SafeAvatar src={winner.avatarUrl} name={winner.nickname} uid={winner.uid} />
+                            const avatarClass = 'grid size-9 shrink-0 place-items-center rounded-full bg-[var(--navigation-active)] text-xs font-black text-[var(--primary)]'
                             return (
                               <li key={`${prize.id}:${winner.wonAt}:${index}`} className="flex items-center gap-3">
                                 {profileHref ? <Link href={profileHref} className={avatarClass} aria-label={`查看 ${winner.nickname} 的个人主页`}>{avatar}</Link> : <div className={avatarClass}>{avatar}</div>}

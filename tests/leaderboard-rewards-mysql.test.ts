@@ -178,9 +178,9 @@ qaTest('月榜额外奖励独立发放，不占用周 270 额度', async () => {
   assert.equal(cap?.used, 270, '月榜不得增加周额度使用量')
 })
 
-qaTest('谢谢侬每周顺延：已有者跳过，发到第 2/4/5 名且不重复', async () => {
+qaTest('谢谢侬只发前三：已有者跳过，不顺延；真实数据库中的钱包与重复结算保持原状', async () => {
   const badge = await createBadge()
-  const users = await Promise.all(Array.from({ length: 5 }, () => createUser()))
+  const users = await Promise.all(Array.from({ length: 11 }, () => createUser()))
   const ids = users.map((u) => u.id)
   // u1 and u3 already own the badge.
   const { grantBadge } = await import('../lib/badge-service')
@@ -189,6 +189,8 @@ qaTest('谢谢侬每周顺延：已有者跳过，发到第 2/4/5 名且不重�
   const cfg = config()
   cfg.comment.thankYouEnabled = true
   cfg.comment.thankYouBadgeId = badge.id
+  cfg.comment.weeklyTop3 = 74
+  cfg.comment.weeklyTop4To10 = 74
   const injected: CandidatesProvider = {
     entertainment: async () => [],
     dashboard: async () => ({
@@ -199,11 +201,17 @@ qaTest('谢谢侬每周顺延：已有者跳过，发到第 2/4/5 名且不重�
   const result = await runLeaderboardSettlement({ kind: 'weekly', config: cfg, now: NOW, candidatesProvider: injected })
   assert.equal(result.status, 'COMPLETED')
   const badgeGrants = await prisma.leaderboardBadgeGrant.findMany({ where: { badgeKey: 'thankYou' } })
-  assert.deepEqual(badgeGrants.map((g) => g.userId).sort(), [ids[1], ids[3], ids[4]].sort())
-  assert.deepEqual(badgeGrants.map((g) => g.rank).sort(), [2, 4, 5])
-  // Idempotent re-run grants nothing more.
-  await runLeaderboardSettlement({ kind: 'weekly', config: cfg, now: NOW, candidatesProvider: injected })
-  assert.equal(await prisma.leaderboardBadgeGrant.count({ where: { badgeKey: 'thankYou' } }), 3)
+  assert.deepEqual(badgeGrants.map((g) => g.userId), [ids[1]])
+  assert.deepEqual(badgeGrants.map((g) => g.rank), [2])
+  const payouts = await prisma.leaderboardRewardGrant.findMany({ where: { category: 'comment' }, orderBy: { rank: 'asc' } })
+  assert.deepEqual(payouts.map(p => [p.rank, p.actualAmount]), Array.from({length: 10}, (_, i) => [i + 1, 74]))
+  for (const id of [ids[0], ids[2]]) assert.equal(await prisma.userBadge.count({ where: { userId: id, badgeId: badge.id, status: 'ACTIVE' } }), 1)
+  // The worker can lose its acknowledgement after committing the grants. Simulate a retry of that same durable run, then race a second worker.
+  await prisma.leaderboardSettlementRun.updateMany({ where: { kind: 'weekly', status: 'COMPLETED' }, data: { status: 'FAILED', finishedAt: null } })
+  await Promise.all([1, 2].map(() => runLeaderboardSettlement({ kind: 'weekly', config: cfg, now: NOW, candidatesProvider: injected })))
+  assert.equal(await prisma.leaderboardBadgeGrant.count({ where: { badgeKey: 'thankYou' } }), 1)
+  assert.equal(await prisma.leaderboardRewardGrant.count({ where: { category: 'comment' } }), 10)
+  assert.equal(await prisma.userBadge.count({ where: { badgeId: badge.id, userId: { in: ids.slice(3) } } }), 0)
 })
 
 qaTest('K歌之王跨榜单去重：同一用户只获一枚', async () => {
@@ -286,4 +294,80 @@ qaTest('显式边界：首个周期可真实结算，更早周期仍被拦截', 
   assert.equal(again.status, 'ALREADY')
   assert.equal(await pointsOf(u.id), 74, '重复执行不得重复发钱')
   assert.equal(await prisma.pointLog.count({ where: { userId: u.id, businessKey: { startsWith: 'leaderboard:' } } }), 1)
+})
+
+
+qaTest('谢谢侬历史脚本：只读计划、拒绝不符校验、撤销精确来源且保住独立合法持有和钱包', async () => {
+  const { mkdtemp, readFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { execFile, spawnSync } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const { grantBadgeWithTransaction, revokeBadgeAcquisitionSource } = await import('../lib/badge-service')
+  const grantBadge = (input: Parameters<typeof grantBadgeWithTransaction>[1]) => prisma.$transaction(tx=>grantBadgeWithTransaction(tx,input),{timeout:30_000,isolationLevel:'ReadCommitted'})
+  const badge = await prisma.badge.findFirst({where:{name:'谢谢侬'}})
+    ?? await prisma.badge.update({where:{id:(await createBadge()).id},data:{name:'谢谢侬'}})
+  const users = await Promise.all(Array.from({ length:5 },()=>createUser()))
+  const cfg=config()
+  cfg.comment.thankYouBadgeId=badge.id
+  cfg.comment.thankYouEnabled=true
+  const injected:CandidatesProvider={entertainment:async()=>[],dashboard:async()=>({
+    comment:{boardKey:'comment:main',boardLabel:'评论榜',candidates:users.map((u,i)=>({rank:i+1,userId:u.id}))},
+    aspirin:{boardKey:'aspirin:main',boardLabel:'会诊榜',candidates:[]}
+  })}
+  const settled=await runLeaderboardSettlement({kind:'weekly',config:cfg,now:NOW,candidatesProvider:injected})
+  assert.equal(settled.status,'COMPLETED')
+  const run=await prisma.leaderboardSettlementRun.findFirstOrThrow({where:{kind:'weekly',status:'COMPLETED'}})
+  const sourceId=run.periodKey+':comment:main'
+  await grantBadge({userId:users[3].id,badgeId:badge.id,sourceType:'ADMIN_GRANT',sourceId:'isolated-legitimate',grantKey:'isolated-legitimate:'+users[3].id})
+  for (const index of [3,4]) {
+    const user=users[index]
+    const key='leaderboard-badge:thankYou:'+sourceId+':'+user.id
+    await grantBadge({userId:user.id,badgeId:badge.id,sourceType:'LEADERBOARD_REWARD',sourceId,grantKey:key})
+    await prisma.leaderboardBadgeGrant.create({data:{grantKey:key,runId:run.id,badgeKey:'thankYou',badgeId:badge.id,boardKey:'comment:main',rank:index+1,userId:user.id}})
+  }
+  const dir=await mkdtemp(join(tmpdir(),'thankyou-isolated-'))
+  const backup=join(dir,'backup.json')
+  const script='scripts/repair-thank-you-weekly-badge.ts'
+  const invoke=(...args:string[])=>spawnSync(process.execPath,['--import','tsx',script,'--period='+run.periodKey,...args],{encoding:'utf8',timeout:90000})
+  const points=await Promise.all(users.map(user=>pointsOf(user.id)))
+  const ledger=await prisma.pointLog.count()
+  const notifications=await prisma.notification.count()
+  const initialSources=await prisma.userBadgeSource.findMany({where:{badgeId:badge.id,userId:{in:users.map(u=>u.id)}},orderBy:{id:'asc'}})
+  const simulation=invoke()
+  assert.equal(simulation.status,0,simulation.stderr)
+  assert.deepEqual(await prisma.userBadgeSource.findMany({where:{badgeId:badge.id,userId:{in:users.map(u=>u.id)}},orderBy:{id:'asc'}}),initialSources)
+  const plan=JSON.parse(simulation.stdout) as {sha256:string;candidates:{rank:number;otherActiveSources:number}[]}
+  assert.deepEqual(plan.candidates,[{...plan.candidates[0],rank:4,otherActiveSources:1},{...plan.candidates[1],rank:5,otherActiveSources:0}])
+  const wrongHash=invoke('--apply','--output='+backup,'--approve-sha256='+'0'.repeat(64))
+  assert.notEqual(wrongHash.status,0)
+  assert.equal(await prisma.userBadgeSource.count({where:{badgeId:badge.id,userId:{in:[users[3].id,users[4].id]},sourceId,isActive:true}}),2)
+  // Force a stale second source after a real first update inside one isolated transaction.
+  const rollbackRows = [users[3], users[4]].map(user => initialSources.find(src => src.userId === user.id && src.sourceId === sourceId)!)
+  await assert.rejects(prisma.$transaction(async tx => {
+    for (const [index, source] of rollbackRows.entries()) {
+      const result = await revokeBadgeAcquisitionSource({ userId: source.userId, badgeId: badge.id, sourceType: 'LEADERBOARD_REWARD', sourceId, transaction: tx, deferOwnershipRecheck: true,
+        expectedSource: { id: source.id, updatedAt: index === 0 ? source.updatedAt : new Date(0) } })
+      assert.equal(result.revoked, true)
+    }
+  }, { timeout: 30_000, isolationLevel: 'ReadCommitted' }), /Approved badge source changed/)
+  assert.deepEqual(await prisma.userBadgeSource.findMany({ where: { badgeId: badge.id, userId: { in: users.map(u => u.id) } }, orderBy: { id: 'asc' } }), initialSources, 'the first real update must roll back too')
+  const execFixture = promisify(execFile)
+  const invokeAsync = (dest:string) => execFixture(process.execPath,['--import','tsx',script,'--period='+run.periodKey,'--apply','--output='+dest,'--approve-sha256='+plan.sha256],{encoding:'utf8',timeout:90000})
+  const backups = [backup, join(dir,'backup-concurrent.json')]
+  const race = await Promise.allSettled(backups.map(invokeAsync))
+  const winner = race.findIndex(x=>x.status==='fulfilled')
+  assert.notEqual(winner,-1,JSON.stringify(race))
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1,'same historical batch may commit only once')
+  assert.ok((await readFile(backups[winner],'utf8')).includes(plan.sha256))
+  assert.equal(await prisma.userBadgeSource.count({where:{badgeId:badge.id,userId:{in:[users[3].id,users[4].id]},sourceId,isActive:true}}),0)
+  assert.equal(await prisma.userBadge.count({where:{badgeId:badge.id,userId:users[3].id,status:'ACTIVE'}}),1)
+  assert.equal(await prisma.userBadge.count({where:{badgeId:badge.id,userId:users[4].id,status:'ACTIVE'}}),0)
+  assert.equal(await prisma.leaderboardBadgeGrant.count({where:{runId:run.id,badgeKey:'thankYou'}}),5,'保留全部必要历史记录')
+  const repeat=invoke()
+  assert.equal(repeat.status,0,repeat.stderr)
+  assert.deepEqual(JSON.parse(repeat.stdout).candidates,[])
+  assert.deepEqual(await Promise.all(users.map(user=>pointsOf(user.id))),points)
+  assert.equal(await prisma.pointLog.count(),ledger)
+  assert.equal(await prisma.notification.count(),notifications)
 })

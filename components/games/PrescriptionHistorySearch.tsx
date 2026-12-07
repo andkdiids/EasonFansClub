@@ -6,6 +6,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useStat
 import { PrescriptionUserBadge } from '@/components/games/PrescriptionUserBadge'
 import { SavePrescriptionButton } from '@/components/games/SavePrescriptionButton'
 import type { DailyPrescriptionHistoryRecord } from '@/lib/entertainment'
+import type { DailyPrescriptionTheme } from '@/lib/daily-prescription-theme'
 
 type HistoryData = Readonly<{
   records: DailyPrescriptionHistoryRecord[]
@@ -49,7 +50,7 @@ function getSearchResultHref(dateKey: string) {
   return `/prescription/history?date=${encodeURIComponent(dateKey)}`
 }
 
-function FocusedHistoryRecord({ record }: Readonly<{ record: DailyPrescriptionHistoryRecord }>) {
+function FocusedHistoryRecord({ record, theme }: Readonly<{ record: DailyPrescriptionHistoryRecord; theme: DailyPrescriptionTheme }>) {
   return (
     <article id={`prescription-${record.id}`} className="prescription-card prescription-history-focused-record">
       <header>
@@ -74,7 +75,7 @@ function FocusedHistoryRecord({ record }: Readonly<{ record: DailyPrescriptionHi
       </div>
       <footer>
         <span>处方编号：{record.prescriptionCode} · 开具时间：{record.issuedAtBeijing}</span>
-        <SavePrescriptionButton data={record} />
+        <SavePrescriptionButton data={record} theme={theme} />
       </footer>
     </article>
   )
@@ -84,11 +85,13 @@ export function PrescriptionHistorySearch({
   initialData,
   initialQuery = '',
   initialDateKey = null,
+  theme = 'CLASSIC',
   children,
 }: Readonly<{
   initialData: HistoryData
   initialQuery?: string
   initialDateKey?: string | null
+  theme?: DailyPrescriptionTheme
   children: ReactNode
 }>) {
   const router = useRouter()
@@ -243,7 +246,7 @@ export function PrescriptionHistorySearch({
           ) : null}
           {searchStatus === 'success' && searchData ? (
             focusedDateKey ? (
-              searchData.records[0] ? <FocusedHistoryRecord record={searchData.records[0]} /> : null
+              searchData.records[0] ? <FocusedHistoryRecord record={searchData.records[0]} theme={theme} /> : null
             ) : (
               <>
                 <p className="prescription-history-search-count">搜索结果 {searchData.pagination.total}</p>

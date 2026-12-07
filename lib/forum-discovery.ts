@@ -100,6 +100,8 @@ export type ForumDiscoveryPost = {
     coverUrl?: string | null
   } | null
   createdAt: string
+  publishedAt?: string | null
+  isArtisticTextCover?: boolean
   updatedAt: string
   expiresAt: string | null
   topics: Array<{ id: string; name: string }>

@@ -1008,6 +1008,13 @@ export async function verifyActivityRegistration(input: ActivityVerificationTran
     // retry path if badge issuance is temporarily unavailable.
     console.error('[activity.badge-reward.after-check-in]', { activityId: input.activityId, registrationId: result.registrationId, error })
   }
+  try {
+    // 头像框与勋章共用同一资格判定：核销后才会走到这里。
+    const { grantEligibleActivityAvatarFrames } = await import('@/lib/activity-avatar-frame-rewards')
+    await grantEligibleActivityAvatarFrames({ activityId: input.activityId, registrationId: result.registrationId })
+  } catch (error) {
+    console.error('[activity.avatar-frame-reward.after-check-in]', { activityId: input.activityId, registrationId: result.registrationId, error })
+  }
   return result
 }
 

@@ -187,6 +187,14 @@ export function ActivityAdminManager({ initialActivities, annualMemoirs = {}, in
   const [registrationQuestions, setRegistrationQuestions] = useState<ActivityQuestionDraft[]>([])
   const [rewardBadgeId, setRewardBadgeId] = useState('')
   const [badgeGrantAt, setBadgeGrantAt] = useState('')
+  // 活动头像框奖励：与勋章奖励并列的独立配置，发放走统一头像框服务。
+  const [frameRewardId, setFrameRewardId] = useState('')
+  const [frameValidityType, setFrameValidityType] = useState<'PERMANENT' | 'DAYS' | 'FIXED_DATE'>('PERMANENT')
+  const [frameValidityDays, setFrameValidityDays] = useState('30')
+  const [frameExpiresAt, setFrameExpiresAt] = useState('')
+  const [frameAllowRepeat, setFrameAllowRepeat] = useState(false)
+  const [frameGrantAt, setFrameGrantAt] = useState('')
+  const [frameOptions, setFrameOptions] = useState<Array<{ id: string; name: string; status: string }>>([])
   const [badgeOptions, setBadgeOptions] = useState<Array<{ id: string; name: string; seriesName: string | null }>>([])
   const [badgeSearch, setBadgeSearch] = useState('')
   const [materialOptions, setMaterialOptions] = useState<ActivityMaterialOption[]>([])
@@ -240,6 +248,18 @@ export function ActivityAdminManager({ initialActivities, annualMemoirs = {}, in
       .then((data) => { if (Array.isArray(data?.materials)) setMaterialOptions(data.materials) })
       .catch(() => undefined)
   }, [editingId])
+
+  // 头像框奖励选项：仅加载一次，活动编辑弹窗内直接复用。
+  useEffect(() => {
+    void fetch('/api/admin/avatar-frames', { credentials: 'same-origin', cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (Array.isArray(data?.frames)) {
+          setFrameOptions(data.frames.map((frame: { id: string; name: string; status: string }) => ({ id: frame.id, name: frame.name, status: frame.status })))
+        }
+      })
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     if (confirmAction?.kind !== 'cancel') {
@@ -302,6 +322,12 @@ export function ActivityAdminManager({ initialActivities, annualMemoirs = {}, in
     setRegistrationQuestions([])
     setRewardBadgeId('')
     setBadgeGrantAt('')
+    setFrameRewardId('')
+    setFrameValidityType('PERMANENT')
+    setFrameValidityDays('30')
+    setFrameExpiresAt('')
+    setFrameAllowRepeat(false)
+    setFrameGrantAt('')
     setCoverSelection(emptySelection)
     setBannerSelection(emptySelection)
     setCoverStatus('idle')
@@ -341,6 +367,13 @@ export function ActivityAdminManager({ initialActivities, annualMemoirs = {}, in
         setForm((current) => ({ ...current, participationMode: ['COMMENT', 'FORM', 'BOTH'].includes(detail?.activity?.participationMode) ? detail.activity.participationMode : current.participationMode, allowImageAttachments: detail?.activity?.allowImageAttachments === true, formSchema: detail?.formSchema && Array.isArray(detail.formSchema.fields) ? detail.formSchema as TopicActivityFormSchema : { version: TOPIC_ACTIVITY_FORM_VERSION, fields: [] } }))
         setRewardBadgeId(typeof detail?.activityReward?.badgeId === 'string' ? detail.activityReward.badgeId : '')
         setBadgeGrantAt(dateInput(typeof detail?.activityReward?.badgeGrantAt === 'string' ? detail.activityReward.badgeGrantAt : null))
+        const frameReward = detail?.avatarFrameReward
+        setFrameRewardId(typeof frameReward?.avatarFrameId === 'string' ? frameReward.avatarFrameId : '')
+        setFrameValidityType(['PERMANENT', 'DAYS', 'FIXED_DATE'].includes(frameReward?.validityType) ? frameReward.validityType : 'PERMANENT')
+        setFrameValidityDays(frameReward?.validityDays ? String(frameReward.validityDays) : '30')
+        setFrameExpiresAt(dateInput(typeof frameReward?.expiresAt === 'string' ? frameReward.expiresAt : null))
+        setFrameAllowRepeat(frameReward?.allowRepeat === true)
+        setFrameGrantAt(dateInput(typeof frameReward?.grantAt === 'string' ? frameReward.grantAt : null))
       }
       if (badgeResponse.ok) setBadgeOptions(Array.isArray(badgeData?.badges) ? badgeData.badges : [])
     } catch {
@@ -464,6 +497,15 @@ export function ActivityAdminManager({ initialActivities, annualMemoirs = {}, in
         sortOrder: form.sortOrder || '0',
         registrationQuestions,
         activityReward: rewardBadgeId ? { badgeId: rewardBadgeId, enabled: true, badgeGrantAt: dateToBeijingIso(badgeGrantAt) } : null,
+        avatarFrameReward: frameRewardId ? {
+          avatarFrameId: frameRewardId,
+          enabled: true,
+          validityType: frameValidityType,
+          validityDays: frameValidityType === 'DAYS' ? Number(frameValidityDays) : null,
+          expiresAt: frameValidityType === 'FIXED_DATE' ? dateToBeijingIso(frameExpiresAt) : null,
+          allowRepeat: frameAllowRepeat,
+          grantAt: dateToBeijingIso(frameGrantAt),
+        } : null,
       }
       const response = await fetch(editingId ? `/api/admin/activities/${editingId}` : '/api/admin/activities', {
         method: editingId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(payload),
@@ -648,6 +690,32 @@ export function ActivityAdminManager({ initialActivities, annualMemoirs = {}, in
           <div className="grid gap-4 md:grid-cols-2">
             <label className="text-sm font-black text-slate-700 dark:text-slate-200">奖励发放方式<select value={form.rewardGrantMode} onChange={(event) => changeForm('rewardGrantMode', event.target.value as ActivityForm['rewardGrantMode'])} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 bg-white px-3 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"><option value="IMMEDIATE">审核通过后立即发放</option><option value="SCHEDULED">指定时间统一发放</option></select></label>
             {form.rewardGrantMode === 'SCHEDULED' ? <label className="text-sm font-black text-slate-700 dark:text-slate-200">统一发奖时间（北京时间）<input type="datetime-local" value={form.rewardGrantAt} onChange={(event) => changeForm('rewardGrantAt', event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 bg-white px-3 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100" /></label> : null}
+          <fieldset className="md:col-span-2 text-sm font-black text-slate-700 dark:text-slate-200" data-activity-frame-reward="true">
+            <legend>奖励头像框（可选）</legend>
+            <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">头像框在参与者完成核销（或无需核销的活动结束后）由统一发放服务发放，仅报名不会提前发放。</p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <label className="text-[11px] font-bold">选择头像框
+                <select value={frameRewardId} onChange={(event) => setFrameRewardId(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 px-2 dark:border-slate-600 dark:bg-slate-950" data-activity-frame-select="true">
+                  <option value="">不发放头像框</option>
+                  {frameOptions.filter((frame) => frame.status === 'ACTIVE' || frame.id === frameRewardId).map((frame) => <option key={frame.id} value={frame.id}>{frame.name}{frame.status === 'ACTIVE' ? '' : '（已停用）'}</option>)}
+                </select>
+              </label>
+              <label className="text-[11px] font-bold">有效期模式
+                <select value={frameValidityType} onChange={(event) => setFrameValidityType(event.target.value as 'PERMANENT' | 'DAYS' | 'FIXED_DATE')} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 px-2 dark:border-slate-600 dark:bg-slate-950">
+                  <option value="PERMANENT">永久有效</option>
+                  <option value="DAYS">获得后 N 天</option>
+                  <option value="FIXED_DATE">统一截止时间</option>
+                </select>
+              </label>
+              {frameValidityType === 'DAYS' ? <label className="text-[11px] font-bold">有效天数<input type="number" min={1} max={3650} value={frameValidityDays} onChange={(event) => setFrameValidityDays(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 px-2 dark:border-slate-600 dark:bg-slate-950" /></label> : null}
+              {frameValidityType === 'FIXED_DATE' ? <label className="text-[11px] font-bold">截止时间（北京时间）<input type="datetime-local" value={frameExpiresAt} onChange={(event) => setFrameExpiresAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 px-2 dark:border-slate-600 dark:bg-slate-950" /></label> : null}
+              <label className="text-[11px] font-bold">统一发放时间（可选）<input type="datetime-local" value={frameGrantAt} onChange={(event) => setFrameGrantAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 px-2 dark:border-slate-600 dark:bg-slate-950" /></label>
+              <label className="flex items-center gap-2 text-[11px] font-bold">
+                <input type="checkbox" checked={frameAllowRepeat} onChange={(event) => setFrameAllowRepeat(event.target.checked)} />
+                允许重复获得（每次核销各发放一次，用于续期）
+              </label>
+            </div>
+          </fieldset>
           </div>
         </section> : null}
         <div className="mt-4 grid gap-3 md:grid-cols-2">

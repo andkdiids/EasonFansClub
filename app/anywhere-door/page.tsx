@@ -36,10 +36,10 @@ export default async function AnywhereDoorPage() {
         <p className="anywhere-door-page-description">只同步公开动态，按原发布时间排列。这里是私家 E 院的存档浏览区，不代表 Instagram 官方页面。</p>
       </header>
       <div className="hidden lg:block">
-        {latestDetail ? <AnywhereDoorDetail post={latestDetail} morePosts={morePosts} showBackLink={false} /> : <AnywhereDoorFeed initial={initial} />}
+        {latestDetail ? <AnywhereDoorDetail post={latestDetail} morePosts={morePosts} showBackLink={false} /> : <AnywhereDoorFeed initial={initial} surface="desktop" viewerScope={'viewer:' + user.id} />}
       </div>
       <div className="lg:hidden">
-        <AnywhereDoorFeed initial={initial} />
+        <AnywhereDoorFeed initial={initial} surface="mobile" viewerScope={'viewer:' + user.id} />
       </div>
     </main>
   )

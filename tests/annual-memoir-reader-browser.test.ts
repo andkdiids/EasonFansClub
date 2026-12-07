@@ -20,8 +20,13 @@ test('desktop and mobile-width readers navigate eleven chapters and download the
       loader: 'tsx', resolveDir: process.cwd(), contents: `
         import { createRoot } from 'react-dom/client'
         import { MemoirReader } from './app/activities/[activityId]/annual-memoir/MemoirReader'
-        createRoot(document.getElementById('root')).render(<MemoirReader activityId="fixture-activity" year={2026}
-          preview initialReport={{ nickname: '想把故事留在葡萄树下的长昵称合成测试用户', uid: 747272, registered: '2026-01-01',
+        import { readNavigationBookmark, saveNavigationBookmark } from './lib/navigation-bookmark-db'
+        const scope = "a".repeat(32)
+        window.__fixtureBookmark = () => readNavigationBookmark(scope, 10)
+        async function mount() {
+          if (location.search.includes('seed=1')) await saveNavigationBookmark(scope, 3, 10)
+          createRoot(document.getElementById('root')).render(<MemoirReader activityId="fixture-activity" year={2026}
+          positionScope={"a".repeat(32)} preview={!location.search.includes("actual=1")} initialReport={{ nickname: '想把故事留在葡萄树下的长昵称合成测试用户', uid: 747272, registered: '2026-01-01',
             firstPost: { excerpt: '这是合成验收账号写下的第一篇帖子。', date: '2026-08-18' },
             topPeer: { nickname: '合成验收 EF', wall: 2, comments: 3 },
             communityMemory: { kind: 'POST', excerpt: '散场后我们一路哼着歌。', date: '2026-10-18' },
@@ -29,6 +34,8 @@ test('desktop and mobile-width readers navigate eleven chapters and download the
             activeDays: 987654321, checkIns: 8, checkInExperience: 20, posts: 3,
             replies: 6, likesGiven: 20, likesReceived: 9, friends: 2, followers: 3, games: 2,
             bestScore: 8, badges: 1, topics: 2, offlineMeetups: 1, title: '故事记录者', message: '年度寄语' }} />)
+        }
+        void mount()
       `,
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
@@ -203,6 +210,27 @@ test('desktop and mobile-width readers navigate eleven chapters and download the
       }
       await page.close()
     }
+
+    const returning = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
+    await returning.route('**/*', (route) => {
+      if (route.request().resourceType() !== 'document') return route.abort()
+      return route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><div id="root"></div>' })
+    })
+    await returning.goto('http://memoir-fixture.test/?actual=1&seed=1')
+    await returning.addScriptTag({ content: bundle.outputFiles[0].text })
+    await returning.getByRole('heading', { name: '最佳损友' }).waitFor()
+    await returning.goto('http://memoir-fixture.test/?actual=1')
+    let reportRequests = 0
+    returning.on('request', (request) => { if (request.url().includes('/api/') && request.url().includes('annual-memoir')) reportRequests++ })
+    await returning.addScriptTag({ content: bundle.outputFiles[0].text })
+    await returning.getByRole('heading', { name: '最佳损友' }).waitFor()
+    await returning.getByRole('button', { name: '从头回顾' }).click()
+    await returning.getByRole('heading', { name: '初次见面' }).waitFor()
+    assert.equal(reportRequests, 0, 'resume/navigation never fetch the private report separately')
+    await returning.waitForFunction('window.__fixtureBookmark().then(value => value === 0)')
+    assert.equal(await returning.evaluate(() => localStorage.getItem('ecfc:memoir-position:v1')), null)
+    await returning.close()
+
   } finally {
     await browser.close()
   }

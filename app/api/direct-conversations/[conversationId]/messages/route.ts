@@ -1,3 +1,4 @@
+import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { sameDirectMessageAttempt, type DirectMessageIdentity } from '@/lib/direct-message-idempotency'
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
@@ -8,6 +9,7 @@ import { queueDirectMessagePush } from '@/lib/mobile-push'
 import { enforceApiRateLimit, requireRequestUser, sanitizeText } from '@/lib/security'
 import { BANNED_WORD_MESSAGE, CONTENT_CONTAINS_BANNED_WORD, checkBannedWords } from '@/lib/content-moderation'
 import { isStickerVisible, recordStickerUsage } from '@/lib/sticker-center'
+import { assertStickerUsableInWrite, isStickerSendUnavailable } from '@/lib/sticker-pack-access'
 import { publicModerationText } from '@/lib/content-moderation'
 import { resolvePostShareViews } from '@/lib/post-share-service'
 import { parsePostShareSnapshot, type PostShareMessageView } from '@/lib/post-share-types'
@@ -30,7 +32,7 @@ const messageSelect = {
   metadata: true,
   stickerId: true,
   isDeleted: true,
-  sticker: { select: { url: true } },
+  sticker: { select: historicalStickerSelect },
 } as const
 
 async function getConversation(userId: string, conversationId: string) {
@@ -137,9 +139,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
 
     // 表情消息：仅校验 stickerId 可见性，无需文本内容
     if (stickerId) {
-      if (!(await isStickerVisible(stickerId))) {
-        return messageFailure(400, 'INVALID_STICKER', '该表情不可用或已被隐藏')
-      }
       const clientMessageId = String(body?.clientMessageId || '').trim()
       idempotencyKey = clientMessageId
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientMessageId)) {
@@ -168,6 +167,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         }, { headers: privateHeaders })
       }
 
+      if (!(await isStickerVisible(stickerId, user.id))) return messageFailure(400, 'INVALID_STICKER', '该表情不可用或已被隐藏')
       const permission = await getMessagePermission(user.id, otherUserId)
     if (!permission.allowed) return messageFailure(403, permission.code, permission.message)
     const now = new Date()
@@ -183,6 +183,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
           const permission = await lockedMessagePermission(tx, user.id, otherUserId)
           if (!permission.allowed) throw Object.assign(new Error(permission.code), { relationCode: permission.code })
           messageMode = permission.mode
+          await assertStickerUsableInWrite(tx, user.id, stickerId)
           const created = await tx.directMessage.create({
             data: { conversationId, senderId: user.id, type: 'STICKER', content: '', stickerId, clientMessageId },
             select: messageSelect,
@@ -205,6 +206,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
           return { message: created, duplicate: false }
         }))
       } catch (error) {
+        if (isStickerSendUnavailable(error)) return messageFailure(409, 'INVALID_STICKER', '该表情已不可发送，请刷新表情列表。')
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
           return messageFailure(403, 'QUOTA_USED', '关注对方并等待回关，即可开始聊天。')
         }
@@ -373,7 +375,7 @@ function serializeMessage(
     clientMessageId: string | null
     stickerId: string | null
     isDeleted: boolean
-    sticker: { url: string } | null
+    sticker: import('@/lib/sticker-pack-history').HistoricalSticker | null
     metadata: unknown
   },
   currentUserId: string,
@@ -390,7 +392,7 @@ function serializeMessage(
     clientMessageId: message.clientMessageId,
     recalled: message.isDeleted,
     stickerId: message.isDeleted ? null : message.stickerId,
-    stickerUrl: message.isDeleted ? null : toPublicMediaUrl(message.sticker?.url),
+    stickerUrl: message.isDeleted ? null : toPublicMediaUrl(historicalStickerUrl(message.sticker)),
     postShare: message.type === 'POST_SHARE' ? postShare || null : null,
     materialShare: message.type === 'MATERIAL_SHARE' ? materialShareView || null : null,
     createdAt: message.createdAt.toISOString(),

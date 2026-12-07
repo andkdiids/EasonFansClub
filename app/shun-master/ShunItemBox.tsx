@@ -1,5 +1,7 @@
 'use client'
 
+import { SafeAvatar } from '@/components/SafeAvatar'
+
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { publicImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
@@ -42,7 +44,7 @@ export type GiftDelivery = {
   id: string
   name: string
   rewardName?: string | null
-  receiver: { nickname: string; avatarUrl: string | null } | null
+  receiver: { uid?: number; nickname: string; avatarUrl: string | null } | null
 }
 
 export type ShunItem = {
@@ -114,9 +116,25 @@ function formatTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 }
 
-export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone }: {
+export function ShunInventoryGrid({ items, onSelect }: Readonly<{ items: ShunItem[]; onSelect: (code: string) => void }>) {
+  return <ul className={styles.inventoryGrid} aria-label="七种顺大师道具">
+    {items.map(item => {
+      const count = item.available + item.pending
+      return <li key={item.code}>
+        <button type="button" className={styles.inventoryTile} data-stock={count ? 'available' : 'empty'} data-active={item.pending > 0} onClick={() => onSelect(item.code)} aria-label={item.name + '，持有 ' + count + (item.pending > 0 ? '，待生效' : '')}>
+          <span className={styles.inventoryIcon} aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d={icons[item.icon] ?? icons[item.code]} /></svg></span>
+          <strong>{item.name}</strong><span className={styles.inventoryCount}>×{count}</span>
+          {item.pending > 0 ? <small>{item.code === 'DOUBLE_AMOUNT' ? '×2 待生效' : '待生效'}</small> : null}
+        </button>
+      </li>
+    })}
+  </ul>
+}
+
+export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone }: {
   box: Extract<ShunBoxData, { enabled: true }>
   open: boolean
+  initialItemCode?: string
   onClose: () => void
   busy: boolean
   errorMessage: string
@@ -127,6 +145,8 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
   onDeliveryDone: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [fallbackBackdrop, setFallbackBackdrop] = useState(false)
+  const outsidePress = useRef(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const savedBodyScroll = useRef(0)
   const friendRequest = useRef(0)
@@ -155,6 +175,8 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
     // 变成未捕获异常；统一走特性检测与 CSS 降级路径。
     if (open && !isDialogOpen(dialog.current)) openDialogSafely(dialog.current)
     if (!open && isDialogOpen(dialog.current)) closeDialogSafely(dialog.current)
+    setFallbackBackdrop(open && dialog.current?.dataset.dialogFallback === 'true')
+    outsidePress.current = false
   }, [open])
 
   // 重新打开百宝箱时默认回到「我的道具」：已完成赠礼展示状态由父组件在关闭
@@ -165,10 +187,11 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
     if (open && !wasOpen.current) {
       setView({ kind: 'list' })
       setTab('items')
+      if (initialItemCode) setView({ kind: 'detail', code: initialItemCode })
       setError('')
     }
     wasOpen.current = open
-  }, [open])
+  }, [open, initialItemCode])
 
   // 弹窗打开时冻结背景滚动：H5 与微信内置浏览器都不会跟着滚。
   useEffect(() => {
@@ -296,7 +319,7 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
 
   function itemAction(item: ShunItem) {
     if (item.code === 'EXTRA_ATTEMPT') {
-      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => void onUse('extra-attempt')}>使用</button>
+      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => setView({ kind: 'confirm', code: item.code })}>使用</button>
     }
     if (item.code === 'FRIEND_GIFT') {
       return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => setView({ kind: 'confirm', code: item.code })}>随机赠送</button>
@@ -338,7 +361,20 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
 
   // 关闭态只保留 <dialog> 骨架，内容整体不挂载：既保证不可见、不可交互，
   // 也不会出现第二个实例或上一次的残留结果。
-  return <dialog ref={dialog} className={styles.itemBox} aria-labelledby="shun-item-title" onCancel={(event) => {
+  function isOutside(node: HTMLDialogElement, x: number, y: number) {
+    const { left, right, top, bottom } = node.getBoundingClientRect()
+    return x < left || x > right || y < top || y > bottom
+  }
+  return <>
+    {open && fallbackBackdrop && <button type="button" tabIndex={-1} aria-hidden="true" className={styles.itemBoxFallbackBackdrop} onClick={onClose} />}
+    <dialog ref={dialog} className={styles.itemBox} aria-labelledby="shun-item-title"
+      onPointerDown={event => { outsidePress.current = event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY) }}
+      onPointerCancel={() => { outsidePress.current = false }}
+      onClick={event => {
+        const dismiss = outsidePress.current && event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY)
+        outsidePress.current = false
+        if (dismiss) onClose()
+      }} onCancel={(event) => {
     event.preventDefault()
     if (selecting) leaveFriendSelector()
     else onClose()
@@ -364,10 +400,7 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
           return <li key={friend.id}>
             <button type="button" aria-pressed={active} className={active ? styles.friendActive : undefined}
               disabled={busy} onClick={() => setFriendSelected(friend.id)}>
-              {avatar
-                // eslint-disable-next-line @next/next/no-img-element
-                ? <img src={avatar} alt="" width={36} height={36} />
-                : <span className={styles.friendAvatar} aria-hidden="true">EF</span>}
+              <SafeAvatar src={avatar} name={friend.displayName || friend.nickname} uid={friend.uid} className={styles.friendAvatar} />
               <span className={styles.friendMeta}>
                 <strong>{friend.displayName || friend.nickname}</strong>
                 <small>UID {formatUid(friend.uid)}{friend.remark ? ` · ${friend.remark}` : ''}</small>
@@ -429,13 +462,10 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
             {itemAction(detailItem)}
             <button type="button" onClick={() => setView({ kind: 'list' })}>返回</button>
           </div>
-        </section> : delivery ? <section className={styles.giftDelivery} role="status">
-          <h3>礼物已送达！</h3>
+        </section> : delivery ? <section className={styles.giftDelivery} data-shun-outcome="gift" role="status">
+          <h3><svg className={styles.giftOpenIcon} viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d={icons.FRIEND_GIFT}/></svg>礼物已送达！</h3>
           <p className={styles.giftReceiver}>
-            {receiverAvatar && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={receiverAvatar} alt="" width={32} height={32} />
-            )}
+            <SafeAvatar src={receiverAvatar} name={delivery.receiver?.nickname || "EF"} uid={delivery.receiver?.uid} className={styles.giftAvatar} />
             <span>{delivery.receiver?.nickname ?? 'EF'}</span>
           </p>
           <div className={styles.giftPair}>
@@ -452,6 +482,13 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
           <div className={styles.itemDetailActions}>
             <button type="button" disabled={busy} onClick={() => { setView({ kind: 'list' }); onDeliveryDone() }}>返回百宝箱</button>
             <button type="button" disabled={busy} onClick={() => { setView({ kind: 'list' }); onDeliveryDone(); onClose() }}>关闭</button>
+          </div>
+        </section> : view.kind === 'confirm' && view.code === 'EXTRA_ATTEMPT' ? <section className={styles.itemConfirm} aria-label="确认使用顺手牵羊">
+          <h3>增加一次今日主动顺取机会？</h3>
+          {errorMessage && <p role="alert" className={styles.itemFootnote}>{errorMessage}</p>}
+          <div className={styles.extraConfirmActions}>
+            <button type="button" className={styles.extraConfirmPrimary} disabled={busy || !box.items.some(item => item.code === 'EXTRA_ATTEMPT' && item.enabled && item.available > 0)} onClick={() => void onUse('extra-attempt').then(() => setView({ kind: 'detail', code: 'EXTRA_ATTEMPT' }))}>确认使用</button>
+            <button type="button" className={styles.extraConfirmSecondary} disabled={busy} onClick={() => setView({ kind: 'detail', code: 'EXTRA_ATTEMPT' })}>取消</button>
           </div>
         </section> : view.kind === 'confirm' ? <section className={styles.itemConfirm} aria-label="确认赠送">
           <h3>送出一份礼物，也为自己收获一份惊喜。</h3>
@@ -538,5 +575,6 @@ export function ShunItemBox({ box, open, onClose, busy, errorMessage, delivery, 
         </>}
       </div>
       </>}</>}
-  </dialog>
+    </dialog>
+  </>
 }

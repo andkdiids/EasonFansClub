@@ -14,7 +14,7 @@ import { UiIcon } from '@/components/UiIcon'
 import { ShunMasterLogo } from '@/components/ShunMasterLogo'
 import { EcenterEditButton, EcenterShortcutEditorPanel } from './EcenterShortcutEditor'
 import type { EcenterFeatureItem } from '@/lib/ecenter-features'
-import { isAppNavigationActive, primaryNavigation } from './navigation'
+import { isAppNavigationActive, marketBeforeStudio, primaryNavigation } from './navigation'
 
 export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures }: Readonly<{ unreadCount: number | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[] }>) {
   const pathname = usePathname()
@@ -29,7 +29,7 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
   useEffect(() => setUserFeatures(ecenterFeatures), [ecenterFeatures])
 
   const fallbackMenuItems = ecenterFeatures.filter((item) => !item.hidden && item.showInCenter && (!item.requiresAdmin || canAccessAdmin))
-  const menuItems = userFeatures.length > 0 ? userFeatures.filter((item) => !item.hidden && item.showInCenter && (!item.requiresAdmin || canAccessAdmin)) : fallbackMenuItems
+  const menuItems = marketBeforeStudio(userFeatures.length > 0 ? userFeatures.filter((item) => !item.hidden && item.showInCenter && (!item.requiresAdmin || canAccessAdmin)) : fallbackMenuItems)
   const centerActive = menuItems.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
   const renderItem = (item: (typeof items)[number]) => <Link key={item.featureKey} href={item.href} aria-current={isAppNavigationActive(pathname, item) ? 'page' : undefined} className={item.showsUnread ? 'mobile-notifications' : undefined}>
     <UiIcon name={item.icon} />{item.showsUnread && unreadCount !== null && unreadCount > 0 ? <b>{unreadCount}</b> : null}<span>{item.label}</span>
@@ -179,7 +179,7 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
           onSaved={(features) => setUserFeatures(features)}
           onDone={() => setCenterEditing(false)}
         /> : <nav aria-label="E院中心功能">
-          {menuItems.map((item) => <button type="button" key={item.featureKey} onClick={() => navigateFromCenter(item.href)}>
+          {menuItems.map((item) => <button type="button" key={item.featureKey} aria-current={isAppNavigationActive(pathname, item) ? 'page' : undefined} onClick={() => navigateFromCenter(item.href)}>
               <span className="mobile-center-item-icon">{item.href === '/shun-master' ? <ShunMasterLogo /> : <UiIcon name={item.icon} />}</span>
               <span>{item.label}</span>
               {item.showsUnread && unreadCount !== null && unreadCount > 0 ? <b>{unreadCount}</b> : null}
