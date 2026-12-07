@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import { PostSourceBackLink } from '@/components/PostSourceBackLink'
 import { useState } from 'react'
 import { MediaCarousel } from '@/components/anywhere-door/MediaCarousel'
 import { AnywhereDoorCommentPanel } from '@/components/anywhere-door/AnywhereDoorCommentPanel'
@@ -35,7 +35,7 @@ export function AnywhereDoorDetail({ post, morePosts = [], showBackLink = true }
 
   return (
     <div className="anywhere-door-detail space-y-3" data-anywhere-door-detail>
-      {showBackLink ? <Link href="/anywhere-door" className="inline-flex text-sm font-black text-brand-700 hover:underline dark:text-sky-300">← 返回随意门</Link> : null}
+      {showBackLink ? <PostSourceBackLink href="/anywhere-door" className="inline-flex text-sm font-black text-brand-700 hover:underline dark:text-sky-300">← 返回随意门</PostSourceBackLink> : null}
       <div className="anywhere-door-detail-shell grid min-w-0 gap-3" data-anywhere-door-detail-shell>
         <article className="anywhere-door-main min-w-0 overflow-hidden shadow-none" data-anywhere-door-main>
           {post.mediaType !== 'TEXT' ? (

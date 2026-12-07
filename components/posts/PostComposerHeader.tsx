@@ -35,7 +35,7 @@ export function PostComposerHeader({
     return () => observer.disconnect()
   }, [])
   return (
-    <header ref={header} className="post-composer-header flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-3 sm:px-7 dark:border-slate-800">
+    <header ref={header} className="post-composer-header flex min-h-14 items-center justify-between gap-x-2 sm:gap-x-3 border-b border-slate-100 px-4 py-3 sm:px-7 dark:border-slate-800">
       <div className="flex min-w-0 items-center gap-3 sm:gap-4">
         <Link href={cancelHref} onClick={onCancel} className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-1 text-sm font-semibold text-slate-600 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-300">
           取消

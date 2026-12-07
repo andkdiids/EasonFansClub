@@ -30,5 +30,5 @@ export default async function CommunityPage() {
     getHomeUpdate(),
     loadWelcomeOptionalData('featured-event-query', getHomepageFeaturedConcert),
   ])
-  return <HomeLayoutSurface siteConfig={config} slides={config.heroSlides} announcement={update} featuredConcert={featuredConcert} />
+  return <HomeLayoutSurface siteConfig={config} slides={config.heroSlides} announcement={update} featuredConcert={featuredConcert} viewerScope={'viewer:' + user.id} />
 }

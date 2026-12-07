@@ -164,7 +164,7 @@ test('小臣书首页只挂载一个 feed，请求具备取消、去重和错误
   assert.match(discovery, /feedSeed: requestFeedSeed/)
   assert.match(discovery, /payload\.nextCursor === requestCursor/)
   const session = readFileSync('lib/forum-discovery-session.ts', 'utf8')
-  assert.match(session, /ttlMs: 20_000, maxEntries: 8, maxBytes: 1_000_000/)
+  assert.match(session, /ttlMs: 120_000, maxEntries: 8, maxBytes: 1_000_000/)
   assert.match(discovery, /forumNavigationMemory\.get\(viewerScope, sessionKey\)/)
   assert.doesNotMatch(discovery, /sessionStorage\.setItem\(sessionKey/)
   assert.match(discovery, /savedAt: Date\.now\(\)/)

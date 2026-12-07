@@ -211,7 +211,7 @@ test('小臣书发现流用 cursor 同步搜索、追加帖子并恢复滚动位
   assert.match(forumHome, /<div ref=\{sentinelRef\} className="forum-discovery-sentinel"/)
   assert.match(forumHome, /IntersectionObserver/)
   assert.match(forumHome, /persistSession\(/)
-  assert.match(forumHome, /scrollY: window\.scrollY/)
+  assert.match(forumHome, /getPostReturnVisit\(\)/)
   assert.match(forumHome, /appendUniqueDiscoveryPosts\(currentPosts, incoming, reset\)/)
   assert.doesNotMatch(forumHome, /ForumPlazaHome|forum-plaza-mode-button|<Pagination/)
 })

@@ -4,6 +4,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import Link from 'next/link'
+import { canGoBackToPostSource } from '@/lib/post-return-visit'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, type MouseEvent } from 'react'
 import { ImageViewer } from '@/components/ImageViewer'
@@ -64,7 +65,8 @@ export function SalonDetail({ post, initialComments, initialCommentsHasMore, ini
   }, [])
 
   function handleReturnToSalon(event: MouseEvent<HTMLAnchorElement>) {
-    if (!returnHref || window.history.length <= 1 || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (!canGoBackToPostSource() && (!returnHref || window.history.length <= 1)) return
     event.preventDefault()
     router.back()
   }

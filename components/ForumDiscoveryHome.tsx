@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ForumDiscoveryCard } from '@/components/ForumDiscoveryCard'
 import { ForumDiscoveryMasonry } from '@/components/ForumDiscoveryMasonry'
 import { ForumFishModePostRow, type FishModeOpenOptions } from '@/components/ForumFishModePostRow'
@@ -30,6 +30,7 @@ import {
   type ForumPresentationMode,
 } from '@/lib/forum-discovery'
 import { postCreateHref, postDetailHref } from '@/lib/post-navigation'
+import { getPostReturnVisit } from '@/lib/post-return-visit'
 
 type DiscoveryRequest = {
   key: string
@@ -85,7 +86,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const [error, setError] = useState('')
   const [showBackTop, setShowBackTop] = useState(false)
   const [pullDistance, setPullDistance] = useState(0)
-  const [restoreScrollY, setRestoreScrollY] = useState<number | null>(null)
   const [presentationPreference, setPresentationPreference] = useState<ForumPresentationMode>('xiaochenshu')
   const [minimalMode, setMinimalMode] = useState(false)
   const [fishActivePostId, setFishActivePostId] = useState<string | null>(null)
@@ -249,8 +249,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
           seenPostIds: [...nextSeenPostIds],
           seenAuthorIds: [...nextSeenAuthorIds],
           recentRecommendedPostIds: nextRecentRecommendedPostIds,
-          scrollY: window.scrollY,
-          savedAt: Date.now(),
+                savedAt: Date.now(),
         }, expectedMemoryGeneration)
       } catch (reason) {
         if (controller.signal.aborted) return
@@ -467,7 +466,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     return () => window.removeEventListener('ecfc:post-reply-count', syncReplyCount)
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (initializedSessionKeyRef.current === sessionKey) return
     initializedSessionKeyRef.current = sessionKey
     const cleanupRequest = () => {
@@ -481,7 +480,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     memoryGeneration.current = forumNavigationMemory.open(viewerScope)
     const stored = forumNavigationMemory.get(viewerScope, sessionKey)
     recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
-    const canRestoreStoredFeed = stored && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
+    const canRestoreStoredFeed = stored && (Boolean(getPostReturnVisit()) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
       setPosts(stored.posts)
       setBoards(stored.boards)
@@ -499,7 +498,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
         stored.recentRecommendedPostIds || [],
         recentRecommendedPostIdsRef.current,
       )
-      setRestoreScrollY(Number.isFinite(stored.scrollY) ? Math.max(0, stored.scrollY) : null)
       setLoading(false)
       return cleanupRequest
     }
@@ -518,22 +516,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     window.addEventListener('online', recover)
     return () => window.removeEventListener('online', recover)
   }, [error, loadPage])
-
-  useEffect(() => {
-    if (restoreScrollY === null || !posts.length || loading) return
-    let frame = 0
-    const restore = () => {
-      frame += 1
-      if (document.documentElement.scrollHeight < restoreScrollY + window.innerHeight && frame < 8) {
-        window.requestAnimationFrame(restore)
-        return
-      }
-      window.scrollTo({ top: restoreScrollY, behavior: 'auto' })
-      setRestoreScrollY(null)
-    }
-    window.requestAnimationFrame(restore)
-    return () => window.cancelAnimationFrame(frame)
-  }, [loading, posts.length, restoreScrollY])
 
   useEffect(() => {
     const sentinel = sentinelRef.current
@@ -691,7 +673,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       seenPostIds: [...seenPostIdsRef.current],
       seenAuthorIds: [...seenAuthorIdsRef.current],
       recentRecommendedPostIds: recentRecommendedPostIdsRef.current,
-      scrollY: window.scrollY,
       savedAt: previous.savedAt,
     })
     router.push(postDetailHref(postId, discoveryReturnTo), { scroll: false })

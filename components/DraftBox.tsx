@@ -2,8 +2,9 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { parseStoredPostDraft, postDraftConflictStorageKey, postDraftLocalCopyPrefix, postDraftStorageKey, validPostDraftLocalCopyId } from '@/lib/post-draft'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 
 export type DraftBoxItem = Readonly<{
@@ -18,24 +19,64 @@ export type DraftBoxItem = Readonly<{
   version: number
 }>
 
-export function DraftBox({ initialDraft }: Readonly<{ initialDraft: DraftBoxItem | null }>) {
+export function DraftBox({ initialDraft, userId }: Readonly<{ initialDraft: DraftBoxItem | null; userId: string }>) {
   const router = useRouter()
   const [draft, setDraft] = useState<DraftBoxItem | null>(initialDraft)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
 
+  const [copies, setCopies] = useState<Array<{ id: string; title: string; date: string }>>([])
+  useEffect(() => {
+    function refreshCopies() {
+      try {
+        const prefix = postDraftLocalCopyPrefix(userId)
+        const rows = Object.keys(window.localStorage).flatMap((key) => {
+          if (!key.startsWith(prefix)) return []
+          const id = key.slice(prefix.length)
+          const copy = validPostDraftLocalCopyId(id) ? parseStoredPostDraft(window.localStorage.getItem(key)) : null
+          return copy ? [{ id, title: copy.title, date: copy.localUpdatedAt }] : []
+        }).sort((a, b) => b.date.localeCompare(a.date))
+        setCopies(rows)
+      } catch { /* browser storage is optional */ }
+    }
+    refreshCopies()
+    window.addEventListener('storage', refreshCopies)
+    return () => window.removeEventListener('storage', refreshCopies)
+  }, [userId])
+
+  const copyList = copies.length ? <section className="space-y-2 rounded border border-slate-200 p-4 dark:border-slate-700" aria-label="本机独立草稿">
+    <h2 className="text-sm font-bold">本机独立草稿</h2>
+    <p className="text-xs text-slate-500">仅保存在当前浏览器，不会覆盖云端草稿。</p>
+    {copies.map((copy) => <Link key={copy.id} className="flex min-h-10 items-center justify-between gap-2 border-t px-1 text-sm hover:underline" href={'/posts/new?returnTo=%2Fdrafts&localDraft=' + encodeURIComponent(copy.id)}>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{copy.title || '未命名草稿'}</span>
+      <time className="shrink-0 text-xs" dateTime={copy.date}>{copy.date.slice(0, 10)}</time>
+    </Link>)}
+  </section> : null
+
   async function deleteDraft() {
     if (!draft || deleting) return
     setDeleting(true)
     setError('')
     try {
-      const response = await fetch('/api/posts/draft', { method: 'DELETE' })
+      const response = await fetch('/api/posts/draft', { method: 'DELETE', headers: {
+        'X-Post-Draft-Id': draft.id,
+        'X-Post-Draft-Version': String(draft.version),
+        'X-Post-Draft-Updated-At': draft.updatedAt,
+      } })
       const data = await response.json().catch(() => ({})) as { message?: unknown }
       if (!response.ok) {
         setError(typeof data.message === 'string' ? data.message : '草稿删除失败，请稍后重试')
         return
       }
+      try {
+        // Remove only the local snapshot tied to this exact cloud draft. An unrelated
+        // conflict backup or newer cloud edit is not part of the delete operation.
+        for (const key of [postDraftStorageKey(userId), postDraftConflictStorageKey(userId)]) {
+          const local = parseStoredPostDraft(window.localStorage.getItem(key))
+          if (local?.serverDraftId === draft.id && (local.serverVersion ?? 0) <= draft.version) window.localStorage.removeItem(key)
+        }
+      } catch { /* cloud deletion already succeeded */ }
       setDraft(null)
       setDeleteOpen(false)
       router.refresh()
@@ -48,6 +89,8 @@ export function DraftBox({ initialDraft }: Readonly<{ initialDraft: DraftBoxItem
 
   if (!draft) {
     return (
+      <>
+      {copyList}
       <section className="border border-sky-100 bg-white/85 p-8 text-center shadow-sm sm:p-12">
         <p className="text-4xl" aria-hidden="true">✎</p>
         <h2 className="mt-4 text-xl font-black text-brand-950">还没有未发布的草稿</h2>
@@ -56,6 +99,7 @@ export function DraftBox({ initialDraft }: Readonly<{ initialDraft: DraftBoxItem
           开始发布
         </Link>
       </section>
+      </>
     )
   }
 
@@ -63,6 +107,7 @@ export function DraftBox({ initialDraft }: Readonly<{ initialDraft: DraftBoxItem
 
   return (
     <>
+      {copyList}
       <section className="overflow-hidden border border-sky-100 bg-white/85 shadow-sm">
         <div className="flex flex-col gap-4 p-4 sm:flex-row sm:p-5">
           {imageUrl ? (

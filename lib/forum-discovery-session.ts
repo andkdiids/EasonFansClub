@@ -12,12 +12,11 @@ export type DiscoverySession = {
   seenPostIds: string[]
   seenAuthorIds: string[]
   recentRecommendedPostIds?: string[]
-  scrollY: number
   savedAt?: number
 }
 
 export const forumNavigationMemory = createNavigationMemory<DiscoverySession>({
-  ttlMs: 20_000, maxEntries: 8, maxBytes: 1_000_000,
+  ttlMs: 120_000, maxEntries: 8, maxBytes: 1_000_000,
 })
 
 export function clearLegacyForumSnapshots(storage: SessionStorageLike | null = defaultSessionStorage()) {
