@@ -26,6 +26,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   const requestedCategory = parseNotificationCategory(params.category)
   const category = requestedCategory === 'review' && !canReview ? 'all' : requestedCategory
 
+  const initialSnapshotAt = Date.now()
   const [notificationsResult, appearanceResult] = await Promise.allSettled([
     listUnifiedNotificationsPage(user.id, { page, pageSize: NOTIFICATION_PAGE_SIZE, category, canReview }),
     getSiteAppearance(),
@@ -76,6 +77,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
           initialNotifications={notifications.items}
           initialPagination={initialPagination}
           initialCategory={category}
+          initialSnapshotAt={initialSnapshotAt}
           canReview={canReview}
           siteLogoUrl={siteLogoUrl}
           initialLoadError={initialLoadError}

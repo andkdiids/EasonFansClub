@@ -327,6 +327,7 @@ export function NotificationsClient({
   initialNotifications,
   initialPagination,
   initialCategory = 'all',
+  initialSnapshotAt,
   canReview = false,
   siteLogoUrl,
   initialLoadError = null,
@@ -336,6 +337,7 @@ export function NotificationsClient({
   initialNotifications: UnifiedNotification[]
   initialPagination: NotificationPagination
   initialCategory?: NotificationCategory
+  initialSnapshotAt?: number
   canReview?: boolean
   siteLogoUrl?: string | null
   initialLoadError?: string | null
@@ -358,6 +360,11 @@ export function NotificationsClient({
   const lastVisitedPage = useRef(new Map<NotificationCategory, number>())
   const scrollByView = useRef(new Map<NotificationCategory, number>())
   const previousView = useRef<string | null>(null)
+  const lastCategoryCounts = useRef<Record<NotificationCategory, number> | null>(null)
+  const dirtyCategories = useRef(new Set<NotificationCategory>())
+  const listSummaryRevision = useRef(0)
+  const checkedMismatch = useRef<string | null>(null)
+  const revalidateAfter = 15_000
 
   const [isUpdating, setIsUpdating] = useState(false)
   const [replyingKey, setReplyingKey] = useState<string | null>(null)
@@ -365,7 +372,7 @@ export function NotificationsClient({
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({})
   const [sendingReply, setSendingReply] = useState<string | null>(null)
   const optimisticReadRef = useRef<Map<string, Date>>(new Map())
-  const notificationListRequestRef = useRef<{ key: string; promise: Promise<void>; controller: AbortController } | null>(null)
+  const notificationListRequestRef = useRef<{ key: string; promise: Promise<void>; controller: AbortController; summaryRevision: number } | null>(null)
   const notificationListRequestSequenceRef = useRef(0)
   // 进行中的已读请求（按 source:id 去重），避免同一条通知连点导致重复请求 / 未读数重复扣减。
   const markingReadRef = useRef<Set<string>>(new Set())
@@ -426,6 +433,7 @@ export function NotificationsClient({
     notificationListRequestRef.current?.controller.abort()
     const requestSequence = ++notificationListRequestSequenceRef.current
     const memoryGeneration = listMemory.open(viewerId)
+    const summaryRevision = listSummaryRevision.current
     const controller = new AbortController()
     const request = (async () => {
       try {
@@ -475,7 +483,7 @@ export function NotificationsClient({
             : undefined
           mergeServerNotifications(data.notifications, nextPagination)
           if (!data.degraded && nextPagination && nextPagination.page === currentPage) {
-            listMemory.put(viewerId, memoryGeneration, requestKey, { items: data.notifications, pagination: nextPagination })
+            listMemory.put(viewerId, memoryGeneration, requestKey, { items: data.notifications, pagination: nextPagination, validatedAt: Date.now() })
           }
           if (nextPagination && nextPagination.page !== currentPage) {
             window.history.replaceState(null, '', buildNotificationHref(nextPagination.page))
@@ -489,7 +497,7 @@ export function NotificationsClient({
         }
       }
     })()
-    notificationListRequestRef.current = { key: requestKey, promise: request, controller }
+    notificationListRequestRef.current = { key: requestKey, promise: request, controller, summaryRevision }
     void request.finally(() => {
       if (notificationListRequestRef.current?.promise === request) {
         notificationListRequestRef.current = null
@@ -517,11 +525,11 @@ export function NotificationsClient({
     if (snapshot) mergeServerNotifications(snapshot.items, snapshot.pagination)
     else mergeServerNotifications(initialNotifications, initialPagination)
     if (!initialLoadError && !initialLoadWarning) {
-      listMemory.put(viewerId, generation, initialKey, { items: initialNotifications, pagination: initialPagination })
+      listMemory.put(viewerId, generation, initialKey, { items: initialNotifications, pagination: initialPagination, validatedAt: initialSnapshotAt ?? Date.now() })
     }
     setLoadError(initialLoadError || '')
     setLoadWarning(initialLoadWarning || '')
-  }, [initialLoadError, initialLoadWarning, initialNotifications, initialPagination, initialVisibleCategory, mergeServerNotifications, viewerId])
+  }, [initialLoadError, initialLoadWarning, initialNotifications, initialPagination, initialVisibleCategory, initialSnapshotAt, mergeServerNotifications, viewerId])
 
   useEffect(() => {
     let initialPageShow = true
@@ -644,6 +652,21 @@ export function NotificationsClient({
     review: unreadSummary.review,
   } satisfies Record<NotificationCategory, number>) : null, [summaryAvailable, unreadSummary])
 
+  // A badge can already be fresh while Next restores an older list snapshot.
+  // Do not refresh on every summary event: only changed list categories or a
+  // genuine contradiction (more unread than the snapshot has rows) need a GET.
+  useEffect(() => {
+    if (!categoryCounts) return
+    const previous = lastCategoryCounts.current
+    lastCategoryCounts.current = categoryCounts
+    if (!previous) return
+    for (const category of Object.keys(categoryCounts) as NotificationCategory[]) {
+      if (categoryCounts[category] === previous[category]) continue
+      listSummaryRevision.current += 1
+      dirtyCategories.current.add(category)
+      dirtyCategories.current.add('all')
+    }
+  }, [categoryCounts])
   const visibleCategories = useMemo(
     () => (Object.keys(categoryLabels) as NotificationCategory[]).filter((category) => canReview || category !== 'review'),
     [canReview],
@@ -658,7 +681,10 @@ export function NotificationsClient({
     const previous = previousView.current
     previousView.current = viewKey
     lastVisitedPage.current.set(activeCategory, currentPage)
-    if (previous === null || previous === viewKey) return
+    if (previous === null || previous === viewKey) {
+      if (initialSnapshotAt !== undefined && Date.now() - initialSnapshotAt > revalidateAfter) void refreshNotifications()
+      return
+    }
     notificationListRequestRef.current?.controller.abort()
     notificationListRequestRef.current = null
     notificationListRequestSequenceRef.current += 1
@@ -668,14 +694,33 @@ export function NotificationsClient({
     if (cached) {
       mergeServerNotifications(cached.items, cached.pagination)
       setIsSwitchingList(false)
+      if (Date.now() - (cached.validatedAt ?? 0) > revalidateAfter) void refreshNotifications()
     } else {
       setNotifications([])
       setPagination({ page: currentPage, pageSize: NOTIFICATION_LIST_PAGE_SIZE, total: 0, totalPages: 1 })
       setIsSwitchingList(true)
       void refreshNotifications()
     }
-  }, [activeCategory, currentPage, mergeServerNotifications, refreshNotifications, viewerId, viewKey])
+  }, [activeCategory, currentPage, initialSnapshotAt, mergeServerNotifications, refreshNotifications, viewerId, viewKey])
 
+  useEffect(() => {
+    if (document.visibilityState !== 'visible' || isSwitchingList) return
+    const needsSummarySync = dirtyCategories.current.delete(activeCategory)
+    const count = categoryCounts?.[activeCategory]
+    const visibleUnread = notifications.filter(item => !isNotificationRead(item)).length
+    const mismatch = count !== undefined && (count > pagination.total
+      || currentPage === 1 && pagination.totalPages === 1 && count > visibleUnread)
+    const mismatchKey = mismatch ? String(viewerId) + ':' + viewKey + ':' + count : null
+    const unseenMismatch = mismatchKey !== null && checkedMismatch.current !== mismatchKey
+    if (mismatchKey === null || unseenMismatch) checkedMismatch.current = mismatchKey
+    const pending = notificationListRequestRef.current
+    if (needsSummarySync && pending?.key === viewKey && pending.summaryRevision < listSummaryRevision.current) {
+      notificationListRequestRef.current = null
+      notificationListRequestSequenceRef.current += 1
+      pending.controller.abort()
+    }
+    if (needsSummarySync || unseenMismatch) void refreshNotifications()
+  }, [activeCategory, categoryCounts, currentPage, isSwitchingList, notifications, pagination.total, pagination.totalPages, refreshNotifications, viewerId, viewKey])
   useEffect(() => {
     if (isSwitchingList) return
     const top = scrollByView.current.get(activeCategory) || 0
