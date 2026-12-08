@@ -699,3 +699,59 @@ test('WebKit：布局与手势同样可用', async (t) => {
     await context.close()
   } finally { await browser.close() }
 })
+
+
+test('私密作品卡：本人可打开并保存，失败保留原状态，访客无快捷入口', { skip: !QA }, async () => {
+  for (const [engine, width] of [['chromium', 1280], ['webkit', 390]] as const) {
+    const browser = engine === 'webkit' ? await webkit.launch() : await launchChromium()
+    try {
+      const { page } = await open(browser, width)
+      await page.evaluate(() => {
+        const qa = window as unknown as { __posts: Array<Record<string, unknown>>; __visibilityCalls: string[]; __rejectVisibility: boolean }
+        qa.__posts[0].isPrivate = true
+        qa.__posts[0].visibility = 'PRIVATE'
+        qa.__visibilityCalls = []
+        qa.__rejectVisibility = true
+        const fetchOriginal = window.fetch
+        window.fetch = async (input, init) => {
+          const url = String(input)
+          if (url === '/api/posts/p1/visibility') {
+            const selection = JSON.parse(String(init?.body)).visibility
+            qa.__visibilityCalls.push(`${init?.method} ${selection}`)
+            const data = qa.__rejectVisibility
+              ? { message: '暂时无法修改' }
+              : { ok: true, postId: 'p1', visibility: 'PUBLIC', moderationStatus: 'PENDING' }
+            return new Response(JSON.stringify(data), { status: qa.__rejectVisibility ? 503 : 200 })
+          }
+          return fetchOriginal(input, init)
+        }
+      })
+      await mount(page, { id: 'self-1' }, { isSelf: true })
+      const marker = page.getByRole('button', { name: '仅自己可见，修改帖子可见范围' })
+      await marker.waitFor()
+      assert.equal(await marker.count(), 1)
+      const before = page.url()
+      await marker.click()
+      const dialog = page.getByRole('dialog', { name: '帖子可见范围' })
+      await dialog.getByText('当前：仅自己可见').waitFor()
+      assert.equal(page.url(), before)
+      assert.ok(await dialog.getByRole('radio', { name: '仅自己可见', exact: true }).isChecked())
+      assert.ok(await dialog.getByRole('button', { name: '确定', exact: true }).isDisabled())
+      await dialog.getByRole('radio', { name: '公开可见', exact: true }).check()
+      await dialog.getByRole('button', { name: '确定', exact: true }).click()
+      await dialog.getByRole('alert').getByText('暂时无法修改').waitFor()
+      assert.equal(await marker.count(), 1)
+      await page.evaluate(() => { (window as unknown as { __rejectVisibility: boolean }).__rejectVisibility = false })
+      await dialog.getByRole('button', { name: '确定', exact: true }).click()
+      await marker.waitFor({ state: 'detached' })
+      await page.getByRole('status').getByText('已提交公开审核。').waitFor()
+      assert.equal(await page.getByRole('link', { name: '有图的帖子' }).count(), 1)
+      assert.deepEqual(await page.evaluate(() => (window as unknown as { __visibilityCalls: string[] }).__visibilityCalls), ['PATCH PUBLIC', 'PATCH PUBLIC'])
+      await mount(page, {}, { isSelf: false })
+      await page.getByRole('link', { name: '有图的帖子' }).waitFor()
+      assert.equal(await marker.count(), 0)
+    } finally {
+      await browser.close()
+    }
+  }
+})

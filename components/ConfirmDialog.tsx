@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 
 /**
  * 项目统一的轻量二次确认弹窗（直角、扁平化风格）。
@@ -15,6 +15,8 @@ export function ConfirmDialog({
   description,
   confirmLabel = '确认',
   cancelLabel = '取消',
+  tone = 'danger',
+  children,
   loading = false,
   confirmDisabled = false,
   error = '',
@@ -26,6 +28,8 @@ export function ConfirmDialog({
   description?: string
   confirmLabel?: string
   cancelLabel?: string
+  tone?: 'danger' | 'default'
+  children?: ReactNode
   loading?: boolean
   confirmDisabled?: boolean
   error?: string
@@ -77,6 +81,7 @@ export function ConfirmDialog({
       >
         <h2 className="text-lg font-black text-brand-950">{title}</h2>
         {description ? <p className="mt-2 whitespace-pre-wrap text-sm font-bold leading-6 text-slate-500">{description}</p> : null}
+        {children}
         {error ? <p role="alert" className="mt-3 text-sm font-bold leading-6 text-red-600">{error}</p> : null}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
@@ -92,7 +97,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={loading || confirmDisabled}
-            className="min-h-10 rounded-sm bg-red-600 px-4 text-sm font-black text-white hover:bg-red-700 disabled:opacity-50"
+            className={`min-h-10 rounded-sm px-4 text-sm font-black text-white disabled:opacity-50 ${tone === 'danger' ? 'bg-red-600 hover:bg-red-700' : 'bg-sky-700 hover:bg-sky-800'}`}
           >
             {loading ? '处理中…' : confirmLabel}
           </button>

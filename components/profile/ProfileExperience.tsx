@@ -3,6 +3,8 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
+import { ProfilePostVisibilityControl } from '@/components/profile/ProfilePostVisibilityControl'
+import { notifyForumDiscoveryFeedChanged } from '@/lib/forum-discovery-session'
 import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
 import { ProfileWall } from '@/components/ProfileWall'
 import { PublicUserModules } from '@/components/PublicUserModules'
@@ -14,7 +16,7 @@ import { FriendProfileActions } from '@/components/FriendProfileActions'
 import { ProfileBackgroundLikeControl } from '@/components/ProfileBackgroundLikeControl'
 import { postDetailHref } from '@/lib/post-navigation'
 import { publicImageVariantUrl } from '@/lib/image-variants'
-import { consumeDeletedPostId } from '@/lib/profile-works-cache'
+import { consumeDeletedPostId, updatePostInProfileWorksCaches } from '@/lib/profile-works-cache'
 import { clearLegacyProfileSnapshots, currentProfilePositionGeneration, MAX_PROFILE_REPLAY_PAGES, readProfilePosition, saveProfilePosition } from '@/lib/profile-position'
 import { formatUid } from '@/lib/uid'
 import type { EquippedBadgeView } from '@/lib/badge-types'
@@ -653,6 +655,14 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const activePostRevision = useRef<string | undefined>(undefined)
   const visitorWorkContainer = useRef<HTMLDivElement | null>(null)
   const deletedPost = useRef<string | null>(null)
+  const visibilityEpoch = useRef(0)
+  const visibilityEdits = useRef(new Map<string, { epoch: number; visibility: PostCard['visibility'] }>())
+  const [visibilityStatus, setVisibilityStatus] = useState('')
+  useEffect(() => {
+    if (!visibilityStatus) return
+    const timer = window.setTimeout(() => setVisibilityStatus(''), 3500)
+    return () => window.clearTimeout(timer)
+  }, [visibilityStatus])
 
   const rememberPosition = useCallback(() => {
     if (!isSelf || positionGeneration.current !== currentProfilePositionGeneration() ||
@@ -681,6 +691,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     activeRequest.current = controller
     nextPageRequested.current = true
     const current = ++requestId.current
+    const requestVisibilityEpoch = visibilityEpoch.current
     setLoadingMore(true)
     if (!append) {
       activePostRevision.current = undefined
@@ -722,7 +733,12 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
       activePostRevision.current = revision
       if (visitorWorkContainer.current) visitorWorkContainer.current.style.visibility = ''
       const deletedPostId = deletedPost.current
-      const fresh = (data.items || []).filter((item) => item.id !== deletedPostId)
+      const fresh = (data.items || []).filter((item) => item.id !== deletedPostId).map((item) => {
+        const edit = visibilityEdits.current.get(item.id)
+        return edit && edit.epoch > requestVisibilityEpoch
+          ? { ...item, visibility: edit.visibility, isPrivate: edit.visibility === 'PRIVATE' }
+          : item
+      })
       setState((previous) => ({
         loading: false, failed: false, pagination: data.pagination, groups: data.groups || [], profilePostWindow: data.profilePostWindow,
         items: append && (isSelf || sameRevision) ? [...previous.items, ...fresh.filter((item) => !previous.items.some((existing) => existing.id === item.id))] : fresh,
@@ -878,6 +894,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
       ) : null}
       {!state.loading && !state.failed && !state.items.length && state.profilePostWindow !== 'ONLY_ME' ? <p className="profile-v2-placeholder">{state.profilePostWindow && state.profilePostWindow !== 'ALL' ? '这个范围内暂无可展示的帖子' : '还没有发布作品'}</p> : null}
 
+      {visibilityStatus && <p role="status" className="profile-v2-private-status">{visibilityStatus}</p>}
       <div className="profile-v2-grid">
         {state.items.map((post) => {
           const cover = post.media[0]?.coverUrl
@@ -899,7 +916,6 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                 {art ? <span className="profile-v2-cell-art-meta">
                   <span className="profile-v2-cell-badges">
                     {post.isProfilePinned ? <i className="is-pin">置顶</i> : null}
-                    {post.isPrivate ? <i className="is-private">仅自己</i> : null}
                   </span>
                   <span className="profile-v2-cell-info-stats">
                     <span className="profile-v2-cell-info-stat" aria-label={`点赞 ${post.likeCount ?? 0}`}>♡ {post.likeCount ?? 0}</span>
@@ -908,7 +924,6 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                 </span> : <>
                 {post.isProfilePinned ? <i className="profile-v2-cell-pin" title="置顶">置顶</i> : null}
                 <span className="profile-v2-cell-badges">
-                  {post.isPrivate ? <i className="is-private" title="仅自己可见" aria-label="仅自己可见">仅自己</i> : null}
                   {post.hasLivePhoto ? <i className="is-live">LIVE</i> : null}
                   {multi ? <i className="is-multi" aria-label={`${post.mediaCount} 张图片`}>⧉</i> : null}
                 </span>
@@ -929,6 +944,19 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                 ) : null}
                 </>}
               </Link>
+              {isSelf && post.isPrivate && !batchMode ? (
+                <ProfilePostVisibilityControl postId={post.id} pinned={post.isProfilePinned} artwork={Boolean(art)}
+                  onApplied={(visibility, moderation) => {
+                    visibilityEdits.current.set(post.id, { epoch: ++visibilityEpoch.current, visibility })
+                    const patch = { visibility, isPrivate: visibility === 'PRIVATE' }
+                    setState(previous => ({
+                      ...previous, items: previous.items.map(item => item.id === post.id ? { ...item, ...patch } : item),
+                    }))
+                    try { updatePostInProfileWorksCaches(post.id, patch) } catch { /* Storage can be disabled. */ }
+                    notifyForumDiscoveryFeedChanged({ postId: post.id, allBoards: true })
+                    setVisibilityStatus(moderation === 'PENDING' ? '已提交公开审核。' : '已恢复公开可见。')
+                  }} />
+              ) : null}
               {isSelf && batchMode ? (
                 <label className="profile-v2-cell-select" onClick={(event) => event.stopPropagation()}>
                   <input type="checkbox" checked={selectedIds.includes(post.id)} onChange={() => toggleSelected(post.id)} aria-label={`选择作品 ${post.title || post.id}`} />
