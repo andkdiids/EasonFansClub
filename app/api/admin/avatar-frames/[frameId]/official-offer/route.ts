@@ -1,8 +1,9 @@
 import { Prisma } from '@prisma/client'
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { ENTERTAINMENT_LEADERBOARDS } from '@/lib/entertainment-leaderboard-registry'
 import { officialFrameDiagnosticsKey } from '@/lib/official-frame-job'
+import { advanceOfficialFrameBackfill, OfficialFrameBackfillError, readOfficialFrameBackfill, startOfficialFrameBackfill } from '@/lib/official-frame-backfill'
 import { OFFICIAL_FRAME_AUTO_SOURCE_LABEL, officialFrameOfferSchema } from '@/lib/official-frame-offer'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
@@ -22,6 +23,7 @@ export async function GET(request: Request, { params }: Context) {
   })
   if (!frame) return reply({ code: 'NOT_FOUND' }, 404)
   const query = new URL(request.url).searchParams
+  if (query.get('backfill') === '1') return reply({ backfill: await readOfficialFrameBackfill(frameId) })
   const search = query.get('search')?.trim().slice(0, 80) || ''
   const parsed = officialFrameOfferSchema.safeParse(frame.officialOffer)
   const conditions = parsed.success ? parsed.data.conditions : []
@@ -83,4 +85,29 @@ export async function PATCH(request: Request, { params }: Context) {
     data: { officialOffer: data ?? Prisma.DbNull },
   })
   return result.count ? reply({ offer: data }) : reply({ code: 'NOT_FOUND' }, 404)
+}
+
+export async function POST(request: Request, { params }: Context) {
+  const origin = rejectInvalidRequestOrigin(request)
+  if (origin) return origin
+  const guard = await requireAdmin('avatar_frame_manage')
+  if (!guard.user) return guard.response
+  const { frameId } = await params
+  if (!idPattern.test(frameId)) return reply({ code: 'NOT_FOUND' }, 404)
+  const input = await request.json().catch(() => null)
+  if (input?.action !== 'preview' && (input?.action !== 'confirm' ||
+    typeof input.previewId !== 'string' || !/^[a-f0-9-]{36}$/.test(input.previewId)))
+    return reply({ code: 'INVALID_BACKFILL_ACTION' }, 400)
+  try {
+    const backfill = await startOfficialFrameBackfill(frameId, guard.user.id,
+      input.action === 'preview' ? { action: 'preview' } : { action: 'confirm', previewId: input.previewId })
+    after(async () => {
+      try { await advanceOfficialFrameBackfill(frameId) }
+      catch { console.error('[official-frame.admin-backfill.advance-failed]') }
+    })
+    return reply({ backfill }, 202)
+  } catch (error) {
+    if (error instanceof OfficialFrameBackfillError) return reply({ code: error.code }, error.status)
+    throw error
+  }
 }
