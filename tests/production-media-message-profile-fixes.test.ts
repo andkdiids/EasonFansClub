@@ -199,11 +199,11 @@ test('FriendDock 仅在小于768px渲染遮罩并锁定页面', () => {
   assert.match(css, /@media \(min-width:768px\) \{[\s\S]*\.friend-dock-backdrop \{ display:none; pointer-events:none; \}/)
 })
 
-test('关闭 FriendDock 会统一清理聊天状态并重新打开好友列表', () => {
+test('关闭 FriendDock 会统一清理聊天状态并重新打开今日任务', () => {
   assert.match(friendDock, /const resetChat = useCallback\(\(\) => \{[\s\S]*setChatFriend\(null\)[\s\S]*setConversationId\(''\)[\s\S]*setMessages\(\[\]\)/)
   assert.match(friendDock, /const closeDock = useCallback\(\(\) => \{[\s\S]*setOpen\(false\)[\s\S]*resetChat\(\)/)
-  assert.match(friendDock, /const openFriendList = useCallback\(\(\) => \{[\s\S]*resetChat\(\)[\s\S]*setOpen\(true\)/)
-  assert.match(friendDock, /onClick=\{open \? closeDock : openFriendList\}/)
+  assert.match(friendDock, /const openFriendList = useCallback\(\(defaultView: GrowthDockView \| null = 'today'[\s\S]*resetChat\(\)[\s\S]*setGrowthView\(defaultView\)[\s\S]*setOpen\(true\)/)
+  assert.match(friendDock, /onClick=\{open \? closeDock : \(\) => openFriendList\(\)\}/)
 })
 
 test('好友列表和私信面板在桌面端保持相同固定高度', () => {
