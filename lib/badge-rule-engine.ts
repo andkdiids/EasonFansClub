@@ -1286,7 +1286,7 @@ export async function backfillBadgeRule({ badgeId, cursor, batchSize = 200, now 
         sourceType: 'AUTO_RULE',
         sourceId: badge.BadgeRule.id,
         grantKey: type === 'PRESCRIPTION_AMOUNT_DRAW_COUNT'
-          ? grantKeyForRule({ ...badge.BadgeRule, ruleType: type }, now)
+          ? grantKeyForRule({ ...badge.BadgeRule, badgeId, ruleType: type }, now)
           : backfillGrantKey({ badgeId, ruleId: badge.BadgeRule.id, userId: user.id, mode, historicalWindow }),
         grantReason: mode === 'HISTORICAL_WINDOW'
           ? `限定期历史资格补发：${historicalWindow!.from.toISOString()} 至 ${historicalWindow!.until.toISOString()}；${ruleDescription({ ruleType: type, threshold: badge.BadgeRule.threshold, configJson: badge.BadgeRule.configJson })}`

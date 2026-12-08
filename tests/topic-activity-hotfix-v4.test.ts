@@ -286,7 +286,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     'SHUN_VICTIM_TOTAL',
     '/// Cumulative registration fee actually recovered by a successful capture.',
     '/// The platform bonus is deliberately excluded from this metric.',
-    'SHUN_RECOVERED_TOTAL'])
+    'SHUN_RECOVERED_TOTAL', 'PRESCRIPTION_AMOUNT_DRAW_COUNT'])
   comparableBlocks.set('BadgeRuleType', badgeRuleTypes)
   // V4.1 approved additive field: the irreversible Shun Master opt-out. It is a
   // nullable column (no history rewrite), registered here exactly like the

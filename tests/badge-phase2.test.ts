@@ -112,10 +112,11 @@ test('ownership statistics are grouped by badge instead of one count per card', 
   assert.match(read('lib/badge-phase2.ts'), /by: \['badgeId'\]/)
 })
 
-test('collection uses one memoized metric per rule type', () => {
+test('collection memoizes metrics by type and prescription configuration', () => {
   const service = read('lib/badge-service.ts')
   assert.match(service, /const metrics = new Map<string, number>\(\)/)
-  assert.match(service, /if \(!metrics\.has\(type\)\)/)
+  assert.match(service, /if \(!metrics\.has\(metricKey\)\)/)
+  assert.match(service, /prescriptionAmountMetricKey\(rule\.configJson\)/)
 })
 
 test('public collection redacts HIDDEN progress and metadata', () => {
