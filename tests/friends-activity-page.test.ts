@@ -50,7 +50,7 @@ test('好友动态 API 只允许挂号和发帖并执行服务端分页', () => 
 
 test('好友动态默认最近七天并支持日期、类型和分页筛选', () => {
   const panel = read('components/FriendActivityPanel.tsx')
-  assert.match(panel, /useState<TimeFilter>\('7days'\)/)
+  assert.match(read('lib/friend-activity-return.ts'), /timeFilter: '7days'/)
   assert.match(panel, /<option value="today">今天/)
   assert.match(panel, /<option value="yesterday">昨天/)
   assert.match(panel, /<option value="custom">自定义日期/)
@@ -68,6 +68,6 @@ test('好友中心保留动态面板且首页只显示十条最新动态', () =>
   assert.match(page, /<FriendActivityPanel compact/)
   assert.match(panel, /最近 7 天 · 最多 10 条/)
   assert.match(panel, /查看更多动态/)
-  assert.match(detail, /<FriendActivityPanel \/>/)
+  assert.match(detail, /<FriendActivityPanel viewerScope=\{user\.id\} \/>/)
   assert.doesNotMatch(panel, /点赞按钮|评论按钮|回复按钮/)
 })

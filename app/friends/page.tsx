@@ -130,7 +130,7 @@ export default async function FriendsPage({ searchParams }: { searchParams: Prom
           </ul>
         ) : <Empty text={tab === 'following' ? '还没有关注任何人' : '还没有粉丝'} />)}
 
-      <FriendActivityPanel compact />
+      <FriendActivityPanel compact viewerScope={user.id} />
     </main>
   )
 }
