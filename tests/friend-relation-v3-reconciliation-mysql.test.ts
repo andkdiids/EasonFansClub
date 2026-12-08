@@ -45,5 +45,23 @@ test('V3 exact reconciliation real MySQL matrix', { skip: !enabled }, async t =>
  await check('MYSQL-20 concurrent block and follow cannot leave relationship projections',async()=>{const {a,b}=await fixture();await Promise.all([followUser({id:a,nickname:a},b),db.$transaction(async tx=>{await lockRelationPair(tx,a,b);await tx.block.create({data:{blockerId:b,blockedId:a}});await tx.friendFollow.deleteMany({where:{followerId:a,followedId:b}});await tx.follow.deleteMany({where:{followerId:a,followingId:b}})})]);const state=await readRelationPair(db,a,b);assert.equal(state.blocks.length,1);assert.equal(state.authority.length,0);assert.equal(state.follow.length,0);assert.equal((await db.$transaction(tx=>lockedMessagePermission(tx,a,b))).mode,'DENIED')})
  await check('MYSQL-21 malformed projection id fully rolls back and preserves other pairs',async()=>{const {a,b}=await fixture();const other=await fixture();await db.friendFollow.create({data:{followerId:a,followedId:b}});const foreign=await db.follow.create({data:{followerId:other.a,followingId:other.b}});const p=approved(await plan(a,b));p.after.follow[0].id=foreign.id;await assert.rejects(reconcileRelationEntry(db,p),/PROJECTION_POSTCONDITION_FAILED/);assert.equal(relationFingerprint(await readRelationPair(db,a,b)),relationFingerprint(p.before));assert.equal((await db.follow.findUniqueOrThrow({where:{id:foreign.id}})).followerId,other.a)})
  await check('MYSQL-22 successful one-way follow retries never duplicate notifications',async()=>{const {a,b}=await fixture();await followUser({id:a,nickname:a},b);await Promise.all([followUser({id:a,nickname:a},b),followUser({id:a,nickname:a},b)]);const state=await readRelationPair(db,a,b);assert.equal(state.authority.length,1);assert.equal(state.follow.length,1);assert.equal(state.friendship.length,0);assert.equal(await db.notification.count({where:{recipientId:b,actorId:a,type:'FOLLOW',title:'新的关注'}}),1)})
+ await check('MYSQL-23 unfollow is silent and refollow notices are rate limited', async () => {
+  const {a,b} = await fixture()
+  const notices = { recipientId: b, actorId: a, type: 'FOLLOW' as const }
+  await followUser({id:a,nickname:a}, b)
+  assert.equal(await db.notification.count({where:{...notices, readAt:null}}), 1)
+  await followUser({id:b,nickname:b}, a)
+  await Promise.all([unfollowUser(a,b), unfollowUser(a,b)])
+  assert.equal((await readRelationPair(db,a,b)).authority.length, 1)
+  assert.equal((await readRelationPair(db,a,b)).friendship.length, 0)
+  assert.equal(await db.notification.count({where:{...notices, readAt:null}}), 1)
+  assert.equal(await db.notification.count({where:{recipientId:{in:[a,b]},key:{startsWith:'friend-removed:'}}}), 0)
+  await followUser({id:a,nickname:a}, b)
+  assert.equal(await db.notification.count({where:notices}), 1)
+  await unfollowUser(a,b)
+  await db.notification.updateMany({where:notices,data:{createdAt:new Date(Date.now() - 6 * 60_000)}})
+  await followUser({id:a,nickname:a}, b)
+  assert.equal(await db.notification.count({where:notices}), 2)
+ })
  } finally {await db.$disconnect()}
 })

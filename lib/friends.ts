@@ -7,10 +7,12 @@ import { prisma } from '@/lib/prisma'
 import { getFriendRequestNotificationKey } from '@/lib/notification-keys'
 import { emitRealtimeMany } from '@/lib/realtime'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
-import { createNotification } from '@/lib/notification-write'
+import { createNotificationWithDb } from '@/lib/notification-write'
 import { completeTask } from '@/lib/growth-tasks/service'
 import { invalidateCheckInMessagesCache } from '@/lib/checkin-messages'
 import { getMutualFriendIds, isMutualFriend, getPairRelation as getCanonicalPairRelation } from '@/lib/relation'
+
+const FOLLOW_NOTIFICATION_COOLDOWN_MS = 5 * 60_000
 
 export const activeUserWhere = {
   status: 'ACTIVE' as const,
@@ -276,37 +278,43 @@ export async function followUser(
   if ('denied' in outcome) return { status: 403, body: { ok: false, message: '无法关注该用户' } }
   invalidateCheckInMessagesCache()
 
-  if (outcome.friendshipCreated) {
+  const becameMutual = outcome.friendshipCreated
+  if (becameMutual || (outcome.relation === 'FOLLOWING' && 'followCreated' in outcome && outcome.followCreated)) {
     await safeNotificationWrite(
-      () => createNotification({
-        data: {
-          recipientId: targetId,
-          actorId: currentUser.id,
-          type: 'FOLLOW',
-          title: '你们互相关注啦',
-          content: `${currentUser.nickname} 关注了你，你们已成为好友`,
-          link: '/friends#relations',
-        },
-      }),
-      { operation: 'mutual-follow-created', userId: targetId, notificationType: 'FOLLOW' },
-    )
-    emitRealtimeMany([currentUser.id, targetId], 'friend-request', {})
-  } else if (outcome.relation === 'FOLLOWING' && 'followCreated' in outcome && outcome.followCreated) {
-    await safeNotificationWrite(
-      () => createNotification({
-        data: {
-          recipientId: targetId,
-          actorId: currentUser.id,
-          type: 'FOLLOW',
-          key: `follow:${outcome.followId}:${targetId}`,
-          title: '新的关注',
-          content: `${currentUser.nickname} 关注了你`,
-          link: '/friends#relations',
-        },
-      }),
+      () => withRelationRetry(() => prisma.$transaction(async (tx) => {
+        await lockRelationPair(tx, currentUser.id, targetId)
+        const stillFollowing = await tx.friendFollow.findUnique({
+          where: { followerId_followedId: { followerId: currentUser.id, followedId: targetId } },
+          select: { id: true },
+        })
+        if (!stillFollowing) return
+        const recent = await tx.notification.findFirst({
+          where: {
+            recipientId: targetId,
+            actorId: currentUser.id,
+            type: 'FOLLOW',
+            title: { in: ['新的关注', '你们互相关注啦'] },
+            createdAt: { gte: new Date(Date.now() - FOLLOW_NOTIFICATION_COOLDOWN_MS) },
+          },
+          select: { id: true },
+        })
+        if (recent) return
+        await createNotificationWithDb(tx, {
+          data: {
+            recipientId: targetId,
+            actorId: currentUser.id,
+            type: 'FOLLOW',
+            title: becameMutual ? '你们互相关注啦' : '新的关注',
+            content: becameMutual
+              ? `${currentUser.nickname} 关注了你，你们已成为好友`
+              : `${currentUser.nickname} 关注了你`,
+            link: '/friends#relations',
+          },
+        })
+      }, { timeout: 15_000, maxWait: 5_000 })),
       { operation: 'follow-created', userId: targetId, notificationType: 'FOLLOW' },
     )
-    emitRealtimeMany([targetId], 'friend-request', {})
+    emitRealtimeMany(becameMutual ? [currentUser.id, targetId] : [targetId], 'friend-request', {})
   }
 
   return {
@@ -337,13 +345,9 @@ export async function unfollowUser(
   if (targetId === viewerId) {
     return { status: 400, body: { ok: false, message: '不能取消关注自己' } }
   }
-  const removedFriendshipId = await withRelationRetry(() => prisma.$transaction(async (tx) => {
+  await withRelationRetry(() => prisma.$transaction(async (tx) => {
     await lockRelationPair(tx, viewerId, targetId)
     const [userAId, userBId] = normalizeFriendPair(viewerId, targetId)
-    const existingFriendship = await tx.friendship.findFirst({
-      where: { userAId, userBId },
-      select: { id: true },
-    })
     await tx.friendship.deleteMany({ where: { userAId, userBId } })
     await tx.friendGroupMember.deleteMany({
       where: {
@@ -355,27 +359,10 @@ export async function unfollowUser(
     })
     await tx.friendFollow.deleteMany({ where: { followerId: viewerId, followedId: targetId } })
     await tx.follow.deleteMany({ where: { followerId: viewerId, followingId: targetId } })
-    return existingFriendship?.id || null
   }, { timeout: 15_000, maxWait: 5_000 }))
 
   invalidateCheckInMessagesCache()
-  if (removedFriendshipId) {
-    await Promise.all([viewerId, targetId].map((recipientId) => safeNotificationWrite(
-      () => createNotification({
-        data: {
-          recipientId,
-          actorId: viewerId,
-          type: 'FOLLOW',
-          title: '好友关系已解除',
-          content: '你们不再互相关注，私聊与好友资格已同步调整。',
-          link: '/friends#relations',
-          key: `friend-removed:${removedFriendshipId}:${recipientId}`,
-        },
-      }),
-      { operation: 'friend-removed-notification', userId: recipientId, notificationType: 'FOLLOW' },
-    )))
-    emitRealtimeMany([viewerId, targetId], 'friend-request', {})
-  }
+  // Removing a relationship is private. Do not notify either party or emit a notification refresh.
   return { status: 200, body: { ok: true, followed: false, isFriend: false, unfollowed: true } }
 }
 
