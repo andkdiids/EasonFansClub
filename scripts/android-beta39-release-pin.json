@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.39",
+  "versionCode": 52,
+  "mobileCommit": "4db02333f550c981be136a139cc64aaecbb60627",
+  "sha256": "10877ECB11D3D99BF9AB2223B5E0F9F5342B3FDC3BD3854CB5D5BA5322911981",
+  "size": 185580284,
+  "sourceFile": "ECFC-1.0.0-beta.39-release-anywhere-door-4db0233-run46982651307.apk",
+  "releaseNotes": [
+    "随意门现已原生接入私家E院 App，可浏览同步动态、多图及视频。",
+    "支持帖子详情、点赞与取消点赞、评论分页及一级回复。",
+    "支持本人评论删除、站内通知定位及 Android 原生分享。",
+    "完善断网提示、恢复重试、后台返回及账号切换草稿隔离。",
+    "保留阿士匹灵门诊部、顺大师及其他现有功能，并回补原生页面切换稳定性修复。",
+    "Beta.39 内测版本"
+  ],
+  "rollback": {
+    "versionCode": 51,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.38-internal-code51-5c64173c869970ebb4715fdcc2285f1471643429-run46819182488-attempt1.apk",
+    "sha256": "CEFDDD8C060C07A59A3225D7860C982F828A661D69E66ACAFFE1721B65793B80",
+    "size": 185527036
+  }
+}
