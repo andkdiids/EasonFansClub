@@ -35,8 +35,9 @@ test('关注：无需审核；自关注与屏蔽拒绝；互关时在事务内�
   assert.match(core, /mutualFollowMessageClientMessageId/)
   assert.match(core, /return \`\$\{MUTUAL_FOLLOW_MESSAGE_PREFIX\}\$\{userAId\}:\$\{userBId\}\`/)
   assert.match(core, /type: 'SYSTEM'/)
-  // 通知与首好友任务只发生在新建好友的事务之后。
-  assert.match(core, /if \(outcome\.friendshipCreated\)/)
+  // 首好友任务留在创建好友的事务内；关注通知只在关系写入提交后尝试。
+  assert.match(core, /if \(created\) \{[\s\S]*?completeTask\([\s\S]*?return \{ relation: 'MUTUAL'/)
+  assert.match(core, /const becameMutual = outcome\.friendshipCreated[\s\S]*?if \(becameMutual \|\|[\s\S]*?outcome\.followCreated[\s\S]*?safeNotificationWrite/)
 })
 
 test('取关：删除自己关注 + 派生好友 + 双方通讯录成员；保留对方单向关注与历史消息', () => {
