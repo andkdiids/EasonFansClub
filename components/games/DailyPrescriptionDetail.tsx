@@ -6,6 +6,7 @@ import { MusicPrescriptionPrinter } from './MusicPrescriptionPrinter'
 import { PrescriptionShelf } from './PrescriptionShelf'
 import { PrescriptionThemeSelector } from './PrescriptionThemeSelector'
 import { SavePrescriptionButton } from './SavePrescriptionButton'
+import { CopyPrescriptionLyricsButton } from './CopyPrescriptionLyricsButton'
 import type { DailyPrescriptionUser } from '@/lib/daily-prescription-types'
 import {
   DEFAULT_DAILY_PRESCRIPTION_THEME,
@@ -192,6 +193,7 @@ export function DailyPrescriptionDetail() {
                 onSave={(theme) => void handleSaveTheme(theme)}
                 onRevert={handleRevert}
               />
+              {status?.draw?.lyric?.text && !claimPrint ? <CopyPrescriptionLyricsButton key={status.draw.prescriptionCode} lyrics={status.draw.lyric.text} /> : null}
               {status?.draw && !claimPrint ? <SavePrescriptionButton data={status.draw} theme={displayTheme} /> : null}
               <Link href="/prescription/history" className="daily-prescription-action">查看历史处方</Link>
             </div>

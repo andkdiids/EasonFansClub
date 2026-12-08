@@ -11,7 +11,7 @@ export function shareFallbackText({ title, url }: Pick<SharePayload, 'title' | '
   return `${title.trim()}\n${url.trim()}`
 }
 
-async function copyText(value: string) {
+export async function copyText(value: string) {
   if (typeof navigator.clipboard?.writeText === 'function') {
     await navigator.clipboard.writeText(value)
     return
