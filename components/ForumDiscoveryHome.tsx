@@ -30,7 +30,7 @@ import {
   type ForumPresentationMode,
 } from '@/lib/forum-discovery'
 import { postCreateHref, postDetailHref } from '@/lib/post-navigation'
-import { getPostReturnVisit } from '@/lib/post-return-visit'
+import { getPostReturnVisit, POST_RETURN_VISIT_MAX_AGE_MS } from '@/lib/post-return-visit'
 
 type DiscoveryRequest = {
   key: string
@@ -478,7 +478,8 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     }
     clearLegacyForumSnapshots()
     memoryGeneration.current = forumNavigationMemory.open(viewerScope)
-    const stored = forumNavigationMemory.get(viewerScope, sessionKey)
+    const bookmarked = getPostReturnVisit() ? forumNavigationMemory.get(viewerScope, 'return:' + sessionKey) : undefined
+    const stored = bookmarked ?? forumNavigationMemory.get(viewerScope, sessionKey)
     recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
     const canRestoreStoredFeed = stored && (Boolean(getPostReturnVisit()) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
@@ -660,9 +661,9 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     }
   }
 
-  function openPost(postId: string) {
+  function rememberFeedOnDeparture() {
     const previous = forumNavigationMemory.get(viewerScope, sessionKey)
-    if (previous) persistSession({
+    forumNavigationMemory.put(viewerScope, memoryGeneration.current, 'return:' + sessionKey, {
       posts,
       boards,
       trendingTopics,
@@ -673,8 +674,13 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       seenPostIds: [...seenPostIdsRef.current],
       seenAuthorIds: [...seenAuthorIdsRef.current],
       recentRecommendedPostIds: recentRecommendedPostIdsRef.current,
-      savedAt: previous.savedAt,
-    })
+      // Keep the server freshness timestamp; only the return bookmark gets a new retention window.
+      savedAt: previous?.savedAt ?? 0,
+    }, Date.now(), POST_RETURN_VISIT_MAX_AGE_MS)
+  }
+
+  function openPost(postId: string) {
+    rememberFeedOnDeparture()
     router.push(postDetailHref(postId, discoveryReturnTo), { scroll: false })
   }
 
@@ -794,6 +800,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
           hasPrevious={fishPreviewIndex > 0}
           hasNext={fishPreviewIndex >= 0 && fishPreviewIndex < posts.length - 1}
           onClose={closeFishPreview}
+          onOpenFullPost={rememberFeedOnDeparture}
           onNavigate={(direction) => {
             const nextPost = posts[fishPreviewIndex + direction]
             if (nextPost) openFishPreview(nextPost.id)

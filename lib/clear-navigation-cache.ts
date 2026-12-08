@@ -1,4 +1,5 @@
 import { badgeContentMemory, badgePositionMemory } from './badge-center-memory'
+import { friendActivityReturnMemory } from './friend-activity-return'
 import { clearProfilePositions } from './profile-position'
 import { clearMemoirPosition } from './annual-memoir-position'
 import { clearLegacyForumSnapshots, forumNavigationMemory } from './forum-discovery-session'
@@ -14,6 +15,7 @@ export function clearNavigationCache() {
   badgePositionMemory.clear()
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('ecfc:navigation-cleared'))
   forumNavigationMemory.clear()
+  friendActivityReturnMemory.clear()
   notificationNavigationMemory.clear()
   notificationReadMemory.clear()
   clearLegacyForumSnapshots()

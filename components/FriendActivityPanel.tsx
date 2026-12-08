@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { usePathname, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { Pagination } from '@/components/ui/Pagination'
@@ -11,31 +12,8 @@ import { normalizeStoredInternalPath } from '@/lib/url-safety'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { getFriendDisplayName, normalizeFriendRemark } from '@/lib/friend-display-name'
 
-type ActivityType = '' | 'CHECKIN' | 'POST' | 'BADGE'
-type TimeFilter = 'today' | 'yesterday' | '7days' | 'custom'
-type FriendActivity = {
-  id: string
-  mood: string | null
-  moodType?: string | null
-  moodEmoji?: string | null
-  moodText?: string | null
-  content: string | null
-  type: 'CHECKIN' | 'POST' | 'BADGE'
-  targetUrl: string | null
-  createdAt: string
-  actor: {
-    id: string
-    uid: number
-    nickname: string
-    displayName?: string | null
-    friendRemark?: string | null
-    equippedBadges?: import('@/lib/badge-types').EquippedBadgeView[]
-    equippedBadge?: import('@/lib/badge-types').EquippedBadgeView | null
-    avatarUrl: string | null
-    profile: { displayName: string | null; avatarUrl: string | null } | null
-  }
-}
-type Pagination = { page: number; limit: number; total: number; totalPages: number; hasPrevious: boolean; hasNext: boolean }
+import { defaultFriendActivityFilters, friendActivityPostHref, friendActivityReturnMemory, readFriendActivityFilters, type ActivityType, type FriendActivity, type FriendActivityFilters, type FriendActivityPagination, type TimeFilter } from '@/lib/friend-activity-return'
+import { getPostReturnVisit } from '@/lib/post-return-visit'
 
 const inputClass = 'rounded-xl border border-sky-100 bg-white px-3 py-2.5 text-sm font-black text-brand-950 outline-none focus:border-brand-400'
 
@@ -66,19 +44,38 @@ function dateRange(filter: TimeFilter, customStart: string, customEnd: string) {
   return { startDate: customStart, endDate: customEnd }
 }
 
-export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: boolean }>) {
+export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{ compact?: boolean; viewerScope: string }>) {
+  const pathname = usePathname()
+  const search = useSearchParams()
+  const query = search.toString()
+  const source = pathname + (query ? '?' + query : '')
+  const [filters, setFilters] = useState<FriendActivityFilters>(() => compact ? defaultFriendActivityFilters : readFriendActivityFilters(search))
+  const { timeFilter, activityType, customStart, customEnd, page } = filters
+  const requestKey = JSON.stringify(filters)
+  const restoredKey = useRef<string | null>(null)
   const [activities, setActivities] = useState<FriendActivity[]>([])
-  const [timeFilter, setTimeFilter] = useState<TimeFilter>('7days')
-  const [activityType, setActivityType] = useState<ActivityType>('')
-  const [customStart, setCustomStart] = useState('')
-  const [customEnd, setCustomEnd] = useState('')
-  const [page, setPage] = useState(1)
   const limit = compact ? 10 : 20
-  const [pagination, setPagination] = useState<Pagination>({ page: 1, limit, total: 0, totalPages: 1, hasPrevious: false, hasNext: false })
+  const [pagination, setPagination] = useState<FriendActivityPagination>({ page: 1, limit, total: 0, totalPages: 1, hasPrevious: false, hasNext: false })
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState('')
 
+  useLayoutEffect(() => {
+    friendActivityReturnMemory.open(viewerScope)
+    const visit = getPostReturnVisit()
+    const saved = visit ? friendActivityReturnMemory.get(viewerScope, visit.source) : undefined
+    if (!saved) return
+    restoredKey.current = JSON.stringify(saved.filters)
+    setFilters(saved.filters)
+    setActivities(saved.activities)
+    setPagination(saved.pagination)
+    setLoading(false)
+  }, [source, viewerScope])
+
   useEffect(() => {
+    if (restoredKey.current) {
+      if (restoredKey.current === requestKey) restoredKey.current = null
+      return
+    }
     const controller = new AbortController()
     const range = dateRange(timeFilter, customStart, customEnd)
     const params = new URLSearchParams({ page: compact ? '1' : String(page), limit: String(limit) })
@@ -95,18 +92,19 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
         return data
       })
       .then((data) => {
+        if (controller.signal.aborted) return
         setActivities(Array.isArray(data.activities) ? data.activities : [])
         setPagination(data.pagination || { page, limit, total: 0, totalPages: 1, hasPrevious: false, hasNext: false })
       })
       .catch((error) => {
-        if (error instanceof DOMException && error.name === 'AbortError') return
+        if (controller.signal.aborted) return
         setFailed(error instanceof Error ? error.message : '好友动态加载失败')
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [activityType, compact, customEnd, customStart, limit, page, timeFilter])
+  }, [activityType, compact, customEnd, customStart, limit, page, requestKey, timeFilter, viewerScope])
 
   useEffect(() => {
     const updateRemark = (event: Event) => {
@@ -129,8 +127,7 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
   }, [])
 
   function changeTime(value: TimeFilter) {
-    setTimeFilter(value)
-    setPage(1)
+    setFilters(current => ({ ...current, timeFilter: value, page: 1 }))
   }
 
   return (
@@ -152,7 +149,7 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
           </select>
         </label>
         <label className="text-xs font-black text-slate-600">类型筛选
-          <select value={activityType} onChange={(event) => { setActivityType(event.target.value as ActivityType); setPage(1) }} className={`${inputClass} mt-1 w-full`}>
+          <select value={activityType} onChange={(event) => { setFilters(current => ({ ...current, activityType: event.target.value as ActivityType, page: 1 })) }} className={`${inputClass} mt-1 w-full`}>
             <option value="">全部</option>
             <option value="CHECKIN">今日挂号</option>
             <option value="POST">最近发帖</option>
@@ -160,8 +157,8 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
           </select>
         </label>
         {timeFilter === 'custom' ? <>
-          <label className="text-xs font-black text-slate-600">开始日期<input type="date" value={customStart} onChange={(event) => { setCustomStart(event.target.value); setPage(1) }} className={`${inputClass} mt-1 w-full`} /></label>
-          <label className="text-xs font-black text-slate-600">结束日期<input type="date" value={customEnd} onChange={(event) => { setCustomEnd(event.target.value); setPage(1) }} className={`${inputClass} mt-1 w-full`} /></label>
+          <label className="text-xs font-black text-slate-600">开始日期<input type="date" value={customStart} onChange={(event) => { setFilters(current => ({ ...current, customStart: event.target.value, page: 1 })) }} className={`${inputClass} mt-1 w-full`} /></label>
+          <label className="text-xs font-black text-slate-600">结束日期<input type="date" value={customEnd} onChange={(event) => { setFilters(current => ({ ...current, customEnd: event.target.value, page: 1 })) }} className={`${inputClass} mt-1 w-full`} /></label>
         </> : null}
       </div> : null}
 
@@ -175,6 +172,9 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
           const avatar = profileImageUrl(item.actor.profile?.avatarUrl || item.actor.avatarUrl)
           const typeLabel = item.type === 'CHECKIN' ? '今日挂号' : item.type === 'BADGE' ? '获得勋章' : '最近发帖'
           const targetUrl = normalizeStoredInternalPath(item.targetUrl)
+          const href = item.type === 'POST' && targetUrl
+            ? friendActivityPostHref(targetUrl, source, compact ? undefined : filters)
+            : targetUrl
           return (
             <article key={item.id} className="border border-sky-100 bg-sky-50/60 p-4">
               <div className="flex gap-3">
@@ -189,7 +189,13 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
                   </div>
                   {item.content ? <p className="mt-2 line-clamp-3 text-sm font-bold leading-6 text-slate-600">{item.content}</p> : null}
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    {targetUrl ? <Link href={targetUrl} className="text-xs font-black text-brand-700">查看原动态</Link> : <span />}
+                    {href ? <Link href={href} className="text-xs font-black text-brand-700"
+                      onClick={event => {
+                        if (item.type !== 'POST' || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                        const sourceKey = window.location.pathname + window.location.search
+                        friendActivityReturnMemory.put(viewerScope, friendActivityReturnMemory.generationFor(viewerScope), sourceKey,
+                          { activities, pagination, filters })
+                      }}>查看原动态</Link> : <span />}
                     <time className="text-xs font-bold text-slate-400">{new Date(item.createdAt).toLocaleString('zh-CN')}</time>
                   </div>
                 </div>
@@ -204,7 +210,7 @@ export function FriendActivityPanel({ compact = false }: Readonly<{ compact?: bo
         <Pagination
           currentPage={pagination.page}
           totalPages={pagination.totalPages}
-          onPageChange={setPage}
+          onPageChange={nextPage => setFilters(current => ({ ...current, page: nextPage }))}
           disabled={loading}
           ariaLabel="好友动态分页"
           className="friend-activity-pagination"

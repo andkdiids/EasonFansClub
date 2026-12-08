@@ -3,7 +3,7 @@
 export function createNavigationMemory<T>({ ttlMs, maxEntries, maxBytes }: {
   ttlMs: number; maxEntries: number; maxBytes: number
 }) {
-  const entries = new Map<string, { value: T; savedAt: number; bytes: number }>()
+  const entries = new Map<string, { value: T; savedAt: number; expiresAt: number; bytes: number }>()
   let scope: string | null = null
   let generation = 0
   let totalBytes = 0
@@ -30,18 +30,18 @@ export function createNavigationMemory<T>({ ttlMs, maxEntries, maxBytes }: {
       if (scope !== viewer) return
       const entry = entries.get(key)
       if (!entry) return
-      if (entry.savedAt > now || now - entry.savedAt > ttlMs) { remove(key); return }
+      if (entry.savedAt > now || now > entry.expiresAt) { remove(key); return }
       entries.delete(key)
       entries.set(key, entry)
       return entry.value
     },
-    put(viewer: string, expected: number, key: string, value: T, savedAt = Date.now()) {
+    put(viewer: string, expected: number, key: string, value: T, savedAt = Date.now(), entryTtlMs = ttlMs) {
       if (scope !== viewer || generation !== expected || key.length > 2048) return
       let bytes: number
       try { bytes = new TextEncoder().encode(JSON.stringify(value)).byteLength } catch { return }
       remove(key)
       if (bytes > maxBytes) return
-      entries.set(key, { value, savedAt, bytes })
+      entries.set(key, { value, savedAt, expiresAt: savedAt + entryTtlMs, bytes })
       totalBytes += bytes
       for (const key of entries.keys()) {
         if (entries.size <= maxEntries && totalBytes <= maxBytes) break

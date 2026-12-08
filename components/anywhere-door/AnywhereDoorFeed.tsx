@@ -2,14 +2,14 @@
 
 import { useLayoutEffect, useState } from 'react'
 import { createNavigationMemory } from '@/lib/navigation-memory'
-import { getPostReturnVisit } from '@/lib/post-return-visit'
+import { getPostReturnVisit, POST_RETURN_VISIT_MAX_AGE_MS } from '@/lib/post-return-visit'
 import { AnywhereDoorPostCard } from '@/components/anywhere-door/AnywhereDoorPostCard'
 import type { SocialPostView } from '@/lib/social-posts'
 
 type Feed = { items: SocialPostView[]; nextCursor: string | null }
 
 type CachedFeed = Feed & { initialIds: string[] }
-const returnFeeds = createNavigationMemory<CachedFeed>({ ttlMs: 120_000, maxEntries: 2, maxBytes: 550_000 })
+const returnFeeds = createNavigationMemory<CachedFeed>({ ttlMs: POST_RETURN_VISIT_MAX_AGE_MS, maxEntries: 2, maxBytes: 550_000 })
 
 export function AnywhereDoorFeed({ initial, viewerScope, surface }: Readonly<{ initial: Feed; viewerScope: string; surface: 'desktop' | 'mobile' }>) {
   const [items, setItems] = useState(initial.items)

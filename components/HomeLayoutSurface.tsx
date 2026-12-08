@@ -4,7 +4,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
 import { createNavigationMemory } from '@/lib/navigation-memory'
-import { getPostReturnVisit } from '@/lib/post-return-visit'
+import { getPostReturnVisit, POST_RETURN_VISIT_MAX_AGE_MS } from '@/lib/post-return-visit'
 import { HomeHero } from '@/components/HomeHero'
 import { HomeUpdateModal } from '@/components/HomeUpdateModal'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -194,7 +194,7 @@ function HomeDailyMusicPreview({ music }: { music: DailyMusic }) {
   )
 }
 
-const homeReturnMemory = createNavigationMemory<Payload>({ ttlMs: 120_000, maxEntries: 1, maxBytes: 300_000 })
+const homeReturnMemory = createNavigationMemory<Payload>({ ttlMs: POST_RETURN_VISIT_MAX_AGE_MS, maxEntries: 1, maxBytes: 300_000 })
 
 export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredConcert, viewerScope }: { siteConfig: SiteAppearanceConfig; slides: SiteHeroSlide[]; announcement: HomeUpdate | null; featuredConcert?: HomepageFeaturedConcert | null; viewerScope: string }) {
   const device = useDevice()

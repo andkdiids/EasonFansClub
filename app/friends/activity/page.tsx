@@ -17,7 +17,7 @@ export default async function FriendActivityPage() {
         <h1 className="mt-2 text-4xl font-black text-brand-950">全部好友动态</h1>
         <p className="mt-3 text-sm font-bold text-slate-500">按日期与类型筛选好友的挂号和发帖记录，互动请前往原内容页面。</p>
       </section>
-      <FriendActivityPanel />
+      <FriendActivityPanel viewerScope={user.id} />
     </main>
   )
 }
