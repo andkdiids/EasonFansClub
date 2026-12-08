@@ -1,5 +1,4 @@
 import { createNavigationMemory } from './navigation-memory'
-import { POST_RETURN_VISIT_MAX_AGE_MS } from './post-return-visit'
 import type { ForumDiscoveryPost, ForumDiscoveryResponse } from './forum-discovery'
 
 export type DiscoverySession = {
@@ -17,7 +16,7 @@ export type DiscoverySession = {
 }
 
 export const forumNavigationMemory = createNavigationMemory<DiscoverySession>({
-  ttlMs: POST_RETURN_VISIT_MAX_AGE_MS, maxEntries: 8, maxBytes: 1_000_000,
+  ttlMs: 120_000, maxEntries: 8, maxBytes: 1_000_000,
 })
 
 export function clearLegacyForumSnapshots(storage: SessionStorageLike | null = defaultSessionStorage()) {

@@ -36,3 +36,15 @@ test('navigation memory evicts least-recently used entries and refuses oversized
   memory.put('A', session, 'huge', 'x'.repeat(20), 1)
   assert.equal(memory.get('A', 'huge', 1), undefined)
 })
+
+test('return-only snapshot retains a separate expiry without extending the ordinary feed cache', () => {
+  const memory = createNavigationMemory<string>({ ttlMs: 120_000, maxEntries: 2, maxBytes: 100 })
+  const generation = memory.open('viewer:a')
+  memory.put('viewer:a', generation, '/forum', 'normal feed', 1000)
+  memory.put('viewer:a', generation, 'return:/forum', 'bookmarked feed', 1000, 600_000)
+  assert.equal(memory.get('viewer:a', '/forum', 121001), undefined)
+  assert.equal(memory.get('viewer:a', 'return:/forum', 121001), 'bookmarked feed')
+  memory.invalidate(key => key.endsWith('/forum'))
+  assert.equal(memory.get('viewer:a', 'return:/forum', 121001), undefined)
+  assert.equal(memory.get('viewer:b', 'return:/forum', 121001), undefined)
+})
