@@ -274,7 +274,9 @@ export function GrowthPanel({
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.message || '当前还不能领取这份奖励')
-      if (requestId === overviewSequence.current) applyOverview(data as GrowthOverview)
+      overviewSequence.current++
+      setLoading(false)
+      applyOverview(data as GrowthOverview)
     } catch (claimError) {
       setError(claimError instanceof Error ? claimError.message : '当前还不能领取这份奖励')
     } finally {
