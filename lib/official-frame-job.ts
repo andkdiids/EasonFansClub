@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { advanceQueuedOfficialFrameBackfill } from '@/lib/official-frame-backfill'
 import { claimOfficialAvatarFrame, OfficialFrameClaimError } from '@/lib/official-frame-claim'
 import { readOfficialFrameProgress } from '@/lib/official-frame-evidence'
 import { frameOfferIsClaimable, officialFrameOfferSchema } from '@/lib/official-frame-offer'
@@ -15,6 +16,7 @@ export const officialFrameDiagnosticsKey = (frameId: string) => prefix + 'diagno
 
 // Shared across Web workers, existing protected endpoint and scheduled-post fallback.
 export async function runOfficialAvatarFrameCompensation() {
+  try { await advanceQueuedOfficialFrameBackfill() } catch { console.error('[official-frame.admin-backfill.advance-failed]') }
   const now = new Date()
   const value = randomUUID()
   try {

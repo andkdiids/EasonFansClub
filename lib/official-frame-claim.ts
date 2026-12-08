@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { avatarFrameGrantKey, grantAvatarFrameWithDb } from '@/lib/avatar-frame-service'
 import { resolveAvatarFrameExpiry } from '@/lib/avatar-frame'
@@ -13,10 +13,11 @@ export class OfficialFrameClaimError extends Error {
   constructor(public readonly code: string, public readonly status = 409) { super(code) }
 }
 const scope = 'official-avatar-frame:v1'
+type FrameVersion = { officialOffer: Prisma.JsonValue | null; defaultValidityType: string; defaultValidityDays: number | null; defaultExpiresAt: Date | null }
 type Claim = { userId: string; frameId: string; trigger: 'manual' | 'automatic'; expectedPoints?: number }
 
 /** Shared by the authenticated claim endpoint and server-only automation. */
-export async function claimOfficialAvatarFrame(input: Claim, options: { db?: PrismaClient; clock?: () => Date } = {}) {
+export async function claimOfficialAvatarFrame(input: Claim, options: { db?: PrismaClient; clock?: () => Date; assertFrameVersion?: (frame: FrameVersion) => boolean } = {}) {
   const db = options.db ?? prisma
   const result = await withFrameTransactionRetry(() => db.$transaction(async tx => {
     // Lock the owner first, matching existing registration-fee operations.
@@ -43,6 +44,7 @@ export async function claimOfficialAvatarFrame(input: Claim, options: { db?: Pri
     if (!parsed.success || frame.status !== 'ACTIVE' || !frameOfferIsClaimable(parsed.data, now)) {
       throw new OfficialFrameClaimError('OFFER_UNAVAILABLE')
     }
+    if (options.assertFrameVersion && !options.assertFrameVersion(frame)) throw new OfficialFrameClaimError('OFFER_CHANGED')
     const offer = parsed.data
     if (input.trigger === 'automatic' ? offer.mode !== 'CONDITIONAL_AUTO' : !['FREE', 'CONDITIONAL_CLAIM', 'POINTS'].includes(offer.mode)) {
       throw new OfficialFrameClaimError('OFFER_MODE_MISMATCH')

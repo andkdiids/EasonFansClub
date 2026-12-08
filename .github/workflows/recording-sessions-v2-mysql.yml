@@ -49,6 +49,8 @@ on:
       - 'lib/relation-lock.ts'
       - 'lib/relation-reconciliation.ts'
       - 'tests/friend-relation-v3-reconciliation-mysql.test.ts'
+      - 'lib/official-frame-backfill.ts'
+      - 'tests/official-frame-auto-grant.mysql.integration.ts'
       - 'lib/badge-prescription-amount.ts'
       - 'tests/badge-prescription-amount-mysql.test.ts'
       - 'prisma/migrations/*_add_prescription_amount_badge_rule/**'
