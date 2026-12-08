@@ -53,7 +53,8 @@ test('发帖、评论自己帖子和评论别人帖子都不写经验值', () =>
   assert.match(commentRewardSection, /action: 'POST_COMMENT_RECEIVED'/)
   assert.match(commentRewardSection, /action: 'COMMENT_POST'/)
   assert.match(commentRewardSection, /requestedAmount: COMMUNITY_REWARD_POINTS\.postCommentReceived/)
-  assert.match(commentRewardSection, /requestedAmount: COMMUNITY_REWARD_POINTS\.commentPost/)
+  assert.match(commentRewardSection, /const daily = getForumDailyRewardPolicy\(dateKey\)/)
+  assert.match(commentRewardSection, /requestedAmount: daily\.commentReward/)
   assert.doesNotMatch(commentRewardSection, /awardExperience|experience\s*:/)
 })
 
