@@ -80,6 +80,7 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
       let calls = 0
       await context.route('**/api/forum/discover', async (request) => {
         calls++
+        if (calls > 2) await new Promise(resolve => setTimeout(resolve, 950))
         const second = Boolean(request.request().postDataJSON().cursor)
         const payload: ForumDiscoveryResponse = {
           mode: 'latest', posts: posts.slice(second ? 16 : 0, second ? 32 : 16), boards: [],
@@ -106,7 +107,14 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
       const firstOrder = await page.locator('article h2').allTextContents()
       assert.equal(firstOrder.length, 32)
       assert.equal(calls, 2)
+      // Simulate a slow desktop browsing session and a long read without
+      // changing timers, browser history or the real feed/detail components.
+      const advanceReadClock = () => page.evaluate(() => {
+        const oldNow = Date.now
+        Date.now = () => oldNow() + 3 * 60_000
+      })
       for (const viaHeader of [true, false, null]) {
+        if (viaHeader === true) await advanceReadClock()
         if (viaHeader !== null) await page.evaluate(`(() => {
           const root = document.documentElement
           delete root.dataset.firstReturnScroll
@@ -122,20 +130,36 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
         await link.click({ position: { x: 20, y: 20 } })
         const start = Number(await page.locator('html').getAttribute('data-test-anchor-top'))
         await page.locator('[data-detail]').waitFor()
-        if (viaHeader === true) await page.getByRole('button', { name: '返回上一页' }).click()
+        if (viaHeader === true) {
+          await advanceReadClock()
+          await page.getByRole('button', { name: '返回上一页' }).click()
+        }
         else if (viaHeader === false) await page.goBack()
-        else await page.getByRole('button', { name: '主动打开广场' }).click()
+        else {
+          await page.getByRole('button', { name: '主动打开广场' }).click()
+          await page.getByRole('heading', { name: 'Anchor row 0', exact: true }).waitFor()
+          assert.ok(await page.evaluate(() => window.scrollY < 5), 'explicit feed nav still starts at the top')
+          continue
+        }
         await anchor.waitFor()
         await page.waitForFunction(() => location.pathname === '/forum' && location.search === '?sort=latest')
         if (viaHeader !== null) await anchor.evaluate((element) => {
           return new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { element.getBoundingClientRect(); resolve() })))
         })
         const top = await anchor.evaluate((element) => element.getBoundingClientRect().top)
-        if (viaHeader === null) assert.ok(await page.evaluate(() => window.scrollY < 5), 'explicit home/feed nav does not restore the old article')
-        else assert.ok(Math.abs(top - start) <= 2, 'returned article remains at the same viewport offset: ' + JSON.stringify({ engine: engine.name(), viaHeader, start, top }))
+        assert.ok(Math.abs(top - start) <= 2, 'returned article remains at the same viewport offset: ' + JSON.stringify({ engine: engine.name(), viaHeader, start, top }))
         if (viaHeader !== null) {
           await page.waitForFunction(() => document.documentElement.dataset.firstReturnScroll !== undefined)
           assert.ok(Number(await page.locator('html').getAttribute('data-first-return-scroll')) > 300, 'first visible return frame does not show the top of the feed')
+        }
+        if (viaHeader === false) {
+          await page.goForward()
+          await page.locator('[data-detail]').waitFor()
+          await page.goBack()
+          await anchor.waitFor()
+          await anchor.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+          assert.ok(Math.abs(await anchor.evaluate(element => element.getBoundingClientRect().top) - start) <= 2,
+            'native forward and second Back keep the original anchor')
         }
         assert.deepEqual(await page.locator('article h2').allTextContents(), firstOrder)
         assert.equal(calls, 2)

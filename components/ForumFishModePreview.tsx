@@ -138,7 +138,7 @@ function FishModeReplyLikeButton({ reply }: Readonly<{ reply: FishDetailReply }>
   )
 }
 
-export function ForumFishModePreview({ post, minimal = false, returnTo = null, focusComments = false, hasPrevious, hasNext, onClose, onNavigate }: Readonly<{
+export function ForumFishModePreview({ post, minimal = false, returnTo = null, focusComments = false, hasPrevious, hasNext, onClose, onNavigate, onOpenFullPost }: Readonly<{
   post: ForumDiscoveryPost
   minimal?: boolean
   returnTo?: string | null
@@ -146,6 +146,7 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
   hasPrevious: boolean
   hasNext: boolean
   onClose: () => void
+  onOpenFullPost?: () => void
   onNavigate: (direction: -1 | 1) => void
 }>) {
   const [detail, setDetail] = useState<FishDetailResponse['post'] | null>(null)
@@ -413,7 +414,7 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
             <button type="button" className="fish-mode-preview-action-button" onClick={() => { setActiveReplyId(null); setMainComposerOpen(true) }}>说点什么</button>
             <span className="fish-mode-preview-action-count">浏览 {detail?.viewCount ?? post.viewCount}</span>
           </div>
-          <div className="fish-mode-full-post-row"><Link href={postDetailHref(post.id, returnTo)} className="fish-mode-full-post-link">查看完整帖子</Link></div>
+          <div className="fish-mode-full-post-row"><Link href={postDetailHref(post.id, returnTo)} className="fish-mode-full-post-link" onClick={(event) => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) onOpenFullPost?.() }}>查看完整帖子</Link></div>
           {mainComposerOpen ? (
             <FishModeCommentComposer
               postId={post.id}

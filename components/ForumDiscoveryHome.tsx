@@ -660,9 +660,9 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     }
   }
 
-  function openPost(postId: string) {
+  function rememberFeedOnDeparture() {
     const previous = forumNavigationMemory.get(viewerScope, sessionKey)
-    if (previous) persistSession({
+    forumNavigationMemory.put(viewerScope, memoryGeneration.current, sessionKey, {
       posts,
       boards,
       trendingTopics,
@@ -673,8 +673,13 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       seenPostIds: [...seenPostIdsRef.current],
       seenAuthorIds: [...seenAuthorIdsRef.current],
       recentRecommendedPostIds: recentRecommendedPostIdsRef.current,
-      savedAt: previous.savedAt,
+      // Keep the server freshness timestamp; only the return bookmark gets a new retention window.
+      savedAt: previous?.savedAt ?? 0,
     })
+  }
+
+  function openPost(postId: string) {
+    rememberFeedOnDeparture()
     router.push(postDetailHref(postId, discoveryReturnTo), { scroll: false })
   }
 
@@ -794,6 +799,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
           hasPrevious={fishPreviewIndex > 0}
           hasNext={fishPreviewIndex >= 0 && fishPreviewIndex < posts.length - 1}
           onClose={closeFishPreview}
+          onOpenFullPost={rememberFeedOnDeparture}
           onNavigate={(direction) => {
             const nextPost = posts[fishPreviewIndex + direction]
             if (nextPost) openFishPreview(nextPost.id)

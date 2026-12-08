@@ -3,7 +3,7 @@ type Visit = { source: string; detail: string; anchor: string; top: number; y: n
 const sourceKey = '__ecfcPostSource'
 const entryKey = '__ecfcPostDetailVisit'
 const visits = new Map<number, Visit>()
-const lifetime = 10 * 60_000
+export const POST_RETURN_VISIT_MAX_AGE_MS = 10 * 60_000
 const pendingAttribute = 'data-post-return-pending'
 let serial = 0
 let departure: number | null = null
@@ -17,7 +17,7 @@ const detailPath = (path: string) => /^\/(?:posts\/(?!new(?:\/|$))|anywhere-door
 
 function read(id: unknown) {
   const visit = typeof id === 'number' ? visits.get(id) : undefined
-  if (!visit || Date.now() - visit.at > lifetime) return null
+  if (!visit || Date.now() - visit.at > POST_RETURN_VISIT_MAX_AGE_MS) return null
   return visit
 }
 
