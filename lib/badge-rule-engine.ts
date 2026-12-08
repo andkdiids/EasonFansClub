@@ -212,6 +212,7 @@ function grantKeyForRule(
   // source key for the rule so a later configured date or a retried event
   // cannot create a second ownership/source/notification.
   if (rule.ruleType === 'CHECKIN_ON_DATE') return `checkin-on-date:${rule.id}`
+  if (rule.ruleType === 'PRESCRIPTION_AMOUNT_DRAW_COUNT') return `prescription-amount:${rule.id}`
   return grantKeyPrefix ? `${grantKeyPrefix}:rule:${rule.id}` : undefined
 }
 
@@ -1284,7 +1285,9 @@ export async function backfillBadgeRule({ badgeId, cursor, batchSize = 200, now 
         badgeId,
         sourceType: 'AUTO_RULE',
         sourceId: badge.BadgeRule.id,
-        grantKey: backfillGrantKey({ badgeId, ruleId: badge.BadgeRule.id, userId: user.id, mode, historicalWindow }),
+        grantKey: type === 'PRESCRIPTION_AMOUNT_DRAW_COUNT'
+          ? grantKeyForRule({ ...badge.BadgeRule, ruleType: type }, now)
+          : backfillGrantKey({ badgeId, ruleId: badge.BadgeRule.id, userId: user.id, mode, historicalWindow }),
         grantReason: mode === 'HISTORICAL_WINDOW'
           ? `限定期历史资格补发：${historicalWindow!.from.toISOString()} 至 ${historicalWindow!.until.toISOString()}；${ruleDescription({ ruleType: type, threshold: badge.BadgeRule.threshold, configJson: badge.BadgeRule.configJson })}`
           : `自动达成：${ruleDescription({ ruleType: type, threshold: badge.BadgeRule.threshold, configJson: badge.BadgeRule.configJson })}`,

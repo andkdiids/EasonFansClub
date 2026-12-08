@@ -1,3 +1,4 @@
+import { prescriptionAmountMetricKey } from '@/lib/badge-prescription-amount'
 import { emitRealtime } from '@/lib/realtime'
 import { formatUid } from '@/lib/uid'
 import { getUserBadgeMetric } from '@/lib/badge-metrics'
@@ -142,13 +143,14 @@ async function createBadgeGrantNotification(userId: string, grants: readonly Gra
     const next = await prisma.badge.findFirst({
       where: { tierGroupCode: group, tierLevel: { gt: current }, isEnabled: true, isActive: true },
       orderBy: [{ tierLevel: 'asc' }, { id: 'asc' }],
-      select: { name: true, tierLevel: true, BadgeRule: { select: { ruleType: true, threshold: true, isEnabled: true } } },
+      select: { name: true, tierLevel: true, BadgeRule: { select: { ruleType: true, threshold: true, isEnabled: true, configJson: true } } },
     })
     if (!next) tierLines.push('已完成该成长系列最高等级')
     else if (next.BadgeRule?.isEnabled && next.BadgeRule.threshold !== null && next.BadgeRule.ruleType !== 'BADGE_SERIES_COMPLETE') {
       const metricType = next.BadgeRule.ruleType
-      if (!metricCache.has(metricType)) metricCache.set(metricType, await getUserBadgeMetric(userId, metricType as never))
-      const metric = metricCache.get(metricType) || 0
+      const metricKey = metricType === 'PRESCRIPTION_AMOUNT_DRAW_COUNT' ? prescriptionAmountMetricKey(next.BadgeRule.configJson) : metricType
+      if (!metricCache.has(metricKey)) metricCache.set(metricKey, await getUserBadgeMetric(userId, metricType, next.BadgeRule.configJson))
+      const metric = metricCache.get(metricKey) || 0
       tierLines.push(`下一等级：${shortBadgeName(next.name)} · 当前进度 ${metric} / ${next.BadgeRule.threshold}`)
     } else tierLines.push(`下一等级：${shortBadgeName(next.name)}`)
   }

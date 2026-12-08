@@ -442,7 +442,7 @@ export const BADGE_RULE_REGISTRY = {
     dataDescription: '仅统计已记入挂号费流水、单次金额完全匹配的每日处方',
     metricLoader: 'PRESCRIPTION_AMOUNT_DRAW_COUNT',
     supportedOperators: ADMIN_BADGE_RULE_OPERATORS,
-    events: ['DAILY_PRESCRIPTION_CLAIMED'],
+    events: ['DAILY_PRESCRIPTION_CLAIMED', 'USER_LOGIN'],
     threshold: BADGE_RULE_THRESHOLD_LIMITS,
     defaultThreshold: 27,
     supportsHistoricalBackfill: true,
