@@ -1597,3 +1597,12 @@ test('Beta40 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /LIVE_BETA40_DOWNLOAD=VERIFIED/)
   assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|52\|53\)/)
 })
+test('Windows publisher bounds registry concurrency without changing integrity or credentials', () => {
+  const workflow = read('.github/workflows/publish-android-rc11.yml')
+  const install = workflow.match(/name: Install locked publisher dependencies in a job-owned cache\n\s+run: ([^\n]+)/)?.[1]
+  assert.ok(install)
+  assert.match(install, /--prod --frozen-lockfile --ignore-scripts/)
+  assert.match(install, /--store-dir "\$env:RUNNER_TEMP\/internal-beta-pnpm-store-\$env:GITHUB_RUN_ID-\$env:GITHUB_RUN_ATTEMPT"/)
+  assert.match(install, /--network-concurrency=4 --fetch-timeout=180000 --fetch-retries=3/)
+  assert.doesNotMatch(install, /strict-ssl=false|--no-frozen-lockfile|--force|--ignore-integrity/)
+})
