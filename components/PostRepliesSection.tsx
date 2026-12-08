@@ -228,6 +228,7 @@ export function PostRepliesSection({
   const [replyCount, setReplyCount] = useState(() => Math.max(initialReplyCount, 0))
   const [replyTo, setReplyTo] = useState<{ id: string; name: string } | null>(null)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
+  const [draftsLoadedFor, setDraftsLoadedFor] = useState<string | null>(null)
   const [mobileReplySheetOpen, setMobileReplySheetOpen] = useState(false)
   const [pinningReplyId, setPinningReplyId] = useState<string | null>(null)
   const [reviewingSubmissionId, setReviewingSubmissionId] = useState<string | null>(null)
@@ -391,6 +392,7 @@ export function PostRepliesSection({
   )
   useEffect(() => {
     setReplyDrafts(readPostReplyDrafts(postId))
+    setDraftsLoadedFor(postId)
   }, [postId])
   useEffect(() => {
     const postPath = `/posts/${postId}`
@@ -873,6 +875,7 @@ export function PostRepliesSection({
                   onReplyCancel={() => setReplyTo(null)}
                   onReplyCreated={addReply}
                   draftContent={replyDrafts[replyDraftKey(replyTo)] || ''}
+                  mentionDraftScope={currentUserId && draftsLoadedFor === postId ? { viewerId: currentUserId, key: replyDraftKey(replyTo) } : undefined}
                   onDraftChange={(content) => updateReplyDraft(replyDraftKey(replyTo), content)}
                   onDraftClear={() => clearReplyDraft(replyDraftKey(replyTo))}
                 />
@@ -982,6 +985,7 @@ export function PostRepliesSection({
               onReplyCancel={() => setReplyTo(null)}
               onReplyCreated={addReply}
               draftContent={replyDrafts[replyDraftKey(replyTo)] || ''}
+              mentionDraftScope={currentUserId && draftsLoadedFor === postId ? { viewerId: currentUserId, key: replyDraftKey(replyTo) } : undefined}
               onDraftChange={(content) => updateReplyDraft(replyDraftKey(replyTo), content)}
               onDraftClear={() => clearReplyDraft(replyDraftKey(replyTo))}
             />
@@ -1027,6 +1031,7 @@ export function PostRepliesSection({
                   onReplyCreated={addReply}
                   beforeSubmit={topicActivityId && topicEligibility?.commentLimit === 'SINGLE' ? beforeSingleCommentSubmit : undefined}
                   draftContent={replyDrafts[replyDraftKey(null)] || ''}
+                  mentionDraftScope={currentUserId && draftsLoadedFor === postId ? { viewerId: currentUserId, key: replyDraftKey(null) } : undefined}
                   onDraftChange={(content) => updateReplyDraft(replyDraftKey(null), content)}
                   onDraftClear={() => clearReplyDraft(replyDraftKey(null))}
                 />
@@ -1147,6 +1152,7 @@ export function PostRepliesSection({
         allowImageAttachments={!topicActivityId || topicAllowImageAttachments}
         isTopicRootComment={Boolean(topicActivityId) && !replyTo}
         draftContent={replyDrafts[replyDraftKey(replyTo)] || ''}
+        mentionDraftScope={currentUserId && draftsLoadedFor === postId ? { viewerId: currentUserId, key: replyDraftKey(replyTo) } : undefined}
         onDraftChange={(content) => updateReplyDraft(replyDraftKey(replyTo), content)}
         onDraftClear={() => clearReplyDraft(replyDraftKey(replyTo))}
       />

@@ -11,6 +11,7 @@ export function PostReplyBottomSheet({
   onClose,
   onReplyCreated,
   draftContent,
+  mentionDraftScope,
   onDraftChange,
   onDraftClear,
   beforeSubmit,
@@ -25,6 +26,7 @@ export function PostReplyBottomSheet({
   onClose: () => void
   onReplyCreated: (reply: unknown) => void
   draftContent: string
+  mentionDraftScope?: { viewerId: string; key: string }
   onDraftChange: (content: string) => void
   onDraftClear: () => void
   beforeSubmit?: () => boolean | Promise<boolean>
@@ -49,11 +51,10 @@ export function PostReplyBottomSheet({
   const requestClose = useCallback(() => {
     if (confirmationOpenRef.current) return
     const shouldPopHistory = historyPushedRef.current
-    const historyState = window.history.state as { ecfcPostReplySheet?: boolean; friendMentionPicker?: boolean } | null
-    const historySteps = historyState?.friendMentionPicker ? 2 : 1
+    const historyState = window.history.state as { ecfcPostReplySheet?: boolean } | null
     historyPushedRef.current = false
     onClose()
-    if (shouldPopHistory && historyState?.ecfcPostReplySheet) window.history.go(-historySteps)
+    if (shouldPopHistory && historyState?.ecfcPostReplySheet) window.history.back()
   }, [onClose])
 
   useEffect(() => {
@@ -107,8 +108,6 @@ export function PostReplyBottomSheet({
     }
     const onPopState = () => {
       if (!historyPushedRef.current) return
-      // FriendMentionInput owns a nested history entry. Let its own listener
-      // close the suggestion list before the sheet handles the back action.
       if (window.history.state?.ecfcPostReplySheet) return
       if (confirmationOpenRef.current) {
         // Android/browser Back dismisses the top confirmation, not its
@@ -189,6 +188,7 @@ export function PostReplyBottomSheet({
           onReplyCancel={requestClose}
           onReplyCreated={onReplyCreated}
           draftContent={draftContent}
+          mentionDraftScope={mentionDraftScope}
           onDraftChange={onDraftChange}
           onDraftClear={onDraftClear}
           beforeSubmit={beforeSubmit}
