@@ -192,8 +192,9 @@ test('Post Like 的 POST/DELETE 支持 Bearer，同时保留 Cookie 与匿名保
   assert.equal(unrelatedResponse.status, 401, 'Bearer is not opened for unrelated protected DELETE routes')
 
   const route = readFileSync('app/api/posts/[postId]/like/route.ts', 'utf8')
-  assert.match(route, /export async function DELETE[\s\S]*?requireRequestUser\(request\)/)
-  assert.match(route, /where: \{ postId, userId: user\.id \}/)
+  assert.match(route, /async function updateLike[\s\S]*?requireRequestUser\(request\)/)
+  assert.match(route, /export async function DELETE[\s\S]*?updateLike\(request, context, false\)/)
+  assert.match(readFileSync('lib/forum-post-like.ts', 'utf8'), /where: \{ postId, userId \}/)
 })
 
 test('Ecenter 偏好 GET/PATCH 支持 Bearer 与 Web Cookie，匿名及其他受保护路由仍拒绝', async () => {

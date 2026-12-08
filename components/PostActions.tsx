@@ -7,6 +7,7 @@ import { PostFeatureConfirmDialog } from '@/components/PostFeatureConfirmDialog'
 import { redirectToLoginAfterConfirmedSessionInvalid } from '@/lib/client-auth'
 import { notifyForumDiscoveryFeedChanged, notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
 import { postEditHref } from '@/lib/post-navigation'
+import { createLikeIntentQueue } from '@/lib/post-like-intent'
 import { markPostDeleted, removePostFromProfileWorksCaches, updatePostInProfileWorksCaches } from '@/lib/profile-works-cache'
 
 export type PostInteractionLiker = {
@@ -58,53 +59,55 @@ export function LikeButton({
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  const initialState = useRef({ liked: initialLiked, count: Math.max(initialCount, 0) })
+  initialState.current = { liked: initialLiked, count: Math.max(initialCount, 0) }
+  const settings = useRef({ refreshOnSuccess, currentUserLiker })
+  settings.current = { refreshOnSuccess, currentUserLiker }
+  const queue = useRef<ReturnType<typeof createLikeIntentQueue> | null>(null)
   useEffect(() => {
-    const syncInteraction = (event: Event) => {
+    const controller = createLikeIntentQueue({
+      initial: initialState.current,
+      render: (value, pending, message) => {
+        if (queue.current !== controller) return
+        setLiked(value.liked)
+        setCount(value.count)
+        setIsSubmitting(pending)
+        setError(message ?? '')
+      },
+      submit: async (desired) => {
+        const url = '/api/posts/' + encodeURIComponent(postId) + '/like'
+        const response = await fetch(url, { method: desired ? 'POST' : 'DELETE', cache: 'no-store' })
+        const data = await response.json().catch(() => ({}))
+        if (response.status === 401) await redirectToLoginAfterConfirmedSessionInvalid(response, url)
+        if (!response.ok) throw new Error(response.status === 401 ? '登录状态暂时无法确认，请稍后重试' : data.message || '操作失败，请稍后重试')
+        if (desired) window.dispatchEvent(new Event('growth:forum-like'))
+        return { liked: Boolean(data.isLiked), count: Math.max(Number(data.likeCount || 0), 0) }
+      },
+      settled: value => {
+        emitPostInteraction({ postId, isLiked: value.liked, likeCount: value.count, liker: settings.current.currentUserLiker })
+        if (queue.current === controller && settings.current.refreshOnSuccess) router.refresh()
+      },
+    })
+    queue.current = controller
+    controller.sync(initialState.current)
+    const sync = (event: Event) => {
       const detail = (event as CustomEvent<PostInteractionDetail>).detail
-      if (detail?.postId !== postId || typeof detail.isLiked !== 'boolean') return
-      setLiked(detail.isLiked)
-      if (typeof detail.likeCount === 'number') setCount(Math.max(detail.likeCount, 0))
+      if (detail?.postId === postId && typeof detail.isLiked === 'boolean' && typeof detail.likeCount === 'number')
+        controller.sync({ liked: detail.isLiked, count: detail.likeCount })
     }
-    window.addEventListener('ecfc:post-interaction', syncInteraction)
-    return () => window.removeEventListener('ecfc:post-interaction', syncInteraction)
-  }, [postId])
-
-  async function toggleLike() {
-    if (isSubmitting) return
-    const previousLiked = liked
-    const previousCount = count
-    const optimisticLiked = !liked
-    setError('')
-    setIsSubmitting(true)
-    setLiked(optimisticLiked)
-    setCount(Math.max(0, previousCount + (optimisticLiked ? 1 : -1)))
-    try {
-      const response = await fetch(`/api/posts/${postId}/like`, {
-        method: previousLiked ? 'DELETE' : 'POST',
-        cache: 'no-store',
-      })
-      const data = await response.json().catch(() => ({}))
-      if (response.status === 401 && await redirectToLoginAfterConfirmedSessionInvalid(response, `/api/posts/${postId}/like`)) return
-      if (!response.ok) throw new Error(response.status === 401 ? '登录状态暂时无法确认，请稍后重试' : data.message || '操作失败，请稍后重试')
-      setLiked(Boolean(data.isLiked))
-      setCount(Math.max(Number(data.likeCount || 0), 0))
-      emitPostInteraction({ postId, isLiked: Boolean(data.isLiked), likeCount: Number(data.likeCount || 0), liker: currentUserLiker })
-      if (refreshOnSuccess) router.refresh()
-    } catch (reason) {
-      setLiked(previousLiked)
-      setCount(previousCount)
-      setError(reason instanceof Error ? reason.message : '点赞失败，请稍后重试')
-    } finally {
-      setIsSubmitting(false)
+    window.addEventListener('ecfc:post-interaction', sync)
+    return () => {
+      window.removeEventListener('ecfc:post-interaction', sync)
+      if (queue.current === controller) queue.current = null
     }
-  }
+  }, [postId, router]) // Keep the per-post intent queue stable while a parent fetch refreshes.
 
   return (
     <div>
       <button
         type="button"
-        onClick={(event) => { event.preventDefault(); event.stopPropagation(); void toggleLike() }}
-        disabled={isSubmitting}
+        onClick={(event) => { event.preventDefault(); event.stopPropagation(); void queue.current?.toggle() }}
+        aria-busy={isSubmitting}
         aria-pressed={liked}
         data-liked={liked}
         className={className || `interaction-button rounded-full px-4 py-2 font-black transition disabled:opacity-60 ${

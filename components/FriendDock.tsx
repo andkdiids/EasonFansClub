@@ -362,7 +362,7 @@ export function FriendDock({
     window.requestAnimationFrame(() => toggleRef.current?.focus())
   }, [clearFriendListReturnState, resetChat])
 
-  const openFriendList = useCallback(() => {
+  const openFriendList = useCallback((defaultView: GrowthDockView | null = 'today', tab: FriendDockTab = 'chat') => {
     recordFriendDockDiag('open')
     clearFriendListReturnState()
     conversationRequestRef.current += 1
@@ -379,8 +379,8 @@ export function FriendDock({
     setFriendGroupDialogError('')
     setDeleteFriendGroupTarget(null)
     setDeleteChatTarget(null)
-    setGrowthView(null)
-    setActiveTab('chat')
+    setGrowthView(defaultView)
+    setActiveTab(tab)
     setConversations([])
     setConversationsLoaded(false)
     setLoadingConversations(false)
@@ -1076,9 +1076,13 @@ export function FriendDock({
   useEffect(() => {
     const openDock = (event: Event) => {
       const detail = (event as CustomEvent<{ action?: string; friend?: FriendDockUser }>).detail
-      openFriendList()
-      if (detail?.action === 'growth-today') openGrowthView('today')
-      else if (detail?.action === 'chat' && detail.friend) void openChatRef.current(detail.friend)
+      if (detail?.action === 'chat' && detail.friend) {
+        openFriendList(null)
+        void openChatRef.current(detail.friend)
+      } else if (detail?.action === 'growth-new-life') openFriendList('new-life')
+      else if (detail?.action === 'contacts') openFriendList(null, 'contacts')
+      else if (!detail?.action || detail.action === 'chat-list') openFriendList(null)
+      else openFriendList('today')
     }
     const closeFromOtherOverlay = () => closeDock()
     const updateRemark = (event: Event) => {
@@ -1165,7 +1169,7 @@ export function FriendDock({
       window.removeEventListener('friend-dock:refresh', refresh)
       window.removeEventListener('realtime:event', refreshFromRealtime)
     }
-  }, [activeTab, currentUserId, open, chatFriend, friendListViewMode, invalidateAllGroupCaches, isSearchMode, loadConversations, loadFriends, openFriendList, openGrowthView, closeDock])
+  }, [activeTab, currentUserId, open, chatFriend, friendListViewMode, invalidateAllGroupCaches, isSearchMode, loadConversations, loadFriends, openFriendList, closeDock])
 
   useEffect(() => {
     if (!open || !isMobileDrawer) return
@@ -2492,7 +2496,7 @@ export function FriendDock({
         </button>
       ) : !open || !isMobileDrawer ? (
         <div className="friend-dock-actions">
-          <button ref={toggleRef} type="button" className="friend-dock-toggle" onClick={open ? closeDock : openFriendList} aria-label={open ? '关闭活跃症窗口' : '打开活跃症窗口'} aria-expanded={open}>
+          <button ref={toggleRef} type="button" className="friend-dock-toggle" onClick={open ? closeDock : () => openFriendList()} aria-label={open ? '关闭活跃症窗口' : '打开活跃症窗口'} aria-expanded={open}>
             活跃症{friendDockUnreadCount !== null && friendDockUnreadCount > 0 ? <b>{friendDockUnreadCount > 99 ? '99+' : friendDockUnreadCount}</b> : null}
           </button>
           <button type="button" className="friend-dock-collapse" onClick={() => { closeDock(); setCollapsed(true) }} aria-label="收起活跃症入口">›</button>

@@ -72,7 +72,7 @@ test('上线补偿只在 2026-09-07 这一周生效，且完整七项每日任�
 })
 
 test('奖励规则把本周奖励放在最顶部，并说明必须完成当天全部任务', () => {
-  const groups = getRewardRuleGroups()
+  const groups = getRewardRuleGroups('2026-12-09')
   assert.deepEqual(groups.map((group) => group.key), ['weekly', 'daily', 'passive'])
   assert.equal(groups[0]?.title, '本周奖励')
   assert.match(groups[0]?.description || '', /每天完成「今天只做一件事」中的全部任务/)
@@ -123,7 +123,7 @@ test('新成长入口不把“任务”作为前台产品文案', () => {
 })
 
 test('奖励规则由统一注册表完整生成，覆盖今天只做一件事、之外和周奖励', () => {
-  const groups = getRewardRuleGroups()
+  const groups = getRewardRuleGroups('2026-12-09')
   assert.deepEqual(groups.map((group) => group.key), ['weekly', 'daily', 'passive'])
   assert.deepEqual(groups.map((group) => group.items.length), [3, 7, 11])
   assert.equal(groups.find((group) => group.key === 'daily')?.title, '今天只做一件事')

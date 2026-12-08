@@ -4,7 +4,7 @@ import {
   TASK_SYSTEM_GRACE_WEEK_KEY,
   getActiveActionTasks,
   getCoreActiveTasks,
-  getTodayTasks,
+  getTodayTasksForDate,
   type GrowthTaskCode,
   type GrowthTaskDefinition,
 } from './registry'
@@ -122,7 +122,7 @@ export function resolveTodayTaskProgress(input: {
 }) {
   const completionRows = Array.from(input.completionRows)
   const businessFacts = input.businessFacts || {}
-  const todayTasks = getTodayTasks(input.taskDefinitions)
+  const todayTasks = getTodayTasksForDate(input.dateKey, input.taskDefinitions)
   const coreTasks = getCoreActiveTasks(todayTasks)
   const bonusTasks = getActiveActionTasks(todayTasks)
   const actionProgressByCode = new Map<string, GrowthActionProgressRow>()
@@ -187,11 +187,11 @@ export function getCompletedDailyTaskDayKeys(
   businessFacts: GrowthBusinessCompletionFacts = {},
   taskDefinitions?: readonly GrowthTaskDefinition[],
 ) {
-  const todayTasks = getTodayTasks(taskDefinitions)
   const weekDayKeys = dayKeysForGrowthWeek(weekKey)
   const completedDays = new Set<string>()
   const completionRows = Array.from(rows)
   for (const dateKey of weekDayKeys) {
+    const todayTasks = getTodayTasksForDate(dateKey, taskDefinitions)
     const counts = businessFacts.actionProgressCountsByDate?.get(dateKey) || new Map<string, number>()
     const completedCodes = completedTaskCodesForDate(dateKey, completionRows, businessFacts, todayTasks, counts)
     if (todayTasks.length > 0 && todayTasks.every((task) => completedCodes.has(task.code))) completedDays.add(dateKey)

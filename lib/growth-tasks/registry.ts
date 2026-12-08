@@ -1,3 +1,5 @@
+import { getShanghaiDateKey } from '@/lib/checkin'
+import { getForumDailyRewardPolicy } from '@/lib/forum-daily-reward-policy'
 import { COMMUNITY_REWARD_LIMITS, COMMUNITY_REWARD_POINTS } from '@/lib/community-rewards'
 import { MIN_DAILY_PRESCRIPTION_REWARD, MAX_DAILY_PRESCRIPTION_REWARD } from '@/lib/daily-prescription-reward'
 import { LONG_TERM_PATIENT_DAILY_BONUS, LONG_TERM_PATIENT_STREAK_DAYS } from '@/lib/registration-fee'
@@ -181,6 +183,22 @@ export function getTodayTasks(tasks: readonly GrowthTaskDefinition[] = GROWTH_TA
   return tasks.filter((task) => task.enabled !== false && task.kind === 'active' && task.frequency === 'daily')
 }
 
+
+export function growthTaskForDay(task: GrowthTaskDefinition, dateKey: string): GrowthTaskDefinition {
+  const policy = getForumDailyRewardPolicy(dateKey)
+  if (task.code === 'DAILY_COMMENT') return { ...task, reward: policy.commentReward, dailyCap: policy.commentCap,
+    completionThreshold: policy.commentCap, description: '完成 ' + policy.commentCap + ' 条符合现有规则的有效回复' }
+  if (task.code === 'POST_LIKE_ACTIVE') return { ...task, reward: policy.likeReward, dailyCap: policy.likeCap,
+    completionThreshold: policy.likeCap, description: '给 ' + policy.likeCap + ' 篇不同的有效帖子点赞' }
+  return task
+}
+
+export function getTodayTasksForDate(dateKey: string, tasks?: readonly GrowthTaskDefinition[]) {
+  const today = getTodayTasks(tasks)
+  // Explicit definitions are used by callers simulating their own task registry.
+  return tasks ? today : today.map(task => growthTaskForDay(task, dateKey))
+}
+
 const frequencyOrder: Record<GrowthFrequency, number> = { daily: 0, weekly: 1, once: 2 }
 
 /** Keep a task kind's configured relative order while grouping its cadence. */
@@ -239,8 +257,8 @@ function makeRewardRule(task: GrowthTaskDefinition, overrides: RewardRuleOverrid
   }
 }
 
-function getDailyRewardRules() {
-  return getCoreActiveTasks().map((task) => {
+function getDailyRewardRules(tasks: readonly GrowthTaskDefinition[]) {
+  return getCoreActiveTasks(tasks).map((task) => {
     if (task.code === 'DAILY_CHECKIN') {
       return makeRewardRule(task, {
         amount: null,
@@ -264,9 +282,9 @@ function getDailyRewardRules() {
       })
     }
     return makeRewardRule(task, {
-      amount: COMMUNITY_REWARD_POINTS.commentPost,
-      amountLabel: `+${COMMUNITY_REWARD_POINTS.commentPost} / 次`,
-      dailyCap: COMMUNITY_REWARD_LIMITS.commentPostDaily,
+      amount: task.reward,
+      amountLabel: '+' + task.reward + ' / 次',
+      dailyCap: task.dailyCap,
       capUnit: 'events',
       unit: '次',
       detail: '沿用有效回复他人帖子的现有奖励',
@@ -274,8 +292,8 @@ function getDailyRewardRules() {
   })
 }
 
-function getActiveRewardRules() {
-  return getActiveActionTasks().map((task) => {
+function getActiveRewardRules(tasks: readonly GrowthTaskDefinition[]) {
+  return getActiveActionTasks(tasks).map((task) => {
     if (task.code === 'POST_LIKE_ACTIVE') {
       return makeRewardRule(task, {
         amount: task.reward,
@@ -343,7 +361,8 @@ function getPassiveRewardRules() {
  * existing feature reward constants. The New Life item rewards are purposely
  * not included here; they are a separate surface with its own 16-item total.
  */
-export function getRewardRuleGroups(): GrowthRewardRuleGroup[] {
+export function getRewardRuleGroups(dateKey = getShanghaiDateKey()): GrowthRewardRuleGroup[] {
+  const tasks = getTodayTasksForDate(dateKey)
   return [
     {
       key: 'weekly',
@@ -358,7 +377,7 @@ export function getRewardRuleGroups(): GrowthRewardRuleGroup[] {
         milestoneDays: milestone.days,
       })),
     },
-    { key: 'daily', title: '今天只做一件事', items: [...getDailyRewardRules(), ...getActiveRewardRules()] },
+    { key: 'daily', title: '今天只做一件事', items: [...getDailyRewardRules(tasks), ...getActiveRewardRules(tasks)] },
     { key: 'passive', title: '之外', items: getPassiveRewardRules() },
   ]
 }

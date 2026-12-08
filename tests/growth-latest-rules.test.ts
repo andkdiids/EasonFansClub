@@ -21,7 +21,7 @@ test('回复帖子和帖子被回复共用社区账本的真实额度', () => {
   const rewards = read('lib/community-rewards.ts')
   assert.match(rewards, /getPositiveRewardEventCount/)
   assert.match(rewards, /authorRewardEvents < COMMUNITY_REWARD_LIMITS\.postCommentReceivedDaily/)
-  assert.match(rewards, /commenterRewardEvents < COMMUNITY_REWARD_LIMITS\.commentPostDaily/)
+  assert.match(rewards, /commenterRewardEvents < daily\.commentCap/)
   assert.match(read('app/api/posts/[postId]/replies/route.ts'), /awardCommunityCommentRewards/)
 })
 
@@ -71,7 +71,7 @@ test('娱乐天空每日任务固定奖励 7，保留原任务标识并统一用
 })
 
 test('奖励规则覆盖回复、点赞、分享、发帖、收到回复和周奖励', () => {
-  const groups = getRewardRuleGroups()
+  const groups = getRewardRuleGroups('2026-12-09')
   const rules = groups.flatMap((group) => group.items)
   const rule = (code: string) => rules.find((item) => item.code === code)
   assert.equal(rule('DAILY_COMMENT')?.amount, 1)

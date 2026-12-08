@@ -13,10 +13,13 @@ import {
   getRewardRuleGroups,
   getTasksByKind,
   getTodayTasks,
+  getTodayTasksForDate,
+  growthTaskForDay,
   resolveGrowthTaskDestination,
   type GrowthTaskCode,
 } from './registry'
 import { getCompletedDailyTaskDayKeys, resolveTodayTaskProgress } from './progress'
+import { getForumDailyRewardPolicy } from '@/lib/forum-daily-reward-policy'
 import { isQualifiedPublishedPost } from '@/lib/post-moderation'
 import { isProfileGenderComplete } from '@/lib/gender'
 
@@ -192,11 +195,12 @@ export async function grantGrowthReward(
     businessKey?: string
   },
 ) {
-  const task = getGrowthTask(input.taskCode)
+  const base = getGrowthTask(input.taskCode)
+  const now = input.now || new Date()
+  const task = base ? growthTaskForDay(base, getShanghaiDateKey(now)) : null
   const isActiveAction = task?.kind === 'active' && task.surface === 'action'
   const isDailyGame = task?.code === 'DAILY_GAME'
   if (!task || (task.kind !== 'passive' && !isActiveAction && !isDailyGame)) throw new Error('GROWTH_REWARD_TASK_NOT_REWARDABLE')
-  const now = input.now || new Date()
   const shouldResolveWeeklyMilestones = task.frequency === 'daily' && getTodayTasks().some((todayTask) => todayTask.code === task.code)
   const resolveWeeklyMilestones = async () => shouldResolveWeeklyMilestones
     ? resolveAndGrantWeeklyMilestonesInTransaction(tx, input.userId, now)
@@ -428,7 +432,8 @@ export async function completedGrowthTaskDates(tx: GrowthTransaction, userId: st
     }
   }
   for (const row of rows) {
-    if (actionTaskCodeSet.has(row.taskCode)) addActionProgress(row.periodKey, row.taskCode)
+    if (actionTaskCodeSet.has(row.taskCode) && (row.taskCode !== 'POST_LIKE_ACTIVE' || !getForumDailyRewardPolicy(row.periodKey).upgraded))
+      addActionProgress(row.periodKey, row.taskCode)
   }
   return getCompletedDailyTaskDayKeys(weekKey, rows, now, {
     checkinDateKeys: checkIns.map((row) => row.checkinDateKey),
@@ -585,7 +590,7 @@ export async function getGrowthOverview(userId: string, now = new Date()) {
       .filter((row) => row.action === 'COMMENT_POST' && row.points > 0 && (row.dateKey || getShanghaiDateKey(row.createdAt)) === dateKey)
       .reduce((sum, row) => sum + row.points, 0),
   }
-  const todayTasks = getTodayTasks()
+  const todayTasks = getTodayTasksForDate(dateKey)
   const activeActions = getActiveActionTasks(todayTasks)
   const passive = getPassiveTasks()
   const activeActionItems = activeActions.map((task) => {
@@ -704,7 +709,7 @@ export async function getGrowthOverview(userId: string, now = new Date()) {
   })
   const milestones = await prisma.growthWeeklyMilestoneClaim.findMany({ where: { userId, weekKey }, select: { milestone: true, claimedAt: true } })
   const milestoneDays = activeDays
-  const rewardRules = getRewardRuleGroups().map((group) => group.key === 'weekly'
+  const rewardRules = getRewardRuleGroups(dateKey).map((group) => group.key === 'weekly'
     ? {
         ...group,
         items: group.items.map((rule) => {
