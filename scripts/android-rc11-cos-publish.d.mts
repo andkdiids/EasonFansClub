@@ -76,3 +76,5 @@ export function verifyCosReadOnly(input?: {
   log?: (line: string) => void
   now?: () => number
 }): Promise<{ versioning: 'DISABLED'; headObject: 'PASS'; customDomainRangeGet: 'PASS'; objectKey: string }>
+
+export function verifyInternalBetaObject(input: { pin: { versionName: string; versionCode: number; mobileCommit: string; size: number; sha256: string }; key: string; filePath: string; downloadFile?: typeof downloadToFile; fetchImpl?: typeof fetch }): Promise<{ size: number; sha256: string; url: string }>

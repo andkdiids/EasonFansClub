@@ -33,6 +33,7 @@ import {
   createCosClient,
   createVersionedObjectKey,
   downloadCosObject,
+  verifyInternalBetaObject,
   downloadToFile,
   validateCode30VersionApi,
   validateCode31VersionApi,
@@ -1599,7 +1600,7 @@ test('Beta40 protects the previous release and verifies the immutable live APK',
 })
 test('Windows publisher bounds registry concurrency without changing integrity or credentials', () => {
   const workflow = read('.github/workflows/publish-android-rc11.yml')
-  const install = workflow.match(/name: Install locked publisher dependencies in a job-owned cache\n\s+run: ([^\n]+)/)?.[1]
+  const install = workflow.match(/name: Install locked publisher dependencies in a job-owned cache\n\s+if: inputs\.verify_existing_object_key == ''\n\s+run: ([^\n]+)/)?.[1]
   assert.ok(install)
   assert.match(install, /--prod --frozen-lockfile --ignore-scripts/)
   assert.match(install, /--store-dir "\$env:RUNNER_TEMP\/internal-beta-pnpm-store-\$env:GITHUB_RUN_ID-\$env:GITHUB_RUN_ATTEMPT"/)
@@ -1688,4 +1689,52 @@ test('main lookup exposes only numeric rate-limit metadata and never response bo
   await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => new Response(releaseMainLookupContext.token, {
     status: 403, headers: { 'x-ratelimit-remaining': releaseMainLookupContext.token, 'x-ratelimit-reset': '1796706000' },
   }) }), /^Error: MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:HTTP_403$/)
+})
+test('existing immutable internal beta recovery streams and hashes all bytes without COS credentials', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ecfc-existing-readback-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const bytes = Buffer.alloc(10_000_001, 7)
+  const pin = { versionName: '1.0.0-beta.40', versionCode: 53, mobileCommit: 'a'.repeat(40),
+    size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex').toUpperCase() }
+  const key = `android/releases/ECFC-${pin.versionName}-internal-code53-${pin.mobileCommit}-run123-attempt1.apk`
+  let requests = 0
+  const fetchImpl: typeof fetch = async (url, options) => {
+    requests += 1
+    assert.equal(String(url), 'https://media.ecfc.fans/media/' + key)
+    assert.equal(options?.redirect, 'error')
+    assert.equal(options?.headers, undefined, 'public readback must not send a cloud token or authorization')
+    return responseWithUrl(String(url), 200, {}, bytes)
+  }
+  const output = path.join(dir, 'verified.apk')
+  const actual = await verifyInternalBetaObject({ pin, key, filePath: output, fetchImpl })
+  assert.equal(actual.sha256, pin.sha256)
+  assert.equal(actual.size, pin.size)
+  assert.equal(createHash('sha256').update(await readFile(output)).digest('hex').toUpperCase(), pin.sha256)
+  assert.equal(requests, 1)
+  for (const bad of [key.replace('code53', 'code54'), key.replace(pin.mobileCommit, 'b'.repeat(40)), key + '/../escape', 'https://evil.invalid/a.apk']) {
+    await assert.rejects(verifyInternalBetaObject({ pin, key: bad, filePath: path.join(dir, 'invalid.apk'), fetchImpl }), /INTERNAL_BETA_EXISTING_KEY_INVALID/)
+  }
+  assert.equal(requests, 1, 'invalid keys must never reach a network client')
+  await assert.rejects(verifyInternalBetaObject({ pin: { ...pin, sha256: 'B'.repeat(64) }, key, filePath: path.join(dir, 'bad-hash.apk'), fetchImpl }), /APK_SHA256_MISMATCH/)
+  await assert.rejects(verifyInternalBetaObject({ pin: { ...pin, size: bytes.length + 1 }, key, filePath: path.join(dir, 'bad-size.apk'), fetchImpl }), /APK_SIZE_MISMATCH/)
+})
+
+test('existing object recovery cannot invoke any upload job and always verifies downloaded signature', () => {
+  const workflow = parse(read('.github/workflows/publish-android-rc11.yml')) as {
+    jobs: Record<string, { if: string; steps: Array<{ name?: string; if?: string; uses?: string; run?: string }> }>
+  }
+  for (const name of ['ingress', 'cos']) assert.match(workflow.jobs[name].if, /inputs\.verify_existing_object_key == ''/)
+  const steps = workflow.jobs.internal_beta.steps
+  const dependencies = steps.find(s => s.name === 'Install locked publisher dependencies in a job-owned cache')
+  assert.equal(dependencies?.if, "inputs.verify_existing_object_key == ''")
+  const setup = steps.find(s => s.uses?.startsWith('pnpm/action-setup@'))
+  assert.equal(setup?.if, "inputs.verify_existing_object_key == ''")
+  const run = steps.find(s => s.name === 'Verify reviewed APK and publish immutable candidate')?.run || ''
+  assert.match(run, /if \(\$env:INTERNAL_BETA_EXISTING_OBJECT_KEY\) \{\s+node scripts\/android-rc11-cos-publish\.mjs verify-internal-beta\s+\} else \{\s+node scripts\/android-rc11-cos-publish\.mjs publish-internal-beta/)
+  assert.match(run, /CDN_APK_SIGNER_MISMATCH/)
+  assert.match(run, /CDN_APK_VERSION_METADATA_MISMATCH/)
+  const source = read('scripts/android-rc11-cos-publish.mjs')
+  const recovery = source.split('export async function verifyInternalBetaObject')[1].split('async function publishReviewedBeta')[0]
+  assert.doesNotMatch(recovery, /getCos\(|multipartUpload\(|putObject\(|uploadImmutableObject\(/)
+  assert.match(source, /path\.join\(env\.RUNNER_TEMP \|\| os\.tmpdir\(\), `ecfc-\$\{expected\.sha256\}\.apk`\)/)
 })

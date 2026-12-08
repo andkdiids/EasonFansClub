@@ -438,8 +438,10 @@ export async function downloadToFile(url, filePath, {
     })
     try {
       await pipeline(Readable.fromWeb(response.body), counter, createWriteStream(filePath, { flags: 'wx' }))
-    } catch {
-      throw new Error('APK_DOWNLOAD_WRITE_FAILED')
+    } catch (error) {
+      const code = error?.code || error?.cause?.code
+      const safeCodes = new Set(['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EEXIST', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'])
+      throw new Error('APK_DOWNLOAD_WRITE_FAILED' + (safeCodes.has(code) ? ':' + code : ''))
     }
     const sha256 = hash.digest('hex').toUpperCase()
     assertSize(size, expectedSize, 'APK_SIZE_MISMATCH')
@@ -647,7 +649,7 @@ export async function uploadImmutableObject({ cos, env, key, filePath, expected,
   await runReleaseStage(`${stage}_COS_METADATA_VALIDATE`, () => validateObjectMetadata(metadata, expected))
 
   const cdnUrl = createCdnObjectUrl(key).toString()
-  const readbackPath = path.join(os.tmpdir(), `ecfc-${expected.sha256}.apk`)
+  const readbackPath = path.join(env.RUNNER_TEMP || os.tmpdir(), `ecfc-${expected.sha256}.apk`)
   // COS default-domain APK reads are forbidden. Read exactly once through the existing
   // HTTPS custom domain; downloadToFile verifies every byte, size, and SHA-256.
   await downloadCos({
@@ -860,6 +862,30 @@ export async function publishBeta23Artifact({ env = process.env, fetchImpl = fet
   return { key, cdnUrl: createCdnObjectUrl(key).toString() }
 }
 
+export async function verifyInternalBetaObject({ pin, key, filePath, downloadFile = downloadToFile, fetchImpl = fetch }) {
+  if (!pin || !/^1\.0\.0-beta\.[1-9]\d*$/.test(pin.versionName) || !Number.isSafeInteger(pin.versionCode) || pin.versionCode < 1 ||
+      !/^[a-f0-9]{40}$/.test(pin.mobileCommit) || !/^[A-F0-9]{64}$/.test(pin.sha256) ||
+      !Number.isSafeInteger(pin.size) || pin.size < 10000000 || pin.size > 500000000) throw new Error('INTERNAL_BETA_PIN_INVALID')
+  const prefix = 'android/releases/ECFC-' + pin.versionName + '-internal-code' + pin.versionCode + '-' + pin.mobileCommit + '-'
+  if (typeof key !== 'string' || !key.startsWith(prefix) || !/^run[0-9]+-attempt[1-9][0-9]*\.apk$/.test(key.slice(prefix.length))) {
+    throw new Error('INTERNAL_BETA_EXISTING_KEY_INVALID')
+  }
+  return downloadCosObject({ key, filePath, expected: pin, downloadFile, fetchImpl, stage: 'INTERNAL_BETA_EXISTING_CDN_READBACK' })
+}
+
+async function verifyReviewedBeta(env = process.env) {
+  const pin = JSON.parse(await readFile(new URL('./android-internal-beta.json', import.meta.url), 'utf8'))
+  const key = env.INTERNAL_BETA_EXISTING_OBJECT_KEY
+  if (!env.RUNNER_TEMP) throw new Error('INTERNAL_BETA_JOB_TEMP_REQUIRED')
+  const filePath = path.join(env.RUNNER_TEMP, `ecfc-${pin.sha256}.apk`)
+  await verifyInternalBetaObject({ pin, key, filePath })
+  const url = createCdnObjectUrl(key).toString()
+  for (const [name, value] of Object.entries({ COS_OBJECT_KEY: key, APK_DOWNLOAD_URL: url, APK_SHA256: pin.sha256, APK_SIZE: pin.size, SOURCE_SHA: pin.mobileCommit })) {
+    await writeOutput(name, value, env)
+  }
+  console.log('INTERNAL_BETA_EXISTING_OBJECT_VERIFIED=YES\nINTERNAL_BETA_CDN_VERIFIED=YES')
+}
+
 async function publishReviewedBeta(env = process.env) {
   const pin = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('./android-internal-beta.json', import.meta.url), 'utf8'))
   if (!/^1\.0\.0-beta\.[1-9]\d*$/.test(pin.versionName) || !Number.isSafeInteger(pin.versionCode) || pin.versionCode < 1 ||
@@ -923,6 +949,7 @@ async function main() {
     console.log('BETA22_CDN_VERIFIED=YES\nBETA22_OBJECT_KEY=' + result.key)
     return
   }
+  if (command === 'verify-internal-beta') return verifyReviewedBeta()
   if (command === 'publish-internal-beta') return publishReviewedBeta()
   if (command === 'publish-beta23') {
     const result = await publishBeta23Artifact()
