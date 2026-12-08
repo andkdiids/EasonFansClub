@@ -55,7 +55,11 @@ export async function verifyReleaseMainBranch({
         await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)))
         continue
       }
-      throw new Error(`MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:HTTP_${status}`)
+      const remaining = response.headers?.get?.('x-ratelimit-remaining') ?? ''
+      const reset = response.headers?.get?.('x-ratelimit-reset') ?? ''
+      const rate = /^[0-9]{1,9}$/.test(remaining) && /^[0-9]{1,12}$/.test(reset)
+        ? `:RATE_LIMIT_REMAINING_${remaining}:RESET_${reset}` : ''
+      throw new Error(`MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:HTTP_${status}${rate}`)
     }
     try { branch = await response.json() } catch {
       throw new Error('MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:INVALID_JSON')

@@ -1681,3 +1681,11 @@ test('Windows publisher checks main before dependency installation and rechecks 
   assert.ok(early >= 0 && early < install && install < late && late < publish)
   assert.equal((workflow.match(/node scripts\/assert-release-main\.mjs/g) || []).length, 2)
 })
+test('main lookup exposes only numeric rate-limit metadata and never response body or credentials', async () => {
+  await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => new Response(releaseMainLookupContext.token, {
+    status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796706000' },
+  }) }), /^Error: MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:HTTP_403:RATE_LIMIT_REMAINING_0:RESET_1796706000$/)
+  await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => new Response(releaseMainLookupContext.token, {
+    status: 403, headers: { 'x-ratelimit-remaining': releaseMainLookupContext.token, 'x-ratelimit-reset': '1796706000' },
+  }) }), /^Error: MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:HTTP_403$/)
+})
