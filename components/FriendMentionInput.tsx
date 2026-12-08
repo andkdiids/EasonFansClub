@@ -228,12 +228,7 @@ export function FriendMentionInput({
   })
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    const key = event.key.toLowerCase()
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.nativeEvent.isComposing && !composingRef.current &&
-      (key === 'z' || key === 'y') && restoreMentionEdit(key === 'z' && !event.shiftKey)) {
-      event.preventDefault()
-      return
-    }
+    if (handleMentionHistoryShortcut(event)) return
     if (event.key === 'Escape') {
       if (trigger) {
         event.stopPropagation()
@@ -255,6 +250,15 @@ export function FriendMentionInput({
       onSubmitShortcut()
     }
   }
+
+  function handleMentionHistoryShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const key = event.key.toLowerCase()
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.nativeEvent.isComposing || composingRef.current ||
+      (key !== 'z' && key !== 'y') || !restoreMentionEdit(key === 'z' && !event.shiftKey)) return false
+    event.preventDefault()
+    return true
+  }
+
 
   return (
     <div className={rootClassName}>
