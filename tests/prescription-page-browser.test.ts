@@ -398,6 +398,7 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
 
       // 简洁版高清导出：1080×1536，编号位于图片底部且未被裁切。
       await page.locator('[data-prescription-save-button]').click()
+      await page.getByRole('button', { name: '保存图片', exact: true }).click({ timeout: 30000 })
       await page.waitForSelector('#prescription-preview-title', { timeout: 30000 })
       const minimalPreview = await page.evaluate(() => (document.querySelector('.prescription-preview-image') as HTMLImageElement | null)?.src || '')
       assert.ok(minimalPreview.startsWith('data:image/png;base64,'), '简洁版导出 PNG')
@@ -421,6 +422,7 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
 
       // 标准版高清导出回归：编号仍在纸张底部。
       await page.locator('[data-prescription-save-button]').click()
+      await page.getByRole('button', { name: '保存图片', exact: true }).click({ timeout: 30000 })
       await page.waitForSelector('#prescription-preview-title', { timeout: 30000 })
       const classicPreview = await page.evaluate(() => (document.querySelector('.prescription-preview-image') as HTMLImageElement | null)?.src || '')
       const classicPng = Buffer.from(classicPreview.split(',')[1], 'base64')
