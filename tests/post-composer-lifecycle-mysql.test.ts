@@ -26,6 +26,11 @@ test('composer transactions preserve other drafts and reject the late writer aft
     }
     await db.board.create({ data:{id:board,name:board,slug:board} })
     const distinct = await db.postDraft.create({data:{...draftFields,userId:other}})
+    assert.equal(distinct.publishSettings, null, 'legacy draft can omit the new nullable column')
+    const settings = { visibility:'PRIVATE', mode:'SCHEDULED', scheduledLocal:'2026-12-09T09:30' }
+    await db.postDraft.update({where:{id:distinct.id},data:{publishSettings:settings}})
+    const olderWriter = await db.postDraft.update({where:{id:distinct.id},data:{content:distinct.content}})
+    assert.deepEqual(olderWriter.publishSettings, settings, 'older app write can omit settings without clearing them')
     await assert.rejects(db.$transaction(async tx => {
       await lockComposerOwner(tx,user)
       const draft = await tx.postDraft.create({data:{...draftFields,userId:user,id:did}})

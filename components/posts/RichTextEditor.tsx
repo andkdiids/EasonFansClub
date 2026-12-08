@@ -61,6 +61,7 @@ import {
 export type RichTextEditorHandle = {
   focus: () => void
   insertText: (text: string) => void
+  getLiveContent: () => { document: RichTextContent; plainText: string } | null
 }
 
 type RichTextEditorProps = {
@@ -1363,6 +1364,11 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   }, [closeToolbarMenus, headingMenuOpen, openMenu])
 
   useImperativeHandle(ref, () => ({
+    getLiveContent: () => {
+      if (!editor || editor.isDestroyed) return null
+      const result = validateRichPostContent(editor.getJSON())
+      return result.valid ? { document: result.value, plainText: result.plainText } : null
+    },
     focus: () => {
       if (!editor) return
       focusEditorWithoutScroll(editor)

@@ -10709,3 +10709,17 @@ html:has(.composer-modal-native[open]) { overflow: hidden; }
 }
 
 textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
+
+/* A four-action composer toolbar without wrapping or taller controls. */
+.post-composer-header-secondary { min-height:44px; padding:0 .625rem; border:1px solid var(--border); border-radius:.65rem; color:var(--primary); font-size:.875rem; font-weight:650; }
+.post-composer-header-secondary:hover { background:var(--surface-subtle); }
+.post-composer-header-secondary:disabled { opacity:.5; }
+.post-composer-header-actions > button { height:44px; flex:0 0 auto; }
+.composer-modal-native.post-composer-preview-dialog[open], .composer-modal-fallback.post-composer-preview-dialog { display:flex; flex-direction:column; width:min(1280px, calc(100% - 32px)); max-width:none; height:min(90dvh,calc(var(--composer-view-height,100dvh) - 20px)); gap:.5rem; }
+.post-composer-preview-dialog:not([open]):not(.composer-modal-fallback) { display:none; }
+.post-composer-preview-dialog .forum-discovery-detail-shell { padding-bottom:24px!important; }
+@media(max-width:767px) {
+  .composer-modal-native.post-composer-preview-dialog[open], .composer-modal-fallback.post-composer-preview-dialog { width:100%; max-width:100%; height:var(--composer-view-height,100dvh); max-height:var(--composer-view-height,100dvh); padding:calc(10px + env(safe-area-inset-top)) 10px calc(8px + env(safe-area-inset-bottom)); border:0; border-radius:0; }
+  .post-composer-header-actions { gap:.375rem; }
+  .post-composer-header-actions > button { min-height:40px; height:40px; padding-inline:.625rem; }
+}

@@ -51,7 +51,7 @@ test('composer mobile stays aligned and continues from acknowledged draft versio
           const toolbar = [...document.querySelectorAll('.rich-text-toolbar-row-secondary > *')].map(el=>el.getBoundingClientRect().top)
           return {buttons,toolbar,overflow:document.documentElement.scrollWidth > innerWidth, blockers:[...document.querySelectorAll("body *")].filter(el=>el.getBoundingClientRect().right > innerWidth + .5).slice(0,12).map(el=>el.tagName + "." + String(el.className))}
         })
-        assert.equal(boxes.buttons.length, 3)
+        assert.equal(boxes.buttons.length, 4)
         assert.ok(Math.max(...boxes.buttons) - Math.min(...boxes.buttons) < 4, 'header ' + width)
         assert.ok(boxes.toolbar.length > 2 && Math.max(...boxes.toolbar) - Math.min(...boxes.toolbar) < 4, 'toolbar ' + width + ' ' + boxes.toolbar.join(', '))
         assert.equal(boxes.overflow,false,'overflow at '+width+' '+boxes.blockers.join(', '))
@@ -62,7 +62,6 @@ test('composer mobile stays aligned and continues from acknowledged draft versio
         await page.setViewportSize({width:390,height:720})
       }
       await title.fill('Isolated manual save')
-      await page.getByRole('button',{name:'保存草稿',exact:true}).click()
       await page.getByText('已保存',{exact:true}).waitFor()
       assert.deepEqual(writes.map(w=>[w.title,w.expectedVersion]), [['Isolated manual save',7]])
       await title.fill('Isolated automatic save')
@@ -74,7 +73,7 @@ test('composer mobile stays aligned and continues from acknowledged draft versio
       version++
       await page.setViewportSize({width:390,height:720})
       await title.fill('Keep this local version')
-      await page.getByRole('button',{name:'保存草稿',exact:true}).click()
+      await page.getByRole('button',{name:'保存',exact:true}).click()
       await page.getByRole('button',{name:'草稿版本冲突，点击处理'}).click()
       const dialog = page.getByRole('dialog',{name:'草稿版本冲突'})
       await dialog.getByText('Newer cloud from second device',{exact:false}).waitFor()

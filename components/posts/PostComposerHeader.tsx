@@ -123,7 +123,7 @@ function useComposerVisualViewport(active: boolean, dialog: { current: HTMLEleme
   }, [active, dialog])
 }
 
-function ComposerModal({ id, title, children, onClose, className = '', name }: {
+export function ComposerModal({ id, title, children, onClose, className = '', name }: {
   id?: string
   title: string
   children: ReactNode

@@ -51,6 +51,7 @@ on:
       - 'tests/friend-relation-v3-reconciliation-mysql.test.ts'
       - 'lib/forum-post-like.ts'
       - 'tests/forum-post-reward.mysql.integration.ts'
+      - 'tests/post-composer-lifecycle-mysql.test.ts'
       - 'lib/official-frame-backfill.ts'
       - 'tests/official-frame-auto-grant.mysql.integration.ts'
       - 'lib/badge-prescription-amount.ts'
@@ -277,7 +278,7 @@ jobs:
             cp prisma/migrations/20261201210000_friend_relation_v3/migration.sql "$qa_dir/migrations/20261201210000_friend_relation_v3/migration.sql"
           fi
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings; do
             path="prisma/migrations/$entry/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"
@@ -363,6 +364,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/beethoven_market_qa?connection_limit=8
           FRAME_MARKET_DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/beethoven_market_qa?connection_limit=8
+          POST_COMPOSER_QA_MYSQL_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/beethoven_market_qa?connection_limit=8
           MYSQL_BINARY: /usr/bin/mysql
           FRAME_MARKET_EVIDENCE_PATH: artifacts/beethoven-market/mysql-ci-matrix.jsonl
         shell: bash
@@ -400,7 +402,7 @@ jobs:
             mkdir -p "$qa_dir/migrations/$privacy_dir"
             cp "$privacy_migration" "$qa_dir/migrations/$privacy_dir/migration.sql"
           fi
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings; do
             path="prisma/migrations/$entry/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"
@@ -411,7 +413,7 @@ jobs:
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
           diff -u "$qa_dir/before.sql" "$qa_dir/after.sql"
-          pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts tests/official-frame-auto-grant.mysql.integration.ts tests/forum-post-reward.mysql.integration.ts
+          pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts tests/official-frame-auto-grant.mysql.integration.ts tests/forum-post-reward.mysql.integration.ts tests/post-composer-lifecycle-mysql.test.ts
 
       - name: Preserve avatar market real MySQL evidence
         if: always()

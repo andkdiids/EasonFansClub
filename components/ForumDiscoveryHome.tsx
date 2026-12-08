@@ -31,6 +31,7 @@ import {
 } from '@/lib/forum-discovery'
 import { postCreateHref, postDetailHref } from '@/lib/post-navigation'
 import { getPostReturnVisit, POST_RETURN_VISIT_MAX_AGE_MS } from '@/lib/post-return-visit'
+import { consumeSavedDraftForumReturn, markForumComposerSource } from '@/lib/post-draft-forum-return'
 
 type DiscoveryRequest = {
   key: string
@@ -78,6 +79,8 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const [trendingTopics, setTrendingTopics] = useState<ForumDiscoveryResponse['trendingTopics']>([])
   const [permissions, setPermissions] = useState<ForumDiscoveryResponse['permissions']>({ canCreatePost: false, canCreateAnnouncement: false })
   const [draftCount, setDraftCount] = useState(0)
+  const [savedDraftNotice, setSavedDraftNotice] = useState(false)
+  const draftReturnScroll = useRef<number | null>(null)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(true)
   const [loading, setLoading] = useState(true)
@@ -478,10 +481,13 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     }
     clearLegacyForumSnapshots()
     memoryGeneration.current = forumNavigationMemory.open(viewerScope)
+    let draftReturn = null
+    try { draftReturn = consumeSavedDraftForumReturn(window.sessionStorage, viewerScope, discoveryReturnTo) } catch { /* restricted storage */ }
+    if (draftReturn) { setSavedDraftNotice(true); draftReturnScroll.current = draftReturn.y }
     const bookmarked = getPostReturnVisit() ? forumNavigationMemory.get(viewerScope, 'return:' + sessionKey) : undefined
     const stored = bookmarked ?? forumNavigationMemory.get(viewerScope, sessionKey)
     recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
-    const canRestoreStoredFeed = stored && (Boolean(getPostReturnVisit()) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
+    const canRestoreStoredFeed = stored && (Boolean(getPostReturnVisit()) || Boolean(draftReturn) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
       setPosts(stored.posts)
       setBoards(stored.boards)
@@ -504,7 +510,24 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     }
     void loadPage(true)
     return cleanupRequest
-  }, [loadPage, mode, sessionKey, viewerScope])
+  }, [discoveryReturnTo, loadPage, mode, sessionKey, viewerScope])
+
+
+  useLayoutEffect(() => {
+    if (loading || draftReturnScroll.current === null) return
+    const destination = draftReturnScroll.current
+    draftReturnScroll.current = null
+    const restore = () => window.scrollTo({ top: destination, behavior: 'instant' })
+    restore()
+    const frame = window.requestAnimationFrame(restore)
+    return () => window.cancelAnimationFrame(frame)
+  }, [loading, posts.length])
+
+  useEffect(() => {
+    if (!savedDraftNotice) return
+    const timer = window.setTimeout(() => setSavedDraftNotice(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [savedDraftNotice])
 
   useEffect(() => {
     if (!error) return
@@ -690,6 +713,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
 
   return (
     <section className="forum-discovery-page" data-forum-discovery data-forum-presentation={presentationMode} data-forum-minimal={minimalMode ? 'true' : 'false'}>
+      {savedDraftNotice ? <div role="status" className="pointer-events-none fixed inset-x-0 top-20 z-50 mx-auto w-fit rounded-full bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-md">草稿已保存</div> : null}
       <div className="forum-discovery-pull-indicator" style={{ height: pullDistance ? `${pullDistance}px` : undefined }} aria-live="polite">
         {pullDistance >= 64 ? '松开刷新' : pullDistance > 8 ? '下拉刷新' : ''}
       </div>
@@ -725,7 +749,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
                 </label>
               ) : null}
               {permissions.canCreatePost ? <Link href="/drafts" className="forum-discovery-drafts">草稿箱{draftCount > 0 ? ` ${draftCount}` : ''}</Link> : null}
-              {permissions.canCreatePost ? <Link href={createHref} className="forum-discovery-publish" aria-label="发布帖子">+</Link> : null}
+              {permissions.canCreatePost ? <Link href={createHref} onClick={() => { try { markForumComposerSource(window.sessionStorage, viewerScope, discoveryReturnTo, window.scrollY) } catch { /* tab storage is optional */ } }} className="forum-discovery-publish" aria-label="发布帖子">+</Link> : null}
             </div>
           </div>
           <form className="forum-discovery-search" onSubmit={submitSearch} role="search">

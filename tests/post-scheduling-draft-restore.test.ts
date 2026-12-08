@@ -125,18 +125,19 @@ test('草稿恢复只影响可持久化字段，未编辑字段正常回填', ()
   assert.equal(effective.expiryType, null)
 })
 
-test('publishMode / scheduledPublishLocal 不属于草稿 payload，恢复链路无法触碰', () => {
+test('stored visibility and schedule are metadata only; publish still forwards the current editor settings for validation', () => {
   const fields: readonly string[] = POST_DRAFT_FIELDS
+  assert.ok(fields.includes('publishSettings'))
   assert.equal(fields.includes('publishMode'), false)
   assert.equal(fields.includes('scheduledPublishLocal'), false)
   const form = read('components/PostCreateForm.tsx')
-  assert.doesNotMatch(form, /setPublishMode\(payload\./)
-  assert.doesNotMatch(form, /setScheduledPublishLocal\(payload\./)
-  // The submit payload forwards the user's live state verbatim.
+  assert.match(form, /setVisibility\(payload\.publishSettings\?\.visibility/)
+  assert.match(form, /setPublishMode\(payload\.publishSettings\?\.mode/)
+  assert.match(form, /setScheduledPublishLocal\(payload\.publishSettings\?\.scheduledLocal/)
   assert.match(form, /expiryType:\s*expiryType \|\| null/)
   assert.match(form, /publishMode,/)
+  assert.match(form, /getScheduledPostValidationError\(scheduledPublishAt/)
 })
-
 test('草稿保存仍保留 expiryType（服务端不变），但 UI 恢复不沿用', () => {
   const parsed = parsePostDraftPayload({
     boardId: 'board-general', title: 't', content: 'c',
@@ -155,7 +156,7 @@ test('恢复链路契约：merge + gate + 保留服务端同步键', () => {
   assert.match(form, /actual=\{expiryType\}[^\n]+icon="expiry"/)
   assert.match(form, /<ComposerChoiceList label="限时发布" [^\n]+value=\{pending\}[^\n]+disabled=\{!draftReady\}/)
   assert.match(form, /name="publishMode" value="SCHEDULED"[\s\S]{0,200}disabled=\{!draftReady\}/)
-  assert.match(form, /disabled=\{isSubmitting \|\| imagesUploading \|\| !draftReady\}/)
+  assert.match(form, /disabled=\{isSubmitting \|\| isExplicitSaving \|\| imagesUploading \|\| editorMediaBusy \|\| !draftReady\}/)
   assert.match(form, /disabled=\{!scheduleWindowAvailable \|\| !draftReady\}/)
   assert.match(form, /草稿中保存了限时发布设置/)
 })
