@@ -430,7 +430,7 @@ test('深浅色四组合：纸面按钮文字始终可读', { skip: !QA, timeout
   }
 })
 
-test('任我顺好友页不被 VisualViewport 瞬态零高度压成暗屏金线', { skip: !QA, timeout: 300000 }, async () => {
+test('任我顺好友页不被 VisualViewport 瞬态异常高度压成暗屏金线', { skip: !QA, timeout: 300000 }, async () => {
   for (const engine of ['chromium', 'webkit'] as const) {
     const browser = await launch(engine)
     try {
@@ -441,14 +441,22 @@ test('任我顺好友页不被 VisualViewport 瞬态零高度压成暗屏金线'
       await box.getByRole('button', { name: '选择好友', exact: true }).click()
       await box.getByRole('heading', { name: '选择好友' }).waitFor()
       await box.getByRole('textbox', { name: '搜索好友' }).focus()
-      const transient = await page.evaluate(() => {
-        const viewport = window.visualViewport!
-        Object.defineProperty(viewport, 'height', { configurable: true, value: 0 })
-        viewport.dispatchEvent(new Event('resize'))
-        const node = document.querySelector('dialog[aria-labelledby="shun-item-title"]')!
-        return { height: node.getBoundingClientRect().height, open: node.hasAttribute('open') }
+      for (const height of [0, 12, 48]) {
+        const transient = await page.evaluate(height => {
+          const viewport = window.visualViewport!
+          Object.defineProperty(viewport, 'height', { configurable: true, value: height })
+          viewport.dispatchEvent(new Event('resize'))
+          const node = document.querySelector('dialog[aria-labelledby="shun-item-title"]')!
+          return { height: node.getBoundingClientRect().height, open: node.hasAttribute('open') }
+        }, height)
+        assert.ok(transient.open && transient.height >= 160, `${engine}: sample ${height}px collapsed dialog to ${transient.height}px`)
+      }
+      const recovered = await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 420 })
+        window.dispatchEvent(new Event('pageshow'))
+        return document.getElementById('shun-master-v5')!.style.getPropertyValue('--shun-safe-height')
       })
-      assert.ok(transient.open && transient.height >= 160, `${engine}: open dialog collapsed to ${transient.height}px`)
+      assert.equal(recovered, '420px', `${engine}: restored viewport must accept fresh geometry`)
       await box.getByRole('button', { name: '返回百宝箱' }).click()
       await box.getByRole('list', { name: '道具图鉴' }).waitFor()
       assert.equal((await qa(page)).attempts, 0)

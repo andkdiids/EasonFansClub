@@ -1027,16 +1027,30 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     if (!viewport || !page) return
     const sync = () => {
       const { height, offsetTop } = viewport
-      // An invalid viewport sample can shrink an open dialog to just its border
-      // while leaving its backdrop visible. Keep the last valid bounds or CSS defaults.
-      if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(offsetTop)) return
+      const layoutHeight = window.innerHeight
+      // Browser chrome and app transitions can report a small positive height,
+      // too. Retain the last usable viewport (or the CSS defaults) so the overlay
+      // never renders as a backdrop with only the dialog border.
+      if (
+        document.visibilityState === 'hidden' ||
+        !Number.isFinite(height) || height < 160 ||
+        !Number.isFinite(offsetTop) || !Number.isFinite(layoutHeight) ||
+        offsetTop > layoutHeight - 160
+      ) return
       page.style.setProperty('--shun-safe-height', height + 'px')
-      page.style.setProperty('--shun-keyboard-gap', Math.max(0, window.innerHeight - height - offsetTop) + 'px')
+      page.style.setProperty('--shun-keyboard-gap', Math.max(0, layoutHeight - height - offsetTop) + 'px')
     }
     sync()
     viewport.addEventListener('resize', sync)
     viewport.addEventListener('scroll', sync)
-    return () => { viewport.removeEventListener('resize', sync); viewport.removeEventListener('scroll', sync) }
+    window.addEventListener('pageshow', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      viewport.removeEventListener('resize', sync)
+      viewport.removeEventListener('scroll', sync)
+      window.removeEventListener('pageshow', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
   }, [])
   const rows = list?.records ?? []
   const locatedRecord = list?.focused && !rows.some(row => row.id === list.focused?.id) ? list.focused : null
