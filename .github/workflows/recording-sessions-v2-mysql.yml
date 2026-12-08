@@ -407,7 +407,7 @@ jobs:
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
           diff -u "$qa_dir/before.sql" "$qa_dir/after.sql"
-          pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts
+          pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts tests/official-frame-auto-grant.mysql.integration.ts
 
       - name: Preserve avatar market real MySQL evidence
         if: always()

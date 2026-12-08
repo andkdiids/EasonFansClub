@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
+  fitAvatarFrameForAvatar,
   formatAvatarFrameRemaining,
   normalizeAvatarFramePlacement,
   resolveAvatarFrameExpiry,
@@ -182,7 +183,7 @@ test('全站头像统一接入：只有 SafeAvatar 一个渲染入口，避免�
   // 批量读取：一次请求带全部 uid，避免每个头像一次数据库查询。
   assert.match(client, /\/api\/avatar-frames\/equipped\?uids=\$\{uids\.join\(','\)\}/)
   assert.match(client, /BATCH_SIZE = 120/)
-  assert.match(client, /invalidateAvatarFrames/)
+  assert.match(client, /applyConfirmedAvatarFrame/); assert.match(client, /getCachedAvatarFrame\(uid/);
 
   // 未登录访客同样要看到头像框：公开批量接口必须在中间件放行名单里。
   assert.match(read('middleware.ts'), /pathname === '\/api\/avatar-frames\/equipped'\) return true/)
@@ -239,4 +240,26 @@ test('mobile post author slot uses the same SafeAvatar and keeps decorations out
  assert.match(post,/uid=\{isArchivedAuthor\?undefined:post.User.uid\}/)
  assert.match(post,/showFrame=\{!isArchivedAuthor\}/)
  assert.match(read('app/globals.css'),/\.post-detail-author-avatar:has\(>\.avatar-frame-host\)\{overflow:visible/)
+})
+
+test('avatar frame canvas preserves live scale and offsets and keeps asymmetric art in bounds', () => {
+  const placements = [
+    { avatarScale: 0.86, avatarOffsetX: -4, avatarOffsetY: 6, frameScale: 1.12 },
+    { avatarScale: 0.3, avatarOffsetX: 50, avatarOffsetY: -50, frameScale: 2 },
+    { avatarScale: 2, avatarOffsetX: 0, avatarOffsetY: 0, frameScale: 0.5 },
+  ]
+  for (const dimensions of [[44, 32], [90, 90], [200, 200]]) {
+    for (const placement of placements) {
+      const [canvas, max] = dimensions
+      const fitted = fitAvatarFrameForAvatar(canvas, max, placement)
+      const live = resolveAvatarFrameForAvatar(fitted.avatarSize, placement)
+      assert.equal(fitted.avatarLeft + fitted.avatarSize / 2, canvas / 2)
+      assert.equal(fitted.avatarTop + fitted.avatarSize / 2, canvas / 2)
+      assert.equal(fitted.frameSize, live.frameSize)
+      assert.ok(Math.abs(fitted.frameLeft - fitted.avatarLeft - live.frameLeft) < 0.000001)
+      assert.ok(Math.abs(fitted.frameTop - fitted.avatarTop - live.frameTop) < 0.000001)
+      assert.ok(fitted.frameLeft >= -0.000001 && fitted.frameLeft + fitted.frameSize <= canvas + 0.000001)
+      assert.ok(fitted.frameTop >= -0.000001 && fitted.frameTop + fitted.frameSize <= canvas + 0.000001)
+    }
+  }
 })

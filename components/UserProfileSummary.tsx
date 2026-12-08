@@ -21,7 +21,7 @@ export function UserProfileSummary({ user, growth, onActivate }: Readonly<{ user
   const format = new Intl.NumberFormat('zh-CN')
 
   const summary = <>
-      <span className="sidebar-avatar"><UserAvatar user={user} /></span>
+      <span className="sidebar-avatar"><UserAvatar user={user} frameCanvasSize={44} /></span>
       <span>
   <strong><UserDisplayName name={name} uid={user.uid} showBadge={false} compact /></strong>
   <small>{resolveGrowthLevelName(growth.level, growth.levelName)}</small>

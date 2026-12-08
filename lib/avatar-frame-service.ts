@@ -140,7 +140,7 @@ function formatBeijingDate(value: Date) {
 }
 
 export type EquipAvatarFrameResult =
-  | { ok: true; frameId: string }
+  | { ok: true; frameId: string; frame: AvatarFramePublicInfo }
   | { ok: false; code: 'NOT_FOUND' | 'NOT_OWNED' | 'EXPIRED' | 'FRAME_DISABLED'; message: string }
 
 /**
@@ -152,7 +152,7 @@ export async function equipAvatarFrame(userId: string, userAvatarFrameId: string
     await tx.$queryRaw<Array<{ id: string }>>`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${userId} FOR UPDATE`
     const record = await tx.userAvatarFrame.findFirst({
       where: { id: userAvatarFrameId, userId },
-      select: { id: true, status: true, expiresAt: true, avatarFrameId: true, AvatarFrame: { select: { status: true } } },
+      select: { id: true, status: true, expiresAt: true, avatarFrameId: true, AvatarFrame: { select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true } } },
     })
     if (!record) return { ok: false, code: 'NOT_OWNED', message: '你没有这个头像框' }
     const status = resolveUserAvatarFrameStatus(record, now)
@@ -164,7 +164,7 @@ export async function equipAvatarFrame(userId: string, userAvatarFrameId: string
     }
     if (record.AvatarFrame.status !== 'ACTIVE') return { ok: false, code: 'FRAME_DISABLED', message: '该头像框已下架' }
     await tx.user.update({ where: { id: userId }, data: { equippedAvatarFrameId: record.id } })
-    return { ok: true, frameId: record.avatarFrameId }
+    return { ok: true, frameId: record.avatarFrameId, frame: toPublicInfo(record.AvatarFrame) }
   })
 }
 

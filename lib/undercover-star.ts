@@ -1300,9 +1300,14 @@ async function finishMatchTx(
 }
 
 async function syncUndercoverAchievements(userIds: string[]) {
-  await Promise.all([...new Set(userIds)].map((userId) => syncUserAchievements(userId, ['SPECIAL']).catch((error) => {
-    console.error('[undercover-star.achievements]', error)
-  })))
+  const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+  await Promise.all([...new Set(userIds)].map(async userId => {
+    await syncUserAchievements(userId, ['SPECIAL']).catch(error => {
+      console.error('[undercover-star.achievements]', error)
+    })
+    // The authoritative DAILY_GAME evidence exists only after a valid finished match.
+    await triggerOfficialAvatarFrames(userId, 'GAME')
+  }))
 }
 
 /**

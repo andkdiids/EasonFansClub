@@ -69,7 +69,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
   aria-label="用户菜单"
 >
   <span className="app-topbar-avatar">
-    <UserAvatar user={user} />
+    <UserAvatar user={user} frameCanvasSize={44} />
   </span>
 </button>
 

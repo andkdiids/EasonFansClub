@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { profileImageUrl } from '@/lib/images'
 import { publicImageVariantUrl, type ImageVariant } from '@/lib/image-variants'
-import type { AvatarFramePublicInfo } from '@/lib/avatar-frame'
+import { fitAvatarFrameForAvatar, type AvatarFramePublicInfo } from '@/lib/avatar-frame'
 import { AvatarFrameLayer, useAvatarFrame } from '@/components/avatar/AvatarFrameLayer'
 
 export function SafeAvatar({
@@ -15,6 +15,7 @@ export function SafeAvatar({
   variant = 'avatar-md',
   frame,
   showFrame = true,
+  frameCanvasSize,
 }: {
   src?: string | null
   name: string
@@ -26,6 +27,7 @@ export function SafeAvatar({
   frame?: AvatarFramePublicInfo | null
   /** 极少数场景（如背景图内的装饰头像）可关闭头像框渲染。 */
   showFrame?: boolean
+  frameCanvasSize?: number
 }) {
   const [failed, setFailed] = useState(false)
   const originalUrl = profileImageUrl(src)
@@ -53,6 +55,7 @@ export function SafeAvatar({
   if (!activeFrame) return avatar
 
   // 头像本身仍然决定盒子尺寸；头像框以绝对定位叠加，允许超出圆形边界。
+  const fit = frameCanvasSize && size ? fitAvatarFrameForAvatar(frameCanvasSize, size, activeFrame) : null
   const fillsParent = /\bh-full\b/.test(className) && /\bw-full\b/.test(className)
   return (
     <span
@@ -62,8 +65,9 @@ export function SafeAvatar({
       data-avatar-frame-id={activeFrame.frameId}
       style={fillsParent ? { width: '100%', height: '100%' } : undefined}
     >
-      {avatar}
-      <AvatarFrameLayer frame={activeFrame} size={size} />
+      {fit ? <span style={{ position: 'absolute', width: fit.avatarSize, height: fit.avatarSize,
+        left: (size - fit.avatarSize) / 2, top: (size - fit.avatarSize) / 2, overflow: 'hidden', borderRadius: '50%' }}>{avatar}</span> : avatar}
+      <AvatarFrameLayer frame={activeFrame} size={fit?.avatarSize ?? size} centeredIn={fit ? size : undefined} />
     </span>
   )
 }

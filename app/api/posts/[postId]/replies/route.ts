@@ -441,6 +441,10 @@ export async function POST(request: Request, { params }: Params) {
   if ('duplicateReplyId' in reply) return NextResponse.json({ message: '相同回复正在处理中，请勿重复提交', replyId: reply.duplicateReplyId }, { status: 409 })
 
   const { createdReply, topicSubmission, floorNumber, rewardPoints, weeklyMilestoneRewards, points } = reply
+  if (rewardPoints > 0) {
+    const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+    await triggerOfficialAvatarFrames(user.id, 'COMMENT')
+  }
   // The comment transaction has committed. Region resolution and attribution
   // are best-effort secondary work and cannot change the comment result.
   const ipLocation = await resolveIpLocation(request).catch(() => null)

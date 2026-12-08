@@ -1012,6 +1012,11 @@ export async function verifyActivityRegistration(input: ActivityVerificationTran
     // 头像框与勋章共用同一资格判定：核销后才会走到这里。
     const { grantEligibleActivityAvatarFrames } = await import('@/lib/activity-avatar-frame-rewards')
     await grantEligibleActivityAvatarFrames({ activityId: input.activityId, registrationId: result.registrationId })
+    const owner = await prisma.activityRegistration.findUnique({ where: { id: result.registrationId }, select: { userId: true } })
+    if (owner) {
+      const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+      await triggerOfficialAvatarFrames(owner.userId, 'ACTIVITY')
+    }
   } catch (error) {
     console.error('[activity.avatar-frame-reward.after-check-in]', { activityId: input.activityId, registrationId: result.registrationId, error })
   }
@@ -1073,7 +1078,16 @@ export async function autoCheckInEndedActivityRegistrations(options: { activityI
   for (const candidate of candidates) {
     try {
       const result = await prismaTransaction((tx) => autoCheckInActivityRegistrationInTransaction(tx, candidate.id, now))
-      if (result.processed) processed += 1
+      if (result.processed) {
+        processed += 1
+        try {
+          const registration = await prisma.activityRegistration.findUnique({ where: { id: candidate.id }, select: { userId: true } })
+          if (registration) {
+            const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+            await triggerOfficialAvatarFrames(registration.userId, 'ACTIVITY')
+          }
+        } catch { console.error('[activities.auto-check-in.official-frame]') }
+      }
       if (result.processed && 'badgeGrants' in result && result.badgeGrants?.length) {
         try {
           const { processBadgeGrantEffects } = await import('@/lib/badge-phase3')

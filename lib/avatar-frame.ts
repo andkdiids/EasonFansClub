@@ -62,7 +62,21 @@ export function resolveAvatarFrameForAvatar(avatarSize: number, placement: Avata
   return { avatarSize: safeAvatar, frameSize, frameLeft, frameTop }
 }
 
-/** 后台预览与收藏馆预览：已知头像框边长，算出头像应该画多大、画在哪。 */
+/** Fits both existing wear layers without changing their aspect, offset or common center anchor. */
+export function fitAvatarFrameForAvatar(canvasSize: number, maximumAvatarSize: number, placement: AvatarFramePlacement) {
+  const canvas = Math.max(1, canvasSize)
+  const standard = resolveAvatarFrameForAvatar(1, placement)
+  const halfExtent = Math.max(0.5,
+    0.5 - standard.frameLeft, standard.frameLeft + standard.frameSize - 0.5,
+    0.5 - standard.frameTop, standard.frameTop + standard.frameSize - 0.5)
+  const avatarSize = Math.min(Math.max(1, maximumAvatarSize), canvas / (2 * halfExtent))
+  const geometry = resolveAvatarFrameForAvatar(avatarSize, placement)
+  const offset = (canvas - geometry.avatarSize) / 2
+  return { ...geometry, avatarLeft: offset, avatarTop: offset,
+    frameLeft: geometry.frameLeft + offset, frameTop: geometry.frameTop + offset }
+}
+
+/** 已知框边长的旧版编辑坐标，保留投稿工作台的原有几何。 */
 export function resolveAvatarFramePreview(frameSize: number, placement: AvatarFramePlacement) {
   const safeFrame = Math.max(1, frameSize)
   const normalized = normalizeAvatarFramePlacement(placement)
