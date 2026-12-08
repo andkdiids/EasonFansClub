@@ -6,25 +6,25 @@ import { getGrowthTask } from '@/lib/growth-tasks/registry'
 const read = (path: string) => readFileSync(path, 'utf8')
 
 test('帖子点赞行为奖励是服务端每日五次上限，自己点赞不进入奖励分支', () => {
-  const route = read('app/api/posts/[postId]/like/route.ts')
+  const route = read('lib/forum-post-like.ts')
   const service = read('lib/growth-tasks/service.ts')
   const definition = getGrowthTask('POST_LIKE_ACTIVE')
   assert.equal(definition?.reward, 1)
   assert.equal(definition?.dailyCap, 5)
   assert.equal(definition?.capUnit, 'events')
   assert.match(route, /taskCode: 'POST_LIKE_ACTIVE'/)
-  assert.match(route, /if \(post\.authorId !== user\.id\)/)
-  assert.match(route, /sourceEventId: `post:\$\{postId\}:date:\$\{dateKey\}`/)
+  assert.match(route, /if \(post\.authorId !== userId\)/)
+  assert.match(route, /sourceEventId: 'post:' \+ postId \+ ':date:' \+ dateKey/)
   assert.match(service, /await tx\.\$queryRaw`SELECT.*User.*FOR UPDATE`/)
   assert.match(service, /const remaining = Math\.max\(0, window\.limit - used\)/)
   assert.match(service, /userId_taskCode_periodKey_sourceEventId/)
 })
 
 test('取消后同日重新点赞仍由同一帖子日期业务键幂等拦截', () => {
-  const route = read('app/api/posts/[postId]/like/route.ts')
+  const route = read('lib/forum-post-like.ts')
   const service = read('lib/growth-tasks/service.ts')
-  assert.match(route, /if \(existing\) \{[\s\S]*return \{ isLiked: true, likeCount \}/)
-  assert.match(route, /await tx\.like\.deleteMany\(\{ where: \{ postId, userId: user\.id \} \}\)/)
+  assert.match(route, /const changed = Boolean\(existing\) !== desired/)
+  assert.match(route, /await tx\.like\.deleteMany\(\{ where: \{ postId, userId \} \}\)/)
   assert.match(service, /if \(existing\) return \{ eligible: true, created: false, completion: existing \}/)
 })
 

@@ -5,52 +5,47 @@ import test from 'node:test'
 const read = (path: string) => readFileSync(path, 'utf8')
 const postLikeRoute = read('app/api/posts/[postId]/like/route.ts')
 const likeNotifications = read('lib/like-notifications.ts')
-const postLikePost = postLikeRoute.slice(
-  postLikeRoute.indexOf('export async function POST'),
-  postLikeRoute.indexOf('export async function DELETE'),
-)
-const postLikeDelete = postLikeRoute.slice(postLikeRoute.indexOf('export async function DELETE'))
-const duplicateBranch = postLikeRoute.slice(
-  postLikeRoute.indexOf('const existing'),
-  postLikeRoute.indexOf('await tx.like.create'),
-)
+const postLikeWrite = read('lib/forum-post-like.ts')
 
 const forbiddenRewardEffects = /awardRegistrationFee|awardExperience|POST_LIKE_RECEIVED|postLikeReceived|tx\.pointLog\.(?:create|update)|tx\.user\.update/
 
 test('A liking B post creates Like, updates count, notifies, and grants the bounded actor reward', () => {
-  assert.match(postLikePost, /await tx\.like\.create\(/)
-  assert.match(postLikePost, /await tx\.like\.count\(/)
-  assert.match(postLikePost, /await tx\.post\.update\(/)
-  assert.match(postLikePost, /syncLikeNotification\(/)
+  assert.match(postLikeWrite, /await tx\.like\.create\(/)
+  assert.match(postLikeWrite, /await tx\.like\.count\(/)
+  assert.match(postLikeWrite, /await tx\.post\.update\(/)
+  assert.match(postLikeRoute, /syncLikeNotification\(/)
   assert.match(likeNotifications, /getLikeNotificationKey\(/)
   assert.match(likeNotifications, /upsertNotificationWithDb\(/)
   assert.match(read('lib/notification-write.ts'), /db\.notification\.upsert\(/)
   assert.match(likeNotifications, /type: 'LIKE'/)
-  assert.match(postLikePost, /taskCode: 'POST_LIKED'/)
-  assert.match(postLikePost, /taskCode: 'POST_LIKE_ACTIVE'/)
-  assert.match(postLikePost, /sourceEventId: `post:\$\{postId\}:date:\$\{dateKey\}`/)
-  assert.match(postLikePost, /if \(post\.authorId !== user\.id\)/)
-  assert.doesNotMatch(postLikePost, forbiddenRewardEffects)
+  assert.match(postLikeWrite, /taskCode: 'POST_LIKED'/)
+  assert.match(postLikeWrite, /taskCode: 'POST_LIKE_ACTIVE'/)
+  assert.match(postLikeWrite, /sourceEventId: 'post:' \+ postId \+ ':date:' \+ dateKey/)
+  assert.match(postLikeWrite, /if \(post\.authorId !== userId\)/)
+  assert.doesNotMatch(postLikeWrite, forbiddenRewardEffects)
 })
 
 test('取消帖子点赞只删除 Like 并刷新数量，双方积分和经验保持不变', () => {
-  assert.match(postLikeDelete, /await tx\.like\.deleteMany\(/)
-  assert.match(postLikeDelete, /await tx\.like\.count\(/)
-  assert.match(postLikeDelete, /await tx\.post\.update\(/)
-  assert.match(postLikeDelete, /void syncLikeNotification\(input\)/)
-  assert.doesNotMatch(postLikeDelete, /syncLikeNotification\([\s\S]*'unlike'/)
-  assert.doesNotMatch(postLikeDelete, /await syncLikeNotification\(/)
-  assert.doesNotMatch(postLikeDelete, forbiddenRewardEffects)
+  assert.match(postLikeWrite, /await tx\.like\.deleteMany\(/)
+  assert.match(postLikeWrite, /await tx\.like\.count\(/)
+  assert.match(postLikeWrite, /await tx\.post\.update\(/)
+  assert.match(postLikeRoute, /void syncLikeNotification\(input\)/)
+  assert.doesNotMatch(postLikeRoute, /syncLikeNotification\([\s\S]*'unlike'/)
+  assert.doesNotMatch(postLikeRoute, /await syncLikeNotification\(/)
+  assert.doesNotMatch(postLikeWrite, forbiddenRewardEffects)
 })
 
 test('重复点赞保持幂等，不进入创建或任何奖励副作用', () => {
-  assert.match(duplicateBranch, /if \(existing\)/)
-  assert.match(duplicateBranch, /return \{ isLiked: true, likeCount \}/)
-  assert.doesNotMatch(duplicateBranch, forbiddenRewardEffects)
+  assert.match(postLikeWrite, /const changed = Boolean\(existing\) !== desired/)
+  assert.match(postLikeWrite, /if \(changed && desired\)/)
+  assert.match(postLikeWrite, /const notifiedUserId = changed /)
+  assert.match(postLikeWrite, /if \(desired && notifiedUserId\)/)
+  assert.doesNotMatch(postLikeWrite, forbiddenRewardEffects)
 })
 
 test('其他点赞互动继续只保留既有被动奖励，帖子点赞新增行为奖励走统一成长服务', () => {
-  assert.match(read('app/api/posts/[postId]/like/route.ts'), /grantGrowthReward/)
+  assert.match(postLikeRoute, /setForumPostLike\(/)
+  assert.match(postLikeWrite, /grantGrowthReward/)
   for (const path of [
     'app/api/replies/[replyId]/like/route.ts',
     'app/api/daily-messages/[messageId]/like/route.ts',

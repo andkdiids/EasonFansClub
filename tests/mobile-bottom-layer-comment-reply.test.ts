@@ -154,7 +154,7 @@ test('活跃症浮窗支持遮罩、关闭按钮、Esc、再次点击入口和�
   assert.match(friendDock, /handleBackdropClick[\s\S]*closeDock\(\)/)
   assert.match(friendDock, /aria-label="关闭活跃症窗口"/)
   assert.match(friendDock, /event\.key !== 'Escape'/)
-  assert.match(friendDock, /onClick=\{open \? closeDock : openFriendList\}/)
+  assert.match(friendDock, /onClick=\{open \? closeDock : \(\) => openFriendList\(\)\}/)
   assert.match(friendDock, /\[clearFriendListReturnState, pathname, currentUserId, resetChat\]/)
 })
 

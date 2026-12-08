@@ -19,6 +19,7 @@ const editRoute = read('app/api/posts/[postId]/route.ts')
 const publicationService = read('lib/post-publication.ts')
 const publicModules = read('app/api/users/[userId]/public-modules/route.ts')
 const likeRoute = read('app/api/posts/[postId]/like/route.ts')
+const likeMutation = read('lib/forum-post-like.ts')
 const favoriteRoute = read('app/api/posts/[postId]/favorite/route.ts')
 const replyRoute = read('app/api/posts/[postId]/replies/route.ts')
 const replyLikeRoute = read('app/api/replies/[replyId]/like/route.ts')
@@ -112,7 +113,8 @@ test('拒绝后的公开访问与互动 API 统一使用公开审核条件，作
   for (const route of [likeRoute, favoriteRoute, replyRoute, replyLikeRoute, replyPinRoute, viewRoute]) {
     assert.match(route, /publicPostWhere/)
   }
-  for (const route of [likeRoute, favoriteRoute, replyLikeRoute, replyPinRoute]) {
+  assert.match(likeMutation, /buildPublicPostWhere/)
+  for (const route of [likeMutation, favoriteRoute, replyLikeRoute, replyPinRoute]) {
     assert.match(route, /FOR UPDATE/)
   }
   assert.match(replyRoute, /const currentPost = await tx\.post\.findFirst\([\s\S]*\.\.\.publicPostWhere/)

@@ -11,7 +11,7 @@ const appShell = read('components/layout/AppShell.tsx')
 test('open mobile FriendDock hides its trigger while desktop keeps a close toggle', () => {
   assert.match(friendDock, /\{!open && collapsed \? \(/)
   assert.match(friendDock, /\) : !open \|\| !isMobileDrawer \? \(/)
-  assert.match(friendDock, /onClick=\{open \? closeDock : openFriendList\}/)
+  assert.match(friendDock, /onClick=\{open \? closeDock : \(\) => openFriendList\(\)\}/)
   assert.match(friendDock, /\) : null\}/)
   assert.match(css, /friend-dock\[data-friend-dock-open='true'\]>\.friend-dock-actions/)
   assert.match(css, /friend-dock\[data-friend-dock-open='true'\]>\.friend-dock-toggle \{ display:none; pointer-events:none;/)

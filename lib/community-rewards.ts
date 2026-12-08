@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { getShanghaiDateKey, parseBeijingDate } from '@/lib/checkin'
 import { awardExperience, EXPERIENCE_REWARD_SOURCES } from '@/lib/growth'
 import { awardRegistrationFee, reverseRegistrationFee } from '@/lib/registration-fee'
+import { getForumDailyRewardPolicy } from '@/lib/forum-daily-reward-policy'
 
 export const COMMUNITY_REWARD_POINTS = {
   postCommentReceived: 2,
@@ -111,10 +112,11 @@ export async function awardCommunityCommentRewards(
     action: 'COMMENT_POST',
     dateKey,
   })
-  const commenterReward = commenterRewardEvents < COMMUNITY_REWARD_LIMITS.commentPostDaily
+  const daily = getForumDailyRewardPolicy(dateKey)
+  const commenterReward = commenterRewardEvents < daily.commentCap
     ? await awardRegistrationFee(tx, {
       userId: input.commenterId,
-      requestedAmount: COMMUNITY_REWARD_POINTS.commentPost,
+      requestedAmount: daily.commentReward,
       action: 'COMMENT_POST',
       reason: '评论他人帖子',
       businessKey: `community:comment-post:${input.commenterId}:${input.postId}:${weekKey}`,

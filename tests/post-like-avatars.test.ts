@@ -127,7 +127,7 @@ test('桌面端无滚动溢出时仍提供加载更多，加载中和最后一�
 })
 
 test('点赞和取消点赞事件会实时插入或移除当前用户头像', () => {
-  assert.match(postActions, /liker: currentUserLiker/)
+  assert.match(postActions, /liker: settings\.current\.currentUserLiker/)
   assert.match(actionBar, /currentUserLiker\?: PostInteractionLiker \| null/)
   assert.match(detailPage, /currentUserLiker =|currentUserLiker\}/)
   assert.match(avatarComponent, /setLiveLikers\(\(current\) => prependLiker\(current, liker\)\)/)

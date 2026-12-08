@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatListenDuelProgress } from '@/lib/growth-tasks/presentation'
 import { RegistrationFeeHistoryDialog } from '@/components/RegistrationFeeHistoryDialog'
 
@@ -198,10 +198,10 @@ export function GrowthPanel({
     }
   }, [onOverviewChange])
 
-  const requestOverview = useCallback(async (refreshProfile = false) => {
-    setLoading(true)
-    setError('')
-    setRewardNotice('')
+  const overviewSequence = useRef(0)
+  const requestOverview = useCallback(async (refreshProfile = false, quiet = false) => {
+    const requestId = ++overviewSequence.current
+    if (!quiet) { setLoading(true); setError(''); setRewardNotice('') }
     try {
       const response = await fetch(refreshProfile ? '/api/growth/refresh' : '/api/growth', {
         method: refreshProfile ? 'POST' : 'GET',
@@ -210,11 +210,11 @@ export function GrowthPanel({
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.message || '成长信息暂时无法加载')
-      applyOverview(data as GrowthOverview)
+      if (requestId === overviewSequence.current) applyOverview(data as GrowthOverview)
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : '成长信息暂时无法加载')
+      if (requestId === overviewSequence.current && !quiet) setError(requestError instanceof Error ? requestError.message : '成长信息暂时无法加载')
     } finally {
-      setLoading(false)
+      if (requestId === overviewSequence.current) setLoading(false)
     }
   }, [applyOverview])
 
@@ -238,6 +238,12 @@ export function GrowthPanel({
       if (detail?.source === 'growth-panel') return
       void requestOverview(false)
     }
+    let likesRefresh: number | undefined
+    const refreshAfterLike = () => {
+      window.clearTimeout(likesRefresh)
+      likesRefresh = window.setTimeout(() => void requestOverview(false, true), 220)
+    }
+    window.addEventListener('growth:forum-like', refreshAfterLike)
     window.addEventListener('profile-updated', refreshAfterProfileUpdate)
     window.addEventListener('checkin:completed', refreshAfterGrowthAction)
     window.addEventListener('user:points-updated', refreshAfterPointsUpdate)
@@ -245,6 +251,8 @@ export function GrowthPanel({
     window.addEventListener('pageshow', refreshWhenVisible)
     document.addEventListener('visibilitychange', refreshWhenVisible)
     return () => {
+      window.clearTimeout(likesRefresh)
+      window.removeEventListener('growth:forum-like', refreshAfterLike)
       window.removeEventListener('profile-updated', refreshAfterProfileUpdate)
       window.removeEventListener('checkin:completed', refreshAfterGrowthAction)
       window.removeEventListener('user:points-updated', refreshAfterPointsUpdate)
@@ -266,6 +274,8 @@ export function GrowthPanel({
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.message || '当前还不能领取这份奖励')
+      overviewSequence.current++
+      setLoading(false)
       applyOverview(data as GrowthOverview)
     } catch (claimError) {
       setError(claimError instanceof Error ? claimError.message : '当前还不能领取这份奖励')
