@@ -1973,3 +1973,38 @@ test('Beta40 publishes the pinned build with code52 CAS and the recorded rollbac
   assert.equal(restored.ANDROID_FORCE_UPDATE, 'false')
   assert.throws(() => restoreAndroidVersionEnv(rollback), /ANDROID_BASELINE_MISMATCH/)
 })
+test('the checked-in beta40 artifact pin passes real metadata validation and protected rollback', (t) => {
+  const pin = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-internal-beta.json'), 'utf8'))
+  const previous = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-beta39-release-pin.json'), 'utf8'))
+  assert.equal(pin.versionCode, 53)
+  assert.equal(pin.releaseNotes[5], 'Beta.40 内测版本')
+  const current: AndroidReleaseMetadata = {
+    ...metadata, ANDROID_VERSION_NAME: previous.versionName, ANDROID_VERSION_CODE: previous.versionCode,
+    ANDROID_APK_COS_KEY: pin.rollback.objectKey, ANDROID_APK_SHA256: previous.sha256,
+    ANDROID_APK_SIZE: previous.size, ANDROID_RELEASE_NOTES: JSON.stringify(previous.releaseNotes),
+    ANDROID_PUBLISHED_AT: '2026-12-03T03:57:40.000Z',
+  }
+  const desired: AndroidReleaseMetadata = {
+    ...current, ANDROID_VERSION_NAME: pin.versionName, ANDROID_VERSION_CODE: pin.versionCode,
+    ANDROID_APK_COS_KEY: `android/releases/ECFC-${pin.versionName}-internal-code${pin.versionCode}-${pin.mobileCommit}-run123456789-attempt1.apk`,
+    ANDROID_APK_SHA256: pin.sha256, ANDROID_APK_SIZE: pin.size,
+    ANDROID_RELEASE_NOTES: JSON.stringify(pin.releaseNotes), ANDROID_PUBLISHED_AT: '2026-12-08T06:00:00.000Z',
+  }
+  const { ANDROID_APK_COS_KEY: oldKey, ...baseline } = current
+  const { appDir, envPath } = fixture(t, `DATABASE_URL=do-not-print-this\n${encodeEnvMetadata(current)}\n`)
+  const original = readFileSync(envPath, 'utf8')
+  assert.equal(oldKey, pin.rollback.objectKey)
+  const invalidNotes = [...pin.releaseNotes]
+  invalidNotes[5] = `保留其他功能；${pin.releaseNotes[5]}`
+  assert.throws(() => configureAndroidVersionEnv({ appDir, expectedProductionSha, beta40Pin: pin, expectedCurrentMetadata: baseline,
+    metadata: { ...desired, ANDROID_RELEASE_NOTES: JSON.stringify(invalidNotes) } }), /INVALID_RELEASE_NOTES/)
+  assert.equal(readFileSync(envPath, 'utf8'), original)
+  const published = configureAndroidVersionEnv({ appDir, expectedProductionSha, beta40Pin: pin, expectedCurrentMetadata: baseline, metadata: desired })
+  const actual = dotenv.parse(readFileSync(envPath, 'utf8'))
+  assert.equal(actual.ANDROID_APK_SHA256, pin.sha256)
+  assert.equal(actual.ANDROID_RELEASE_NOTES, JSON.stringify(pin.releaseNotes))
+  const { ANDROID_APK_COS_KEY: expectedCurrentObjectKey, ...expected53 } = desired
+  restoreAndroidVersionEnv({ appDir, expectedProductionSha, backupName: path.basename(published.backupPath), targetVersionCode: 52,
+    expectedCurrentMetadata: expected53, expectedCurrentObjectKey, beta39Pin: previous, beta40Pin: pin })
+  assert.equal(readFileSync(envPath, 'utf8'), original)
+})
