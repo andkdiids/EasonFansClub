@@ -8,6 +8,11 @@ on:
         required: true
         type: boolean
         default: true
+      verify_existing_object_key:
+        description: Internal-beta only. Nonempty verifies an existing pinned immutable object read-only; never uploads or overwrites it.
+        required: false
+        type: string
+        default: ''
       release_candidate:
         description: Candidate to stage. RC13 through Beta.23 require their reviewed artifact pin.
         required: true
@@ -31,7 +36,7 @@ concurrency:
 
 jobs:
   verify_oidc:
-    if: github.ref == 'refs/heads/main' && inputs.verify_oidc_only == true
+    if: github.ref == 'refs/heads/main' && inputs.verify_oidc_only == true && inputs.verify_existing_object_key == ''
     name: Verify GitHub OIDC, Tencent STS, and read-only COS access without publishing
     runs-on: ubuntu-22.04
     environment:
@@ -113,7 +118,7 @@ jobs:
         run: node scripts/android-rc11-cos-publish.mjs verify-cos-readonly
 
   ingress:
-    if: github.ref == 'refs/heads/main' && inputs.verify_oidc_only == false && inputs.release_candidate != 'internal-beta'
+    if: github.ref == 'refs/heads/main' && inputs.verify_oidc_only == false && inputs.release_candidate != 'internal-beta' && inputs.verify_existing_object_key == ''
     name: Verify and stage the fixed local Android release APK
     runs-on: [self-hosted, Windows, X64, rc11-artifact-ingress]
     environment:
@@ -376,7 +381,7 @@ jobs:
           retention-days: 1
 
   cos:
-    if: github.ref == 'refs/heads/main' && inputs.verify_oidc_only == false
+    if: github.ref == 'refs/heads/main' && inputs.verify_oidc_only == false && inputs.verify_existing_object_key == ''
     name: Stage the candidate without copying the current release
     needs: ingress
     # Beta.23 COS staging uses the same Windows runner network path as its verified ingress.
@@ -768,7 +773,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   internal_beta_source:
-    if: github.ref == 'refs/heads/main' && inputs.verify_oidc_only == false && inputs.release_candidate == 'internal-beta'
+    if: github.ref == 'refs/heads/main' && ((inputs.verify_oidc_only == false && inputs.release_candidate == 'internal-beta') || inputs.verify_existing_object_key != '')
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -782,8 +787,15 @@ jobs:
       - name: Archive tracked publisher sources for this run
         id: bundle
         shell: bash
+        env:
+          EXISTING_OBJECT_KEY: ${{ inputs.verify_existing_object_key }}
+          SELECTED_CANDIDATE: ${{ inputs.release_candidate }}
+          VERIFY_OIDC_ONLY: ${{ inputs.verify_oidc_only }}
         run: |
           set -euo pipefail
+          if [ -n "$EXISTING_OBJECT_KEY" ]; then
+            test "$SELECTED_CANDIDATE" = internal-beta && test "$VERIFY_OIDC_ONLY" = false || { echo 'EXISTING_OBJECT_VERIFICATION_REQUIRES_INTERNAL_BETA'; exit 1; }
+          fi
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git archive --format=zip --output="$RUNNER_TEMP/internal-beta-source.zip" "$GITHUB_SHA" scripts ':(exclude)scripts/database-migration/.generated' package.json pnpm-lock.yaml pnpm-workspace.yaml
           printf 'sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/internal-beta-source.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -833,14 +845,17 @@ jobs:
           node scripts/assert-release-main.mjs
           if ($LASTEXITCODE -ne 0) { throw 'EARLY_MAIN_VERIFICATION_FAILED' }
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        if: inputs.verify_existing_object_key == ''
         with:
           run_install: false
           package_json_file: internal-beta-src-${{ github.run_id }}-${{ github.run_attempt }}/package.json
       - name: Install locked publisher dependencies in a job-owned cache
+        if: inputs.verify_existing_object_key == ''
         run: pnpm install --prod --frozen-lockfile --ignore-scripts --store-dir "$env:RUNNER_TEMP/internal-beta-pnpm-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" --network-concurrency=4 --fetch-timeout=180000 --fetch-retries=3
       - name: Verify reviewed APK and publish immutable candidate
         id: publish
         env:
+          INTERNAL_BETA_EXISTING_OBJECT_KEY: ${{ inputs.verify_existing_object_key }}
           GITHUB_TOKEN: ${{ github.token }}
           TENCENT_CAM_OIDC_AUDIENCE: ${{ vars.TENCENT_CAM_OIDC_AUDIENCE }}
           TENCENT_EXPECTED_OIDC_SUBJECT: ${{ vars.TENCENT_EXPECTED_OIDC_SUBJECT }}
@@ -870,8 +885,20 @@ jobs:
           $badging = & (Join-Path $tools.FullName 'aapt.exe') dump badging $path
           if ($LASTEXITCODE -ne 0 -or -not ($badging -like "package: name='fans.ecfc.app' versionCode='$($pin.versionCode)' versionName='$($pin.versionName)'*")) { throw 'APK_VERSION_METADATA_MISMATCH' }
           $env:INTERNAL_BETA_VERIFIED_APK = $path
-          node scripts/android-rc11-cos-publish.mjs publish-internal-beta
+          if ($env:INTERNAL_BETA_EXISTING_OBJECT_KEY) {
+            node scripts/android-rc11-cos-publish.mjs verify-internal-beta
+          } else {
+            node scripts/android-rc11-cos-publish.mjs publish-internal-beta
+          }
           if ($LASTEXITCODE -ne 0) { throw 'APK_COS_PUBLISH_FAILED' }
+          $readback = Join-Path $env:RUNNER_TEMP "ecfc-$($pin.sha256).apk"
+          $signatureOutput = & (Join-Path $tools.FullName 'apksigner.bat') verify --verbose --print-certs $readback 2>&1
+          if ($LASTEXITCODE -ne 0) { throw 'CDN_APK_SIGNATURE_INVALID' }
+          [IO.File]::WriteAllText($signatureFile, [string]::Join("`n", $signatureOutput), [Text.UTF8Encoding]::new($false))
+          node scripts/verify-android-apk-signature.mjs --parse-output-file $signatureFile '12954323F60A594D2AB69DCB93112E8EB0A63344B11C03DAB5FCCA51A3FCD52B'
+          if ($LASTEXITCODE -ne 0) { throw 'CDN_APK_SIGNER_MISMATCH' }
+          $badging = & (Join-Path $tools.FullName 'aapt.exe') dump badging $readback
+          if ($LASTEXITCODE -ne 0 -or -not ($badging -like "package: name='fans.ecfc.app' versionCode='$($pin.versionCode)' versionName='$($pin.versionName)'*")) { throw 'CDN_APK_VERSION_METADATA_MISMATCH' }
       - name: Report verified download
         env:
           APK_URL: ${{ steps.publish.outputs.APK_DOWNLOAD_URL }}
