@@ -1026,8 +1026,12 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     const page = document.getElementById('shun-master-v5')
     if (!viewport || !page) return
     const sync = () => {
-      page.style.setProperty('--shun-safe-height', viewport.height + 'px')
-      page.style.setProperty('--shun-keyboard-gap', Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) + 'px')
+      const { height, offsetTop } = viewport
+      // An invalid viewport sample can shrink an open dialog to just its border
+      // while leaving its backdrop visible. Keep the last valid bounds or CSS defaults.
+      if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(offsetTop)) return
+      page.style.setProperty('--shun-safe-height', height + 'px')
+      page.style.setProperty('--shun-keyboard-gap', Math.max(0, window.innerHeight - height - offsetTop) + 'px')
     }
     sync()
     viewport.addEventListener('resize', sync)

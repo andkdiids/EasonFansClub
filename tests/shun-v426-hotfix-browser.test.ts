@@ -429,3 +429,62 @@ test('深浅色四组合：纸面按钮文字始终可读', { skip: !QA, timeout
     await browser.close()
   }
 })
+
+test('任我顺好友页不被 VisualViewport 瞬态零高度压成暗屏金线', { skip: !QA, timeout: 300000 }, async () => {
+  for (const engine of ['chromium', 'webkit'] as const) {
+    const browser = await launch(engine)
+    try {
+      const { page, context } = await open(browser, { engine, width: 390, height: 844 })
+      await page.getByRole('button', { name: /百宝箱/ }).first().click()
+      const box = boxDialog(page)
+      await box.getByRole('button', { name: '任我顺 详情' }).click()
+      await box.getByRole('button', { name: '选择好友', exact: true }).click()
+      await box.getByRole('heading', { name: '选择好友' }).waitFor()
+      await box.getByRole('textbox', { name: '搜索好友' }).focus()
+      const transient = await page.evaluate(() => {
+        const viewport = window.visualViewport!
+        Object.defineProperty(viewport, 'height', { configurable: true, value: 0 })
+        viewport.dispatchEvent(new Event('resize'))
+        const node = document.querySelector('dialog[aria-labelledby="shun-item-title"]')!
+        return { height: node.getBoundingClientRect().height, open: node.hasAttribute('open') }
+      })
+      assert.ok(transient.open && transient.height >= 160, `${engine}: open dialog collapsed to ${transient.height}px`)
+      await box.getByRole('button', { name: '返回百宝箱' }).click()
+      await box.getByRole('list', { name: '道具图鉴' }).waitFor()
+      assert.equal((await qa(page)).attempts, 0)
+      await context.close()
+    } finally {
+      await browser.close()
+    }
+  }
+})
+
+
+test('任我顺从顺一手进入：空搜索不提交，选定好友后连点仅提交一次', { skip: !QA, timeout: 300000 }, async () => {
+  const browser = await launch('chromium')
+  try {
+    const { page } = await open(browser, { engine: 'chromium', width: 390, height: 844 })
+    await page.getByRole('button', { name: '顺一手', exact: true }).click()
+    const pick = page.locator('[aria-labelledby="shun-pick-title"]')
+    await pick.getByRole('button', { name: '使用道具', exact: true }).click()
+    await pick.getByRole('button', { name: /任我顺/ }).click()
+    await pick.getByRole('button', { name: '选择好友', exact: true }).click()
+    const search = pick.getByRole('textbox', { name: '搜索好友' })
+    await search.fill('不存在的好友')
+    await pick.getByText('没有找到符合条件的好友。').waitFor()
+    const confirm = pick.getByRole('button', { name: '确认顺取' })
+    assert.ok(await confirm.isDisabled())
+    assert.equal((await qa(page)).attempts, 0)
+    await search.fill('好友1')
+    await pick.getByRole('button', { name: /好友1 UID/ }).first().click()
+    await confirm.evaluate(button => {
+      const target = button as HTMLButtonElement
+      target.click()
+      target.click()
+    })
+    await page.locator('dialog[aria-labelledby="shun-result-title"][open]').waitFor()
+    assert.equal((await qa(page)).attempts, 1)
+  } finally {
+    await browser.close()
+  }
+})
