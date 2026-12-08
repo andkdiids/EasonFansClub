@@ -436,6 +436,11 @@ export async function confirmActivityRedemption(activityId: string, rawToken: st
   try {
     const { grantEligibleActivityAvatarFrames } = await import('@/lib/activity-avatar-frame-rewards')
     await grantEligibleActivityAvatarFrames({ activityId, registrationId: transactionResult.registrationId })
+    const owner = await prisma.activityRegistration.findUnique({ where: { id: transactionResult.registrationId }, select: { userId: true } })
+    if (owner) {
+      const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+      await triggerOfficialAvatarFrames(owner.userId, 'ACTIVITY')
+    }
   } catch (error) {
     console.error('[activity.redemption.avatar-frame-reward]', { activityId, registrationId: transactionResult.registrationId, error })
   }

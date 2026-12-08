@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   const frames = await getEquippedAvatarFramesByUids(uids)
   return NextResponse.json({ frames }, {
     headers: {
-      'Cache-Control': 'public, max-age=30, stale-while-revalidate=60',
+      'Cache-Control': 'no-store',
       Vary: 'Cookie',
     },
   })

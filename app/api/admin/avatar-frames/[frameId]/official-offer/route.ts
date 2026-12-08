@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { ENTERTAINMENT_LEADERBOARDS } from '@/lib/entertainment-leaderboard-registry'
-import { officialFrameOfferSchema } from '@/lib/official-frame-offer'
+import { officialFrameDiagnosticsKey } from '@/lib/official-frame-job'
+import { OFFICIAL_FRAME_AUTO_SOURCE_LABEL, officialFrameOfferSchema } from '@/lib/official-frame-offer'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -26,20 +27,40 @@ export async function GET(request: Request, { params }: Context) {
   const conditions = parsed.success ? parsed.data.conditions : []
   const badgeIds = conditions.flatMap(rule => rule.kind === 'BADGE' ? [rule.id] : [])
   const activityIds = conditions.flatMap(rule => rule.kind === 'ACTIVITY' ? [rule.id] : [])
-  const [badges, activities] = await Promise.all([
+  const [badges, activities, lastBatch, grantCount, lastGrant] = await Promise.all([
     prisma.badge.findMany({ where: { OR: [{ id: { in: badgeIds } }, {
       isEnabled: true, isActive: true, ...(search ? { name: { contains: search } } : {}),
     }] }, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], take: 200 }),
     prisma.activity.findMany({ where: { status: 'PUBLISHED', ...(search ? { OR: [
       { id: { in: activityIds } }, { title: { contains: search } },
     ] } : {}) }, select: { id: true, title: true }, orderBy: [{ title: 'asc' }, { id: 'asc' }], take: 200 }),
+    parsed.success && parsed.data.mode === 'CONDITIONAL_AUTO'
+      ? prisma.siteSetting.findUnique({ where: { key: officialFrameDiagnosticsKey(frameId) }, select: { value: true } }) : null,
+    parsed.success && parsed.data.mode === 'CONDITIONAL_AUTO'
+      ? prisma.userAvatarFrame.count({ where: { avatarFrameId: frameId, sourceType: 'OFFICIAL', sourceLabel: OFFICIAL_FRAME_AUTO_SOURCE_LABEL } }) : null,
+    parsed.success && parsed.data.mode === 'CONDITIONAL_AUTO'
+      ? prisma.userAvatarFrame.findFirst({ where: { avatarFrameId: frameId, sourceType: 'OFFICIAL', sourceLabel: OFFICIAL_FRAME_AUTO_SOURCE_LABEL },
+        select: { grantedAt: true }, orderBy: { grantedAt: 'desc' } }) : null,
   ])
+  let recentScan = null
+  try {
+    if (lastBatch) {
+      const batch = JSON.parse(lastBatch.value)
+      if (typeof batch.checkedAt === 'string' && [batch.scanned, batch.eligible, batch.granted, batch.failures].every(Number.isSafeInteger)) {
+        recentScan = { checkedAt: batch.checkedAt, scanned: batch.scanned, eligible: batch.eligible,
+          granted: batch.granted, failures: batch.failures, failureCode: batch.failures ? 'BATCH_EVIDENCE_OR_GRANT_RETRY' : null }
+      }
+    }
+  } catch { /* an unreadable old batch is not a verified count */ }
+
   const games = ENTERTAINMENT_LEADERBOARDS.map(game => ({
     id: game.source === 'want-listen' ? 'WANT_LISTEN_' + game.sourceMode
       : game.gameKey === 'LISTEN' ? 'GUESS_SONG' : game.gameKey,
     name: game.name,
   }))
-  return reply({ offer: frame.officialOffer, options: {
+  return reply({ offer: frame.officialOffer,
+    diagnostics: grantCount === null ? null : { totalAutomaticGrants: grantCount, lastGrantedAt: lastGrant?.grantedAt ?? null, recentScan },
+    options: {
     badges, activities: activities.map(({ id, title }) => ({ id, name: title })), games,
   } })
 }

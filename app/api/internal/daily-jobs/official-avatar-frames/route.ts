@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { runOfficialAvatarFrameJob } from '@/lib/official-frame-job'
+import { runOfficialAvatarFrameCompensation } from '@/lib/official-frame-job'
 export const runtime = 'nodejs'
 const headers = { 'Cache-Control': 'no-store' }
 export async function POST(request: Request) {
@@ -12,7 +12,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ code: 'FORBIDDEN' }, { status: 403, headers })
   }
   try {
-    const result = await runOfficialAvatarFrameJob()
+    const result = await runOfficialAvatarFrameCompensation()
     return NextResponse.json(result, { status: result.failures ? 503 : 200, headers })
   } catch (error) {
     console.error('[daily-job.official-avatar-frames]', error)

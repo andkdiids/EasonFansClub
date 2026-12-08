@@ -1,14 +1,14 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { resolveAvatarFrameForAvatar, type AvatarFramePublicInfo } from '@/lib/avatar-frame'
-import { getCachedAvatarFrame, requestAvatarFrame, subscribeAvatarFrameCache } from '@/lib/avatar-frame-client'
+import { getCachedAvatarFrame, subscribeAvatarFrameCache } from '@/lib/avatar-frame-client'
 
 /**
  * 头像框装饰层：绝对定位覆盖在头像上方，只负责绘制，
  * 不参与任何点击/跳转，也不修改原始头像数据。
  */
-export function AvatarFrameLayer({ frame, size }: Readonly<{ frame: AvatarFramePublicInfo; size: number }>) {
+export function AvatarFrameLayer({ frame, size, centeredIn = size }: Readonly<{ frame: AvatarFramePublicInfo; size: number; centeredIn?: number }>) {
   const box = resolveAvatarFrameForAvatar(size, frame)
   return (
     <span
@@ -16,8 +16,8 @@ export function AvatarFrameLayer({ frame, size }: Readonly<{ frame: AvatarFrameP
       data-avatar-frame-layer={frame.frameId}
       aria-hidden="true"
       style={{
-        left: box.frameLeft,
-        top: box.frameTop,
+        left: box.frameLeft + (centeredIn - box.avatarSize) / 2,
+        top: box.frameTop + (centeredIn - box.avatarSize) / 2,
         width: box.frameSize,
         height: box.frameSize,
       }}
@@ -34,19 +34,11 @@ export function AvatarFrameLayer({ frame, size }: Readonly<{ frame: AvatarFrameP
  */
 export function useAvatarFrame(uid?: number | null, enabled = true, explicitFrame?: AvatarFramePublicInfo | null) {
   const hostRef = useRef<HTMLSpanElement>(null)
-  const [frame, setFrame] = useState<AvatarFramePublicInfo | null>(() => (uid ? getCachedAvatarFrame(uid) ?? null : null))
   const [size, setSize] = useState(0)
-
-  useEffect(() => {
-    if (!enabled || !uid) { setFrame(null); return undefined }
-    setFrame(getCachedAvatarFrame(uid) ?? null)
-    requestAvatarFrame(uid)
-    return subscribeAvatarFrameCache(() => {
-      const cached = getCachedAvatarFrame(uid)
-      setFrame(cached ?? null)
-      if (cached === undefined) requestAvatarFrame(uid)
-    })
-  }, [enabled, uid])
+  const lookupUid = enabled && explicitFrame === undefined ? uid : null
+  const subscribe = useCallback((listener: () => void) => lookupUid ? subscribeAvatarFrameCache(lookupUid, listener) : () => {}, [lookupUid])
+  const snapshot = useCallback(() => lookupUid ? getCachedAvatarFrame(lookupUid) ?? null : null, [lookupUid])
+  const frame = useSyncExternalStore(subscribe, snapshot, () => null)
 
   useEffect(() => {
     const host = hostRef.current

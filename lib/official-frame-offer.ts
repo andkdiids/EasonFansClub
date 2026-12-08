@@ -145,3 +145,5 @@ export async function evaluateOfficialFrameOffer(
     : offer.mode === 'FREE' || offer.mode === 'POINTS'
   return { eligible, progress }
 }
+
+export const OFFICIAL_FRAME_AUTO_SOURCE_LABEL = '\u8fbe\u6210\u6761\u4ef6\u81ea\u52a8\u53d1\u653e'

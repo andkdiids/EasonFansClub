@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   if (!result.ok) {
     return NextResponse.json({ message: result.message, code: result.code }, { status: result.code === 'NOT_OWNED' ? 403 : 409 })
   }
-  return NextResponse.json({ ok: true, frameId: result.frameId }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  return NextResponse.json({ ok: true, frameId: result.frameId, uid: guard.user.uid, frame: result.frame }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }
 
 /** 取消佩戴：恢复默认头像显示。 */
@@ -31,5 +31,5 @@ export async function DELETE(request: Request) {
   const guard = await requireUser()
   if (!guard.user) return guard.response
   await unequipAvatarFrame(guard.user.id)
-  return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  return NextResponse.json({ ok: true, uid: guard.user.uid, frame: null }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }

@@ -730,7 +730,14 @@ export async function evaluateBadgesForEvent(userId: string, eventType: BadgeEva
 
 /** Event hooks deliberately do not await this function, so badge rules cannot slow or roll back the primary action. */
 export function triggerBadgeEvaluation(userId: string, eventType: BadgeEvaluationEvent, eventId?: string | null, evaluationSource: BadgeEvaluationSource = 'OTHER'): Promise<boolean> {
-  const task = evaluateBadgesForEvent(userId, eventType, eventId, evaluationSource).then((summary) => {
+  const frameEvent = eventType === 'CHECKIN_CREATED' ? 'CHECKIN'
+    : eventType === 'DAILY_PRESCRIPTION_CLAIMED' ? 'PRESCRIPTION'
+      : eventType === 'GUESS_SONG_SESSION_FINISHED' || eventType === 'DUEL_FINISHED' || eventType === 'WANT_LISTEN_SESSION_FINISHED' ? 'GAME' : null
+  const frameTask = frameEvent
+    ? import('@/lib/official-frame-event').then(({ triggerOfficialAvatarFrames }) => triggerOfficialAvatarFrames(userId, frameEvent)).catch(() => undefined)
+    : Promise.resolve()
+  const task = evaluateBadgesForEvent(userId, eventType, eventId, evaluationSource).then(async (summary) => {
+    await frameTask
     if (summary.failed > 0) {
       console.error('[badge-rule.event.partial]', { userId, eventType, failed: summary.failed, failures: summary.failures.slice(0, 10) })
       return false

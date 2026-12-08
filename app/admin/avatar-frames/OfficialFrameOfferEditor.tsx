@@ -26,6 +26,13 @@ const defaultCondition = (kind: OfficialFrameCondition['kind']): OfficialFrameCo
   }
 }
 
+type Diagnostics = {
+  totalAutomaticGrants: number
+  lastGrantedAt: string | null
+  recentScan: { checkedAt: string; scanned: number; eligible: number; granted: number; failures: number; failureCode: string | null } | null
+}
+const scanTime = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+
 type RuleOption = { id: string; name: string }
 type RuleOptions = { badges: RuleOption[]; activities: RuleOption[]; games: RuleOption[] }
 const emptyOptions: RuleOptions = { badges: [], activities: [], games: [] }
@@ -42,6 +49,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
   const box = useRef<HTMLDialogElement>(null)
   const inFlight = useRef(false)
   const [draft, setDraft] = useState<OfficialFrameOffer | null>(null)
+  const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null)
   const [options, setOptions] = useState(emptyOptions)
   const [filter, setFilter] = useState('')
   const [filterError, setFilterError] = useState(false)
@@ -55,8 +63,9 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
     fetch(endpoint, { cache: 'no-store', signal: stop.signal })
       .then(async res => {
         if (!res.ok) throw new Error('无法编辑该头像框的官方发放规则。')
-        const body = await res.json() as { offer: unknown; options?: RuleOptions }
+        const body = await res.json() as { offer: unknown; options?: RuleOptions; diagnostics?: Diagnostics | null }
         if (body.options) setOptions(body.options)
+        setDiagnostics(body.diagnostics ?? null)
         if (body.offer === null) { setDraft(empty); return }
         const parsed = officialFrameOfferSchema.safeParse(body.offer)
         if (!parsed.success) throw new Error('已保存的规则不兼容，未覆盖。')
@@ -123,6 +132,16 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
         <label><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} /> 启用发放</label>
         <label><input type="checkbox" checked={draft.visible} onChange={event => setDraft({ ...draft, visible: event.target.checked })} /> 在头像框商店展示</label>
       </div>
+      {draft.mode === 'CONDITIONAL_AUTO' && diagnostics ? <section className="space-y-1 rounded-xl border border-slate-200 p-3 dark:border-slate-700" aria-label="自动发放诊断">
+        <h3 className="font-bold">自动发放诊断</h3>
+        <p>累计自动发放 {diagnostics.totalAutomaticGrants} 次{diagnostics.lastGrantedAt ? ' · 最近发放：' + scanTime(diagnostics.lastGrantedAt) : ''}</p>
+        {diagnostics.recentScan ? <>
+          <p>最近补偿批次：{scanTime(diagnostics.recentScan.checkedAt)}（北京时间）</p>
+          <p>检查 {diagnostics.recentScan.scanned} 人 · 确认达标 {diagnostics.recentScan.eligible} 人 · 本批发放 {diagnostics.recentScan.granted} 人 · 失败待重试 {diagnostics.recentScan.failures} 人</p>
+          {diagnostics.recentScan.failureCode ? <p>部分资格查询或发放未成功，后续补偿批次会重试。</p> : null}
+          <p className="text-xs text-slate-500">本批结果不是全站历史统计。</p>
+        </> : <p>暂无补偿批次结果。</p>}
+      </section> : null}
       {draft.mode === 'POINTS' ? <label className="grid gap-1">所需挂号费
         <input className={control} type="number" min="1" max="1000000" value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.valueAsNumber || 0 })} />
       </label> : null}

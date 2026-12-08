@@ -10234,7 +10234,10 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .avatar-frame-card[data-equipped='true']{border-color:#0ea5e9;box-shadow:0 0 0 3px rgba(14,165,233,.14)}
 .avatar-frame-card-preview{position:relative;width:100%;aspect-ratio:1/1;display:grid;place-items:center;border-radius:14px;background:radial-gradient(circle at 50% 45%,rgba(148,163,184,.18),transparent 70%)}
 .avatar-frame-preview-box{position:relative;display:block}
-.avatar-frame-preview-box>img{border-radius:50%;object-fit:cover;display:block}
+.avatar-frame-preview-box>img:not(.avatar-frame-preview-art){border-radius:50%;object-fit:cover;display:block}
+.avatar-frame-preview-box>.avatar-frame-preview-art{display:block;pointer-events:none;border-radius:0}
+.app-topbar-avatar:has(>.avatar-frame-host),.sidebar-avatar:has(>.avatar-frame-host){overflow:visible;background:transparent}
+.app-topbar-avatar>.avatar-frame-host>img,.sidebar-avatar>.avatar-frame-host>img{border-radius:50%}
 .avatar-frame-preview-box>.avatar-frame-layer{pointer-events:none}
 .avatar-frame-collection-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media (min-width:768px){.avatar-frame-collection-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}

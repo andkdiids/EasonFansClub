@@ -1,11 +1,12 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { applyConfirmedAvatarFrame } from '@/lib/avatar-frame-client'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { formatUid } from '@/lib/uid'
 import { AvatarFramePreview } from '@/components/avatar/AvatarFramePreview'
-import { formatAvatarFrameRemaining, type AvatarFramePlacement } from '@/lib/avatar-frame'
+import { formatAvatarFrameRemaining, type AvatarFramePlacement, type AvatarFramePublicInfo } from '@/lib/avatar-frame'
 
 export type AvatarFrameCollectionEntry = {
   renderDisabled?:boolean
@@ -63,6 +64,8 @@ export function AvatarFrameCollection({ initialFrames, initialEquippedRecordId, 
   const [tab, setTab] = useState<TabKey>('ALL')
   const [selected, setSelected] = useState<AvatarFrameCollectionEntry | null>(null)
   const [busy, setBusy] = useState(false)
+  const mutation = useRef(false)
+  const refreshGeneration = useRef(0)
   const [message, setMessage] = useState('')
   const now = useMemo(() => new Date(serverTime), [serverTime])
 
@@ -74,16 +77,50 @@ export function AvatarFrameCollection({ initialFrames, initialEquippedRecordId, 
     return frame.status !== 'ACTIVE'
   })
 
-  async function refresh(nextEquippedRecordId?: string | null) {
-    const response = await fetch('/api/avatar-frames', { cache: 'no-store' })
-    if (!response.ok) return
-    const payload = await response.json() as { frames?: AvatarFrameCollectionEntry[]; equippedRecordId?: string | null }
-    setFrames(payload.frames || [])
-    setEquippedRecordId(nextEquippedRecordId === undefined ? payload.equippedRecordId ?? null : nextEquippedRecordId)
+  const refresh = useCallback(async () => {
+    if (mutation.current) return
+    const generation = ++refreshGeneration.current
+    try {
+      const response = await fetch('/api/avatar-frames', { cache: 'no-store' })
+      if (!response.ok) return
+      const payload = await response.json() as { frames?: AvatarFrameCollectionEntry[]; equippedRecordId?: string | null }
+      if (generation !== refreshGeneration.current || mutation.current || !Array.isArray(payload.frames)) return
+      setFrames(payload.frames)
+      setEquippedRecordId(payload.equippedRecordId ?? null)
+    } catch {
+      // Collection stays usable with its last known inventory.
+    }
+  }, [])
+
+  useEffect(() => {
+    const invalidateRefresh = () => { refreshGeneration.current++ }
+    const updateVisible = () => {
+      if (document.visibilityState !== 'hidden') void refresh()
+    }
+    const timer = window.setInterval(updateVisible, 30000)
+    window.addEventListener('focus', updateVisible)
+    document.addEventListener('visibilitychange', updateVisible)
+    return () => {
+      invalidateRefresh()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', updateVisible)
+      document.removeEventListener('visibilitychange', updateVisible)
+    }
+  }, [refresh])
+
+  function confirmEquip(recordId: string | null, payload: { uid?: number; frame?: AvatarFramePublicInfo | null } | null) {
+    setEquippedRecordId(recordId)
+    setFrames(previous => previous.map(frame => {
+      const equipped = recordId !== null && frame.recordId === recordId
+      return frame.equipped === equipped ? frame : { ...frame, equipped }
+    }))
+    if (payload?.uid && payload.frame !== undefined) applyConfirmedAvatarFrame(payload.uid, payload.frame)
   }
 
   async function equip(entry: AvatarFrameCollectionEntry) {
-    if (!entry.recordId || busy) return
+    if (!entry.recordId || mutation.current) return
+    mutation.current = true
+    refreshGeneration.current++
     setBusy(true)
     setMessage('')
     try {
@@ -92,36 +129,39 @@ export function AvatarFrameCollection({ initialFrames, initialEquippedRecordId, 
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ userAvatarFrameId: entry.recordId }),
       })
-      const payload = await response.json().catch(() => null) as { message?: string } | null
+      const payload = await response.json().catch(() => null) as { message?: string; uid?: number; frame?: AvatarFramePublicInfo } | null
       if (!response.ok) throw new Error(payload?.message || '佩戴失败')
-      setEquippedRecordId(entry.recordId)
-      await refresh(entry.recordId)
-      window.dispatchEvent(new CustomEvent('avatar-frame-updated'))
+      confirmEquip(entry.recordId, payload)
       setSelected(null)
       setMessage(`已佩戴「${entry.name}」`)
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : '佩戴失败，请稍后重试')
     } finally {
+      mutation.current = false
       setBusy(false)
+      void refresh()
     }
   }
 
   async function unequip() {
-    if (busy) return
+    if (mutation.current) return
+    mutation.current = true
+    refreshGeneration.current++
     setBusy(true)
     setMessage('')
     try {
       const response = await fetch('/api/avatar-frames/equip', { method: 'DELETE' })
       if (!response.ok) throw new Error('取消佩戴失败')
-      setEquippedRecordId(null)
-      await refresh(null)
-      window.dispatchEvent(new CustomEvent('avatar-frame-updated'))
+      const payload = await response.json().catch(() => null) as { uid?: number; frame?: null } | null
+      confirmEquip(null, payload)
       setSelected(null)
       setMessage('已取消佩戴，恢复默认头像')
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : '取消佩戴失败')
     } finally {
+      mutation.current = false
       setBusy(false)
+      void refresh()
     }
   }
 

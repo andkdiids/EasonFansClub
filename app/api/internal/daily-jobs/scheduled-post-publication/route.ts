@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
+import { runOfficialAvatarFrameCompensation } from '@/lib/official-frame-job'
 import { runScheduledPostPublicationJob } from '@/lib/post-publication'
 
 export const dynamic = 'force-dynamic'
@@ -21,6 +22,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, code: 'FORBIDDEN', message: '无权执行定时发布任务' }, { status: 403 })
   }
 
+  // Reuse the existing authenticated minutes-level scheduler, after responding and outside the post transaction.
+  after(async () => {
+    try { await runOfficialAvatarFrameCompensation() } catch { console.error('[official-frame.compensation.failed]') }
+  })
   const startedAt = Date.now()
   try {
     const result = await runScheduledPostPublicationJob()

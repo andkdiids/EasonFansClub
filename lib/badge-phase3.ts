@@ -288,5 +288,9 @@ export async function processBadgeGrantEffects(input: { userId: string; grants: 
       console.error('[badge.grant.ownership-recheck.phase3]', { userId: input.userId, error })
     }
   }
+  try {
+    const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+    await triggerOfficialAvatarFrames(input.userId, 'BADGE')
+  } catch { /* compensate independently after the badge has committed */ }
   return state.grants
 }

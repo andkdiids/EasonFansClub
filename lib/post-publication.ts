@@ -312,6 +312,8 @@ async function processPublicationEvent(eventId: string, now: Date) {
     if (!post) return 'SKIPPED' as const
 
     await syncUserAchievements(post.userId, ['POST'])
+    const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+    await triggerOfficialAvatarFrames(post.userId, 'POST')
     const badgeEvent = post.triggerType as BadgeEvaluationEvent
     const badgeEvaluationOk = await triggerBadgeEvaluation(post.userId, badgeEvent, post.postId)
     if (!badgeEvaluationOk) throw new Error('POST_PUBLICATION_BADGE_EVALUATION_RETRY')

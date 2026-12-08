@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { resolveAvatarFramePreview, type AvatarFramePlacement } from '@/lib/avatar-frame'
+import { fitAvatarFrameForAvatar, type AvatarFramePlacement } from '@/lib/avatar-frame'
 
 type Props = Readonly<{
   frameImageUrl: string
@@ -14,7 +14,7 @@ type Props = Readonly<{
 }>
 
 /**
- * 头像框完整预览：头像框按给定边长渲染，头像按后台定位参数放入框内。
+ * 头像框完整预览：保持实际佩戴比例，将头像和头像框整体放入给定画布。
  * 后台、收藏馆、佩戴弹窗共用同一套几何计算，避免预览与实际佩戴不一致。
  */
 export function AvatarFramePreview({
@@ -26,7 +26,7 @@ export function AvatarFramePreview({
   size,
   className = '',
 }: Props) {
-  const box = resolveAvatarFramePreview(size, placement)
+  const box = fitAvatarFrameForAvatar(size, size, placement)
   const avatarRef = useRef<HTMLImageElement | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -80,7 +80,8 @@ export function AvatarFramePreview({
         src={frameImageUrl}
         alt={frameName}
         draggable={false}
-        style={{ position: 'absolute', inset: 0, width: size, height: size, objectFit: 'contain' }}
+        className="avatar-frame-preview-art"
+        style={{ position: 'absolute', left: box.frameLeft, top: box.frameTop, width: box.frameSize, height: box.frameSize, objectFit: 'contain' }}
       />
     </span>
   )

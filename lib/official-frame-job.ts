@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { claimOfficialAvatarFrame, OfficialFrameClaimError } from '@/lib/official-frame-claim'
@@ -7,6 +8,29 @@ import { frameOfferIsClaimable, officialFrameOfferSchema } from '@/lib/official-
 const prefix = 'worker.official-avatar-frame.'
 const rotor = prefix + 'rotation'
 const size = 250
+const compensationIntervalMs = 5 * 60 * 1000
+const leaseKey = prefix + 'lease'
+
+export const officialFrameDiagnosticsKey = (frameId: string) => prefix + 'diagnostics.' + frameId
+
+// Shared across Web workers, existing protected endpoint and scheduled-post fallback.
+export async function runOfficialAvatarFrameCompensation() {
+  const now = new Date()
+  const value = randomUUID()
+  try {
+    await prisma.siteSetting.create({ data: { key: leaseKey, value, group: 'INTERNAL' } })
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
+    const claimed = await prisma.siteSetting.updateMany({
+      where: { key: leaseKey, updatedAt: { lte: new Date(now.getTime() - compensationIntervalMs) } },
+      data: { value },
+    })
+    if (!claimed.count) return { scanned: 0, granted: 0, failures: 0, skipped: true }
+  }
+  const result = await runOfficialAvatarFrameJob()
+  if (result.failures) console.error('[official-frame.compensation.partial]', result)
+  return result
+}
 export async function runOfficialAvatarFrameJob(db: PrismaClient = prisma, clock = () => new Date()) {
   const now = clock()
   const [rows, last] = await Promise.all([
@@ -29,15 +53,22 @@ export async function runOfficialAvatarFrameJob(db: PrismaClient = prisma, clock
     where: {
       id: { gt: cursor?.value || '' }, status: 'ACTIVE', isDeleted: false,
       ...(narrowed ? { CheckIn: { some: { checkinDateKey: exactDay.date, type: 'NORMAL' } } } : {}),
-      UserAvatarFrames: { none: { avatarFrameId: target.id, sourceType: 'OFFICIAL' } },
+      UserAvatarFrames: { none: { avatarFrameId: target.id } },
     },
     select: { id: true }, orderBy: { id: 'asc' }, take: size,
   })
   let granted = 0
+  let eligible = 0
   let failures = 0
+  let scanned = 0
+  const deadline = Date.now() + 35000
   for (let i = 0; i < candidates.length; i += 6) {
-    const results = await Promise.allSettled(candidates.slice(i, i + 6).map(async ({ id }) => {
+    if (Date.now() >= deadline) break
+    const batch = candidates.slice(i, i + 6)
+    scanned += batch.length
+    const results = await Promise.allSettled(batch.map(async ({ id }) => {
       if (!(await readOfficialFrameProgress(db, id, target.offer, now)).eligible) return false
+      eligible++
       try {
         return (await claimOfficialAvatarFrame({ userId: id, frameId: target.id, trigger: 'automatic' }, { db, clock })).created
       } catch (err) {
@@ -48,12 +79,17 @@ export async function runOfficialAvatarFrameJob(db: PrismaClient = prisma, clock
     granted += results.filter(result => result.status === 'fulfilled' && result.value).length
     failures += results.filter(result => result.status === 'rejected').length
   }
-  const value = candidates.length === size ? (candidates.at(-1)?.id || '') : ''
+  const partial = scanned < candidates.length || candidates.length === size
+  const value = partial ? (candidates[scanned - 1]?.id || cursor?.value || '') : ''
+  const diagnosticsKey = officialFrameDiagnosticsKey(target.id)
+  const diagnosticsValue = JSON.stringify({ checkedAt: now.toISOString(), scanned, eligible, granted, failures, partial,
+    failureCode: failures ? 'BATCH_EVIDENCE_OR_GRANT_RETRY' : null })
   await db.$transaction([
+    db.siteSetting.upsert({ where: { key: diagnosticsKey }, create: { key: diagnosticsKey, value: diagnosticsValue, group: 'INTERNAL' }, update: { value: diagnosticsValue } }),
     db.siteSetting.upsert({ where: { key: settingKey }, create: { key: settingKey, value, group: 'INTERNAL' }, update: { value } }),
     db.siteSetting.upsert({ where: { key: rotor }, create: { key: rotor, value: target.id, group: 'INTERNAL' }, update: { value: target.id } }),
   ])
   // Failed users remain eligible for the next complete pass. The claim transaction
   // re-reads configuration and evidence and is safe to retry after job or host failure.
-  return { scanned: candidates.length, granted, failures }
+  return { scanned, granted, failures }
 }

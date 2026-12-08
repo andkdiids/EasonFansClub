@@ -2,98 +2,140 @@
 
 import type { AvatarFramePublicInfo } from '@/lib/avatar-frame'
 
-/**
- * 全站头像框注册表（客户端）。
- *
- * 所有 Avatar 都通过 uid 注册到同一个队列，再一次性批量拉取佩戴状态，
- * 因此列表页不会出现「每个头像一次请求」的 N+1；切换佩戴后清空缓存，
- * 全站头像在同一次事件里刷新。
- */
-
 type CacheEntry = AvatarFramePublicInfo | null
-
-const cache = new Map<number, CacheEntry>()
-const listeners = new Set<() => void>()
+const cache = new Map<number, { frame: CacheEntry; checkedAt: number }>()
+const subscribers = new Map<number, Set<() => void>>()
 const pending = new Set<number>()
+const loading = new Set<number>()
+const revisions = new Map<number, number>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
-let inFlight = false
-let generation = 0
 let refreshTimer: ReturnType<typeof setInterval> | null = null
+let inFlight = false
+let channel: BroadcastChannel | undefined
 const REVALIDATE_MS = 30000
-
 const BATCH_SIZE = 120
-const FLUSH_DELAY_MS = 16
 
-function emit() {
-  for (const listener of listeners) listener()
+export function getCachedAvatarFrame(uid: number) {
+  return cache.get(uid)?.frame
 }
 
-export function subscribeAvatarFrameCache(listener: () => void) {
-  const first = listeners.size === 0
-  listeners.add(listener)
-  if (first) invalidateAvatarFrames()
-  if (typeof window !== 'undefined' && refreshTimer === null) refreshTimer = setInterval(() => {
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') invalidateAvatarFrames()
-  }, REVALIDATE_MS)
-  return () => {
-    listeners.delete(listener)
-    if (!listeners.size && refreshTimer !== null) { clearInterval(refreshTimer); refreshTimer = null }
+function emit(uid: number) {
+  subscribers.get(uid)?.forEach(listener => listener())
+}
+
+function commit(uid: number, frame: CacheEntry) {
+  cache.delete(uid)
+  cache.set(uid, { frame, checkedAt: Date.now() })
+  if (cache.size > 1000) {
+    for (const key of cache.keys()) {
+      if (!subscribers.has(key) && !loading.has(key)) cache.delete(key)
+      if (cache.size <= 1000) break
+    }
+  }
+  emit(uid)
+}
+
+function schedule() {
+  if (flushTimer !== null || inFlight) return
+  flushTimer = setTimeout(() => { void flush() }, 16)
+}
+
+function queue(uid: number) {
+  pending.add(uid)
+  schedule()
+}
+
+function refreshVisible(minAge = 0) {
+  for (const uid of subscribers.keys()) {
+    if (!loading.has(uid) && Date.now() - (cache.get(uid)?.checkedAt ?? 0) >= minAge) queue(uid)
   }
 }
 
-/** undefined 表示“尚未知”，null 表示“已知没有佩戴头像框”。 */
-export function getCachedAvatarFrame(uid: number): CacheEntry | undefined {
-  return cache.get(uid)
+function bumpRevision(uid: number) {
+  if (loading.has(uid)) revisions.set(uid, (revisions.get(uid) ?? 0) + 1)
+}
+
+function getChannel() {
+  if (!channel && typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel('ecfc-avatar-frame-v1')
+      channel.onmessage = ({ data }) => {
+        const uid = data?.uid
+        if (!Number.isSafeInteger(uid) || uid <= 0) return
+        bumpRevision(uid)
+        if (subscribers.has(uid)) queue(uid)
+        else cache.delete(uid)
+      }
+    } catch { /* periodic revalidation remains available */ }
+  }
+  return channel
+}
+
+export function applyConfirmedAvatarFrame(uid: number, frame: CacheEntry) {
+  if (!Number.isSafeInteger(uid) || uid <= 0 || frame === undefined) return
+  bumpRevision(uid)
+  pending.delete(uid)
+  commit(uid, frame)
+  getChannel()?.postMessage({ uid })
+}
+
+export function subscribeAvatarFrameCache(uid: number, listener: () => void) {
+  const listeners = subscribers.get(uid) ?? new Set<() => void>()
+  listeners.add(listener)
+  subscribers.set(uid, listeners)
+  if (!loading.has(uid) && Date.now() - (cache.get(uid)?.checkedAt ?? 0) >= REVALIDATE_MS) queue(uid)
+  getChannel()
+  refreshTimer ??= setInterval(() => {
+    if (document.visibilityState !== 'hidden') refreshVisible(REVALIDATE_MS)
+  }, REVALIDATE_MS)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) {
+      subscribers.delete(uid)
+      pending.delete(uid)
+    }
+    if (!subscribers.size && refreshTimer !== null) {
+      clearInterval(refreshTimer)
+      refreshTimer = null
+    }
+  }
 }
 
 async function flush() {
   flushTimer = null
   if (inFlight || !pending.size) return
   const uids = [...pending].slice(0, BATCH_SIZE)
-  for (const uid of uids) pending.delete(uid)
+  for (const uid of uids) {
+    pending.delete(uid)
+    loading.add(uid)
+  }
   inFlight = true
-  const requestGeneration = generation
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
   try {
-    const response = await fetch(`/api/avatar-frames/equipped?uids=${uids.join(',')}`, { cache: 'no-store' })
-    if (!response.ok) {
-      // 接口异常时不缓存失败结果，下次渲染可重试。
-      return
-    }
+    const response = await fetch(`/api/avatar-frames/equipped?uids=${uids.join(',')}`, { cache: 'no-store', signal: controller.signal })
+    if (!response.ok) return
     const payload = await response.json() as { frames?: Record<string, AvatarFramePublicInfo> }
-    if (requestGeneration !== generation) return
-    const frames = payload.frames || {}
-    for (const uid of uids) cache.set(uid, frames[String(uid)] || null)
-    emit()
+    if (!payload.frames || typeof payload.frames !== 'object') return
+    for (const uid of uids) {
+      if (!revisions.has(uid)) commit(uid, payload.frames[String(uid)] || null)
+    }
   } catch {
-    // 网络失败保持未缓存状态，避免把“失败”当成“没有头像框”。
+    // Keep the last confirmed result during a network failure.
   } finally {
+    clearTimeout(timeout)
+    for (const uid of uids) {
+      loading.delete(uid)
+      revisions.delete(uid)
+    }
     inFlight = false
     if (pending.size) schedule()
   }
 }
 
-function schedule() {
-  if (flushTimer !== null) return
-  flushTimer = setTimeout(() => { void flush() }, FLUSH_DELAY_MS)
-}
-
-export function requestAvatarFrame(uid?: number | null) {
-  if (!uid || uid <= 0) return
-  if (cache.has(uid) || pending.has(uid)) return
-  pending.add(uid)
-  schedule()
-}
-
-/** 佩戴/取消佩戴后调用：清空缓存并让所有可见头像重新拉取。 */
-export function invalidateAvatarFrames() {
-  generation += 1
-  cache.clear()
-  pending.clear()
-  emit()
-}
-
 if (typeof window !== 'undefined') {
-  window.addEventListener('avatar-frame-updated', invalidateAvatarFrames)
-  window.addEventListener('focus', invalidateAvatarFrames)
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') invalidateAvatarFrames() })
+  window.addEventListener('focus', () => refreshVisible(1000))
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshVisible(1000)
+  })
 }

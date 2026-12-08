@@ -140,5 +140,9 @@ export async function generateMemoir(activityId: string, userId: string) {
     if (!config.statisticsLockedAt) await tx.annualMemoirConfig.update({ where: { activityId }, data: { statisticsLockedAt: now } })
     return snapshot
   }, { timeout: 20_000 })
+  if (result) {
+    const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
+    await triggerOfficialAvatarFrames(userId, 'MEMOIR')
+  }
   return presentSnapshot(result)
 }
