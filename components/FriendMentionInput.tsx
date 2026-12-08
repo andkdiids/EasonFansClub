@@ -5,6 +5,7 @@ import { SafeAvatar } from '@/components/SafeAvatar'
 import { getFriendDisplayName, normalizeFriendRemark } from '@/lib/friend-display-name'
 import { shouldSubmitCommentOnEnter } from '@/lib/comment-keyboard'
 import { useIsDesktopMediaQuery } from '@/lib/use-desktop-media-query'
+import { findInlineMention, type InlineMentionQuery } from '@/lib/inline-mention'
 
 export type MentionDraft = {
   userId: string
@@ -21,17 +22,6 @@ type MentionFriend = {
   friendRemark?: string | null
   displayName?: string | null
   avatarUrl: string | null
-}
-
-const mentionTerminator = /[\s,，.。!?！？;；:：()[\]{}]/
-
-function activeMention(value: string, caret: number) {
-  const beforeCaret = value.slice(0, caret)
-  const at = beforeCaret.lastIndexOf('@')
-  if (at < 0) return null
-  const query = beforeCaret.slice(at + 1)
-  if (mentionTerminator.test(query) || query.includes('@') || query.length > 50) return null
-  return { start: at, end: caret, query }
 }
 
 function reconcileMentions(previous: string, next: string, mentions: MentionDraft[]) {
@@ -88,33 +78,30 @@ export function FriendMentionInput({
 }>) {
   const rootRef = useRef<HTMLDivElement>(null)
   const composingRef = useRef(false)
-  const historyEntryRef = useRef(false)
-  const [trigger, setTrigger] = useState<{ start: number; end: number; query: string } | null>(null)
+  const [trigger, setTrigger] = useState<InlineMentionQuery | null>(null)
   const [friends, setFriends] = useState<MentionFriend[]>([])
   const [loading, setLoading] = useState(false)
   const isDesktop = useIsDesktopMediaQuery()
 
-  function closePicker(useHistory = true) {
+  function closePicker() {
     setTrigger(null)
     setFriends([])
-    if (useHistory && historyEntryRef.current && window.history.state?.friendMentionPicker) {
-      window.history.back()
-    }
-    historyEntryRef.current = false
+    setLoading(false)
   }
 
   function refreshTrigger(nextValue = value) {
     if (composingRef.current) return
     const input = textareaRef.current
-    const next = activeMention(nextValue, input?.selectionStart ?? nextValue.length)
+    const next = input && document.activeElement === input && input.selectionStart === input.selectionEnd
+      ? findInlineMention(nextValue, input.selectionStart, nextValue === value ? mentions : reconcileMentions(value, nextValue, mentions))
+      : null
     if (!next) {
       closePicker()
       return
     }
-    if (!trigger && !historyEntryRef.current) {
-      window.history.pushState({ ...window.history.state, friendMentionPicker: true }, '')
-      historyEntryRef.current = true
-    }
+    if (trigger?.start === next.start && trigger.end === next.end && trigger.query === next.query) return
+    setFriends([])
+    setLoading(true)
     setTrigger(next)
   }
 
@@ -129,6 +116,7 @@ export function FriendMentionInput({
           signal: controller.signal,
         })
         const data = await response.json().catch(() => ({}))
+        if (controller.signal.aborted) return
         setFriends(response.ok && Array.isArray(data.friends) ? data.friends : [])
       } catch {
         if (!controller.signal.aborted) setFriends([])
@@ -146,16 +134,9 @@ export function FriendMentionInput({
     const outside = (event: PointerEvent) => {
       if (trigger && !rootRef.current?.contains(event.target as Node)) closePicker()
     }
-    const pop = () => {
-      if (!historyEntryRef.current) return
-      historyEntryRef.current = false
-      closePicker(false)
-    }
     document.addEventListener('pointerdown', outside)
-    window.addEventListener('popstate', pop)
     return () => {
       document.removeEventListener('pointerdown', outside)
-      window.removeEventListener('popstate', pop)
     }
   }, [trigger])
 
@@ -208,6 +189,7 @@ export function FriendMentionInput({
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Escape') {
       if (trigger) {
+        event.stopPropagation()
         event.preventDefault()
         closePicker()
       } else if (onEscape) {
@@ -262,11 +244,12 @@ export function FriendMentionInput({
           window.requestAnimationFrame(() => refreshTrigger(next))
         }}
         onClick={() => refreshTrigger()}
+        onSelect={() => refreshTrigger()}
         onKeyUp={(event) => {
           if (event.key.startsWith('Arrow')) refreshTrigger()
         }}
         onKeyDown={keyDown}
-        onCompositionStart={() => { composingRef.current = true }}
+        onCompositionStart={() => { composingRef.current = true; closePicker() }}
         onCompositionEnd={(event) => {
           composingRef.current = false
           refreshTrigger(event.currentTarget.value)
