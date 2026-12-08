@@ -580,8 +580,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const controller = new AbortController()
     uploadControllersRef.current.set(item.id, controller)
     try {
-      // Plain images keep the existing form.set('file', file) multipart contract;
-      // only detected live photos take the separate media route.
+      // Plain images use the common multipart uploader; only detected live
+      // photos take the separate media route.
       const url = runItem.kind === 'live-photo'
         ? await submitLivePhotoAsset(runItem, controller)
         : (await uploadContentImage(item.file, (phase) => {
@@ -618,7 +618,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         errorCode: runItem.kind === 'live-photo' ? 'UPLOAD_FAILED' : failureCode(reason),
         retryable: runItem.kind === 'live-photo'
           ? !(reason instanceof LivePhotoClientError && DETERMINISTIC_LIVE_CODES.has(reason.code))
-          : true,
+          : !['EMPTY_FILE', 'FILE_UNREADABLE'].includes(failureCode(reason)),
         progress: undefined,
         liveStage: undefined,
       })

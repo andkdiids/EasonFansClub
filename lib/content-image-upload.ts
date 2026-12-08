@@ -62,6 +62,8 @@ export type ContentImageExtension = typeof CONTENT_IMAGE_ALLOWED_EXTENSIONS[numb
 export type ContentImageUploadErrorCode =
   | 'FILE_REQUIRED'
   | 'EMPTY_FILE'
+  | 'FILE_UNREADABLE'
+  | 'INVALID_MULTIPART'
   | 'FILE_TOO_LARGE'
   | 'UNSUPPORTED_FORMAT'
   | 'INVALID_FILE'
@@ -74,7 +76,9 @@ export type ContentImageUploadErrorCode =
 
 export const CONTENT_IMAGE_ERROR_MESSAGES: Record<ContentImageUploadErrorCode, string> = {
   FILE_REQUIRED: '未收到图片文件',
-  EMPTY_FILE: '请选择图片',
+  EMPTY_FILE: '所选图片为空，请重新选择',
+  FILE_UNREADABLE: '无法读取这张照片，请重新从相册选择',
+  INVALID_MULTIPART: '图片传输数据不完整，请重新选择或重试',
   FILE_TOO_LARGE: '图片过大，单张图片不能超过 20MB',
   UNSUPPORTED_FORMAT: '不支持该图片格式，请上传 JPG、PNG、WebP、GIF、HEIC/HEIF 或 AVIF 图片',
   INVALID_FILE: '图片上传异常，请重新选择图片',

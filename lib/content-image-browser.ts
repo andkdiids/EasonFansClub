@@ -430,6 +430,8 @@ export async function readClipboardImageFiles() {
 const KNOWN_CONTENT_IMAGE_ERROR_CODES = new Set<ContentImageUploadErrorCode>([
   'FILE_REQUIRED',
   'EMPTY_FILE',
+  'FILE_UNREADABLE',
+  'INVALID_MULTIPART',
   'FILE_TOO_LARGE',
   'UNSUPPORTED_FORMAT',
   'INVALID_FILE',
@@ -517,21 +519,41 @@ export async function uploadContentImage(
     throwIfAborted(signal)
     onPhase?.('uploading')
 
-    const form = new FormData()
-    // Do not set Content-Type manually: the browser must add the multipart
-    // boundary, which is especially important in mobile WebViews.
-    form.set('file', preparedFile)
+    const filename = preparedFile.name.trim() || 'photo'
+    const makeForm = (part: Blob) => {
+      const form = new FormData()
+      // Explicitly mark the part as a file. The browser owns Content-Type and
+      // must generate the boundary itself.
+      form.append('file', part, filename)
+      return form
+    }
+    const send = (form: FormData, useProgress: boolean) => useProgress && options.onTransferProgress && typeof XMLHttpRequest !== 'undefined'
+      ? uploadContentImageWithProgress(form, signal, options.onTransferProgress)
+      : fetch('/api/uploads/content-image', { method: 'POST', body: form, cache: 'no-store', signal })
+    const readPayload = (response: Response) => response.json().catch(() => null) as Promise<{
+      url?: unknown; mimeType?: unknown; code?: unknown; message?: unknown
+    } | null>
+    let response = await send(makeForm(preparedFile), true)
+    let data = await readPayload(response)
 
-    const response = options.onTransferProgress && typeof XMLHttpRequest !== 'undefined'
-      ? await uploadContentImageWithProgress(form, signal, options.onTransferProgress)
-      : await fetch('/api/uploads/content-image', {
-      method: 'POST',
-      body: form,
-      cache: 'no-store',
-      signal,
-    })
-
-    const data = await response.json().catch(() => null) as { url?: unknown; mimeType?: unknown; code?: unknown; message?: unknown } | null
+    // An explicit missing-part rejection occurs before decode or storage.
+    // Retry only this definitive response once, with independent bytes rather
+    // than the original picker-backed File. Never retry ambiguous failures here.
+    if (response.status === 400 && data?.code === 'FILE_REQUIRED') {
+      throwIfAborted(signal)
+      let bytes: ArrayBuffer
+      try {
+        bytes = await abortablePromise(preparedFile.arrayBuffer(), signal)
+      } catch (reason) {
+        if (isContentImageAbortError(reason)) throw reason
+        throw clientError('FILE_UNREADABLE')
+      }
+      if (!bytes.byteLength) throw clientError('EMPTY_FILE')
+      if (bytes.byteLength !== preparedFile.size) throw clientError('FILE_UNREADABLE')
+      throwIfAborted(signal)
+      response = await send(makeForm(new Blob([bytes], { type: preparedFile.type })), false)
+      data = await readPayload(response)
+    }
     throwIfAborted(signal)
     if (!response.ok) throw uploadErrorFromResponse(data, response)
     if (!data || typeof data.url !== 'string' || !data.url.trim()) {

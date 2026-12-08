@@ -50,7 +50,7 @@ test('前后端图片上传字段、multipart 边界和逐图状态保持一致'
   assert.equal(CONTENT_IMAGE_UPLOAD_TIMEOUT_MS, 60_000)
   assert.equal(CONTENT_IMAGE_MAX_RETRIES, 3)
   assert.equal(CONTENT_IMAGE_ERROR_MESSAGES.UPLOAD_TIMEOUT, '图片处理或上传超时，请检查网络后重试')
-  assert.match(uploader, /form\.set\('file', file\)/)
+  assert.match(browser, /form\.append\('file', part, filename\)/)
   assert.match(uploader, /accept=\{CONTENT_IMAGE_ACCEPT\}/)
   assert.match(uploader, /URL\.createObjectURL\(file\)/)
   assert.match(uploader, /phase: 'processing'/)
@@ -151,6 +151,68 @@ test('服务端错误消息拒绝 token/path/URL 泄漏并保留安全诊断', a
       uploadContentImage(file, undefined, { timeoutMs: 100 }),
       (error: unknown) => error instanceof ContentImageClientError && error.code === 'UPLOAD_FAILED' && error.message === CONTENT_IMAGE_ERROR_MESSAGES.UPLOAD_FAILED,
     )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('缺少 multipart 文件时只重试一次，文件名、MIME 和字节保持真实', async () => {
+  const originalFetch = globalThis.fetch
+  const calls: Array<{ name: string; type: string; bytes: number[] }> = []
+  globalThis.fetch = (async (_path, init) => {
+    assert.equal(init?.headers, undefined)
+    const form = init?.body as FormData
+    const req = new Request('https://isolated.invalid/api/uploads/content-image', { method: 'POST', body: form })
+    assert.match(req.headers.get('content-type') ?? '', /multipart\/form-data; boundary=/)
+    const part = (await req.formData()).get('file')
+    assert.ok(part instanceof File)
+    calls.push({ name: part.name, type: part.type, bytes: Array.from(new Uint8Array(await part.arrayBuffer())) })
+    return calls.length === 1
+      ? Response.json({ code: 'FILE_REQUIRED' }, { status: 400 })
+      : Response.json({ url: '/proof.webp' })
+  }) as typeof fetch
+  try {
+    const bytes = [255, 216, 255, 0, 255, 217]
+    const result = await uploadContentImage(new File([new Uint8Array(bytes)], '相册.jpg', { type: 'image/jpeg' }))
+    assert.equal(result.url, '/proof.webp')
+    assert.deepEqual(calls, Array.from({ length: 2 }, () => ({ name: '相册.jpg', type: 'image/jpeg', bytes })))
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('相册文件无法读出或字节为空时不发送第二次上传', async () => {
+  const originalFetch = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls += 1
+    return Response.json({ code: 'FILE_REQUIRED' }, { status: 400 })
+  }) as typeof fetch
+  try {
+    for (const [read, code] of [
+      [() => Promise.reject(new DOMException('File no longer available', 'NotReadableError')), 'FILE_UNREADABLE'],
+      [() => Promise.resolve(new ArrayBuffer(0)), 'EMPTY_FILE'],
+    ] as const) {
+      const file = new File([new Uint8Array([1, 2, 3])], 'proof.png', { type: 'image/png' })
+      Object.defineProperty(file, 'arrayBuffer', { value: read })
+      await assert.rejects(uploadContentImage(file), (reason: unknown) => reason instanceof ContentImageClientError && reason.code === code)
+    }
+    assert.equal(calls, 2)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('网络或存储结果不明确，以及第二次缺文件，不自动再次提交', async () => {
+  const originalFetch = globalThis.fetch
+  const file = new File([new Uint8Array([1, 2, 3])], 'proof.png', { type: 'image/png' })
+  try {
+    for (const [status, code, expected] of [[502, 'UPLOAD_FAILED', 1], [400, 'FILE_REQUIRED', 2]] as const) {
+      let calls = 0
+      globalThis.fetch = (async () => { calls += 1; return Response.json({ code }, { status }) }) as typeof fetch
+      await assert.rejects(uploadContentImage(file), (reason: unknown) => reason instanceof ContentImageClientError && reason.code === code)
+      assert.equal(calls, expected)
+    }
   } finally {
     globalThis.fetch = originalFetch
   }
