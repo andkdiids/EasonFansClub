@@ -46,7 +46,7 @@ import {
   verifyRollbackSourceRange,
   verifyOidcSts,
 } from '../scripts/android-rc11-cos-publish.mjs'
-import { assertReleaseMainBranch } from '../scripts/assert-release-main.mjs'
+import { assertReleaseMainBranch, verifyReleaseMainBranch } from '../scripts/assert-release-main.mjs'
 import { CODE32_ROLLBACK_OBJECT_KEY } from '../scripts/android-rc13-release.mjs'
 import { assertNativeBearerRollbackResult } from '../scripts/assert-native-bearer-rollback-result.mjs'
 import { assertApksignerOutputMatches, parseApksignerOutput } from '../scripts/verify-android-apk-signature.mjs'
@@ -1605,4 +1605,79 @@ test('Windows publisher bounds registry concurrency without changing integrity o
   assert.match(install, /--store-dir "\$env:RUNNER_TEMP\/internal-beta-pnpm-store-\$env:GITHUB_RUN_ID-\$env:GITHUB_RUN_ATTEMPT"/)
   assert.match(install, /--network-concurrency=4 --fetch-timeout=180000 --fetch-retries=3/)
   assert.doesNotMatch(install, /strict-ssl=false|--no-frozen-lockfile|--force|--ignore-integrity/)
+})
+const releaseMainLookupContext = {
+  apiUrl: 'https://api.github.com', repository: 'andkdiids/EasonFansClub', token: 'SYNTHETIC_TOKEN_MUST_NOT_LEAK',
+  expectedSha: 'a'.repeat(40), ref: 'refs/heads/main',
+}
+const protectedMainLookupResponse = () => new Response(JSON.stringify({ name: 'main', protected: true, commit: { sha: 'a'.repeat(40) } }))
+
+test('main lookup retries only transient HTTP failures and still verifies protected exact SHA', async () => {
+  let calls = 0
+  const actual = await verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => {
+    calls += 1
+    return calls === 1 ? new Response('', { status: 503 }) : protectedMainLookupResponse()
+  } })
+  assert.deepEqual(actual, { protected: true, sha: 'a'.repeat(40) })
+  assert.equal(calls, 2)
+})
+
+test('main lookup retries transient connection loss but never logs raw errors or credentials', async () => {
+  let calls = 0
+  const actual = await verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => {
+    calls += 1
+    if (calls === 1) throw Object.assign(new Error(releaseMainLookupContext.token), { cause: { code: 'ECONNRESET' } })
+    return protectedMainLookupResponse()
+  } })
+  assert.equal(actual.sha, 'a'.repeat(40))
+  assert.equal(calls, 2)
+})
+
+test('main lookup does not retry authorization failures or weaken branch protection and SHA', async () => {
+  for (const status of [401, 403, 404]) {
+    let calls = 0
+    await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => {
+      calls += 1
+      return new Response('', { status })
+    } }), new RegExp(`MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:HTTP_${status}`))
+    assert.equal(calls, 1)
+  }
+  await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext,
+    fetchImpl: async () => new Response(JSON.stringify({ name: 'main', protected: false, commit: { sha: 'a'.repeat(40) } })),
+  }), /MAIN_BRANCH_PROTECTION_REQUIRED/)
+  await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext,
+    fetchImpl: async () => new Response(JSON.stringify({ name: 'main', protected: true, commit: { sha: 'b'.repeat(40) } })),
+  }), /MAIN_BRANCH_MOVED_OR_SHA_INVALID/)
+})
+
+test('main lookup has at most three timeout attempts and does not leak raw exception messages', async () => {
+  let calls = 0
+  await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => {
+    calls += 1
+    throw new DOMException(releaseMainLookupContext.token, 'TimeoutError')
+  } }), /^Error: MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:TIMEOUT$/)
+  assert.equal(calls, 3)
+  await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => {
+    throw Object.assign(new Error(releaseMainLookupContext.token), { cause: { code: 'SYNTHETIC_SECRET_CODE' } })
+  } }), /^Error: MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:NETWORK_ERROR$/)
+})
+
+test('main lookup reports TLS errors without disabling validation or repeatedly retrying', async () => {
+  let calls = 0
+  await assert.rejects(verifyReleaseMainBranch({ ...releaseMainLookupContext, fetchImpl: async () => {
+    calls += 1
+    throw Object.assign(new Error(releaseMainLookupContext.token), { cause: { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' } })
+  } }), /^Error: MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:UNABLE_TO_VERIFY_LEAF_SIGNATURE$/)
+  assert.equal(calls, 1)
+})
+
+test('Windows publisher checks main before dependency installation and rechecks before COS writes', () => {
+  const workflow = read('.github/workflows/publish-android-rc11.yml').split('\n  internal_beta:\n')[1]
+  assert.ok(workflow)
+  const early = workflow.indexOf('name: Check protected main before expensive publisher installation')
+  const install = workflow.indexOf('name: Install locked publisher dependencies in a job-owned cache')
+  const late = workflow.indexOf("if ($LASTEXITCODE -ne 0) { throw 'MAIN_VERIFICATION_FAILED' }")
+  const publish = workflow.indexOf('publish-internal-beta')
+  assert.ok(early >= 0 && early < install && install < late && late < publish)
+  assert.equal((workflow.match(/node scripts\/assert-release-main\.mjs/g) || []).length, 2)
 })

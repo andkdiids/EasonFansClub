@@ -25,26 +25,42 @@ export async function verifyReleaseMainBranch({
   }
 
   const url = new URL(`${apiUrl}/repos/${repository}/branches/main`)
-  let response
-  try {
-    response = await fetchImpl(url, {
-      headers: {
-        accept: 'application/vnd.github+json',
-        authorization: `Bearer ${token}`,
-        'x-github-api-version': '2022-11-28',
-      },
-      signal: AbortSignal.timeout(15_000),
-    })
-  } catch {
-    throw new Error('MAIN_BRANCH_PROTECTION_LOOKUP_FAILED')
-  }
-  if (!response.ok) throw new Error('MAIN_BRANCH_PROTECTION_LOOKUP_FAILED')
-
+  const transientCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'])
+  const tlsCodes = new Set(['ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN'])
   let branch
-  try {
-    branch = await response.json()
-  } catch {
-    throw new Error('MAIN_BRANCH_PROTECTION_LOOKUP_FAILED')
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let response
+    try {
+      response = await fetchImpl(url, {
+        headers: {
+          accept: 'application/vnd.github+json', authorization: `Bearer ${token}`,
+          'x-github-api-version': '2022-11-28',
+        },
+        signal: AbortSignal.timeout(15_000),
+      })
+    } catch (error) {
+      const timeout = error?.name === 'TimeoutError' || error?.name === 'AbortError'
+      const code = typeof error?.cause?.code === 'string' ? error.cause.code : ''
+      const diagnostic = timeout ? 'TIMEOUT' : transientCodes.has(code) || tlsCodes.has(code) ? code : 'NETWORK_ERROR'
+      if (attempt < 2 && (timeout || transientCodes.has(code))) {
+        await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)))
+        continue
+      }
+      // Never include the raw error message, URL, headers or token in logs.
+      throw new Error(`MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:${diagnostic}`)
+    }
+    if (!response.ok) {
+      const status = Number(response.status)
+      if (attempt < 2 && (status === 429 || (status >= 500 && status <= 599))) {
+        await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)))
+        continue
+      }
+      throw new Error(`MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:HTTP_${status}`)
+    }
+    try { branch = await response.json() } catch {
+      throw new Error('MAIN_BRANCH_PROTECTION_LOOKUP_FAILED:INVALID_JSON')
+    }
+    break
   }
 
   return assertReleaseMainBranch({ branch, expectedSha, ref })
