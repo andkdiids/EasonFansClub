@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { OfficialFrameBackfillControls } from './OfficialFrameBackfillControls'
 import { officialFrameOfferSchema, type OfficialFrameCondition, type OfficialFrameOffer } from '@/lib/official-frame-offer'
 
 export const officialFrameModeChoices: Record<OfficialFrameOffer['mode'], string> = {
@@ -49,6 +50,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
   const box = useRef<HTMLDialogElement>(null)
   const inFlight = useRef(false)
   const [draft, setDraft] = useState<OfficialFrameOffer | null>(null)
+  const [savedOffer, setSavedOffer] = useState<string | null>(null)
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null)
   const [options, setOptions] = useState(emptyOptions)
   const [filter, setFilter] = useState('')
@@ -70,6 +72,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
         const parsed = officialFrameOfferSchema.safeParse(body.offer)
         if (!parsed.success) throw new Error('已保存的规则不兼容，未覆盖。')
         setDraft(parsed.data)
+        setSavedOffer(JSON.stringify(parsed.data))
       })
       .catch((err: unknown) => { if (!stop.signal.aborted) setError(err instanceof Error ? err.message : '读取失败。') })
     return () => stop.abort()
@@ -104,6 +107,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
       const response = await fetch(endpoint, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parsed.data) })
       if (!response.ok) throw new Error('保存失败，规则没有确认生效。')
       setDraft(parsed.data)
+      setSavedOffer(JSON.stringify(parsed.data))
       setStatus('已保存')
       onSaved?.()
     } catch (err) {
@@ -142,6 +146,8 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
           <p className="text-xs text-slate-500">本批结果不是全站历史统计。</p>
         </> : <p>暂无补偿批次结果。</p>}
       </section> : null}
+      {draft.mode === 'CONDITIONAL_AUTO' ? <OfficialFrameBackfillControls endpoint={endpoint}
+        disabled={saving || !draft.enabled || JSON.stringify(draft) !== savedOffer} /> : null}
       {draft.mode === 'POINTS' ? <label className="grid gap-1">所需挂号费
         <input className={control} type="number" min="1" max="1000000" value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.valueAsNumber || 0 })} />
       </label> : null}
