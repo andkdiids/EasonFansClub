@@ -79,7 +79,9 @@ export function FriendMentionInput({
 }>) {
   const composingRef = useRef(false)
   const applyingMention = useRef(false)
-  const mentionHistory = useRef<Array<{ before: string; after: string; beforeMentions: MentionDraft[]; afterMentions: MentionDraft[] }>>([])
+  type MentionEdit = { before: string; after: string; beforeMentions: MentionDraft[]; afterMentions: MentionDraft[]; beforeCaret: number; afterCaret: number }
+  const mentionHistory = useRef<MentionEdit[]>([])
+  const redoCandidate = useRef<MentionEdit | null>(null)
   const [trigger, setTrigger] = useState<InlineMentionQuery | null>(null)
   const [friends, setFriends] = useState<MentionFriend[]>([])
   const [loading, setLoading] = useState(false)
@@ -173,8 +175,9 @@ export function FriendMentionInput({
       ? { ...mention, startIndex: mention.startIndex + delta, endIndex: mention.endIndex + delta }
       : mention)
     const nextMentions = [...shifted, nextMention].sort((a, b) => a.startIndex - b.startIndex)
+    redoCandidate.current = null
     mentionHistory.current = [...mentionHistory.current.slice(-19),
-      { before: value, after: nextValue, beforeMentions: mentions, afterMentions: nextMentions }]
+      { before: value, after: nextValue, beforeMentions: mentions, afterMentions: nextMentions, beforeCaret: trigger.end, afterCaret: nextMention.endIndex + 1 }]
     // A native edit allows Safari/Chromium to undo the insertion alongside ordinary typing.
     const element = textareaRef.current
     if (element) {
@@ -193,7 +196,44 @@ export function FriendMentionInput({
     })
   }
 
+  function restoreMentionEdit(undo: boolean) {
+    const edit = undo ? [...mentionHistory.current].reverse().find(entry => entry.after === value &&
+      entry.afterMentions.length === mentions.length && entry.afterMentions.every((part, i) =>
+        part.userId === mentions[i]?.userId && part.startIndex === mentions[i]?.startIndex))
+      : redoCandidate.current?.before === value ? redoCandidate.current : null
+    if (!edit) return false
+    redoCandidate.current = undo ? edit : null
+    onChange(undo ? edit.before : edit.after)
+    onMentionsChange(undo ? edit.beforeMentions : edit.afterMentions)
+    closePicker()
+    window.requestAnimationFrame(() => {
+      const position = undo ? edit.beforeCaret : edit.afterCaret
+      textareaRef.current?.setSelectionRange(position, position)
+    })
+    return true
+  }
+
+  // Some WebKit/Chromium hosts group native insertText with the preceding typing.
+  // Capture only exact mention transactions; leave ordinary text undo to the browser.
+  useEffect(() => {
+    const element = textareaRef.current
+    if (!element) return
+    const beforeInput = (event: InputEvent) => {
+      if (!event.cancelable || applyingMention.current || composingRef.current) return
+      const kind = event.inputType
+      if ((kind === 'historyUndo' || kind === 'historyRedo') && restoreMentionEdit(kind === 'historyUndo')) event.preventDefault()
+    }
+    element.addEventListener('beforeinput', beforeInput)
+    return () => element.removeEventListener('beforeinput', beforeInput)
+  })
+
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const key = event.key.toLowerCase()
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.nativeEvent.isComposing && !composingRef.current &&
+      (key === 'z' || key === 'y') && restoreMentionEdit(key === 'z' && !event.shiftKey)) {
+      event.preventDefault()
+      return
+    }
     if (event.key === 'Escape') {
       if (trigger) {
         event.stopPropagation()
@@ -235,9 +275,11 @@ export function FriendMentionInput({
           const inputType = (event.nativeEvent as InputEvent).inputType
           const undo = inputType === 'historyUndo'
           const redo = inputType === 'historyRedo'
-          const saved = undo || redo ? [...mentionHistory.current].reverse().find(entry => undo
-            ? entry.after === value && entry.before === next
-            : entry.before === value && entry.after === next) : null
+          const saved = undo ? [...mentionHistory.current].reverse().find(entry => entry.after === value && entry.before === next &&
+            entry.afterMentions.length === mentions.length && entry.afterMentions.every((part, i) =>
+              part.userId === mentions[i]?.userId && part.startIndex === mentions[i]?.startIndex))
+            : redo && redoCandidate.current?.before === value && redoCandidate.current.after === next ? redoCandidate.current : null
+          redoCandidate.current = undo && saved ? saved : null
           onMentionsChange(saved ? (undo ? saved.beforeMentions : saved.afterMentions) : reconcileMentions(value, next, mentions))
           onChange(next)
           if (undo || redo) closePicker()
