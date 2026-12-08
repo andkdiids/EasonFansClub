@@ -23,7 +23,7 @@ function Vinyl({ fill }: { fill: string }) {
   </g>
 }
 
-function PrinterChassis() {
+export function PrinterChassis() {
   const tag = useId()
   const paint = (name: string) => 'url(#' + tag + name + ')'
   return <svg aria-hidden="true" focusable="false" className="rx-printer-chassis" viewBox="0 0 480 258">
