@@ -27,6 +27,7 @@ const completionLinks: Record<string, string> = {
   CLINIC_CONSULTATION_STREAK: '/clinic',
   SHUN_STOLEN_TOTAL: '/shun-master',
   SHUN_RECOVERED_TOTAL: '/shun-master',
+  PRESCRIPTION_AMOUNT_DRAW_COUNT: '/games/daily-prescription',
 }
 
 export function BadgeTaskCenter({ initialTracking, initialRecommendations, maxTracking }: { initialTracking: TaskItem[]; initialRecommendations: TaskItem[]; maxTracking: number }) {

@@ -1,3 +1,4 @@
+import { prescriptionAmountMetricKey } from '@/lib/badge-prescription-amount'
 import { badgeReviewMonth, summarizeBadgeReviewMonths } from './badge-review-months'
 import { Prisma } from '@prisma/client'
 import { calculateBadgeRuleProgress, badgeAvailabilityWhere, canExposeLiveBadgeProgress, getBadgeAvailability, getBadgeOwnershipStats, getUserBadgeRuleProgress } from '@/lib/badge-phase2'
@@ -46,11 +47,18 @@ function dailyTieBreaker(userId: string, badgeId: string, now: Date) {
   return hash >>> 0
 }
 
-async function loadMetrics(userId: string, badges: readonly TaskBadge[]) {
-  const types = [...new Set(badges
-    .map((badge) => badge.BadgeRule?.ruleType)
-    .filter((type): type is SupportedBadgeRuleType => Boolean(type) && type !== 'CLINIC_CONSULTATION_STREAK'))]
-  const entries = await Promise.all(types.map(async (type) => [type, await getUserBadgeMetric(userId, type)] as const))
+function taskMetricKey(rule: { ruleType: string; configJson?: unknown }) {
+  return rule.ruleType === 'PRESCRIPTION_AMOUNT_DRAW_COUNT' ? prescriptionAmountMetricKey(rule.configJson) : rule.ruleType
+}
+
+async function loadMetrics(userId: string, badges: readonly { BadgeRule: { ruleType: string; configJson?: unknown } | null }[]) {
+  const rules = new Map<string, { ruleType: string; configJson?: unknown }>()
+  for (const { BadgeRule: rule } of badges) {
+    if (rule && rule.ruleType !== 'CLINIC_CONSULTATION_STREAK') rules.set(taskMetricKey(rule), rule)
+  }
+  const entries = await Promise.all([...rules].map(async ([key, rule]) =>
+    [key, await getUserBadgeMetric(userId, rule.ruleType as SupportedBadgeRuleType, rule.configJson)] as const,
+  ))
   return new Map(entries)
 }
 
@@ -62,7 +70,7 @@ async function loadProgress(userId: string, badges: readonly TaskBadge[]) {
     const type = rule.ruleType as SupportedBadgeRuleType
     const progress = type === 'CLINIC_CONSULTATION_STREAK'
       ? await getUserBadgeRuleProgress(userId, { ...rule, badgeId: badge.id })
-      : calculateBadgeRuleProgress(metrics.get(type) || 0, rule)
+      : calculateBadgeRuleProgress(metrics.get(taskMetricKey(rule)) || 0, rule)
     return [badge.id, progress] as const
   }))
   return new Map<string, BadgeProgress>(entries)
@@ -194,17 +202,14 @@ export async function processTrackedBadgeMilestones(userId: string, ruleTypes?: 
     },
     select: { id: true, lastMilestone: true, Badge: { select: { id: true, name: true, BadgeRule: { select: { id: true, ruleType: true, operator: true, threshold: true, configJson: true } } } } },
   })
-  const types = [...new Set(rows
-    .map((row) => row.Badge.BadgeRule!.ruleType as SupportedBadgeRuleType)
-    .filter((type) => type !== 'CLINIC_CONSULTATION_STREAK'))]
-  const metrics = new Map(await Promise.all(types.map(async (type) => [type, await getUserBadgeMetric(userId, type)] as const)))
+  const metrics = await loadMetrics(userId, rows.map((row) => row.Badge))
   let notified = 0
   for (const row of rows) {
     const rule = row.Badge.BadgeRule!
     const type = rule.ruleType as SupportedBadgeRuleType
     const progress = type === 'CLINIC_CONSULTATION_STREAK'
       ? await getUserBadgeRuleProgress(userId, { ...rule, badgeId: row.Badge.id })
-      : calculateBadgeRuleProgress(metrics.get(type) || 0, rule)
+      : calculateBadgeRuleProgress(metrics.get(taskMetricKey(rule)) || 0, rule)
     if (!progress) continue
     if (progress.percentage >= 100) continue
     const milestone = highestBadgeMilestone(progress.percentage)

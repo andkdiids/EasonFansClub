@@ -1,3 +1,4 @@
+import { prescriptionAmountMetricKey } from '@/lib/badge-prescription-amount'
 import { Prisma } from '@prisma/client'
 import { createHash } from 'node:crypto'
 import { toPublicMediaUrl } from '@/lib/media-url'
@@ -500,8 +501,9 @@ async function addProgressToUnownedBadges(userId: string, badges: readonly DbCol
       if (item?.status === 'NOT_OBTAINED') item.progress = await getUserBadgeRuleProgress(userId, { ...rule, badgeId: badge.id })
       continue
     }
-    if (!metrics.has(type)) metrics.set(type, await getUserBadgeMetric(userId, type))
-    if (item?.status === 'NOT_OBTAINED') item.progress = calculateBadgeRuleProgress(metrics.get(type) || 0, rule)
+    const metricKey = type === 'PRESCRIPTION_AMOUNT_DRAW_COUNT' ? prescriptionAmountMetricKey(rule.configJson) : type
+    if (!metrics.has(metricKey)) metrics.set(metricKey, await getUserBadgeMetric(userId, type, rule.configJson))
+    if (item?.status === 'NOT_OBTAINED') item.progress = calculateBadgeRuleProgress(metrics.get(metricKey) || 0, rule)
   }
 }
 

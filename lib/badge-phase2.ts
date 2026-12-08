@@ -150,7 +150,7 @@ export async function getUserBadgeRuleProgress(userId: string, rule: BadgeProgre
     })
     return calculateBadgeRuleProgress(progress.current, rule)
   }
-  const current = await getUserBadgeMetric(userId, rule.ruleType as SupportedBadgeRuleType)
+  const current = await getUserBadgeMetric(userId, rule.ruleType as SupportedBadgeRuleType, rule.configJson)
   return calculateBadgeRuleProgress(current, rule)
 }
 

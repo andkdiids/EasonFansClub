@@ -1,3 +1,4 @@
+import { prescriptionAmountDrawWhere, readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 import { calculateCheckinStreaks, getShanghaiDateKey, parseBeijingDate } from '@/lib/checkin'
 import { GUESS_SONG_RISK_THRESHOLD } from '@/lib/guess-song-constants'
 import { prisma } from '@/lib/prisma'
@@ -27,7 +28,7 @@ export function accountAgeDays(createdAt: Date, now = new Date()) {
   return Math.max(0, Math.floor((today.getTime() - created.getTime()) / 86_400_000))
 }
 
-type BadgeMetricLoader = (userId: string) => Promise<number>
+type BadgeMetricLoader = (userId: string, configJson?: unknown) => Promise<number>
 
 const BADGE_RULE_METRIC_LOADERS: Partial<Record<SupportedBadgeRuleType, BadgeMetricLoader>> = {
   POST_COUNT: (userId) => prisma.post.count({ where: { authorId: userId, ...VALID_POST_WHERE } }),
@@ -119,6 +120,10 @@ const BADGE_RULE_METRIC_LOADERS: Partial<Record<SupportedBadgeRuleType, BadgeMet
   SHUN_VICTIM_TOTAL: async (userId) => safeMetric((await prisma.shunMasterRound.aggregate({
     where: { victimId: userId }, _sum: { amount: true },
   }))._sum.amount),
+  PRESCRIPTION_AMOUNT_DRAW_COUNT: async (userId, configJson) => {
+    const config = readPrescriptionAmountBadgeConfig(configJson)
+    return config ? prisma.entertainmentDailyDraw.count({ where: prescriptionAmountDrawWhere(userId, config) }) : 0
+  },
   SHUN_RECOVERED_TOTAL: async (userId) => safeMetric((await prisma.shunMasterRound.aggregate({
     where: { victimId: userId, result: 'SUCCESS' }, _sum: { recovered: true },
   }))._sum.recovered),
@@ -131,6 +136,6 @@ export function getBadgeMetricLoader(ruleType: SupportedBadgeRuleType) {
   return loader
 }
 
-export async function getUserBadgeMetric(userId: string, ruleType: SupportedBadgeRuleType) {
-  return getBadgeMetricLoader(ruleType)(userId)
+export async function getUserBadgeMetric(userId: string, ruleType: SupportedBadgeRuleType, configJson?: unknown) {
+  return getBadgeMetricLoader(ruleType)(userId, configJson)
 }

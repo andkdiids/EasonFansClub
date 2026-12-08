@@ -1,3 +1,5 @@
+import { after } from 'next/server'
+import { triggerBadgeEvaluation } from '@/lib/badge-rule-engine'
 import { NextResponse } from 'next/server'
 import { isAuthServiceUnavailableError } from '@/lib/auth'
 import { getEntertainmentDailyDrawStatus, issueEntertainmentDailyDraw } from '@/lib/entertainment'
@@ -45,6 +47,7 @@ export async function POST(request: Request) {
     if (!guard.user) return guard.response.status === 401 ? unauthorized() : guard.response
     const user = guard.user
     const result = await issueEntertainmentDailyDraw(user.id)
+    if (result.created) after(async () => { await triggerBadgeEvaluation(user.id, 'DAILY_PRESCRIPTION_CLAIMED', result.draw.id) })
     return NextResponse.json({
       ok: true,
       data: {

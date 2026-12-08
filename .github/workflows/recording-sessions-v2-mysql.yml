@@ -49,6 +49,9 @@ on:
       - 'lib/relation-lock.ts'
       - 'lib/relation-reconciliation.ts'
       - 'tests/friend-relation-v3-reconciliation-mysql.test.ts'
+      - 'lib/badge-prescription-amount.ts'
+      - 'tests/badge-prescription-amount-mysql.test.ts'
+      - 'prisma/migrations/*_add_prescription_amount_badge_rule/**'
       - 'lib/friends.ts'
       - 'tests/friend-relation-v3-mysql.test.ts'
       - 'scripts/database-migration/friend-relation-v3-backfill.ts'
@@ -100,6 +103,20 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           pnpm exec prisma generate
+
+      - name: Verify prescription badge matched credits and idempotent grants on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_prescription_badge_qa
+          PRESCRIPTION_BADGE_TEST_DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_prescription_badge_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_prescription_badge_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_prescription_badge_qa \
+            < prisma/migrations/20261208091000_add_prescription_amount_badge_rule/migration.sql
+          pnpm exec tsx --test tests/badge-prescription-amount-mysql.test.ts
 
       - name: Verify native administrator writes against isolated MySQL
         env:

@@ -71,7 +71,7 @@ export async function GET(request: Request, context: RouteContext) {
           },
         })
         currentMetric = count > 0 ? 1 : 0
-      } else if (ruleType !== 'ACTIVITY_PARTICIPATION') currentMetric = await getUserBadgeMetric(target.id, ruleType)
+      } else if (ruleType !== 'ACTIVITY_PARTICIPATION') currentMetric = await getUserBadgeMetric(target.id, ruleType, badge.BadgeRule?.configJson)
     } catch {
       currentMetric = null
     }

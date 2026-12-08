@@ -1,3 +1,4 @@
+import { prescriptionAmountDrawWhere, readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 import { GUESS_SONG_RISK_THRESHOLD } from '@/lib/guess-song-constants'
 import { calculateCheckinStreaks } from '@/lib/checkin'
 import { accountAgeDays, VALID_POST_WHERE } from '@/lib/badge-metrics'
@@ -63,6 +64,19 @@ export async function getBatchHistoricalBadgeMetrics(
   const createdAt = timeRange(window)
 
   switch (ruleType) {
+    case 'PRESCRIPTION_AMOUNT_DRAW_COUNT': {
+      const config = readPrescriptionAmountBadgeConfig(configJson)
+      if (!config) return metrics
+      const boundedFrom = config.startsAt && config.startsAt > window.from ? config.startsAt : window.from
+      if (boundedFrom > window.until) return metrics
+      const rows = await prisma.entertainmentDailyDraw.groupBy({
+        by: ['userId'],
+        where: { createdAt: { gte: boundedFrom, lte: window.until }, OR: userIds.map((id) => prescriptionAmountDrawWhere(id, config)) },
+        _count: { _all: true },
+      })
+      rows.forEach((row) => metrics.set(row.userId, row._count._all))
+      return metrics
+    }
     case 'POST_COUNT': {
       const rows = await prisma.post.groupBy({ by: ['authorId'], where: { authorId: { in: userIds }, ...VALID_POST_WHERE, createdAt }, _count: { _all: true } })
       rows.forEach((row) => metrics.set(row.authorId, row._count._all))

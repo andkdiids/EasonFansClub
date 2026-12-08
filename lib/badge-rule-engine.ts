@@ -1,3 +1,4 @@
+import { prescriptionAmountDrawWhere, prescriptionAmountMetricKey, readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 import { calculateCheckinStreaks, getShanghaiDateKey } from '@/lib/checkin'
 import { GUESS_SONG_RISK_THRESHOLD } from '@/lib/guess-song-constants'
 import { prisma } from '@/lib/prisma'
@@ -448,7 +449,7 @@ export async function evaluateUserAutoBadges(userId: string, ruleTypes?: readonl
     }
     const config = rule.configJson && typeof rule.configJson === 'object' && !Array.isArray(rule.configJson) ? rule.configJson as { concertId?: unknown; tourId?: unknown } : null
     const isTargetRule = type === 'CONCERT_SHOW_ATTENDED' || type === 'CONCERT_TOUR_ATTENDED'
-    const metricKey = isTargetRule ? `${type}:${String(config?.concertId || config?.tourId || '')}` : type
+    const metricKey = isTargetRule ? `${type}:${String(config?.concertId || config?.tourId || '')}` : type === 'PRESCRIPTION_AMOUNT_DRAW_COUNT' ? prescriptionAmountMetricKey(rule.configJson) : type
     if (!isBirthdayRuleType(type) && !isTargetRule && rule.threshold === null) continue
     if (!isBirthdayRuleType(type)) {
       if (!metrics.has(metricKey)) {
@@ -456,7 +457,7 @@ export async function evaluateUserAutoBadges(userId: string, ruleTypes?: readonl
           ? concertFacts.some((fact) => fact.concertId === config?.concertId) ? 1 : 0
           : type === 'CONCERT_TOUR_ATTENDED'
             ? concertFacts.some((fact) => fact.MusicConcert.tourId === config?.tourId) ? 1 : 0
-            : await getUserBadgeMetric(userId, type)
+            : await getUserBadgeMetric(userId, type, rule.configJson)
         metrics.set(metricKey, targetMetric)
       }
     }
@@ -757,6 +758,17 @@ export async function getBatchBadgeMetrics(users: BadgeMetricUser[], ruleType: S
   if (!userIds.length) return metrics
 
   switch (ruleType) {
+    case 'PRESCRIPTION_AMOUNT_DRAW_COUNT': {
+      const config = readPrescriptionAmountBadgeConfig(configJson)
+      if (!config) return metrics
+      const rows = await prisma.entertainmentDailyDraw.groupBy({
+        by: ['userId'],
+        where: { OR: userIds.map((id) => prescriptionAmountDrawWhere(id, config)) },
+        _count: { _all: true },
+      })
+      rows.forEach((row) => metrics.set(row.userId, row._count._all))
+      return metrics
+    }
     case 'POST_COUNT':
     case 'FEATURED_POST_COUNT': {
       const rows = await prisma.post.groupBy({
