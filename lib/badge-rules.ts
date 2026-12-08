@@ -1,3 +1,4 @@
+import { readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 import type { Prisma } from '@prisma/client'
 import { isZodiacSign, ZODIAC_LABELS, type ZodiacSign } from '@/lib/zodiac'
 import { describeBadgeOwnershipRule, normalizeBadgeOwnershipRuleConfig } from '@/lib/badge-ownership-config'
@@ -22,6 +23,7 @@ export const BADGE_EVALUATION_EVENTS = [
   'CLINIC_CONSULTATION_CHANGED',
   'TOPIC_ACTIVITY_PARTICIPATION_CREATED',
   'SHUN_MASTER_SETTLED',
+  'DAILY_PRESCRIPTION_CLAIMED',
 ] as const
 
 export type BadgeEvaluationEvent = typeof BADGE_EVALUATION_EVENTS[number]
@@ -434,6 +436,23 @@ export const BADGE_RULE_REGISTRY = {
     historicalBasis: '按 ShunMasterRound 中该用户作为被顺者、result=SUCCESS 的 recovered 求和重算，额外奖励不计入',
     defaultAcquisitionDescription: (threshold: number | null) => `顺大师累计成功追回 ${displayThreshold(threshold || SHUN_BADGE_DEFAULT_THRESHOLD)} 挂号费后获得`,
   },
+  PRESCRIPTION_AMOUNT_DRAW_COUNT: {
+    group: '娱乐天空', unit: '次',
+    label: '每日处方指定金额累计领取次数',
+    dataDescription: '仅统计已记入挂号费流水、单次金额完全匹配的每日处方',
+    metricLoader: 'PRESCRIPTION_AMOUNT_DRAW_COUNT',
+    supportedOperators: ADMIN_BADGE_RULE_OPERATORS,
+    events: ['DAILY_PRESCRIPTION_CLAIMED', 'USER_LOGIN'],
+    threshold: BADGE_RULE_THRESHOLD_LIMITS,
+    defaultThreshold: 27,
+    supportsHistoricalBackfill: true,
+    supportsRetentionWhileEligible: false,
+    historicalBasis: '仅追溯能关联实际到账流水的每日处方；不按挂号费余额推测',
+    defaultAcquisitionDescription: (threshold: number | null, configJson?: unknown) => {
+      const config = readPrescriptionAmountBadgeConfig(configJson)
+      return config ? `累计${displayThreshold(threshold || 27)}次领取到${displayThreshold(config.amount)}挂号费的每日处方` : '累计领取指定金额的每日处方'
+    },
+  },
 } as const satisfies Record<string, BadgeRuleRegistryEntry>
 
 export type SupportedBadgeRuleType = keyof typeof BADGE_RULE_REGISTRY
@@ -741,6 +760,29 @@ export function parseBadgeRuleInput(value: unknown): { rule?: ParsedBadgeRule | 
 
   const thresholdResult = parsePositiveInteger(body.threshold, '规则阈值', definition.threshold ?? BADGE_RULE_THRESHOLD_LIMITS)
   if ('error' in thresholdResult) return thresholdResult
+
+  if (ruleTypeValue === 'PRESCRIPTION_AMOUNT_DRAW_COUNT') {
+    const raw = body.configJson
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: '请填写指定领取金额' }
+    const { amount, includeHistory } = raw as Record<string, unknown>
+    const config = readPrescriptionAmountBadgeConfig({ amount, includeHistory, startsAt: new Date().toISOString() })
+    if (!config) return { error: '指定领取金额必须是正整数，历史记录开关必须有效' }
+    if (body.isEnabled !== undefined && typeof body.isEnabled !== 'boolean') return { error: '自动规则启用标记无效' }
+    return {
+      rule: {
+        ruleType: 'PRESCRIPTION_AMOUNT_DRAW_COUNT',
+        operator: 'GTE',
+        threshold: thresholdResult.value,
+        secondaryThreshold: null,
+        configJson: { amount: config.amount, includeHistory: config.includeHistory, ...(config.startsAt ? { startsAt: config.startsAt.toISOString() } : {}) },
+        isEnabled: body.isEnabled !== false,
+        retentionPolicy,
+        sustainedQualification: false,
+        inactiveAfterDays: null,
+        revokeAfterDays: null,
+      },
+    }
+  }
 
   let secondaryThreshold: number | null = null
   if (body.secondaryThreshold !== undefined && body.secondaryThreshold !== null && body.secondaryThreshold !== '') {

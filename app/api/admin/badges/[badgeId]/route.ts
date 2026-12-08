@@ -1,3 +1,4 @@
+import { readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { deleteFromCos } from '@/lib/tencent-cos'
@@ -91,6 +92,15 @@ export async function PATCH(request: Request, context: RouteContext) {
       },
     })
     if (!previous) return NextResponse.json({ message: '更新失败，勋章不存在' }, { status: 404 })
+
+    // Preserve the existing server-owned cohort boundary across ordinary edits.
+    if (parsed.rule?.ruleType === 'PRESCRIPTION_AMOUNT_DRAW_COUNT' && previous.BadgeRule?.ruleType === parsed.rule.ruleType) {
+      const oldConfig = readPrescriptionAmountBadgeConfig(previous.BadgeRule.configJson)
+      const newConfig = readPrescriptionAmountBadgeConfig(parsed.rule.configJson)
+      if (oldConfig?.startsAt && newConfig && !newConfig.includeHistory) {
+        parsed.rule.configJson = { amount: newConfig.amount, includeHistory: false, startsAt: oldConfig.startsAt.toISOString() }
+      }
+    }
 
     if (body.tierEnabled === true) {
       const tierSeriesId = typeof data.seriesId === 'string' ? data.seriesId : previous.seriesId

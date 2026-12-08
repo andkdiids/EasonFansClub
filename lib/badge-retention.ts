@@ -230,7 +230,7 @@ export async function isBadgeRuleSatisfied(
     })
   }
 
-  const metric = await getUserBadgeMetric(userId, ruleType)
+  const metric = await getUserBadgeMetric(userId, ruleType, rule.configJson)
   return evaluateBadgeRule({
     user: { id: userId },
     rule: { ruleType, operator: rule.operator, threshold: rule.threshold ?? null, configJson: rule.configJson },

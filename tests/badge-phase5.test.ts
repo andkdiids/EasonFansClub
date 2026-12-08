@@ -62,11 +62,12 @@ test('recommendations are safe, available, stable and limited to three', () => {
   assert.match(source, /slice\(0, BADGE_RECOMMENDATION_LIMIT\)/)
 })
 
-test('task metrics are deduplicated by rule type', () => {
+test('task metrics are deduplicated by rule type and prescription configuration', () => {
   const source = read('lib/badge-phase5.ts')
   const metricLoader = source.slice(source.indexOf('async function loadMetrics'), source.indexOf('async function loadProgress'))
-  assert.match(metricLoader, /new Set\(badges[\s\S]*\.map/)
-  assert.match(metricLoader, /Promise\.all\(types\.map/)
+  assert.match(metricLoader, /rules\.set\(taskMetricKey\(rule\), rule\)/)
+  assert.match(metricLoader, /Promise\.all\(\[\.\.\.rules\]\.map/)
+  assert.match(source, /prescriptionAmountMetricKey\(rule\.configJson\)/)
   assert.doesNotMatch(metricLoader, /getUserBadgeMetric\(userId,\s*['"]CLINIC_CONSULTATION_STREAK['"]\)/)
   assert.match(source, /async function loadProgress[\s\S]*getUserBadgeRuleProgress/)
 })
