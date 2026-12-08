@@ -11,7 +11,7 @@ import { formatPostExpiry, isPostExpired } from '@/lib/post-lifecycle'
 import { activityDateLabel } from '@/lib/activity'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 
-function DiscoveryCover({ post, priority, onOpen }: Readonly<{ post: ForumDiscoveryPost; priority: boolean; onOpen: () => void }>) {
+export function DiscoveryCover({ post, priority, onOpen }: Readonly<{ post: Pick<ForumDiscoveryPost, 'id' | 'title' | 'publishedAt' | 'cover' | 'isArtisticTextCover'>; priority: boolean; onOpen?: () => void }>) {
   const [fit, setFit] = useState<'cover' | 'contain'>(getForumDiscoveryCoverFit(post.cover?.width, post.cover?.height))
   const [failed, setFailed] = useState(false)
   const cover = post.cover

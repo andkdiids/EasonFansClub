@@ -268,9 +268,12 @@ export type ContentImageUploadState = Readonly<{
   blocked: boolean
 }>
 
+export type ComposerLocalPreviewAsset = Readonly<{ id: string; url: string; status: 'pending' | 'failed'; live: boolean }>
+
 export type ContentImageUploaderHandle = {
   addFiles: (files: File[]) => void
   getUploadState: () => ContentImageUploadState
+  getLocalPreviewAssets: () => ComposerLocalPreviewAsset[]
 }
 
 type ContentImageUploaderProps = Readonly<{
@@ -772,7 +775,16 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     })()
   }
 
-  useImperativeHandle(ref, () => ({ addFiles, getUploadState }))
+  useImperativeHandle(ref, () => ({
+    addFiles,
+    getUploadState,
+    getLocalPreviewAssets: () => pendingUploadsRef.current.map(item => ({
+      id: item.id,
+      url: item.previewUrl,
+      status: item.phase === 'failed' ? 'failed' : 'pending',
+      live: item.kind === 'live-photo',
+    })),
+  }))
 
   function rememberScrollAnchor() {
     if (typeof window === 'undefined') return

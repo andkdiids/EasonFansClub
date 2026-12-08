@@ -229,6 +229,14 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
 
   const comparableBlocks = new Map(newBlocks)
+  // Cloud draft publication settings are the only approved change to this model.
+  const postDraftFields = currentMainBlocks.get('PostDraft')!
+  const newPostDraftFields = comparableBlocks.get('PostDraft')!
+  assert.equal(newPostDraftFields.filter(field => field === 'publishSettings Json?').length, 1)
+  assert.deepEqual(newPostDraftFields.filter(field => field !== 'publishSettings Json?'), postDraftFields)
+  const draftSettingsMigration = read('prisma/migrations/20261209050000_add_post_draft_publish_settings/migration.sql')
+  assert.equal(draftSettingsMigration.trim(), 'ALTER TABLE `PostDraft` ADD COLUMN `publishSettings` JSON NULL;')
+  comparableBlocks.set('PostDraft', postDraftFields)
   comparableBlocks.set('MusicPlayRecord', originalMusicFields)
   comparableBlocks.delete('MusicPlaySource')
   comparableBlocks.set('SocialSyncState', syncFields.filter((field) => field !== 'leaseGeneration BigInt @default(0)'))

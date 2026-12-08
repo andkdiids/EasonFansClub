@@ -5,14 +5,17 @@ import { ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList,
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
+import { ContentImageUploader, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
+import { PostComposerPreview, type ComposerPreviewAuthor } from '@/components/posts/PostComposerPreview'
 import { PostTopicPicker } from '@/components/posts/PostTopicPicker'
 import { StickerPicker, type PickerSticker } from '@/components/StickerPicker'
 import { getPostCreateInitialBoardId } from '@/lib/boards'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { postDetailHref } from '@/lib/post-navigation'
+import { markSavedDraftForumReturn, savedDraftForumHref } from '@/lib/post-draft-forum-return'
 import { createUUID } from '@/lib/utils/uuid'
+import { postCreateRequestHashInput, previewPostIdForCreateRequest } from '@/lib/post-create-request-shared'
 import {
   createStoredPostDraft,
   hasMeaningfulPostDraftContent,
@@ -71,6 +74,7 @@ async function composerFetch(url: string, init: RequestInit, timeoutMs: number) 
 
 export function PostCreateForm({
   userId,
+  author,
   boards,
   canScheduleNextDay,
   initialScheduleNow,
@@ -79,7 +83,7 @@ export function PostCreateForm({
   localCopyId,
   cloudDraftId,
   release,
-}: Readonly<{ userId: string; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string; cloudDraftId?: string; release?: string }>) {
+}: Readonly<{ userId: string; author?: ComposerPreviewAuthor; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string; cloudDraftId?: string; release?: string }>) {
   const router = useRouter()
   const formRef = useRef<HTMLFormElement>(null)
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
@@ -110,6 +114,9 @@ export function PostCreateForm({
   const [draftExpiryNotice, setDraftExpiryNotice] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [showPublishConfirm, setShowPublishConfirm] = useState(false)
+  const [preview, setPreview] = useState<{ id: string; payload: PostDraftPayload } | null>(null)
+  const [previewAssets, setPreviewAssets] = useState<ComposerLocalPreviewAsset[]>([])
+  const previewHistory = useRef<{ token: string | null; outcome: 'editing' | 'publish' | null; y: number } | null>(null)
   const [draftReadIssue, setDraftReadIssue] = useState(false)
   const [draftRestoreAttempt, setDraftRestoreAttempt] = useState(0)
   useEffect(() => {
@@ -119,7 +126,14 @@ export function PostCreateForm({
     return () => { window.removeEventListener('pagehide', resetConfirm); window.removeEventListener('popstate', resetConfirm) }
   }, [])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isExplicitSaving, setIsExplicitSaving] = useState(false)
+  const explicitSaveRef = useRef(false)
+  const explicitCloudAckRef = useRef<string | null>(null)
+  const draftExitedAfterSaveRef = useRef(false)
   const [imagesUploading, setImagesUploading] = useState(false)
+  const [editorMediaBusy, setEditorMediaBusy] = useState(false)
+  const editorMediaBusyRef = useRef(false)
+  const previewCreateKeyRef = useRef<string | null>(null)
   const submitGuard = useRef(false)
   const attemptRef = useRef<{ key: string; fingerprint: string } | null>(null)
   const attemptStorageKey = 'post-create-attempt:' + userId + ':' + (cloudDraftId || localCopyId || 'new')
@@ -144,6 +158,7 @@ export function PostCreateForm({
     pendingSticker: null,
     topicNames: [],
     expiryType: null,
+    publishSettings: { visibility: 'PUBLIC', mode: 'IMMEDIATE', scheduledLocal: '' },
   })
   // Immutable mount-time snapshot. A re-run of the restore effect must not
   // treat already-edited state as the untouched baseline.
@@ -160,7 +175,7 @@ export function PostCreateForm({
     const root = formRef.current
     if (root && getComputedStyle(root).getPropertyValue('--composer-init-css').trim() !== '1') diagnostic('assets','style-marker-missing')
   }, [diagnostic])
-  const saveServerDraftRef = useRef<(payload: PostDraftPayload) => Promise<void>>(async () => undefined)
+  const saveServerDraftRef = useRef<(payload: PostDraftPayload, explicit?: boolean) => Promise<void>>(async () => undefined)
 
   const localCopyKey = localCopyId === 'legacy-local-draft' ? postDraftStorageKey(userId)
     : localCopyId === 'legacy-conflict-draft' ? postDraftConflictStorageKey(userId)
@@ -171,6 +186,7 @@ export function PostCreateForm({
   const localStorageKey = localCopyKey || (freshId ? postDraftLocalCopyPrefix(userId) + freshId : postDraftStorageKey(userId))
   useEffect(() => {
     function restartAfterCompletedNavigation(event: PageTransitionEvent) {
+      if (event.persisted && draftExitedAfterSaveRef.current) { router.replace('/posts/new'); return }
       if (!event.persisted || !draftPublishedRef.current || hasMeaningfulPostDraftContent(currentPayloadRef.current)) return
       if (!fresh) { router.replace('/posts/new'); return }
       freshCloudBlockedRef.current = false
@@ -215,11 +231,12 @@ export function PostCreateForm({
         : null,
       topicNames: [...topicNames],
       expiryType: expiryType || null,
+      publishSettings: { visibility, mode: publishMode, scheduledLocal: scheduledPublishLocal },
     }
-  }, [boardId, title, content, richContent, imageUrls, pendingSticker, topicNames, expiryType])
+  }, [boardId, title, content, richContent, imageUrls, pendingSticker, topicNames, expiryType, visibility, publishMode, scheduledPublishLocal])
 
   const persistLocal = useCallback((payload: PostDraftPayload, serverVersion = draftVersionRef.current, key = localStorageKey) => {
-    if (draftPublishedRef.current || !hasMeaningfulPostDraftContent(payload)) return
+    if (draftPublishedRef.current || draftExitedAfterSaveRef.current || !hasMeaningfulPostDraftContent(payload)) return
     const target = draftConflictRef.current ? conflictStorageKey : key
     try {
       window.localStorage.setItem(target, JSON.stringify(createStoredPostDraft(payload, serverVersion, undefined, draftIdRef.current)))
@@ -240,6 +257,9 @@ export function PostCreateForm({
     setPendingSticker(payload.pendingSticker)
     setTopicNames(payload.topicNames)
     setExpiryType(payload.expiryType || '')
+    setVisibility(payload.publishSettings?.visibility ?? 'PUBLIC')
+    setPublishMode(payload.publishSettings?.mode ?? 'IMMEDIATE')
+    setScheduledPublishLocal(payload.publishSettings?.scheduledLocal ?? '')
   }, [validBoardIds])
 
   function setConflict(value: DraftConflict | null) {
@@ -248,18 +268,19 @@ export function PostCreateForm({
     if (!value) setShowDraftConflict(false)
   }
 
-  async function saveServerDraft(payload: PostDraftPayload) {
-    if (localCopyKey || submitGuard.current || freshCloudBlockedRef.current || draftPublishedRef.current || remoteDeletedRef.current || !hasMeaningfulPostDraftContent(payload)) return
+  async function saveServerDraft(payload: PostDraftPayload, explicit = false) {
+    if ((!explicit && (localCopyKey || freshCloudBlockedRef.current || explicitSaveRef.current)) || submitGuard.current || draftPublishedRef.current || draftExitedAfterSaveRef.current || remoteDeletedRef.current || !hasMeaningfulPostDraftContent(payload)) return
     queuedSaveRef.current = payload
+    const explicitCopyKey = explicit && localCopyKey ? chooseCreateRequestKey() : null
     if (saveInFlightRef.current) return saveInFlightRef.current
 
     const run = (async () => {
-      while (queuedSaveRef.current && !draftPublishedRef.current && !submitGuard.current) {
+      while (queuedSaveRef.current && !draftPublishedRef.current && !draftExitedAfterSaveRef.current && !submitGuard.current) {
         const nextPayload = queuedSaveRef.current
         queuedSaveRef.current = null
         if (draftConflictRef.current) break
 
-        if (lastSyncedPayloadKeyRef.current === postDraftPayloadKey(nextPayload) && draftVersionRef.current !== null) {
+        if (!explicit && lastSyncedPayloadKeyRef.current === postDraftPayloadKey(nextPayload) && draftVersionRef.current !== null) {
           persistLocal(nextPayload)
           continue
         }
@@ -274,7 +295,7 @@ export function PostCreateForm({
               ...nextPayload,
               expectedVersion: draftVersionRef.current,
               expectedDraftId: draftIdRef.current,
-              ...(freshId ? { composerKey: freshId } : {}),
+              ...(freshId || explicitCopyKey ? { composerKey: freshId || explicitCopyKey } : {}),
             }),
           }, 6_000)
         } catch {
@@ -293,7 +314,7 @@ export function PostCreateForm({
         }
         if (response.status === 409 && data.code === 'DRAFT_CONFLICT') {
           const latest = normalizeServerPostDraft(data.draft, validBoardIds)
-          if (fresh && !draftIdRef.current) {
+          if ((fresh || localCopyKey) && !draftIdRef.current) {
             freshCloudBlockedRef.current = true
             setDraftStatus('已有其他云端草稿，这篇已另存本机')
             break
@@ -327,6 +348,7 @@ export function PostCreateForm({
         draftVersionRef.current = saved.version
         lastServerUpdatedAtRef.current = saved.updatedAt
         lastSyncedPayloadKeyRef.current = postDraftPayloadKey(saved)
+        if (explicit) explicitCloudAckRef.current = lastSyncedPayloadKeyRef.current
         // A slow acknowledgement must not replace more recent edits in local storage.
         const current = currentPayloadRef.current
         const newer = postDraftPayloadKey(current) !== postDraftPayloadKey(nextPayload)
@@ -470,7 +492,7 @@ export function PostCreateForm({
   useEffect(() => {
     const payload = currentPayload()
     currentPayloadRef.current = payload
-    if (!draftReady || draftPublishedRef.current) return
+    if (!draftReady || draftPublishedRef.current || draftExitedAfterSaveRef.current) return
     if (!hasMeaningfulPostDraftContent(payload)) {
       queuedSaveRef.current = null
       return
@@ -480,7 +502,7 @@ export function PostCreateForm({
       if (!draftPublishedRef.current) persistLocal(payload)
     }, POST_DRAFT_LOCAL_CACHE_DEBOUNCE_MS)
     const serverTimer = window.setTimeout(() => {
-      if (draftPublishedRef.current) return
+      if (draftPublishedRef.current || draftExitedAfterSaveRef.current || explicitSaveRef.current) return
       persistLocal(payload)
       if (draftConflictRef.current) return
       void saveServerDraftRef.current(payload)
@@ -493,7 +515,7 @@ export function PostCreateForm({
 
   useEffect(() => {
     function flushDraft() {
-      if (!draftReady || draftPublishedRef.current) return
+      if (!draftReady || draftPublishedRef.current || draftExitedAfterSaveRef.current) return
       const payload = currentPayloadRef.current
       persistLocal(payload)
       if (draftConflictRef.current) return
@@ -566,31 +588,147 @@ export function PostCreateForm({
     setDraftStatus('已另存为本机草稿，可在草稿箱打开')
   }
 
-  async function saveDraftNow() {
+  async function saveDraftNow(exitAfterSave = false) {
+    if (explicitSaveRef.current || submitGuard.current || draftExitedAfterSaveRef.current) return
     if (draftConflictRef.current) {
       setShowDraftConflict(true)
       setDraftStatus('请先处理另一台设备产生的草稿冲突')
       return
     }
-    const payload = currentPayloadRef.current
-    if (!hasMeaningfulPostDraftContent(payload)) return
-    if (remoteDeletedRef.current) {
-      // Only an explicit save may create a new draft after remote deletion.
-      remoteDeletedRef.current = false
-      setDraftDeleted(false)
-      draftIdRef.current = undefined
-      draftVersionRef.current = null
-      lastServerUpdatedAtRef.current = null
-      lastSyncedPayloadKeyRef.current = null
-    }
-    const persisted = persistLocal(payload)
-    if (localCopyKey || freshCloudBlockedRef.current) { setDraftStatus(persisted ? '独立草稿已保存在本机' : '本机存储不可用，未保存'); return }
-    if (draftVersionRef.current !== null && lastSyncedPayloadKeyRef.current === postDraftPayloadKey(payload)) {
+    explicitSaveRef.current = true
+    setIsExplicitSaving(true)
+    try {
+      if (exitAfterSave) {
+        const deadline = Date.now() + 35_000
+        while ((imagesUploaderRef.current?.getUploadState().pendingCount || editorMediaBusyRef.current) && mountedRef.current && Date.now() < deadline) {
+          setDraftStatus('正在等待图片或实况媒体上传…')
+          await new Promise<void>(resolve => window.setTimeout(resolve, 160))
+        }
+        if (!mountedRef.current) return
+        if (imagesUploaderRef.current?.getUploadState().blocked || editorMediaBusyRef.current) {
+          setDraftStatus('图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
+          return
+        }
+      }
+      const payload = currentPayloadRef.current
+      if (!hasMeaningfulPostDraftContent(payload)) return
+      if (remoteDeletedRef.current) {
+        remoteDeletedRef.current = false
+        setDraftDeleted(false)
+        draftIdRef.current = undefined
+        draftVersionRef.current = null
+        lastServerUpdatedAtRef.current = null
+        lastSyncedPayloadKeyRef.current = null
+      }
+      persistLocal(payload)
+      if (saveInFlightRef.current) await saveInFlightRef.current
+      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current) return
+      const latest = currentPayloadRef.current
+      if (!hasMeaningfulPostDraftContent(latest)) return
+      const key = postDraftPayloadKey(latest)
+      setDraftStatus('正在保存…')
+      explicitCloudAckRef.current = null
+      await saveServerDraftRef.current(latest, true)
+      // The last successful cloud response must match what the editor still contains.
+      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current ||
+        !draftIdRef.current || !draftVersionRef.current || !lastServerUpdatedAtRef.current ||
+        explicitCloudAckRef.current !== key || postDraftPayloadKey(currentPayloadRef.current) !== key) {
+        if (explicitCloudAckRef.current === key && postDraftPayloadKey(currentPayloadRef.current) !== key)
+          setDraftStatus('保存期间内容已变化。新内容已保留，请重新保存。')
+        return
+      }
       setDraftStatus('草稿已保存')
+      if (exitAfterSave) {
+        draftExitedAfterSaveRef.current = true
+        queuedSaveRef.current = null
+        const forum = savedDraftForumHref(returnTo)
+        try { markSavedDraftForumReturn(window.sessionStorage, 'viewer:' + userId, forum) } catch { /* storage not necessary for the cloud save */ }
+        router.replace(forum, { scroll: false })
+      }
+    } finally {
+      explicitSaveRef.current = false
+      if (mountedRef.current) setIsExplicitSaving(false)
+    }
+  }
+
+  function chooseCreateRequestKey() {
+    if (attemptRef.current?.key) return attemptRef.current.key
+    if (freshId) return freshId
+    if (localCopyId && postCreateRequestHashInput(userId, localCopyId)) return localCopyId
+    if (!previewCreateKeyRef.current) previewCreateKeyRef.current = createUUID()
+    return previewCreateKeyRef.current
+  }
+
+  useEffect(() => {
+    function afterPreviewHistory() {
+      const pending = previewHistory.current
+      if (!pending || !pending.token || window.history.state?.ecfcComposerPreview === pending.token) return
+      previewHistory.current = null
+      setPreview(null)
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: pending.y, behavior: 'instant' })
+        if (pending.outcome === 'publish') formRef.current?.requestSubmit()
+        else editorRef.current?.focus()
+      })
+    }
+    window.addEventListener('popstate', afterPreviewHistory)
+    return () => window.removeEventListener('popstate', afterPreviewHistory)
+  }, [])
+
+  useEffect(() => {
+    if (!preview) return
+    const timer = window.setInterval(() => {
+      const next = imagesUploaderRef.current?.getLocalPreviewAssets() || []
+      setPreviewAssets(current => JSON.stringify(current) === JSON.stringify(next) ? current : next)
+    }, 300)
+    return () => window.clearInterval(timer)
+  }, [preview])
+
+  async function openPostPreview() {
+    if (submitGuard.current || explicitSaveRef.current || !draftReady || previewHistory.current) return
+    const waiting: { token: string | null; outcome: null | 'publish' | 'editing'; y: number } = { token: null, outcome: null, y: window.scrollY }
+    previewHistory.current = waiting
+    const payload = currentPayload()
+    const live = editorRef.current?.getLiveContent()
+    if (live) { payload.richContent = live.document; payload.content = live.plainText }
+    let coverKey = chooseCreateRequestKey()
+    if (!attemptRef.current && (cloudDraftId || localCopyId)) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(attemptStorageKey) || 'null')
+        if (typeof saved?.fingerprint === 'string' && postCreateRequestHashInput(userId, saved?.key)) coverKey = saved.key
+      } catch { /* the regular in-memory key remains stable */ }
+    }
+    const id = await previewPostIdForCreateRequest(userId, coverKey).catch(() => null)
+    if (!mountedRef.current || previewHistory.current !== waiting) return
+    if (!id) {
+      previewHistory.current = null
+      setErrors(previous => ({ ...previous, form: '当前浏览器暂不支持安全生成封面预览。编辑内容已保留。' }))
       return
     }
-    setDraftStatus('正在保存…')
-    await saveServerDraftRef.current(payload)
+    const token = createUUID()
+    try {
+      window.history.pushState({ ...(window.history.state ?? {}), ecfcComposerPreview: token }, '', window.location.href)
+      waiting.token = token
+    } catch { /* basic preview still works without history access */ }
+    setPreviewAssets(imagesUploaderRef.current?.getLocalPreviewAssets() || [])
+    setPreview({ id, payload })
+  }
+
+  function finishPostPreview(outcome: 'editing' | 'publish') {
+    const pending = previewHistory.current
+    if (!pending || pending.outcome) return
+    pending.outcome = outcome
+    if (pending.token && window.history.state?.ecfcComposerPreview === pending.token) {
+      window.history.back()
+      return
+    }
+    previewHistory.current = null
+    setPreview(null)
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: pending.y, behavior: 'instant' })
+      if (outcome === 'publish') formRef.current?.requestSubmit()
+      else editorRef.current?.focus()
+    })
   }
 
   function addPastedImagesToAttachments(files: File[]) {
@@ -599,7 +737,7 @@ export function PostCreateForm({
 
   function requestPublish(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitGuard.current || !draftReady || draftPublishedRef.current || showPublishConfirm || imagesUploading) return
+    if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || previewHistory.current || !draftReady || draftPublishedRef.current || showPublishConfirm || imagesUploading || editorMediaBusy) return
     const issues: Record<string,string> = {}
     if (!boardId) issues.boardId = '请选择有效发布板块'
     if (title.trim().length < 3) issues.title = '标题不能少于 3 个字'
@@ -618,8 +756,8 @@ export function PostCreateForm({
 
   async function submitPost() {
     setShowPublishConfirm(false)
-    if (submitGuard.current || !draftReady || draftPublishedRef.current) return
-    if (imagesUploading) {
+    if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || !draftReady || draftPublishedRef.current) return
+    if (imagesUploading || editorMediaBusy || imagesUploaderRef.current?.getUploadState().blocked) {
       setErrors({ form: '图片仍在处理中，请等待上传完成后再发布。' })
       return
     }
@@ -700,7 +838,7 @@ export function PostCreateForm({
         await Promise.race([inflight, new Promise<void>(resolve => { timer = window.setTimeout(resolve, 2_000) })]).catch(() => undefined)
         window.clearTimeout(timer)
       }
-      const attempt = attemptRef.current || { key: freshId || (localCopyId && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(localCopyId) ? localCopyId : createUUID()), fingerprint }
+      const attempt = attemptRef.current || { key: chooseCreateRequestKey(), fingerprint }
       attemptRef.current = attempt
       if (fingerprint) {
         try { sessionStorage.setItem(attemptStorageKey, JSON.stringify(attempt)) } catch { /* in-memory retry still works */ }
@@ -819,16 +957,20 @@ export function PostCreateForm({
 
   return (
     <form ref={formRef} noValidate onSubmit={requestPublish} className={composerPanel} data-composer-ready={draftReady}>
-      <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'}>
-        <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
-            <button type="button" onClick={() => void saveDraftNow()} disabled={!draftReady || isSubmitting || imagesUploading || !hasDraftContent} className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-sky-200 px-2.5 text-sm font-semibold text-brand-700 hover:bg-sky-50 disabled:opacity-45 dark:border-slate-700 dark:hover:bg-slate-800">
-              保存草稿
-            </button>
-        <button type="submit" disabled={isSubmitting || imagesUploading || !draftReady} className={composerSubmit}>
-          {isSubmitting ? '提交中...' : imagesUploading ? '图片处理中...' : publishMode === 'SCHEDULED' ? '提交定时发布' : '发布帖子'}
-        </button>
+      <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'} onCancel={event => { if (explicitSaveRef.current) event.preventDefault() }}>
+        <div className="post-composer-header-actions ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <button type="button" onClick={() => void saveDraftNow(true)} disabled={!draftReady || isSubmitting || isExplicitSaving || !hasDraftContent} className="post-composer-header-secondary">
+            {isExplicitSaving ? '保存中…' : '保存'}
+          </button>
+          <button type="button" onClick={() => void openPostPreview()} disabled={!draftReady || isSubmitting || isExplicitSaving || (!hasDraftContent && !imagesUploading)} className="post-composer-header-secondary">预览</button>
+          <button type="submit" disabled={isSubmitting || isExplicitSaving || imagesUploading || editorMediaBusy || !draftReady} className={composerSubmit}>
+            {isSubmitting ? '发布中…' : '发布'}
+          </button>
         </div>
       </PostComposerHeader>
+      {preview ? <PostComposerPreview payload={{ ...preview.payload, imageUrls }} postId={preview.id}
+        author={author ?? { nickname: '当前用户' }} localMedia={previewAssets}
+        onClose={() => finishPostPreview('editing')} onPublish={() => finishPostPreview('publish')} /> : null}
       {showPublishConfirm && draftReady ? <ComposerPublishConfirmation description={publishMode === 'SCHEDULED' ? ('计划发布时间：' + scheduledPublishLocal.replace('T', ' ') + '（北京时间）') : '确认提交这篇帖子。'} onConfirm={() => void submitPost()} onCancel={() => setShowPublishConfirm(false)} /> : null}
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400">
         {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>
@@ -892,6 +1034,7 @@ export function PostCreateForm({
                 setRichContent(nextRichContent)
                 setContent(plainText)
               }}
+              onBusyChange={(busy) => { editorMediaBusyRef.current = busy; setEditorMediaBusy(busy) }}
               pasteImagesToAttachments
               onPasteImagesToAttachments={addPastedImagesToAttachments}
             />

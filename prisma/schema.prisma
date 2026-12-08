@@ -4203,6 +4203,7 @@ model PostDraft {
   pendingSticker Json?
   topicNames     Json?
   expiryType     PostExpiryType?
+  publishSettings Json?
   version        Int             @default(1)
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt

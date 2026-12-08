@@ -9,6 +9,7 @@ import {
   normalizeServerPostDraft,
   postDraftPayloadKey,
   parsePostDraftPayload,
+  parseDraftPublishSettings,
   type PostDraftPayload,
   type ServerPostDraft,
 } from '@/lib/post-draft'
@@ -36,6 +37,7 @@ type DraftRow = {
   pendingSticker: unknown
   topicNames: unknown
   expiryType: import('@prisma/client').PostExpiryType | null
+  publishSettings: unknown
   version: number
   createdAt: Date
   updatedAt: Date
@@ -62,6 +64,7 @@ function serializeDraft(row: DraftRow): ServerPostDraft {
     pendingSticker: row.pendingSticker,
     topicNames: row.topicNames,
     expiryType: row.expiryType,
+    publishSettings: row.publishSettings,
   })
   if (!draft) throw new Error('Stored post draft is invalid')
   return draft
@@ -78,6 +81,9 @@ function parseExpectedVersion(body: Record<string, unknown>) {
 }
 
 function parseDraftInput(body: Record<string, unknown>): DraftInputResult {
+  if (body.publishSettings !== undefined && !parseDraftPublishSettings(body.publishSettings)) {
+    return { ok: false, message: '草稿发布设置无效', errors: { publishSettings: '请检查可见范围和发布时间' } }
+  }
   const richCandidate = body.richContent
   let richContent: PostDraftPayload['richContent'] = null
   let richPlainText = ''
@@ -110,6 +116,7 @@ function parseDraftInput(body: Record<string, unknown>): DraftInputResult {
     pendingSticker: body.pendingSticker,
     topicNames: body.topicNames,
     expiryType: body.expiryType,
+    publishSettings: body.publishSettings,
   })
   if (!parsed) return { ok: false, message: '草稿格式无效', errors: { form: '草稿格式无效' } }
 
@@ -160,6 +167,7 @@ function draftWriteData(value: PostDraftPayload) {
     pendingSticker: value.pendingSticker ? value.pendingSticker as Prisma.InputJsonValue : Prisma.DbNull,
     topicNames: value.topicNames as Prisma.InputJsonValue,
     expiryType: value.expiryType,
+    ...(value.publishSettings ? { publishSettings: value.publishSettings as Prisma.InputJsonValue } : {}),
   }
 }
 
@@ -235,7 +243,10 @@ export async function PUT(request: Request) {
         if (composerDraftId && composerDraftId !== current.id) return { kind: 'conflict' as const, draft: current }
         if (expectedDraftId && expectedDraftId !== current.id) return { kind: 'conflict' as const, draft: current }
         // Retry after a lost acknowledgement: identical content is not another edit.
-        if (postDraftPayloadKey(serializeDraft(current)) === postDraftPayloadKey(input.value)) {
+        const currentDraft = serializeDraft(current)
+        // Old Web/App versions omit publish settings, so keep the persisted privacy and schedule.
+        const proposed = input.value.publishSettings ? input.value : { ...input.value, publishSettings: currentDraft.publishSettings }
+        if (postDraftPayloadKey(currentDraft) === postDraftPayloadKey(proposed)) {
           return { kind: 'saved' as const, draft: current }
         }
         if (expectedVersion === null || expectedVersion !== current.version) {

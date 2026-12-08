@@ -3,6 +3,7 @@ import { storedImageUrl } from '@/lib/images'
 import { validateRichPostContent, type RichTextContent } from '@/lib/rich-text'
 import { normalizeTopicKey, normalizeTopicName } from '@/lib/post-topics'
 import { parsePostExpiryType, type PostExpiryType } from '@/lib/post-lifecycle'
+import { parseDateTimeLocalInZone } from '@/lib/post-scheduling'
 
 export const POST_DRAFT_STORAGE_KEY = 'eason-forum-post-draft:v2'
 export const POST_DRAFT_AUTOSAVE_DEBOUNCE_MS = 1000
@@ -19,6 +20,22 @@ export type PostDraftSticker = {
   type: 'STATIC' | 'GIF'
 }
 
+
+export type PostDraftPublishSettings = {
+  visibility: 'PUBLIC' | 'PRIVATE'
+  mode: 'IMMEDIATE' | 'SCHEDULED'
+  scheduledLocal: string
+}
+
+export function parseDraftPublishSettings(value: unknown): PostDraftPublishSettings | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.visibility !== 'PRIVATE' && value.visibility !== 'PUBLIC') return undefined
+  if (value.mode !== 'IMMEDIATE' && value.mode !== 'SCHEDULED') return undefined
+  if (typeof value.scheduledLocal !== 'string' || value.scheduledLocal.length > 16) return undefined
+  if (value.scheduledLocal && !parseDateTimeLocalInZone(value.scheduledLocal)) return undefined
+  return { visibility: value.visibility, mode: value.mode, scheduledLocal: value.scheduledLocal }
+}
+
 export type PostDraftPayload = {
   boardId: string
   title: string
@@ -28,6 +45,7 @@ export type PostDraftPayload = {
   pendingSticker: PostDraftSticker | null
   topicNames: string[]
   expiryType: PostExpiryType | null
+  publishSettings?: PostDraftPublishSettings
 }
 
 export type StoredPostDraft = PostDraftPayload & {
@@ -107,6 +125,7 @@ export function parsePostDraftPayload(
     }
   }
 
+  const publishSettings = parseDraftPublishSettings(value.publishSettings)
   const rawImageUrls = value.imageUrls
   const imageUrls = Array.isArray(rawImageUrls)
     ? parseContentImageUrls(rawImageUrls)
@@ -121,6 +140,7 @@ export function parsePostDraftPayload(
     pendingSticker: normalizeSticker(value.pendingSticker),
     topicNames: normalizeTopicNames(value.topicNames),
     expiryType: parsePostExpiryType(value.expiryType),
+    ...(publishSettings ? { publishSettings } : {}),
   }
 }
 
@@ -156,6 +176,7 @@ export function serializePostDraftPayload(payload: PostDraftPayload) {
     pendingSticker: payload.pendingSticker,
     topicNames: [...payload.topicNames],
     expiryType: payload.expiryType,
+    ...(payload.publishSettings ? { publishSettings: { ...payload.publishSettings } } : {}),
   }
 }
 
@@ -209,7 +230,7 @@ export function hasMeaningfulPostDraftContent(payload: PostDraftPayload) {
 
 export const POST_DRAFT_FIELDS: readonly (keyof PostDraftPayload)[] = [
   'boardId', 'title', 'content', 'richContent', 'imageUrls',
-  'pendingSticker', 'topicNames', 'expiryType',
+  'pendingSticker', 'topicNames', 'expiryType', 'publishSettings',
 ]
 
 function postDraftFieldKey(value: unknown) {
@@ -225,9 +246,7 @@ function postDraftFieldKey(value: unknown) {
  * 限时今日帖子) belongs to the current editing session and must win over the
  * older server draft. Fields the user has not touched may still be restored.
  *
- * `publishMode` and `scheduledPublishLocal` are deliberately not part of
- * PostDraftPayload: they are session-level UI state, never persisted, so a
- * restore can never overwrite them either.
+ * Persisted visibility and schedule are restored unless changed in this session.
  *
  * `expiryType` is ALWAYS session-owned. It is a per-post, per-publication
  * decision (the limit starts counting when the post becomes public), so a
@@ -253,6 +272,7 @@ export function mergeRestoredPostDraft(
     imageUrls: resolveField('imageUrls'),
     pendingSticker: resolveField('pendingSticker'),
     topicNames: resolveField('topicNames'),
+    publishSettings: resolveField('publishSettings'),
     // Never resurrect a limited-time choice from a saved draft. The value in
     // `current` is whatever the user chose in this session (null by default).
     expiryType: c.expiryType,

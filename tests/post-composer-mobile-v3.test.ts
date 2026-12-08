@@ -34,7 +34,7 @@ test('mobile publishing settings stage choices while both forms preserve the edi
 test('cloud replacement remounts only the editor; keeping the live form does not overwrite it', () => {
   assert.match(create, /applyDraftPayload\(conflict\.latest\)\s*setEditorRevision/)
   assert.match(create, /<RichTextEditor\s+key=\{editorRevision\}/)
-  const keep = create.slice(create.indexOf('  function keepLocalDraft()'), create.indexOf('  async function saveDraftNow()'))
+  const keep = create.slice(create.indexOf('  function keepLocalDraft()'), create.indexOf('  async function saveDraftNow('))
   assert.match(keep, /const local = currentPayload\(\)/)
   assert.match(keep, /draftVersionRef\.current = conflict\.latest\.version/)
   assert.match(keep, /saveServerDraftRef\.current\(local\)/)
