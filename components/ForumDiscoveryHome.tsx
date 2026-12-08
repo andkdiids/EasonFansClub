@@ -478,11 +478,10 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     }
     clearLegacyForumSnapshots()
     memoryGeneration.current = forumNavigationMemory.open(viewerScope)
-    const returning = Boolean(getPostReturnVisit())
-    const bookmarked = returning ? forumNavigationMemory.get(viewerScope, 'return:' + sessionKey) : undefined
+    const bookmarked = getPostReturnVisit() ? forumNavigationMemory.get(viewerScope, 'return:' + sessionKey) : undefined
     const stored = bookmarked ?? forumNavigationMemory.get(viewerScope, sessionKey)
     recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
-    const canRestoreStoredFeed = stored && (returning || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
+    const canRestoreStoredFeed = stored && (Boolean(getPostReturnVisit()) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
       setPosts(stored.posts)
       setBoards(stored.boards)
