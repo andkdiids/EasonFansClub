@@ -67,3 +67,28 @@ export function clearPostReplyDrafts(postId: string, storage: Storage | null = g
     // A private browsing session may reject storage access; there is no server draft to clean up.
   }
 }
+
+export type StoredReplyMention = { userId: string; startIndex: number; endIndex: number; displayText: string }
+const mentionDraftStorageKey = (viewerId: string, key: string) => 'ecfc.reply-mentions.v1:' + viewerId + ':' + key
+
+export function readReplyMentionDraft(viewerId: string, key: string, text: string, storage: Storage | null = getSessionStorage()): StoredReplyMention[] {
+  try {
+    const raw = storage?.getItem(mentionDraftStorageKey(viewerId, key))
+    const result = raw ? JSON.parse(raw) : null
+    if (!result || result.text !== text || !Array.isArray(result.mentions)) return []
+    return result.mentions.slice(0, 100).filter((part: StoredReplyMention | null): part is StoredReplyMention =>
+      part !== null && typeof part.userId === 'string' && typeof part.displayText === 'string' &&
+      Number.isSafeInteger(part.startIndex) && Number.isSafeInteger(part.endIndex) && part.startIndex >= 0 &&
+      part.endIndex > part.startIndex && part.displayText.startsWith('@') &&
+      text.slice(part.startIndex, part.endIndex) === part.displayText,
+    )
+  } catch { return [] }
+}
+
+export function writeReplyMentionDraft(viewerId: string, key: string, text: string, mentions: StoredReplyMention[], storage: Storage | null = getSessionStorage()) {
+  try {
+    const storageKey = mentionDraftStorageKey(viewerId, key)
+    if (!text || !mentions.length) storage?.removeItem(storageKey)
+    else storage?.setItem(storageKey, JSON.stringify({ text, mentions }))
+  } catch { /* editing must continue even when storage is unavailable */ }
+}

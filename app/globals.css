@@ -10707,3 +10707,5 @@ html:has(.composer-modal-native[open]) { overflow: hidden; }
   .daily-prescription-actions { flex-wrap:wrap; gap:4px; }
   .daily-prescription-actions :is(.prescription-save-button,.daily-prescription-action) { padding-inline:7px; }
 }
+
+textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }

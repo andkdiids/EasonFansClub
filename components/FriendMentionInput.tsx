@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { SafeAvatar } from '@/components/SafeAvatar'
+import { InlineMentionList, type InlineMentionCandidate } from '@/components/InlineMentionList'
+import { FriendMentionPaint } from '@/components/FriendMentionPaint'
 import { getFriendDisplayName, normalizeFriendRemark } from '@/lib/friend-display-name'
 import { shouldSubmitCommentOnEnter } from '@/lib/comment-keyboard'
 import { useIsDesktopMediaQuery } from '@/lib/use-desktop-media-query'
@@ -24,7 +25,7 @@ type MentionFriend = {
   avatarUrl: string | null
 }
 
-function reconcileMentions(previous: string, next: string, mentions: MentionDraft[]) {
+export function reconcileMentions(previous: string, next: string, mentions: MentionDraft[]) {
   let prefix = 0
   while (prefix < previous.length && prefix < next.length && previous[prefix] === next[prefix]) prefix += 1
   let suffix = 0
@@ -76,11 +77,13 @@ export function FriendMentionInput({
   rootClassName?: string
   onEscape?: () => void
 }>) {
-  const rootRef = useRef<HTMLDivElement>(null)
   const composingRef = useRef(false)
+  const applyingMention = useRef(false)
+  const mentionHistory = useRef<Array<{ before: string; after: string; beforeMentions: MentionDraft[]; afterMentions: MentionDraft[] }>>([])
   const [trigger, setTrigger] = useState<InlineMentionQuery | null>(null)
   const [friends, setFriends] = useState<MentionFriend[]>([])
   const [loading, setLoading] = useState(false)
+  const [searchError, setSearchError] = useState(false)
   const isDesktop = useIsDesktopMediaQuery()
 
   function closePicker() {
@@ -102,6 +105,7 @@ export function FriendMentionInput({
     if (trigger?.start === next.start && trigger.end === next.end && trigger.query === next.query) return
     setFriends([])
     setLoading(true)
+    setSearchError(false)
     setTrigger(next)
   }
 
@@ -117,9 +121,10 @@ export function FriendMentionInput({
         })
         const data = await response.json().catch(() => ({}))
         if (controller.signal.aborted) return
+        if (!response.ok) throw new Error()
         setFriends(response.ok && Array.isArray(data.friends) ? data.friends : [])
       } catch {
-        if (!controller.signal.aborted) setFriends([])
+        if (!controller.signal.aborted) { setFriends([]); setSearchError(true) }
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
@@ -127,16 +132,6 @@ export function FriendMentionInput({
     return () => {
       window.clearTimeout(timer)
       controller.abort()
-    }
-  }, [trigger])
-
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      if (trigger && !rootRef.current?.contains(event.target as Node)) closePicker()
-    }
-    document.addEventListener('pointerdown', outside)
-    return () => {
-      document.removeEventListener('pointerdown', outside)
     }
   }, [trigger])
 
@@ -158,11 +153,12 @@ export function FriendMentionInput({
     return () => window.removeEventListener('friend-remark:updated', updateRemark)
   }, [])
 
-  function selectFriend(friend: MentionFriend) {
+  function selectFriend(friend: InlineMentionCandidate) {
     if (!trigger) return
-    const name = getFriendDisplayName({ nickname: friend.nickname || friend.name, friendRemark: friend.friendRemark, isFriendContext: true })
+    const name = friend.displayName
     const displayText = `@${name}`
     const nextValue = `${value.slice(0, trigger.start)}${displayText} ${value.slice(trigger.end)}`
+    if (maxLength && nextValue.length > maxLength) return
     const nextMention = {
       userId: friend.id,
       startIndex: trigger.start,
@@ -176,12 +172,23 @@ export function FriendMentionInput({
     const shifted = kept.map((mention) => mention.startIndex >= trigger.end
       ? { ...mention, startIndex: mention.startIndex + delta, endIndex: mention.endIndex + delta }
       : mention)
+    const nextMentions = [...shifted, nextMention].sort((a, b) => a.startIndex - b.startIndex)
+    mentionHistory.current = [...mentionHistory.current.slice(-19),
+      { before: value, after: nextValue, beforeMentions: mentions, afterMentions: nextMentions }]
+    // A native edit allows Safari/Chromium to undo the insertion alongside ordinary typing.
+    const element = textareaRef.current
+    if (element) {
+      element.focus({ preventScroll: true })
+      element.setSelectionRange(trigger.start, trigger.end)
+      applyingMention.current = true
+      try { document.execCommand('insertText', false, displayText + ' ') } catch { /* controlled value is the fallback */ }
+      finally { applyingMention.current = false }
+    }
     onChange(nextValue)
-    onMentionsChange([...shifted, nextMention].sort((a, b) => a.startIndex - b.startIndex))
+    onMentionsChange(nextMentions)
     closePicker()
     window.requestAnimationFrame(() => {
       const caret = nextMention.endIndex + 1
-      textareaRef.current?.focus()
       textareaRef.current?.setSelectionRange(caret, caret)
     })
   }
@@ -210,39 +217,33 @@ export function FriendMentionInput({
   }
 
   return (
-    <div ref={rootRef} className={rootClassName}>
+    <div className={rootClassName}>
       {trigger ? (
-        <div role="listbox" aria-label="选择要提及的好友" className="absolute bottom-full left-0 z-[90] mb-2 max-h-56 w-full max-w-md overflow-y-auto border border-[var(--border)] bg-[var(--surface)] shadow-[0_8px_24px_rgba(2,12,27,.18)]">
-          {loading ? <p className="px-3 py-3 text-sm font-bold text-[var(--foreground-muted)]">正在查找好友…</p> : null}
-          {!loading && !friends.length ? <p className="px-3 py-3 text-sm font-bold text-[var(--foreground-muted)]">没有匹配的好友</p> : null}
-          {friends.map((friend) => (
-            <button
-              key={friend.id}
-              type="button"
-              role="option"
-              aria-selected="false"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => selectFriend(friend)}
-              className="flex min-h-12 w-full items-center gap-3 border-b border-[var(--border)] px-3 py-2 text-left last:border-b-0 hover:bg-[var(--navigation-active)]"
-            >
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-950 text-white">
-                <SafeAvatar src={friend.avatarUrl} name={getFriendDisplayName({ nickname: friend.nickname || friend.name, friendRemark: friend.friendRemark, isFriendContext: true })} uid={friend.uid} />
-              </span>
-              <span className="min-w-0 truncate text-sm font-black text-[var(--foreground)]">{getFriendDisplayName({ nickname: friend.nickname || friend.name, friendRemark: friend.friendRemark, isFriendContext: true })}</span>
-            </button>
-          ))}
-        </div>
+        <InlineMentionList input={textareaRef} loading={loading} error={searchError} query={trigger.query}
+          onPick={selectFriend} onDismiss={closePicker} candidates={friends.map(friend => ({
+            ...friend, displayName: getFriendDisplayName({ nickname: friend.nickname || friend.name, friendRemark: friend.friendRemark, isFriendContext: true }),
+          }))} />
       ) : null}
+      <div className="relative">
       <textarea
         ref={textareaRef}
         value={value}
         maxLength={maxLength}
         onChange={(event) => {
+          if (applyingMention.current) return
           const next = event.target.value
-          onMentionsChange(reconcileMentions(value, next, mentions))
+          const inputType = (event.nativeEvent as InputEvent).inputType
+          const undo = inputType === 'historyUndo'
+          const redo = inputType === 'historyRedo'
+          const saved = undo || redo ? [...mentionHistory.current].reverse().find(entry => undo
+            ? entry.after === value && entry.before === next
+            : entry.before === value && entry.after === next) : null
+          onMentionsChange(saved ? (undo ? saved.beforeMentions : saved.afterMentions) : reconcileMentions(value, next, mentions))
           onChange(next)
-          window.requestAnimationFrame(() => refreshTrigger(next))
+          if (undo || redo) closePicker()
+          else refreshTrigger(next)
         }}
+        onBlur={closePicker}
         onClick={() => refreshTrigger()}
         onSelect={() => refreshTrigger()}
         onKeyUp={(event) => {
@@ -258,6 +259,8 @@ export function FriendMentionInput({
         className={textareaClassName}
         placeholder={placeholder}
       />
+      <FriendMentionPaint input={textareaRef} text={value} mentions={mentions} />
+      </div>
     </div>
   )
 }

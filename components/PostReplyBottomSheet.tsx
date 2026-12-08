@@ -11,6 +11,7 @@ export function PostReplyBottomSheet({
   onClose,
   onReplyCreated,
   draftContent,
+  mentionDraftScope,
   onDraftChange,
   onDraftClear,
   beforeSubmit,
@@ -25,6 +26,7 @@ export function PostReplyBottomSheet({
   onClose: () => void
   onReplyCreated: (reply: unknown) => void
   draftContent: string
+  mentionDraftScope?: { viewerId: string; key: string }
   onDraftChange: (content: string) => void
   onDraftClear: () => void
   beforeSubmit?: () => boolean | Promise<boolean>
@@ -186,6 +188,7 @@ export function PostReplyBottomSheet({
           onReplyCancel={requestClose}
           onReplyCreated={onReplyCreated}
           draftContent={draftContent}
+          mentionDraftScope={mentionDraftScope}
           onDraftChange={onDraftChange}
           onDraftClear={onDraftClear}
           beforeSubmit={beforeSubmit}

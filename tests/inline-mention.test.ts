@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { findInlineMention, positionInlineMention } from '../lib/inline-mention'
+import { readReplyMentionDraft, writeReplyMentionDraft } from '../lib/post-reply-drafts'
 
 test('finds Chinese and emoji queries using native editing offsets', () => {
   assert.deepEqual(findInlineMention('你好@陳🌙继续', '你好@陳🌙'.length),
@@ -23,4 +24,22 @@ test('chooses the visible side and constrains the list above the soft keyboard',
   assert.equal(lower.side, 'below')
   assert.equal(lower.edge, 134)
   assert.equal(lower.maxHeight, 216)
+})
+
+test('reply draft mentions restore only the selected identity for the same account, target and exact text', () => {
+  const entries = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value) },
+    removeItem: (key: string) => { entries.delete(key) },
+  } as Storage
+  const text = 'Hi @同名🌙'
+  const chosen = { userId: 'chosen-id', startIndex: 3, endIndex: text.length, displayText: '@同名🌙' }
+  writeReplyMentionDraft('viewer', 'reply:1', text, [chosen], storage)
+  assert.deepEqual(readReplyMentionDraft('viewer', 'reply:1', text, storage), [chosen])
+  assert.deepEqual(readReplyMentionDraft('other', 'reply:1', text, storage), [])
+  assert.deepEqual(readReplyMentionDraft('viewer', 'reply:2', text, storage), [])
+  assert.deepEqual(readReplyMentionDraft('viewer', 'reply:1', text + ' edit', storage), [])
+  writeReplyMentionDraft('viewer', 'reply:1', '', [], storage)
+  assert.deepEqual(readReplyMentionDraft('viewer', 'reply:1', text, storage), [])
 })

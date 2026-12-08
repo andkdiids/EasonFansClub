@@ -17,6 +17,7 @@ const birthday = read('app/birthday/page.tsx')
 const mentionApi = read('app/api/friends/mentions/route.ts')
 const replyApi = read('app/api/posts/[postId]/replies/route.ts')
 const mentionInput = read('components/FriendMentionInput.tsx')
+const mentionList = read('components/InlineMentionList.tsx')
 const mentionText = read('components/MentionText.tsx')
 const replyForm = read('components/ReplyForm.tsx')
 const schema = read('prisma/schema.prisma')
@@ -93,9 +94,12 @@ test('真实活动只展示已发布数据并可进入详情', () => {
 
 test('@ 浮层仅显示好友头像和昵称并支持小型滚动列表', () => {
   assert.match(mentionInput, /\/api\/friends\/mentions/)
-  assert.match(mentionInput, /SafeAvatar/)
+  assert.match(mentionInput, /<InlineMentionList/)
+  assert.match(mentionList, /SafeAvatar/)
   assert.match(mentionInput, /friend\.name/)
-  assert.match(mentionInput, /max-h-56/)
+  assert.match(mentionList, /positionInlineMention/)
+  assert.match(mentionList, /overflow-y-auto/)
+  assert.doesNotMatch(mentionList, /aria-modal|<input|formatUid/)
   assert.doesNotMatch(mentionInput, /UID \{|level|挂号费|手机号|邮箱|在线状态/)
 })
 
@@ -116,7 +120,8 @@ test('默认好友按 90 天提及频次、最近提及和最近互动排序', (
 })
 
 test('UID 搜索选择后只插入 @昵称并提交稳定 userId', () => {
-  assert.match(mentionInput, /const name = getFriendDisplayName\(/)
+  assert.match(mentionInput, /displayName: getFriendDisplayName\(/)
+  assert.match(mentionInput, /const name = friend\.displayName/)
   assert.match(mentionInput, /displayText = `@\$\{name\}`/)
   assert.match(mentionInput, /userId: friend\.id/)
   assert.doesNotMatch(mentionInput, /displayText = `@\$\{friend\.uid\}`/)
@@ -149,12 +154,13 @@ test('提及文本按 userId 关系渲染并链接正确 UID 主页', () => {
   assert.match(mentionText, /font-semibold text-brand-700/)
 })
 
-test('移动输入兼容组合输入、光标插入、点击外部和返回键关闭', () => {
+test('移动输入兼容组合输入、光标插入、点击外部和 Escape 关闭，不增加浏览器历史', () => {
   assert.match(mentionInput, /selectionStart/)
   assert.match(mentionInput, /setSelectionRange/)
   assert.match(mentionInput, /onCompositionStart/)
   assert.match(mentionInput, /onCompositionEnd/)
-  assert.match(mentionInput, /document\.addEventListener\('pointerdown'/)
-  assert.match(mentionInput, /window\.addEventListener\('popstate'/)
+  assert.match(mentionList, /document\.addEventListener\('pointerdown'/)
+  assert.doesNotMatch(mentionInput, /history\.(pushState|back)/)
+  assert.match(mentionList, /window\.visualViewport/)
   assert.match(mentionInput, /event\.key === 'Escape'/)
 })

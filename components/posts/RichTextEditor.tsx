@@ -27,7 +27,7 @@ import {
 } from 'react'
 import { MusicReferencePicker, type MusicReferenceSong } from '@/components/posts/MusicReferencePicker'
 import { PostReferencePicker, type PostReferencePost } from '@/components/posts/PostReferencePicker'
-import { UserMentionPicker, type UserMentionUser } from '@/components/posts/UserMentionPicker'
+import { RichTextInlineMention } from '@/components/posts/RichTextInlineMention'
 import { ActivityReferencePicker, type ActivityReferenceActivity } from '@/components/posts/ActivityReferencePicker'
 import { MaterialReferencePicker, type MaterialReferenceMaterial } from '@/components/posts/MaterialReferencePicker'
 import {
@@ -1103,7 +1103,6 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
   const [postReferencePickerOpen, setPostReferencePickerOpen] = useState(false)
   const [activityReferencePickerOpen, setActivityReferencePickerOpen] = useState(false)
   const [materialReferencePickerOpen, setMaterialReferencePickerOpen] = useState(false)
-  const [userMentionPickerOpen, setUserMentionPickerOpen] = useState(false)
   const [editorNotice, setEditorNotice] = useState('')
   const [imageUploadNotice, setImageUploadNotice] = useState('')
   const [imageUploadBusy, setImageUploadBusy] = useState(false)
@@ -1681,24 +1680,6 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
     setMaterialReferencePickerOpen(false)
   }
 
-  function insertUserMention(user: UserMentionUser) {
-    closeHeadingMenu()
-    startCommand()
-      .insertContent({
-        type: 'userMention',
-        attrs: {
-          userId: user.id,
-          displayName: user.displayName,
-          uid: user.uid,
-          available: true,
-        },
-      })
-      .insertContent(' ')
-      .run()
-    rememberSelection(activeEditor)
-    setUserMentionPickerOpen(false)
-  }
-
   const referenceMenu = (
     <ReferenceMenu
       referenceMenuRef={referenceMenuRef}
@@ -1966,7 +1947,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
           onClick={() => {
             rememberSelection(activeEditor)
             setOpenMenu(null)
-            setUserMentionPickerOpen(true)
+            restoreSavedSelection()
+            const selection = activeEditor.state.selection.$from
+            const before = selection.parent.textBetween(Math.max(0, selection.parentOffset - 1), selection.parentOffset, '', '')
+            startCommand().insertContent(/[a-z\d_@]/i.test(before) ? ' @' : '@').run()
           }}
         >
           @用户
@@ -2061,11 +2045,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
         onClose={() => setMaterialReferencePickerOpen(false)}
         onSelect={insertMaterialReference}
       />
-      <UserMentionPicker
-        open={userMentionPickerOpen}
-        onClose={() => setUserMentionPickerOpen(false)}
-        onSelect={insertUserMention}
-      />
+      <RichTextInlineMention editor={activeEditor} />
     </div>
   )
 })

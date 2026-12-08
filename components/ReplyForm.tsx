@@ -3,12 +3,13 @@
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploadState, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
-import { FriendMentionInput, type MentionDraft } from '@/components/FriendMentionInput'
+import { FriendMentionInput, reconcileMentions, type MentionDraft } from '@/components/FriendMentionInput'
 import { StickerPicker, type PickerSticker } from '@/components/StickerPicker'
 import { ReplyLengthCounter } from '@/components/ReplyLengthCounter'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { getReplyLengthMetrics, replyMinimumContentError, replyTooLongMessage } from '@/lib/reply-length'
 import { getReplyErrorMessage } from '@/lib/reply-errors'
+import { readReplyMentionDraft, writeReplyMentionDraft } from '@/lib/post-reply-drafts'
 
 export function ReplyForm({
   postId,
@@ -16,6 +17,7 @@ export function ReplyForm({
   onReplyCancel,
   onReplyCreated,
   draftContent,
+  mentionDraftScope,
   onDraftChange,
   onDraftClear,
   beforeSubmit,
@@ -29,6 +31,7 @@ export function ReplyForm({
   onReplyCancel?: () => void
   onReplyCreated?: (reply: unknown) => void
   draftContent?: string
+  mentionDraftScope?: { viewerId: string; key: string }
   onDraftChange?: (content: string) => void
   onDraftClear?: () => void
   beforeSubmit?: () => boolean | Promise<boolean>
@@ -44,7 +47,10 @@ export function ReplyForm({
   const mountedRef = useRef(false)
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
   const [localContent, setLocalContent] = useState('')
-  const [mentions, setMentions] = useState<MentionDraft[]>([])
+  const draftScopeId = mentionDraftScope ? JSON.stringify([mentionDraftScope.viewerId, mentionDraftScope.key]) : null
+  const [mentionState, setMentionState] = useState<{ scope: string | null; values: MentionDraft[] }>({ scope: null, values: [] })
+  const mentions = mentionState.scope === draftScopeId ? mentionState.values : []
+  const setMentions = (values: MentionDraft[]) => setMentionState({ scope: draftScopeId, values })
   const [imageUrls, setImageUrls] = useState<string[]>([])
   const [imageUploadState, setImageUploadState] = useState<ContentImageUploadState>({ pendingCount: 0, failedCount: 0, blocked: false })
   const [pendingSticker, setPendingSticker] = useState<PickerSticker | null>(null)
@@ -55,6 +61,16 @@ export function ReplyForm({
   const content = draftContent ?? localContent
   const contentLength = getReplyLengthMetrics(content)
   const isOverLimit = contentLength.exceededBy > 0
+  useEffect(() => {
+    if (!draftScopeId || !mentionDraftScope || mentionState.scope === draftScopeId) return
+    const { viewerId, key } = mentionDraftScope
+    setMentionState({ scope: draftScopeId, values: readReplyMentionDraft(viewerId, key, content) })
+  }, [content, draftScopeId, mentionDraftScope, mentionState.scope])
+
+  useEffect(() => {
+    if (!draftScopeId || !mentionDraftScope || mentionState.scope !== draftScopeId) return
+    writeReplyMentionDraft(mentionDraftScope.viewerId, mentionDraftScope.key, content, mentionState.values)
+  }, [content, draftScopeId, mentionDraftScope, mentionState])
 
   function setContent(nextContent: string) {
     if (draftContent !== undefined && onDraftChange) onDraftChange(nextContent)
@@ -74,6 +90,7 @@ export function ReplyForm({
     const end = input?.selectionEnd ?? content.length
     const next = `${content.slice(0, start)}${emoji}${content.slice(end)}`
     const cursor = Math.min(start + emoji.length, next.length)
+    setMentions(reconcileMentions(content, next, mentions))
     setContent(next)
     window.requestAnimationFrame(() => {
       input?.focus()
