@@ -5,6 +5,7 @@ import type { UnifiedNotification } from './notifications'
 // single scope. Account switches and sign-out erase it.
 export const notificationNavigationMemory = createNavigationMemory<{
   items: UnifiedNotification[]
+  validatedAt?: number
   pagination: { page: number; pageSize: number; total: number; totalPages: number }
 }>({ ttlMs: 90_000, maxEntries: 12, maxBytes: 600_000 })
 
