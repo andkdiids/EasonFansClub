@@ -74,8 +74,10 @@ export function SavePrescriptionButton({ data, theme = 'CLASSIC', label = '保�
         if (!cancelled) setFailed((current) => ({ ...current, [variant]: true }))
       })
     }
-    update('classic', renderPrescriptionImage(data, theme))
-    update('printer', import('@/lib/prescription-printer-export').then(({ renderPrescriptionPrinterImage }) => renderPrescriptionPrinterImage(data, chassis)))
+    const original = renderPrescriptionImage(data, theme)
+    update('classic', original)
+    update('printer', Promise.all([original, import('@/lib/prescription-printer-export')])
+      .then(([paper, { renderPrescriptionPrinterImage }]) => renderPrescriptionPrinterImage(paper, chassis)))
     return () => { cancelled = true }
   }, [selecting, data, theme, attempt])
 
@@ -113,8 +115,8 @@ export function SavePrescriptionButton({ data, theme = 'CLASSIC', label = '保�
   }
 
   const styles = [
-    { id: 'classic', label: '经典处方' },
-    { id: 'printer', label: '复古打印机' },
+    { id: 'classic', label: '仅处方纸' },
+    { id: 'printer', label: '带打印机' },
   ] as const
   const selectionPortal = selecting && typeof document !== 'undefined' ? createPortal(
     <div className="prescription-preview-backdrop prescription-style-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeSelector() }}>
