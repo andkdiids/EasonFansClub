@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { buildAdminUserSearchQuery } from '../lib/admin-user-search-server'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
@@ -52,8 +53,17 @@ test('Mobile user directory requires a search and returns no contact or security
   assert.match(route, /searchParams\.get\('client'\) === 'mobile'/)
   assert.match(route, /if \(mobileDirectory && !keyword\)[\s\S]*users: \[\]/)
   assert.match(route, /if \(mobileDirectory\)[\s\S]*id: user\.id,[\s\S]*username: user\.username,[\s\S]*role: user\.role/)
-  assert.match(route, /!mobileDirectory \? \[\{ email: \{ contains: keyword \} \}, \{ phone: \{ contains: keyword \} \}\]/)
-  assert.doesNotMatch(route, /return \{[\s\S]{0,240}email: user\.email/)
+  assert.match(route, /requireAdmin\('user_manage'\)/)
+  assert.match(route, /scope: mobileDirectory \? 'MOBILE_DIRECTORY' : 'DIRECTORY'/)
+  const mobile = buildAdminUserSearchQuery('12345', { scope: 'MOBILE_DIRECTORY', limit: 21 })
+  const desktop = buildAdminUserSearchQuery('12345', { scope: 'DIRECTORY', limit: 21 })
+  assert.equal(mobile.tiers[0].field, 'UID')
+  assert.doesNotMatch(mobile.sql.sql, /u\.(?:phone|email)/)
+  assert.match(desktop.sql.sql, /u\.phone/)
+  assert.match(desktop.sql.sql, /u\.email/)
+  const projection = route.match(/if \(mobileDirectory\) \{\s*return \{([\s\S]*?)\n\s+\}/)?.[1]
+  assert.ok(projection)
+  assert.doesNotMatch(projection, /\b(?:phone\w*|email\w*|security\w*|lastPasswordResetAt)\b|\.\.\.user\b/i)
 })
 
 test('Clinic admin preserves origin validation, server scopes and the existing service operations', () => {
