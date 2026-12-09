@@ -1,0 +1,69 @@
+name: Direct message quote acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/api/direct-conversations/**'
+      - 'components/FriendDock.tsx'
+      - 'components/DirectMessageQuoteMenu.tsx'
+      - 'app/globals.css'
+      - 'lib/direct-message-*.ts'
+      - 'tests/direct-message-quote*.test.ts'
+      - '.github/workflows/direct-message-quote.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  existing-schema-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: direct-quote-qa-only
+          MYSQL_DATABASE: ecfc_direct_quote_qa
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pdirect-quote-qa-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:direct-quote-qa-only@127.0.0.1:3306/ecfc_direct_quote_qa
+      DIRECT_QUOTE_TEST_DATABASE_URL: mysql://root:direct-quote-qa-only@127.0.0.1:3306/ecfc_direct_quote_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma db push --skip-generate
+      - name: Exercise private HTTP routes, quote access and recall on the existing schema
+        run: pnpm exec tsx --test tests/direct-message-quote-mysql.test.ts
+
+  quote-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      DIRECT_QUOTE_BROWSER_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Exercise actual quote UI in Chromium and WebKit
+        run: pnpm exec tsx --test tests/direct-message-quote-browser.test.ts tests/direct-message-idempotency.test.ts

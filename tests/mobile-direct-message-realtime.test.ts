@@ -25,7 +25,9 @@ test('a direct message notifies both participants on the summary channel', async
 
 test('the messages endpoint exposes a server-issued incremental cursor', () => {
   const route = read('app/api/direct-conversations/[conversationId]/messages/route.ts')
-  assert.match(route, /const cursor = parseCursor\(url\.searchParams\.get\('after'\)\)/)
+  assert.match(route, /const cursor = anchor \? null : parseCursor\(url\.searchParams\.get\('after'\)\)/)
+  assert.match(route, /const before = anchor \|\| cursor \? null : parseCursor\(url\.searchParams\.get\('before'\)\)/)
+  assert.match(route, /const hasMore = !anchor && rows\.length > \(cursor \? 100 : 50\)/)
   assert.match(route, /createdAt: \{ gt: cursor\.createdAt \}/)
   assert.match(route, /createdAt: cursor\.createdAt, id: \{ gt: cursor\.id \}/)
   assert.match(route, /cursor: ordered\.length \? formatCursor\(ordered\[ordered\.length - 1\]\) : url\.searchParams\.get\('after'\)/)

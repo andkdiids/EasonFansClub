@@ -10,6 +10,7 @@ export type RealtimeEvent = {
   conversationIds?: string[]
   feedbackIds?: string[]
   requestIds?: string[]
+  recalledMessageIds?: string[]
   updatedAt: string
   initial?: boolean
 } | {
@@ -53,5 +54,5 @@ export function isRealtimeEvent(value: unknown): value is RealtimeEvent {
 
   if (event.type === 'notification-changed') return true
   if (event.type !== 'unread-summary' || !isUnreadSummary(event.summary)) return false
-  return isStringArray(event.conversationIds) && isStringArray(event.feedbackIds) && isStringArray(event.requestIds)
+  return isStringArray(event.conversationIds) && isStringArray(event.feedbackIds) && isStringArray(event.requestIds) && isStringArray(event.recalledMessageIds)
 }

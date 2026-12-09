@@ -12,11 +12,14 @@ const OPEN_STATE = 1
 const REALTIME_DEBOUNCE_MS = 650
 const REALTIME_MAX_WAIT_MS = 2500
 
+type RealtimeDetail = { conversationId?: string; feedbackId?: string; requestId?: string; recalledMessageId?: string }
+
 type PendingRealtimeUpdate = {
   changes: Set<RealtimeChange>
   conversationIds: Set<string>
   feedbackIds: Set<string>
   requestIds: Set<string>
+  recalledMessageIds: Set<string>
   debounceTimer: ReturnType<typeof setTimeout> | null
   maxWaitTimer: ReturnType<typeof setTimeout> | null
 }
@@ -27,6 +30,7 @@ function createPendingUpdate(): PendingRealtimeUpdate {
     conversationIds: new Set(),
     feedbackIds: new Set(),
     requestIds: new Set(),
+    recalledMessageIds: new Set(),
     debounceTimer: null,
     maxWaitTimer: null,
   }
@@ -99,13 +103,14 @@ export class RealtimePublisher {
     private readonly loadSummary: (userId: string) => Promise<UnreadSummary> = getUnreadSummaryAfterCurrentLoad,
   ) {}
 
-  emit(userId: string, change: RealtimeChange, detail: { conversationId?: string; feedbackId?: string; requestId?: string } = {}) {
+  emit(userId: string, change: RealtimeChange, detail: RealtimeDetail = {}) {
     if (!userId || !this.hub.getConnectionCount(userId)) return
     const pending = this.pending.get(userId) || createPendingUpdate()
     pending.changes.add(change)
     if (detail.conversationId) pending.conversationIds.add(detail.conversationId)
     if (detail.feedbackId) pending.feedbackIds.add(detail.feedbackId)
     if (detail.requestId) pending.requestIds.add(detail.requestId)
+    if (detail.recalledMessageId) pending.recalledMessageIds.add(detail.recalledMessageId)
     this.pending.set(userId, pending)
     if (this.flushing.has(userId)) return
 
@@ -117,7 +122,7 @@ export class RealtimePublisher {
     }
   }
 
-  emitMany(userIds: Iterable<string>, change: RealtimeChange, detail: { conversationId?: string; feedbackId?: string; requestId?: string } = {}) {
+  emitMany(userIds: Iterable<string>, change: RealtimeChange, detail: RealtimeDetail = {}) {
     for (const userId of new Set(userIds)) this.emit(userId, change, detail)
   }
 
@@ -157,6 +162,7 @@ export class RealtimePublisher {
         for (const id of pending.conversationIds) newer.conversationIds.add(id)
         for (const id of pending.feedbackIds) newer.feedbackIds.add(id)
         for (const id of pending.requestIds) newer.requestIds.add(id)
+        for (const id of pending.recalledMessageIds) newer.recalledMessageIds.add(id)
         return
       }
       this.hub.publish(userId, {
@@ -166,6 +172,7 @@ export class RealtimePublisher {
         conversationIds: Array.from(pending.conversationIds),
         feedbackIds: Array.from(pending.feedbackIds),
         requestIds: Array.from(pending.requestIds),
+        ...(pending.recalledMessageIds.size ? { recalledMessageIds: Array.from(pending.recalledMessageIds) } : {}),
         updatedAt,
       })
     } catch (error) {
@@ -196,11 +203,11 @@ const realtimeState = globalWithRealtime.__ecfcRealtime || (() => {
 export const realtimeHub = realtimeState.hub
 export const realtimePublisher = realtimeState.publisher
 
-export function emitRealtime(userId: string, change: RealtimeChange, detail?: { conversationId?: string; feedbackId?: string; requestId?: string }) {
+export function emitRealtime(userId: string, change: RealtimeChange, detail?: RealtimeDetail) {
   realtimePublisher.emit(userId, change, detail)
 }
 
-export function emitRealtimeMany(userIds: Iterable<string>, change: RealtimeChange, detail?: { conversationId?: string; feedbackId?: string; requestId?: string }) {
+export function emitRealtimeMany(userIds: Iterable<string>, change: RealtimeChange, detail?: RealtimeDetail) {
   realtimePublisher.emitMany(userIds, change, detail)
 }
 
@@ -208,7 +215,7 @@ export function broadcastRealtimeChange(change: RealtimeChange) {
   realtimePublisher.broadcastChange(change)
 }
 
-export async function emitRealtimeToAdmins(change: RealtimeChange, detail?: { conversationId?: string; feedbackId?: string; requestId?: string }) {
+export async function emitRealtimeToAdmins(change: RealtimeChange, detail?: RealtimeDetail) {
   const administrators = await prisma.user.findMany({
     where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] }, status: 'ACTIVE', isDeleted: false },
     select: { id: true },
