@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
+import { advanceDirectSenderRead, allocateDirectMessageSequence, directPositionReadAt, directReceiptSelect, directVisibleAfterClear } from '@/lib/direct-conversation-read'
 import { emitRealtimeMany } from '@/lib/realtime'
 import { queueDirectMessagePush } from '@/lib/mobile-push'
 import { enforceApiRateLimit, requireRequestUser, sanitizeText } from '@/lib/security'
@@ -30,6 +31,7 @@ const messageSelect = {
   moderationStatus: true,
   senderId: true,
   createdAt: true,
+  sequence: true,
   clientMessageId: true,
   metadata: true,
   stickerId: true,
@@ -42,7 +44,7 @@ async function getConversation(userId: string, conversationId: string) {
     where: { id: conversationId, ConversationParticipant: { some: { userId, isDeleted: false } } },
     select: {
       id: true,
-      ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true } },
+      ConversationParticipant: { select: { userId: true, ...directReceiptSelect } },
     },
   })
 }
@@ -62,6 +64,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
   if (!conversation) return NextResponse.json({ message: '会话不存在或无权查看' }, { status: 404, headers: privateHeaders })
 
   const url = new URL(request.url)
+  const sequenceOrder = url.searchParams.get('order') === 'commit'
   const anchorInput = url.searchParams.get('anchor')
   const anchorId = directMessageReferenceId(anchorInput)
   if (anchorInput !== null && !anchorId) return messageFailure(400, 'INVALID_QUOTE', '原消息参数无效')
@@ -71,29 +74,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
   const draftTarget = targetId ? (await resolveDirectQuoteTargets(user.id, conversationId, [targetId])).get(targetId) : null
   const anchor = anchorId ? (await resolveDirectQuoteTargets(user.id, conversationId, [anchorId])).get(anchorId) : null
   if (anchorId && !anchor) return messageFailure(404, 'QUOTE_UNAVAILABLE', '原消息已不可用')
-  const cursor = anchor ? null : parseCursor(url.searchParams.get('after'))
-  const before = anchor || cursor ? null : parseCursor(url.searchParams.get('before'))
+  const cursor = anchor ? null : parseCursor(url.searchParams.get('after'), sequenceOrder)
+  const before = anchor || cursor ? null : parseCursor(url.searchParams.get('before'), sequenceOrder)
   const take = cursor ? 101 : 51
   const viewerParticipant = conversation.ConversationParticipant.find((participant) => participant.userId === user.id)
-  const scope = { conversationId, ...(viewerParticipant?.clearedAt ? { createdAt: { gt: viewerParticipant.clearedAt } } : {}) }
-  const rows = anchor ? await loadQuoteWindow(scope, anchor) : await prisma.directMessage.findMany({
+  const scope = { AND: [{ conversationId }, directVisibleAfterClear(viewerParticipant)] }
+  const rows = anchor ? await loadQuoteWindow(scope, anchor, sequenceOrder) : await prisma.directMessage.findMany({
     where: {
-      ...scope,
-      ...(cursor ? {
-        OR: [
-          { createdAt: { gt: cursor.createdAt } },
-          { createdAt: cursor.createdAt, id: { gt: cursor.id } },
-        ],
-      } : before ? {
-        OR: [
-          { createdAt: { lt: before.createdAt } },
-          { createdAt: before.createdAt, id: { lt: before.id } },
-        ],
-      } : {}),
+      conversationId,
+      AND: [
+        directVisibleAfterClear(viewerParticipant),
+        cursor ? cursorWhere(cursor, 'after', sequenceOrder) : before ? cursorWhere(before, 'before', sequenceOrder) : {},
+      ],
     },
     orderBy: cursor
-      ? [{ createdAt: 'asc' }, { id: 'asc' }]
-      : [{ createdAt: 'desc' }, { id: 'desc' }],
+      ? [...(sequenceOrder ? [{ sequence: 'asc' as const }] : []), { createdAt: 'asc' }, { id: 'asc' }]
+      : [...(sequenceOrder ? [{ sequence: 'desc' as const }] : []), { createdAt: 'desc' }, { id: 'desc' }],
     take,
     select: messageSelect,
   })
@@ -120,7 +116,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
       return serializeMessage(
         message,
         user.id,
-        peer?.lastReadAt || null,
+        peer,
         snapshot ? postShareViews.get(snapshot.postId) : undefined,
         materialSnapshot ? materialShareViews.get(materialSnapshot.materialId) : undefined,
         quotes.get(message.id),
@@ -129,11 +125,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
     ...(anchor ? { anchorMessageId: anchor.id } : {}),
     ...(targetId ? { quoteTarget: draftTarget ? { available: true } : unavailableDirectQuote } : {}),
     ...(recheckIds.length ? { quoteReceipts: recheckIds.map(messageId => ({ messageId, quote: quotes.get(messageId) ?? unavailableDirectQuote })) } : {}),
-    cursor: ordered.length ? formatCursor(ordered[ordered.length - 1]) : url.searchParams.get('after'),
-    beforeCursor: ordered.length ? formatCursor(ordered[0]) : url.searchParams.get('before'),
+    cursor: ordered.length ? formatCursor(ordered[ordered.length - 1], sequenceOrder) : url.searchParams.get('after'),
+    beforeCursor: ordered.length ? formatCursor(ordered[0], sequenceOrder) : url.searchParams.get('before'),
     hasMore: cursor ? hasMore : false,
     hasOlder: cursor ? false : hasMore,
     peerLastReadAt: peer?.lastReadAt || null,
+    peerLastReadSequence: peer?.lastReadSequence.toString() ?? '0',
     relation,
   }, { headers: privateHeaders })
 }
@@ -210,8 +207,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
           messageMode = permission.mode
           await assertStickerUsableInWrite(tx, user.id, stickerId)
           await assertQuoteTarget(tx, user.id, conversationId, quoteMessageId)
+          const sequence = await allocateDirectMessageSequence(tx, conversationId)
           const created = await tx.directMessage.create({
-            data: { conversationId, senderId: user.id, type: 'STICKER', content: '', stickerId, clientMessageId, ...(quoteMessageId ? { metadata: directQuoteMetadata(quoteMessageId) } : {}) },
+            data: { conversationId, sequence, senderId: user.id, type: 'STICKER', content: '', stickerId, clientMessageId, ...(quoteMessageId ? { metadata: directQuoteMetadata(quoteMessageId) } : {}) },
             select: messageSelect,
           })
           if (messageMode === 'FIRST') {
@@ -225,10 +223,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
             },
             data: { lastMessageAt: created.createdAt },
           })
-          await tx.conversationParticipant.updateMany({
-            where: { conversationId, userId: user.id },
-            data: { lastReadAt: now, isDeleted: false },
-          })
+          await advanceDirectSenderRead(tx, conversationId, user.id, sequence, now)
           return { message: created, duplicate: false }
         }))
       } catch (error) {
@@ -299,8 +294,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       if (!permission.allowed) throw Object.assign(new Error(permission.code), { relationCode: permission.code })
       messageMode = permission.mode
       await assertQuoteTarget(tx, user.id, conversationId, quoteMessageId)
+      const sequence = await allocateDirectMessageSequence(tx, conversationId)
       const created = await tx.directMessage.create({
-        data: { conversationId, senderId: user.id, content, type: 'TEXT', clientMessageId, ...(quoteMessageId ? { metadata: directQuoteMetadata(quoteMessageId) } : {}) },
+        data: { conversationId, sequence, senderId: user.id, content, type: 'TEXT', clientMessageId, ...(quoteMessageId ? { metadata: directQuoteMetadata(quoteMessageId) } : {}) },
         select: messageSelect,
       })
       if (messageMode === 'FIRST') {
@@ -321,10 +317,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         },
         data: { lastMessageAt: created.createdAt },
       })
-      await tx.conversationParticipant.updateMany({
-        where: { conversationId, userId: user.id },
-        data: { lastReadAt: now, isDeleted: false },
-      })
+      await advanceDirectSenderRead(tx, conversationId, user.id, sequence, now)
       return { message: created, duplicate: false }
     }))
     const { message, duplicate } = outcome
@@ -367,15 +360,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
 
 type SelectedMessage = Prisma.DirectMessageGetPayload<{ select: typeof messageSelect }>
 
-async function loadQuoteWindow(scope: Prisma.DirectMessageWhereInput, anchor: { id: string; createdAt: Date }) {
+async function loadQuoteWindow(scope: Prisma.DirectMessageWhereInput, anchor: { id: string; createdAt: Date; sequence: bigint | null }, sequenceOrder: boolean) {
+  const position = sequenceOrder && anchor.sequence !== null ? { sequence: anchor.sequence } : { createdAt: anchor.createdAt, id: anchor.id }
   const [older, newer] = await Promise.all([
     prisma.directMessage.findMany({
-      where: { ...scope, OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 12, select: messageSelect,
+      where: { AND: [scope, cursorWhere(position, 'before', sequenceOrder)] },
+      orderBy: [...(sequenceOrder ? [{ sequence: 'desc' as const }] : []), { createdAt: 'desc' }, { id: 'desc' }], take: 12, select: messageSelect,
     }),
     prisma.directMessage.findMany({
-      where: { ...scope, OR: [{ createdAt: { gt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { gte: anchor.id } }] },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 13, select: messageSelect,
+      where: { AND: [scope, { OR: [{ id: anchor.id }, cursorWhere(position, 'after', sequenceOrder)] }] },
+      orderBy: [...(sequenceOrder ? [{ sequence: 'asc' as const }] : []), { createdAt: 'asc' }, { id: 'asc' }], take: 13, select: messageSelect,
     }),
   ])
   return [...older.reverse(), ...newer]
@@ -406,8 +400,14 @@ function messageFailure(status: number, code: string, error: string) {
   )
 }
 
-function parseCursor(value: string | null) {
-  if (!value) return null
+type DirectCursor = { sequence: bigint } | { createdAt: Date; id: string }
+
+function parseCursor(value: string | null, sequenceOrder: boolean): DirectCursor | null {
+  if (!value || value.length > 240) return null
+  if (sequenceOrder && /^s:[1-9]\d{0,18}$/.test(value)) {
+    const sequence = BigInt(value.slice(2))
+    return sequence <= BigInt('9223372036854775807') ? { sequence } : null
+  }
   const separator = value.lastIndexOf('|')
   if (separator <= 0) return null
   const createdAt = new Date(value.slice(0, separator))
@@ -415,8 +415,25 @@ function parseCursor(value: string | null) {
   return Number.isNaN(createdAt.getTime()) || !id ? null : { createdAt, id }
 }
 
-function formatCursor(message: { createdAt: Date; id: string }) {
-  return `${message.createdAt.toISOString()}|${message.id}`
+function cursorWhere(cursor: DirectCursor, direction: 'after' | 'before', sequenceOrder: boolean): Prisma.DirectMessageWhereInput {
+  const compare = direction === 'after' ? 'gt' : 'lt'
+  if ('sequence' in cursor) {
+    return direction === 'after' ? { sequence: { gt: cursor.sequence } } :
+      { OR: [{ sequence: null }, { sequence: { lt: cursor.sequence } }] }
+  }
+  const dated: Prisma.DirectMessageWhereInput = { OR: [
+    { createdAt: { [compare]: cursor.createdAt } },
+    { createdAt: cursor.createdAt, id: { [compare]: cursor.id } },
+  ] }
+  if (!sequenceOrder) return dated
+  const legacy = { sequence: null, ...dated }
+  return direction === 'after' ? { OR: [legacy, { sequence: { not: null } }] } : legacy
+}
+
+function formatCursor(message: { createdAt: Date; id: string; sequence: bigint | null }, sequenceOrder: boolean) {
+  return sequenceOrder && message.sequence !== null
+    ? `s:${message.sequence}`
+    : `${message.createdAt.toISOString()}|${message.id}`
 }
 
 function serializeMessage(
@@ -427,6 +444,7 @@ function serializeMessage(
     moderationStatus: string
     senderId: string
     createdAt: Date
+    sequence: bigint | null
     clientMessageId: string | null
     stickerId: string | null
     isDeleted: boolean
@@ -434,7 +452,7 @@ function serializeMessage(
     metadata: unknown
   },
   currentUserId: string,
-  peerLastReadAt: Date | null,
+  peer: Parameters<typeof directPositionReadAt>[1] | null,
   postShareView?: PostShareMessageView,
   materialShareView?: MaterialShareMessageView,
   quote?: DirectQuoteView,
@@ -454,8 +472,7 @@ function serializeMessage(
     ...(!message.isDeleted && message.moderationStatus !== 'VIOLATION' && quote ? { quote } : {}),
     ...(message.isDeleted || message.moderationStatus === 'VIOLATION' ? { quotable: false } : {}),
     createdAt: message.createdAt.toISOString(),
-    readAt: message.senderId === currentUserId && peerLastReadAt && message.createdAt <= peerLastReadAt
-      ? peerLastReadAt.toISOString()
-      : null,
+    sequence: message.sequence?.toString() ?? null,
+    readAt: message.senderId === currentUserId ? directPositionReadAt(message, peer ?? undefined) : null,
   }
 }
