@@ -29,12 +29,19 @@ test('compare one-way hot recipient vs dispersed recipients on disposable MySQL 
     assert.equal(rows, 0, 'Refusing nonempty test schema')
     assert.match(engine[0]?.version ?? '', /^8\./, 'Use a disposable MySQL 8 service')
     const large = process.env.FOLLOW_PERF_LARGE_QA === '1'
-    const levels = large ? [1, 5, 10, 25, 50, 100] : [1, 5, 10]
+    const compare = process.env.FOLLOW_PERF_COMPARE_QA === '1'
+    const levels = compare ? (large ? [10, 25] : [10]) : (large ? [1, 5, 10, 25, 50, 100] : [1, 5, 10])
     for (const wave of levels.flatMap(concurrency => Array.from({ length: large ? 1 : 3 }, (_, trial) => ({ concurrency, trial })))) {
       const { concurrency, trial } = wave
-      for (const shape of ((concurrency + trial) % 2 === 1 ? ['hot', 'spread'] : ['spread', 'hot'])) {
+      const reverse = (concurrency + trial) % 2 === 1
+      const arms = compare
+        ? [['baseline', 'hot'], ['candidate', 'spread'], ['baseline', 'spread'], ['candidate', 'hot']]
+        : [['baseline', 'hot'], ['baseline', 'spread']]
+      if (reverse) arms.reverse()
+      for (const [variant, shape] of arms) {
+        process.env.FOLLOW_COMBINED_PAIR_READS = variant === 'candidate' ? '1' : '0'
         assert.ok(performance.now() < deadline, 'Stopped benchmark before further ramp; time budget exhausted')
-        const fixture = prefix + '-' + concurrency + '-' + trial + '-' + shape
+        const fixture = prefix + '-' + concurrency + '-' + trial + '-' + variant + '-' + shape
         const actors = Array.from({ length: concurrency }, (_, i) => fixture + '-a' + i)
         const recipients = Array.from({ length: shape === 'hot' ? 1 : concurrency }, (_, i) => fixture + '-b' + i)
         const ids = [...actors, ...recipients]
@@ -55,7 +62,7 @@ test('compare one-way hot recipient vs dispersed recipients on disposable MySQL 
         const elapsed = outcomes.flatMap(o => o.status === 'fulfilled' ? [o.value.ms] : []).sort((a,b) => a-b)
         const percentile = (p: number) => elapsed.length ? Math.round(elapsed[Math.ceil(elapsed.length * p) - 1] * 100) / 100 : null
         t.diagnostic(JSON.stringify({
-          label: 'isolated synthetic service call, not HTTP/production', shape, concurrency, trial, pool: 8,
+          label: 'isolated synthetic service call, not HTTP/production', shape, variant, concurrency, trial, pool: 8,
           successful: successes.length, failed: concurrency - successes.length,
           wallMs: Math.round(wallMs * 100) / 100, p50Ms: percentile(.50), p95Ms: percentile(.95), p99Ms: percentile(.99),
           metrics,
@@ -73,7 +80,68 @@ test('compare one-way hot recipient vs dispersed recipients on disposable MySQL 
         assert.deepEqual([authority, projection, notices], [concurrency, concurrency, concurrency])
       }
     }
+
+    if (compare) {
+      const { Prisma } = await import('@prisma/client')
+      const { evaluateFollowPairRead, pairEligibilityQuery, followNoticeQuery, followNoticeTitles } = await import('../lib/follow-pair-reads')
+      const [a, b] = [prefix + '-policy-a', prefix + '-policy-b']
+      createdIds.push(a, b)
+      const actor = { id: a, nickname: 'Synthetic' }
+      const since = new Date(Date.now() - 5 * 60_000)
+      async function seed(id: string, profile: boolean) {
+        await prisma.user.create({ data: { id, username: id, usernameNormalized: id, passwordHash: 'synthetic-test', nickname: 'Synthetic', ...(profile ? { Profile: { create: { displayName: 'Synthetic' } } } : {}) } })
+      }
+      await seed(a, false)
+      await seed(b, true)
+      process.env.FOLLOW_COMBINED_PAIR_READS = '1'
+      assert.equal((await followUser(actor, b)).status, 403, 'Locked guard rejects source with missing profile')
+      await prisma.profile.create({ data: { userId: a, displayName: 'Synthetic' } })
+      for (const update of [{ status: 'DISABLED' as const }, { isDeleted: true }]) {
+        await prisma.user.update({ where: { id: a }, data: update })
+        assert.equal((await followUser(actor, b)).status, 403, 'Locked guard rejects disabled/soft-deleted source')
+        await prisma.user.update({ where: { id: a }, data: { status: 'ACTIVE', isDeleted: false } })
+      }
+      for (const [blockerId, blockedId] of [[a, b], [b, a]]) {
+        await prisma.block.create({ data: { blockerId, blockedId } })
+        const allowed = await evaluateFollowPairRead(prisma, pairEligibilityQuery(a, b))
+        assert.equal(allowed, false, 'Locked query predicate rejects a block in either direction')
+        assert.equal((await followUser(actor, b)).status, 403)
+        await prisma.block.delete({ where: { blockerId_blockedId: { blockerId, blockedId } } })
+      }
+      assert.equal(await evaluateFollowPairRead(prisma, pairEligibilityQuery(a, a)), false, 'One matching row never becomes two eligible users')
+      assert.equal(await evaluateFollowPairRead(prisma, followNoticeQuery(a, b, since, followNoticeTitles)), false, 'No notice without an existing canonical edge')
+      assert.equal((await followUser(actor, b)).status, 200)
+      const existing = await prisma.notification.findFirstOrThrow({ where: { actorId: a, recipientId: b, type: 'FOLLOW' }, select: { title: true } })
+      assert.equal(existing.title, followNoticeTitles[0])
+      assert.equal(await evaluateFollowPairRead(prisma, followNoticeQuery(a, b, since, followNoticeTitles)), false, 'Recent existing notice suppresses a duplicate')
+      assert.equal(await evaluateFollowPairRead(prisma, followNoticeQuery(a, b, new Date(Date.now() + 1000), followNoticeTitles)), true, 'Out-of-window notice does not suppress a new one')
+      for (const [phase, query] of [
+        ['relation_guard', pairEligibilityQuery(a, b)],
+        ['notice_guard', followNoticeQuery(a, b, since, followNoticeTitles)],
+      ] as const) {
+        const [row] = await prisma.$queryRaw<Array<{ EXPLAIN: string }>>(Prisma.sql`EXPLAIN FORMAT=JSON ${query}`)
+        const plan = JSON.parse(row.EXPLAIN) as unknown
+        const operations: Array<{ table: unknown; access: unknown; key: unknown; possibleKeyCount: number }> = []
+        const visit = (value: unknown) => {
+          if (!value || typeof value !== 'object') return
+          const node = value as Record<string, unknown>
+          if ('table_name' in node && 'access_type' in node) {
+            operations.push({ table: node.table_name, access: node.access_type, key: node.key ?? null, possibleKeyCount: Array.isArray(node.possible_keys) ? node.possible_keys.length : 0 })
+          }
+          for (const nested of Object.values(node)) visit(nested)
+        }
+        visit(plan)
+        assert.ok(operations.length > 0, 'Explain contains real table access information')
+        for (const operation of operations) {
+          assert.ok(operation.key || operation.possibleKeyCount > 0, 'Critical predicate has an indexed access path in isolated MySQL')
+        }
+        t.diagnostic(JSON.stringify({ label: 'isolated candidate execution plan (table aliases and keys only)', phase, operations }))
+      }
+      t.diagnostic('Candidate policy tests verified active/profile/soft-deleted, blocks both ways, anti-notice on vanished edge and cooldown boundaries.')
+    }
+
   } finally {
+    delete process.env.FOLLOW_COMBINED_PAIR_READS
     try {
       if (createdIds.length) {
         await prisma.notification.deleteMany({ where: { OR: [{ actorId: { in: createdIds } }, { recipientId: { in: createdIds } }] } })
