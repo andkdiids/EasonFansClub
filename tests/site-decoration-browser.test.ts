@@ -444,11 +444,26 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const baseBox=await base.boundingBox(),panelBottom=panel.y+panel.h
       const body=await dock.locator('.friend-dock-body').boundingBox()
       assert.ok(baseBox&&body&&baseBox.y>=body.y+body.height-.1&&baseBox.y<panelBottom&&baseBox.y>=panelBottom-1.1&&baseBox.height<=14,'snow overlaps only the original lower border, never the body')
-      const baseClip={x:Math.floor(baseBox.x),y:Math.floor(baseBox.y),width:Math.floor(baseBox.width),height:Math.max(3,Math.floor(baseBox.height))}
+      const viewportWidth=normal.viewportSize()!.width
+      const clipLeft=Math.max(0,Math.floor(baseBox.x)-4)
+      const baseClip={x:clipLeft,y:Math.floor(baseBox.y),width:Math.min(viewportWidth,Math.ceil(baseBox.x+baseBox.width)+4)-clipLeft,height:Math.max(3,Math.floor(baseBox.height))}
+      const radii=await dock.evaluate(el=>{const style=getComputedStyle(el);return [style.borderBottomLeftRadius,style.borderBottomRightRadius].map(value=>{const [x,y=x]=value.split(/\s+/).map(Number.parseFloat);return {x,y}})})
+      assert.ok(radii[0].x>0,'fixture exercises a genuine rounded corner')
+      assert.match(await base.evaluate(el=>getComputedStyle(el).clipPath),/^polygon\(/)
       const snowShot=(hide:boolean)=>normal.screenshot({clip:baseClip,style:'[data-decoration-snow]{visibility:hidden}'+(hide?'[data-decoration-dock-base]{visibility:hidden}':'')})
       const snowWith=await snowShot(false),snowWithout=await snowShot(true)
       const [painted,bare]=await Promise.all([snowWith,snowWithout].map(png=>sharp(png).raw().toBuffer({resolveWithObject:true})))
       const borderRow=Math.max(0,Math.floor(panelBottom-.4)-baseClip.y)
+      const inset=(radius:{x:number;y:number},depth:number)=>radius.y===0||depth>=radius.y?0:depth>0?radius.x*(1-Math.sqrt(1-Math.pow(1-depth/radius.y,2))):radius.x
+      for(let y=0;y<painted.info.height;y++){
+        const depth=panelBottom-(baseClip.y+(y+.5)*baseClip.height/painted.info.height)
+        for(let x=0;x<painted.info.width;x++){
+          const px=baseClip.x+(x+.5)*baseClip.width/painted.info.width
+          if(px>=panel.x+inset(radii[0],depth)-1.1&&px<=panel.x+panel.w-inset(radii[1],depth)+1.1)continue
+          const i=(y*painted.info.width+x)*painted.info.channels
+          assert.ok([0,1,2].every(c=>Math.abs(painted.data[i+c]-bare.data[i+c])<=7),JSON.stringify({width,y,x,px,depth,radii}))
+        }
+      }
       let covered=0,span=0
       for(let x=Math.ceil(painted.info.width*.08);x<painted.info.width*.92;x++){
         const i=(borderRow*painted.info.width+x)*painted.info.channels

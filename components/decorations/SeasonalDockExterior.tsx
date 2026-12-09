@@ -4,9 +4,30 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type Box = Readonly<{ left:number; top:number; width:number; height:number }>
-type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; base:Box|null }>
+type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; base:(Box&{ clipPath:string })|null }>
 type Frame = Readonly<{ host:Element; accent:Accent }>
 const portalSelector = '.friend-dock-modal-root'
+
+function usedRadius(value:string, width:number, height:number): [number,number] {
+  const [x,y=x]=value.split(/\s+/)
+  const size=(part:string,axis:number)=>Math.max(0, Math.min(axis/2,(Number.parseFloat(part)||0)*(part.endsWith('%')?axis/100:1)))
+  return [size(x,width),size(y,height)]
+}
+
+function snowContour(panel:Element,rect:DOMRect,x:number,width:number,top:number,height:number):string {
+  const style=getComputedStyle(panel)
+  const left=usedRadius(style.borderBottomLeftRadius,rect.width,rect.height)
+  const right=usedRadius(style.borderBottomRightRadius,rect.width,rect.height)
+  const edge=rect.bottom-top
+  // Use the bottom tangency for the entire thin border pixel. This avoids
+  // painting beyond the corner when its preceding fractional row is antialiased.
+  const inset=([rx]:[number,number],y:number)=>rx+Math.min(6,rx*.26+1)*Math.max(0,y-edge)/Math.max(1,height-edge)
+  const yStops=[0,edge*.25,edge*.5,edge*.75,edge,height]
+  const clamp=(value:number)=>Math.min(width,Math.max(0,value))
+  const leftPoints=yStops.map(y=>[clamp(rect.left-x+inset(left,y)),y])
+  const rightPoints=yStops.slice().reverse().map(y=>[clamp(rect.right-x-inset(right,y)),y])
+  return 'polygon('+[...leftPoints,...rightPoints].map(([a,b])=>a.toFixed(3)+'px '+b.toFixed(3)+'px').join(',')+')'
+}
 
 function topAccent(panel:Element): Accent|null {
   const rect=panel.getBoundingClientRect(), vv=window.visualViewport
@@ -43,7 +64,7 @@ function topAccent(panel:Element): Accent|null {
     left:wing('left'),right:wing('right'),
     greeting:greetingTop>=top ? {left:greetingLeft,top:greetingTop,width:greetingWidth,height:20} : null,
     lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.70,bottom-rect.top-2)} : null,
-    base:baseHeight>=3 ? {left:x,top:baseTop,width,height:baseHeight} : null,
+    base:baseHeight>=3 ? {left:x,top:baseTop,width,height:baseHeight,clipPath:snowContour(panel,rect,x,width,baseTop,baseHeight)} : null,
   }
 }
 
