@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
 
@@ -53,6 +54,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
 
   return <header className={`app-topbar ${home ? 'app-topbar-home' : ''} ${inverse ? 'app-topbar-inverse' : ''}`}>
     <Link href="/community" className="app-topbar-brand" aria-label="社区首页"><BrandMark logoUrl={logoUrl} inverse={inverse} compact /></Link>
+    <DecorationSlot name="desktop-topbar" /><DecorationSlot name="mobile-topbar" />
     <form action="/search" className="app-topbar-search" role="search">
       <UiIcon name="search" />
       <input name="q" aria-label="搜索帖子、歌曲、专辑和用户" placeholder="搜索帖子、歌曲、专辑、用户…" />
@@ -69,7 +71,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
   aria-label="用户菜单"
 >
   <span className="app-topbar-avatar">
-    <UserAvatar user={user} frameCanvasSize={44} />
+    <UserAvatar user={user} frameOutset={6} />
   </span>
 </button>
 
@@ -96,6 +98,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
         隐私设置
       </Link>
 
+      <Link href="/settings/decoration" onClick={() => setMenuOpen(false)}>主题装扮</Link>
       {canAccessAdmin ? (
         <Link href="/admin" onClick={() => setMenuOpen(false)} className="app-topbar-admin-link">
           后台管理

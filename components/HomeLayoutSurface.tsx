@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import Image from 'next/image'
 import Link from 'next/link'
@@ -147,8 +148,8 @@ function EntertainmentScoreUser({ user }: { user: NonNullable<HomeEntertainmentR
   const name = user.displayName || user.nickname
   return (
     <>
-      <span className="home-entertainment-score-avatar home-entertainment-score-avatar-slot">
-        <SafeAvatar src={user.avatarUrl} name={name} uid={user.uid} className="home-entertainment-score-avatar-image" textClassName="home-entertainment-score-avatar-fallback" />
+      <span className="home-entertainment-score-avatar home-entertainment-score-avatar-slot avatar-frame-fit-slot">
+        <SafeAvatar src={user.avatarUrl} name={name} uid={user.uid} frameOutset={3} className="home-entertainment-score-avatar-image h-full w-full" textClassName="home-entertainment-score-avatar-fallback" />
       </span>
       <Link href={`/user/${formatUid(user.uid)}`} className="home-entertainment-score-name" title={name}>{name}</Link>
     </>
@@ -370,7 +371,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   }
 
   const renderDailyMusicPanel = () => (
-    <section className="community-panel music-panel home-daily-music-panel" aria-label="EasMusic 今日推荐">
+    <section className="community-panel music-panel home-daily-music-panel sd-anchor" aria-label="EasMusic 今日推荐"><DecorationSlot name="card-corner" />
       <header><h2>{homeText.dailyMusic}</h2><Link href={data.dailyMusic ? `/music/song/${data.dailyMusic.id}` : '/music'} className="home-module-entry">{homeText.viewDetails} {'>>'}</Link></header>
       {data.dailyMusic ? <div className="home-daily-music">
         <div className="home-daily-music-cover">
@@ -510,7 +511,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   )
 
   return (
-    <div className="community-home">
+    <div className="community-home sd-anchor"><DecorationSlot name="home" />
       <HomeHero
         slides={slides}
         siteName={siteConfig.text.siteName}

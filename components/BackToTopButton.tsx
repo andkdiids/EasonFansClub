@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import { useEffect, useState } from 'react'
 import { UiIcon } from '@/components/UiIcon'
@@ -38,7 +39,7 @@ export function BackToTopButton() {
         window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' })
       }}
     >
-      <UiIcon name="arrow-up" />
+      <DecorationSlot name="back-to-top" /><UiIcon name="arrow-up" />
     </button>
   )
 }

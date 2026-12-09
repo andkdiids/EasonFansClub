@@ -439,8 +439,8 @@ function WallMessageCard({ message, expanded, isOwner = false, canReply, replyTa
   return (
     <article id={`wall-message-${message.id}`} className="scroll-mt-20 rounded-none border border-[var(--border)] bg-[var(--surface)] p-3 shadow-none">
       <div className="flex gap-3">
-        <a href={`/user/${formatUid(message.sender.uid)}`} className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-sm bg-[var(--surface-subtle)]">
-          <SafeAvatar src={avatar} name={name} uid={message.sender.uid} className="h-full w-full" />
+        <a href={`/user/${formatUid(message.sender.uid)}`} className="avatar-frame-fit-slot grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-sm bg-[var(--surface-subtle)]">
+          <SafeAvatar src={avatar} name={name} uid={message.sender.uid} className="h-full w-full" frameOutset={4} />
         </a>
         <div className="min-w-0 flex-1">
           <WallMessageHeader message={message} name={name} />
@@ -488,8 +488,8 @@ function WallReplyCard({ message, replyToName, isOwner, canReply, replyTarget, r
   return (
     <article id={`wall-message-${message.id}`} className="rounded-sm border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5">
       <div className="flex gap-2.5">
-        <a href={`/user/${formatUid(message.sender.uid)}`} className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-sm bg-[var(--surface)]">
-          <SafeAvatar src={avatar} name={name} uid={message.sender.uid} className="h-full w-full" />
+        <a href={`/user/${formatUid(message.sender.uid)}`} className="avatar-frame-fit-slot grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-sm bg-[var(--surface)]">
+          <SafeAvatar src={avatar} name={name} uid={message.sender.uid} className="h-full w-full" frameOutset={4} />
         </a>
         <div className="min-w-0 flex-1">
           <WallMessageHeader message={message} name={name} />

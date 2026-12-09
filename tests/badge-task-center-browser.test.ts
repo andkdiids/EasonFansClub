@@ -52,8 +52,23 @@ test('task panel reflows, tracks in place from server truth, and rolls back fail
       const assertArtwork = async (region: typeof recommended, expected: number) => {
         const cards = region.getByRole('article')
         assert.equal(await cards.count(), expected)
+        const regionId = await region.getAttribute('aria-labelledby')
+        assert.ok(regionId)
         for (const card of await cards.all()) {
-          await card.locator('img.user-badge-image').evaluate(async image => (image as HTMLImageElement).decode())
+          const name = await card.getByRole('heading').textContent()
+          const imageUrl = name === badge.name ? portrait : name === nextBadge.name ? panorama : null
+          assert.ok(imageUrl, 'Each task card must still show its expected badge')
+          await card.scrollIntoViewIfNeeded()
+          // The optimistic move/refresh can replace a lazy image while decode() is pending.
+          // Require the live card's intended art to be loaded, not a detached image or halo.
+          await page.waitForFunction(({ regionId, name, imageUrl }) => {
+            const region = document.getElementById(regionId)?.closest('section')
+            const article = [...(region?.querySelectorAll('article') || [])]
+              .find(item => item.querySelector('h3')?.textContent === name)
+            const image = article?.querySelector<HTMLImageElement>('img.user-badge-image')
+            return image?.isConnected && image.getAttribute('src') === imageUrl && image.currentSrc === image.src
+              && image.complete && image.naturalWidth > 0 && image.naturalHeight > 0
+          }, { regionId, name, imageUrl })
           const measured = await card.evaluate(article => {
             const image = article.querySelector<HTMLImageElement>('img.user-badge-image')!
             const visual = image.parentElement!

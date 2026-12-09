@@ -4,6 +4,7 @@ import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { awardRegistrationFee } from '@/lib/registration-fee'
 import { calculateGrowthSummary, listGrowthLevels } from '@/lib/growth'
 import { prisma } from '@/lib/prisma'
+import { orderedAdminUserResults, rankAdminUsers } from '@/lib/admin-user-search-server'
 import { sanitizeText } from '@/lib/security'
 import {
   ACTIVITY_NOTIFICATION_TYPE,
@@ -185,29 +186,14 @@ function parseShanghaiDate(value: string | undefined, endExclusive = false) {
 }
 
 export async function searchUserRewardUsers(query: string) {
-  const q = sanitizeText(query, 80)
-  if (!q) return []
-  const numericUid = /^\d+$/.test(q) ? Number(q) : Number.NaN
+  const keyword = sanitizeText(query, 80)
+  const ranked = await rankAdminUsers(keyword, { scope: 'REWARD', limit: 20, uidSource: query })
+  if (!ranked.length) return []
   const users = await prisma.user.findMany({
-    where: {
-      uid: { gt: 0 },
-      isDeleted: false,
-      status: 'ACTIVE',
-      OR: [
-        { id: q },
-        { username: { contains: q } },
-        { nickname: { contains: q } },
-        { phone: { contains: q } },
-        { email: { contains: q } },
-        { Profile: { displayName: { contains: q } } },
-        ...(Number.isSafeInteger(numericUid) ? [{ uid: numericUid }] : []),
-      ],
-    },
-    orderBy: { uid: 'asc' },
-    take: 20,
+    where: { id: { in: ranked.map(({ id }) => id) }, uid: { gt: 0 }, isDeleted: false, status: 'ACTIVE' },
     select: rewardUserSelect,
   })
-  return users.map(serializeRewardUser)
+  return orderedAdminUserResults(ranked, users).map((user) => ({ ...serializeRewardUser(user), searchMatch: user.searchMatch }))
 }
 
 export type UserRewardHistoryFilters = {

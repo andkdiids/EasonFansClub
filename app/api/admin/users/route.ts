@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
-import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { orderedAdminUserResults, rankAdminUsers } from '@/lib/admin-user-search-server'
 import { enforceApiRateLimit, requireAdmin, sanitizeText } from '@/lib/security'
 import { hashToken } from '@/lib/tokens'
 import { publicImageUrl } from '@/lib/images'
@@ -23,8 +23,8 @@ export async function GET(request: Request) {
     user: { limit: 60, windowSeconds: 60 },
   })
   if (limited) return limited
-  const keyword = sanitizeText(searchParams.get('q'), 60)
-  const uidKeyword = Number(keyword)
+  const rawKeyword = searchParams.get('q') ?? ''
+  const keyword = sanitizeText(rawKeyword, 60)
   const sort = searchParams.get('sort') === 'uid_desc' ? 'desc' : 'asc'
   const rawPage = Number(searchParams.get('page') || 1)
   const rawLimit = Number(searchParams.get('limit') || DEFAULT_PAGE_SIZE)
@@ -35,29 +35,17 @@ export async function GET(request: Request) {
     return NextResponse.json({ users: [], page, limit, hasMore: false }, { headers: noStoreHeaders })
   }
   const skip = (page - 1) * limit
-  const searchFilters: Prisma.UserWhereInput[] = keyword
-    ? [
-        ...(Number.isFinite(uidKeyword) ? [{ uid: uidKeyword }] : []),
-        { username: { contains: keyword } },
-        { nickname: { contains: keyword } },
-        ...(!mobileDirectory ? [{ email: { contains: keyword } }, { phone: { contains: keyword } }] : []),
-        { Profile: { displayName: { contains: keyword } } },
-      ]
-    : []
-
-  const users = await prisma.user.findMany({
+  const ranked = keyword ? await rankAdminUsers(keyword, {
+    scope: mobileDirectory ? 'MOBILE_DIRECTORY' : 'DIRECTORY', sort, offset: skip, limit: limit + 1, uidSource: rawKeyword,
+  }) : null
+  const searchMatches = new Map(ranked?.map(({ id, searchMatch }) => [id, searchMatch]))
+  const fetched = ranked?.length === 0 ? [] : await prisma.user.findMany({
     where: {
       uid: { gt: 0 },
       Profile: { isNot: null },
-      ...(keyword
-        ? {
-            OR: searchFilters,
-          }
-        : {}),
+      ...(ranked ? { id: { in: ranked.map(({ id }) => id) } } : {}),
     },
-    orderBy: { uid: sort },
-    skip,
-    take: limit + 1,
+    ...(!ranked ? { orderBy: [{ uid: sort }, { id: 'asc' as const }], skip, take: limit + 1 } : {}),
     select: {
       id: true,
       uid: true,
@@ -97,6 +85,7 @@ export async function GET(request: Request) {
       },
     },
   })
+  const users = ranked ? orderedAdminUserResults(ranked, fetched) : fetched
   const hasMore = users.length > limit
   const pageUsers = hasMore ? users.slice(0, limit) : users
 
@@ -130,6 +119,7 @@ export async function GET(request: Request) {
           uid: user.uid,
           username: user.username,
           ...identity,
+          searchMatch: searchMatches.get(user.id),
           role: user.role,
           status: user.status,
           level: user.level,
@@ -142,6 +132,7 @@ export async function GET(request: Request) {
       return {
         ...user,
         ...identity,
+        searchMatch: searchMatches.get(user.id),
         securityQuestionsSet: Boolean(UserSecurityQuestion),
         lastPasswordResetAt: AccountSecurityLog[0]?.createdAt || null,
         securityQuestionFailureCount: failures?.count || 0,

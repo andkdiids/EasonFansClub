@@ -7,6 +7,7 @@ import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
+import { countableDirectMessageWhere } from '@/lib/direct-message-unread-policy'
 import { publicModerationText } from '@/lib/content-moderation'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { parsePostShareSnapshot, postSharePreview } from '@/lib/post-share-types'
@@ -85,6 +86,7 @@ export async function GET(request: Request) {
       conversationId: { in: conversations.map((row) => row.id) },
       senderId: { not: user.id },
       isDeleted: false,
+      ...countableDirectMessageWhere,
       ...(oldestBoundary ? { createdAt: { gt: oldestBoundary } } : {}),
     },
     select: { conversationId: true, createdAt: true },

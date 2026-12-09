@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client'
 import { createHash } from 'node:crypto'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
+import { orderedAdminUserResults, rankAdminUsers } from '@/lib/admin-user-search-server'
 import type { BadgeCollectionView, BadgeGalleryView, BadgeHistoryView, BadgeShowcaseItemView, BadgeView, EquippedBadgeView } from '@/lib/badge-types'
 import { calculateBadgeRuleProgress, canExposeLiveBadgeProgress, getBadgeAvailability, getBadgeOwnershipStats, getUserBadgeRuleProgress, type BadgeOwnershipStats } from '@/lib/badge-phase2'
 import { getUserBadgeMetric } from '@/lib/badge-metrics'
@@ -2058,22 +2059,11 @@ export async function pageBadgeOwners(badgeId: string, filter: { start?: Date; e
 }
 
 export async function findUsersForBadgeGrant(query: string) {
-  const keyword = query.trim().slice(0, 80)
-  if (!keyword) return []
-  const uid = Number.parseInt(keyword, 10)
-  return prisma.user.findMany({
-    where: {
-      status: 'ACTIVE',
-      isDeleted: false,
-      OR: [
-        ...(Number.isInteger(uid) && uid > 0 ? [{ uid }] : []),
-        { nickname: { contains: keyword } },
-        { username: { contains: keyword } },
-        { usernameNormalized: { contains: keyword.toLowerCase() } },
-      ],
-    },
-    orderBy: [{ uid: 'asc' }],
-    take: 20,
+  const ranked = await rankAdminUsers(query.trim().slice(0, 80), { scope: 'BADGE', limit: 20, uidSource: query })
+  if (!ranked.length) return []
+  const users = await prisma.user.findMany({
+    where: { id: { in: ranked.map(({ id }) => id) }, status: 'ACTIVE', isDeleted: false },
     select: { id: true, uid: true, nickname: true, Profile: { select: { displayName: true } } },
   })
+  return orderedAdminUserResults(ranked, users)
 }

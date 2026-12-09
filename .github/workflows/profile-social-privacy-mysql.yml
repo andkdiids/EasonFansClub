@@ -25,6 +25,10 @@ on:
       - 'app/api/profile/entertainment-theme/route.ts'
       - 'lib/entertainment-theme-server.ts'
       - 'tests/entertainment-theme-mysql.test.ts'
+      - 'app/api/admin/decoration/**'
+      - 'app/api/profile/decoration/route.ts'
+      - 'lib/site-decoration-server.ts'
+      - 'tests/site-decoration-mysql.test.ts'
       - '.github/workflows/profile-social-privacy-mysql.yml'
   workflow_dispatch:
 
@@ -104,14 +108,27 @@ jobs:
         env:
           DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_ent_theme_qa
           ENTERTAINMENT_THEME_TEST_DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_ent_theme_qa
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           set -euo pipefail
           mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_ent_theme_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           previous_schema="$(mktemp --suffix=.prisma)"
           trap 'rm -f "$previous_schema"' EXIT
-          if [ -n "${BASE_SHA:-}" ]; then git fetch --depth=1 origin "$BASE_SHA"; git show "$BASE_SHA:prisma/schema.prisma" > "$previous_schema";
-          else sed '/^  entertainmentTheme .*@db.VarChar(24)/d' prisma/schema.prisma > "$previous_schema"; fi
+          # Rewind only the migration being replayed; the generated client still expects independent later columns.
+          sed '/^  entertainmentTheme .*@db.VarChar(24)/d' prisma/schema.prisma > "$previous_schema"
           pnpm exec prisma db push --schema "$previous_schema" --skip-generate
           pnpm exec tsx --test tests/entertainment-theme-mysql.test.ts
+
+      - name: Verify additive seasonal decoration migration and lifecycle
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_decoration_qa
+          DECORATION_TEST_DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_decoration_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_decoration_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          previous_schema="$(mktemp --suffix=.prisma)"
+          trap 'rm -f "$previous_schema"' EXIT
+          sed '/^  decoration *Json?$/d' prisma/schema.prisma > "$previous_schema"
+          pnpm exec prisma db push --schema "$previous_schema" --skip-generate
+          pnpm exec tsx --test tests/site-decoration-mysql.test.ts

@@ -352,7 +352,8 @@ export function NotificationsClient({
   const [notifications, setNotifications] = useState(initialNotifications)
   const [pagination, setPagination] = useState(initialPagination)
   const unreadSummary = sharedSummary
-  const unreadCount = summaryAvailable ? unreadSummary.total : null
+  const visibleUnreadCount = notifications.filter((item) => !isNotificationRead(item)).length
+  const unreadCount = summaryAvailable && unreadSummary.total >= visibleUnreadCount ? unreadSummary.total : null
   const initialVisibleCategory = initialCategory === 'review' && !canReview ? 'all' : initialCategory
   const parsedCategory = parseNotificationCategory(searchParams.get('category'))
   const activeCategory = parsedCategory === 'review' && !canReview ? 'all' : parsedCategory
@@ -365,6 +366,10 @@ export function NotificationsClient({
   const listSummaryRevision = useRef(0)
   const checkedMismatch = useRef<string | null>(null)
   const revalidateAfter = 15_000
+  const [entryReadCandidate, setEntryReadCandidate] = useState<UnifiedNotification[] | null>(null)
+  const [entryReadFailed, setEntryReadFailed] = useState(false)
+  const entryReadStatus = useRef<'idle' | 'pending' | 'complete'>('idle')
+
 
   const [isUpdating, setIsUpdating] = useState(false)
   const [replyingKey, setReplyingKey] = useState<string | null>(null)
@@ -482,6 +487,10 @@ export function NotificationsClient({
             ? { page: data.page, pageSize: data.pageSize, total: data.total, totalPages: data.totalPages }
             : undefined
           mergeServerNotifications(data.notifications, nextPagination)
+          if (!data.degraded && nextPagination?.page === currentPage) {
+            const confirmedRows = data.notifications
+            setEntryReadCandidate((current) => current ?? confirmedRows)
+          }
           if (!data.degraded && nextPagination && nextPagination.page === currentPage) {
             listMemory.put(viewerId, memoryGeneration, requestKey, { items: data.notifications, pagination: nextPagination, validatedAt: Date.now() })
           }
@@ -526,6 +535,10 @@ export function NotificationsClient({
     else mergeServerNotifications(initialNotifications, initialPagination)
     if (!initialLoadError && !initialLoadWarning) {
       listMemory.put(viewerId, generation, initialKey, { items: initialNotifications, pagination: initialPagination, validatedAt: initialSnapshotAt ?? Date.now() })
+      // A stale App Router snapshot is refreshed before determining the entry batch.
+      if (initialSnapshotAt !== undefined && Date.now() - initialSnapshotAt <= revalidateAfter) {
+        setEntryReadCandidate((current) => current ?? initialNotifications)
+      }
     }
     setLoadError(initialLoadError || '')
     setLoadWarning(initialLoadWarning || '')
@@ -642,6 +655,73 @@ export function NotificationsClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+
+  const acknowledgeEntry = useCallback(async () => {
+    if (!entryReadCandidate || entryReadStatus.current !== 'idle' || document.visibilityState !== 'visible') return
+    const candidates = filterDismissedSystemNotifications(viewerId, entryReadCandidate)
+      .filter((item) => !isNotificationRead(item)
+        && !notificationReadMemory.get(viewerId, notificationKey(item))
+        && !markingReadRef.current.has(notificationKey(item)))
+      .slice(0, NOTIFICATION_LIST_PAGE_SIZE)
+    if (!candidates.length) {
+      entryReadStatus.current = 'complete'
+      return
+    }
+    const keys = new Set(candidates.map(notificationKey))
+    const receiptGeneration = notificationReadMemory.open(viewerId)
+    for (const key of keys) markingReadRef.current.add(key)
+    entryReadStatus.current = 'pending'
+    setEntryReadFailed(false)
+    try {
+      const response = await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'visible',
+          viewerId,
+          ids: candidates.map(({ source, id }) => ({ source, id })),
+        }),
+        keepalive: true,
+      })
+      const data = await response.json().catch(() => null) as {
+        ok?: boolean
+        receipts?: { id: string; source: 'personal' | 'system'; readAt: string }[]
+      } | null
+      if (!response.ok || !data?.ok || !Array.isArray(data.receipts)) throw new Error('notification entry write not confirmed')
+      if (notificationReadMemory.generationFor(viewerId) !== receiptGeneration) return
+      const receipts = new Map<string, Date>()
+      for (const receipt of data.receipts) {
+        const key = notificationKey(receipt)
+        const readAt = new Date(receipt.readAt)
+        if (!keys.has(key) || Number.isNaN(readAt.getTime())) continue
+        receipts.set(key, readAt)
+        notificationReadMemory.put(viewerId, receiptGeneration, key, readAt.toISOString())
+      }
+      entryReadStatus.current = 'complete'
+      listMemory.invalidate(() => true)
+      setNotifications((current) => current.map((row) => {
+        const readAt = receipts.get(notificationKey(row))
+        return readAt && !isNotificationRead(row) ? { ...row, isRead: true, read: true, readAt } : row
+      }))
+      // A fresh shared summary after the ACK preserves notices arriving during
+      // the request and avoids subtracting IDs already read on another device.
+      void refreshUnreadSummary()
+    } catch {
+      entryReadStatus.current = 'idle'
+      setEntryReadFailed(true)
+    } finally {
+      for (const key of keys) markingReadRef.current.delete(key)
+    }
+  }, [entryReadCandidate, refreshUnreadSummary, viewerId])
+
+  useEffect(() => {
+    if (entryReadFailed) return
+    const run = () => void acknowledgeEntry()
+    run()
+    document.addEventListener('visibilitychange', run)
+    return () => document.removeEventListener('visibilitychange', run)
+  }, [acknowledgeEntry, entryReadFailed])
+
   const categoryCounts = useMemo(() => summaryAvailable ? ({
     all: unreadSummary.total,
     reply: unreadSummary.replies,
@@ -651,6 +731,13 @@ export function NotificationsClient({
     system: unreadSummary.system,
     review: unreadSummary.review,
   } satisfies Record<NotificationCategory, number>) : null, [summaryAvailable, unreadSummary])
+
+  const displayCategoryCount = (category: NotificationCategory) => {
+    const count = categoryCounts?.[category]
+    if (count === undefined) return '—'
+    const visible = notifications.filter((item) => (category === 'all' || item.category === category) && !isNotificationRead(item)).length
+    return visible > count ? '待同步' : count
+  }
 
   // A badge can already be fresh while Next restores an older list snapshot.
   // Do not refresh on every summary event: only changed list categories or a
@@ -708,7 +795,7 @@ export function NotificationsClient({
     const needsSummarySync = dirtyCategories.current.delete(activeCategory)
     const count = categoryCounts?.[activeCategory]
     const visibleUnread = notifications.filter(item => !isNotificationRead(item)).length
-    const mismatch = count !== undefined && (count > pagination.total
+    const mismatch = count !== undefined && (visibleUnread > count || count > pagination.total
       || currentPage === 1 && pagination.totalPages === 1 && count > visibleUnread)
     const mismatchKey = mismatch ? String(viewerId) + ':' + viewKey + ':' + count : null
     const unseenMismatch = mismatchKey !== null && checkedMismatch.current !== mismatchKey
@@ -1477,7 +1564,8 @@ export function NotificationsClient({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-brand-950 sm:text-3xl">通知中心</h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">未读通知 <span className="text-brand-700">{unreadCount === null ? '暂不可用' : unreadCount}</span>{unreadCount === null ? '' : ' 条'}</p>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">未读通知 <span className="text-brand-700">{unreadCount === null ? (summaryAvailable ? '待同步' : '暂不可用') : unreadCount}</span>{unreadCount === null ? '' : ' 条'}</p>
+            {entryReadFailed ? <button type="button" onClick={() => void acknowledgeEntry()} className="mt-1 text-sm text-brand-700">同步已读失败，点击重试</button> : null}
           </div>
           <div className="flex flex-wrap gap-2"><button
             type="button"
@@ -1539,7 +1627,7 @@ export function NotificationsClient({
                 : 'border-transparent text-slate-500 hover:bg-sky-50'
             }`}
           >
-            {categoryLabels[category]} {categoryCounts ? categoryCounts[category] : '—'}
+            {categoryLabels[category]} {displayCategoryCount(category)}
           </button>
         ))}
       </div>

@@ -173,3 +173,11 @@
 [data-entertainment-theme] .guess-result-overlay.is-skipped .guess-result-content>span { color:var(--es-warning); }
 [data-entertainment-theme] .guess-result-overlay.is-skipped .guess-result-content>strong { color:var(--es-foreground); }
 [data-entertainment-theme] :is(.game-pause-button,.game-exit-button,.game-card,.game-library-heading input,.guess-song-options button,.guess-answer-input input,.duel-options button,.want-listen-options button):focus-visible { outline:2px solid var(--es-accent); outline-offset:2px; }
+
+/* Copyright/ICP footer is a sibling of the entertainment frame, not global navigation. */
+.app-shell .site-footer-info[data-entertainment-footer] {
+  color:var(--es-muted);
+  border-color:var(--es-border);
+  background:var(--es-page);
+  opacity:1;
+}

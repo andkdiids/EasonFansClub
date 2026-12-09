@@ -53,8 +53,10 @@ test('all unread sources use the same readAt authority and preserve failures', (
   assert.match(summaryRoute, /UNREAD_SUMMARY_UNAVAILABLE/)
   assert.match(summaryRoute, /status: 503/)
   assert.match(countRoute, /UNREAD_SUMMARY_UNAVAILABLE/)
-  assert.match(provider, /cache: 'no-store'/)
-  assert.match(provider, /if \(!response\.ok\) return/)
+  const realtimeClient = read('lib/realtime-client.ts')
+  assert.doesNotMatch(provider, /fetch\('\/api\/notifications\/unread-summary'/)
+  assert.match(realtimeClient, /fetch\('\/api\/notifications\/unread-summary',[\s\S]*cache: 'no-store'/)
+  assert.match(realtimeClient, /if \(!response\.ok\) return/)
 })
 
 test('unread-summary stays read-only and reconciliation is deduplicated off the hot path', () => {

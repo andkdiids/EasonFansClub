@@ -9,14 +9,14 @@ type UserAvatarProps = {
   user: Pick<SessionUser, 'nickname' | 'avatarUrl' | 'uid'>
   className?: string
   textClassName?: string
-  frameCanvasSize?: number
+  frameOutset?: number
 }
 
 export function getUserDisplayName(user: Pick<SessionUser, 'nickname'>) {
   return getPublicUserDisplayNameFromNickname(user.nickname)
 }
 
-export function UserAvatar({ user, className = 'h-full w-full', textClassName = 'text-sm', frameCanvasSize }: Readonly<UserAvatarProps>) {
+export function UserAvatar({ user, className = 'h-full w-full', textClassName = 'text-sm', frameOutset }: Readonly<UserAvatarProps>) {
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || null)
   const displayName = getUserDisplayName(user)
 
@@ -30,5 +30,5 @@ export function UserAvatar({ user, className = 'h-full w-full', textClassName = 
     return () => window.removeEventListener('profile-avatar-updated', updateAvatar)
   }, [])
 
-  return <SafeAvatar src={avatarUrl} name={displayName} uid={user.uid} className={className} textClassName={textClassName} frameCanvasSize={frameCanvasSize} />
+  return <SafeAvatar src={avatarUrl} name={displayName} uid={user.uid} className={className} textClassName={textClassName} frameOutset={frameOutset} />
 }

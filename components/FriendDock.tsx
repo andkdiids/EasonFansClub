@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -24,6 +25,7 @@ import { FriendDockBodyBoundary } from '@/components/FriendDockBodyBoundary'
 import { AddFriendButton } from '@/components/FriendRequestActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import type { FriendDockUser, RelationshipStatus, UndercoverPresence } from '@/lib/friend-types'
+import { deriveFriendDockUnread } from '@/lib/friend-dock-unread'
 import { profileImageUrl } from '@/lib/images'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { mergeUniqueFriendPage, UNGROUPED_FRIEND_GROUP_ID } from '@/lib/friend-grouping'
@@ -176,11 +178,8 @@ function FriendDockForViewer({
   unreadSummary = emptySummary,
   unreadSummaryAvailable = true,
 }: FriendDockProps) {
-  // Chat unread state is maintained by the conversation system. Keep it on
-  // the friend entry badge, while the notification-center link continues to
-  // use `unreadSummary.total` so private messages are not double-counted as
-  // notifications. When the notification summary is unavailable, use the
-  // conversation list once it has loaded instead of displaying a fabricated 0.
+  // Notification and direct-message counts have separate meanings. Only the
+  // floating launcher combines them; all controls consume the same summary.
   const pathname = usePathname()
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -208,11 +207,8 @@ function FriendDockForViewer({
     () => conversations.reduce((total, conversation) => total + Math.max(0, conversation.unreadCount || 0), 0),
     [conversations],
   )
-  const friendDockUnreadCount = unreadSummaryAvailable
-    ? unreadSummary.total + unreadSummary.directMessages
-    : conversationsLoaded
-      ? conversationUnreadCount
-      : null
+  const { notifications: notificationUnreadCount, directMessages: directUnreadCount, combined: friendDockUnreadCount } =
+    deriveFriendDockUnread(unreadSummary, unreadSummaryAvailable, conversationsLoaded ? conversationUnreadCount : null)
   const [loadingConversations, setLoadingConversations] = useState(false)
   const [pinningConversationId, setPinningConversationId] = useState<string | null>(null)
   const [chatListError, setChatListError] = useState('')
@@ -274,6 +270,7 @@ function FriendDockForViewer({
   const growthCache = useRef(buildGrowthDockCache<GrowthOverview>())
   const conversationRowsReady = useRef(false)
   const conversationStamp = useRef(buildDockListStamp())
+  const conversationUnreadEpoch = useRef(0)
   const contactsStamp = useRef({ alphabetical: buildDockListStamp(), groups: buildDockListStamp() })
   const contactRows = useRef<Partial<Record<FriendListViewMode, { rows: FriendDockUser[]; page: number }>>>({})
   const activeListMode = useRef<FriendListViewMode>('alphabetical')
@@ -550,6 +547,7 @@ function FriendDockForViewer({
     const stamp = conversationStamp.current
     if (!canStartDockValidation(stamp, force)) return false
     const requestId = ++conversationRequestRef.current
+    const unreadEpoch = conversationUnreadEpoch.current
     const valid = () => viewerLiveRef.current && requestId === conversationRequestRef.current
     const quiet = silent || conversationRowsReady.current
     let ok = false
@@ -558,7 +556,7 @@ function FriendDockForViewer({
     try {
       const response = await fetch('/api/direct-conversations',{credentials:'same-origin',cache:'no-store'})
       const data=await response.json().catch(()=>({}))
-      if(!valid())return false
+      if(!valid() || unreadEpoch !== conversationUnreadEpoch.current)return false
       if(!response.ok){
         if(response.status===401)window.dispatchEvent(new Event('activity-dock:auth-expired'))
         if(!quiet)setChatListError(data.message||'聊天列表加载失败')
@@ -1171,6 +1169,7 @@ function FriendDockForViewer({
     const refresh = (event?: Event) => {
       const detail = (event as CustomEvent<{ type?: string }> | undefined)?.detail
       if (detail?.type !== 'friends') {
+        conversationUnreadEpoch.current++
         conversationStamp.current.dirty = true
         if (open && !growthView && !chatFriend && activeTab==='chat') void loadConversations(conversationRowsReady.current)
       }
@@ -1400,23 +1399,29 @@ function FriendDockForViewer({
 
   const markConversationRead = useCallback(async (id: string, messageId: string) => {
     if (!id || !messageId || document.visibilityState === 'hidden') return
+    const unreadEpoch = conversationUnreadEpoch.current
     const response = await fetch(`/api/direct-conversations/${id}/read`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messageId }),
       cache: 'no-store',
     })
-    if (!response.ok) return
-    setFriends((current) => current.map((friend) => friend.conversationId === id ? { ...friend, unreadCount: 0 } : friend))
-    setGroupFriends((current) => Object.fromEntries(
-      Object.entries(current).map(([groupId, items]) => [
-        groupId,
-        items.map((friend) => friend.conversationId === id ? { ...friend, unreadCount: 0 } : friend),
-      ]),
-    ))
-    setConversations((current) => current.map((conversation) => conversation.id === id
-      ? { ...conversation, unreadCount: 0 }
-      : conversation))
+    if (!response.ok || !viewerLiveRef.current) return
+    const snapshotStillCurrent = unreadEpoch === conversationUnreadEpoch.current
+    conversationUnreadEpoch.current++
+    conversationStamp.current.dirty = true
+    if (snapshotStillCurrent) {
+      const clearCapturedPreview = (friend: FriendDockUser) => friend.conversationId === id && friend.lastMessage?.id === messageId
+        ? { ...friend, unreadCount: 0 }
+        : friend
+      setFriends((current) => current.map(clearCapturedPreview))
+      setGroupFriends((current) => Object.fromEntries(
+        Object.entries(current).map(([groupId, items]) => [groupId, items.map(clearCapturedPreview)]),
+      ))
+      setConversations((current) => current.map((conversation) => conversation.id === id && conversation.latestMessage?.id === messageId
+        ? { ...conversation, unreadCount: 0 }
+        : conversation))
+    }
     notifyClients('unread')
   }, [notifyClients])
 
@@ -1892,6 +1897,7 @@ function FriendDockForViewer({
       isFriendContext: friend.relationshipStatus === undefined || friend.relationshipStatus === 'FRIEND',
     }),
   ), [friends])
+  const showAlphabetIndex = !isSearchMode && friendListViewMode === 'alphabetical' && friendListReady && alphabeticalFriendSections.length > 0
   const alphabeticalLetters = useMemo(
     () => alphabeticalFriendSections.map((section) => section.letter),
     [alphabeticalFriendSections],
@@ -1962,8 +1968,8 @@ function FriendDockForViewer({
             <>
               <button type="button" onClick={leaveChat} aria-label="返回好友列表">←</button>
               <button type="button" className="friend-dock-chat-person" onClick={() => setProfileFriend(chatFriend)}>
-                <SafeAvatar uid={chatFriend.uid} src={profileImageUrl(chatFriend.profile?.avatarUrl || chatFriend.avatarUrl)} name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} className="h-8 w-8" />
-                <span><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
+                <SafeAvatar uid={chatFriend.uid} src={profileImageUrl(chatFriend.profile?.avatarUrl || chatFriend.avatarUrl)} name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} className="h-8 w-8 shrink-0 rounded-full" frameOutset={4} />
+                <span className="friend-dock-chat-person-copy"><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
               </button>
             </>
           ) : <strong className="friend-dock-title">活跃症</strong>}
@@ -1994,12 +2000,12 @@ function FriendDockForViewer({
               <Link
                 className="friend-dock-notifications-link"
                 href="/notifications"
-                aria-label={unreadSummaryAvailable && unreadSummary.total > 0 ? `通知中心，${unreadSummary.total}条未读` : '通知中心'}
+                aria-label={notificationUnreadCount ? `通知中心，${notificationUnreadCount}条未读` : '通知中心'}
               >
                 <span>通知中心</span>
-                {unreadSummaryAvailable && unreadSummary.total > 0 ? (
+                {notificationUnreadCount ? (
                   <b className="friend-dock-notification-badge">
-                    {unreadSummary.total > 99 ? '99+' : unreadSummary.total}
+                    {notificationUnreadCount > 99 ? '99+' : notificationUnreadCount}
                   </b>
                 ) : null}
               </Link>
@@ -2025,6 +2031,9 @@ function FriendDockForViewer({
             <div
               ref={messageListRef}
               className="friend-chat-messages"
+              role="region"
+              aria-label="私信聊天记录"
+              tabIndex={0}
               onScroll={(event) => {
                 const element = event.currentTarget
                 nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
@@ -2274,7 +2283,8 @@ function FriendDockForViewer({
                   aria-selected={!growthView && activeTab === 'chat'}
                   className={!growthView && activeTab === 'chat' ? 'is-active' : undefined}
                   onClick={() => selectPrimaryTab('chat')}
-                >好友</button>
+                  aria-describedby={directUnreadCount ? 'friend-dock-chat-unread-description' : undefined}
+                ><span className="friend-dock-chat-tab-label">好友{directUnreadCount ? <><span className="friend-dock-chat-tab-dot" data-friend-unread-dot aria-hidden="true" /><span id="friend-dock-chat-unread-description" className="sr-only">有未读私信</span></> : null}</span></button>
                 <button
                   type="button"
                   role="tab"
@@ -2302,6 +2312,9 @@ function FriendDockForViewer({
                   <div
                     ref={chatListRef}
                     className="friend-dock-list friend-chat-list"
+                    role="region"
+                    aria-label="好友会话列表"
+                    tabIndex={0}
                     onScroll={(event) => {
                       chatListScrollTopRef.current = event.currentTarget.scrollTop
                       if (activeConversationMenuId) setActiveConversationMenuId(null)
@@ -2368,7 +2381,13 @@ function FriendDockForViewer({
               </div>
             ) : null}
             <div className="friend-dock-list-region">
-            <div ref={friendListRef} className="friend-dock-list">
+            <div
+              ref={friendListRef}
+              className={`friend-dock-list${showAlphabetIndex ? ' has-alphabet-index' : ''}`}
+              role="region"
+              aria-label={isSearchMode ? '好友搜索结果' : friendListViewMode === 'groups' ? '好友分组列表' : '通讯录好友列表'}
+              tabIndex={0}
+            >
               {isSearchMode ? visibleUsers.map((friend) => (
                 <FriendRow
                   key={friend.id}
@@ -2470,7 +2489,7 @@ function FriendDockForViewer({
               {!loadingList && !error && !visibleUsers.length ? <p className="friend-dock-empty">{isSearchMode ? (query.trim().length < 2 ? '请输入至少 2 个字符' : '没有找到匹配用户') : '暂无好友'}</p> : null}
               <div className="friend-dock-list-end" aria-hidden="true" />
             </div>
-            {!isSearchMode && friendListViewMode === 'alphabetical' && friendListReady && alphabeticalFriendSections.length ? (
+            {showAlphabetIndex ? (
               <FriendAlphabetIndex activeLetter={activeAlphabetLetter} onSelect={scrollToAlphabetLetter} />
             ) : null}
             </div>
@@ -2482,6 +2501,7 @@ function FriendDockForViewer({
         </FriendDockBodyBoundary>
         {error ? <p className="friend-dock-error">{error}<button type="button" onClick={() => setError('')}>×</button></p> : null}
         {profileFriend ? <FriendProfileCard
+          fromActivityDock
           friend={profileFriend}
           onClose={() => setProfileFriend(null)}
           onNavigate={closeDock}
@@ -2540,7 +2560,7 @@ function FriendDockForViewer({
   if (/^\/posts\/(?:new|[^/]+\/edit)\/?$/.test(pathname ?? '')) return null
 
   return (
-    <div className={`friend-dock ${collapsed ? 'is-collapsed' : ''}`} data-friend-dock-open={open || undefined}>
+    <div className={`friend-dock ${collapsed ? 'is-collapsed' : ''}`} data-friend-dock-open={open || undefined}><DecorationSlot name="friend-dock" />
       {overlay}
       {!open && collapsed ? (
         <button ref={toggleRef} type="button" className="friend-dock-toggle is-handle" onClick={() => setCollapsed(false)} aria-label="展开活跃症入口">
@@ -2642,7 +2662,7 @@ function ConversationRow({
         }}
         aria-label={`打开与${name}的聊天`}
       >
-        <SafeAvatar src={profileImageUrl(peer.profile?.avatarUrl || peer.avatarUrl)} name={name} uid={peer.uid} className="friend-chat-row-avatar" />
+        <span className="friend-chat-row-avatar avatar-frame-fit-slot"><SafeAvatar src={profileImageUrl(peer.profile?.avatarUrl || peer.avatarUrl)} name={name} uid={peer.uid} className="h-full w-full" frameOutset={4} /></span>
         <span className="friend-chat-row-copy">
           <span className="friend-chat-row-heading">
             <strong><UserDisplayName name={name} uid={peer.uid} badges={peer.equippedBadges} badge={peer.equippedBadge} compact maxDisplay={1} /></strong>
@@ -2723,7 +2743,7 @@ function FriendRow({
   return (
     <article data-friend-id={friend.id} className={`friend-dock-row ${friend.unreadCount ? 'has-unread' : ''}`}>
       <button type="button" className="friend-dock-avatar-button" onClick={onProfile} aria-label={`查看${name}的资料卡`}>
-        <SafeAvatar src={avatar} name={name} uid={friend.uid} className="h-full w-full" />
+        <SafeAvatar src={avatar} name={name} uid={friend.uid} className="h-full w-full" frameOutset={4} />
       </button>
       <div className="friend-dock-row-main">
         <button type="button" className="friend-dock-row-name" onClick={status === 'FRIEND' ? onChat : onProfile}>

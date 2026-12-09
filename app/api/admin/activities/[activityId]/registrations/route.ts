@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { adminUserExactUid } from '@/lib/admin-user-search'
 import { requireAdmin, sanitizeText } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -15,9 +16,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
   if (!activityIdPattern.test(activityId)) return NextResponse.json({ message: '活动不存在' }, { status: 404, headers: privateHeaders })
 
   const search = new URL(request.url).searchParams
-  const query = sanitizeText(search.get('q'), 120)
+  const rawQuery = search.get('q') ?? ''
+  const query = sanitizeText(rawQuery, 120)
   const status = (search.get('status') || 'ALL').toUpperCase()
-  const uid = Number.parseInt(query, 10)
+  const uid = adminUserExactUid(rawQuery)
+  const text = query.replace(/[\\%_]/g, (character) => '\\' + character)
   const where: Prisma.ActivityRegistrationWhereInput = {
     activityId,
     ...(status === 'CANCELLED'
@@ -29,9 +32,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
           : {}),
     ...(query ? {
       OR: [
-        { User: { nickname: { contains: query } } },
-        { User: { username: { contains: query } } },
-        ...(Number.isInteger(uid) ? [{ User: { uid } }] : []),
+        { User: { nickname: { contains: text } } },
+        { User: { username: { contains: text } } },
+        ...(uid !== null ? [{ User: { uid } }] : []),
       ],
     } : {}),
   }
