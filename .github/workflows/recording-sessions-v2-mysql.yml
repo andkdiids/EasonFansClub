@@ -394,10 +394,10 @@ jobs:
             combined=0
             [[ "$variant" == candidate ]] && combined=1
             pid_file="$work/next-$variant.pid"
-            # Track the actual session leader, not the util-linux setsid waiter.
+            # Track the session leader. Direct TSX import needs no CLI IPC socket.
             setsid --fork --wait bash -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$pid_file" \
               env -i "${fixture[@]}" FOLLOW_COMBINED_PAIR_READS="$combined" \
-              node_modules/.bin/tsx tests/fixtures/follow-http-route-server.ts > "$work/next.log" 2>&1 &
+              node --import tsx tests/fixtures/follow-http-route-server.ts > "$work/next.log" 2>&1 &
             server_waiter="$!"
             for attempt in $(seq 1 30); do
               [[ -s "$pid_file" ]] && break
@@ -416,7 +416,7 @@ jobs:
             [[ "$ready" == yes ]] || startup_failure 'readiness-timeout'
             grep -Fxq '[follow-http-fixture] real handler/middleware listener ready' "$work/next.log" || startup_failure 'fixture-listener-not-verified'
             timeout --signal=TERM --kill-after=5s 96s env -i "${fixture[@]}" FOLLOW_HTTP_VARIANT="$variant" \
-              node_modules/.bin/tsx --test tests/follow-pair-http.integration.ts
+              node --import tsx --test tests/follow-pair-http.integration.ts
             stop_server
           done
 
