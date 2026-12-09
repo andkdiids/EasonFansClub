@@ -26,6 +26,7 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
   const computed = assets.flatMap((entry,index) => {
     const asset = config.snapshot.assets.find((candidate)=>candidate.id===entry.assetId)
     if (!asset) return []
+    const pairedGarlands = name==='desktop-topbar' && entry.assetId==='christmas-v10-garland-desktop'
     const isRailTile = entry.assetId === 'christmas-v3-bottom'
     const matchingRear = (name === 'mobile-topbar' || name === 'desktop-topbar') ? wrapRearByFace[entry.assetId] : undefined
     const glints = controls.lights && controls.density !== 'LIGHT' ? ({'christmas-v10-garland-desktop':builtinDecorationAssets['christmas-v10-garland-desktop-glints'],'christmas-v10-garland-mobile':builtinDecorationAssets['christmas-v10-garland-mobile-glints'],'christmas-v9-garland-desktop':builtinDecorationAssets['christmas-v9-garland-desktop-glints'],'christmas-v9-garland-mobile':builtinDecorationAssets['christmas-v9-garland-mobile-glints']} as Record<string,string>)[entry.assetId] : undefined
@@ -45,9 +46,15 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
       data-mobile={(previewDevice || entry.devices.includes('MOBILE')) ? 'yes':undefined}
       data-day={(previewScheme || entry.schemes.includes('DAY')) ? 'yes':undefined}
       data-midnight={(previewScheme || entry.schemes.includes('MIDNIGHT')) ? 'yes':undefined}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {!isRailTile&&!panelMarker&&<img src={url} alt="" draggable={false} loading={name==='home'||name==='background'?'lazy':'eager'} decoding="async" />}
-      {glints&&<span data-decoration-glints aria-hidden="true" style={{backgroundImage:'url("'+glints+'")'}}/>}
+      {pairedGarlands ? (['left','right'] as const).map(side=><span key={side} data-decoration-pine-section={side}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={url} alt="" draggable={false} loading="eager" decoding="async"/>
+        {glints&&<span data-decoration-glints style={{backgroundImage:'url("'+glints+'")'}}/>}
+      </span>) : <>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {!isRailTile&&!panelMarker&&<img src={url} alt="" draggable={false} loading={name==='home'||name==='background'?'lazy':'eager'} decoding="async" />}
+        {glints&&<span data-decoration-glints aria-hidden="true" style={{backgroundImage:'url("'+glints+'")'}}/>}
+      </>}
     </span>)
   })
   const exterior = name==='friend-dock' && !previewDevice && !previewScheme && assets.some(entry=>entry.assetId==='christmas-v9-panel-top')

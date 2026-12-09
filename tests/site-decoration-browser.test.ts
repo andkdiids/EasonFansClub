@@ -235,7 +235,8 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const artwork='[data-decoration-asset="'+wrapId+'"] img'
       const guestArtwork='[data-decoration-asset="christmas-v2-hero"] img'
       const railSlot=width<600?'mobile-topbar':'desktop-topbar'
-      const visibleRail=normal.locator('[data-decoration-slot="'+railSlot+'"] '+artwork)
+      const rail=normal.locator('[data-decoration-slot="'+railSlot+'"] [data-decoration-asset="'+wrapId+'"]')
+      const visibleRail=rail.locator('img').first()
       await normal.locator('.qa-forum').getByRole('heading',{name:'私家E院'}).waitFor()
       await guest.getByRole('heading',{name:'访客页面'}).waitFor()
       const dock=normal.locator('.friend-dock-panel')
@@ -274,11 +275,11 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const hat=normal.locator('[data-decoration-slot="'+slot+'"] [data-decoration-asset="christmas-v6-cap"] img')
       await hat.waitFor()
       assert.equal(await hat.evaluate((img:HTMLImageElement)=>img.naturalWidth>0 && getComputedStyle(img).pointerEvents==='none'),true)
-      const [hatBox,railBox,topbarBox]=await Promise.all([hat.boundingBox(),visibleRail.boundingBox(),normal.locator('.app-topbar').boundingBox()])
+      const [hatBox,railBox,topbarBox]=await Promise.all([hat.boundingBox(),rail.boundingBox(),normal.locator('.app-topbar').boundingBox()])
       assert.ok(hatBox&&railBox&&topbarBox)
       const brandIcon=await normal.locator((width<600?'.app-topbar-brand':'.sidebar-brand')+' .ecfc-brand-icon').boundingBox()
       assert.ok(brandIcon && Math.abs(hatBox.x+hatBox.width*.43-brandIcon.x-brandIcon.width/2)<2 && hatBox.y>=0 && hatBox.y+hatBox.height<=brandIcon.y+12 && hatBox.width>=(width<600?30:33),'lower, larger level cap remains centered above the logo')
-      assert.ok(railBox.width>=topbarBox.width*.97 && railBox.height>=30,'continuous foliage across the actual header')
+      assert.ok(railBox.width>=topbarBox.width*.97 && railBox.height>=30,'seasonal placement spans the actual header')
       await visibleRail.evaluate((img:HTMLImageElement)=>img.decode())
       assert.equal(await normal.locator('[data-decoration-plane]').count(),0,'no old wrap loops')
       const walnut=normal.locator('[data-decoration-slot$="-topbar"] [data-decoration-asset="christmas-v10-walnut"] img').filter({visible:true})
@@ -288,14 +289,13 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await img.decode()
         const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight
         const x=c.getContext('2d')!;x.drawImage(img,0,0);const data=x.getImageData(0,0,c.width,c.height).data
-        let left=0,right=0
-        for(let y=0;y<c.height;y++)for(let dx=0;dx<Math.max(1,Math.floor(c.width*.02));dx++){
-          if(data[(y*c.width+dx)*4+3]>90)left++
-          if(data[(y*c.width+c.width-1-dx)*4+3]>90)right++
+        let left=c.width,right=-1,top=c.height,bottom=-1
+        for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(data[(y*c.width+x)*4+3]>7){
+          left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y)
         }
-        return {left,right}
+        return {left,right,top,bottom,width:c.width,height:c.height}
       })
-      assert.ok(artExtents.left>5&&artExtents.right>5,'actual opaque art reaches both ends: '+JSON.stringify(artExtents))
+      assert.ok(artExtents.left>=2&&artExtents.top>=2&&artExtents.right<=artExtents.width-3&&artExtents.bottom<=artExtents.height-3&&artExtents.right-artExtents.left>=artExtents.width*.9,'leaf silhouettes finish within all four art edges: '+JSON.stringify(artExtents))
       const shot=(page:typeof normal)=>page.locator('[data-decoration-snow="live"]').evaluate((el:HTMLCanvasElement)=>{
         const c=el.getContext('2d')!,data=c.getImageData(0,0,el.width,el.height).data
         let n=0,h=0
@@ -323,7 +323,9 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
           const search=page.locator('.app-topbar-search')
           const b=await search.boundingBox()
           assert.ok(b&&b.width>0)
-          await page.waitForFunction(sel=>getComputedStyle(document.querySelector(sel)!).clipPath.startsWith('polygon'),selector)
+          await page.waitForFunction(sel=>Array.from(document.querySelectorAll(sel+' [data-decoration-pine-section]')).filter(el=>el.getBoundingClientRect().width>0).length===2,selector)
+          const sections=await foliage.locator('[data-decoration-pine-section]').evaluateAll(els=>els.map(el=>({left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,clip:getComputedStyle(el).clipPath})))
+          assert.ok(sections[0].right<=b.x-6&&sections[1].left>=b.x+b.width+6&&sections.every(el=>el.clip==='none'))
           const options={clip:{x:Math.ceil(b.x)+2,y:Math.ceil(b.y)+2,width:Math.floor(b.width)-4,height:Math.floor(b.height)-4},animations:'disabled' as const,style:'.app-topbar .app-topbar-search{background:transparent!important}[data-decoration-snow]{visibility:hidden}'}
           const before=await page.screenshot(options)
           await foliage.evaluate((el:HTMLElement)=>el.style.visibility='hidden')
@@ -343,7 +345,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await home.setViewportSize({width:1920,height:900})
         await home.locator('.app-topbar-home.app-topbar-inverse').waitFor()
         await home.locator('.community-hero').waitFor()
-        await home.locator(artwork).waitFor()
+        await home.locator(artwork).first().waitFor()
         await clearSearch(home)
         const homeSearch=home.locator('.app-topbar-search input')
         await homeSearch.click()
@@ -454,6 +456,10 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(cottage&&cottage.y<rightSnow.y&&cottage.y+cottage.height>rightSnow.y&&cottage.height<=29)
       assert.equal(await house.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
       for(const box of [leftSnow,rightSnow])assert.ok(Math.abs(box.y+box.height-panelBottom)<.2)
+      const tree=normal.locator('[data-decoration-dock-tree]'),treeBox=await tree.boundingBox()
+      assert.ok(treeBox&&treeBox.x>leftSnow.x&&treeBox.x+treeBox.width<leftSnow.x+leftSnow.width)
+      assert.ok(treeBox&&treeBox.y<leftSnow.y&&treeBox.y+treeBox.height>leftSnow.y&&treeBox.height<=30)
+      assert.equal(await tree.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
       const snowClip={x:Math.max(0,Math.floor(panel.x)-2),y:Math.floor(panelBottom)-11,width:Math.min(normal.viewportSize()!.width,Math.ceil(panel.x+panel.w)+2)-Math.max(0,Math.floor(panel.x)-2),height:14}
       const snowShot=(hide:boolean)=>normal.screenshot({clip:snowClip,style:'[data-decoration-snow]{visibility:hidden}'+(hide?'[data-decoration-dock-drift]{visibility:hidden}':'')})
       const snowWith=await snowShot(false),snowWithout=await snowShot(true)
