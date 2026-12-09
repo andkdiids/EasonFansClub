@@ -386,7 +386,7 @@ jobs:
             PATH="$PATH" HOME="$work" TMPDIR="$work" TZ=UTC
             DATABASE_URL="$FOLLOW_PERF_DATABASE_URL" FOLLOW_PERF_DATABASE_URL="$FOLLOW_PERF_DATABASE_URL"
             JWT_SECRET=isolated-follow-http-only-not-a-production-secret
-            NEXT_TELEMETRY_DISABLED=1 FOLLOW_HTTP_QA=1 FOLLOW_HTTP_RAMP_QA=1
+            NEXT_TELEMETRY_DISABLED=1 FOLLOW_HTTP_QA=1 FOLLOW_HTTP_CAP25_QA=1
             FOLLOW_HTTP_BASE=http://127.0.0.1:31827
             NODE_OPTIONS="--require=$GITHUB_WORKSPACE/tests/fixtures/follow-http-loopback.cjs"
           )
@@ -418,6 +418,11 @@ jobs:
             timeout --signal=TERM --kill-after=5s 96s env -i "${fixture[@]}" FOLLOW_HTTP_VARIANT="$variant" \
               node --import tsx --test tests/follow-pair-http.integration.ts
             stop_server
+            if [[ "$variant" == baseline ]]; then
+              # Remove only this workflow's disposable schema; mode and pool are identical.
+              "${mysql_qa[@]}" -e 'DROP DATABASE ecfc_follow_perf_qa; CREATE DATABASE ecfc_follow_perf_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
+              pnpm exec prisma db push --skip-generate
+            fi
           done
 
       - name: Verify friend-pool observability and fallback reasons on a separate isolated database

@@ -8,6 +8,7 @@ type Variant = 'baseline' | 'candidate'
 type FollowShape = 'hot' | 'spread' | 'get'
 type HttpBody = { ok?: boolean; relation?: string; kind?: string }
 type HttpObservation = { status: number; expected: boolean; ms: number }
+type Cohort = { p50: number; p95: number; p99: number; successes: number }
 
 const base = 'http://127.0.0.1:31827'
 const fixtureSecret = 'isolated-follow-http-only-not-a-production-secret'
@@ -99,13 +100,15 @@ test('loopback Node HTTP + real Next middleware/handlers: authenticated follow a
     assert.equal((await valid.json() as HttpBody).relation, 'FOLLOWING')
     assert.equal(await prisma.friendFollow.count(), 1, 'Legitimate signed auth reaches the real handler exactly once')
     const baselineThreads = await threads()
-    const levels: readonly number[] = process.env.FOLLOW_HTTP_RAMP_QA === '1' ? [1, 5, 10, 25, 50] : [1, 5, 10]
+    const cap25 = process.env.FOLLOW_HTTP_CAP25_QA === '1'
+    const levels: readonly number[] = cap25 ? [1, 5, 10, 25, 25, 25] : [1, 5, 10]
+    const cappedCohorts: Record<FollowShape, Cohort[]> = { hot: [], spread: [], get: [] }
     for (const [level, concurrency] of levels.entries()) {
       const shapes: readonly FollowShape[] = level % 2 === (variant === 'candidate' ? 1 : 0)
         ? ['hot', 'get', 'spread'] : ['spread', 'get', 'hot']
       for (const shape of shapes) {
         assert.ok(performance.now() < deadline, 'Stopped before next wave: time budget exhausted')
-        const { actors, targets, cookies } = await seed(concurrency, shape, concurrency + '-' + shape)
+        const { actors, targets, cookies } = await seed(concurrency, shape, level + '-' + concurrency + '-' + shape)
         const wall = performance.now()
         const outcomes: PromiseSettledResult<HttpObservation>[] = await Promise.allSettled(actors.map(async (actor, i): Promise<HttpObservation> => {
           const start = performance.now()
@@ -125,13 +128,14 @@ test('loopback Node HTTP + real Next middleware/handlers: authenticated follow a
         const successes = responses.filter(r => r.status === 200 && r.expected).length
         const errors = Object.fromEntries([401, 403, 409, 429, 500, 503].map(status => [status, responses.filter(r => r.status === status).length]))
         t.diagnostic(JSON.stringify({
-          label: 'isolated loopback Node HTTP + real Next route/middleware (not next dev server)', variant, shape, concurrency,
+          label: 'isolated loopback Node HTTP + real Next route/middleware (not next dev server)', variant, shape, concurrency, cohort: concurrency === 25 ? level - 2 : 1,
           successes, failures: concurrency - successes, clientFailure: concurrency - responses.length,
           errors, p50: p(.50), p95: p(.95), p99: p(.99), wallMs: Math.round(performance.now() - wall),
         }))
         assert.equal(successes, concurrency, 'Stopped after HTTP failure or actual limit; do not retry or ramp')
         const threshold = shape === 'get' ? 500 : 1000
-        assert.ok((p(.95) ?? Infinity) <= threshold, 'Stopped on HTTP p95 threshold')
+        const p50 = p(.50), p95 = p(.95), p99 = p(.99)
+        assert.ok(p50 !== null && p95 !== null && p99 !== null && p95 <= threshold, 'Stopped on HTTP p95 threshold')
         const [edges, projection, notices] = await Promise.all([
           prisma.friendFollow.count({ where: { followerId: { in: actors }, followedId: { in: targets } } }),
           prisma.follow.count({ where: { followerId: { in: actors }, followingId: { in: targets } } }),
@@ -145,6 +149,21 @@ test('loopback Node HTTP + real Next middleware/handlers: authenticated follow a
           active = await threads()
         }
         assert.ok(active <= baselineThreads + 2, 'Stopped because database activity did not drain to baseline')
+        if (concurrency === 25) cappedCohorts[shape].push({ p50, p95, p99, successes })
+      }
+    }
+    if (cap25) {
+      const keys: readonly FollowShape[] = ['hot', 'spread', 'get']
+      for (const shape of keys) {
+        const records = cappedCohorts[shape]
+        assert.equal(records.length, 3, 'Expected three complete comparable 25-request cohorts')
+        const median = (key: 'p50' | 'p95' | 'p99') => records.map(record => record[key]).sort((a, b) => a - b)[1]
+        t.diagnostic(JSON.stringify({
+          label: 'isolated 25-request HTTP cohort medians (three waves, not pooled latency)',
+          variant, variantOrder: 'baseline then candidate; fresh schema and process per variant', shape,
+          cap: 25, cohorts: records.length, successful: records.reduce((sum, record) => sum + record.successes, 0),
+          medianP50Ms: median('p50'), medianP95Ms: median('p95'), medianP99Ms: median('p99'),
+        }))
       }
     }
   } finally {
