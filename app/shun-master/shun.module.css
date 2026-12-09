@@ -829,3 +829,18 @@
 .pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]::after {
   right:1px; background-image:url('/decorations/christmas/v4/shun-button-snow-right.svg'),url('/decorations/christmas/v4/shun-flake.svg');
 }
+
+/* Match the naturally bolder label/number proportions of the approved mobile reference. */
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary dt { font-size:clamp(14px,4.15vw,18px); font-weight:750; }
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary dd { font-size:clamp(23px,7vw,35px); }
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary .longBalance { font-size:clamp(17px,5.1vw,27px); }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.stats,.dailyLedger dl) dt { font-size:clamp(11px,3.25vw,14px); }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.stats,.dailyLedger dl) dd { font-size:clamp(17px,4.7vw,24px); }
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger h2 { font-size:clamp(15px,4.5vw,19px); font-weight:850; }
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta] {
+  min-height:51px; border-width:2px; font-size:clamp(17px,4.75vw,24px); font-weight:850;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]:focus-visible { outline:2px solid #ffe2a1; outline-offset:3px; }
+.pageV5.pageV3[data-shun-christmas-v4] .recordsPanel .tabs button[aria-pressed='true'] {
+  background:#2b4b30 !important; color:var(--xmas-cream) !important; border-color:#c9a35f;
+}
