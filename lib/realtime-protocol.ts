@@ -35,7 +35,7 @@ const summaryKeys: Array<keyof UnreadSummary> = [
 function isUnreadSummary(value: unknown): value is UnreadSummary {
   if (!value || typeof value !== 'object') return false
   const summary = value as Record<string, unknown>
-  return summaryKeys.every((key) => typeof summary[key] === 'number' && Number.isFinite(summary[key]))
+  return summaryKeys.every((key) => typeof summary[key] === 'number' && Number.isSafeInteger(summary[key]) && (summary[key] as number) >= 0)
 }
 
 function isChange(value: unknown): value is RealtimeChange {

@@ -14,6 +14,7 @@ export type RealtimeClientStatus = {
 type RealtimeClientOptions = {
   onEvent: (event: RealtimeEvent, source: RealtimeEventSource) => void
   onStatus?: (status: RealtimeClientStatus) => void
+  getSummaryVersion?: () => number
 }
 
 const reconnectDelays = [1000, 2000, 4000, 8000, 15_000, 30_000]
@@ -35,7 +36,10 @@ export class RealtimeClient {
   private socket: WebSocket | null = null
   private reconnectTimer: number | null = null
   private fallbackTimer: number | null = null
-  private summaryRequest: Promise<void> | null = null
+  private summaryRequest: { promise: Promise<void>; version: number; controller: AbortController } | null = null
+  private queuedSummaryRefresh = false
+  private lifecycle = 0
+  private socketRevision = 0
   private stopped = true
   private reconnectAttempt = 0
   private failureCount = 0
@@ -45,12 +49,17 @@ export class RealtimeClient {
   constructor(private readonly options: RealtimeClientOptions) {}
 
   start() {
+    if (!this.stopped) return
     this.stopped = false
     this.connect()
   }
 
   stop() {
     this.stopped = true
+    this.lifecycle++
+    this.queuedSummaryRefresh = false
+    this.summaryRequest?.controller.abort()
+    this.summaryRequest = null
     this.clearReconnectTimer()
     this.clearFallbackTimer()
     const socket = this.socket
@@ -82,28 +91,39 @@ export class RealtimeClient {
     return { state: this.state, failureCount: this.failureCount, fallbackActive: this.fallbackActive }
   }
 
-  async requestSummary(source: RealtimeEventSource = 'manual') {
-    if (this.summaryRequest) return this.summaryRequest
-    this.summaryRequest = (async () => {
+  requestSummary(source: RealtimeEventSource = 'manual'): Promise<void> {
+    if (this.stopped) return Promise.resolve()
+    const version = this.options.getSummaryVersion?.() ?? 0
+    if (this.summaryRequest) {
+      if (source === 'manual' && this.summaryRequest.version !== version) this.queuedSummaryRefresh = true
+      return this.summaryRequest.promise
+    }
+    const lifecycle = this.lifecycle
+    const socketRevision = this.socketRevision
+    const requestedAt = new Date().toISOString()
+    const controller = new AbortController()
+    const promise: Promise<void> = (async () => {
       try {
-        const response = await fetch('/api/notifications/unread-summary', { cache: 'no-store' })
+        const response = await fetch('/api/notifications/unread-summary', { cache: 'no-store', signal: controller.signal })
         if (!response.ok) return
         const summary = await response.json()
-        const event: RealtimeEvent = {
-          type: 'unread-summary',
-          summary,
-          changed: [],
-          updatedAt: new Date().toISOString(),
-        }
-        if (!isRealtimeEvent(event)) return
-        this.options.onEvent(event, source)
+        // Compare causal, producer-local counters, never HTTP browser time to a WS server clock.
+        if (this.stopped || lifecycle !== this.lifecycle || socketRevision !== this.socketRevision ||
+          version !== (this.options.getSummaryVersion?.() ?? 0)) return
+        const event: RealtimeEvent = { type: 'unread-summary', summary, changed: [], updatedAt: requestedAt }
+        if (isRealtimeEvent(event)) this.options.onEvent(event, source)
       } catch {
         // The next fallback tick or reconnect will retry the authoritative read.
-      } finally {
-        this.summaryRequest = null
       }
-    })()
-    return this.summaryRequest
+    })().finally(() => {
+      if (this.summaryRequest?.promise !== promise) return
+      this.summaryRequest = null
+      const queued = this.queuedSummaryRefresh
+      this.queuedSummaryRefresh = false
+      if (queued && !this.stopped && lifecycle === this.lifecycle) void this.requestSummary('manual')
+    })
+    this.summaryRequest = { promise, version, controller }
+    return promise
   }
 
   private connect() {
@@ -127,6 +147,7 @@ export class RealtimeClient {
       return
     }
     this.socket = socket
+    let receivedLiveSummary = false
 
     socket.onopen = () => {
       if (this.socket !== socket || this.stopped) return
@@ -139,7 +160,14 @@ export class RealtimeClient {
       if (this.socket !== socket || this.stopped) return
       try {
         const event = JSON.parse(String(message.data)) as unknown
-        if (isRealtimeEvent(event)) this.options.onEvent(event, 'ws')
+        if (!isRealtimeEvent(event)) return
+        if (event.type === 'unread-summary') {
+          // A slow initial read may complete after the first live publish on this socket.
+          if (event.initial && receivedLiveSummary) return
+          if (!event.initial) receivedLiveSummary = true
+          this.socketRevision++
+        }
+        this.options.onEvent(event, 'ws')
       } catch {
         // Ignore the small application-level pong and malformed payloads.
       }

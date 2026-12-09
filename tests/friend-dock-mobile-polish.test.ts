@@ -50,22 +50,22 @@ test('FriendDock header no longer renders the split unread summary', () => {
   assert.doesNotMatch(friendDock, /全部 \{unreadSummary\.total\}/)
 })
 
-test('notification link uses the unified unread total', () => {
+test('notification link uses only the notification channel from the unified summary', () => {
   assert.match(friendDock, /className="friend-dock-notifications-link"/)
-  assert.match(friendDock, /unreadSummary\.total > 0/)
-  assert.match(friendDock, /unreadSummary\.total > 99 \? '99\+' : unreadSummary\.total/)
+  assert.match(friendDock, /notifications: notificationUnreadCount,[\s\S]*?deriveFriendDockUnread\(unreadSummary, unreadSummaryAvailable,/)
+  assert.match(friendDock, /notificationUnreadCount > 99 \? '99\+' : notificationUnreadCount/)
   assert.match(appShell, /<FriendDock currentUserId=\{user\.id\} unreadSummary=\{currentUnreadSummary\}/)
 })
 
 test('notification badge disappears at zero and formats 1 through 99 and 99+', () => {
-  assert.match(friendDock, /unreadSummary\.total > 0 \? \(/)
+  assert.match(friendDock, /\{notificationUnreadCount \? \(\s*<b className="friend-dock-notification-badge">[\s\S]*?<\/b>\s*\) : null\}/)
   assert.match(friendDock, /friend-dock-notification-badge/)
   assert.match(css, /\.friend-dock-notification-badge \{[^}]*background:var\(--danger\)/)
 })
 
 test('notification link has an accessible unread label and navigates correctly', () => {
   assert.match(friendDock, /href="\/notifications"/)
-  assert.match(friendDock, /`通知中心，\$\{unreadSummary\.total\}条未读`/)
+  assert.match(friendDock, /aria-label=\{notificationUnreadCount \? `通知中心，\$\{notificationUnreadCount\}条未读` : '通知中心'\}/)
   assert.match(friendDock, /: '通知中心'/)
 })
 
@@ -134,7 +134,7 @@ test('FriendDock uses 活跃症 as the overall name while keeping child tabs unc
   assert.match(friendDock, /aria-label="活跃症"/)
   assert.match(friendDock, /className="friend-dock-title">活跃症<\/strong>/)
   assert.match(friendDock, /aria-label="活跃症栏目"/)
-  assert.match(friendDock, />好友<\/button>/)
+  assert.match(friendDock, /className="friend-dock-chat-tab-label">好友\{directUnreadCount \? [\s\S]*?data-friend-unread-dot aria-hidden="true"[\s\S]*? : null\}<\/span><\/button>/)
   assert.match(friendDock, />通讯录<\/button>/)
   assert.match(friendDock, />今天只做一件事<\/button>/)
   assert.match(friendDock, />新生活<\/button>/)
