@@ -1,3 +1,4 @@
+import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { PATCH as patchPostReview } from '@/app/api/admin/posts/review/route'
@@ -305,7 +306,7 @@ async function loadTypeItems(type: ReviewSourceType, status: ReviewStatus | 'ALL
     return rows.map((row) => buildItem({
       id: row.id, sourceType: 'CREATION', sourceId: row.id, title: row.title || '未命名作品',
       author: author({ id: row.User.id, uid: row.User.uid, nickname: row.User.nickname }), authorId: row.User.id,
-      createdAt: row.createdAt.toISOString(), status: row.reviewStatus as ReviewStatus, cover: publicImageUrl(row.thumbnailUrl), media: reviewMedia(`${row.id}:thumbnail`, row.thumbnailUrl, `${row.title || '创作作品'}缩略图`), summary: summary(row.description), category: getStudioTool(row.toolSlug)?.name || '创作项目', relatedEntity: row.toolSlug,
+      createdAt: row.createdAt.toISOString(), status: row.reviewStatus as ReviewStatus, cover: studioThumbnailView(row.id, row.thumbnailUrl), media: reviewMedia(`${row.id}:thumbnail`, studioThumbnailView(row.id, row.thumbnailUrl), `${row.title || '创作作品'}缩略图`), summary: summary(row.description), category: getStudioTool(row.toolSlug)?.name || '创作项目', relatedEntity: row.toolSlug,
       reviewer: null, reviewedAt: row.reviewStatus === 'PENDING' ? null : row.updatedAt.toISOString(), rejectReason: null,
     }))
   }
