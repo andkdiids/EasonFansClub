@@ -152,3 +152,75 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
     await prisma.$disconnect()
   }
 })
+
+test('100 real mutual relationships create history but zero DM unread, preserve FOLLOW, and later real content counts', {
+  skip: !database, timeout: 180_000,
+}, async () => {
+  process.env.DATABASE_URL = database!
+  const { prisma } = await import('../lib/prisma')
+  const { followUser } = await import('../lib/friends')
+  const { allocateDirectMessageSequence, countUnreadDirectConversations, markDirectConversationRead } = await import('../lib/direct-conversation-read')
+  const { getUnreadSummary } = await import('../lib/notifications')
+  const suffix = randomUUID().slice(0, 8)
+  const readerId = 'zz-unread-reader-' + suffix
+  const peers = Array.from({ length: 100 }, (_, i) => 'aa-unread-peer-' + suffix + '-' + i)
+  try {
+    await prisma.user.createMany({ data: [readerId, ...peers].map((id) => ({
+      id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolated-test-only',
+    })) })
+    for (let i = 0; i < peers.length; i += 8) {
+      await Promise.all(peers.slice(i, i + 8).map(async (peer) => {
+        const first = await followUser({ id: readerId, nickname: 'Synthetic reader' }, peer)
+        assert.equal(first.status, 200)
+        const second = await followUser({ id: peer, nickname: 'Synthetic peer' }, readerId)
+        assert.equal(second.status, 200)
+        assert.equal(second.body.friendshipCreated, true)
+      }))
+    }
+    const history = await prisma.directMessage.findMany({
+      where: { senderId: { in: peers }, type: 'SYSTEM', clientMessageId: { startsWith: 'mutual-follow:' },
+        Conversation: { ConversationParticipant: { some: { userId: readerId, isDeleted: false } } } },
+      select: { id: true, content: true, conversationId: true, senderId: true, createdAt: true },
+    })
+    assert.equal(history.length, 100)
+    const chosen = history[0]
+    const ids = history.map(({ conversationId }) => conversationId)
+    // Reproduce the V2 format (same typed source, legacy NULL sequence) as a separate historic row.
+    await prisma.directMessage.create({ data: {
+      conversationId: chosen.conversationId, senderId: chosen.senderId, type: 'SYSTEM', content: 'legacy fixture differs',
+      clientMessageId: `mutual-follow:${chosen.senderId}:${readerId}:legacy-${suffix}`, createdAt: chosen.createdAt,
+    } })
+    assert.equal((await countUnreadDirectConversations(readerId, ids)).size, 0)
+    const before = await getUnreadSummary(readerId)
+    assert.equal(before.directMessages, 0)
+    assert.equal(before.total, before.notifications)
+    assert.equal(await prisma.mobilePushDelivery.count({ where: {
+      userId: readerId, dedupeKey: { startsWith: 'dm:' },
+    } }), 0)
+    const notices = await prisma.notification.count({ where: { recipientId: readerId, type: 'FOLLOW' } })
+    assert.equal(notices, 100)
+    assert.ok(before.notifications > 0, 'valid FOLLOW is a separate real notice, not a fake DM')
+
+    const real = await prisma.$transaction(async (tx) => {
+      const sequence = await allocateDirectMessageSequence(tx, chosen.conversationId)
+      return tx.directMessage.create({ data: {
+        conversationId: chosen.conversationId, senderId: chosen.senderId, sequence, type: 'TEXT',
+        // Legitimate text matching the greeting proves the predicate is not a text heuristic.
+        content: chosen.content, createdAt: chosen.createdAt,
+      } })
+    })
+    const perThread = await countUnreadDirectConversations(readerId, ids)
+    assert.deepEqual([...perThread], [[chosen.conversationId, 1]])
+    const after = await getUnreadSummary(readerId)
+    assert.equal(after.directMessages, 1)
+    assert.equal(after.notifications, before.notifications)
+    const result = await markDirectConversationRead(readerId, chosen.conversationId, real.id)
+    assert.ok(result.ok)
+    assert.equal(result.unreadCount, 0)
+    assert.equal((await getUnreadSummary(readerId)).directMessages, 0)
+    assert.equal(await prisma.notification.count({ where: { recipientId: readerId, type: 'FOLLOW' } }), notices)
+    assert.equal(await prisma.directMessage.count({ where: { id: { in: history.map(({ id }) => id) } } }), 100)
+  } finally {
+    await prisma.$disconnect()
+  }
+})

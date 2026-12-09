@@ -1,4 +1,4 @@
-import { getUnreadSummary, type UnreadSummary } from '@/lib/notifications'
+import { getUnreadSummaryAfterCurrentLoad, type UnreadSummary } from '@/lib/notifications'
 import { prisma } from '@/lib/prisma'
 import type { RealtimeChange, RealtimeEvent } from '@/lib/realtime-protocol'
 
@@ -92,10 +92,11 @@ export class RealtimeHub {
 
 export class RealtimePublisher {
   private readonly pending = new Map<string, PendingRealtimeUpdate>()
+  private readonly flushing = new Set<string>()
 
   constructor(
     private readonly hub: RealtimeHub,
-    private readonly loadSummary: (userId: string) => Promise<UnreadSummary> = getUnreadSummary,
+    private readonly loadSummary: (userId: string) => Promise<UnreadSummary> = getUnreadSummaryAfterCurrentLoad,
   ) {}
 
   emit(userId: string, change: RealtimeChange, detail: { conversationId?: string; feedbackId?: string; requestId?: string } = {}) {
@@ -106,6 +107,7 @@ export class RealtimePublisher {
     if (detail.feedbackId) pending.feedbackIds.add(detail.feedbackId)
     if (detail.requestId) pending.requestIds.add(detail.requestId)
     this.pending.set(userId, pending)
+    if (this.flushing.has(userId)) return
 
     if (!pending.debounceTimer) {
       pending.debounceTimer = setTimeout(() => void this.flush(userId), REALTIME_DEBOUNCE_MS)
@@ -120,12 +122,13 @@ export class RealtimePublisher {
   }
 
   async sendInitial(userId: string, socket: RealtimeSocket) {
+    const updatedAt = new Date().toISOString()
     const summary = await this.loadSummary(userId)
     return safeSend(socket, {
       type: 'unread-summary',
       summary,
       changed: [],
-      updatedAt: new Date().toISOString(),
+      updatedAt,
       initial: true,
     })
   }
@@ -135,6 +138,7 @@ export class RealtimePublisher {
   }
 
   private async flush(userId: string) {
+    if (this.flushing.has(userId)) return
     const pending = this.pending.get(userId)
     if (!pending) return
     this.pending.delete(userId)
@@ -142,8 +146,19 @@ export class RealtimePublisher {
     if (pending.maxWaitTimer) clearTimeout(pending.maxWaitTimer)
     if (!this.hub.getConnectionCount(userId)) return
 
+    this.flushing.add(userId)
+    const updatedAt = new Date().toISOString()
     try {
       const summary = await this.loadSummary(userId)
+      const newer = this.pending.get(userId)
+      if (newer) {
+        // Carry forward IDs from an invalidated read; don't publish its obsolete count.
+        for (const change of pending.changes) newer.changes.add(change)
+        for (const id of pending.conversationIds) newer.conversationIds.add(id)
+        for (const id of pending.feedbackIds) newer.feedbackIds.add(id)
+        for (const id of pending.requestIds) newer.requestIds.add(id)
+        return
+      }
       this.hub.publish(userId, {
         type: 'unread-summary',
         summary,
@@ -151,12 +166,15 @@ export class RealtimePublisher {
         conversationIds: Array.from(pending.conversationIds),
         feedbackIds: Array.from(pending.feedbackIds),
         requestIds: Array.from(pending.requestIds),
-        updatedAt: new Date().toISOString(),
+        updatedAt,
       })
     } catch (error) {
       // The HTTP API remains the fallback source of truth. A failed summary
       // read must not make a successful business write fail.
       console.error('[realtime.summary]', error)
+    } finally {
+      this.flushing.delete(userId)
+      if (this.pending.has(userId)) void this.flush(userId)
     }
   }
 }

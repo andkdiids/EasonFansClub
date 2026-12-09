@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { directUnreadBoundarySql } from '@/lib/direct-conversation-read'
+import { directCountableMessageSql, directUnreadBoundarySql } from '@/lib/direct-conversation-read'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { publicImageUrl } from '@/lib/images'
 import { publicModerationText } from '@/lib/content-moderation'
@@ -595,7 +595,7 @@ async function getDirectMessageUnreadCount(userId: string) {
       WHERE dm.senderId <> ${userId}
         AND dm.isDeleted = false
         AND cp.isDeleted = false
-        AND ${directUnreadBoundarySql}
+        AND ${directCountableMessageSql} AND ${directUnreadBoundarySql}
     `
     return Number(rows[0]?.unreadCount || 0)
   } catch (error) {
@@ -620,6 +620,7 @@ async function getDirectMessageUnreadCount(userId: string) {
         WHERE dm.senderId <> ${userId}
           AND dm.isDeleted = false
           AND cp.isDeleted = false
+          AND ${directCountableMessageSql}
           AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt)
           AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
       `
@@ -794,6 +795,14 @@ export async function getUnreadSummary(userId: string, canReview = false): Promi
   } finally {
     if (unreadSummaryInFlight.get(inFlightKey) === request) unreadSummaryInFlight.delete(inFlightKey)
   }
+}
+
+/** A mutation invalidation must not re-use a SELECT that began before it.
+ * Wait out the current coalesced read instead of issuing concurrent queries. */
+export async function getUnreadSummaryAfterCurrentLoad(userId: string, canReview = false): Promise<UnreadSummary> {
+  const inFlight = unreadSummaryInFlight.get(`${userId}:${canReview ? 'review' : 'standard'}`)
+  if (inFlight) await inFlight.catch(() => undefined)
+  return getUnreadSummary(userId, canReview)
 }
 
 export async function getUnreadNotificationCount(userId: string, canReview = false) {

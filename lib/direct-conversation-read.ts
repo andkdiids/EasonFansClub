@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { RELATIONSHIP_DM_SOURCE_PREFIX } from '@/lib/direct-message-unread-policy'
 
 export const directReceiptSelect = {
   lastReadAt: true, clearedAt: true, lastReadSequence: true, clearedSequence: true,
@@ -115,6 +116,11 @@ export async function clearDirectConversation(userId: string, conversationId: st
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
+/** Relationship greetings stay in history but are not unread direct messages. */
+export const directCountableMessageSql = Prisma.sql`NOT (
+  dm.type = 'SYSTEM' AND LEFT(COALESCE(dm.clientMessageId, ''), ${RELATIONSHIP_DM_SOURCE_PREFIX.length}) = ${RELATIONSHIP_DM_SOURCE_PREFIX}
+)`
+
 /** Uses the known aliases dm (message) and cp (viewer participant), not request input. */
 export const directUnreadBoundarySql = Prisma.sql`(
   (dm.sequence IS NOT NULL AND dm.sequence > cp.lastReadSequence AND dm.sequence > cp.clearedSequence)
@@ -130,7 +136,7 @@ export async function countUnreadDirectConversations(userId: string, conversatio
     FROM DirectMessage dm
     JOIN ConversationParticipant cp ON cp.conversationId = dm.conversationId AND cp.userId = ${userId}
     WHERE cp.isDeleted = FALSE AND dm.senderId <> ${userId} AND dm.isDeleted = FALSE
-      AND dm.conversationId IN (${Prisma.join(ids)}) AND ${directUnreadBoundarySql}
+      AND dm.conversationId IN (${Prisma.join(ids)}) AND ${directCountableMessageSql} AND ${directUnreadBoundarySql}
     GROUP BY dm.conversationId
   `
   return new Map(rows.map(({ conversationId, unreadCount }) => [conversationId, Number(unreadCount)]))
