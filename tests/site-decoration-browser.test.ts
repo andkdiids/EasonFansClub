@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import sharp from 'sharp'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolve } from 'node:path'
@@ -139,6 +138,7 @@ import { createRoot } from 'react-dom/client'
 import { usePathname } from 'next/navigation'
 import { Topbar } from './components/layout/Topbar'
 import { HomeHero } from './components/HomeHero'
+import { FriendDock } from './components/FriendDock'
 import { Sidebar } from './components/layout/Sidebar'
 import { MobileNavigation } from './components/layout/MobileNavigation'
 import { DecorationProvider } from './components/decorations/DecorationProvider'
@@ -165,11 +165,11 @@ function Screen(){
   return <><DecorationSnow />{admin ? <DecorationAdmin initial={window.__admin}/> : window.__guest ?
     <main className="sd-anchor" style={{minHeight:640}}><DecorationSlot name="home"/><h1>访客页面</h1></main> :
     <div className="app-shell">
-      <Sidebar user={user} growth={growth} logoUrl={null} unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
-      <div className="app-main-area"><Topbar user={user} logoUrl={null} canAccessAdmin={false}/>
+      <Sidebar user={user} growth={growth} logoUrl="/qa-round-logo.svg" unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
+      <div className="app-main-area"><Topbar user={user} logoUrl="/qa-round-logo.svg" canAccessAdmin={false}/>
         <div className="app-page-content">{homepage?<><HomeHero slides={[]} siteName="私家E院" buttonColor="#2075f4" styleConfig={{}} defaultTitle="私家E院" defaultSubtitle="好想唱一阕歌，叫你认清我。"/><DemoForum /></>:<DemoForum />}<div style={{height:72,position:"relative"}}><DecorationSlot name="home" /></div></div>
       </div>
-      <MobileNavigation unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
+      <MobileNavigation unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/><FriendDock currentUserId={user.id}/>
     </div>}</>
 }
 createRoot(document.getElementById("root")).render(<DecorationProvider initial={window.__initial} sitewide viewerId={window.__guest?null:user.id} personalPreference={window.__personal}><Screen /></DecorationProvider>)
@@ -184,7 +184,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
   const active=toPublicDecorationPack(pack)
   const assets=Object.entries(builtinDecorationAssets).map(([id,url])=>({id,url}))
   for(const [engine,width,scheme] of [[chromium,1440,'day'],[webkit,390,'midnight'],[chromium,320,'day']] as const){
-    const browser=await engine.launch()
+    const browser=await engine.launch(process.env.V9_WINDOWS_EDGE==='1'&&width===1440?{channel:'msedge'}:{})
     try {
       let live=false, revision=0, updates=0, imports=0, saves=0, publicCalls=0, personalCalls=0, establishedBoundary:string|null=null, failPublic=false
       const errors:string[]=[]
@@ -204,6 +204,9 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
             if(!['SET_DEFAULT','ENABLE_OFFICIAL_CHRISTMAS'].includes(body.action)||body.revision!==revision)return route.fulfill({status:409,json:{}})
             live=body.action==='ENABLE_OFFICIAL_CHRISTMAS'||body.id===pack.id;updates++;revision++;return route.fulfill({json:{id:body.id}})
           }
+          if(url.pathname==='/qa-round-logo.svg')return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#35473c" stroke="#af9b70" stroke-width="2"/><circle cx="24" cy="24" r="15" fill="#e1d4b7"/><path d="M17 15h17v4H22v4h10v4H22v4h12v4H17z" fill="#634a31"/></svg>'})
+          if(url.pathname==='/api/friends/list')return route.fulfill({json:{friends:[],total:0,hasMore:false}})
+          if(url.pathname==='/api/direct-conversations')return route.fulfill({json:{conversations:[]}})
           if(url.pathname.startsWith('/decorations/christmas/'))return route.fulfill({contentType:'image/svg+xml',body:await readFile('public'+url.pathname,'utf8')})
           if(!route.request().isNavigationRequest())return route.fulfill({status:404,body:''})
           const guest=url.searchParams.has('guest')
@@ -227,16 +230,15 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const admin=await open(browserA,'/admin/decoration')
       const guest=await open(browserA,'/community?guest')
       const normal=await open(clientB,'/forum?legacy')
-      const wrapId=width<600?'christmas-v7-mobile-face':'christmas-v7-desktop-a-face'
-      const artwork='[data-decoration-asset="'+wrapId+'"][data-decoration-plane="face"] img'
-      const beam='[data-decoration-slot="'+(width<600?'mobile-topbar':'desktop-topbar')+'"] [data-decoration-asset="christmas-v6-beam"] img'
+      const wrapId=width<600?'christmas-v9-garland-mobile':'christmas-v9-garland-desktop'
+      const artwork='[data-decoration-asset="'+wrapId+'"] img'
       const guestArtwork='[data-decoration-asset="christmas-v2-hero"] img'
       const railSlot=width<600?'mobile-topbar':'desktop-topbar'
       const visibleRail=normal.locator('[data-decoration-slot="'+railSlot+'"] '+artwork)
       await normal.locator('.qa-forum').getByRole('heading',{name:'私家E院'}).waitFor()
       await guest.getByRole('heading',{name:'访客页面'}).waitFor()
       assert.equal(await normal.locator(artwork).count(),0)
-      assert.equal(await normal.locator(beam).count(),0,'classic header has no seasonal paint')
+      assert.equal(await normal.locator('[data-decoration-asset^="christmas-v9-"]').count(),0,'classic header has no seasonal paint')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-before.png')})
       assert.equal(await admin.locator('input[type=file],input[type=number]').count(),0,'ready-made experience needs neither upload nor numeric config')
       await admin.getByRole('button',{name:'预览圣诞装扮'}).click()
@@ -260,72 +262,31 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const [hatBox,railBox,topbarBox]=await Promise.all([hat.boundingBox(),visibleRail.boundingBox(),normal.locator('.app-topbar').boundingBox()])
       assert.ok(hatBox&&railBox&&topbarBox)
       const brandIcon=await normal.locator((width<600?'.app-topbar-brand':'.sidebar-brand')+' .ecfc-brand-icon').boundingBox()
-      assert.ok(brandIcon && Math.abs(hatBox.x+hatBox.width*.43-brandIcon.x-brandIcon.width/2)<2 && hatBox.y>=0 && hatBox.y+hatBox.height<=brandIcon.y+7,'center the optical brim over the original icon without clipping')
-      assert.ok(hatBox.width>=20 && railBox.height>=topbarBox.height*.75,'the wrap descends into the header rather than staying at its top edge')
-      const wood=normal.locator(beam)
-      await wood.waitFor()
-      assert.equal(await wood.evaluate(async (img:HTMLImageElement)=>{await img.decode();return img.naturalWidth>0&&getComputedStyle(img).pointerEvents==='none'}),true)
-      const toggle=normal.locator('.app-topbar-theme-toggle button')
-      const originalLabel=scheme==='midnight'?'切换到日间主题':'切换到深夜主题'
-      await normal.waitForFunction((label)=>document.querySelector('.app-topbar-theme-toggle button')?.getAttribute('aria-label')===label,originalLabel)
-      await toggle.click()
-      assert.equal(await normal.locator('html').getAttribute('data-theme'),scheme==='midnight'?'day':'midnight')
-      await toggle.click()
-      assert.equal(await normal.locator('html').getAttribute('data-theme'),scheme)
-      const contrast=await wood.evaluate(async (img:HTMLImageElement)=>{
-        await img.decode()
-        const bw=img.getBoundingClientRect(),canvas=document.createElement('canvas')
-        canvas.width=Math.ceil(bw.width);canvas.height=Math.ceil(bw.height)
-        const ctx=canvas.getContext('2d')!;ctx.drawImage(img,0,0,canvas.width,canvas.height)
-        const helpers={luminance(rgb:number[]){return rgb.slice(0,3).map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)},ratio(selector:string){
-          const target=document.querySelector<HTMLElement>(selector)
-          if(!target||!target.getClientRects().length)return null
-          const b=target.getBoundingClientRect(),x=Math.round(b.x+b.width/2-bw.x),y=Math.round(b.y+b.height/2-bw.y)
-          const bg=[...ctx.getImageData(x,y,1,1).data],style=getComputedStyle(target),fg=(style.color.match(/[\d.]+/g)??[]).map(Number)
-          const opacity=Number(style.opacity)
-          const visibleFg=fg.slice(0,3).map((n,i)=>n*opacity+bg[i]*(1-opacity))
-          const l1=helpers.luminance(visibleFg),l2=helpers.luminance(bg)
-          return (Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05)
-        }}
-        return {toggle:helpers.ratio('.app-topbar-theme-toggle button span'),brand:helpers.ratio('.app-topbar-brand strong'),subtitle:helpers.ratio('.app-topbar-brand small')}
-      })
-      console.info('[seasonal contrast]',width,scheme,contrast)
-      assert.ok(contrast.toggle!==null && contrast.toggle>=3,'actual toggle contrast: '+JSON.stringify(contrast))
-      if(width<600)assert.ok(contrast.brand!==null && contrast.brand>=4.5 && contrast.subtitle!==null && contrast.subtitle>=4.5,'actual mobile brand contrast: '+JSON.stringify(contrast))
-      const beamBox=await wood.boundingBox()
-      assert.ok(beamBox&&beamBox.width>=topbarBox.width*.97&&beamBox.height>=topbarBox.height-1)
-      const rear=normal.locator('[data-decoration-slot="'+railSlot+'"] [data-decoration-asset="'+wrapId+'"][data-decoration-plane="rear"]')
-      const front=visibleRail.locator('..')
-      await rear.waitFor()
-      await rear.locator('img').evaluate((img:HTMLImageElement)=>img.decode())
+      assert.ok(brandIcon && Math.abs(hatBox.x+hatBox.width*.43-brandIcon.x-brandIcon.width/2)<2 && hatBox.y>=0 && hatBox.y+hatBox.height<=brandIcon.y+12 && hatBox.width>=(width<600?30:33),'lower, larger level cap remains centered above the logo')
+      assert.ok(railBox.width>=topbarBox.width*.97 && railBox.height>=30,'continuous foliage across the actual header')
       await visibleRail.evaluate((img:HTMLImageElement)=>img.decode())
-      const rearBox=await rear.boundingBox()
-      assert.ok(rearBox&&Math.abs(rearBox.x-railBox.x)<1&&Math.abs(rearBox.y-railBox.y)<1&&Math.abs(rearBox.height-railBox.height)<1,'rear and front are registered to the same axis')
-      const stack=await Promise.all([rear.evaluate(el=>Number(getComputedStyle(el).zIndex)),wood.locator('..').evaluate(el=>Number(getComputedStyle(el).zIndex)),front.evaluate(el=>Number(getComputedStyle(el).zIndex))])
-      assert.ok(stack[0]<stack[1]&&stack[1]<stack[2],'rear < opaque wood < face')
-      assert.equal(await front.getAttribute('data-decoration-repeat'),null)
-      assert.equal(await front.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
-      assert.equal(await normal.locator('[data-decoration-asset="christmas-v3-fir"],[data-decoration-asset="christmas-v5-desktop"]').count(),0,'no straight rail or front-only repeated waves')
-      const clip={x:Math.floor(railBox.x),y:0,width:Math.floor(railBox.width),height:Math.ceil(railBox.y+railBox.height)}
-      const opts={clip,style:'[data-decoration-snow]{visibility:hidden}',animations:'disabled' as const}
-      const composed=await normal.screenshot(opts)
-      await rear.evaluate((el:HTMLElement)=>el.style.visibility='hidden')
-      const withoutRear=await normal.screenshot(opts)
-      await rear.evaluate((el:HTMLElement)=>el.style.removeProperty('visibility'))
-      const pixels=await Promise.all([composed,withoutRear].map(buf=>sharp(buf).ensureAlpha().raw().toBuffer({resolveWithObject:true})))
-      let faceDelta=0,edgeDelta=0
-      for(let y=0;y<pixels[0].info.height;y++)for(let x=0;x<pixels[0].info.width;x++){
-        const i=(y*pixels[0].info.width+x)*4
-        if(Math.max(...[0,1,2].map(channel=>Math.abs(pixels[0].data[i+channel]-pixels[1].data[i+channel])))<12)continue
-        if(y>=beamBox.y+7&&y<beamBox.y+beamBox.height-5)faceDelta++
-        else edgeDelta++
-      }
-      console.info('[seasonal depth]',{width,faceDelta,edgeDelta})
-      assert.ok(faceDelta<=2&&edgeDelta>=6,'actual rear pixels disappear behind the opaque wood and re-emerge only at its edge: '+JSON.stringify({width,faceDelta,edgeDelta}))
+      assert.equal(await normal.locator('[data-decoration-plane],[data-decoration-asset="christmas-v6-beam"]').count(),0,'no timber or wrap loops in V9')
+      const shot=(page:typeof normal)=>page.locator('[data-decoration-snow="live"]').evaluate((el:HTMLCanvasElement)=>{
+        const c=el.getContext('2d')!,data=c.getImageData(0,0,el.width,el.height).data
+        let n=0,h=0
+        for(let i=3;i<data.length;i+=4)if(data[i]){n++;h=(Math.imul(h,31)+i*data[i])>>>0}
+        return {n,h,status:el.dataset.snowStatus}
+      })
+      const flakes=normal.locator('[data-decoration-snow="live"]')
+      await normal.waitForFunction(()=>document.querySelector('[data-decoration-snow="live"]')?.getAttribute('data-snow-status')==='running')
+      await normal.waitForTimeout(140)
+      const aFrame=await shot(normal)
+      await normal.waitForTimeout(180)
+      const bFrame=await shot(normal)
+      console.info('[seasonal snow canvas]',width,scheme,aFrame.n,bFrame.n)
+      assert.ok(aFrame.n>40 && bFrame.n>40 && aFrame.h!==bFrame.h,'snow genuinely animates across both desktop and phone viewport')
+      await normal.emulateMedia({reducedMotion:'reduce'})
+      await normal.waitForFunction(()=>document.querySelector('[data-decoration-snow="live"]')?.getAttribute('data-snow-status')==='reduced-motion')
+      assert.equal((await shot(normal)).n,0)
+      assert.equal(await normal.locator('[data-decoration-glints]').filter({visible:true}).first().evaluate(el=>getComputedStyle(el).animationName),'none')
+      await normal.emulateMedia({reducedMotion:'no-preference'})
+      await flakes.waitFor()
       if(width>=600){
-        const second=normal.locator('[data-decoration-slot="desktop-topbar"] [data-decoration-asset="christmas-v7-desktop-b-face"][data-decoration-plane="face"]')
-        const secondBox=await second.boundingBox()
-        assert.ok(secondBox&&secondBox.x>=railBox.x+railBox.width+60,'two deliberate separated wraps, not densely repeated front waves')
         const searchInput=normal.locator('.app-topbar-search input')
         await searchInput.click()
         await searchInput.fill('冬日')
@@ -336,7 +297,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await home.setViewportSize({width:1920,height:900})
         await home.locator('.app-topbar-home.app-topbar-inverse').waitFor()
         await home.locator('.community-hero').waitFor()
-        await home.locator(beam).waitFor()
+        await home.locator(artwork).waitFor()
         const homeSearch=home.locator('.app-topbar-search input')
         await homeSearch.click()
         assert.equal(await homeSearch.evaluate(el=>document.activeElement===el),true)
@@ -349,7 +310,6 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         if(artDir)await home.screenshot({path:join(artDir,'seasonal-1920-home-with-hero.png')})
         await home.close()
       } else {
-        assert.ok(railBox.width>=90 && railBox.width<topbarBox.width*.45,'one sculpted mobile wrap, not an edge-to-edge decal')
         const hitTargets=await normal.evaluate(()=>Array.from(document.querySelectorAll('.app-topbar-brand,.app-topbar-actions button')).filter(el=>el.getClientRects().length>0).map(el=>{
           const r=el.getBoundingClientRect()
           const target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
@@ -357,12 +317,12 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         }))
         assert.ok(hitTargets.length>=2 && hitTargets.every(Boolean),'brand and all visible actions remain primary hit targets with the garland')
         const nav=await normal.locator('[data-mobile-main-nav]').boundingBox()
-        const bottom=normal.locator('[data-decoration-asset="christmas-v3-bottom"]').first()
-        const bottomBox=await bottom.boundingBox()
-        assert.ok(nav && bottomBox && bottomBox.width>=nav.width*.97 && bottomBox.height>=14)
-        const bottomPaint=await bottom.evaluate(el=>({image:getComputedStyle(el).backgroundImage,mask:getComputedStyle(el).maskImage}))
-        assert.match(bottomPaint.image,/ecfc-christmas-v3-bottom-fir-tile/)
-        assert.match(bottomPaint.mask,/transparent|rgba/)
+        const floor=normal.locator('[data-decoration-asset="christmas-v9-snow"]').first()
+        const floorBox=await floor.boundingBox()
+        assert.ok(nav && floorBox && floorBox.width>=nav.width*.97 && Math.abs(floorBox.y+floorBox.height-nav.y-nav.height)<2)
+        assert.equal(await normal.locator('[data-decoration-asset="christmas-v3-bottom"]').count(),0)
+        const glyphs=await normal.locator('[data-mobile-main-nav] :is(a>svg,.mobile-center-icon>svg)').evaluateAll(items=>items.map(el=>getComputedStyle(el).backgroundImage))
+        assert.equal(glyphs.filter(value=>value.includes('christmas-v9-nav-')).length,5,'around the original five nav click targets')
       }
       assert.equal(await normal.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
       assert.equal(personalCalls,0,'public refresh never requests a personal preference')
@@ -380,6 +340,21 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-center.png')})
         await close.click()
       }
+      const dockButton=normal.getByRole('button',{name:'打开活跃症窗口'})
+      await dockButton.click()
+      const dock=normal.locator('.friend-dock-panel')
+      await dock.waitFor()
+      assert.equal(await dock.evaluate(el=>getComputedStyle(el,'::before').pointerEvents),'none')
+      const paintedRim=await dock.evaluate(el=>getComputedStyle(el,'::before').backgroundImage)
+      assert.match(paintedRim,/christmas-v9-panel-top/)
+      assert.match(paintedRim,/christmas-v9-panel-greeting/)
+      const friendTab=dock.getByRole('tab',{name:'好友',exact:true})
+      await friendTab.click()
+      assert.equal(await friendTab.getAttribute('aria-selected'),'true')
+      if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-dock.png')})
+      await normal.keyboard.press('Escape')
+      if(await dock.isVisible())await normal.locator('.friend-dock-header').getByRole('button',{name:/关闭/}).first().click()
+      await dock.waitFor({state:'detached'})
       const protectedPage=await open(clientB,'/community?classic')
       await protectedPage.locator('.qa-forum').getByRole('heading',{name:'私家E院'}).waitFor()
       assert.equal(await protectedPage.locator(artwork).count(),0,'advance opt-out persists')

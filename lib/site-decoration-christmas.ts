@@ -24,7 +24,7 @@ const v2RailSlots = {
   'mobile-bottom-nav':[placement('christmas-v2-garland',185,25,{devices:['MOBILE'],opacity:.88})],
 } satisfies DecorationPack['slots']
 
-const holidayRailSlots = {
+const v7RailSlots = {
   'desktop-logo':[placement('christmas-v6-cap',29,21,{x:0,y:0,devices:['DESKTOP'],layer:'FRONT',opacity:1})],
   'mobile-logo':[placement('christmas-v6-cap',25,18,{x:0,y:0,devices:['MOBILE'],layer:'FRONT',opacity:1})],
   'desktop-topbar':[
@@ -42,17 +42,28 @@ const holidayRailSlots = {
   ],
 } satisfies DecorationPack['slots']
 
+const stockDockAccent = placement('christmas-v2-accent',30,20,{opacity:.82})
+const stockPanelRim = placement('christmas-v9-panel-top',46,25,{opacity:1})
+const holidayRailSlots = {
+  'desktop-logo':v7RailSlots['desktop-logo'],
+  'mobile-logo':v7RailSlots['mobile-logo'],
+  'desktop-topbar':[placement('christmas-v9-garland-desktop',768,46,{devices:['DESKTOP'],category:'LIGHTS',opacity:1})],
+  'mobile-topbar':[placement('christmas-v9-garland-mobile',390,35,{devices:['MOBILE'],category:'LIGHTS',opacity:1})],
+  'mobile-bottom-nav':[placement('christmas-v9-snow',220,18,{devices:['MOBILE'],opacity:1})],
+} satisfies DecorationPack['slots']
+
 /** Upgrade only unmodified stock rails in the existing official pack; no persistence writes. */
 export function resolveOfficialChristmasRailArtwork(pack: DecorationPack): DecorationPack {
   if (pack.id !== 'merry-christmas') return pack
   const slots = { ...pack.slots }
   for (const slot of Object.keys(v2RailSlots) as (keyof typeof v2RailSlots)[]) {
     const current = slots[slot]
-    const legacy = v2RailSlots[slot]
-    if (current && current.length === legacy.length && current.every((item,index)=>samePlacement(item,legacy[index]))) {
+    if (current && [v2RailSlots[slot], v7RailSlots[slot]].some(stock => stock.length===current.length && current.every((item,index)=>samePlacement(item,stock[index])))) {
       slots[slot] = holidayRailSlots[slot]
     }
   }
+  const dock = slots['friend-dock']
+  if (dock?.length===1 && samePlacement(dock[0], stockDockAccent)) slots['friend-dock']=[stockDockAccent,stockPanelRim]
   return { ...pack, slots }
 }
 
@@ -74,7 +85,7 @@ export function christmasDecorationDraft(now=new Date()):DecorationPack {
     slots:{
       ...holidayRailSlots,
       ecenter:[placement('christmas-v2-accent',51,34,{devices:['MOBILE'],opacity:.84})],
-      'friend-dock':[placement('christmas-v2-accent',30,20,{opacity:.82})],
+      'friend-dock':[stockDockAccent,stockPanelRim],
       home:[placement('christmas-v2-hero',250,205,{opacity:.88,category:'OTHER'})],
       effect:[placement('christmas-flake',18,18,{category:'SNOW',animation:'SNOW',opacity:.92})],
     },
