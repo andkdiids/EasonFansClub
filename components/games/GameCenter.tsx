@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ShunMasterLogo } from '@/components/ShunMasterLogo'
 import { entertainmentGameCatalog, gameCategories, type GameCategoryFilter } from '@/lib/game-catalog'
 import { GameBanner } from './GameBanner'
+import { EntertainmentThemeSettings } from './EntertainmentThemeSettings'
 import { GameGrid } from './GameGrid'
 import { EntertainmentLeaderboardCenter } from './EntertainmentLeaderboardCenter'
 import { ForgetLyricsSection } from './ForgetLyrics'
@@ -49,6 +50,7 @@ return (
   <main className="games-page games-center-background games-full-width">
     <div className="games-page-inner">
       <header className="games-heading">
+        <EntertainmentThemeSettings />
         <h1>娱乐天空</h1>
         <p>发现更多有趣的互动游戏</p>
       </header>

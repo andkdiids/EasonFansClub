@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(path, 'utf8')
 
 test('每日处方只保留今日处方领取入口并脱离游戏详情 Hero', () => {
   const page = read('app/games/[slug]/page.tsx')
-  const gamesLayout = read('app/games/layout.tsx')
+  const gamesLayout = read('components/games/EntertainmentThemeFrame.tsx')
   const layout = read('components/games/GameDetailLayout.tsx')
   const detail = read('components/games/DailyPrescriptionDetail.tsx')
 
