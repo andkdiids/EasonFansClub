@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { countableDirectMessageSql } from '@/lib/direct-message-unread-policy'
+import { countActionableDirectMessages } from '@/lib/direct-message-unread-policy'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { publicImageUrl } from '@/lib/images'
 import { publicModerationText } from '@/lib/content-moderation'
@@ -585,46 +585,7 @@ function scheduleNotificationReconciliation(userId: string, source: 'list' | 're
 }
 
 async function getDirectMessageUnreadCount(userId: string) {
-  try {
-    const rows = await prisma.$queryRaw<Array<{ unreadCount: bigint | number }>>`
-      SELECT COUNT(*) AS unreadCount
-      FROM DirectMessage dm
-      INNER JOIN ConversationParticipant cp
-        ON cp.conversationId = dm.conversationId
-       AND cp.userId = ${userId}
-      WHERE dm.senderId <> ${userId}
-        AND dm.isDeleted = false
-        AND cp.isDeleted = false
-        AND ${countableDirectMessageSql}
-        AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt)
-        AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
-    `
-    return Number(rows[0]?.unreadCount || 0)
-  } catch (error) {
-    // ConversationParticipant.clearedAt was added after the original private
-    // message schema. Keep notification counts usable while an older database
-    // is being migrated. Direct messages are secondary to the notification
-    // list, so a compatibility query failure must not take the whole page down.
-    logNotificationError('unread-summary.direct-messages-compat', { userId }, error)
-    try {
-      const rows = await prisma.$queryRaw<Array<{ unreadCount: bigint | number }>>`
-        SELECT COUNT(*) AS unreadCount
-        FROM DirectMessage dm
-        INNER JOIN ConversationParticipant cp
-          ON cp.conversationId = dm.conversationId
-         AND cp.userId = ${userId}
-        WHERE dm.senderId <> ${userId}
-          AND dm.isDeleted = false
-          AND cp.isDeleted = false
-          AND ${countableDirectMessageSql}
-          AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
-      `
-      return Number(rows[0]?.unreadCount || 0)
-    } catch (fallbackError) {
-      logNotificationError('unread-summary.direct-messages-fallback', { userId }, fallbackError)
-      return 0
-    }
-  }
+  return countActionableDirectMessages(prisma, userId)
 }
 
 export function buildUnreadSummary(personal: UnreadPersonalCounts, systemCount: number, directMessages: number, systemFeedback = 0): UnreadSummary {
@@ -753,12 +714,11 @@ async function loadUnreadSummary(userId: string, canReview = false): Promise<Unr
   const personalRows = personalResult.value
   const systemCount = systemResult.value
   const systemFeedback = systemFeedbackResult.value
-  const directMessages = directMessageResult.status === 'fulfilled'
-    ? directMessageResult.value
-    : (() => {
-        logNotificationError('unread-summary.direct-message-query', { userId }, directMessageResult.reason)
-        return 0
-      })()
+  if (directMessageResult.status === 'rejected') {
+    logNotificationError('unread-summary.direct-message-query', { userId }, directMessageResult.reason)
+    throw directMessageResult.reason
+  }
+  const directMessages = directMessageResult.value
 
   const personalRow = personalRows[0]
   const personalCounts = {

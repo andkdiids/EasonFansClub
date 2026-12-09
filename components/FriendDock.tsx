@@ -1,4 +1,5 @@
 'use client'
+import { compareActionableConversationOrder } from '@/lib/friend-conversation-order'
 import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import Link from 'next/link'
@@ -98,6 +99,11 @@ type QuoteReceipt = { messageId: string; quote: DirectQuoteView }
 type QuoteWindow = { beginning: string; ending: string }
 type ChatHistoryAnchor = { pane: HTMLDivElement; rowId?: string; offset: number; previousTop: number; previousHeight: number }
 
+
+function conversationRank(row: ConversationSummary) {
+  return { stableId: row.id, latestMessageAt: row.lastMessageAt ? new Date(row.lastMessageAt) : null,
+    fallbackAt: new Date(0), isPinned: Boolean(row.pinnedAt), unreadCount: row.unreadCount || 0 }
+}
 type FriendGroup = {
   id: string
   name: string
@@ -214,6 +220,9 @@ function FriendDockForViewer({
   const [friendTotal, setFriendTotal] = useState(0)
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [conversationsLoaded, setConversationsLoaded] = useState(false)
+  const [nextConversationOffset, setNextConversationOffset] = useState<number | null>(null)
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false)
+  const [conversationPagingError, setConversationPagingError] = useState('')
   const conversationUnreadCount = useMemo(
     () => conversations.reduce((total, conversation) => total + Math.max(0, conversation.unreadCount || 0), 0),
     [conversations],
@@ -296,6 +305,7 @@ function FriendDockForViewer({
   const growthCache = useRef(buildGrowthDockCache<GrowthOverview>())
   const conversationRowsReady = useRef(false)
   const conversationStamp = useRef(buildDockListStamp())
+  const conversationOrderVersion = useRef<string | null>(null)
   const conversationUnreadEpoch = useRef(0)
   const contactsStamp = useRef({ alphabetical: buildDockListStamp(), groups: buildDockListStamp() })
   const contactRows = useRef<Partial<Record<FriendListViewMode, { rows: FriendDockUser[]; page: number }>>>({})
@@ -583,9 +593,10 @@ function FriendDockForViewer({
     }
   }, [])
 
-  const loadConversations = useCallback(async function validateConversations(silent = false, force = true) {
+  const loadConversations = useCallback(async function validateConversations(silent = false, force = true, offset: number | null = null) {
     const stamp = conversationStamp.current
-    if (!canStartDockValidation(stamp, force)) return false
+    if (offset !== null && stamp.inFlight) return false
+    if (!canStartDockValidation(stamp, force || offset !== null)) return false
     const requestId = ++conversationRequestRef.current
     const unreadEpoch = conversationUnreadEpoch.current
     const valid = () => viewerLiveRef.current && requestId === conversationRequestRef.current
@@ -593,23 +604,41 @@ function FriendDockForViewer({
     let ok = false
     if (!quiet) setLoadingConversations(true)
     if (!quiet) setChatListError('')
+    if (offset !== null) setLoadingMoreConversations(true)
+    setConversationPagingError('')
     try {
-      const response = await fetch('/api/direct-conversations',{credentials:'same-origin',cache:'no-store'})
-      const data=await response.json().catch(()=>({}))
-      if(!valid() || unreadEpoch !== conversationUnreadEpoch.current)return false
+      const listUrl = '/api/direct-conversations'
+      const version = conversationOrderVersion.current
+      let pageOffset = offset
+      const options = { credentials: 'same-origin', cache: 'no-store' } as const
+      const pageUrl = offset === null ? listUrl : `${listUrl}?offset=${offset}${version ? '&orderVersion=' + encodeURIComponent(version) : ''}`
+      let response = await fetch(pageUrl, options)
+      let data = await response.json().catch(() => ({}))
+      if (!valid() || unreadEpoch !== conversationUnreadEpoch.current) return false
+      if (offset !== null && response.status === 409 && data.code === 'INBOX_ORDER_CHANGED') {
+        // Keep the current rows mounted until the refreshed first page arrives.
+        // Do not retry the changed offset against a new ordering.
+        response = await fetch(listUrl, options)
+        data = await response.json().catch(() => ({}))
+        if (!valid() || unreadEpoch !== conversationUnreadEpoch.current) return false
+        pageOffset = null
+      }
       if(!response.ok){
         if(response.status===401)window.dispatchEvent(new Event('activity-dock:auth-expired'))
-        if(!quiet)setChatListError(data.message||'聊天列表加载失败')
+        if(offset !== null)setConversationPagingError(data.message||'更多会话加载失败，请重试')
+        else if(!quiet)setChatListError(data.message||'聊天列表加载失败')
         return false
       }
-      const incoming=Array.isArray(data.conversations)
+      const incoming: ConversationSummary[] = Array.isArray(data.conversations)
         ? data.conversations.filter((item:unknown):item is ConversationSummary=>{
             if (!item || typeof item!=='object') return false
             const candidate=item as Partial<ConversationSummary>
             return typeof candidate.id==='string' && Boolean(candidate.otherUser) && Boolean(candidate.latestMessage)
           })
         : []
-      setConversations(incoming)
+      conversationOrderVersion.current = typeof data.orderVersion === 'string' ? data.orderVersion : null
+      setConversations(current => pageOffset === null ? incoming : [...current, ...incoming.filter(row => !current.some(item => item.id === row.id))])
+      setNextConversationOffset(Number.isSafeInteger(data.nextOffset) && data.nextOffset > (pageOffset ?? 0) ? data.nextOffset : null)
       conversationRowsReady.current = true
       setConversationsLoaded(true)
       setChatListError('')
@@ -617,11 +646,12 @@ function FriendDockForViewer({
       ok=true
       return true
     }catch(error){
-      if(valid() && !quiet)setChatListError(error instanceof Error?error.message:'聊天列表加载失败')
+      if (valid() && offset !== null) setConversationPagingError('更多会话加载失败，请重试')
+      else if(valid() && !quiet)setChatListError(error instanceof Error?error.message:'聊天列表加载失败')
       return false
     }finally{
       const queued=finishDockValidation(stamp,ok)
-      if(valid())setLoadingConversations(false)
+      if(valid()){setLoadingConversations(false);setLoadingMoreConversations(false)}
       const current=activeDock.current
       if(queued&&valid()&&current.open&&!current.chatFriend&&!current.growthView&&current.activeTab==='chat') void validateConversations(true)
     }
@@ -1488,7 +1518,7 @@ function FriendDockForViewer({
       ))
       setConversations((current) => current.map((conversation) => conversation.id === id && conversation.latestMessage?.id === messageId
         ? { ...conversation, unreadCount: 0 }
-        : conversation))
+        : conversation).sort((a, b) => compareActionableConversationOrder(conversationRank(a), conversationRank(b))))
     }
     notifyClients('unread')
   }, [notifyClients])
@@ -2640,6 +2670,13 @@ function FriendDockForViewer({
                         onCloseActions={() => setActiveConversationMenuId(null)}
                       />
                     )) : null}
+                    {nextConversationOffset !== null ? <div className="flex flex-col items-center gap-2 py-3">
+                      {conversationPagingError ? <p role="alert" className="text-xs">{conversationPagingError}</p> : null}
+                      <button type="button" className="rounded-lg border px-3 py-1 text-sm" disabled={loadingMoreConversations}
+                        onClick={() => void loadConversations(true, false, nextConversationOffset)}>
+                        {loadingMoreConversations ? '正在加载更多…' : '加载更多会话'}
+                      </button>
+                    </div> : null}
                     <div className="friend-dock-list-end" aria-hidden="true" />
                   </div>
                 </div>
