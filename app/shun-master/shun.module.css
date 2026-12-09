@@ -734,3 +734,110 @@
 @media (prefers-reduced-motion: reduce) {
   .pageV5 .modal[open], .pageV5 .itemBox[open] { animation:none; }
 }
+
+/* V4 is scoped to the official live Christmas pack, not the underlying site scheme. */
+.pageV5.pageV3[data-shun-christmas-v4] {
+  --xmas-stage-surface:#102a1c;
+  --xmas-stage-edge:#254c2a;
+  color:var(--xmas-cream);
+  background:radial-gradient(ellipse at 50% 14%,#153323 0,transparent 64%),#0b2117;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .heading { color:var(--xmas-cream); }
+.pageV5.pageV3[data-shun-christmas-v4] .headingText p { color:var(--xmas-muted); }
+.pageV5.pageV3[data-shun-christmas-v4] .itemToggle {
+  border:1px solid #c9a35f; border-radius:12px; color:var(--xmas-cream);
+  background:linear-gradient(150deg,#63512c,#493819);
+  box-shadow:inset 0 1px 0 #f2d28a35;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .itemToggle svg { color:#edba6a; }
+.pageV5.pageV3[data-shun-christmas-v4] .itemDot { border-color:#f1c16d; }
+
+.pageV5.pageV3[data-shun-christmas-v4] :is(.gamePanel,.recordsPanel) {
+  color:var(--xmas-cream); color-scheme:dark;
+  border:1px solid var(--xmas-gold); border-radius:17px;
+  background:radial-gradient(ellipse at 48% 18%,#19372499,transparent 72%),var(--xmas-stage-surface);
+  box-shadow:0 14px 35px #06150c44;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gamePanel { position:relative; gap:clamp(10px,2.8vw,19px); }
+.pageV5.pageV3[data-shun-christmas-v4] .gameArt {
+  position:relative; isolation:isolate; overflow:visible; margin-block-start:clamp(5px,1.6vw,14px);
+  background:radial-gradient(ellipse at 51% 53%,#29523064,transparent 68%);
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameArt :global(.shun-art) {
+  position:relative; z-index:1; width:clamp(170px,69%,390px); color:#d5a864; --shun-surface:#ead7af;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameArt :global(.shun-art) > path { stroke:#956b41; }
+.pageV5.pageV3[data-shun-christmas-v4] .gameArt :global(.shun-hands) { opacity:.86; }
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls { color:var(--xmas-cream); gap:clamp(10px,3vw,16px); }
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls :is(.stats,.balanceSummary) dt,
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger dt { color:var(--xmas-muted); }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.stats,.dailyLedger) dd { color:var(--xmas-cream); }
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary dd { color:var(--xmas-cream); }
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary .coin { stroke:#eab76a; }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.stats,.dailyLedger dl)>div+div { border-inline-start:1px solid #c9a35f50; }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.skipItems,.skipLabel) { color:var(--xmas-cream); }
+.pageV5.pageV3[data-shun-christmas-v4] .skipBox { border-color:#c9a35f; background:#f1e4c7; }
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta] {
+  position:relative; isolation:isolate; min-height:48px; overflow:visible;
+  border:1.5px solid #d7ad64; border-radius:28px;
+  background:radial-gradient(ellipse at 48% 18%,#305332,transparent 84%),#193c24;
+  color:#f3e7c9; font-weight:850; box-shadow:0 5px 9px #071a0d77,inset 0 -1px 0 #efc37a66;
+  padding-inline:clamp(32px,10%,60px);
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]:enabled:hover { filter:brightness(1.1); }
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]:enabled:active { transform:translateY(1px); }
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]:disabled {
+  background:#203d28; color:#e4d8b7; opacity:.8;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger { border-color:#c9a35f58; }
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger h2 { display:flex; justify-content:center; align-items:center; gap:12px; }
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger h2::before,
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger h2::after {
+  content:''; width:clamp(20px,13%,57px); height:1px;
+  background:linear-gradient(90deg,transparent,#d7ab61);
+}
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger h2::after { transform:scaleX(-1); }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.gamePanel,.recordsPanel) :where(summary,details>h2) { color:var(--xmas-cream); }
+:global(:root[data-theme='day']) .pageV5.pageV3[data-shun-christmas-v4] { background-color:#132d1e; --xmas-stage-surface:#193422; }
+
+/* Scenery is a stationary sibling of the existing animated SVG. */
+.christmasScenery { position:absolute; inset:0; z-index:2; pointer-events:none;
+  background-image:url('/decorations/christmas/v4/shun-slope.svg'),url('/decorations/christmas/v4/shun-pine-left.svg'),url('/decorations/christmas/v4/shun-pine-right.svg'),url('/decorations/christmas/v4/shun-flake.svg'),url('/decorations/christmas/v4/shun-flake.svg');
+  background-repeat:no-repeat; background-position:center calc(100% + 1px),left 7% bottom 6%,right 7% bottom 6%,left 13% top 22%,right 12% top 17%;
+  background-size:100% clamp(21px,7.8vw,44px),clamp(58px,23%,125px) auto,clamp(58px,23%,125px) auto,clamp(11px,4%,19px) auto,clamp(11px,4%,19px) auto;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gamePanel {
+  background-image:url('/decorations/christmas/v4/shun-paper.svg'),radial-gradient(ellipse at 48% 18%,#23452eaa,transparent 72%);
+  background-size:cover,100% 100%;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta] {
+  background-image:url('/decorations/christmas/v4/shun-paper.svg'),radial-gradient(ellipse at 48% 18%,#305332,transparent 84%);
+  background-size:100% auto,100% 100%;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]::before,
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]::after {
+  position:absolute; content:''; inset-block:-6px 0; width:clamp(43px,16%,89px); pointer-events:none;
+  background-repeat:no-repeat; background-size:100% auto,clamp(13px,4vw,22px) auto;
+  background-position:top,center 65%;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]::before {
+  left:1px; background-image:url('/decorations/christmas/v4/shun-button-snow-left.svg'),url('/decorations/christmas/v4/shun-flake.svg');
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]::after {
+  right:1px; background-image:url('/decorations/christmas/v4/shun-button-snow-right.svg'),url('/decorations/christmas/v4/shun-flake.svg');
+}
+
+/* Match the naturally bolder label/number proportions of the approved mobile reference. */
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary dt { font-size:clamp(14px,4.15vw,18px); font-weight:750; }
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary dd { font-size:clamp(23px,7vw,35px); }
+.pageV5.pageV3[data-shun-christmas-v4] .balanceSummary .longBalance { font-size:clamp(17px,5.1vw,27px); }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.stats,.dailyLedger dl) dt { font-size:clamp(11px,3.25vw,14px); }
+.pageV5.pageV3[data-shun-christmas-v4] :is(.stats,.dailyLedger dl) dd { font-size:clamp(17px,4.7vw,24px); }
+.pageV5.pageV3[data-shun-christmas-v4] .dailyLedger h2 { font-size:clamp(15px,4.5vw,19px); font-weight:850; }
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta] {
+  min-height:51px; border-width:2px; font-size:clamp(17px,4.75vw,24px); font-weight:850;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]:focus-visible { outline:2px solid #ffe2a1; outline-offset:3px; }
+.pageV5.pageV3[data-shun-christmas-v4] .recordsPanel .tabs button[aria-pressed='true'] {
+  background:#2b4b30 !important; color:var(--xmas-cream) !important; border-color:#c9a35f;
+}

@@ -1,0 +1,73 @@
+/* Seasonal design tokens. Never set on default site themes. */
+.app-topbar:has([data-decoration-asset='christmas-v4-wood']),
+.app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']),
+[data-shun-christmas-v4] {
+  --xmas-night: #0b2117;
+  --xmas-forest: #142d20;
+  --xmas-panel: #102a1c;
+  --xmas-button: #193c24;
+  --xmas-cream: #f3e7c9;
+  --xmas-muted: #d6ccb3;
+  --xmas-gold: #c9a35f;
+  --xmas-snow: #f4efe3;
+  --xmas-wood: #3d281b;
+}
+
+[data-decoration-slot$='-topbar'] :is([data-decoration-asset='christmas-v4-wood'],[data-decoration-asset='christmas-v4-top-snow'],[data-decoration-asset='christmas-v4-pine'],[data-decoration-asset='christmas-v4-bow']) { inset:0; width:100%; height:100%; transform:none; }
+[data-decoration-asset='christmas-v4-wood'] img { object-fit:fill; }
+[data-decoration-asset='christmas-v4-top-snow'] { z-index:1; }
+[data-decoration-asset='christmas-v4-top-snow'] img { width:100%; height:clamp(7px,1.2vw,12px); object-fit:fill; }
+[data-decoration-asset='christmas-v4-pine'] { z-index:2; }
+[data-decoration-asset='christmas-v4-pine'] .sd-v4-pine-mobile { position:absolute; inset-block:0; left:var(--sd-brand-end,30%); right:var(--sd-actions-gap,14%); display:flex; align-items:center; }
+[data-decoration-asset='christmas-v4-pine'] .sd-v4-pine-mobile img { width:100%; height:92%; object-fit:contain; object-position:center; }
+[data-decoration-asset='christmas-v4-pine'] [data-decoration-pine-section] { inset-block:1px 3px; }
+[data-decoration-asset='christmas-v4-pine'] [data-decoration-pine-section] img { object-fit:contain; object-position:50% 35%; }
+[data-decoration-asset='christmas-v4-bow'] { z-index:3; }
+[data-decoration-asset='christmas-v4-bow'] img { position:absolute; top:50%; left:var(--sd-pine-center,52%); width:clamp(52px,19vw,80px); height:calc(100% - 4px); object-fit:contain; object-position:center; transform:translate(-50%,-50%); }
+[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v4-bow'] img { left:var(--sd-desktop-bow,20%); width:70px; }
+.app-topbar:has([data-decoration-asset='christmas-v4-wood']) { background-color:var(--xmas-wood); border-color:#9d7545; }
+.app-topbar:has([data-decoration-asset='christmas-v4-wood']) :is(.app-topbar-brand,.app-topbar-actions,.app-topbar-search) { position:relative; z-index:4; }
+.app-topbar:has([data-decoration-asset='christmas-v4-wood']) .app-topbar-search { color:var(--xmas-cream); background-color:#30251d; border-color:#a17c4e; }
+.app-topbar:has([data-decoration-asset='christmas-v4-wood']) :is(.app-topbar-search input,.app-topbar-search input::placeholder,.app-topbar-theme-toggle button,.app-topbar-brand strong,.app-topbar-brand small) { color:var(--xmas-cream); }
+.app-shell:has(.app-topbar [data-decoration-asset='christmas-v4-wood']) [data-decoration-slot='desktop-logo'] [data-decoration-asset='christmas-v6-cap'] { inset-block-start:2px; width:34px; height:24px; }
+.app-topbar:has([data-decoration-asset='christmas-v4-wood']) [data-decoration-slot='mobile-logo'] [data-decoration-asset='christmas-v6-cap'] { width:31px; height:22px; }
+
+@media(max-width:767px) {
+  :root:has(.app-mobile-nav [data-decoration-asset='christmas-v4-dock']) { --mobile-bottom-nav-height:75px; }
+  /* The dock art owns the visible rim; reserve the classic border's pixel for stable layout. */
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) { background:var(--xmas-forest); border-color:transparent; border-radius:18px 18px 0 0; box-shadow:none; isolation:isolate; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) [data-decoration-slot='mobile-bottom-nav'] { height:100%; inset:0; z-index:-1; }
+  [data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v4-dock'] { inset:0; width:100%; height:100%; transform:none; }
+  [data-decoration-asset='christmas-v4-dock'] img { object-fit:fill; }
+  [data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v4-bottom-snow'] { inset:auto 0 0; width:100%; height:clamp(15px,5.5vw,24px); transform:none; }
+  [data-decoration-asset='christmas-v4-bottom-snow'] img { object-fit:fill; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) > :is(a,button) { color:var(--xmas-cream); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a[aria-current='page'] { color:#fff7db; font-weight:800; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a[aria-current='page']::after { content:''; position:absolute; bottom:-2px; left:50%; width:12px; height:1px; border-radius:3px; background:var(--xmas-gold); transform:translateX(-50%); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) .mobile-center-icon { display:grid; width:50px; height:50px; border:1.5px solid var(--xmas-gold); background:#153720; color:var(--xmas-cream); box-shadow:0 0 9px #dea44e3d, inset 0 0 0 1px #f2c48035; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) .mobile-center-icon::before { content:''; position:absolute; inset:-3px auto auto 8px; width:27px; height:8px; background:center/contain no-repeat url('/decorations/christmas/v4/snow-top.svg'); pointer-events:none; transform:rotate(-8deg); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a svg,
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) .mobile-center-icon svg { width:28px; height:28px; color:transparent; background-size:contain; background-position:center; background-repeat:no-repeat; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a svg *,.app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) .mobile-center-icon svg * { opacity:0; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a[href='/community'] svg { background-image:url('/decorations/christmas/v4/icon-home.svg'); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a[href='/forum'] svg { background-image:url('/decorations/christmas/v4/icon-plaza.svg'); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a[href='/music'] svg { background-image:url('/decorations/christmas/v4/icon-music.svg'); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a[href='/profile'] svg { background-image:url('/decorations/christmas/v4/icon-me.svg'); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) .mobile-center-icon svg { width:34px; height:34px; background-image:url('/decorations/christmas/v4/icon-center.svg'); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a b { background:#a9362b; color:#fff7db; }
+}
+
+[data-decoration-asset='christmas-v4-pine'] [data-decoration-glints] { background-size:contain; background-position:50% 35%; background-repeat:no-repeat; }
+[data-decoration-asset='christmas-v4-pine'] .sd-v4-pine-mobile [data-decoration-glints] { inset:4% 0; background-position:center; }
+
+@media(max-width:767px) {
+  :root:has(.app-mobile-nav [data-decoration-asset='christmas-v4-dock']) { --mobile-bottom-nav-height:83px; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) > :is(a,button) { font-size:clamp(10px,2.7vw,11px); }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) >a svg { width:30px; height:30px; }
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) .mobile-center-icon { border-width:2px; }
+  [data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v4-bottom-snow'] { height:clamp(19px,6.35vw,27px); }
+}
+
+.app-page-content:has([data-shun-christmas-v4]) {
+  background:radial-gradient(ellipse at 50% 28%,#153525,#091e14 74%);
+}

@@ -178,7 +178,7 @@ createRoot(document.getElementById("root")).render(<DecorationProvider initial={
 
 test('actual chrome and admin: activate once for a logged-out tab and a different open client, scope controls and artwork',{skip:process.env.HOLIDAY_QA!=='1',timeout:180_000},async()=>{
   const bundle=await buildFixtureBundle(shellSource,new Map([[resolve('tests/fixtures/next-navigation-stub.ts'),nav]]))
-  const stylesheet=(await productionCss())+'\n'+await readFile('app/site-decoration.css','utf8')
+  const stylesheet=(await productionCss())+'\n'+await readFile('app/site-decoration.css','utf8')+'\n'+await readFile('app/christmas-v4.css','utf8')
   const forumCSS='.qa-forum{width:min(1080px,100%);padding:14px;margin:auto}.qa-forum-title{display:flex;gap:8px;align-items:center}.qa-forum-title h1{margin:0 auto 0 0;font-weight:800;font-size:23px}.qa-forum-title button{padding:6px 9px;border:1px solid var(--border);background:var(--surface);border-radius:7px}.qa-forum-search{display:flex;margin:12px 0}.qa-forum-search input{width:100%;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:20px}.qa-forum-tabs{display:flex;gap:14px;padding:8px 0 13px;min-width:0;white-space:nowrap;overflow:hidden;color:var(--foreground-muted)}.qa-forum-tabs strong{color:var(--primary)}.qa-forum-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;gap:10px}.qa-forum-grid article{overflow:hidden;border:1px solid var(--border);background:var(--surface);border-radius:8px}.qa-cover{min-height:135px;aspect-ratio:4/3;position:relative;display:grid;place-content:center;text-align:center;overflow:hidden}.qa-cover-text{aspect-ratio:3/4;background:#282532;color:#fff2da;gap:16px;padding:12px}.qa-cover-text small{font-size:8px}.qa-cover-text strong{font-size:19px}.qa-cover-record{background:#eee3cf}.qa-cover-record i{border-radius:50%;width:90px;height:90px;background:radial-gradient(circle,#cb5a54 0 17%,#201b23 19% 100%);box-shadow:0 0 0 5px #524b50}.qa-cover-photo{background:linear-gradient(158deg,#d4bbb2 8%,#d0a37a 40%,#5f8f94 41%,#386777 80%)}.qa-cover-photo i{position:absolute;inset:auto 0 20%;height:20%;background:linear-gradient(160deg,transparent 0 25%,#749398 26% 54%,transparent 55% 100%)}.qa-forum-copy{padding:9px}.qa-forum-copy small{color:var(--primary);font-size:10px}.qa-forum-copy h2{font-size:14px;font-weight:750;margin:4px 0 9px}.qa-forum-copy span{font-size:10px;color:var(--foreground-muted)}@media(max-width:767px){.qa-forum-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}'
   const artDir=process.env.ECFC_QA_EVIDENCE
   const pack={...christmasDecorationDraft(new Date(Date.now()-60_000)),endsAt:new Date(Date.now()+3_600_000).toISOString(),status:'PUBLISHED' as const,revision:2}
@@ -231,7 +231,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const admin=await open(browserA,'/admin/decoration')
       const guest=await open(browserA,'/community?guest')
       const normal=await open(clientB,'/forum?legacy')
-      const wrapId=width<600?'christmas-v10-garland-mobile':'christmas-v10-garland-desktop'
+      const wrapId='christmas-v4-pine'
       const artwork='[data-decoration-asset="'+wrapId+'"] img'
       const guestArtwork='[data-decoration-asset="christmas-v2-hero"] img'
       const railSlot=width<600?'mobile-topbar':'desktop-topbar'
@@ -282,20 +282,14 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(railBox.width>=topbarBox.width*.97 && railBox.height>=30,'seasonal placement spans the actual header')
       await visibleRail.evaluate((img:HTMLImageElement)=>img.decode())
       assert.equal(await normal.locator('[data-decoration-plane]').count(),0,'no old wrap loops')
-      const walnut=normal.locator('[data-decoration-slot$="-topbar"] [data-decoration-asset="christmas-v10-walnut"] img').filter({visible:true})
+      const walnut=normal.locator('[data-decoration-slot$="-topbar"] [data-decoration-asset="christmas-v4-wood"] img').filter({visible:true})
       const timberBox=await walnut.boundingBox()
       assert.ok(timberBox&&timberBox.width===topbarBox.width&&timberBox.height===topbarBox.height,'full-width timber reaches all edges')
-      const artExtents=await visibleRail.evaluate(async(img:HTMLImageElement)=>{
-        await img.decode()
-        const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight
-        const x=c.getContext('2d')!;x.drawImage(img,0,0);const data=x.getImageData(0,0,c.width,c.height).data
-        let left=c.width,right=-1,top=c.height,bottom=-1
-        for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(data[(y*c.width+x)*4+3]>7){
-          left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y)
-        }
-        return {left,right,top,bottom,width:c.width,height:c.height}
-      })
-      assert.ok(artExtents.left>=2&&artExtents.top>=2&&artExtents.right<=artExtents.width-3&&artExtents.bottom<=artExtents.height-3&&artExtents.right-artExtents.left>=artExtents.width*.9,'leaf silhouettes finish within all four art edges: '+JSON.stringify(artExtents))
+      const alpha=await sharp('public/decorations/christmas/v4/pine.svg').ensureAlpha().raw().toBuffer({resolveWithObject:true})
+      const {width:artWidth,height:artHeight,channels}=alpha.info
+      let left=artWidth,right=-1,top=artHeight,bottom=-1
+      for(let y=0;y<artHeight;y++)for(let x=0;x<artWidth;x++)if(alpha.data[(y*artWidth+x)*channels+3]>7){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y)}
+      assert.ok(left>=2&&top>=2&&right<=artWidth-3&&bottom<=artHeight-3&&right-left>=artWidth*.9,'asset silhouettes finish within all four edges')
       const shot=(page:typeof normal)=>page.locator('[data-decoration-snow="live"]').evaluate((el:HTMLCanvasElement)=>{
         const c=el.getContext('2d')!,data=c.getImageData(0,0,el.width,el.height).data
         let n=0,h=0
@@ -318,7 +312,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       await flakes.waitFor()
       if(width>=600){
         const clearSearch=async(page:typeof normal)=>{
-          const selector='[data-decoration-asset="christmas-v10-garland-desktop"]'
+          const selector='[data-decoration-slot="desktop-topbar"] [data-decoration-asset="christmas-v4-pine"]'
           const foliage=page.locator(selector)
           const search=page.locator('.app-topbar-search')
           const b=await search.boundingBox()
@@ -327,6 +321,8 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
           const sections=await foliage.locator('[data-decoration-pine-section]').evaluateAll(els=>els.map(el=>({left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right,clip:getComputedStyle(el).clipPath})))
           assert.ok(sections[0].right<=b.x-6&&sections[1].left>=b.x+b.width+6&&sections.every(el=>el.clip==='none'))
           const options={clip:{x:Math.ceil(b.x)+2,y:Math.ceil(b.y)+2,width:Math.floor(b.width)-4,height:Math.floor(b.height)-4},animations:'disabled' as const,style:'.app-topbar .app-topbar-search{background:transparent!important}[data-decoration-snow]{visibility:hidden}'}
+          const bow=await page.locator('[data-decoration-slot="desktop-topbar"] [data-decoration-asset="christmas-v4-bow"] img').boundingBox()
+          assert.ok(bow&&(bow.x+bow.width<=b.x||bow.x>=b.x+b.width),'central bow must not overlap the desktop search')
           const before=await page.screenshot(options)
           await foliage.evaluate((el:HTMLElement)=>el.style.visibility='hidden')
           const after=await page.screenshot(options)
@@ -366,12 +362,12 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         }))
         assert.ok(hitTargets.length>=2 && hitTargets.every(Boolean),'brand and all visible actions remain primary hit targets with the garland')
         const nav=await normal.locator('[data-mobile-main-nav]').boundingBox()
-        const floor=normal.locator('[data-decoration-asset="christmas-v9-snow"]').first()
+        const floor=normal.locator('[data-decoration-asset="christmas-v4-bottom-snow"]').first()
         const floorBox=await floor.boundingBox()
         assert.ok(nav && floorBox && floorBox.width>=nav.width*.97 && Math.abs(floorBox.y+floorBox.height-nav.y-nav.height)<2)
         assert.equal(await normal.locator('[data-decoration-asset="christmas-v3-bottom"]').count(),0)
         const glyphs=await normal.locator('[data-mobile-main-nav] :is(a>svg,.mobile-center-icon>svg)').evaluateAll(items=>items.map(el=>getComputedStyle(el).backgroundImage))
-        assert.equal(glyphs.filter(value=>value.includes('christmas-v9-nav-')).length,5,'around the original five nav click targets')
+        assert.equal(glyphs.filter(value=>value.includes('/v4/icon-')).length,5,'around the original five nav click targets')
       }
       assert.equal(await normal.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
       assert.equal(personalCalls,0,'public refresh never requests a personal preference')

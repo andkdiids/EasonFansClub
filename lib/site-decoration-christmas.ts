@@ -58,14 +58,21 @@ const holidayRailSlots = {
   'mobile-topbar':[placement('christmas-v10-walnut',430,56,{devices:['MOBILE'],layer:'BACK',opacity:1}),placement('christmas-v10-garland-mobile',390,35,{devices:['MOBILE'],category:'LIGHTS',opacity:1})],
 } satisfies DecorationPack['slots']
 
+const reconstructionV4Slots = {
+  ...holidayRailSlots,
+  'desktop-topbar':[placement('christmas-v4-wood',768,58,{devices:['DESKTOP'],layer:'BACK',opacity:1}),placement('christmas-v4-top-snow',768,12,{devices:['DESKTOP'],layer:'EDGE',opacity:1}),placement('christmas-v4-pine',420,42,{devices:['DESKTOP'],layer:'FRONT',category:'LIGHTS',opacity:1}),placement('christmas-v4-bow',74,46,{devices:['DESKTOP'],layer:'FRONT',opacity:1})],
+  'mobile-topbar':[placement('christmas-v4-wood',768,58,{devices:['MOBILE'],layer:'BACK',opacity:1}),placement('christmas-v4-top-snow',768,12,{devices:['MOBILE'],layer:'EDGE',opacity:1}),placement('christmas-v4-pine',420,42,{devices:['MOBILE'],layer:'FRONT',category:'LIGHTS',opacity:1}),placement('christmas-v4-bow',74,46,{devices:['MOBILE'],layer:'FRONT',opacity:1})],
+  'mobile-bottom-nav':[placement('christmas-v4-dock',220,70,{devices:['MOBILE'],layer:'BACK',opacity:1}),placement('christmas-v4-bottom-snow',220,14,{devices:['MOBILE'],opacity:1})],
+} satisfies DecorationPack['slots']
+
 /** Upgrade only unmodified stock rails in the existing official pack; no persistence writes. */
 export function resolveOfficialChristmasRailArtwork(pack: DecorationPack): DecorationPack {
   if (pack.id !== 'merry-christmas') return pack
   const slots = { ...pack.slots }
   for (const slot of Object.keys(v2RailSlots) as (keyof typeof v2RailSlots)[]) {
     const current = slots[slot]
-    if (current && [v2RailSlots[slot], v7RailSlots[slot], v9RailSlots[slot]].some(stock => stock.length===current.length && current.every((item,index)=>samePlacement(item,stock[index])))) {
-      slots[slot] = holidayRailSlots[slot]
+    if (current && [v2RailSlots[slot], v7RailSlots[slot], v9RailSlots[slot], holidayRailSlots[slot]].some(stock => stock.length===current.length && current.every((item,index)=>samePlacement(item,stock[index])))) {
+      slots[slot] = reconstructionV4Slots[slot]
     }
   }
   const dock = slots['friend-dock']
@@ -89,7 +96,7 @@ export function christmasDecorationDraft(now=new Date()):DecorationPack {
     id:'merry-christmas',revision:0,name:'圣诞快乐',description:'一枝松绿，一盏暖灯。圣诞快乐，Merry Christmas。',
     coverAssetId:'christmas-cover',status:'DRAFT',startsAt:start.toISOString(),endsAt:end.toISOString(),eligibility:{type:'PUBLIC'},endBehavior:'CLASSIC',
     slots:{
-      ...holidayRailSlots,
+      ...reconstructionV4Slots,
       ecenter:[placement('christmas-v2-accent',51,34,{devices:['MOBILE'],opacity:.84})],
       'friend-dock':[stockDockAccent,stockPanelRim],
       home:[placement('christmas-v2-hero',250,205,{opacity:.88,category:'OTHER'})],

@@ -1,6 +1,7 @@
 'use client'
 
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { useDecoration } from '@/components/decorations/DecorationProvider'
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -91,6 +92,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   /** V5:一-shot flag from a capture notice that carries a counter note. */
   autoCaptureLetterId?: string
 }) {
+  const christmasV4 = useDecoration()?.snapshot.activePack?.id === 'merry-christmas'
   const [status, setStatus] = useState<Status>()
   const [box, setBox] = useState<ShunBoxData>()
   const [boxOpen, setBoxOpen] = useState(initialItemsOpen)
@@ -1149,7 +1151,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           </>}
         </div>}
   </>
-  return <main id="shun-master-v5" className={styles.page + ' ' + styles.pageV5 + ' ' + styles.pageV3} data-shun-visible={pageVisible}>
+  return <main id="shun-master-v5" data-shun-christmas-v4={christmasV4 || undefined} className={styles.page + ' ' + styles.pageV5 + ' ' + styles.pageV3} data-shun-visible={pageVisible}>
     {/* 标题区从首屏就固定左对齐，右侧动作位始终存在，加载中只显示固定宽度占位，
         避免库存回来后标题从居中跳到左侧。 */}
     <header className={styles.heading}>
@@ -1178,7 +1180,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     {notice && <p className={styles.notice} role="status">{notice}</p>}
     <div className={styles.columns}>
       <section className={styles.panel + ' ' + styles.gamePanel} data-matching={busy === 'animation' || busy === 'attempt'} aria-label="顺一手">
-        <div className={styles.gameArt}><ShunMasterArt /></div>
+        <div className={styles.gameArt}><ShunMasterArt christmas={christmasV4} />{christmasV4 && <div className={styles.christmasScenery} data-shun-christmas-scenery aria-hidden="true" />}</div>
         <div className={styles.gameControls}>
         {guest && <Link href="/login?callbackUrl=%2Fshun-master">登录参与顺大师</Link>}
         {!guest && !status && <button onClick={() => void loadStatus()}>刷新状态</button>}
@@ -1214,7 +1216,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
               <span className={styles.skipBox} aria-hidden="true" />
               <span className={styles.skipLabel}>不使用道具</span>
             </label>
-            <button className={styles.primary} disabled={!!busy || !status.remaining || !openNow} onClick={() => void startTake()}>
+            <button className={styles.primary} data-shun-christmas-cta={christmasV4 || undefined} disabled={!!busy || !status.remaining || !openNow} onClick={() => void startTake()}>
               {(busy === 'animation' || busy === 'attempt') ? <span role="status" className={styles.searchMotion}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></svg>看看哪个 EF 这么幸运…</span>
                 : !openNow ? '休息中 💤' : status.remaining ? '顺一手' : '今日收工，明天继续！'}
             </button>
