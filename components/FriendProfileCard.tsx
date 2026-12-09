@@ -27,6 +27,7 @@ export function FriendProfileCard({
   error,
   onRetry,
   onRelationshipChange,
+  fromActivityDock = false,
 }: Readonly<{
   friend: FriendDockUser
   onClose: () => void
@@ -38,6 +39,7 @@ export function FriendProfileCard({
   error?: string | null
   onRetry?: () => void
   onRelationshipChange?: (status: RelationshipStatus) => void
+  fromActivityDock?: boolean
 }>) {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const onCloseRef = useRef(onClose)
@@ -128,6 +130,7 @@ export function FriendProfileCard({
   const content = (
     <div
       className="friend-profile-card-layer"
+      data-dock-scroll-overlay={fromActivityDock || undefined}
       role="presentation"
       onPointerDown={(event) => {
         event.stopPropagation()

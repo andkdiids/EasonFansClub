@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium,webkit } from 'playwright'
+import { chromium,webkit,type Locator,type Page } from 'playwright'
 import { buildFixtureBundle,productionCss,serveShell } from './fixtures/post-detail-harness'
 
 const entry=`
@@ -26,22 +26,70 @@ const overview=(owner:string)=>({
   passive:{items:[]},week:{completedDays:2,totalDays:7,milestones:[]},newLife:{total:20,completedCount:1,items:Array.from({length:20},(_,i)=>({code:'life-'+i,title:'新生活目标 '+i,description:'...',reward:7,progress:1,cap:2}))},rewardRules:[],
 })
 const delay=(ms:number)=>new Promise<void>((done)=>setTimeout(done,ms))
+const scrollValue=(pane:Locator)=>pane.evaluate(el=>el.scrollTop)
+
+async function checkHiddenRail(pane: Locator) {
+  const style = await pane.evaluate((el) => {
+    const css = getComputedStyle(el)
+    const rail = getComputedStyle(el, '::-webkit-scrollbar')
+    const gap = el.offsetWidth - el.clientWidth - parseFloat(css.borderInlineStartWidth) - parseFloat(css.borderInlineEndWidth)
+    return { overflows: el.scrollHeight > el.clientHeight, xOverflows: el.scrollWidth > el.clientWidth, scrollY: css.overflowY,
+      width: css.getPropertyValue('scrollbar-width'), hidden: rail.display === 'none' || rail.width === '0px', gap }
+  })
+  assert.ok(style.overflows)
+  assert.equal(style.xOverflows, false)
+  assert.equal(style.scrollY, 'auto')
+  assert.ok(style.width === 'none' || style.hidden)
+  assert.ok(style.gap <= 1, JSON.stringify(style))
+}
+
+async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
+  await checkHiddenRail(pane)
+  await pane.evaluate(el=>{el.scrollTop=0})
+  await pane.focus()
+  assert.equal(await pane.evaluate(el=>document.activeElement===el), true)
+  await page.keyboard.press('PageDown')
+  for(let i=0;i<24&&(await scrollValue(pane))<10;i++) await delay(40)
+  assert.ok((await scrollValue(pane))>=10,'native keyboard scroll')
+  // Wait for PageDown's native smooth animation before independently testing pointer input.
+  await delay(300)
+  await pane.evaluate(el=>{el.scrollTop=0})
+  if(touch) {
+    const cdp = await page.context().newCDPSession(page)
+    const box = await pane.boundingBox()
+    assert.ok(box)
+    const x = Math.round(box.x+box.width*0.55), y = Math.round(box.y+Math.min(box.height-12,220))
+    for(let i=0;i<9;i++) {
+      await cdp.send('Input.dispatchTouchEvent',{type:i===0?'touchStart':'touchMove',touchPoints:[{id:1,x,y:y-i*15}]})
+      await delay(15)
+    }
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await cdp.detach()
+  } else {
+    await pane.hover()
+    await page.mouse.wheel(0,210)
+  }
+  for(let i=0;i<24&&(await scrollValue(pane))<10;i++) await delay(40)
+  assert.ok((await scrollValue(pane))>=10,touch?'emulated touch scroll':'native wheel scroll')
+}
+
 test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mounted owners', {skip:process.env.ACTIVITY_DOCK_WARM_QA!=='1',timeout:150_000},async()=>{
   const bundle=await buildFixtureBundle(entry)
   const css=await productionCss()
   const evidence=process.env.ECFC_QA_EVIDENCE
-  for(const [engine,width] of [[chromium,1280],[webkit,390]] as const){
+  for(const [engine,width,touch,theme] of [[chromium,1280,false,'day'],[webkit,390,false,'midnight'],[chromium,390,true,'day']] as const){
     const browser=await engine.launch()
     try{
-      const context=await browser.newContext({viewport:{width,height:820},...(evidence?{recordVideo:{dir:evidence}}:{})})
+      const context=await browser.newContext({viewport:{width,height:820},hasTouch:touch,isMobile:touch,...(evidence?{recordVideo:{dir:evidence}}:{})})
       await serveShell(context,css)
       const page=await context.newPage()
       page.setDefaultTimeout(10_000)
       const errors:string[]=[]
       page.on('pageerror',(error)=>errors.push(error.message))
       const counters={ growth:0, refresh:0, contacts:0, searches:0, conversations:0, messages:0 }
-      let freeze=false, incoming=false,failColdGrowth=false,startDelay=90
+      let freeze=false, incoming=false,failColdGrowth=false,startDelay=90,chatOlder=0,groupOlder=0
       await page.goto('http://post-qa.test/')
+      await page.evaluate(theme=>document.documentElement.setAttribute('data-theme',theme),theme)
       await page.exposeFunction('__api',async(url:string,method:string,owner:string)=>{
         const next=new URL(url,'http://post-qa.test/')
         const path=next.pathname
@@ -58,12 +106,23 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
         }
         if(path.startsWith('/api/direct-conversations/')&&path.endsWith('/messages')){
           counters.messages++
-          return {data:{messages:[],relation:{relation:'MUTUAL',isBlocked:false,canSendNormalMessage:true},beforeCursor:'',cursor:'',hasOlder:false}}
+          const older=next.searchParams.has('before')
+          if(older) chatOlder++
+          return {data:{messages:Array.from({length:older?12:28},(_,i)=>({
+            id:(older?'old-':'visible-')+i,clientMessageId:null,readAt:null,type:'TEXT',senderId:owner+'-friend-13',
+            content:(older?'早期聊天 ':'当前聊天 ')+i,createdAt:new Date(Date.parse(date)+(older?i-50:i)*120000).toISOString(),
+          })),relation:{relation:'MUTUAL',isBlocked:false,canSendNormalMessage:true},beforeCursor:older?'older':'fixture-before',cursor:'fixture-end',hasOlder:!older}}
+
         }
         if(path==='/api/friends/list'){
           if(next.searchParams.has('q')){counters.searches++;await delay(130);return {data:{results:[result(owner,5),result(owner,12)]}}}
           counters.contacts++
-          return {data:{friends:Array.from({length:45},(_,i)=>result(owner,i)),friendTotal:45,groups:[],ungroupedCount:45}}
+          const group=next.searchParams.get('groupId')
+          const second=next.searchParams.get('page')==='2'
+          if(group&&second) groupOlder++
+          return {data:{friends:Array.from({length:group?20:45},(_,i)=>result(owner,group&&second?100+i:i)),
+            friendTotal:45,groups:[{id:'fixture-group',name:'夹具好友组',sortOrder:0,count:40}],ungroupedCount:0,hasMore:Boolean(group&&!second)}}
+
         }
         return {data:{}}
       })
@@ -74,11 +133,13 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       const today=page.locator('.growth-today-panel')
       await today.waitFor()
       assert.equal(await tab('今天只做一件事').getAttribute('aria-selected'),'true')
+      await checkNativeScrolling(page,today,touch)
       const scrollGrowth=await today.evaluate((element)=>{element.scrollTop=220;return element.scrollTop})
       assert.ok(scrollGrowth>0)
       await tab('新生活').click()
       const life=page.locator('.growth-new-life-panel')
       await life.waitFor()
+      await checkNativeScrolling(page,life,touch)
       assert.equal(counters.growth,1)
       await life.evaluate((element)=>{element.scrollTop=160})
       await tab('今天只做一件事').click()
@@ -89,22 +150,37 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       await tab('好友').click()
       const chats=page.locator('.friend-chat-list')
       await chats.getByText('私信摘要 user-a 13',{exact:true}).waitFor()
+      await checkNativeScrolling(page,chats,touch)
       const baselineRequests=counters.conversations
       const desired=await chats.evaluate(el=>{el.scrollTop=580;return el.scrollTop})
       assert.ok(desired>0)
       const chat=page.getByRole('button',{name:'打开与user-a 13的聊天',exact:true})
       await chat.click()
-      await page.getByRole('textbox',{name:'私信内容'}).waitFor()
+      const composer=page.getByRole('textbox',{name:'私信内容'})
+      await composer.waitFor()
+      const chatLog=page.getByRole('region',{name:'私信聊天记录'})
+      await chatLog.getByText('当前聊天 27',{exact:true}).waitFor()
+      const bottomGap=await chatLog.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)
+      assert.ok(bottomGap<5,'chat opens at the last message')
+      await checkNativeScrolling(page,chatLog,touch)
+      await chatLog.getByRole('button',{name:'加载更早消息'}).click()
+      await chatLog.getByText('早期聊天 0',{exact:true}).waitFor()
+      assert.equal(chatOlder,1)
+      assert.ok(await scrollValue(chatLog)>0,'older history preserves the previous content anchor')
+      assert.ok(await composer.isVisible(),'composer stays usable while history scrolls')
       const back=page.getByRole('button',{name:'返回好友列表'})
       await back.click()
       const warmAt=Date.now()
       await chats.getByText('私信摘要 user-a 13',{exact:true}).waitFor()
       assert.ok(Date.now()-warmAt<600)
       assert.ok(Math.abs(await chats.evaluate(el=>el.scrollTop)-desired)<3)
-      assert.equal(counters.conversations,baselineRequests)
+      assert.ok(counters.conversations>=baselineRequests&&counters.conversations<=baselineRequests+1,'reading actual chat history can invalidate the list once; cached position still restores')
       await tab('通讯录').click()
       const search=page.getByRole('textbox',{name:'搜索好友或其他用户'})
       await page.locator('[data-friend-id="user-a-friend-32"]').waitFor()
+      const contacts=page.getByRole('region',{name:'通讯录好友列表'})
+      await checkNativeScrolling(page,contacts,touch)
+      assert.equal(await contacts.evaluate(el=>getComputedStyle(el).paddingRight),'32px','A-Z keeps its working inset')
       const contactsCold=counters.contacts
       const queriesBeforeShortInput=counters.searches
       await search.fill('测')
@@ -134,7 +210,21 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       await page.evaluate(()=>window.dispatchEvent(new CustomEvent('realtime:event',{detail:{changed:['message']}})))
       await chats.getByText('新到私信',{exact:true}).waitFor()
       assert.equal(counters.contacts,contactsCold)
-      if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-warm-conversation.png')})
+      await tab('通讯录').click()
+      await search.fill('')
+      await page.getByRole('button',{name:'分组',exact:true}).click()
+      const grouped=page.getByRole('region',{name:'好友分组列表'})
+      const toggle=grouped.getByRole('button',{name:'夹具好友组 (40)',exact:true})
+      await toggle.waitFor()
+      if(await toggle.getAttribute('aria-expanded')==='false') await toggle.click()
+      await grouped.locator('[data-friend-id="user-a-friend-12"]').waitFor()
+      await checkNativeScrolling(page,grouped,touch)
+      assert.equal(await grouped.evaluate(el=>getComputedStyle(el).paddingRight),'12px','group mode has no empty A-Z gutter')
+      await grouped.getByRole('button',{name:'加载更多夹具好友组好友',exact:true}).click()
+      await grouped.locator('[data-friend-id="user-a-friend-119"]').waitFor()
+      assert.equal(groupOlder,1)
+      await tab('好友').click()
+      if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-'+width+'-warm-conversation.png')})
       await page.evaluate(()=>(window as unknown as {__switch:(id:string)=>void}).__switch('user-b'))
       await page.getByRole('button',{name:'打开活跃症窗口'}).waitFor()
       assert.equal(await page.getByText('新到私信',{exact:true}).count(),0)

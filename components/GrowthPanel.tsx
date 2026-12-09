@@ -355,7 +355,7 @@ export function GrowthPanel({
 
   return (
     <>
-      <div ref={viewportRef} onScroll={(event) => { cache.scroll[view] = event.currentTarget.scrollTop }} className={`growth-panel ${view === 'today' ? 'growth-today-panel' : 'growth-new-life-panel'}`}>
+      <div ref={viewportRef} role="region" aria-label={view === 'today' ? '今天只做一件事任务列表' : '新生活任务列表'} tabIndex={0} onScroll={(event) => { cache.scroll[view] = event.currentTarget.scrollTop }} className={`growth-panel ${view === 'today' ? 'growth-today-panel' : 'growth-new-life-panel'}`}>
         {view === 'today' ? (
           <>
             <section className="growth-today-summary" aria-label="医保余额与本周进度">
