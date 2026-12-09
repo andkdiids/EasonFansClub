@@ -40,7 +40,7 @@ test('好友搜索使用统一鉴权、保留限流，并避免无效高频请�
   assert.match(route, /const guard = await requireUser\(\)/)
   assert.match(route, /limit: 120, windowSeconds: 60/)
   assert.match(dock, /setDebouncedQuery\(query\.trim\(\)\), 600\)/)
-  assert.match(dock, /debouncedQuery\.length < 2/)
+  assert.match(dock, /const key = debouncedQuery[\s\S]*?else if \(key\.length < 2\) \{\s*setSearchResults\(\[\]\)\s*setLoadingList\(false\)\s*\} else \{[\s\S]*?new URLSearchParams\(\{ q: key \}\)/)
   assert.match(dock, /credentials: 'same-origin'/)
 })
 

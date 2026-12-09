@@ -19,7 +19,8 @@ test('return state records the friend anchor, inner list scroll and viewport con
     friendId: 'friend-a', scrollTop: 1824, scrollY: 320, viewportOffset: 96, query: 'A', createdAt: state.createdAt,
   })
   assert.equal(FRIEND_LIST_RETURN_STATE_KEY, 'friends:list:return-state')
-  assert.match(friendDock, /sessionStorage\.setItem\(FRIEND_LIST_RETURN_STATE_KEY/)
+  assert.match(friendDock, /friendListReturnStateRef\.current = state/)
+  assert.doesNotMatch(friendDock, /sessionStorage/)
   assert.match(friendDock, /saveFriendListReturnState\(friend\.id\)/)
 })
 
@@ -57,25 +58,26 @@ test('return state expires and malformed storage is ignored', () => {
   assert.equal(parseFriendListReturnState('{broken', now), null)
 })
 
-test('successful restoration consumes session state, while ordinary close clears it', () => {
+test('successful restoration consumes in-memory state, while ordinary close clears it', () => {
   assert.match(friendDock, /clearFriendListReturnState\(\)/)
   assert.match(friendDock, /if \(!row && attempts < 4\)/)
   assert.match(friendDock, /friendListRestorePendingRef\.current = false/)
-  assert.match(friendDock, /window\.sessionStorage\.removeItem\(FRIEND_LIST_RETURN_STATE_KEY\)/)
+  assert.match(friendDock, /friendListReturnStateRef\.current = null/)
+  assert.match(friendDock, /<ViewerPrivateDock key=\{props\.currentUserId\}/)
 })
 
 test('the list waits for normal and grouped data before restoring', () => {
-  assert.match(friendDock, /if \(!open \|\| chatFriend \|\| activeTab !== 'contacts'\) return/)
+  assert.match(friendDock, /if \(!open \|\| growthView \|\| chatFriend \|\| activeTab !== 'contacts'\) return/)
   assert.match(friendDock, /const listDataReady = debouncedQuery/)
   assert.match(friendDock, /groupScopes\.every\(/)
   assert.match(friendDock, /collapsedGroupIds\.has\(scope\.id\) \|\| scope\.count === 0 \|\| groupFriends\[scope\.id\] !== undefined/)
-  assert.match(friendDock, /void refreshLoadedFriendGroups\(\)\n    resetChat\(\)/)
-  assert.match(friendDock, /const pageAfterLoadedRange = pagination\?\.hasMore \? lastLoadedPage \+ 1 : lastLoadedPage/)
+  assert.match(friendDock, /function leaveChat\(\) \{\n    resetChat\(\)\n  \}/)
+  assert.match(friendDock, /await loadGroupFriends\(id,1,false,Math\.max\(1,groupPagination\[id\]\?\.page \?\? 1\)\)/)
 })
 
 test('search state is part of the return record and is not silently replaced', () => {
   assert.match(friendDock, /query: debouncedQuery/)
-  assert.match(friendDock, /if \(state\.query !== debouncedQuery\) \{\n      clearFriendListReturnState\(\)/)
+  assert.match(friendDock, /if \(!state \|\| state\.query !== debouncedQuery\) \{\n      clearFriendListReturnState\(\)/)
   const resetChat = friendDock.slice(friendDock.indexOf('const resetChat'), friendDock.indexOf('const closeDock'))
   assert.doesNotMatch(resetChat, /setQuery/)
 })
