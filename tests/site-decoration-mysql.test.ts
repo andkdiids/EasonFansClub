@@ -143,7 +143,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     await assert.rejects(changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }), rejectStatus(400))
     await changeDecorationAdmin(admin, { action: 'PUBLISH', id: pack.id, revision: 1 })
     await assert.rejects(changeDecorationAdmin(admin, { action:'SET_DEFAULT', id:pack.id, revision:0 }), rejectStatus(400))
-    const stockV2Mobile={...pack.slots['mobile-topbar']![1],assetId:'christmas-v2-nav',width:520,height:21,opacity:.92,layer:'EDGE' as const,animation:'TWINKLE' as const}
+    const stockV2Mobile={assetId:'christmas-v2-nav',width:520,height:21,scale:1,x:0,y:0,opacity:.92,layer:'EDGE',animation:'TWINKLE',devices:['MOBILE'],schemes:['DAY','MIDNIGHT'],category:'LIGHTS'} as NonNullable<typeof pack.slots['mobile-topbar']>[number]
     const official = { ...pack, id:'merry-christmas', name:'官方名称', eligibility:{type:'PUBLIC' as const},slots:{...pack.slots,'mobile-topbar':[stockV2Mobile]} }
     await changeDecorationAdmin(admin,{action:'SAVE',pack:official,revision:0})
     await changeDecorationAdmin(admin,{action:'PUBLISH',id:official.id,revision:1})

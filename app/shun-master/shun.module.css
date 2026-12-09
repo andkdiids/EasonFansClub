@@ -742,9 +742,6 @@
   color:var(--xmas-cream);
   background:radial-gradient(ellipse at 50% 14%,#153323 0,transparent 64%),#0b2117;
 }
-:global(.app-page-content):has([data-shun-christmas-v4]) {
-  background:radial-gradient(ellipse at 50% 28%,#153525,#091e14 74%);
-}
 .pageV5.pageV3[data-shun-christmas-v4] .heading { color:var(--xmas-cream); }
 .pageV5.pageV3[data-shun-christmas-v4] .headingText p { color:var(--xmas-muted); }
 .pageV5.pageV3[data-shun-christmas-v4] .itemToggle {

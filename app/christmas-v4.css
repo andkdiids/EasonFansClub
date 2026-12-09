@@ -67,3 +67,7 @@
   .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) .mobile-center-icon { border-width:2px; }
   [data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v4-bottom-snow'] { height:clamp(19px,6.35vw,27px); }
 }
+
+.app-page-content:has([data-shun-christmas-v4]) {
+  background:radial-gradient(ellipse at 50% 28%,#153525,#091e14 74%);
+}
