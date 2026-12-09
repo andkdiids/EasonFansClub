@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { buildAdminUserSearchQuery } from '../lib/admin-user-search-server'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { normalizeUserOperationCategory } from '../lib/user-operation-center'
@@ -88,11 +89,15 @@ test('用户搜索支持昵称、UID、手机号和邮箱，并对未知类别�
 
   assert.equal(normalizeUserOperationCategory('RISK'), 'RISK')
   assert.equal(normalizeUserOperationCategory('not-a-category'), 'ALL')
-  assert.match(center, /uid: numericUid/u)
-  assert.match(center, /nickname: \{ contains: keyword \}/u)
-  assert.match(center, /email: \{ contains: keyword \}/u)
-  assert.match(center, /phone: \{ contains: keyword \}/u)
-  assert.match(center, /Profile: \{ displayName: \{ contains: keyword \} \}/u)
+  assert.match(center, /rankAdminUsers\([^\n]+scope: 'OPERATION'/u)
+  const search = buildAdminUserSearchQuery('UID 0012345', { scope: 'OPERATION', limit: 20 })
+  const fields = search.tiers.map(({ field, mode }) => field + ':' + mode)
+  assert.equal(fields[0], 'UID:EXACT')
+  assert.ok(search.sql.values.includes(12345))
+  for (const field of ['NICKNAME:CONTAINS', 'PHONE:CONTAINS', 'EMAIL:CONTAINS', 'DISPLAY_NAME:CONTAINS']) assert.ok(fields.includes(field), field)
+  assert.match(search.sql.sql, /u\.isDeleted = false/)
+  assert.doesNotMatch(search.sql.sql, /u\.status =/)
+  assert.match(search.sql.sql, /ORDER BY matchRank ASC, u\.uid ASC, u\.id ASC\s+LIMIT/)
 })
 
 test('天使的礼物使用真实开奖与合成记录，并提供主题筛选和服务端汇总', () => {
