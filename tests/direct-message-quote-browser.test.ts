@@ -51,6 +51,7 @@ test('real Dock quotes through touch hold or desktop menu, retries once, jumps t
       const received: { clientMessageId: string; quoteMessageId?: string; content: string }[] = []
       let anchorReads = 0
       let recalled = false
+      let cleared = false
       const peer = { id: 'peer', uid: 22, nickname: '测试好友', displayName: '测试好友', relationshipStatus: 'FRIEND', level: 1 }
       const original = msg('pick-me', '最近消息')
       const reply = msg('reply-to-old', '一条引用旧消息的回复', quote('old-message', '历史摘录'), 2)
@@ -61,6 +62,10 @@ test('real Dock quotes through touch hold or desktop menu, retries once, jumps t
         if (next.pathname === '/api/direct-conversations' && method === 'GET') {
           return { data: { friendTotal: 1, conversations: [{ id: 'thread', lastMessageAt: original.createdAt, latestMessage: original, otherUser: peer, unreadCount: 0 }] } }
         }
+        if (next.pathname === '/api/direct-conversations/thread/clear' && method === 'POST') {
+          cleared = true
+          return { data: { ok: true } }
+        }
         if (next.pathname === '/api/direct-conversations/thread/messages') {
           if (method === 'POST') {
             const body = JSON.parse(raw || '{}')
@@ -68,6 +73,7 @@ test('real Dock quotes through touch hold or desktop menu, retries once, jumps t
             if (received.length === 1) return { status: 503, data: { message: '测试网络失败' } }
             return { status: 201, data: { success: true, message: { ...msg('sent', body.content, quote('pick-me', '最近消息'), 3), senderId: 'viewer', clientMessageId: body.clientMessageId } } }
           }
+          if (cleared) return { data: { messages: [] } }
           if (next.searchParams.get('anchor') === 'old-message') {
             anchorReads++
             return { data: { anchorMessageId: 'old-message', messages: [msg('old-message', '历史原文，不在普通最近页', undefined, -60000)] } }
@@ -144,6 +150,17 @@ test('real Dock quotes through touch hold or desktop menu, retries once, jumps t
       assert.equal(await page.getByText('历史摘录').count(), 0)
       assert.equal(await page.getByText('历史原文，不在普通最近页').count(), 0)
       assert.equal(anchorReads, 1)
+      await bubble.scrollIntoViewIfNeeded()
+      if (touch) await touchAt(page, bubble, false)
+      else await bubble.click({ button: 'right' })
+      await menu.getByRole('menuitem', { name: '引用回复' }).click()
+      await preview.waitFor()
+      await page.getByRole('button', { name: '私信更多操作' }).click()
+      await page.getByRole('menuitem', { name: '删除聊天记录' }).click()
+      await page.getByRole('button', { name: '确认删除' }).click()
+      await preview.waitFor({ state: 'detached' })
+      assert.equal(cleared, true)
+      assert.equal(await page.locator('[data-direct-message-id]').count(), 0)
       await context.close()
     } finally { await browser.close() }
   }

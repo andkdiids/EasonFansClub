@@ -96,6 +96,7 @@ type Message = {
 type DirectQuoteDraft = { targetMessageId: string; preview: DirectQuoteView }
 type QuoteReceipt = { messageId: string; quote: DirectQuoteView }
 type QuoteWindow = { beginning: string; ending: string }
+type ChatHistoryAnchor = { pane: HTMLDivElement; rowId?: string; offset: number; previousTop: number; previousHeight: number }
 
 type FriendGroup = {
   id: string
@@ -275,6 +276,7 @@ function FriendDockForViewer({
   const panelRef = useRef<HTMLElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const messageListRef = useRef<HTMLDivElement>(null)
+  const olderHistoryAnchorRef = useRef<ChatHistoryAnchor | null>(null)
   const friendListRef = useRef<HTMLDivElement>(null)
   const chatListRef = useRef<HTMLDivElement>(null)
   const messageInputRef = useRef<HTMLTextAreaElement>(null)
@@ -370,6 +372,7 @@ function FriendDockForViewer({
     setHighlightedQuoteAnchor('')
     setQuoteWindow(null)
     quoteHistory.current = []
+    olderHistoryAnchorRef.current = null
     recalledTargets.current.clear()
     quoteJumpVersion.current++
     liveSyncVersion.current++
@@ -1504,6 +1507,13 @@ function FriendDockForViewer({
         if (params.toString().length + quoteId.length > 4200) break
         params.append('quoteReply', quoteId)
       }
+      // A bounded refresh cannot attest an arbitrarily large history. Do not
+      // retain excerpts beyond the set it can verify together.
+      const verifiedRows = new Set(params.getAll('quoteReply'))
+      if (quoteHistory.current.some(message => message.quote?.available && directMessageReferenceId(message.id) && !verifiedRows.has(message.id))) {
+        setMessages(current => current.map(message => message.quote?.available && directMessageReferenceId(message.id) && !verifiedRows.has(message.id)
+          ? { ...message, quote: unavailableDirectQuote } : message))
+      }
       const response = await fetch(`/api/direct-conversations/${id}/messages?${params}`, {
         cache: 'no-store',
         signal: controller.signal,
@@ -1639,6 +1649,10 @@ function FriendDockForViewer({
         ]),
       ))
       if (isOpenConversation && requestSession === chatSessionRef.current) {
+        // Late history or anchor responses must not bring back cleared private excerpts.
+        chatSessionRef.current++
+        sendingMessageIdsRef.current.clear()
+        resetQuoteState()
         setMessages([])
         setHasOlderMessages(false)
         setNewMessageNotice(false)
@@ -1982,11 +1996,25 @@ function FriendDockForViewer({
     })
   }
 
+  useLayoutEffect(() => {
+    const anchor = olderHistoryAnchorRef.current
+    if (!anchor) return
+    olderHistoryAnchorRef.current = null
+    const list = messageListRef.current
+    if (!list || list !== anchor.pane) return
+    const row = Array.from(list.querySelectorAll<HTMLElement>('[data-direct-message-id]'))
+      .find(element => element.dataset.directMessageId === anchor.rowId)
+    if (row) {
+      const newOffset = row.getBoundingClientRect().top - list.getBoundingClientRect().top
+      list.scrollTop += newOffset - anchor.offset
+    } else {
+      list.scrollTop = anchor.previousTop + Math.max(0, list.scrollHeight - anchor.previousHeight)
+    }
+  }, [messages])
+
   async function loadOlderMessages() {
     if (!conversationId || !beforeCursorRef.current || loadingOlder) return
     const chatSession = chatSessionRef.current
-    const list = messageListRef.current
-    const previousHeight = list?.scrollHeight || 0
     setLoadingOlder(true)
     const response = await fetch(`/api/direct-conversations/${conversationId}/messages?before=${encodeURIComponent(beforeCursorRef.current)}`, { cache: 'no-store' })
     const data = await response.json().catch(() => ({}))
@@ -1996,12 +2024,19 @@ function FriendDockForViewer({
       setError(data.message || '更早消息加载失败')
       return
     }
-    mergeMessages(Array.isArray(data.messages) ? data.messages : [], data.peerLastReadAt)
+    const incoming = Array.isArray(data.messages) ? data.messages as Message[] : []
+    const list = messageListRef.current
+    if (list && incoming.length) {
+      const viewportTop = list.getBoundingClientRect().top
+      const row = Array.from(list.querySelectorAll<HTMLElement>('[data-direct-message-id]'))
+        .find(element => element.getBoundingClientRect().bottom > viewportTop)
+      olderHistoryAnchorRef.current = { pane: list, rowId: row?.dataset.directMessageId,
+        offset: row ? row.getBoundingClientRect().top - viewportTop : 0,
+        previousTop: list.scrollTop, previousHeight: list.scrollHeight }
+    }
+    mergeMessages(incoming, data.peerLastReadAt, true)
     beforeCursorRef.current = data.beforeCursor || beforeCursorRef.current
     setHasOlderMessages(Boolean(data.hasOlder))
-    window.requestAnimationFrame(() => {
-      if (list) list.scrollTop = list.scrollHeight - previousHeight
-    })
   }
 
   async function followFriendToRoom(friend: FriendDockUser) {

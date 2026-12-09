@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import ts from 'typescript'
 
 // Source assertions compare logical lines, independent of Git checkout EOLs.
 const read = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
@@ -8,8 +9,8 @@ const dock = read('components/FriendDock.tsx')
 const picker = read('components/StickerPicker.tsx')
 const css = read('app/globals.css')
 
-const sendSticker = dock.match(/function sendSticker\(sticker: PickerSticker\)[\s\S]*?\n  }\n\n  async function recallMessage/)?.[0] || ''
-const submitMessage = dock.match(/function submitMessage\(event\?: FormEvent<HTMLFormElement>\)[\s\S]*?async function loadOlderMessages/)?.[0] || ''
+const sendSticker = dock.match(/function sendSticker\(sticker: PickerSticker\)[\s\S]*?\n  }\n\n  function quoteCandidate/)?.[0] || ''
+const submitMessage = dock.match(/function submitMessage\(event\?: FormEvent<HTMLFormElement>\)[\s\S]*?\n  }\n\n  useLayoutEffect/)?.[0] || ''
 const sendMessage = dock.match(/async function sendMessage\(input:[\s\S]*?\n  }\n\n  function sendSticker/)?.[0] || ''
 
 test('sticker sends use an explicit source, blur before closing, and preserve the text draft', () => {
@@ -22,7 +23,7 @@ test('sticker sends use an explicit source, blur before closing, and preserve th
 })
 
 test('text sends keep their existing source and draft-clearing behavior', () => {
-  assert.match(submitMessage, /sendMessage\(\{ content: trimmed, clientMessageId, source: 'text' \}\)/)
+  assert.match(submitMessage, /sendMessage\(\{ content: trimmed, clientMessageId, source: 'text', quoteDraft \}\)/)
   assert.match(submitMessage, /if \(success\) setContent\(\(current\) => current\.trim\(\) === trimmed \? '' : current\)/)
   assert.doesNotMatch(submitMessage, /source: 'text'[\s\S]*blurComposerForStickerSend/)
 })
@@ -39,7 +40,18 @@ test('message updates do not globally refocus the composer, while sticker comple
   assert.match(sendMessage, /if \(input\.source === 'sticker'\) blurComposerForStickerSend\(\)/)
   assert.match(sendMessage, /if \(input\.source === 'sticker'\) settleStickerSendFocus\(\)/)
   assert.match(dock, /window\.requestAnimationFrame\(\(\) => \{[\s\S]*messageInputRef\.current\?\.blur\(\)[\s\S]*scrollToBottom\('smooth'\)/)
-  assert.doesNotMatch(dock, /useEffect\([\s\S]*setMessages\([\s\S]*messageInputRef\.current\?\.focus\(/)
+  const source = ts.createSourceFile('FriendDock.tsx', dock, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  let effects = 0
+  const inspect = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ['useEffect', 'useLayoutEffect'].includes(node.expression.text)) {
+      effects++
+      assert.doesNotMatch(node.arguments[0]?.getText(source) ?? '', /messageInputRef\.current\?\.focus\(/)
+    }
+    ts.forEachChild(node, inspect)
+  }
+  inspect(source)
+  assert.ok(effects > 0)
+  assert.match(dock, /function beginQuote\(message: Message\)[\s\S]*?messageInputRef\.current\?\.focus\(\{ preventScroll: true \}\)/)
 })
 
 test('the picker is inline rather than a focus-managed popover, and viewport recovery remains event-driven', () => {
