@@ -36,8 +36,16 @@ test('E院中心抽屉支持遮罩、关闭、返回键、路由变化及滚动�
   assert.match(mobile, /window\.history\.back/)
   assert.match(mobile, /addEventListener\('popstate'/)
   assert.match(mobile, /useEffect\(\(\) => setCenterOpen\(false\), \[pathname\]\)/)
-  assert.match(mobile, /root\.style\.overflow = 'hidden'/)
-  assert.match(mobile, /body\.style\.overflow = 'hidden'/)
+  assert.match(mobile, /className="mobile-center-sheet"[^>]*role="dialog" aria-modal="true"/)
+  assert.doesNotMatch(mobile, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
+  const shared = readFileSync('components/layout/OverlayScrollBoundaries.tsx', 'utf8')
+  assert.match(shared, /\[role="dialog"\]\[aria-modal="true"\]/)
+  assert.match(shared, /scrollOrigin = \[window\.scrollX, window\.scrollY\]/)
+  assert.match(shared, /if \(sameLocation && \(window\.scrollX !== scrollOrigin\[0\] \|\| window\.scrollY !== scrollOrigin\[1\]\)\)/)
+  assert.match(shared, /window\.scrollTo\(\{ left: scrollOrigin\[0\], top: scrollOrigin\[1\], behavior: 'instant' \}\)/)
+  assert.match(shared, /root\.removeAttribute\(mark\)/)
+  assert.match(readFileSync('app/globals.css', 'utf8'), /:root\[data-app-scroll-lock\] \{ overflow:hidden; overscroll-behavior:none; \}/)
+  assert.match(readFileSync('app/layout.tsx', 'utf8'), /<OverlayScrollBoundaries\s*\/>/)
 })
 
 test('历史精选字段保持兼容，但 EasMusic 首页展示全部已发布专辑', () => {

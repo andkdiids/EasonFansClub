@@ -64,10 +64,15 @@ test('100% reset, close and gallery switching clear both zoom and pan', () => {
 })
 
 test('viewer locks the page while open and releases the lock on close', () => {
-  assert.match(viewer, /documentElement\.style\.overflow = 'hidden'/)
-  assert.match(viewer, /document\.body\.style\.overflow = 'hidden'/)
-  assert.match(viewer, /documentElement\.style\.overflow = previousDocumentOverflow/)
-  assert.match(viewer, /document\.body\.style\.overflow = previousBodyOverflow/)
+  assert.match(viewer, /role="dialog"[\s\S]*?aria-modal="true"/)
+  assert.doesNotMatch(viewer, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
+  const shared = readFileSync('components/layout/OverlayScrollBoundaries.tsx', 'utf8')
+  assert.match(shared, /\[role="dialog"\]\[aria-modal="true"\]/)
+  assert.match(shared, /scrollOrigin = \[window\.scrollX, window\.scrollY\]/)
+  assert.match(shared, /if \(sameLocation && \(window\.scrollX !== scrollOrigin\[0\] \|\| window\.scrollY !== scrollOrigin\[1\]\)\)/)
+  assert.match(shared, /window\.scrollTo\(\{ left: scrollOrigin\[0\], top: scrollOrigin\[1\], behavior: 'instant' \}\)/)
+  assert.match(shared, /root\.removeAttribute\(mark\)/)
+  assert.match(readFileSync('app/layout.tsx', 'utf8'), /<OverlayScrollBoundaries\s*\/>/)
   assert.match(viewer, /overscroll-contain touch-none/)
 })
 
