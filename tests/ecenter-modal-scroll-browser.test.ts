@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { chromium, webkit, type Page, type Video } from 'playwright'
@@ -229,7 +229,7 @@ const growthFixture = {
   newLife: { total: 0, completedCount: 0, items: [] }, rewardRules: [],
 }
 const panel = '.friend-dock-panel'
-const content = panel + ' .growth-panel'
+const content = panel + ' .growth-panel:not([inert] .growth-panel)'
 const feed = '#forum-feed'
 const rootLock = 'data-app-scroll-lock'
 
@@ -267,7 +267,7 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
     const file = 'components/FriendDock.tsx'
     overrides.set(resolve(file),execFileSync('git',['show',dockBaseline+':'+file],{encoding:'utf8'}))
   }
-  const [css,bundle] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides)])
+  const [baseCss,bundle,pagerCss] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides),readFile(resolve('app/friend-swipe-pager.css'),'utf8')]); const css = baseCss + pagerCss
   if (dockEvidence) await mkdir(dockEvidence,{recursive:true})
   for (const [engine, width] of [[chromium,390],[webkit,390],[chromium,1280]] as const) {
     const mobile = width < 768
