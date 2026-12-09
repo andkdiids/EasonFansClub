@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import sharp from 'sharp'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolve } from 'node:path'
@@ -226,7 +227,8 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const admin=await open(browserA,'/admin/decoration')
       const guest=await open(browserA,'/community?guest')
       const normal=await open(clientB,'/forum?legacy')
-      const artwork='[data-decoration-asset="'+(width<600?'christmas-v4-mobile':'christmas-v5-desktop')+'"] img'
+      const wrapId=width<600?'christmas-v7-mobile-face':'christmas-v7-desktop-a-face'
+      const artwork='[data-decoration-asset="'+wrapId+'"][data-decoration-plane="face"] img'
       const beam='[data-decoration-slot="'+(width<600?'mobile-topbar':'desktop-topbar')+'"] [data-decoration-asset="christmas-v6-beam"] img'
       const guestArtwork='[data-decoration-asset="christmas-v2-hero"] img'
       const railSlot=width<600?'mobile-topbar':'desktop-topbar'
@@ -292,35 +294,38 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       if(width<600)assert.ok(contrast.brand!==null && contrast.brand>=4.5 && contrast.subtitle!==null && contrast.subtitle>=4.5,'actual mobile brand contrast: '+JSON.stringify(contrast))
       const beamBox=await wood.boundingBox()
       assert.ok(beamBox&&beamBox.width>=topbarBox.width*.97&&beamBox.height>=topbarBox.height-1)
-      const paint=await visibleRail.evaluate(async (img:HTMLImageElement)=>{
-        await img.decode()
-        const box=img.getBoundingClientRect(), canvas=document.createElement('canvas')
-        const w=canvas.width=Math.round(box.width),h=canvas.height=Math.round(box.height)
-        const ctx=canvas.getContext('2d')!
-        ctx.drawImage(img,0,0,w,h)
-        const data=ctx.getImageData(0,0,w,h).data
-        let deep=0,gold=0,left=w,right=0
-        const valleys=Array.from({length:w},()=>0)
-        for(let y=Math.ceil(h*.5);y<h;y++)for(let x=0;x<w;x++){
-          const i=(y*w+x)*4,[r,g,b,a]=data.subarray(i,i+4)
-          if(a<100)continue
-          deep++;valleys[x]++;left=Math.min(left,x);right=Math.max(right,x)
-          if(r>170 && g>105 && b<200 && r>g && g>b)gold++
-        }
-        let swags=0,run=0,quiet=0
-        for(const density of [...valleys,...Array(8).fill(0)]){
-          if(density>=2){run++;quiet=0}
-          else if(++quiet>=7&&run){if(run>12)swags++;run=0}
-        }
-        return {src:img.currentSrc,swags,deep,gold,left:box.x+left,right:box.x+right,repeat:img.parentElement!.parentElement!.hasAttribute('data-decoration-repeat'),pointer:getComputedStyle(img).pointerEvents}
-      })
-      assert.equal(paint.repeat,false)
-      assert.equal(paint.pointer,'none')
-      assert.ok(paint.deep>70 && paint.gold>25,'painted curl and warm bells reach well below mid-height')
-      assert.equal(await normal.locator('[data-decoration-asset="christmas-v3-fir"]').count(),0,'do not revert to the straight top-edge strip')
+      const rear=normal.locator('[data-decoration-slot="'+railSlot+'"] [data-decoration-asset="'+wrapId+'"][data-decoration-plane="rear"]')
+      const front=visibleRail.locator('..')
+      await rear.waitFor()
+      await rear.locator('img').evaluate((img:HTMLImageElement)=>img.decode())
+      await visibleRail.evaluate((img:HTMLImageElement)=>img.decode())
+      const rearBox=await rear.boundingBox()
+      assert.ok(rearBox&&Math.abs(rearBox.x-railBox.x)<1&&Math.abs(rearBox.y-railBox.y)<1&&Math.abs(rearBox.height-railBox.height)<1,'rear and front are registered to the same axis')
+      const stack=await Promise.all([rear.evaluate(el=>Number(getComputedStyle(el).zIndex)),wood.locator('..').evaluate(el=>Number(getComputedStyle(el).zIndex)),front.evaluate(el=>Number(getComputedStyle(el).zIndex))])
+      assert.ok(stack[0]<stack[1]&&stack[1]<stack[2],'rear < opaque wood < face')
+      assert.equal(await front.getAttribute('data-decoration-repeat'),null)
+      assert.equal(await front.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
+      assert.equal(await normal.locator('[data-decoration-asset="christmas-v3-fir"],[data-decoration-asset="christmas-v5-desktop"]').count(),0,'no straight rail or front-only repeated waves')
+      const clip={x:Math.floor(railBox.x),y:0,width:Math.floor(railBox.width),height:Math.ceil(railBox.y+railBox.height)}
+      const opts={clip,style:'[data-decoration-snow]{visibility:hidden}',animations:'disabled' as const}
+      const composed=await normal.screenshot(opts)
+      await rear.evaluate((el:HTMLElement)=>el.style.visibility='hidden')
+      const withoutRear=await normal.screenshot(opts)
+      await rear.evaluate((el:HTMLElement)=>el.style.removeProperty('visibility'))
+      const pixels=await Promise.all([composed,withoutRear].map(buf=>sharp(buf).ensureAlpha().raw().toBuffer({resolveWithObject:true})))
+      let faceDelta=0,edgeDelta=0
+      for(let y=0;y<pixels[0].info.height;y++)for(let x=0;x<pixels[0].info.width;x++){
+        const i=(y*pixels[0].info.width+x)*4
+        if(Math.max(...[0,1,2].map(channel=>Math.abs(pixels[0].data[i+channel]-pixels[1].data[i+channel])))<12)continue
+        if(y>=beamBox.y+7&&y<beamBox.y+beamBox.height-5)faceDelta++
+        else edgeDelta++
+      }
+      console.info('[seasonal depth]',{width,faceDelta,edgeDelta})
+      assert.ok(faceDelta<=2&&edgeDelta>=6,'actual rear pixels disappear behind the opaque wood and re-emerge only at its edge: '+JSON.stringify({width,faceDelta,edgeDelta}))
       if(width>=600){
-        assert.match(paint.src,/ecfc-christmas-v5-desktop-scallop-garland/)
-        assert.ok(railBox.width>=topbarBox.width*.97 && paint.swags>=5,'the garland paints at least five distinct deep swags; got '+paint.swags)
+        const second=normal.locator('[data-decoration-slot="desktop-topbar"] [data-decoration-asset="christmas-v7-desktop-b-face"][data-decoration-plane="face"]')
+        const secondBox=await second.boundingBox()
+        assert.ok(secondBox&&secondBox.x>=railBox.x+railBox.width+60,'two deliberate separated wraps, not densely repeated front waves')
         const searchInput=normal.locator('.app-topbar-search input')
         await searchInput.click()
         await searchInput.fill('冬日')
@@ -344,8 +349,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         if(artDir)await home.screenshot({path:join(artDir,'seasonal-1920-home-with-hero.png')})
         await home.close()
       } else {
-        assert.match(paint.src,width<355?/ecfc-christmas-v4-nav-mobile-320/:/ecfc-christmas-v4-nav-mobile-390/)
-        assert.ok(railBox.width>=topbarBox.width*.97)
+        assert.ok(railBox.width>=90 && railBox.width<topbarBox.width*.45,'one sculpted mobile wrap, not an edge-to-edge decal')
         const hitTargets=await normal.evaluate(()=>Array.from(document.querySelectorAll('.app-topbar-brand,.app-topbar-actions button')).filter(el=>el.getClientRects().length>0).map(el=>{
           const r=el.getBoundingClientRect()
           const target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)

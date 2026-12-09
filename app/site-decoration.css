@@ -168,20 +168,25 @@
   inset-inline:0; inset-block-start:0; width:100%; height:var(--sd-height); transform:none;
   background-size:auto var(--sd-height);
 }
-[data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v4-mobile'] {
-  inset-inline:0; width:100%; height:min(56px,100%); transform:none;
+/* Opaque walnut sits between matching back/front drawings. Only edges reveal the rear stem. */
+[data-decoration-slot$='-topbar'] [data-decoration-asset='christmas-v6-beam'] {
+  inset-inline:0; width:100%; height:100%; transform:none; z-index:1;
 }
-[data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v4-mobile'] img { object-fit:fill; }
-/* The existing header remains the interactive layer; only the official seasonal preset paints a beam. */
-[data-decoration-slot$='-topbar'] [data-decoration-asset='christmas-v6-beam'],
-[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v5-desktop'] {
-  inset-inline:0; width:100%; height:100%; transform:none;
+[data-decoration-asset='christmas-v6-beam'] img { object-fit:fill; }
+[data-decoration-slot$='-topbar']:has([data-decoration-plane]) { overflow:visible; contain:none; }
+[data-decoration-slot$='-topbar'] [data-decoration-plane] {
+  inset-block-start:-9px; width:var(--sd-width); height:var(--sd-height); transform:none;
 }
-[data-decoration-asset='christmas-v6-beam'] img,[data-decoration-asset='christmas-v5-desktop'] img { object-fit:fill; }
-:root[data-theme='midnight'] :is([data-decoration-asset^='christmas-v3-'],[data-decoration-asset^='christmas-v4-'],[data-decoration-asset='christmas-v5-desktop']) { filter:brightness(1.24) saturate(1.1); }
+[data-decoration-slot$='-topbar'] [data-decoration-plane='rear'] { z-index:0; }
+[data-decoration-slot$='-topbar'] [data-decoration-plane='face'] { z-index:2; }
+[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v7-desktop-a-face'] { inset-inline-start:clamp(18px,9%,135px); }
+[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v7-desktop-b-face'] { inset-inline-start:67%; }
+.app-topbar-home>[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v7-desktop-b-face'] { inset-inline-start:42%; }
+[data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v7-mobile-face'] {
+  inset-inline-start:clamp(112px,calc(50% - 55px),210px); inset-block-start:-8px;
+}
+:root[data-theme='midnight'] :is([data-decoration-asset^='christmas-v3-'],[data-decoration-plane]) { filter:brightness(1.2) saturate(1.08); }
 @media (min-width:768px) {
-  .app-topbar>[data-decoration-slot='desktop-topbar']:has([data-decoration-asset='christmas-v5-desktop']) { overflow:visible; contain:none; }
-  .app-topbar>[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v5-desktop'] { height:calc(100% + 8px); }
   .app-topbar:has(>[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v6-beam']) .app-topbar-search {
     position:relative; z-index:3; background:#362820; border-color:#93735b; color:#fff3df;
   }
