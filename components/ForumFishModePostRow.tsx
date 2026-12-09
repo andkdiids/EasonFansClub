@@ -260,8 +260,8 @@ export function ForumFishModePostRow({ post, minimal = false, active = false, on
       <div className="fish-mode-post-meta">
         <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString('zh-CN')}>{formatFishTime(post.createdAt)}</time>
         <Link href={`/user/${formatUid(post.author.uid)}`} className="fish-mode-author-link">
-          <span className="fish-mode-avatar" aria-hidden="true">
-            <SafeAvatar src={post.author.avatarUrl} name={authorName} uid={post.author.uid} variant="avatar-sm" className="fish-mode-avatar-image" textClassName="fish-mode-avatar-fallback" />
+          <span className="fish-mode-avatar avatar-frame-fit-slot" aria-hidden="true">
+            <SafeAvatar src={post.author.avatarUrl} name={authorName} uid={post.author.uid} variant="avatar-sm" frameOutset={3} className="fish-mode-avatar-image h-full w-full" textClassName="fish-mode-avatar-fallback" />
           </span>
           <UserDisplayName name={authorName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact />
         </Link>

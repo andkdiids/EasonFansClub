@@ -147,8 +147,8 @@ function EntertainmentScoreUser({ user }: { user: NonNullable<HomeEntertainmentR
   const name = user.displayName || user.nickname
   return (
     <>
-      <span className="home-entertainment-score-avatar home-entertainment-score-avatar-slot">
-        <SafeAvatar src={user.avatarUrl} name={name} uid={user.uid} className="home-entertainment-score-avatar-image" textClassName="home-entertainment-score-avatar-fallback" />
+      <span className="home-entertainment-score-avatar home-entertainment-score-avatar-slot avatar-frame-fit-slot">
+        <SafeAvatar src={user.avatarUrl} name={name} uid={user.uid} frameOutset={3} className="home-entertainment-score-avatar-image h-full w-full" textClassName="home-entertainment-score-avatar-fallback" />
       </span>
       <Link href={`/user/${formatUid(user.uid)}`} className="home-entertainment-score-name" title={name}>{name}</Link>
     </>

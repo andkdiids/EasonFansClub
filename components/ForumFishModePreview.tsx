@@ -286,8 +286,8 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
     const profile = reply.author.profile || reply.author.Profile
     return (
       <Link href={`/user/${formatUid(reply.author.uid)}`} className="fish-mode-preview-reply-author">
-        <span className="fish-mode-preview-reply-avatar">
-          <SafeAvatar src={reply.author.avatarUrl || profile?.avatarUrl} name={name} uid={reply.author.uid} variant="avatar-sm" />
+        <span className="fish-mode-preview-reply-avatar avatar-frame-fit-slot">
+          <SafeAvatar src={reply.author.avatarUrl || profile?.avatarUrl} name={name} uid={reply.author.uid} variant="avatar-sm" frameOutset={3} />
         </span>
         <UserDisplayName name={name} uid={reply.author.uid} compact />
       </Link>
@@ -386,8 +386,8 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
         <div className="fish-mode-preview-body">
           <div className="fish-mode-preview-author">
             <Link href={`/user/${formatUid(post.author.uid)}`} className="fish-mode-preview-author-link">
-              <span className="fish-mode-preview-avatar">
-                <SafeAvatar src={post.author.avatarUrl} name={post.author.displayName} uid={post.author.uid} variant="avatar-sm" className="fish-mode-preview-avatar-image" textClassName="fish-mode-preview-avatar-fallback" />
+              <span className="fish-mode-preview-avatar avatar-frame-fit-slot">
+                <SafeAvatar src={post.author.avatarUrl} name={post.author.displayName} uid={post.author.uid} variant="avatar-sm" frameOutset={3} className="fish-mode-preview-avatar-image h-full w-full" textClassName="fish-mode-preview-avatar-fallback" />
               </span>
               <span>
                 <UserDisplayName name={post.author.displayName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact />

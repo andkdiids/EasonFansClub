@@ -80,7 +80,7 @@ export function RatingReviews({ reviews, sort, loggedIn, nextPath }: Readonly<{ 
           {rows.map((review) => (
             <article key={review.id} className="border border-sky-100 bg-white/90 p-4 shadow-sm sm:p-5">
               <div className="flex items-start gap-3">
-                <span className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-sky-100 bg-sky-50"><SafeAvatar src={review.user.avatarUrl} name={review.user.name} uid={review.user.uid} /></span>
+                <span className="avatar-frame-fit-slot h-10 w-10 shrink-0 overflow-hidden rounded-full border border-sky-100 bg-sky-50"><SafeAvatar src={review.user.avatarUrl} name={review.user.name} uid={review.user.uid} frameOutset={4} /></span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <strong className="truncate text-sm font-black text-brand-950">{review.user.name}</strong>

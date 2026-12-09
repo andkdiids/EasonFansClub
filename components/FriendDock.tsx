@@ -1911,8 +1911,8 @@ export function FriendDock({
             <>
               <button type="button" onClick={leaveChat} aria-label="返回好友列表">←</button>
               <button type="button" className="friend-dock-chat-person" onClick={() => setProfileFriend(chatFriend)}>
-                <SafeAvatar uid={chatFriend.uid} src={profileImageUrl(chatFriend.profile?.avatarUrl || chatFriend.avatarUrl)} name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} className="h-8 w-8" />
-                <span><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
+                <SafeAvatar uid={chatFriend.uid} src={profileImageUrl(chatFriend.profile?.avatarUrl || chatFriend.avatarUrl)} name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} className="h-8 w-8 shrink-0 rounded-full" frameOutset={4} />
+                <span className="friend-dock-chat-person-copy"><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
               </button>
             </>
           ) : <strong className="friend-dock-title">活跃症</strong>}
@@ -2590,7 +2590,7 @@ function ConversationRow({
         }}
         aria-label={`打开与${name}的聊天`}
       >
-        <SafeAvatar src={profileImageUrl(peer.profile?.avatarUrl || peer.avatarUrl)} name={name} uid={peer.uid} className="friend-chat-row-avatar" />
+        <span className="friend-chat-row-avatar avatar-frame-fit-slot"><SafeAvatar src={profileImageUrl(peer.profile?.avatarUrl || peer.avatarUrl)} name={name} uid={peer.uid} className="h-full w-full" frameOutset={4} /></span>
         <span className="friend-chat-row-copy">
           <span className="friend-chat-row-heading">
             <strong><UserDisplayName name={name} uid={peer.uid} badges={peer.equippedBadges} badge={peer.equippedBadge} compact maxDisplay={1} /></strong>
@@ -2671,7 +2671,7 @@ function FriendRow({
   return (
     <article data-friend-id={friend.id} className={`friend-dock-row ${friend.unreadCount ? 'has-unread' : ''}`}>
       <button type="button" className="friend-dock-avatar-button" onClick={onProfile} aria-label={`查看${name}的资料卡`}>
-        <SafeAvatar src={avatar} name={name} uid={friend.uid} className="h-full w-full" />
+        <SafeAvatar src={avatar} name={name} uid={friend.uid} className="h-full w-full" frameOutset={4} />
       </button>
       <div className="friend-dock-row-main">
         <button type="button" className="friend-dock-row-name" onClick={status === 'FRIEND' ? onChat : onProfile}>
