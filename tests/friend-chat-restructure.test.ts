@@ -16,7 +16,7 @@ test('好友弹窗一级导航四项平级，通讯录内保留 A-Z 与分组', 
   assert.match(dock, /defaultView: GrowthDockView \| null = 'today'/)
   assert.match(dock, /setGrowthView\(defaultView\)/)
   assert.match(dock, /setActiveTab\(tab\)/)
-  assert.match(dock, /<button[\s\S]*?role="tab"[\s\S]*?>好友<\/button>[\s\S]*?<button[\s\S]*?role="tab"[\s\S]*?>通讯录<\/button>[\s\S]*?<button[\s\S]*?role="tab"[\s\S]*?>今天只做一件事<\/button>[\s\S]*?<button[\s\S]*?role="tab"[\s\S]*?>新生活<\/button>/)
+  assert.match(dock, /<button[\s\S]*?role="tab"[\s\S]*?aria-describedby=\{directUnreadCount \? 'friend-dock-chat-unread-description' : undefined\}\s*><span className="friend-dock-chat-tab-label">好友[\s\S]*?data-friend-unread-dot aria-hidden="true"[\s\S]*?<\/span><\/button>[\s\S]*?<button[\s\S]*?role="tab"[\s\S]*?>通讯录<\/button>[\s\S]*?<button[\s\S]*?role="tab"[\s\S]*?>今天只做一件事<\/button>[\s\S]*?<button[\s\S]*?role="tab"[\s\S]*?>新生活<\/button>/)
   assert.match(dock, /type FriendDockPrimaryTab = FriendDockTab \| GrowthDockView/)
   assert.match(dock, /selectPrimaryTab\('today'\)/)
   assert.match(dock, /selectPrimaryTab\('new-life'\)/)

@@ -134,7 +134,12 @@ test('活跃症入口收起状态按用户隔离存入 localStorage', () => {
 
 test('好友入口复用 AppShell 的统一未读统计并显示 99+', () => {
   assert.match(appShell, /<FriendDock currentUserId=\{user\.id\} unreadSummary=\{currentUnreadSummary\}/)
-  assert.match(friendDock, /unreadSummary\.total > 99 \? '99\+' : unreadSummary\.total/)
+  assert.match(friendDock, /combined: friendDockUnreadCount[\s\S]*?deriveFriendDockUnread\(unreadSummary, unreadSummaryAvailable,/)
+  assert.match(friendDock, /活跃症\{friendDockUnreadCount !== null && friendDockUnreadCount > 0 \? <b>\{friendDockUnreadCount > 99 \? '99\+' : friendDockUnreadCount\}<\/b> : null\}/)
+  const unreadPolicy = read('lib/friend-dock-unread.ts')
+  assert.match(unreadPolicy, /safeCount\(summary\.notifications\)/)
+  assert.match(unreadPolicy, /safeCount\(summary\.directMessages\)/)
+  assert.match(unreadPolicy, /\(notifications \?\? 0\) \+ \(directMessages \?\? 0\)/)
   assert.doesNotMatch(friendDock, /fetch\('\/api\/direct-conversations'.*unreadSummary/)
 })
 
