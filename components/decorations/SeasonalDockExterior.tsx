@@ -12,11 +12,13 @@ function topAccent(panel:Element): Box|null {
   const left=vv?.offsetLeft??0,top=vv?.offsetTop??0
   const right=left+(vv?.width??document.documentElement.clientWidth)
   const x=Math.max(left,rect.left), r=Math.min(right,rect.right)
-  const h=Math.min(25,Math.max(0,rect.top-top))
-  return r-x>=80&&h>=4 ? {left:x,top:rect.top-h,width:r-x,height:h} : null
+  const overhead=Math.min(20,Math.max(0,rect.top-top))
+  const boundary=Array.from(panel.querySelectorAll('.friend-dock-title,.friend-dock-header a,.friend-dock-header button,.friend-dock-tabs,.friend-dock-body')).reduce((limit,node)=>Math.min(limit,node.getBoundingClientRect().top),rect.top+6)
+  const bite=Math.max(0,Math.min(6,boundary-rect.top-.5))
+  return r-x>=80&&overhead>=4&&bite>=1 ? {left:x,top:rect.top-overhead,width:r-x,height:overhead+bite} : null
 }
 
-export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;snow:boolean}>) {
+export function SeasonalDockExterior({ snow }: Readonly<{snow:boolean}>) {
   const [frame,setFrame]=useState<Frame|null>(null)
   const [visible,setVisible]=useState(true)
   useEffect(()=>{
@@ -68,7 +70,8 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
   },[])
   return frame?.host.isConnected ? createPortal(
     <span data-decoration-dock-exterior aria-hidden="true" data-decoration-currently-visible={visible?'true':'false'}>
-      <span data-decoration-outer-edge="top" data-decoration-top-glints={lights?'true':undefined} style={frame.box}>
+      <span data-decoration-outer-edge="top" style={frame.box}>
+        <span data-decoration-dock-greeting>Merry Christmas</span>
         {snow&&<span data-decoration-dock-snow/>}
       </span>
     </span>,frame.host) : null

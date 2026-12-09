@@ -245,14 +245,14 @@
  [data-mobile-main-nav]:has(>[data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v9-snow']) :is(a[href='/community']>svg,a[href='/forum']>svg,a[href='/music']>svg,a[href='/profile']>svg,.mobile-center-icon>svg) > * { opacity:0; }
 }
 [data-decoration-asset='christmas-v9-panel-top'] { display:none!important; }
-.friend-dock-modal-root>[data-decoration-dock-exterior] { position:fixed; inset:0; pointer-events:none!important; }
+.friend-dock-modal-root>[data-decoration-dock-exterior] { position:fixed; inset:0; z-index:var(--layer-friend-window); pointer-events:none!important; }
 [data-decoration-outer-edge] { position:fixed; pointer-events:none; background-position:center; background-size:100% 100%; background-repeat:no-repeat; }
-[data-decoration-outer-edge='top'] { background-image:url('/decorations/christmas/ecfc-christmas-v10-panel-top.svg'); }
-[data-decoration-top-glints]::after { position:absolute; inset:auto 20% 3px; height:1px; content:''; background:linear-gradient(90deg,transparent,#f5d89b,transparent); opacity:.28; animation:sd-v9-glow 6.7s ease-in-out -1.4s infinite; }
+[data-decoration-outer-edge='top'] { background-position:left bottom,right bottom; background-size:min(76px,29%) 100%,min(76px,29%) 100%; background-image:url('/decorations/christmas/ecfc-christmas-v11-trim-left.svg'),url('/decorations/christmas/ecfc-christmas-v11-trim-right.svg'); }
+[data-decoration-dock-greeting] { position:absolute; inset:0 0 auto; text-align:center; font:italic 18px/1.04 Georgia,'Times New Roman',serif; color:#ffe4a9; text-shadow:0 1px 2px #4d3322,0 0 1px #4d3322; }
 [data-decoration-dock-snow] { position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at 19% 30%,#fcfbf2 1px,transparent 1.5px),radial-gradient(circle at 31% 75%,#e3f6fa 1px,transparent 1.5px),radial-gradient(circle at 74% 38%,#fff 1px,transparent 1.5px),radial-gradient(circle at 88% 64%,#d9f6f8 1px,transparent 1.5px); opacity:.3; animation:sd-quiet-top-snow 7s ease-in-out infinite; }
 @keyframes sd-quiet-top-snow { 0%,100% {opacity:.08;transform:translateY(-2px)} 50% {opacity:.42;transform:translateY(1px)} }
-[data-decoration-currently-visible='false'] [data-decoration-dock-snow], [data-decoration-currently-visible='false'] [data-decoration-top-glints]::after { animation-play-state:paused; }
-@media (prefers-reduced-motion:reduce) { [data-decoration-glints],[data-decoration-dock-snow],[data-decoration-top-glints]::after { animation:none!important; opacity:.18; } }
+[data-decoration-currently-visible='false'] [data-decoration-dock-snow] { animation-play-state:paused; }
+@media (prefers-reduced-motion:reduce) { [data-decoration-glints],[data-decoration-dock-snow] { animation:none!important; opacity:.18; } }
 
 .app-shell:has(.app-topbar :is([data-decoration-asset='christmas-v9-garland-desktop'],[data-decoration-asset='christmas-v10-garland-desktop'])) [data-decoration-slot='desktop-logo'] [data-decoration-asset='christmas-v6-cap'] { inset-block-start:2px; width:34px; height:24px; }
 .app-topbar:has(:is([data-decoration-asset='christmas-v9-garland-mobile'],[data-decoration-asset='christmas-v10-garland-mobile'])) [data-decoration-slot='mobile-logo'] [data-decoration-asset='christmas-v6-cap'] { width:31px; height:22px; }

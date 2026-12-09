@@ -393,22 +393,23 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const decoratedGeometry=await geometry()
       assert.deepEqual(decoratedGeometry,classicGeometry,'opening a theme must not change panel/content/scrollbox geometry')
       const exterior=await normal.locator('[data-decoration-dock-exterior]').evaluate(el=>{
-        const panel=el.parentElement?.querySelector('.friend-dock-panel')?.getBoundingClientRect()
+        const panel=el.parentElement?.querySelector('.friend-dock-panel')
         if(!panel)return null
+        const protectedRects=Array.from(panel.querySelectorAll('.friend-dock-title,.friend-dock-header a,.friend-dock-header button,.friend-dock-tabs,.friend-dock-body'),node=>node.getBoundingClientRect())
+        const panelBox=panel.getBoundingClientRect()
         const edges=Array.from(el.querySelectorAll('[data-decoration-outer-edge]')).map(child=>{
           const edge=child.getBoundingClientRect()
-          const w=Math.min(edge.right,panel.right)-Math.max(edge.left,panel.left)
-          const h=Math.min(edge.bottom,panel.bottom)-Math.max(edge.top,panel.top)
-          return {key:child.getAttribute('data-decoration-outer-edge'),inside:w>.01&&h>.01,pointer:getComputedStyle(child).pointerEvents}
+          const crossing=edge.top<panelBox.top && edge.bottom>panelBox.top && edge.bottom<=panelBox.top+6.01
+          const obstructs=protectedRects.some(box=>box.width>0&&box.height>0&&edge.right>box.left&&edge.left<box.right&&edge.bottom>box.top&&edge.top<box.bottom)
+          return {key:child.getAttribute('data-decoration-outer-edge'),crossing,obstructs,pointer:getComputedStyle(child).pointerEvents,line:getComputedStyle(child,'::after').content}
         })
         return {edges,pointer:getComputedStyle(el).pointerEvents}
       })
       assert.ok(exterior&&exterior.pointer==='none'&&exterior.edges.length===1&&exterior.edges[0].key==='top')
-      assert.ok(exterior.edges.every(e=>!e.inside&&e.pointer==='none'),'no piece of artwork is placed inside the panel: '+JSON.stringify(exterior))
+      assert.ok(exterior.edges.every(e=>e.crossing&&!e.obstructs&&e.pointer==='none'&&e.line==='none'),'sprigs straddle original upper edge only: '+JSON.stringify(exterior))
       const trim=normal.locator('[data-decoration-outer-edge="top"]')
-      const trimBox=await trim.boundingBox()
-      assert.ok(trimBox&&Math.abs(trimBox.y+trimBox.height-decoratedGeometry[0].y)<.1,'single trim flush to panel top edge')
-      assert.match(await trim.evaluate(el=>getComputedStyle(el).backgroundImage),/christmas-v10-panel-top/)
+      assert.match(await trim.evaluate(el=>getComputedStyle(el).backgroundImage),/christmas-v11-trim-left.*christmas-v11-trim-right/)
+      assert.equal(await trim.locator('[data-decoration-dock-greeting]').textContent(),'Merry Christmas')
       assert.equal(await dockTab.getAttribute('aria-selected'),'true')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-dock.png')})
       const list=dock.locator('.friend-chat-list')

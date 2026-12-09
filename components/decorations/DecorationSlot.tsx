@@ -52,5 +52,5 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
   })
   const exterior = name==='friend-dock' && !previewDevice && !previewScheme && assets.some(entry=>entry.assetId==='christmas-v9-panel-top')
   const searchCutout = name==='desktop-topbar' && !previewDevice && !previewScheme && assets.some(entry=>entry.assetId==='christmas-v10-garland-desktop')
-  return computed.length ? <><span aria-hidden="true" className="sd-layer" data-decoration-slot={name}>{computed}{searchCutout&&<SeasonalHeaderSearchCutout/>}</span>{exterior&&<SeasonalDockExterior lights={controls.lights&&controls.density!=='LIGHT'} snow={controls.snow}/>}</> : null
+  return computed.length ? <><span aria-hidden="true" className="sd-layer" data-decoration-slot={name}>{computed}{searchCutout&&<SeasonalHeaderSearchCutout/>}</span>{exterior&&<SeasonalDockExterior snow={controls.snow}/>}</> : null
 }
