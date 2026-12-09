@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
-import { PROFILE_POST_GROUP_UNGROUPED, type ProfilePostGroupView } from '@/lib/profile-post-groups'
+import { isProfilePostGroupVisibility, MAX_PROFILE_POST_GROUP_DESCRIPTION_LENGTH, PROFILE_POST_GROUP_UNGROUPED, type ProfilePostGroupView, type ProfilePostGroupVisibility } from '@/lib/profile-post-groups'
 
 type CoverChoice = { id: string; title: string; coverUrl: string | null }
 
@@ -23,6 +23,10 @@ async function readError(response: Response, fallback: string) {
 export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, onChanged, manageOnly = false }: Readonly<GroupBarProps>) {
   const [manageOpen, setManageOpen] = useState(false)
   const [newName, setNewName] = useState('')
+  const [newDescription, setNewDescription] = useState('')
+  const [newVisibility, setNewVisibility] = useState<ProfilePostGroupVisibility>('PUBLIC')
+  const [editingDescription, setEditingDescription] = useState('')
+  const [editingVisibility, setEditingVisibility] = useState<ProfilePostGroupVisibility>('PUBLIC')
   const [deleteTarget, setDeleteTarget] = useState<ProfilePostGroupView | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
@@ -37,10 +41,12 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
       const response = await fetch('/api/profile/post-groups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newName }),
+        body: JSON.stringify({ name: newName, description: newDescription, visibility: newVisibility }),
       })
       if (!response.ok) throw new Error(await readError(response, '分组创建失败'))
       setNewName('')
+      setNewDescription('')
+      setNewVisibility('PUBLIC')
       onChanged()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '分组创建失败')
@@ -57,7 +63,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
       const response = await fetch(`/api/profile/post-groups/${encodeURIComponent(groupId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: editingName }),
+        body: JSON.stringify({ name: editingName, description: editingDescription, visibility: editingVisibility }),
       })
       if (!response.ok) throw new Error(await readError(response, '分组重命名失败'))
       setEditingId(null)
@@ -122,6 +128,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
         <div className="mt-3 border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
           <form className="flex min-w-0 flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void createGroup() }}>
             <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={20} placeholder="新分组名称" aria-label="新分组名称" className="min-h-9 min-w-0 flex-1 border border-[var(--border)] bg-[var(--surface)] px-2 text-sm font-bold text-brand-950 outline-none focus:border-brand-500" />
+            <CollectionMetadataFields description={newDescription} visibility={newVisibility} onDescription={setNewDescription} onVisibility={setNewVisibility} />
             <button type="submit" disabled={isSubmitting || !newName.trim()} className="min-h-9 bg-brand-950 px-3 text-xs font-black text-white disabled:cursor-not-allowed disabled:opacity-50">新建</button>
           </form>
           {groups.length ? (
@@ -131,13 +138,14 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
                   {editingId === group.id ? (
                     <>
                       <input value={editingName} onChange={(event) => setEditingName(event.target.value)} maxLength={20} aria-label={`重命名${group.name}`} className="min-h-8 min-w-0 flex-1 border border-[var(--border)] bg-[var(--surface)] px-2 text-sm font-bold outline-none focus:border-brand-500" />
+                      <CollectionMetadataFields description={editingDescription} visibility={editingVisibility} onDescription={setEditingDescription} onVisibility={setEditingVisibility} />
                       <button type="button" disabled={isSubmitting} onClick={() => void renameGroup(group.id)} className="text-xs text-brand-700">保存</button>
                       <button type="button" disabled={isSubmitting} onClick={() => setEditingId(null)} className="text-xs text-slate-500">取消</button>
                     </>
                   ) : (
                     <>
                       <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                      <button type="button" disabled={isSubmitting} onClick={() => { setEditingId(group.id); setEditingName(group.name) }} className="text-xs text-brand-700">重命名</button>
+                      <button type="button" disabled={isSubmitting} onClick={() => { setEditingId(group.id); setEditingName(group.name); setEditingDescription(group.description ?? ''); setEditingVisibility(group.visibility ?? 'PUBLIC') }} className="text-xs text-brand-700">重命名</button>
                       <button type="button" disabled={isSubmitting || index === 0} onClick={() => void moveGroup(group.id, 'up')} className="text-xs text-slate-500 disabled:opacity-40">上移</button>
                       <button type="button" disabled={isSubmitting || index === groups.length - 1} onClick={() => void moveGroup(group.id, 'down')} className="text-xs text-slate-500 disabled:opacity-40">下移</button>
                       <button type="button" disabled={isSubmitting} onClick={() => { setError(''); setDeleteTarget(group) }} className="text-xs text-red-600">删除</button>
@@ -256,7 +264,8 @@ export function ProfilePostCollectionCards({
               ? <img className="profile-collection-card-thumb" src={group.coverUrl} alt="" loading="lazy" />
               : <span className="profile-collection-card-thumb is-empty">无封面</span>}
             <span className="profile-collection-card-meta">
-              <strong>{group.name}</strong>
+              <strong>{group.name}{isSelf && group.visibility === 'PRIVATE' ? ' · 私密' : null}</strong>
+              {group.description ? <span>{group.description}</span> : null}
               <em>{group.postCount ?? 0} 篇可见</em>
             </span>
           </button>
@@ -396,4 +405,15 @@ export function PersonalPostGroupMenu({
       {error ? <span className="sr-only">{error}</span> : null}
     </label>
   )
+}
+
+function CollectionMetadataFields({ description, visibility, onDescription, onVisibility }: {
+  description: string; visibility: ProfilePostGroupVisibility; onDescription: (value: string) => void; onVisibility: (value: ProfilePostGroupVisibility) => void;
+}) {
+  return <>
+    <textarea value={description} maxLength={MAX_PROFILE_POST_GROUP_DESCRIPTION_LENGTH} aria-label="合集简介" placeholder="简介（可选）" rows={2} onChange={event => onDescription(event.target.value)} />
+    <select aria-label="合集可见范围" value={visibility} onChange={event => { if (isProfilePostGroupVisibility(event.target.value)) onVisibility(event.target.value) }}>
+      <option value="PUBLIC">公开</option><option value="PRIVATE">仅自己可见</option>
+    </select>
+  </>
 }

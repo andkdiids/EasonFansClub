@@ -1,8 +1,9 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { privateProfileCollectionWritesEnabled } from '@/lib/profile-collection-private-rollout'
 import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
-import { isProfilePostGroupDirection, normalizeProfilePostGroupName } from '@/lib/profile-post-groups'
+import { isProfilePostGroupDirection, isProfilePostGroupVisibility, normalizeProfilePostGroupDescription, normalizeProfilePostGroupName } from '@/lib/profile-post-groups'
 
 type RouteContext = { params: Promise<{ groupId: string }> }
 
@@ -12,7 +13,7 @@ async function updateGroup(request: Request, context: RouteContext) {
   const guard = await requireUser()
   if (!guard.user) return guard.response
   const { groupId } = await context.params
-  const body = await request.json().catch(() => null) as { name?: unknown; direction?: unknown; coverPostId?: unknown } | null
+  const body = await request.json().catch(() => null) as { name?: unknown; direction?: unknown; coverPostId?: unknown; description?: unknown; visibility?: unknown } | null
   const hasName = Boolean(body && Object.prototype.hasOwnProperty.call(body, 'name'))
   const name = hasName ? normalizeProfilePostGroupName(body?.name) : null
   if (hasName && !name) return NextResponse.json({ message: '分组名称需为 1～20 个字符' }, { status: 400 })
@@ -25,7 +26,13 @@ async function updateGroup(request: Request, context: RouteContext) {
   if (hasCover && coverPostId !== null && (typeof coverPostId !== 'string' || !coverPostId.trim())) {
     return NextResponse.json({ message: '封面帖子参数无效' }, { status: 400 })
   }
-  if (!hasName && direction === undefined && !hasCover) return NextResponse.json({ message: '没有可更新的字段' }, { status: 400 })
+  const description = body?.description === undefined ? undefined : normalizeProfilePostGroupDescription(body.description)
+  const visibility = body?.visibility === undefined ? undefined : body.visibility
+  if ((body?.description !== undefined && description === undefined) || (visibility !== undefined && !isProfilePostGroupVisibility(visibility))) {
+    return NextResponse.json({ message: '合集简介或可见范围无效' }, { status: 400 })
+  }
+  const nextVisibility = isProfilePostGroupVisibility(visibility) ? visibility : undefined
+  if (!hasName && direction === undefined && !hasCover && description === undefined && !nextVisibility) return NextResponse.json({ message: '没有可更新的字段' }, { status: 400 })
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -33,10 +40,13 @@ async function updateGroup(request: Request, context: RouteContext) {
       const groups = await tx.userPostGroup.findMany({
         where: { userId: guard.user.id },
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-        select: { id: true, sortOrder: true },
+        select: { id: true, sortOrder: true, visibility: true },
       })
       const index = groups.findIndex((group) => group.id === groupId)
       if (index < 0) return { kind: 'not-found' as const }
+      if (nextVisibility === 'PRIVATE' && groups[index].visibility !== 'PRIVATE' && !privateProfileCollectionWritesEnabled()) {
+        return { kind: 'private-unavailable' as const }
+      }
 
       const nextCover = typeof coverPostId === 'string' ? coverPostId.trim() : null
       if (hasCover && nextCover) {
@@ -57,12 +67,14 @@ async function updateGroup(request: Request, context: RouteContext) {
           }
         }
       }
-      if (hasCover || name) await tx.userPostGroup.update({ where: { id: groupId }, data: {
+      if (hasCover || name || description !== undefined || nextVisibility) await tx.userPostGroup.update({ where: { id: groupId }, data: {
         ...(name ? { name } : {}), ...(hasCover ? { coverPostId: nextCover } : {}),
+        ...(description !== undefined ? { description } : {}), ...(nextVisibility ? { visibility: nextVisibility } : {}),
       } })
       return { kind: 'ok' as const }
     })
     if (result.kind === 'not-found') return NextResponse.json({ message: '分组不存在' }, { status: 404 })
+    if (result.kind === 'private-unavailable') return NextResponse.json({ message: '私密合集尚未开放' }, { status: 409 })
     if (result.kind === 'invalid-cover') return NextResponse.json({ message: '封面必须是该合集内自己发布的帖子' }, { status: 403 })
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
   } catch (error) {
