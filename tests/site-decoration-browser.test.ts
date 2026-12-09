@@ -448,8 +448,9 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const [leftSnow,rightSnow]=driftBoxes
       assert.ok(leftSnow.x+leftSnow.width<panel.x+panel.w*.35&&rightSnow.x>panel.x+panel.w*.63,JSON.stringify({width,panel,leftSnow,rightSnow,styles:await drifts.evaluateAll(els=>els.map(el=>el.getAttribute('style')))}))
       assert.ok(leftSnow.width<rightSnow.width&&leftSnow.height<rightSnow.height,'snowdrifts are asymmetrically sized, not one rail')
+      assert.ok(width<768?rightSnow.height>=6.5&&rightSnow.height<=7:rightSnow.height>=8.5&&rightSnow.height<=9.1,'increased snow stays within modest responsive height')
       for(const box of [leftSnow,rightSnow])assert.ok(Math.abs(box.y+box.height-panelBottom)<.2)
-      const snowClip={x:Math.max(0,Math.floor(panel.x)-2),y:Math.floor(panelBottom)-8,width:Math.min(normal.viewportSize()!.width,Math.ceil(panel.x+panel.w)+2)-Math.max(0,Math.floor(panel.x)-2),height:11}
+      const snowClip={x:Math.max(0,Math.floor(panel.x)-2),y:Math.floor(panelBottom)-11,width:Math.min(normal.viewportSize()!.width,Math.ceil(panel.x+panel.w)+2)-Math.max(0,Math.floor(panel.x)-2),height:14}
       const snowShot=(hide:boolean)=>normal.screenshot({clip:snowClip,style:'[data-decoration-snow]{visibility:hidden}'+(hide?'[data-decoration-dock-drift]{visibility:hidden}':'')})
       const snowWith=await snowShot(false),snowWithout=await snowShot(true)
       const [painted,bare]=await Promise.all([snowWith,snowWithout].map(png=>sharp(png).raw().toBuffer({resolveWithObject:true})))

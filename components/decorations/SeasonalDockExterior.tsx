@@ -7,6 +7,10 @@ type Box = Readonly<{ left:number; top:number; width:number; height:number }>
 type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; drifts:ReadonlyArray<Readonly<{side:'left'|'right';box:Box}>> }>
 type Frame = Readonly<{ host:Element; accent:Accent }>
 const portalSelector = '.friend-dock-modal-root'
+const snowShapes = {
+  left: { main:'M0 8Q10 7 19 6.2Q26 5 34 3.6Q41 1.2 48 .9Q52 .5 56 1.6Q64 3.8 72 3.6Q81 3.9 90 6.2Q97 7.2 100 8Z', shade:'M0 8Q13 7.1 23 6.8Q39 6.2 51 5.4Q66 4.9 76 6Q91 6.5 100 8Z', light:'M17 6Q29 4.8 37 2.9Q46 .6 52 .9Q58 1.5 63 2.8Q54 2.4 48 2.9Q35 4.8 17 6Z' },
+  right: { main:'M0 8Q9 6.9 18 6Q26 4 34 3Q41 2.8 47 4.1Q53 4.9 60 3.8Q69 .3 77 .8Q83 1.8 88 4Q94 6.3 100 8Z', shade:'M0 8Q18 6.9 31 6.1Q46 6.3 56 5.9Q68 5.1 78 5.5Q90 6.7 100 8Z', light:'M12 6.6Q27 3.7 35 3.2Q39 3 45 3.8Q37 3.9 33 4.3Q23 5.8 12 6.6Z M56 4.6Q68 1.1 74 .9Q81 1 86 3.3Q78 2 70 2.8Q61 4.3 56 4.6Z' },
+} as const
 
 function topAccent(panel:Element): Accent|null {
   const rect=panel.getBoundingClientRect(), vv=window.visualViewport
@@ -35,9 +39,10 @@ function topAccent(panel:Element): Accent|null {
   const bottom=top+(vv?.height??document.documentElement.clientHeight)
   const body=panel.querySelector('.friend-dock-body')
   const bodyBox=body?.getBoundingClientRect()
-  const end=Math.min(rect.bottom-.12,bottom)
+  const end=Math.min(rect.bottom-.02,bottom)
+  const compact=(vv?.width??document.documentElement.clientWidth)<768
   const drifts=(['left','right'] as const).flatMap(side=>{
-    const [start,fraction,depth]=side==='left'?[.145,.148,5.2]:[.665,.193,6.3]
+    const [start,fraction,depth]=side==='left'?[.142,.151,compact?5.9:7.6]:[.657,.205,compact?6.9:9]
     const startX=x+width*start,patchWidth=width*fraction
     let paintTop=end-depth
     if(body&&bodyBox&&paintTop<bodyBox.bottom){
@@ -121,6 +126,6 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
       <span data-decoration-dock-wing="right" style={frame.accent.right}/>
       {frame.accent.greeting&&<span data-decoration-dock-greeting style={frame.accent.greeting}><i data-decoration-dock-figure="gingerbread"/><b>Merry Christmas</b><i data-decoration-dock-figure="snowman"/></span>}
       {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/><i/><i/><i/><i/></span>}
-      {frame.accent.drifts.map(({side,box})=><svg key={side} data-decoration-dock-drift={side} style={box} viewBox="0 0 100 8" preserveAspectRatio="none"><path d={side==='left'?'M0 8Q9 7 17 6T32 5Q42 1 49 1.1Q54 1 60 3Q66 4 72 3.7Q81 4 89 6T100 8Z':'M0 8Q7 7 15 6Q24 5 32 3.4Q39 2.4 46 4Q53 5 61 3.6Q72 .4 80 2Q89 4.5 94 6.8Q98 7.5 100 8Z'}/><path data-decoration-dock-drift-shadow d={side==='left'?'M0 8Q18 6 29 6.4Q44 6.8 54 5.6Q66 4.8 76 6Q92 6.4 100 8Z':'M0 8Q20 7 35 6Q47 6.8 60 6Q75 4.7 85 6.1Q96 7.4 100 8Z'}/></svg>)}
+      {frame.accent.drifts.map(({side,box})=><svg key={side} data-decoration-dock-drift={side} style={box} viewBox="0 0 100 8" preserveAspectRatio="none"><path d={snowShapes[side].main}/><path data-decoration-dock-drift-shadow d={snowShapes[side].shade}/><path data-decoration-dock-drift-highlight d={snowShapes[side].light}/></svg>)}
     </span>,frame.host) : null
 }
