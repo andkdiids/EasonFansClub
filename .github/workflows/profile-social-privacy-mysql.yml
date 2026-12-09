@@ -154,6 +154,17 @@ jobs:
           pnpm exec prisma db push --skip-generate
           pnpm exec tsx --test tests/profile-post-delete-mysql.test.ts
 
+      - name: Verify fresh Studio thumbnail authority on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_studio_thumbnail_qa
+          STUDIO_THUMBNAIL_MYSQL_QA: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_studio_thumbnail_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/studio-private-thumbnail-wave.test.ts
+
   site-decoration-browser:
     runs-on: ubuntu-22.04
     timeout-minutes: 12
@@ -173,14 +184,3 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Exercise sitewide admin, guest refresh, real navigation and accessibility
         run: pnpm exec tsx --test --test-concurrency=1 tests/site-decoration-browser.test.ts
-
-      - name: Verify fresh Studio thumbnail authority on isolated MySQL
-        env:
-          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_studio_thumbnail_qa
-          STUDIO_THUMBNAIL_MYSQL_QA: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_studio_thumbnail_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
-          pnpm exec prisma db push --skip-generate
-          pnpm exec tsx --test tests/studio-private-thumbnail-wave.test.ts
