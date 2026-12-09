@@ -30,11 +30,10 @@ test('好友弹窗一级导航四项平级，通讯录内保留 A-Z 与分组', 
 
 test('聊天接口只返回有可见私信的会话，不把空会话当聊天', () => {
   assert.match(conversations, /DirectMessage: \{[\s\S]*take: 1/)
-  assert.match(conversations, /if \(!participant \|\| !other \|\| !latest\) return null/)
-  assert.match(conversations, /if \(participant\.clearedAt && latest\.createdAt <= participant\.clearedAt\) return null/)
-  assert.match(conversations, /\.filter\(\(row\): row is NonNullable<typeof row> => row !== null\)/)
-  assert.match(conversations, /\.sort\(\(left, right\) => compareFriendConversationOrder/)
-  assert.match(conversations, /\.slice\(0, 30\)/)
+  assert.match(conversations, /ConversationParticipant: \{ some: \{ userId: \{ not: user\.id \}, isDeleted: false \} \}/)
+  assert.match(conversations, /if \(!mine \|\| !latest \|\| \(mine\.clearedAt && latest <= mine\.clearedAt\)\) return \[\]/)
+  assert.match(conversations, /sort\(compareActionableConversationOrder\)[\s\S]*ranked\.slice\(offset, offset \+ 30\)/)
+  assert.match(conversations, /const visibleIds = page\.map[\s\S]*where: \{ id: \{ in: visibleIds \}/)
 })
 
 test('聊天项使用最后消息、真实时间倒序、备注和未读数，并避免逐聊天 N+1', () => {

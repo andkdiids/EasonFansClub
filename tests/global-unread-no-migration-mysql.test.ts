@@ -116,6 +116,47 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     assert.ok(!(await rows()).some(row => row.id === chosen.conversationId))
     assert.equal(await prisma.directMessage.count({ where: { id: { in: history.map(row => row.id) } } }), 100)
 
+    const ranked = history.filter(item => item.id !== chosen.id)
+    const manual = ranked[0]
+    const olderUnread = ranked.slice(1, 7)
+    const newerRead = ranked.slice(7, 37)
+    const olderTime = new Date(at + 2_000), newerTime = new Date(at + 4_000)
+    await prisma.directMessage.createMany({ data: [
+      ...olderUnread.map(item => ({ conversationId: item.conversationId, senderId: item.senderId, type: 'TEXT' as const, content: 'Actual unread', createdAt: olderTime })),
+      ...newerRead.map(item => ({ conversationId: item.conversationId, senderId: item.senderId, type: 'SYSTEM' as const, clientMessageId: 'mutual-follow:ranking-fixture:' + suffix, content: 'Automatic greeting', createdAt: newerTime })),
+    ] })
+    await prisma.conversationParticipant.update({ where: { conversationId_userId: { conversationId: manual.conversationId, userId: viewer } }, data: { pinnedAt: new Date(at) } })
+    const orphan = ranked[37]
+    await prisma.conversationParticipant.update({ where: { conversationId_userId: { conversationId: orphan.conversationId, userId: orphan.senderId } }, data: { isDeleted: true } })
+    await prisma.directMessage.create({ data: { conversationId: orphan.conversationId, senderId: orphan.senderId, type: 'TEXT', content: 'Hidden peer fixture', createdAt: newerTime } })
+    assert.equal((await getUnreadSummary(viewer)).directMessages, 6)
+    const inspect = await list(request('/api/direct-conversations?inspect=unread-counts&userId=' + encodeURIComponent(peers[1])))
+    assert.equal(inspect.status, 200)
+    assert.match(inspect.headers.get('cache-control') || '', /private.*no-store/)
+    const breakdown = (await inspect.json()).directMessages
+    assert.deepEqual(Object.keys(breakdown).sort(), ['actionable', 'automaticGreeting', 'unavailablePeer'])
+    assert.equal(breakdown.actionable, 6)
+    assert.ok(breakdown.automaticGreeting >= 30)
+    assert.equal(breakdown.unavailablePeer, 1)
+    const rankedRows = await rows()
+    assert.equal(rankedRows[0].id, manual.conversationId, 'manual pin remains first')
+    assert.deepEqual(rankedRows.slice(1, 7).map(row=>row.id).sort(), olderUnread.map(r=>r.conversationId).sort(), 'six old genuine unread chats are reachable on the first page')
+    assert.deepEqual(rankedRows.slice(1,7).map(row=>row.unreadCount), [1,1,1,1,1,1])
+    const pageOne = await (await list(request('/api/direct-conversations'))).json()
+    assert.ok(pageOne.nextOffset, 'older chats can be paged instead of being silently hidden')
+    const second = await (await list(request('/api/direct-conversations?offset=' + pageOne.nextOffset))).json()
+    assert.equal(second.conversations.length, 30)
+    assert.equal(second.conversations.some((row: { id: string }) => rankedRows.some(one=>one.id===row.id)), false)
+    for (const row of olderUnread) {
+      const newest = await prisma.directMessage.findFirstOrThrow({ where: { conversationId: row.conversationId, type: 'TEXT' }, orderBy: { createdAt: 'desc' } })
+      assert.equal((await read(request('/api/direct-conversations/' + row.conversationId + '/read', 'POST', { messageId: newest.id }), {params:Promise.resolve({conversationId:row.conversationId})})).status, 200)
+    }
+    assert.equal((await getUnreadSummary(viewer)).directMessages, 0)
+    const afterRankingRead = await rows()
+    assert.equal(afterRankingRead[0].id, manual.conversationId)
+    assert.ok(afterRankingRead.slice(1).every(row => !olderUnread.some(old=>old.conversationId===row.id)), 'after read, prior unread no longer receives auto priority')
+    assert.equal(await prisma.conversationParticipant.count({where:{userId:viewer,pinnedAt:{not:null}}}), 1, 'only the manual pin was persisted')
+
     const [valid, mirror, other, later, live, expiry] = ['valid', 'mirror', 'other', 'later', 'live', 'expiry'].map(id => id + suffix)
     await prisma.notification.createMany({ data: [
       { id: valid, recipientId: viewer, type: 'FOLLOW', title: 'Valid follow' },

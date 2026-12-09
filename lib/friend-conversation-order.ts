@@ -31,3 +31,9 @@ export function compareFriendConversationOrder(
 
   return right.stableId.localeCompare(left.stableId)
 }
+
+/** Do not write auto-priority into persisted pins, or apply it to the contacts directory. */
+export function compareActionableConversationOrder(left: FriendConversationOrderInput & { unreadCount: number }, right: FriendConversationOrderInput & { unreadCount: number }) {
+  if (!left.isPinned && !right.isPinned && (left.unreadCount > 0) !== (right.unreadCount > 0)) return left.unreadCount > 0 ? -1 : 1
+  return compareFriendConversationOrder(left, right)
+}

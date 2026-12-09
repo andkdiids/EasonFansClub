@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { compareFriendConversationOrder } from '@/lib/friend-conversation-order'
+import { compareActionableConversationOrder } from '@/lib/friend-conversation-order'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { ensureFriendConversation } from '@/lib/friends'
 import { getConversationRelation, getConnectionCounts } from '@/lib/relation'
@@ -7,7 +7,7 @@ import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
-import { countableDirectMessageWhere } from '@/lib/direct-message-unread-policy'
+import { actionableDirectMessagesByConversation, inspectDirectMessageUnreadCounts } from '@/lib/direct-message-unread-policy'
 import { publicModerationText } from '@/lib/content-moderation'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { parsePostShareSnapshot, postSharePreview } from '@/lib/post-share-types'
@@ -25,79 +25,55 @@ export async function GET(request: Request) {
     user: { limit: 120, windowSeconds: 60 },
   })
   if (limited) return limited
-  const [conversationRows, friendTotal, growthLevels] = await Promise.all([
+  const params = new URL(request.url).searchParams
+  if (params.get('inspect') === 'unread-counts') {
+    // Same self-auth, rate limit and private cache policy as the inbox.
+    return NextResponse.json({ directMessages: await inspectDirectMessageUnreadCounts(prisma, user.id) }, { headers: privateHeaders })
+  }
+  const rawOffset = params.get('offset')
+  const offset = rawOffset && /^\d{1,6}$/.test(rawOffset) ? Number(rawOffset) : 0
+  const [candidates, unreadByConversation, friendTotal, growthLevels] = await Promise.all([
     prisma.conversation.findMany({
-      where: { ConversationParticipant: { some: { userId: user.id, isDeleted: false } } },
+      where: { AND: [
+        { ConversationParticipant: { some: { userId: user.id, isDeleted: false } } },
+        { ConversationParticipant: { some: { userId: { not: user.id }, isDeleted: false } } },
+      ] },
+      select: { id: true, createdAt: true,
+        ConversationParticipant: { where: { userId: user.id }, select: { clearedAt: true, pinnedAt: true } },
+        DirectMessage: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { createdAt: true } },
+      },
+    }),
+    actionableDirectMessagesByConversation(prisma, user.id),
+    getConnectionCounts(user.id).then(counts => counts.mutual),
+    listGrowthLevels().catch(() => [...defaultGrowthLevels]),
+  ])
+  const ranked = candidates.flatMap(row => {
+    const mine = row.ConversationParticipant[0]
+    const latest = row.DirectMessage[0]?.createdAt
+    if (!mine || !latest || (mine.clearedAt && latest <= mine.clearedAt)) return []
+    return [{ stableId: row.id, latestMessageAt: latest, fallbackAt: row.createdAt,
+      isPinned: Boolean(mine.pinnedAt), unreadCount: unreadByConversation.get(row.id) ?? 0 }]
+  }).sort(compareActionableConversationOrder)
+  const page = ranked.slice(offset, offset + 30)
+  const nextOffset = offset + page.length < ranked.length ? offset + page.length : null
+  const visibleIds = page.map(row => row.stableId)
+  // Hydrate body/peer previews only after ranking and limiting. Recheck membership
+  // in case a peer or the viewer cleared/access changed after collecting candidates.
+  const details = visibleIds.length ? await prisma.conversation.findMany({
+    where: { id: { in: visibleIds }, AND: [
+      { ConversationParticipant: { some: { userId: user.id, isDeleted: false } } },
+      { ConversationParticipant: { some: { userId: { not: user.id }, isDeleted: false } } },
+    ] },
       include: {
         ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, pinnedAt: true, isDeleted: true, User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, bio: true, bioModerationStatus: true, experience: true, isOnline: true, lastActiveAt: true, createdAt: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true, bio: true, bioModerationStatus: true } } } } } },
         DirectMessage: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { id: true, content: true, moderationStatus: true, createdAt: true, senderId: true, type: true, imageUrl: true, stickerId: true, metadata: true, isDeleted: true } },
       },
-    }),
-    getConnectionCounts(user.id).then(counts => counts.mutual),
-    listGrowthLevels().catch(() => [...defaultGrowthLevels]),
-  ])
-  // Sort by the latest visible message, then page.  Conversation.updatedAt is
-  // intentionally not used: read markers and other metadata updates must not
-  // move an old conversation above a newer one.
-  const conversations = conversationRows
-    .map((row) => {
-      const participant = row.ConversationParticipant.find((item) => item.userId === user.id)
-      const other = row.ConversationParticipant.find((item) => item.userId !== user.id && !item.isDeleted)
-      const latest = row.DirectMessage[0]
-      // Opening a contact can create an empty Conversation. It is not a chat
-      // until a message exists. A cleared conversation stays hidden
-      // for this participant until a newer message is written.
-      if (!participant || !other || !latest) return null
-      if (participant.clearedAt && latest.createdAt <= participant.clearedAt) return null
-      return row
-    })
-    .filter((row): row is NonNullable<typeof row> => row !== null)
-    .sort((left, right) => compareFriendConversationOrder(
-      {
-        latestMessageAt: left.DirectMessage[0]?.createdAt || null,
-        fallbackAt: left.createdAt,
-        stableId: left.id,
-        isPinned: Boolean(left.ConversationParticipant.find((participant) => participant.userId === user.id)?.pinnedAt),
-      },
-      {
-        latestMessageAt: right.DirectMessage[0]?.createdAt || null,
-        fallbackAt: right.createdAt,
-        stableId: right.id,
-        isPinned: Boolean(right.ConversationParticipant.find((participant) => participant.userId === user.id)?.pinnedAt),
-      },
-    ))
-    .slice(0, 30)
-  const participants = conversations.map((row) => ({
-    conversationId: row.id,
-    lastReadAt: row.ConversationParticipant.find((participant) => participant.userId === user.id)?.lastReadAt || null,
-    clearedAt: row.ConversationParticipant.find((participant) => participant.userId === user.id)?.clearedAt || null,
-  }))
-  const oldestReadAt = participants.some((item) => !item.lastReadAt)
-    ? null
-    : participants.reduce<Date | null>((oldest, item) => !oldest || (item.lastReadAt && item.lastReadAt < oldest) ? item.lastReadAt : oldest, null)
-  const oldestClearedAt = participants.some((item) => !item.clearedAt)
-    ? null
-    : participants.reduce<Date | null>((oldest, item) => !oldest || (item.clearedAt && item.clearedAt < oldest) ? item.clearedAt : oldest, null)
-  const oldestBoundary = oldestReadAt && oldestClearedAt
-    ? (oldestReadAt < oldestClearedAt ? oldestReadAt : oldestClearedAt)
-    : oldestReadAt || oldestClearedAt
-  const incoming = conversations.length ? await prisma.directMessage.findMany({
-    where: {
-      conversationId: { in: conversations.map((row) => row.id) },
-      senderId: { not: user.id },
-      isDeleted: false,
-      ...countableDirectMessageWhere,
-      ...(oldestBoundary ? { createdAt: { gt: oldestBoundary } } : {}),
-    },
-    select: { conversationId: true, createdAt: true },
   }) : []
-  const readByConversation = new Map(participants.map((item) => [item.conversationId, item.lastReadAt]))
-  const clearedByConversation = new Map(participants.map((item) => [item.conversationId, item.clearedAt]))
-  const unreadByConversation = new Map<string, number>()
-  incoming.forEach((message) => {
-    const lastReadAt = readByConversation.get(message.conversationId)
-    const clearedAt = clearedByConversation.get(message.conversationId)
-    if ((!clearedAt || message.createdAt > clearedAt) && (!lastReadAt || message.createdAt > lastReadAt)) unreadByConversation.set(message.conversationId, (unreadByConversation.get(message.conversationId) || 0) + 1)
+  const byId = new Map(details.map(row => [row.id, row]))
+  const conversations = visibleIds.flatMap(id => {
+    const row = byId.get(id), mine = row?.ConversationParticipant.find(item => item.userId === user.id)
+    const latest = row?.DirectMessage[0]?.createdAt
+    return row && mine && latest && (!mine.clearedAt || latest > mine.clearedAt) ? [row] : []
   })
   const otherUserIds = conversations.flatMap((row) => row.ConversationParticipant
     .filter((participant) => participant.userId !== user.id)
@@ -161,7 +137,7 @@ export async function GET(request: Request) {
       latestMessage,
       unreadCount: unreadByConversation.get(row.id) || 0,
     }
-  }), friendTotal }, { headers: privateHeaders })
+  }), friendTotal, nextOffset }, { headers: privateHeaders })
 }
 
 function getConversationMessagePreview(message: {

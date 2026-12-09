@@ -166,7 +166,11 @@ test('已读接口仅以 session 参与者更新 lastReadAt', () => {
 })
 
 test('统一未读按真实消息条数统计并在好友行展示', () => {
-  assert.match(notifications, /SELECT COUNT\(\*\) AS unreadCount[\s\S]*FROM DirectMessage/)
+  const unreadPolicy = read('lib/direct-message-unread-policy.ts')
+  assert.match(notifications, /countActionableDirectMessages\(prisma, userId\)/)
+  assert.match(friendList, /actionableDirectMessagesByConversation\(prisma, user.id, visibleConversationIds\)/)
+  assert.match(unreadPolicy, /SELECT COUNT\(\*\) AS count/)
+  assert.match(unreadPolicy, /INNER JOIN DirectMessage dm/)
   assert.match(notifications, /messages: directMessages/)
   assert.match(friendList, /unreadCount/)
   assert.match(friendDock, /friend-dock-row-unread/)

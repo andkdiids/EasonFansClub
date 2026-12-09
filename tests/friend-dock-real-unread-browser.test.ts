@@ -124,3 +124,74 @@ test('actual shared unread store + FriendDock: truthful indicators, delayed HTTP
     }
   }
 })
+
+test('actual FriendDock opens genuine unread first, appends more, and returns read chats to recency', {
+  skip: process.env.REAL_UNREAD_BROWSER_QA !== '1', timeout: 110_000,
+}, async () => {
+  const [bundle, css] = await Promise.all([buildFixtureBundle(entry), productionCss()])
+  const manual = { id: 'pinned', name: 'Pin fixture', time: '2026-12-01T00:00:00Z' }
+  const old = { id: 'older', name: 'Older unread fixture', time: '2026-12-02T00:00:00Z' }
+  const latest = { id: 'latest', name: 'Recent fixture', time: '2026-12-03T00:00:00Z' }
+  const more = { id: 'more', name: 'Page two fixture', time: '2026-12-01T01:00:00Z' }
+  for (const [engine, width] of [[chromium,1280],[webkit,390]] as const) {
+    const instance = await engine.launch()
+    try {
+      const context = await instance.newContext({ viewport:{ width, height:820 } })
+      await serveShell(context, css)
+      let acknowledged = false
+      let paginationCalls = 0
+      const row = (fixture: typeof old, unreadCount = 0, pinnedAt: string | null = null) => ({
+        id: fixture.id, lastMessageAt:fixture.time, unreadCount, pinnedAt,
+        otherUser:{ id: fixture.id+'-peer', uid:12542, nickname:fixture.name, displayName:fixture.name },
+        latestMessage:{id:fixture.id+'-message',createdAt:fixture.time,senderId:fixture.id+'-peer',type:'TEXT',content:'synthetic'},
+      })
+      await context.route('**/api/**', async route => {
+        const url = new URL(route.request().url())
+        if (url.pathname === '/api/notifications/unread-summary') return route.fulfill({ json:seedSummary(0,acknowledged ? 0 : 1) })
+        if (url.pathname === '/api/growth') return route.fulfill({ json:growth })
+        if (url.pathname === '/api/direct-conversations') {
+          if (url.searchParams.get('offset') === '30') {
+            paginationCalls++
+            return route.fulfill({ json:{ friendTotal:4, conversations:[row(more)], nextOffset:null } })
+          }
+          const suffix = acknowledged ? [row(latest),row(old)] : [row(old,1),row(latest)]
+          return route.fulfill({ json:{ friendTotal:4, conversations:[row(manual,0,manual.time),...suffix], nextOffset:30 } })
+        }
+        if (url.pathname === '/api/direct-conversations/older/messages') return route.fulfill({json:{
+          messages:[{id:'older-message',content:'synthetic',senderId:'older-peer',type:'TEXT',createdAt:old.time}],
+          cursor:'',beforeCursor:'',hasOlder:false,relation:null,
+        }})
+        if (url.pathname === '/api/direct-conversations/older/read') {
+          assert.equal(route.request().postDataJSON().messageId, 'older-message')
+          acknowledged = true
+          return route.fulfill({ json:{readAt:old.time} })
+        }
+        return route.fulfill({ json:{} })
+      })
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.addScriptTag({content:bundle.js})
+      await page.getByRole('button',{name:'打开活跃症窗口'}).click()
+      await page.getByRole('tab',{name:'好友',exact:true}).click()
+      const rows = page.locator('.friend-chat-row-main')
+      const order = () => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))
+      const labels = (...names: typeof old[]) => names.map(fixture => '打开与' + fixture.name + '的聊天')
+      await page.getByRole('button',{ name:labels(old)[0] }).waitFor()
+      assert.deepEqual(await order(),labels(manual,old,latest))
+      const waitingForAck = page.waitForResponse(response => response.url().endsWith('/older/read'))
+      await page.getByRole('button',{ name:labels(old)[0] }).click()
+      await page.getByText('synthetic',{exact:true}).waitFor()
+      const ack = await waitingForAck
+      assert.ok(ack.ok() && acknowledged)
+      await page.getByRole('button',{name:'返回好友列表'}).click()
+      await page.waitForFunction(() => document.querySelectorAll('.friend-chat-row-main')[1]?.getAttribute('aria-label')?.includes('Recent fixture'))
+      assert.deepEqual(await order(),labels(manual,latest,old))
+      await page.getByRole('button',{ name:'加载更多会话' }).click()
+      await page.getByRole('button',{ name:labels(more)[0] }).waitFor()
+      assert.deepEqual(await order(),labels(manual,latest,old,more))
+      assert.equal(paginationCalls,1)
+      assert.equal(await page.getByRole('button',{ name:'加载更多会话' }).count(),0)
+      await context.close()
+    } finally { await instance.close() }
+  }
+})

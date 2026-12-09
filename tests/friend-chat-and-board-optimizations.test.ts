@@ -23,7 +23,7 @@ test('同意申请（兼容层）= 回关：会话复用与系统消息由 follo
   assert.match(friendService, /await followUser\(\{ id: userId, nickname: '' \}, request\.senderId, requestId\)/)
 })
 
-test('私信列表按当前用户的置顶状态优先，再按最新消息排序', () => {
+test('私信列表保留当前用户的手动置顶优先级', () => {
   const pinnedOlder = {
     latestMessageAt: new Date('2026-09-08T09:00:00.000Z'),
     fallbackAt: new Date('2026-09-08T08:00:00.000Z'),
@@ -38,7 +38,8 @@ test('私信列表按当前用户的置顶状态优先，再按最新消息排�
   }
   assert.deepEqual([unpinnedNewer, pinnedOlder].sort(compareFriendConversationOrder), [pinnedOlder, unpinnedNewer])
   assert.match(conversations, /pinnedAt: row\.ConversationParticipant\.find\([\s\S]*user\.id\)\?\.pinnedAt/)
-  assert.match(conversations, /isPinned: Boolean\(left\.ConversationParticipant\.find\([\s\S]*pinnedAt\)/)
+  assert.match(conversations, /ConversationParticipant: \{ where: \{ userId: user\.id \}, select: \{ clearedAt: true, pinnedAt: true \} \}/)
+  assert.match(conversations, /isPinned: Boolean\(mine\.pinnedAt\)/)
   assert.match(pinRoute, /const user = await getCurrentUser\(\)/)
   assert.match(pinRoute, /conversationId_userId: \{ conversationId, userId: user\.id \}/)
   assert.match(pinRoute, /isMutualFriend\(user\.id, peerIds\[0\]\)/)

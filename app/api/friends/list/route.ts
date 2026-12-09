@@ -1,3 +1,4 @@
+import { actionableDirectMessagesByConversation } from '@/lib/direct-message-unread-policy'
 import { NextResponse } from 'next/server'
 import { activeUserWhere } from '@/lib/friends'
 import { getMutualFriendIds } from '@/lib/relation'
@@ -177,7 +178,7 @@ export async function GET(request: Request) {
   const visibleFriendIds = directoryRows.map(({ friend }) => friend.id)
   const visibleConversationIds = directoryRows.flatMap(({ conversation }) => conversation ? [conversation.id] : [])
   const [unreadByConversation, remarkMap, presenceByFriend, equippedBadgesMap] = await Promise.all([
-    getUnreadCounts(user.id, visibleConversationIds),
+    actionableDirectMessagesByConversation(prisma, user.id, visibleConversationIds),
     loadFriendRemarkMap(user.id, visibleFriendIds),
     getUndercoverPresenceForUsers(visibleFriendIds),
     getEquippedBadgesForUsers(visibleFriendIds),
@@ -313,47 +314,6 @@ async function searchUsers(currentUserId: string, q: string) {
       }
     }),
   }, { headers: privateHeaders })
-}
-
-async function getUnreadCounts(userId: string, conversationIds: string[]) {
-  if (!conversationIds.length) return new Map<string, number>()
-  const participantRows = await prisma.conversationParticipant.findMany({
-    where: { userId, conversationId: { in: conversationIds }, isDeleted: false },
-    select: { conversationId: true, lastReadAt: true, clearedAt: true },
-  })
-  const oldestReadAt = participantRows.some((item) => !item.lastReadAt)
-    ? null
-    : participantRows.reduce<Date | null>((oldest, item) => (
-      !oldest || (item.lastReadAt && item.lastReadAt < oldest) ? item.lastReadAt : oldest
-    ), null)
-  const oldestClearedAt = participantRows.some((item) => !item.clearedAt)
-    ? null
-    : participantRows.reduce<Date | null>((oldest, item) => (
-      !oldest || (item.clearedAt && item.clearedAt < oldest) ? item.clearedAt : oldest
-    ), null)
-  const oldestBoundary = oldestReadAt && oldestClearedAt
-    ? (oldestReadAt < oldestClearedAt ? oldestReadAt : oldestClearedAt)
-    : oldestReadAt || oldestClearedAt
-  const incoming = await prisma.directMessage.findMany({
-    where: {
-      conversationId: { in: conversationIds },
-      senderId: { not: userId },
-      isDeleted: false,
-      ...(oldestBoundary ? { createdAt: { gt: oldestBoundary } } : {}),
-    },
-    select: { conversationId: true, createdAt: true },
-  })
-  const lastReadByConversation = new Map(participantRows.map((item) => [item.conversationId, item.lastReadAt]))
-  const clearedByConversation = new Map(participantRows.map((item) => [item.conversationId, item.clearedAt]))
-  const counts = new Map<string, number>()
-  incoming.forEach((message) => {
-    const lastReadAt = lastReadByConversation.get(message.conversationId)
-    const clearedAt = clearedByConversation.get(message.conversationId)
-    if ((!clearedAt || message.createdAt > clearedAt) && (!lastReadAt || message.createdAt > lastReadAt)) {
-      counts.set(message.conversationId, (counts.get(message.conversationId) || 0) + 1)
-    }
-  })
-  return counts
 }
 
 const publicFriendSelect = {

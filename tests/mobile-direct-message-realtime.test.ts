@@ -39,7 +39,7 @@ test('the messages endpoint exposes a server-issued incremental cursor', () => {
 test('conversation list keeps the latest message and unread count the app renders', () => {
   const route = read('app/api/direct-conversations/route.ts')
   assert.match(route, /DirectMessage: \{ orderBy: \[\{ createdAt: 'desc' \}, \{ id: 'desc' \}\], take: 1/)
-  assert.match(route, /compareFriendConversationOrder/)
+  assert.match(route, /sort\(compareActionableConversationOrder\)/)
   assert.match(route, /unreadCount/)
 })
 
