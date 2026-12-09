@@ -203,3 +203,132 @@ test('E center production surfaces retain background scroll through boundaries, 
     }
   }
 })
+
+const dockBaseline = process.env.FRIEND_DOCK_SCROLL_BEFORE_REF
+const dockEvidence = process.env.FRIEND_DOCK_SCROLL_EVIDENCE_DIR
+const dockSource = `
+import { createRoot } from 'react-dom/client'
+import { FriendDock } from './components/FriendDock'
+import { OverlayScrollBoundaries } from './components/layout/OverlayScrollBoundaries'
+const independent = new URLSearchParams(location.search).has('inner')
+createRoot(document.getElementById('root')).render(<>
+  {!window.__dockBaseline && <OverlayScrollBoundaries />}
+  <div className="app-shell"><div className="app-main-area"><main className="app-page-content">
+    <div id="forum-feed" data-page-scroll-root={independent?'':undefined}
+      style={independent?{height:'60vh',overflowY:'auto'}:undefined}>
+      {Array.from({length:36},(_,i)=><article key={i} style={{height:104,borderBottom:'1px solid #ccc',padding:12}}>Forum post {i+1}</article>)}
+    </div>
+  </main></div><FriendDock currentUserId="forum-scroll-fixture" /></div>
+</>)
+`
+const growthFixture = {
+  points: 0, todayEarned: 0,
+  today: { complete: false, total: 30, completed: 0, dateKey: '2026-12-09',
+    items: Array.from({ length: 30 }, (_, i) => ({ code: 'task-'+i, title: 'Forum growth fixture '+i, description: '', reward: 0 })) },
+  passive: { items: [] }, week: { completedDays: 0, totalDays: 7, milestones: [] },
+  newLife: { total: 0, completedCount: 0, items: [] }, rewardRules: [],
+}
+const panel = '.friend-dock-panel'
+const content = panel + ' .growth-panel'
+const feed = '#forum-feed'
+const rootLock = 'data-app-scroll-lock'
+
+async function gesture(page: Page, selector: string, dy: number, touch: boolean) {
+  const box = await page.locator(selector).boundingBox()
+  assert.ok(box, selector)
+  // Point inside the viewport even when the document has been scrolled through many rows.
+  const x = selector === feed ? box.x + 25 : box.x + box.width/2
+  const height = page.viewportSize()!.height
+  const y = Math.min(height-120, Math.max(120, box.y+box.height/2))
+  if (touch) {
+    const session = await page.context().newCDPSession(page)
+    try {
+      const point = { x: Math.round(x), y: Math.round(y) }
+      await session.send('Input.dispatchTouchEvent',{ type:'touchStart', touchPoints:[point] })
+      for (let step=1;step<=8;step++) {
+        await session.send('Input.dispatchTouchEvent',{ type:'touchMove', touchPoints:[{...point,y:point.y-dy*step/8}] })
+        await page.waitForTimeout(20)
+      }
+      await session.send('Input.dispatchTouchEvent',{ type:'touchEnd', touchPoints:[] })
+    } finally { await session.detach() }
+  } else {
+    await page.mouse.move(x,y)
+    await page.mouse.wheel(0, dy*3)
+  }
+  await page.waitForTimeout(320)
+}
+
+test('real FriendDock on a scrolling forum shell: growth gestures, viewport and nested feed, desktop nonmodal', {
+  skip: !enabled, timeout: 125_000,
+}, async () => {
+  const overrides = new Map<string,string>()
+  if (dockBaseline) {
+    assert.match(dockBaseline,/^[a-f0-9]{7,40}$/)
+    const file = 'components/FriendDock.tsx'
+    overrides.set(resolve(file),execFileSync('git',['show',dockBaseline+':'+file],{encoding:'utf8'}))
+  }
+  const [css,bundle] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides)])
+  if (dockEvidence) await mkdir(dockEvidence,{recursive:true})
+  for (const [engine, width] of [[chromium,390],[webkit,390],[chromium,1280]] as const) {
+    const mobile = width < 768
+    const touch = mobile && engine === chromium
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({viewport:{width,height:820},hasTouch:mobile,isMobile:touch,
+        ...(dockEvidence?{recordVideo:{dir:dockEvidence,size:{width,height:820}}}:{})})
+      await context.route(/http:\/\/post-qa\.test\/api\//,route=>route.fulfill({json:
+        new URL(route.request().url()).pathname === '/api/growth' ? growthFixture : {},
+      }))
+      await context.route('http://post-qa.test/forum*',route=>route.fulfill({contentType:'text/html',body:
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><style>html,body{margin:0;padding:0}</style></head><body><div id="root"></div></body></html>',
+      }))
+      for (const independent of [false,true]) {
+        const page = await context.newPage()
+        await page.goto('http://post-qa.test/forum'+(independent?'?inner':''))
+        if (dockBaseline) await page.evaluate(() => Reflect.set(window,'__dockBaseline',true))
+        await page.addScriptTag({ content:bundle.js })
+        const launcher = page.locator('.friend-dock-toggle[aria-expanded="false"]')
+        await launcher.waitFor()
+        const position = () => page.evaluate(inner=>inner?document.querySelector('#forum-feed')!.scrollTop:window.scrollY,independent)
+        await page.evaluate(inner=>inner?document.querySelector('#forum-feed')!.scrollTo(0,700):window.scrollTo(0,700),independent)
+        assert.equal(await position(),700)
+        await launcher.click()
+        const growthPanel = page.locator(content)
+        await growthPanel.getByText('Forum growth fixture 0',{exact:true}).waitFor()
+        await page.locator(panel).evaluate(async el=>{ await Promise.all(el.getAnimations().map(animation=>animation.finished.catch(()=>{}))) })
+        if (!dockBaseline) {
+          assert.equal(await page.locator(panel).getAttribute('data-scroll-boundary'),mobile?'modal':'panel')
+          assert.equal(await page.locator('html').getAttribute(rootLock)!==null,mobile)
+        }
+        const openPosition = await position()
+        if (!dockBaseline) assert.equal(openPosition,700,'opening must not move the feed')
+        await gesture(page,content,95,touch)
+        assert.ok(await growthPanel.evaluate(el=>el.scrollTop>0),`gesture must scroll the real growth panel (${engine.name()} ${width}px, nested=${independent})`)
+        assert.equal(await position(),openPosition,'available panel scrolling must not move the feed')
+        await growthPanel.evaluate(el=>{ el.scrollTop=el.scrollHeight })
+        await gesture(page,content,100,touch)
+        assert.equal(await position(),openPosition,'panel bottom must not chain to the feed')
+        await growthPanel.evaluate(el=>{ el.scrollTop=0 })
+        await gesture(page,content,-100,touch)
+        assert.equal(await position(),openPosition,'panel top must not chain to the feed')
+        if (!mobile) {
+          await gesture(page,feed,100,false)
+          assert.ok(await position()>700,'desktop nonmodal must allow scrolling outside the panel')
+        }
+        const beforeClose = await position()
+        await page.locator(panel+' .friend-dock-header-actions > button').last().click()
+        await page.locator(panel).waitFor({state:'detached'})
+        assert.equal(await position(),mobile?700:beforeClose,'closing must retain the feed position')
+        if (mobile) {
+          await gesture(page,feed,100,touch)
+          assert.ok(await position()>700,'forum scroll resumes after the dock closes')
+        }
+        const video = page.video()
+        await page.close()
+        if (dockEvidence && video) await video.saveAs(resolve(dockEvidence,
+          `${dockBaseline?'before':'after'}-${engine.name()}-${width}-${independent?'inner':'document'}.webm`))
+      }
+      await context.close()
+    } finally { await browser.close() }
+  }
+})
