@@ -212,6 +212,8 @@ test('100 real mutual relationships create history but zero DM unread, preserve 
     await prisma.user.createMany({ data: [readerId, ...peers].map((id) => ({
       id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolated-test-only',
     })) })
+    // Follow eligibility requires an active user with a Profile in production.
+    await prisma.profile.createMany({ data: [readerId, ...peers].map((userId) => ({ userId, displayName: userId })) })
     for (let i = 0; i < peers.length; i += 8) {
       await Promise.all(peers.slice(i, i + 8).map(async (peer) => {
         const first = await followUser({ id: readerId, nickname: 'Synthetic reader' }, peer)
