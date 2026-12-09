@@ -44,12 +44,18 @@ const v7RailSlots = {
 
 const stockDockAccent = placement('christmas-v2-accent',30,20,{opacity:.82})
 const stockPanelRim = placement('christmas-v9-panel-top',46,25,{opacity:1})
-const holidayRailSlots = {
+const v9RailSlots = {
   'desktop-logo':v7RailSlots['desktop-logo'],
   'mobile-logo':v7RailSlots['mobile-logo'],
   'desktop-topbar':[placement('christmas-v9-garland-desktop',768,46,{devices:['DESKTOP'],category:'LIGHTS',opacity:1})],
   'mobile-topbar':[placement('christmas-v9-garland-mobile',390,35,{devices:['MOBILE'],category:'LIGHTS',opacity:1})],
   'mobile-bottom-nav':[placement('christmas-v9-snow',220,18,{devices:['MOBILE'],opacity:1})],
+} satisfies DecorationPack['slots']
+
+const holidayRailSlots = {
+  ...v9RailSlots,
+  'desktop-topbar':[placement('christmas-v10-walnut',768,58,{devices:['DESKTOP'],layer:'BACK',opacity:1}),placement('christmas-v10-garland-desktop',768,46,{devices:['DESKTOP'],category:'LIGHTS',opacity:1})],
+  'mobile-topbar':[placement('christmas-v10-walnut',430,56,{devices:['MOBILE'],layer:'BACK',opacity:1}),placement('christmas-v10-garland-mobile',390,35,{devices:['MOBILE'],category:'LIGHTS',opacity:1})],
 } satisfies DecorationPack['slots']
 
 /** Upgrade only unmodified stock rails in the existing official pack; no persistence writes. */
@@ -58,7 +64,7 @@ export function resolveOfficialChristmasRailArtwork(pack: DecorationPack): Decor
   const slots = { ...pack.slots }
   for (const slot of Object.keys(v2RailSlots) as (keyof typeof v2RailSlots)[]) {
     const current = slots[slot]
-    if (current && [v2RailSlots[slot], v7RailSlots[slot]].some(stock => stock.length===current.length && current.every((item,index)=>samePlacement(item,stock[index])))) {
+    if (current && [v2RailSlots[slot], v7RailSlots[slot], v9RailSlots[slot]].some(stock => stock.length===current.length && current.every((item,index)=>samePlacement(item,stock[index])))) {
       slots[slot] = holidayRailSlots[slot]
     }
   }
