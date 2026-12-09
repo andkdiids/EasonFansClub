@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -35,15 +36,14 @@ import {
 import {
   calculateFriendListRestoredScrollTop,
   createFriendListReturnState,
-  FRIEND_LIST_RETURN_STATE_KEY,
-  parseFriendListReturnState,
   type FriendListReturnState,
 } from '@/lib/friend-list-return-state'
 import { compareFriendConversationOrder } from '@/lib/friend-conversation-order'
 import type { UnreadSummary } from '@/lib/notifications'
 import { formatUid } from '@/lib/uid'
 import { UserDisplayName } from '@/components/UserDisplayName'
-import { GrowthPanel } from '@/components/GrowthPanel'
+import { GrowthPanel, type GrowthOverview } from '@/components/GrowthPanel'
+import { ACTIVITY_DOCK_WARM_TTL, buildDockListStamp, buildGrowthDockCache, cacheDockQuery, canStartDockValidation, finishDockValidation } from '@/lib/activity-dock-warm'
 import type { PostShareMessageView } from '@/lib/post-share-types'
 import type { MaterialShareMessageView } from '@/lib/material-share-types'
 import { canRecallDirectMessage, RECALLED_DIRECT_MESSAGE_TEXT } from '@/lib/direct-message-recall'
@@ -152,15 +152,30 @@ function createMessageId() {
   return createUUID()
 }
 
-export function FriendDock({
+type FriendDockProps = { currentUserId: string; unreadSummary?: UnreadSummary; unreadSummaryAvailable?: boolean }
+export function FriendDock(props: FriendDockProps) {
+  // Account changes synchronously unmount every private row, request and UI cache.
+  return <ViewerPrivateDock key={props.currentUserId} {...props} />
+}
+
+function ViewerPrivateDock(props:FriendDockProps) {
+  const [revoked,setRevoked] = useState(false)
+  const {currentUserId}=props
+  useEffect(() => {
+    const revoke = () => setRevoked(true)
+    const channel = 'BroadcastChannel' in window ? new BroadcastChannel(`eason-private-sync:${currentUserId}`) : null
+    if(channel)channel.onmessage=(event)=>{if(event.data?.userId===currentUserId && event.data?.type==='logout')revoke()}
+    window.addEventListener('activity-dock:auth-expired',revoke)
+    return ()=>{channel?.close();window.removeEventListener('activity-dock:auth-expired',revoke)}
+  },[currentUserId])
+  return revoked ? null : <FriendDockForViewer {...props} />
+}
+
+function FriendDockForViewer({
   currentUserId,
   unreadSummary = emptySummary,
   unreadSummaryAvailable = true,
-}: {
-  currentUserId: string
-  unreadSummary?: UnreadSummary
-  unreadSummaryAvailable?: boolean
-}) {
+}: FriendDockProps) {
   // Chat unread state is maintained by the conversation system. Keep it on
   // the friend entry badge, while the notification-center link continues to
   // use `unreadSummary.total` so private messages are not double-counted as
@@ -255,16 +270,34 @@ export function FriendDock({
   const backdropCloseTimerRef = useRef(0)
   const sendingMessageIdsRef = useRef(new Set<string>())
   const chatSessionRef = useRef(0)
-  const friendListRequestRef = useRef(0)
+  const viewerLiveRef = useRef(true)
+  const growthCache = useRef(buildGrowthDockCache<GrowthOverview>())
+  const conversationRowsReady = useRef(false)
+  const conversationStamp = useRef(buildDockListStamp())
+  const contactsStamp = useRef({ alphabetical: buildDockListStamp(), groups: buildDockListStamp() })
+  const contactRows = useRef<Partial<Record<FriendListViewMode, { rows: FriendDockUser[]; page: number }>>>({})
+  const activeListMode = useRef<FriendListViewMode>('alphabetical')
+  const activeDock = useRef({ open: false, activeTab: 'chat' as FriendDockTab, growthView: null as GrowthDockView | null, chatFriend: null as FriendDockUser | null })
+  activeDock.current = { open, activeTab, growthView, chatFriend }
+  const searchCache = useRef(new Map<string, { rows: FriendDockUser[]; freshUntil: number }>())
+  const searchScroll = useRef(new Map<string, number>())
+  const searchRequests = useRef(new Map<string, Promise<FriendDockUser[]>>())
+  const searchEpoch = useRef(0)
+  const [searchRetry,setSearchRetry] = useState(0)
+  const latestQuery = useRef('')
+  const dirtyGroupCache = useRef(false)
+  useEffect(() => {
+    viewerLiveRef.current = true
+    return () => { viewerLiveRef.current = false }
+  }, [])
   const conversationRequestRef = useRef(0)
   const friendsRef = useRef<FriendDockUser[]>([])
-  const friendListPageRef = useRef(1)
   const friendListRestorePendingRef = useRef(false)
   const friendListReturnStateRef = useRef<FriendListReturnState | null>(null)
   const friendListScrollTopByModeRef = useRef<Record<FriendListViewMode, number>>({ alphabetical: 0, groups: 0 })
   const chatListScrollTopRef = useRef(0)
-  const previousFriendListViewModeRef = useRef<FriendListViewMode>('alphabetical')
   const groupRequestRef = useRef(new Map<string, number>())
+  const attemptedGroupLoads = useRef(new Set<string>())
   const friendGroupDialogSubmittingRef = useRef(false)
   const friendGroupDialogComposingRef = useRef(false)
   const openChatRef = useRef<(friend: FriendDockUser) => void>(() => {})
@@ -273,11 +306,6 @@ export function FriendDock({
   const clearFriendListReturnState = useCallback(() => {
     friendListRestorePendingRef.current = false
     friendListReturnStateRef.current = null
-    try {
-      window.sessionStorage.removeItem(FRIEND_LIST_RETURN_STATE_KEY)
-    } catch {
-      // Private browsing and blocked storage should not affect the chat flow.
-    }
   }, [])
 
   const saveFriendListReturnState = useCallback((friendId: string) => {
@@ -295,11 +323,6 @@ export function FriendDock({
       query: debouncedQuery,
     })
     friendListReturnStateRef.current = state
-    try {
-      window.sessionStorage.setItem(FRIEND_LIST_RETURN_STATE_KEY, JSON.stringify(state))
-    } catch {
-      // The in-memory snapshot still lets same-mount navigation restore.
-    }
     friendListRestorePendingRef.current = false
   }, [debouncedQuery])
 
@@ -348,7 +371,6 @@ export function FriendDock({
   const closeDock = useCallback(() => {
     recordFriendDockDiag('close')
     window.clearTimeout(backdropCloseTimerRef.current)
-    conversationRequestRef.current += 1
     clearFriendListReturnState()
     setOpen(false)
     setGrowthView(null)
@@ -365,15 +387,10 @@ export function FriendDock({
   const openFriendList = useCallback((defaultView: GrowthDockView | null = 'today', tab: FriendDockTab = 'chat') => {
     recordFriendDockDiag('open')
     clearFriendListReturnState()
-    conversationRequestRef.current += 1
     resetChat()
     setProfileFriend(null)
     setCollapsed(false)
-    setFriendListReady(false)
-    groupRequestRef.current.forEach((requestId, groupId) => groupRequestRef.current.set(groupId, requestId + 1))
-    setLoadingGroupIds(new Set())
-    setGroupFriends({})
-    setGroupPagination({})
+
     setFriendGroupDialog(null)
     setFriendGroupDialogName('')
     setFriendGroupDialogError('')
@@ -381,13 +398,7 @@ export function FriendDock({
     setDeleteChatTarget(null)
     setGrowthView(defaultView)
     setActiveTab(tab)
-    setConversations([])
-    setConversationsLoaded(false)
-    setLoadingConversations(false)
-    setChatListError('')
-    chatListScrollTopRef.current = 0
-    setQuery('')
-    setDebouncedQuery('')
+
     setOpen(true)
   }, [clearFriendListReturnState, resetChat])
 
@@ -403,24 +414,32 @@ export function FriendDock({
     }
   }, [currentUserId])
 
-  const loadGroupFriends = useCallback(async (groupId: string, nextPage = 1, append = false) => {
+  const loadGroupFriends = useCallback(async (groupId: string, nextPage = 1, append = false, refreshPages = 1) => {
+    attemptedGroupLoads.current.add(groupId)
     const requestId = (groupRequestRef.current.get(groupId) || 0) + 1
     groupRequestRef.current.set(groupId, requestId)
     setLoadingGroupIds((current) => new Set(current).add(groupId))
     try {
-      const params = new URLSearchParams({
-        page: String(nextPage),
-        pageSize: '20',
-        groupId,
-      })
-      const response = await fetch(`/api/friends/list?${params}`, { credentials: 'same-origin', cache: 'no-store' })
-      const data = await response.json().catch(() => ({}))
-      if (groupRequestRef.current.get(groupId) !== requestId) return
-      if (!response.ok) {
-        setError(data.message || '好友分组加载失败')
-        return
+      const getPage = async (page: number) => {
+        const params = new URLSearchParams({ page: String(page), pageSize: '20', groupId })
+        const response = await fetch(`/api/friends/list?${params}`, { credentials: 'same-origin', cache: 'no-store' })
+        const result = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          if (response.status===401 && viewerLiveRef.current) window.dispatchEvent(new Event('activity-dock:auth-expired'))
+          throw new Error(result.message || '好友分组加载失败')
+        }
+        return result
       }
-      const incoming = Array.isArray(data.friends) ? data.friends as FriendDockUser[] : []
+      let data = await getPage(nextPage)
+      let incoming = Array.isArray(data.friends) ? data.friends as FriendDockUser[] : []
+      // Revalidating an expanded group builds the entire visible range before
+      // replacing anything. Do not collapse already loaded pages or shift scroll.
+      for (let page=nextPage+1; page<=refreshPages && data.hasMore; page++) {
+        if (!viewerLiveRef.current || groupRequestRef.current.get(groupId)!==requestId) return
+        data = await getPage(page)
+        incoming = mergeUniqueFriendPage(incoming, Array.isArray(data.friends) ? data.friends : [], true)
+      }
+      if (!viewerLiveRef.current || groupRequestRef.current.get(groupId)!==requestId) return
       if (Array.isArray(data.groups)) setFriendGroups(data.groups as FriendGroup[])
       if (Number.isSafeInteger(data.ungroupedCount) && data.ungroupedCount >= 0) setUngroupedCount(data.ungroupedCount)
       setGroupFriends((current) => ({
@@ -452,49 +471,45 @@ export function FriendDock({
   }, [])
 
   const refreshLoadedFriendGroups = useCallback(async () => {
-    const jobs = Object.entries(groupFriends)
-      .filter(([groupId, items]) => !collapsedGroupIds.has(groupId) && items.length > 0)
-      .map(([groupId]) => {
-        const pagination = groupPagination[groupId]
-        const lastLoadedPage = Math.max(1, pagination?.page || 1)
-        const pageAfterLoadedRange = pagination?.hasMore ? lastLoadedPage + 1 : lastLoadedPage
-        return (async () => {
-          await loadGroupFriends(groupId, 1, false)
-          for (let page = 2; page <= pageAfterLoadedRange; page += 1) {
-            await loadGroupFriends(groupId, page, true)
-          }
-        })()
-      })
-    if (!jobs.length) return
+    const cached = Object.keys(groupFriends).filter((id) => !collapsedGroupIds.has(id))
+    if (!cached.length) return
     setRefreshingFriendList(true)
-    await Promise.allSettled(jobs)
-    setRefreshingFriendList(false)
+    try {
+      // Sequential per scope avoids a book-wide request burst when several
+      // groups are expanded. Warm rows stay mounted while work is in flight.
+      for (const id of cached) {
+        if (!viewerLiveRef.current || !activeDock.current.open || activeDock.current.growthView ||
+            activeDock.current.activeTab!=='contacts' || activeListMode.current!=='groups') {
+          dirtyGroupCache.current=true
+          break
+        }
+        await loadGroupFriends(id,1,false,Math.max(1,groupPagination[id]?.page ?? 1))
+      }
+    } finally {
+      if (viewerLiveRef.current) setRefreshingFriendList(false)
+    }
   }, [collapsedGroupIds, groupFriends, groupPagination, loadGroupFriends])
 
-  const invalidateAllGroupCaches = useCallback(() => {
-    groupRequestRef.current.forEach((requestId, groupId) => groupRequestRef.current.set(groupId, requestId + 1))
-    setLoadingGroupIds(new Set())
-    setGroupFriends({})
-    setGroupPagination({})
-  }, [])
-
-  const loadFriends = useCallback(async (nextPage = 1, append = false, signal?: AbortSignal, silent = false, directory = false) => {
-    const requestId = ++friendListRequestRef.current
+  const loadFriends = useCallback(async function validateFriends(nextPage = 1, append = false, signal?: AbortSignal, silent = false, directory = false, force = true) {
+    const mode = directory ? 'alphabetical' : 'groups'
+    const stamp = contactsStamp.current[mode]
+    if (!canStartDockValidation(stamp, force || append)) return
+    const warm = contactRows.current[mode]
+    const applies = () => viewerLiveRef.current && activeListMode.current === mode && !signal?.aborted
+    let ok = false
     recordFriendDockDiag('friends-loading', { requestStatus: 'loading' })
-    if (!silent) setLoadingList(true)
+    if (!quiet() && applies()) setLoadingList(true)
+    function quiet() { return silent || Boolean(warm) }
     try {
       const params = new URLSearchParams({ page: String(nextPage), pageSize: '30' })
       if (directory) params.set('directory', '1')
       const response = await fetch(`/api/friends/list?${params}`, { signal, credentials: 'same-origin', cache: 'no-store' })
       const data = await response.json().catch(() => ({}))
-      if (requestId !== friendListRequestRef.current) return
+      if (signal?.aborted || !viewerLiveRef.current) return
       if (!response.ok) {
-        recordFriendDockDiag('friends-error', {
-          requestStatus: 'error',
-          statusHttp: response.status,
-          errorName: 'HttpError',
-        })
-        setError(data.message || '好友列表加载失败')
+        if (response.status===401) window.dispatchEvent(new Event('activity-dock:auth-expired'))
+        recordFriendDockDiag('friends-error', { requestStatus:'error',statusHttp:response.status,errorName:'HttpError' })
+        if (applies() && !quiet()) setError(data.message || '好友列表加载失败')
         return
       }
       const incoming = Array.isArray(data.friends) ? data.friends as FriendDockUser[] : []
@@ -502,78 +517,75 @@ export function FriendDock({
       if (Number.isSafeInteger(data.ungroupedCount) && data.ungroupedCount >= 0) setUngroupedCount(data.ungroupedCount)
       if (Number.isSafeInteger(data.friendTotal) && data.friendTotal >= 0) setFriendTotal(data.friendTotal)
       else if (Number.isSafeInteger(data.total) && data.total >= 0) setFriendTotal(data.total)
-      setFriendListReady(true)
-      recordFriendDockDiag('friends-loaded', { requestStatus: 'ok' })
-      const preserveLoadedPages = !directory && silent && friendListPageRef.current > 1 && !append
-      if (preserveLoadedPages) {
-        const current = friendsRef.current
-        // A full first page means that the previously loaded later pages can
-        // still be retained. If the page shrank (including to an empty list),
-        // replace the local list so removed friends are not kept visible.
-        const sameFirstPageOrder = incoming.length === 30
-          && incoming.every((item, index) => current[index]?.id === item.id)
-        if (sameFirstPageOrder) {
-          const incomingById = new Map(incoming.map((item) => [item.id, item]))
-          const merged = current.map((item) => incomingById.get(item.id) || item)
-          friendsRef.current = merged
-          setFriends(merged)
-          return
-        }
+      const old = contactRows.current[mode]
+      const keepPages = !directory && !append && (old?.page ?? 1)>1 && incoming.length===30
+        && incoming.every((item,index)=>old?.rows[index]?.id===item.id)
+      const rows = append ? mergeUniqueFriendPage(old?.rows||[],incoming,true)
+        : keepPages ? [...incoming,...(old?.rows.slice(30)||[])] : incoming
+      const page = directory ? 1 : keepPages ? (old?.page ?? 1) : nextPage
+      contactRows.current[mode] = { rows,page }
+      if (applies()) {
+        friendsRef.current = rows
+        setFriends(rows)
+        setFriendListReady(true)
+        setError('')
       }
-      const nextFriends = append
-        ? [...friendsRef.current, ...incoming.filter((item) => !friendsRef.current.some((existing) => existing.id === item.id))]
-        : incoming
-      friendsRef.current = nextFriends
-      setFriends(nextFriends)
-      friendListPageRef.current = directory ? 1 : nextPage
-    } catch (loadError) {
-      if (loadError instanceof DOMException && loadError.name === 'AbortError') return
-      recordFriendDockDiag('friends-error', {
-        requestStatus: 'error',
-        errorName: loadError instanceof Error ? loadError.name : 'Error',
-        errorStack: loadError instanceof Error ? loadError.stack : undefined,
-      })
-      if (requestId === friendListRequestRef.current) {
-        setError(loadError instanceof Error ? loadError.message : '好友列表加载失败')
+      ok = true
+      recordFriendDockDiag('friends-loaded', { requestStatus:'ok' })
+    } catch (error) {
+      if (applies() && !quiet() && !(error instanceof DOMException && error.name==='AbortError')) {
+        setError(error instanceof Error ? error.message : '好友列表加载失败')
       }
     } finally {
-      if (!silent && requestId === friendListRequestRef.current) setLoadingList(false)
+      const queued = finishDockValidation(stamp,ok)
+      if (applies()) setLoadingList(false)
+      const current = activeDock.current
+      if(queued && applies() && current.open && !current.chatFriend && !current.growthView && current.activeTab==='contacts') {
+        void validateFriends(1,false,undefined,true,directory)
+      }
     }
   }, [])
 
-  const loadConversations = useCallback(async (silent = false) => {
+  const loadConversations = useCallback(async function validateConversations(silent = false, force = true) {
+    const stamp = conversationStamp.current
+    if (!canStartDockValidation(stamp, force)) return false
     const requestId = ++conversationRequestRef.current
-    if (!silent) setLoadingConversations(true)
-    setChatListError('')
+    const valid = () => viewerLiveRef.current && requestId === conversationRequestRef.current
+    const quiet = silent || conversationRowsReady.current
+    let ok = false
+    if (!quiet) setLoadingConversations(true)
+    if (!quiet) setChatListError('')
     try {
-      const response = await fetch('/api/direct-conversations', {
-        credentials: 'same-origin',
-        cache: 'no-store',
-      })
-      const data = await response.json().catch(() => ({}))
-      if (requestId !== conversationRequestRef.current) return false
-      if (!response.ok) {
-        setChatListError(data.message || '聊天列表加载失败')
+      const response = await fetch('/api/direct-conversations',{credentials:'same-origin',cache:'no-store'})
+      const data=await response.json().catch(()=>({}))
+      if(!valid())return false
+      if(!response.ok){
+        if(response.status===401)window.dispatchEvent(new Event('activity-dock:auth-expired'))
+        if(!quiet)setChatListError(data.message||'聊天列表加载失败')
         return false
       }
-      const incoming = Array.isArray(data.conversations)
-        ? data.conversations.filter((item: unknown): item is ConversationSummary => {
-            if (!item || typeof item !== 'object') return false
-            const candidate = item as Partial<ConversationSummary>
-            return typeof candidate.id === 'string' && Boolean(candidate.otherUser) && Boolean(candidate.latestMessage)
+      const incoming=Array.isArray(data.conversations)
+        ? data.conversations.filter((item:unknown):item is ConversationSummary=>{
+            if (!item || typeof item!=='object') return false
+            const candidate=item as Partial<ConversationSummary>
+            return typeof candidate.id==='string' && Boolean(candidate.otherUser) && Boolean(candidate.latestMessage)
           })
         : []
       setConversations(incoming)
+      conversationRowsReady.current = true
       setConversationsLoaded(true)
-      if (Number.isSafeInteger(data.friendTotal) && data.friendTotal >= 0) setFriendTotal(data.friendTotal)
+      setChatListError('')
+      if(Number.isSafeInteger(data.friendTotal)&&data.friendTotal>=0)setFriendTotal(data.friendTotal)
+      ok=true
       return true
-    } catch (loadError) {
-      if (requestId === conversationRequestRef.current) {
-        setChatListError(loadError instanceof Error ? loadError.message : '聊天列表加载失败')
-      }
+    }catch(error){
+      if(valid() && !quiet)setChatListError(error instanceof Error?error.message:'聊天列表加载失败')
       return false
-    } finally {
-      if (requestId === conversationRequestRef.current) setLoadingConversations(false)
+    }finally{
+      const queued=finishDockValidation(stamp,ok)
+      if(valid())setLoadingConversations(false)
+      const current=activeDock.current
+      if(queued&&valid()&&current.open&&!current.chatFriend&&!current.growthView&&current.activeTab==='chat') void validateConversations(true)
     }
   }, [])
 
@@ -789,16 +801,22 @@ export function FriendDock({
   const handleFriendListScroll = useCallback(() => {
     const list = friendListRef.current
     if (!list) return
-    friendListScrollTopByModeRef.current[friendListViewMode] = list.scrollTop
+    const searchKey = query.trim()
+    if (searchKey) cacheDockQuery(searchScroll.current, searchKey, list.scrollTop)
+    else friendListScrollTopByModeRef.current[friendListViewMode] = list.scrollTop
     updateActiveAlphabetLetter()
-  }, [friendListViewMode, updateActiveAlphabetLetter])
+  }, [friendListViewMode, query, updateActiveAlphabetLetter])
 
   const changeFriendListViewMode = useCallback((mode: FriendListViewMode) => {
     if (mode === friendListViewMode) return
     const list = friendListRef.current
-    if (list) friendListScrollTopByModeRef.current[friendListViewMode] = list.scrollTop
-    setFriendListReady(false)
-    setLoadingList(true)
+    if (list && !query.trim()) friendListScrollTopByModeRef.current[friendListViewMode] = list.scrollTop
+    const warm = contactRows.current[mode]
+    activeListMode.current = mode
+    friendsRef.current = warm?.rows ?? []
+    setFriends(warm?.rows ?? [])
+    setFriendListReady(Boolean(warm))
+    setLoadingList(!warm)
     setActiveAlphabetLetter(null)
     setFriendListViewMode(mode)
     try {
@@ -806,13 +824,16 @@ export function FriendDock({
     } catch {
       // A blocked storage area should not disable the view switch.
     }
-  }, [friendListViewMode])
+  }, [friendListViewMode, query])
 
   const handleFriendSearchChange = useCallback((nextValue: string) => {
+    const key = nextValue.trim()
+    latestQuery.current = key
+    const cached = searchCache.current.get(key)
     setQuery(nextValue)
-    setSearchResults([])
+    setSearchResults(cached?.rows ?? [])
     setError('')
-    setLoadingList(Boolean(nextValue.trim()))
+    setLoadingList(key.length >= 2 && !cached)
   }, [])
 
   const changeFriendDockTab = useCallback((tab: FriendDockTab) => {
@@ -821,7 +842,6 @@ export function FriendDock({
     setActiveTab(tab)
     setError('')
     if (tab === 'contacts') {
-      setFriendListReady(false)
       setActiveAlphabetLetter(null)
     } else {
       setChatListError('')
@@ -874,7 +894,7 @@ export function FriendDock({
   useEffect(() => {
     try {
       const stored = window.localStorage.getItem(FRIEND_LIST_VIEW_MODE_STORAGE_KEY)
-      if (stored === 'alphabetical' || stored === 'groups') setFriendListViewMode(stored)
+      if (stored === 'alphabetical' || stored === 'groups') { activeListMode.current = stored; setFriendListViewMode(stored) }
     } catch {
       // A blocked storage area keeps the default A-Z view.
     }
@@ -887,37 +907,52 @@ export function FriendDock({
     return () => list.removeEventListener('scroll', handleFriendListScroll)
   }, [handleFriendListScroll])
 
-  useEffect(() => {
-    const previousMode = previousFriendListViewModeRef.current
-    previousFriendListViewModeRef.current = friendListViewMode
-    if (previousMode === friendListViewMode || !open || chatFriend || activeTab !== 'contacts' || isSearchMode) return
-    const frame = window.requestAnimationFrame(() => {
-      const list = friendListRef.current
-      if (!list) return
-      list.scrollTop = friendListScrollTopByModeRef.current[friendListViewMode]
-      updateActiveAlphabetLetter()
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [activeTab, chatFriend, friendListViewMode, isSearchMode, open, updateActiveAlphabetLetter])
+  useLayoutEffect(() => {
+    if (!open || growthView || chatFriend || activeTab !== 'contacts') return
+    const list = friendListRef.current
+    if (!list) return
+    const key = query.trim()
+    list.scrollTop = key ? searchScroll.current.get(key) ?? 0 : friendListScrollTopByModeRef.current[friendListViewMode]
+    updateActiveAlphabetLetter()
+  }, [activeTab, chatFriend, friendListViewMode, growthView, loadingList, open, query, updateActiveAlphabetLetter])
 
   useEffect(() => {
-    if (!open || chatFriend || activeTab !== 'contacts') return
+    if (!open || growthView || chatFriend || activeTab !== 'contacts') return
     const frame = window.requestAnimationFrame(updateActiveAlphabetLetter)
     return () => window.cancelAnimationFrame(frame)
-  }, [activeTab, chatFriend, friends, friendListViewMode, isSearchMode, open, updateActiveAlphabetLetter])
+  }, [activeTab, chatFriend, friends, friendListViewMode, growthView, isSearchMode, open, updateActiveAlphabetLetter])
 
   useEffect(() => {
-    if (!open || chatFriend || activeTab !== 'chat') return
-    void loadConversations()
-  }, [activeTab, chatFriend, loadConversations, open])
+    if (!open || growthView || chatFriend || activeTab !== 'chat') return
+    void loadConversations(conversationsLoaded, false)
+  }, [activeTab, chatFriend, conversationsLoaded, growthView, loadConversations, open])
+
+  useLayoutEffect(() => {
+    if (!open || growthView || chatFriend || activeTab !== 'chat' || !conversationsLoaded) return
+    if (chatListRef.current) chatListRef.current.scrollTop = chatListScrollTopRef.current
+  }, [activeTab, chatFriend, conversationsLoaded, growthView, open])
 
   useEffect(() => {
-    if (!open || chatFriend || activeTab !== 'chat' || loadingConversations) return
-    const frame = window.requestAnimationFrame(() => {
-      if (chatListRef.current) chatListRef.current.scrollTop = chatListScrollTopRef.current
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [activeTab, chatFriend, conversations, loadingConversations, open])
+    const invalidateGrowthWhileHidden = () => {
+      if (!activeDock.current.open || !activeDock.current.growthView) growthCache.current.freshUntil=0
+    }
+    const profileWhileHidden = () => {
+      if (!activeDock.current.open || !activeDock.current.growthView) {
+        growthCache.current.freshUntil=0
+        growthCache.current.needsReconcile=true
+      }
+    }
+    window.addEventListener('checkin:completed',invalidateGrowthWhileHidden)
+    window.addEventListener('growth:forum-like',invalidateGrowthWhileHidden)
+    window.addEventListener('user:points-updated',invalidateGrowthWhileHidden)
+    window.addEventListener('profile-updated',profileWhileHidden)
+    return () => {
+      window.removeEventListener('checkin:completed',invalidateGrowthWhileHidden)
+      window.removeEventListener('growth:forum-like',invalidateGrowthWhileHidden)
+      window.removeEventListener('user:points-updated',invalidateGrowthWhileHidden)
+      window.removeEventListener('profile-updated',profileWhileHidden)
+    }
+  }, [])
 
   useEffect(() => () => window.clearTimeout(backdropCloseTimerRef.current), [])
 
@@ -956,41 +991,68 @@ export function FriendDock({
   }, [query])
 
   useEffect(() => {
-    if (!open || chatFriend || activeTab !== 'contacts') return
-    const controller = new AbortController()
-    if (!debouncedQuery) {
+    if (!open || growthView || chatFriend || activeTab !== 'contacts') return
+    let current = true
+    const key = debouncedQuery
+    if (!key) {
       setSearchResults([])
-      void loadFriends(1, false, controller.signal, false, friendListViewMode === 'alphabetical')
-    } else if (debouncedQuery.length < 2) {
+      void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical', false)
+    } else if (key.length < 2) {
       setSearchResults([])
       setLoadingList(false)
     } else {
-      setLoadingList(true)
-      const params = new URLSearchParams({ q: debouncedQuery })
-      fetch(`/api/friends/list?${params}`, { signal: controller.signal, credentials: 'same-origin', cache: 'no-store' })
-        .then(async (response) => {
-          const data = await response.json().catch(() => ({}))
-          if (!response.ok) throw new Error(data.message || '搜索失败')
-          setSearchResults(Array.isArray(data.results) ? data.results : [])
-          setLoadingList(false)
-        })
-        .catch((fetchError) => {
-          if (fetchError instanceof DOMException && fetchError.name === 'AbortError') return
-          setLoadingList(false)
-          setError(fetchError instanceof Error ? fetchError.message : '搜索失败')
-        })
+      const warm = searchCache.current.get(key)
+      if (warm) setSearchResults(warm.rows)
+      setLoadingList(!warm)
+      if (warm && warm.freshUntil > Date.now()) return
+      let pending = searchRequests.current.get(key)
+      if (!pending) {
+        const generation = searchEpoch.current
+        const params = new URLSearchParams({ q: key })
+        const request = fetch(`/api/friends/list?${params}`, { credentials: 'same-origin', cache: 'no-store' })
+          .then(async (response) => {
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) {
+              if(response.status===401 && viewerLiveRef.current)window.dispatchEvent(new Event('activity-dock:auth-expired'))
+              throw new Error(data.message || '搜索失败')
+            }
+            const rows = Array.isArray(data.results) ? data.results as FriendDockUser[] : []
+            if (viewerLiveRef.current && searchEpoch.current===generation) {
+              cacheDockQuery(searchCache.current,key,{rows,freshUntil:Date.now()+ACTIVITY_DOCK_WARM_TTL})
+            }
+            return rows
+          }).finally(() => {
+            if (searchRequests.current.get(key)===request) searchRequests.current.delete(key)
+          })
+        searchRequests.current.set(key,request)
+        pending = request
+      }
+      const generation = searchEpoch.current
+      pending.then((rows) => {
+        if (current && viewerLiveRef.current && generation===searchEpoch.current && latestQuery.current===key) setSearchResults(rows)
+      }).catch((error) => {
+        if (current && viewerLiveRef.current && latestQuery.current===key && !warm) setError(error instanceof Error ? error.message : '搜索失败')
+      }).finally(() => {
+        if (current && viewerLiveRef.current && latestQuery.current===key) setLoadingList(false)
+      })
     }
-    return () => controller.abort()
-  }, [activeTab, open, chatFriend, debouncedQuery, friendListViewMode, loadFriends])
+    return () => { current = false }
+  }, [activeTab, chatFriend, debouncedQuery, friendListViewMode, growthView, loadFriends, open, searchRetry])
 
   useEffect(() => {
-    if (!open || chatFriend || activeTab !== 'contacts' || isSearchMode || friendListViewMode !== 'groups' || !friendListReady) return
+    if (!open || growthView || chatFriend || activeTab !== 'contacts' || isSearchMode || friendListViewMode !== 'groups' || !friendListReady || refreshingFriendList || !dirtyGroupCache.current) return
+    dirtyGroupCache.current = false
+    void refreshLoadedFriendGroups()
+  }, [activeTab, chatFriend, friendListReady, friendListViewMode, growthView, isSearchMode, open, refreshLoadedFriendGroups, refreshingFriendList])
+
+  useEffect(() => {
+    if (!open || growthView || chatFriend || activeTab !== 'contacts' || isSearchMode || friendListViewMode !== 'groups' || !friendListReady) return
     const scopes = [
       { id: UNGROUPED_FRIEND_GROUP_ID, count: ungroupedCount },
       ...friendGroups.map((group) => ({ id: group.id, count: group.count })),
     ]
     scopes.forEach((scope) => {
-      if (collapsedGroupIds.has(scope.id) || groupFriends[scope.id] !== undefined || loadingGroupIds.has(scope.id)) return
+      if (collapsedGroupIds.has(scope.id) || groupFriends[scope.id] !== undefined || loadingGroupIds.has(scope.id) || attemptedGroupLoads.current.has(scope.id)) return
       if (scope.count === 0) {
         setGroupFriends((current) => ({ ...current, [scope.id]: [] }))
         setGroupPagination((current) => ({ ...current, [scope.id]: { page: 1, total: 0, hasMore: false } }))
@@ -998,28 +1060,12 @@ export function FriendDock({
       }
       void loadGroupFriends(scope.id)
     })
-  }, [activeTab, chatFriend, collapsedGroupIds, friendGroups, friendListReady, friendListViewMode, groupFriends, isSearchMode, loadingGroupIds, loadGroupFriends, open, ungroupedCount])
+  }, [activeTab, chatFriend, collapsedGroupIds, friendGroups, friendListReady, friendListViewMode, groupFriends, growthView, isSearchMode, loadingGroupIds, loadGroupFriends, open, ungroupedCount])
 
   useEffect(() => {
-    if (!open || chatFriend || activeTab !== 'contacts' || loadingList || loadingGroupIds.size > 0 || refreshingFriendList || !friendListRestorePendingRef.current) return
-    if (isSearchMode) return
-    let state: ReturnType<typeof parseFriendListReturnState> = null
-    try {
-      const raw = window.sessionStorage.getItem(FRIEND_LIST_RETURN_STATE_KEY)
-      state = parseFriendListReturnState(raw)
-      if (!state && friendListReturnStateRef.current) {
-        state = parseFriendListReturnState(JSON.stringify(friendListReturnStateRef.current))
-      }
-    } catch {
-      state = friendListReturnStateRef.current
-        ? parseFriendListReturnState(JSON.stringify(friendListReturnStateRef.current))
-        : null
-    }
-    if (!state) {
-      clearFriendListReturnState()
-      return
-    }
-    if (state.query !== debouncedQuery) {
+    if (!open || growthView || chatFriend || activeTab !== 'contacts' || loadingList || loadingGroupIds.size > 0 || refreshingFriendList || !friendListRestorePendingRef.current) return
+    const state = friendListReturnStateRef.current
+    if (!state || state.query !== debouncedQuery) {
       clearFriendListReturnState()
       return
     }
@@ -1063,7 +1109,7 @@ export function FriendDock({
     }
     frame = window.requestAnimationFrame(restore)
     return () => window.cancelAnimationFrame(frame)
-  }, [activeTab, chatFriend, clearFriendListReturnState, collapsedGroupIds, debouncedQuery, friendGroups, friendListReady, friendListViewMode, groupFriends, isSearchMode, loadingGroupIds, loadingList, open, refreshingFriendList, ungroupedCount])
+  }, [activeTab, chatFriend, clearFriendListReturnState, collapsedGroupIds, debouncedQuery, friendGroups, friendListReady, friendListViewMode, groupFriends, growthView, isSearchMode, loadingGroupIds, loadingList, open, refreshingFriendList, ungroupedCount])
 
   useEffect(() => {
     clearFriendListReturnState()
@@ -1100,6 +1146,8 @@ export function FriendDock({
             }),
           }
         : item)
+      for (const value of Object.values(contactRows.current)) if (value) value.rows=update(value.rows)
+      for (const value of searchCache.current.values()) value.rows=update(value.rows)
       const updatedFriends = update(friendsRef.current)
       friendsRef.current = updatedFriends
       setFriends(updatedFriends)
@@ -1121,24 +1169,34 @@ export function FriendDock({
       setProfileFriend((current) => current && current.id === detail.targetUserId ? update([current])[0] : current)
     }
     const refresh = (event?: Event) => {
-      if (!open || chatFriend) return
-      const type = (event as CustomEvent<{ type?: string }> | undefined)?.detail?.type
-      if (activeTab === 'chat') {
-        void loadConversations(true)
-        return
+      const detail = (event as CustomEvent<{ type?: string }> | undefined)?.detail
+      if (detail?.type !== 'friends') {
+        conversationStamp.current.dirty = true
+        if (open && !growthView && !chatFriend && activeTab==='chat') void loadConversations(conversationRowsReady.current)
       }
-      if (!isSearchMode) {
-        if (type !== 'unread') {
-          invalidateAllGroupCaches()
-          setFriendListReady(false)
+      if (detail?.type !== 'messages' && detail?.type !== 'unread') {
+        for (const stamp of Object.values(contactsStamp.current)) stamp.dirty = true
+        dirtyGroupCache.current = true
+        attemptedGroupLoads.current.clear()
+        // Keep current results visually stable while invalidating old searches.
+        searchEpoch.current++
+        searchRequests.current.clear()
+        for (const value of searchCache.current.values()) value.freshUntil=0
+        if (open && !growthView && !chatFriend && activeTab==='contacts' && !isSearchMode) {
+          void loadFriends(1,false,undefined,friendListReady,friendListViewMode==='alphabetical')
+          if (friendListViewMode==='groups' && !refreshingFriendList) {
+            dirtyGroupCache.current = false
+            void refreshLoadedFriendGroups()
+          }
         }
-        void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical')
       }
     }
     const refreshFromRealtime = (event: Event) => {
       const detail = (event as CustomEvent<{ type?: string; changed?: string[]; source?: string }>).detail
       const changed = detail?.changed || []
-      if (detail?.source === 'fallback' || detail?.type === 'notification-changed' || changed.includes('message') || changed.includes('friend-request')) refresh()
+      if (detail?.source==='fallback') { refresh(); return }
+      if (changed.includes('friend-request')) refresh(new CustomEvent('friend-dock:refresh',{detail:{type:'friends'}}))
+      if (changed.includes('message') || detail?.type==='notification-changed') refresh(new CustomEvent('friend-dock:refresh',{detail:{type:'messages'}}))
     }
     window.addEventListener('friend-dock:open', openDock)
     window.addEventListener('friend-dock:close', closeFromOtherOverlay)
@@ -1151,14 +1209,8 @@ export function FriendDock({
     if (channel) {
       channel.onmessage = (event) => {
         if (event.data?.userId !== currentUserId) return
-        if (event.data?.type === 'unread') {
-          if (open && !chatFriend && (activeTab === 'chat' || !isSearchMode)) {
-            if (activeTab === 'chat') void loadConversations(true)
-            else void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical')
-          }
-          return
-        }
-        refresh()
+        const type=event.data?.type
+        if (type==='messages' || type==='friends' || type==='unread') refresh(new CustomEvent('friend-dock:refresh',{detail:{type}}))
       }
     }
     return () => {
@@ -1169,7 +1221,7 @@ export function FriendDock({
       window.removeEventListener('friend-dock:refresh', refresh)
       window.removeEventListener('realtime:event', refreshFromRealtime)
     }
-  }, [activeTab, currentUserId, open, chatFriend, friendListViewMode, invalidateAllGroupCaches, isSearchMode, loadConversations, loadFriends, openFriendList, closeDock])
+  }, [activeTab, currentUserId, open, chatFriend, friendListReady, friendListViewMode, growthView, isSearchMode, loadConversations, loadFriends, openFriendList, closeDock, refreshingFriendList, refreshLoadedFriendGroups])
 
   useEffect(() => {
     if (!open || !isMobileDrawer) return
@@ -1436,7 +1488,6 @@ export function FriendDock({
   }
 
   function leaveChat() {
-    void refreshLoadedFriendGroups()
     resetChat()
   }
 
@@ -2246,7 +2297,7 @@ export function FriendDock({
                   onClick={() => selectPrimaryTab('new-life')}
                 >新生活</button>
               </nav>
-              {growthView ? <GrowthPanel view={growthView} onOverviewChange={setGrowthSignals} /> : activeTab === 'chat' ? (
+              {growthView ? <GrowthPanel view={growthView} cache={growthCache.current} onOverviewChange={setGrowthSignals} /> : activeTab === 'chat' ? (
                 <div className="friend-list-layout friend-chat-list-layout">
                   <div
                     ref={chatListRef}
@@ -2256,7 +2307,7 @@ export function FriendDock({
                       if (activeConversationMenuId) setActiveConversationMenuId(null)
                     }}
                   >
-                    {loadingConversations ? <p className="friend-dock-empty">加载中…</p> : null}
+                    {loadingConversations && !conversationsLoaded ? <p className="friend-dock-empty">加载中…</p> : null}
                     {!loadingConversations && chatListError ? (
                       <div className="friend-chat-list-error" role="alert">
                         <p>{chatListError}</p>
@@ -2269,7 +2320,7 @@ export function FriendDock({
                         <small>有新的私信后会显示在这里</small>
                       </div>
                     ) : null}
-                    {!loadingConversations && !chatListError ? conversations.map((conversation) => (
+                    {conversationsLoaded ? conversations.map((conversation) => (
                       <ConversationRow
                         key={conversation.id}
                         conversation={conversation}
@@ -2400,8 +2451,8 @@ export function FriendDock({
                   </section>
                 )
               })}
-              {loadingList ? <p className="friend-dock-empty">加载中…</p> : null}
-              {!loadingList && error && !friendListReady && !visibleUsers.length ? (
+              {loadingList && !visibleUsers.length && (isSearchMode || !friendListReady) ? <p className="friend-dock-empty">加载中…</p> : null}
+              {!loadingList && error && (isSearchMode || !friendListReady) && !visibleUsers.length ? (
                 <div className="friend-dock-state is-error" role="alert">
                   <strong>好友列表加载失败</strong>
                   <p>{error}</p>
@@ -2410,7 +2461,8 @@ export function FriendDock({
                     onClick={() => {
                       recordFriendDockDiag('retry')
                       setError('')
-                      void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical')
+                      if (isSearchMode) setSearchRetry((attempt) => attempt + 1)
+                      else void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical')
                     }}
                   >重试</button>
                 </div>

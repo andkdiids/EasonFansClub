@@ -50,7 +50,7 @@ test('打开动画失败不会隐藏内容：动画完成状态被诊断，主�
 })
 
 test('加载 / 空数据 / 请求失败 / 渲染异常均有不塌陷的主体状态', () => {
-  assert.match(client, /loadingList \? <p className="friend-dock-empty">加载中…<\/p>/)
+  assert.match(client, /loadingList && !visibleUsers\.length && \(isSearchMode \|\| !friendListReady\) \? <p className="friend-dock-empty">加载中…<\/p>/)
   assert.match(client, /friend-dock-state is-error/)
   assert.match(client, /好友列表加载失败/)
   assert.match(client, /没有找到匹配用户|暂无好友/)

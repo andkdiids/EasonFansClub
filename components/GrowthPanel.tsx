@@ -1,7 +1,8 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ACTIVITY_DOCK_WARM_TTL, type GrowthDockCache } from '@/lib/activity-dock-warm'
 import { formatListenDuelProgress } from '@/lib/growth-tasks/presentation'
 import { RegistrationFeeHistoryDialog } from '@/components/RegistrationFeeHistoryDialog'
 
@@ -42,7 +43,7 @@ type GrowthRewardRule = {
   claimed?: boolean
 }
 
-type GrowthOverview = {
+export type GrowthOverview = {
   points: number
   todayEarned: number
   weeklyMilestoneRewards?: Array<{ days: number; reward: number }>
@@ -174,12 +175,14 @@ function GrowthNewLifeRow({
 export function GrowthPanel({
   view,
   onOverviewChange,
+  cache,
 }: {
   view: GrowthView
+  cache: GrowthDockCache<GrowthOverview>
   onOverviewChange?: (overview: GrowthOverview) => void
 }) {
-  const [overview, setOverview] = useState<GrowthOverview | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [overview, setOverview] = useState<GrowthOverview | null>(cache.overview)
+  const [loading, setLoading] = useState(!cache.overview)
   const [busyKey, setBusyKey] = useState('')
   const [error, setError] = useState('')
   const [rewardNotice, setRewardNotice] = useState('')
@@ -198,50 +201,101 @@ export function GrowthPanel({
     }
   }, [onOverviewChange])
 
-  const overviewSequence = useRef(0)
-  const requestOverview = useCallback(async (refreshProfile = false, quiet = false) => {
-    const requestId = ++overviewSequence.current
-    if (!quiet) { setLoading(true); setError(''); setRewardNotice('') }
-    try {
-      const response = await fetch(refreshProfile ? '/api/growth/refresh' : '/api/growth', {
-        method: refreshProfile ? 'POST' : 'GET',
-        credentials: 'same-origin',
-        cache: 'no-store',
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(data.message || '成长信息暂时无法加载')
-      if (requestId === overviewSequence.current) applyOverview(data as GrowthOverview)
-    } catch (requestError) {
-      if (requestId === overviewSequence.current && !quiet) setError(requestError instanceof Error ? requestError.message : '成长信息暂时无法加载')
-    } finally {
-      if (requestId === overviewSequence.current) setLoading(false)
-    }
-  }, [applyOverview])
-
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const mountedRef = useRef(false)
   useEffect(() => {
-    void requestOverview(view === 'new-life')
-  }, [requestOverview, view])
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  // Warm snapshots are display data only; rewards are shown/announced once,
+  // exclusively from a fresh successful server response.
+  const commitOverview = useCallback((next: GrowthOverview) => {
+    cache.overview = { ...next, weeklyMilestoneRewards: [] }
+    cache.freshUntil = Date.now() + ACTIVITY_DOCK_WARM_TTL
+    if (mountedRef.current) applyOverview(next)
+  }, [applyOverview, cache])
+
+  const requestOverview = useCallback(async (refreshProfile = false, quiet = false, force = false) => {
+    if (!refreshProfile && !force && cache.overview && Date.now() < cache.freshUntil) {
+      setOverview(cache.overview)
+      setLoading(false)
+      return
+    }
+    if (cache.pending && (!refreshProfile || cache.pendingReconcile)) {
+      await cache.pending
+      if (mountedRef.current) {
+        setOverview(cache.overview)
+        setLoading(false)
+      }
+      return
+    }
+    const requestId = ++cache.revision
+    if (!quiet) { setLoading(!cache.overview); setError('') }
+    const request = (async () => {
+      try {
+        const response = await fetch(refreshProfile ? '/api/growth/refresh' : '/api/growth', {
+          method: refreshProfile ? 'POST' : 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          if(response.status===401 && mountedRef.current)window.dispatchEvent(new Event('activity-dock:auth-expired'))
+          throw new Error(data.message || '成长信息暂时无法加载')
+        }
+        if (requestId === cache.revision) commitOverview(data as GrowthOverview)
+      } catch (requestError) {
+        if (requestId === cache.revision && mountedRef.current && !quiet) setError(requestError instanceof Error ? requestError.message : '成长信息暂时无法加载')
+      } finally {
+        if (requestId === cache.revision && mountedRef.current) setLoading(false)
+      }
+    })()
+    cache.pending = request
+    cache.pendingReconcile = refreshProfile
+    await request
+    if (cache.pending === request) {
+      cache.pending = null
+      cache.pendingReconcile = false
+    }
+  }, [cache, commitOverview])
+
+  // Both Growth tabs use the same account overview; changing the presentation
+  // never invokes the POST reconciliation route.
+  useEffect(() => {
+    const reconcile = cache.needsReconcile
+    cache.needsReconcile=false
+    void requestOverview(reconcile, Boolean(cache.overview))
+  }, [cache, requestOverview, view])
+
+  const hasOverview = Boolean(overview)
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (viewport) viewport.scrollTop = cache.scroll[view]
+  }, [cache, hasOverview, view])
 
   useEffect(() => {
     const refreshAfterProfileUpdate = () => {
-      void requestOverview(true)
+      void requestOverview(true, Boolean(cache.overview), true)
     }
     const refreshAfterGrowthAction = () => {
-      void requestOverview(false)
+      cache.freshUntil = 0
+      void requestOverview(false, Boolean(cache.overview), true)
     }
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'hidden') return
-      void requestOverview(false)
+      void requestOverview(false, Boolean(cache.overview))
     }
     const refreshAfterPointsUpdate = (event: Event) => {
       const detail = (event as CustomEvent<{ source?: string }>).detail
       if (detail?.source === 'growth-panel') return
-      void requestOverview(false)
+      refreshAfterGrowthAction()
     }
     let likesRefresh: number | undefined
     const refreshAfterLike = () => {
+      cache.freshUntil = 0
       window.clearTimeout(likesRefresh)
-      likesRefresh = window.setTimeout(() => void requestOverview(false, true), 220)
+      likesRefresh = window.setTimeout(refreshAfterGrowthAction, 220)
     }
     window.addEventListener('growth:forum-like', refreshAfterLike)
     window.addEventListener('profile-updated', refreshAfterProfileUpdate)
@@ -260,7 +314,7 @@ export function GrowthPanel({
       window.removeEventListener('pageshow', refreshWhenVisible)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
     }
-  }, [requestOverview])
+  }, [cache, requestOverview])
 
   const claim = useCallback(async (payload: { taskCode?: string; milestone?: number }, key: string) => {
     setBusyKey(key)
@@ -274,15 +328,15 @@ export function GrowthPanel({
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.message || '当前还不能领取这份奖励')
-      overviewSequence.current++
+      cache.revision++
       setLoading(false)
-      applyOverview(data as GrowthOverview)
+      commitOverview(data as GrowthOverview)
     } catch (claimError) {
       setError(claimError instanceof Error ? claimError.message : '当前还不能领取这份奖励')
     } finally {
       setBusyKey('')
     }
-  }, [applyOverview])
+  }, [cache, commitOverview])
 
   if (loading && !overview) return <div className="growth-panel-state">加载中…</div>
 
@@ -290,7 +344,7 @@ export function GrowthPanel({
     return (
       <div className="growth-panel-state" role="alert">
         <p>{error || '成长信息暂时无法加载'}</p>
-        <button type="button" onClick={() => void requestOverview(view === 'new-life')}>重试</button>
+        <button type="button" onClick={() => void requestOverview(view === 'new-life', false, true)}>重试</button>
       </div>
     )
   }
@@ -301,7 +355,7 @@ export function GrowthPanel({
 
   return (
     <>
-      <div className={`growth-panel ${view === 'today' ? 'growth-today-panel' : 'growth-new-life-panel'}`}>
+      <div ref={viewportRef} onScroll={(event) => { cache.scroll[view] = event.currentTarget.scrollTop }} className={`growth-panel ${view === 'today' ? 'growth-today-panel' : 'growth-new-life-panel'}`}>
         {view === 'today' ? (
           <>
             <section className="growth-today-summary" aria-label="医保余额与本周进度">
