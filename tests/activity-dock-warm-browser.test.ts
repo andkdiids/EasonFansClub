@@ -30,6 +30,7 @@ const scrollValue=(pane:Locator)=>pane.evaluate(el=>el.scrollTop)
 
 async function checkHiddenRail(pane: Locator) {
   const style = await pane.evaluate((el) => {
+    if (!(el instanceof HTMLElement)) throw new Error('Expected an HTML scroll region')
     const css = getComputedStyle(el)
     const rail = getComputedStyle(el, '::-webkit-scrollbar')
     const gap = el.offsetWidth - el.clientWidth - parseFloat(css.borderInlineStartWidth) - parseFloat(css.borderInlineEndWidth)
