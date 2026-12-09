@@ -53,3 +53,17 @@ test('opt-in metrics report bounded buckets and retry classes without request de
     else process.env.FOLLOW_OBSERVABILITY = before
   }
 })
+
+test('combined reads bind actor, target, titles and date without interpolating SQL', async () => {
+  const { pairEligibilityQuery, followNoticeQuery, followNoticeTitles } = await import('../lib/follow-pair-reads')
+  const a = "person'one", b = 'person-two'
+  const cutoff = new Date('2026-12-09T05:40:00Z')
+  const guard = pairEligibilityQuery(a, b)
+  assert.deepEqual(guard.values, [a, b, a, b, b, a])
+  const notice = followNoticeQuery(a, b, cutoff, followNoticeTitles)
+  assert.deepEqual(notice.values, [a, b, b, a, ...followNoticeTitles, cutoff])
+  for (const query of [guard, notice]) {
+    assert.ok(!query.sql.includes(a) && !query.sql.includes(b))
+    assert.ok(!query.sql.includes('FOR UPDATE'), 'Original sorted lock remains in caller')
+  }
+})
