@@ -96,6 +96,12 @@ test('Christmas reconstruction: real Shun art and live action share the original
      assert.match(await cta.evaluate(el=>getComputedStyle(el,'::after').backgroundImage),/shun-flake\.svg/)
      if(width<768){
        const nav=page.locator('[data-mobile-main-nav]')
+        assert.equal(await nav.evaluate(el=>getComputedStyle(el).borderTopColor),'rgba(0, 0, 0, 0)')
+        assert.equal(await nav.evaluate(el=>getComputedStyle(el).boxShadow),'none')
+        assert.equal(await nav.locator('[data-decoration-asset="christmas-v4-dock"] img').evaluate(async (img: HTMLImageElement)=>{
+          await img.decode()
+          return img.naturalWidth
+        }),360)
        assert.match(await nav.locator('.mobile-center-icon svg').evaluate(el=>getComputedStyle(el).backgroundImage),/icon-center\.svg/)
        assert.notEqual(await nav.locator('.mobile-center-icon').evaluate(el=>getComputedStyle(el).borderTopColor),'rgb(255, 255, 255)')
        const navB=await nav.boundingBox(), snowB=await nav.locator('[data-decoration-asset="christmas-v4-bottom-snow"]').boundingBox()
@@ -154,7 +160,13 @@ test('Christmas reconstruction: real Shun art and live action share the original
        assert.equal(await scenery.count(),0)
        assert.equal(await themed.count(),0)
        assert.equal(await page.locator('[data-decoration-asset^="christmas-v4-"]').count(),0)
-       if(output)await page.screenshot({path:join(output,'classic-'+width+'-'+theme+'.png')})
+       if(width<768){
+          const classicNav=page.locator('[data-mobile-main-nav]')
+          assert.equal(await classicNav.evaluate(el=>getComputedStyle(el).borderTopWidth),'1px')
+          assert.notEqual(await classicNav.evaluate(el=>getComputedStyle(el).borderTopColor),'rgba(0, 0, 0, 0)')
+          if(output)await classicNav.screenshot({path:join(output,'bottom-classic-'+width+'.png')})
+        }
+        if(output)await page.screenshot({path:join(output,'classic-'+width+'-'+theme+'.png')})
      }
      console.info('V4',width,theme,engine.name(),'assets',calls.size)
    }finally{

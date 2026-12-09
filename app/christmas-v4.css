@@ -34,7 +34,8 @@
 
 @media(max-width:767px) {
   :root:has(.app-mobile-nav [data-decoration-asset='christmas-v4-dock']) { --mobile-bottom-nav-height:75px; }
-  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) { background:var(--xmas-forest); border-top:1px solid #72926c; border-radius:18px 18px 0 0; isolation:isolate; }
+  /* The dock art owns the visible rim; reserve the classic border's pixel for stable layout. */
+  .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) { background:var(--xmas-forest); border-color:transparent; border-radius:18px 18px 0 0; box-shadow:none; isolation:isolate; }
   .app-mobile-nav:has([data-decoration-asset='christmas-v4-dock']) [data-decoration-slot='mobile-bottom-nav'] { height:100%; inset:0; z-index:-1; }
   [data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v4-dock'] { inset:0; width:100%; height:100%; transform:none; }
   [data-decoration-asset='christmas-v4-dock'] img { object-fit:fill; }
