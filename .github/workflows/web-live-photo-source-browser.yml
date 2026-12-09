@@ -1,0 +1,35 @@
+name: Web Live Photo source browser
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/web-live-photo-source-browser.yml'
+      - 'components/ContentImageUploader.tsx'
+      - 'components/PostEditForm.tsx'
+      - 'components/PostCreateForm.tsx'
+      - 'lib/live-photo-*.ts'
+      - 'tests/live-photo-source-browser.test.ts'
+      - 'tests/fixtures/apple-live-photo-media.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      LIVE_PHOTO_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test tests/live-photo-source-browser.test.ts tests/apple-live-photo.test.ts tests/content-image-upload-fix.test.ts
