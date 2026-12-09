@@ -10222,6 +10222,8 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .avatar-frame-host>img{display:block;border-radius:inherit}
 .avatar-frame-host>:not(.avatar-frame-layer){border-radius:50%}
 .post-detail-author-avatar:has(>.avatar-frame-host){overflow:visible;background:transparent}
+.post-detail-author-identity:has(>.post-detail-author-avatar>.avatar-frame-host){overflow:visible}
+.avatar-frame-fit-slot:has(>.avatar-frame-host){overflow:visible;background:transparent}
 .avatar-frame-layer{position:absolute;display:block;pointer-events:none;z-index:2}
 /* 收藏馆/后台卡片配色变量：浅色为白纸黑字，暗色主题下必须同步反转，否则会出现浅底浅字。 */
 :root{--rx-surface:#fff;--rx-border:rgba(15,23,42,.08);--rx-text:#0f172a;--rx-muted:#64748b}
@@ -10235,8 +10237,7 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .avatar-frame-card[data-equipped='true']{border-color:#0ea5e9;box-shadow:0 0 0 3px rgba(14,165,233,.14)}
 .avatar-frame-card-preview{position:relative;width:100%;aspect-ratio:1/1;display:grid;place-items:center;border-radius:14px;background:radial-gradient(circle at 50% 45%,rgba(148,163,184,.18),transparent 70%)}
 .avatar-frame-preview-box{position:relative;display:block}
-.avatar-frame-preview-box>img:not(.avatar-frame-preview-art){border-radius:50%;object-fit:cover;display:block}
-.avatar-frame-preview-box>.avatar-frame-preview-art{display:block;pointer-events:none;border-radius:0}
+.avatar-frame-preview-box>img{border-radius:50%;object-fit:cover;display:block}
 .app-topbar-avatar:has(>.avatar-frame-host),.sidebar-avatar:has(>.avatar-frame-host){overflow:visible;background:transparent}
 .app-topbar-avatar>.avatar-frame-host>img,.sidebar-avatar>.avatar-frame-host>img{border-radius:50%}
 .avatar-frame-preview-box>.avatar-frame-layer{pointer-events:none}

@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { fitAvatarFrameForAvatar, type AvatarFramePlacement } from '@/lib/avatar-frame'
+import { useEffect, useState } from 'react'
+import type { AvatarFramePlacement } from '@/lib/avatar-frame'
+import { AvatarFrameLayer } from '@/components/avatar/AvatarFrameLayer'
 
 type Props = Readonly<{
   frameImageUrl: string
@@ -13,10 +14,7 @@ type Props = Readonly<{
   className?: string
 }>
 
-/**
- * 头像框完整预览：保持实际佩戴比例，将头像和头像框整体放入给定画布。
- * 后台、收藏馆、佩戴弹窗共用同一套几何计算，避免预览与实际佩戴不一致。
- */
+/** The face has a fixed diameter inside the preview canvas, independent of frame placement. */
 export function AvatarFramePreview({
   frameImageUrl,
   frameName,
@@ -26,8 +24,8 @@ export function AvatarFramePreview({
   size,
   className = '',
 }: Props) {
-  const box = fitAvatarFrameForAvatar(size, size, placement)
-  const avatarRef = useRef<HTMLImageElement | null>(null)
+  const faceSize = size * 0.625
+  const faceInset = (size - faceSize) / 2
   const [failed, setFailed] = useState(false)
 
   useEffect(() => setFailed(false), [avatarUrl])
@@ -35,23 +33,24 @@ export function AvatarFramePreview({
   return (
     <span
       className={`avatar-frame-preview-box ${className}`.trim()}
+      role="img"
+      aria-label={frameName}
       data-avatar-frame-preview={frameName}
       style={{ width: size, height: size }}
     >
       {avatarUrl && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          ref={avatarRef}
           src={avatarUrl}
           alt=""
           draggable={false}
           onError={() => setFailed(true)}
           style={{
             position: 'absolute',
-            left: box.avatarLeft,
-            top: box.avatarTop,
-            width: box.avatarSize,
-            height: box.avatarSize,
+            left: faceInset,
+            top: faceInset,
+            width: faceSize,
+            height: faceSize,
           }}
         />
       ) : (
@@ -59,29 +58,27 @@ export function AvatarFramePreview({
           aria-hidden="true"
           style={{
             position: 'absolute',
-            left: box.avatarLeft,
-            top: box.avatarTop,
-            width: box.avatarSize,
-            height: box.avatarSize,
+            left: faceInset,
+            top: faceInset,
+            width: faceSize,
+            height: faceSize,
             borderRadius: '50%',
             display: 'grid',
             placeItems: 'center',
             background: '#0b1220',
             color: '#fff',
             fontWeight: 900,
-            fontSize: Math.max(10, box.avatarSize * 0.4),
+            fontSize: Math.max(10, faceSize * 0.4),
           }}
         >
           {avatarFallback}
         </span>
       )}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={frameImageUrl}
-        alt={frameName}
-        draggable={false}
-        className="avatar-frame-preview-art"
-        style={{ position: 'absolute', left: box.frameLeft, top: box.frameTop, width: box.frameSize, height: box.frameSize, objectFit: 'contain' }}
+      <AvatarFrameLayer
+        frame={{ ...placement, frameId: frameName, name: frameName, imageUrl: frameImageUrl }}
+        size={faceSize}
+        centeredIn={size}
+        maxCanvasSize={size}
       />
     </span>
   )

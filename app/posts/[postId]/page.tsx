@@ -1306,7 +1306,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   // The author moved to the top bar; level is intentionally not rendered there.
   const authorProfileHref = isArchivedAuthor ? null : `/user/${formatUid(post.User.uid)}`
   const authorBadges = equippedBadgeMap.get(post.User.id) || []
-  const authorAvatarNode = <SafeAvatar src={authorAvatar} name={authorName} uid={isArchivedAuthor?undefined:post.User.uid} className="post-detail-author-avatar-image h-full w-full" showFrame={!isArchivedAuthor} />
+  const authorAvatarNode = <SafeAvatar src={authorAvatar} name={authorName} uid={isArchivedAuthor?undefined:post.User.uid} className="post-detail-author-avatar-image h-full w-full" frameOutset={4} showFrame={!isArchivedAuthor} />
   const authorIdentity = (
     <>
       {authorProfileHref ? (
