@@ -96,6 +96,7 @@ test('reading a mystery letter can prepare capture once, directly from its botto
       assert.ok(await opener.evaluate(node => document.activeElement === node), 'dismiss restores opener focus')
       await opener.click()
       await dialog.waitFor()
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '收下这封信')
       await page.keyboard.press('Escape')
       await dialog.waitFor({state:'hidden'})
       assert.equal(starts, 0)
