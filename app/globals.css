@@ -4491,7 +4491,7 @@ align-self:center;border:1px solid rgba(171,199,220,.2); padding:22px 28px; back
   body:has(.game-detail-page) .app-main-area { background:#07101d; }
   body:has(.games-page) .site-footer-info,
   body:has(.game-detail-page) .site-footer-info {
-    background: transparent !important;
+    background: transparent;
     border-top: none !important;
     color: rgba(226,232,240,.62);
     padding: 4px 16px calc(var(--mobile-bottom-nav-total) + var(--mobile-page-bottom-gap));
