@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { GameRankingRangeTabs } from '@/components/games/GameRankingRangeTabs'
-import { SafeAvatar } from '@/components/SafeAvatar'
+import { GameLeaderboardAvatar } from '@/components/games/GameLeaderboardAvatar'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import {
@@ -238,7 +238,7 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
             <article key={row.user.id} className={`entertainment-leaderboard-row${row.rank <= 3 ? ` is-top-${row.rank}` : ''}`}>
               <strong>{row.rank}</strong>
               <span className="entertainment-leaderboard-user">
-                <SafeAvatar src={row.user.avatarUrl} name={row.user.nickname} uid={row.user.uid} />
+                <GameLeaderboardAvatar src={row.user.avatarUrl} name={row.user.nickname} uid={row.user.uid} />
                 <span className="entertainment-leaderboard-user-copy">
                   <UserDisplayName name={row.user.nickname} uid={row.user.uid} badges={row.user.equippedBadges} badge={row.user.equippedBadge} compact />
                   <small>UID {String(row.user.uid).padStart(5, '0')}</small>

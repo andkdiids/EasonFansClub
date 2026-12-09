@@ -1,15 +1,17 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { resolveAvatarFrameForAvatar, type AvatarFramePublicInfo } from '@/lib/avatar-frame'
+import { fitAvatarFrameLayerForAvatar, resolveAvatarFrameForAvatar, type AvatarFramePublicInfo } from '@/lib/avatar-frame'
 import { getCachedAvatarFrame, subscribeAvatarFrameCache } from '@/lib/avatar-frame-client'
 
 /**
  * 头像框装饰层：绝对定位覆盖在头像上方，只负责绘制，
  * 不参与任何点击/跳转，也不修改原始头像数据。
  */
-export function AvatarFrameLayer({ frame, size, centeredIn = size }: Readonly<{ frame: AvatarFramePublicInfo; size: number; centeredIn?: number }>) {
-  const box = resolveAvatarFrameForAvatar(size, frame)
+export function AvatarFrameLayer({ frame, size, centeredIn = size, maxCanvasSize }: Readonly<{ frame: AvatarFramePublicInfo; size: number; centeredIn?: number; maxCanvasSize?: number }>) {
+  const box = maxCanvasSize === undefined
+    ? resolveAvatarFrameForAvatar(size, frame)
+    : fitAvatarFrameLayerForAvatar(size, maxCanvasSize, frame)
   return (
     <span
       className="avatar-frame-layer"

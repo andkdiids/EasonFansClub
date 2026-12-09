@@ -1,10 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveAvatarFrameForAvatar } from '../lib/avatar-frame'
+import { fitAvatarFrameLayerForAvatar, resolveAvatarFrameForAvatar } from '../lib/avatar-frame'
 import { ADMIN_FRAME_SCALE, constrainAdminFrameGeometry, previewAdminFrame, readAdminFrameGeometry, writeAdminFrameGeometry } from '../lib/avatar-frame-admin-geometry'
 
 const legacy = { avatarScale: 0.79, frameScale: 1.27, avatarOffsetX: -11.25, avatarOffsetY: 16.5 }
 const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-8, [actual, expected].join(' != '))
+
+test('compact leaderboard keeps maximum art and the closest safe offsets without moving the avatar', () => {
+  const extreme = { avatarScale: 0.3, frameScale: 2, avatarOffsetX: -35, avatarOffsetY: 40 }
+  for (const avatarSize of [30, 34]) {
+    const canvas = avatarSize + 10
+    const fitted = fitAvatarFrameLayerForAvatar(avatarSize, canvas, extreme)
+    assert.equal(fitted.avatarSize, avatarSize)
+    assert.equal(fitted.frameSize, canvas)
+    assert.equal(fitted.frameLeft, -5)
+    assert.equal(fitted.frameTop, -5)
+    const typical = { ...extreme, avatarScale: 0.9, frameScale: 1, avatarOffsetX: 0, avatarOffsetY: 0 }
+    assert.deepEqual(fitAvatarFrameLayerForAvatar(avatarSize, canvas, typical), resolveAvatarFrameForAvatar(avatarSize, typical))
+  }
+  // 36px art on a 44px canvas has 4px of center offset room per axis.
+  const displaced = { avatarScale: 1, frameScale: 1.2, avatarOffsetX: -100 * 6 / 36, avatarOffsetY: 100 * 2 / 36 }
+  const box = fitAvatarFrameLayerForAvatar(30, 44, displaced)
+  near(box.frameSize, 36)
+  near(box.frameLeft, 1)
+  near(box.frameTop, -5)
+})
 
 test('editing metadata without touching geometry retains all legacy placement fields', () => {
   const geometry = readAdminFrameGeometry(legacy)
