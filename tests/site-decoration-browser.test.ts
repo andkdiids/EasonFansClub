@@ -190,7 +190,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const fixtureState=()=>({pack:active,assets,settings:{packs:[pack],assets,runtime:{revision,defaultPackId:live?pack.id:null}}})
       const snapshot=()=>({preference:{mode:'AUTO',snow:true,lights:true,nav:true,density:'STANDARD'},activePack:live?active:null,availablePacks:[],assets:live?assets:[],nextBoundaryAt:establishedBoundary})
       const createContext=async()=>{
-        const c=await browser.newContext({viewport:{width,height:850}})
+        const c=await browser.newContext({viewport:{width,height:850},colorScheme:scheme==='midnight'?'dark':'light'})
         await c.route('http://holiday-site.test/**',async route=>{
           const url=new URL(route.request().url())
           if(url.pathname==='/api/site-decoration'){ publicCalls++;return failPublic?route.fulfill({status:503,json:{}}):route.fulfill({json:snapshot()}) }
@@ -263,6 +263,33 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const wood=normal.locator(beam)
       await wood.waitFor()
       assert.equal(await wood.evaluate(async (img:HTMLImageElement)=>{await img.decode();return img.naturalWidth>0&&getComputedStyle(img).pointerEvents==='none'}),true)
+      const toggle=normal.locator('.app-topbar-theme-toggle button')
+      const originalLabel=scheme==='midnight'?'切换到日间主题':'切换到深夜主题'
+      await normal.waitForFunction((label)=>document.querySelector('.app-topbar-theme-toggle button')?.getAttribute('aria-label')===label,originalLabel)
+      await toggle.click()
+      assert.equal(await normal.locator('html').getAttribute('data-theme'),scheme==='midnight'?'day':'midnight')
+      await toggle.click()
+      assert.equal(await normal.locator('html').getAttribute('data-theme'),scheme)
+      const contrast=await wood.evaluate(async (img:HTMLImageElement)=>{
+        await img.decode()
+        const bw=img.getBoundingClientRect(),canvas=document.createElement('canvas')
+        canvas.width=Math.ceil(bw.width);canvas.height=Math.ceil(bw.height)
+        const ctx=canvas.getContext('2d')!;ctx.drawImage(img,0,0,canvas.width,canvas.height)
+        const helpers={luminance(rgb:number[]){return rgb.slice(0,3).map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)},ratio(selector:string){
+          const target=document.querySelector<HTMLElement>(selector)
+          if(!target||!target.getClientRects().length)return null
+          const b=target.getBoundingClientRect(),x=Math.round(b.x+b.width/2-bw.x),y=Math.round(b.y+b.height/2-bw.y)
+          const bg=[...ctx.getImageData(x,y,1,1).data],style=getComputedStyle(target),fg=(style.color.match(/[\d.]+/g)??[]).map(Number)
+          const opacity=Number(style.opacity)
+          const visibleFg=fg.slice(0,3).map((n,i)=>n*opacity+bg[i]*(1-opacity))
+          const l1=helpers.luminance(visibleFg),l2=helpers.luminance(bg)
+          return (Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05)
+        }}
+        return {toggle:helpers.ratio('.app-topbar-theme-toggle button span'),brand:helpers.ratio('.app-topbar-brand strong'),subtitle:helpers.ratio('.app-topbar-brand small')}
+      })
+      console.info('[seasonal contrast]',width,scheme,contrast)
+      assert.ok(contrast.toggle!==null && contrast.toggle>=3,'actual toggle contrast: '+JSON.stringify(contrast))
+      if(width<600)assert.ok(contrast.brand!==null && contrast.brand>=4.5 && contrast.subtitle!==null && contrast.subtitle>=4.5,'actual mobile brand contrast: '+JSON.stringify(contrast))
       const beamBox=await wood.boundingBox()
       assert.ok(beamBox&&beamBox.width>=topbarBox.width*.97&&beamBox.height>=topbarBox.height-1)
       const paint=await visibleRail.evaluate(async (img:HTMLImageElement)=>{
@@ -309,6 +336,11 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await homeSearch.click()
         assert.equal(await homeSearch.evaluate(el=>document.activeElement===el),true)
         await homeSearch.blur()
+        assert.equal(await home.locator('.app-topbar-theme-toggle button').isVisible(),false,'desktop home keeps its original sidebar-only toggle')
+        await home.locator('.app-sidebar').getByRole('button',{name:'切换到深夜主题'}).click()
+        assert.equal(await home.locator('html').getAttribute('data-theme'),'midnight')
+        await home.locator('.app-sidebar').getByRole('button',{name:'切换到日间主题'}).click()
+        assert.equal(await home.locator('html').getAttribute('data-theme'),'day')
         if(artDir)await home.screenshot({path:join(artDir,'seasonal-1920-home-with-hero.png')})
         await home.close()
       } else {

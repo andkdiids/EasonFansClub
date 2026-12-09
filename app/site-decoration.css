@@ -212,3 +212,11 @@
 .sd-official-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .sd-official-card .sd-preview-pane { position:static; }
 .sd-official-card .sd-preview { margin-inline:0; }
+
+/* Keep the existing theme control readable over the seasonal walnut instead of the default surface. */
+.app-topbar:has([data-decoration-asset='christmas-v6-beam']) .app-topbar-theme-toggle button {
+  color:#fff5de; font-weight:700; text-shadow:0 1px 3px #21150d;
+}
+.app-topbar:has([data-decoration-asset='christmas-v6-beam']) .app-topbar-theme-toggle button:focus-visible {
+  outline:2px solid #ffe1a7; outline-offset:2px;
+}
