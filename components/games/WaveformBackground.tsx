@@ -1,15 +1,20 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { useEntertainmentTheme } from './EntertainmentThemeFrame'
 
 export function WaveformBackground({ active }: Readonly<{ active: boolean }>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  const theme = useEntertainmentTheme()?.theme
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const context = canvas.getContext('2d')
     if (!context) return
+    const styles = getComputedStyle(canvas)
+    const color = styles.getPropertyValue(active ? '--es-accent' : '--es-border').trim()
     let animationFrame = 0
     let phase = 0
 
@@ -24,7 +29,7 @@ export function WaveformBackground({ active }: Readonly<{ active: boolean }>) {
       }
       context.clearRect(0, 0, width, height)
       context.lineWidth = 1.5 * ratio
-      context.strokeStyle = active ? 'rgba(46, 204, 143, .7)' : 'rgba(124, 156, 184, .28)'
+      context.strokeStyle = color || (active ? 'rgba(46, 204, 143, .7)' : 'rgba(124, 156, 184, .28)')
       context.beginPath()
       for (let x = 0; x <= width; x += 4 * ratio) {
         const normalized = x / width
@@ -58,7 +63,7 @@ export function WaveformBackground({ active }: Readonly<{ active: boolean }>) {
       window.removeEventListener('resize', render)
       context.clearRect(0, 0, canvas.width, canvas.height)
     }
-  }, [active])
+  }, [active, theme])
 
   return <canvas ref={canvasRef} className="guess-waveform" aria-hidden="true" />
 }

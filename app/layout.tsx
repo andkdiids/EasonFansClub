@@ -21,6 +21,7 @@ import { getEcenterFeaturesForUser } from '@/lib/ecenter-features'
 import { buildPageMetadata, SITE_DESCRIPTION, SITE_TITLE } from '@/lib/share-metadata'
 import { WECHAT_SHARE_IMAGE_PATH } from '@/lib/wechat-share-image'
 import './globals.css'
+import './entertainment-theme.css'
 
 // The root shell reads the request session and runtime site configuration.
 // Keep its metadata and authenticated shell out of build-time prerendering.

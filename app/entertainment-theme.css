@@ -1,0 +1,175 @@
+/* Entertainment palette styles. Only an explicitly selected account theme enables overrides. */
+.games-heading:has(.ent-theme-entry) { position:relative; padding-inline-end:52px; }
+.ent-theme-entry {
+  position:absolute; inset-block-start:0; inset-inline-end:0;
+  --picker-bg:var(--es-dialog,#10221f);
+  --picker-card:var(--es-card,#132b26);
+  --picker-input:var(--es-input,#0e201d);
+  --picker-ink:var(--es-foreground,#f1fbf7);
+  --picker-muted:var(--es-muted,#b5d1c5);
+  --picker-border:var(--es-border,#527c6b);
+  --picker-accent:var(--es-accent,#63e3af);
+  --picker-active:var(--es-selected,#214239);
+  --picker-error:var(--es-danger,#ffbdad);
+}
+.ent-theme-entry button { cursor:pointer; }
+.ent-theme-trigger {
+  display:grid; width:42px; height:42px; place-items:center; border:1px solid var(--picker-border); border-radius:10px;
+  color:var(--picker-accent); background:var(--picker-card);
+}
+.ent-theme-entry button:focus-visible,.ent-theme-entry input:focus-visible {
+  outline:2px solid var(--picker-accent); outline-offset:2px;
+}
+.ent-theme-overlay { display:none; }
+.ent-theme-entry .ent-theme-panel[open] {
+  position:absolute; top:calc(100% + 8px); right:0; bottom:auto; left:auto; z-index:var(--layer-dialog, 100);
+  display:block; width:min(420px, calc(100vw - 30px)); max-width:100vw; max-height:min(510px, 75vh);
+  margin:0; overflow:auto; overscroll-behavior:contain; padding:16px; box-sizing:border-box;
+  border:1px solid var(--picker-border); border-radius:14px; color:var(--picker-ink);
+  background:var(--picker-bg); box-shadow:0 18px 52px #0005; color-scheme:var(--es-scheme,dark);
+}
+.ent-theme-panel::backdrop { background:#0009; }
+.ent-theme-panel-header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.ent-theme-panel-header h2 { color:var(--picker-ink); font-size:18px; line-height:1.2; margin:0; }
+.ent-theme-panel-header button {
+  display:grid; width:36px; height:36px; place-items:center; padding:0; border:1px solid var(--picker-border);
+  border-radius:8px; color:var(--picker-ink); background:var(--picker-card); font-size:22px; line-height:1;
+}
+.ent-theme-modes { display:flex; gap:8px; margin-bottom:12px; }
+.ent-theme-modes button,.ent-theme-panel-footer button {
+  min-height:36px; padding:0 10px; border:1px solid var(--picker-border); border-radius:8px;
+  color:var(--picker-ink); background:var(--picker-card); font-size:12px; font-weight:700;
+}
+.ent-theme-modes button[aria-pressed='true'] { color:var(--picker-accent); background:var(--picker-active); border-color:var(--picker-accent); }
+.ent-theme-presets { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.ent-theme-presets button {
+  position:relative; display:grid; align-items:center; min-width:0; gap:4px; min-height:61px; padding:5px;
+  border:1px solid var(--picker-border); border-radius:8px; color:var(--picker-ink);
+  background:var(--picker-card); text-align:left;
+}
+.ent-theme-presets button[aria-pressed='true'] { border-color:var(--picker-accent); box-shadow:inset 0 0 0 1px var(--picker-accent); }
+.ent-theme-presets button i { display:grid; align-content:center; gap:3px; min-height:27px; padding:4px 6px; border-radius:4px; background:var(--choice-bg); }
+.ent-theme-presets button i b { display:block; width:62%; height:3px; border-radius:5px; background:var(--choice-ink); }
+.ent-theme-presets button i b + b { width:38%; background:var(--choice-accent); }
+.ent-theme-presets button strong { font-size:11px; white-space:nowrap; }
+.ent-theme-presets button span { position:absolute; top:6px; right:6px; color:var(--choice-ink); font-size:11px; font-weight:900; }
+.ent-theme-custom { display:grid; gap:10px; }
+.ent-theme-color-preview { display:flex; align-items:center; gap:10px; color:var(--picker-muted); font-size:12px; }
+.ent-theme-color-preview input { width:74px; height:35px; padding:2px; border:1px solid var(--picker-border); border-radius:7px; background:var(--picker-card); cursor:pointer; }
+.ent-theme-hsv { display:grid; gap:3px; }
+.ent-theme-hsv label { display:grid; grid-template-columns:44px minmax(0,1fr) 38px; align-items:center; gap:6px; min-height:32px; font-size:12px; }
+.ent-theme-hsv input { width:100%; min-width:0; accent-color:var(--picker-accent); cursor:pointer; }
+.ent-theme-hsv output { text-align:right; font-variant-numeric:tabular-nums; }
+.ent-theme-fields { display:flex; align-items:end; gap:8px; }
+.ent-theme-fields label { min-width:0; display:grid; gap:3px; color:var(--picker-muted); font-size:11px; font-weight:800; }
+.ent-theme-fields .ent-theme-hex { flex:1.2; }
+.ent-theme-rgb { flex:1.8; min-width:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+.ent-theme-entry .ent-theme-fields input {
+  box-sizing:border-box; min-width:0; width:100%; height:37px; padding:3px 6px; border:1px solid var(--picker-border)!important;
+  border-radius:6px; color:var(--picker-ink)!important; background:var(--picker-input)!important; font:inherit; font-size:16px;
+}
+.ent-theme-error { color:var(--picker-error); font-size:12px; }
+.ent-theme-panel-footer { display:flex; align-items:center; justify-content:end; gap:6px; margin-top:12px; }
+.ent-theme-panel-footer span { margin-inline-end:auto; color:var(--picker-muted); font-size:12px; }
+@media (max-width:767px) {
+  .ent-theme-overlay { display:block; position:fixed; inset:0; background:#0008; z-index:var(--layer-dialog,100); }
+  .ent-theme-entry .ent-theme-panel[open] {
+    position:fixed; inset:0; margin:auto; height:max-content; max-height:calc(100vh - 24px);
+    max-height:calc(100dvh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
+  }
+  .ent-theme-panel:modal { overscroll-behavior:contain; }
+  .ent-theme-panel-footer button { min-height:40px; }
+}
+@media (max-width:359px) {
+  .ent-theme-presets { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .ent-theme-entry .ent-theme-panel[open] { padding:12px; }
+}
+
+/* Semantic aliases used by the older shared game controls and newer Wanted/Undercover routes.
+   Keep these aliases on the module subtree, never on body, documentElement, or the AppShell. */
+[data-entertainment-theme] {
+  --background:var(--es-page); --page-bg:var(--es-page);
+  --surface:var(--es-card); --surface-subtle:var(--es-secondary); --surface-elevated:var(--es-dialog);
+  --card-bg:var(--es-card); --input-bg:var(--es-input);
+  --foreground:var(--es-foreground); --text-primary:var(--es-foreground);
+  --foreground-muted:var(--es-muted); --text-secondary:var(--es-muted); --text-muted:var(--es-auxiliary);
+  --border:var(--es-border); --border-strong:var(--es-border); --ui-border:var(--es-border);
+  --primary:var(--es-accent); --primary-foreground:var(--es-accent-ink);
+  --navigation-active:var(--es-selected); --control-active:var(--es-selected); --control-hover:var(--es-hover);
+  --success:var(--es-success); --danger:var(--es-danger); --warning:var(--es-warning);
+  min-height:100dvh; color:var(--foreground); background:var(--background); color-scheme:var(--es-scheme);
+}
+[data-entertainment-theme] :is(.games-page,.game-detail-page,.forget-lyrics-page) {
+  --game-bg:var(--es-page); --game-panel:var(--es-card); --game-panel-strong:var(--es-dialog);
+  --game-line:var(--es-border); --game-muted:var(--es-muted);
+}
+[data-entertainment-theme] .duel-page {
+  --duel-line:var(--es-border); --duel-line-strong:var(--es-border); --duel-panel:var(--es-card);
+  --duel-panel-strong:var(--es-dialog); --duel-muted:var(--es-muted);
+}
+[data-entertainment-theme] .games-center-background { background:var(--es-page); }
+[data-entertainment-theme] :is(.game-detail-page,.forget-lyrics-page)::before { background:var(--es-page); }
+[data-entertainment-theme] :is(.games-page,.game-detail-page,.forget-lyrics-page,.immersive-game-layout,.guess-play-shell,.guess-song-game,.guess-song-page,.duel-page,.want-listen-game,.want-listen-page,.undercover-star-page) {
+  color:var(--es-foreground); background:var(--es-page);
+}
+[data-entertainment-theme] :is(.games-page-inner,.game-detail-inner,.forget-lyrics-page-inner,.guess-song-leaderboard,.guess-play-header,.guess-play-footer,.duel-match-screen,.duel-result-screen,.guess-answer-zone) { color:var(--es-foreground); background:none; }
+[data-entertainment-theme] :is(.games-heading h1,.game-library-heading h2,.entertainment-leaderboard-heading h2,.forget-lyrics-heading h2,.forget-lyrics-page-heading h1,.game-banner-copy h2,.game-detail-banner h1,.duel-hero-card h1,.guess-paused-card h1,.guess-session-choice-modal h3,.game-rules-modal header h3,.game-detail-mobile-panel-sheet h3,.want-listen-pause-card h2,.guess-settlement>strong,.guess-detail-modes button>b,.forget-lyrics-song-copy strong,.duel-stat-strip strong,.duel-room-player h2,.guess-song-stat) { color:var(--es-foreground); }
+[data-entertainment-theme] :is(.games-heading p,.game-banner-copy p,.game-duel-entry p,.game-detail-banner p,.game-detail-sections :where(ul,ol),.game-grid-empty,.game-card dt,.game-card dd,.game-card footer span,.game-exit-dialog p,.game-detail-back,.guess-play-header dt,.guess-answer-input label>span,.guess-result-overlay>p,.guess-paused-card>p,.guess-paused-stats span,.guess-settlement>p,.guess-settlement-grid span,.guess-session-choice-modal>p,.guess-session-choice-modal dt,.guess-detail-modes button>small,.guess-detail-dashboard aside p,.guess-detail-dashboard aside dt,.guess-detail-duel-link>small,.forget-lyrics-heading p,.forget-lyrics-page-heading p,.forget-lyrics-sort span,.forget-lyrics-song-copy small,.forget-lyrics-song-copy em,.forget-lyrics-empty,.duel-muted,.duel-back,.duel-hero-card p,.duel-panel label,.duel-rule-note,.duel-history-list span,.duel-room-owner,.duel-room-player p,.duel-topbar small,.duel-options button small,.duel-mode-options small,.entertainment-leaderboard-range,.entertainment-leaderboard-secondary,.entertainment-leaderboard-user-copy small,.entertainment-leaderboard-primary small,.entertainment-leaderboard-row.is-head,.entertainment-leaderboard-center .game-ranking-date-range-summary,.entertainment-leaderboard-center .game-ranking-date-range-panel label,.guess-song-heading p,.guess-song-leaderboard-head,.guess-song-leaderboard-none) { color:var(--es-muted); }
+[data-entertainment-theme] :is(.game-banner,.game-detail-banner,.game-duel-entry,.game-card,.game-detail-sections article,.forget-lyrics-section,.forget-lyrics-song-row,.entertainment-leaderboard-center,.entertainment-leaderboard-board,.guess-detail-modes,.guess-detail-dashboard>aside,.guess-detail-duel-link,.guess-song-summary,.guess-song-mode-grid,.guess-song-settlement,.guess-song-recent,.guess-settlement,.guess-paused-card,.duel-hero-card,.duel-panel,.duel-room-row,.duel-players-card,.duel-scoreboard,.duel-question-card,.duel-active-banner,.duel-join-card,.guess-song-leaderboard article) {
+  color:var(--es-foreground); background:var(--es-card); border-color:var(--es-border);
+}
+/* Cards retain their existing artwork, player/avatar images and decorative game illustrations. */
+[data-entertainment-theme] :is(.game-banner,.duel-hero-card)::before { background:linear-gradient(105deg,var(--es-selected),transparent 75%); }
+[data-entertainment-theme] :is(.game-card:hover,.guess-detail-duel-link:hover) { background:var(--es-hover); border-color:var(--es-accent); }
+[data-entertainment-theme] :is(.game-card dl,.entertainment-leaderboard-row,.guess-song-leaderboard-head,.duel-history-list>div,.duel-lobby-grid) { border-color:var(--es-separator); }
+[data-entertainment-theme] .entertainment-leaderboard-row { color:var(--es-foreground); }
+[data-entertainment-theme] .entertainment-leaderboard-row.is-head { color:var(--es-muted); }
+[data-entertainment-theme] :is(.entertainment-leaderboard-message,.forget-lyrics-page-message,.duel-empty,.game-grid-empty,.guess-song-loading,.guess-song-empty) { background:var(--es-secondary); border-color:var(--es-border); color:var(--es-muted); }
+[data-entertainment-theme] :is(.game-grid-skeleton i,.entertainment-leaderboard-skeleton i,.guess-song-leaderboard-skeleton :is(.guess-song-rank-skeleton,.guess-song-avatar-skeleton,.guess-song-user-skeleton,.guess-song-stat-skeleton)) { background:var(--es-selected); }
+[data-entertainment-theme] :is(.game-rules-modal,.game-detail-mobile-panel-sheet,.game-exit-dialog,.game-cheat-dialog,.guess-session-choice-modal,.guess-result-overlay,.duel-modal,.want-listen-modal,.want-listen-pause-card,.game-ranking-date-range-panel,.entertainment-leaderboard-center .game-ranking-date-range-panel) { background:var(--es-dialog); color:var(--es-foreground); border-color:var(--es-border); }
+[data-entertainment-theme] :is(.game-ranking-date-range-panel input,.entertainment-leaderboard-center .game-ranking-date-range-panel input,.game-library-heading input,.guess-answer-input input,.duel-panel input,.duel-panel select,.duel-modal select) { background:var(--es-input); color:var(--es-foreground); border-color:var(--es-border); }
+[data-entertainment-theme] :is(.game-library-heading input,.guess-answer-input input,.duel-panel input,.duel-modal select)::placeholder { color:var(--es-muted); opacity:1; }
+[data-entertainment-theme] :is(.game-filter-tabs button,.forget-lyrics-tabs button,.forget-lyrics-sort button,.entertainment-leaderboard-tabs button,.entertainment-leaderboard-subtabs button,.entertainment-leaderboard-center .game-ranking-range-tabs button,.game-detail-actions :where(a,button),.guess-detail-modes button,.guess-song-mode-grid button,.guess-answer-suggestions button,.game-exit-dialog button,.guess-session-choice-actions button,.guess-paused-actions :where(button,a),.guess-settlement nav :where(a,button),.duel-options button,.duel-ghost-button,.duel-mode-options label,.duel-modal-actions button,.duel-panel-heading button,.game-detail-mobile-top>button,.game-detail-mobile-top>a) {
+  color:var(--es-foreground); background:var(--es-secondary); border-color:var(--es-border);
+}
+[data-entertainment-theme] :is(.game-filter-tabs button,.forget-lyrics-tabs button,.forget-lyrics-sort button,.entertainment-leaderboard-tabs button,.entertainment-leaderboard-subtabs button,.entertainment-leaderboard-center .game-ranking-range-tabs button,.guess-detail-modes button,.guess-answer-suggestions button,.duel-options button,.duel-ghost-button,.duel-mode-options label,.game-exit-dialog button):hover:not(:disabled) { background:var(--es-hover); border-color:var(--es-accent); }
+[data-entertainment-theme] :is(.game-filter-tabs button[aria-selected='true'],.forget-lyrics-tabs button[aria-pressed='true'],.forget-lyrics-sort button[aria-pressed='true'],.entertainment-leaderboard-tabs button[aria-selected='true'],.entertainment-leaderboard-subtabs button[aria-selected='true'],.entertainment-leaderboard-center .game-ranking-range-tabs button[aria-selected='true'],.duel-options button.is-my-choice,.duel-mode-options label.is-selected,.guess-song-leaderboard-self.is-self) { color:var(--es-accent); background:var(--es-selected); border-color:var(--es-accent); }
+[data-entertainment-theme] :is(.game-banner-copy :where(a,b),.game-duel-entry>a,.game-detail-actions :where(a,button):first-child,.forget-lyrics-play,.guess-detail-start-mobile,.guess-answer-input>button,.guess-result-overlay>button,.guess-session-choice-actions button.is-primary,.guess-session-pause-dialog button:last-child,.guess-paused-actions button:first-child,.guess-settlement nav button,.duel-primary-button,.duel-start-button,.duel-search-row button,.duel-room-row button) {
+  color:var(--es-accent-ink); border-color:var(--es-accent); background:var(--es-accent);
+}
+[data-entertainment-theme] :is(.game-banner-copy :where(a,b),.game-duel-entry>a,.game-detail-actions :where(a,button):first-child,.forget-lyrics-play,.guess-answer-input>button,.guess-result-overlay>button,.duel-primary-button,.duel-start-button,.duel-search-row button,.duel-room-row button):hover:not(:disabled) { filter:brightness(.96); }
+[data-entertainment-theme] :is(.games-heading span,.game-detail-tags b,.game-card footer b,.game-card-title-row>span,.forget-lyrics-heading>a,.forget-lyrics-page-heading span,.forget-lyrics-count,.entertainment-leaderboard-heading p,.entertainment-leaderboard-primary strong,.entertainment-leaderboard-row>strong:first-child,.guess-detail-duel-link>span,.guess-detail-modes button>span,.guess-session-choice-modal>span,.guess-session-choice-highlight,.guess-play-level span,.guess-play-footer b,.guess-song-heading>span,.guess-song-rank,.duel-live-pill,.duel-hero-tagline,.duel-room-mode,.duel-mode-badge,.duel-room-code,.duel-versus) { color:var(--es-accent); }
+[data-entertainment-theme] :is(.game-progress,.guess-song-wave,.guess-play-footer,.guess-play-header,.duel-topbar,.duel-score-center,.guess-answer-suggestions,.guess-song-source-picker,.guess-song-expert-hint) { background:var(--es-secondary); border-color:var(--es-border); color:var(--es-foreground); }
+[data-entertainment-theme] :is(.game-progress i,.guess-song-loading-bar::before) { background:var(--es-accent); }
+/* Feedback colors are recalculated against the actual surfaces, not replaced by the accent. */
+[data-entertainment-theme] :is(.entertainment-leaderboard-row.is-top-1>strong:first-child,.duel-countdown,.guess-song-risk,.guess-result-overlay.is-skipped>span,.guess-result-overlay.is-skipped>strong,.want-listen-game-exit-button:hover) { color:var(--es-warning); }
+[data-entertainment-theme] .entertainment-leaderboard-row.is-top-2>strong:first-child { color:var(--es-foreground); }
+[data-entertainment-theme] .entertainment-leaderboard-row.is-top-3>strong:first-child { color:var(--es-accent); }
+[data-entertainment-theme] :is(.duel-options button.is-correct-choice,.want-listen-options button.is-correct,.want-listen-answer-result:not(.is-wrong),.guess-result-overlay.is-correct>span,.guess-result-overlay.is-correct>strong) { color:var(--es-success); border-color:var(--es-success); background:var(--es-dialog); }
+[data-entertainment-theme] :is(.duel-options button.is-wrong-choice,.want-listen-options button.is-incorrect,.want-listen-answer-result.is-wrong,.game-detail-error,.guess-play-message,.guess-song-error,.duel-alert,.entertainment-leaderboard-message.is-error,.game-exit-dialog button:last-child,.guess-session-choice-actions button.is-danger,.guess-result-overlay.is-wrong>span,.guess-result-overlay.is-wrong>strong,.want-listen-modal button.is-danger,.want-listen-pause-actions button.is-danger) { color:var(--es-danger); border-color:var(--es-danger); background:var(--es-dialog); }
+[data-entertainment-theme] .guess-session-pause-dialog button:last-child { color:var(--es-accent-ink); background:var(--es-accent); border-color:var(--es-accent); }
+[data-entertainment-theme] :is(.want-listen-modal button.is-danger,.want-listen-pause-actions button.is-danger):hover { background:var(--es-hover); }
+[data-entertainment-theme] .want-listen-hint-score-note { color:var(--es-muted)!important; }
+[data-entertainment-theme] .undercover-star-page .bg-white { color:var(--es-foreground); }
+[data-entertainment-theme] .undercover-star-page :is(button.bg-brand-950,button.bg-sky-700,button.bg-amber-800):hover:not(:disabled) { color:var(--es-accent-ink); background:var(--es-accent); filter:brightness(.96); }
+
+/* Listening controls and settlement contents, including nested game feedback. */
+[data-entertainment-theme] :is(.cassette-player,.cassette-window,.guess-paused-card,.guess-play-error,.guess-play-loading) { color:var(--es-foreground); background:var(--es-card); border-color:var(--es-border); }
+[data-entertainment-theme] .cassette-window { background:var(--es-secondary); }
+[data-entertainment-theme] :is(.cassette-reel,.cassette-reel b) { background:var(--es-dialog); border-color:var(--es-border); }
+[data-entertainment-theme] .cassette-reel i { border-color:var(--es-auxiliary); }
+[data-entertainment-theme] :is(.cassette-player>header,.cassette-label span,.cassette-controls>div>p,.cassette-controls>b,.guess-result-content>p,.guess-result-details .answer-label,.guess-settlement>strong small) { color:var(--es-muted); }
+[data-entertainment-theme] :is(.cassette-label strong,.guess-result-details .answer-value,.guess-paused-stats b,.guess-option-text) { color:var(--es-foreground); }
+[data-entertainment-theme] :is(.cassette-play,.guess-play-error a,.guess-play-error button,.guess-song-play,.guess-song-settlement nav button,.guess-result-content>button,.guess-result-overlay.is-skipped .guess-result-content>button) { color:var(--es-accent-ink); background:var(--es-accent); border-color:var(--es-accent); }
+[data-entertainment-theme] .cassette-play-icon { border-left-color:var(--es-accent-ink); }
+[data-entertainment-theme] .cassette-pause { border-inline-color:var(--es-accent-ink); }
+[data-entertainment-theme] .cassette-loader { border-top-color:var(--es-accent-ink); }
+[data-entertainment-theme] .cassette-player>header i { background:var(--es-accent); box-shadow:none; }
+[data-entertainment-theme] :is(.game-pause-button,.game-exit-button,.guess-song-options button) { color:var(--es-foreground); background:var(--es-secondary); border-color:var(--es-border); }
+[data-entertainment-theme] :is(.game-pause-button,.game-exit-button,.guess-song-options button):hover:not(:disabled) { color:var(--es-foreground); background:var(--es-hover); border-color:var(--es-accent); }
+[data-entertainment-theme] :is(.guess-song-options button.selected,.guess-song-options button.selected:hover) { color:var(--es-accent); background:var(--es-selected); border-color:var(--es-accent); box-shadow:none; }
+[data-entertainment-theme] :is(.guess-result-overlay.is-correct .guess-result-content>span,.guess-result-overlay.is-correct .guess-result-content>strong) { color:var(--es-success); }
+[data-entertainment-theme] :is(.guess-result-overlay.is-wrong .guess-result-content>span,.guess-result-overlay.is-wrong .guess-result-content>strong) { color:var(--es-danger); }
+[data-entertainment-theme] .guess-result-overlay.is-skipped .guess-result-content>span { color:var(--es-warning); }
+[data-entertainment-theme] .guess-result-overlay.is-skipped .guess-result-content>strong { color:var(--es-foreground); }
+[data-entertainment-theme] :is(.game-pause-button,.game-exit-button,.game-card,.game-library-heading input,.guess-song-options button,.guess-answer-input input,.duel-options button,.want-listen-options button):focus-visible { outline:2px solid var(--es-accent); outline-offset:2px; }

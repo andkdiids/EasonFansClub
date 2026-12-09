@@ -5488,6 +5488,7 @@ model UserDisplayPreference {
   id                     String                 @id @default(cuid())
   userId                 String                 @unique
   dailyPrescriptionTheme DailyPrescriptionTheme @default(CLASSIC)
+  entertainmentTheme     String?                @db.VarChar(24)
   createdAt              DateTime               @default(now())
   updatedAt              DateTime               @updatedAt
   User                   User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
