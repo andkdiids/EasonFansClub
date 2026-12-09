@@ -237,6 +237,14 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const draftSettingsMigration = read('prisma/migrations/20261209050000_add_post_draft_publish_settings/migration.sql')
   assert.equal(draftSettingsMigration.trim(), 'ALTER TABLE `PostDraft` ADD COLUMN `publishSettings` JSON NULL;')
   comparableBlocks.set('PostDraft', postDraftFields)
+  // Entertainment themes add one nullable display preference. All older fields stay exact.
+  const newDisplayPreferences = comparableBlocks.get('UserDisplayPreference')!
+  const entertainmentThemeField = 'entertainmentTheme String? @db.VarChar(24)'
+  assert.equal(newDisplayPreferences.filter(field => field === entertainmentThemeField).length, 1)
+  const themeMigration = read('prisma/migrations/20261209060000_add_entertainment_theme/migration.sql')
+    .split(/\r?\n/).filter(line => !line.startsWith('--')).join('\n').trim()
+  assert.equal(themeMigration, 'ALTER TABLE `UserDisplayPreference` ADD COLUMN `entertainmentTheme` VARCHAR(24) NULL;')
+  comparableBlocks.set('UserDisplayPreference', newDisplayPreferences.filter(field => field !== entertainmentThemeField))
   comparableBlocks.set('MusicPlayRecord', originalMusicFields)
   comparableBlocks.delete('MusicPlaySource')
   comparableBlocks.set('SocialSyncState', syncFields.filter((field) => field !== 'leaseGeneration BigInt @default(0)'))
@@ -462,7 +470,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     ['DailyPrescriptionTheme', ['CLASSIC', 'CLINIC_MINIMAL']],
   ])
   for (const [name, fields] of themeModels) {
-    assert.deepEqual(newBlocks.get(name), fields, `V1.1 prescription theme block exact: ${name}`)
+    assert.deepEqual(comparableBlocks.get(name), fields, `V1.1 prescription theme block exact: ${name}`)
     assert.ok(comparableBlocks.delete(name), `V1.1 prescription theme block registered: ${name}`)
   }
   // ECFC_AVATAR_FRAME_SYSTEM_V1 additive footprint: three new tables (定义 /

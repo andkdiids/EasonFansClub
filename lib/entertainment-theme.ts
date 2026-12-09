@@ -81,7 +81,7 @@ export function entertainmentBackground(theme: EntertainmentTheme): HexColor {
 
 export function entertainmentPalette(theme: EntertainmentTheme) {
   const page = entertainmentBackground(theme)
-  const black = '#000000', white = '#ffffff'
+  const black = '#000000' as const, white = '#ffffff' as const
   const light = colorContrast(black, page) >= colorContrast(white, page)
   const foreground = light ? black : white
   const neutral = light ? white : black
