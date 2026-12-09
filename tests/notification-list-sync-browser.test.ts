@@ -115,6 +115,7 @@ test('entry auto-read waits for ACK, corrects downward mismatch and leaves later
       const retry = page.getByRole('button',{name:'同步已读失败，点击重试'})
       await retry.waitFor()
       await page.locator('#notification-new-system .is-unread').waitFor()
+      await page.getByRole('button', { name: '全部 待同步', exact: true }).waitFor()
       assert.equal(reads,1,'zero summary against one cached unread row causes one reconciliation GET')
       await retry.click()
       await pending
@@ -124,6 +125,7 @@ test('entry auto-read waits for ACK, corrects downward mismatch and leaves later
       await page.locator('#notification-new-system .is-unread').waitFor()
       releaseAck()
       await page.locator('#notification-new-system .is-read').waitFor()
+      await page.getByRole('button', { name: '全部 1', exact: true }).waitFor()
       await page.locator('#notification-after-entry .is-unread').waitFor()
       assert.deepEqual(bodies, [0,1].map(() => ({mode:'visible',viewerId:'notification-entry-qa',ids:[{id:notice.id,source:'personal'}]})))
       assert.equal(patches,2,'no repeated PATCH or new-item auto-read')

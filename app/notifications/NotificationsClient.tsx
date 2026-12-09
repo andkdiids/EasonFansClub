@@ -732,6 +732,13 @@ export function NotificationsClient({
     review: unreadSummary.review,
   } satisfies Record<NotificationCategory, number>) : null, [summaryAvailable, unreadSummary])
 
+  const displayCategoryCount = (category: NotificationCategory) => {
+    const count = categoryCounts?.[category]
+    if (count === undefined) return '—'
+    const visible = notifications.filter((item) => (category === 'all' || item.category === category) && !isNotificationRead(item)).length
+    return visible > count ? '待同步' : count
+  }
+
   // A badge can already be fresh while Next restores an older list snapshot.
   // Do not refresh on every summary event: only changed list categories or a
   // genuine contradiction (more unread than the snapshot has rows) need a GET.
@@ -1620,7 +1627,7 @@ export function NotificationsClient({
                 : 'border-transparent text-slate-500 hover:bg-sky-50'
             }`}
           >
-            {categoryLabels[category]} {categoryCounts ? categoryCounts[category] : '—'}
+            {categoryLabels[category]} {displayCategoryCount(category)}
           </button>
         ))}
       </div>
