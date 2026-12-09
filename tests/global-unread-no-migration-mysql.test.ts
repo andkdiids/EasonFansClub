@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import Module from 'node:module'
 import { performance } from 'node:perf_hooks'
@@ -143,12 +144,29 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     const plannedDb = {
       $queryRaw: async <T>(strings: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
         const statement = Prisma.sql(strings, ...params)
-        const explained = await prisma.$queryRaw<{ EXPLAIN: string }[]>`EXPLAIN FORMAT=JSON ${statement}`
-        plan = explained[0]?.EXPLAIN || ''
+        // Use MySQL's raw CLI output for EXPLAIN; Prisma's prepared response
+        // does not expose this non-SELECT result's column in hosted MySQL.
+        // Render bound fixture values as SQL-safe UTF-8 hex literals.
+        const sql = statement.strings[0] + statement.values.map((value, i) => {
+          assert.ok(typeof value === 'string' || (typeof value === 'number' && Number.isSafeInteger(value)))
+          const literal = typeof value === 'string' ? 'CONVERT(0x' + Buffer.from(value).toString('hex') + ' USING utf8mb4)' : String(value)
+          return literal + statement.strings[i + 1]
+        }).join('')
+        assert.ok(isolated)
+        plan = execFileSync(process.env.MYSQL_BINARY || 'mysql', [
+          '--no-defaults', '--protocol=TCP', '--batch', '--raw', '--skip-column-names', '--connect-timeout=5',
+          '--host=' + isolated.hostname, '--port=' + (isolated.port || '3306'),
+          '--user=' + decodeURIComponent(isolated.username), '--database=ecfc_unread_qa',
+        ], {
+          input: 'EXPLAIN FORMAT=JSON ' + sql + ';\n',
+          encoding: 'utf8', env: { ...process.env, MYSQL_PWD: decodeURIComponent(isolated.password) },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        }).trim()
         return prisma.$queryRaw<T>(statement)
       },
     } as Pick<typeof prisma, '$queryRaw'>
     assert.equal((await actionableDirectMessagesByConversation(plannedDb, viewer)).size, 6)
+    assert.ok(plan.trim(), 'isolated MySQL returned an empty EXPLAIN plan')
     const explainedPlan: unknown = JSON.parse(plan)
     assert.ok(explainedPlan && typeof explainedPlan === 'object' && 'query_block' in explainedPlan)
     const nodes: Array<Record<string, unknown>> = []
