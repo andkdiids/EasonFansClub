@@ -3,7 +3,7 @@
 import { SafeAvatar } from '@/components/SafeAvatar'
 
 import Link from 'next/link'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { publicImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
 import styles from './anonymous-letter.module.css'
@@ -46,19 +46,19 @@ function prefersReducedMotion() {
  * The mystery letter overlay. Purely presentational: it receives one already
  * authorised letter and reports intent back to the caller. Animation is CSS
  * transform/opacity only, is skippable, honours `prefers-reduced-motion` and
- * never blocks the actions underneath once open.
+ * keeps its capture action reachable while the paper body scrolls.
  *
  * `instant` skips the fly-in entirely so re-opening the letter from a record
  * shows the paper straight away instead of replaying the entrance.
  *
  * Three states share one paper:
- * - still open for investigation → anonymous heading, original note, 「立即调查」;
+ * - still open for investigation → anonymous heading, original note, 「抓捕」;
  * - investigated and recovered   → real sender, 「抓到你啦！」 and the amount;
  * - investigated and missed      → real sender, 「让 TA 溜了！」 and the amount.
  * The settled state renders the verdict inline, so it never depends on another
  * button that could silently do nothing.
  */
-export function AnonymousLetter({ letter, busy, error, instant = false, onInvestigate, onClose, onShowRecord, onRetry }: {
+export function AnonymousLetter({ letter, busy, error, instant = false, onInvestigate, onClose, onShowRecord, onRetry, restoreFocusTo }: {
   letter: AnonymousLetterData
   busy: boolean
   error?: string
@@ -67,9 +67,13 @@ export function AnonymousLetter({ letter, busy, error, instant = false, onInvest
   onClose: () => void
   onShowRecord?: () => void
   onRetry?: () => void
+  restoreFocusTo?: HTMLElement | null
 }) {
   const [stage, setStage] = useState<Stage>(() => (instant || prefersReducedMotion() ? 'open' : 'flying'))
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const skipRef = useRef<HTMLButtonElement>(null)
   const timers = useRef<number[]>([])
 
   useEffect(() => {
@@ -83,16 +87,43 @@ export function AnonymousLetter({ letter, busy, error, instant = false, onInvest
   }, [instant])
 
   useEffect(() => {
-    if (stage === 'open') closeRef.current?.focus()
+    const opener = document.activeElement
+    if (opener instanceof HTMLElement && !dialogRef.current?.contains(opener)) openerRef.current = opener
+  }, [])
+
+  useEffect(() => {
+    const control = stage === 'open' ? closeRef.current : skipRef.current
+    if (control && !control.disabled) control.focus({ preventScroll: true })
   }, [stage])
+
+  const dismiss = useCallback(() => {
+    if (busy) return
+    onClose()
+    const opener = restoreFocusTo ?? openerRef.current
+    if (opener?.isConnected) opener.focus({ preventScroll: true })
+  }, [busy, onClose, restoreFocusTo])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onClose() }
+      if (event.key === 'Escape') { event.preventDefault(); dismiss(); return }
+      if (event.key !== 'Tab') return
+      const dialog = dialogRef.current
+      if (!dialog) return
+      const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex="0"]')]
+        .filter(control => !control.closest('[aria-hidden="true"]'))
+      const first = controls[0]
+      const last = controls.at(-1)
+      const active = document.activeElement
+      if (!first || !last || !dialog.contains(active) || !controls.some(control => control === active) ||
+        (event.shiftKey ? active === first : active === last)) {
+        event.preventDefault()
+        const next = (event.shiftKey ? last : first) || dialog
+        next.focus()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [dismiss])
 
   const skip = () => {
     timers.current.forEach(window.clearTimeout)
@@ -108,13 +139,13 @@ export function AnonymousLetter({ letter, busy, error, instant = false, onInvest
   const signature = sender ? `—— ${sender.nickname}` : ANONYMOUS_SIGNATURE
   const avatar = publicImageUrl(sender?.avatarUrl)
   const primary = result ? null : letter.capturable
-    ? { label: busy ? '前往调查中…' : '立即调查', run: onInvestigate }
+    ? { label: busy ? '正在进入抓捕…' : '抓捕', run: onInvestigate }
     : error && onRetry ? { label: '重试', run: onRetry } : null
   const actionCount = (primary ? 1 : 0) + (result && onShowRecord ? 1 : 0) + 1
 
-  return <div className={styles.overlay} role="dialog" aria-modal="true" aria-labelledby="anon-letter-title"
+  return <div ref={dialogRef} tabIndex={-1} className={styles.overlay} role="dialog" aria-modal="true" aria-labelledby="anon-letter-title"
     data-letter-state={result ? result.outcome : 'unresolved'}>
-    <div className={styles.scrim} aria-hidden="true" />
+    <div className={styles.scrim} aria-hidden="true" onClick={dismiss} />
     <div className={styles.stage} data-stage={stage}>
       <div className={styles.envelope} aria-hidden={stage !== 'open'}>
         <div className={styles.flap} />
@@ -122,39 +153,43 @@ export function AnonymousLetter({ letter, busy, error, instant = false, onInvest
         <div className={styles.envelopeHint}>神秘来信</div>
       </div>
       <article className={styles.paper} aria-hidden={stage !== 'open'}>
-        <header className={styles.paperHead}>
-          <span className={styles.rule} aria-hidden="true" />
-          <h2 id="anon-letter-title" key={title}>{title}</h2>
-        </header>
-        {/* Rendered as a text node on purpose: user content is never interpreted as markup. */}
-        <p className={styles.body}>{letter.content}</p>
-        <p className={styles.signature}>{signature}</p>
-        {result && <section className={styles.verdict} data-outcome={result.outcome} aria-live="polite">
-          <p className={styles.verdictTitle}>
-            <span className={styles.stamp} aria-hidden="true">{result.outcome === 'SUCCESS' ? '抓着' : '溜了'}</span>
-            <strong>{result.outcome === 'SUCCESS' ? '抓到你啦！' : '让 TA 溜了！'}</strong>
-          </p>
-          <p className={styles.verdictAmount}>
-            {result.outcome === 'SUCCESS' ? `成功追回 ${result.recovered} 挂号费` : `本次未追回 ${result.amount} 挂号费`}
-          </p>
-          {sender
-            ? <Link className={styles.verdictPerson} href={`/user/${formatUid(sender.uid)}`}>
-              <SafeAvatar src={avatar} name={sender.nickname} uid={sender.uid} className={styles.personAvatar} />
-              <span>{sender.nickname}</span>
-            </Link>
-            : <p className={styles.verdictPerson}>对方账号已不可展示</p>}
-        </section>}
-        {error && <p className={styles.error} role="alert">{error}</p>}
-        <div className={styles.actions} data-single={actionCount < 2 ? 'true' : undefined}>
-          {primary && <button type="button" className={styles.primary} disabled={busy || stage !== 'open'}
-            onClick={primary.run}>{primary.label}</button>}
-          {result && onShowRecord && <button type="button" disabled={stage !== 'open'}
-            onClick={onShowRecord}>查看顺取记录</button>}
-          <button type="button" ref={closeRef} disabled={stage !== 'open'} onClick={onClose}>收下这封信</button>
+        <div className={styles.paperScroll} data-letter-scroll tabIndex={0} role="region" aria-label="信件正文">
+          <header className={styles.paperHead}>
+            <span className={styles.rule} aria-hidden="true" />
+            <h2 id="anon-letter-title" key={title}>{title}</h2>
+          </header>
+          {/* Rendered as a text node on purpose: user content is never interpreted as markup. */}
+          <p className={styles.body}>{letter.content}</p>
+          <p className={styles.signature}>{signature}</p>
+          {result && <section className={styles.verdict} data-outcome={result.outcome} aria-live="polite">
+            <p className={styles.verdictTitle}>
+              <span className={styles.stamp} aria-hidden="true">{result.outcome === 'SUCCESS' ? '抓着' : '溜了'}</span>
+              <strong>{result.outcome === 'SUCCESS' ? '抓到你啦！' : '让 TA 溜了！'}</strong>
+            </p>
+            <p className={styles.verdictAmount}>
+              {result.outcome === 'SUCCESS' ? `成功追回 ${result.recovered} 挂号费` : `本次未追回 ${result.amount} 挂号费`}
+            </p>
+            {sender
+              ? <Link className={styles.verdictPerson} href={`/user/${formatUid(sender.uid)}`}>
+                <SafeAvatar src={avatar} name={sender.nickname} uid={sender.uid} className={styles.personAvatar} />
+                <span>{sender.nickname}</span>
+              </Link>
+              : <p className={styles.verdictPerson}>对方账号已不可展示</p>}
+          </section>}
+          {!result && !letter.capturable && <p className={styles.hint}>本次记录已不可抓捕，你仍可以在顺大师记录里查看详情。</p>}
         </div>
-        {!result && !letter.capturable && <p className={styles.hint}>本次记录已不可抓捕，你仍可以在顺大师记录里查看详情。</p>}
+        <footer className={styles.footer}>
+          {error && <p className={styles.error} role="alert">{error}</p>}
+          <div className={styles.actions} data-single={actionCount < 2 ? 'true' : undefined}>
+            {primary && <button type="button" className={styles.primary} disabled={busy || stage !== 'open'}
+              onClick={primary.run}>{primary.label}</button>}
+            {result && onShowRecord && <button type="button" disabled={stage !== 'open'}
+              onClick={onShowRecord}>查看顺取记录</button>}
+            <button type="button" ref={closeRef} disabled={busy || stage !== 'open'} onClick={dismiss}>收下这封信</button>
+          </div>
+        </footer>
       </article>
-      {stage !== 'open' && <button type="button" className={styles.skip} onClick={skip}>跳过动画</button>}
+      {stage !== 'open' && <button type="button" ref={skipRef} className={styles.skip} onClick={skip}>跳过动画</button>}
     </div>
   </div>
 }

@@ -184,7 +184,7 @@ test('重复点击通知只开一次信：一次性标记 + 去除查询参数',
   assert.match(shun, /window\.history\.replaceState\(null, '', url\.pathname \+ url\.search \+ url\.hash\)/,
     '刷新与返回不得重放动画')
   // 关闭后再次查看走静默模式，不重播飞入动画
-  assert.match(shun, /openLetter\(row\.id, true\)/, '记录里的再次查看必须跳过飞入动画')
+  assert.match(shun, /openLetter\(row\.id, true, opener\)/, '记录里的再次查看必须跳过飞入动画')
   assert.match(shun, /instant=\{letterInstant\}/)
   const letter = read('components/shun-master/AnonymousLetter.tsx')
   assert.match(letter, /instant \|\| prefersReducedMotion\(\) \? 'open' : 'flying'/)
