@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import {readFileSync,existsSync} from 'node:fs'
 import test from 'node:test'
+import { NextRequest } from 'next/server'
+import { middleware } from '../middleware'
 import {builtinDecorationAssets,parseDecorationPack} from '../lib/site-decoration'
 import {applyChristmasArtwork,christmasDecorationDraft} from '../lib/site-decoration-christmas'
 
@@ -56,4 +58,27 @@ test('sitewide layout uses public shell state and hides ordinary activation entr
   assert.match(read('components/layout/Topbar.tsx'),/name="mobile-logo"/)
   assert.doesNotMatch(read('components/layout/Topbar.tsx'),/href="\/settings\/decoration"/)
   assert.doesNotMatch(read('components/layout/Sidebar.tsx'),/href="\/settings\/decoration"/)
+})
+
+test('seasonal manifest and compiled artwork traverse actual read-only middleware without a cookie', async()=>{
+  const base='https://ecfc.fans'
+  for(const pathname of ['/api/site-decoration',...Object.values(builtinDecorationAssets)]){
+    for(const method of ['GET','HEAD']){
+      const response=await middleware(new NextRequest(base+pathname,{method}))
+      assert.equal(response.headers.get('x-middleware-next'),'1',pathname+' '+method)
+      assert.match(response.headers.get('Cache-Control')??'',/no-store/)
+      assert.equal(response.headers.has('set-cookie'),false)
+    }
+  }
+  for(const path of ['/api/profile/decoration','/api/admin/decoration','/api/site-decoration/anything'])
+    assert.equal((await middleware(new NextRequest(base+path))).status,401,path)
+  for(const method of ['POST','PATCH','DELETE'])
+    assert.equal((await middleware(new NextRequest(base+'/api/site-decoration',{method}))).status,401,method)
+  const unknown=await middleware(new NextRequest(base+'/decorations/christmas/not-registered.svg'))
+  assert.equal(unknown.status,307)
+  assert.match(unknown.headers.get('Location')??'',/\/login/)
+  const crossSite=await middleware(new NextRequest(base+'/api/site-decoration',{method:'POST',headers:{Origin:'https://another.example','Sec-Fetch-Site':'cross-site'}}))
+  assert.equal(crossSite.status,403)
+  assert.equal((await crossSite.json()).code,'CSRF_BLOCKED')
+  assert.equal((await middleware(new NextRequest('http://ecfc.fans/api/site-decoration'))).status,308)
 })
