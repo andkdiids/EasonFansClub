@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
 import { MAX_PROFILE_POST_GROUP_BATCH, normalizeBatchPostIds } from '@/lib/profile-post-groups'
 
 type RouteContext = { params: Promise<{ groupId: string }> }
@@ -11,6 +11,8 @@ type RouteContext = { params: Promise<{ groupId: string }> }
  * 一篇帖子只有一个 userPostGroupId，数据库层保证不会同时属于多个合集。
  */
 export async function PATCH(request: Request, context: RouteContext) {
+  const invalidOrigin = rejectInvalidRequestOrigin(request)
+  if (invalidOrigin) return invalidOrigin
   const guard = await requireUser()
   if (!guard.user) return guard.response
   const { groupId } = await context.params
