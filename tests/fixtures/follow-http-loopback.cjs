@@ -16,3 +16,23 @@ Socket.prototype.connect = function (...args) {
   }
   return original.apply(this, args)
 }
+
+// Next-in-Node still uses the real next.config.ts, router, and middleware.
+// Omit only the config's optional OpenNext development platform emulator:
+// that emulator's auxiliary sockets are explicitly outside this fixture.
+if (process.env.FOLLOW_HTTP_NEXT_FIXTURE === '1') {
+  const Module = process.getBuiltinModule('node:module')
+  const { resolve } = process.getBuiltinModule('node:path')
+  const config = resolve(process.cwd(), 'next.config.compiled.js')
+  const load = Module._load
+  Module._load = function (specifier, parent, isMain) {
+    if (specifier === '@opennextjs/cloudflare' && parent?.filename === config) {
+      return {
+        initOpenNextCloudflareForDev() {
+          console.info('[follow-http-fixture] using native Next without the optional Cloudflare development proxy')
+        },
+      }
+    }
+    return load.call(this, specifier, parent, isMain)
+  }
+}

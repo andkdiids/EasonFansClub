@@ -4,6 +4,11 @@ import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import { assertLoopbackFollowQa } from '../lib/follow-perf-qa'
 
+type Variant = 'baseline' | 'candidate'
+type FollowShape = 'hot' | 'spread' | 'get'
+type HttpBody = { ok?: boolean; relation?: string; kind?: string }
+type HttpObservation = { status: number; expected: boolean; ms: number }
+
 const base = 'http://127.0.0.1:31827'
 const fixtureSecret = 'isolated-follow-http-only-not-a-production-secret'
 const qaEnabled = process.env.FOLLOW_HTTP_QA === '1'
@@ -16,8 +21,9 @@ test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-
   assert.equal(process.env.JWT_SECRET, fixtureSecret)
   assert.equal(process.env.FOLLOW_HTTP_BASE, base)
   assert.ok(!('prisma' in globalThis), 'Use a fresh isolated test process')
-  const variant = process.env.FOLLOW_HTTP_VARIANT
-  assert.ok(variant === 'baseline' || variant === 'candidate')
+  const configuredVariant = process.env.FOLLOW_HTTP_VARIANT
+  assert.ok(configuredVariant === 'baseline' || configuredVariant === 'candidate')
+  const variant: Variant = configuredVariant
   process.env.DATABASE_URL = db
   const { prisma } = await import('../lib/prisma')
   const { authCookieName, createSessionToken } = await import('../lib/auth')
@@ -25,11 +31,11 @@ test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-
   const all: string[] = []
   const deadline = performance.now() + 72_000
 
-  const path = (target: string, shape: string) => shape === 'get'
+  const path = (target: string, shape: FollowShape) => shape === 'get'
     ? '/api/users/' + encodeURIComponent(target) + '/connections?tab=followers'
     : '/api/friends/' + encodeURIComponent(target) + '/follow'
 
-  function call(target: string, shape: string, cookie?: string, crossOrigin = false) {
+  function call(target: string, shape: FollowShape, cookie?: string, crossOrigin = false) {
     const headers = new Headers({
       Origin: crossOrigin ? 'https://unrelated.invalid' : base,
       'Sec-Fetch-Site': crossOrigin ? 'cross-site' : 'same-origin',
@@ -41,7 +47,7 @@ test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-
     })
   }
 
-  async function seed(concurrency: number, shape: string, stamp: string) {
+  async function seed(concurrency: number, shape: FollowShape, stamp: string) {
     const actors = Array.from({ length: concurrency }, (_, i) => tag + '-' + stamp + '-a' + i)
     const targets = Array.from({ length: shape === 'hot' ? 1 : concurrency }, (_, i) => tag + '-' + stamp + '-b' + i)
     const ids = [...actors, ...targets]
@@ -83,29 +89,29 @@ test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-
     }
     assert.equal(await prisma.friendFollow.count(), 0, 'Unauthorized and cross-site checks cannot write')
     const baselineThreads = await threads()
-    const levels = process.env.FOLLOW_HTTP_RAMP_QA === '1' ? [1, 5, 10, 25, 50] : [1, 5, 10]
+    const levels: readonly number[] = process.env.FOLLOW_HTTP_RAMP_QA === '1' ? [1, 5, 10, 25, 50] : [1, 5, 10]
     for (const [level, concurrency] of levels.entries()) {
-      const shapes = level % 2 === (variant === 'candidate' ? 1 : 0)
+      const shapes: readonly FollowShape[] = level % 2 === (variant === 'candidate' ? 1 : 0)
         ? ['hot', 'get', 'spread'] : ['spread', 'get', 'hot']
       for (const shape of shapes) {
         assert.ok(performance.now() < deadline, 'Stopped before next wave: time budget exhausted')
         const { actors, targets, cookies } = await seed(concurrency, shape, concurrency + '-' + shape)
         const wall = performance.now()
-        const outcomes = await Promise.allSettled(actors.map(async (actor, i) => {
+        const outcomes: PromiseSettledResult<HttpObservation>[] = await Promise.allSettled(actors.map(async (actor, i): Promise<HttpObservation> => {
           const start = performance.now()
           const key = cookies.get(actor)
           assert.ok(key)
           const response = await call(targets[shape === 'hot' ? 0 : i], shape, key)
-          const body = await response.json() as { ok?: boolean; relation?: string; kind?: string }
+          const body = await response.json() as HttpBody
           return {
             status: response.status,
             expected: shape === 'get' ? body.kind === 'followers' : body.ok === true && body.relation === 'FOLLOWING',
             ms: performance.now() - start,
           }
         }))
-        const responses = outcomes.flatMap(o => o.status === 'fulfilled' ? [o.value] : [])
-        const times = responses.map(r => r.ms).sort((a, b) => a - b)
-        const p = (fraction: number) => times.length ? Math.round(times[Math.ceil(times.length * fraction) - 1] * 100) / 100 : null
+        const responses: HttpObservation[] = outcomes.flatMap(o => o.status === 'fulfilled' ? [o.value] : [])
+        const times: number[] = responses.map(r => r.ms).sort((a, b) => a - b)
+        const p = (fraction: number): number | null => times.length ? Math.round(times[Math.ceil(times.length * fraction) - 1] * 100) / 100 : null
         const successes = responses.filter(r => r.status === 200 && r.expected).length
         const errors = Object.fromEntries([401, 403, 409, 429, 500, 503].map(status => [status, responses.filter(r => r.status === status).length]))
         t.diagnostic(JSON.stringify({

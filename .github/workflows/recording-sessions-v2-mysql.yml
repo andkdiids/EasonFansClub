@@ -395,7 +395,7 @@ jobs:
             pid_file="$work/next-$variant.pid"
             # Track the actual session leader, not the util-linux setsid waiter.
             setsid --fork --wait bash -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$pid_file" \
-              env -i "${fixture[@]}" FOLLOW_COMBINED_PAIR_READS="$combined" \
+              env -i "${fixture[@]}" FOLLOW_HTTP_NEXT_FIXTURE=1 FOLLOW_COMBINED_PAIR_READS="$combined" \
               node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 31827 > "$work/next.log" 2>&1 &
             server_waiter="$!"
             for attempt in $(seq 1 30); do
@@ -413,6 +413,7 @@ jobs:
               sleep 1
             done
             [[ "$ready" == yes ]] || startup_failure 'readiness-timeout'
+            grep -Fxq '[follow-http-fixture] using native Next without the optional Cloudflare development proxy' "$work/next.log" || startup_failure 'development-proxy-seam-not-verified'
             # Untimed compile of the same production routes. No actor or payload.
             curl --noproxy '*' --silent --output /dev/null --max-time 40 -X POST -H 'Origin: http://127.0.0.1:31827' http://127.0.0.1:31827/api/friends/isolated-compile/follow || startup_failure 'follow-warmup'
             curl --noproxy '*' --silent --output /dev/null --max-time 40 http://127.0.0.1:31827/api/users/isolated-compile/connections?tab=followers || startup_failure 'connections-warmup'
