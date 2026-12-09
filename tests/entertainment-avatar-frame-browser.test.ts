@@ -95,7 +95,9 @@ test('leaderboard frames fit each row while the normal avatar and profile geomet
             avatarRound: face ? getComputedStyle(face).borderRadius : null }
         }))
         const baseSize = width > 767 ? 34 : 30
-        observed.push({ width, surface: selectors[i], frame: measures[0]?.frameWidth ?? null })
+        const frameWidth = measures[0]?.frameWidth ?? null
+        observed.push({ width, surface: selectors[i], frame: frameWidth })
+        assert.equal(frameWidth, baseSize + 10, 'extreme frame keeps the full slot rather than shrinking inside the face')
         for (const m of measures) {
           if (!m.fit || m.clipped || m.avatar?.width !== baseSize || m.avatar?.height !== baseSize ||
             m.avatar?.x !== m.base?.x || m.avatar?.y !== m.base?.y || m.avatarRound !== '50%' ||

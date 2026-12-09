@@ -62,15 +62,26 @@ export function resolveAvatarFrameForAvatar(avatarSize: number, placement: Avata
   return { avatarSize: safeAvatar, frameSize, frameLeft, frameTop }
 }
 
-/** Fit only the frame art inside a centered slot. Keep the avatar fixed; scale the frame and its relative offsets together. */
+/** Fit only the complete frame art in its centered slot without moving or shrinking the avatar. */
 export function fitAvatarFrameLayerForAvatar(avatarSize: number, canvasSize: number, placement: AvatarFramePlacement) {
   const geometry = resolveAvatarFrameForAvatar(avatarSize, placement)
   const center = geometry.avatarSize / 2
-  const x = geometry.frameLeft - center
-  const y = geometry.frameTop - center
-  const halfExtent = Math.max(-x, -y, x + geometry.frameSize, y + geometry.frameSize)
-  const scale = Math.min(1, Math.max(1, canvasSize) / (2 * halfExtent))
-  return { ...geometry, frameLeft: center + x * scale, frameTop: center + y * scale, frameSize: geometry.frameSize * scale }
+  const canvas = Math.max(1, canvasSize)
+  const left = center - canvas / 2
+  const right = center + canvas / 2
+  if (geometry.frameLeft >= left && geometry.frameTop >= left &&
+    geometry.frameLeft + geometry.frameSize <= right && geometry.frameTop + geometry.frameSize <= right) return geometry
+
+  // Keep the largest fitting artwork, then keep as much of each intended
+  // proportional center offset as the remaining room on that axis allows.
+  const frameSize = Math.min(geometry.frameSize, canvas)
+  const scale = frameSize / geometry.frameSize
+  const limit = (canvas - frameSize) / 2
+  const fitStart = (start: number) => {
+    const centerOffset = (start + geometry.frameSize / 2 - center) * scale
+    return center - frameSize / 2 + Math.max(-limit, Math.min(limit, centerOffset))
+  }
+  return { ...geometry, frameSize, frameLeft: fitStart(geometry.frameLeft), frameTop: fitStart(geometry.frameTop) }
 }
 
 /** Fits both existing wear layers without changing their aspect, offset or common center anchor. */
