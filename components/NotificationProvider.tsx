@@ -23,29 +23,6 @@ const emptySummary: UnreadSummary = {
   total: 0,
 }
 
-const unreadSummaryKeys: Array<keyof UnreadSummary> = [
-  'notifications',
-  'system',
-  'replies',
-  'likes',
-  'feedbackReplies',
-  'feedback',
-  'friendRequests',
-  'directMessages',
-  'messages',
-  'review',
-  'total',
-]
-
-function isUnreadSummary(value: unknown): value is UnreadSummary {
-  if (!value || typeof value !== 'object') return false
-  const candidate = value as Record<string, unknown>
-  return unreadSummaryKeys.every((key) => {
-    const count = candidate[key]
-    return typeof count === 'number' && Number.isFinite(count) && count >= 0
-  })
-}
-
 const tabPresenceIntervalMs = 5000
 const tabPresenceTimeoutMs = 15_000
 
@@ -67,6 +44,7 @@ type RealtimeCoordinationMessage = {
   event?: RealtimeEvent
   source?: RealtimeEventSource
   status?: RealtimeClientStatus
+  force?: boolean
 }
 
 const initialStatus: RealtimeClientStatus = { state: 'idle', failureCount: 0, fallbackActive: false }
@@ -76,36 +54,23 @@ function createTabId() {
   return createUUID()
 }
 
-export function NotificationProvider({
-  children,
-  userId,
-  initialSummary,
-}: {
+type NotificationProviderProps = {
   children: ReactNode
   userId: string | null
   initialSummary: UnreadSummary | null
-}) {
+}
+
+export function NotificationProvider(props: NotificationProviderProps) {
+  return <AccountNotificationProvider key={props.userId ?? 'guest'} {...props} />
+}
+
+function AccountNotificationProvider({ children, userId, initialSummary }: NotificationProviderProps) {
   const [summary, setSummary] = useState(initialSummary || emptySummary)
   const [summaryAvailable, setSummaryAvailable] = useState(initialSummary !== null)
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeClientStatus>(initialStatus)
   const tabIdRef = useRef('')
-  const initialSummaryRef = useRef<UnreadSummary | null>(initialSummary)
-  const latestRealtimeAtRef = useRef(0)
-  const summaryRefreshRef = useRef<Promise<void> | null>(null)
-
-  useEffect(() => {
-    initialSummaryRef.current = initialSummary
-  }, [initialSummary])
-
-  useEffect(() => {
-    if (!userId) {
-      setSummary(emptySummary)
-      setSummaryAvailable(false)
-      return
-    }
-    setSummary(initialSummaryRef.current || emptySummary)
-    setSummaryAvailable(initialSummaryRef.current !== null)
-  }, [userId])
+  const summaryVersionRef = useRef(0)
+  const refreshHandlerRef = useRef<((force?: boolean) => Promise<void>) | null>(null)
 
   useEffect(() => {
     if (!userId) {
@@ -124,6 +89,7 @@ export function NotificationProvider({
     let leaderId = ''
     let isLeader = !realtimeChannel
     let presenceTimer: number | null = null
+    let live = true
 
     const post = (message: RealtimeCoordinationMessage) => realtimeChannel?.postMessage(message)
     const announcePresence = () => {
@@ -132,10 +98,9 @@ export function NotificationProvider({
     }
 
     const applyEvent = (event: RealtimeEvent, source: RealtimeEventSource) => {
-      const eventTime = Date.parse(event.updatedAt)
-      if (Number.isFinite(eventTime) && eventTime < latestRealtimeAtRef.current) return
-      if (Number.isFinite(eventTime)) latestRealtimeAtRef.current = eventTime
+      if (!live) return
       if (event.type === 'unread-summary') {
+        summaryVersionRef.current++
         setSummary(event.summary)
         setSummaryAvailable(true)
       }
@@ -145,11 +110,13 @@ export function NotificationProvider({
     }
 
     const client = new RealtimeClient({
+      getSummaryVersion: () => summaryVersionRef.current,
       onEvent: (event, source) => {
         applyEvent(event, source)
         if (isLeader) post({ kind: 'event', tabId, event, source })
       },
       onStatus: (status) => {
+        if (!live) return
         if (isLeader) post({ kind: 'status', tabId, status })
         setRealtimeStatus(status)
       },
@@ -176,7 +143,7 @@ export function NotificationProvider({
         updateLeadership()
         return
       }
-      if (data.kind === 'event' && data.event && isRealtimeEvent(data.event)) {
+      if (data.kind === 'event' && data.tabId === leaderId && data.event && isRealtimeEvent(data.event)) {
         if (data.source) applyEvent(data.event, data.source)
         return
       }
@@ -184,7 +151,8 @@ export function NotificationProvider({
         setRealtimeStatus(data.status)
         return
       }
-      if (data.kind === 'refresh' && isLeader && !client.isConnected) {
+      if (data.kind === 'refresh' && isLeader && (data.force || !client.isConnected)) {
+        summaryVersionRef.current++
         void client.requestSummary('manual')
       }
     }
@@ -193,15 +161,16 @@ export function NotificationProvider({
       if (isLeader) client.start()
     }
 
-    const refresh = async () => {
-      if (!userId) return
-      if (client.isConnected) return
+    const refresh = async (force = false) => {
+      if (!live || (!force && client.isConnected)) return
       if (!isLeader) {
-        post({ kind: 'refresh', tabId })
+        post({ kind: 'refresh', tabId, force })
         return
       }
+      if (force) summaryVersionRef.current++
       await client.requestSummary('manual')
     }
+    refreshHandlerRef.current = refresh
 
     const onVisibilityChange = () => {
       announcePresence()
@@ -220,9 +189,13 @@ export function NotificationProvider({
           return
         }
         if (event.data?.type === 'logout' && event.data?.userId === userId) {
+          live = false
+          refreshHandlerRef.current = null
           const cleared = clearNavigationCache()
           client.stop()
+          summaryVersionRef.current++
           setSummary(emptySummary)
+          setSummaryAvailable(false)
           void cleared.finally(() => window.location.reload())
           return
         }
@@ -242,6 +215,8 @@ export function NotificationProvider({
     }, tabPresenceIntervalMs)
 
     return () => {
+      live = false
+      refreshHandlerRef.current = null
       if (presenceTimer !== null) window.clearInterval(presenceTimer)
       client.stop()
       realtimeChannel?.removeEventListener('message', onRealtimeMessage)
@@ -253,41 +228,10 @@ export function NotificationProvider({
     }
   }, [userId])
 
-  const refresh = useCallback(async () => {
-    if (!userId) return
-
-    const inFlight = summaryRefreshRef.current
-    if (inFlight) {
-      await inFlight
-      return
-    }
-
-    const request = (async () => {
-      try {
-        const response = await fetch('/api/notifications/unread-summary', {
-          cache: 'no-store',
-          headers: { Accept: 'application/json' },
-        })
-        if (!response.ok) return
-
-        const nextSummary: unknown = await response.json()
-        if (isUnreadSummary(nextSummary)) {
-          setSummary(nextSummary)
-          setSummaryAvailable(true)
-        }
-      } catch {
-        // 保留最近一次成功统计，不能把请求失败误显示成 0 条未读。
-      }
-    })()
-    summaryRefreshRef.current = request
-    try {
-      await request
-    } finally {
-      if (summaryRefreshRef.current === request) summaryRefreshRef.current = null
-    }
-  }, [userId])
+  const refresh = useCallback(async () => { await refreshHandlerRef.current?.(true) }, [])
 
   const updateSummary = useCallback((updater: (current: UnreadSummary) => UnreadSummary) => {
+    summaryVersionRef.current++
     setSummary((current) => updater(current))
   }, [])
 

@@ -116,7 +116,9 @@ test('单勾仅表示服务端保存未读，双勾表示对方已读', () => {
   assert.match(friendDock, /服务端已保存，对方未读/)
   assert.match(friendDock, /对方已读[\s\S]*✓✓/)
   assert.match(messages, /peerLastReadAt/)
-  assert.match(messages, /message\.createdAt <= peerLastReadAt/)
+  assert.match(messages, /peerLastReadSequence/)
+  assert.match(messages, /directPositionReadAt\(message, peer/)
+  assert.match(friendDock, /message\.sequence[\s\S]*compareDirectSequence\(peerLastReadSequence, message\.sequence\)/)
 })
 
 test('聊天使用实时事件、稳定游标和去重', () => {
@@ -124,9 +126,10 @@ test('聊天使用实时事件、稳定游标和去重', () => {
   assert.match(friendDock, /syncOpenConversation/)
   assert.doesNotMatch(friendDock, /window\.setTimeout\(poll, 3000\)/)
   assert.match(friendDock, /document\.visibilityState === 'hidden'/)
-  assert.match(friendDock, /\?after=/)
-  assert.match(messages, /createdAt: \{ gt: cursor\.createdAt \}/)
-  assert.match(messages, /createdAt: cursor\.createdAt, id: \{ gt: cursor\.id \}/)
+  assert.match(friendDock, /\?order=commit&after=/)
+  assert.match(messages, /sequence: \{ gt: cursor\.sequence \}/)
+  assert.match(messages, /createdAt: cursor\.createdAt, id: \{ \[compare\]: cursor\.id \}/)
+  assert.match(friendDock, /directCursorAdvances\(cursorRef\.current, data\.cursor\)/)
   assert.match(friendDock, /const byId = new Map/)
 })
 
@@ -156,10 +159,11 @@ test('clientMessageId 和数据库唯一约束保证重试幂等', () => {
 test('已读接口仅以 session 参与者更新 lastReadAt', () => {
   assert.match(readRoute, /requireRequestUser\(request\)/)
   assert.match(readRoute, /const guard = await requireRequestUser\(request\)[\s\S]*const user = guard\.user/)
-  assert.match(readRoute, /conversationId_userId: \{ conversationId, userId: user\.id \}/)
-  assert.match(readRoute, /messageId/)
-  assert.match(readRoute, /visibleMessage\.createdAt/)
-  assert.match(readRoute, /lastReadAt: readAt/)
+  const receipts = readFileSync('lib/direct-conversation-read.ts', 'utf8')
+  assert.match(readRoute, /markDirectConversationRead\(user\.id, conversationId, messageId\)/)
+  assert.match(receipts, /conversationId_userId: \{ conversationId, userId \}/)
+  assert.match(receipts, /id: messageId, conversationId, \.\.\.directVisibleAfterClear\(viewer\)/)
+  assert.match(receipts, /data: \{ lastReadAt: readAt, lastReadSequence: latestReadSequence \}/)
   assert.doesNotMatch(readRoute, /receiverId/)
 })
 

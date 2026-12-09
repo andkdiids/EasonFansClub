@@ -25,18 +25,20 @@ test('a direct message notifies both participants on the summary channel', async
 
 test('the messages endpoint exposes a server-issued incremental cursor', () => {
   const route = read('app/api/direct-conversations/[conversationId]/messages/route.ts')
-  assert.match(route, /const cursor = parseCursor\(url\.searchParams\.get\('after'\)\)/)
-  assert.match(route, /createdAt: \{ gt: cursor\.createdAt \}/)
-  assert.match(route, /createdAt: cursor\.createdAt, id: \{ gt: cursor\.id \}/)
-  assert.match(route, /cursor: ordered\.length \? formatCursor\(ordered\[ordered\.length - 1\]\) : url\.searchParams\.get\('after'\)/)
+  assert.match(route, /const sequenceOrder = url\.searchParams\.get\('order'\) === 'commit'/)
+  assert.match(route, /const cursor = parseCursor\(url\.searchParams\.get\('after'\), sequenceOrder\)/)
+  assert.match(route, /sequence: \{ gt: cursor\.sequence \}/)
+  assert.match(route, /createdAt: \{ \[compare\]: cursor\.createdAt \}/)
+  assert.match(route, /createdAt: cursor\.createdAt, id: \{ \[compare\]: cursor\.id \}/)
+  assert.match(route, /cursor: ordered\.length \? formatCursor\(ordered\[ordered\.length - 1\], sequenceOrder\) : url\.searchParams\.get\('after'\)/)
   assert.match(route, /hasMore: cursor \? hasMore : false/)
   // Cursors are produced by the server, never by a client timestamp.
-  assert.match(route, /function formatCursor\(message: \{ createdAt: Date; id: string \}\)/)
+  assert.match(route, /function formatCursor\(message: \{ createdAt: Date; id: string; sequence: bigint \| null \}, sequenceOrder: boolean\)/)
 })
 
 test('conversation list keeps the latest message and unread count the app renders', () => {
   const route = read('app/api/direct-conversations/route.ts')
-  assert.match(route, /DirectMessage: \{ orderBy: \[\{ createdAt: 'desc' \}, \{ id: 'desc' \}\], take: 1/)
+  assert.match(route, /DirectMessage: \{ orderBy: \[\{ sequence: 'desc' \}, \{ createdAt: 'desc' \}, \{ id: 'desc' \}\], take: 1/)
   assert.match(route, /compareFriendConversationOrder/)
   assert.match(route, /unreadCount/)
 })

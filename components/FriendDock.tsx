@@ -24,6 +24,7 @@ import { FriendDockBodyBoundary } from '@/components/FriendDockBodyBoundary'
 import { AddFriendButton } from '@/components/FriendRequestActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import type { FriendDockUser, RelationshipStatus, UndercoverPresence } from '@/lib/friend-types'
+import { deriveFriendDockUnread } from '@/lib/friend-dock-unread'
 import { profileImageUrl } from '@/lib/images'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { mergeUniqueFriendPage, UNGROUPED_FRIEND_GROUP_ID } from '@/lib/friend-grouping'
@@ -77,6 +78,7 @@ type Message = {
   type?: string | null
   clientMessageId: string | null
   readAt: string | null
+  sequence?: string | null
   status?: MessageStatus
   stickerId?: string | null
   stickerUrl?: string | null
@@ -176,11 +178,8 @@ function FriendDockForViewer({
   unreadSummary = emptySummary,
   unreadSummaryAvailable = true,
 }: FriendDockProps) {
-  // Chat unread state is maintained by the conversation system. Keep it on
-  // the friend entry badge, while the notification-center link continues to
-  // use `unreadSummary.total` so private messages are not double-counted as
-  // notifications. When the notification summary is unavailable, use the
-  // conversation list once it has loaded instead of displaying a fabricated 0.
+  // Notification and direct-message counts have separate meanings. Only the
+  // floating launcher combines them; all controls consume the same summary.
   const pathname = usePathname()
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -204,15 +203,15 @@ function FriendDockForViewer({
   const [friendTotal, setFriendTotal] = useState(0)
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [conversationsLoaded, setConversationsLoaded] = useState(false)
+  const [markConversationReadEnabled, setMarkConversationReadEnabled] = useState(false)
+  const [readingConversationId, setReadingConversationId] = useState<string | null>(null)
+  const pendingReadRef = useRef(new Set<string>())
   const conversationUnreadCount = useMemo(
     () => conversations.reduce((total, conversation) => total + Math.max(0, conversation.unreadCount || 0), 0),
     [conversations],
   )
-  const friendDockUnreadCount = unreadSummaryAvailable
-    ? unreadSummary.total + unreadSummary.directMessages
-    : conversationsLoaded
-      ? conversationUnreadCount
-      : null
+  const { notifications: notificationUnreadCount, directMessages: directUnreadCount, combined: friendDockUnreadCount } =
+    deriveFriendDockUnread(unreadSummary, unreadSummaryAvailable, conversationsLoaded ? conversationUnreadCount : null)
   const [loadingConversations, setLoadingConversations] = useState(false)
   const [pinningConversationId, setPinningConversationId] = useState<string | null>(null)
   const [chatListError, setChatListError] = useState('')
@@ -274,6 +273,7 @@ function FriendDockForViewer({
   const growthCache = useRef(buildGrowthDockCache<GrowthOverview>())
   const conversationRowsReady = useRef(false)
   const conversationStamp = useRef(buildDockListStamp())
+  const conversationUnreadEpoch = useRef(0)
   const contactsStamp = useRef({ alphabetical: buildDockListStamp(), groups: buildDockListStamp() })
   const contactRows = useRef<Partial<Record<FriendListViewMode, { rows: FriendDockUser[]; page: number }>>>({})
   const activeListMode = useRef<FriendListViewMode>('alphabetical')
@@ -550,6 +550,7 @@ function FriendDockForViewer({
     const stamp = conversationStamp.current
     if (!canStartDockValidation(stamp, force)) return false
     const requestId = ++conversationRequestRef.current
+    const unreadEpoch = conversationUnreadEpoch.current
     const valid = () => viewerLiveRef.current && requestId === conversationRequestRef.current
     const quiet = silent || conversationRowsReady.current
     let ok = false
@@ -558,7 +559,7 @@ function FriendDockForViewer({
     try {
       const response = await fetch('/api/direct-conversations',{credentials:'same-origin',cache:'no-store'})
       const data=await response.json().catch(()=>({}))
-      if(!valid())return false
+      if(!valid() || unreadEpoch !== conversationUnreadEpoch.current)return false
       if(!response.ok){
         if(response.status===401)window.dispatchEvent(new Event('activity-dock:auth-expired'))
         if(!quiet)setChatListError(data.message||'聊天列表加载失败')
@@ -572,6 +573,7 @@ function FriendDockForViewer({
           })
         : []
       setConversations(incoming)
+      setMarkConversationReadEnabled(data.markConversationReadEnabled === true)
       conversationRowsReady.current = true
       setConversationsLoaded(true)
       setChatListError('')
@@ -1171,6 +1173,7 @@ function FriendDockForViewer({
     const refresh = (event?: Event) => {
       const detail = (event as CustomEvent<{ type?: string }> | undefined)?.detail
       if (detail?.type !== 'friends') {
+        conversationUnreadEpoch.current++
         conversationStamp.current.dirty = true
         if (open && !growthView && !chatFriend && activeTab==='chat') void loadConversations(conversationRowsReady.current)
       }
@@ -1352,7 +1355,7 @@ function FriendDockForViewer({
     return () => window.removeEventListener('keydown', onKeyDown)
   })
 
-  const mergeMessages = useCallback((incoming: Message[], peerLastReadAt?: string | null) => {
+  const mergeMessages = useCallback((incoming: Message[], peerLastReadAt?: string | null, peerLastReadSequence?: string) => {
     let appendedIncoming = false
     setMessages((current) => {
       const byId = new Map(current.map((message) => [message.id, message]))
@@ -1362,11 +1365,14 @@ function FriendDockForViewer({
           || Boolean(item.clientMessageId && message.clientMessageId && item.clientMessageId === message.clientMessageId))
         if (duplicate) byId.delete(duplicate.id)
         if (!duplicate && message.senderId !== currentUserId) appendedIncoming = true
-        byId.set(message.id, { ...message, status: message.readAt ? 'READ' : 'SENT' })
+        const readAt = message.readAt || duplicate?.readAt || null
+        byId.set(message.id, { ...message, readAt, status: readAt ? 'READ' : 'SENT' })
       })
       const peerRead = peerLastReadAt ? new Date(peerLastReadAt).getTime() : 0
       return [...byId.values()]
-        .map((message) => message.senderId === currentUserId && peerRead >= new Date(message.createdAt).getTime()
+        .map((message) => message.senderId === currentUserId && (message.sequence
+          ? Boolean(peerLastReadSequence && compareDirectSequence(peerLastReadSequence, message.sequence) >= 0)
+          : peerRead >= new Date(message.createdAt).getTime())
           ? { ...message, readAt: peerLastReadAt || message.readAt, status: 'READ' as const }
           : message)
         .sort(compareMessages)
@@ -1398,34 +1404,57 @@ function FriendDockForViewer({
     })
   }
 
-  const markConversationRead = useCallback(async (id: string, messageId: string) => {
+  const markConversationRead = useCallback(async (id: string, messageId: string, menu = false) => {
     if (!id || !messageId || document.visibilityState === 'hidden') return
-    const response = await fetch(`/api/direct-conversations/${id}/read`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messageId }),
-      cache: 'no-store',
-    })
-    if (!response.ok) return
-    setFriends((current) => current.map((friend) => friend.conversationId === id ? { ...friend, unreadCount: 0 } : friend))
-    setGroupFriends((current) => Object.fromEntries(
-      Object.entries(current).map(([groupId, items]) => [
-        groupId,
-        items.map((friend) => friend.conversationId === id ? { ...friend, unreadCount: 0 } : friend),
-      ]),
-    ))
-    setConversations((current) => current.map((conversation) => conversation.id === id
-      ? { ...conversation, unreadCount: 0 }
-      : conversation))
-    notifyClients('unread')
-  }, [notifyClients])
+    const key = `${id}:${messageId}`
+    if (pendingReadRef.current.has(key)) return
+    pendingReadRef.current.add(key)
+    if (menu) setReadingConversationId(id)
+    try {
+      const response = await fetch(`/api/direct-conversations/${id}/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId }),
+        cache: 'no-store',
+      })
+      const data = await response.json().catch(() => null)
+      if (!viewerLiveRef.current) return
+      if (!response.ok) {
+        if (response.status === 401) window.dispatchEvent(new Event('activity-dock:auth-expired'))
+        if (menu) setChatListError(data?.message || '暂时无法标为已读，请重试')
+        return
+      }
+      // Never clear a row whose current preview is newer than the marker captured at the click.
+      // The server count is authoritative and can be non-zero if another message arrived in flight.
+      conversationUnreadEpoch.current++
+      conversationStamp.current.dirty = true
+      const remaining = data?.unreadCount
+      if (typeof remaining === 'number' && Number.isSafeInteger(remaining) && remaining >= 0) {
+        const updateFriend = (friend: FriendDockUser) => friend.conversationId === id && friend.lastMessage?.id === messageId
+          ? { ...friend, unreadCount: remaining } : friend
+        setFriends((current) => current.map(updateFriend))
+        setGroupFriends((current) => Object.fromEntries(
+          Object.entries(current).map(([groupId, items]) => [groupId, items.map(updateFriend)]),
+        ))
+        setConversations((current) => current.map((conversation) => conversation.id === id && conversation.latestMessage?.id === messageId
+          ? { ...conversation, unreadCount: remaining } : conversation))
+      }
+      notifyClients('unread')
+      if (menu) void loadConversations(true)
+    } catch {
+      if (menu && viewerLiveRef.current) setChatListError('网络异常，无法标为已读，请重试')
+    } finally {
+      pendingReadRef.current.delete(key)
+      if (menu && viewerLiveRef.current) setReadingConversationId((current) => current === id ? null : current)
+    }
+  }, [loadConversations, notifyClients])
 
   const syncOpenConversation = useCallback(async (id: string, forceRefresh = false) => {
     if (!id || document.visibilityState === 'hidden') return
     const chatSession = chatSessionRef.current
     const controller = new AbortController()
     try {
-      const params = !forceRefresh && cursorRef.current ? `?after=${encodeURIComponent(cursorRef.current)}` : ''
+      const params = !forceRefresh && cursorRef.current ? `?order=commit&after=${encodeURIComponent(cursorRef.current)}` : '?order=commit'
       const response = await fetch(`/api/direct-conversations/${id}/messages${params}`, {
         cache: 'no-store',
         signal: controller.signal,
@@ -1433,8 +1462,8 @@ function FriendDockForViewer({
       if (!response.ok) return
       const data = await response.json()
       if (chatSession !== chatSessionRef.current) return
-      mergeMessages(Array.isArray(data.messages) ? data.messages : [], data.peerLastReadAt)
-      if (data.cursor) cursorRef.current = data.cursor
+      mergeMessages(Array.isArray(data.messages) ? data.messages : [], data.peerLastReadAt, data.peerLastReadSequence)
+      if (data.cursor && directCursorAdvances(cursorRef.current, data.cursor)) cursorRef.current = data.cursor
       if (Array.isArray(data.messages) && data.messages.some((message: Message) => message.senderId !== currentUserId)) {
         const lastVisibleMessage = data.messages[data.messages.length - 1] as Message | undefined
         if (lastVisibleMessage) await markConversationRead(id, lastVisibleMessage.id)
@@ -1590,7 +1619,7 @@ function FriendDockForViewer({
     setChatRelation(null)
     cursorRef.current = ''
     beforeCursorRef.current = ''
-    const messagesResponse = await fetch(`/api/direct-conversations/${nextConversationId}/messages`, { cache: 'no-store' })
+    const messagesResponse = await fetch(`/api/direct-conversations/${nextConversationId}/messages?order=commit`, { cache: 'no-store' })
     const messagesData = await messagesResponse.json().catch(() => ({}))
     if (chatSession !== chatSessionRef.current) return
     if (!messagesResponse.ok) {
@@ -1802,7 +1831,7 @@ function FriendDockForViewer({
     const list = messageListRef.current
     const previousHeight = list?.scrollHeight || 0
     setLoadingOlder(true)
-    const response = await fetch(`/api/direct-conversations/${conversationId}/messages?before=${encodeURIComponent(beforeCursorRef.current)}`, { cache: 'no-store' })
+    const response = await fetch(`/api/direct-conversations/${conversationId}/messages?order=commit&before=${encodeURIComponent(beforeCursorRef.current)}`, { cache: 'no-store' })
     const data = await response.json().catch(() => ({}))
     setLoadingOlder(false)
     if (chatSession !== chatSessionRef.current) return
@@ -1810,7 +1839,7 @@ function FriendDockForViewer({
       setError(data.message || '更早消息加载失败')
       return
     }
-    mergeMessages(Array.isArray(data.messages) ? data.messages : [], data.peerLastReadAt)
+    mergeMessages(Array.isArray(data.messages) ? data.messages : [], data.peerLastReadAt, data.peerLastReadSequence)
     beforeCursorRef.current = data.beforeCursor || beforeCursorRef.current
     setHasOlderMessages(Boolean(data.hasOlder))
     window.requestAnimationFrame(() => {
@@ -1994,12 +2023,12 @@ function FriendDockForViewer({
               <Link
                 className="friend-dock-notifications-link"
                 href="/notifications"
-                aria-label={unreadSummaryAvailable && unreadSummary.total > 0 ? `通知中心，${unreadSummary.total}条未读` : '通知中心'}
+                aria-label={notificationUnreadCount ? `通知中心，${notificationUnreadCount}条未读` : '通知中心'}
               >
                 <span>通知中心</span>
-                {unreadSummaryAvailable && unreadSummary.total > 0 ? (
+                {notificationUnreadCount ? (
                   <b className="friend-dock-notification-badge">
-                    {unreadSummary.total > 99 ? '99+' : unreadSummary.total}
+                    {notificationUnreadCount > 99 ? '99+' : notificationUnreadCount}
                   </b>
                 ) : null}
               </Link>
@@ -2274,7 +2303,8 @@ function FriendDockForViewer({
                   aria-selected={!growthView && activeTab === 'chat'}
                   className={!growthView && activeTab === 'chat' ? 'is-active' : undefined}
                   onClick={() => selectPrimaryTab('chat')}
-                >好友</button>
+                  aria-describedby={directUnreadCount ? 'friend-dock-chat-unread-description' : undefined}
+                ><span className="friend-dock-chat-tab-label">好友{directUnreadCount ? <><span className="friend-dock-chat-tab-dot" data-friend-unread-dot aria-hidden="true" /><span id="friend-dock-chat-unread-description" className="sr-only">有未读私信</span></> : null}</span></button>
                 <button
                   type="button"
                   role="tab"
@@ -2325,6 +2355,13 @@ function FriendDockForViewer({
                         key={conversation.id}
                         conversation={conversation}
                         onOpen={() => void openChat(conversation.otherUser, conversation.id)}
+                        onMarkRead={markConversationReadEnabled && conversation.latestMessage && conversation.unreadCount > 0
+                          ? () => {
+                              const anchor = conversation.latestMessage?.id
+                              if (anchor) void markConversationRead(conversation.id, anchor, true)
+                            }
+                          : undefined}
+                        markingRead={readingConversationId === conversation.id}
                         onDelete={() => {
                           setActiveConversationMenuId(null)
                           setDeleteChatTarget(conversation)
@@ -2563,6 +2600,8 @@ function ConversationRow({
   onOpen,
   onDelete,
   onTogglePin,
+  onMarkRead,
+  markingRead,
   pinning,
   actionsOpen,
   onToggleActions,
@@ -2572,6 +2611,8 @@ function ConversationRow({
   onOpen: () => void
   onDelete: () => void
   onTogglePin: () => void
+  onMarkRead?: () => void
+  markingRead: boolean
   pinning: boolean
   actionsOpen: boolean
   onToggleActions: () => void
@@ -2677,6 +2718,12 @@ function ConversationRow({
             >
               {pinning ? '处理中…' : conversation.pinnedAt ? '取消置顶' : '置顶聊天'}
             </button>
+            {onMarkRead ? (
+              <button type="button" role="menuitem" disabled={markingRead} onClick={() => {
+                onCloseActions()
+                onMarkRead()
+              }}>标为已读</button>
+            ) : null}
             <button
               type="button"
               role="menuitem"
@@ -2815,7 +2862,19 @@ function MessageTicks({ status }: { status: MessageStatus }) {
   return <span title="服务端已保存，对方未读" aria-label="已发送，对方未读">✓</span>
 }
 
+function compareDirectSequence(a: string, b: string) {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)
+}
+
+function directCursorAdvances(current: string, next: string) {
+  if (current.startsWith('s:')) return next.startsWith('s:') && compareDirectSequence(next.slice(2), current.slice(2)) >= 0
+  return next.startsWith('s:') || next >= current
+}
+
 function compareMessages(a: Message, b: Message) {
+  if (a.sequence && b.sequence) return compareDirectSequence(a.sequence, b.sequence)
+  if (a.sequence && !b.id.startsWith('pending:')) return 1
+  if (b.sequence && !a.id.startsWith('pending:')) return -1
   return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id)
 }
 

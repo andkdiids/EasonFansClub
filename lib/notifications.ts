@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { directCountableMessageSql, directUnreadBoundarySql } from '@/lib/direct-conversation-read'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { publicImageUrl } from '@/lib/images'
 import { publicModerationText } from '@/lib/content-moderation'
@@ -594,11 +595,16 @@ async function getDirectMessageUnreadCount(userId: string) {
       WHERE dm.senderId <> ${userId}
         AND dm.isDeleted = false
         AND cp.isDeleted = false
-        AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt)
-        AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
+        AND ${directCountableMessageSql} AND ${directUnreadBoundarySql}
     `
     return Number(rows[0]?.unreadCount || 0)
   } catch (error) {
+    // Only a known pre-migration schema may use the legacy query; transient failures
+    // must not reinterpret sequenced messages using timestamps.
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2010' || String(error.meta?.code) !== '1054') {
+      logNotificationError('unread-summary.direct-messages', { userId }, error)
+      return 0
+    }
     // ConversationParticipant.clearedAt was added after the original private
     // message schema. Keep notification counts usable while an older database
     // is being migrated. Direct messages are secondary to the notification
@@ -614,6 +620,8 @@ async function getDirectMessageUnreadCount(userId: string) {
         WHERE dm.senderId <> ${userId}
           AND dm.isDeleted = false
           AND cp.isDeleted = false
+          AND ${directCountableMessageSql}
+          AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt)
           AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
       `
       return Number(rows[0]?.unreadCount || 0)
@@ -787,6 +795,14 @@ export async function getUnreadSummary(userId: string, canReview = false): Promi
   } finally {
     if (unreadSummaryInFlight.get(inFlightKey) === request) unreadSummaryInFlight.delete(inFlightKey)
   }
+}
+
+/** A mutation invalidation must not re-use a SELECT that began before it.
+ * Wait out the current coalesced read instead of issuing concurrent queries. */
+export async function getUnreadSummaryAfterCurrentLoad(userId: string, canReview = false): Promise<UnreadSummary> {
+  const inFlight = unreadSummaryInFlight.get(`${userId}:${canReview ? 'review' : 'standard'}`)
+  if (inFlight) await inFlight.catch(() => undefined)
+  return getUnreadSummary(userId, canReview)
 }
 
 export async function getUnreadNotificationCount(userId: string, canReview = false) {
@@ -1683,6 +1699,46 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
 /** Backwards-compatible boolean helper used by batch/read-all callers. */
 export async function markUnifiedNotificationRead(userId: string, source: string, id: string) {
   return (await markUnifiedNotificationReadWithState(userId, source, id)).ok
+}
+
+/** Acknowledge only the notifications actually shown on entry, never all unread. */
+export async function markVisibleNotificationsRead(
+  userId: string,
+  items: readonly { id: string; source: 'personal' | 'system' }[],
+  canReview: boolean,
+) {
+  const now = new Date()
+  const ids = (source: 'personal' | 'system') => [...new Set(items.filter(item => item.source === source).map(item => item.id))]
+  const personalIds = ids('personal')
+  const systemIds = ids('system')
+  return prisma.$transaction(async (tx) => {
+    const receipts: { id: string; source: 'personal' | 'system'; readAt: Date }[] = []
+    if (personalIds.length) {
+      const where = getNotificationVisibilityFilter(userId, { ...getNotificationCategoryFilter('all', canReview), id: { in: personalIds } })
+      await tx.notification.updateMany({ where: { ...where, readAt: null }, data: { isRead: true, readAt: now } })
+      const rows = await tx.notification.findMany({ where: { ...where, readAt: { not: null } }, select: { id: true, readAt: true } })
+      for (const row of rows) if (row.readAt) receipts.push({ id: row.id, source: 'personal', readAt: row.readAt })
+    }
+    if (systemIds.length) {
+      const eligible = await tx.systemNotification.findMany({
+        where: { ...getSystemNotificationWhere(now, 'all', userId), id: { in: systemIds } },
+        select: { id: true },
+      })
+      if (eligible.length) {
+        const allowedIds = eligible.map(row => row.id)
+        await tx.systemNotificationRead.createMany({
+          data: allowedIds.map(notificationId => ({ userId, notificationId, readAt: now })),
+          skipDuplicates: true,
+        })
+        const rows = await tx.systemNotificationRead.findMany({
+          where: { userId, notificationId: { in: allowedIds } },
+          select: { notificationId: true, readAt: true },
+        })
+        for (const row of rows) receipts.push({ id: row.notificationId, source: 'system', readAt: row.readAt })
+      }
+    }
+    return receipts
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
 /** Mark only notifications whose link points at the resource just opened. */
