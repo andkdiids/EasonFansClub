@@ -35,6 +35,7 @@ if(url && (url!==exact || process.env.DATABASE_URL!==exact)) {
 const persisted=url ? load('lib/prisma.ts', {'@prisma/client':loadFixtureDependency('@prisma/client')}).prisma : null;
 const db={livePhotoAsset:{
   findUnique:input=>persisted.livePhotoAsset.findUnique(input),
+  findMany:input=>persisted.livePhotoAsset.findMany(input),
   updateMany:async input=>{if(beforeCAS)await beforeCAS(input);return persisted.livePhotoAsset.updateMany(input)},
 }};
 const storage={
