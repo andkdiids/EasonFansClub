@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import sharp from 'sharp'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -106,6 +107,23 @@ test('Christmas reconstruction: real Shun art and live action share the original
        assert.notEqual(await nav.locator('.mobile-center-icon').evaluate(el=>getComputedStyle(el).borderTopColor),'rgb(255, 255, 255)')
        const navB=await nav.boundingBox(), snowB=await nav.locator('[data-decoration-asset="christmas-v4-bottom-snow"]').boundingBox()
        assert.ok(navB&&snowB&&snowB.y>navB.y+36&&snowB.y+snowB.height<=height+.5)
+       const navTop=Math.round(navB.y)
+       await nav.evaluate((el,top)=>{
+         const plate=document.createElement('div')
+         plate.id='dock-outline-test-backdrop'
+         Object.assign(plate.style,{position:'fixed',inset:'auto 0 0',top:(top-22)+'px',zIndex:String(Number(getComputedStyle(el).zIndex)-1),background:'#f4f7f8',pointerEvents:'none'})
+         document.querySelector('.app-shell')!.append(plate)
+       },navTop)
+       const clip=await page.screenshot({clip:{x:0,y:navTop-20,width,height:height-navTop+20}})
+       if(output&&[320,390].includes(width))await sharp(clip).toFile(join(output,'dock-actual-silhouette-'+width+'.png'))
+       const pixels=await sharp(clip).removeAlpha().raw().toBuffer({resolveWithObject:true})
+       const rgb=(x:number,y:number)=>Array.from(pixels.data.subarray((y*pixels.info.width+x)*3,(y*pixels.info.width+x)*3+3))
+       for(const x of [20,Math.round(width*.27),width-21]){
+         assert.deepEqual(rgb(x,21),[244,247,248],'the page must remain visible above the artwork curve, including both corners')
+       }
+       for(const x of [12,Math.round(width*.40)-13,width-13])assert.ok(rgb(x,49)[1]<105,'the forest-green dock artwork must still provide an opaque fill')
+       await page.locator('#dock-outline-test-backdrop').evaluate(el=>el.remove())
+       assert.equal(await nav.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)')
      }
      if(output){
        for(const img of await page.locator('.app-topbar img[src*="/v4/"],[data-mobile-main-nav] img[src*="/v4/"]').all()){
