@@ -58,3 +58,88 @@ test('fresh Studio authority and revocation on isolated primary MySQL', { skip: 
     await prisma.$disconnect()
   }
 })
+
+test('older private thumbnail cannot attach after a separate DB client replaces pixels; withdrawal and grant revocation win mid-read', { skip: process.env.STUDIO_THUMBNAIL_MYSQL_QA !== '1', timeout: 15000 }, async () => {
+  const url = new URL(process.env.DATABASE_URL || '')
+  assert.equal(url.protocol, 'mysql:')
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.equal(url.port, '3306')
+  assert.equal(url.pathname, '/ecfc_studio_thumbnail_qa')
+  assert.equal(process.env.STUDIO_PRIVATE_THUMBNAIL_WRITES, undefined)
+  const [{ PrismaClient }, { prisma }, { persistPrivateProjectThumbnail, readPrivateThumbnailAuthority }, { readGuardedStudioThumbnail }, { readStudioThumbnailSource, renderStudioThumbnail }] = await Promise.all([
+    import('@prisma/client'), import('../lib/prisma'), import('../lib/studio/private-thumbnail-store'),
+    import('../lib/studio/thumbnail-service'), import('../lib/studio/thumbnail-core'),
+  ])
+  const separate = new PrismaClient({ datasources: { db: { url: url.href } } })
+  const ids: string[] = []
+  const add = async () => {
+    const id = 'qa-' + randomUUID()
+    ids.push(id)
+    return separate.user.create({ data: { id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolation', Profile: { create: { displayName: id } } } })
+  }
+  const pending = () => { let done!: () => void; const promise = new Promise<void>(resolve => { done = resolve }); return { promise, done } }
+  try {
+    const [owner, viewer] = await Promise.all([add(), add()])
+    await separate.adminPermission.create({ data: { userId: viewer.id, permissionKey: 'studio_manage' } })
+    const old = { version: 1, tool: 'beads', pattern: { width: 2, height: 1, palette: [{ hex: '#def' }], cells: [0, -1] } }
+    const next = { ...old, pattern: { ...old.pattern, cells: [-1, 0] } }
+    const expected = await separate.studioProject.create({ data: { title: 'Synthetic QA', toolSlug: 'beads', userId: owner.id, data: old } })
+    const aEntered = pending()
+    const unblockA = pending()
+    const syntheticBytes = new Map<string, Buffer>()
+    const allowedStore = {
+      checkScopedHead: async (key: string) => syntheticBytes.has(key),
+      putPrivateBytes: async (key: string, bytes: Buffer) => { syntheticBytes.set(key, bytes) },
+    }
+    const workA = persistPrivateProjectThumbnail({ ...expected, userActive: true }, {
+      ...allowedStore,
+      putPrivateBytes: async (key, bytes) => {
+        aEntered.done()
+        await unblockA.promise
+        await allowedStore.putPrivateBytes(key, bytes)
+      },
+    })
+    let newest
+    try {
+      await Promise.race([aEntered.promise, workA.then(() => { throw new Error('old thumbnail never reached isolated storage') })])
+      newest = await separate.studioProject.update({ where: { id: expected.id }, data: { data: next, updatedAt: expected.updatedAt } })
+      assert.equal(newest.updatedAt.getTime(), expected.updatedAt.getTime())
+    } finally {
+      unblockA.done()
+      await workA
+    }
+    assert.deepEqual(await workA, { saved: false, reason: 'source-changed' })
+    assert.ok(newest)
+    assert.equal((await persistPrivateProjectThumbnail({ ...newest, userActive: true }, allowedStore)).saved, true)
+    const pixels = readStudioThumbnailSource(next)
+    assert.ok(pixels.ok)
+    const { digest } = await renderStudioThumbnail(pixels)
+    const current = await separate.studioProject.findUniqueOrThrow({ where: { id: expected.id } })
+    assert.equal(current.thumbnailUrl, 'studio-thumb:v1:' + digest)
+    assert.equal(current.updatedAt.getTime(), expected.updatedAt.getTime())
+    assert.deepEqual(current.data, next)
+    assert.equal((await persistPrivateProjectThumbnail({ ...current, userActive: true }, allowedStore)).reason, 'unchanged')
+
+    const serveAsViewer = (readPrivateBytes: (key: string) => Promise<Buffer>) => readGuardedStudioThumbnail(
+      { projectId: current.id, viewerId: viewer.id, digest },
+      { readAuthority: readPrivateThumbnailAuthority, readPrivateBytes },
+    )
+    const get = async (key: string) => syntheticBytes.get(key) ?? Buffer.alloc(0)
+    assert.equal((await serveAsViewer(get)).status, 200)
+    const revokeAndRead = await serveAsViewer(async key => {
+      await separate.adminPermission.updateMany({ where: { userId: viewer.id }, data: { enabled: false } })
+      return get(key)
+    })
+    assert.equal(revokeAndRead.status, 404)
+    await separate.studioProject.update({ where: { id: current.id }, data: { visibility: 'PUBLIC', reviewStatus: 'APPROVED' } })
+    assert.equal((await serveAsViewer(get)).status, 200)
+    const withdrawAndRead = await serveAsViewer(async key => {
+      await separate.studioProject.update({ where: { id: current.id }, data: { visibility: 'PRIVATE' } })
+      return get(key)
+    })
+    assert.equal(withdrawAndRead.status, 404)
+  } finally {
+    await separate.user.deleteMany({ where: { id: { in: ids } } })
+    await Promise.all([prisma.$disconnect(), separate.$disconnect()])
+  }
+})

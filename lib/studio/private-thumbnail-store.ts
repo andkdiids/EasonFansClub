@@ -39,10 +39,19 @@ export async function readPrivateThumbnailAuthority(projectId: string, viewerId:
   return { row: { ...row, userActive: Boolean(userActive) }, canModerate: Boolean(canModerate) }
 }
 
-export async function persistPrivateProjectThumbnail(snapshot: ThumbnailSnapshot) {
+type PrivateThumbnailObjects = {
+  putPrivateBytes: (key: string, bytes: Buffer) => Promise<void>
+  checkScopedHead: (key: string) => Promise<boolean>
+}
+
+const privateCosObjects: PrivateThumbnailObjects = {
+  putPrivateBytes: async (key, bytes) => { await uploadPrivateSiteImage({ key, body: bytes, contentType: 'image/webp', timeoutMs: 3000 }) },
+  checkScopedHead: (key) => headCosObject(key, 3000),
+}
+
+export async function persistPrivateProjectThumbnail(snapshot: ThumbnailSnapshot, objects: PrivateThumbnailObjects = privateCosObjects) {
   return writePrivateStudioThumbnail(snapshot, {
-    putPrivateBytes: async (key, bytes) => { await uploadPrivateSiteImage({ key, body: bytes, contentType: 'image/webp', timeoutMs: 3000 }) },
-    checkScopedHead: (key) => headCosObject(key, 3000),
+    ...objects,
     currentSourceCas: async (expected, expectedSource, marker) => prisma.$transaction(async (tx) => {
       // Lock only the DB CAS; never hold a DB lock during COS operations.
       await tx.$queryRaw`SELECT \`id\` FROM \`StudioProject\` WHERE \`id\` = ${expected.id} FOR UPDATE`
