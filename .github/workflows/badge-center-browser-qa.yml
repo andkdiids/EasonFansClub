@@ -36,9 +36,10 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - name: Run the three badge browser suites
+      - name: Run badge center and equipment browser suites
         env:
           BADGE_CENTER_QA: "1"
           BADGE_REVIEW_QA: "1"
           BADGE_TASK_QA: "1"
-        run: node --import tsx --test --test-concurrency=1 tests/badge-center-navigation-browser.test.ts tests/badge-year-review-browser.test.ts tests/badge-task-center-browser.test.ts
+          BADGE_EQUIP_QA: "1"
+        run: node --import tsx --test --test-concurrency=1 tests/badge-center-navigation-browser.test.ts tests/badge-year-review-browser.test.ts tests/badge-task-center-browser.test.ts tests/badge-equip-scroll-browser.test.ts
