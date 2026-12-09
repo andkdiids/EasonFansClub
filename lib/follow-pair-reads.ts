@@ -36,5 +36,5 @@ export function followNoticeQuery(actor: string, target: string, since: Date, ti
 
 export async function evaluateFollowPairRead(tx: Prisma.TransactionClient, query: Prisma.Sql) {
   const [row] = await tx.$queryRaw<Array<{ allowed: number | bigint | boolean }>>(query)
-  return row?.allowed === 1 || row?.allowed === 1n || row?.allowed === true
+  return row?.allowed === 1 || row?.allowed === BigInt(1) || row?.allowed === true
 }

@@ -119,21 +119,23 @@ test('compare one-way hot recipient vs dispersed recipients on disposable MySQL 
         ['relation_guard', pairEligibilityQuery(a, b)],
         ['notice_guard', followNoticeQuery(a, b, since, followNoticeTitles)],
       ] as const) {
-        const [row] = await prisma.$queryRaw<Array<{ EXPLAIN: string }>>(Prisma.sql`EXPLAIN FORMAT=JSON ${query}`)
-        const plan = JSON.parse(row.EXPLAIN) as unknown
-        const operations: Array<{ table: unknown; access: unknown; key: unknown; possibleKeyCount: number }> = []
-        const visit = (value: unknown) => {
-          if (!value || typeof value !== 'object') return
-          const node = value as Record<string, unknown>
-          if ('table_name' in node && 'access_type' in node) {
-            operations.push({ table: node.table_name, access: node.access_type, key: node.key ?? null, possibleKeyCount: Array.isArray(node.possible_keys) ? node.possible_keys.length : 0 })
-          }
-          for (const nested of Object.values(node)) visit(nested)
-        }
-        visit(plan)
-        assert.ok(operations.length > 0, 'Explain contains real table access information')
+        // MySQL exposes a stable tabular schema here; its JSON EXPLAIN column
+        // name/decoding is not consistent across Prisma engine versions.
+        const rows = await prisma.$queryRaw<Array<{
+          table: string | null; type: string | null; key: string | null; possible_keys: string | null
+        }>>(Prisma.sql`EXPLAIN ${query}`)
+        const operations = rows
+          .filter(row => typeof row.table === 'string' && typeof row.type === 'string')
+          .map(row => ({
+            table: row.table,
+            access: row.type,
+            key: row.key,
+            possibleKeyCount: typeof row.possible_keys === 'string' ? row.possible_keys.split(',').length : 0,
+          }))
+        assert.ok(operations.length > 0, 'Explain contains actual indexed-table access rows')
         for (const operation of operations) {
           assert.ok(operation.key || operation.possibleKeyCount > 0, 'Critical predicate has an indexed access path in isolated MySQL')
+          assert.notEqual(operation.access, 'ALL', 'Critical candidate predicate does not full-table scan in this fixture')
         }
         t.diagnostic(JSON.stringify({ label: 'isolated candidate execution plan (table aliases and keys only)', phase, operations }))
       }
