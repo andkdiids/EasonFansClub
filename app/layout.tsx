@@ -22,6 +22,7 @@ import { buildPageMetadata, SITE_DESCRIPTION, SITE_TITLE } from '@/lib/share-met
 import { WECHAT_SHARE_IMAGE_PATH } from '@/lib/wechat-share-image'
 import './globals.css'
 import './site-decoration.css'
+import './christmas-v4.css'
 import { DecorationProvider } from '@/components/decorations/DecorationProvider'
 import { DecorationSnow } from '@/components/decorations/DecorationSnow'
 import { readSiteDecorationControls, readSitewideDecoration } from '@/lib/site-decoration-server'

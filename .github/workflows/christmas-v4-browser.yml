@@ -1,0 +1,36 @@
+name: Christmas V4 visual browser
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/christmas-v4-browser.yml'
+      - 'app/christmas-v4.css'
+      - 'app/shun-master/**'
+      - 'components/ShunMasterArt.tsx'
+      - 'components/decorations/**'
+      - 'lib/site-decoration-christmas.ts'
+      - 'public/decorations/christmas/v4/**'
+      - 'tests/christmas-v4-reconstruction-browser.test.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reconstruction:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      CHRISTMAS_V4_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test tests/christmas-v4-reconstruction-browser.test.ts

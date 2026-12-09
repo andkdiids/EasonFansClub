@@ -14,6 +14,7 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
   const pref=state?.snapshot.preference
   const effect=state?.snapshot.activePack?.slots.effect?.[0]
   const density=pref?.density
+  const vintage=state?.snapshot.activePack?.id==='merry-christmas'
   const effectRange=effect && {
     desktop:effect.devices.includes('DESKTOP'),mobile:effect.devices.includes('MOBILE'),
     day:effect.schemes.includes('DAY'),midnight:effect.schemes.includes('MIDNIGHT'),
@@ -72,9 +73,17 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
           if(flake.x>1.03)flake.x=-.02
           if(flake.x<-.03)flake.x=1.02
           const clear = !preview&&!phone.matches
-          context.fillStyle=dark?'#f3fbff':clear?'#a5c9dd':'#c6dbe4'
+          const px=flake.x*width,py=flake.y*height
+          context.fillStyle=vintage?(dark?'#fff3db':clear?'#b9b09f':'#e1d2aa'):dark?'#f3fbff':clear?'#a5c9dd':'#c6dbe4'
           context.globalAlpha=(dark?.21:clear?.33:.28)+flake.depth*(clear?.45:.40)
-          context.beginPath();context.arc(flake.x*width,flake.y*height,.6+flake.depth*(clear?2.55:2.1),0,Math.PI*2);context.fill()
+          if(vintage)context.globalAlpha*=.68
+          const radius=.6+flake.depth*(vintage?1.55:clear?2.55:2.1)
+          context.beginPath();context.arc(px,py,radius,0,Math.PI*2);context.fill()
+          if(vintage&&flake.depth>.92){
+            context.strokeStyle=context.fillStyle;context.lineWidth=.55;context.beginPath()
+            context.moveTo(px-radius*1.65,py);context.lineTo(px+radius*1.65,py)
+            context.moveTo(px,py-radius*1.65);context.lineTo(px,py+radius*1.65);context.stroke()
+          }
         }
         if(performance.now()-drawStart>7 && ++drawLoad>=6 && flakes.length>8){flakes.length=Math.max(8,flakes.length-4);drawLoad=0}
         context.globalAlpha=1
@@ -113,7 +122,7 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
       document.removeEventListener('visibilitychange',reconcile)
       target.width=1;target.height=1;flakes.length=0
     }
-  },[density,enabled,preview,previewDevice,previewScheme])
+  },[density,enabled,preview,previewDevice,previewScheme,vintage])
   useEffect(()=>{motion.current?.()},[effect])
   if(!enabled) return null
   return <canvas ref={canvas} data-decoration-snow={preview?'preview':'live'} aria-hidden="true" style={{opacity:effect?.opacity ?? 1}} />
