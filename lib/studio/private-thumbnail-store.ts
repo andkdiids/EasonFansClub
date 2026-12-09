@@ -1,6 +1,8 @@
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { uploadPrivateSiteImage } from '@/lib/site-media-storage'
 import { headCosObject } from '@/lib/tencent-cos'
+import { createStudioReadWave } from './thumbnail-read-wave'
 import { readStudioThumbnailSource, sourceDigest } from './thumbnail-core'
 import { writePrivateStudioThumbnail, type ThumbnailSnapshot } from './thumbnail-service'
 
@@ -9,14 +11,32 @@ const select = {
   User: { select: { status: true, isDeleted: true } },
 } as const
 
-function normalize<R extends { User: { status: string; isDeleted: boolean } }>(input: R) {
-  const { User, ...row } = input
-  return { ...row, userActive: User.status === 'ACTIVE' && !User.isDeleted }
-}
+// Each wave uses one primary SELECT; owner, viewer, permission and current marker
+// come from the same snapshot (do not merge authorization results across SQL calls).
+type AuthorityRow = Omit<ThumbnailSnapshot, 'data' | 'userActive'> & { viewerId: string; userActive: bigint | number; canModerate: bigint | number }
+const readAuthorityWave = createStudioReadWave(async (pairs) => {
+  const inputs = pairs.map((pair) => {
+    const [id, viewerId] = pair.split('/')
+    return Prisma.sql`SELECT ${id} AS projectId, ${viewerId} AS viewerId`
+  })
+  return prisma.$queryRaw<AuthorityRow[]>(Prisma.sql`
+    SELECT p.id, p.userId, p.toolSlug, p.thumbnailUrl, p.updatedAt, p.visibility, p.reviewStatus,
+           v.id AS viewerId, (o.status = 'ACTIVE' AND o.isDeleted = false) AS userActive,
+           (v.role = 'SUPER_ADMIN' OR g.userId IS NOT NULL) AS canModerate
+    FROM (${Prisma.join(inputs, ' UNION ALL ')}) AS wanted
+    JOIN StudioProject p ON p.id = wanted.projectId AND p.toolSlug = 'beads'
+    JOIN User o ON o.id = p.userId
+    JOIN User v ON v.id = wanted.viewerId AND v.status = 'ACTIVE' AND v.isDeleted = false AND v.uid > 0
+    JOIN Profile pr ON pr.userId = v.id
+    LEFT JOIN AdminPermission g ON g.userId = v.id AND g.permissionKey = 'studio_manage' AND g.enabled = true
+  `)
+}, (row) => row.id + '/' + row.viewerId)
 
-export async function readPrivateThumbnailRow(id: string) {
-  const row = await prisma.studioProject.findUnique({ where: { id }, select })
-  return row ? normalize(row) : null
+export async function readPrivateThumbnailAuthority(projectId: string, viewerId: string) {
+  const found = await readAuthorityWave(projectId + '/' + viewerId)
+  if (!found) return null
+  const { canModerate, userActive, ...row } = found
+  return { row: { ...row, userActive: Boolean(userActive) }, canModerate: Boolean(canModerate) }
 }
 
 export async function persistPrivateProjectThumbnail(snapshot: ThumbnailSnapshot) {

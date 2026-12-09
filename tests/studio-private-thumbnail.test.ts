@@ -46,26 +46,26 @@ test('protected owner/moderation; other members cannot cause private, pending, r
   for (const state of [{ visibility: 'PRIVATE' }, { reviewStatus: 'PENDING' }, { reviewStatus: 'REJECTED' }, { visibility: 'UNLISTED' }, { userActive: false }] satisfies Array<Partial<ThumbnailRow>>) {
     const f = await fixture(state)
     let reads = 0
-    const deps = { readRow: async () => f.row, canModerate: async () => false, readPrivateBytes: async () => { reads++; return f.preview.bytes } }
+    const deps = { readAuthority: async () => ({ row: f.row, canModerate: false }), readPrivateBytes: async () => { reads++; return f.preview.bytes } }
     assert.deepEqual(await readGuardedStudioThumbnail(f.select, deps), { status: 404 })
     assert.equal(reads, 0)
     assert.equal((await readGuardedStudioThumbnail({ ...f.select, viewerId: f.row.userId }, deps)).status, f.row.userActive ? 200 : 404)
-    assert.equal((await readGuardedStudioThumbnail(f.select, { ...deps, canModerate: async () => true })).status, 200)
+    assert.equal((await readGuardedStudioThumbnail(f.select, { ...deps, readAuthority: async () => ({ row: f.row, canModerate: true }) })).status, 200)
   }
 })
 
 test('public success, revoked during read, stale/changed version, corrupted content and failed provider', async () => {
   const f = await fixture()
-  const deps = { readRow: async () => f.row, canModerate: async () => false, readPrivateBytes: async () => f.preview.bytes }
+  const deps = { readAuthority: async () => ({ row: f.row, canModerate: false }), readPrivateBytes: async () => f.preview.bytes }
   assert.equal((await readGuardedStudioThumbnail(f.select, deps)).status, 200)
   let ticket = 0
   const revocation = await readGuardedStudioThumbnail(f.select, {
-    ...deps, readRow: async () => ++ticket === 1 ? f.row : { ...f.row, visibility: 'PRIVATE' },
+    ...deps, readAuthority: async () => ({ row: ++ticket === 1 ? f.row : { ...f.row, visibility: 'PRIVATE' }, canModerate: false }),
   })
   assert.deepEqual(revocation, { status: 404 })
   ticket = 0
   assert.deepEqual(await readGuardedStudioThumbnail(f.select, {
-    ...deps, readRow: async () => ++ticket === 1 ? f.row : { ...f.row, thumbnailUrl: thumbnailMarker('b'.repeat(64)) },
+    ...deps, readAuthority: async () => ({ row: ++ticket === 1 ? f.row : { ...f.row, thumbnailUrl: thumbnailMarker('b'.repeat(64)) }, canModerate: false }),
   }), { status: 404 })
   assert.deepEqual(await readGuardedStudioThumbnail({ ...f.select, digest: 'c'.repeat(64) }, deps), { status: 404 })
   assert.deepEqual(await readGuardedStudioThumbnail(f.select, { ...deps, readPrivateBytes: async () => Buffer.from('wrong') }), { status: 503 })

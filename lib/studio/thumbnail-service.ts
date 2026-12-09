@@ -12,8 +12,7 @@ export type ThumbnailRow = {
 export type ThumbnailSnapshot = ThumbnailRow & { data: unknown }
 
 type MediaRead = {
-  readRow: (id: string) => Promise<ThumbnailRow | null>;
-  canModerate: () => Promise<boolean>;
+  readAuthority: (projectId: string, viewerId: string) => Promise<{ row: ThumbnailRow; canModerate: boolean } | null>;
   readPrivateBytes: (key: string) => Promise<Buffer>;
 }
 type MediaWrite = {
@@ -33,19 +32,21 @@ export async function readGuardedStudioThumbnail(
   ctx: { viewerId: string; projectId: string; digest: string | null },
   deps: MediaRead,
 ): Promise<{ status: 200; bytes: Buffer } | { status: 404 | 503 }> {
-  if (!isStudioThumbnailId(ctx.projectId) || !isStudioThumbnailDigest(ctx.digest)) return { status: 404 }
+  if (!isStudioThumbnailId(ctx.viewerId) || !isStudioThumbnailId(ctx.projectId) || !isStudioThumbnailDigest(ctx.digest)) return { status: 404 }
   try {
-    const first = await deps.readRow(ctx.projectId)
-    if (!rowFor(first, ctx.projectId, ctx.digest)) return { status: 404 }
-    const allowed = async (row: ThumbnailRow) => (row.userActive && row.userId === ctx.viewerId) || publicEligible(row) || await deps.canModerate()
-    if (!await allowed(first)) return { status: 404 }
+    const firstGrant = await deps.readAuthority(ctx.projectId, ctx.viewerId)
+    const first = firstGrant?.row ?? null
+    if (!firstGrant || !rowFor(first, ctx.projectId, ctx.digest)) return { status: 404 }
+    const allowed = (row: ThumbnailRow, candidate: { canModerate: boolean } | null) => Boolean(candidate && ((row.userActive && row.userId === ctx.viewerId) || publicEligible(row) || candidate.canModerate))
+    if (!allowed(first, firstGrant)) return { status: 404 }
     const key = thumbnailObjectKey(first.userId, first.id, ctx.digest)
     if (!key) return { status: 404 }
     const bytes = await deps.readPrivateBytes(key)
     if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MAX_THUMBNAIL_BYTES || sha256(bytes) !== ctx.digest) return { status: 503 }
     // No long-lived grant: a revocation or new cover while COS was streaming loses.
-    const last = await deps.readRow(ctx.projectId)
-    if (!rowFor(last, ctx.projectId, ctx.digest) || last.userId !== first.userId || !await allowed(last)) return { status: 404 }
+    const currentGrant = await deps.readAuthority(ctx.projectId, ctx.viewerId)
+    const last = currentGrant?.row ?? null
+    if (!rowFor(last, ctx.projectId, ctx.digest) || last.userId !== first.userId || !allowed(last, currentGrant)) return { status: 404 }
     return { status: 200, bytes }
   } catch {
     return { status: 503 }

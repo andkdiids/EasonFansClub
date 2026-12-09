@@ -17,7 +17,7 @@ test('Studio thumbnail Next route denies invalid sessions, disables public cache
   loader._load = function (request: string, parent?: unknown, main?: boolean) {
     if (request === '@/lib/admin-permissions') return { hasAdminPermission: async () => false }
     if (request === '@/lib/security') return { requireRequestUser: async () => viewer ? { user: { id: viewer } } : { user: null, response: new Response(null, { status: 401 }) } }
-    if (request === '@/lib/studio/private-thumbnail-store') return { readPrivateThumbnailRow: async () => row }
+    if (request === '@/lib/studio/private-thumbnail-store') return { readPrivateThumbnailAuthority: async () => ({ row, canModerate: false }) }
     if (request === '@/lib/studio/thumbnail-service') return service
     if (request === '@/lib/tencent-cos') return { getCosObject: async () => { accesses++; return bytes } }
     return previousLoad.call(this, request, parent, main)
