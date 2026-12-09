@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { builtinDecorationAssets } from '../lib/site-decoration'
 
 const database = process.env.DECORATION_TEST_DATABASE_URL
 const isolated = database ? new URL(database) : null
@@ -49,19 +50,29 @@ async function verifyRealNextPublicDecoration(packId: string) {
     const head = await fetch(origin+'/api/site-decoration',{method:'HEAD',credentials:'omit'})
     assert.equal(head.status,200)
     assert.equal(await head.text(),'')
-    const art=await fetch(origin + snapshot.assets.find((asset:{id:string})=>asset.id==='christmas-v6-cap').url,{credentials:'omit'})
-    assert.equal(art.status,200)
-    assert.match(art.headers.get('content-type')??'',/image\/svg\+xml/)
-    assert.match(await art.text(),/<svg\b/)
-    for(const id of ['christmas-v10-garland-mobile','christmas-v6-cap','christmas-v10-garland-desktop','christmas-v10-walnut','christmas-v9-snow','christmas-v9-panel-top','christmas-v11-trim-left','christmas-v11-trim-right','christmas-v12-left-lights','christmas-v14-dock-snow-shelf','christmas-v15-dock-pine-left','christmas-v15-dock-pine-right']){
-      const tile=await fetch(origin+snapshot.assets.find((asset:{id:string})=>asset.id===id).url,{credentials:'omit'})
-      assert.equal(tile.status,200)
-      assert.match(tile.headers.get('content-type')??'',/image\/svg\+xml/)
+    const manifestAssets = new Map<string,string>(snapshot.assets.map((asset:{id:string;url:string})=>[asset.id,asset.url]))
+    const verifySvg=async (url:string)=>{
+      const art=await fetch(origin+url,{credentials:'omit',redirect:'manual'})
+      assert.equal(art.status,200,url)
+      assert.match(art.headers.get('content-type')??'',/image\/svg\+xml/,url)
+      assert.match(await art.text(),/<svg\b/,url)
     }
-    for (const part of ['garland-mobile-glints','nav-center','panel-top-glints']) {
-      const companion=await fetch(origin+'/decorations/christmas/ecfc-christmas-v9-'+part+'.svg',{credentials:'omit'})
-      assert.equal(companion.status,200)
-      assert.match(companion.headers.get('content-type')??'',/image\/svg\+xml/)
+    // The public API sends only placements/cover assets in the currently rendered pack.
+    for(const id of ['christmas-v10-garland-mobile','christmas-v6-cap','christmas-v10-garland-desktop','christmas-v10-walnut','christmas-v9-snow','christmas-v9-panel-top'] as const){
+      const url=manifestAssets.get(id)
+      assert.ok(url,'Active Christmas placement missing from public manifest: '+id)
+      assert.equal(url,builtinDecorationAssets[id],id)
+      await verifySvg(url)
+    }
+    // The shell and Activity trim derive these companions after resolving the placement
+    // marker. The exact registered paths must be public, not added to the manifest.
+    for(const id of [
+      'christmas-v10-garland-desktop-glints','christmas-v10-garland-mobile-glints',
+      'christmas-v9-nav-home','christmas-v9-nav-plaza','christmas-v9-nav-center','christmas-v9-nav-music','christmas-v9-nav-me',
+      'christmas-v12-left-lights','christmas-v14-dock-snow-shelf','christmas-v15-dock-pine-left','christmas-v15-dock-pine-right',
+    ] as const){
+      assert.equal(manifestAssets.has(id),false,'Derived companion does not belong to the active manifest: '+id)
+      await verifySvg(builtinDecorationAssets[id])
     }
     for (const path of ['/api/profile/decoration','/api/admin/decoration','/api/site-decoration/not-public']) {
       const denied=await fetch(origin+path,{credentials:'omit',redirect:'manual'})
