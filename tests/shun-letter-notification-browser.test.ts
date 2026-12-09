@@ -123,9 +123,9 @@ test('notification center opens the anonymous letter and jumps straight into the
     assert.equal(await letterDialog.getByText(actor.nickname, { exact: true }).count(), 0, '不得泄露发送者')
     if (output) { await mkdir(output, { recursive: true }); await page.screenshot({ path: join(output, 'letter-desktop.png') }) }
 
-    // ---- 立即调查 jumps straight into the capture picker -------------------
+    // ---- 抓捕 jumps straight into the capture picker -------------------
     const goldenBefore = round.goldenUntil.toISOString()
-    await letterDialog.getByRole('button', { name: '立即调查' }).click()
+    await letterDialog.getByRole('button', { name: '抓捕', exact: true }).click()
     await page.getByRole('region', { name: '抓捕追回' }).waitFor()
     await page.getByRole('group', { name: '选择一位 EF' }).waitFor()
     assert.equal(await page.getByRole('radio').count(), 2, '黄金期内必须保留二选一')
@@ -195,9 +195,9 @@ test('notification center opens the anonymous letter and jumps straight into the
       const paper = document.querySelector<HTMLElement>('[class*="paper"]')
       return !!paper && Number(getComputedStyle(paper).opacity) === 1
     })
-    const cta = phoneLetter.getByRole('button', { name: '立即调查' })
+    const cta = phoneLetter.getByRole('button', { name: '抓捕', exact: true })
     const box = await cta.boundingBox()
-    assert.ok(box && box.y + box.height <= 844, '小屏不得遮挡「立即调查」按钮')
+    assert.ok(box && box.y + box.height <= 844, '小屏不得遮挡「抓捕」按钮')
     if (output) await phone.screenshot({ path: join(output, 'letter-mobile.png') })
     await mobile.close()
   } finally {

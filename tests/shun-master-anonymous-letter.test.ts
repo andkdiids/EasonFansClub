@@ -278,14 +278,14 @@ test('前往调查 reuses the existing capture preparation call', () => {
   const start = client.indexOf('async function investigate')
   const body = client.slice(start, client.indexOf('function confirmCapture'))
   assert.match(body, /await openCapture\(letter\.roundId\)/, '必须用该记录 id 调现有抓捕准备接口')
-  assert.match(body, /if \(!letter \|\| letterBusy\) return/, '快速重复点击只能执行一次')
+  assert.match(body, /await perform\('start', async \(\) =>/, '信纸与记录共用同步请求锁')
   assert.doesNotMatch(body, /\/guess/, '前往调查绝不能提交抓捕答案')
   assert.doesNotMatch(body, /setCapture\(\{/, '抓捕界面必须由 openCapture 统一打开')
 })
 
 test('the letter footer exposes the primary action and a secondary close', () => {
-  assert.match(overlay, /'立即调查'/, '主按钮文案为「立即调查」')
-  assert.match(overlay, /前往调查中…/, '提交中必须有进行态文案')
+  assert.match(overlay, /: '抓捕'/, '信纸底部主按钮为「抓捕」')
+  assert.match(overlay, /正在进入抓捕…/, '准备中必须有提示')
   // A settled letter renders its verdict inline, so the old no-feedback
   // "查看调查结果" action must be gone; only the record shortcut remains.
   assert.doesNotMatch(overlay, /查看调查结果/, '已结算状态不得保留无反馈按钮')
@@ -300,7 +300,7 @@ test('a record that can no longer be investigated explains itself', () => {
 })
 
 test('the original capture button survives a closed letter', () => {
-  assert.match(overlay, /onClick=\{onClose\}>收下这封信/)
+  assert.match(overlay, /onClick=\{dismiss\}>收下这封信/)
   assert.match(client, /function closeLetter\(\) \{[\s\S]*setLetter\(undefined\)/, '关闭后记录列表仍可用')
   assert.match(client, /openCapture\(row\.id\)\)\}>\{capture\?\.id === row\.id \? '收起调查' : '立即调查'\}/,
     '记录入口可原地展开或收起')
@@ -338,5 +338,7 @@ test('long messages wrap and small screens keep the action reachable', () => {
   assert.match(overlayCss, /white-space: pre-wrap/, '留言换行必须保留')
   assert.match(overlayCss, /overflow-wrap: anywhere/)
   assert.match(overlayCss, /max-height: calc\(100dvh - 32px/, '小屏必须内部滚动而不是遮挡按钮')
+  assert.match(overlayCss, /\.paperScroll\s*\{[^}]*overflow-y: auto/, '仅信纸正文可滚动')
+  assert.match(overlayCss, /\.footer\s*\{[^}]*flex: none/, '底部抓捕入口不随信纸正文滚动')
   assert.match(overlayCss, /@media \(max-width: 420px\)[\s\S]*grid-template-columns: 1fr/, '窄屏按钮改为单列')
 })

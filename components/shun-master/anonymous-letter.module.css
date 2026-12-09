@@ -37,6 +37,7 @@
   display: grid;
   place-items: center;
   width: min(420px, 100%);
+  max-height: calc(100vh - 24px);
   max-height: calc(100dvh - 24px);
 }
 
@@ -105,9 +106,12 @@
      both the light and the midnight site theme. */
   color: #1b1a17;
   width: 100%;
+  max-height: calc(100vh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  overflow-y: auto;
-  padding: 26px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
   background-color: #f7f1e3;
   background-image: linear-gradient(#fbf6ea, #f4ecd9);
   border: 1.5px solid #1b1a17;
@@ -126,6 +130,15 @@
   transform: none;
   pointer-events: auto;
 }
+
+.paperScroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 26px 20px 0;
+}
+
+.footer { flex: none; padding: 0 20px 20px; }
 
 .paperHead { display: grid; justify-items: center; gap: 10px; }
 

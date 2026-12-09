@@ -140,6 +140,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const [notice, setNotice] = useState('')
   const [message, setMessage] = useState('')
   const [letter, setLetter] = useState<AnonymousLetterData>()
+  const letterOpenerRef = useRef<HTMLButtonElement | null>(null)
   const [letterBusy, setLetterBusy] = useState(false)
   const [letterError, setLetterError] = useState('')
   // Re-opening a letter from the record list skips the delivery animation.
@@ -284,7 +285,8 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     focusOnce.current = true
     setPendingFocus(['shun-record-' + recordFocus, 'shun-records'])
   }, [recordFocus, list])
-  const openLetter = useCallback(async (id: string, instant = false) => {
+  const openLetter = useCallback(async (id: string, instant = false, opener?: HTMLButtonElement) => {
+    letterOpenerRef.current = opener ?? null
     setLetterInstant(instant)
     try {
       setLetter(await api<AnonymousLetterData>('letter/' + encodeURIComponent(id)))
@@ -446,7 +448,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   // Scrolls the first candidate target that exists, so a click that closes an
   // overlay always ends on something the user can see and act on.
   useEffect(() => {
-    if (!pendingFocus?.length) return
+    if (!pendingFocus?.length || letter || captureLetterView) return
     const node = pendingFocus
       .map((id) => document.getElementById(id))
       .find((element): element is HTMLElement => element !== null)
@@ -457,7 +459,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     if (!inView) node.scrollIntoView?.({ block: 'center', behavior: 'auto' })
     node.focus({ preventScroll: true })
     setPendingFocus(null)
-  }, [pendingFocus, list, capture, caught, letter])
+  }, [pendingFocus, list, capture, caught, letter, captureLetterView])
 
   async function perform(name: string, action: () => Promise<void>) {
     if (lock.current) return
@@ -870,26 +872,26 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
    * window, attempt rules, ledger and idempotency stay untouched.
    */
   async function investigate() {
-    if (!letter || letterBusy) return
-    setLetterBusy(true)
-    setLetterError('')
-    try {
-      await openCapture(letter.roundId)
-      closeLetter()
-      // The picker lives in the records column, which can sit below the fold on
-      // a phone; land on it (or on the settlement panel for an already settled
-      // round) so the click has a visible outcome.
-      setPendingFocus(['shun-capture', 'shun-caught'])
-    } catch (error) {
-      if (error instanceof RequestError && (error.code === 'UNAVAILABLE' || error.code === 'NOT_FOUND')) {
-        setLetter((current) => current && { ...current, capturable: false })
-        setLetterError(error.message)
-      } else {
+    if (!letter?.capturable) return
+    // Use the record button's synchronous lock: two clicks before the disabled
+    // state renders must not race each other or a start from the record row.
+    await perform('start', async () => {
+      setLetterBusy(true)
+      setLetterError('')
+      try {
+        await openCapture(letter.roundId)
+        closeLetter()
+        // The existing picker can be below the fold on mobile.
+        setPendingFocus(['shun-capture', 'shun-caught'])
+      } catch (error) {
+        if (error instanceof RequestError && (error.code === 'UNAVAILABLE' || error.code === 'NOT_FOUND')) {
+          setLetter((current) => current && { ...current, capturable: false })
+        }
         setLetterError(error instanceof Error ? error.message : '暂时无法打开调查，请重试。')
+      } finally {
+        setLetterBusy(false)
       }
-    } finally {
-      setLetterBusy(false)
-    }
+    })
   }
   /**
    * 「查看调查结果」 from a capture note. Reuses the exact capture-preparation
@@ -1281,7 +1283,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             // Re-read entry: the letter is fetched again from the recipient-only
             // endpoint, so it stays available without replaying the delivery
             // animation and without depending on the notification row.
-            <button disabled={!!busy} onClick={() => void perform('letter', () => openLetter(row.id, true))}>查看神秘来信</button>
+            <button disabled={!!busy} onClick={(event) => { const opener = event.currentTarget; void perform('letter', () => openLetter(row.id, true, opener)) }}>查看神秘来信</button>
           )}
           {side === 'in' && !row.result && (row.canCapture ? <>
             {remaining(row.goldenUntil) > 0 && <span>黄金抓捕期 · {countdown(remaining(row.goldenUntil))}</span>}
@@ -1497,7 +1499,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       setCaptureMessage('')
     }} />}
     {letter && <AnonymousLetter letter={letter} busy={letterBusy} error={letterError} instant={letterInstant}
-      onInvestigate={() => void investigate()} onClose={closeLetter}
+      onInvestigate={() => void investigate()} onClose={closeLetter} restoreFocusTo={letterOpenerRef.current}
       onShowRecord={() => showRecord(letter.roundId)} />}
     {captureLetterView && <CaptureLetter letter={captureLetterView} busy={captureLetterBusy} error={captureLetterError}
       onInvestigate={() => void investigateCaptureLetter()} onClose={() => { setCaptureLetterView(undefined); setCaptureLetterError('') }} />}

@@ -115,9 +115,9 @@ test('10 — the revealed sender shows avatar and links to the profile', () => {
 
 test('11 — the dead "查看调查结果" action is gone and close is always available', () => {
   assert.doesNotMatch(overlay, /查看调查结果/, '已结算状态不得再出现无反馈按钮')
-  // 立即调查 only exists while there is no settlement.
+  // Capture only exists while there is no settlement.
   assert.match(overlay, /const primary = result \? null : letter\.capturable/)
-  assert.match(overlay, /onClick=\{onClose\}>收下这封信/, '关闭按钮不依赖结算状态')
+  assert.match(overlay, /onClick=\{dismiss\}>收下这封信/, '关闭按钮不依赖结算状态')
   assert.match(overlay, /{result && onShowRecord && <button type="button" disabled=\{stage !== 'open'\}/)
   assert.match(overlay, /onClick=\{onShowRecord\}>查看顺取记录/)
 })
@@ -155,7 +155,7 @@ test('14 — finishing a capture refreshes an open letter instead of caching ano
 
 test('15 — every read goes to the server, so old letters show the latest state', () => {
   assert.match(client, /setLetter\(await api<AnonymousLetterData>\('letter\/' \+ encodeURIComponent\(id\)\)\)/)
-  assert.match(client, /onClick=\{\(\) => void perform\('letter', \(\) => openLetter\(row\.id, true\)\)\}>查看神秘来信/)
+  assert.match(client, /onClick=\{\(event\) => \{ const opener = event\.currentTarget; void perform\('letter', \(\) => openLetter\(row\.id, true, opener\)\) \}\}>查看神秘来信/)
   // Historical letters resolve through the round itself, not through the notice.
   assert.match(letterLib, /OR: \[\{ id \}, \{ roundId: id \}\]/, '既支持信件 id 也支持记录 id')
   assert.match(letterLib, /where: \{ id: letter\.roundId, victimId: userId \}/, '身份由记录实时推导')
