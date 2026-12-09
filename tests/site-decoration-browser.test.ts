@@ -409,8 +409,11 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(exterior.edges.every(e=>e.crossing&&!e.obstructs&&e.pointer==='none'&&e.line==='none'),'sprigs straddle original upper edge only: '+JSON.stringify(exterior))
       const trim=normal.locator('[data-decoration-outer-edge="top"]')
       for(const wing of exterior.edges){
+        const panel=decoratedGeometry[0]
+        assert.ok(Math.abs(wing.key==='left'?wing.x-panel.x:wing.x+wing.width-panel.x-panel.w)<.1,'wing anchors to its true panel corner')
+        assert.ok(wing.width/wing.height>=3.1,'wing keeps wider foliage with no extra vertical intrusion')
         assert.match(await normal.locator('[data-decoration-dock-wing='+wing.key+']').evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v11-trim-'+wing.key))
-        const {data,info}=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v11-trim-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'contain',background:'#00000000'}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+        const {data,info}=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v11-trim-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'fill'}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
         let inner=0,outer=0
         for(let y=0;y<info.height;y++)for(let x=0;x<info.width;x++){
           const alpha=data[(y*info.width+x)*4+3]
@@ -424,7 +427,25 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(strandBox&&strandBox.x+strandBox.width<=decoratedGeometry[0].x+.01,'one short strand must remain outside the left edge')
       assert.equal(await strand.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
       const bulbs=strand.locator('i')
-      assert.equal(await bulbs.count(),4)
+      assert.equal(await bulbs.count(),8)
+      assert.ok(Math.abs(strandBox.y-decoratedGeometry[0].y)<=2,'strand starts by the actual upper-left corner')
+      const cable=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v12-left-lights.svg'),{density:288}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+      const cableRows=Array.from({length:cable.info.height},(_,y)=>y).filter(y=>{
+        for(let x=0;x<cable.info.width;x++)if(cable.data[(y*cable.info.width+x)*4+3]>=78)return true
+        return false
+      })
+      const visibleCable=(cableRows.at(-1)!-cableRows[0]+1)/cable.info.height*strandBox.height
+      assert.ok(visibleCable>=decoratedGeometry[0].h*.65,JSON.stringify({width,visibleCable,panelHeight:decoratedGeometry[0].h}))
+      const cableClip={x:Math.floor(strandBox.x),y:Math.floor(strandBox.y),width:Math.floor(strandBox.width),height:Math.floor(strandBox.height)}
+      const renderCable=(hide:boolean)=>normal.screenshot({clip:cableClip,style:'[data-decoration-snow]{visibility:hidden}[data-decoration-dock-strand] i{animation:none!important}'+(hide?'[data-decoration-dock-strand]{visibility:hidden}':'')})
+      const rendered=await renderCable(false), without=await renderCable(true)
+      const [a,b]=await Promise.all([rendered,without].map(png=>sharp(png).raw().toBuffer({resolveWithObject:true})))
+      const paintedRows=Array.from({length:a.info.height},(_,y)=>y).filter(y=>{
+        for(let x=0;x<a.info.width;x++)for(let c=0;c<3;c++){const index=(y*a.info.width+x)*a.info.channels+c;if(Math.abs(a.data[index]-b.data[index])>=9)return true}
+        return false
+      })
+      const actualPaintedRatio=(paintedRows.at(-1)!-paintedRows[0]+1)/a.info.height*cableClip.height/decoratedGeometry[0].h
+      assert.ok(actualPaintedRatio>=.65,JSON.stringify({width,actualPaintedRatio}))
       if(width===1280){
         const motion=await bulbs.evaluateAll(nodes=>nodes.map(node=>{
           const delay=getComputedStyle(node).animationDelay
@@ -434,13 +455,13 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
           animation.play()
           return {delay,samples}
         }))
-        assert.equal(new Set(motion.map(bulb=>bulb.delay)).size,4)
+        assert.equal(new Set(motion.map(bulb=>bulb.delay)).size,8)
         assert.ok(motion.every(bulb=>Math.max(...bulb.samples)-Math.min(...bulb.samples)>.08))
         await normal.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))})
         await normal.waitForFunction(()=>[...document.querySelectorAll('[data-decoration-dock-strand] i')].every(node=>getComputedStyle(node).animationPlayState==='paused'))
         await normal.evaluate(()=>{Reflect.deleteProperty(document,'hidden');document.dispatchEvent(new Event('visibilitychange'))})
         await normal.emulateMedia({reducedMotion:'reduce'})
-        assert.deepEqual(await bulbs.evaluateAll(nodes=>nodes.map(node=>node.getAnimations().length)),[0,0,0,0])
+        assert.deepEqual(await bulbs.evaluateAll(nodes=>nodes.map(node=>node.getAnimations().length)),Array(8).fill(0))
         await normal.emulateMedia({reducedMotion:'no-preference'})
       }
       assert.equal(await trim.locator('[data-decoration-dock-greeting]').textContent(),'Merry Christmas')

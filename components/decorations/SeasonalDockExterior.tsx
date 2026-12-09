@@ -17,7 +17,7 @@ function topAccent(panel:Element): Accent|null {
   if(width<160||overhead<8)return null
   const controls=Array.from(panel.querySelectorAll('.friend-dock-title,.friend-dock-header a,.friend-dock-header button,.friend-dock-header span,.friend-dock-tabs,.friend-dock-body'),node=>node.getBoundingClientRect()).filter(box=>box.width>0&&box.height>0)
   const wing=(edge:'left'|'right'):Box=>{
-    const nominalWidth=Math.min(58,width*.25)
+    const nominalWidth=Math.min(70,width*.30)
     const start=edge==='left'?x:r-nominalWidth
     const limit=controls.reduce((y,box)=>box.right>start&&box.left<start+nominalWidth?Math.min(y,box.top):y,rect.top+12)
     // Alpha medians measured from the two official SVGs, not their transparent box midpoints.
@@ -31,7 +31,7 @@ function topAccent(panel:Element): Accent|null {
   return {
     box:{left:x,top:rect.top-overhead,width,height:overhead},
     left:wing('left'),right:wing('right'),
-    lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:69} : null,
+    lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.68,(vv?.height??document.documentElement.clientHeight)+top-rect.top-2)} : null,
   }
 }
 
@@ -93,6 +93,6 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
       </span>
       <span data-decoration-dock-wing="left" style={frame.accent.left}/>
       <span data-decoration-dock-wing="right" style={frame.accent.right}/>
-      {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/></span>}
+      {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/><i/><i/><i/><i/></span>}
     </span>,frame.host) : null
 }
