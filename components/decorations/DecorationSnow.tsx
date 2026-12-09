@@ -3,8 +3,9 @@
 import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { useDecoration } from './DecorationProvider'
+import { christmasSnowMix, christmasSnowSizes, isQuietSnowRoute, paintChristmasSnowAtlas, type SnowKind } from './christmasSnow'
 
-type Flake={ x:number;y:number;depth:number;phase:number }
+type Flake={ x:number;y:number;depth:number;phase:number;angle:number;spin:number;kind:SnowKind }
 type EffectRange={desktop:boolean;mobile:boolean;day:boolean;midnight:boolean}
 const limits={LIGHT:20,STANDARD:48,RICH:64}
 
@@ -27,6 +28,8 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
   const motion=useRef<(() => void) | null>(null)
   const range=useRef<EffectRange|undefined>(effectRange)
   range.current=effectRange
+  const quietRoute=useRef(false)
+  quietRoute.current=!preview && isQuietSnowRoute(pathname)
 
   useEffect(()=>{
     if(!enabled || !density || !canvas.current) return
@@ -36,19 +39,28 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
     const phone=window.matchMedia('(max-width: 767px)')
     const flakes:Flake[]=[]
+    const atlases = vintage ? [false, true].map(dark => {
+      const source=document.createElement('canvas')
+      return {source, atlas:paintChristmasSnowAtlas(source,dark)}
+    }) : []
+    let chatOpen=false, nextModeCheck=0
     let width=0,height=0,frame=0,last=0,drawLast=0,drawLoad=0,count=0
     const weak=(navigator.hardwareConcurrency||4)<=4
     const view=()=>preview ? target.getBoundingClientRect() : {width:window.innerWidth,height:window.innerHeight}
     const resize=()=>{
       const size=view()
       width=Math.max(1,Math.floor(size.width));height=Math.max(1,Math.floor(size.height))
-      const dpr=Math.min(window.devicePixelRatio||1,phone.matches ? 1.25 : 1.5,Math.sqrt(2_400_000/(width*height)))
+      const dpr=Math.min(window.devicePixelRatio||1,phone.matches ? 1.25 : 1.5,Math.sqrt((vintage?1_800_000:2_400_000)/(width*height)))
       const pixelsWidth=Math.max(1,Math.floor(width*dpr)),pixelsHeight=Math.max(1,Math.floor(height*dpr))
       if(target.width!==pixelsWidth||target.height!==pixelsHeight){target.width=pixelsWidth;target.height=pixelsHeight;context.setTransform(dpr,0,0,dpr,0,0)}
       const configured=limits[density]
       const wideArea = !preview&&!phone.matches&&density!=='LIGHT' ? Math.min(1.32,Math.max(1,Math.sqrt(width*height/850_000))) : 1
-      count=Math.max(6,Math.min(72,Math.round(configured*wideArea*(phone.matches?.58:1)*(weak?.68:1)*(preview?.65:1))))
-      while(flakes.length<count) flakes.push({x:Math.random(),y:Math.random(),depth:.18+Math.random()*.82,phase:Math.random()*Math.PI*2})
+      count=Math.max(6,Math.min(vintage?64:72,Math.round(configured*wideArea*(phone.matches?(vintage?.52:.58):1)*(weak?(vintage?.61:.68):1)*(preview?.65:1))))
+      while(flakes.length<count) flakes.push({
+        x:Math.random(),y:Math.random(),depth:.18+Math.random()*.82,phase:Math.random()*Math.PI*2,
+        angle:Math.random()*Math.PI*2,spin:(.09+Math.random()*.31)*(Math.random()<.5?-1:1),
+        kind:christmasSnowMix[flakes.length%christmasSnowMix.length],
+      })
       if(flakes.length>count) flakes.length=count
     }
     const stop=()=>{
@@ -59,19 +71,47 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
     }
     const draw=(ts:number)=>{
       if(!last) last=ts
-      if(ts-drawLast>=32){
+      if(vintage && !preview && ts>=nextModeCheck){
+        chatOpen=Boolean(document.querySelector('.friend-dock-panel.is-chat'))
+        nextModeCheck=ts+500
+      }
+      const quiet=vintage && (quietRoute.current||chatOpen)
+      const interval=vintage ? (weak ? 62 : phone.matches || quiet ? 48 : 38) : 32
+      if(ts-drawLast>=interval){
         const drawStart=performance.now()
-        const dt=Math.min(.06,(ts-last)/1000)
+        const dt=Math.min(vintage?.09:.06,(ts-last)/1000)
         last=ts;drawLast=ts
         const dark=previewScheme ? previewScheme==='MIDNIGHT' : document.documentElement.dataset.theme==='midnight'
         context.clearRect(0,0,width,height)
-        for(const flake of flakes){
+        const sprite=atlases[dark?1:0]
+        const visibleCount=quiet ? Math.ceil(flakes.length*.46) : flakes.length
+        for(let i=0;i<flakes.length;i++){
+          const flake=flakes[i]
           flake.phase+=dt*(.35+flake.depth*.3)
-          flake.y+=dt*(9+flake.depth*23)/height
+          flake.y+=dt*(vintage ? 7+flake.depth*19 : 9+flake.depth*23)/height
           flake.x+=Math.sin(flake.phase)*dt*(3+flake.depth*10)/width
           if(flake.y>1.015){flake.y=-.015;flake.x=Math.random()}
           if(flake.x>1.03)flake.x=-.02
           if(flake.x<-.03)flake.x=1.02
+          if(i>=visibleCount) continue
+          if(sprite?.atlas){
+            const px=flake.x*width, py=flake.y*height
+            const [min,max]=christmasSnowSizes[flake.kind]
+            const size=Math.min(12,(min+(max-min)*flake.depth)*(phone.matches || previewDevice==='MOBILE' ? .86 : 1))
+            const edge=Math.min(1,Math.max(0,py/24),Math.max(0,(height-py)/24))
+            context.globalAlpha=((dark?.23:.2)+flake.depth*(dark?.30:.23))*edge*(quiet?.8:1)
+            const cell=sprite.atlas.cell, sx=sprite.atlas.frames[flake.kind]*cell
+            if(flake.kind==='flake'||flake.kind==='crystal'){
+              flake.angle+=dt*flake.spin
+              context.save()
+              context.translate(px,py);context.rotate(flake.angle)
+              context.drawImage(sprite.source,sx,0,cell,cell,-size/2,-size/2,size,size)
+              context.restore()
+            }else{
+              context.drawImage(sprite.source,sx,0,cell,cell,px-size/2,py-size/2,size,size)
+            }
+            continue
+          }
           const clear = !preview&&!phone.matches
           const px=flake.x*width,py=flake.y*height
           context.fillStyle=vintage?(dark?'#fff3db':clear?'#b9b09f':'#e1d2aa'):dark?'#f3fbff':clear?'#a5c9dd':'#c6dbe4'
@@ -121,6 +161,7 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
       window.removeEventListener('resize',reconcile)
       document.removeEventListener('visibilitychange',reconcile)
       target.width=1;target.height=1;flakes.length=0
+      for(const {source} of atlases){source.width=1;source.height=1}
     }
   },[density,enabled,preview,previewDevice,previewScheme,vintage])
   useEffect(()=>{motion.current?.()},[effect])
