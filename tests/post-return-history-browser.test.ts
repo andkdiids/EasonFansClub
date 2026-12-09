@@ -113,26 +113,47 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
         const oldNow = Date.now
         Date.now = () => oldNow() + 3 * 60_000
       })
-      for (const viaHeader of [true, false, null]) {
+      for (const viaHeader of ['missing-detail-state', 'rewritten-source-state', true, false, null]) {
         if (viaHeader === true) await advanceReadClock()
         if (viaHeader !== null) await page.evaluate(`(() => {
           const root = document.documentElement
           delete root.dataset.firstReturnScroll
+          let left = false
           const recordPaint = () => {
-            if (location.pathname !== '/forum' || document.querySelector('[data-detail]') ||
+            if (location.pathname.startsWith('/posts/')) left = true
+            if (!left || location.pathname !== '/forum' || document.querySelector('[data-detail]') ||
               document.querySelector('[data-post-return-pending]')) return requestAnimationFrame(recordPaint)
             root.dataset.firstReturnScroll = String(window.scrollY)
           }
-          window.addEventListener('popstate', () => requestAnimationFrame(recordPaint), { once: true })
+          requestAnimationFrame(recordPaint)
         })()`)
         const link = anchor.locator('a.forum-discovery-card-link')
         await anchor.evaluate((element) => window.scrollTo({ top: window.scrollY + element.getBoundingClientRect().top - 120, behavior: 'instant' }))
         await link.click({ position: { x: 20, y: 20 } })
         const start = Number(await page.locator('html').getAttribute('data-test-anchor-top'))
         await page.locator('[data-detail]').waitFor()
-        if (viaHeader === true) {
+        if (viaHeader === 'missing-detail-state') {
+          // Simulate a Next route-state replacement after going into the post.
+          // The router's own state remains, but not the custom detail marker.
+          await page.evaluate(() => {
+            const { __ecfcPostDetailVisit: _visit, ...routerState } = history.state
+            if (typeof _visit !== 'number') throw new Error('fixture did not capture the detail')
+            history.replaceState(routerState, '')
+          })
+          await page.getByRole('button', { name: '返回上一页' }).click()
+        }
+        else if (viaHeader === true) {
           await advanceReadClock()
           await page.getByRole('button', { name: '返回上一页' }).click()
+        }
+        else if (viaHeader === 'rewritten-source-state') {
+          await page.evaluate(() => {
+            window.addEventListener('popstate', () => {
+              const routerState = { ...history.state }; delete routerState.__ecfcPostSource
+              history.replaceState(routerState, '')
+            }, { once: true })
+          })
+          await page.goBack()
         }
         else if (viaHeader === false) await page.goBack()
         else {

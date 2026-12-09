@@ -4,7 +4,7 @@ import { ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList,
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
 import { PostComposerPreview, type ComposerPreviewAuthor } from '@/components/posts/PostComposerPreview'
@@ -13,7 +13,7 @@ import { StickerPicker, type PickerSticker } from '@/components/StickerPicker'
 import { getPostCreateInitialBoardId } from '@/lib/boards'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { postDetailHref } from '@/lib/post-navigation'
-import { markSavedDraftForumReturn, savedDraftForumHref } from '@/lib/post-draft-forum-return'
+import { markSavedDraftForumReturn } from '@/lib/post-draft-forum-return'
 import { createUUID } from '@/lib/utils/uuid'
 import { postCreateRequestHashInput, previewPostIdForCreateRequest } from '@/lib/post-create-request-shared'
 import {
@@ -280,7 +280,8 @@ export function PostCreateForm({
         queuedSaveRef.current = null
         if (draftConflictRef.current) break
 
-        if (!explicit && lastSyncedPayloadKeyRef.current === postDraftPayloadKey(nextPayload) && draftVersionRef.current !== null) {
+        const submittedKey = postDraftPayloadKey(nextPayload)
+        if (!explicit && lastSyncedPayloadKeyRef.current === submittedKey && draftVersionRef.current !== null) {
           persistLocal(nextPayload)
           continue
         }
@@ -339,7 +340,7 @@ export function PostCreateForm({
         }
 
         const saved = normalizeServerPostDraft(data.draft, validBoardIds)
-        if (!saved) {
+        if (!saved || (draftIdRef.current && draftIdRef.current !== saved.id)) {
           persistLocal(nextPayload)
           setDraftStatus('本地已保存，云端返回格式异常')
           break
@@ -347,11 +348,14 @@ export function PostCreateForm({
         draftIdRef.current = saved.id
         draftVersionRef.current = saved.version
         lastServerUpdatedAtRef.current = saved.updatedAt
-        lastSyncedPayloadKeyRef.current = postDraftPayloadKey(saved)
-        if (explicit) explicitCloudAckRef.current = lastSyncedPayloadKeyRef.current
+        // A 2xx response acknowledges this specific PUT. The saved row is
+        // canonicalized by the server (e.g. title trim; rich text to plain text),
+        // so its serialized shape is not necessarily the submitted editor state.
+        lastSyncedPayloadKeyRef.current = submittedKey
+        if (explicit) explicitCloudAckRef.current = submittedKey
         // A slow acknowledgement must not replace more recent edits in local storage.
         const current = currentPayloadRef.current
-        const newer = postDraftPayloadKey(current) !== postDraftPayloadKey(nextPayload)
+        const newer = postDraftPayloadKey(current) !== submittedKey
         persistLocal(newer ? current : saved, saved.version)
         setConflict(null)
         setDraftStatus('已保存')
@@ -489,9 +493,12 @@ export function PostCreateForm({
     }
   }, [applyDraftPayload, cloudDraftId, conflictStorageKey, diagnostic, draftRestoreAttempt, fresh, freshId, localCopyKey, localStorageKey, persistLocal, validBoardIds, validBoardIdsKey])
 
+  useLayoutEffect(() => {
+    currentPayloadRef.current = currentPayload()
+  }, [currentPayload])
+
   useEffect(() => {
-    const payload = currentPayload()
-    currentPayloadRef.current = payload
+    const payload = currentPayloadRef.current
     if (!draftReady || draftPublishedRef.current || draftExitedAfterSaveRef.current) return
     if (!hasMeaningfulPostDraftContent(payload)) {
       queuedSaveRef.current = null
@@ -641,9 +648,10 @@ export function PostCreateForm({
       if (exitAfterSave) {
         draftExitedAfterSaveRef.current = true
         queuedSaveRef.current = null
-        const forum = savedDraftForumHref(returnTo)
-        try { markSavedDraftForumReturn(window.sessionStorage, 'viewer:' + userId, forum) } catch { /* storage not necessary for the cloud save */ }
-        router.replace(forum, { scroll: false })
+        let destination = { route: '/forum', restoreScroll: false }
+        try { destination = markSavedDraftForumReturn(window.sessionStorage, 'viewer:' + userId, returnTo) }
+        catch { /* storage not necessary for the cloud save */ }
+        router.replace(destination.route, { scroll: !destination.restoreScroll })
       }
     } finally {
       explicitSaveRef.current = false

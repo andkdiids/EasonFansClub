@@ -1939,7 +1939,7 @@ export function FriendDock({
                 ) : null}
               </div>
             ) : null}
-            {!chatFriend && !growthView ? (
+            {!chatFriend ? (
               <Link
                 className="friend-dock-notifications-link"
                 href="/notifications"

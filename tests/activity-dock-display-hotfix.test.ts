@@ -75,6 +75,14 @@ test('好友列表、通知中心、未读数量与关闭逻辑未被改写', ()
   assert.match(client, /friend-dock-primary-tabs/)
 })
 
+test('活跃症的共享顶部在默认任务页保留通知入口，单人会话不显示入口', () => {
+  const header = client.match(/<header className="friend-dock-header">[\s\S]*?<\/header>/)?.[0]
+  assert.ok(header)
+  assert.match(header, /\{!chatFriend \? \(\s*<Link\s+className="friend-dock-notifications-link"\s+href="\/notifications"/)
+  assert.equal((header.match(/className="friend-dock-notifications-link"/g) ?? []).length, 1)
+  assert.match(client, /defaultView: GrowthDockView \| null = 'today'/)
+})
+
 test('受控诊断只记录能力 / 尺寸 / 状态，不记录好友内容或凭据', () => {
   assert.match(diagnostics, /FRIEND_DOCK_DIAG_STAGES/)
   assert.match(diagnostics, /body-collapsed/)

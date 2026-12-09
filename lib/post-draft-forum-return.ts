@@ -24,12 +24,14 @@ export function markForumComposerSource(storage: Storage, viewer: string, route:
   try { storage.setItem(sourceKey, JSON.stringify({ viewer, route, at: now, y: Math.max(0, y) })) }
   catch { /* restricted storage must never prevent editing */ }
 }
-export function markSavedDraftForumReturn(storage: Storage, viewer: string, route: string, now = Date.now()) {
+export function markSavedDraftForumReturn(storage: Storage, viewer: string, returnTo?: string | null, now = Date.now()) {
   try {
-    const source = parseMarker(storage.getItem(sourceKey), viewer, route, now)
+    const source = parseMarker(storage.getItem(sourceKey), viewer, savedDraftForumHref(returnTo), now)
+    const route = source?.route ?? '/forum'
     storage.setItem(key, JSON.stringify({ viewer, route, at: now, y: source?.y ?? null }))
     storage.removeItem(sourceKey)
-  } catch { /* cloud save and navigation remain authoritative */ }
+    return { route, restoreScroll: source?.y != null }
+  } catch { return { route: '/forum', restoreScroll: false } }
 }
 export function consumeSavedDraftForumReturn(storage: Storage, viewer: string, route: string, now = Date.now()) {
   try {
