@@ -190,10 +190,12 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
   useEffect(() => setLiveBadges(Array.isArray(badges) ? badges : badge ? [badge] : []), [badge, badges])
   useEffect(() => {
     const updateBadge = (event: Event) => {
-      const detail = (event as CustomEvent<{ uid?: number; equippedBadge?: UserDisplayNameBadge | null; equippedBadges?: UserDisplayNameBadge[] | null }>).detail
-      if (detail?.uid !== undefined && uid !== undefined && detail.uid !== uid) return
-      if (!detail) return
-      if (Array.isArray(detail.equippedBadges)) setLiveBadges(detail.equippedBadges)
+      const detail = (event as CustomEvent<{ uid?: number; equippedBadge?: UserDisplayNameBadge | null; equippedBadges?: UserDisplayNameBadge[] | null; publicEquippedBadges?: UserDisplayNameBadge[] | null }>).detail
+
+      if (!detail || uid === undefined || detail.uid !== uid) return
+      if (Array.isArray(detail.publicEquippedBadges)) setLiveBadges(detail.publicEquippedBadges)
+      else if (detail.publicEquippedBadges === null) return
+      else if (Array.isArray(detail.equippedBadges)) setLiveBadges(detail.equippedBadges)
       else if ('equippedBadge' in detail) setLiveBadges(detail.equippedBadge ? [detail.equippedBadge] : [])
     }
     window.addEventListener('eason-badge-updated', updateBadge)
@@ -203,9 +205,10 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
     .map((item, index) => ({ item, index }))
     .sort((left, right) => (left.item.position ?? left.index) - (right.item.position ?? right.index) || left.index - right.index)
     .map(({ item }) => item)
+  const displayLimit = maxDisplay ?? (compact ? 7 : undefined)
   const displayBadges = showBadge
-    ? Number.isFinite(maxDisplay)
-      ? orderedBadges.slice(0, Math.max(0, Math.floor(maxDisplay as number)))
+    ? Number.isFinite(displayLimit)
+      ? orderedBadges.slice(0, Math.max(0, Math.floor(displayLimit as number)))
       : orderedBadges
     : []
   const nicknameBadge = displayBadges.find((item) => isBadgeNicknameShineEnabled(item) || Boolean(normalizeBadgeColor(item.nicknameColor))) || displayBadges[0]
