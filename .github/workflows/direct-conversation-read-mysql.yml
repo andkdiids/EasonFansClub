@@ -1,7 +1,7 @@
 name: Direct conversation read on isolated MySQL
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'fix/global-unread-consistency-dm']
     paths:
       - 'prisma/schema.prisma'
       - 'prisma/migrations/20261209090000_add_direct_conversation_read_sequence/**'
@@ -16,14 +16,23 @@ on:
       - 'tests/notification-list-sync-browser.test.ts'
       - 'tests/friend-dock-real-unread-browser.test.ts'
       - 'tests/direct-conversation-read-mysql.test.ts'
+      - 'tests/direct-message-index-rehearsal.test.ts'
       - '.github/workflows/direct-conversation-read-mysql.yml'
   workflow_dispatch:
+    inputs:
+      synthetic_index_rows:
+        description: 'Optional synthetic-only index rehearsal in this disposable job'
+        type: choice
+        required: true
+        default: 'off'
+        options: ['off', '100000', '1000000']
 
 permissions:
   contents: read
 
 jobs:
   direct-read-mysql:
+    if: ${{ github.event_name != 'pull_request' || github.base_ref == 'main' || (github.event_name == 'pull_request' && github.base_ref == 'fix/global-unread-consistency-dm' && github.head_ref == 'test/direct-message-index-rehearsal' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     services:
@@ -65,9 +74,34 @@ jobs:
           ' prisma/schema.prisma > "$previous_schema"
           pnpm exec prisma db push --schema "$previous_schema" --skip-generate
       - name: Verify old data and strict current conversation read against actual MySQL and HTTP handlers
+        if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'fix/global-unread-consistency-dm' && github.head_ref == 'test/direct-message-index-rehearsal' && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || inputs.synthetic_index_rows == 'off') }}
         run: pnpm exec tsx --test tests/direct-conversation-read-mysql.test.ts
+      - name: Rehearse the exact ALTER statements on synthetic-only old messages
+        if: ${{ (github.event_name == 'pull_request' && github.base_ref == 'fix/global-unread-consistency-dm' && github.head_ref == 'test/direct-message-index-rehearsal' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.synthetic_index_rows != 'off') }}
+        env:
+          DIRECT_INDEX_REHEARSAL: synthetic-only
+          DIRECT_INDEX_REHEARSAL_DATABASE_URL: mysql://root:direct-read-qa-only@127.0.0.1:3306/ecfc_direct_read_qa
+          DIRECT_INDEX_REHEARSAL_ROWS: ${{ github.event_name == 'pull_request' && '1000000' || inputs.synthetic_index_rows }}
+          DIRECT_INDEX_REHEARSAL_LARGE: approved-synthetic
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          if [ "$DIRECT_INDEX_REHEARSAL_ROWS" = "1000000" ]; then
+            min_disk_kib=6291456
+            min_memory_kib=5242880
+            scratch_kib=$(df -Pk "${TMPDIR:-/tmp}" | awk 'END {print $4}')
+            mysql_disk_kib=$(docker exec '${{ job.services.mysql.id }}' df -Pk /var/lib/mysql | awk 'END {print $4}')
+            memory_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+            printf 'Capacity available (KiB): scratch=%s mysql=%s memory=%s\n' "$scratch_kib" "$mysql_disk_kib" "$memory_kib"
+            for available in "$scratch_kib" "$mysql_disk_kib" "$memory_kib"; do
+              [[ "$available" =~ ^[0-9]+$ ]]
+            done
+            [ "$scratch_kib" -ge "$min_disk_kib" ] && [ "$mysql_disk_kib" -ge "$min_disk_kib" ] && [ "$memory_kib" -ge "$min_memory_kib" ] || { echo 'Unsafe capacity for 1m synthetic rows; no fixture seeded'; exit 1; }
+          fi
+          timeout --signal=TERM --kill-after=10s 400s pnpm exec tsx --test tests/direct-message-index-rehearsal.test.ts
 
   unread-browser:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'fix/global-unread-consistency-dm' && github.head_ref == 'test/direct-message-index-rehearsal' && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || inputs.synthetic_index_rows == 'off') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     env:
