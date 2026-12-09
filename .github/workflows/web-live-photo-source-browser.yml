@@ -7,6 +7,8 @@ on:
       - 'components/PostEditForm.tsx'
       - 'components/PostCreateForm.tsx'
       - 'lib/live-photo-*.ts'
+      - 'app/api/media/live-photo/**'
+      - 'tests/live-photo-worker-isolated.test.cjs'
       - 'tests/live-photo-source-browser.test.ts'
       - 'tests/fixtures/apple-live-photo-media.ts'
   workflow_dispatch:
@@ -31,5 +33,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: node --test tests/live-photo-worker-isolated.test.cjs
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm exec tsx --test tests/live-photo-source-browser.test.ts tests/apple-live-photo.test.ts tests/content-image-upload-fix.test.ts

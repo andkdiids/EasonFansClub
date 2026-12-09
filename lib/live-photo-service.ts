@@ -253,6 +253,7 @@ export async function deleteLivePhotoAsset(assetId: string, userId: string, isAd
   await deleteLivePhotoObjects([
     asset.sourceCoverKey, asset.sourceVideoKey,
     `${prefix}/cover.webp`, `${prefix}/thumb.webp`, `${prefix}/video.mp4`,
+    asset.coverKey, asset.thumbnailKey, asset.videoKey,
   ])
   return { id: assetId }
 }

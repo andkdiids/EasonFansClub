@@ -4,11 +4,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
+import type { Prisma } from '@prisma/client'
 import type { LivePhotoConfig } from '@/lib/live-photo-config'
 import { getLivePhotoConfig } from '@/lib/live-photo-config-store'
 import { prisma } from '@/lib/prisma'
 import { buildTranscodeArgs, getFfmpegExecutable } from '@/lib/live-photo-ffmpeg'
-import { readPrivateLivePhotoObject, uploadPrivateLivePhotoObject } from '@/lib/live-photo-storage'
+import { deleteLivePhotoObjects, readPrivateLivePhotoObject, uploadPrivateLivePhotoObject } from '@/lib/live-photo-storage'
 
 const queue: string[] = []
 const running = new Set<string>()
@@ -47,14 +48,36 @@ async function runFfmpeg(args: string[], timeoutMs: number, assetId: string) {
 
 async function transcodeAsset(assetId: string, config: LivePhotoConfig) {
   const asset = await prisma.livePhotoAsset.findUnique({ where: { id: assetId } })
-  if (!asset || asset.status === 'CANCELLED' || asset.status === 'READY') return
-  const directory = await mkdtemp(path.join(tmpdir(), 'ecfc-live-photo-'))
-  try {
-    await prisma.livePhotoAsset.update({
-      where: { id: assetId },
-      data: { status: 'PROCESSING', stage: 'read-originals', errorCode: null, errorMessage: null },
+  if (!asset || asset.status !== 'PENDING') return
+  // The explicitly advanced timestamp fences old attempts after stale-job recovery.
+  let revision = asset.updatedAt
+  const nextRevision = () => new Date(Math.max(Date.now(), revision.getTime() + 1))
+  const claimedAt = nextRevision()
+  const claimed = await prisma.livePhotoAsset.updateMany({
+    where: { id: assetId, status: 'PENDING', updatedAt: revision },
+    data: { status: 'PROCESSING', stage: 'read-originals', errorCode: null, errorMessage: null, updatedAt: claimedAt },
+  })
+  if (!claimed.count) return
+  revision = claimedAt
+  const transition = async (data: Prisma.LivePhotoAssetUpdateManyMutationInput) => {
+    const updatedAt = nextRevision()
+    const { count } = await prisma.livePhotoAsset.updateMany({
+      where: { id: assetId, status: 'PROCESSING', updatedAt: revision },
+      data: { ...data, updatedAt },
     })
+    if (count) revision = updatedAt
+    return count === 1
+  }
 
+  let directory: string | undefined
+  const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '') + '/processed-' + randomUUID()
+  const coverKey = prefix + '/cover.webp'
+  const thumbnailKey = prefix + '/thumb.webp'
+  const videoKey = prefix + '/video.mp4'
+  let wroteOutputs = false
+  let committed = false
+  try {
+    directory = await mkdtemp(path.join(tmpdir(), 'ecfc-live-photo-'))
     const [coverSource, videoSource] = await Promise.all([
       readPrivateLivePhotoObject({ key: asset.sourceCoverKey, range: null }),
       readPrivateLivePhotoObject({ key: asset.sourceVideoKey, range: null }),
@@ -71,14 +94,11 @@ async function transcodeAsset(assetId: string, config: LivePhotoConfig) {
       .webp({ quality: 70 })
       .toBuffer()
 
-    await prisma.livePhotoAsset.update({
-      where: { id: assetId },
-      data: {
-        stage: 'transcode',
-        widthSource: coverMeta.width ?? null,
-        heightSource: coverMeta.height ?? null,
-      },
-    })
+    if (!await transition({
+      stage: 'transcode',
+      widthSource: coverMeta.width ?? null,
+      heightSource: coverMeta.height ?? null,
+    })) return
 
     const inputPath = path.join(directory, `source.${asset.sourceVideoKey.toLowerCase().endsWith('.mov') ? 'mov' : 'mp4'}`)
     const outputPath = path.join(directory, 'live.mp4')
@@ -101,17 +121,18 @@ async function transcodeAsset(assetId: string, config: LivePhotoConfig) {
     if (!video) throw new Error('LIVE_PHOTO_TRANSCODE_EMPTY')
     if (video.byteLength > config.maxAssetBytes) throw new Error('LIVE_PHOTO_TOO_LARGE')
 
-    await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { stage: 'upload-results' } })
-    const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
-    const [coverKey, thumbnailKey, videoKey] = await Promise.all([
-      uploadPrivateLivePhotoObject({ key: `${prefix}/cover.webp`, body: cover, contentType: 'image/webp' }),
-      uploadPrivateLivePhotoObject({ key: `${prefix}/thumb.webp`, body: thumbnail, contentType: 'image/webp' }),
-      uploadPrivateLivePhotoObject({ key: `${prefix}/video.mp4`, body: video, contentType: 'video/mp4' }),
+    if (!await transition({ stage: 'upload-results' })) return
+    wroteOutputs = true
+    // Wait for every in-flight put before cleanup so a late put cannot resurrect a key.
+    const uploads = await Promise.allSettled([
+      uploadPrivateLivePhotoObject({ key: coverKey, body: cover, contentType: 'image/webp' }),
+      uploadPrivateLivePhotoObject({ key: thumbnailKey, body: thumbnail, contentType: 'image/webp' }),
+      uploadPrivateLivePhotoObject({ key: videoKey, body: video, contentType: 'video/mp4' }),
     ])
+    const failed = uploads.find(result => result.status === 'rejected')
+    if (failed?.status === 'rejected') throw failed.reason
 
-    await prisma.livePhotoAsset.update({
-      where: { id: assetId },
-      data: {
+    committed = await transition({
         status: 'READY',
         stage: 'done',
         coverKey,
@@ -125,19 +146,21 @@ async function transcodeAsset(assetId: string, config: LivePhotoConfig) {
         audioCodec: config.keepAudio && asset.hasAudio ? 'aac' : null,
         hasAudio: config.keepAudio && asset.hasAudio,
         processedAt: new Date(),
-      },
     })
   } catch (error) {
-    const latest = await prisma.livePhotoAsset.findUnique({ where: { id: assetId }, select: { status: true } }).catch(() => null)
-    if (latest?.status === 'CANCELLED') return
     const code = error instanceof Error && /^LIVE_PHOTO_[A-Z_]+$/.test(error.message) ? error.message : 'LIVE_PHOTO_TRANSCODE_FAILED'
-    await prisma.livePhotoAsset.update({
-      where: { id: assetId },
-      data: { status: 'FAILED', stage: 'failed', errorCode: code, errorMessage: code.slice(0, 120) },
-    }).catch(() => undefined)
-    console.warn('[live-photo.transcode]', { assetId, code })
+    if (await transition({ status: 'FAILED', stage: 'failed', errorCode: code, errorMessage: code.slice(0, 120) }).catch(() => false)) {
+      console.warn('[live-photo.transcode]', { assetId, code })
+    }
   } finally {
-    await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+    if (wroteOutputs && !committed) {
+      // A lost DB response is ambiguous; never delete a possibly published output.
+      const published = await prisma.livePhotoAsset.findUnique({ where: { id: assetId }, select: { videoKey: true } }).catch(() => undefined)
+      if (published !== undefined && published?.videoKey !== videoKey) {
+        await deleteLivePhotoObjects([coverKey, thumbnailKey, videoKey])
+      }
+    }
+    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined)
   }
 }
 
