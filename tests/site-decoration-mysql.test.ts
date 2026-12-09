@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const database = process.env.DECORATION_TEST_DATABASE_URL
+const isolated = database ? new URL(database) : null
+if (isolated && (isolated.protocol !== 'mysql:' || isolated.hostname !== '127.0.0.1' || isolated.pathname !== '/ecfc_decoration_qa')) {
+  throw new Error('Seasonal decoration integration tests require the isolated loopback QA database')
+}
+
+test('additive migration, independent accounts, eligibility, CAS, lifecycle, audit and expiry on isolated MySQL', { skip: !isolated }, async () => {
+  process.env.DATABASE_URL = database!
+  const { prisma } = await import('../lib/prisma')
+  const { changeDecorationAdmin, DecorationError, readDecorationAdmin, readDecorationSnapshot, registerDecorationAsset, saveDecorationPreference } =
+    await import('../lib/site-decoration-server')
+  const { defaultDecorationPreference } = await import('../lib/site-decoration')
+  const { christmasDecorationDraft } = await import('../lib/site-decoration-christmas')
+  const suffix = randomUUID().slice(0, 8)
+  const a = 'decoration-a-' + suffix, b = 'decoration-b-' + suffix, admin = 'decoration-admin-' + suffix
+  const secondAdmin = 'decoration-editor-' + suffix
+  const priorRow = 'decoration-old-' + suffix
+  const now = Date.now()
+  const pack = {
+    ...christmasDecorationDraft(), id: 'qa-' + suffix,
+    startsAt: new Date(now - 3_600_000).toISOString(), endsAt: new Date(now + 3_600_000).toISOString(),
+    eligibility: { type: 'ALLOWLIST' as const, userIds: [a] },
+    endBehavior: 'CONTINUE' as const,
+  }
+  const rejectStatus = (status: number) => (error: unknown) => error instanceof DecorationError && error.status === status
+  try {
+    for (const id of [a, b, admin, secondAdmin]) await prisma.user.create({ data: {
+      id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolated-test-only',
+      Profile: { create: { displayName: id } },
+    } })
+    await prisma.$executeRaw`INSERT INTO UserDisplayPreference (id, userId, dailyPrescriptionTheme, entertainmentTheme, createdAt, updatedAt)
+      VALUES (${priorRow}, ${a}, 'CLINIC_MINIMAL', '#ab12ef', NOW(3), NOW(3))`
+    const migration = readFileSync('prisma/migrations/20261209070000_add_site_decoration_preference/migration.sql', 'utf8')
+      .split(/\r?\n/).filter((line) => !line.startsWith('--')).join('\n').trim()
+    assert.equal(migration, 'ALTER TABLE `UserDisplayPreference` ADD COLUMN `decoration` JSON NULL;')
+    await prisma.$executeRawUnsafe(migration) // Exact allowlisted additive DDL; isolated loopback QA schema only.
+    assert.equal((await prisma.userDisplayPreference.findUniqueOrThrow({ where: { userId: a } })).decoration, null)
+    assert.equal((await readDecorationSnapshot(a)).activePack, null)
+
+    const runtimeKey = 'site.decoration.runtime'
+    assert.equal(await prisma.siteSetting.count({ where: { key: runtimeKey } }), 0)
+    const simultaneous = await Promise.allSettled([
+      changeDecorationAdmin(admin, { action: 'SAVE', pack, revision: 0 }),
+      changeDecorationAdmin(secondAdmin, { action: 'SAVE', pack, revision: 0 }),
+    ])
+    assert.equal(simultaneous.filter((result) => result.status === 'fulfilled').length, 1)
+    const rejected = simultaneous.find((result) => result.status === 'rejected')
+    assert.ok(rejected && rejectStatus(409)(rejected.reason))
+    const draft = (await readDecorationAdmin()).packs.filter(({ id }) => id === pack.id)
+    assert.deepEqual(draft.map(({ status, revision }) => ({ status, revision })), [{ status: 'DRAFT', revision: 1 }])
+    assert.equal(await prisma.siteSetting.count({ where: { key: runtimeKey } }), 1)
+    const actors = { in: [admin, secondAdmin] }
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_save' } }), 1)
+    await assert.rejects(changeDecorationAdmin('no-admin-row-' + suffix, {
+      action: 'SAVE', pack: { ...pack, id: 'rollback-' + suffix }, revision: 0,
+    }), (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'P2003'))
+    assert.equal(await prisma.siteSetting.count({ where: { key: 'site.decoration.pack.rollback-' + suffix } }), 0)
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_save' } }), 1)
+    await assert.rejects(changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }), rejectStatus(400))
+    await changeDecorationAdmin(admin, { action: 'PUBLISH', id: pack.id, revision: 1 })
+    const assetA = 'asset-' + randomUUID().replaceAll('-', '')
+    const assetB = 'asset-' + randomUUID().replaceAll('-', '')
+    const warm = await Promise.allSettled([
+      changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }),
+      changeDecorationAdmin(secondAdmin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }),
+      registerDecorationAsset(admin, assetA, 40, 20),
+      registerDecorationAsset(secondAdmin, assetB, 20, 40),
+    ])
+    const defaultWinners = warm.slice(0, 2).filter((result) => result.status === 'fulfilled')
+    const defaultConflict = warm.slice(0, 2).find((result) => result.status === 'rejected')
+    assert.equal(defaultWinners.length, 1)
+    assert.ok(defaultConflict && rejectStatus(409)(defaultConflict.reason))
+    assert.ok(warm.slice(2).every(({ status }) => status === 'fulfilled'))
+    const warmState = await readDecorationAdmin()
+    assert.deepEqual(warmState.runtime, { defaultPackId: pack.id, revision: 1 })
+    assert.equal(warmState.assets.filter(({ id }) => id === assetA || id === assetB).length, 2)
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_set_default' } }), 1)
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_upload_asset' } }), 2)
+    const scoped = await readDecorationSnapshot(a)
+    assert.equal(scoped.activePack?.id, pack.id)
+    assert.equal(scoped.availablePacks.length, 1)
+    assert.ok(scoped.nextBoundaryAt)
+    assert.doesNotMatch(JSON.stringify(scoped), /userIds|ALLOWLIST/)
+    assert.deepEqual((await readDecorationSnapshot(b)).availablePacks, [])
+    assert.equal((await readDecorationSnapshot()).activePack, null)
+    await assert.rejects(saveDecorationPreference(b, { ...defaultDecorationPreference, mode: 'PACK', packId: pack.id }), rejectStatus(403))
+
+    const classic = await saveDecorationPreference(a, { ...defaultDecorationPreference, mode: 'CLASSIC', nav: false })
+    assert.equal(classic.activePack, null)
+    assert.equal((await readDecorationSnapshot(a)).preference.nav, false)
+    assert.equal((await readDecorationSnapshot(b)).preference.mode, 'AUTO')
+    const selected = await saveDecorationPreference(a, { ...defaultDecorationPreference, mode: 'PACK', packId: pack.id })
+    assert.equal(selected.activePack?.id, pack.id)
+    assert.equal(selected.preference.mode, 'PACK')
+    if (selected.preference.mode !== 'PACK') throw new Error('Expected claimed seasonal selection')
+    const retainedSelection = await saveDecorationPreference(a, { ...defaultDecorationPreference, mode: 'PACK', packId: pack.id, snow: false })
+    assert.equal(retainedSelection.preference.mode === 'PACK' && retainedSelection.preference.selectedAt, selected.preference.selectedAt)
+
+    // Advance expiry without sleeping: make the selected timestamp before end, and read using the actual server clock.
+    const published = (await readDecorationAdmin()).packs.find(({ id }) => id === pack.id)!
+    const end = new Date(Date.now() - 1000).toISOString()
+    const acquisition = new Date(Date.now() - 60_000).toISOString()
+    await prisma.userDisplayPreference.update({ where: { userId: a }, data: {
+      decoration: { ...selected.preference, selectedAt: acquisition },
+    } })
+    await changeDecorationAdmin(admin, { action: 'SAVE', pack: { ...published, endsAt: end }, revision: published.revision })
+    assert.equal((await readDecorationSnapshot(a)).activePack?.id, pack.id)
+    assert.deepEqual((await readDecorationSnapshot(a)).availablePacks, [])
+    await assert.rejects(changeDecorationAdmin(admin, { action: 'UNLIST', id: pack.id, revision: 2 }), rejectStatus(409))
+    await changeDecorationAdmin(admin, { action: 'UNLIST', id: pack.id, revision: 3 })
+    assert.equal((await readDecorationAdmin()).runtime.defaultPackId, null)
+    assert.equal((await readDecorationSnapshot(a)).activePack, null)
+    const copy = await changeDecorationAdmin(admin, { action: 'COPY', id: pack.id, revision: 4 })
+    assert.ok(copy && copy !== pack.id)
+    await changeDecorationAdmin(admin, { action: 'DELETE', id: pack.id, revision: 4 })
+    assert.ok(!(await readDecorationAdmin()).packs.some(({ id }) => id === pack.id))
+    assert.ok((await readDecorationAdmin()).packs.some(({ id, status }) => id === copy && status === 'DRAFT'))
+    const audit = await prisma.adminActionLog.findMany({ where: { adminId: actors }, select: { action: true } })
+    for (const action of ['save', 'publish', 'set_default', 'unlist', 'copy', 'delete'])
+      assert.ok(audit.some((row) => row.action === 'site_decoration_' + action), action)
+    const row = await prisma.userDisplayPreference.findUniqueOrThrow({ where: { userId: a } })
+    assert.equal(row.id, priorRow)
+    assert.equal(row.dailyPrescriptionTheme, 'CLINIC_MINIMAL')
+    assert.equal(row.entertainmentTheme, '#ab12ef')
+  } finally {
+    await prisma.$disconnect()
+  }
+})

@@ -244,7 +244,13 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const themeMigration = read('prisma/migrations/20261209060000_add_entertainment_theme/migration.sql')
     .split(/\r?\n/).filter(line => !line.startsWith('--')).join('\n').trim()
   assert.equal(themeMigration, 'ALTER TABLE `UserDisplayPreference` ADD COLUMN `entertainmentTheme` VARCHAR(24) NULL;')
-  comparableBlocks.set('UserDisplayPreference', newDisplayPreferences.filter(field => field !== entertainmentThemeField))
+  const decorationThemeField = 'decoration Json?'
+  assert.equal(newDisplayPreferences.filter(field => field === decorationThemeField).length, 1)
+  const decorationMigration = read('prisma/migrations/20261209070000_add_site_decoration_preference/migration.sql')
+    .split(/\r?\n/).filter(line => !line.startsWith('--')).join('\n').trim()
+  assert.equal(decorationMigration, 'ALTER TABLE `UserDisplayPreference` ADD COLUMN `decoration` JSON NULL;')
+  comparableBlocks.set('UserDisplayPreference', newDisplayPreferences.filter(field =>
+    field !== entertainmentThemeField && field !== decorationThemeField))
   comparableBlocks.set('MusicPlayRecord', originalMusicFields)
   comparableBlocks.delete('MusicPlaySource')
   comparableBlocks.set('SocialSyncState', syncFields.filter((field) => field !== 'leaseGeneration BigInt @default(0)'))

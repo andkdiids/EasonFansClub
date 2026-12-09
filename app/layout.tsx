@@ -21,6 +21,10 @@ import { getEcenterFeaturesForUser } from '@/lib/ecenter-features'
 import { buildPageMetadata, SITE_DESCRIPTION, SITE_TITLE } from '@/lib/share-metadata'
 import { WECHAT_SHARE_IMAGE_PATH } from '@/lib/wechat-share-image'
 import './globals.css'
+import './site-decoration.css'
+import { DecorationProvider } from '@/components/decorations/DecorationProvider'
+import { DecorationSnow } from '@/components/decorations/DecorationSnow'
+import { readDecorationSnapshot } from '@/lib/site-decoration-server'
 import './entertainment-theme.css'
 
 // The root shell reads the request session and runtime site configuration.
@@ -75,11 +79,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   }) : null
   const fallbackGrowth = calculateGrowthSummary(sessionUser?.experience || 0, [...defaultGrowthLevels])
   const emptyUnreadSummary = { notifications: 0, system: 0, replies: 0, likes: 0, wall: 0, feedbackReplies: 0, feedback: 0, friendRequests: 0, directMessages: 0, messages: 0, review: 0, total: 0 }
-  const [appearance, canAccessAdmin, growth] = sessionUser ? await Promise.all([
+  const [appearance, canAccessAdmin, growth, decoration] = sessionUser ? await Promise.all([
     getSiteAppearance().catch(() => null),
     hasAdminPermission(sessionUser).catch(() => false),
     getGrowthSummary(sessionUser.experience || 0).catch(() => fallbackGrowth),
-  ]) : [null, false, fallbackGrowth]
+    readDecorationSnapshot(sessionUser.id).catch(() => null),
+  ]) : [null, false, fallbackGrowth, null]
   const unreadSummary: UnreadSummary | null = sessionUser
     ? await getUnreadSummary(sessionUser.id, Boolean(canAccessAdmin)).catch((error) => {
         logNotificationError('layout.unread-summary', { userId: sessionUser.id }, error)
@@ -111,11 +116,14 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <VirtualKeyboardManager />
         <PostReturnBoundary viewerScope={sessionUser ? 'viewer:' + sessionUser.id : 'guest'} />
         <NotificationProvider userId={sessionUser?.id || null} initialSummary={unreadSummary}>
+          <DecorationProvider key={sessionUser?.id ?? "guest"} viewerId={sessionUser?.id ?? null} initial={decoration}>
+          <DecorationSnow />
           <MusicPlayerProvider>
             <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>
               {children}
             </AppShell>
           </MusicPlayerProvider>
+          </DecorationProvider>
         </NotificationProvider>
         <NotificationToast enabled={Boolean(sessionUser)} />
         {sessionUser && shunItemsFeatureEnabled() && <ShunDropToast key={sessionUser.id} userId={sessionUser.id} />}

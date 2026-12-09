@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
 
@@ -85,10 +86,10 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
 
   return <>
     <aside className="app-sidebar">
-      <Link href="/community" className="sidebar-brand" aria-label="社区首页"><BrandMark logoUrl={logoUrl} compact /></Link>
+      <Link href="/community" className="sidebar-brand sd-anchor" aria-label="社区首页"><BrandMark logoUrl={logoUrl} compact /><DecorationSlot name="desktop-logo" /></Link><DecorationSlot name="desktop-sidebar" />
       <div className="app-sidebar-scroll" data-ecenter-editing={ecenterEditing ? 'true' : undefined}>
         {navigation(primaryNavigation, '主要导航')}
-        {!ecenterEditing ? <div className="sidebar-section-heading">
+        {!ecenterEditing ? <div className="sidebar-section-heading sd-anchor"><DecorationSlot name="desktop-quick-links" />
           <p className="sidebar-section-label">快捷入口</p>
           <EcenterEditButton onClick={() => setEcenterEditing(true)}>编辑</EcenterEditButton>
         </div> : null}
@@ -100,6 +101,7 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
         <Link href="/notifications" role="menuitem">消息中心</Link>
         <Link href="/settings/security" role="menuitem">账号安全</Link>
         <Link href="/settings/privacy" role="menuitem">隐私设置</Link>
+        <Link href="/settings/decoration" role="menuitem">主题装扮</Link>
         {canAccessAdmin ? <Link href="/admin" role="menuitem" className="sidebar-user-admin">后台管理</Link> : null}
         <button type="button" role="menuitem" onClick={logout}>退出登录</button>
       </div> : null}

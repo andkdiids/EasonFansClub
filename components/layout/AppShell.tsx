@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import { usePathname } from 'next/navigation'
 import { type ReactNode, useEffect, useState } from 'react'
@@ -42,7 +43,7 @@ export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecen
 
   return <div
     className="app-shell"
-    data-post-composer-route={isPostComposerRoute || undefined}
+    data-post-composer-route={isPostComposerRoute || undefined} data-decoration-suppressed={isPostComposerRoute || pathname.startsWith("/admin") || undefined}
     data-music-route={isMusicRoute || undefined}
     data-desktop-immersive={isEntertainmentRoute ? 'true' : undefined}
     data-sidebar-collapsed={isEntertainmentRoute && sidebarCollapsed ? 'true' : undefined}
@@ -50,7 +51,7 @@ export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecen
     <Sidebar user={user} growth={growth} logoUrl={logoUrl} unreadCount={currentUnreadCount} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} />
     <div className="app-main-area">
       <Topbar user={user} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} />
-      <div className="app-page-content">{children}</div>
+      <div className="app-page-content">{!isPostComposerRoute && !isMusicRoute && !isEntertainmentRoute && !pathname.startsWith("/admin") ? <DecorationSlot name="background" /> : null}{children}</div>
       <footer className="site-footer-info"><IcpRecord /></footer>
     </div>
     <MobileNavigation unreadCount={currentUnreadCount} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} />
