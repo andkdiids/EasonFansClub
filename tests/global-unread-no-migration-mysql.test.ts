@@ -141,6 +141,7 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     assert.equal((await getUnreadSummary(viewer)).directMessages, 6)
     // Exercise the same SQL template under EXPLAIN in the isolated schema.
     let plan = ''
+    let exactUnreadSql = ''
     const plannedDb = {
       $queryRaw: async <T>(strings: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
         const statement = Prisma.sql(strings, ...params)
@@ -153,6 +154,7 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
           const literal = typeof value === 'string' ? 'CONVERT(0x' + Buffer.from(value).toString('hex') + ' USING utf8mb4) COLLATE utf8mb4_unicode_ci' : String(value)
           return literal + statement.strings[i + 1]
         }).join('')
+        exactUnreadSql = sql
         assert.ok(isolated)
         plan = execFileSync(process.env.MYSQL_BINARY || 'mysql', [
           '--no-defaults', '--protocol=TCP', '--batch', '--raw', '--skip-column-names', '--connect-timeout=5',
@@ -187,6 +189,63 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       samples.push(Math.round(performance.now() - start))
     }
     t.diagnostic('100 synthetic threads, exact unread SQL EXPLAIN: ' + JSON.stringify(planDigest) + '; list request ms: ' + samples.join(','))
+    // All unrelated conversations belong exclusively to existing synthetic peers.
+    // Exercise a disproportionate shared message table without inflating the target's inbox.
+    const unrelatedThreads = 6_000
+    const messagesPerUnrelatedThread = 10
+    for (let start = 0; start < unrelatedThreads; start += 300) {
+      const threads = Array.from({ length: 300 }, (_, i) => {
+        const n = start + i
+        return { id: 'perf-thread-' + suffix + '-' + n, first: peers[n % peers.length],
+          second: peers[(n + 1 + Math.floor(n / peers.length)) % peers.length] }
+      })
+      await prisma.conversation.createMany({ data: threads.map(({ id }) => ({ id })) })
+      await prisma.conversationParticipant.createMany({ data: threads.flatMap(({ id, first, second }) =>
+        [first, second].map(userId => ({ conversationId: id, userId }))) })
+      await prisma.directMessage.createMany({ data: threads.flatMap(({ id, first, second }) =>
+        Array.from({ length: messagesPerUnrelatedThread }, (_, n) => ({
+          conversationId: id, senderId: n % 2 ? first : second, type: 'TEXT' as const,
+          createdAt: new Date(at + n), content: 'Synthetic unrelated message',
+        }))) })
+    }
+    // Use synchronized stats for deterministic comparison; loopback guard remains mandatory.
+    await prisma.$queryRaw`ANALYZE TABLE ConversationParticipant, DirectMessage`
+    assert.ok(isolated && exactUnreadSql)
+    const benchCli = (statement: string) => execFileSync(process.env.MYSQL_BINARY || 'mysql', [
+      '--no-defaults', '--protocol=TCP', '--batch', '--raw', '--skip-column-names', '--connect-timeout=5',
+      '--host=' + isolated.hostname, '--port=' + (isolated.port || '3306'),
+      '--user=' + decodeURIComponent(isolated.username), '--database=ecfc_unread_qa',
+    ], {
+      input: 'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;\n' + statement + ';\n',
+      encoding: 'utf8', env: { ...process.env, MYSQL_PWD: decodeURIComponent(isolated.password) },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim()
+    const candidate = exactUnreadSql.replace(/^SELECT\s+/i, 'SELECT STRAIGHT_JOIN ')
+    assert.notEqual(candidate, exactUnreadSql, 'comparison variant must force viewer-first join')
+    for (const [name, sql] of [['baseline', exactUnreadSql], ['viewer-first', candidate]] as const) {
+      const tree = benchCli('EXPLAIN ANALYZE ' + sql)
+      // Match the DirectMessage iterator, not the filter above it. Indexed
+      // probe work is average rows per loop × actual loops.
+      const trace = tree.split('\n').find(line => /(?:index|table scan).*\bdm\b/i.test(line))
+      assert.ok(trace, name + ': missing DirectMessage iterator: ' + tree)
+      const actual = /actual time=[^)]*?rows=([\d.]+) loops=(\d+)/.exec(trace)
+      assert.ok(actual, name + ': missing actual rows/loops: ' + trace)
+      const visited = Number(actual[1]) * Number(actual[2])
+      t.diagnostic(name + ' actual DirectMessage visits=' + visited + ': ' + trace.trim())
+      // Expected target work is ~140; threshold >20× that but <5% of
+      // unrelated rows. Assert operations, not noisy CI wall-clock.
+      assert.ok(visited < unrelatedThreads * messagesPerUnrelatedThread * 0.05,
+        name + ' visited too many unrelated rows: ' + visited + '\n' + tree)
+      assert.match(trace, /index (?:lookup|range scan|skip scan).*\bdm\b.*conversationId_createdAt|(?:covering )?index.*\bdm\b.*conversationId_createdAt/i)
+    }
+    const loadedSamples: number[] = []
+    for (let sample = 0; sample < 5; sample++) {
+      const start = performance.now()
+      assert.equal((await rows()).length, 30)
+      assert.equal((await getUnreadSummary(viewer)).directMessages, 6)
+      loadedSamples.push(Math.round(performance.now() - start))
+    }
+    t.diagnostic('100 target threads / 60000 unrelated messages: combined HTTP inbox + summary getter ms: ' + loadedSamples.join(','))
     const inspect = await list(request('/api/direct-conversations?inspect=unread-counts&userId=' + encodeURIComponent(peers[1])))
     assert.equal(inspect.status, 200)
     assert.match(inspect.headers.get('cache-control') || '', /private.*no-store/)
