@@ -5,7 +5,7 @@ import { beijingDecorationTime, decorationAvailability, siteDecorationSyncKey, d
   decorationSchemes, decorationSlots, defaultDecorationPreference, parseDecorationPack, toPublicDecorationPack,
   type DecorationAdminSnapshot,type DecorationAssetPlacement,type DecorationEligibility,type DecorationPack,type DecorationSlot as Slot,
 } from '@/lib/site-decoration'
-import { christmasAssetNames,christmasDecorationDraft } from '@/lib/site-decoration-christmas'
+import { christmasAssetNames,christmasDecorationDraft,resolveOfficialChristmasRailArtwork } from '@/lib/site-decoration-christmas'
 import { DecorationProvider } from './DecorationProvider'
 import { DecorationSlot } from './DecorationSlot'
 import { DecorationSnow } from './DecorationSnow'
@@ -16,7 +16,7 @@ const names:Record<Slot,string>={
   home:'首页','background':'页面背景','card-corner':'卡片边角','dialog-corner':'弹窗边角',loading:'加载动画',effect:'全站雪花',
 }
 const statuses={DRAFT:'草稿',PUBLISHED:'已上架',UNLISTED:'已下架',DELETED:'已删除'}
-const bounds=[['width','宽度',8,768,1],['height','高度',8,384,1],['scale','缩放',.25,2,.05],['x','水平偏移',-96,96,1],['y','垂直偏移',-96,96,1],['opacity','透明度',0,1,.02]] as const
+const bounds=[['width','宽度',8,768,1],['height','高度',8,384,1],['scale','缩放',.25,2,'any'],['x','水平偏移',-96,96,1],['y','垂直偏移',-96,96,1],['opacity','透明度',0,1,'any']] as const
 const beijingInput=(value:string)=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,16)
 const api='/api/admin/decoration'
 
@@ -56,6 +56,8 @@ function Preview({ pack, assets, device, scheme }: Readonly<{pack:DecorationPack
 
 export function DecorationAdmin({initial}:Readonly<{initial:DecorationAdminSnapshot}>) {
   const [data,setData]=useState(initial)
+  const [advanced,setAdvanced]=useState(false)
+  const [showOfficialPreview,setShowOfficialPreview]=useState(false)
   const [selection,setSelection]=useState(initial.runtime.defaultPackId ?? '')
   const [draft,setDraft]=useState<DecorationPack|null>(null)
   const [slot,setSlot]=useState<Slot>('desktop-topbar')
@@ -89,12 +91,12 @@ export function DecorationAdmin({initial}:Readonly<{initial:DecorationAdminSnaps
       } catch { /* storage and foreground refresh remain available */ }
       window.dispatchEvent(new CustomEvent(siteDecorationSyncKey, { detail: signal }))
       const actual=await getData()
-      if(operation.action==='SET_DEFAULT'){
+      if(operation.action==='SET_DEFAULT'||operation.action==='ENABLE_OFFICIAL_CHRISTMAS'){
         setSelection(actual.runtime.defaultPackId ?? '')
       } else {
         setDraft(actual.packs.find((pack)=>pack.id===result?.id&&pack.status!=='DELETED') ?? null)
       }
-      setMessage(operation.action==='SAVE'?'已保存配置':operation.action==='APPLY_CHRISTMAS_ART'?'新版圣诞素材已应用':operation.action==='SET_DEFAULT'?'全站装扮已更新':'设置已更新')
+      setMessage(operation.action==='SAVE'?'已保存配置':operation.action==='APPLY_CHRISTMAS_ART'?'新版圣诞素材已应用':(operation.action==='SET_DEFAULT'||operation.action==='ENABLE_OFFICIAL_CHRISTMAS')?'全站装扮已更新':'设置已更新')
     }catch(error){setMessage(error instanceof Error?error.message:'操作失败')}
     finally{setBusy(false)}
   }
@@ -120,6 +122,9 @@ export function DecorationAdmin({initial}:Readonly<{initial:DecorationAdminSnaps
   }
   const deployed=livePacks.find(pack=>pack.id===data.runtime.defaultPackId&&pack.eligibility.type==='PUBLIC')
   const rolloutState=deployed ? decorationAvailability(deployed,new Date().toISOString()) : 'HIDDEN'
+  const official=livePacks.find(pack=>pack.id==='merry-christmas')
+  const officialSelected=data.runtime.defaultPackId==='merry-christmas'
+  const officialPreview=resolveOfficialChristmasRailArtwork(official??christmasDecorationDraft())
   const eligibility=draft?.eligibility
   function setEligibility(type:DecorationEligibility['type']){
     field('eligibility',type==='PUBLIC'?{type}:type==='ALLOWLIST'?{type,userIds:[]}:type==='ACTIVITY'?{type,activityId:''}:{type,mode:'ALL',conditions:[{type:'BADGE',id:''}]})
@@ -135,10 +140,29 @@ export function DecorationAdmin({initial}:Readonly<{initial:DecorationAdminSnaps
   const assets=(selection:string,onChange:(id:string)=>void)=><select aria-label="装饰素材" value={selection} onChange={(event)=>onChange(event.target.value)}>{data.assets.map((asset)=><option value={asset.id} key={asset.id}>{christmasAssetNames[asset.id]||asset.id}</option>)}</select>
   return <main className="sd-tool sd-admin">
     <header className="sd-tool-heading"><h1>主题装扮管理</h1><p>限定装扮只作用于装饰层，不更改全站深浅模式或业务组件。</p></header>
-    <section className="sd-global-control" aria-label="全站装扮控制">
-      <h2>全站装扮</h2>
+    <section className="sd-global-control sd-official-card" aria-label="官方圣诞装扮">
+      <h2>官方圣诞装扮</h2>
       <p>{deployed && rolloutState!=='HIDDEN' ? (rolloutState==='ACTIVE'?'当前生效：':rolloutState==='SCHEDULED'?'等待开始：':'已到期：')+deployed.name : '当前：经典外观'}</p>
-      <p>开启后，访客和账号无需手动选择。按照装扮的北京时间生效，到期自动关闭；用户可以保留无装饰或减少动效的偏好。</p>
+      <p>松枝暖灯、铃铛、Logo 圣诞帽和飘雪已经配好。无需上传素材或填写数值。保留现有排期，并在结束后自动关闭。</p>
+      <div className="sd-official-controls">
+        <button type="button" aria-expanded={showOfficialPreview} onClick={()=>setShowOfficialPreview(open=>!open)}>{showOfficialPreview?'收起圣诞预览':'预览圣诞装扮'}</button>
+        {officialSelected ? <button type="button" disabled={busy} onClick={()=>void patch({action:'SET_DEFAULT',id:null,revision:data.runtime.revision})}>关闭全站装扮</button> :
+          <button type="button" data-decor-primary disabled={busy} onClick={()=>void patch({action:'ENABLE_OFFICIAL_CHRISTMAS',revision:data.runtime.revision})}>发布并开启全站圣诞装扮</button>}
+        <button type="button" aria-expanded={advanced} onClick={()=>setAdvanced(open=>!open)}>{advanced?'收起高级设置':'高级设置'}</button>
+      </div>
+      {showOfficialPreview&&<div className="sd-preview-pane">
+        <div className="sd-admin-toolbar" aria-label="官方模板预览选项">
+          <button type="button" aria-pressed={device==='DESKTOP'} onClick={()=>setDevice('DESKTOP')}>PC 预览</button>
+          <button type="button" aria-pressed={device==='MOBILE'} onClick={()=>setDevice('MOBILE')}>手机预览</button>
+          <button type="button" aria-pressed={scheme==='DAY'} onClick={()=>setScheme('DAY')}>浅色预览</button>
+          <button type="button" aria-pressed={scheme==='MIDNIGHT'} onClick={()=>setScheme('MIDNIGHT')}>深色预览</button>
+        </div>
+        <Preview pack={officialPreview} assets={data.assets} device={device} scheme={scheme} />
+      </div>}
+    </section>
+    {advanced&&<>
+    <section className="sd-global-control" aria-label="自定义全站装扮">
+      <h2>自定义全站装扮</h2>
       <div className="sd-admin-toolbar">
         <label>全站主题<select value={selection} disabled={busy} onChange={(event)=>setSelection(event.target.value)}>
           <option value="">请选择已上架的公开主题</option>{livePacks.filter(pack=>pack.status==='PUBLISHED'&&pack.eligibility.type==='PUBLIC').map(pack=><option key={pack.id} value={pack.id}>{pack.name}</option>)}</select></label>
@@ -209,6 +233,7 @@ export function DecorationAdmin({initial}:Readonly<{initial:DecorationAdminSnaps
         </footer>
       </form>
     </div>}
+    </>}
     <p role="status" className="sd-admin-message">{message}</p>
   </main>
 }

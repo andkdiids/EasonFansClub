@@ -154,10 +154,74 @@
   [data-decoration-slot='mobile-logo'] [data-decoration-asset='christmas-v2-cap'] {
     inset-inline-start:0; inset-block-start:0; width:var(--sd-width); height:var(--sd-height);
   }
-  .app-topbar-brand:has([data-decoration-slot="mobile-logo"]) > [data-decoration-slot="mobile-logo"] { top:-8px; }
+  .app-topbar-brand > [data-decoration-slot="mobile-logo"]:has([data-decoration-asset='christmas-v2-cap']) { top:-8px; }
   [data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v2-nav'] { width:min(var(--sd-width),60%); height:min(var(--sd-height),37%); }
   [data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v2-garland'] {
     inset-inline-start:50%; inset-inline-end:auto; transform:translate(-50%,0); inset-block-start:0; width:min(var(--sd-width),54%); height:15px;
   }
   [data-decoration-asset='christmas-v2-garland'] img { object-position:center top; }
+}
+
+/* One responsive, winding illustration above and a separately tiled mobile bottom rail. */
+.sd-placement[data-decoration-repeat] { background-repeat:repeat-x; background-position:center top; }
+[data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v3-bottom'] {
+  inset-inline:0; inset-block-start:0; width:100%; height:var(--sd-height); transform:none;
+  background-size:auto var(--sd-height);
+}
+/* Opaque walnut sits between matching back/front drawings. Only edges reveal the rear stem. */
+[data-decoration-slot$='-topbar'] [data-decoration-asset='christmas-v6-beam'] {
+  inset-inline:0; width:100%; height:100%; transform:none; z-index:1;
+}
+[data-decoration-asset='christmas-v6-beam'] img { object-fit:fill; }
+[data-decoration-slot$='-topbar']:has([data-decoration-plane]) { overflow:visible; contain:none; }
+[data-decoration-slot$='-topbar'] [data-decoration-plane] {
+  inset-block-start:-9px; width:var(--sd-width); height:var(--sd-height); transform:none;
+}
+[data-decoration-slot$='-topbar'] [data-decoration-plane='rear'] { z-index:0; }
+[data-decoration-slot$='-topbar'] [data-decoration-plane='face'] { z-index:2; }
+[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v7-desktop-a-face'] { inset-inline-start:clamp(18px,9%,135px); }
+[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v7-desktop-b-face'] { inset-inline-start:67%; }
+.app-topbar-home>[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v7-desktop-b-face'] { inset-inline-start:42%; }
+[data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v7-mobile-face'] {
+  inset-inline-start:clamp(112px,calc(50% - 55px),210px); inset-block-start:-8px;
+}
+:root[data-theme='midnight'] :is([data-decoration-asset^='christmas-v3-'],[data-decoration-plane]) { filter:brightness(1.2) saturate(1.08); }
+@media (min-width:768px) {
+  .app-topbar:has(>[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v6-beam']) .app-topbar-search {
+    position:relative; z-index:3; background:#362820; border-color:#93735b; color:#fff3df;
+  }
+  .app-topbar:has(>[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v6-beam']) .app-topbar-search input { color:#fff7ea; }
+  .app-topbar:has(>[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v6-beam']) .app-topbar-search input::placeholder { color:#ead7c1; opacity:1; }
+}
+.app-topbar .app-topbar-actions { z-index:3; isolation:isolate; }
+@media (max-width:767px) {
+  .app-topbar:has(>[data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v6-beam']) :is(.app-topbar-brand,.app-topbar-actions) { z-index:3; color:#fff7ea; }
+  .app-topbar:has(>[data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v6-beam']) .app-topbar-brand :is(strong,small,em) { color:#fff7ea; }
+}
+[data-decoration-slot='mobile-logo']:has([data-decoration-asset='christmas-v6-cap']),
+[data-decoration-slot='desktop-logo']:has([data-decoration-asset='christmas-v6-cap']) { z-index:3; overflow:visible; contain:none; }
+[data-decoration-slot='desktop-logo'] [data-decoration-asset='christmas-v6-cap'] {
+  inset-block-start:1px; inset-inline-start:31px; width:30px; height:21px; transform:translateX(-43%);
+}
+[data-decoration-slot='mobile-logo'] [data-decoration-asset='christmas-v6-cap'] {
+  inset-block-start:-12px; inset-inline-start:13px; width:27px; height:19px; transform:translateX(-43%);
+}
+[data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v3-bottom'] {
+  mask-image:linear-gradient(90deg,black 0%,black calc(50% - 49px),transparent calc(50% - 39px),transparent calc(50% + 39px),black calc(50% + 49px),black 100%);
+}
+[data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v3-notch'] {
+  inset-inline-start:50%; inset-inline-end:auto; inset-block-start:0; width:94px; height:18px; transform:translateX(-50%);
+}
+[data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v3-notch'] img { object-position:center top; }
+.sd-official-card { display:grid; gap:10px; }
+.sd-official-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.sd-official-card .sd-preview-pane { position:static; }
+.sd-official-card .sd-preview { margin-inline:0; }
+
+/* Keep the existing theme control readable over the seasonal walnut instead of the default surface. */
+.app-topbar:has([data-decoration-asset='christmas-v6-beam']) .app-topbar-theme-toggle button {
+  color:#fff5de; font-weight:700; text-shadow:0 1px 3px #21150d;
+}
+.app-topbar:has([data-decoration-asset='christmas-v6-beam']) .app-topbar-theme-toggle button:focus-visible {
+  outline:2px solid #ffe1a7; outline-offset:2px;
 }

@@ -31,6 +31,16 @@ export const builtinDecorationAssets = {
   'christmas-v2-garland': '/decorations/christmas/ecfc-christmas-garland.svg',
   'christmas-v2-hero': '/decorations/christmas/ecfc-christmas-hero-evergreen.svg',
   'christmas-v2-accent': '/decorations/christmas/ecfc-christmas-bauble-accent.svg',
+  'christmas-v6-beam': '/decorations/christmas/ecfc-christmas-v6-walnut-beam.svg',
+  'christmas-v6-cap': '/decorations/christmas/ecfc-christmas-v6-level-logo-cap.svg',
+  'christmas-v7-desktop-a-rear': '/decorations/christmas/ecfc-christmas-v7-desktop-a-rear.svg',
+  'christmas-v7-desktop-a-face': '/decorations/christmas/ecfc-christmas-v7-desktop-a-face.svg',
+  'christmas-v7-desktop-b-rear': '/decorations/christmas/ecfc-christmas-v7-desktop-b-rear.svg',
+  'christmas-v7-desktop-b-face': '/decorations/christmas/ecfc-christmas-v7-desktop-b-face.svg',
+  'christmas-v7-mobile-rear': '/decorations/christmas/ecfc-christmas-v7-mobile-rear.svg',
+  'christmas-v7-mobile-face': '/decorations/christmas/ecfc-christmas-v7-mobile-face.svg',
+  'christmas-v3-bottom': '/decorations/christmas/ecfc-christmas-v3-bottom-fir-tile.svg',
+  'christmas-v3-notch': '/decorations/christmas/ecfc-christmas-v3-bottom-notch-wire.svg',
 } as const
 
 export type DecorationAssetPlacement = {
