@@ -79,7 +79,7 @@ export async function POST(
   const memberIds = conversation.ConversationParticipant
     .filter((participant) => !participant.isDeleted)
     .map((participant) => participant.userId)
-  emitRealtimeMany(memberIds, 'message', { conversationId })
+  emitRealtimeMany(memberIds, 'message', { conversationId, recalledMessageId: messageId })
   return NextResponse.json({ success: true, recalled: true, duplicate: false }, { headers: privateHeaders })
 }
 

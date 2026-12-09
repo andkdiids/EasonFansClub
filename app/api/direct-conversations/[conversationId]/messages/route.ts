@@ -18,6 +18,8 @@ import { parseMaterialShareSnapshot, type MaterialShareMessageView } from '@/lib
 import { getConversationRelation, getMessagePermission, lockedMessagePermission, reserveFirstMessageQuota } from '@/lib/relation'
 import { createNotificationWithDb } from '@/lib/notification-write'
 import { lockRelationPair, withRelationRetry } from '@/lib/relation-lock'
+import { directMessageReferenceId, directQuoteMetadata, unavailableDirectQuote, type DirectQuoteView } from '@/lib/direct-message-quote'
+import { DIRECT_QUOTE_CHECK_LIMIT, getVisibleQuotedTargets, resolveDirectQuoteTargets, resolveDirectQuoteViews } from '@/lib/direct-message-quote-server'
 
 const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0' }
 const messageSelect = {
@@ -60,14 +62,23 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
   if (!conversation) return NextResponse.json({ message: '会话不存在或无权查看' }, { status: 404, headers: privateHeaders })
 
   const url = new URL(request.url)
-  const cursor = parseCursor(url.searchParams.get('after'))
-  const before = cursor ? null : parseCursor(url.searchParams.get('before'))
+  const anchorInput = url.searchParams.get('anchor')
+  const anchorId = directMessageReferenceId(anchorInput)
+  if (anchorInput !== null && !anchorId) return messageFailure(400, 'INVALID_QUOTE', '原消息参数无效')
+  const recheckIds = [...new Set(url.searchParams.getAll('quoteReply').slice(0, DIRECT_QUOTE_CHECK_LIMIT)
+    .flatMap(value => directMessageReferenceId(value) ?? []))]
+  const targetId = directMessageReferenceId(url.searchParams.get('quoteTarget'))
+  const draftTarget = targetId ? (await resolveDirectQuoteTargets(user.id, conversationId, [targetId])).get(targetId) : null
+  const anchor = anchorId ? (await resolveDirectQuoteTargets(user.id, conversationId, [anchorId])).get(anchorId) : null
+  if (anchorId && !anchor) return messageFailure(404, 'QUOTE_UNAVAILABLE', '原消息已不可用')
+  const cursor = anchor ? null : parseCursor(url.searchParams.get('after'))
+  const before = anchor || cursor ? null : parseCursor(url.searchParams.get('before'))
   const take = cursor ? 101 : 51
   const viewerParticipant = conversation.ConversationParticipant.find((participant) => participant.userId === user.id)
-  const rows = await prisma.directMessage.findMany({
+  const scope = { conversationId, ...(viewerParticipant?.clearedAt ? { createdAt: { gt: viewerParticipant.clearedAt } } : {}) }
+  const rows = anchor ? await loadQuoteWindow(scope, anchor) : await prisma.directMessage.findMany({
     where: {
-      conversationId,
-      ...(viewerParticipant?.clearedAt ? { createdAt: { gt: viewerParticipant.clearedAt } } : {}),
+      ...scope,
       ...(cursor ? {
         OR: [
           { createdAt: { gt: cursor.createdAt } },
@@ -86,14 +97,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
     take,
     select: messageSelect,
   })
-  const hasMore = rows.length > (cursor ? 100 : 50)
+  const hasMore = !anchor && rows.length > (cursor ? 100 : 50)
   const limitedRows = rows.slice(0, cursor ? 100 : 50)
-  const ordered = cursor ? limitedRows : limitedRows.reverse()
+  const ordered = anchor || cursor ? limitedRows : limitedRows.reverse()
+  if (anchor && (!(await getVisibleQuotedTargets(user.id, conversationId, [anchor.id])).has(anchor.id) ||
+    !ordered.some(message => message.id === anchor.id && !message.isDeleted))) {
+    return messageFailure(404, 'QUOTE_UNAVAILABLE', '原消息已不可用')
+  }
   const peer = conversation.ConversationParticipant.find((participant) => participant.userId !== user.id)
   const relation = peer ? await getConversationRelation(user.id, peer.userId) : null
 
-  const postShareViews = await resolvePostShareViews(ordered, user.id)
-  const materialShareViews = await resolveMaterialShareViews(ordered, user.id)
+  const replyRows = await getVisibleQuotedTargets(user.id, conversationId, recheckIds)
+  const [postShareViews, materialShareViews, quotes] = await Promise.all([
+    resolvePostShareViews(ordered, user.id),
+    resolveMaterialShareViews(ordered, user.id),
+    resolveDirectQuoteViews(user.id, conversationId, [...ordered.filter(row => row.moderationStatus !== 'VIOLATION'), ...Array.from(replyRows.values(), row => ({ ...row, isDeleted: false }))]),
+  ])
   return NextResponse.json({
     messages: ordered.map((message) => {
       const snapshot = parsePostShareSnapshot(message.metadata)
@@ -104,8 +123,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
         peer?.lastReadAt || null,
         snapshot ? postShareViews.get(snapshot.postId) : undefined,
         materialSnapshot ? materialShareViews.get(materialSnapshot.materialId) : undefined,
+        quotes.get(message.id),
       )
     }),
+    ...(anchor ? { anchorMessageId: anchor.id } : {}),
+    ...(targetId ? { quoteTarget: draftTarget ? { available: true } : unavailableDirectQuote } : {}),
+    ...(recheckIds.length ? { quoteReceipts: recheckIds.map(messageId => ({ messageId, quote: quotes.get(messageId) ?? unavailableDirectQuote })) } : {}),
     cursor: ordered.length ? formatCursor(ordered[ordered.length - 1]) : url.searchParams.get('after'),
     beforeCursor: ordered.length ? formatCursor(ordered[0]) : url.searchParams.get('before'),
     hasMore: cursor ? hasMore : false,
@@ -135,7 +158,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     const body = await request.json().catch(() => null)
     const stickerId = body?.stickerId ? String(body.stickerId).trim() : ''
     const rawContent = String(body?.content ?? '').trim()
-    attempt = { conversationId, type: stickerId ? 'STICKER' : 'TEXT', content: '', stickerId: stickerId || null }
+    const quoteMessageId = directMessageReferenceId(body?.quoteMessageId)
+    if (body?.quoteMessageId != null && !quoteMessageId) return messageFailure(400, 'INVALID_QUOTE', '原消息参数无效')
+    attempt = { conversationId, type: stickerId ? 'STICKER' : 'TEXT', content: '', stickerId: stickerId || null, quoteMessageId }
 
     // 表情消息：仅校验 stickerId 可见性，无需文本内容
     if (stickerId) {
@@ -158,12 +183,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         select: messageSelect,
       })
       if (existing) {
-        if (existing.conversationId !== conversationId || existing.stickerId !== stickerId || existing.type !== 'STICKER') return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
+        if (!sameDirectMessageAttempt(existing, attempt)) return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
         emitRealtimeMany([user.id, otherUserId], 'message', { conversationId })
         return NextResponse.json({
           success: true,
           duplicate: true,
-          message: serializeMessage(existing, user.id, null),
+          message: await serializeSentMessage(existing, user.id),
         }, { headers: privateHeaders })
       }
 
@@ -184,8 +209,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
           if (!permission.allowed) throw Object.assign(new Error(permission.code), { relationCode: permission.code })
           messageMode = permission.mode
           await assertStickerUsableInWrite(tx, user.id, stickerId)
+          await assertQuoteTarget(tx, user.id, conversationId, quoteMessageId)
           const created = await tx.directMessage.create({
-            data: { conversationId, senderId: user.id, type: 'STICKER', content: '', stickerId, clientMessageId },
+            data: { conversationId, senderId: user.id, type: 'STICKER', content: '', stickerId, clientMessageId, ...(quoteMessageId ? { metadata: directQuoteMetadata(quoteMessageId) } : {}) },
             select: messageSelect,
           })
           if (messageMode === 'FIRST') {
@@ -213,14 +239,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         throw error
       }
       const { message, duplicate } = outcome
-      if (duplicate) return NextResponse.json({ success: true, duplicate: true, message: serializeMessage(message, user.id, null) }, { headers: privateHeaders })
+      if (duplicate) return NextResponse.json({ success: true, duplicate: true, message: await serializeSentMessage(message, user.id) }, { headers: privateHeaders })
       await recordStickerUsage(user.id, stickerId)
       await queueDirectMessagePush(prisma, { userId: otherUserId, messageId: message.id, conversationId })
       emitRealtimeMany([user.id, otherUserId], 'message', { conversationId })
       return NextResponse.json({
         success: true,
         duplicate: false,
-        message: serializeMessage(message, user.id, null),
+        message: await serializeSentMessage(message, user.id),
       }, { status: 201, headers: privateHeaders })
     }
 
@@ -250,12 +276,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       select: messageSelect,
     })
     if (existing) {
-      if (existing.conversationId !== conversationId || existing.type !== 'TEXT' || existing.content !== content) return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
+      if (!sameDirectMessageAttempt(existing, attempt)) return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
       emitRealtimeMany([user.id, otherUserId], 'message', { conversationId })
       return NextResponse.json({
         success: true,
         duplicate: true,
-        message: serializeMessage(existing, user.id, null),
+        message: await serializeSentMessage(existing, user.id),
       }, { headers: privateHeaders })
     }
 
@@ -272,8 +298,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
           const permission = await lockedMessagePermission(tx, user.id, otherUserId)
       if (!permission.allowed) throw Object.assign(new Error(permission.code), { relationCode: permission.code })
       messageMode = permission.mode
+      await assertQuoteTarget(tx, user.id, conversationId, quoteMessageId)
       const created = await tx.directMessage.create({
-        data: { conversationId, senderId: user.id, content, type: 'TEXT', clientMessageId },
+        data: { conversationId, senderId: user.id, content, type: 'TEXT', clientMessageId, ...(quoteMessageId ? { metadata: directQuoteMetadata(quoteMessageId) } : {}) },
         select: messageSelect,
       })
       if (messageMode === 'FIRST') {
@@ -301,15 +328,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       return { message: created, duplicate: false }
     }))
     const { message, duplicate } = outcome
-    if (duplicate) return NextResponse.json({ success: true, duplicate: true, message: serializeMessage(message, user.id, null) }, { headers: privateHeaders })
+    if (duplicate) return NextResponse.json({ success: true, duplicate: true, message: await serializeSentMessage(message, user.id) }, { headers: privateHeaders })
     await queueDirectMessagePush(prisma, { userId: otherUserId, messageId: message.id, conversationId })
     emitRealtimeMany([user.id, otherUserId], 'message', { conversationId })
     return NextResponse.json({
       success: true,
       duplicate: false,
-      message: serializeMessage(message, user.id, null),
+      message: await serializeSentMessage(message, user.id),
     }, { status: 201, headers: privateHeaders })
   } catch (error) {
+    if (error instanceof Error && error.message === 'QUOTE_UNAVAILABLE') return messageFailure(404, 'QUOTE_UNAVAILABLE', '原消息已不可用')
     if (error instanceof Error && error.message === 'DUPLICATE_MESSAGE') return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
     if (error instanceof Error && 'relationCode' in error) return messageFailure(403, String(error.relationCode), '关系已变更，无法发送消息')
     if (error instanceof Error && error.message === 'QUOTA_USED') {
@@ -324,7 +352,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
         return NextResponse.json({
           success: true,
           duplicate: true,
-          message: serializeMessage(duplicate, senderId, null),
+          message: await serializeSentMessage(duplicate, senderId),
         }, { headers: privateHeaders })
       }
       return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
@@ -335,6 +363,33 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     })
     return messageFailure(500, 'DATABASE_ERROR', '消息发送失败，请稍后重试')
   }
+}
+
+type SelectedMessage = Prisma.DirectMessageGetPayload<{ select: typeof messageSelect }>
+
+async function loadQuoteWindow(scope: Prisma.DirectMessageWhereInput, anchor: { id: string; createdAt: Date }) {
+  const [older, newer] = await Promise.all([
+    prisma.directMessage.findMany({
+      where: { ...scope, OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 12, select: messageSelect,
+    }),
+    prisma.directMessage.findMany({
+      where: { ...scope, OR: [{ createdAt: { gt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { gte: anchor.id } }] },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 13, select: messageSelect,
+    }),
+  ])
+  return [...older.reverse(), ...newer]
+}
+
+async function assertQuoteTarget(tx: Prisma.TransactionClient, userId: string, conversationId: string, targetId: string | null) {
+  if (targetId && !(await resolveDirectQuoteTargets(userId, conversationId, [targetId], tx)).has(targetId)) {
+    throw new Error('QUOTE_UNAVAILABLE')
+  }
+}
+
+async function serializeSentMessage(message: SelectedMessage, viewerId: string) {
+  const quotes = await resolveDirectQuoteViews(viewerId, message.conversationId, [message])
+  return serializeMessage(message, viewerId, null, undefined, undefined, quotes.get(message.id))
 }
 
 async function notifyFirstMessage(tx: Prisma.TransactionClient, senderId: string, recipientId: string, messageId: string) {
@@ -382,6 +437,7 @@ function serializeMessage(
   peerLastReadAt: Date | null,
   postShareView?: PostShareMessageView,
   materialShareView?: MaterialShareMessageView,
+  quote?: DirectQuoteView,
 ) {
   const postShare = message.isDeleted ? null : postShareView
   return {
@@ -395,6 +451,8 @@ function serializeMessage(
     stickerUrl: message.isDeleted ? null : toPublicMediaUrl(historicalStickerUrl(message.sticker)),
     postShare: message.type === 'POST_SHARE' ? postShare || null : null,
     materialShare: message.type === 'MATERIAL_SHARE' ? materialShareView || null : null,
+    ...(!message.isDeleted && message.moderationStatus !== 'VIOLATION' && quote ? { quote } : {}),
+    ...(message.isDeleted || message.moderationStatus === 'VIOLATION' ? { quotable: false } : {}),
     createdAt: message.createdAt.toISOString(),
     readAt: message.senderId === currentUserId && peerLastReadAt && message.createdAt <= peerLastReadAt
       ? peerLastReadAt.toISOString()

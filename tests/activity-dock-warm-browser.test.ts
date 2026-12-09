@@ -164,10 +164,22 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       const bottomGap=await chatLog.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)
       assert.ok(bottomGap<5,'chat opens at the last message')
       await checkNativeScrolling(page,chatLog,touch)
-      await chatLog.getByRole('button',{name:'加载更早消息'}).click()
-      await chatLog.getByText('早期聊天 0',{exact:true}).waitFor()
+      const historyButton=chatLog.getByRole('button',{name:'加载更早消息'})
+      await historyButton.scrollIntoViewIfNeeded()
+      const beforeAnchor=await chatLog.evaluate(el=>{
+        const viewportTop=el.getBoundingClientRect().top
+        const row=Array.from(el.querySelectorAll<HTMLElement>('[data-direct-message-id]')).find(item=>item.getBoundingClientRect().bottom>viewportTop)
+        return row ? {id:row.dataset.directMessageId,offset:row.getBoundingClientRect().top-viewportTop} : null
+      })
+      assert.ok(beforeAnchor?.id)
+      await historyButton.click()
+      await chatLog.getByText('早期聊天 0',{exact:true}).waitFor({state:'attached'})
       assert.equal(chatOlder,1)
-      assert.ok(await scrollValue(chatLog)>0,'older history preserves the previous content anchor')
+      const afterOffset=await chatLog.evaluate((el,id)=>{
+        const row=Array.from(el.querySelectorAll<HTMLElement>('[data-direct-message-id]')).find(item=>item.dataset.directMessageId===id)
+        return row ? row.getBoundingClientRect().top-el.getBoundingClientRect().top : null
+      },beforeAnchor.id)
+      assert.ok(afterOffset!==null&&Math.abs(afterOffset-beforeAnchor.offset)<=3,'older history preserves the same visible row and offset')
       assert.ok(await composer.isVisible(),'composer stays usable while history scrolls')
       const back=page.getByRole('button',{name:'返回好友列表'})
       await back.click()

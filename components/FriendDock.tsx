@@ -17,6 +17,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { StickerPicker, type PickerSticker } from '@/components/StickerPicker'
+import { DirectMessageQuoteMenu, useDirectMessageQuoteMenu } from '@/components/DirectMessageQuoteMenu'
+import { directMessageReferenceId, summarizeDirectQuote, unavailableDirectQuote, type DirectQuoteView } from '@/lib/direct-message-quote'
+import { copyText } from '@/lib/share'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { FriendGroupDialog, type FriendGroupDialogMode } from '@/components/FriendGroupDialog'
 import { FriendAlphabetIndex } from '@/components/FriendAlphabetIndex'
@@ -85,7 +88,15 @@ type Message = {
   postShare?: PostShareMessageView | null
   materialShare?: MaterialShareMessageView | null
   recalled?: boolean
+  quotable?: boolean
+  quote?: DirectQuoteView
+  pendingQuoteId?: string
 }
+
+type DirectQuoteDraft = { targetMessageId: string; preview: DirectQuoteView }
+type QuoteReceipt = { messageId: string; quote: DirectQuoteView }
+type QuoteWindow = { beginning: string; ending: string }
+type ChatHistoryAnchor = { pane: HTMLDivElement; rowId?: string; offset: number; previousTop: number; previousHeight: number }
 
 type FriendGroup = {
   id: string
@@ -223,6 +234,19 @@ function FriendDockForViewer({
   const [deleteChatTarget, setDeleteChatTarget] = useState<ConversationSummary | null>(null)
   const [deletingChatId, setDeletingChatId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [quoteDraft, setQuoteDraft] = useState<DirectQuoteDraft | null>(null)
+  const [quoteAnchorJump, setQuoteAnchorJump] = useState('')
+  const [highlightedQuoteAnchor, setHighlightedQuoteAnchor] = useState('')
+  const [quoteWindow, setQuoteWindow] = useState<QuoteWindow | null>(null)
+  const quoteMenu = useDirectMessageQuoteMenu(open && Boolean(chatFriend))
+  const dismissQuoteMenu = quoteMenu.dismiss
+  const quoteHistory = useRef<Message[]>([])
+  quoteHistory.current = messages
+  const quoteDraftRef = useRef(quoteDraft)
+  quoteDraftRef.current = quoteDraft
+  const recalledTargets = useRef(new Set<string>())
+  const quoteJumpVersion = useRef(0)
+  const liveSyncVersion = useRef(0)
   const [chatRelation, setChatRelation] = useState<ChatRelation | null>(null)
   const [content, setContent] = useState('')
   const [pendingSticker, setPendingSticker] = useState<PickerSticker | null>(null)
@@ -252,6 +276,7 @@ function FriendDockForViewer({
   const panelRef = useRef<HTMLElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const messageListRef = useRef<HTMLDivElement>(null)
+  const olderHistoryAnchorRef = useRef<ChatHistoryAnchor | null>(null)
   const friendListRef = useRef<HTMLDivElement>(null)
   const chatListRef = useRef<HTMLDivElement>(null)
   const messageInputRef = useRef<HTMLTextAreaElement>(null)
@@ -340,7 +365,21 @@ function FriendDockForViewer({
     })
   }, [content])
 
+  const resetQuoteState = useCallback(() => {
+    dismissQuoteMenu()
+    setQuoteDraft(null)
+    setQuoteAnchorJump('')
+    setHighlightedQuoteAnchor('')
+    setQuoteWindow(null)
+    quoteHistory.current = []
+    olderHistoryAnchorRef.current = null
+    recalledTargets.current.clear()
+    quoteJumpVersion.current++
+    liveSyncVersion.current++
+  }, [dismissQuoteMenu])
+
   const resetChat = useCallback(() => {
+    resetQuoteState()
     chatSessionRef.current += 1
     sendingMessageIdsRef.current.clear()
     setChatFriend(null)
@@ -363,7 +402,7 @@ function FriendDockForViewer({
     setNewMessageNotice(false)
     setHasOlderMessages(false)
     setLoadingOlder(false)
-  }, [])
+  }, [resetQuoteState])
 
   const closeDock = useCallback(() => {
     recordFriendDockDiag('close')
@@ -1351,7 +1390,35 @@ function FriendDockForViewer({
     return () => window.removeEventListener('keydown', onKeyDown)
   })
 
-  const mergeMessages = useCallback((incoming: Message[], peerLastReadAt?: string | null) => {
+  const scrubRevokedQuote = useCallback((message: Message): Message => {
+    if (recalledTargets.current.has(message.id)) {
+      return { ...message, content: '', recalled: true, quotable: false, stickerId: null, stickerUrl: null, postShare: null, materialShare: null, quote: undefined }
+    }
+    if (message.quote?.available && recalledTargets.current.has(message.quote.targetMessageId)) {
+      return { ...message, quote: unavailableDirectQuote }
+    }
+    return message
+  }, [])
+
+  const applyRecall = useCallback((ids: readonly string[]) => {
+    if (!ids.length) return
+    ids.forEach(id => recalledTargets.current.add(id))
+    setMessages(current => current.map(scrubRevokedQuote))
+    setQuoteDraft(current => current && ids.includes(current.targetMessageId)
+      ? { ...current, preview: unavailableDirectQuote } : current)
+  }, [scrubRevokedQuote])
+
+  const applyQuoteReceipts = useCallback((value: unknown) => {
+    if (!Array.isArray(value)) return
+    const receipts = new Map((value as QuoteReceipt[]).map(item => [item.messageId, item.quote]))
+    if (receipts.size) setMessages(current => current.map(message => {
+      const quote = receipts.get(message.id)
+      return quote ? scrubRevokedQuote({ ...message, quote }) : message
+    }))
+  }, [scrubRevokedQuote])
+
+  const mergeMessages = useCallback((incoming: Message[], peerLastReadAt?: string | null, history = false) => {
+    applyRecall(incoming.filter(message => message.recalled).map(message => message.id))
     let appendedIncoming = false
     setMessages((current) => {
       const byId = new Map(current.map((message) => [message.id, message]))
@@ -1361,7 +1428,7 @@ function FriendDockForViewer({
           || Boolean(item.clientMessageId && message.clientMessageId && item.clientMessageId === message.clientMessageId))
         if (duplicate) byId.delete(duplicate.id)
         if (!duplicate && message.senderId !== currentUserId) appendedIncoming = true
-        byId.set(message.id, { ...message, status: message.readAt ? 'READ' : 'SENT' })
+        byId.set(message.id, scrubRevokedQuote({ ...message, status: message.readAt ? 'READ' : 'SENT' }))
       })
       const peerRead = peerLastReadAt ? new Date(peerLastReadAt).getTime() : 0
       return [...byId.values()]
@@ -1370,11 +1437,11 @@ function FriendDockForViewer({
           : message)
         .sort(compareMessages)
     })
-    if (appendedIncoming) {
+    if (appendedIncoming && !history) {
       if (nearBottomRef.current) window.requestAnimationFrame(() => scrollToBottom('smooth'))
       else setNewMessageNotice(true)
     }
-  }, [currentUserId])
+  }, [applyRecall, currentUserId, scrubRevokedQuote])
 
   function blurComposerForStickerSend() {
     composerFocusIntentRef.current = false
@@ -1428,17 +1495,37 @@ function FriendDockForViewer({
   const syncOpenConversation = useCallback(async (id: string, forceRefresh = false) => {
     if (!id || document.visibilityState === 'hidden') return
     const chatSession = chatSessionRef.current
+    const requestVersion = ++liveSyncVersion.current
     const controller = new AbortController()
     try {
-      const params = !forceRefresh && cursorRef.current ? `?after=${encodeURIComponent(cursorRef.current)}` : ''
-      const response = await fetch(`/api/direct-conversations/${id}/messages${params}`, {
+      const params = new URLSearchParams()
+      if (!forceRefresh && cursorRef.current) params.set('after', cursorRef.current)
+      const draftTarget = quoteDraftRef.current?.targetMessageId
+      if (draftTarget) params.set('quoteTarget', draftTarget)
+      const quoteIds = [...quoteHistory.current].reverse().flatMap(message => message.quote && directMessageReferenceId(message.id) ? [message.id] : []).slice(0, 100)
+      for (const quoteId of quoteIds) {
+        if (params.toString().length + quoteId.length > 4200) break
+        params.append('quoteReply', quoteId)
+      }
+      // A bounded refresh cannot attest an arbitrarily large history. Do not
+      // retain excerpts beyond the set it can verify together.
+      const verifiedRows = new Set(params.getAll('quoteReply'))
+      if (quoteHistory.current.some(message => message.quote?.available && directMessageReferenceId(message.id) && !verifiedRows.has(message.id))) {
+        setMessages(current => current.map(message => message.quote?.available && directMessageReferenceId(message.id) && !verifiedRows.has(message.id)
+          ? { ...message, quote: unavailableDirectQuote } : message))
+      }
+      const response = await fetch(`/api/direct-conversations/${id}/messages?${params}`, {
         cache: 'no-store',
         signal: controller.signal,
       })
       if (!response.ok) return
       const data = await response.json()
-      if (chatSession !== chatSessionRef.current) return
+      if (chatSession !== chatSessionRef.current || requestVersion !== liveSyncVersion.current) return
       mergeMessages(Array.isArray(data.messages) ? data.messages : [], data.peerLastReadAt)
+      applyQuoteReceipts(data.quoteReceipts)
+      if (draftTarget && data.quoteTarget && data.quoteTarget.available === false) {
+        setQuoteDraft(current => current?.targetMessageId === draftTarget ? { ...current, preview: unavailableDirectQuote } : current)
+      }
       if (data.cursor) cursorRef.current = data.cursor
       if (Array.isArray(data.messages) && data.messages.some((message: Message) => message.senderId !== currentUserId)) {
         const lastVisibleMessage = data.messages[data.messages.length - 1] as Message | undefined
@@ -1449,21 +1536,35 @@ function FriendDockForViewer({
     } finally {
       controller.abort()
     }
-  }, [currentUserId, markConversationRead, mergeMessages])
+  }, [applyQuoteReceipts, currentUserId, markConversationRead, mergeMessages])
 
   useEffect(() => {
     if (!open || !conversationId) return
     const onRealtimeEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ type?: string; changed?: string[]; conversationIds?: string[]; source?: string }>).detail
+      const detail = (event as CustomEvent<{ type?: string; changed?: string[]; conversationIds?: string[]; source?: string; recalledMessageIds?: string[]; initial?: boolean }>).detail
       const changed = detail?.changed || []
       const matchesConversation = !detail?.conversationIds?.length || detail.conversationIds.includes(conversationId)
-      if (matchesConversation && (detail?.source === 'fallback' || detail?.type === 'notification-changed' || changed.includes('message'))) void syncOpenConversation(conversationId, true)
+      if (!matchesConversation) return
+      if (detail?.recalledMessageIds?.length) {
+        applyRecall(detail.recalledMessageIds)
+        void syncOpenConversation(conversationId)
+      } else if (detail?.source === 'fallback' || detail?.type === 'notification-changed' || changed.includes('message')) {
+        // Retain the existing bounded legacy sync when the publisher had no precise recall IDs.
+        void syncOpenConversation(conversationId, true)
+      } else if (detail?.initial && (quoteDraftRef.current || quoteHistory.current.some(message => message.quote))) {
+        void syncOpenConversation(conversationId)
+      }
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && (quoteDraftRef.current || quoteHistory.current.some(message => message.quote))) void syncOpenConversation(conversationId)
     }
     window.addEventListener('realtime:event', onRealtimeEvent)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       window.removeEventListener('realtime:event', onRealtimeEvent)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [conversationId, open, syncOpenConversation])
+  }, [applyRecall, conversationId, open, syncOpenConversation])
 
   useEffect(() => {
     if (!open || !chatFriend) return undefined
@@ -1548,6 +1649,10 @@ function FriendDockForViewer({
         ]),
       ))
       if (isOpenConversation && requestSession === chatSessionRef.current) {
+        // Late history or anchor responses must not bring back cleared private excerpts.
+        chatSessionRef.current++
+        sendingMessageIdsRef.current.clear()
+        resetQuoteState()
         setMessages([])
         setHasOlderMessages(false)
         setNewMessageNotice(false)
@@ -1566,6 +1671,7 @@ function FriendDockForViewer({
   }
 
   async function openChat(friend: FriendDockUser, existingConversationId?: string) {
+    resetQuoteState()
     const chatSession = ++chatSessionRef.current
     if (activeTab === 'contacts') saveFriendListReturnState(friend.id)
     else chatListScrollTopRef.current = chatListRef.current?.scrollTop || chatListScrollTopRef.current
@@ -1604,7 +1710,8 @@ function FriendDockForViewer({
     }
     const initial = Array.isArray(messagesData.messages) ? messagesData.messages as Message[] : []
     setChatRelation(messagesData.relation && typeof messagesData.relation === 'object' ? messagesData.relation as ChatRelation : null)
-    setMessages(initial.map((message) => ({ ...message, status: message.readAt ? 'READ' : 'SENT' })))
+    setMessages(initial.map((message) => scrubRevokedQuote({ ...message, status: message.readAt ? 'READ' : 'SENT' })))
+    applyRecall(initial.filter(message => message.recalled).map(message => message.id))
     cursorRef.current = messagesData.cursor || ''
     beforeCursorRef.current = messagesData.beforeCursor || ''
     setHasOlderMessages(Boolean(messagesData.hasOlder))
@@ -1639,7 +1746,7 @@ function FriendDockForViewer({
     })
   }
 
-  async function sendMessage(input: { content: string; clientMessageId: string; source: ComposerSendSource; optimisticId?: string; stickerId?: string; stickerUrl?: string | null }) {
+  async function sendMessage(input: { content: string; clientMessageId: string; source: ComposerSendSource; optimisticId?: string; stickerId?: string; stickerUrl?: string | null; quoteDraft?: DirectQuoteDraft | null }) {
     if (input.source === 'sticker') blurComposerForStickerSend()
     if (!conversationId || clearingChat || sendingMessageIdsRef.current.has(input.clientMessageId)) return false
     const chatSession = chatSessionRef.current
@@ -1656,6 +1763,8 @@ function FriendDockForViewer({
       status: 'SENDING',
       stickerId: input.stickerId || null,
       stickerUrl: input.stickerUrl || null,
+      quote: input.quoteDraft?.preview,
+      pendingQuoteId: input.quoteDraft?.targetMessageId,
     }
     setMessages((current) => current.some((item) => item.id === optimisticId)
       ? current.map((item) => item.id === optimisticId ? optimistic : item)
@@ -1669,9 +1778,10 @@ function FriendDockForViewer({
           content: input.content,
           clientMessageId: input.clientMessageId,
           ...(input.stickerId ? { stickerId: input.stickerId } : {}),
+          ...(input.quoteDraft ? { quoteMessageId: input.quoteDraft.targetMessageId } : {}),
         }),
       })
-      let data: { success?: boolean; error?: string; message?: Message | string } | null = null
+      let data: { success?: boolean; code?: string; error?: string; message?: Message | string } | null = null
       try {
         data = await response.json()
       } catch {
@@ -1680,7 +1790,12 @@ function FriendDockForViewer({
       if (chatSession !== chatSessionRef.current) return false
       if (!response.ok) {
         console.error('[friend-dock.send]', { status: response.status, response: data })
-        setMessages((current) => current.map((message) => message.id === optimisticId ? { ...message, status: 'FAILED' } : message))
+        const unavailable = data?.code === 'QUOTE_UNAVAILABLE'
+        if (unavailable) setQuoteDraft(current => current && current.targetMessageId === input.quoteDraft?.targetMessageId
+          ? { ...current, preview: unavailableDirectQuote } : current)
+        setMessages((current) => current.map((message) => message.id === optimisticId ? {
+          ...message, status: 'FAILED', ...(unavailable ? { quote: unavailableDirectQuote } : {}),
+        } : message))
         setError(data?.error || (typeof data?.message === 'string' ? data.message : '') || `发送失败（HTTP ${response.status}），可点击消息重试`)
         return false
       }
@@ -1688,6 +1803,7 @@ function FriendDockForViewer({
         throw new Error('服务器未返回有效消息，消息未确认发送')
       }
       mergeMessages([data.message])
+      if (input.quoteDraft) setQuoteDraft(current => current?.targetMessageId === input.quoteDraft?.targetMessageId ? null : current)
       promoteFriendConversation(conversationId, data.message)
       notifyClients('messages')
       return true
@@ -1723,9 +1839,87 @@ function FriendDockForViewer({
       setError('发送失败，请稍后重试')
       return
     }
-    void sendMessage({ content: '', clientMessageId, source: 'sticker', stickerId: sticker.id, stickerUrl: sticker.url }).then((success) => {
+    void sendMessage({ content: '', clientMessageId, source: 'sticker', stickerId: sticker.id, stickerUrl: sticker.url, quoteDraft }).then((success) => {
       if (success) setPendingSticker((current) => current?.id === sticker.id ? null : current)
     })
+  }
+
+  function quoteCandidate(message: Message) {
+    if (message.recalled || message.quotable === false || message.status === 'FAILED' || message.status === 'SENDING' ||
+      !directMessageReferenceId(message.id) || (message.type === 'STICKER' && !message.stickerUrl) || (message.type === 'POST_SHARE' && !message.postShare?.available) ||
+      (message.type === 'MATERIAL_SHARE' && !message.materialShare?.available)) return null
+    return summarizeDirectQuote(message.type, message.content)
+  }
+
+  function beginQuote(message: Message) {
+    const summary = quoteCandidate(message)
+    if (!summary) return
+    dismissQuoteMenu()
+    setError('')
+    setQuoteDraft({ targetMessageId: message.id, preview: { available: true, targetMessageId: message.id, summary, senderId: message.senderId } })
+    messageInputRef.current?.focus({ preventScroll: true })
+  }
+
+  function quoteSender(senderId: string) {
+    if (senderId === currentUserId) return '你'
+    return chatFriend ? getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true }) : '对方'
+  }
+
+  function focusQuoteAnchor(targetId: string) {
+    const list = messageListRef.current
+    const element = list && Array.from(list.querySelectorAll<HTMLElement>('[data-direct-message-id]'))
+      .find(row => row.dataset.directMessageId === targetId)
+    if (!list || !element) return false
+    list.scrollTo({ top: Math.max(0, list.scrollTop + element.getBoundingClientRect().top - list.getBoundingClientRect().top
+      - (list.clientHeight - element.offsetHeight) / 2), behavior: 'instant' })
+    setHighlightedQuoteAnchor(targetId)
+    return true
+  }
+
+  useLayoutEffect(() => {
+    if (!quoteAnchorJump) return
+    focusQuoteAnchor(quoteAnchorJump)
+    setQuoteAnchorJump('')
+  }, [quoteAnchorJump])
+
+  useEffect(() => {
+    if (!highlightedQuoteAnchor) return
+    const timeout = window.setTimeout(() => setHighlightedQuoteAnchor(''), 2200)
+    return () => window.clearTimeout(timeout)
+  }, [highlightedQuoteAnchor])
+
+  async function jumpToQuote(targetId: string) {
+    if (!conversationId || recalledTargets.current.has(targetId)) return
+    const version = ++quoteJumpVersion.current
+    const chatSession = chatSessionRef.current
+    if (focusQuoteAnchor(targetId)) return
+    try {
+      const response = await fetch(`/api/direct-conversations/${conversationId}/messages?anchor=${encodeURIComponent(targetId)}`, { cache: 'no-store' })
+      const data = await response.json().catch(() => ({}))
+      if (chatSession !== chatSessionRef.current || version !== quoteJumpVersion.current || recalledTargets.current.has(targetId)) return
+      if (response.status === 404) {
+        setMessages(current => current.map(message => message.quote?.available && message.quote.targetMessageId === targetId
+          ? { ...message, quote: unavailableDirectQuote } : message))
+        setQuoteDraft(current => current?.targetMessageId === targetId ? { ...current, preview: unavailableDirectQuote } : current)
+        setError('原消息已不可用')
+        return
+      }
+      if (!response.ok || data.anchorMessageId !== targetId || !Array.isArray(data.messages) ||
+        !data.messages.some((row: Message) => row.id === targetId && !row.recalled)) {
+        setError('原消息暂时无法加载，请重试')
+        return
+      }
+      const rows = data.messages as Message[]
+      const currentEarliest = quoteHistory.current[0]
+      if (currentEarliest && compareMessages(rows[rows.length - 1], currentEarliest) < 0) {
+        setQuoteWindow({ beginning: rows[0].id, ending: rows[rows.length - 1].id })
+      }
+      // This window is not a regular history page: keep the two normal cursors.
+      mergeMessages(rows, data.peerLastReadAt, true)
+      setQuoteAnchorJump(targetId)
+    } catch {
+      if (chatSession === chatSessionRef.current && version === quoteJumpVersion.current) setError('原消息暂时无法加载，请重试')
+    }
   }
 
   async function recallMessage(message: Message) {
@@ -1745,6 +1939,7 @@ function FriendDockForViewer({
           : '消息发送已超过1分钟，无法撤回')
       return
     }
+    const chatSession = chatSessionRef.current
     setRecallingMessageId(message.id)
     setError('')
     try {
@@ -1754,13 +1949,12 @@ function FriendDockForViewer({
         cache: 'no-store',
       })
       const data = await response.json().catch(() => ({})) as { message?: string; error?: string }
+      if (chatSession !== chatSessionRef.current) return
       if (!response.ok) {
         setError(data.message || data.error || '消息撤回失败，请稍后重试')
         return
       }
-      setMessages((current) => current.map((item) => item.id === message.id
-        ? { ...item, content: '', recalled: true, stickerId: null, stickerUrl: null, postShare: null, materialShare: null }
-        : item))
+      applyRecall([message.id])
       setConversations((current) => current.map((conversation) => conversation.id === conversationId && conversation.latestMessage?.id === message.id
         ? {
             ...conversation,
@@ -1769,9 +1963,10 @@ function FriendDockForViewer({
         : conversation))
       notifyClients('messages')
     } catch (recallError) {
+      if (chatSession !== chatSessionRef.current) return
       setError(recallError instanceof TypeError ? '网络连接中断，请重试' : '消息撤回失败，请稍后重试')
     } finally {
-      setRecallingMessageId(null)
+      if (chatSession === chatSessionRef.current) setRecallingMessageId(null)
     }
   }
 
@@ -1789,23 +1984,37 @@ function FriendDockForViewer({
     }
     if (pendingSticker) {
       const sticker = pendingSticker
-      void sendMessage({ content: '', clientMessageId, source: 'sticker', stickerId: sticker.id, stickerUrl: sticker.url }).then((success) => {
+      void sendMessage({ content: '', clientMessageId, source: 'sticker', stickerId: sticker.id, stickerUrl: sticker.url, quoteDraft }).then((success) => {
         if (success) setPendingSticker((current) => current?.id === sticker.id ? null : current)
       })
       return
     }
     const trimmed = content.trim()
     if (!trimmed) return
-    void sendMessage({ content: trimmed, clientMessageId, source: 'text' }).then((success) => {
+    void sendMessage({ content: trimmed, clientMessageId, source: 'text', quoteDraft }).then((success) => {
       if (success) setContent((current) => current.trim() === trimmed ? '' : current)
     })
   }
 
+  useLayoutEffect(() => {
+    const anchor = olderHistoryAnchorRef.current
+    if (!anchor) return
+    olderHistoryAnchorRef.current = null
+    const list = messageListRef.current
+    if (!list || list !== anchor.pane) return
+    const row = Array.from(list.querySelectorAll<HTMLElement>('[data-direct-message-id]'))
+      .find(element => element.dataset.directMessageId === anchor.rowId)
+    if (row) {
+      const newOffset = row.getBoundingClientRect().top - list.getBoundingClientRect().top
+      list.scrollTop += newOffset - anchor.offset
+    } else {
+      list.scrollTop = anchor.previousTop + Math.max(0, list.scrollHeight - anchor.previousHeight)
+    }
+  }, [messages])
+
   async function loadOlderMessages() {
     if (!conversationId || !beforeCursorRef.current || loadingOlder) return
     const chatSession = chatSessionRef.current
-    const list = messageListRef.current
-    const previousHeight = list?.scrollHeight || 0
     setLoadingOlder(true)
     const response = await fetch(`/api/direct-conversations/${conversationId}/messages?before=${encodeURIComponent(beforeCursorRef.current)}`, { cache: 'no-store' })
     const data = await response.json().catch(() => ({}))
@@ -1815,12 +2024,19 @@ function FriendDockForViewer({
       setError(data.message || '更早消息加载失败')
       return
     }
-    mergeMessages(Array.isArray(data.messages) ? data.messages : [], data.peerLastReadAt)
+    const incoming = Array.isArray(data.messages) ? data.messages as Message[] : []
+    const list = messageListRef.current
+    if (list && incoming.length) {
+      const viewportTop = list.getBoundingClientRect().top
+      const row = Array.from(list.querySelectorAll<HTMLElement>('[data-direct-message-id]'))
+        .find(element => element.getBoundingClientRect().bottom > viewportTop)
+      olderHistoryAnchorRef.current = { pane: list, rowId: row?.dataset.directMessageId,
+        offset: row ? row.getBoundingClientRect().top - viewportTop : 0,
+        previousTop: list.scrollTop, previousHeight: list.scrollHeight }
+    }
+    mergeMessages(incoming, data.peerLastReadAt, true)
     beforeCursorRef.current = data.beforeCursor || beforeCursorRef.current
     setHasOlderMessages(Boolean(data.hasOlder))
-    window.requestAnimationFrame(() => {
-      if (list) list.scrollTop = list.scrollHeight - previousHeight
-    })
   }
 
   async function followFriendToRoom(friend: FriendDockUser) {
@@ -2035,6 +2251,7 @@ function FriendDockForViewer({
               aria-label="私信聊天记录"
               tabIndex={0}
               onScroll={(event) => {
+                quoteMenu.cancelPress()
                 const element = event.currentTarget
                 nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
                 if (nearBottomRef.current) setNewMessageNotice(false)
@@ -2060,22 +2277,43 @@ function FriendDockForViewer({
                       && recallDecision.code === 'RECALLABLE'
                     const postShareCard = !message.recalled && message.type === 'POST_SHARE' ? message.postShare : null
                     const materialShareCard = !message.recalled && message.type === 'MATERIAL_SHARE' ? message.materialShare : null
+                    const canQuote = Boolean(quoteCandidate(message))
+                    const copyValue = message.type === 'STICKER' ? message.stickerUrl
+                      : postShareCard?.available ? postShareCard.url
+                      : materialShareCard?.available ? materialShareCard.url
+                      : message.content
+                    const copyLabel = message.stickerUrl || postShareCard?.available || materialShareCard?.available ? '复制链接' : '复制'
                     // 表情包消息：直接展示图片，不套用文字气泡（无 border/background/白框/padding）。
                     const stickerImg = message.stickerUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={publicImageVariantUrl(message.stickerUrl, 'thumb-md') || message.stickerUrl}
+                        data-direct-bubble
+                        draggable={false}
+                        tabIndex={canQuote ? 0 : undefined}
                         alt={message.content || '表情'}
                         className="max-w-[120px] max-h-[120px] rounded-lg object-contain sm:max-w-[150px] sm:max-h-[150px]"
                       />
                     ) : null
                     return (
-                      <div key={message.id} className={`friend-chat-message ${mine ? 'is-mine' : 'is-peer'}`}>
+                      <div
+                        key={message.id}
+                        className={`friend-chat-message ${mine ? 'is-mine' : 'is-peer'}${highlightedQuoteAnchor === message.id ? ' is-quote-highlighted' : ''}`}
+                        data-direct-message-id={message.id}
+                        {...(canQuote ? quoteMenu.bind(message.id) : {})}
+                      >
+                        {quoteWindow?.beginning === message.id ? <span className="friend-chat-quote-window-note">引用附近的消息</span> : null}
+                        {message.quote && !message.recalled ? (message.quote.available ? (
+                          <button type="button" className="friend-chat-quote" aria-label="查看引用原消息"
+                            onClick={() => { if (message.quote?.available) void jumpToQuote(message.quote.targetMessageId) }}>
+                            <strong>{quoteSender(message.quote.senderId)}</strong><span>{message.quote.summary}</span>
+                          </button>
+                        ) : <span className="friend-chat-quote is-unavailable">原消息已不可用</span>) : null}
                         {message.recalled ? (
                           <span className="friend-chat-recalled" role="status">{mine ? '你撤回了一条消息' : '对方撤回了一条消息'}</span>
                         ) : postShareCard ? (
                           postShareCard.available ? (
-                            <Link href={postShareCard.url} className="friend-chat-post-share-card" aria-label={`查看帖子：${postShareCard.title}`}>
+                            <Link href={postShareCard.url} data-direct-bubble className="friend-chat-post-share-card" aria-label={`查看帖子：${postShareCard.title}`}>
                               {postShareCard.imageUrl ? (
                                 /* eslint-disable-next-line @next/next/no-img-element */
                                 <img
@@ -2099,7 +2337,7 @@ function FriendDockForViewer({
                           )
                         ) : materialShareCard ? (
                           materialShareCard.available ? (
-                            <Link href={materialShareCard.url} className="friend-chat-post-share-card friend-chat-material-share-card" aria-label={`查看物料：${materialShareCard.title}`}>
+                            <Link href={materialShareCard.url} data-direct-bubble className="friend-chat-post-share-card friend-chat-material-share-card" aria-label={`查看物料：${materialShareCard.title}`}>
                               {materialShareCard.imageUrl ? (
                                 /* eslint-disable-next-line @next/next/no-img-element */
                                 <img
@@ -2135,6 +2373,7 @@ function FriendDockForViewer({
                                     clientMessageId: message.clientMessageId,
                                     source: 'sticker',
                                     optimisticId: message.id,
+                                    quoteDraft: message.pendingQuoteId ? { targetMessageId: message.pendingQuoteId, preview: message.quote ?? unavailableDirectQuote } : null,
                                     stickerId: message.stickerId ?? undefined,
                                     stickerUrl: message.stickerUrl ?? null,
                                   }).then((success) => {
@@ -2149,11 +2388,10 @@ function FriendDockForViewer({
                           ) : (
                             stickerImg
                           )
-                        ) : (
+                        ) : message.status === 'FAILED' ? (
                           <button
                             type="button"
                             className="friend-chat-bubble"
-                            disabled={message.status !== 'FAILED'}
                             onClick={() => {
                               if (message.status === 'FAILED' && message.clientMessageId) {
                                 void sendMessage({
@@ -2161,16 +2399,25 @@ function FriendDockForViewer({
                                   clientMessageId: message.clientMessageId,
                                   source: 'text',
                                   optimisticId: message.id,
+                                  quoteDraft: message.pendingQuoteId ? { targetMessageId: message.pendingQuoteId, preview: message.quote ?? unavailableDirectQuote } : null,
+                                }).then((success) => {
+                                  if (success) setContent(current => current.trim() === message.content ? '' : current)
                                 })
                               }
                             }}
-                            title={message.status === 'FAILED' ? '点击重试' : undefined}
+                            title="点击重试"
                           >
                             {message.content}
                           </button>
+                        ) : (
+                          <div className="friend-chat-bubble" data-direct-bubble tabIndex={canQuote ? 0 : undefined}>{message.content || (message.type === 'IMAGE' ? '[图片]' : '')}</div>
                         )}
                         <div className="friend-chat-message-meta">
                           <time>{formatMessageTime(message.createdAt)}</time>
+                          {canQuote ? (
+                            <button type="button" className="friend-chat-quote-shortcut" aria-label="引用这条消息"
+                              onClick={() => beginQuote(message)}>引用</button>
+                          ) : null}
                           {canRecall ? (
                             <button
                               type="button"
@@ -2183,6 +2430,20 @@ function FriendDockForViewer({
                           ) : null}
                           {mine && !message.recalled ? <MessageTicks status={message.status || (message.readAt ? 'READ' : 'SENT')} /> : null}
                         </div>
+                        {quoteWindow?.ending === message.id ? <span className="friend-chat-quote-window-note">与下方记录之间可能还有消息</span> : null}
+                        {canQuote && quoteMenu.active?.messageId === message.id ? (
+                          <DirectMessageQuoteMenu menu={quoteMenu} onQuote={() => beginQuote(message)}
+                            copyLabel={copyLabel}
+                            onCopy={copyValue ? () => {
+                              quoteMenu.restoreFocus()
+                              try {
+                                const value = copyLabel === '复制链接' ? new URL(copyValue, window.location.origin).href : copyValue
+                                void copyText(value).catch(() => setError('复制失败，请重试'))
+                              } catch { setError('复制失败，请重试') }
+                            } : undefined}
+                            onRecall={canRecall ? () => { dismissQuoteMenu(); void recallMessage(message) } : undefined}
+                          />
+                        ) : null}
                       </div>
                     )
                   })}
@@ -2197,6 +2458,15 @@ function FriendDockForViewer({
             {chatRelation && !chatRelation.canSendFirstMessage && !chatRelation.canSendNormalMessage ? (
               <div className="friend-chat-relation-notice">
                 {chatRelation.isBlocked ? '关系限制，无法发送消息。' : '关注对方并等待回关，即可开始聊天。'}
+              </div>
+            ) : null}
+            {quoteDraft ? (
+              <div className="friend-chat-quote-draft" aria-label="回复引用">
+                <div>
+                  {quoteDraft.preview.available ? <><strong>{quoteSender(quoteDraft.preview.senderId)}</strong><span>{quoteDraft.preview.summary}</span></>
+                    : <span>原消息已不可用</span>}
+                </div>
+                <button type="button" onClick={() => setQuoteDraft(null)} aria-label="取消引用">×</button>
               </div>
             ) : null}
             <form className="friend-chat-composer" onSubmit={submitMessage}>
