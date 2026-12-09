@@ -7,6 +7,7 @@ import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@
 import { compareFriendConversationOrder } from '@/lib/friend-conversation-order'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
+import { countUnreadDirectConversations, directPositionAfterClear, directReceiptSelect } from '@/lib/direct-conversation-read'
 import { enforceApiRateLimit, requireRequestUser, sanitizeText } from '@/lib/security'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
@@ -129,19 +130,19 @@ export async function GET(request: Request) {
       select: {
         id: true,
         lastMessageAt: true,
-        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true } },
+        ConversationParticipant: { select: { userId: true, ...directReceiptSelect } },
         DirectMessage: {
           where: { isDeleted: false },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          orderBy: [{ sequence: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           take: 1,
-          select: { id: true, content: true, createdAt: true, senderId: true, type: true },
+          select: { id: true, content: true, createdAt: true, sequence: true, senderId: true, type: true },
         },
       },
     }) : []
   const visibleConversations = conversations.map((conversation) => {
     const participant = conversation.ConversationParticipant.find((item) => item.userId === user.id)
     const latest = conversation.DirectMessage[0]
-    return participant?.clearedAt && latest && latest.createdAt <= participant.clearedAt
+    return participant && latest && !directPositionAfterClear(latest, participant)
       ? { ...conversation, DirectMessage: [] }
       : conversation
   })
@@ -177,7 +178,7 @@ export async function GET(request: Request) {
   const visibleFriendIds = directoryRows.map(({ friend }) => friend.id)
   const visibleConversationIds = directoryRows.flatMap(({ conversation }) => conversation ? [conversation.id] : [])
   const [unreadByConversation, remarkMap, presenceByFriend, equippedBadgesMap] = await Promise.all([
-    getUnreadCounts(user.id, visibleConversationIds),
+    countUnreadDirectConversations(user.id, visibleConversationIds),
     loadFriendRemarkMap(user.id, visibleFriendIds),
     getUndercoverPresenceForUsers(visibleFriendIds),
     getEquippedBadgesForUsers(visibleFriendIds),
@@ -189,7 +190,7 @@ export async function GET(request: Request) {
       ...serializePublicUser(friend, growth.level, growth.levelName, remarkMap.get(friend.id) || null, equippedBadgesMap.get(friend.id) || [], true),
       groupId: groupByFriend.get(friend.id) || null,
       conversationId: conversation?.id || null,
-      lastMessage: conversation?.DirectMessage[0] || null,
+      lastMessage: conversation?.DirectMessage[0] ? { ...conversation.DirectMessage[0], sequence: conversation.DirectMessage[0].sequence?.toString() ?? null } : null,
       // Derive this from the latest visible message instead of the mutable
       // conversation metadata.  This keeps legacy/stale lastMessageAt values
       // and deleted messages from changing the displayed order.
@@ -313,47 +314,6 @@ async function searchUsers(currentUserId: string, q: string) {
       }
     }),
   }, { headers: privateHeaders })
-}
-
-async function getUnreadCounts(userId: string, conversationIds: string[]) {
-  if (!conversationIds.length) return new Map<string, number>()
-  const participantRows = await prisma.conversationParticipant.findMany({
-    where: { userId, conversationId: { in: conversationIds }, isDeleted: false },
-    select: { conversationId: true, lastReadAt: true, clearedAt: true },
-  })
-  const oldestReadAt = participantRows.some((item) => !item.lastReadAt)
-    ? null
-    : participantRows.reduce<Date | null>((oldest, item) => (
-      !oldest || (item.lastReadAt && item.lastReadAt < oldest) ? item.lastReadAt : oldest
-    ), null)
-  const oldestClearedAt = participantRows.some((item) => !item.clearedAt)
-    ? null
-    : participantRows.reduce<Date | null>((oldest, item) => (
-      !oldest || (item.clearedAt && item.clearedAt < oldest) ? item.clearedAt : oldest
-    ), null)
-  const oldestBoundary = oldestReadAt && oldestClearedAt
-    ? (oldestReadAt < oldestClearedAt ? oldestReadAt : oldestClearedAt)
-    : oldestReadAt || oldestClearedAt
-  const incoming = await prisma.directMessage.findMany({
-    where: {
-      conversationId: { in: conversationIds },
-      senderId: { not: userId },
-      isDeleted: false,
-      ...(oldestBoundary ? { createdAt: { gt: oldestBoundary } } : {}),
-    },
-    select: { conversationId: true, createdAt: true },
-  })
-  const lastReadByConversation = new Map(participantRows.map((item) => [item.conversationId, item.lastReadAt]))
-  const clearedByConversation = new Map(participantRows.map((item) => [item.conversationId, item.clearedAt]))
-  const counts = new Map<string, number>()
-  incoming.forEach((message) => {
-    const lastReadAt = lastReadByConversation.get(message.conversationId)
-    const clearedAt = clearedByConversation.get(message.conversationId)
-    if ((!clearedAt || message.createdAt > clearedAt) && (!lastReadAt || message.createdAt > lastReadAt)) {
-      counts.set(message.conversationId, (counts.get(message.conversationId) || 0) + 1)
-    }
-  })
-  return counts
 }
 
 const publicFriendSelect = {

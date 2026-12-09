@@ -7,6 +7,7 @@ import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
+import { countUnreadDirectConversations, directPositionAfterClear, directReceiptSelect } from '@/lib/direct-conversation-read'
 import { publicModerationText } from '@/lib/content-moderation'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { parsePostShareSnapshot, postSharePreview } from '@/lib/post-share-types'
@@ -28,8 +29,8 @@ export async function GET(request: Request) {
     prisma.conversation.findMany({
       where: { ConversationParticipant: { some: { userId: user.id, isDeleted: false } } },
       include: {
-        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, pinnedAt: true, isDeleted: true, User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, bio: true, bioModerationStatus: true, experience: true, isOnline: true, lastActiveAt: true, createdAt: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true, bio: true, bioModerationStatus: true } } } } } },
-        DirectMessage: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { id: true, content: true, moderationStatus: true, createdAt: true, senderId: true, type: true, imageUrl: true, stickerId: true, metadata: true, isDeleted: true } },
+        ConversationParticipant: { select: { userId: true, ...directReceiptSelect, pinnedAt: true, isDeleted: true, User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, bio: true, bioModerationStatus: true, experience: true, isOnline: true, lastActiveAt: true, createdAt: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true, bio: true, bioModerationStatus: true } } } } } },
+        DirectMessage: { orderBy: [{ sequence: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { id: true, content: true, moderationStatus: true, createdAt: true, sequence: true, senderId: true, type: true, imageUrl: true, stickerId: true, metadata: true, isDeleted: true } },
       },
     }),
     getConnectionCounts(user.id).then(counts => counts.mutual),
@@ -47,7 +48,7 @@ export async function GET(request: Request) {
       // until a message exists. A cleared conversation stays hidden
       // for this participant until a newer message is written.
       if (!participant || !other || !latest) return null
-      if (participant.clearedAt && latest.createdAt <= participant.clearedAt) return null
+      if (!directPositionAfterClear(latest, participant)) return null
       return row
     })
     .filter((row): row is NonNullable<typeof row> => row !== null)
@@ -66,37 +67,7 @@ export async function GET(request: Request) {
       },
     ))
     .slice(0, 30)
-  const participants = conversations.map((row) => ({
-    conversationId: row.id,
-    lastReadAt: row.ConversationParticipant.find((participant) => participant.userId === user.id)?.lastReadAt || null,
-    clearedAt: row.ConversationParticipant.find((participant) => participant.userId === user.id)?.clearedAt || null,
-  }))
-  const oldestReadAt = participants.some((item) => !item.lastReadAt)
-    ? null
-    : participants.reduce<Date | null>((oldest, item) => !oldest || (item.lastReadAt && item.lastReadAt < oldest) ? item.lastReadAt : oldest, null)
-  const oldestClearedAt = participants.some((item) => !item.clearedAt)
-    ? null
-    : participants.reduce<Date | null>((oldest, item) => !oldest || (item.clearedAt && item.clearedAt < oldest) ? item.clearedAt : oldest, null)
-  const oldestBoundary = oldestReadAt && oldestClearedAt
-    ? (oldestReadAt < oldestClearedAt ? oldestReadAt : oldestClearedAt)
-    : oldestReadAt || oldestClearedAt
-  const incoming = conversations.length ? await prisma.directMessage.findMany({
-    where: {
-      conversationId: { in: conversations.map((row) => row.id) },
-      senderId: { not: user.id },
-      isDeleted: false,
-      ...(oldestBoundary ? { createdAt: { gt: oldestBoundary } } : {}),
-    },
-    select: { conversationId: true, createdAt: true },
-  }) : []
-  const readByConversation = new Map(participants.map((item) => [item.conversationId, item.lastReadAt]))
-  const clearedByConversation = new Map(participants.map((item) => [item.conversationId, item.clearedAt]))
-  const unreadByConversation = new Map<string, number>()
-  incoming.forEach((message) => {
-    const lastReadAt = readByConversation.get(message.conversationId)
-    const clearedAt = clearedByConversation.get(message.conversationId)
-    if ((!clearedAt || message.createdAt > clearedAt) && (!lastReadAt || message.createdAt > lastReadAt)) unreadByConversation.set(message.conversationId, (unreadByConversation.get(message.conversationId) || 0) + 1)
-  })
+  const unreadByConversation = await countUnreadDirectConversations(user.id, conversations.map((row) => row.id))
   const otherUserIds = conversations.flatMap((row) => row.ConversationParticipant
     .filter((participant) => participant.userId !== user.id)
     .map((participant) => participant.userId))
@@ -145,6 +116,7 @@ export async function GET(request: Request) {
           id: row.DirectMessage[0].id,
           content: row.DirectMessage[0].isDeleted ? '' : publicModerationText(row.DirectMessage[0].content, row.DirectMessage[0].moderationStatus),
           createdAt: row.DirectMessage[0].createdAt,
+          sequence: row.DirectMessage[0].sequence?.toString() ?? null,
           senderId: row.DirectMessage[0].senderId,
           type: row.DirectMessage[0].type,
           recalled: row.DirectMessage[0].isDeleted,
@@ -159,7 +131,7 @@ export async function GET(request: Request) {
       latestMessage,
       unreadCount: unreadByConversation.get(row.id) || 0,
     }
-  }), friendTotal }, { headers: privateHeaders })
+  }), friendTotal, markConversationReadEnabled: process.env.DIRECT_CONVERSATION_READ_MENU_ENABLED === '1' }, { headers: privateHeaders })
 }
 
 function getConversationMessagePreview(message: {

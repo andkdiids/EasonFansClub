@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { directUnreadBoundarySql } from '@/lib/direct-conversation-read'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { publicImageUrl } from '@/lib/images'
 import { publicModerationText } from '@/lib/content-moderation'
@@ -594,11 +595,16 @@ async function getDirectMessageUnreadCount(userId: string) {
       WHERE dm.senderId <> ${userId}
         AND dm.isDeleted = false
         AND cp.isDeleted = false
-        AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt)
-        AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
+        AND ${directUnreadBoundarySql}
     `
     return Number(rows[0]?.unreadCount || 0)
   } catch (error) {
+    // Only a known pre-migration schema may use the legacy query; transient failures
+    // must not reinterpret sequenced messages using timestamps.
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2010' || String(error.meta?.code) !== '1054') {
+      logNotificationError('unread-summary.direct-messages', { userId }, error)
+      return 0
+    }
     // ConversationParticipant.clearedAt was added after the original private
     // message schema. Keep notification counts usable while an older database
     // is being migrated. Direct messages are secondary to the notification
@@ -614,6 +620,7 @@ async function getDirectMessageUnreadCount(userId: string) {
         WHERE dm.senderId <> ${userId}
           AND dm.isDeleted = false
           AND cp.isDeleted = false
+          AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt)
           AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
       `
       return Number(rows[0]?.unreadCount || 0)
