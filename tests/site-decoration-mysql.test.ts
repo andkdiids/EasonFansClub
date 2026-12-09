@@ -172,7 +172,9 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     await assert.rejects(changeDecorationAdmin(admin,{action:'APPLY_CHRISTMAS_ART',id:official.id,revision:2}),rejectStatus(409))
     const revised = (await readDecorationAdmin()).packs.find(row=>row.id===official.id)!
     assert.deepEqual([revised.startsAt,revised.endsAt,revised.name,revised.status],[official.startsAt,official.endsAt,official.name,'PUBLISHED'])
-    assert.equal((await readSitewideDecoration()).activePack?.slots['mobile-logo']?.[0].assetId,'christmas-v2-cap')
+    assert.equal(revised.slots['desktop-logo']?.[0].assetId,'christmas-v6-cap')
+    assert.equal((await readSitewideDecoration()).activePack?.slots['mobile-logo']?.[0].assetId,'christmas-v6-cap')
+    assert.equal((await readSitewideDecoration()).activePack?.slots['desktop-topbar']?.[1].assetId,'christmas-v5-desktop')
     assert.equal((await readDecorationAdmin()).runtime.revision,2,'editing the active pack advances the same rollout CAS generation')
     await assert.rejects(changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:1}),rejectStatus(409))
     await changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:2})
