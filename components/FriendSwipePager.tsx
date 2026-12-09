@@ -1,8 +1,8 @@
 'use client'
 import React, { forwardRef, useCallback, useId, useImperativeHandle, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { axis, indicator, preview, target, velocity } from './gesture'
-type Pane={id:string; label:ReactNode; content:ReactNode; ready:boolean; describedBy?:string}
-type Props={panes:readonly Pane[]; active:number; onSelect:(index:number)=>void; label?:string; disabled?:boolean}
+type Pane={id:string; label:ReactNode; content:()=>ReactNode; ready:boolean; describedBy?:string}
+type Props={panes:readonly Pane[]; active:number; onSelect:(index:number)=>void; label?:string; disabled?:boolean; warmReady?:boolean}
 type Gesture={id:number; x:number; y:number; mode:'pending'|'horizontal'|'vertical'; samples:{x:number;t:number}[]}
 const exclude='button,a,input,textarea,select,label,[contenteditable],[role=button],[data-swipe-exclude]'
 function blocked(element:Element, root:Element) {
@@ -14,11 +14,14 @@ function blocked(element:Element, root:Element) {
  return false
 }
 export type FriendSwipePagerHandle={cancel:(smooth?:boolean)=>void;visualPosition:()=>number}
-export const FriendSwipePager=forwardRef<FriendSwipePagerHandle,Props>(function FriendSwipePager({panes,active,onSelect,label='活跃症栏目',disabled=false},ref) {
+export const FriendSwipePager=forwardRef<FriendSwipePagerHandle,Props>(function FriendSwipePager({panes,active,onSelect,label='活跃症栏目',disabled=false,warmReady=false},ref) {
  const prefix=useId()
  const viewport=useRef<HTMLDivElement>(null), track=useRef<HTMLDivElement>(null), line=useRef<HTMLSpanElement>(null)
  const tablist=useRef<HTMLDivElement>(null), tabs=useRef<(HTMLButtonElement|null)[]>([])
  const geometry=useRef({width:0,tabs:[] as {x:number;width:number}[]})
+ const visited=useRef(new Set<number>())
+ const paneNodes=useRef<(HTMLElement|null)[]>([])
+ const isReady=(n:number)=>Boolean(panes[n]?.ready && paneNodes.current[n]?.firstElementChild)
  const gesture=useRef<Gesture|null>(null), pos=useRef(active), frame=useRef(0), muteUntil=useRef(0), settle=useRef(false)
  const draw=useCallback((p:number, smooth=false)=>{
   const stage=track.current, v=viewport.current, t=tablist.current, l=line.current
@@ -45,11 +48,11 @@ export const FriendSwipePager=forwardRef<FriendSwipePagerHandle,Props>(function 
  useLayoutEffect(()=>{
   // An external selection or pane change invalidates any uncommitted drag.
   const g=gesture.current;gesture.current=null; if(g&&viewport.current?.hasPointerCapture(g.id))viewport.current.releasePointerCapture(g.id)
-  cancelAnimationFrame(frame.current);measure();draw(active,settle.current);settle.current=false
+  cancelAnimationFrame(frame.current);const alreadyMeasured=geometry.current.width>0
+  if(alreadyMeasured){draw(active,settle.current);settle.current=false}
   const observer=new ResizeObserver(()=>{const old=geometry.current;measure();const next=geometry.current;if(old.width===next.width&&old.tabs.every((b,i)=>b.x===next.tabs[i]?.x&&b.width===next.tabs[i]?.width))return;if(gesture.current)stop(false);else draw(active,false)})
-  if(viewport.current)observer.observe(viewport.current)
-  if(tablist.current)observer.observe(tablist.current)
-  return ()=>{observer.disconnect();cancelAnimationFrame(frame.current)}
+  const observe=()=>{if(viewport.current)observer.observe(viewport.current);if(tablist.current)observer.observe(tablist.current)}; let initial=0,later=0; if(alreadyMeasured)observe();else initial=requestAnimationFrame(()=>{later=requestAnimationFrame(()=>{measure();draw(active,false);settle.current=false;observe()})})
+  return ()=>{observer.disconnect();cancelAnimationFrame(initial);cancelAnimationFrame(later);cancelAnimationFrame(frame.current)}
  },[active,disabled,draw,measure,stop])
  function select(index:number, focus=false) {
   if(index===active){stop();return}
@@ -72,7 +75,7 @@ export const FriendSwipePager=forwardRef<FriendSwipePagerHandle,Props>(function 
       if(gesture.current){if(gesture.current.id!==e.pointerId)stop();return}
       if(disabled||!e.isPrimary||(e.pointerType!=='touch'&&e.pointerType!=='pen')||e.clientX<20||e.clientX>window.innerWidth-20||blocked(e.target as Element,e.currentTarget))return
       // Anchor to the committed pane; never grab a stale interpolation on rapid input.
-      draw(active);gesture.current={id:e.pointerId,x:e.clientX,y:e.clientY,mode:'pending',samples:[{x:e.clientX,t:performance.now()}]}
+      if(!geometry.current.width)measure();draw(active);gesture.current={id:e.pointerId,x:e.clientX,y:e.clientY,mode:'pending',samples:[{x:e.clientX,t:performance.now()}]}
     }}
     onPointerMove={e=>{
       const g=gesture.current;if(!g||g.id!==e.pointerId||g.mode==='vertical')return
@@ -84,14 +87,14 @@ export const FriendSwipePager=forwardRef<FriendSwipePagerHandle,Props>(function 
       }
       const now=performance.now()
       g.samples.push({x:e.clientX,t:now});g.samples=g.samples.filter(x=>now-x.t<=98)
-      const p=preview(active,dx,e.currentTarget.clientWidth,panes.length,n=>!!panes[n]?.ready)
+      const p=preview(active,dx,e.currentTarget.clientWidth,panes.length,isReady)
       cancelAnimationFrame(frame.current);frame.current=requestAnimationFrame(()=>draw(p))
     }}
     onPointerUp={e=>{
       const g=gesture.current;if(!g||g.id!==e.pointerId)return
       if(g.mode!=='horizontal'){stop(false);return}
       muteUntil.current=performance.now()+330
-      const p=preview(active,e.clientX-g.x,e.currentTarget.clientWidth,panes.length,n=>!!panes[n]?.ready)
+      const p=preview(active,e.clientX-g.x,e.currentTarget.clientWidth,panes.length,isReady)
       const to=target(active,p,e.currentTarget.clientWidth,velocity(g.samples,performance.now()))
       gesture.current=null;cancelAnimationFrame(frame.current);draw(p)
       if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)
@@ -101,8 +104,8 @@ export const FriendSwipePager=forwardRef<FriendSwipePagerHandle,Props>(function 
     onPointerCancel={()=>stop()}
     onLostPointerCapture={e=>{if(e.target===e.currentTarget&&gesture.current?.id===e.pointerId)stop()}}
     onClickCapture={e=>{if(e.detail>0&&performance.now()<muteUntil.current){e.stopPropagation();e.preventDefault()}}}
-  ><div ref={track} className="friend-swipe-track">
-    {panes.map((p,i)=><section key={p.id} role="tabpanel" className="friend-swipe-pane" id={prefix+'pane'+i} aria-labelledby={prefix+'tab'+i} aria-hidden={i!==active?true:undefined} inert={i!==active?true:undefined}>{p.content}</section>)}
+  ><div ref={track} className="friend-swipe-track" style={{ "--swipe-initial": `translate3d(${-100*active}%,0,0)` } as React.CSSProperties}>
+    {panes.map((p,i)=><section key={p.id} ref={node=>{paneNodes.current[i]=node;if(node?.firstElementChild)visited.current.add(i)}} role="tabpanel" className="friend-swipe-pane" id={prefix+'pane'+i} aria-labelledby={prefix+'tab'+i} aria-hidden={i!==active?true:undefined} inert={i!==active?true:undefined}>{i===active || visited.current.has(i) || (warmReady && p.ready) ? p.content() : null}</section>)}
   </div></div>
  </>
 })

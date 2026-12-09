@@ -306,6 +306,7 @@ function FriendDockForViewer({
   const viewerLiveRef = useRef(true)
   const growthCache = useRef(buildGrowthDockCache<GrowthOverview>())
   const primaryIndex = PRIMARY_DOCK_TABS.indexOf(growthView ?? activeTab)
+  const [neighborsWarm, setNeighborsWarm] = useState(false)
   // Only the Contacts neighbor prewarms a read-only snapshot. Normal Today entry makes one authoritative request.
   const growthController = useGrowthDockController({
     enabled: open && !chatFriend && Boolean(growthView),
@@ -942,7 +943,18 @@ function FriendDockForViewer({
     changeFriendDockTab(tab)
   }, [changeFriendDockTab, openGrowthView])
   useEffect(() => {
-    if (!open || chatFriend) return
+    if (!open) { setNeighborsWarm(false); return }
+    if (chatFriend || neighborsWarm) return
+    const settled = primaryIndex > 1 ? Boolean(growthController.overview || growthController.error) : primaryIndex === 1 ? Boolean(friendListReady || error) : Boolean(conversationsLoaded || chatListError)
+    if (!settled) return
+    let frameTwo = 0
+    let idleTimer = 0
+    const frameOne = requestAnimationFrame(() => { frameTwo = requestAnimationFrame(() => { idleTimer = window.setTimeout(() => setNeighborsWarm(true), 16) }) })
+    return () => { cancelAnimationFrame(frameOne); cancelAnimationFrame(frameTwo); window.clearTimeout(idleTimer) }
+  }, [open, chatFriend, neighborsWarm, primaryIndex, growthController.overview, growthController.error, friendListReady, error, conversationsLoaded, chatListError])
+
+  useEffect(() => {
+    if (!open || chatFriend || !neighborsWarm) return
     const t = window.setTimeout(() => {
       if (primaryIndex === 1 && !conversationsLoaded) void loadConversations(false, false)
       if ((primaryIndex === 0 || primaryIndex === 2) && !friendListReady && !isSearchMode) {
@@ -950,7 +962,7 @@ function FriendDockForViewer({
       }
     }, 120)
     return () => window.clearTimeout(t)
-  }, [open, chatFriend, primaryIndex, conversationsLoaded, friendListReady, isSearchMode, friendListViewMode, loadFriends, loadConversations])
+  }, [open, chatFriend, neighborsWarm, primaryIndex, conversationsLoaded, friendListReady, isSearchMode, friendListViewMode, loadFriends, loadConversations])
 
 
   useEffect(() => {
@@ -2579,11 +2591,12 @@ function FriendDockForViewer({
             <>
               <FriendSwipePager
                 active={primaryIndex}
+                warmReady={neighborsWarm}
                 onSelect={(index) => { const tab = PRIMARY_DOCK_TABS[index]; if (tab) selectPrimaryTab(tab) }}
                 disabled={Boolean(profileFriend || friendGroupDialog || deleteFriendGroupTarget || deleteChatTarget || activeConversationMenuId)}
                 panes={[
                   { id: 'chat', describedBy: directUnreadCount ? 'friend-dock-chat-unread-description' : undefined, label: <span className="friend-dock-chat-tab-label">好友{directUnreadCount ? <><span className="friend-dock-chat-tab-dot" data-friend-unread-dot aria-hidden="true" /><span id="friend-dock-chat-unread-description" hidden>有未读私信</span></> : null}</span>,
-                    ready: conversationsLoaded || Boolean(chatListError), content: (
+                    ready: conversationsLoaded || Boolean(chatListError), content: () => (
                 <div className="friend-list-layout friend-chat-list-layout">
                   <div
                     ref={chatListRef}
@@ -2640,7 +2653,7 @@ function FriendDockForViewer({
                   </div>
                 </div>
                   ) },
-                  { id: 'contacts', label: '通讯录', ready: (friendListReady && (friendListViewMode === 'alphabetical' || [UNGROUPED_FRIEND_GROUP_ID, ...friendGroups.map(group => group.id)].every(id => collapsedGroupIds.has(id) || groupFriends[id] !== undefined))) || Boolean(error && !loadingList), content: (
+                  { id: 'contacts', label: '通讯录', ready: (friendListReady && (friendListViewMode === 'alphabetical' || [UNGROUPED_FRIEND_GROUP_ID, ...friendGroups.map(group => group.id)].every(id => collapsedGroupIds.has(id) || groupFriends[id] !== undefined))) || Boolean(error && !loadingList), content: () => (
             <div className="friend-list-layout">
             <div className="friend-dock-search">
               <input value={query} onChange={(event) => handleFriendSearchChange(event.target.value)} placeholder="搜索好友或其他用户" aria-label="搜索好友或其他用户" />
@@ -2781,8 +2794,8 @@ function FriendDockForViewer({
             </div>
             </div>
                   ) },
-                  { id: 'today', label: '今天只做一件事', ready: Boolean(growthController.overview || growthController.error), content: <GrowthDockPane view="today" cache={growthCache.current} controller={growthController} /> },
-                  { id: 'new-life', label: '新生活', ready: Boolean(growthController.overview || growthController.error), content: <GrowthDockPane view="new-life" cache={growthCache.current} controller={growthController} /> },
+                  { id: 'today', label: '今天只做一件事', ready: Boolean(growthController.overview || growthController.error), content: () => <GrowthDockPane view="today" cache={growthCache.current} controller={growthController} /> },
+                  { id: 'new-life', label: '新生活', ready: Boolean(growthController.overview || growthController.error), content: () => <GrowthDockPane view="new-life" cache={growthCache.current} controller={growthController} /> },
                 ]}
               />
             </>

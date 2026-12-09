@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ACTIVITY_DOCK_WARM_TTL, type GrowthDockCache } from '@/lib/activity-dock-warm'
 import { formatListenDuelProgress } from '@/lib/growth-tasks/presentation'
 import { RegistrationFeeHistoryDialog } from '@/components/RegistrationFeeHistoryDialog'
@@ -360,7 +360,7 @@ export function useGrowthDockController({
     }
   }, [cache, commitOverview])
 
-  return { overview, loading, error, rewardNotice, busyKey, claim, requestOverview }
+  return useMemo(() => ({ overview, loading, error, rewardNotice, busyKey, claim, requestOverview }), [overview, loading, error, rewardNotice, busyKey, claim, requestOverview])
 }
 
 type GrowthPanelProps = { view: GrowthView; cache: GrowthDockCache<GrowthOverview>; onOverviewChange?: (overview: GrowthOverview) => void }
@@ -370,7 +370,7 @@ export function GrowthPanel(props: GrowthPanelProps) {
 }
 
 // The two Growth views receive one reactive controller, but retain independently scoped scroll and controls.
-export function GrowthDockPane({ view, cache, controller }: {
+export const GrowthDockPane = memo(function GrowthDockPane({ view, cache, controller }: {
   view: GrowthView
   cache: GrowthDockCache<GrowthOverview>
   controller: ReturnType<typeof useGrowthDockController>
@@ -493,4 +493,4 @@ export function GrowthDockPane({ view, cache, controller }: {
       <RegistrationFeeHistoryDialog open={feeHistoryOpen} onClose={() => setFeeHistoryOpen(false)} />
     </>
   )
-}
+})
