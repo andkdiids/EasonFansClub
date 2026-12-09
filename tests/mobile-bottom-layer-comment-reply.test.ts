@@ -193,7 +193,9 @@ test('E院中心打开时隐藏好友和返回顶部按钮，且不再存在布�
 test('E院中心保留三列且活动中心入口继续可用', () => {
   assert.match(css, /\.mobile-center-sheet>nav \{ display:grid; grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
   assert.match(navigationRegistry, /featureKey: 'ACTIVITY_CENTER',[\s\S]*label: '活动中心',[\s\S]*href: '\/activities'/)
-  assert.match(mobileNavigation, /ecenterFeatures\.filter/)
+  assert.match(mobileNavigation, /const resolvedFeatures = userFeatures\.length > 0 \? userFeatures : ecenterFeatures/)
+  assert.match(mobileNavigation, /const menuItems = resolvedFeatures\.filter\([^\n]*item\.showInCenter/)
+  assert.match(mobileNavigation, /menuItems\.map\(/)
 })
 
 test('资料保存区和后台保存区避开移动导航', () => {

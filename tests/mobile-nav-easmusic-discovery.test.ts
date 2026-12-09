@@ -18,7 +18,9 @@ test('移动底部导航固定为首页、广场、E院中心、EasMusic、我�
   }
   assert.doesNotMatch(mobile, /href: '\/rankings'/)
   assert.match(ecenterRegistry, /featureKey: 'ADMIN',[\s\S]*href: '\/admin',[\s\S]*requiresAdmin: true/)
-  assert.match(mobile, /ecenterFeatures\.filter/)
+  assert.match(mobile, /const resolvedFeatures = userFeatures\.length > 0 \? userFeatures : ecenterFeatures/)
+  assert.match(mobile, /const menuItems = resolvedFeatures\.filter\([^\n]*item\.showInCenter/)
+  assert.match(mobile, /menuItems\.map\(/)
   assert.match(shell, /canAccessAdmin=\{canAccessAdmin\}/)
   assert.match(shell, /ecenterFeatures=\{ecenterFeatures\}/)
 })

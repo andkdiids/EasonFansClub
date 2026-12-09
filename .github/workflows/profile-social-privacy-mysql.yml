@@ -18,6 +18,10 @@ on:
       - 'lib/user-privacy-types.ts'
       - 'tests/profile-social-privacy.test.ts'
       - 'tests/profile-social-privacy-mysql.test.ts'
+      - 'app/api/users/me/e-center-preferences/route.ts'
+      - 'lib/ecenter-features.ts'
+      - 'lib/navigation-registry.ts'
+      - 'tests/ecenter-shortcut-sort-mysql.test.ts'
       - '.github/workflows/profile-social-privacy-mysql.yml'
   workflow_dispatch:
 
@@ -81,3 +85,14 @@ jobs:
           SOCIAL_PRIVACY_DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/profile_social_privacy_qa
         shell: bash
         run: pnpm exec tsx --test tests/profile-social-privacy-mysql.test.ts
+
+      - name: Verify Ecenter shortcut preference API on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_shortcut_sort_qa
+          ECENTER_SORT_TEST_DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_shortcut_sort_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_shortcut_sort_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/ecenter-shortcut-sort-mysql.test.ts
