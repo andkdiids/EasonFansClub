@@ -29,6 +29,10 @@ on:
       - 'app/api/profile/decoration/route.ts'
       - 'lib/site-decoration-server.ts'
       - 'tests/site-decoration-mysql.test.ts'
+      - 'app/api/site-decoration/**'
+      - 'components/decorations/**'
+      - 'public/decorations/christmas/**'
+      - 'tests/site-decoration-browser.test.ts'
       - '.github/workflows/profile-social-privacy-mysql.yml'
   workflow_dispatch:
 
@@ -132,3 +136,23 @@ jobs:
           sed '/^  decoration *Json?$/d' prisma/schema.prisma > "$previous_schema"
           pnpm exec prisma db push --schema "$previous_schema" --skip-generate
           pnpm exec tsx --test tests/site-decoration-mysql.test.ts
+
+  site-decoration-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      HOLIDAY_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Exercise sitewide admin, guest refresh, real navigation and accessibility
+        run: pnpm exec tsx --test --test-concurrency=1 tests/site-decoration-browser.test.ts

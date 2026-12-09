@@ -107,3 +107,44 @@
 .sd-admin-message { padding:8px 0; color:var(--foreground-muted); }
 .sd-tool .sd-danger { color:var(--danger); }
 @media(max-width:800px) { .sd-editor-grid { grid-template-columns:minmax(0,1fr); }.sd-preview-pane { position:relative; top:auto; } }
+
+/* Bundled v2 artwork occupies its own chrome margin; normal layout, hit targets and uploaded assets are untouched. */
+[data-decoration-slot='mobile-logo'] { display:none; }
+[data-decoration-slot$='-topbar'] [data-decoration-asset='christmas-v2-nav'] {
+  inset-inline-start:50%; inset-inline-end:auto; width:min(var(--sd-width),78%); height:min(var(--sd-height),38%);
+  transform:translate(-50%,0);
+}
+[data-decoration-asset='christmas-v2-nav'] img { object-position:center top; }
+[data-decoration-slot='desktop-logo'] [data-decoration-asset='christmas-v2-cap'] {
+  inset-inline-start:17px; inset-block-start:2px; width:var(--sd-width); height:var(--sd-height);
+}
+[data-decoration-slot='desktop-logo']:has([data-decoration-asset='christmas-v2-cap']),
+[data-decoration-slot='mobile-logo']:has([data-decoration-asset='christmas-v2-cap']) { z-index:3; }
+[data-decoration-slot='home'] [data-decoration-asset='christmas-v2-hero'] {
+  inset-block-start:auto; inset-block-end:1.2rem; inset-inline-end:2%; width:min(var(--sd-width),26%); height:min(var(--sd-height),50%);
+}
+[data-decoration-asset='christmas-v2-hero'] img { object-position:right bottom; }
+.mobile-center-sheet>[data-decoration-slot='ecenter'] .sd-placement,
+.sd-preview-dialog>[data-decoration-slot='ecenter'] [data-decoration-asset='christmas-v2-accent'] {
+  inset-inline-start:44%; inset-inline-end:auto; inset-block-start:13px; width:min(var(--sd-width),14%); height:min(var(--sd-height),34px); transform:none;
+}
+.mobile-center-sheet[data-center-editing] >[data-decoration-slot='ecenter'] { display:none; }
+[data-decoration-slot='friend-dock'] [data-decoration-asset='christmas-v2-accent'] {
+  inset-inline-end:11px; inset-block-start:1px; height:min(var(--sd-height),27%);
+}
+.sd-global-control { display:grid; gap:6px; padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+.sd-global-control p { color:var(--foreground-muted); font-size:13px; }
+.sd-global-control .sd-admin-toolbar { margin:3px 0; }
+.sd-global-control button[data-decor-primary] { background:var(--primary); color:#fff; }
+@media (max-width:767px) {
+  [data-decoration-slot='mobile-logo'] { display:block; }
+  [data-decoration-slot='mobile-logo'] [data-decoration-asset='christmas-v2-cap'] {
+    inset-inline-start:0; inset-block-start:0; width:var(--sd-width); height:var(--sd-height);
+  }
+  .app-topbar-brand:has([data-decoration-slot="mobile-logo"]) > [data-decoration-slot="mobile-logo"] { top:-8px; }
+  [data-decoration-slot='mobile-topbar'] [data-decoration-asset='christmas-v2-nav'] { width:min(var(--sd-width),66%); height:min(var(--sd-height),27%); }
+  [data-decoration-slot='mobile-bottom-nav'] [data-decoration-asset='christmas-v2-garland'] {
+    inset-inline-start:50%; inset-inline-end:auto; transform:translate(-50%,0); inset-block-start:0; width:min(var(--sd-width),54%); height:15px;
+  }
+  [data-decoration-asset='christmas-v2-garland'] img { object-position:center top; }
+}

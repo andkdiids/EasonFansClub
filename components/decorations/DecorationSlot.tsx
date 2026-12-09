@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react'
 import type { DecorationSlot as Slot } from '@/lib/site-decoration'
 import { useDecoration } from './DecorationProvider'
 
-const navSlots:readonly Slot[] = ['desktop-topbar','desktop-logo','desktop-sidebar','desktop-quick-links','mobile-topbar','mobile-bottom-nav','ecenter','friend-dock','back-to-top']
+const navSlots:readonly Slot[] = ['desktop-topbar','desktop-logo','desktop-sidebar','desktop-quick-links','mobile-topbar','mobile-logo','mobile-bottom-nav','ecenter','friend-dock','back-to-top']
 export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<{name:Slot;previewDevice?:'DESKTOP'|'MOBILE';previewScheme?:'DAY'|'MIDNIGHT'}>) {
   const config = useDecoration()
   const pack = config?.snapshot.activePack
@@ -25,7 +25,7 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
     } as CSSProperties
     const animation = controls.density === 'LIGHT' || (entry.category === 'LIGHTS' && !controls.lights) ? 'NONE' : entry.animation
     // The same bounded contain canvas is used by production and the editor.
-    return [<span key={entry.assetId+':'+index} className="sd-placement" style={style} data-animation={animation}
+    return [<span key={entry.assetId+':'+index} className="sd-placement" style={style} data-decoration-asset={entry.assetId} data-animation={animation}
       data-desktop={(previewDevice || entry.devices.includes('DESKTOP')) ? 'yes':undefined}
       data-mobile={(previewDevice || entry.devices.includes('MOBILE')) ? 'yes':undefined}
       data-day={(previewScheme || entry.schemes.includes('DAY')) ? 'yes':undefined}

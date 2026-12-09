@@ -35,7 +35,7 @@ export async function PATCH(request: Request) {
     } else if (body.action === 'SET_DEFAULT' && (body.id === null || decorationPackId(body.id))) {
       operation = { action: 'SET_DEFAULT', id: body.id, revision }
     } else if (decorationPackId(body.id) &&
-      (body.action === 'COPY' || body.action === 'PUBLISH' || body.action === 'UNLIST' || body.action === 'DELETE')) {
+      (body.action === 'COPY' || body.action === 'PUBLISH' || body.action === 'UNLIST' || body.action === 'DELETE' || body.action === 'APPLY_CHRISTMAS_ART')) {
       operation = { action: body.action, id: body.id, revision }
     }
   }
