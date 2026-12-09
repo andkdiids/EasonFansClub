@@ -270,7 +270,7 @@ function buildDiagnosticReport(item: PendingUpload, completed = false) {
 export type ContentImageUploadState = Readonly<{
   pendingCount: number
   failedCount: number
-  waitingForLiveSource: boolean
+  waitingForLiveSource?: boolean
   blocked: boolean
 }>
 
@@ -372,9 +372,10 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
 
   useEffect(() => {
     disposedRef.current = false
+    const sourceSelections=sourceSelectionsRef.current
     return () => {
       disposedRef.current = true
-      sourceSelectionsRef.current.clear()
+      sourceSelections.clear()
       uploadControllersRef.current.forEach((controller) => controller.abort())
       uploadControllersRef.current.clear()
       pendingUploadsRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl))
