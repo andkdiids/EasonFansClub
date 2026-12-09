@@ -155,9 +155,13 @@ export function EntertainmentThemeSettings() {
             </button>
           })}
         </div> : <div className="ent-theme-custom">
-          <label className="ent-theme-color-preview"><input type="color" aria-label="选择背景颜色" value={hexFromHsv(hsv)} onChange={(event) => {
-            const value = readHex(event.target.value)
+          <label className="ent-theme-color-preview"><input type="color" aria-label="选择背景颜色" value={hexFromHsv(hsv)} onInput={(event) => {
+            const value = readHex(event.currentTarget.value)
             if (value) commitColor(value, false)
+          }} onChange={(event) => {
+            if (event.nativeEvent.type !== 'change') return
+            const value = readHex(event.currentTarget.value)
+            if (value) commitColor(value, true)
           }} /><span>背景预览</span></label>
           <div className="ent-theme-hsv">
             {hsvLabels.map((label, index) => <label key={label}>
