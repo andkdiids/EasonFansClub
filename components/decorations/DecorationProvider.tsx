@@ -23,6 +23,7 @@ export function DecorationProvider({ initial, viewerId, children, preview=false,
   const [message,setMessage] = useState('')
   const current = useRef<DecorationPreferenceInput|null>(null)
   const recoverInitial = useRef(!initial)
+  const lastAdminSignal = useRef<string | null>(null)
   const inFlight = useRef(false)
   const revision = useRef(0)
   const alive = useRef(true)
@@ -97,6 +98,7 @@ export function DecorationProvider({ initial, viewerId, children, preview=false,
     if (!sitewide || preview) return
     let timer: ReturnType<typeof setTimeout> | undefined
     let activeRequest: AbortController | undefined
+    let postAdminRecheck: ReturnType<typeof setTimeout> | undefined
     let queued = false
     let closed = false
     const boundary = server.nextBoundaryAt ? Date.parse(server.nextBoundaryAt) : null
@@ -131,12 +133,26 @@ export function DecorationProvider({ initial, viewerId, children, preview=false,
       if (document.visibilityState === 'visible') refresh()
       else clearTimeout(timer)
     }
-    const onStorage = (event: StorageEvent) => { if (event.key === siteDecorationSyncKey) refresh() }
+    const onAdminChange = (signal: unknown) => {
+      if (typeof signal !== 'string' || signal === lastAdminSignal.current) return
+      lastAdminSignal.current = signal
+      refresh()
+      clearTimeout(postAdminRecheck)
+      // A different server process may still hold the prior 1.5s public hot result.
+      postAdminRecheck = setTimeout(refresh, 1_700)
+    }
+    const onStorage = (event: StorageEvent) => { if (event.key === siteDecorationSyncKey) onAdminChange(event.newValue) }
+    const onLocalChange = (event: Event) => onAdminChange((event as CustomEvent<unknown>).detail)
+    let channel: BroadcastChannel | undefined
+    try {
+      channel = new BroadcastChannel(siteDecorationSyncKey)
+      channel.onmessage = event => onAdminChange(event.data)
+    } catch { /* storage and foreground refresh remain available */ }
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('focus', refresh)
     window.addEventListener('online', refresh)
     window.addEventListener('storage', onStorage)
-    window.addEventListener(siteDecorationSyncKey, refresh)
+    window.addEventListener(siteDecorationSyncKey, onLocalChange)
     if (recoverInitial.current || (boundary !== null && boundary <= Date.now())) {
       recoverInitial.current = false
       refresh()
@@ -144,12 +160,14 @@ export function DecorationProvider({ initial, viewerId, children, preview=false,
     return () => {
       closed = true
       clearTimeout(timer)
+      clearTimeout(postAdminRecheck)
       activeRequest?.abort()
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('online', refresh)
       window.removeEventListener('storage', onStorage)
-      window.removeEventListener(siteDecorationSyncKey, refresh)
+      window.removeEventListener(siteDecorationSyncKey, onLocalChange)
+      channel?.close()
     }
   }, [preview, server.nextBoundaryAt, sitewide])
 

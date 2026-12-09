@@ -94,6 +94,8 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     const publicRoute = await import('../app/api/site-decoration/route')
     const snapshot = await (await publicRoute.GET()).json()
     assert.equal(snapshot.activePack.id,official.id)
+    const shared = await Promise.all(Array.from({length:20},()=>readSitewideDecoration()))
+    assert.ok(shared.every(value=>value===shared[0] && value.activePack?.id===official.id))
     assert.deepEqual(snapshot.availablePacks,[])
     assert.doesNotMatch(JSON.stringify(snapshot), /userIds|ALLOWLIST|selectedAt/)
     assert.equal((await readSitewideDecoration(new Date(now-7_200_000).toISOString())).nextBoundaryAt,official.startsAt)
@@ -104,7 +106,9 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     const revised = (await readDecorationAdmin()).packs.find(row=>row.id===official.id)!
     assert.deepEqual([revised.startsAt,revised.endsAt,revised.name,revised.status],[official.startsAt,official.endsAt,official.name,'PUBLISHED'])
     assert.equal((await readSitewideDecoration()).activePack?.slots['mobile-logo']?.[0].assetId,'christmas-v2-cap')
-    await changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:1})
+    assert.equal((await readDecorationAdmin()).runtime.revision,2,'editing the active pack advances the same rollout CAS generation')
+    await assert.rejects(changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:1}),rejectStatus(409))
+    await changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:2})
     assert.equal((await readSitewideDecoration()).activePack,null)
     await assert.rejects(saveDecorationPreference(b, { ...defaultDecorationPreference, mode: 'PACK', packId: pack.id }), rejectStatus(403))
 
@@ -128,7 +132,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     } })
     await changeDecorationAdmin(admin, { action: 'SAVE', pack: { ...published, endsAt: end }, revision: published.revision })
     assert.equal((await readDecorationSnapshot(a)).activePack?.id, pack.id)
-    assert.deepEqual((await readDecorationSnapshot(a)).availablePacks, [])
+    assert.deepEqual((await readDecorationSnapshot(a)).availablePacks.map(row=>row.id), [official.id])
     await assert.rejects(changeDecorationAdmin(admin, { action: 'UNLIST', id: pack.id, revision: 2 }), rejectStatus(409))
     await changeDecorationAdmin(admin, { action: 'UNLIST', id: pack.id, revision: 3 })
     assert.equal((await readDecorationAdmin()).runtime.defaultPackId, null)

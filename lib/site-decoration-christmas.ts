@@ -22,11 +22,10 @@ export function christmasDecorationDraft(now=new Date()):DecorationPack {
     id:'merry-christmas',revision:0,name:'圣诞快乐',description:'一枝松绿，一盏暖灯。圣诞快乐，Merry Christmas。',
     coverAssetId:'christmas-cover',status:'DRAFT',startsAt:start.toISOString(),endsAt:end.toISOString(),eligibility:{type:'PUBLIC'},endBehavior:'CLASSIC',
     slots:{
-      'desktop-topbar':[placement('christmas-v2-nav',520,26,{devices:['DESKTOP'],category:'LIGHTS',animation:'TWINKLE',opacity:.95})],
-      'mobile-topbar':[placement('christmas-v2-nav',520,17,{devices:['MOBILE'],category:'LIGHTS',animation:'TWINKLE',opacity:.92})],
+      'desktop-topbar':[placement('christmas-v2-nav',520,36,{devices:['DESKTOP'],category:'LIGHTS',animation:'TWINKLE',opacity:.95})],
+      'mobile-topbar':[placement('christmas-v2-nav',520,21,{devices:['MOBILE'],category:'LIGHTS',animation:'TWINKLE',opacity:.92})],
       'desktop-logo':[placement('christmas-v2-cap',29,21,{x:0,y:0,devices:['DESKTOP'],layer:'FRONT',opacity:1})],
       'mobile-logo':[placement('christmas-v2-cap',25,18,{x:0,y:0,devices:['MOBILE'],layer:'FRONT',opacity:1})],
-      'desktop-sidebar':[placement('christmas-v2-garland',168,34,{devices:['DESKTOP'],opacity:.87})],
       'mobile-bottom-nav':[placement('christmas-v2-garland',185,25,{devices:['MOBILE'],opacity:.88})],
       ecenter:[placement('christmas-v2-accent',51,34,{devices:['MOBILE'],opacity:.84})],
       'friend-dock':[placement('christmas-v2-accent',30,20,{opacity:.82})],

@@ -152,7 +152,7 @@ function Screen(){
     <div className="app-shell">
       <Sidebar user={user} growth={growth} logoUrl={null} unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
       <div className="app-main-area"><Topbar user={user} logoUrl={null} canAccessAdmin={false}/>
-        <main className="sd-anchor" style={{minHeight:420,background:"var(--surface-subtle)",padding:24}}><DecorationSlot name="home"/><h1>私家E院</h1><p>全站节日装扮预览</p></main>
+        <div className="app-page-content"><main className="sd-anchor" style={{minHeight:420,background:"var(--surface-subtle)",padding:24}}><DecorationSlot name="home"/><h1>私家E院</h1><p>全站节日装扮预览</p></main></div>
       </div>
       <MobileNavigation unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
     </div>}</>
@@ -197,12 +197,22 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         return c
       }
       const browserA=await createContext(), clientB=await createContext()
-      const open=async(context:Awaited<ReturnType<typeof createContext>>,path:string)=>{const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto('http://holiday-site.test'+path);return page}
+      const open=async(context:Awaited<ReturnType<typeof createContext>>,path:string)=>{
+        const page=await context.newPage()
+        page.setDefaultTimeout(10_000)
+        page.on('pageerror',error=>errors.push(error.message))
+        // Model two concurrently visible browser windows: some headless engines instead
+        // mark all but the most recent page hidden, which prevents the passive refresh by design.
+        await page.addInitScript("Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'})")
+        await page.goto('http://holiday-site.test'+path)
+        return page
+      }
       const admin=await open(browserA,'/admin/decoration')
       const guest=await open(browserA,'/community?guest')
-      const normal=await open(clientB,'/community?legacy')
+      const normal=await open(clientB,'/forum?legacy')
       const artwork='[data-decoration-asset="christmas-v2-hero"] img'
       await normal.getByRole('heading',{name:'私家E院'}).waitFor()
+      await guest.getByRole('heading',{name:'访客页面'}).waitFor()
       assert.equal(await normal.locator(artwork).count(),0)
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-before.png')})
       await admin.getByRole('combobox',{name:'全站主题'}).selectOption(pack.id)
@@ -210,7 +220,6 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       await admin.getByRole('button',{name:'应用到全站'}).click()
       await admin.getByText('当前生效：'+pack.name).waitFor()
       assert.equal(updates,1)
-      await guest.bringToFront()
       await guest.locator(artwork).waitFor()
       assert.equal(await guest.locator('[data-decoration-snow="live"]').count(),1)
       await normal.bringToFront()
@@ -225,6 +234,10 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       await rail.waitFor()
       const hatBox=(await hat.boundingBox())!,railBox=(await rail.boundingBox())!
       assert.ok(hatBox.width>=20 && railBox.width>=120 && railBox.height>=12 && railBox.y>=0)
+      if(width>=600){
+        const search=await normal.locator('.app-topbar-search').boundingBox()
+        assert.ok(search && railBox.x+railBox.width<=search.x,'desktop festive art stays left of search')
+      }
       assert.equal(await normal.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
       assert.equal(personalCalls,0,'public refresh never requests a personal preference')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-shell.png')})
@@ -261,7 +274,6 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       }
       await admin.getByRole('button',{name:'关闭全站装扮'}).click()
       await admin.getByText('当前：经典外观').waitFor()
-      await guest.bringToFront()
       await guest.locator(artwork).waitFor({state:'detached'})
       assert.equal(updates,2)
       assert.ok(publicCalls>=2 && publicCalls<20,'bounded one-shot admin/visibility reconciliation')

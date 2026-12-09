@@ -19,6 +19,16 @@ const PACK_PREFIX = 'site.decoration.pack.'
 const ASSET_PREFIX = 'site.decoration.asset.'
 const PACK_CAP = 40
 const ASSET_CAP = 240
+const SITEWIDE_READ_TTL_MS = 1_500
+let sitewideGeneration = 0
+let sitewideCache: { snapshot:DecorationSnapshot; expiresAt:number } | null = null
+let sitewidePending: Promise<DecorationSnapshot> | null = null
+
+function invalidateSitewideDecoration() {
+  sitewideGeneration++
+  sitewideCache = null
+  sitewidePending = null
+}
 
 const fallbackRuntime: DecorationRuntime = { defaultPackId: null, revision: 0 }
 const fromJson = (value: string | undefined): unknown => {
@@ -141,7 +151,7 @@ async function assertRegisteredAssets(tx: Prisma.TransactionClient, pack: Decora
 }
 
 export async function changeDecorationAdmin(adminId: string, operation: DecorationAdminAction) {
-  return withDecorationWriter(async (db, runtime) => {
+  const changedId = await withDecorationWriter(async (db, runtime) => {
     const saveRuntime = async (defaultPackId: string | null) => {
       const next = { defaultPackId, revision: runtime.revision + 1 }
       await db.siteSetting.update({ where: { key: RUNTIME_KEY }, data: { value: JSON.stringify(next) } })
@@ -198,10 +208,12 @@ export async function changeDecorationAdmin(adminId: string, operation: Decorati
     } else {
       await db.siteSetting.update({ where: { key: PACK_PREFIX + safe.id }, data: { value } })
     }
-    if (runtime.defaultPackId === safe.id && safe.status !== 'PUBLISHED') await saveRuntime(null)
+    if (runtime.defaultPackId === safe.id) await saveRuntime(safe.status === 'PUBLISHED' ? safe.id : null)
     await audit(db, adminId, operation.action.toLowerCase(), { id: safe.id, revision: safe.revision, status: safe.status })
     return safe.id
   })
+  invalidateSitewideDecoration()
+  return changedId
 }
 
 async function eligiblePacks(db: Db, packs: DecorationPack[], now: string, userId?: string): Promise<Set<string>> {
@@ -238,7 +250,7 @@ export async function readSiteDecorationControls(userId: string): Promise<Decora
 }
 
 /** One public sitewide selection; no viewer preference or restricted pack is read. */
-export async function readSitewideDecoration(now = new Date().toISOString()): Promise<DecorationSnapshot> {
+async function fetchSitewideDecoration(now: string): Promise<DecorationSnapshot> {
   const empty: DecorationSnapshot = {
     preference: defaultDecorationPreference, activePack: null, availablePacks: [], assets: [], nextBoundaryAt: null,
   }
@@ -258,6 +270,25 @@ export async function readSitewideDecoration(now = new Date().toISOString()): Pr
   if (state !== 'ACTIVE') return empty
   return { ...empty, activePack: toPublicDecorationPack(pack),
     assets: await listAssets(prisma, new Set(decorationAssetIds(pack))), nextBoundaryAt: pack.endsAt }
+}
+
+export async function readSitewideDecoration(at?: string): Promise<DecorationSnapshot> {
+  if (at) return fetchSitewideDecoration(at)
+  const now = Date.now()
+  if (sitewideCache && sitewideCache.expiresAt > now) return sitewideCache.snapshot
+  if (sitewidePending) return sitewidePending
+  const generation = sitewideGeneration
+  const request = fetchSitewideDecoration(new Date(now).toISOString()).then(snapshot => {
+    if (generation === sitewideGeneration) {
+      const boundaryAt = snapshot.nextBoundaryAt ? Date.parse(snapshot.nextBoundaryAt) : Infinity
+      sitewideCache = { snapshot, expiresAt: Math.min(now + SITEWIDE_READ_TTL_MS, boundaryAt) }
+    }
+    return snapshot
+  }).finally(() => {
+    if (sitewidePending === request) sitewidePending = null
+  })
+  sitewidePending = request
+  return request
 }
 
 export async function readDecorationSnapshot(userId?: string): Promise<DecorationSnapshot> {

@@ -80,9 +80,14 @@ export function DecorationAdmin({initial}:Readonly<{initial:DecorationAdminSnaps
       const response=await fetch(api,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(operation)})
       const result=await response.json().catch(()=>null)
       if(!response.ok) throw new Error(result?.message || '装扮操作失败')
-      const signal = String(Date.now())
+      const signal = Date.now()+':'+Math.random()
       try { localStorage.setItem(siteDecorationSyncKey, signal) } catch {}
-      window.dispatchEvent(new Event(siteDecorationSyncKey))
+      try {
+        const channel = new BroadcastChannel(siteDecorationSyncKey)
+        channel.postMessage(signal)
+        channel.close()
+      } catch { /* storage and foreground refresh remain available */ }
+      window.dispatchEvent(new CustomEvent(siteDecorationSyncKey, { detail: signal }))
       const actual=await getData()
       if(operation.action==='SET_DEFAULT'){
         setSelection(actual.runtime.defaultPackId ?? '')
@@ -113,7 +118,7 @@ export function DecorationAdmin({initial}:Readonly<{initial:DecorationAdminSnaps
     }catch(error){setMessage(error instanceof Error?error.message:'上传失败')}
     finally{setUploading(false)}
   }
-  const deployed=livePacks.find(pack=>pack.id===data.runtime.defaultPackId)
+  const deployed=livePacks.find(pack=>pack.id===data.runtime.defaultPackId&&pack.eligibility.type==='PUBLIC')
   const rolloutState=deployed ? decorationAvailability(deployed,new Date().toISOString()) : 'HIDDEN'
   const eligibility=draft?.eligibility
   function setEligibility(type:DecorationEligibility['type']){
