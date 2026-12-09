@@ -9,6 +9,8 @@ on:
       - 'lib/live-photo-*.ts'
       - 'app/api/media/live-photo/**'
       - 'tests/live-photo-worker-isolated.test.mjs'
+      - 'tests/live-photo-worker-mysql.test.mjs'
+      - 'prisma/schema.prisma'
       - 'tests/live-photo-source-browser.test.ts'
       - 'tests/fixtures/apple-live-photo-media.ts'
   workflow_dispatch:
@@ -36,3 +38,45 @@ jobs:
       - run: node --test tests/live-photo-worker-isolated.test.mjs
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm exec tsx --test tests/live-photo-source-browser.test.ts tests/apple-live-photo.test.ts tests/content-image-upload-fix.test.ts
+
+  isolated-mysql:
+    name: Live Photo worker cancellation and stale attempt on isolated MySQL
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: live-photo-worker-qa-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -plive-photo-worker-qa-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:live-photo-worker-qa-only@127.0.0.1:3306/ecfc_live_photo_worker_qa
+      LIVE_PHOTO_MYSQL_TEST_URL: mysql://root:live-photo-worker-qa-only@127.0.0.1:3306/ecfc_live_photo_worker_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Create dedicated synthetic schema and generate the exact client
+        shell: bash
+        env:
+          MYSQL_PWD: live-photo-worker-qa-only
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -e 'CREATE DATABASE ecfc_live_photo_worker_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+      - name: Real synthetic media and MySQL CAS (no external storage)
+        run: node --test tests/live-photo-worker-mysql.test.mjs
