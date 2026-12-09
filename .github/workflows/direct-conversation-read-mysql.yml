@@ -7,6 +7,14 @@ on:
       - 'prisma/migrations/20261209090000_add_direct_conversation_read_sequence/**'
       - 'lib/direct-conversation-read.ts'
       - 'app/api/direct-conversations/**'
+      - 'app/api/notifications/**'
+      - 'app/notifications/**'
+      - 'components/NotificationProvider.tsx'
+      - 'components/FriendDock.tsx'
+      - 'lib/notifications.ts'
+      - 'lib/realtime*.ts'
+      - 'tests/notification-list-sync-browser.test.ts'
+      - 'tests/friend-dock-real-unread-browser.test.ts'
       - 'tests/direct-conversation-read-mysql.test.ts'
       - '.github/workflows/direct-conversation-read-mysql.yml'
   workflow_dispatch:
@@ -58,3 +66,24 @@ jobs:
           pnpm exec prisma db push --schema "$previous_schema" --skip-generate
       - name: Verify old data and strict current conversation read against actual MySQL and HTTP handlers
         run: pnpm exec tsx --test tests/direct-conversation-read-mysql.test.ts
+
+  unread-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      NOTIFICATION_LIST_QA: '1'
+      REAL_UNREAD_BROWSER_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Exercise notification and friend-dock unread in Chromium and WebKit
+        run: pnpm exec tsx --test tests/notification-list-sync-browser.test.ts tests/friend-dock-real-unread-browser.test.ts tests/unread-summary-versioning.test.ts
