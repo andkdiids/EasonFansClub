@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -165,7 +166,7 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
         onPointerDown={consumeBackdropEvent}
         onClick={closeCenterFromBackdrop}
       />
-      <section className="mobile-center-sheet" data-center-editing={centerEditing ? 'true' : undefined} role="dialog" aria-modal="true" aria-labelledby="mobile-center-title">
+      <section className="mobile-center-sheet" data-center-editing={centerEditing ? 'true' : undefined} role="dialog" aria-modal="true" aria-labelledby="mobile-center-title"><DecorationSlot name="ecenter" /><DecorationSlot name="dialog-corner" />
         <header>
           <div><p>EASON FANS CLUB</p><h2 id="mobile-center-title">{centerEditing ? '编辑 E院中心' : 'E院中心'}</h2></div>
           <div className="mobile-center-header-actions">
@@ -198,6 +199,7 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
       aria-label="移动端导航"
       onClickCapture={interceptNavigationWhileCenterOpen}
     >
+      <DecorationSlot name="mobile-bottom-nav" />
       {first.map(renderItem)}
       <button type="button" className="mobile-center-button" aria-label="E院中心" aria-haspopup="dialog" aria-expanded={centerOpen} data-active={centerActive || undefined} onClick={centerOpen ? closeCenter : openCenter}>
         <span className="mobile-center-icon"><UiIcon name="grid" /></span>

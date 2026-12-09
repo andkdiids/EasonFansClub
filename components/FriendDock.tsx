@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -2488,7 +2489,7 @@ export function FriendDock({
   if (/^\/posts\/(?:new|[^/]+\/edit)\/?$/.test(pathname ?? '')) return null
 
   return (
-    <div className={`friend-dock ${collapsed ? 'is-collapsed' : ''}`} data-friend-dock-open={open || undefined}>
+    <div className={`friend-dock ${collapsed ? 'is-collapsed' : ''}`} data-friend-dock-open={open || undefined}><DecorationSlot name="friend-dock" />
       {overlay}
       {!open && collapsed ? (
         <button ref={toggleRef} type="button" className="friend-dock-toggle is-handle" onClick={() => setCollapsed(false)} aria-label="展开活跃症入口">
