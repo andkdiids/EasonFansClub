@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
 import { ProfilePostVisibilityControl } from '@/components/profile/ProfilePostVisibilityControl'
-import { notifyForumDiscoveryFeedChanged } from '@/lib/forum-discovery-session'
+import { notifyForumDiscoveryFeedChanged, notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
 import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
 import { ProfileWall } from '@/components/ProfileWall'
 import { PublicUserModules } from '@/components/PublicUserModules'
@@ -14,9 +14,10 @@ import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { FriendProfileActions } from '@/components/FriendProfileActions'
 import { ProfileBackgroundLikeControl } from '@/components/ProfileBackgroundLikeControl'
-import { postDetailHref } from '@/lib/post-navigation'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { postDetailHref, postEditHref } from '@/lib/post-navigation'
 import { publicImageVariantUrl } from '@/lib/image-variants'
-import { consumeDeletedPostId, updatePostInProfileWorksCaches } from '@/lib/profile-works-cache'
+import { consumeDeletedPostId, removePostFromProfileWorksCaches, updatePostInProfileWorksCaches } from '@/lib/profile-works-cache'
 import { clearLegacyProfileSnapshots, currentProfilePositionGeneration, MAX_PROFILE_REPLAY_PAGES, readProfilePosition, saveProfilePosition } from '@/lib/profile-position'
 import { formatUid } from '@/lib/uid'
 import type { EquippedBadgeView } from '@/lib/badge-types'
@@ -83,6 +84,7 @@ type PostCard = {
   hasLivePhoto: boolean
   likeCount?: number
   replyCount?: number
+  publicationStatus?: string
   userPostGroupId?: string | null
   media: Array<{ id: string; type: string; coverUrl: string }>
 }
@@ -654,7 +656,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const activeRequest = useRef<AbortController | null>(null)
   const activePostRevision = useRef<string | undefined>(undefined)
   const visitorWorkContainer = useRef<HTMLDivElement | null>(null)
-  const deletedPost = useRef<string | null>(null)
+  const deletedPosts = useRef(new Set<string>())
   const visibilityEpoch = useRef(0)
   const visibilityEdits = useRef(new Map<string, { epoch: number; visibility: PostCard['visibility'] }>())
   const [visibilityStatus, setVisibilityStatus] = useState('')
@@ -685,7 +687,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     return () => window.cancelAnimationFrame(frame)
   }, [loadingMore, state.loading, state.failed])
 
-  const loadPage = useCallback((targetPage: number, targetGroupId: string, append: boolean, replayFrom?: number) => {
+  const loadPage = useCallback((targetPage: number, targetGroupId: string, append: boolean, replayFrom?: number, retainVisible = false) => {
     activeRequest.current?.abort()
     const controller = new AbortController()
     activeRequest.current = controller
@@ -693,7 +695,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     const current = ++requestId.current
     const requestVisibilityEpoch = visibilityEpoch.current
     setLoadingMore(true)
-    if (!append) {
+    if (!append && !retainVisible) {
       activePostRevision.current = undefined
       setState((previous) => ({ ...previous, items: [], groups: isSelf ? previous.groups : [], profilePostWindow: undefined, loading: true, failed: false }))
     }
@@ -732,8 +734,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
       }
       activePostRevision.current = revision
       if (visitorWorkContainer.current) visitorWorkContainer.current.style.visibility = ''
-      const deletedPostId = deletedPost.current
-      const fresh = (data.items || []).filter((item) => item.id !== deletedPostId).map((item) => {
+      const fresh = (data.items || []).filter((item) => !deletedPosts.current.has(item.id)).map((item) => {
         const edit = visibilityEdits.current.get(item.id)
         return edit && edit.epoch > requestVisibilityEpoch
           ? { ...item, visibility: edit.visibility, isPrivate: edit.visibility === 'PRIVATE' }
@@ -788,7 +789,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
     if (!checkedPosition.current) {
       // Persist only view coordinates for the confirmed owner, never post payloads.
       clearLegacyProfileSnapshots()
-      if (!deletedPost.current) deletedPost.current = consumeDeletedPostId()
+      const previouslyDeleted = consumeDeletedPostId()
+      if (previouslyDeleted) deletedPosts.current.add(previouslyDeleted)
       checkedPosition.current = true
       const saved = isSelf ? readProfilePosition(uid, groupId) : undefined
       if (saved && page === initialPage) {
@@ -813,7 +815,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const requestNextPage = useCallback(() => {
     if (nextPageRequested.current || loadingMore || !hasMore || state.loading || state.failed) return
     nextPageRequested.current = true
-    setPage(value => Math.max(value, state.pagination?.page ?? value) + 1)
+    setPage(value => state.pagination?.page === undefined ? value + 1 : state.pagination.page + 1)
   }, [loadingMore, hasMore, state.loading, state.failed, state.pagination?.page])
 
   // 无限滚动：接近底部自动加载下一批；首屏不足时继续补齐。
@@ -842,14 +844,73 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const groups = useMemo(() => state.groups || [], [state.groups])
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [deleteIds, setDeleteIds] = useState<string[]>([])
+  const [deleting, setDeleting] = useState(false)
+  const deletePending = useRef(false)
+  const [deleteNotice, setDeleteNotice] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const visibleIds = state.items.slice(0, 100).map((post) => post.id)
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id))
+
+  function openDelete(ids: string[]) {
+    if (!isSelf || deletePending.current || !ids.length) return
+    setDeleteNotice('')
+    setDeleteError('')
+    setDeleteIds(ids)
+  }
+
+  async function confirmDelete() {
+    if (!isSelf || deletePending.current || !deleteIds.length) return
+    deletePending.current = true
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      const response = await fetch('/api/users/me/posts/bulk-delete', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postIds: deleteIds }),
+      })
+      const result = await response.json() as { message?: string; deletedIds?: string[]; alreadyDeletedIds?: string[] }
+      if (!response.ok) throw new Error(result.message || '删除失败，请重试')
+      const confirmed = new Set([...(result.deletedIds || []), ...(result.alreadyDeletedIds || [])].filter((id) => deleteIds.includes(id)))
+      if (!confirmed.size) throw new Error(result.message || '未能删除所选帖子，请重试')
+      confirmed.forEach((id) => {
+        deletedPosts.current.add(id)
+        try { removePostFromProfileWorksCaches(id) } catch { /* Storage can be disabled. */ }
+        notifyForumDiscoveryPostDeleted(id)
+      })
+      setSelectedIds((previous) => previous.filter((id) => !confirmed.has(id)))
+      setState((previous) => ({ ...previous, items: previous.items.filter((post) => !confirmed.has(post.id)) }))
+      setDeleteIds([])
+      const failed = deleteIds.length - confirmed.size
+      const count = (result.deletedIds || []).filter((id) => confirmed.has(id)).length
+      setDeleteNotice(count ? `已删除 ${count} 篇帖子` : `${confirmed.size} 篇帖子已删除`)
+      if (failed) setDeleteError(`${failed} 篇帖子未删除，请重试`)
+      loadPage(state.pagination?.page ?? page, groupId, false, initialPage, true)
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : '删除未确认，请重试')
+    } finally {
+      deletePending.current = false
+      setDeleting(false)
+    }
+  }
+
+  function profilePostReturnTo() {
+    const path = typeof window !== 'undefined' && window.location.pathname === '/profile' ? '/profile' : `/user/${uid}`
+    const query = new URLSearchParams()
+    if (groupId !== UNGROUPED) query.set('groupId', groupId)
+    if (initialPage > 1) query.set('postsPage', String(initialPage))
+    return path + (query.size ? `?${query}` : '')
+  }
 
   const selectGroup = useCallback((target: string) => {
+    if (deletePending.current) return
     setPage(1); setHasMore(true); setGroupId(target)
     setSelectedIds([]); setBatchMode(false)
   }, [])
 
   const toggleSelected = useCallback((postId: string) => {
-    setSelectedIds((previous) => previous.includes(postId) ? previous.filter((id) => id !== postId) : [...previous, postId])
+    setSelectedIds((previous) => previous.includes(postId) ? previous.filter((id) => id !== postId) : previous.length < 100 ? [...previous, postId] : previous)
   }, [])
 
   return (
@@ -870,12 +931,25 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           ))}
         </div>
       ) : null}
-      {isSelf && groups.length ? (
+      {isSelf ? (
         <div className="profile-v2-batch-toggle" data-no-swipe>
-          <button type="button" onClick={() => { setBatchMode((value) => !value); setSelectedIds([]) }}>{batchMode ? '退出整理' : '批量整理帖子'}</button>
+          <button type="button" disabled={deleting} aria-pressed={batchMode}
+            onClick={() => { setBatchMode((value) => !value); setSelectedIds([]) }}>
+            {batchMode ? '完成管理' : '管理帖子'}
+          </button>
         </div>
       ) : null}
       {isSelf && batchMode ? (
+        <div className="profile-post-batch-bar" data-no-swipe>
+          <label>
+            <input type="checkbox" checked={allVisibleSelected} disabled={deleting || !visibleIds.length}
+              onChange={() => setSelectedIds(allVisibleSelected ? [] : visibleIds)} /> {state.items.length > 100 ? '选择前 100 篇' : '全选已载入'}
+          </label>
+          <span aria-live="polite">已选 {selectedIds.length} 篇</span>
+          <button type="button" disabled={deleting || !selectedIds.length} onClick={() => openDelete(selectedIds)}>删除选中</button>
+        </div>
+      ) : null}
+      {isSelf && batchMode && groups.length > 0 && !deleting ? (
         <ProfilePostBatchBar
           groupId={groupId === UNGROUPED ? '' : groupId}
           selectedIds={selectedIds}
@@ -894,6 +968,12 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
       ) : null}
       {!state.loading && !state.failed && !state.items.length && state.profilePostWindow !== 'ONLY_ME' ? <p className="profile-v2-placeholder">{state.profilePostWindow && state.profilePostWindow !== 'ALL' ? '这个范围内暂无可展示的帖子' : '还没有发布作品'}</p> : null}
 
+      {deleteNotice ? <p role="status" className="profile-v2-hint">{deleteNotice}</p> : null}
+      {deleteError && !deleteIds.length ? <p role="alert" className="profile-post-batch-error">{deleteError}</p> : null}
+      <ConfirmDialog open={deleteIds.length > 0} title="删除帖子"
+        description={`确定删除这 ${deleteIds.length} 篇帖子？删除后无法恢复。`}
+        confirmLabel="确认删除" loading={deleting} error={deleteError}
+        onConfirm={() => void confirmDelete()} onCancel={() => { if (!deletePending.current) { setDeleteIds([]); setDeleteError('') } }} />
       {visibilityStatus && <p role="status" className="profile-v2-private-status">{visibilityStatus}</p>}
       <div className="profile-v2-grid">
         {state.items.map((post) => {
@@ -901,9 +981,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           const multi = post.mediaCount > 1
           const caption = post.title.trim() || post.content.trim().slice(0, 60)
           const art = !cover && post.isArtisticTextCover
-          return (
-            <div key={post.id} className="profile-v2-cell-wrap">
-              <Link href={postDetailHref(post.id, `/user/${uid}`)} className={art ? "profile-v2-cell profile-v2-cell--art" : "profile-v2-cell"} onClick={rememberPosition} aria-label={post.title || '文字作品'}>
+          const cardClassName = art ? 'profile-v2-cell profile-v2-cell--art' : 'profile-v2-cell'
+          const cardBody = <>
                 {cover ? (
                   <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
                 ) : art ? (
@@ -943,7 +1022,30 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                   </span>
                 ) : null}
                 </>}
-              </Link>
+          </>
+          return (
+            <div key={post.id} className="profile-v2-cell-wrap">
+              {batchMode && isSelf ? (
+                <label className={cardClassName} data-no-swipe>
+                  {cardBody}
+                  <span className="profile-v2-cell-select">
+                    <input type="checkbox" checked={selectedIds.includes(post.id)}
+                      disabled={deleting || (selectedIds.length >= 100 && !selectedIds.includes(post.id))}
+                      onChange={() => toggleSelected(post.id)} aria-label={`选择作品 ${post.title || post.id}`} />
+                  </span>
+                </label>
+              ) : (
+                <Link href={postDetailHref(post.id, profilePostReturnTo())} className={cardClassName} onClick={rememberPosition} aria-label={post.title || '文字作品'}>{cardBody}</Link>
+              )}
+              {isSelf && !batchMode && (
+                <div className="profile-v2-post-actions" data-no-swipe>
+                  {post.publicationStatus !== 'CANCELLED' ? <Link href={postEditHref(post.id, profilePostReturnTo())} onClick={rememberPosition}
+                    aria-label={`编辑帖子 ${post.title || post.id}`}>
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4" /></svg>
+                  </Link> : null}
+                  <button type="button" aria-label={`删除帖子 ${post.title || post.id}`} onClick={() => openDelete([post.id])}>删除</button>
+                </div>
+              )}
               {isSelf && post.isPrivate && !batchMode ? (
                 <ProfilePostVisibilityControl postId={post.id} pinned={post.isProfilePinned} artwork={Boolean(art)}
                   onApplied={(visibility, moderation) => {
@@ -957,11 +1059,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                     setVisibilityStatus(moderation === 'PENDING' ? '已提交公开审核。' : '已恢复公开可见。')
                   }} />
               ) : null}
-              {isSelf && batchMode ? (
-                <label className="profile-v2-cell-select" onClick={(event) => event.stopPropagation()}>
-                  <input type="checkbox" checked={selectedIds.includes(post.id)} onChange={() => toggleSelected(post.id)} aria-label={`选择作品 ${post.title || post.id}`} />
-                </label>
-              ) : null}
+
             </div>
           )
         })}

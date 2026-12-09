@@ -18,6 +18,13 @@ on:
       - 'lib/user-privacy-types.ts'
       - 'tests/profile-social-privacy.test.ts'
       - 'tests/profile-social-privacy-mysql.test.ts'
+      - 'app/api/profile/post-groups/**'
+      - 'components/ProfilePostGroups.tsx'
+      - 'tests/profile-collection-management-mysql.test.ts'
+      - 'tests/profile-collection-management-browser.test.ts'
+      - 'tests/profile-post-delete-mysql.test.ts'
+      - 'app/api/users/me/posts/bulk-delete/route.ts'
+      - 'lib/post-deletion.ts'
       - 'app/api/users/me/e-center-preferences/route.ts'
       - 'lib/ecenter-features.ts'
       - 'lib/navigation-registry.ts'
@@ -139,12 +146,35 @@ jobs:
           pnpm exec prisma db push --schema "$previous_schema" --skip-generate
           pnpm exec tsx --test tests/site-decoration-mysql.test.ts
 
+      - name: Verify owner-only bulk delete through the real API on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_profile_post_delete_qa
+          PROFILE_POST_DELETE_TEST_DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_profile_post_delete_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_profile_post_delete_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/profile-post-delete-mysql.test.ts
+
+      - name: Verify collection management and authorization on synthetic MySQL
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_collection_management_qa
+          PROFILE_COLLECTION_MANAGEMENT_TEST_DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_collection_management_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_collection_management_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/profile-collection-management-mysql.test.ts
+
   site-decoration-browser:
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     env:
       HOLIDAY_QA: '1'
       ECENTER_SCROLL_QA: '1'
+      PROFILE_COLLECTION_BROWSER_QA: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -158,4 +188,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Exercise sitewide admin, guest refresh, real navigation and accessibility
-        run: pnpm exec tsx --test --test-concurrency=1 tests/site-decoration-browser.test.ts tests/ecenter-modal-scroll-browser.test.ts
+        run: pnpm exec tsx --test --test-concurrency=1 tests/site-decoration-browser.test.ts tests/profile-collection-management-browser.test.ts tests/ecenter-modal-scroll-browser.test.ts

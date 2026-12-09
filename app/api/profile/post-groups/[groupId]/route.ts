@@ -1,12 +1,14 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
 import { isProfilePostGroupDirection, normalizeProfilePostGroupName } from '@/lib/profile-post-groups'
 
 type RouteContext = { params: Promise<{ groupId: string }> }
 
 async function updateGroup(request: Request, context: RouteContext) {
+  const invalidOrigin = rejectInvalidRequestOrigin(request)
+  if (invalidOrigin) return invalidOrigin
   const guard = await requireUser()
   if (!guard.user) return guard.response
   const { groupId } = await context.params
@@ -27,6 +29,7 @@ async function updateGroup(request: Request, context: RouteContext) {
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${guard.user.id} FOR UPDATE`
       const groups = await tx.userPostGroup.findMany({
         where: { userId: guard.user.id },
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
@@ -35,27 +38,28 @@ async function updateGroup(request: Request, context: RouteContext) {
       const index = groups.findIndex((group) => group.id === groupId)
       if (index < 0) return { kind: 'not-found' as const }
 
+      const nextCover = typeof coverPostId === 'string' ? coverPostId.trim() : null
+      if (hasCover && nextCover) {
+        const coverPost = await tx.post.findFirst({
+          where: { id: nextCover, authorId: guard.user.id, isDeleted: false, userPostGroupId: groupId },
+          select: { id: true },
+        })
+        // Validate all requested changes before any write; early return commits.
+        if (!coverPost) return { kind: 'invalid-cover' as const }
+      }
       if (direction) {
         const nextIndex = direction === 'up' ? index - 1 : index + 1
         if (nextIndex >= 0 && nextIndex < groups.length) {
-          const current = groups[index]
-          const neighbor = groups[nextIndex]
-          await tx.userPostGroup.update({ where: { id: current.id }, data: { sortOrder: neighbor.sortOrder } })
-          await tx.userPostGroup.update({ where: { id: neighbor.id }, data: { sortOrder: current.sortOrder } })
+          ;[groups[index], groups[nextIndex]] = [groups[nextIndex], groups[index]]
+          // Normalize old duplicate ranks while applying the actual order.
+          for (const [sortOrder, group] of groups.entries()) {
+            if (group.sortOrder !== sortOrder) await tx.userPostGroup.update({ where: { id: group.id }, data: { sortOrder } })
+          }
         }
       }
-      if (name) await tx.userPostGroup.update({ where: { id: groupId }, data: { name } })
-      if (hasCover) {
-        const nextCover = typeof coverPostId === 'string' ? coverPostId.trim() : null
-        if (nextCover) {
-          const coverPost = await tx.post.findFirst({
-            where: { id: nextCover, authorId: guard.user.id, isDeleted: false, userPostGroupId: groupId },
-            select: { id: true },
-          })
-          if (!coverPost) return { kind: 'invalid-cover' as const }
-        }
-        await tx.userPostGroup.update({ where: { id: groupId }, data: { coverPostId: nextCover } })
-      }
+      if (hasCover || name) await tx.userPostGroup.update({ where: { id: groupId }, data: {
+        ...(name ? { name } : {}), ...(hasCover ? { coverPostId: nextCover } : {}),
+      } })
       return { kind: 'ok' as const }
     })
     if (result.kind === 'not-found') return NextResponse.json({ message: '分组不存在' }, { status: 404 })
@@ -74,12 +78,17 @@ export async function PATCH(request: Request, context: RouteContext) {
   return updateGroup(request, context)
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
+export async function DELETE(request: Request, context: RouteContext) {
+  const invalidOrigin = rejectInvalidRequestOrigin(request)
+  if (invalidOrigin) return invalidOrigin
   const guard = await requireUser()
   if (!guard.user) return guard.response
   const { groupId } = await context.params
   try {
-    const result = await prisma.userPostGroup.deleteMany({ where: { id: groupId, userId: guard.user.id } })
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${guard.user.id} FOR UPDATE`
+      return tx.userPostGroup.deleteMany({ where: { id: groupId, userId: guard.user.id } })
+    })
     if (!result.count) return NextResponse.json({ message: '分组不存在' }, { status: 404 })
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
   } catch (error) {

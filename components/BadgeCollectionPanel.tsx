@@ -238,7 +238,7 @@ function EquippedBadgeOrderEditor({ badges, onReorder, busy }: { badges: Equippe
         {busy ? <span className="text-xs font-black text-brand-700">保存中…</span> : null}
       </div>
       {badges.length ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2" role="list" aria-label="佩戴顺序">
+        <div className="mt-3 flex h-20 content-start flex-wrap items-start gap-2 overflow-y-auto" role="list" aria-label="佩戴顺序">
           {badges.map((badge, index) => (
             <div
               key={badge.id}
@@ -258,7 +258,7 @@ function EquippedBadgeOrderEditor({ badges, onReorder, busy }: { badges: Equippe
             </div>
           ))}
         </div>
-      ) : <p className="mt-3 rounded-sm border border-dashed border-violet-200 bg-white/70 px-3 py-3 text-xs font-bold text-slate-500">暂未佩戴勋章。请在下方勋章卡片中选择“佩戴”。</p>}
+      ) : <p className="mt-3 h-20 rounded-sm border border-dashed border-violet-200 bg-white/70 px-3 py-3 text-xs font-bold text-slate-500">暂未佩戴勋章。请在下方勋章卡片中选择“佩戴”。</p>}
     </section>
   )
 }
@@ -299,6 +299,28 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
   const [reordering, setReordering] = useState(false)
   const [shareSrc, setShareSrc] = useState<string | null>(null)
 
+  const equipmentBusy = useRef(false)
+  const collectionRequest = useRef<AbortController | null>(null)
+  const lastEquipment = useRef<{ uid: number; items: EquippedBadgeView[] } | null>(null)
+
+  const patchEquipment = useCallback((current: BadgeCollectionView | null, equippedBadges: EquippedBadgeView[]) => {
+    if (!current) return current
+    const positions = new Map(equippedBadges.map((item, index) => [item.id, item.position ?? index]))
+    const patch = (item: BadgeView) => {
+      const position = positions.get(item.id)
+      const isEquipped = position !== undefined
+      return item.isEquipped === isEquipped && item.position === position ? item : { ...item, position, isEquipped }
+    }
+    return { ...current, equippedBadges, equippedBadgeId: equippedBadges[0]?.id || null,
+      items: current.items.map(patch), recent: current.recent?.map(patch),
+      showcase: current.showcase?.map((item) => ({ ...item, badge: patch(item.badge) })) }
+  }, [])
+
+  const publishEquipment = useCallback((equippedBadges: EquippedBadgeView[]) => {
+    window.dispatchEvent(new CustomEvent('eason-badge-updated', { detail: { uid: Number(uid), equippedBadges, equippedBadge: equippedBadges[0] || null } }))
+  }, [uid])
+
+
   const openBadge = useCallback((badge: BadgeView) => {
     setSelected(badge)
     const params = new URLSearchParams(window.location.search)
@@ -314,42 +336,68 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
   }, [])
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (initial = false) => {
+    collectionRequest.current?.abort()
+    const request = new AbortController()
+    const equipmentBefore = lastEquipment.current
+    collectionRequest.current = request
+    if (initial) setLoading(true)
     setError('')
     try {
-      const response = await fetch(`/api/users/${encodeURIComponent(uid)}/badges${previewOnly ? '?preview=1' : ''}`, { cache: 'no-store' })
+      const response = await fetch(`/api/users/${encodeURIComponent(uid)}/badges${previewOnly ? '?preview=1' : ''}`, { cache: 'no-store', signal: request.signal })
       const data = await response.json().catch(() => null) as BadgeCollectionView | { message?: string } | null
       const message = data && 'message' in data ? data.message : undefined
       if (!response.ok || !data || !('items' in data)) throw new Error(message || '勋章暂时无法加载')
-      setCollection(data)
-      setShowcaseIds((data.showcase || []).sort((left, right) => left.slot - right.slot).map((item) => item.badge.id))
-      setSelected((current) => current ? data.items.find((item) => item.id === current.id) || null : null)
+      if (request.signal.aborted) return
+      const equipment = lastEquipment.current
+      const fresh = equipment && equipment !== equipmentBefore && equipment.uid === Number(uid) ? patchEquipment(data, equipment.items)! : data
+      setCollection((current) => {
+        if (initial || !current || current.target.uid !== fresh.target.uid) return fresh
+        const previous = new Map(current.items.map((item, index) => [item.id, index]))
+        return { ...fresh, items: [...fresh.items].sort((left, right) => (previous.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (previous.get(right.id) ?? Number.MAX_SAFE_INTEGER)) }
+      })
+      setShowcaseIds([...(fresh.showcase || [])].sort((left, right) => left.slot - right.slot).map((item) => item.badge.id))
+      setSelected((current) => current ? fresh.items.find((item) => item.id === current.id) || null : null)
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : '勋章暂时无法加载')
+      if (!request.signal.aborted) setError(loadError instanceof Error ? loadError.message : '勋章暂时无法加载')
     } finally {
-      setLoading(false)
+      if (!request.signal.aborted) setLoading(false)
     }
-  }, [previewOnly, uid])
+  }, [patchEquipment, previewOnly, uid])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    lastEquipment.current = null
+    void load(true)
+    return () => collectionRequest.current?.abort()
+  }, [load])
 
   useEffect(() => {
     const refreshCollection = (event: Event) => {
       const detail = (event as CustomEvent<{ uid?: number }>).detail
-      if (detail?.uid !== undefined && String(detail.uid) !== String(uid)) return
+      if (detail?.uid !== undefined && Number(detail.uid) !== Number(uid)) return
       void load()
     }
     const refreshProgress = () => {
       if (isSelf) void load()
     }
+    const refreshEquipment = (event: Event) => {
+      const detail = (event as CustomEvent<{ uid?: number; equippedBadges?: EquippedBadgeView[] }>).detail
+      if (!isSelf || detail?.uid !== Number(uid) || !Array.isArray(detail.equippedBadges)) return
+      const items = detail.equippedBadges
+      lastEquipment.current = { uid: detail.uid, items }
+      const positions = new Map(items.map((item, index) => [item.id, item.position ?? index]))
+      setCollection((current) => patchEquipment(current, items))
+      setSelected((current) => current ? { ...current, position: positions.get(current.id), isEquipped: positions.has(current.id) } : null)
+    }
+    window.addEventListener('eason-badge-updated', refreshEquipment)
     window.addEventListener('eason-badge-collection-updated', refreshCollection)
     window.addEventListener('eason-badge-progress-updated', refreshProgress)
     return () => {
+      window.removeEventListener('eason-badge-updated', refreshEquipment)
       window.removeEventListener('eason-badge-collection-updated', refreshCollection)
       window.removeEventListener('eason-badge-progress-updated', refreshProgress)
     }
-  }, [isSelf, load, uid])
+  }, [isSelf, load, patchEquipment, uid])
 
   useEffect(() => {
     if (!collection) return
@@ -360,6 +408,8 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
   }, [collection])
 
   const changeEquipment = useCallback(async (badge: BadgeView, equip: boolean) => {
+    if (!isSelf || equipmentBusy.current) return
+    equipmentBusy.current = true
     setBusyId(badge.id)
     setError('')
     try {
@@ -369,31 +419,19 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
         body: JSON.stringify({ badgeId: badge.id }),
       })
       const data = await response.json().catch(() => null) as { equippedBadges?: EquippedBadgeView[]; equippedBadgeId?: string | null; badge?: EquippedBadgeView | null; message?: string } | null
-      if (!response.ok) throw new Error(data?.message || '佩戴状态更新失败')
-      const equippedBadges = Array.isArray(data?.equippedBadges)
-        ? data.equippedBadges
-        : data?.equippedBadgeId
-          ? [data.badge || badge]
-          : []
-      const equippedIds = new Set(equippedBadges.map((item) => item.id))
-      setCollection((current) => current ? {
-        ...current,
-        equippedBadges,
-        equippedBadgeId: equippedBadges[0]?.id || null,
-        items: current.items.map((item) => ({ ...item, isEquipped: equippedIds.has(item.id) })),
-      } : current)
-      setSelected((current) => current ? { ...current, isEquipped: equippedIds.has(current.id) } : null)
-      window.dispatchEvent(new CustomEvent('eason-badge-updated', { detail: { uid: Number(uid), equippedBadges, equippedBadge: equippedBadges[0] || null } }))
-      window.dispatchEvent(new CustomEvent('eason-badge-collection-updated', { detail: { uid: Number(uid) } }))
+      if (!response.ok || !Array.isArray(data?.equippedBadges)) throw new Error(data?.message || '佩戴状态更新失败')
+      publishEquipment(data.equippedBadges)
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : '佩戴状态更新失败')
     } finally {
+      equipmentBusy.current = false
       setBusyId(null)
     }
-  }, [uid])
+  }, [isSelf, publishEquipment])
 
   const reorderEquipment = useCallback(async (badgeIds: string[]) => {
-    if (!isSelf || !collection || reordering) return
+    if (!isSelf || !collection || equipmentBusy.current) return
+    equipmentBusy.current = true
     setReordering(true)
     setError('')
     try {
@@ -404,21 +442,14 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
       })
       const data = await response.json().catch(() => null) as { equippedBadges?: EquippedBadgeView[]; message?: string } | null
       if (!response.ok || !Array.isArray(data?.equippedBadges)) throw new Error(data?.message || '佩戴顺序保存失败')
-      const equippedIds = new Set(data.equippedBadges.map((item) => item.id))
-      setCollection((current) => current ? {
-        ...current,
-        equippedBadges: data.equippedBadges!,
-        equippedBadgeId: data.equippedBadges![0]?.id || null,
-        items: current.items.map((item) => ({ ...item, isEquipped: equippedIds.has(item.id) })),
-      } : current)
-      window.dispatchEvent(new CustomEvent('eason-badge-updated', { detail: { uid: Number(uid), equippedBadges: data.equippedBadges, equippedBadge: data.equippedBadges[0] || null } }))
-      window.dispatchEvent(new CustomEvent('eason-badge-collection-updated', { detail: { uid: Number(uid) } }))
+      publishEquipment(data.equippedBadges)
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : '佩戴顺序保存失败')
     } finally {
+      equipmentBusy.current = false
       setReordering(false)
     }
-  }, [collection, isSelf, reordering, uid])
+  }, [collection, isSelf, publishEquipment])
 
   const obtainedItems = useMemo(() => collection?.items.filter((item) => item.status === 'OBTAINED') || [], [collection])
   // The API already returns active ownership for the user-facing history. Keep
@@ -522,7 +553,7 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
         )}
       </div>
       {error ? <p className="mt-3 rounded-sm border border-[var(--border)] bg-red-50 px-3 py-2 text-xs font-black text-red-700">{error}</p> : null}
-      {!previewOnly && isSelf ? <EquippedBadgeOrderEditor badges={collection.equippedBadges} onReorder={(badgeIds) => void reorderEquipment(badgeIds)} busy={reordering} /> : null}
+      {!previewOnly && isSelf ? <EquippedBadgeOrderEditor badges={collection.equippedBadges} onReorder={(badgeIds) => void reorderEquipment(badgeIds)} busy={reordering || busyId !== null} /> : null}
       {collection.showcase?.length || collection.recent?.length ? <div className="mt-4 grid gap-4 lg:grid-cols-2"><div id="showcase" className="rounded-2xl border border-amber-100 bg-amber-50/50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-black text-brand-950">荣誉橱窗</h3>{isSelf ? <button type="button" onClick={() => void openShowcaseEditor()} className="text-xs font-black text-brand-700">编辑橱窗</button> : null}</div><div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">{(collection.showcase || []).map((item) => <button key={item.badge.id} type="button" onClick={() => openBadge(item.badge)} className="grid min-w-0 place-items-center gap-1 rounded-xl bg-white/80 p-2"><BadgeImage badge={item.badge} size="wall" /><BadgeName badge={item.badge} className="w-full truncate text-center text-[10px] font-black text-brand-950" /></button>)}{!collection.showcase?.length ? <p className="col-span-full py-3 text-xs font-bold text-slate-500">还没有放入橱窗的勋章。</p> : null}</div></div><div className="rounded-2xl border border-sky-100 bg-sky-50/50 p-4"><h3 className="text-sm font-black text-brand-950">最近获得</h3><div className="mt-3 space-y-2">{(collection.recent || []).slice(0, 5).map((badge) => <button key={badge.id} type="button" onClick={() => openBadge(badge)} className="flex w-full items-center gap-2 rounded-xl bg-white/80 p-2 text-left"><BadgeImage badge={badge} size="wall" /><span className="min-w-0"><strong className="block truncate text-xs font-black text-brand-950"><BadgeName badge={badge} /></strong><span className="text-[10px] font-bold text-slate-500">获得于 {formatDate(badge.obtainedAt)}</span></span></button>)}{!collection.recent?.length ? <p className="py-3 text-xs font-bold text-slate-500">还没有获得记录。</p> : null}</div></div></div> : null}
       {!previewOnly && collection.seriesCompletions?.length ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{collection.seriesCompletions.map((series) => <Link key={series.series.id} href={`/badge-series/${series.series.id}`} className="rounded-2xl border border-violet-100 bg-violet-50/50 p-3"><div className="flex items-center justify-between gap-2"><strong className="text-sm font-black text-brand-950">{series.series.name}</strong><span className="text-xs font-black text-violet-700">{series.completed ? '已完成' : `${series.collected}/${series.total}`}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white"><span className="block h-full rounded-full bg-violet-700" style={{ width: `${series.percentage}%` }} /></div>{series.reward ? <p className="mt-2 text-[11px] font-bold text-slate-500">完成奖励：{series.reward.status === 'HIDDEN' ? '???' : <BadgeName badge={series.reward} />}</p> : null}</Link>)}</div> : null}
       {!previewOnly && isSelf ? <section className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4"><h3 className="text-sm font-black text-brand-950">历史获得</h3>{activeHistory.length ? <div className="mt-3 space-y-2">{activeHistory.map((item) => <article key={item.recordId} className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3"><BadgeImage badge={item.badge} size="wall" grayscale={item.status === 'GRAYED'} /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><strong className="truncate text-xs font-black text-brand-950"><BadgeName badge={item.badge} /></strong><span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${item.status === 'GRAYED' ? 'bg-slate-200 text-slate-600' : 'bg-emerald-50 text-emerald-700'}`}>{item.status === 'GRAYED' ? '暂时失效' : '有效中'}</span></div><p className="mt-1 text-[11px] font-bold text-slate-500">获得：{formatDateTime(item.awardedAt)}</p><p className="mt-1 text-[11px] font-bold text-slate-500">{item.expiresAt ? `有效至：${formatDateTime(item.expiresAt)}` : '有效期：永久'}</p></div></article>)}</div> : <p className="mt-2 text-xs font-bold text-slate-500">还没有历史获得记录。</p>}</section> : null}

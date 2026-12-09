@@ -10757,6 +10757,13 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   .post-composer-header-actions > button { min-height:40px; height:40px; padding-inline:.625rem; }
 }
 
+/* Owner controls are outside the post link; selecting a card never navigates. */
+.profile-v2-cell-wrap > label.profile-v2-cell { cursor:pointer; }
+.profile-v2-cell-select { pointer-events:auto; }
+.profile-v2-post-actions { display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:3px 0; }
+.profile-v2-post-actions :is(a,button) { display:inline-grid; place-items:center; min-height:34px; min-width:34px; padding:3px 6px; border:1px solid var(--border); border-radius:4px; background:var(--surface); color:var(--foreground); font-size:12px; }
+.profile-v2-post-actions button { color:var(--danger); }
+
 /* Shared modal scroll policy: preserve the live document position and support independent app scrollers. */
 :root[data-app-scroll-lock] { overflow:hidden; overscroll-behavior:none; }
 :root[data-app-scroll-lock] body { overflow-y:hidden; overscroll-behavior:none; }
