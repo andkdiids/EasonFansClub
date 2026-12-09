@@ -42,6 +42,20 @@ window.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url, location.href)
   const path = url.pathname
   const method = (init && init.method) || 'GET'
+  if (path === '/api/growth') return json({
+    points: 120,
+    todayEarned: 2,
+    today: {
+      dateKey: '2026-12-09', total: 1, completed: 0, coreTotal: 1, coreCompleted: 0,
+      bonusTotal: 0, bonusCompleted: 0, listTotal: 1, listCompleted: 0, complete: false,
+      items: [{ code: 'FORUM_COMMENT', title: '回复帖子', progress: 1, cap: 10, completed: false }],
+    },
+    week: { completedDays: 2, totalDays: 7, milestones: [] },
+    passive: { items: [] },
+    newLife: { total: 0, completedCount: 0, items: [] },
+    rewardRules: [],
+  })
+  if (path === '/api/growth/refresh') return json({ message: 'fixture growth unavailable' }, 503)
   if (path.endsWith('/api/direct-conversations')) {
     if (method === 'GET') {
       return json({
@@ -110,6 +124,7 @@ test(`FriendDock relation UI fixture at ${width}px`, { skip: !QA }, async () => 
     // The floating entry defaults to 今天只做一件事. Keep the same unread
     // notification-center action on every main tab, excluding chat details.
     await page.getByRole('button', { name: '打开活跃症窗口' }).click()
+    await page.locator('.growth-today-panel').getByText('回复帖子', { exact: true }).waitFor({ state: 'visible' })
     const header = page.locator('.friend-dock-header')
     const notificationLink = header.getByRole('link', { name: '通知中心，12条未读' })
     for (const tabName of ['今天只做一件事', '新生活', '通讯录', '好友']) {
