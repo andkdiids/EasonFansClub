@@ -1,13 +1,26 @@
 
-const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),os=require('node:os'),assert=require('node:assert/strict');
-const root=process.cwd(), req=require('node:module').createRequire(path.join(root,'package.json')),ts=req('typescript'),sharp=req('sharp');
-const {test}=require('node:test');
+import fs from 'node:fs'
+import path from 'node:path'
+import cp from 'node:child_process'
+import os from 'node:os'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { test } from 'node:test'
+
+const root = process.cwd()
+// Anchor the fixture's loader in this checkout, including when run from an
+// isolated temporary copy. Only the explicit module map below can load app code.
+const checkoutUrl = pathToFileURL(path.join(root, 'package.json'))
+const loadFixtureDependency = createRequire(checkoutUrl)
+const ts = loadFixtureDependency('typescript')
+const sharp = loadFixtureDependency('sharp')
 function load(file,stubs){
  const src=fs.readFileSync(path.join(root,file),'utf8');
  const js=ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
- const m={exports:{}};new Function('module','exports','require',js)(m,m.exports,id=>{if(Object.hasOwn(stubs,id))return stubs[id];if(id.startsWith('node:')||['sharp','@ffmpeg-installer/ffmpeg'].includes(id))return req(id);throw Error('Unapproved dependency '+id)});return m.exports;
+ const m={exports:{}};new Function('module','exports','require',js)(m,m.exports,id=>{if(Object.hasOwn(stubs,id))return stubs[id];if(id.startsWith('node:')||['sharp','@ffmpeg-installer/ffmpeg'].includes(id))return loadFixtureDependency(id);throw Error('Unapproved dependency '+id)});return m.exports;
 }
-process.env.FFMPEG_PATH = req('@ffmpeg-installer/ffmpeg').path;
+process.env.FFMPEG_PATH = loadFixtureDependency('@ffmpeg-installer/ffmpeg').path;
 const ff=load('lib/live-photo-ffmpeg.ts',{});
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'ecfc-348-worker-'));
 const objects=new Map(),rows=new Map(); let hold=null;
