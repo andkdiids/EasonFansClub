@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
@@ -7,6 +10,60 @@ const database = process.env.DECORATION_TEST_DATABASE_URL
 const isolated = database ? new URL(database) : null
 if (isolated && (isolated.protocol !== 'mysql:' || isolated.hostname !== '127.0.0.1' || isolated.pathname !== '/ecfc_decoration_qa')) {
   throw new Error('Seasonal decoration integration tests require the isolated loopback QA database')
+}
+
+async function verifyRealNextPublicDecoration(packId: string) {
+  // Never open a second server outside the existing disposable database fixture.
+  assert.ok(isolated && database)
+  const portReservation = createServer()
+  portReservation.listen(0, '127.0.0.1')
+  await once(portReservation, 'listening')
+  const address = portReservation.address()
+  assert.ok(address && typeof address === 'object')
+  await new Promise<void>((resolve, reject) => portReservation.close(error => error ? reject(error) : resolve()))
+  const origin = 'http://127.0.0.1:' + address.port
+  const child = spawn(process.execPath, ['--max-old-space-size=1536','node_modules/next/dist/bin/next','dev',
+    '--hostname','127.0.0.1','--port',String(address.port)], {
+    stdio:['ignore','pipe','pipe'], detached:process.platform!=='win32',
+    env:{...process.env, NODE_ENV:'development', DATABASE_URL:database, JWT_SECRET:'isolated-seasonal-middleware-test-only', NEXT_TELEMETRY_DISABLED:'1'},
+  })
+  let logs = ''
+  let spawnError: Error | null = null
+  child.once('error', error => { spawnError = error })
+  for (const stream of [child.stdout,child.stderr]) stream.on('data', chunk => { logs = (logs + String(chunk)).slice(-9000) })
+  try {
+    const deadline = Date.now()+90_000
+    let manifest: Response | undefined
+    for (; Date.now()<deadline && child.exitCode===null && !spawnError; ) {
+      manifest = await fetch(origin+'/api/site-decoration', { credentials:'omit', signal:AbortSignal.timeout(30_000) }).catch(()=>undefined)
+      if (manifest) break
+      await new Promise(resolve=>setTimeout(resolve,350))
+    }
+    assert.ok(manifest, 'Actual local Next start failed. ' + String(spawnError ?? '') + '\n' + logs)
+    assert.equal(manifest.status,200,'Cookie-free HTTP goes through real Next middleware')
+    assert.match(manifest.headers.get('cache-control')??'',/no-store/)
+    assert.equal(manifest.headers.has('set-cookie'),false)
+    const snapshot = await manifest.json()
+    assert.equal(snapshot.activePack.id,packId)
+    assert.doesNotMatch(JSON.stringify(snapshot),/userIds|ALLOWLIST|selectedAt/)
+    const head = await fetch(origin+'/api/site-decoration',{method:'HEAD',credentials:'omit'})
+    assert.equal(head.status,200)
+    assert.equal(await head.text(),'')
+    const art=await fetch(origin + snapshot.assets.find((asset:{id:string})=>asset.id==='christmas-v2-cap').url,{credentials:'omit'})
+    assert.equal(art.status,200)
+    assert.match(art.headers.get('content-type')??'',/image\/svg\+xml/)
+    assert.match(await art.text(),/<svg\b/)
+    for (const path of ['/api/profile/decoration','/api/admin/decoration','/api/site-decoration/not-public']) {
+      const denied=await fetch(origin+path,{credentials:'omit',redirect:'manual'})
+      assert.equal(denied.status,401,path)
+    }
+    const deniedWrite=await fetch(origin+'/api/site-decoration',{method:'PATCH',credentials:'omit',redirect:'manual'})
+    assert.equal(deniedWrite.status,401)
+  } finally {
+    if(child.pid && child.exitCode===null){
+      try { if(process.platform==='win32') child.kill('SIGTERM'); else process.kill(-child.pid,'SIGTERM') } catch {}
+    }
+  }
 }
 
 test('additive migration, independent accounts, eligibility, CAS, lifecycle, audit and expiry on isolated MySQL', { skip: !isolated }, async () => {
@@ -94,6 +151,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     const publicRoute = await import('../app/api/site-decoration/route')
     const snapshot = await (await publicRoute.GET()).json()
     assert.equal(snapshot.activePack.id,official.id)
+    await verifyRealNextPublicDecoration(official.id)
     const shared = await Promise.all(Array.from({length:20},()=>readSitewideDecoration()))
     assert.ok(shared.every(value=>value===shared[0] && value.activePack?.id===official.id))
     assert.deepEqual(snapshot.availablePacks,[])

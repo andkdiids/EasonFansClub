@@ -3,9 +3,11 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { authCookieName, getSessionCookieOptions, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-cookie'
 import { buildPublicAbsoluteUrl, getPublicOrigin, isLocalHostname, safeInternalPath } from '@/lib/url-safety'
 import { isCrossSiteRequest, isStateChangingMethod } from '@/lib/csrf'
+import { builtinDecorationAssets, siteDecorationEndpoint } from '@/lib/site-decoration'
 const noStoreValue = 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
 const immutableCacheValue = 'public, max-age=31536000, immutable'
 const publicFontCacheValue = 'public, max-age=3600, must-revalidate'
+const publicDecorationAssets = new Set<string>(Object.values(builtinDecorationAssets))
 const cacheablePublicFonts = new Set([
   '/fonts/museum-signature-brand.woff2',
   '/fonts/museum-signature-name.woff2',
@@ -635,6 +637,13 @@ export async function middleware(request: NextRequest) {
     response.headers.set('CDN-Cache-Control', publicFontCacheValue)
     response.headers.set('Cloudflare-CDN-Cache-Control', publicFontCacheValue)
     return response
+  }
+
+  // Global seasonal reads deliberately omit cookies. Allow only the exact
+  // published manifest and checked-in asset registry, never a wildcard/admin write.
+  if ((request.method === 'GET' || request.method === 'HEAD') &&
+    (pathname === siteDecorationEndpoint || publicDecorationAssets.has(pathname))) {
+    return withNoStoreHeaders(NextResponse.next())
   }
 
   if (isPublicPath(pathname)) {
