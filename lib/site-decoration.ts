@@ -1,5 +1,5 @@
 export const decorationSlots = [
-  'desktop-topbar', 'desktop-logo', 'desktop-sidebar', 'desktop-quick-links', 'mobile-topbar',
+  'desktop-topbar', 'desktop-logo', 'desktop-sidebar', 'desktop-quick-links', 'mobile-topbar', 'mobile-logo',
   'mobile-bottom-nav', 'ecenter', 'friend-dock', 'back-to-top', 'home', 'background',
   'card-corner', 'dialog-corner', 'loading', 'effect',
 ] as const
@@ -25,6 +25,12 @@ export const builtinDecorationAssets = {
   'christmas-tree': '/decorations/christmas/tree.svg',
   'christmas-flake': '/decorations/christmas/flake.svg',
   'christmas-cover': '/decorations/christmas/cover.svg',
+  'christmas-v2-nav': '/decorations/christmas/ecfc-christmas-nav-pine-bells-v2.svg',
+  'christmas-v2-tail': '/decorations/christmas/ecfc-christmas-nav-continuation.svg',
+  'christmas-v2-cap': '/decorations/christmas/ecfc-christmas-logo-cap-v2.svg',
+  'christmas-v2-garland': '/decorations/christmas/ecfc-christmas-garland.svg',
+  'christmas-v2-hero': '/decorations/christmas/ecfc-christmas-hero-evergreen.svg',
+  'christmas-v2-accent': '/decorations/christmas/ecfc-christmas-bauble-accent.svg',
 } as const
 
 export type DecorationAssetPlacement = {
@@ -77,6 +83,9 @@ export type DecorationSnapshot = {
   assets: DecorationAsset[]
   nextBoundaryAt: string | null
 }
+export const siteDecorationEndpoint = '/api/site-decoration'
+export const siteDecorationSyncKey = 'ecfc:site-decoration-revision'
+
 export type DecorationAdminSnapshot = { packs: DecorationPack[]; runtime: DecorationRuntime; assets: DecorationAsset[] }
 
 export const defaultDecorationPreference: DecorationPreference = {

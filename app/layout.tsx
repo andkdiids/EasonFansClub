@@ -24,7 +24,7 @@ import './globals.css'
 import './site-decoration.css'
 import { DecorationProvider } from '@/components/decorations/DecorationProvider'
 import { DecorationSnow } from '@/components/decorations/DecorationSnow'
-import { readDecorationSnapshot } from '@/lib/site-decoration-server'
+import { readSiteDecorationControls, readSitewideDecoration } from '@/lib/site-decoration-server'
 import './entertainment-theme.css'
 
 // The root shell reads the request session and runtime site configuration.
@@ -79,12 +79,15 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   }) : null
   const fallbackGrowth = calculateGrowthSummary(sessionUser?.experience || 0, [...defaultGrowthLevels])
   const emptyUnreadSummary = { notifications: 0, system: 0, replies: 0, likes: 0, wall: 0, feedbackReplies: 0, feedback: 0, friendRequests: 0, directMessages: 0, messages: 0, review: 0, total: 0 }
-  const [appearance, canAccessAdmin, growth, decoration] = sessionUser ? await Promise.all([
-    getSiteAppearance().catch(() => null),
-    hasAdminPermission(sessionUser).catch(() => false),
-    getGrowthSummary(sessionUser.experience || 0).catch(() => fallbackGrowth),
-    readDecorationSnapshot(sessionUser.id).catch(() => null),
-  ]) : [null, false, fallbackGrowth, null]
+  const [decoration, decorationControls, [appearance, canAccessAdmin, growth]] = await Promise.all([
+    readSitewideDecoration().catch(() => null),
+    sessionUser ? readSiteDecorationControls(sessionUser.id).catch(() => undefined) : undefined,
+    sessionUser ? Promise.all([
+      getSiteAppearance().catch(() => null),
+      hasAdminPermission(sessionUser).catch(() => false),
+      getGrowthSummary(sessionUser.experience || 0).catch(() => fallbackGrowth),
+    ]) : [null, false, fallbackGrowth] as const,
+  ])
   const unreadSummary: UnreadSummary | null = sessionUser
     ? await getUnreadSummary(sessionUser.id, Boolean(canAccessAdmin)).catch((error) => {
         logNotificationError('layout.unread-summary', { userId: sessionUser.id }, error)
@@ -116,7 +119,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <VirtualKeyboardManager />
         <PostReturnBoundary viewerScope={sessionUser ? 'viewer:' + sessionUser.id : 'guest'} />
         <NotificationProvider userId={sessionUser?.id || null} initialSummary={unreadSummary}>
-          <DecorationProvider key={sessionUser?.id ?? "guest"} viewerId={sessionUser?.id ?? null} initial={decoration}>
+          <DecorationProvider key={sessionUser?.id ?? "guest"} viewerId={sessionUser?.id ?? null} initial={decoration} personalPreference={decorationControls} sitewide>
           <DecorationSnow />
           <MusicPlayerProvider>
             <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>

@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { buildPublicMediaUrl } from '@/lib/media-url'
+import { applyChristmasArtwork } from '@/lib/site-decoration-christmas'
 import {
   builtinDecorationAssets, decorationAssetIds, decorationAvailability, decorationPackId, decorationRevision,
   defaultDecorationPreference, parseDecorationPack, parseDecorationPreference, resolveDecorationPack,
@@ -18,6 +19,16 @@ const PACK_PREFIX = 'site.decoration.pack.'
 const ASSET_PREFIX = 'site.decoration.asset.'
 const PACK_CAP = 40
 const ASSET_CAP = 240
+const SITEWIDE_READ_TTL_MS = 1_500
+let sitewideGeneration = 0
+let sitewideCache: { snapshot:DecorationSnapshot; expiresAt:number } | null = null
+let sitewidePending: Promise<DecorationSnapshot> | null = null
+
+function invalidateSitewideDecoration() {
+  sitewideGeneration++
+  sitewideCache = null
+  sitewidePending = null
+}
 
 const fallbackRuntime: DecorationRuntime = { defaultPackId: null, revision: 0 }
 const fromJson = (value: string | undefined): unknown => {
@@ -130,7 +141,7 @@ async function audit(db: Prisma.TransactionClient, adminId: string, action: stri
 
 export type DecorationAdminAction =
   | { action: 'SAVE'; pack: DecorationPack; revision: number }
-  | { action: 'COPY' | 'PUBLISH' | 'UNLIST' | 'DELETE'; id: string; revision: number }
+  | { action: 'COPY' | 'PUBLISH' | 'UNLIST' | 'DELETE' | 'APPLY_CHRISTMAS_ART'; id: string; revision: number }
   | { action: 'SET_DEFAULT'; id: string | null; revision: number }
 
 async function assertRegisteredAssets(tx: Prisma.TransactionClient, pack: DecorationPack) {
@@ -140,7 +151,7 @@ async function assertRegisteredAssets(tx: Prisma.TransactionClient, pack: Decora
 }
 
 export async function changeDecorationAdmin(adminId: string, operation: DecorationAdminAction) {
-  return withDecorationWriter(async (db, runtime) => {
+  const changedId = await withDecorationWriter(async (db, runtime) => {
     const saveRuntime = async (defaultPackId: string | null) => {
       const next = { defaultPackId, revision: runtime.revision + 1 }
       await db.siteSetting.update({ where: { key: RUNTIME_KEY }, data: { value: JSON.stringify(next) } })
@@ -149,7 +160,9 @@ export async function changeDecorationAdmin(adminId: string, operation: Decorati
       if (runtime.revision !== operation.revision) throw new DecorationError('默认设置已更新，请刷新重试', 409)
       if (operation.id) {
         const row = await db.siteSetting.findUnique({ where: { key: PACK_PREFIX + operation.id } })
-        if (parseDecorationPack(fromJson(row?.value))?.status !== 'PUBLISHED') throw new DecorationError('请先上架该装扮', 400)
+        const pack = parseDecorationPack(fromJson(row?.value))
+        if (pack?.status !== 'PUBLISHED') throw new DecorationError('请先上架该装扮', 400)
+        if (pack.eligibility.type !== 'PUBLIC') throw new DecorationError('只有公开装扮可以设为全站装扮', 400)
       }
       await saveRuntime(operation.id)
       await audit(db, adminId, 'set_default', { id: operation.id, previousId: runtime.defaultPackId })
@@ -171,7 +184,10 @@ export async function changeDecorationAdmin(adminId: string, operation: Decorati
       proposal = { ...operation.pack, status: current?.status ?? 'DRAFT', revision: (current?.revision ?? 0) + 1 }
     } else {
       const pack = current!
-      if (operation.action === 'COPY') {
+      if (operation.action === 'APPLY_CHRISTMAS_ART') {
+        if (pack.id !== 'merry-christmas') throw new DecorationError('只能升级官方圣诞主题', 400)
+        proposal = { ...applyChristmasArtwork(pack), revision: pack.revision + 1 }
+      } else if (operation.action === 'COPY') {
         proposal = { ...pack, id: 'pack-' + randomUUID(), status: 'DRAFT', name: pack.name.slice(0, 58) + '（副本）', revision: 1 }
       } else {
         const status = ({ PUBLISH: 'PUBLISHED', UNLIST: 'UNLISTED', DELETE: 'DELETED' } as const)[operation.action]
@@ -180,6 +196,8 @@ export async function changeDecorationAdmin(adminId: string, operation: Decorati
     }
     const safe = parseDecorationPack(proposal)
     if (!safe) throw new DecorationError('装扮配置不完整或超过安全范围', 400)
+    if (runtime.defaultPackId === safe.id && safe.status === 'PUBLISHED' && safe.eligibility.type !== 'PUBLIC')
+      throw new DecorationError('请先关闭这款全站装扮，再修改使用范围', 409)
     if (safe.status !== 'DELETED') await assertRegisteredAssets(db, safe)
     const value = JSON.stringify(safe)
     if (Buffer.byteLength(value) > 48_000) throw new DecorationError('装扮配置过大', 400)
@@ -190,10 +208,12 @@ export async function changeDecorationAdmin(adminId: string, operation: Decorati
     } else {
       await db.siteSetting.update({ where: { key: PACK_PREFIX + safe.id }, data: { value } })
     }
-    if (runtime.defaultPackId === safe.id && safe.status !== 'PUBLISHED') await saveRuntime(null)
+    if (runtime.defaultPackId === safe.id) await saveRuntime(safe.status === 'PUBLISHED' ? safe.id : null)
     await audit(db, adminId, operation.action.toLowerCase(), { id: safe.id, revision: safe.revision, status: safe.status })
     return safe.id
   })
+  invalidateSitewideDecoration()
+  return changedId
 }
 
 async function eligiblePacks(db: Db, packs: DecorationPack[], now: string, userId?: string): Promise<Set<string>> {
@@ -222,6 +242,53 @@ async function eligiblePacks(db: Db, packs: DecorationPack[], now: string, userI
     const match = ({ type, id }: typeof rule.conditions[number]) => type === 'ACTIVITY' ? registered.has(id) : earned.has(id)
     return rule.mode === 'ALL' ? rule.conditions.every(match) : rule.conditions.some(match)
   }).map((pack) => pack.id))
+}
+
+export async function readSiteDecorationControls(userId: string): Promise<DecorationPreference> {
+  const row = await prisma.userDisplayPreference.findUnique({ where: { userId }, select: { decoration: true } })
+  return parseDecorationPreference(row?.decoration) ?? defaultDecorationPreference
+}
+
+/** One public sitewide selection; no viewer preference or restricted pack is read. */
+async function fetchSitewideDecoration(now: string): Promise<DecorationSnapshot> {
+  const empty: DecorationSnapshot = {
+    preference: defaultDecorationPreference, activePack: null, availablePacks: [], assets: [], nextBoundaryAt: null,
+  }
+  // One bounded query captures runtime selection and the selected row consistently.
+  const rows = await prisma.$queryRaw<Array<{ packValue: string; runtimeValue: string }>>`
+    SELECT p.value AS packValue, r.value AS runtimeValue
+    FROM SiteSetting r
+    JOIN SiteSetting p ON p.\`key\` = CONCAT(${PACK_PREFIX}, JSON_UNQUOTE(JSON_EXTRACT(
+      IF(JSON_VALID(r.value), r.value, '{}'), '$.defaultPackId')))
+    WHERE r.\`key\` = ${RUNTIME_KEY} AND p.\`group\` = ${GROUP}
+    LIMIT 1
+  `
+  const pack = parseDecorationPack(fromJson(rows[0]?.packValue))
+  if (!pack || readRuntime(rows[0].runtimeValue).defaultPackId !== pack.id || pack.eligibility.type !== 'PUBLIC') return empty
+  const state = decorationAvailability(pack, now)
+  if (state === 'SCHEDULED') return { ...empty, nextBoundaryAt: pack.startsAt }
+  if (state !== 'ACTIVE') return empty
+  return { ...empty, activePack: toPublicDecorationPack(pack),
+    assets: await listAssets(prisma, new Set(decorationAssetIds(pack))), nextBoundaryAt: pack.endsAt }
+}
+
+export async function readSitewideDecoration(at?: string): Promise<DecorationSnapshot> {
+  if (at) return fetchSitewideDecoration(at)
+  const now = Date.now()
+  if (sitewideCache && sitewideCache.expiresAt > now) return sitewideCache.snapshot
+  if (sitewidePending) return sitewidePending
+  const generation = sitewideGeneration
+  const request = fetchSitewideDecoration(new Date(now).toISOString()).then(snapshot => {
+    if (generation === sitewideGeneration) {
+      const boundaryAt = snapshot.nextBoundaryAt ? Date.parse(snapshot.nextBoundaryAt) : Infinity
+      sitewideCache = { snapshot, expiresAt: Math.min(now + SITEWIDE_READ_TTL_MS, boundaryAt) }
+    }
+    return snapshot
+  }).finally(() => {
+    if (sitewidePending === request) sitewidePending = null
+  })
+  sitewidePending = request
+  return request
 }
 
 export async function readDecorationSnapshot(userId?: string): Promise<DecorationSnapshot> {

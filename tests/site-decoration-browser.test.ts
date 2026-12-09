@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { chromium,webkit } from 'playwright'
-import { buildFixtureBundle } from './fixtures/post-detail-harness'
+import { buildFixtureBundle, productionCss } from './fixtures/post-detail-harness'
 import { toPublicDecorationPack, builtinDecorationAssets, type DecorationPreferenceInput } from '../lib/site-decoration'
 import { christmasDecorationDraft } from '../lib/site-decoration-christmas'
 
@@ -129,5 +129,161 @@ test('real user settings, original input/modal, safe artwork, single Canvas and 
       assert.deepEqual(errors,[])
       await context.close()
     }finally{await browser.close()}
+  }
+})
+
+const shellSource = `
+import { createRoot } from 'react-dom/client'
+import { usePathname } from 'next/navigation'
+import { Topbar } from './components/layout/Topbar'
+import { Sidebar } from './components/layout/Sidebar'
+import { MobileNavigation } from './components/layout/MobileNavigation'
+import { DecorationProvider } from './components/decorations/DecorationProvider'
+import { DecorationSlot } from './components/decorations/DecorationSlot'
+import { DecorationSnow } from './components/decorations/DecorationSnow'
+import { DecorationAdmin } from './components/decorations/DecorationAdmin'
+const user={ id:'seasonal-demo', nickname:'示例账户',uid:1,avatarUrl:null,equippedBadges:[] }
+const growth={ level:1,levelName:'观察期',experience:0,levelRequiredExperience:100,remainingExperience:100,nextLevelRequiredExperience:100, nextLevelName:'好转期' }
+const features=[{featureKey:'daily-prescription',href:'/games/daily-prescription',label:'每日处方',icon:'calendar',showInCenter:true}]
+function Screen(){
+  const admin=usePathname()==='/admin/decoration'
+  return <><DecorationSnow />{admin ? <DecorationAdmin initial={window.__admin}/> : window.__guest ?
+    <main className="sd-anchor" style={{minHeight:640}}><DecorationSlot name="home"/><h1>访客页面</h1></main> :
+    <div className="app-shell">
+      <Sidebar user={user} growth={growth} logoUrl={null} unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
+      <div className="app-main-area"><Topbar user={user} logoUrl={null} canAccessAdmin={false}/>
+        <div className="app-page-content"><main className="sd-anchor" style={{minHeight:420,background:"var(--surface-subtle)",padding:24}}><DecorationSlot name="home"/><h1>私家E院</h1><p>全站节日装扮预览</p></main></div>
+      </div>
+      <MobileNavigation unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
+    </div>}</>
+}
+createRoot(document.getElementById("root")).render(<DecorationProvider initial={window.__initial} sitewide viewerId={window.__guest?null:user.id} personalPreference={window.__personal}><Screen /></DecorationProvider>)
+`
+
+test('actual chrome and admin: activate once for a logged-out tab and a different open client, scope controls and artwork',{skip:process.env.HOLIDAY_QA!=='1',timeout:180_000},async()=>{
+  const bundle=await buildFixtureBundle(shellSource,new Map([[resolve('tests/fixtures/next-navigation-stub.ts'),nav]]))
+  const stylesheet=(await productionCss())+'\n'+await readFile('app/site-decoration.css','utf8')
+  const artDir=process.env.ECFC_QA_EVIDENCE
+  const pack={...christmasDecorationDraft(new Date(Date.now()-60_000)),endsAt:new Date(Date.now()+3_600_000).toISOString(),status:'PUBLISHED' as const,revision:2}
+  const active=toPublicDecorationPack(pack)
+  const assets=Object.entries(builtinDecorationAssets).map(([id,url])=>({id,url}))
+  for(const [engine,width,scheme] of [[chromium,1440,'day'],[webkit,390,'midnight'],[chromium,320,'day']] as const){
+    const browser=await engine.launch()
+    try {
+      let live=false, revision=0, updates=0, imports=0, publicCalls=0, personalCalls=0, establishedBoundary:string|null=null, failPublic=false
+      const errors:string[]=[]
+      const fixtureState=()=>({pack:active,assets,settings:{packs:[pack],assets,runtime:{revision,defaultPackId:live?pack.id:null}}})
+      const snapshot=()=>({preference:{mode:'AUTO',snow:true,lights:true,nav:true,density:'STANDARD'},activePack:live?active:null,availablePacks:[],assets:live?assets:[],nextBoundaryAt:establishedBoundary})
+      const createContext=async()=>{
+        const c=await browser.newContext({viewport:{width,height:850}})
+        await c.route('http://holiday-site.test/**',async route=>{
+          const url=new URL(route.request().url())
+          if(url.pathname==='/api/site-decoration'){ publicCalls++;return failPublic?route.fulfill({status:503,json:{}}):route.fulfill({json:snapshot()}) }
+          if(url.pathname==='/api/profile/decoration'){ personalCalls++;return route.fulfill({status:401,json:{}}) }
+          if(url.pathname==='/api/admin/decoration'){
+            if(route.request().method()==='GET')return route.fulfill({json:fixtureState().settings})
+            const body=route.request().postDataJSON()
+            if(body.action==='APPLY_CHRISTMAS_ART'){imports++;return route.fulfill({json:{id:pack.id}})}
+            if(body.action!=='SET_DEFAULT'||body.revision!==revision)return route.fulfill({status:409,json:{}})
+            live=body.id===pack.id;updates++;revision++;return route.fulfill({json:{id:body.id}})
+          }
+          if(url.pathname.startsWith('/decorations/christmas/'))return route.fulfill({contentType:'image/svg+xml',body:await readFile('public'+url.pathname,'utf8')})
+          if(!route.request().isNavigationRequest())return route.fulfill({status:404,body:''})
+          const guest=url.searchParams.has('guest')
+          const mode=url.searchParams.has('classic')?'CLASSIC':url.searchParams.has('legacy')?'PACK':'AUTO'
+          const props='window.__guest='+guest+';window.__initial='+JSON.stringify(snapshot())+';window.__admin='+JSON.stringify(fixtureState().settings)+';window.__personal='+JSON.stringify({mode,packId:'another-personal-pack',selectedAt:pack.startsAt,snow:true,lights:true,nav:true,density:'STANDARD'})+';'
+          return route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="'+scheme+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+stylesheet+'</style></head><body><div id="root"></div><script>'+props+bundle.js+'</script></body></html>'})
+        })
+        return c
+      }
+      const browserA=await createContext(), clientB=await createContext()
+      const open=async(context:Awaited<ReturnType<typeof createContext>>,path:string)=>{
+        const page=await context.newPage()
+        page.setDefaultTimeout(10_000)
+        page.on('pageerror',error=>errors.push(error.message))
+        // Model two concurrently visible browser windows: some headless engines instead
+        // mark all but the most recent page hidden, which prevents the passive refresh by design.
+        await page.addInitScript("Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'visible'})")
+        await page.goto('http://holiday-site.test'+path)
+        return page
+      }
+      const admin=await open(browserA,'/admin/decoration')
+      const guest=await open(browserA,'/community?guest')
+      const normal=await open(clientB,'/forum?legacy')
+      const artwork='[data-decoration-asset="christmas-v2-hero"] img'
+      await normal.getByRole('heading',{name:'私家E院'}).waitFor()
+      await guest.getByRole('heading',{name:'访客页面'}).waitFor()
+      assert.equal(await normal.locator(artwork).count(),0)
+      if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-before.png')})
+      await admin.getByRole('combobox',{name:'全站主题'}).selectOption(pack.id)
+      assert.equal(updates,0,'choosing in the form does not publish')
+      await admin.getByRole('button',{name:'应用到全站'}).click()
+      await admin.getByText('当前生效：'+pack.name).waitFor()
+      assert.equal(updates,1)
+      await guest.locator(artwork).waitFor()
+      assert.equal(await guest.locator('[data-decoration-snow="live"]').count(),1)
+      await normal.bringToFront()
+      await normal.evaluate(()=>window.dispatchEvent(new Event('focus')))
+      await normal.locator(artwork).waitFor()
+      assert.equal(await normal.locator('[data-decoration-snow="live"]').count(),1)
+      const slot=width<600?'mobile-logo':'desktop-logo'
+      const hat=normal.locator('[data-decoration-slot="'+slot+'"] [data-decoration-asset="christmas-v2-cap"] img')
+      await hat.waitFor()
+      assert.equal(await hat.evaluate((img:HTMLImageElement)=>img.naturalWidth>0 && getComputedStyle(img).pointerEvents==='none'),true)
+      const rail=normal.locator('[data-decoration-slot="'+(width<600?'mobile-topbar':'desktop-topbar')+'"] [data-decoration-asset="christmas-v2-nav"] img')
+      await rail.waitFor()
+      const hatBox=(await hat.boundingBox())!,railBox=(await rail.boundingBox())!
+      assert.ok(hatBox.width>=20 && railBox.width>=120 && railBox.height>=12 && railBox.y>=0)
+      if(width>=600){
+        const search=await normal.locator('.app-topbar-search').boundingBox()
+        const tail=await normal.locator('[data-decoration-slot="desktop-topbar"] [data-decoration-asset="christmas-v2-tail"] img').boundingBox()
+        const actions=await normal.locator('.app-topbar-actions').boundingBox()
+        assert.ok(search && railBox.x+railBox.width<=search.x,'desktop primary festive art stays left of search')
+        assert.ok(search && tail && actions && tail.x>=search.x+search.width && tail.x+tail.width<=actions.x,
+          'desktop continuation fills the right gap without crossing search or controls')
+      }
+      assert.equal(await normal.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
+      assert.equal(personalCalls,0,'public refresh never requests a personal preference')
+      if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-shell.png')})
+      if(width<600){
+        await normal.getByRole('button',{name:'E院中心',exact:true}).click()
+        const dialog=normal.getByRole('dialog',{name:'E院中心'})
+        await dialog.waitFor()
+        const accent=dialog.locator('[data-decoration-slot="ecenter"] img')
+        const close=dialog.getByRole('button',{name:'关闭 E院中心'})
+        assert.equal(await accent.count(),1)
+        const safe=(await accent.boundingBox())!,controls=(await close.boundingBox())!
+        const edit=(await dialog.getByRole('button',{name:'编辑',exact:true}).boundingBox())!
+        assert.ok(safe.x+safe.width<Math.min(edit.x,controls.x),'garland must not overlap close/edit controls')
+        if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-center.png')})
+        await close.click()
+      }
+      const protectedPage=await open(clientB,'/community?classic')
+      await protectedPage.getByRole('heading',{name:'私家E院'}).waitFor()
+      assert.equal(await protectedPage.locator(artwork).count(),0,'advance opt-out persists')
+      await admin.getByRole('button',{name:'圣诞主题模板'}).click()
+      admin.once('dialog', dialog=>dialog.accept())
+      await admin.getByRole('button',{name:'应用新版圣诞素材'}).click()
+      await admin.getByText('新版圣诞素材已应用').waitFor()
+      assert.equal(imports,1)
+      if(artDir)await admin.screenshot({path:join(artDir,'seasonal-'+width+'-actual-admin.png')})
+      if(width<600){
+        // On loss of connectivity after an authoritative boundary, hide expired art locally.
+        establishedBoundary=new Date(Date.now()+2200).toISOString()
+        await normal.bringToFront()
+        await normal.evaluate(()=>window.dispatchEvent(new Event('focus')))
+        await normal.waitForTimeout(450)
+        failPublic=true
+        await normal.locator(artwork).waitFor({state:'detached'})
+        failPublic=false
+      }
+      await admin.getByRole('button',{name:'关闭全站装扮'}).click()
+      await admin.getByText('当前：经典外观').waitFor()
+      await guest.locator(artwork).waitFor({state:'detached'})
+      assert.equal(updates,2)
+      assert.ok(publicCalls>=2 && publicCalls<20,'bounded one-shot admin/visibility reconciliation')
+      assert.deepEqual(errors,[])
+      await browserA.close(); await clientB.close()
+    } finally { await browser.close() }
   }
 })

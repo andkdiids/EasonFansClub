@@ -12,7 +12,7 @@ if (isolated && (isolated.protocol !== 'mysql:' || isolated.hostname !== '127.0.
 test('additive migration, independent accounts, eligibility, CAS, lifecycle, audit and expiry on isolated MySQL', { skip: !isolated }, async () => {
   process.env.DATABASE_URL = database!
   const { prisma } = await import('../lib/prisma')
-  const { changeDecorationAdmin, DecorationError, readDecorationAdmin, readDecorationSnapshot, registerDecorationAsset, saveDecorationPreference } =
+  const { changeDecorationAdmin, DecorationError, readDecorationAdmin, readDecorationSnapshot, readSitewideDecoration, registerDecorationAsset, saveDecorationPreference } =
     await import('../lib/site-decoration-server')
   const { defaultDecorationPreference } = await import('../lib/site-decoration')
   const { christmasDecorationDraft } = await import('../lib/site-decoration-christmas')
@@ -63,11 +63,15 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_save' } }), 1)
     await assert.rejects(changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }), rejectStatus(400))
     await changeDecorationAdmin(admin, { action: 'PUBLISH', id: pack.id, revision: 1 })
+    await assert.rejects(changeDecorationAdmin(admin, { action:'SET_DEFAULT', id:pack.id, revision:0 }), rejectStatus(400))
+    const official = { ...pack, id:'merry-christmas', name:'官方名称', eligibility:{type:'PUBLIC' as const} }
+    await changeDecorationAdmin(admin,{action:'SAVE',pack:official,revision:0})
+    await changeDecorationAdmin(admin,{action:'PUBLISH',id:official.id,revision:1})
     const assetA = 'asset-' + randomUUID().replaceAll('-', '')
     const assetB = 'asset-' + randomUUID().replaceAll('-', '')
     const warm = await Promise.allSettled([
-      changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }),
-      changeDecorationAdmin(secondAdmin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }),
+      changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: official.id, revision: 0 }),
+      changeDecorationAdmin(secondAdmin, { action: 'SET_DEFAULT', id: official.id, revision: 0 }),
       registerDecorationAsset(admin, assetA, 40, 20),
       registerDecorationAsset(secondAdmin, assetB, 20, 40),
     ])
@@ -77,17 +81,35 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     assert.ok(defaultConflict && rejectStatus(409)(defaultConflict.reason))
     assert.ok(warm.slice(2).every(({ status }) => status === 'fulfilled'))
     const warmState = await readDecorationAdmin()
-    assert.deepEqual(warmState.runtime, { defaultPackId: pack.id, revision: 1 })
+    assert.deepEqual(warmState.runtime, { defaultPackId: official.id, revision: 1 })
     assert.equal(warmState.assets.filter(({ id }) => id === assetA || id === assetB).length, 2)
     assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_set_default' } }), 1)
     assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_upload_asset' } }), 2)
     const scoped = await readDecorationSnapshot(a)
-    assert.equal(scoped.activePack?.id, pack.id)
-    assert.equal(scoped.availablePacks.length, 1)
+    assert.equal(scoped.activePack?.id, official.id)
+    assert.equal(scoped.availablePacks.length, 2)
     assert.ok(scoped.nextBoundaryAt)
     assert.doesNotMatch(JSON.stringify(scoped), /userIds|ALLOWLIST/)
-    assert.deepEqual((await readDecorationSnapshot(b)).availablePacks, [])
-    assert.equal((await readDecorationSnapshot()).activePack, null)
+    assert.deepEqual((await readDecorationSnapshot(b)).availablePacks.map(row=>row.id), [official.id])
+    const publicRoute = await import('../app/api/site-decoration/route')
+    const snapshot = await (await publicRoute.GET()).json()
+    assert.equal(snapshot.activePack.id,official.id)
+    const shared = await Promise.all(Array.from({length:20},()=>readSitewideDecoration()))
+    assert.ok(shared.every(value=>value===shared[0] && value.activePack?.id===official.id))
+    assert.deepEqual(snapshot.availablePacks,[])
+    assert.doesNotMatch(JSON.stringify(snapshot), /userIds|ALLOWLIST|selectedAt/)
+    assert.equal((await readSitewideDecoration(new Date(now-7_200_000).toISOString())).nextBoundaryAt,official.startsAt)
+    assert.equal((await readSitewideDecoration(official.endsAt)).activePack,null)
+    await assert.rejects(changeDecorationAdmin(admin,{action:'SAVE',pack:{...official,eligibility:pack.eligibility},revision:2}),rejectStatus(409))
+    await changeDecorationAdmin(admin,{action:'APPLY_CHRISTMAS_ART',id:official.id,revision:2})
+    await assert.rejects(changeDecorationAdmin(admin,{action:'APPLY_CHRISTMAS_ART',id:official.id,revision:2}),rejectStatus(409))
+    const revised = (await readDecorationAdmin()).packs.find(row=>row.id===official.id)!
+    assert.deepEqual([revised.startsAt,revised.endsAt,revised.name,revised.status],[official.startsAt,official.endsAt,official.name,'PUBLISHED'])
+    assert.equal((await readSitewideDecoration()).activePack?.slots['mobile-logo']?.[0].assetId,'christmas-v2-cap')
+    assert.equal((await readDecorationAdmin()).runtime.revision,2,'editing the active pack advances the same rollout CAS generation')
+    await assert.rejects(changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:1}),rejectStatus(409))
+    await changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:2})
+    assert.equal((await readSitewideDecoration()).activePack,null)
     await assert.rejects(saveDecorationPreference(b, { ...defaultDecorationPreference, mode: 'PACK', packId: pack.id }), rejectStatus(403))
 
     const classic = await saveDecorationPreference(a, { ...defaultDecorationPreference, mode: 'CLASSIC', nav: false })
@@ -110,7 +132,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     } })
     await changeDecorationAdmin(admin, { action: 'SAVE', pack: { ...published, endsAt: end }, revision: published.revision })
     assert.equal((await readDecorationSnapshot(a)).activePack?.id, pack.id)
-    assert.deepEqual((await readDecorationSnapshot(a)).availablePacks, [])
+    assert.deepEqual((await readDecorationSnapshot(a)).availablePacks.map(row=>row.id), [official.id])
     await assert.rejects(changeDecorationAdmin(admin, { action: 'UNLIST', id: pack.id, revision: 2 }), rejectStatus(409))
     await changeDecorationAdmin(admin, { action: 'UNLIST', id: pack.id, revision: 3 })
     assert.equal((await readDecorationAdmin()).runtime.defaultPackId, null)

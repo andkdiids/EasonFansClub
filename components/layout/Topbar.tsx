@@ -53,7 +53,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
   }
 
   return <header className={`app-topbar ${home ? 'app-topbar-home' : ''} ${inverse ? 'app-topbar-inverse' : ''}`}>
-    <Link href="/community" className="app-topbar-brand" aria-label="社区首页"><BrandMark logoUrl={logoUrl} inverse={inverse} compact /></Link>
+    <Link href="/community" className="app-topbar-brand sd-anchor" aria-label="社区首页"><BrandMark logoUrl={logoUrl} inverse={inverse} compact /><DecorationSlot name="mobile-logo" /></Link>
     <DecorationSlot name="desktop-topbar" /><DecorationSlot name="mobile-topbar" />
     <form action="/search" className="app-topbar-search" role="search">
       <UiIcon name="search" />
@@ -98,7 +98,6 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
         隐私设置
       </Link>
 
-      <Link href="/settings/decoration" onClick={() => setMenuOpen(false)}>主题装扮</Link>
       {canAccessAdmin ? (
         <Link href="/admin" onClick={() => setMenuOpen(false)} className="app-topbar-admin-link">
           后台管理

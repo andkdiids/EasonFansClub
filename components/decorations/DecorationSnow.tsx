@@ -6,7 +6,7 @@ import { useDecoration } from './DecorationProvider'
 
 type Flake={ x:number;y:number;depth:number;phase:number }
 type EffectRange={desktop:boolean;mobile:boolean;day:boolean;midnight:boolean}
-const limits={LIGHT:18,STANDARD:36,RICH:60}
+const limits={LIGHT:20,STANDARD:48,RICH:64}
 
 export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Readonly<{preview?:boolean;previewDevice?:'DESKTOP'|'MOBILE';previewScheme?:'DAY'|'MIDNIGHT'}>) {
   const pathname=usePathname()
@@ -70,8 +70,8 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
           if(flake.y>1.015){flake.y=-.015;flake.x=Math.random()}
           if(flake.x>1.03)flake.x=-.02
           if(flake.x<-.03)flake.x=1.02
-          context.fillStyle=dark?'#f3fbff':'#dfeaf0'
-          context.globalAlpha=(dark?.16:.20)+flake.depth*.36
+          context.fillStyle=dark?'#f3fbff':'#c6dbe4'
+          context.globalAlpha=(dark?.21:.28)+flake.depth*.40
           context.beginPath();context.arc(flake.x*width,flake.y*height,.6+flake.depth*2.1,0,Math.PI*2);context.fill()
         }
         if(performance.now()-drawStart>7 && ++drawLoad>=6 && flakes.length>8){flakes.length=Math.max(8,flakes.length-4);drawLoad=0}
