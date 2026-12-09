@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { buildPublicMediaUrl } from '@/lib/media-url'
-import { applyChristmasArtwork } from '@/lib/site-decoration-christmas'
+import { applyChristmasArtwork, christmasDecorationDraft, resolveOfficialChristmasRailArtwork } from '@/lib/site-decoration-christmas'
 import {
   builtinDecorationAssets, decorationAssetIds, decorationAvailability, decorationPackId, decorationRevision,
   defaultDecorationPreference, parseDecorationPack, parseDecorationPreference, resolveDecorationPack,
@@ -143,6 +143,7 @@ export type DecorationAdminAction =
   | { action: 'SAVE'; pack: DecorationPack; revision: number }
   | { action: 'COPY' | 'PUBLISH' | 'UNLIST' | 'DELETE' | 'APPLY_CHRISTMAS_ART'; id: string; revision: number }
   | { action: 'SET_DEFAULT'; id: string | null; revision: number }
+  | { action: 'ENABLE_OFFICIAL_CHRISTMAS'; revision: number }
 
 async function assertRegisteredAssets(tx: Prisma.TransactionClient, pack: DecorationPack) {
   const ids = new Set(decorationAssetIds(pack))
@@ -155,6 +156,28 @@ export async function changeDecorationAdmin(adminId: string, operation: Decorati
     const saveRuntime = async (defaultPackId: string | null) => {
       const next = { defaultPackId, revision: runtime.revision + 1 }
       await db.siteSetting.update({ where: { key: RUNTIME_KEY }, data: { value: JSON.stringify(next) } })
+    }
+    if (operation.action === 'ENABLE_OFFICIAL_CHRISTMAS') {
+      if (runtime.revision !== operation.revision) throw new DecorationError('全站装扮已更改，请刷新重试', 409)
+      const id = 'merry-christmas'
+      const row = await db.siteSetting.findUnique({ where: { key: PACK_PREFIX + id } })
+      const saved = parseDecorationPack(fromJson(row?.value))
+      if (row && (!saved || saved.id !== id || saved.status === 'DELETED')) throw new DecorationError('官方主题不可用，请检查高级设置', 409)
+      if (saved && saved.eligibility.type !== 'PUBLIC') throw new DecorationError('仅公开装扮可全站发布', 400)
+      if (saved && Date.parse(saved.endsAt) <= Date.now()) throw new DecorationError('原有排期已结束，请在高级设置更新日期', 409)
+      if (!saved && await db.siteSetting.count({ where:{group:GROUP,key:{startsWith:PACK_PREFIX}} }) >= PACK_CAP)
+        throw new DecorationError('已达到装扮保留上限', 409)
+      if (!saved || saved.status !== 'PUBLISHED') {
+        const published = parseDecorationPack({ ...(saved ?? christmasDecorationDraft()), status:'PUBLISHED', revision:(saved?.revision??0)+1 })
+        if (!published) throw new DecorationError('官方主题配置不完整', 400)
+        await assertRegisteredAssets(db, published)
+        const value = JSON.stringify(published)
+        if (saved) await db.siteSetting.update({ where:{key:PACK_PREFIX+id}, data:{value} })
+        else await db.siteSetting.create({data:{key:PACK_PREFIX+id,group:GROUP,value,valueType:'JSON',label:'官方圣诞主题'}})
+      }
+      await saveRuntime(id)
+      await audit(db, adminId, 'enable_official_christmas', { id, previousId:runtime.defaultPackId })
+      return id
     }
     if (operation.action === 'SET_DEFAULT') {
       if (runtime.revision !== operation.revision) throw new DecorationError('默认设置已更新，请刷新重试', 409)
@@ -268,8 +291,9 @@ async function fetchSitewideDecoration(now: string): Promise<DecorationSnapshot>
   const state = decorationAvailability(pack, now)
   if (state === 'SCHEDULED') return { ...empty, nextBoundaryAt: pack.startsAt }
   if (state !== 'ACTIVE') return empty
-  return { ...empty, activePack: toPublicDecorationPack(pack),
-    assets: await listAssets(prisma, new Set(decorationAssetIds(pack))), nextBoundaryAt: pack.endsAt }
+  const rendered = resolveOfficialChristmasRailArtwork(pack)
+  return { ...empty, activePack: toPublicDecorationPack(rendered),
+    assets: await listAssets(prisma, new Set(decorationAssetIds(rendered))), nextBoundaryAt: rendered.endsAt }
 }
 
 export async function readSitewideDecoration(at?: string): Promise<DecorationSnapshot> {

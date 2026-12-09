@@ -31,6 +31,10 @@ export const builtinDecorationAssets = {
   'christmas-v2-garland': '/decorations/christmas/ecfc-christmas-garland.svg',
   'christmas-v2-hero': '/decorations/christmas/ecfc-christmas-hero-evergreen.svg',
   'christmas-v2-accent': '/decorations/christmas/ecfc-christmas-bauble-accent.svg',
+  'christmas-v3-fir': '/decorations/christmas/ecfc-christmas-v3-nav-fir-tile.svg',
+  'christmas-v3-bells': '/decorations/christmas/ecfc-christmas-v3-nav-bell-duo.svg',
+  'christmas-v3-bottom': '/decorations/christmas/ecfc-christmas-v3-bottom-fir-tile.svg',
+  'christmas-v3-notch': '/decorations/christmas/ecfc-christmas-v3-bottom-notch-wire.svg',
 } as const
 
 export type DecorationAssetPlacement = {

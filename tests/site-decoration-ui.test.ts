@@ -4,7 +4,7 @@ import test from 'node:test'
 import { NextRequest } from 'next/server'
 import { middleware } from '../middleware'
 import {builtinDecorationAssets,parseDecorationPack} from '../lib/site-decoration'
-import {applyChristmasArtwork,christmasDecorationDraft} from '../lib/site-decoration-christmas'
+import {applyChristmasArtwork,christmasDecorationDraft,resolveOfficialChristmasRailArtwork} from '../lib/site-decoration-christmas'
 
 test('Christmas uses contrast-safe registered artwork, integrated navigation and one dialog accent; it starts as a draft',()=>{
   const pack=christmasDecorationDraft(new Date('2026-12-15T13:00:00Z'))
@@ -14,8 +14,8 @@ test('Christmas uses contrast-safe registered artwork, integrated navigation and
   assert.deepEqual(parseDecorationPack(pack),pack)
   assert.equal(pack.slots['desktop-logo']?.[0].assetId,'christmas-v2-cap')
   assert.equal(pack.slots['mobile-logo']?.[0].assetId,'christmas-v2-cap')
-  assert.deepEqual(pack.slots['desktop-topbar']?.map(row=>row.assetId),['christmas-v2-nav','christmas-v2-tail'])
-  assert.equal(pack.slots['mobile-topbar']?.[0].assetId,'christmas-v2-nav')
+  assert.deepEqual(pack.slots['desktop-topbar']?.map(row=>row.assetId),['christmas-v3-fir','christmas-v3-bells'])
+  assert.equal(pack.slots['mobile-topbar']?.[0].assetId,'christmas-v3-fir')
   assert.equal(pack.slots['dialog-corner'],undefined)
   assert.equal(pack.slots.ecenter?.length,1)
   const custom={...pack.slots.ecenter![0],assetId:'asset-0123456789abcdef0123456789abcdef'}
@@ -24,6 +24,12 @@ test('Christmas uses contrast-safe registered artwork, integrated navigation and
   assert.equal(updated.revision,4)
   assert.equal(updated.endsAt,pack.endsAt)
   assert.equal(updated.slots.ecenter?.[0].assetId,custom.assetId)
+  const mobileV2={...pack.slots['mobile-topbar']![0],assetId:'christmas-v2-nav',width:520,height:21,opacity:.92,animation:'TWINKLE' as const}
+  const legacy={...pack,slots:{...pack.slots,'mobile-topbar':[mobileV2]}}
+  assert.equal(resolveOfficialChristmasRailArtwork(legacy).slots['mobile-topbar']?.[0].assetId,'christmas-v3-fir')
+  assert.equal(legacy.slots['mobile-topbar'][0].assetId,'christmas-v2-nav','read resolution leaves original frozen fields intact')
+  assert.deepEqual(resolveOfficialChristmasRailArtwork({...legacy,slots:{...legacy.slots,'mobile-topbar':[{...mobileV2,y:8}]}}).slots['mobile-topbar'],[{...mobileV2,y:8}])
+  assert.deepEqual(resolveOfficialChristmasRailArtwork({...legacy,id:'unrelated'}).slots,legacy.slots)
   for(const asset of Object.values(builtinDecorationAssets)){
     assert.ok(existsSync('public'+asset))
     const graphic=readFileSync('public'+asset,'utf8')

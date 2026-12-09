@@ -111,6 +111,7 @@ test('real user settings, original input/modal, safe artwork, single Canvas and 
       if(evidence)await page.screenshot({path:join(evidence,engine.name()+'-settings.png')})
       await page.getByRole('button',{name:'后台主题'}).click()
       await page.getByRole('heading',{name:'主题装扮管理'}).waitFor()
+      await page.getByRole('button',{name:'高级设置'}).click()
       await page.getByRole('button',{name:'圣诞主题模板'}).click()
       const visual=page.locator('.sd-preview')
       const item=visual.locator('[data-decoration-slot="desktop-topbar"] .sd-placement').first()
@@ -145,6 +146,17 @@ import { DecorationAdmin } from './components/decorations/DecorationAdmin'
 const user={ id:'seasonal-demo', nickname:'示例账户',uid:1,avatarUrl:null,equippedBadges:[] }
 const growth={ level:1,levelName:'观察期',experience:0,levelRequiredExperience:100,remainingExperience:100,nextLevelRequiredExperience:100, nextLevelName:'好转期' }
 const features=[{featureKey:'daily-prescription',href:'/games/daily-prescription',label:'每日处方',icon:'calendar',showInCenter:true}]
+function DemoForum(){
+  const cards=[['写给冬天的歌','text'],['光线落在海边','photo'],['周末听什么唱片','record'],['一份冬日歌单','record'],['沿途看到的彩色街道','photo'],['一起分享最喜欢的一句','text']]
+  return <main className="qa-forum">
+    <div className="qa-forum-title"><h1>私家E院</h1><button>草稿箱</button><button aria-label="发帖">＋</button></div>
+    <label className="qa-forum-search"><input aria-label="广场搜索" placeholder="搜索帖子" /></label>
+    <div className="qa-forum-tabs"><span>全部</span><span>公告区</span><strong>推荐</strong><span>最新</span><span>热门</span></div>
+    <div className="qa-forum-grid">{cards.map(([title,style],i)=><article key={title}><div className={"qa-cover qa-cover-"+style} aria-hidden="true">
+      {style==="text"?<><small>私家E院 / ECFC</small><strong>{title}</strong></>:<i />}</div>
+      <div className="qa-forum-copy"><small>精选 · 日常</small><h2>{title}</h2><span>示例内容 {i+1}</span></div></article>)}</div>
+  </main>
+}
 function Screen(){
   const admin=usePathname()==='/admin/decoration'
   return <><DecorationSnow />{admin ? <DecorationAdmin initial={window.__admin}/> : window.__guest ?
@@ -152,7 +164,7 @@ function Screen(){
     <div className="app-shell">
       <Sidebar user={user} growth={growth} logoUrl={null} unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
       <div className="app-main-area"><Topbar user={user} logoUrl={null} canAccessAdmin={false}/>
-        <div className="app-page-content"><main className="sd-anchor" style={{minHeight:420,background:"var(--surface-subtle)",padding:24}}><DecorationSlot name="home"/><h1>私家E院</h1><p>全站节日装扮预览</p></main></div>
+        <div className="app-page-content"><DemoForum /><div style={{height:72,position:"relative"}}><DecorationSlot name="home" /></div></div>
       </div>
       <MobileNavigation unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
     </div>}</>
@@ -163,6 +175,7 @@ createRoot(document.getElementById("root")).render(<DecorationProvider initial={
 test('actual chrome and admin: activate once for a logged-out tab and a different open client, scope controls and artwork',{skip:process.env.HOLIDAY_QA!=='1',timeout:180_000},async()=>{
   const bundle=await buildFixtureBundle(shellSource,new Map([[resolve('tests/fixtures/next-navigation-stub.ts'),nav]]))
   const stylesheet=(await productionCss())+'\n'+await readFile('app/site-decoration.css','utf8')
+  const forumCSS='.qa-forum{width:min(1080px,100%);padding:14px;margin:auto}.qa-forum-title{display:flex;gap:8px;align-items:center}.qa-forum-title h1{margin:0 auto 0 0;font-weight:800;font-size:23px}.qa-forum-title button{padding:6px 9px;border:1px solid var(--border);background:var(--surface);border-radius:7px}.qa-forum-search{display:flex;margin:12px 0}.qa-forum-search input{width:100%;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:20px}.qa-forum-tabs{display:flex;gap:14px;padding:8px 0 13px;min-width:0;white-space:nowrap;overflow:hidden;color:var(--foreground-muted)}.qa-forum-tabs strong{color:var(--primary)}.qa-forum-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;gap:10px}.qa-forum-grid article{overflow:hidden;border:1px solid var(--border);background:var(--surface);border-radius:8px}.qa-cover{min-height:135px;aspect-ratio:4/3;position:relative;display:grid;place-content:center;text-align:center;overflow:hidden}.qa-cover-text{aspect-ratio:3/4;background:#282532;color:#fff2da;gap:16px;padding:12px}.qa-cover-text small{font-size:8px}.qa-cover-text strong{font-size:19px}.qa-cover-record{background:#eee3cf}.qa-cover-record i{border-radius:50%;width:90px;height:90px;background:radial-gradient(circle,#cb5a54 0 17%,#201b23 19% 100%);box-shadow:0 0 0 5px #524b50}.qa-cover-photo{background:linear-gradient(158deg,#d4bbb2 8%,#d0a37a 40%,#5f8f94 41%,#386777 80%)}.qa-cover-photo i{position:absolute;inset:auto 0 20%;height:20%;background:linear-gradient(160deg,transparent 0 25%,#749398 26% 54%,transparent 55% 100%)}.qa-forum-copy{padding:9px}.qa-forum-copy small{color:var(--primary);font-size:10px}.qa-forum-copy h2{font-size:14px;font-weight:750;margin:4px 0 9px}.qa-forum-copy span{font-size:10px;color:var(--foreground-muted)}@media(max-width:767px){.qa-forum-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}'
   const artDir=process.env.ECFC_QA_EVIDENCE
   const pack={...christmasDecorationDraft(new Date(Date.now()-60_000)),endsAt:new Date(Date.now()+3_600_000).toISOString(),status:'PUBLISHED' as const,revision:2}
   const active=toPublicDecorationPack(pack)
@@ -170,7 +183,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
   for(const [engine,width,scheme] of [[chromium,1440,'day'],[webkit,390,'midnight'],[chromium,320,'day']] as const){
     const browser=await engine.launch()
     try {
-      let live=false, revision=0, updates=0, imports=0, publicCalls=0, personalCalls=0, establishedBoundary:string|null=null, failPublic=false
+      let live=false, revision=0, updates=0, imports=0, saves=0, publicCalls=0, personalCalls=0, establishedBoundary:string|null=null, failPublic=false
       const errors:string[]=[]
       const fixtureState=()=>({pack:active,assets,settings:{packs:[pack],assets,runtime:{revision,defaultPackId:live?pack.id:null}}})
       const snapshot=()=>({preference:{mode:'AUTO',snow:true,lights:true,nav:true,density:'STANDARD'},activePack:live?active:null,availablePacks:[],assets:live?assets:[],nextBoundaryAt:establishedBoundary})
@@ -184,15 +197,16 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
             if(route.request().method()==='GET')return route.fulfill({json:fixtureState().settings})
             const body=route.request().postDataJSON()
             if(body.action==='APPLY_CHRISTMAS_ART'){imports++;return route.fulfill({json:{id:pack.id}})}
-            if(body.action!=='SET_DEFAULT'||body.revision!==revision)return route.fulfill({status:409,json:{}})
-            live=body.id===pack.id;updates++;revision++;return route.fulfill({json:{id:body.id}})
+            if(body.action==='SAVE'){saves++;return route.fulfill({json:{id:pack.id}})}
+            if(!['SET_DEFAULT','ENABLE_OFFICIAL_CHRISTMAS'].includes(body.action)||body.revision!==revision)return route.fulfill({status:409,json:{}})
+            live=body.action==='ENABLE_OFFICIAL_CHRISTMAS'||body.id===pack.id;updates++;revision++;return route.fulfill({json:{id:body.id}})
           }
           if(url.pathname.startsWith('/decorations/christmas/'))return route.fulfill({contentType:'image/svg+xml',body:await readFile('public'+url.pathname,'utf8')})
           if(!route.request().isNavigationRequest())return route.fulfill({status:404,body:''})
           const guest=url.searchParams.has('guest')
           const mode=url.searchParams.has('classic')?'CLASSIC':url.searchParams.has('legacy')?'PACK':'AUTO'
           const props='window.__guest='+guest+';window.__initial='+JSON.stringify(snapshot())+';window.__admin='+JSON.stringify(fixtureState().settings)+';window.__personal='+JSON.stringify({mode,packId:'another-personal-pack',selectedAt:pack.startsAt,snow:true,lights:true,nav:true,density:'STANDARD'})+';'
-          return route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="'+scheme+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+stylesheet+'</style></head><body><div id="root"></div><script>'+props+bundle.js+'</script></body></html>'})
+          return route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="'+scheme+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+stylesheet+forumCSS+'</style></head><body><div id="root"></div><script>'+props+bundle.js+'</script></body></html>'})
         })
         return c
       }
@@ -210,37 +224,55 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const admin=await open(browserA,'/admin/decoration')
       const guest=await open(browserA,'/community?guest')
       const normal=await open(clientB,'/forum?legacy')
-      const artwork='[data-decoration-asset="christmas-v2-hero"] img'
+      const artwork='[data-decoration-asset="christmas-v3-fir"]'
+      const guestArtwork='[data-decoration-asset="christmas-v2-hero"] img'
+      const railSlot=width<600?'mobile-topbar':'desktop-topbar'
+      const visibleRail=normal.locator('[data-decoration-slot="'+railSlot+'"] '+artwork)
       await normal.getByRole('heading',{name:'私家E院'}).waitFor()
       await guest.getByRole('heading',{name:'访客页面'}).waitFor()
       assert.equal(await normal.locator(artwork).count(),0)
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-before.png')})
-      await admin.getByRole('combobox',{name:'全站主题'}).selectOption(pack.id)
-      assert.equal(updates,0,'choosing in the form does not publish')
-      await admin.getByRole('button',{name:'应用到全站'}).click()
+      assert.equal(await admin.locator('input[type=file],input[type=number]').count(),0,'ready-made experience needs neither upload nor numeric config')
+      await admin.getByRole('button',{name:'预览圣诞装扮'}).click()
+      await admin.getByRole('button',{name:'手机预览'}).click()
+      assert.equal(await admin.locator('.sd-preview').getAttribute('data-preview-device'),'MOBILE')
+      assert.equal(updates,0,'preview does not publish')
+      await admin.getByRole('button',{name:'收起圣诞预览'}).click()
+      await admin.getByRole('button',{name:'发布并开启全站圣诞装扮'}).click()
       await admin.getByText('当前生效：'+pack.name).waitFor()
       assert.equal(updates,1)
-      await guest.locator(artwork).waitFor()
+      await guest.locator(guestArtwork).waitFor()
       assert.equal(await guest.locator('[data-decoration-snow="live"]').count(),1)
       await normal.bringToFront()
       await normal.evaluate(()=>window.dispatchEvent(new Event('focus')))
-      await normal.locator(artwork).waitFor()
+      await visibleRail.waitFor()
       assert.equal(await normal.locator('[data-decoration-snow="live"]').count(),1)
       const slot=width<600?'mobile-logo':'desktop-logo'
       const hat=normal.locator('[data-decoration-slot="'+slot+'"] [data-decoration-asset="christmas-v2-cap"] img')
       await hat.waitFor()
       assert.equal(await hat.evaluate((img:HTMLImageElement)=>img.naturalWidth>0 && getComputedStyle(img).pointerEvents==='none'),true)
-      const rail=normal.locator('[data-decoration-slot="'+(width<600?'mobile-topbar':'desktop-topbar')+'"] [data-decoration-asset="christmas-v2-nav"] img')
-      await rail.waitFor()
-      const hatBox=(await hat.boundingBox())!,railBox=(await rail.boundingBox())!
-      assert.ok(hatBox.width>=20 && railBox.width>=120 && railBox.height>=12 && railBox.y>=0)
+      const bells=normal.locator('[data-decoration-slot="'+railSlot+'"] [data-decoration-asset="christmas-v3-bells"] img')
+      await bells.waitFor()
+      const [hatBox,railBox,bellBox,topbarBox]=await Promise.all([hat.boundingBox(),visibleRail.boundingBox(),bells.boundingBox(),normal.locator('.app-topbar').boundingBox()])
+      assert.ok(hatBox&&railBox&&bellBox&&topbarBox)
+      assert.ok(hatBox.width>=20 && railBox.width>=topbarBox.width*.97 && railBox.height>=12 && railBox.y>=0,'the top rail paints across the available shell')
+      const paint=await visibleRail.evaluate(el=>({image:getComputedStyle(el).backgroundImage,repeat:getComputedStyle(el).backgroundRepeat}))
+      assert.match(paint.image,/ecfc-christmas-v3-nav-fir-tile/)
+      assert.equal(paint.repeat,'repeat-x')
       if(width>=600){
         const search=await normal.locator('.app-topbar-search').boundingBox()
-        const tail=await normal.locator('[data-decoration-slot="desktop-topbar"] [data-decoration-asset="christmas-v2-tail"] img').boundingBox()
+        assert.ok(search && bellBox.x+bellBox.width<search.x,'bells stay outside the search area while the rail wraps across the top edge')
+      } else {
         const actions=await normal.locator('.app-topbar-actions').boundingBox()
-        assert.ok(search && railBox.x+railBox.width<=search.x,'desktop primary festive art stays left of search')
-        assert.ok(search && tail && actions && tail.x>=search.x+search.width && tail.x+tail.width<=actions.x,
-          'desktop continuation fills the right gap without crossing search or controls')
+        const brand=await normal.locator('.app-topbar-brand').boundingBox()
+        assert.ok(actions && brand && bellBox.x>brand.x+brand.width && bellBox.x+bellBox.width<actions.x,'bells stay in the free space between brand and controls')
+        const nav=await normal.locator('[data-mobile-main-nav]').boundingBox()
+        const bottom=normal.locator('[data-decoration-asset="christmas-v3-bottom"]').first()
+        const bottomBox=await bottom.boundingBox()
+        assert.ok(nav && bottomBox && bottomBox.width>=nav.width*.97 && bottomBox.height>=14)
+        const bottomPaint=await bottom.evaluate(el=>({image:getComputedStyle(el).backgroundImage,mask:getComputedStyle(el).maskImage}))
+        assert.match(bottomPaint.image,/ecfc-christmas-v3-bottom-fir-tile/)
+        assert.match(bottomPaint.mask,/transparent|rgba/)
       }
       assert.equal(await normal.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
       assert.equal(personalCalls,0,'public refresh never requests a personal preference')
@@ -261,7 +293,14 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const protectedPage=await open(clientB,'/community?classic')
       await protectedPage.getByRole('heading',{name:'私家E院'}).waitFor()
       assert.equal(await protectedPage.locator(artwork).count(),0,'advance opt-out persists')
+      if(artDir)await admin.screenshot({path:join(artDir,'seasonal-'+width+'-simple-admin.png')})
+      await admin.getByRole('button',{name:'高级设置'}).click()
       await admin.getByRole('button',{name:'圣诞主题模板'}).click()
+      await admin.getByLabel('透明度',{exact:true}).last().fill('0.95')
+      assert.equal(await admin.getByLabel('透明度',{exact:true}).last().evaluate((el:HTMLInputElement)=>el.validity.stepMismatch),false)
+      await admin.getByRole('button',{name:'保存配置'}).click()
+      await admin.getByText('已保存配置').waitFor()
+      assert.equal(saves,1,'actual native validated form reached the save API')
       admin.once('dialog', dialog=>dialog.accept())
       await admin.getByRole('button',{name:'应用新版圣诞素材'}).click()
       await admin.getByText('新版圣诞素材已应用').waitFor()
@@ -274,12 +313,13 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await normal.evaluate(()=>window.dispatchEvent(new Event('focus')))
         await normal.waitForTimeout(450)
         failPublic=true
-        await normal.locator(artwork).waitFor({state:'detached'})
+        await visibleRail.waitFor({state:'detached'})
         failPublic=false
       }
+      await admin.getByRole('button',{name:'收起高级设置'}).click()
       await admin.getByRole('button',{name:'关闭全站装扮'}).click()
       await admin.getByText('当前：经典外观').waitFor()
-      await guest.locator(artwork).waitFor({state:'detached'})
+      await guest.locator(guestArtwork).waitFor({state:'detached'})
       assert.equal(updates,2)
       assert.ok(publicCalls>=2 && publicCalls<20,'bounded one-shot admin/visibility reconciliation')
       assert.deepEqual(errors,[])
