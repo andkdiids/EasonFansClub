@@ -292,6 +292,7 @@ function FriendDockForViewer({
   const cursorRef = useRef('')
   const beforeCursorRef = useRef('')
   const nearBottomRef = useRef(true)
+  const initialChatBottomRef = useRef<{ session: number; conversationId: string } | null>(null)
   const backdropCloseTimerRef = useRef(0)
   const sendingMessageIdsRef = useRef(new Set<string>())
   const chatSessionRef = useRef(0)
@@ -1700,6 +1701,7 @@ function FriendDockForViewer({
   async function openChat(friend: FriendDockUser, existingConversationId?: string) {
     resetQuoteState()
     const chatSession = ++chatSessionRef.current
+    initialChatBottomRef.current = null
     if (activeTab === 'contacts') saveFriendListReturnState(friend.id)
     else chatListScrollTopRef.current = chatListRef.current?.scrollTop || chatListScrollTopRef.current
     setError('')
@@ -1737,14 +1739,14 @@ function FriendDockForViewer({
     }
     const initial = Array.isArray(messagesData.messages) ? messagesData.messages as Message[] : []
     setChatRelation(messagesData.relation && typeof messagesData.relation === 'object' ? messagesData.relation as ChatRelation : null)
+    if (initial.length) initialChatBottomRef.current = { session: chatSession, conversationId: nextConversationId }
     setMessages(initial.map((message) => scrubRevokedQuote({ ...message, status: message.readAt ? 'READ' : 'SENT' })))
     applyRecall(initial.filter(message => message.recalled).map(message => message.id))
     cursorRef.current = messagesData.cursor || ''
     beforeCursorRef.current = messagesData.beforeCursor || ''
     setHasOlderMessages(Boolean(messagesData.hasOlder))
     const lastVisibleMessage = initial[initial.length - 1]
-    if (lastVisibleMessage) await markConversationRead(nextConversationId, lastVisibleMessage.id)
-    window.requestAnimationFrame(() => scrollToBottom('auto'))
+    if (lastVisibleMessage) void markConversationRead(nextConversationId, lastVisibleMessage.id)
   }
 
   // Keep the event listener stable while still invoking the latest chat
@@ -2022,6 +2024,22 @@ function FriendDockForViewer({
       if (success) setContent((current) => current.trim() === trimmed ? '' : current)
     })
   }
+
+  // Pin new chat history before paint; read ACK may take arbitrarily long.
+  useLayoutEffect(() => {
+    const pending = initialChatBottomRef.current
+    if (!pending) return
+    if (pending.session !== chatSessionRef.current || pending.conversationId !== conversationId) {
+      initialChatBottomRef.current = null
+      return
+    }
+    const list = messageListRef.current
+    if (!list || !messages.length) return
+    initialChatBottomRef.current = null
+    list.scrollTop = list.scrollHeight
+    nearBottomRef.current = true
+    setNewMessageNotice(false)
+  }, [conversationId, messages])
 
   useLayoutEffect(() => {
     const anchor = olderHistoryAnchorRef.current

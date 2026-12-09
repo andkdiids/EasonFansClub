@@ -101,6 +101,9 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       page.on('pageerror',(error)=>errors.push(error.message))
       const counters={ growth:0, refresh:0, contacts:0, searches:0, conversations:0, messages:0 }
       let freeze=false, incoming=false,failColdGrowth=false,startDelay=90,chatOlder=0,groupOlder=0
+      let requestedOpenRead = false
+      let releaseOpenRead: () => void = () => undefined
+      const heldOpenRead = new Promise<void>(resolve => { releaseOpenRead = resolve })
       await page.goto('http://post-qa.test/')
       await page.evaluate(theme=>document.documentElement.setAttribute('data-theme',theme),theme)
       await page.exposeFunction('__api',async(url:string,method:string,owner:string)=>{
@@ -126,6 +129,11 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
             content:(older?'早期聊天 ':'当前聊天 ')+i,createdAt:new Date(Date.parse(date)+(older?i-50:i)*120000).toISOString(),
           })),relation:{relation:'MUTUAL',isBlocked:false,canSendNormalMessage:true},beforeCursor:older?'older':'fixture-before',cursor:'fixture-end',hasOlder:!older}}
 
+        }
+        if(path==='/api/direct-conversations/user-a-13/read'&&method==='POST'&&!requestedOpenRead){
+          requestedOpenRead = true
+          await heldOpenRead
+          return {data:{unreadCount:0}}
         }
         if(path==='/api/friends/list'){
           if(next.searchParams.has('q')){counters.searches++;await delay(130);return {data:{results:[result(owner,5),result(owner,12)]}}}
@@ -172,9 +180,18 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       const composer=page.getByRole('textbox',{name:'私信内容'})
       await composer.waitFor()
       const chatLog=page.getByRole('region',{name:'私信聊天记录'})
-      await chatLog.getByText('当前聊天 27',{exact:true}).waitFor()
-      const bottomGap=await chatLog.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)
-      assert.ok(bottomGap<5,'chat opens at the last message')
+      try {
+        const latest = chatLog.locator('[data-direct-message-id="visible-27"]')
+        await latest.getByText('当前聊天 27',{exact:true}).waitFor()
+        await latest.evaluate(async () => {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        })
+        assert.equal(requestedOpenRead,true,'open chat must send the read ACK while at the bottom')
+        const bottomGap=await chatLog.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)
+        assert.ok(bottomGap<5,'chat opens at the last message while the read ACK remains pending')
+      } finally {
+        releaseOpenRead()
+      }
       await checkNativeScrolling(page,chatLog,touch)
       const historyButton=chatLog.getByRole('button',{name:'加载更早消息'})
       await historyButton.scrollIntoViewIfNeeded()
