@@ -30,7 +30,7 @@ test('帖子回复列表一级评论与楼中楼均不渲染 Lv. 等级', () => 
 test('回复作者仍可点击跳转个人主页并保留头像', () => {
   // 楼中楼：头像 Link + 昵称 Link；一级评论：头像与昵称共用一个 Link。
   assert.ok(nicknameLinkCount >= 3)
-  const avatarCount = (replySection.match(/<SafeAvatar src=\{avatar\} name=\{name\} uid=\{reply\.author\.uid\} \/>/g) || []).length
+  const avatarCount = (replySection.match(/<SafeAvatar src=\{avatar\} name=\{name\} uid=\{reply\.author\.uid\}(?:\s+[^>]*?)?\s*\/>/g) || []).length
   assert.equal(avatarCount, 2)
 })
 

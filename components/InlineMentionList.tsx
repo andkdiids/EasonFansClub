@@ -131,7 +131,7 @@ export function InlineMentionList({ input, getAnchor, candidates, loading, error
         onPick(candidate)
       }}
       className="flex min-h-11 w-full items-center gap-2.5 px-3 py-1.5 text-left hover:bg-[var(--navigation-active)] aria-selected:bg-[var(--navigation-active)]">
-      <span className="grid size-7 shrink-0 place-items-center"><SafeAvatar src={candidate.avatarUrl} uid={candidate.uid} name={candidate.displayName} /></span>
+      <span className="grid size-7 shrink-0 place-items-center"><SafeAvatar src={candidate.avatarUrl} uid={candidate.uid} name={candidate.displayName} className="h-full w-full rounded-full" frameOutset={3} /></span>
       <span className="min-w-0 break-all text-sm font-semibold leading-snug">{candidate.displayName}</span>
     </button>)}
   </div>

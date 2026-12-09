@@ -824,8 +824,8 @@ export function PostRepliesSection({
     return (
       <div key={reply.id} id={`reply-${reply.id}`} className="min-w-0 scroll-mt-20 py-2">
         <div className="flex min-w-0 items-start gap-2">
-          <Link href={`/user/${formatUid(reply.author.uid)}`} className="grid h-6 w-6 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-[10px] font-black text-white">
-            <SafeAvatar src={avatar} name={name} uid={reply.author.uid} />
+          <Link href={`/user/${formatUid(reply.author.uid)}`} className="avatar-frame-fit-slot grid h-6 w-6 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-[10px] font-black text-white">
+            <SafeAvatar src={avatar} name={name} uid={reply.author.uid} frameOutset={4} />
           </Link>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -913,8 +913,8 @@ export function PostRepliesSection({
         <div className="post-reply-card min-w-0 rounded-xl border p-5 shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3 text-sm font-bold text-slate-500">
             <Link href={`/user/${formatUid(reply.author.uid)}`} className="flex min-w-0 items-center gap-2 text-brand-950">
-              <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
-                <SafeAvatar src={avatar} name={name} uid={reply.author.uid} />
+              <span className="avatar-frame-fit-slot grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
+                <SafeAvatar src={avatar} name={name} uid={reply.author.uid} frameOutset={4} />
               </span>
               <span><UserDisplayName name={name} uid={reply.author.uid} badges={reply.author.equippedBadges} badge={reply.author.equippedBadge} compact maxDisplay={1} /></span>
             </Link>
