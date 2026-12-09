@@ -1,8 +1,61 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import { assertLoopbackFollowQa } from '../lib/follow-perf-qa'
+
+function explainFixture(query: { sql: string; values: unknown[] }, qa: string) {
+  // Explain is not permitted in SQL PREPARE on MySQL 8. Use only encoded
+  // synthetic fixture literals here; application queries stay parameterized.
+  const url = new URL(assertLoopbackFollowQa(qa, process.env.NODE_ENV))
+  assert.match(query.sql, /^\s*SELECT\s/i)
+  assert.ok(!query.sql.includes(';'))
+  let binding = 0
+  const sql = query.sql.replace(/\?/g, () => {
+    const value = query.values[binding++]
+    if (value instanceof Date) {
+      assert.ok(Number.isFinite(value.getTime()))
+      const utc = value.toISOString().slice(0, 23).replace('T', ' ')
+      return "CAST('" + utc + "' AS DATETIME(3))"
+    }
+    assert.equal(typeof value, 'string')
+    const bytes = Buffer.from(value as string, 'utf8').toString('hex')
+    return "CONVERT(X'" + bytes + "' USING utf8mb4)"
+  })
+  assert.equal(binding, query.values.length)
+  const out = spawnSync('mysql', [
+    '--no-defaults', '--protocol=TCP', '--host=127.0.0.1', '--port=' + url.port,
+    '--user=' + url.username, '--database=ecfc_follow_perf_qa', '--default-character-set=utf8mb4',
+    '--batch', '--raw', '--skip-column-names', '--binary-mode', '--connect-timeout=3',
+  ], {
+    encoding: 'utf8', input: 'EXPLAIN FORMAT=JSON ' + sql + ';\n', timeout: 7500, maxBuffer: 256 * 1024,
+    env: { ...process.env, MYSQL_PWD: url.password },
+  })
+  // The SQL plan can contain literal values. Never print stdout or stderr.
+  assert.ok(!out.error && out.status === 0, 'Isolated MySQL CLI could not obtain an execution plan')
+  return JSON.parse(out.stdout) as unknown
+}
+
+function indexedOperations(plan: unknown) {
+  const operations: Array<{ table: string; access: string; key: string | null; possibleKeyCount: number }> = []
+  const visit = (value: unknown) => {
+    if (!value || typeof value !== 'object') return
+    const node = value as Record<string, unknown>
+    if (typeof node.table_name === 'string' && typeof node.access_type === 'string') {
+      operations.push({
+        table: node.table_name,
+        access: node.access_type,
+        key: typeof node.key === 'string' ? node.key : null,
+        possibleKeyCount: Array.isArray(node.possible_keys) ? node.possible_keys.length : 0,
+      })
+    }
+    for (const nested of Object.values(node)) visit(nested)
+  }
+  visit(plan)
+  return operations
+}
+
 
 const enabled = process.env.FOLLOW_PERF_QA === '1'
 
@@ -82,7 +135,6 @@ test('compare one-way hot recipient vs dispersed recipients on disposable MySQL 
     }
 
     if (compare) {
-      const { Prisma } = await import('@prisma/client')
       const { evaluateFollowPairRead, pairEligibilityQuery, followNoticeQuery, followNoticeTitles } = await import('../lib/follow-pair-reads')
       const [a, b] = [prefix + '-policy-a', prefix + '-policy-b']
       createdIds.push(a, b)
@@ -119,19 +171,7 @@ test('compare one-way hot recipient vs dispersed recipients on disposable MySQL 
         ['relation_guard', pairEligibilityQuery(a, b)],
         ['notice_guard', followNoticeQuery(a, b, since, followNoticeTitles)],
       ] as const) {
-        // MySQL exposes a stable tabular schema here; its JSON EXPLAIN column
-        // name/decoding is not consistent across Prisma engine versions.
-        const rows = await prisma.$queryRaw<Array<{
-          table: string | null; type: string | null; key: string | null; possible_keys: string | null
-        }>>(Prisma.sql`EXPLAIN ${query}`)
-        const operations = rows
-          .filter(row => typeof row.table === 'string' && typeof row.type === 'string')
-          .map(row => ({
-            table: row.table,
-            access: row.type,
-            key: row.key,
-            possibleKeyCount: typeof row.possible_keys === 'string' ? row.possible_keys.split(',').length : 0,
-          }))
+        const operations = indexedOperations(explainFixture(query, qa))
         assert.ok(operations.length > 0, 'Explain contains actual indexed-table access rows')
         for (const operation of operations) {
           assert.ok(operation.key || operation.possibleKeyCount > 0, 'Critical predicate has an indexed access path in isolated MySQL')
