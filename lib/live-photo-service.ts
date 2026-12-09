@@ -242,7 +242,7 @@ async function draftReferencesAsset(assetId: string, ownerId: string) {
 export async function deleteLivePhotoAsset(assetId: string, userId: string, isAdmin = false) {
   const asset = await getOwnedAsset(assetId, userId, isAdmin)
   const references = await prisma.postMedia.count({
-    where: { OR: [{ livePhotoId: assetId }, { url: { contains: `/api/media/live-photo/${assetId}/` } }], Post: { isDeleted: false } },
+    where: { url: { contains: `/api/media/live-photo/${assetId}/` }, Post: { isDeleted: false } },
   })
   if (references || await draftReferencesAsset(assetId, asset.ownerId)) {
     throw new LivePhotoServiceError('STILL_REFERENCED', '媒体已被帖子或草稿引用，不能删除', 409)

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
-import { cleanupAssetsForDeletedPost } from '@/lib/live-photo-service'
 import { deletePost } from '@/lib/post-deletion'
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
@@ -80,11 +79,7 @@ export async function POST(request: Request) {
     }
   }
 
-  for (const postId of deletedIds) {
-    try { await cleanupAssetsForDeletedPost(postId) } catch {
-      console.error('[users.me.posts.bulk-delete.live-photo-cleanup]', { postId })
-    }
-  }
+  // Soft deletion revokes the post, not the media. Another post or draft can still use it.
 
   if (deletedIds.length > 0) try {
     revalidatePath('/')
