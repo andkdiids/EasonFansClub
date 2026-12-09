@@ -106,6 +106,14 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       const search=page.getByRole('textbox',{name:'搜索好友或其他用户'})
       await page.locator('[data-friend-id="user-a-friend-32"]').waitFor()
       const contactsCold=counters.contacts
+      const queriesBeforeShortInput=counters.searches
+      await search.fill('测')
+      await page.getByText('请输入至少 2 个字符',{exact:true}).waitFor()
+      // The hint can render before debounce. Wait beyond the configured 600ms
+      // so this catches a short-term request, not just its async scheduling.
+      await delay(720)
+      assert.equal(counters.searches,queriesBeforeShortInput)
+      assert.equal(counters.contacts,contactsCold)
       await search.fill('测试')
       await page.locator('[data-friend-id="user-a-friend-5"]').waitFor()
       assert.equal(counters.searches,1)
