@@ -49,12 +49,12 @@ test('additive theme migration preserves existing preferences and authenticates 
     const response = await api.GET()
     assert.equal(response.status, 200)
     assert.match(response.headers.get('cache-control') ?? '', /private.*no-store/)
-    assert.deepEqual(await response.json(), { theme: expected })
+    assert.equal((await response.json()).theme, expected)
   }
   async function save(value: unknown, expected: string | null) {
     const response = await api.PATCH(request({ theme: value, userId: b }))
     assert.equal(response.status, 200)
-    assert.deepEqual(await response.json(), { theme: expected })
+    assert.equal((await response.json()).theme, expected)
   }
   try {
     for (const id of [a, b]) await prisma.user.create({ data: {
@@ -81,6 +81,11 @@ test('additive theme migration preserves existing preferences and authenticates 
     assert.equal((await api.GET()).status, 401)
     sessionCookie = await login(a)
     await get('#ab12ef')
+    assert.equal((await api.PATCH(request({ theme: 'forest', viewerId: b }))).status, 409)
+    await get('#ab12ef')
+    assert.equal((await api.PATCH(request({ theme: 'forest', viewerId: a }))).status, 200)
+    sessionCookie = await login(a)
+    await get('forest')
     const row = await prisma.userDisplayPreference.findUniqueOrThrow({ where: { userId: a } })
     assert.equal(row.id, oldRowId)
     assert.equal(row.dailyPrescriptionTheme, 'CLINIC_MINIMAL')

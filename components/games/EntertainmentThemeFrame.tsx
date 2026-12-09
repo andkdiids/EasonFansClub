@@ -1,13 +1,121 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { entertainmentPalette, parseEntertainmentTheme, type EntertainmentTheme } from '@/lib/entertainment-theme'
 
 type SaveStage = 'idle' | 'saving' | 'error'
 type ThemeControls = { theme: EntertainmentTheme; status: SaveStage; apply: (value: EntertainmentTheme, immediate?: boolean) => void; flush: () => void }
+type Preference = {
+  viewerId: string; desired: EntertainmentTheme; saved: EntertainmentTheme; listed: EntertainmentTheme
+  status: SaveStage; revision: number; readSequence: number; sending: boolean
+  timer?: ReturnType<typeof setTimeout>; listeners: Set<() => void>
+}
 const ThemeContext = createContext<ThemeControls | null>(null)
 const preferenceEndpoint = '/api/profile/entertainment-theme'
+let retained: Preference | undefined
+const footerOwner = new WeakMap<HTMLElement, HTMLElement>()
+
+function currentPreference(viewerId: string | null, initial: EntertainmentTheme) {
+  if (retained && retained.viewerId !== viewerId) {
+    clearTimeout(retained.timer)
+    retained = undefined
+  }
+  if (viewerId && !retained) retained = {
+    viewerId, desired: initial, saved: initial, listed: initial, status: 'idle',
+    revision: 0, readSequence: 0, sending: false, listeners: new Set(),
+  }
+  return retained
+}
+
+function publish(entry: Preference) {
+  if (retained === entry) for (const listener of entry.listeners) listener()
+}
+
+function flushPreference(entry: Preference) {
+  if (retained !== entry) return
+  clearTimeout(entry.timer)
+  entry.timer = undefined
+  entry.listed = entry.desired
+  if (entry.sending) {
+    publish(entry)
+    return
+  }
+  if (entry.desired === entry.saved) {
+    entry.listed = entry.saved
+    entry.status = 'idle'
+    publish(entry)
+    return
+  }
+  entry.sending = true
+  entry.status = 'saving'
+  const choice = entry.desired
+  publish(entry)
+  void fetch(preferenceEndpoint, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+    body: JSON.stringify({ theme: choice, viewerId: entry.viewerId }),
+  }).then(async (response) => {
+    if (!response.ok) throw new Error('save error')
+    const payload = await response.json()
+    if (payload.viewerId !== entry.viewerId) throw new Error('viewer changed')
+    const saved = parseEntertainmentTheme(payload.theme)
+    if (saved === undefined) throw new Error('invalid saved theme')
+    if (retained !== entry) return
+    entry.saved = saved
+    ++entry.revision
+    if (entry.desired === choice) {
+      entry.desired = entry.listed = saved
+      entry.status = 'idle'
+    }
+    // Other tabs treat this account-scoped value only as a signal to read the server.
+    try { localStorage.setItem('ecfc:entertainment-theme:' + entry.viewerId, JSON.stringify(saved)) } catch {}
+  }).catch(() => {
+    if (retained === entry && entry.desired === choice) entry.status = 'error'
+  }).finally(() => {
+    entry.sending = false
+    if (retained !== entry) return
+    if (entry.desired === entry.saved && entry.status !== 'error') {
+      entry.listed = entry.saved
+      entry.status = 'idle'
+    }
+    publish(entry)
+    if (entry.desired !== choice && !entry.timer) flushPreference(entry)
+  })
+}
+
+function refreshPreference(entry: Preference) {
+  if (retained !== entry || entry.sending || entry.desired !== entry.saved) return
+  const revision = entry.revision
+  const sequence = ++entry.readSequence
+  void fetch(preferenceEndpoint, { cache: 'no-store' })
+    .then(response => response.ok ? response.json() : null)
+    .then(result => {
+      if (!result || result.viewerId !== entry.viewerId || retained !== entry || entry.sending || entry.revision !== revision || entry.readSequence !== sequence) return
+      const theme = parseEntertainmentTheme(result.theme)
+      if (theme === undefined || theme === entry.saved) return
+      entry.desired = entry.saved = entry.listed = theme
+      entry.status = 'idle'
+      publish(entry)
+    }).catch(() => {})
+}
+
+function paletteCss(theme: EntertainmentTheme): Record<string, string> {
+  if (theme === null) return {}
+  return Object.fromEntries(Object.entries(entertainmentPalette(theme))
+    .map(([key, value]) => ['--es-' + key.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()), value]))
+}
+
+const paletteNames = Object.keys(paletteCss('forest'))
+
+function paint(node: HTMLElement, theme: EntertainmentTheme, css: Record<string, string>, footer = false) {
+  const marker = footer ? 'data-entertainment-footer' : 'data-entertainment-theme'
+  if (theme === null) node.removeAttribute(marker)
+  else node.setAttribute(marker, theme)
+  for (const name of footer ? ['--es-page', '--es-muted', '--es-border'] : paletteNames) {
+    if (theme === null) node.style.removeProperty(name)
+    else node.style.setProperty(name, css[name])
+  }
+}
 
 export function useEntertainmentTheme() {
   return useContext(ThemeContext)
@@ -18,107 +126,92 @@ export function EntertainmentThemeFrame({ children, viewerId, initialTheme, rout
 }>) {
   const pathname = usePathname()
   const excluded = route === 'games' && /^\/games\/daily-prescription(?:\/|$)/.test(pathname)
-  const [appearance, setAppearance] = useState({ viewerId, theme: initialTheme, status: 'idle' as SaveStage })
-  const state = useRef({ viewerId, theme: initialTheme, saved: initialTheme, sending: false, revision: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined })
-  const cacheKey = viewerId ? `ecfc:entertainment-theme:${viewerId}` : null
-  const currentTheme = appearance.viewerId === viewerId ? appearance.theme : initialTheme
+  const node = useRef<HTMLDivElement>(null)
+  const preference = useRef<Preference | undefined>(undefined)
+  const firstPaint = useRef({ viewerId, initialTheme })
+  if (firstPaint.current.viewerId !== viewerId) firstPaint.current = { viewerId, initialTheme }
+  const seed = firstPaint.current.initialTheme
+  const [appearance, setAppearance] = useState({ viewerId, theme: seed, status: 'idle' as SaveStage })
 
-  const flush = useCallback(function flushPreference() {
-    if (!viewerId || excluded) return
-    const request = state.current
-    if (request.viewerId !== viewerId) return
-    clearTimeout(request.timer)
-    request.timer = undefined
-    if (request.sending || request.theme === request.saved) return
-    request.sending = true
-    const choice = request.theme
-    setAppearance({ viewerId, theme: choice, status: 'saving' })
-    void fetch(preferenceEndpoint, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ theme: choice }), keepalive: true,
-    }).then(async (response) => {
-      if (!response.ok) throw new Error('save error')
-      const payload = await response.json()
-      const saved = parseEntertainmentTheme(payload.theme)
-      if (saved === undefined) throw new Error('invalid saved theme')
-      if (state.current !== request) return
-      request.saved = saved
-      if (cacheKey) {
-        try { localStorage.setItem(cacheKey, JSON.stringify(saved)) } catch {}
-      }
-      if (request.theme === choice) setAppearance({ viewerId, theme: saved, status: 'idle' })
-    }).catch(() => {
-      if (state.current === request && request.theme === choice) setAppearance({ viewerId, theme: choice, status: 'error' })
-    }).finally(() => {
-      request.sending = false
-      if (state.current === request && request.theme !== choice && !request.timer) flushPreference()
-    })
-  }, [cacheKey, excluded, viewerId])
+  const flush = useCallback(() => {
+    if (preference.current?.viewerId === viewerId && !excluded) flushPreference(preference.current)
+  }, [excluded, viewerId])
 
   const apply = useCallback((theme: EntertainmentTheme, immediate = true) => {
-    const request = state.current
-    if (!viewerId || excluded || request.viewerId !== viewerId) return
-    request.revision++
-    request.theme = theme
-    setAppearance({ viewerId, theme, status: request.sending || theme !== request.saved ? 'saving' : 'idle' })
-    clearTimeout(request.timer)
-    request.timer = undefined
-    if (immediate) flush()
-    else request.timer = setTimeout(flush, 360)
-  }, [excluded, flush, viewerId])
+    const entry = preference.current
+    if (!entry || entry !== retained || entry.viewerId !== viewerId || excluded) return
+    ++entry.revision
+    entry.desired = theme
+    if (immediate) entry.listed = theme
+    entry.status = entry.sending || theme !== entry.saved ? 'saving' : 'idle'
+    clearTimeout(entry.timer)
+    entry.timer = undefined
+    publish(entry)
+    if (immediate) flushPreference(entry)
+    else entry.timer = setTimeout(() => flushPreference(entry), 360)
+  }, [excluded, viewerId])
 
-  useEffect(() => {
-    const existing = state.current
-    if (existing.viewerId === viewerId) return
-    clearTimeout(existing.timer)
-    state.current = { viewerId, theme: initialTheme, saved: initialTheme, sending: false, revision: 0, timer: undefined }
-    setAppearance({ viewerId, theme: initialTheme, status: 'idle' })
-  }, [initialTheme, viewerId])
-
-  useEffect(() => {
-    if (!cacheKey || !viewerId || excluded) return
-    let stopped = false
-    const accept = (value: unknown, request = state.current) => {
-      const theme = parseEntertainmentTheme(value)
-      if (theme === undefined || stopped || state.current !== request || request.viewerId !== viewerId || request.sending || request.theme !== request.saved) return
-      request.theme = request.saved = theme
-      setAppearance({ viewerId, theme, status: 'idle' })
+  useLayoutEffect(() => {
+    const entry = currentPreference(viewerId, seed)
+    preference.current = entry
+    const element = node.current
+    if (!entry || !element || excluded) return
+    const footer = element.closest('.app-page-content')?.parentElement?.querySelector<HTMLElement>(':scope > .site-footer-info')
+    if (footer) footerOwner.set(footer, element)
+    let drawn: EntertainmentTheme | undefined
+    let raf = 0
+    const redraw = () => {
+      raf = 0
+      if (drawn === entry.desired) return
+      drawn = entry.desired
+      const css = paletteCss(drawn)
+      paint(element, drawn, css)
+      if (footer && footerOwner.get(footer) === element) paint(footer, drawn, css, true)
     }
-    const refresh = () => {
-      const request = state.current
-      const revision = request.revision
-      void fetch(preferenceEndpoint, { cache: 'no-store' })
-        .then((response) => response.ok ? response.json() : null)
-        .then((result) => { if (result && revision === request.revision) accept(result.theme, request) })
-        .catch(() => {})
+    let shown: EntertainmentTheme | undefined
+    let shownStatus: SaveStage | undefined
+    const sync = () => {
+      if (drawn !== entry.desired && !raf) raf = requestAnimationFrame(redraw)
+      if (shown !== entry.listed || shownStatus !== entry.status) {
+        shown = entry.listed
+        shownStatus = entry.status
+        setAppearance({ viewerId, theme: shown, status: shownStatus })
+      }
     }
+    redraw()
+    sync()
+    entry.listeners.add(sync)
+    // Render the document's last same-viewer choice before the revalidation response, even with stale RSC props.
+    refreshPreference(entry)
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== cacheKey || event.newValue === null) return
-      try { accept(JSON.parse(event.newValue)) } catch {}
+      if (event.key === 'ecfc:entertainment-theme:' + viewerId) refreshPreference(entry)
     }
-    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshPreference(entry) }
+    const onPageHide = () => flushPreference(entry)
     window.addEventListener('storage', onStorage)
-    window.addEventListener('pagehide', flush)
+    window.addEventListener('pagehide', onPageHide)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
-      stopped = true
+      entry.listeners.delete(sync)
+      cancelAnimationFrame(raf)
       window.removeEventListener('storage', onStorage)
-      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('pagehide', onPageHide)
       document.removeEventListener('visibilitychange', onVisible)
+      if (footer && footerOwner.get(footer) === element) {
+        footerOwner.delete(footer)
+        paint(footer, null, {}, true)
+      }
+      flushPreference(entry)
     }
-  }, [cacheKey, excluded, flush, viewerId])
+  }, [excluded, seed, viewerId])
 
-  const controls = useMemo(() => ({ theme: currentTheme, apply, flush, status: appearance.viewerId === viewerId ? appearance.status : 'idle' as const }), [appearance.status, appearance.viewerId, apply, currentTheme, flush, viewerId])
-  const css = useMemo(() => {
-    if (currentTheme === null) return undefined
-    const palette = entertainmentPalette(currentTheme)
-    return Object.fromEntries(Object.entries(palette).map(([key, value]) => [`--es-${key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`, value])) as CSSProperties
-  }, [currentTheme])
+  const controls = useMemo(() => ({ theme: appearance.viewerId === viewerId ? appearance.theme : seed, apply, flush, status: appearance.viewerId === viewerId ? appearance.status : 'idle' as const }), [appearance, apply, flush, seed, viewerId])
+  const css = useMemo(() => paletteCss(seed) as CSSProperties, [seed])
 
   if (excluded) return <div className="daily-prescription-route-root">{children}</div>
   return <ThemeContext.Provider value={viewerId ? controls : null}>
-    <div className={route === 'games' ? 'games-route-root games-center-background games-full-width' : undefined}
-      data-entertainment-theme={currentTheme ?? undefined} style={css}>
+    <div ref={node} className={route === 'games' ? 'games-route-root games-center-background games-full-width' : undefined}
+      data-entertainment-theme={seed ?? undefined} style={css}>
       {children}
     </div>
   </ThemeContext.Provider>

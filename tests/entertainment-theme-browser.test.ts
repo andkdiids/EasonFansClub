@@ -90,7 +90,7 @@ test('entertainment settings in Chromium and mobile-size WebKit: all presets, re
           await delay(90)
           database.set(viewer, theme)
         }
-        return route.fulfill({ json: { theme: database.get(viewer) ?? null } })
+        return route.fulfill({ json: { viewerId: viewer, theme: database.get(viewer) ?? null } })
       }
       if (url.pathname.startsWith('/api/entertainment/want-listen/sessions/')) {
         sessionCalls++
@@ -146,7 +146,7 @@ test('entertainment settings in Chromium and mobile-size WebKit: all presets, re
         await choice.click()
         assert.equal(await choice.getAttribute('aria-pressed'),'true')
         if (preset.id !== 'classic') {
-          assert.equal(await root.getAttribute('data-entertainment-theme'),preset.id)
+          await page.waitForFunction((value) => document.querySelector('[data-entertainment-theme]')?.getAttribute('data-entertainment-theme') === value, preset.id)
           await page.waitForFunction(() => !document.querySelector('.ent-theme-panel-footer')?.textContent?.includes('正在同步'))
           assert.equal(themeWrites,before+1)
           assert.equal(database.get(viewer),preset.id)
@@ -157,11 +157,11 @@ test('entertainment settings in Chromium and mobile-size WebKit: all presets, re
       await dialog.getByRole('button',{name:'自定义颜色'}).click()
       const hex = dialog.getByRole('textbox',{name:'HEX'})
       await hex.fill('#000000')
-      assert.equal(await root.getAttribute('data-entertainment-theme'),'#000000')
+      await page.waitForFunction(() => document.querySelector('[data-entertainment-theme]')?.getAttribute('data-entertainment-theme') === '#000000')
       const examples = ['#ffffff','#ff00ee','#090507','#c9e5aa']
       for (const value of examples) {
         await hex.fill(value)
-        assert.equal(await root.getAttribute('data-entertainment-theme'),value)
+        await page.waitForFunction((theme) => document.querySelector('[data-entertainment-theme]')?.getAttribute('data-entertainment-theme') === theme, value)
       }
       await page.waitForFunction(() => !document.querySelector('.ent-theme-panel-footer')?.textContent?.includes('正在同步'))
       const fastWrites = themeWrites
@@ -291,5 +291,118 @@ test('entertainment settings in Chromium and mobile-size WebKit: all presets, re
     } finally {
       await browser.close()
     }
+  }
+})
+
+test('stale SPA route seed, delayed saves and native color input keep the latest theme and only the scoped footer', {
+  skip: process.env.ENTERTAINMENT_THEME_QA !== '1', timeout: 120_000,
+}, async () => {
+  const bundle = await buildFixtureBundle(`
+    import { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { EntertainmentThemeFrame } from './components/games/EntertainmentThemeFrame'
+    import { EntertainmentThemeSettings } from './components/games/EntertainmentThemeSettings'
+    function App() {
+      const [surface, setSurface] = useState('games')
+      const [viewer, setViewer] = useState('a')
+      function navigate(path) {
+        history.pushState({}, '', path === 'games' ? '/games' : path === 'legacy' ? '/entertainment/guess-song/leaderboard' : path === 'paper' ? '/games/daily-prescription' : '/forum')
+        setSurface(path)
+      }
+      return <div className="app-shell"><div className="app-main-area">
+        <aside data-test-site-nav>global</aside>
+        <nav>{['games','legacy','paper','forum'].map(x => <button key={x} onClick={() => navigate(x)}>{x}</button>)}<button onClick={() => setViewer('b')}>account B</button></nav>
+        <div className="app-page-content">{surface !== 'forum' ? <EntertainmentThemeFrame key={surface} route={surface === 'legacy' ? 'legacy' : 'games'} viewerId={viewer} initialTheme={null}><main className="games-page"><EntertainmentThemeSettings /></main></EntertainmentThemeFrame> : <p>outside</p>}</div>
+        <footer className="site-footer-info">ICP</footer>
+      </div></div>
+    }
+    createRoot(document.getElementById('root')).render(<App />)
+  `)
+  const css = await sourceCss()
+  const evidence = process.env.ECFC_QA_EVIDENCE
+  for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({ viewport: { width, height: 810 }, ...(evidence && width === 390 ? { recordVideo: { dir: evidence } } : {}) })
+      const database = new Map<string, EntertainmentTheme>()
+      const saves: EntertainmentTheme[] = []
+      let releaseFirst = () => {}
+      const delayedFirst = new Promise<void>(resolve => { releaseFirst = resolve })
+      let viewer = 'a'
+      await context.route('http://entertainment-spa.test/**', async route => {
+        if (new URL(route.request().url()).pathname === '/api/profile/entertainment-theme') {
+          if (route.request().method() === 'PATCH') {
+            const payload = route.request().postDataJSON() as { viewerId: string; theme: EntertainmentTheme }
+            assert.equal(payload.viewerId, viewer)
+            saves.push(payload.theme)
+            if (saves.length === 1) await delayedFirst
+            database.set(payload.viewerId, payload.theme)
+          }
+          return route.fulfill({ json: { viewerId: viewer, theme: database.get(viewer) ?? null } })
+        }
+        return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+cssGuard(css)+'</style><div id="root"></div><script>'+bundle.js.replaceAll('</script','<\\/script')+'</script>' })
+      })
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      await page.goto('http://entertainment-spa.test/games')
+      const root = page.locator('[data-entertainment-theme]')
+      const footer = page.locator('.site-footer-info')
+      const go = (name: string) => page.getByRole('button', { name, exact: true }).click()
+      const active = async (value: string) => {
+        await page.waitForFunction((theme) => document.querySelector('[data-entertainment-theme]')?.getAttribute('data-entertainment-theme') === theme, value)
+        assert.equal(await footer.getAttribute('data-entertainment-footer'), value)
+        assert.equal(await root.evaluate(el => getComputedStyle(el).backgroundColor), await footer.evaluate(el => getComputedStyle(el).backgroundColor))
+      }
+      async function open() { await page.locator('.ent-theme-trigger').click() }
+      await open()
+      await page.locator('.ent-theme-presets button').nth(2).click()
+      await active('minimal-white')
+      await page.locator('.ent-theme-modes button').nth(1).click()
+      const measure = await page.locator('input[type=color]').evaluate(async (input: HTMLInputElement) => {
+        let paints = 0
+        const node = document.querySelector('[data-entertainment-theme]')!
+        const observer = new MutationObserver(records => { paints += records.length })
+        observer.observe(node, { attributes: true, attributeFilter: ['data-entertainment-theme'] })
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+        for (let i = 0; i < 60; ++i) {
+          set.call(input, '#' + (0xb81251 + i).toString(16))
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+        observer.disconnect()
+        return { paints, final: input.value }
+      })
+      assert.equal(measure.final, '#b8128c')
+      assert.ok(measure.paints > 0 && measure.paints <= 2, JSON.stringify(measure))
+      await active('#b8128c')
+      if (evidence) await page.screenshot({path: join(evidence, `entertainment-${width}-live-picker.png`)})
+      await page.locator('.ent-theme-panel-header button').click()
+      await go('forum')
+      assert.equal(await footer.getAttribute('data-entertainment-footer'), null)
+      await go('games')
+      await active('#b8128c')
+      assert.deepEqual(saves, ['minimal-white'], 'the second write must wait for the slow first write')
+      const lastResponse = page.waitForResponse(r => r.url().endsWith('/api/profile/entertainment-theme') && r.request().method() === 'PATCH' && r.request().postDataJSON().theme === '#b8128c')
+      releaseFirst()
+      await lastResponse
+      assert.deepEqual(saves, ['minimal-white', '#b8128c'])
+      await go('legacy')
+      await active('#b8128c')
+      if (evidence) {
+        await footer.scrollIntoViewIfNeeded()
+        await page.screenshot({path: join(evidence, `entertainment-${width}-reentered-footer.png`)})
+      }
+      await go('paper')
+      assert.equal(await footer.getAttribute('data-entertainment-footer'), null)
+      assert.equal(await root.count(), 0)
+      viewer = 'b'
+      await go('account B')
+      await go('games')
+      assert.equal(await root.count(), 0)
+      assert.equal(await footer.getAttribute('data-entertainment-footer'), null)
+      assert.equal(database.get('a'), '#b8128c')
+      assert.equal(database.get('b'), undefined)
+      await context.close()
+    } finally { await browser.close() }
   }
 })
