@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { lockRelationPair, withRelationRetry } from '@/lib/relation-lock'
 import { prisma } from '@/lib/prisma'
+import { RELATIONSHIP_DM_SOURCE_PREFIX } from '@/lib/direct-message-unread-policy'
 // Imported from the browser-safe key module, not from '@/lib/notifications':
 // that module owns Prisma queries and badge lookups, and pulling it in would
 // carry `node:crypto` (via badge-service) into any bundle that reaches friends.
@@ -134,7 +135,7 @@ export const friendUserSelect = {
  * 通讯录成员关系；会话与历史消息一律保留。
  */
 
-const MUTUAL_FOLLOW_MESSAGE_PREFIX = 'mutual-follow:'
+const MUTUAL_FOLLOW_MESSAGE_PREFIX = RELATIONSHIP_DM_SOURCE_PREFIX
 const MUTUAL_FOLLOW_MESSAGE = '我们已是好友，让我们开始聊天吧！'
 
 export type FollowRelation = 'MUTUAL' | 'FOLLOWING'

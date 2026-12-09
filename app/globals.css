@@ -1634,6 +1634,8 @@ body.image-editor-open .back-to-top-button { display:none !important; }
 .friend-dock-toggle>b { position:absolute; top:-7px; left:-7px; min-width:18px; border-radius:9px; padding:2px 4px; color:#fff; background:var(--danger); font-size:9px; line-height:14px; }
 .friend-dock-collapse { width:24px; border:1px solid var(--border-strong); border-left:0; border-radius:0; color:var(--foreground-muted); background:var(--surface-subtle); font-weight:900; }
 .friend-dock-toggle.is-handle { min-width:22px; width:22px; padding:0; border-right:0; border-radius:2px 0 0 2px; font-size:20px; }
+.friend-dock-chat-tab-label { position:relative; }
+.friend-dock-chat-tab-dot { position:absolute; inset-inline-start:calc(100% + 4px); top:50%; width:6px; height:6px; transform:translateY(-50%); border-radius:50%; background:var(--danger); pointer-events:none; }
 .friend-dock-unread-dot { position:absolute; top:5px; left:3px; width:7px; height:7px; border-radius:50%; background:var(--danger); }
 .friend-dock-backdrop { position:fixed; z-index:var(--layer-overlay); inset:0; width:100vw; height:100vh; height:100dvh; min-height:100vh; min-height:100svh; pointer-events:auto; touch-action:manipulation; background:rgba(2,8,18,.5); }
 .friend-dock-panel { position:fixed; z-index:var(--layer-friend-window); right:24px; bottom:76px; isolation:isolate; display:flex; width:min(390px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:680px; max-height:calc(100vh - 120px); max-height:min(680px,calc(100dvh - 100px)); flex-direction:column; overflow:hidden; pointer-events:auto; border:1px solid var(--border-strong); border-radius:18px; color:var(--foreground); background:var(--surface-elevated); box-shadow:0 24px 70px rgba(2,8,18,.28); }

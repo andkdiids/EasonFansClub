@@ -20,7 +20,12 @@ test('AppShell 与消息中心共用真实统一未读计数', () => {
   const notificationsClient = read('app/notifications/NotificationsClient.tsx')
   assert.match(layout, /getUnreadSummary/)
   assert.match(layout, /<NotificationProvider/)
-  assert.match(provider, /\/api\/notifications\/unread-summary/)
+  assert.doesNotMatch(provider, /\/api\/notifications\/unread-summary/)
+  assert.match(provider, /await client\.requestSummary\('manual'\)/)
+  const realtime = read('lib/realtime-client.ts')
+  const summaryEndpoint = /fetch\('\/api\/notifications\/unread-summary', \{ cache: 'no-store', signal: controller\.signal \}\)/g
+  assert.equal(Array.from(realtime.matchAll(summaryEndpoint)).length, 1)
+  assert.match(realtime, /lifecycle !== this\.lifecycle \|\| socketRevision !== this\.socketRevision \|\|[\s\S]*?version !== \(this\.options\.getSummaryVersion\?\.\(\) \?\? 0\)\) return/)
   assert.match(provider, /unread-summary:refresh/)
   assert.doesNotMatch(notificationsPage, /getUnreadSummary/)
   assert.doesNotMatch(notificationsPage, /UserPersonalizationSettings|checkinMoodEnabled/)

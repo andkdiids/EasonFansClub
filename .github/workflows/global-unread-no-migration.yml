@@ -1,0 +1,75 @@
+name: Global unread counts on existing schema
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/api/direct-conversations/**'
+      - 'app/api/notifications/**'
+      - 'app/notifications/**'
+      - 'components/FriendDock.tsx'
+      - 'components/NotificationProvider.tsx'
+      - 'lib/direct-message-unread-policy.ts'
+      - 'lib/friends.ts'
+      - 'lib/notifications.ts'
+      - 'lib/realtime*.ts'
+      - 'tests/*unread*.test.ts'
+      - 'tests/notification-list-sync-browser.test.ts'
+      - '.github/workflows/global-unread-no-migration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  existing-schema-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: global-unread-qa-only
+          MYSQL_DATABASE: ecfc_unread_qa
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pglobal-unread-qa-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:global-unread-qa-only@127.0.0.1:3306/ecfc_unread_qa
+      GLOBAL_UNREAD_TEST_DATABASE_URL: mysql://root:global-unread-qa-only@127.0.0.1:3306/ecfc_unread_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma db push --skip-generate
+      - name: Exercise real follows and private HTTP routes without a migration
+        run: pnpm exec tsx --test tests/global-unread-no-migration-mysql.test.ts
+
+  unread-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      NOTIFICATION_LIST_QA: '1'
+      REAL_UNREAD_BROWSER_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Exercise actual unread UI in Chromium and WebKit
+        run: pnpm exec tsx --test tests/notification-list-sync-browser.test.ts tests/friend-dock-real-unread-browser.test.ts tests/unread-summary-versioning.test.ts

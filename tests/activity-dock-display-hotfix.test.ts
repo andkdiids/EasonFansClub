@@ -62,8 +62,8 @@ test('加载 / 空数据 / 请求失败 / 渲染异常均有不塌陷的主体�
 test('好友列表、通知中心、未读数量与关闭逻辑未被改写', () => {
   assert.match(client, /<Link[\s\S]*?href="\/notifications"[\s\S]*?通知中心/)
   assert.match(client, /friend-dock-notification-badge/)
-  assert.match(client, /unreadSummary\.total/)
-  assert.match(client, /unreadSummary\.total > 99 \? '99\+'/)
+  assert.match(client, /notifications: notificationUnreadCount,[\s\S]*?deriveFriendDockUnread\(unreadSummary, unreadSummaryAvailable,/)
+  assert.match(client, /\{notificationUnreadCount \? \([\s\S]*?notificationUnreadCount > 99 \? '99\+' : notificationUnreadCount[\s\S]*?\) : null\}/)
   assert.match(client, /root\.style\.overflow = 'hidden'/)
   assert.match(client, /body\.style\.position = 'fixed'/)
   assert.match(client, /window\.scrollTo\(\{ top: scrollY, left: scrollX, behavior: 'auto' \}\)/)
