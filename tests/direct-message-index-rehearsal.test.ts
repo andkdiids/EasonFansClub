@@ -145,32 +145,38 @@ test('optional synthetic MySQL migration scale and metadata-lock rehearsal (neve
     assert.deepEqual(migrated, [], 'run the checked-in legacy schema setup first, not migration deploy')
     const sql = parseStatements(readFileSync(source, 'utf8'))
 
-    await ddl.user.createMany({ data: Array.from({ length: people }, (_, n) => ({
+    const seededPeople = await ddl.user.createMany({ data: Array.from({ length: people }, (_, n) => ({
       id: userId(n), username: userId(n), usernameNormalized: userId(n), nickname: userId(n),
       passwordHash: 'synthetic-rehearsal-not-a-user-password',
     })) })
+    assert.equal(seededPeople.count, people)
     for (let base = 0; base < threads; base += 4_000) {
       const count = Math.min(4_000, threads - base)
-      await ddl.$executeRaw(Prisma.sql`
+      const conversationRows = await ddl.$executeRaw(Prisma.sql`
         INSERT INTO Conversation (id, createdAt, updatedAt, lastMessageAt)
         WITH ${digits}, block(i) AS (SELECT ${base}+n FROM numbers WHERE n < ${count})
-        SELECT CONCAT('qa-c-', LPAD(i, ${width}, '0')), UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)
+        SELECT CONCAT('qa-c-', LPAD(CAST(i AS UNSIGNED), ${width}, '0')), UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)
         FROM block
       `)
-      await ddl.$executeRaw(Prisma.sql`
+      assert.equal(conversationRows, count)
+      const participantRows = await ddl.$executeRaw(Prisma.sql`
         INSERT INTO ConversationParticipant (id, conversationId, userId, lastReadAt, clearedAt)
         WITH ${digits}, block(i) AS (SELECT ${base}+n FROM numbers WHERE n < ${count})
-        SELECT CONCAT('qa-p-', LPAD(i*2 + peer.n, ${width}, '0')),
-          CONCAT('qa-c-', LPAD(i, ${width}, '0')),
-          CONCAT('qa-u-', LPAD(MOD(i*13 + peer.n*17, ${people}), ${width}, '0')),
+        SELECT CONCAT('qa-p-', LPAD(CAST(i*2 + peer.n AS UNSIGNED), ${width}, '0')),
+          seed_conversation.id, seed_user.id,
           IF(MOD(i+peer.n,9)=0,NULL,TIMESTAMPADD(DAY,-MOD(i+peer.n,370),UTC_TIMESTAMP(3))),
           IF(MOD(i+peer.n,41)=0,TIMESTAMPADD(DAY,-17,UTC_TIMESTAMP(3)),NULL)
         FROM block CROSS JOIN (SELECT 0 AS n UNION ALL SELECT 1) peer
+        INNER JOIN Conversation seed_conversation
+          ON seed_conversation.id = CONCAT('qa-c-', LPAD(CAST(i AS UNSIGNED), ${width}, '0'))
+        INNER JOIN User seed_user
+          ON seed_user.id = CONCAT('qa-u-', LPAD(CAST(MOD(i*13 + peer.n*17, ${people}) AS UNSIGNED), ${width}, '0'))
       `)
+      assert.equal(participantRows, count * 2, 'each synthetic conversation has two persisted participants')
     }
     for (let base = 0; base < requested; base += 5_000) {
       const count = Math.min(5_000, requested - base)
-      await ddl.$executeRaw(Prisma.sql`
+      const messageRows = await ddl.$executeRaw(Prisma.sql`
         INSERT INTO DirectMessage (id, conversationId, senderId, type, content, createdAt)
         WITH ${digits}, block(i) AS (SELECT ${base}+n FROM numbers WHERE n < ${count}),
         weighted AS (
@@ -179,15 +185,21 @@ test('optional synthetic MySQL migration scale and metadata-lock rehearsal (neve
             ELSE MOD(i*3 + FLOOR(i/100), ${Math.floor(threads / 80)}) END AS conv
           FROM block
         )
-        SELECT CONCAT('qa-dm-', LPAD(i, ${width}, '0')), CONCAT('qa-c-', LPAD(conv, ${width}, '0')),
-          CONCAT('qa-u-', LPAD(MOD(conv*13 + MOD(i,2)*17, ${people}), ${width}, '0')),
-          IF(MOD(i,211)=0,'SYSTEM','TEXT'),
-          CASE WHEN MOD(i,40)=0 THEN REPEAT('长',180)
-            WHEN MOD(i,8)=0 THEN REPEAT('中等内容',32)
-            ELSE CONCAT('synthetic ordinary chat ', REPEAT('x', 15 + MOD(i,100))) END,
-          TIMESTAMPADD(SECOND, i - 3*${requested}, UTC_TIMESTAMP(3))
-        FROM weighted
+        SELECT CONCAT('qa-dm-', LPAD(CAST(w.i AS UNSIGNED), ${width}, '0')),
+          seed_conversation.id, seed_user.id,
+          IF(MOD(w.i,211)=0,'SYSTEM','TEXT'),
+          CASE WHEN MOD(w.i,40)=0 THEN REPEAT('长',180)
+            WHEN MOD(w.i,8)=0 THEN REPEAT('中等内容',32)
+            ELSE CONCAT('synthetic ordinary chat ', REPEAT('x', 15 + MOD(w.i,100))) END,
+          TIMESTAMPADD(SECOND, w.i - 3*${requested}, UTC_TIMESTAMP(3))
+        FROM weighted w
+        INNER JOIN Conversation seed_conversation
+          ON seed_conversation.id = CONCAT('qa-c-', LPAD(CAST(w.conv AS UNSIGNED), ${width}, '0'))
+        INNER JOIN ConversationParticipant seed_participant ON seed_participant.conversationId = seed_conversation.id
+          AND seed_participant.id = CONCAT('qa-p-', LPAD(CAST(w.conv*2 + MOD(w.i,2) AS UNSIGNED), ${width}, '0'))
+        INNER JOIN User seed_user ON seed_user.id = seed_participant.userId
       `)
+      assert.equal(messageRows, count, 'every weighted synthetic row must resolve its actual sender and thread')
     }
     const [seeded] = await ddl.$queryRaw<Array<{ total: bigint; threads: bigint }>>`
       SELECT COUNT(*) AS total, COUNT(DISTINCT conversationId) AS threads FROM DirectMessage`
