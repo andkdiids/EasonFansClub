@@ -64,6 +64,7 @@ on:
       - 'tests/follow-latency-mysql.test.ts'
       - 'tests/follow-pair-http.integration.ts'
       - 'tests/fixtures/follow-http-loopback.cjs'
+      - 'tests/fixtures/follow-http-route-server.ts'
       - 'tests/friend-relation-v3-mysql.test.ts'
       - 'scripts/database-migration/friend-relation-v3-backfill.ts'
       - 'scripts/database-migration/friend-relation-v3-audit.ts'
@@ -376,7 +377,7 @@ jobs:
             elif grep -Eqi 'heap out of memory|allocation failed' "$work/next.log"; then class='memory-limit'
             elif [[ ! -s "$work/next.log" ]]; then class='no-app-output'
             fi
-            echo "::error::Isolated Next $1 [$class]"
+            echo "::error::Isolated Node/Next-handler fixture $1 [$class]"
             exit 1
           }
           trap 'stop_server; "${mysql_qa[@]}" -e "DROP DATABASE IF EXISTS ecfc_follow_perf_qa; DROP USER IF EXISTS ecfc_follow_perf_qa;"; rm -rf -- "$work"' EXIT
@@ -395,8 +396,8 @@ jobs:
             pid_file="$work/next-$variant.pid"
             # Track the actual session leader, not the util-linux setsid waiter.
             setsid --fork --wait bash -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$pid_file" \
-              env -i "${fixture[@]}" FOLLOW_HTTP_NEXT_FIXTURE=1 FOLLOW_COMBINED_PAIR_READS="$combined" \
-              node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 31827 > "$work/next.log" 2>&1 &
+              env -i "${fixture[@]}" FOLLOW_COMBINED_PAIR_READS="$combined" \
+              node_modules/.bin/tsx tests/fixtures/follow-http-route-server.ts > "$work/next.log" 2>&1 &
             server_waiter="$!"
             for attempt in $(seq 1 30); do
               [[ -s "$pid_file" ]] && break
@@ -409,14 +410,11 @@ jobs:
             ready=''
             for attempt in $(seq 1 30); do
               kill -0 "$server_pid" 2>/dev/null || startup_failure 'server-exit'
-              if curl --noproxy '*' --silent --fail --output /dev/null --max-time 2 http://127.0.0.1:31827/api/health/live; then ready=yes; break; fi
+              if curl --noproxy '*' --silent --fail --output /dev/null --max-time 2 http://127.0.0.1:31827/health/follow-fixture; then ready=yes; break; fi
               sleep 1
             done
             [[ "$ready" == yes ]] || startup_failure 'readiness-timeout'
-            grep -Fxq '[follow-http-fixture] using native Next without the optional Cloudflare development proxy' "$work/next.log" || startup_failure 'development-proxy-seam-not-verified'
-            # Untimed compile of the same production routes. No actor or payload.
-            curl --noproxy '*' --silent --output /dev/null --max-time 40 -X POST -H 'Origin: http://127.0.0.1:31827' http://127.0.0.1:31827/api/friends/isolated-compile/follow || startup_failure 'follow-warmup'
-            curl --noproxy '*' --silent --output /dev/null --max-time 40 http://127.0.0.1:31827/api/users/isolated-compile/connections?tab=followers || startup_failure 'connections-warmup'
+            grep -Fxq '[follow-http-fixture] real handler/middleware listener ready' "$work/next.log" || startup_failure 'fixture-listener-not-verified'
             timeout --signal=TERM --kill-after=5s 96s env -i "${fixture[@]}" FOLLOW_HTTP_VARIANT="$variant" \
               node_modules/.bin/tsx --test tests/follow-pair-http.integration.ts
             stop_server

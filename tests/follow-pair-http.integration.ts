@@ -13,7 +13,7 @@ const base = 'http://127.0.0.1:31827'
 const fixtureSecret = 'isolated-follow-http-only-not-a-production-secret'
 const qaEnabled = process.env.FOLLOW_HTTP_QA === '1'
 
-test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-only connection controls', {
+test('loopback Node HTTP + real Next middleware/handlers: authenticated follow and read controls', {
   skip: !qaEnabled, timeout: 86_000,
 }, async t => {
   const db = assertLoopbackFollowQa(process.env.FOLLOW_PERF_DATABASE_URL, process.env.NODE_ENV)
@@ -79,6 +79,12 @@ test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-
     const unauthorized = await call(target, 'hot')
     assert.equal(unauthorized.status, 401)
     await unauthorized.arrayBuffer()
+    const [header, body, signature] = cookie.split('.')
+    assert.ok(signature)
+    const tampered = [header, body, (signature[0] === 'A' ? 'B' : 'A') + signature.slice(1)].join('.')
+    const badSignature = await call(target, 'hot', tampered)
+    assert.equal(badSignature.status, 401)
+    await badSignature.arrayBuffer()
     const crossSite = await call(target, 'hot', cookie, true)
     assert.equal(crossSite.status, 403)
     assert.equal((await crossSite.json() as { code: string }).code, 'CSRF_BLOCKED')
@@ -87,7 +93,11 @@ test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-
       assert.equal(read.status, 200)
       await read.arrayBuffer()
     }
-    assert.equal(await prisma.friendFollow.count(), 0, 'Unauthorized and cross-site checks cannot write')
+    assert.equal(await prisma.friendFollow.count(), 0, 'Unauthorized, tampered and cross-site checks cannot write')
+    const valid = await call(target, 'hot', cookie)
+    assert.equal(valid.status, 200)
+    assert.equal((await valid.json() as HttpBody).relation, 'FOLLOWING')
+    assert.equal(await prisma.friendFollow.count(), 1, 'Legitimate signed auth reaches the real handler exactly once')
     const baselineThreads = await threads()
     const levels: readonly number[] = process.env.FOLLOW_HTTP_RAMP_QA === '1' ? [1, 5, 10, 25, 50] : [1, 5, 10]
     for (const [level, concurrency] of levels.entries()) {
@@ -115,7 +125,7 @@ test('real loopback HTTP follows: authenticated hot/shared, dispersed, and read-
         const successes = responses.filter(r => r.status === 200 && r.expected).length
         const errors = Object.fromEntries([401, 403, 409, 429, 500, 503].map(status => [status, responses.filter(r => r.status === status).length]))
         t.diagnostic(JSON.stringify({
-          label: 'isolated loopback HTTP only', variant, shape, concurrency,
+          label: 'isolated loopback Node HTTP + real Next route/middleware (not next dev server)', variant, shape, concurrency,
           successes, failures: concurrency - successes, clientFailure: concurrency - responses.length,
           errors, p50: p(.50), p95: p(.95), p99: p(.99), wallMs: Math.round(performance.now() - wall),
         }))
