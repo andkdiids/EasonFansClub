@@ -1,11 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { PROFILE_POST_GROUP_UNGROUPED, type ProfilePostGroupView } from '@/lib/profile-post-groups'
 
 type CoverChoice = { id: string; title: string; coverUrl: string | null }
 
 type GroupBarProps = {
+  manageOnly?: boolean
   groups: ProfilePostGroupView[]
   activeGroupId: string
   isSelf: boolean
@@ -18,9 +20,10 @@ async function readError(response: Response, fallback: string) {
   return typeof data.message === 'string' ? data.message : fallback
 }
 
-export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, onChanged }: Readonly<GroupBarProps>) {
+export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, onChanged, manageOnly = false }: Readonly<GroupBarProps>) {
   const [manageOpen, setManageOpen] = useState(false)
   const [newName, setNewName] = useState('')
+  const [deleteTarget, setDeleteTarget] = useState<ProfilePostGroupView | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -87,12 +90,13 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
   }
 
   async function deleteGroup(group: ProfilePostGroupView) {
-    if (isSubmitting || !window.confirm(`删除“${group.name}”？帖子不会被删除，并会变为未分组。`)) return
+    if (isSubmitting) return
     setIsSubmitting(true)
     setError('')
     try {
       const response = await fetch(`/api/profile/post-groups/${encodeURIComponent(group.id)}`, { method: 'DELETE' })
       if (!response.ok) throw new Error(await readError(response, '分组删除失败'))
+      setDeleteTarget(null)
       if (activeGroupId === group.id) onSelect(PROFILE_POST_GROUP_UNGROUPED)
       else onChanged()
     } catch (reason) {
@@ -103,13 +107,15 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
   }
 
   return (
-    <section className="mb-4 min-w-0 border-b border-[var(--border)] pb-3" aria-label="个人帖子分组">
+    <section className={manageOnly ? "min-w-0" : "mb-4 min-w-0 border-b border-[var(--border)] pb-3"} aria-label="个人帖子合集">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {!manageOnly ? <>
         <button type="button" aria-pressed={activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED} onClick={() => onSelect(PROFILE_POST_GROUP_UNGROUPED)} className={`rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>未分组</button>
         {groups.map((group) => (
           <button key={group.id} type="button" aria-pressed={activeGroupId === group.id} onClick={() => onSelect(group.id)} className={`max-w-full truncate rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === group.id ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>{group.name}</button>
         ))}
-        {isSelf ? <button type="button" onClick={() => { setManageOpen((value) => !value); setError('') }} className="ml-auto rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--primary)] hover:bg-[var(--surface-subtle)]">{manageOpen ? '收起管理' : '管理分组'}</button> : null}
+        </> : null}
+        {isSelf ? <button type="button" onClick={() => { setManageOpen((value) => !value); setError('') }} className="ml-auto rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--primary)] hover:bg-[var(--surface-subtle)]">{manageOpen ? '收起管理' : manageOnly ? (groups.length ? '管理合集' : '新建合集') : '管理分组'}</button> : null}
       </div>
 
       {isSelf && manageOpen ? (
@@ -134,7 +140,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
                       <button type="button" disabled={isSubmitting} onClick={() => { setEditingId(group.id); setEditingName(group.name) }} className="text-xs text-brand-700">重命名</button>
                       <button type="button" disabled={isSubmitting || index === 0} onClick={() => void moveGroup(group.id, 'up')} className="text-xs text-slate-500 disabled:opacity-40">上移</button>
                       <button type="button" disabled={isSubmitting || index === groups.length - 1} onClick={() => void moveGroup(group.id, 'down')} className="text-xs text-slate-500 disabled:opacity-40">下移</button>
-                      <button type="button" disabled={isSubmitting} onClick={() => void deleteGroup(group)} className="text-xs text-red-600">删除</button>
+                      <button type="button" disabled={isSubmitting} onClick={() => { setError(''); setDeleteTarget(group) }} className="text-xs text-red-600">删除</button>
                     </>
                   )}
                 </li>
@@ -144,6 +150,11 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
           {error ? <p className="mt-3 text-xs font-bold text-red-600" role="alert">{error}</p> : null}
         </div>
       ) : null}
+      <ConfirmDialog open={Boolean(deleteTarget)} title="删除合集"
+        description={deleteTarget ? `删除“${deleteTarget.name}”？帖子不会被删除，并会变为未分组。` : undefined}
+        confirmLabel="删除合集" loading={isSubmitting} error={error}
+        onCancel={() => { if (!isSubmitting) { setDeleteTarget(null); setError('') } }}
+        onConfirm={() => { if (deleteTarget) void deleteGroup(deleteTarget) }} />
     </section>
   )
 }
@@ -172,21 +183,32 @@ export function ProfilePostCollectionCards({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  const coverRequest = useRef<AbortController | null>(null)
+  const [coverLoading, setCoverLoading] = useState(false)
+  useEffect(() => () => coverRequest.current?.abort(), [])
+
   async function openCoverPicker(group: ProfilePostGroupView) {
     setError('')
     setCoverChoices([])
     setCoverPickerId(group.id)
+    coverRequest.current?.abort()
+    const controller = new AbortController()
+    coverRequest.current = controller
+    setCoverLoading(true)
     try {
-      const response = await fetch(`/api/users/${encodeURIComponent(uid)}/public-modules?module=posts&groupId=${encodeURIComponent(group.id)}&postsPage=1`, { cache: 'no-store' })
+      const response = await fetch(`/api/users/${encodeURIComponent(uid)}/public-modules?module=posts&groupId=${encodeURIComponent(group.id)}&postsPage=1`, { cache: 'no-store', signal: controller.signal })
       if (!response.ok) throw new Error('合集内容加载失败')
       const data = await response.json() as { items?: Array<{ id: string; title: string; media?: Array<{ coverUrl: string }> }> }
+      if (controller.signal.aborted) return
       setCoverChoices((data.items || []).slice(0, 24).map((item) => ({
         id: item.id,
         title: item.title,
         coverUrl: item.media?.[0]?.coverUrl || null,
       })))
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '合集内容加载失败')
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '合集内容加载失败')
+    } finally {
+      if (!controller.signal.aborted) setCoverLoading(false)
     }
   }
 
@@ -210,10 +232,11 @@ export function ProfilePostCollectionCards({
     }
   }
 
-  if (!groups.length) return null
+  if (!groups.length && !isSelf) return null
   return (
     <section className="profile-collection-cards" aria-label="帖子合集">
-      <div className="profile-collection-card-row">
+      {isSelf ? <ProfilePostGroupBar {...{ groups, activeGroupId, isSelf, onSelect, onChanged }} manageOnly /> : null}
+      {groups.length ? <div className="profile-collection-card-row">
         <button
           type="button"
           className={`profile-collection-card${activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED ? ' is-active' : ''}`}
@@ -238,10 +261,14 @@ export function ProfilePostCollectionCards({
             </span>
           </button>
         ))}
-      </div>
-      {isSelf ? (
+      </div> : null}
+      {isSelf && groups.length ? (
         <div className="profile-collection-manage">
-          <button type="button" onClick={() => setCoverPickerId((value) => value ? null : (groups[0]?.id || null))} disabled={!groups.length}>
+          <button type="button" onClick={() => {
+              if (coverPickerId) { coverRequest.current?.abort(); setCoverPickerId(null); setCoverLoading(false); return }
+              const activeGroup = groups.find((group) => group.id === activeGroupId) ?? groups[0]
+              if (activeGroup) void openCoverPicker(activeGroup)
+            }} disabled={!groups.length}>
             {coverPickerId ? '收起封面设置' : '设置合集封面'}
           </button>
         </div>
@@ -250,11 +277,11 @@ export function ProfilePostCollectionCards({
         <div className="profile-collection-cover-picker">
           <label>
             合集
-            <select value={coverPickerId} onChange={(event) => { setCoverPickerId(event.target.value); setCoverChoices([]); void openCoverPicker(groups.find((group) => group.id === event.target.value)!) }}>
+            <select value={coverPickerId} onChange={(event) => { const group = groups.find((item) => item.id === event.target.value); if (group) void openCoverPicker(group) }}>
               {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
             </select>
           </label>
-          {coverChoices.length ? (
+          {coverLoading ? <p role="status">正在读取封面…</p> : coverChoices.length ? (
             <div className="profile-collection-cover-grid">
               {coverChoices.map((post) => (
                 <button key={post.id} type="button" disabled={busy} onClick={() => void saveCover(coverPickerId, post.id)} title={`设为封面：${post.title}`}>

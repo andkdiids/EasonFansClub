@@ -1,10 +1,12 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
 import { MAX_PROFILE_POST_GROUPS, normalizeProfilePostGroupName } from '@/lib/profile-post-groups'
 
 export async function POST(request: Request) {
+  const invalidOrigin = rejectInvalidRequestOrigin(request)
+  if (invalidOrigin) return invalidOrigin
   const guard = await requireUser()
   if (!guard.user) return guard.response
 
@@ -17,8 +19,9 @@ export async function POST(request: Request) {
       await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${guard.user.id} FOR UPDATE`
       const count = await tx.userPostGroup.count({ where: { userId: guard.user.id } })
       if (count >= MAX_PROFILE_POST_GROUPS) return null
+      const order = await tx.userPostGroup.aggregate({ where: { userId: guard.user.id }, _max: { sortOrder: true } })
       return tx.userPostGroup.create({
-        data: { userId: guard.user.id, name, sortOrder: count },
+        data: { userId: guard.user.id, name, sortOrder: (order._max.sortOrder ?? -1) + 1 },
         select: { id: true, name: true, sortOrder: true },
       })
     })
