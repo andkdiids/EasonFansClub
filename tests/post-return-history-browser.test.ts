@@ -14,9 +14,15 @@ const subscribe = (fn) => {
   return () => { window.removeEventListener('popstate', fn); window.removeEventListener('fixture:navigate', fn) }
 }
 const getUrl = () => location.pathname + location.search
-const navigate = (method, href) => {
-  history[method]({}, '', href)
-  window.scrollTo(0, 0)
+const navigate = (method, href, options) => {
+  if (window.__rewriteForumSource && method === 'pushState') {
+    // Next HistoryUpdater can commit a router patch with
+    // preserveCustomHistoryState=false before committing the detail push.
+    document.documentElement.dataset.rewrittenForumSource = String(typeof history.state?.__ecfcPostSource === 'number')
+    history.replaceState({ __NA: true }, '', location.href)
+  }
+  history[method](window.__rewriteForumSource ? { __NA: true } : {}, '', href)
+  if (!window.__rewriteForumSource || options?.scroll !== false) window.scrollTo(0, 0)
   window.dispatchEvent(new Event('fixture:navigate'))
 }
 export const useFixtureUrl = () => useSyncExternalStore(subscribe, getUrl, getUrl)
@@ -26,8 +32,8 @@ export const useSearchParams = () => {
   return useMemo(() => new URL(input, location.origin).searchParams, [input])
 }
 export const useRouter = () => useMemo(() => ({
-  push: (href) => navigate('pushState', href),
-  replace: (href) => navigate('replaceState', href),
+  push: (href, options) => navigate('pushState', href, options),
+  replace: (href, options) => navigate('replaceState', href, options),
   back: () => history.back(), refresh: () => {}, prefetch: () => {},
 }), [])
 `
@@ -252,20 +258,32 @@ test('friend activity returns to the same filters, page and position via site an
       const initialRequests = requests.length
       for (const index of [12, 16]) {
         const post = page.locator('article').filter({ hasText: `好友第2页 · ${index}` })
-        await post.evaluate(element => window.scrollBy(0, element.getBoundingClientRect().top - 120))
-        const top = await post.evaluate(element => element.getBoundingClientRect().top)
+        await post.evaluate(element => {
+          window.dispatchEvent(new WheelEvent('wheel'))
+          window.scrollBy(0, element.getBoundingClientRect().top - 120)
+          document.documentElement.removeAttribute('data-friend-click-top')
+          element.addEventListener('click', () => {
+            document.documentElement.dataset.friendClickTop = String(element.getBoundingClientRect().top)
+          }, { capture: true, once: true })
+        })
         const link = post.getByRole('link', { name: '查看原动态' })
         const href = await link.getAttribute('href')
         const origin = new URL('http://post-qa.test' + href).searchParams.get('returnTo')
         assert.equal(origin, '/friends/activity?from=fixture&activityTime=yesterday&activityType=POST&activityPage=2')
         await link.click()
+        const clickTop = await page.locator('html').getAttribute('data-friend-click-top')
+        assert.ok(clickTop !== null)
+        const top = Number(clickTop)
         await page.locator('[data-detail]').waitFor()
         if (index === 12) await page.getByRole('button', { name: '返回上一页' }).click()
         else await page.goBack()
         await post.waitFor()
         await page.waitForFunction(() => location.pathname === '/friends/activity' && location.search === '?from=fixture')
         await post.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-        assert.ok(Math.abs(await post.evaluate(element => element.getBoundingClientRect().top) - top) <= 2)
+        const actualTop = await post.evaluate(element => element.getBoundingClientRect().top)
+        assert.ok(Math.abs(actualTop - top) <= 2, JSON.stringify({
+          engine: engine.name(), width, index, top, actualTop, scrollY: await page.evaluate(() => window.scrollY),
+        }))
         assert.equal(await page.getByLabel('时间筛选').inputValue(), 'yesterday')
         assert.equal(await page.getByLabel('类型筛选').inputValue(), 'POST')
         assert.deepEqual(await page.locator('article p').allTextContents(), before)
@@ -356,5 +374,129 @@ test('personal profile posts still return to their own source and scroll positio
       await post.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       assert.ok(Math.abs(await post.evaluate(element => element.getBoundingClientRect().top) - top) <= 3)
     } finally { await browser.close() }
+  }
+})
+
+test('real forum layout restores document and inner scroll when the source marker is lost before native Back', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 120_000,
+}, async () => {
+  const actualLayoutEntry = [
+    "import { createRoot } from 'react-dom/client'",
+    "import { usePathname } from 'next/navigation'",
+    "import { ForumHome } from './components/ForumHome'",
+    "import { ForumDiscoveryDetailTopbar } from './components/ForumDiscoveryDetailTopbar'",
+    "import { PostReturnBoundary } from './components/PostReturnBoundary'",
+    "const scope = 'viewer:post-return-v2-fixture'",
+    "function Page() {",
+    "  const detail = usePathname().startsWith('/posts/')",
+    "  return <><PostReturnBoundary viewerScope={scope} /><div className='app-shell' style={window.__innerForum ? { paddingTop: 160 } : undefined}>",
+    "    <aside className='app-sidebar'><div className='app-sidebar-scroll'>测试侧栏</div></aside>",
+    "    <div className='app-main-area'><div className='app-page-content'",
+    "      style={window.__innerForum && !detail ? { height: 590, flex: '0 0 590px', overflowY: 'auto' } : undefined}>",
+    "      {detail ? <main data-detail className='site-page-main forum-discovery-detail-shell' style={{ minHeight: '145vh' }}>",
+    "        <ForumDiscoveryDetailTopbar author={<span>测试院友</span>} backHref='/forum?sort=latest' />",
+    "        <h1>合成帖子详情</h1>",
+    "      </main> : <main className='site-page-main forum-page-main'><ForumHome viewerScope={scope} /></main>}",
+    "    </div></div></div></>",
+    "}",
+    "history.replaceState({ __NA: true }, '', '/forum?sort=latest')",
+    "createRoot(document.getElementById('root')).render(<Page />)",
+  ].join('\n')
+  const bundle = await buildFixtureBundle(actualLayoutEntry, new Map([[resolve('tests/fixtures/next-navigation-stub.ts'), routeStub]]))
+  const css = await productionCss()
+  const evidenceDir = process.env.ECFC_QA_EVIDENCE
+  for (const [engine, width, inner] of [[chromium, 1440, false], [chromium, 1280, true], [webkit, 390, false], [webkit, 390, true]] as const) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({
+        ...(evidenceDir ? { recordVideo: { dir: evidenceDir } } : {}),
+        viewport: { width, height: 820 },
+      })
+      await context.addInitScript((nested) => {
+        (window as unknown as { __innerForum: boolean; __rewriteForumSource: boolean }).__innerForum = nested
+        ;(window as unknown as { __rewriteForumSource: boolean }).__rewriteForumSource = true
+        history.scrollRestoration = 'auto'
+      }, inner)
+      await serveShell(context, css + '\n' + bundle.css)
+      let requests = 0
+      await context.route('**/api/forum/discover', async (request) => {
+        requests++
+        // Without the warm list, a failed return can only reach page one.
+        const second = Boolean(request.request().postDataJSON().cursor)
+        if (requests > 2) await new Promise(resolve => setTimeout(resolve, 1200))
+        await request.fulfill({ json: {
+          mode: 'latest', posts: posts.slice(second ? 16 : 0, second ? 32 : 16), boards: [],
+          selectedBoard: null, trendingTopics: [], permissions: { canCreatePost: false, canCreateAnnouncement: false },
+          nextCursor: second ? null : 'second-page', hasMore: !second, feedSeed: null,
+        } satisfies ForumDiscoveryResponse })
+      })
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.addScriptTag({ content: bundle.js })
+      await page.getByRole('heading', { name: 'Anchor row 15', exact: true }).waitFor()
+      await page.evaluate((nested) => {
+        const main = document.querySelector<HTMLElement>('.app-page-content')!
+        if (nested) main.scrollTop = main.scrollHeight
+        else window.scrollTo(0, document.documentElement.scrollHeight)
+      }, inner)
+      const anchor = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Anchor row 25', exact: true }) })
+      await anchor.waitFor()
+      const beforeOrder = await page.locator('.forum-discovery-card h2').allTextContents()
+      assert.equal(beforeOrder.length, 32)
+      assert.equal(requests, 2)
+      for (const bySiteArrow of [true, false]) {
+        await anchor.evaluate((element, nested) => {
+          const main = document.querySelector<HTMLElement>('.app-page-content')!
+          const bounds = element.getBoundingClientRect()
+          if (nested) {
+            main.scrollTop += bounds.top - main.getBoundingClientRect().top - 140
+            window.scrollTo(0, 90)
+          } else window.scrollTo(0, window.scrollY + bounds.top - 140)
+        }, inner)
+        await page.evaluate(() => {
+          document.addEventListener('click', (event) => {
+            if (!(event.target instanceof Element)) return
+            const row = event.target.closest('article')
+            const main = document.querySelector<HTMLElement>('.app-page-content')
+            if (!row || !main) return
+            window.document.documentElement.dataset.beforeReturn = JSON.stringify({
+              top: row.getBoundingClientRect().top, y: window.scrollY, inner: main.scrollTop,
+            })
+          }, { capture: true, once: true })
+        })
+        await anchor.locator('a.forum-discovery-card-link').click({ position: { x: 18, y: 21 } })
+        const clicked = JSON.parse((await page.locator('html').getAttribute('data-before-return'))!) as { top: number; y: number; inner: number }
+        assert.ok((inner ? clicked.inner : clicked.y) > 500)
+        if (inner) assert.ok(clicked.y >= 50, 'the nested fixture independently scrolls both roots')
+        assert.equal(await page.locator('html').getAttribute('data-rewritten-forum-source'), 'true')
+        assert.equal(await page.evaluate(() => history.scrollRestoration), 'auto')
+        await page.locator('[data-detail]').waitFor()
+        // Over 20s: ordinary re-entry no longer sees this warm list. The
+        // history proof must explicitly opt into the saved pagination.
+        await page.evaluate(() => {
+          const now = Date.now
+          Date.now = () => now() + 35_000
+        })
+        if (bySiteArrow) await page.getByRole('button', { name: '返回上一页' }).click()
+        else await page.goBack()
+        await anchor.waitFor({ timeout: 5000 })
+        await page.waitForFunction(({ targetWindow, targetInner, nested }) => {
+          const main = document.querySelector<HTMLElement>('.app-page-content')
+          return Math.abs(window.scrollY - targetWindow) <= 2 && !main?.hasAttribute('data-post-return-pending')
+            && (!nested || !!main && Math.abs(main.scrollTop - targetInner) <= 2)
+        }, { targetWindow: clicked.y, targetInner: clicked.inner, nested: inner })
+        const afterTop = await anchor.evaluate((element) => element.getBoundingClientRect().top)
+        assert.ok(Math.abs(afterTop - clicked.top) <= 2, 'same card and exact viewport offset')
+        assert.deepEqual(await page.locator('.forum-discovery-card h2').allTextContents(), beforeOrder)
+        assert.equal(requests, 2, 'same loaded pagination; no reset/refetch')
+        await page.waitForTimeout(220)
+        const settledTop = await anchor.evaluate((element) => element.getBoundingClientRect().top)
+        assert.ok(Math.abs(settledTop - clicked.top) <= 2, 'native restoration does not overwrite the settled position')
+        if (evidenceDir) await page.screenshot({ path: join(evidenceDir, ['forum-v2', engine.name(), width, inner ? 'inner' : 'page', bySiteArrow ? 'arrow' : 'browser'].join('-') + '.png') })
+      }
+      await context.close()
+    } finally {
+      await browser.close()
+    }
   }
 })
