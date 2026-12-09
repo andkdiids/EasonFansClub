@@ -146,10 +146,11 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
         const statement = Prisma.sql(strings, ...params)
         // Use MySQL's raw CLI output for EXPLAIN; Prisma's prepared response
         // does not expose this non-SELECT result's column in hosted MySQL.
-        // Render bound fixture values as SQL-safe UTF-8 hex literals.
+        // Prisma's MySQL DDL uses utf8mb4_unicode_ci. Align the CLI session and
+        // generated hex literals to it rather than changing indexed columns.
         const sql = statement.strings[0] + statement.values.map((value, i) => {
           assert.ok(typeof value === 'string' || (typeof value === 'number' && Number.isSafeInteger(value)))
-          const literal = typeof value === 'string' ? 'CONVERT(0x' + Buffer.from(value).toString('hex') + ' USING utf8mb4)' : String(value)
+          const literal = typeof value === 'string' ? 'CONVERT(0x' + Buffer.from(value).toString('hex') + ' USING utf8mb4) COLLATE utf8mb4_unicode_ci' : String(value)
           return literal + statement.strings[i + 1]
         }).join('')
         assert.ok(isolated)
@@ -158,7 +159,7 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
           '--host=' + isolated.hostname, '--port=' + (isolated.port || '3306'),
           '--user=' + decodeURIComponent(isolated.username), '--database=ecfc_unread_qa',
         ], {
-          input: 'EXPLAIN FORMAT=JSON ' + sql + ';\n',
+          input: 'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;\nEXPLAIN FORMAT=JSON ' + sql + ';\n',
           encoding: 'utf8', env: { ...process.env, MYSQL_PWD: decodeURIComponent(isolated.password) },
           stdio: ['pipe', 'pipe', 'pipe'],
         }).trim()
