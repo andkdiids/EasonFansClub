@@ -4,30 +4,9 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type Box = Readonly<{ left:number; top:number; width:number; height:number }>
-type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; base:(Box&{ clipPath:string })|null }>
+type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; drifts:ReadonlyArray<Readonly<{side:'left'|'right';box:Box}>> }>
 type Frame = Readonly<{ host:Element; accent:Accent }>
 const portalSelector = '.friend-dock-modal-root'
-
-function usedRadius(value:string, width:number, height:number): [number,number] {
-  const [x,y=x]=value.split(/\s+/)
-  const size=(part:string,axis:number)=>Math.max(0, Math.min(axis/2,(Number.parseFloat(part)||0)*(part.endsWith('%')?axis/100:1)))
-  return [size(x,width),size(y,height)]
-}
-
-function snowContour(panel:Element,rect:DOMRect,x:number,width:number,top:number,height:number):string {
-  const style=getComputedStyle(panel)
-  const left=usedRadius(style.borderBottomLeftRadius,rect.width,rect.height)
-  const right=usedRadius(style.borderBottomRightRadius,rect.width,rect.height)
-  const edge=rect.bottom-top
-  // Use the bottom tangency for the entire thin border pixel. This avoids
-  // painting beyond the corner when its preceding fractional row is antialiased.
-  const inset=([rx]:[number,number],y:number)=>rx+Math.min(6,rx*.26+1)*Math.max(0,y-edge)/Math.max(1,height-edge)
-  const yStops=[0,edge*.25,edge*.5,edge*.75,edge,height]
-  const clamp=(value:number)=>Math.min(width,Math.max(0,value))
-  const leftPoints=yStops.map(y=>[clamp(rect.left-x+inset(left,y)),y])
-  const rightPoints=yStops.slice().reverse().map(y=>[clamp(rect.right-x-inset(right,y)),y])
-  return 'polygon('+[...leftPoints,...rightPoints].map(([a,b])=>a.toFixed(3)+'px '+b.toFixed(3)+'px').join(',')+')'
-}
 
 function topAccent(panel:Element): Accent|null {
   const rect=panel.getBoundingClientRect(), vv=window.visualViewport
@@ -54,17 +33,29 @@ function topAccent(panel:Element): Accent|null {
   }
   const strandWidth=Math.min(13,x-left)
   const bottom=top+(vv?.height??document.documentElement.clientHeight)
-  const contentBottom=panel.querySelector('.friend-dock-body')?.getBoundingClientRect().bottom??rect.bottom-1
-  const baseTop=Math.max(contentBottom,rect.bottom-1)
-  const bottomControls=Array.from(document.querySelectorAll('.friend-dock-actions button,[data-mobile-main-nav] a,[data-mobile-main-nav] button'),node=>node.getBoundingClientRect())
-  const baseLimit=bottomControls.reduce((y,box)=>box.width>0&&box.height>0&&box.top>=baseTop&&box.right>x&&box.left<r?Math.min(y,box.top):y,bottom)
-  const baseHeight=Math.min(14,baseLimit-baseTop-.35)
+  const body=panel.querySelector('.friend-dock-body')
+  const bodyBox=body?.getBoundingClientRect()
+  const end=Math.min(rect.bottom-.12,bottom)
+  const drifts=(['left','right'] as const).flatMap(side=>{
+    const [start,fraction,depth]=side==='left'?[.145,.148,5.2]:[.665,.193,6.3]
+    const startX=x+width*start,patchWidth=width*fraction
+    let paintTop=end-depth
+    if(body&&bodyBox&&paintTop<bodyBox.bottom){
+      const candidates=body.querySelectorAll('a,button,input,textarea,select,[role="button"],p,time')
+      for(const node of candidates){
+        const bounds=node.getBoundingClientRect()
+        if(bounds.width>0&&bounds.height>0&&bounds.left<startX+patchWidth&&bounds.right>startX
+          &&bounds.top<bodyBox.bottom&&bounds.bottom>paintTop)paintTop=Math.max(paintTop,Math.min(bounds.bottom,bodyBox.bottom)+.2)
+      }
+    }
+    return end-paintTop>=1 ? [{side,box:{left:startX,top:paintTop,width:patchWidth,height:end-paintTop}}] : []
+  })
   return {
     box:{left:x,top:rect.top-overhead,width,height:overhead},
     left:wing('left'),right:wing('right'),
     greeting:greetingTop>=top ? {left:greetingLeft,top:greetingTop,width:greetingWidth,height:20} : null,
     lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.70,bottom-rect.top-2)} : null,
-    base:baseHeight>=3 ? {left:x,top:baseTop,width,height:baseHeight,clipPath:snowContour(panel,rect,x,width,baseTop,baseHeight)} : null,
+    drifts,
   }
 }
 
@@ -78,11 +69,12 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
       if(!id)id=requestAnimationFrame(update)
     }
     const motion=()=>ready(true)
+    const onScroll=()=>ready()
     const resize=typeof ResizeObserver==='function'?new ResizeObserver(()=>ready()):null
     const attributes=new MutationObserver(()=>ready())
     const unbind=()=>{
       resize?.disconnect();attributes.disconnect()
-      panel?.removeEventListener('animationstart',motion);panel?.removeEventListener('transitionrun',motion)
+      panel?.removeEventListener('animationstart',motion);panel?.removeEventListener('transitionrun',motion);panel?.removeEventListener('scroll',onScroll,true)
     }
     const update=()=>{
       id=0
@@ -92,7 +84,9 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
         unbind();panel=nextPanel
         if(panel){
           resize?.observe(panel);attributes.observe(panel,{attributes:true,attributeFilter:['style','class']})
-          panel.addEventListener('animationstart',motion);panel.addEventListener('transitionrun',motion)
+          const body=panel.querySelector('.friend-dock-body')
+          if(body)attributes.observe(body,{childList:true,subtree:true})
+          panel.addEventListener('animationstart',motion);panel.addEventListener('transitionrun',motion);panel.addEventListener('scroll',onScroll,{capture:true,passive:true})
           trackUntil=performance.now()+300
         }
       }
@@ -127,6 +121,6 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
       <span data-decoration-dock-wing="right" style={frame.accent.right}/>
       {frame.accent.greeting&&<span data-decoration-dock-greeting style={frame.accent.greeting}><i data-decoration-dock-figure="gingerbread"/><b>Merry Christmas</b><i data-decoration-dock-figure="snowman"/></span>}
       {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/><i/><i/><i/><i/></span>}
-      {frame.accent.base&&<span data-decoration-dock-base style={frame.accent.base}/>}
+      {frame.accent.drifts.map(({side,box})=><svg key={side} data-decoration-dock-drift={side} style={box} viewBox="0 0 100 8" preserveAspectRatio="none"><path d={side==='left'?'M0 8Q9 7 17 6T32 5Q42 1 49 1.1Q54 1 60 3Q66 4 72 3.7Q81 4 89 6T100 8Z':'M0 8Q7 7 15 6Q24 5 32 3.4Q39 2.4 46 4Q53 5 61 3.6Q72 .4 80 2Q89 4.5 94 6.8Q98 7.5 100 8Z'}/><path data-decoration-dock-drift-shadow d={side==='left'?'M0 8Q18 6 29 6.4Q44 6.8 54 5.6Q66 4.8 76 6Q92 6.4 100 8Z':'M0 8Q20 7 35 6Q47 6.8 60 6Q75 4.7 85 6.1Q96 7.4 100 8Z'}/></svg>)}
     </span>,frame.host) : null
 }

@@ -69,7 +69,7 @@ async function verifyRealNextPublicDecoration(packId: string) {
     for(const id of [
       'christmas-v10-garland-desktop-glints','christmas-v10-garland-mobile-glints',
       'christmas-v9-nav-home','christmas-v9-nav-plaza','christmas-v9-nav-center','christmas-v9-nav-music','christmas-v9-nav-me',
-      'christmas-v12-left-lights','christmas-v14-dock-snow-shelf','christmas-v16-dock-pine-left','christmas-v16-dock-pine-right',
+      'christmas-v12-left-lights','christmas-v16-dock-pine-left','christmas-v16-dock-pine-right',
     ] as const){
       assert.equal(manifestAssets.has(id),false,'Derived companion does not belong to the active manifest: '+id)
       await verifySvg(builtinDecorationAssets[id])

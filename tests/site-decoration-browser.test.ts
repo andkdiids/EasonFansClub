@@ -440,40 +440,31 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(greeting&&greetingTextBox&&greeting.y>=panel.y-14&&greeting.y+greeting.height<=panel.y+8,'lowered greeting uses only the safe upper strip')
       assert.equal(await greetingText.evaluate(el=>getComputedStyle(el).fontWeight),'700')
       assert.ok(Math.abs(greeting.x+greeting.width/2-panel.x-panel.w/2)<.1)
-      const base=normal.locator('[data-decoration-dock-base]')
-      const baseBox=await base.boundingBox(),panelBottom=panel.y+panel.h
-      const body=await dock.locator('.friend-dock-body').boundingBox()
-      assert.ok(baseBox&&body&&baseBox.y>=body.y+body.height-.1&&baseBox.y<panelBottom&&baseBox.y>=panelBottom-1.1&&baseBox.height<=14,'snow overlaps only the original lower border, never the body')
-      const viewportWidth=normal.viewportSize()!.width
-      const clipLeft=Math.max(0,Math.floor(baseBox.x)-4)
-      const baseClip={x:clipLeft,y:Math.floor(baseBox.y),width:Math.min(viewportWidth,Math.ceil(baseBox.x+baseBox.width)+4)-clipLeft,height:Math.max(3,Math.floor(baseBox.height))}
-      const radii=await dock.evaluate(el=>{const style=getComputedStyle(el);return [style.borderBottomLeftRadius,style.borderBottomRightRadius].map(value=>{const [x,y=x]=value.split(/\s+/).map(Number.parseFloat);return {x,y}})})
-      assert.ok(radii[0].x>0,'fixture exercises a genuine rounded corner')
-      assert.match(await base.evaluate(el=>getComputedStyle(el).clipPath),/^polygon\(/)
-      const snowShot=(hide:boolean)=>normal.screenshot({clip:baseClip,style:'[data-decoration-snow]{visibility:hidden}'+(hide?'[data-decoration-dock-base]{visibility:hidden}':'')})
+      const drifts=normal.locator('[data-decoration-dock-drift]'),panelBottom=panel.y+panel.h
+      assert.equal(await normal.locator('[data-decoration-dock-base]').count(),0,'obsolete full shelf is not mounted')
+      assert.equal(await drifts.count(),2)
+      const driftBoxes=await Promise.all((['left','right'] as const).map(side=>normal.locator('[data-decoration-dock-drift='+side+']').boundingBox()))
+      assert.ok(driftBoxes[0]&&driftBoxes[1])
+      const [leftSnow,rightSnow]=driftBoxes
+      assert.ok(leftSnow.x+leftSnow.width<panel.x+panel.w*.35&&rightSnow.x>panel.x+panel.w*.63,JSON.stringify({width,panel,leftSnow,rightSnow,styles:await drifts.evaluateAll(els=>els.map(el=>el.getAttribute('style')))}))
+      assert.ok(leftSnow.width<rightSnow.width&&leftSnow.height<rightSnow.height,'snowdrifts are asymmetrically sized, not one rail')
+      for(const box of [leftSnow,rightSnow])assert.ok(Math.abs(box.y+box.height-panelBottom)<.2)
+      const snowClip={x:Math.max(0,Math.floor(panel.x)-2),y:Math.floor(panelBottom)-8,width:Math.min(normal.viewportSize()!.width,Math.ceil(panel.x+panel.w)+2)-Math.max(0,Math.floor(panel.x)-2),height:11}
+      const snowShot=(hide:boolean)=>normal.screenshot({clip:snowClip,style:'[data-decoration-snow]{visibility:hidden}'+(hide?'[data-decoration-dock-drift]{visibility:hidden}':'')})
       const snowWith=await snowShot(false),snowWithout=await snowShot(true)
       const [painted,bare]=await Promise.all([snowWith,snowWithout].map(png=>sharp(png).raw().toBuffer({resolveWithObject:true})))
-      const borderRow=Math.max(0,Math.floor(panelBottom-.4)-baseClip.y)
-      const inset=(radius:{x:number;y:number},depth:number)=>radius.y===0||depth>=radius.y?0:depth>0?radius.x*(1-Math.sqrt(1-Math.pow(1-depth/radius.y,2))):radius.x
-      for(let y=0;y<painted.info.height;y++){
-        const depth=panelBottom-(baseClip.y+(y+.5)*baseClip.height/painted.info.height)
-        for(let x=0;x<painted.info.width;x++){
-          const px=baseClip.x+(x+.5)*baseClip.width/painted.info.width
-          if(px>=panel.x+inset(radii[0],depth)-1.1&&px<=panel.x+panel.w-inset(radii[1],depth)+1.1)continue
-          const i=(y*painted.info.width+x)*painted.info.channels
-          assert.ok([0,1,2].every(c=>Math.abs(painted.data[i+c]-bare.data[i+c])<=7),JSON.stringify({width,y,x,px,depth,radii}))
-        }
+      const counts=[0,0], bottomDepth=[Infinity,Infinity]
+      for(let y=0;y<painted.info.height;y++)for(let x=0;x<painted.info.width;x++){
+        const i=(y*painted.info.width+x)*painted.info.channels
+        if([0,1,2].every(c=>Math.abs(painted.data[i+c]-bare.data[i+c])<=7))continue
+        const px=snowClip.x+(x+.5)*snowClip.width/painted.info.width, py=snowClip.y+(y+.5)*snowClip.height/painted.info.height
+        const region=[leftSnow,rightSnow].findIndex(box=>px>=box.x-1&&px<=box.x+box.width+1&&py>=box.y-1)
+        assert.ok(region>=0&&py<=panelBottom+.6,JSON.stringify({width,px,py,panelBottom,region}))
+        counts[region]++
+        bottomDepth[region]=Math.min(bottomDepth[region],panelBottom-py)
       }
-      let covered=0,span=0
-      for(let x=Math.ceil(painted.info.width*.08);x<painted.info.width*.92;x++){
-        const i=(borderRow*painted.info.width+x)*painted.info.channels
-        span++
-        if([0,1,2].some(c=>Math.abs(painted.data[i+c]-bare.data[i+c])>7))covered++
-      }
-      assert.ok(covered/span>=.70,'paint continuously adheres to the true border: '+JSON.stringify({width,covered,span,borderRow}))
-      assert.ok(baseBox.y+baseBox.height<=await normal.evaluate(()=>visualViewport?.height??innerHeight))
-      assert.equal(await base.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
-      assert.equal(await base.locator('[data-decoration-dock-figure]').count(),0)
+      assert.ok(counts.every(count=>count>=35)&&bottomDepth.every(depth=>depth<=1),JSON.stringify({width,counts,bottomDepth}))
+      assert.deepEqual(await drifts.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).pointerEvents)),['none','none'])
       for(const [figure,asset] of [['gingerbread','home'],['snowman','me']]){
         const icon=titleCluster.locator('[data-decoration-dock-figure='+figure+']'),box=await icon.boundingBox()
         assert.ok(box&&box.width>10&&Math.abs(box.y-greetingTextBox.y)<3)
