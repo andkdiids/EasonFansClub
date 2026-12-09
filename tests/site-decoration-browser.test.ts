@@ -167,7 +167,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
   const pack={...christmasDecorationDraft(new Date(Date.now()-60_000)),endsAt:new Date(Date.now()+3_600_000).toISOString(),status:'PUBLISHED' as const,revision:2}
   const active=toPublicDecorationPack(pack)
   const assets=Object.entries(builtinDecorationAssets).map(([id,url])=>({id,url}))
-  for(const [engine,width,scheme] of [[chromium,1440,'day'],[webkit,390,'midnight']] as const){
+  for(const [engine,width,scheme] of [[chromium,1440,'day'],[webkit,390,'midnight'],[chromium,320,'day']] as const){
     const browser=await engine.launch()
     try {
       let live=false, revision=0, updates=0, imports=0, publicCalls=0, personalCalls=0, establishedBoundary:string|null=null, failPublic=false
@@ -236,7 +236,11 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(hatBox.width>=20 && railBox.width>=120 && railBox.height>=12 && railBox.y>=0)
       if(width>=600){
         const search=await normal.locator('.app-topbar-search').boundingBox()
-        assert.ok(search && railBox.x+railBox.width<=search.x,'desktop festive art stays left of search')
+        const tail=await normal.locator('[data-decoration-slot="desktop-topbar"] [data-decoration-asset="christmas-v2-tail"] img').boundingBox()
+        const actions=await normal.locator('.app-topbar-actions').boundingBox()
+        assert.ok(search && railBox.x+railBox.width<=search.x,'desktop primary festive art stays left of search')
+        assert.ok(search && tail && actions && tail.x>=search.x+search.width && tail.x+tail.width<=actions.x,
+          'desktop continuation fills the right gap without crossing search or controls')
       }
       assert.equal(await normal.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
       assert.equal(personalCalls,0,'public refresh never requests a personal preference')
@@ -249,7 +253,8 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         const close=dialog.getByRole('button',{name:'关闭 E院中心'})
         assert.equal(await accent.count(),1)
         const safe=(await accent.boundingBox())!,controls=(await close.boundingBox())!
-        assert.ok(safe.x+safe.width<controls.x,'garland must not overlap close/edit controls')
+        const edit=(await dialog.getByRole('button',{name:'编辑',exact:true}).boundingBox())!
+        assert.ok(safe.x+safe.width<Math.min(edit.x,controls.x),'garland must not overlap close/edit controls')
         if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-center.png')})
         await close.click()
       }

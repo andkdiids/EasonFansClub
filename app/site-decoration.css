@@ -119,6 +119,15 @@
   inset-inline-start:18px; width:min(var(--sd-width),max(30px,calc(50% - min(215px,21vw) - 76px))); height:min(var(--sd-height),65%); transform:none;
 }
 [data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v2-nav'] img { object-position:left top; }
+[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v2-tail'] {
+  inset-inline-start:auto; inset-inline-end:76px; inset-block-start:4px;
+  width:min(var(--sd-width),max(0px,calc(50% - min(215px,21vw) - 96px))); height:min(var(--sd-height),48%);
+  mask-image:linear-gradient(to right,transparent 0%,black 9%,black 91%,transparent 100%);
+}
+[data-decoration-slot='desktop-topbar'] [data-decoration-asset='christmas-v2-tail'] img { object-position:right top; }
+:root[data-theme='midnight'] :is([data-decoration-asset='christmas-v2-nav'],[data-decoration-asset='christmas-v2-tail']) img {
+  filter:brightness(1.4) saturate(1.12);
+}
 [data-decoration-slot='desktop-logo'] [data-decoration-asset='christmas-v2-cap'] {
   inset-inline-start:17px; inset-block-start:2px; width:var(--sd-width); height:var(--sd-height);
 }

@@ -12,7 +12,7 @@ test('Christmas uses contrast-safe registered artwork, integrated navigation and
   assert.deepEqual(parseDecorationPack(pack),pack)
   assert.equal(pack.slots['desktop-logo']?.[0].assetId,'christmas-v2-cap')
   assert.equal(pack.slots['mobile-logo']?.[0].assetId,'christmas-v2-cap')
-  assert.equal(pack.slots['desktop-topbar']?.length,1)
+  assert.deepEqual(pack.slots['desktop-topbar']?.map(row=>row.assetId),['christmas-v2-nav','christmas-v2-tail'])
   assert.equal(pack.slots['mobile-topbar']?.[0].assetId,'christmas-v2-nav')
   assert.equal(pack.slots['dialog-corner'],undefined)
   assert.equal(pack.slots.ecenter?.length,1)

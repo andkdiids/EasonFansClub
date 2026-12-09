@@ -26,6 +26,7 @@ export const builtinDecorationAssets = {
   'christmas-flake': '/decorations/christmas/flake.svg',
   'christmas-cover': '/decorations/christmas/cover.svg',
   'christmas-v2-nav': '/decorations/christmas/ecfc-christmas-nav-pine-bells-v2.svg',
+  'christmas-v2-tail': '/decorations/christmas/ecfc-christmas-nav-continuation.svg',
   'christmas-v2-cap': '/decorations/christmas/ecfc-christmas-logo-cap-v2.svg',
   'christmas-v2-garland': '/decorations/christmas/ecfc-christmas-garland.svg',
   'christmas-v2-hero': '/decorations/christmas/ecfc-christmas-hero-evergreen.svg',

@@ -4,7 +4,7 @@ export const christmasAssetNames: Record<string,string> = {
   'christmas-cover':'圣诞封面','christmas-pine':'松枝','christmas-holly':'冬青浆果','christmas-lights':'暖光灯串',
   'christmas-cap':'绒布圣诞帽','christmas-snow-edge':'积雪边缘','christmas-ornament':'复古挂球',
   'christmas-gifts':'牛皮纸礼物','christmas-bell':'铃铛','christmas-tree':'冬日松树','christmas-flake':'雪花',
-  'christmas-v2-nav':'松枝暖灯铃铛','christmas-v2-cap':'红绒圣诞帽','christmas-v2-garland':'冬青花环带','christmas-v2-hero':'冬日松树与礼物','christmas-v2-accent':'节日挂饰组合',
+  'christmas-v2-nav':'松枝暖灯铃铛','christmas-v2-tail':'暖灯松枝延伸','christmas-v2-cap':'红绒圣诞帽','christmas-v2-garland':'冬青花环带','christmas-v2-hero':'冬日松树与礼物','christmas-v2-accent':'节日挂饰组合',
 }
 
 function placement(assetId:string,width:number,height:number,more:Partial<DecorationAssetPlacement>={}): DecorationAssetPlacement {
@@ -22,7 +22,10 @@ export function christmasDecorationDraft(now=new Date()):DecorationPack {
     id:'merry-christmas',revision:0,name:'圣诞快乐',description:'一枝松绿，一盏暖灯。圣诞快乐，Merry Christmas。',
     coverAssetId:'christmas-cover',status:'DRAFT',startsAt:start.toISOString(),endsAt:end.toISOString(),eligibility:{type:'PUBLIC'},endBehavior:'CLASSIC',
     slots:{
-      'desktop-topbar':[placement('christmas-v2-nav',520,36,{devices:['DESKTOP'],category:'LIGHTS',animation:'TWINKLE',opacity:.95})],
+      'desktop-topbar':[
+        placement('christmas-v2-nav',520,36,{devices:['DESKTOP'],category:'LIGHTS',animation:'TWINKLE',opacity:.95}),
+        placement('christmas-v2-tail',224,27,{devices:['DESKTOP'],category:'LIGHTS',animation:'TWINKLE',opacity:.84}),
+      ],
       'mobile-topbar':[placement('christmas-v2-nav',520,21,{devices:['MOBILE'],category:'LIGHTS',animation:'TWINKLE',opacity:.92})],
       'desktop-logo':[placement('christmas-v2-cap',29,21,{x:0,y:0,devices:['DESKTOP'],layer:'FRONT',opacity:1})],
       'mobile-logo':[placement('christmas-v2-cap',25,18,{x:0,y:0,devices:['MOBILE'],layer:'FRONT',opacity:1})],
