@@ -21,7 +21,7 @@ function explainFixture(query: { sql: string; values: unknown[] }, qa: string) {
     }
     assert.equal(typeof value, 'string')
     const bytes = Buffer.from(value as string, 'utf8').toString('hex')
-    return "CONVERT(X'" + bytes + "' USING utf8mb4)"
+    return "_utf8mb4 X'" + bytes + "' COLLATE utf8mb4_unicode_ci"
   })
   assert.equal(binding, query.values.length)
   const out = spawnSync('mysql', [
@@ -29,7 +29,7 @@ function explainFixture(query: { sql: string; values: unknown[] }, qa: string) {
     '--user=' + url.username, '--database=ecfc_follow_perf_qa', '--default-character-set=utf8mb4',
     '--batch', '--raw', '--skip-column-names', '--binary-mode', '--connect-timeout=3',
   ], {
-    encoding: 'utf8', input: 'EXPLAIN FORMAT=JSON ' + sql + ';\n', timeout: 7500, maxBuffer: 256 * 1024,
+    encoding: 'utf8', input: 'SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;\nEXPLAIN FORMAT=JSON ' + sql + ';\n', timeout: 7500, maxBuffer: 256 * 1024,
     env: { ...process.env, MYSQL_PWD: url.password },
   })
   // The SQL plan can contain literal values. Never print stdout or stderr.
@@ -149,6 +149,21 @@ test('compare one-way hot recipient vs dispersed recipients on disposable MySQL 
     }
 
     if (compare) {
+      // Match literal encoding to the known disposable schema, without
+      // casting any indexed column or changing either application query.
+      const [collations] = await prisma.$queryRaw<Array<{ total: bigint; matching: bigint }>>`
+        SELECT COUNT(*) AS total, SUM(COLLATION_NAME = 'utf8mb4_unicode_ci') AS matching
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND (
+          (TABLE_NAME = 'User' AND COLUMN_NAME IN ('id', 'status')) OR
+          (TABLE_NAME = 'Profile' AND COLUMN_NAME = 'userId') OR
+          (TABLE_NAME = 'Block' AND COLUMN_NAME IN ('blockerId', 'blockedId')) OR
+          (TABLE_NAME = 'FriendFollow' AND COLUMN_NAME IN ('followerId', 'followedId')) OR
+          (TABLE_NAME = 'Notification' AND COLUMN_NAME IN ('recipientId', 'actorId', 'type', 'title'))
+        )
+      `
+      assert.deepEqual([Number(collations?.total), Number(collations?.matching)], [11, 11],
+        'Refusing an EXPLAIN literal adapter that does not match all compared fixture columns')
       const { evaluateFollowPairRead, pairEligibilityQuery, followNoticeQuery, followNoticeTitles } = await import('../lib/follow-pair-reads')
       const [a, b] = [prefix + '-policy-a', prefix + '-policy-b']
       createdIds.push(a, b)
