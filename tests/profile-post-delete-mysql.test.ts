@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import Module from 'node:module'
 import test from 'node:test'
 
@@ -13,6 +14,17 @@ if (isolated && (isolated.protocol !== 'mysql:' || isolated.hostname !== '127.0.
 test('production bulk delete route authenticates, keeps failures retriable and never purges referenced media', {
   skip: !isolated, timeout: 75_000,
 }, async () => {
+  const url = isolated!
+  // CREATE/DROP TRIGGER are not supported by the server's prepared-statement
+  // protocol. Run fixture-only DDL through the same mysql CLI used by this job.
+  // The loopback/schema guard above applies first; never put a password in argv.
+  const ddl = (statement: string) => {
+    execFileSync('mysql', [
+      '--protocol=TCP', '--host=127.0.0.1', '--port=' + (url.port || '3306'),
+      '--user=' + decodeURIComponent(url.username), '--database=ecfc_profile_post_delete_qa',
+      '--delimiter=//', '--execute=' + statement + '//',
+    ], { env: { ...process.env, MYSQL_PWD: decodeURIComponent(url.password) }, stdio: ['ignore', 'pipe', 'pipe'] })
+  }
   process.env.DATABASE_URL = database!
   process.env.AUTH_SECRET = process.env.JWT_SECRET = randomUUID() + randomUUID()
   // Match the project's existing route integration tests: replace only Next's
@@ -115,7 +127,7 @@ test('production bulk delete route authenticates, keeps failures retriable and n
 
     // A trigger on the dedicated synthetic schema gives a deterministic transaction failure.
     // It only matches a generated fixture ID and never touches real data.
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER \`${trigger}\` BEFORE UPDATE ON \`Post\` FOR EACH ROW BEGIN
+    ddl(`CREATE TRIGGER \`${trigger}\` BEFORE UPDATE ON \`Post\` FOR EACH ROW BEGIN
       IF NEW.id = '${retry}' AND NEW.isDeleted = 1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'isolated bulk QA'; END IF;
     END`)
     const mixed = await submit([first, retry, first], 200)
@@ -136,7 +148,7 @@ test('production bulk delete route authenticates, keeps failures retriable and n
     assert.equal(after.postCount, 1)
     assert.match(after.coverUrl || '', /qa-kept-cover/)
 
-    await prisma.$executeRawUnsafe(`DROP TRIGGER \`${trigger}\``)
+    ddl(`DROP TRIGGER \`${trigger}\``)
     const next = await submit([first, retry], 200)
     assert.equal(next.ok, true)
     assert.deepEqual(next.deletedIds, [retry])
@@ -146,7 +158,7 @@ test('production bulk delete route authenticates, keeps failures retriable and n
     assert.deepEqual(simultaneous.flatMap(result => result.alreadyDeletedIds || []), [race])
     assert.equal(await live(race), false)
   } finally {
-    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS \`${trigger}\``)
+    ddl(`DROP TRIGGER IF EXISTS \`${trigger}\``)
     await prisma.$disconnect()
   }
 })
