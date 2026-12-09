@@ -25,7 +25,7 @@ function topAccent(panel:Element): Accent|null {
     const start=edge==='left'?x:r-nominalWidth
     const limit=controls.reduce((y,box)=>box.right>start&&box.left<start+nominalWidth?Math.min(y,box.top):y,rect.top+12)
     // Alpha medians measured from the two official SVGs, not their transparent box midpoints.
-    const alphaMedian=.411
+    const alphaMedian=.496
     const inside=Math.max(0,Math.min(11,limit-rect.top-.75))
     const height=Math.min(22,inside/(1-alphaMedian),overhead/alphaMedian)
     const wingWidth=nominalWidth*Math.min(1,height/17)
@@ -33,13 +33,17 @@ function topAccent(panel:Element): Accent|null {
   }
   const strandWidth=Math.min(13,x-left)
   const bottom=top+(vv?.height??document.documentElement.clientHeight)
-  const baseHeight=Math.min(22,bottom-rect.bottom-1)
+  const contentBottom=panel.querySelector('.friend-dock-body')?.getBoundingClientRect().bottom??rect.bottom-1
+  const baseTop=Math.max(contentBottom,rect.bottom-1)
+  const bottomControls=Array.from(document.querySelectorAll('.friend-dock-actions button,[data-mobile-main-nav] a,[data-mobile-main-nav] button'),node=>node.getBoundingClientRect())
+  const baseLimit=bottomControls.reduce((y,box)=>box.width>0&&box.height>0&&box.top>=baseTop&&box.right>x&&box.left<r?Math.min(y,box.top):y,bottom)
+  const baseHeight=Math.min(14,baseLimit-baseTop-.35)
   return {
     box:{left:x,top:rect.top-overhead,width,height:overhead},
     left:wing('left'),right:wing('right'),
     greeting:greetingTop>=top ? {left:greetingLeft,top:greetingTop,width:greetingWidth,height:20} : null,
     lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.70,bottom-rect.top-2)} : null,
-    base:baseHeight>=7 ? {left:x,top:rect.bottom,width,height:baseHeight} : null,
+    base:baseHeight>=3 ? {left:x,top:baseTop,width,height:baseHeight} : null,
   }
 }
 

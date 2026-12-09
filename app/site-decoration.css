@@ -248,10 +248,10 @@
 .friend-dock-modal-root>[data-decoration-dock-exterior] { position:fixed; inset:0; z-index:var(--layer-friend-window); pointer-events:none!important; }
 [data-decoration-outer-edge] { position:fixed; pointer-events:none; background-position:center; background-size:100% 100%; background-repeat:no-repeat; }
 [data-decoration-dock-wing],[data-decoration-dock-strand] { position:fixed; pointer-events:none; background:center / 100% 100% no-repeat; }
-[data-decoration-dock-wing='left'] { background-image:url('/decorations/christmas/ecfc-christmas-v15-dock-pine-left.svg'); }
-[data-decoration-dock-wing='right'] { background-image:url('/decorations/christmas/ecfc-christmas-v15-dock-pine-right.svg'); }
+[data-decoration-dock-wing='left'] { background-image:url('/decorations/christmas/ecfc-christmas-v16-dock-pine-left.svg'); }
+[data-decoration-dock-wing='right'] { background-image:url('/decorations/christmas/ecfc-christmas-v16-dock-pine-right.svg'); }
 [data-decoration-dock-strand] { background-image:url('/decorations/christmas/ecfc-christmas-v12-left-lights.svg'); }
-[data-decoration-dock-strand] i { position:absolute; left:var(--bulb-x); top:var(--bulb-y); width:3px; height:5px; border-radius:32% 32% 55% 55%; transform:translate(-50%,-18%); background:linear-gradient(to bottom,#7c684c 0 28%,#fadd99 35%,#e4a951 100%); box-shadow:0 1px 4px #efbc6266; animation:sd-dock-bulb var(--bulb-speed) ease-in-out var(--bulb-delay) infinite; opacity:.74; }
+[data-decoration-dock-strand] i { position:absolute; left:var(--bulb-x); top:var(--bulb-y); width:2.5px; height:3.5px; border-radius:45% 45% 65% 65%; transform:translate(-50%,-40%); background:#f6cf83; box-shadow:0 0 2px 1px #eec46d4d; animation:sd-dock-bulb var(--bulb-speed) ease-in-out var(--bulb-delay) infinite; opacity:.74; }
 [data-decoration-dock-strand] i:nth-child(1) { --bulb-x:40%; --bulb-y:7%; --bulb-speed:8.2s; --bulb-delay:-1s; }
 [data-decoration-dock-strand] i:nth-child(2) { --bulb-x:27%; --bulb-y:17%; --bulb-speed:9.3s; --bulb-delay:-3.1s; }
 [data-decoration-dock-strand] i:nth-child(3) { --bulb-x:49%; --bulb-y:32%; --bulb-speed:9.2s; --bulb-delay:-4.2s; }
@@ -284,4 +284,3 @@
 .app-topbar:has([data-decoration-asset='christmas-v10-walnut']) :is(.app-topbar-brand,.app-topbar-actions,.app-topbar-search) { position:relative; z-index:3; }
 .app-topbar:has([data-decoration-asset='christmas-v10-walnut']) .app-topbar-search { color:#fff5de; background:#382b24; border-color:#92725a; }
 .app-topbar:has([data-decoration-asset='christmas-v10-walnut']) :is(.app-topbar-search input,.app-topbar-search input::placeholder,.app-topbar-theme-toggle button,.app-topbar-brand strong,.app-topbar-brand small) { color:#fff5de; }
-[data-decoration-outer-edge='top'] { overflow:hidden; }

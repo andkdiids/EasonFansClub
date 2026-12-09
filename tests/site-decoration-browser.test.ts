@@ -412,17 +412,24 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         const panel=decoratedGeometry[0]
         assert.ok(Math.abs(wing.key==='left'?wing.x-panel.x:wing.x+wing.width-panel.x-panel.w)<.1,'wing anchors to its true panel corner')
         assert.ok(wing.width/wing.height>=3.1,'wing keeps wider foliage with no extra vertical intrusion')
-        assert.match(await normal.locator('[data-decoration-dock-wing='+wing.key+']').evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v15-dock-pine-'+wing.key))
-        const {data,info}=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v15-dock-pine-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'fill'}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
-        let inner=0,outer=0
+        assert.match(await normal.locator('[data-decoration-dock-wing='+wing.key+']').evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v16-dock-pine-'+wing.key))
+        const {data,info}=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v16-dock-pine-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'fill'}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+        let inner=0,outer=0,edgeAlpha=0
         for(let y=0;y<info.height;y++)for(let x=0;x<info.width;x++){
           const alpha=data[(y*info.width+x)*4+3]
+          if(x===0||x===info.width-1||y===0||y===info.height-1)edgeAlpha+=alpha
           if(wing.y+(y+.5)/info.height*wing.height>=wing.boundary)inner+=alpha;else outer+=alpha
         }
-        const prior=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v11-trim-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'fill'}).ensureAlpha().raw().toBuffer()
+        assert.equal(edgeAlpha,0,'top, bottom, left and right SVG boundaries must not crop any painted needle: '+wing.key)
+        assert.equal(await normal.locator('[data-decoration-dock-wing='+wing.key+']').evaluate(el=>getComputedStyle(el).overflow),'visible')
+        // Compare actual visible occupied area against the previously narrow V14 box with the same control clearance.
+        const oldAlphaMedian=wing.key==='left'?.355:.351
+        const oldHeight=Math.min(22,(wing.y+wing.height-wing.boundary)/(1-oldAlphaMedian))
+        const oldWidth=Math.min(70,panel.w*.30)*oldHeight/22
+        const prior=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v11-trim-'+wing.key+'.svg')).resize(Math.round(oldWidth*4),Math.round(oldHeight*4),{fit:'fill'}).ensureAlpha().raw().toBuffer()
         let priorAlpha=0
         for(let i=3;i<prior.length;i+=4)priorAlpha+=prior[i]
-        assert.ok(inner+outer>priorAlpha*1.45,'more visible pine density at equal actual sprite size')
+        assert.ok(inner+outer>priorAlpha*1.25,'larger actual visible pine area than the former narrow trimmed sprite')
         const insideShare=inner/(inner+outer)
         assert.ok(insideShare>=.35&&insideShare<=.65,'visible alpha should split across the border: '+JSON.stringify({width,side:wing.key,insideShare}))
       }
@@ -435,7 +442,20 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(Math.abs(greeting.x+greeting.width/2-panel.x-panel.w/2)<.1)
       const base=normal.locator('[data-decoration-dock-base]')
       const baseBox=await base.boundingBox(),panelBottom=panel.y+panel.h
-      assert.ok(baseBox&&Math.abs(baseBox.y-panelBottom)<.1&&baseBox.height<=22,'snow touches the true bottom without entering content')
+      const body=await dock.locator('.friend-dock-body').boundingBox()
+      assert.ok(baseBox&&body&&baseBox.y>=body.y+body.height-.1&&baseBox.y<panelBottom&&baseBox.y>=panelBottom-1.1&&baseBox.height<=14,'snow overlaps only the original lower border, never the body')
+      const baseClip={x:Math.floor(baseBox.x),y:Math.floor(baseBox.y),width:Math.floor(baseBox.width),height:Math.max(3,Math.floor(baseBox.height))}
+      const snowShot=(hide:boolean)=>normal.screenshot({clip:baseClip,style:'[data-decoration-snow]{visibility:hidden}'+(hide?'[data-decoration-dock-base]{visibility:hidden}':'')})
+      const snowWith=await snowShot(false),snowWithout=await snowShot(true)
+      const [painted,bare]=await Promise.all([snowWith,snowWithout].map(png=>sharp(png).raw().toBuffer({resolveWithObject:true})))
+      const borderRow=Math.max(0,Math.floor(panelBottom-.4)-baseClip.y)
+      let covered=0,span=0
+      for(let x=Math.ceil(painted.info.width*.08);x<painted.info.width*.92;x++){
+        const i=(borderRow*painted.info.width+x)*painted.info.channels
+        span++
+        if([0,1,2].some(c=>Math.abs(painted.data[i+c]-bare.data[i+c])>7))covered++
+      }
+      assert.ok(covered/span>=.70,'paint continuously adheres to the true border: '+JSON.stringify({width,covered,span,borderRow}))
       assert.ok(baseBox.y+baseBox.height<=await normal.evaluate(()=>visualViewport?.height??innerHeight))
       assert.equal(await base.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
       assert.equal(await base.locator('[data-decoration-dock-figure]').count(),0)
