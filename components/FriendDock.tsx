@@ -1897,6 +1897,7 @@ function FriendDockForViewer({
       isFriendContext: friend.relationshipStatus === undefined || friend.relationshipStatus === 'FRIEND',
     }),
   ), [friends])
+  const showAlphabetIndex = !isSearchMode && friendListViewMode === 'alphabetical' && friendListReady && alphabeticalFriendSections.length > 0
   const alphabeticalLetters = useMemo(
     () => alphabeticalFriendSections.map((section) => section.letter),
     [alphabeticalFriendSections],
@@ -2030,6 +2031,9 @@ function FriendDockForViewer({
             <div
               ref={messageListRef}
               className="friend-chat-messages"
+              role="region"
+              aria-label="私信聊天记录"
+              tabIndex={0}
               onScroll={(event) => {
                 const element = event.currentTarget
                 nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
@@ -2308,6 +2312,9 @@ function FriendDockForViewer({
                   <div
                     ref={chatListRef}
                     className="friend-dock-list friend-chat-list"
+                    role="region"
+                    aria-label="好友会话列表"
+                    tabIndex={0}
                     onScroll={(event) => {
                       chatListScrollTopRef.current = event.currentTarget.scrollTop
                       if (activeConversationMenuId) setActiveConversationMenuId(null)
@@ -2374,7 +2381,13 @@ function FriendDockForViewer({
               </div>
             ) : null}
             <div className="friend-dock-list-region">
-            <div ref={friendListRef} className="friend-dock-list">
+            <div
+              ref={friendListRef}
+              className={`friend-dock-list${showAlphabetIndex ? ' has-alphabet-index' : ''}`}
+              role="region"
+              aria-label={isSearchMode ? '好友搜索结果' : friendListViewMode === 'groups' ? '好友分组列表' : '通讯录好友列表'}
+              tabIndex={0}
+            >
               {isSearchMode ? visibleUsers.map((friend) => (
                 <FriendRow
                   key={friend.id}
@@ -2476,7 +2489,7 @@ function FriendDockForViewer({
               {!loadingList && !error && !visibleUsers.length ? <p className="friend-dock-empty">{isSearchMode ? (query.trim().length < 2 ? '请输入至少 2 个字符' : '没有找到匹配用户') : '暂无好友'}</p> : null}
               <div className="friend-dock-list-end" aria-hidden="true" />
             </div>
-            {!isSearchMode && friendListViewMode === 'alphabetical' && friendListReady && alphabeticalFriendSections.length ? (
+            {showAlphabetIndex ? (
               <FriendAlphabetIndex activeLetter={activeAlphabetLetter} onSelect={scrollToAlphabetLetter} />
             ) : null}
             </div>
@@ -2488,6 +2501,7 @@ function FriendDockForViewer({
         </FriendDockBodyBoundary>
         {error ? <p className="friend-dock-error">{error}<button type="button" onClick={() => setError('')}>×</button></p> : null}
         {profileFriend ? <FriendProfileCard
+          fromActivityDock
           friend={profileFriend}
           onClose={() => setProfileFriend(null)}
           onNavigate={closeDock}

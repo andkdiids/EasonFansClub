@@ -92,6 +92,6 @@ test('each new friend click overwrites the previous anchor instead of reusing an
 
 test('mobile and desktop use the same internally scrollable list ref', () => {
   assert.match(friendDock, /const friendListRef = useRef<HTMLDivElement>\(null\)/)
-  assert.match(friendDock, /<div ref=\{friendListRef\} className="friend-dock-list">/)
+  assert.match(friendDock, /<div\s+ref=\{friendListRef\}\s+className=\{\x60friend-dock-list\$\{showAlphabetIndex \? ' has-alphabet-index' : ''\}\x60\}\s+role="region"\s+aria-label=\{[^}]+\}\s+tabIndex=\{0\}/)
   assert.match(read('app/globals.css'), /\.friend-dock-list \{[^}]*overflow-x:hidden;[^}]*overflow-y:auto/)
 })

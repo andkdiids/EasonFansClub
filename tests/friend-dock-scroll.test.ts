@@ -17,9 +17,12 @@ test('FriendDock 打开时锁定所有视口的背景，并恢复原始滚动位
 })
 test('今天只做一件事和新生活使用可滚动、隐藏滚动条的独立内容区', () => {
   assert.match(css, /\.friend-dock-modal-root \{[\s\S]*?position: fixed;[\s\S]*?inset: 0;[\s\S]*?overflow: hidden;[\s\S]*?overscroll-behavior: none;/u)
-  assert.match(css, /\.friend-dock-panel \.growth-panel \{[\s\S]*?overflow-y:auto;[\s\S]*?overscroll-behavior:contain;[\s\S]*?touch-action:pan-y;[\s\S]*?-webkit-overflow-scrolling:touch;[\s\S]*?scrollbar-width:none;/u)
+  assert.match(css, /\.friend-dock-panel \.growth-panel \{[\s\S]*?overflow-y:auto;[\s\S]*?overscroll-behavior:contain;[\s\S]*?touch-action:pan-y;[\s\S]*?-webkit-overflow-scrolling:touch;\s*\}/u)
   assert.match(css, /\.friend-dock-panel \.growth-panel \{[\s\S]*?overflow-x:hidden;[\s\S]*?overscroll-behavior-y:contain;/u)
-  assert.match(css, /\.friend-dock-panel \.growth-panel::-webkit-scrollbar \{ display:none; width:0; height:0; \}/u)
+  const dockRails = css.match(/\.friend-dock-panel :is\(\.friend-dock-list,\.friend-chat-messages,\.growth-panel,[^)]+\),[\s\S]*?\{([^}]+)\}/u)?.[1] ?? ''
+  assert.match(dockRails, /scrollbar-width:none; scrollbar-gutter:auto; -ms-overflow-style:none;/u)
+  assert.doesNotMatch(dockRails, /(?:^|;)\s*overflow(?:-[xy])?\s*:/u)
+  assert.match(css, /\.friend-dock-panel :is\(\.friend-dock-list,\.friend-chat-messages,\.growth-panel,[^)]+\)::-webkit-scrollbar,[\s\S]*?\{ display:none; width:0; height:0; \}/u)
   assert.match(css, /\.friend-dock-panel \.growth-panel \{[\s\S]*?min-height:0;[\s\S]*?flex:1 1 0;/u)
 })
 
