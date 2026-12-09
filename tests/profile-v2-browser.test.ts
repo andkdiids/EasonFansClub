@@ -755,3 +755,80 @@ test('私密作品卡：本人可打开并保存，失败保留原状态，访�
     }
   }
 })
+
+test('owner can edit the same post and safely delete from the actual works grid with no collections', { skip: !QA, timeout: 90_000 }, async () => {
+  for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    const browser = await engine.launch()
+    try {
+      const { page, context } = await open(browser, width)
+      await page.addScriptTag({ content: `(() => {
+        const oldFetch = window.fetch
+        let calls = 0
+        Object.assign(window, { fixtureDeleteCallCount: () => calls })
+        window.fetch = async (input, init) => {
+          const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
+          if (path.pathname.endsWith('/posts/bulk-delete')) {
+            calls += 1
+            const ids = (JSON.parse(String(init?.body))).postIds
+            const deletedIds = calls === 1 ? [] : calls === 2 ? ids.filter(id => id === 'p1') : ids
+            return Response.json({ ok: deletedIds.length === ids.length, deletedIds, deleted: deletedIds.length, failed: ids.length - deletedIds.length,
+              message: deletedIds.length ? undefined : '批量删除测试失败' })
+          }
+          if (path.pathname.endsWith('/public-modules') && path.searchParams.get('module') === 'posts') {
+            const response = await oldFetch(input, init)
+            return Response.json({ ...await response.json(), groups: [] }) // deliberately stale: confirmed IDs must stay gone
+          }
+          return oldFetch(input, init)
+        }
+      })()` })
+      await mount(page, { id: 'self-1' }, { isSelf: true })
+      const manage = page.getByRole('button', { name: '管理帖子', exact: true })
+      await manage.waitFor()
+      await page.locator('.profile-v2-cell').first().waitFor()
+      await page.evaluate(() => {
+        for (const key of ['profile-works:test:page1', 'profile-works:test:collection']) {
+          sessionStorage.setItem(key, JSON.stringify({ items: [{id:'p1'}, {id:'p2'}, {id:'p3'}] }))
+        }
+      })
+      const edit = page.locator('.profile-v2-post-actions').first().getByRole('link')
+      const href = new URL((await edit.getAttribute('href'))!, 'https://example.invalid')
+      assert.equal(href.pathname, '/posts/p1/edit')
+      assert.equal(href.searchParams.get('returnTo'), '/user/10086')
+      await manage.click()
+      assert.equal(await page.locator('a.profile-v2-cell').count(), 0)
+      const selected = page.locator('.profile-v2-cell-select input')
+      await page.locator('label.profile-v2-cell').first().click({ position: { x: 15, y: 35 } })
+      assert.equal(await selected.nth(0).isChecked(), true)
+      await selected.nth(1).check()
+      await page.getByRole('button', { name: '删除选中' }).click()
+      await page.getByRole('button', { name: '取消', exact: true }).click()
+      assert.equal(await page.evaluate(() => (window as unknown as { fixtureDeleteCallCount: () => number }).fixtureDeleteCallCount()), 0)
+      await page.getByRole('button', { name: '删除选中' }).click()
+      await page.getByRole('button', { name: '确认删除' }).click()
+      await page.getByText('批量删除测试失败', { exact: true }).waitFor()
+      assert.equal(await selected.count(), 4)
+      await page.getByRole('button', { name: '确认删除' }).click()
+      await page.getByText('1 篇帖子未删除，请重试', { exact: true }).waitFor()
+      assert.equal(await selected.count(), 3)
+      assert.equal(await selected.nth(0).isChecked(), true)
+      await page.getByRole('button', { name: '删除选中' }).click()
+      await page.getByRole('button', { name: '确认删除' }).click()
+      await page.waitForFunction(() => document.querySelectorAll('.profile-v2-cell-select input').length === 2)
+      assert.equal(await selected.nth(0).isChecked(), false)
+      for (const key of ['profile-works:test:page1', 'profile-works:test:collection']) {
+        const snapshot = await page.evaluate(k => JSON.parse(sessionStorage.getItem(k)!), key)
+        assert.deepEqual(snapshot.items, [{id:'p3'}])
+      }
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, `profile-delete-management-${width}.png`) })
+      assert.equal(await page.evaluate(() => (window as unknown as { fixtureDeleteCallCount: () => number }).fixtureDeleteCallCount()), 3)
+      await context.close()
+
+      const visitor = await open(browser, width)
+      await mount(visitor.page)
+      assert.equal(await visitor.page.getByRole('button', { name: '管理帖子', exact: true }).count(), 0)
+      assert.equal(await visitor.page.locator('.profile-v2-post-actions').count(), 0)
+      await visitor.context.close()
+    } finally { await browser.close() }
+  }
+})
