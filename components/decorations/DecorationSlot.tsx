@@ -1,7 +1,7 @@
 'use client'
 
 import type { CSSProperties } from 'react'
-import type { DecorationSlot as Slot } from '@/lib/site-decoration'
+import { builtinDecorationAssets, type DecorationSlot as Slot } from '@/lib/site-decoration'
 import { useDecoration } from './DecorationProvider'
 
 const navSlots:readonly Slot[] = ['desktop-topbar','desktop-logo','desktop-sidebar','desktop-quick-links','mobile-topbar','mobile-logo','mobile-bottom-nav','ecenter','friend-dock','back-to-top']
@@ -17,7 +17,8 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
   const computed = assets.flatMap((entry,index) => {
     const asset = config.snapshot.assets.find((candidate)=>candidate.id===entry.assetId)
     if (!asset) return []
-    const isRailTile = entry.assetId === 'christmas-v3-fir' || entry.assetId === 'christmas-v3-bottom'
+    const isRailTile = entry.assetId === 'christmas-v3-bottom'
+    const isMobileWrap = name === 'mobile-topbar' && entry.assetId === 'christmas-v4-mobile'
     const style = {
       ...(isRailTile ? { backgroundImage: 'url("'+asset.url+'")' } : {}),
       '--sd-width':Math.round(entry.width * entry.scale)+'px',
@@ -32,8 +33,10 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
       data-mobile={(previewDevice || entry.devices.includes('MOBILE')) ? 'yes':undefined}
       data-day={(previewScheme || entry.schemes.includes('DAY')) ? 'yes':undefined}
       data-midnight={(previewScheme || entry.schemes.includes('MIDNIGHT')) ? 'yes':undefined}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {!isRailTile&&<img src={asset.url} alt="" draggable={false} loading={name==='home'||name==='background'?'lazy':'eager'} decoding="async" />}
+      {!isRailTile&&<picture>
+        {isMobileWrap&&<source media="(max-width:354px)" srcSet={builtinDecorationAssets['christmas-v4-compact']} />}
+        <img src={asset.url} alt="" draggable={false} loading={name==='home'||name==='background'?'lazy':'eager'} decoding="async" />
+      </picture>}
     </span>]
   })
   return computed.length ? <span aria-hidden="true" className="sd-layer" data-decoration-slot={name}>{computed}</span> : null

@@ -137,6 +137,7 @@ const shellSource = `
 import { createRoot } from 'react-dom/client'
 import { usePathname } from 'next/navigation'
 import { Topbar } from './components/layout/Topbar'
+import { HomeHero } from './components/HomeHero'
 import { Sidebar } from './components/layout/Sidebar'
 import { MobileNavigation } from './components/layout/MobileNavigation'
 import { DecorationProvider } from './components/decorations/DecorationProvider'
@@ -159,12 +160,13 @@ function DemoForum(){
 }
 function Screen(){
   const admin=usePathname()==='/admin/decoration'
+  const homepage=usePathname()==='/community'
   return <><DecorationSnow />{admin ? <DecorationAdmin initial={window.__admin}/> : window.__guest ?
     <main className="sd-anchor" style={{minHeight:640}}><DecorationSlot name="home"/><h1>访客页面</h1></main> :
     <div className="app-shell">
       <Sidebar user={user} growth={growth} logoUrl={null} unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
       <div className="app-main-area"><Topbar user={user} logoUrl={null} canAccessAdmin={false}/>
-        <div className="app-page-content"><DemoForum /><div style={{height:72,position:"relative"}}><DecorationSlot name="home" /></div></div>
+        <div className="app-page-content">{homepage?<><HomeHero slides={[]} siteName="私家E院" buttonColor="#2075f4" styleConfig={{}} defaultTitle="私家E院" defaultSubtitle="好想唱一阕歌，叫你认清我。"/><DemoForum /></>:<DemoForum />}<div style={{height:72,position:"relative"}}><DecorationSlot name="home" /></div></div>
       </div>
       <MobileNavigation unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
     </div>}</>
@@ -224,13 +226,15 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const admin=await open(browserA,'/admin/decoration')
       const guest=await open(browserA,'/community?guest')
       const normal=await open(clientB,'/forum?legacy')
-      const artwork='[data-decoration-asset="christmas-v3-fir"]'
+      const artwork='[data-decoration-asset="'+(width<600?'christmas-v4-mobile':'christmas-v5-desktop')+'"] img'
+      const beam='[data-decoration-slot="'+(width<600?'mobile-topbar':'desktop-topbar')+'"] [data-decoration-asset="christmas-v6-beam"] img'
       const guestArtwork='[data-decoration-asset="christmas-v2-hero"] img'
       const railSlot=width<600?'mobile-topbar':'desktop-topbar'
       const visibleRail=normal.locator('[data-decoration-slot="'+railSlot+'"] '+artwork)
-      await normal.getByRole('heading',{name:'私家E院'}).waitFor()
+      await normal.locator('.qa-forum').getByRole('heading',{name:'私家E院'}).waitFor()
       await guest.getByRole('heading',{name:'访客页面'}).waitFor()
       assert.equal(await normal.locator(artwork).count(),0)
+      assert.equal(await normal.locator(beam).count(),0,'classic header has no seasonal paint')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-before.png')})
       assert.equal(await admin.locator('input[type=file],input[type=number]').count(),0,'ready-made experience needs neither upload nor numeric config')
       await admin.getByRole('button',{name:'预览圣诞装扮'}).click()
@@ -248,24 +252,74 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       await visibleRail.waitFor()
       assert.equal(await normal.locator('[data-decoration-snow="live"]').count(),1)
       const slot=width<600?'mobile-logo':'desktop-logo'
-      const hat=normal.locator('[data-decoration-slot="'+slot+'"] [data-decoration-asset="christmas-v2-cap"] img')
+      const hat=normal.locator('[data-decoration-slot="'+slot+'"] [data-decoration-asset="christmas-v6-cap"] img')
       await hat.waitFor()
       assert.equal(await hat.evaluate((img:HTMLImageElement)=>img.naturalWidth>0 && getComputedStyle(img).pointerEvents==='none'),true)
-      const bells=normal.locator('[data-decoration-slot="'+railSlot+'"] [data-decoration-asset="christmas-v3-bells"] img')
-      await bells.waitFor()
-      const [hatBox,railBox,bellBox,topbarBox]=await Promise.all([hat.boundingBox(),visibleRail.boundingBox(),bells.boundingBox(),normal.locator('.app-topbar').boundingBox()])
-      assert.ok(hatBox&&railBox&&bellBox&&topbarBox)
-      assert.ok(hatBox.width>=20 && railBox.width>=topbarBox.width*.97 && railBox.height>=12 && railBox.y>=0,'the top rail paints across the available shell')
-      const paint=await visibleRail.evaluate(el=>({image:getComputedStyle(el).backgroundImage,repeat:getComputedStyle(el).backgroundRepeat}))
-      assert.match(paint.image,/ecfc-christmas-v3-nav-fir-tile/)
-      assert.equal(paint.repeat,'repeat-x')
+      const [hatBox,railBox,topbarBox]=await Promise.all([hat.boundingBox(),visibleRail.boundingBox(),normal.locator('.app-topbar').boundingBox()])
+      assert.ok(hatBox&&railBox&&topbarBox)
+      const brandIcon=await normal.locator((width<600?'.app-topbar-brand':'.sidebar-brand')+' .ecfc-brand-icon').boundingBox()
+      assert.ok(brandIcon && Math.abs(hatBox.x+hatBox.width*.43-brandIcon.x-brandIcon.width/2)<2 && hatBox.y>=0 && hatBox.y+hatBox.height<=brandIcon.y+7,'center the optical brim over the original icon without clipping')
+      assert.ok(hatBox.width>=20 && railBox.height>=topbarBox.height*.75,'the wrap descends into the header rather than staying at its top edge')
+      const wood=normal.locator(beam)
+      await wood.waitFor()
+      assert.equal(await wood.evaluate(async (img:HTMLImageElement)=>{await img.decode();return img.naturalWidth>0&&getComputedStyle(img).pointerEvents==='none'}),true)
+      const beamBox=await wood.boundingBox()
+      assert.ok(beamBox&&beamBox.width>=topbarBox.width*.97&&beamBox.height>=topbarBox.height-1)
+      const paint=await visibleRail.evaluate(async (img:HTMLImageElement)=>{
+        await img.decode()
+        const box=img.getBoundingClientRect(), canvas=document.createElement('canvas')
+        const w=canvas.width=Math.round(box.width),h=canvas.height=Math.round(box.height)
+        const ctx=canvas.getContext('2d')!
+        ctx.drawImage(img,0,0,w,h)
+        const data=ctx.getImageData(0,0,w,h).data
+        let deep=0,gold=0,left=w,right=0
+        const valleys=Array.from({length:w},()=>0)
+        for(let y=Math.ceil(h*.5);y<h;y++)for(let x=0;x<w;x++){
+          const i=(y*w+x)*4,[r,g,b,a]=data.subarray(i,i+4)
+          if(a<100)continue
+          deep++;valleys[x]++;left=Math.min(left,x);right=Math.max(right,x)
+          if(r>170 && g>105 && b<200 && r>g && g>b)gold++
+        }
+        let swags=0,run=0,quiet=0
+        for(const density of [...valleys,...Array(8).fill(0)]){
+          if(density>=2){run++;quiet=0}
+          else if(++quiet>=7&&run){if(run>12)swags++;run=0}
+        }
+        return {src:img.currentSrc,swags,deep,gold,left:box.x+left,right:box.x+right,repeat:img.parentElement!.parentElement!.hasAttribute('data-decoration-repeat'),pointer:getComputedStyle(img).pointerEvents}
+      })
+      assert.equal(paint.repeat,false)
+      assert.equal(paint.pointer,'none')
+      assert.ok(paint.deep>70 && paint.gold>25,'painted curl and warm bells reach well below mid-height')
+      assert.equal(await normal.locator('[data-decoration-asset="christmas-v3-fir"]').count(),0,'do not revert to the straight top-edge strip')
       if(width>=600){
-        const search=await normal.locator('.app-topbar-search').boundingBox()
-        assert.ok(search && bellBox.x+bellBox.width<search.x,'bells stay outside the search area while the rail wraps across the top edge')
+        assert.match(paint.src,/ecfc-christmas-v5-desktop-scallop-garland/)
+        assert.ok(railBox.width>=topbarBox.width*.97 && paint.swags>=5,'the garland paints at least five distinct deep swags; got '+paint.swags)
+        const searchInput=normal.locator('.app-topbar-search input')
+        await searchInput.click()
+        await searchInput.fill('冬日')
+        assert.equal(await searchInput.inputValue(),'冬日')
+        await searchInput.fill('')
+        await searchInput.blur()
+        const home=await open(clientB,'/community?legacy')
+        await home.setViewportSize({width:1920,height:900})
+        await home.locator('.app-topbar-home.app-topbar-inverse').waitFor()
+        await home.locator('.community-hero').waitFor()
+        await home.locator(beam).waitFor()
+        const homeSearch=home.locator('.app-topbar-search input')
+        await homeSearch.click()
+        assert.equal(await homeSearch.evaluate(el=>document.activeElement===el),true)
+        await homeSearch.blur()
+        if(artDir)await home.screenshot({path:join(artDir,'seasonal-1920-home-with-hero.png')})
+        await home.close()
       } else {
-        const actions=await normal.locator('.app-topbar-actions').boundingBox()
-        const brand=await normal.locator('.app-topbar-brand').boundingBox()
-        assert.ok(actions && brand && bellBox.x>brand.x+brand.width && bellBox.x+bellBox.width<actions.x,'bells stay in the free space between brand and controls')
+        assert.match(paint.src,width<355?/ecfc-christmas-v4-nav-mobile-320/:/ecfc-christmas-v4-nav-mobile-390/)
+        assert.ok(railBox.width>=topbarBox.width*.97)
+        const hitTargets=await normal.evaluate(()=>Array.from(document.querySelectorAll('.app-topbar-brand,.app-topbar-actions button')).filter(el=>el.getClientRects().length>0).map(el=>{
+          const r=el.getBoundingClientRect()
+          const target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+          return target===el || (target!==null && el.contains(target))
+        }))
+        assert.ok(hitTargets.length>=2 && hitTargets.every(Boolean),'brand and all visible actions remain primary hit targets with the garland')
         const nav=await normal.locator('[data-mobile-main-nav]').boundingBox()
         const bottom=normal.locator('[data-decoration-asset="christmas-v3-bottom"]').first()
         const bottomBox=await bottom.boundingBox()
@@ -291,7 +345,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await close.click()
       }
       const protectedPage=await open(clientB,'/community?classic')
-      await protectedPage.getByRole('heading',{name:'私家E院'}).waitFor()
+      await protectedPage.locator('.qa-forum').getByRole('heading',{name:'私家E院'}).waitFor()
       assert.equal(await protectedPage.locator(artwork).count(),0,'advance opt-out persists')
       if(artDir)await admin.screenshot({path:join(artDir,'seasonal-'+width+'-simple-admin.png')})
       await admin.getByRole('button',{name:'高级设置'}).click()

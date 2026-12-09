@@ -4,7 +4,7 @@ export const christmasAssetNames: Record<string,string> = {
   'christmas-cover':'圣诞封面','christmas-pine':'松枝','christmas-holly':'冬青浆果','christmas-lights':'暖光灯串',
   'christmas-cap':'绒布圣诞帽','christmas-snow-edge':'积雪边缘','christmas-ornament':'复古挂球',
   'christmas-gifts':'牛皮纸礼物','christmas-bell':'铃铛','christmas-tree':'冬日松树','christmas-flake':'雪花',
-  'christmas-v3-fir':'全宽松枝灯带','christmas-v3-bells':'暖金铃铛','christmas-v3-bottom':'底边冬青灯带','christmas-v3-notch':'底边灯线',
+  'christmas-v6-beam':'胡桃木顶栏','christmas-v6-cap':'平沿圣诞帽','christmas-v5-desktop':'桌面环绕松枝','christmas-v4-mobile':'手机盘绕松枝','christmas-v4-compact':'窄屏盘绕松枝','christmas-v3-bottom':'底边冬青灯带','christmas-v3-notch':'底边灯线',
   'christmas-v2-nav':'松枝暖灯铃铛','christmas-v2-tail':'暖灯松枝延伸','christmas-v2-cap':'红绒圣诞帽','christmas-v2-garland':'冬青花环带','christmas-v2-hero':'冬日松树与礼物','christmas-v2-accent':'节日挂饰组合',
 }
 
@@ -14,6 +14,8 @@ function placement(assetId:string,width:number,height:number,more:Partial<Decora
 }
 
 const v2RailSlots = {
+  'desktop-logo':[placement('christmas-v2-cap',29,21,{x:0,y:0,devices:['DESKTOP'],layer:'FRONT',opacity:1})],
+  'mobile-logo':[placement('christmas-v2-cap',25,18,{x:0,y:0,devices:['MOBILE'],layer:'FRONT',opacity:1})],
   'desktop-topbar':[
     placement('christmas-v2-nav',520,36,{devices:['DESKTOP'],category:'LIGHTS',animation:'TWINKLE',opacity:.95}),
     placement('christmas-v2-tail',224,27,{devices:['DESKTOP'],category:'LIGHTS',animation:'TWINKLE',opacity:.84}),
@@ -23,13 +25,15 @@ const v2RailSlots = {
 } satisfies DecorationPack['slots']
 
 const holidayRailSlots = {
+  'desktop-logo':[placement('christmas-v6-cap',29,21,{x:0,y:0,devices:['DESKTOP'],layer:'FRONT',opacity:1})],
+  'mobile-logo':[placement('christmas-v6-cap',25,18,{x:0,y:0,devices:['MOBILE'],layer:'FRONT',opacity:1})],
   'desktop-topbar':[
-    placement('christmas-v3-fir',768,19,{devices:['DESKTOP'],category:'LIGHTS',opacity:.94}),
-    placement('christmas-v3-bells',74,41,{devices:['DESKTOP'],opacity:.95}),
+    placement('christmas-v6-beam',768,58,{devices:['DESKTOP'],layer:'BACK',opacity:1}),
+    placement('christmas-v5-desktop',768,68,{devices:['DESKTOP'],category:'LIGHTS',opacity:.98}),
   ],
   'mobile-topbar':[
-    placement('christmas-v3-fir',768,14,{devices:['MOBILE'],category:'LIGHTS',opacity:.96}),
-    placement('christmas-v3-bells',52,29,{devices:['MOBILE'],opacity:.95}),
+    placement('christmas-v6-beam',430,56,{devices:['MOBILE'],layer:'BACK',opacity:1}),
+    placement('christmas-v4-mobile',390,56,{devices:['MOBILE'],category:'LIGHTS',opacity:.98}),
   ],
   'mobile-bottom-nav':[
     placement('christmas-v3-bottom',220,17,{devices:['MOBILE'],category:'LIGHTS',opacity:.98}),
@@ -68,8 +72,6 @@ export function christmasDecorationDraft(now=new Date()):DecorationPack {
     coverAssetId:'christmas-cover',status:'DRAFT',startsAt:start.toISOString(),endsAt:end.toISOString(),eligibility:{type:'PUBLIC'},endBehavior:'CLASSIC',
     slots:{
       ...holidayRailSlots,
-      'desktop-logo':[placement('christmas-v2-cap',29,21,{x:0,y:0,devices:['DESKTOP'],layer:'FRONT',opacity:1})],
-      'mobile-logo':[placement('christmas-v2-cap',25,18,{x:0,y:0,devices:['MOBILE'],layer:'FRONT',opacity:1})],
       ecenter:[placement('christmas-v2-accent',51,34,{devices:['MOBILE'],opacity:.84})],
       'friend-dock':[placement('christmas-v2-accent',30,20,{opacity:.82})],
       home:[placement('christmas-v2-hero',250,205,{opacity:.88,category:'OTHER'})],
