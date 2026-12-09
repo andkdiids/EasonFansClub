@@ -1,4 +1,5 @@
 'use client'
+import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import Image from 'next/image'
 import Link from 'next/link'
@@ -370,7 +371,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   }
 
   const renderDailyMusicPanel = () => (
-    <section className="community-panel music-panel home-daily-music-panel" aria-label="EasMusic 今日推荐">
+    <section className="community-panel music-panel home-daily-music-panel sd-anchor" aria-label="EasMusic 今日推荐"><DecorationSlot name="card-corner" />
       <header><h2>{homeText.dailyMusic}</h2><Link href={data.dailyMusic ? `/music/song/${data.dailyMusic.id}` : '/music'} className="home-module-entry">{homeText.viewDetails} {'>>'}</Link></header>
       {data.dailyMusic ? <div className="home-daily-music">
         <div className="home-daily-music-cover">
@@ -510,7 +511,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   )
 
   return (
-    <div className="community-home">
+    <div className="community-home sd-anchor"><DecorationSlot name="home" />
       <HomeHero
         slides={slides}
         siteName={siteConfig.text.siteName}

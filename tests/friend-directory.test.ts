@@ -154,6 +154,6 @@ test('FriendDock 使用全量通讯录读取并保留分组、搜索和内部滚
   assert.match(friendDock, /behavior: 'auto'/)
   assert.match(friendDock, /friendListViewMode === 'groups'/)
   assert.match(friendDock, /isSearchMode \? visibleUsers\.map/)
-  assert.match(friendDock, /<div ref=\{friendListRef\} className="friend-dock-list">/)
+  assert.match(friendDock, /<div\s+ref=\{friendListRef\}\s+className=\{\x60friend-dock-list\$\{showAlphabetIndex \? ' has-alphabet-index' : ''\}\x60\}\s+role="region"\s+aria-label=\{[^}]+\}\s+tabIndex=\{0\}/)
   assert.match(friendDock, /friendListScrollTopByModeRef/)
 })
