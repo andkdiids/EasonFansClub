@@ -50,7 +50,7 @@ test('Ecenter shortcut order persists through production PATCH/GET and a new aut
     .map(({ itemKey, sortOrder, hidden }) => ({ itemKey, sortOrder, hidden }))
 
   try {
-    for (const id of [a, b]) await prisma.user.create({ data: { id, username: id, usernameNormalized: id, passwordHash: 'isolated-test-only', nickname: id } })
+    for (const id of [a, b]) await prisma.user.create({ data: { id, username: id, usernameNormalized: id, passwordHash: 'isolated-test-only', nickname: id, Profile: { create: { displayName: id } } } })
     const session = await login(a)
     const other = await login(b)
     const defaults = await get(session.accessToken)
