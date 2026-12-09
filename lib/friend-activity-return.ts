@@ -41,6 +41,7 @@ export const defaultFriendActivityFilters: FriendActivityFilters = {
 
 export const friendActivityReturnMemory = createNavigationMemory<{
   activities: FriendActivity[]
+  capturedAt?: number
   pagination: FriendActivityPagination
   filters: FriendActivityFilters
 }>({ ttlMs: POST_RETURN_VISIT_MAX_AGE_MS, maxEntries: 4, maxBytes: 400_000 })

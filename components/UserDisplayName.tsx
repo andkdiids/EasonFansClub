@@ -205,10 +205,9 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
     .map((item, index) => ({ item, index }))
     .sort((left, right) => (left.item.position ?? left.index) - (right.item.position ?? right.index) || left.index - right.index)
     .map(({ item }) => item)
-  const displayLimit = maxDisplay ?? (compact ? 7 : undefined)
   const displayBadges = showBadge
-    ? Number.isFinite(displayLimit)
-      ? orderedBadges.slice(0, Math.max(0, Math.floor(displayLimit as number)))
+    ? Number.isFinite(maxDisplay)
+      ? orderedBadges.slice(0, Math.max(0, Math.floor(maxDisplay as number)))
       : orderedBadges
     : []
   const nicknameBadge = displayBadges.find((item) => isBadgeNicknameShineEnabled(item) || Boolean(normalizeBadgeColor(item.nicknameColor))) || displayBadges[0]

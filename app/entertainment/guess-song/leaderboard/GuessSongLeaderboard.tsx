@@ -191,7 +191,7 @@ export function GuessSongLeaderboard({
     <article key={key} className={className}>
       <strong className="guess-song-rank">{row.rank}</strong>
       <GameLeaderboardAvatar src={row.avatarUrl} name={row.nickname} uid={row.uid} />
-      <div className="guess-song-rank-user"><strong><UserDisplayName name={row.nickname} uid={row.uid} badges={row.equippedBadges} badge={row.equippedBadge} compact /></strong></div>
+      <div className="guess-song-rank-user"><strong><UserDisplayName name={row.nickname} uid={row.uid} badges={row.equippedBadges} badge={row.equippedBadge} compact maxDisplay={4} /></strong></div>
       <span className="guess-song-stat">{row.score}</span>
       <span className="guess-song-stat is-desktop-only">{row.correctCount}</span>
       <span className="guess-song-stat is-desktop-only">{row.maxStreak}</span>

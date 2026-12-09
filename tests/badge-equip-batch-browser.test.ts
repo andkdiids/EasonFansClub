@@ -10,19 +10,31 @@ import { buildFixtureBundle, serveShell } from './fixtures/post-detail-harness'
 
 const run = promisify(execFile)
 const entry = `
-  import React from 'react'
+  import React, { useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { BadgeCollectionPanel } from './components/BadgeCollectionPanel'
   import { UserDisplayName } from './components/UserDisplayName'
-  createRoot(document.getElementById('root')).render(<>
+  import { restoreWarmPublicBadgeEquipment, observeFreshPublicBadgeEquipment } from './lib/public-badge-equipment-memory'
+  function Screen() {
+   const [source, setSource] = useState('none')
+   window.badgeFixtureNavigation = setSource
+   const account = source === 'other' ? 'other-account' : 'owner'
+   const warm = source === 'older' || source === 'other'
+   if (source === 'fresh') observeFreshPublicBadgeEquipment('owner', [1696], Date.now())
+   const snapshot = warm ? restoreWarmPublicBadgeEquipment(account, 1696, Date.now() - 120000) : undefined
+   return <>
     <header>
       <h1 id="public-wearing" className="mt-2 min-h-[76px] text-2xl font-black text-brand-950">
         <UserDisplayName name="Owner" uid={1696} badges={[]} maxDisplay={7} showBadgeName /> 的勋章
       </h1>
+      <span id="roomy" style={{ position: 'fixed', left: -20000 }}><UserDisplayName name="Roomy" uid={1696} badges={[]} compact /></span>
       <span id="unidentified"><UserDisplayName name="Anonymous" badges={[]} compact /></span>
     </header>
     <main><BadgeCollectionPanel uid="01696" isSelf previewOnly={false} /></main>
-  </>)
+    {source !== 'none' ? <span id="navigated-projection" style={{ position: 'fixed', left: -20000 }} key={source}><UserDisplayName name="After navigation" uid={1696} badges={snapshot || []} maxDisplay={4} /></span> : null}
+   </>
+  }
+  createRoot(document.getElementById('root')).render(<Screen />)
 `
 
 test('batch confirms global totals, preserves deep scroll, and projects only public equipment', {
@@ -126,7 +138,17 @@ test('batch confirms global totals, preserves deep scroll, and projects only pub
       assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) <= 2)
       assert.doesNotMatch(await page.locator('#public-wearing').innerText(), /Owner-only test art/)
       assert.equal(await page.locator('#public-wearing .user-display-badge').count(), 7)
+      assert.equal(await page.locator('#roomy .user-display-badge').count(), 304, 'compact formatting without explicit cap remains unlimited')
       assert.equal(await page.locator('#unidentified .user-display-badge').count(), 0)
+      const navigate = (source: string) => page.evaluate((mode) => Reflect.get(window, 'badgeFixtureNavigation')(mode), source)
+      await navigate('older')
+      await page.waitForFunction(() => document.querySelectorAll('#navigated-projection .user-display-badge').length === 4)
+      assert.doesNotMatch(await page.locator('#navigated-projection').innerText(), /Owner-only test art/)
+      await navigate('other')
+      await page.waitForFunction(() => document.querySelector('#navigated-projection') && !document.querySelector('#navigated-projection .user-display-badge'))
+      await navigate('fresh')
+      assert.equal(await page.locator('#navigated-projection .user-display-badge').count(), 0)
+      await navigate('none')
       await page.getByRole('button', { name: '全部卸下', exact: true }).evaluate((node: HTMLButtonElement) => node.click())
       await dialog.getByRole('button', { name: '全部卸下', exact: true }).evaluate((node: HTMLButtonElement) => node.click())
       await page.getByRole('status').filter({ hasText: '已成功卸下 305 枚' }).waitFor()

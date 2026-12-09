@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { observeFreshPublicBadgeEquipment, restoreWarmPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ForumDiscoveryCard } from '@/components/ForumDiscoveryCard'
@@ -180,6 +181,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       setLoadingMore(true)
     }
 
+    const requestedAt = Date.now()
     const sequence = ++requestSequence.current
     const expectedMemoryGeneration = forumNavigationMemory.generationFor(viewerScope)
     const controller = new AbortController()
@@ -207,6 +209,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
         if (!response.ok || !payload || !('posts' in payload)) throw new Error(payload && 'message' in payload ? payload.message : '内容加载失败')
         if (sequence !== requestSequence.current) return
 
+        if (viewerScope.startsWith('viewer:')) observeFreshPublicBadgeEquipment(viewerScope.slice(7), payload.posts.map((post) => post.author.uid), requestedAt)
         const incoming = appendUniqueDiscoveryPosts([], payload.posts, true)
         const currentPosts = postsRef.current
         const newIncoming = reset
@@ -489,13 +492,17 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
     const canRestoreStoredFeed = stored && (Boolean(getPostReturnVisit()) || Boolean(draftReturn) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
-      setPosts(stored.posts)
+      const restoredPosts = viewerScope.startsWith('viewer:') ? stored.posts.map((post) => {
+        const projection = restoreWarmPublicBadgeEquipment(viewerScope.slice(7), post.author.uid, stored.savedAt)
+        return projection ? { ...post, author: { ...post.author, equippedBadges: projection, equippedBadge: projection[0] || null } } : post
+      }) : stored.posts
+      setPosts(restoredPosts)
       setBoards(stored.boards)
       setTrendingTopics(stored.trendingTopics)
       setPermissions(stored.permissions)
       setNextCursor(stored.nextCursor)
       setHasMore(stored.hasMore)
-      postsRef.current = stored.posts
+      postsRef.current = restoredPosts
       nextCursorRef.current = stored.nextCursor
       feedSeedRef.current = stored.feedSeed || null
       hasMoreRef.current = stored.hasMore

@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BadgeImage, BadgeName } from '@/components/UserDisplayName'
+import { rememberPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
 import { BADGE_RARITY_LABELS, canTrackBadgeView, type BadgeCollectionView, type BadgeEquipmentSummary, type BadgeShowcaseItemView, type BadgeView, type EquippedBadgeView } from '@/lib/badge-types'
 
 type Props = { uid: string; isSelf: boolean; previewOnly?: boolean }
@@ -304,12 +305,14 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
 
   const equipmentBusy = useRef(false)
   const equipmentScope = useRef(0)
+  const verifiedOwnerId = useRef<string | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
   const [batchDialog, setBatchDialog] = useState<{ action: 'equip-all' | 'unequip-all'; count: number } | null>(null)
   const [batchNotice, setBatchNotice] = useState('')
 
   useLayoutEffect(() => {
     equipmentScope.current += 1
+    verifiedOwnerId.current = null
     equipmentBusy.current = false
     setCollection(null)
     setLoading(true)
@@ -338,6 +341,7 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
   }, [])
 
   const publishEquipment = useCallback((equippedBadges: EquippedBadgeView[], publicEquippedBadges?: EquippedBadgeView[] | null, summary?: BadgeEquipmentSummary) => {
+    if (verifiedOwnerId.current && Array.isArray(publicEquippedBadges)) rememberPublicBadgeEquipment(verifiedOwnerId.current, Number(uid), publicEquippedBadges)
     window.dispatchEvent(new CustomEvent('eason-badge-updated', { detail: { uid: Number(uid), equippedBadges, publicEquippedBadges, summary, equippedBadge: equippedBadges[0] || null } }))
   }, [uid])
 
@@ -371,6 +375,7 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
       if (!response.ok || !data || !('items' in data)) throw new Error(message || '勋章暂时无法加载')
       if (request.signal.aborted) return
       if (!isSelf && data.isSelf) throw new Error('账号状态已变化，请重试')
+      verifiedOwnerId.current = isSelf && data.isSelf && data.target.uid === Number(uid) ? data.target.id : null
       const equipment = lastEquipment.current
       const fresh = equipment && equipment !== equipmentBefore && equipment.uid === Number(uid) ? patchEquipment(data, equipment.items)! : data
       setCollection((current) => {
