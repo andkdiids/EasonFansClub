@@ -103,7 +103,7 @@ test('post and shared frame canvases keep the face fixed and show irregular art 
         await header.screenshot({ path: join(evidence, 'author-' + width + '-before-clip.png') })
         await page.locator('#reply-root').screenshot({ path: join(evidence, 'comments-' + width + '-before-clip.png') })
       }
-      await style.evaluate(el => el.remove())
+      await style.evaluate(node => node.parentNode?.removeChild(node))
       if (evidence) {
         await header.screenshot({ path: join(evidence, 'author-' + width + '-after.png') })
         await page.locator('#reply-root').screenshot({ path: join(evidence, 'comments-' + width + '-after.png') })
