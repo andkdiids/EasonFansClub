@@ -160,7 +160,7 @@ test('loopback Node HTTP + real Next middleware/handlers: authenticated follow a
         const median = (key: 'p50' | 'p95' | 'p99') => records.map(record => record[key]).sort((a, b) => a - b)[1]
         t.diagnostic(JSON.stringify({
           label: 'isolated 25-request HTTP cohort medians (three waves, not pooled latency)',
-          variant, variantOrder: 'baseline then candidate; fresh schema and process per variant', shape,
+          variant, variantOrder: 'candidate then baseline; fresh schema and process per variant', shape,
           cap: 25, cohorts: records.length, successful: records.reduce((sum, record) => sum + record.successes, 0),
           medianP50Ms: median('p50'), medianP95Ms: median('p95'), medianP99Ms: median('p99'),
         }))

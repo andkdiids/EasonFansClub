@@ -390,7 +390,8 @@ jobs:
             FOLLOW_HTTP_BASE=http://127.0.0.1:31827
             NODE_OPTIONS="--require=$GITHUB_WORKSPACE/tests/fixtures/follow-http-loopback.cjs"
           )
-          for variant in baseline candidate; do
+          # Reverse repeat of the prior exact run; same warmup, fixture and gates.
+          for variant in candidate baseline; do
             combined=0
             [[ "$variant" == candidate ]] && combined=1
             pid_file="$work/next-$variant.pid"
@@ -418,7 +419,7 @@ jobs:
             timeout --signal=TERM --kill-after=5s 96s env -i "${fixture[@]}" FOLLOW_HTTP_VARIANT="$variant" \
               node --import tsx --test tests/follow-pair-http.integration.ts
             stop_server
-            if [[ "$variant" == baseline ]]; then
+            if [[ "$variant" == candidate ]]; then
               # Remove only this workflow's disposable schema; mode and pool are identical.
               "${mysql_qa[@]}" -e 'DROP DATABASE ecfc_follow_perf_qa; CREATE DATABASE ecfc_follow_perf_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
               pnpm exec prisma db push --skip-generate
