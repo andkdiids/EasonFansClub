@@ -240,7 +240,7 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
               <span className="entertainment-leaderboard-user">
                 <GameLeaderboardAvatar src={row.user.avatarUrl} name={row.user.nickname} uid={row.user.uid} />
                 <span className="entertainment-leaderboard-user-copy">
-                  <UserDisplayName name={row.user.nickname} uid={row.user.uid} badges={row.user.equippedBadges} badge={row.user.equippedBadge} compact />
+                  <UserDisplayName name={row.user.nickname} uid={row.user.uid} badges={row.user.equippedBadges} badge={row.user.equippedBadge} compact maxDisplay={4} />
                   <small>UID {String(row.user.uid).padStart(5, '0')}</small>
                 </span>
               </span>

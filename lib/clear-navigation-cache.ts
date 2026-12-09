@@ -1,3 +1,4 @@
+import { clearPublicBadgeEquipment } from './public-badge-equipment-memory'
 import { badgeContentMemory, badgePositionMemory } from './badge-center-memory'
 import { friendActivityReturnMemory } from './friend-activity-return'
 import { clearProfilePositions } from './profile-position'
@@ -11,6 +12,7 @@ export function clearNavigationCache() {
   clearProfilePositions()
   clearMemoirPosition()
   // Only view caches, never drafts or user preferences.
+  clearPublicBadgeEquipment()
   badgeContentMemory.clear()
   badgePositionMemory.clear()
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('ecfc:navigation-cleared'))
