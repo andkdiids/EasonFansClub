@@ -133,11 +133,12 @@ test('FriendDock panel actions remain separate from backdrop closing', () => {
 test('FriendDock uses 活跃症 as the overall name while keeping child tabs unchanged', () => {
   assert.match(friendDock, /aria-label="活跃症"/)
   assert.match(friendDock, /className="friend-dock-title">活跃症<\/strong>/)
-  assert.match(friendDock, /aria-label="活跃症栏目"/)
-  assert.match(friendDock, /className="friend-dock-chat-tab-label">好友\{directUnreadCount \? [\s\S]*?data-friend-unread-dot aria-hidden="true"[\s\S]*? : null\}<\/span><\/button>/)
-  assert.match(friendDock, />通讯录<\/button>/)
-  assert.match(friendDock, />今天只做一件事<\/button>/)
-  assert.match(friendDock, />新生活<\/button>/)
+  const pager = read('components/FriendSwipePager.tsx')
+  assert.match(pager, /label='活跃症栏目'/)
+  assert.match(pager, /role="tablist" aria-label=\{label\}/)
+  assert.match(friendDock, /id: 'chat', describedBy: directUnreadCount \? 'friend-dock-chat-unread-description' : undefined, label: <span className="friend-dock-chat-tab-label">好友\{directUnreadCount \? [\s\S]*?data-friend-unread-dot aria-hidden="true"[\s\S]*?id="friend-dock-chat-unread-description" hidden[\s\S]*? : null\}<\/span>/)
+  assert.match(friendDock, /<FriendSwipePager[\s\S]*?panes=\{\[\s*\{ id: 'chat',[\s\S]*?\{ id: 'contacts', label: '通讯录',[\s\S]*?\{ id: 'today', label: '今天只做一件事',[\s\S]*?\{ id: 'new-life', label: '新生活',/)
+  assert.match(pager, /panes\.map\(\(p,i\)=>\s*<button[\s\S]*?aria-describedby=\{p\.describedBy\} role="tab"[^>]*aria-selected=\{i===active\}[\s\S]*?onClick=\{\(\)=>select\(i\)\}>\{p\.label\}<\/button>/)
   assert.match(friendDock, />\s*活跃症\{friendDockUnreadCount/)
 })
 
