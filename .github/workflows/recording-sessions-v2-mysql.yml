@@ -58,6 +58,10 @@ on:
       - 'tests/badge-prescription-amount-mysql.test.ts'
       - 'prisma/migrations/*_add_prescription_amount_badge_rule/**'
       - 'lib/friends.ts'
+      - 'lib/follow-observability.ts'
+      - 'lib/follow-perf-qa.ts'
+      - 'lib/follow-pair-reads.ts'
+      - 'tests/follow-latency-mysql.test.ts'
       - 'tests/friend-relation-v3-mysql.test.ts'
       - 'scripts/database-migration/friend-relation-v3-backfill.ts'
       - 'scripts/database-migration/friend-relation-v3-audit.ts'
@@ -256,6 +260,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_relation_v3_qa?connection_limit=8
           FRIEND_V3_DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_relation_v3_qa?connection_limit=8
+          FOLLOW_COMBINED_PAIR_READS: '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -309,6 +314,25 @@ jobs:
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_relation_v3_qa \
             -e 'SHOW CREATE TABLE `OpeningMessageQuota`' | grep -q 'OpeningMessageQuota_senderId_recipientId_key'
           pnpm exec tsx --test --test-concurrency=1 tests/friend-relation-v3-mysql.test.ts tests/friend-relation-v3-reconciliation-mysql.test.ts
+
+      - name: Compare hot-recipient and dispersed follow timing on isolated MySQL 8
+        timeout-minutes: 3
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_follow_perf_qa
+          FOLLOW_PERF_QA: '1'
+          FOLLOW_PERF_COMPARE_QA: '1'
+          FOLLOW_PERF_DATABASE_URL: mysql://ecfc_follow_perf_qa:fixture-not-a-production-secret@127.0.0.1:3306/ecfc_follow_perf_qa?connection_limit=8
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql_qa=(mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only)
+          "${mysql_qa[@]}" -e "
+            CREATE DATABASE ecfc_follow_perf_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            CREATE USER 'ecfc_follow_perf_qa'@'%' IDENTIFIED BY 'fixture-not-a-production-secret';
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ecfc_follow_perf_qa.* TO 'ecfc_follow_perf_qa'@'%';"
+          trap '"${mysql_qa[@]}" -e "DROP DATABASE IF EXISTS ecfc_follow_perf_qa; DROP USER IF EXISTS ecfc_follow_perf_qa;"' EXIT
+          pnpm exec prisma db push --skip-generate
+          timeout --signal=TERM --kill-after=5s 100s pnpm exec tsx --test tests/follow-latency-mysql.test.ts
 
       - name: Verify friend-pool observability and fallback reasons on a separate isolated database
         env:

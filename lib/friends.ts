@@ -6,6 +6,8 @@ import { prisma } from '@/lib/prisma'
 // carry `node:crypto` (via badge-service) into any bundle that reaches friends.
 import { getFriendRequestNotificationKey } from '@/lib/notification-keys'
 import { emitRealtimeMany } from '@/lib/realtime'
+import { followTransaction, startFollowMeasurement } from '@/lib/follow-observability'
+import { evaluateFollowPairRead, followNoticeQuery, followNoticeTitles, pairEligibilityQuery } from '@/lib/follow-pair-reads'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { createNotificationWithDb } from '@/lib/notification-write'
 import { completeTask } from '@/lib/growth-tasks/service'
@@ -188,6 +190,24 @@ export async function followUser(
   targetId: string,
   acceptedRequestId?: string,
 ): Promise<{ status: 200 | 400 | 403 | 404; body: Record<string, unknown> }> {
+  const metric = startFollowMeasurement()
+  if (!metric) return followUserCore(currentUser, targetId, acceptedRequestId)
+  let outcome: 'ok' | 'denied' | 'error' = 'error'
+  try {
+    const response = await followUserCore(currentUser, targetId, acceptedRequestId, metric)
+    outcome = response.status === 200 ? 'ok' : 'denied'
+    return response
+  } finally {
+    metric.finish(outcome)
+  }
+}
+
+async function followUserCore(
+  currentUser: { id: string; nickname: string },
+  targetId: string,
+  acceptedRequestId?: string,
+  metric?: ReturnType<typeof startFollowMeasurement>,
+): Promise<{ status: 200 | 400 | 403 | 404; body: Record<string, unknown> }> {
   if (targetId === currentUser.id) {
     return { status: 400, body: { ok: false, message: '不能关注自己' } }
   }
@@ -209,14 +229,32 @@ export async function followUser(
   if (block) return { status: 403, body: { ok: false, message: '无法关注该用户' } }
 
   const [userAId, userBId] = normalizeFriendPair(currentUser.id, targetId)
-  const outcome = await withRelationRetry(() => prisma.$transaction(async (tx) => {
-    await lockRelationPair(tx, currentUser.id, targetId)
-    const eligible = await tx.user.count({ where: { id: { in: [currentUser.id, targetId] }, ...activeUserWhere } })
-    const blocked = await tx.block.count({ where: { OR: [
-      { blockerId: currentUser.id, blockedId: targetId },
-      { blockerId: targetId, blockedId: currentUser.id },
-    ] } })
-    if (eligible !== 2 || blocked) return { denied: true as const, relation: 'FOLLOWING' as FollowRelation, friendshipCreated: false, conversationId: null }
+  metric?.preflight()
+  const combinedReads = process.env.FOLLOW_COMBINED_PAIR_READS === '1'
+  const lockPair = async (tx: Prisma.TransactionClient, locked: (start: number) => void) => {
+    const start = metric?.start()
+    try { await lockRelationPair(tx, currentUser.id, targetId) }
+    finally { if (start !== undefined) locked(start) }
+  }
+  const outcome = await withRelationRetry(() => followTransaction(metric, 'relation', (entered, locked) => prisma.$transaction(async (tx) => {
+    entered()
+    await lockPair(tx, locked)
+    const guardStart = metric?.start()
+    let allowed: boolean
+    try {
+      if (combinedReads) allowed = await evaluateFollowPairRead(tx, pairEligibilityQuery(currentUser.id, targetId))
+      else {
+        const eligible = await tx.user.count({ where: { id: { in: [currentUser.id, targetId] }, ...activeUserWhere } })
+        const blocked = await tx.block.count({ where: { OR: [
+          { blockerId: currentUser.id, blockedId: targetId },
+          { blockerId: targetId, blockedId: currentUser.id },
+        ] } })
+        allowed = eligible === 2 && blocked === 0
+      }
+    } finally {
+      if (guardStart !== undefined) metric?.observe('relation_guard', guardStart)
+    }
+    if (!allowed) return { denied: true as const, relation: 'FOLLOWING' as FollowRelation, friendshipCreated: false, conversationId: null }
 
     if (acceptedRequestId) {
       const accepted = await tx.friendRequest.updateMany({ where: { id: acceptedRequestId, senderId: targetId, receiverId: currentUser.id, status: 'PENDING' }, data: { status: 'ACCEPTED' } })
@@ -273,32 +311,43 @@ export async function followUser(
       await completeTask(tx, { userId: targetId, taskCode: 'FIRST_FRIEND', periodKey: 'ALL', sourceEventId: friendshipId })
     }
     return { relation: 'MUTUAL' as FollowRelation, friendshipCreated: created, conversationId }
-  }, { timeout: 15_000, maxWait: 5_000 }))
+  }, { timeout: 15_000, maxWait: 5_000 })), metric?.retry)
 
   if ('denied' in outcome) return { status: 403, body: { ok: false, message: '无法关注该用户' } }
   invalidateCheckInMessagesCache()
 
   const becameMutual = outcome.friendshipCreated
   if (becameMutual || (outcome.relation === 'FOLLOWING' && 'followCreated' in outcome && outcome.followCreated)) {
-    await safeNotificationWrite(
-      () => withRelationRetry(() => prisma.$transaction(async (tx) => {
-        await lockRelationPair(tx, currentUser.id, targetId)
-        const stillFollowing = await tx.friendFollow.findUnique({
-          where: { followerId_followedId: { followerId: currentUser.id, followedId: targetId } },
-          select: { id: true },
-        })
-        if (!stillFollowing) return
-        const recent = await tx.notification.findFirst({
-          where: {
-            recipientId: targetId,
-            actorId: currentUser.id,
-            type: 'FOLLOW',
-            title: { in: ['新的关注', '你们互相关注啦'] },
-            createdAt: { gte: new Date(Date.now() - FOLLOW_NOTIFICATION_COOLDOWN_MS) },
-          },
-          select: { id: true },
-        })
-        if (recent) return
+    const notice = await safeNotificationWrite(
+      () => withRelationRetry(() => followTransaction(metric, 'notice', (entered, locked) => prisma.$transaction(async (tx) => {
+        entered()
+        await lockPair(tx, locked)
+        const guardStart = metric?.start()
+        try {
+          if (combinedReads) {
+            const since = new Date(Date.now() - FOLLOW_NOTIFICATION_COOLDOWN_MS)
+            if (!(await evaluateFollowPairRead(tx, followNoticeQuery(currentUser.id, targetId, since, followNoticeTitles)))) return
+          } else {
+            const stillFollowing = await tx.friendFollow.findUnique({
+              where: { followerId_followedId: { followerId: currentUser.id, followedId: targetId } },
+              select: { id: true },
+            })
+            if (!stillFollowing) return
+            const recent = await tx.notification.findFirst({
+              where: {
+                recipientId: targetId,
+                actorId: currentUser.id,
+                type: 'FOLLOW',
+                title: { in: [...followNoticeTitles] },
+                createdAt: { gte: new Date(Date.now() - FOLLOW_NOTIFICATION_COOLDOWN_MS) },
+              },
+              select: { id: true },
+            })
+            if (recent) return
+          }
+        } finally {
+          if (guardStart !== undefined) metric?.observe('notice_guard', guardStart)
+        }
         await createNotificationWithDb(tx, {
           data: {
             recipientId: targetId,
@@ -311,9 +360,10 @@ export async function followUser(
             link: '/friends#relations',
           },
         })
-      }, { timeout: 15_000, maxWait: 5_000 })),
+      }, { timeout: 15_000, maxWait: 5_000 })), metric?.retry),
       { operation: 'follow-created', userId: targetId, notificationType: 'FOLLOW' },
     )
+    if (notice === null) metric?.noticeError()
     emitRealtimeMany(becameMutual ? [currentUser.id, targetId] : [targetId], 'friend-request', {})
   }
 

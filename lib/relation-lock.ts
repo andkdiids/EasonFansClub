@@ -9,12 +9,13 @@ export async function lockRelationPair(tx: Prisma.TransactionClient, a: string, 
 }
 
 /** MySQL may choose a relationship writer as the victim of a notification FK deadlock. */
-export async function withRelationRetry<T>(work: () => Promise<T>): Promise<T> {
+export async function withRelationRetry<T>(work: () => Promise<T>, onRetry?: (reason: 'conflict' | 'deadlock' | 'timeout') => void): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try { return await work() } catch (error) {
       const known = error as { code?: string; meta?: { code?: string | number } }
       const retryable = known.code === 'P2034' || (known.code === 'P2010' && ['1213', '1205'].includes(String(known.meta?.code)))
       if (!retryable || attempt >= 3) throw error
+      onRetry?.(known.code === 'P2034' ? 'conflict' : String(known.meta?.code) === '1213' ? 'deadlock' : 'timeout')
       await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)))
     }
   }
