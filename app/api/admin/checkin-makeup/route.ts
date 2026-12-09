@@ -9,6 +9,7 @@ import {
 } from '@/lib/admin-checkin-makeup'
 import { getEligibleMakeupDates } from '@/lib/checkin-makeup'
 import { prisma } from '@/lib/prisma'
+import { orderedAdminUserResults, rankAdminUsers } from '@/lib/admin-user-search-server'
 import { rejectInvalidRequestOrigin, requireAdmin, sanitizeText } from '@/lib/security'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { triggerBadgeEvaluation } from '@/lib/badge-rule-engine'
@@ -89,24 +90,18 @@ export async function GET(request: Request) {
       nearby,
     })
   }
-  const query = sanitizeText(searchParams.get('q'), 60)
+  const rawQuery = searchParams.get('q') ?? ''
+  const query = sanitizeText(rawQuery, 60)
   if (!query) return NextResponse.json({ users: [] })
-  const uid = Number(query)
+  const ranked = await rankAdminUsers(query, { scope: 'CHECKIN', limit: 20, uidSource: rawQuery })
+  if (!ranked.length) return NextResponse.json({ users: [] })
   const users = await prisma.user.findMany({
-    where: {
-      isDeleted: false,
-      OR: [
-        ...(Number.isSafeInteger(uid) ? [{ uid }] : []),
-        { nickname: { contains: query } },
-        { username: { contains: query } },
-        { Profile: { displayName: { contains: query } } },
-      ],
-    },
-    take: 20,
-    orderBy: { uid: 'asc' },
+    where: { id: { in: ranked.map(({ id }) => id) }, isDeleted: false },
     select: { id: true, uid: true, nickname: true, points: true, Profile: { select: { displayName: true } } },
   })
-  return NextResponse.json({ users: users.map((user) => ({ id: user.id, uid: user.uid, nickname: getPublicUserDisplayName(user), points: user.points })) })
+  return NextResponse.json({ users: orderedAdminUserResults(ranked, users).map((user) => ({
+    id: user.id, uid: user.uid, nickname: getPublicUserDisplayName(user), points: user.points, searchMatch: user.searchMatch,
+  })) })
 }
 
 export async function POST(request: Request) {

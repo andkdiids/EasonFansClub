@@ -1,0 +1,51 @@
+name: Admin user search relevance MySQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'prisma/schema.prisma'
+      - 'lib/admin-user-search*.ts'
+      - 'lib/user-rewards.ts'
+      - 'lib/badge-service.ts'
+      - 'app/api/admin/users/route.ts'
+      - 'tests/admin-user-search-relevance-mysql.test.ts'
+      - '.github/workflows/admin-user-search-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  admin-user-search-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: admin-search-qa-only
+          MYSQL_DATABASE: ecfc_admin_user_search_qa
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -padmin-search-qa-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:admin-search-qa-only@127.0.0.1:3306/ecfc_admin_user_search_qa
+      ADMIN_USER_SEARCH_TEST_DATABASE_URL: mysql://root:admin-search-qa-only@127.0.0.1:3306/ecfc_admin_user_search_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install locked deps and prepare disposable schema
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+      - name: Verify database rank, paging, and existing filter scopes
+        run: pnpm exec tsx --test tests/admin-user-search-relevance-mysql.test.ts

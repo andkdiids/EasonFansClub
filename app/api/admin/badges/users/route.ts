@@ -14,5 +14,6 @@ export async function GET(request: Request) {
     id: user.id,
     uid: user.uid,
     displayName: getPublicUserDisplayName(user),
+    searchMatch: user.searchMatch,
   })) }, { headers: { 'Cache-Control': 'no-store' } })
 }

@@ -1,5 +1,6 @@
 'use client'
 
+import { adminUserMatchLabels, type AdminUserSearchMatch } from '@/lib/admin-user-search'
 import { readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 
 import './badge-workspace.css'
@@ -308,7 +309,8 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
   const ownerRequest = useRef<AbortController | null>(null)
   const [grantBadgeTarget, setGrantBadgeTarget] = useState<AdminBadge | null>(null)
   const [grantQuery, setGrantQuery] = useState('')
-  const [grantUsers, setGrantUsers] = useState<Array<{ id: string; uid: number; displayName: string }>>([])
+  const grantLookupGeneration = useRef(0)
+  const [grantUsers, setGrantUsers] = useState<Array<{ id: string; uid: number; displayName: string; searchMatch?: AdminUserSearchMatch }>>([])
   const [grantUserId, setGrantUserId] = useState('')
   const [grantReason, setGrantReason] = useState('')
   const [grantConfirmed, setGrantConfirmed] = useState(false)
@@ -846,21 +848,39 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
 
   useEffect(() => () => ownerRequest.current?.abort(), [])
 
+  function resetGrantCandidate() {
+    grantLookupGeneration.current++
+    setGrantUsers([])
+    setGrantUserId('')
+    setGrantUserStatus(null)
+    setGrantConfirmed(false)
+  }
+
   async function searchGrantUsers() {
-    if (!grantQuery.trim()) return setGrantUsers([])
-    const response = await fetch(`/api/admin/badges/users?q=${encodeURIComponent(grantQuery.trim())}`, { cache: 'no-store' })
-    const data = await response.json().catch(() => null) as { users?: typeof grantUsers; message?: string } | null
-    if (!response.ok || !data?.users) return fail(data?.message || '用户搜索失败')
-    setGrantUsers(data.users)
+    const keyword = grantQuery.trim()
+    resetGrantCandidate()
+    const generation = grantLookupGeneration.current
+    if (!keyword) return
+    try {
+      const response = await fetch(`/api/admin/badges/users?q=${encodeURIComponent(keyword)}`, { cache: 'no-store' })
+      const data = await response.json().catch(() => null) as { users?: typeof grantUsers; message?: string } | null
+      if (generation !== grantLookupGeneration.current) return
+      if (!response.ok || !data?.users) return fail(data?.message || '用户搜索失败')
+      setGrantUsers(data.users)
+    } catch {
+      if (generation === grantLookupGeneration.current) fail('用户搜索失败')
+    }
   }
 
   async function selectGrantUser(user: { id: string; uid: number; displayName: string }) {
+    const generation = ++grantLookupGeneration.current
     setGrantUserId(user.id)
     setGrantConfirmed(false)
     setGrantUserStatus(null)
     if (!grantBadgeTarget) return
     const response = await fetch(`/api/admin/badges/${grantBadgeTarget.id}/grant?userId=${encodeURIComponent(user.id)}`, { cache: 'no-store' })
     const data = await response.json().catch(() => null) as { user?: typeof user; badge?: { validityType: BadgeValidityType; validityDays: number | null; validityLabel: string; previewExpiresAt: string | null }; ownership?: { owned: boolean; obtainedAt: string | null; expiresAt: string | null; status: string | null }; currentMetric?: number | null; historicalMetric?: number | null; rule?: { threshold: number | null; historicalSupported: boolean; historicalBasis: string } | null; message?: string } | null
+    if (generation !== grantLookupGeneration.current) return
     if (!response.ok || !data?.user || !data.ownership) return fail(data?.message || '用户勋章状态加载失败')
     setGrantUserStatus({ user: data.user, badge: data.badge || null, ownership: data.ownership, currentMetric: data.currentMetric ?? null, historicalMetric: data.historicalMetric ?? null, rule: data.rule ? { threshold: data.rule.threshold, historicalSupported: data.rule.historicalSupported, historicalBasis: data.rule.historicalBasis } : null })
   }
@@ -1119,7 +1139,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
                   <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { void toggleBadge(badge) }}>{badge.isEnabled ? '停用' : '启用'}</button>
                   {badge.grantType === 'AUTO' && badge.rule ? <><button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { void previewBadgeRule(badge) }}>预览达标</button><button type="button" className="admin-badge-list-button" disabled={busy || !badge.rule.isEnabled || backfill.disabled} title={backfill.reason} onClick={() => { void backfillBadge(badge) }}>{backfill.label}</button></> : null}
                   {isRevokePreviewBadge(badge) ? <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { openRevokePreview(badge) }}>收回预览</button> : null}
-                  <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { setGrantBadgeTarget(badge); setGrantUsers([]); setGrantUserId(''); setGrantReason(''); setGrantConfirmed(false); setGrantUserStatus(null) }}>{badge.availableFrom || badge.availableUntil ? '手动补发' : '发放'}</button>
+                  <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => { resetGrantCandidate(); setGrantBadgeTarget(badge); setGrantUserId(''); setGrantReason(''); setGrantConfirmed(false); setGrantUserStatus(null) }}>{badge.availableFrom || badge.availableUntil ? '手动补发' : '发放'}</button>
                   <button type="button" className="admin-badge-list-button" onClick={() => { void loadOwners(badge) }}>获得用户</button>
                   <button type="button" className="admin-badge-list-button danger" disabled={busy} onClick={() => { void deleteBadge(badge) }}>删除</button>
               </div>
@@ -1205,7 +1225,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><span className="text-sm">共 {ownerPage.total.toLocaleString('zh-CN')} 条记录</span><nav className="flex items-center gap-2" aria-label="发放记录分页"><button type="button" disabled={ownerLoading || ownerPage.page <= 1} className="admin-badge-list-button" onClick={() => void requestBadgeOwners(ownersBadge, ownerApplied, ownerPage.page - 1)}>上一页</button><span className="text-sm tabular-nums">{ownerPage.page} / {Math.max(1, Math.ceil(ownerPage.total / ownerPage.pageSize))}</span><button type="button" disabled={ownerLoading || ownerPage.page * ownerPage.pageSize >= ownerPage.total} className="admin-badge-list-button" onClick={() => void requestBadgeOwners(ownersBadge, ownerApplied, ownerPage.page + 1)}>下一页</button></nav></div>
         </section>
       </div> : null}
-      {grantBadgeTarget ? <div className="badge-detail-backdrop" role="presentation" onMouseDown={() => setGrantBadgeTarget(null)}><section className="badge-admin-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}><button type="button" onClick={() => setGrantBadgeTarget(null)} className="float-right text-2xl text-slate-500" aria-label="关闭">×</button><h2 className="text-xl font-black text-brand-950">{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '手动补发' : '发放'}「{grantBadgeTarget.name}」</h2><p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">有效期：{grantBadgeTarget.validityType === 'DAYS' && grantBadgeTarget.validityDays ? `获得后 ${grantBadgeTarget.validityDays} 天有效` : BADGE_VALIDITY_TYPE_LABELS.PERMANENT}</p>{grantBadgeTarget.availabilityStatus === 'UPCOMING' ? <p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-bold leading-5 text-amber-800">该勋章限定期尚未开始；本次仅是管理员人工发放，不代表历史资格补发。</p> : null}<div className="mt-4 flex gap-2"><input value={grantQuery} onChange={(event) => setGrantQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void searchGrantUsers() } }} placeholder="昵称 / UID / 登录账号" className="admin-badge-input" /><button type="button" onClick={() => void searchGrantUsers()} className="admin-badge-list-button">搜索</button></div><div className="mt-2 space-y-1">{grantUsers.map((user) => <button type="button" key={user.id} onClick={() => void selectGrantUser(user)} className={`block w-full rounded-xl px-3 py-2 text-left text-sm font-black ${grantUserId === user.id ? 'bg-brand-950 text-white' : 'bg-sky-50 text-brand-950'}`}>{user.displayName} · UID {user.uid}</button>)}</div>{grantUserStatus ? <div className="mt-3 rounded-xl border border-sky-100 bg-sky-50 p-3 text-xs font-bold text-slate-600"><p className="font-black text-brand-950">{grantUserStatus.user.displayName} · E院ID {grantUserStatus.user.uid}</p><p className="mt-1">{grantUserStatus.ownership.owned ? '当前已拥有，可追加管理员授予来源' : '尚未获得'}</p>{grantUserStatus.badge ? <p className="mt-1 text-amber-800">{grantUserStatus.badge.validityLabel}{grantUserStatus.badge.previewExpiresAt ? `；预计失效：${formatDateTime(grantUserStatus.badge.previewExpiresAt)}` : ''}</p> : null}{grantUserStatus.rule && grantUserStatus.rule.threshold !== null && (grantUserStatus.historicalMetric !== null || grantUserStatus.currentMetric !== null) ? <p className="mt-1">{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '限定期历史进度' : '当前规则进度'}：{grantUserStatus.historicalMetric ?? grantUserStatus.currentMetric} / {grantUserStatus.rule.threshold}</p> : null}{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? <p className="mt-1 text-amber-800">{grantUserStatus.rule?.historicalSupported ? `历史依据：${grantUserStatus.rule.historicalBasis}` : '系统无法可靠证明限定期历史达标时间，请以人工核实为准。'}</p> : null}</div> : null}<textarea value={grantReason} onChange={(event) => setGrantReason(event.target.value)} placeholder={grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '限定勋章补发原因（必填）' : '发放原因（可选）'} className="admin-badge-input mt-3 min-h-20" />{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? <label className="mt-3 flex items-start gap-2 text-xs font-bold text-slate-600"><input type="checkbox" checked={grantConfirmed} onChange={(event) => setGrantConfirmed(event.target.checked)} className="mt-0.5" />我已核实该用户在限定时间内符合条件</label> : null}<button type="button" onClick={() => void grantSelected()} disabled={busy || !grantUserId || !grantUserStatus || Boolean((grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil) && (!grantReason.trim() || !grantConfirmed))} className="mt-3 min-h-10 rounded-xl bg-brand-950 px-4 py-2 text-sm font-black text-white disabled:opacity-50">{busy ? '处理中…' : grantUserStatus?.ownership.owned ? '追加管理员来源' : grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '确认手动补发' : '确认发放'}</button></section></div> : null}
+      {grantBadgeTarget ? <div className="badge-detail-backdrop" role="presentation" onMouseDown={() => { resetGrantCandidate(); setGrantBadgeTarget(null) }}><section className="badge-admin-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}><button type="button" onClick={() => { resetGrantCandidate(); setGrantBadgeTarget(null) }} className="float-right text-2xl text-slate-500" aria-label="关闭">×</button><h2 className="text-xl font-black text-brand-950">{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '手动补发' : '发放'}「{grantBadgeTarget.name}」</h2><p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">有效期：{grantBadgeTarget.validityType === 'DAYS' && grantBadgeTarget.validityDays ? `获得后 ${grantBadgeTarget.validityDays} 天有效` : BADGE_VALIDITY_TYPE_LABELS.PERMANENT}</p>{grantBadgeTarget.availabilityStatus === 'UPCOMING' ? <p className="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-bold leading-5 text-amber-800">该勋章限定期尚未开始；本次仅是管理员人工发放，不代表历史资格补发。</p> : null}<div className="mt-4 flex gap-2"><input value={grantQuery} onChange={(event) => { resetGrantCandidate(); setGrantQuery(event.target.value) }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void searchGrantUsers() } }} placeholder="昵称 / UID / 登录账号" className="admin-badge-input" /><button type="button" onClick={() => void searchGrantUsers()} className="admin-badge-list-button">搜索</button></div><div className="mt-2 space-y-1">{grantUsers.map((user) => <button type="button" key={user.id} onClick={() => void selectGrantUser(user)} className={`block w-full rounded-xl px-3 py-2 text-left text-sm font-black ${grantUserId === user.id ? 'bg-brand-950 text-white' : 'bg-sky-50 text-brand-950'}`}>{user.displayName} · UID {user.uid}{user.searchMatch ? <span className="ml-2 text-xs font-semibold opacity-75">匹配：{adminUserMatchLabels[user.searchMatch.field]}</span> : null}</button>)}</div>{grantUserStatus ? <div className="mt-3 rounded-xl border border-sky-100 bg-sky-50 p-3 text-xs font-bold text-slate-600"><p className="font-black text-brand-950">{grantUserStatus.user.displayName} · E院ID {grantUserStatus.user.uid}</p><p className="mt-1">{grantUserStatus.ownership.owned ? '当前已拥有，可追加管理员授予来源' : '尚未获得'}</p>{grantUserStatus.badge ? <p className="mt-1 text-amber-800">{grantUserStatus.badge.validityLabel}{grantUserStatus.badge.previewExpiresAt ? `；预计失效：${formatDateTime(grantUserStatus.badge.previewExpiresAt)}` : ''}</p> : null}{grantUserStatus.rule && grantUserStatus.rule.threshold !== null && (grantUserStatus.historicalMetric !== null || grantUserStatus.currentMetric !== null) ? <p className="mt-1">{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '限定期历史进度' : '当前规则进度'}：{grantUserStatus.historicalMetric ?? grantUserStatus.currentMetric} / {grantUserStatus.rule.threshold}</p> : null}{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? <p className="mt-1 text-amber-800">{grantUserStatus.rule?.historicalSupported ? `历史依据：${grantUserStatus.rule.historicalBasis}` : '系统无法可靠证明限定期历史达标时间，请以人工核实为准。'}</p> : null}</div> : null}<textarea value={grantReason} onChange={(event) => setGrantReason(event.target.value)} placeholder={grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '限定勋章补发原因（必填）' : '发放原因（可选）'} className="admin-badge-input mt-3 min-h-20" />{grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? <label className="mt-3 flex items-start gap-2 text-xs font-bold text-slate-600"><input type="checkbox" checked={grantConfirmed} onChange={(event) => setGrantConfirmed(event.target.checked)} className="mt-0.5" />我已核实该用户在限定时间内符合条件</label> : null}<button type="button" onClick={() => void grantSelected()} disabled={busy || !grantUserId || !grantUserStatus || Boolean((grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil) && (!grantReason.trim() || !grantConfirmed))} className="mt-3 min-h-10 rounded-xl bg-brand-950 px-4 py-2 text-sm font-black text-white disabled:opacity-50">{busy ? '处理中…' : grantUserStatus?.ownership.owned ? '追加管理员来源' : grantBadgeTarget.availableFrom || grantBadgeTarget.availableUntil ? '确认手动补发' : '确认发放'}</button></section></div> : null}
     </div>
   )
 }

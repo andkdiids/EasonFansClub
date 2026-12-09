@@ -34,7 +34,8 @@ export async function GET(request: Request) {
 
   const params = new URL(request.url).searchParams
   const view = parseView(params.get('view'))
-  const query = sanitizeText(params.get('q'), 80).trim()
+  const rawQuery = params.get('q') ?? ''
+  const query = sanitizeText(rawQuery, 80).trim()
   const category = normalizeUserOperationCategory(params.get('category'))
   // Keep the legacy themeId query working for bookmarked admin URLs, while
   // using campaignId as the authoritative Angel Gift grouping key.
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
   const days = Math.min(365, parsePage(params.get('days'), view === 'risk' ? 90 : 30, 365))
 
   if (view === 'users') {
-    return NextResponse.json({ users: await searchUserOperationUsers(query) }, { headers: privateHeaders })
+    return NextResponse.json({ users: await searchUserOperationUsers(query, 20, rawQuery) }, { headers: privateHeaders })
   }
   if (view === 'timeline') {
     const userId = sanitizeText(params.get('userId'), 191).trim()

@@ -2,6 +2,7 @@ import type { Prisma, PharmacyCampaignStatus } from '@prisma/client'
 import { getShanghaiDayRange } from '@/lib/checkin'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
+import { orderedAdminUserResults, rankAdminUsers } from '@/lib/admin-user-search-server'
 import { GUESS_SONG_RISK_THRESHOLD } from '@/lib/guess-song-constants'
 import { effectivePharmacyCampaignStatus } from '@/lib/pharmacy'
 import { getShunLedgerDisplay } from '@/lib/registration-fee'
@@ -225,23 +226,14 @@ async function loadUsersByIds(ids: string[]) {
   return new Map(rows.map((row) => [row.id, userCard(row)]))
 }
 
-export async function searchUserOperationUsers(query: string, limit = 20) {
-  const keyword = query.trim().slice(0, 80)
-  if (!keyword) return []
-  const numericUid = Number(keyword)
-  const where: Prisma.UserWhereInput = {
-    isDeleted: false,
-    OR: [
-      ...(Number.isSafeInteger(numericUid) && numericUid > 0 ? [{ uid: numericUid }] : []),
-      { nickname: { contains: keyword } },
-      { username: { contains: keyword } },
-      { email: { contains: keyword } },
-      { phone: { contains: keyword } },
-      { Profile: { displayName: { contains: keyword } } },
-    ],
-  }
-  const rows = await prisma.user.findMany({ where, orderBy: { uid: 'asc' }, take: Math.min(50, Math.max(1, limit)), select: userSelect })
-  return rows.map(userCard)
+export async function searchUserOperationUsers(query: string, limit = 20, uidSource = query) {
+  const ranked = await rankAdminUsers(query.trim().slice(0, 80), { scope: 'OPERATION', limit: Math.min(50, Math.max(1, limit)), uidSource })
+  if (!ranked.length) return []
+  const rows = await prisma.user.findMany({
+    where: { id: { in: ranked.map(({ id }) => id) }, isDeleted: false },
+    select: userSelect,
+  })
+  return orderedAdminUserResults(ranked, rows).map((row) => ({ ...userCard(row), searchMatch: row.searchMatch }))
 }
 
 type OperationScope = { userId?: string; userIds?: string[] }

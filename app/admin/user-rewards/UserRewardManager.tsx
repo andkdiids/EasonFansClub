@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Pagination } from '@/components/ui/Pagination'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { profileImageUrl } from '@/lib/images'
 import { USER_REWARD_MAX_AMOUNT, USER_REWARD_PAGE_SIZE } from '@/lib/user-reward-constants'
 import { createUUID } from '@/lib/utils/uuid'
+import { adminUserMatchLabels, type AdminUserSearchMatch } from '@/lib/admin-user-search'
 
 type RewardUser = {
   id: string
@@ -19,6 +20,7 @@ type RewardUser = {
   avatarUrl: string | null
   experience: number
   points: number
+  searchMatch?: AdminUserSearchMatch
 }
 
 type RewardHistoryItem = {
@@ -91,8 +93,19 @@ function Avatar({ user, size = 'size-12' }: { user: Pick<RewardUser, 'avatarUrl'
   )
 }
 
+function SearchMatchText({ value, query, exact = false }: { value: string; query: string; exact?: boolean }) {
+  const marker = 'rounded bg-sky-100 px-0.5 font-black text-brand-950'
+  if (exact) return <mark className={marker}>{value}</mark>
+  if (!query) return value
+  const index = value.toLocaleLowerCase().indexOf(query.toLocaleLowerCase())
+  if (index < 0) return value
+  return <>{value.slice(0, index)}<mark className={marker}>{value.slice(index, index + query.length)}</mark>{value.slice(index + query.length)}</>
+}
+
 export function UserRewardManager({ initialHistory, operators }: { initialHistory: HistoryPayload; operators: Operator[] }) {
   const [query, setQuery] = useState('')
+  const [searchedQuery, setSearchedQuery] = useState('')
+  const searchGeneration = useRef(0)
   const [searchResults, setSearchResults] = useState<RewardUser[]>([])
   const [selectedUser, setSelectedUser] = useState<RewardUser | null>(null)
   const [searching, setSearching] = useState(false)
@@ -114,25 +127,42 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
   const [historyFrom, setHistoryFrom] = useState('')
   const [historyTo, setHistoryTo] = useState('')
 
+  function changeSearchQuery(value: string) {
+    searchGeneration.current++
+    setQuery(value)
+    setSearching(false)
+    setSearchedQuery('')
+    setSearchResults([])
+    setSelectedUser(null)
+    setError('')
+  }
+
   async function searchUsers(event: FormEvent) {
     event.preventDefault()
     const keyword = query.trim()
     if (!keyword || searching) return
+    const generation = ++searchGeneration.current
     setSearching(true)
+    setSearchResults([])
+    setSearchedQuery('')
     setError('')
     try {
       const response = await fetch(`/api/admin/user-rewards/users?q=${encodeURIComponent(keyword)}`, { cache: 'no-store' })
       const data = await response.json().catch(() => null) as { users?: RewardUser[]; message?: string } | null
+      if (searchGeneration.current !== generation) return
       if (!response.ok) throw new Error(data?.message || '用户搜索失败')
       setSearchResults(Array.isArray(data?.users) ? data.users : [])
+      setSearchedQuery(keyword)
     } catch (searchError) {
-      setError(searchError instanceof Error ? searchError.message : '用户搜索失败')
+      if (searchGeneration.current === generation) setError(searchError instanceof Error ? searchError.message : '用户搜索失败')
     } finally {
-      setSearching(false)
+      if (searchGeneration.current === generation) setSearching(false)
     }
   }
 
   function selectUser(user: RewardUser) {
+    searchGeneration.current++
+    setSearchedQuery('')
     setSelectedUser(user)
     setQuery('')
     setSearchResults([])
@@ -266,7 +296,7 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
         <form onSubmit={searchUsers} className="mt-4 flex flex-col gap-2 sm:flex-row">
           <input
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => changeSearchQuery(event.target.value)}
             placeholder="昵称 / 登录账号 / 用户 ID / UID / 手机号 / 邮箱"
             className="min-h-11 min-w-0 flex-1 rounded-xl border border-sky-100 bg-white px-4 text-sm font-bold outline-none focus:border-brand-300"
           />
@@ -281,15 +311,22 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
               <button key={user.id} type="button" onClick={() => selectUser(user)} className="flex w-full items-center gap-3 rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-left transition hover:border-sky-300 hover:bg-sky-50">
                 <Avatar user={user} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-black text-brand-950">{user.displayName}</span>
-                  <span className="mt-1 block truncate text-xs font-bold text-slate-500">内部账号：{user.username} · UID {formatUid(user.uid)}</span>
-                  <span className="mt-1 block truncate text-xs font-bold text-slate-400">{user.phone || '未绑定手机'} · {user.email || '未绑定邮箱'}</span>
+                  <span className="block truncate text-sm font-black text-brand-950">
+                    <SearchMatchText value={user.displayName} query={user.searchMatch?.field === 'NICKNAME' || user.searchMatch?.field === 'DISPLAY_NAME' ? searchedQuery : ''} />
+                  </span>
+                  <span className="mt-1 block truncate text-xs font-bold text-slate-500">
+                    内部账号：<SearchMatchText value={user.username} query={user.searchMatch?.field === 'LOGIN' ? searchedQuery : ''} /> · UID <SearchMatchText value={formatUid(user.uid)} query="" exact={user.searchMatch?.field === 'UID'} />
+                  </span>
+                  <span className="mt-1 block truncate text-xs font-bold text-slate-400">
+                    <SearchMatchText value={user.phone || '未绑定手机'} query={user.searchMatch?.field === 'PHONE' ? searchedQuery : ''} /> · <SearchMatchText value={user.email || '未绑定邮箱'} query={user.searchMatch?.field === 'EMAIL' ? searchedQuery : ''} />
+                  </span>
+                  {user.searchMatch ? <span data-admin-user-match={user.searchMatch.field} className="mt-1 inline-flex rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">{user.searchMatch.mode === 'EXACT' ? '精确' : user.searchMatch.mode === 'PREFIX' ? '开头' : '包含'}匹配：{adminUserMatchLabels[user.searchMatch.field]}</span> : null}
                 </span>
                 <span className="hidden shrink-0 text-right text-xs font-black text-slate-500 sm:block">经验 {user.experience}<br />挂号费 {user.points}</span>
               </button>
             ))}
           </div>
-        ) : query.trim() && !searching ? <p className="mt-4 rounded-xl bg-sky-50 p-4 text-sm font-bold text-slate-500">没有找到匹配的有效用户。</p> : null}
+        ) : searchedQuery && !searching ? <p className="mt-4 rounded-xl bg-sky-50 p-4 text-sm font-bold text-slate-500">没有找到匹配的有效用户。</p> : null}
 
         {selectedUser ? (
           <div className="mt-5 rounded-2xl border border-brand-200 bg-brand-50/55 p-4">
