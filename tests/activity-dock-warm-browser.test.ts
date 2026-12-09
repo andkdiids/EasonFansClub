@@ -48,9 +48,21 @@ async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
   await checkHiddenRail(pane)
   await pane.evaluate(el=>{el.scrollTop=0})
   await pane.focus()
-  assert.equal(await pane.evaluate(el=>document.activeElement===el), true)
+  // Commit focus and the new panel's scroll box before sending one native key.
+  // WebKit can receive the key before the scrollable region is on a rendered frame.
+  await pane.evaluate(async el => {
+    for (let i = 0; i < 2; i++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    if (document.activeElement !== el) throw new Error('Scroll region lost focus before PageDown')
+    if (el.clientHeight === 0 || el.scrollHeight <= el.clientHeight) throw new Error('Scroll region was not laid out before PageDown')
+  })
   await page.keyboard.press('PageDown')
-  for(let i=0;i<24&&(await scrollValue(pane))<10;i++) await delay(40)
+  const viewport = await pane.elementHandle()
+  try {
+    await page.waitForFunction(el => el instanceof HTMLElement && el.scrollTop >= 10, viewport,
+      { polling: 'raf', timeout: 3_000 })
+  } finally {
+    await viewport?.dispose()
+  }
   assert.ok((await scrollValue(pane))>=10,'native keyboard scroll')
   // Wait for PageDown's native smooth animation before independently testing pointer input.
   await delay(300)

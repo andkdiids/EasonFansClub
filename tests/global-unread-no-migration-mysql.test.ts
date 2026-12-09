@@ -74,7 +74,12 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       select: { id: true, content: true, conversationId: true, senderId: true },
     })
     assert.equal(history.length, 100)
-    const chosen = history[0]
+    // Choose an actual visible thread, not the arbitrary ordering of findMany.
+    // Sequenced fixture greetings win over later NULL positions inside that thread.
+    await login(viewer)
+    const firstVisibleThread = (await rows())[0]?.id
+    const chosen = history.find(row => row.conversationId === firstVisibleThread)
+    assert.ok(chosen, 'an actual listed thread contains one of the seeded historical greetings')
     const at = Date.now()
     const base = { conversationId: chosen.conversationId, senderId: chosen.senderId }
     await prisma.directMessage.create({ data: {
@@ -82,7 +87,6 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       clientMessageId: ['mutual-follow', chosen.senderId, viewer, suffix].join(':'),
       createdAt: new Date(at + 100),
     } })
-    await login(viewer)
     const initial = await rows()
     assert.equal(initial.length, 30, 'unchanged list presentation limit')
     assert.ok(initial.every(row => row.unreadCount === 0))
