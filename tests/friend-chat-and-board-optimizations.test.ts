@@ -16,7 +16,8 @@ test('同意申请（兼容层）= 回关：会话复用与系统消息由 follo
   assert.match(friendService, /async function ensureFriendConversation\(/)
   assert.match(friendService, /tx\.conversation\.upsert\([\s\S]*where: \{ pairKey \}/)
   assert.match(friendService, /tx\.conversationParticipant\.upsert\([\s\S]*isDeleted: false/)
-  assert.match(friendService, /tx\.directMessage\.upsert\([\s\S]*senderId_clientMessageId/)
+  assert.match(friendService, /const key = \{ senderId_clientMessageId: \{ senderId: userAId, clientMessageId \} \}/)
+  assert.match(friendService, /tx\.directMessage\.findUnique\(\{ where: key[\s\S]*if \(existing\) return existing\.id[\s\S]*allocateDirectMessageSequence\(tx, conversationId\)[\s\S]*tx\.directMessage\.upsert\(\{[\s\S]*where: key/)
   assert.match(friendService, /writeMutualFollowSystemMessage\(tx, conversation\.id, userAId, userBId\)/)
   assert.match(friendService, /我们已是好友，让我们开始聊天吧！/)
   // accept 路径调用 followUser（互关时自动建好友）。
