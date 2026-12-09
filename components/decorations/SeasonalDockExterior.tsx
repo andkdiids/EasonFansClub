@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type Box = Readonly<{ left:number; top:number; width:number; height:number }>
-type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; drifts:ReadonlyArray<Readonly<{side:'left'|'right';box:Box}>> }>
+type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; cottage:Box|null; drifts:ReadonlyArray<Readonly<{side:'left'|'right';box:Box}>> }>
 type Frame = Readonly<{ host:Element; accent:Accent }>
 const portalSelector = '.friend-dock-modal-root'
 const snowShapes = {
@@ -41,26 +41,32 @@ function topAccent(panel:Element): Accent|null {
   const bodyBox=body?.getBoundingClientRect()
   const end=Math.min(rect.bottom-.02,bottom)
   const compact=(vv?.width??document.documentElement.clientWidth)<768
+  const lowestArtHeight=compact?27:33
+  const occupied=body&&bodyBox&&end-lowestArtHeight<bodyBox.bottom
+    ? Array.from(body.querySelectorAll('a,button,input,textarea,select,[role="button"],p,time'),node=>node.getBoundingClientRect())
+      .filter(bounds=>bounds.width>0&&bounds.height>0&&bounds.top<bodyBox.bottom&&bounds.bottom>end-lowestArtHeight)
+    : []
+  const clearance=(start:number,span:number,initialTop:number)=>occupied.reduce((y,bounds)=>
+    bounds.left<start+span&&bounds.right>start&&bounds.bottom>y
+      ? Math.max(y,Math.min(bounds.bottom,bodyBox?.bottom??end)+.2) : y,initialTop)
   const drifts=(['left','right'] as const).flatMap(side=>{
-    const [start,fraction,depth]=side==='left'?[.142,.151,compact?5.9:7.6]:[.657,.205,compact?6.9:9]
+    const [start,fraction,depth]=side==='left'?[.106,.218,compact?8:11]:[.642,.269,compact?10:13]
     const startX=x+width*start,patchWidth=width*fraction
-    let paintTop=end-depth
-    if(body&&bodyBox&&paintTop<bodyBox.bottom){
-      const candidates=body.querySelectorAll('a,button,input,textarea,select,[role="button"],p,time')
-      for(const node of candidates){
-        const bounds=node.getBoundingClientRect()
-        if(bounds.width>0&&bounds.height>0&&bounds.left<startX+patchWidth&&bounds.right>startX
-          &&bounds.top<bodyBox.bottom&&bounds.bottom>paintTop)paintTop=Math.max(paintTop,Math.min(bounds.bottom,bodyBox.bottom)+.2)
-      }
-    }
+    const paintTop=clearance(startX,patchWidth,end-depth)
     return end-paintTop>=1 ? [{side,box:{left:startX,top:paintTop,width:patchWidth,height:end-paintTop}}] : []
   })
+  const cottageWidth=Math.min(compact?36:45,width*.136)
+  const cottageLeft=x+width*.79-cottageWidth/2
+  const cottageTop=end-lowestArtHeight
+  const cottage=drifts.some(drift=>drift.side==='right'&&drift.box.height>=5)
+    &&rect.bottom<=bottom+.2&&cottageWidth>=24&&clearance(cottageLeft,cottageWidth,cottageTop)===cottageTop
+      ? {left:cottageLeft,top:cottageTop,width:cottageWidth,height:lowestArtHeight-4} : null
   return {
     box:{left:x,top:rect.top-overhead,width,height:overhead},
     left:wing('left'),right:wing('right'),
     greeting:greetingTop>=top ? {left:greetingLeft,top:greetingTop,width:greetingWidth,height:20} : null,
     lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.70,bottom-rect.top-2)} : null,
-    drifts,
+    drifts,cottage,
   }
 }
 
@@ -126,6 +132,17 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
       <span data-decoration-dock-wing="right" style={frame.accent.right}/>
       {frame.accent.greeting&&<span data-decoration-dock-greeting style={frame.accent.greeting}><i data-decoration-dock-figure="gingerbread"/><b>Merry Christmas</b><i data-decoration-dock-figure="snowman"/></span>}
       {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/><i/><i/><i/><i/></span>}
+      {frame.accent.cottage&&<svg data-decoration-dock-cottage style={frame.accent.cottage} viewBox="0 0 48 31">
+        <path fill="#382a28" d="M33 5h6v11h-6z"/><path fill="#e5e5da" d="M32.4 4Q35.4 2.6 40 4v2.5h-7.6z"/>
+        <path fill="#573c31" d="M8 15 24 6l16 10v13H8Z"/><path fill="#79533d" d="M9 17 24 7l12 9v13H9Z"/>
+        <path d="M10 21h25m-25 4h25m-25 3h25" stroke="#533830" strokeWidth=".6" opacity=".58"/>
+        <path fill="#382b2d" d="M3 16.4 22.9 2.2q1.1-.7 2.2 0L45 16.4l-2.3 2.1L24 5.9 5.4 18.7Z"/>
+        <path fill="#dee5e4" d="M3.7 15Q13.8 6.6 22.2 1.4q1.7-.8 3.3.1 9.4 5.6 18.9 13.3l-1.8 1.3q-3.2-1-6.7-3.9l-6.8-4.6q-2.3-1.7-5.1-3.1l-6.3 4.2q-7.5 5.5-11.8 7.4Z"/>
+        <path fill="#fff1d9" d="M8 13.6 22.5 2q1.6-.9 3.1.1L40.3 13 25.5 3.9q-1.7-.8-3.3.3Z"/>
+        <path fill="#432b27" d="M12 18h10v8H12zm14 2h7v9h-7z"/><path fill="#f2b960" d="M13 19h8v6h-8zm14 2h5v4h-5z"/>
+        <path fill="#ffdf9b" d="M13 19h4v3h-4zm14 2h5v1.5h-5z"/>
+        <path stroke="#765039" strokeWidth=".65" d="M17 19v6m-4-3h8"/><circle cx="31" cy="27.1" r=".55" fill="#d59c5a"/>
+      </svg>}
       {frame.accent.drifts.map(({side,box})=><svg key={side} data-decoration-dock-drift={side} style={box} viewBox="0 0 100 8" preserveAspectRatio="none"><path d={snowShapes[side].main}/><path data-decoration-dock-drift-shadow d={snowShapes[side].shade}/><path data-decoration-dock-drift-highlight d={snowShapes[side].light}/></svg>)}
     </span>,frame.host) : null
 }

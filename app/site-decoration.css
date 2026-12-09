@@ -265,6 +265,7 @@
 @media (prefers-reduced-motion:reduce) { [data-decoration-dock-strand] i { animation:none; } }
 [data-decoration-dock-greeting] { position:fixed; pointer-events:none; display:flex; justify-content:center; align-items:center; gap:4px; color:#ffe4a9; text-shadow:0 1px 2px #4d3322,0 0 1px #4d3322; white-space:nowrap; }
 [data-decoration-dock-greeting] b { font:italic 700 17px/1 Georgia,'Times New Roman',serif; }
+[data-decoration-dock-cottage] { position:fixed; pointer-events:none; overflow:hidden; }
 [data-decoration-dock-drift] { position:fixed; pointer-events:none; overflow:hidden; color:#d3dfe5; fill:currentColor; mask-image:linear-gradient(90deg,transparent,#000 17%,#000 83%,transparent); }
 [data-decoration-dock-drift-shadow] { fill:#a6bdc9; opacity:.63; }
 [data-decoration-dock-drift-highlight] { fill:#fffdf2; opacity:.76; }
