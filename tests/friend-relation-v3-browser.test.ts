@@ -42,6 +42,20 @@ window.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url, location.href)
   const path = url.pathname
   const method = (init && init.method) || 'GET'
+  if (path === '/api/growth') return json({
+    points: 120,
+    todayEarned: 2,
+    today: {
+      dateKey: '2026-12-09', total: 1, completed: 0, coreTotal: 1, coreCompleted: 0,
+      bonusTotal: 0, bonusCompleted: 0, listTotal: 1, listCompleted: 0, complete: false,
+      items: [{ code: 'FORUM_COMMENT', title: '回复帖子', progress: 1, cap: 10, completed: false }],
+    },
+    week: { completedDays: 2, totalDays: 7, milestones: [] },
+    passive: { items: [] },
+    newLife: { total: 0, completedCount: 0, items: [] },
+    rewardRules: [],
+  })
+  if (path === '/api/growth/refresh') return json({ message: 'fixture growth unavailable' }, 503)
   if (path.endsWith('/api/direct-conversations')) {
     if (method === 'GET') {
       return json({
@@ -67,7 +81,10 @@ window.fetch = async (input, init) => {
 window.__mount = () => {
   const host = document.getElementById('root')
   host.innerHTML = ''
-  createRoot(host).render(createElement(FriendDock, { currentUserId: 'me' }))
+    createRoot(host).render(createElement(FriendDock, {
+      currentUserId: 'me',
+      unreadSummary: { notifications: 12, system: 0, replies: 0, likes: 0, wall: 0, feedbackReplies: 0, feedback: 0, friendRequests: 0, directMessages: 4, messages: 0, review: 0, total: 12 },
+    }))
 }
 window.__ready = true
 `
@@ -104,6 +121,22 @@ test(`FriendDock relation UI fixture at ${width}px`, { skip: !QA }, async () => 
       (window as unknown as { __mount: () => void }).__mount()
     })
 
+    // The floating entry defaults to 今天只做一件事. Keep the same unread
+    // notification-center action on every main tab, excluding chat details.
+    await page.getByRole('button', { name: '打开活跃症窗口' }).click()
+    await page.locator('.growth-today-panel').getByText('回复帖子', { exact: true }).waitFor({ state: 'visible' })
+    const header = page.locator('.friend-dock-header')
+    const notificationLink = header.getByRole('link', { name: '通知中心，12条未读' })
+    for (const tabName of ['今天只做一件事', '新生活', '通讯录', '好友']) {
+      const tab = page.getByRole('tab', { name: tabName })
+      if (tabName !== '今天只做一件事') await tab.click()
+      assert.equal(await tab.getAttribute('aria-selected'), 'true')
+      await notificationLink.waitFor({ state: 'visible' })
+      assert.equal(await notificationLink.count(), 1)
+      assert.equal(await notificationLink.getAttribute('href'), '/notifications')
+      assert.equal(await notificationLink.locator('.friend-dock-notification-badge').textContent(), '12')
+    }
+
     // 状态 A：单向关注、额度未使用 → 允许一条主动消息。
     await page.evaluate(() => {
       (window as unknown as { __relation: unknown }).__relation = {
@@ -113,6 +146,7 @@ test(`FriendDock relation UI fixture at ${width}px`, { skip: !QA }, async () => 
     })
     await openChat(page)
     await page.getByText('你还可以发送一条主动消息').waitFor({ timeout: 15000 })
+    assert.equal(await header.getByRole('link', { name: /通知中心/ }).count(), 0)
     assert.equal(await page.locator('textarea[aria-label="私信内容"]').isDisabled(), false)
 
     // 状态 B：额度已使用 → 提示等待回关并锁定输入框。
@@ -155,6 +189,11 @@ test(`FriendDock relation UI fixture at ${width}px`, { skip: !QA }, async () => 
       mkdirSync(process.env.FRIEND_V3_BROWSER_EVIDENCE, { recursive: true })
       await page.screenshot({ path: process.env.FRIEND_V3_BROWSER_EVIDENCE + '/' + width + '-blocked.png', fullPage: true })
     }
+    await page.getByRole('button', { name: '返回好友列表' }).click()
+    await page.getByRole('tab', { name: '今天只做一件事' }).click()
+    await context.route('http://post-qa.test/notifications', (route) => route.fulfill({ body: 'Notifications' }))
+    await notificationLink.click()
+    await page.waitForURL('http://post-qa.test/notifications')
   } finally {
     await browser.close()
   }

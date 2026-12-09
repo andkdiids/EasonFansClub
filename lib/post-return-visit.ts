@@ -8,6 +8,7 @@ const pendingAttribute = 'data-post-return-pending'
 let serial = 0
 let departure: number | null = null
 let returned: number | null = null
+let activeDetail: number | null = null
 let viewer = ''
 
 const current = () => window.location.pathname + window.location.search
@@ -23,7 +24,7 @@ function read(id: unknown) {
 
 export function resetPostReturnVisits(scope = viewer) {
   viewer = scope
-  departure = returned = null
+  departure = returned = activeDetail = null
   visits.clear()
 }
 
@@ -62,12 +63,19 @@ export function notePostReturnPop(event: PopStateEvent) {
 }
 
 export function finishPostNavigation() {
+  const url = current()
+  if (read(returned)?.source !== url) returned = null
   const visit = read(departure)
-  if (!visit || visit.source === current()) return
+  if (visit?.source === url) return
   const id = departure
   departure = null
-  if (visit.detail !== current()) return
-  try { window.history.replaceState({ ...state(), [entryKey]: id }, '') } catch { /* fallback to explicit route */ }
+  if (visit?.detail !== url) {
+    const candidate = state()[entryKey]
+    if (read(activeDetail)?.detail !== url) activeDetail = read(candidate)?.detail === url ? candidate : null
+    return
+  }
+  activeDetail = id
+  try { window.history.replaceState({ ...state(), [entryKey]: id }, '') } catch { /* use the in-memory return */ }
 }
 
 export function canGoBackToPostSource(expected?: string | null) {
@@ -76,10 +84,24 @@ export function canGoBackToPostSource(expected?: string | null) {
   return Boolean(visit && visit.detail === current() && (!expected || visit.source === expected))
 }
 
+/**
+ * A same-page update can replace the detail entry's custom history state.
+ * Fall back only to the source of this tab's captured and committed visit,
+ * never to an unverified URL parameter or an old snapshot from another visit.
+ */
+export function preparePostSourceReplacement() {
+  const visit = read(activeDetail)
+  if (!visit || visit.detail !== current()) return null
+  returned = activeDetail
+  return visit.source
+}
+
 export function getPostReturnVisit() {
   if (typeof window === 'undefined') return null
   const visit = read(returned)
-  return visit && visit.source === current() && state()[sourceKey] === returned ? visit : null
+  // Native Back was authenticated from the actual PopStateEvent, before the
+  // router could rewrite it. An explicit replacement was authenticated above.
+  return visit?.source === current() ? visit : null
 }
 
 function findAnchor(path: string) {
@@ -118,13 +140,17 @@ export function restorePostReturnVisit() {
     const anchor = findAnchor(visit.anchor)
     const maximum = Math.max(0, (document.scrollingElement?.scrollHeight ?? 0) - window.innerHeight)
     const top = anchor ? Math.max(0, window.scrollY + anchor.getBoundingClientRect().top - visit.top) : visit.y
-    if (anchor || performance.now() - start > 700) {
-      window.scrollTo({ top: Math.min(top, maximum), behavior: 'instant' })
-      content?.removeAttribute(pendingAttribute)
-      observer?.disconnect()
-      // Make one bounded correction after the browser/Next history scroll handler.
-      if ((lastPosition !== null && Math.abs(lastPosition - top) <= 1) || performance.now() - start > 700) return stop()
-      lastPosition = top
+    const expired = performance.now() - start > 1000
+    if (anchor || expired) {
+      const destination = Math.min(top, maximum)
+      const alreadyAtDestination = Math.abs(window.scrollY - destination) <= 1
+      window.scrollTo({ top: destination, behavior: 'instant' })
+      // A mounted anchor can still be waiting for its final masonry geometry.
+      // Do not count a scroll clamped by the short loading layout as restored.
+      const reached = top <= maximum + 1
+      if (reached || expired) content?.removeAttribute(pendingAttribute)
+      if (expired || (reached && alreadyAtDestination && lastPosition !== null && Math.abs(lastPosition - destination) <= 1)) return stop()
+      lastPosition = destination
     }
     frame = window.requestAnimationFrame(restore)
   }

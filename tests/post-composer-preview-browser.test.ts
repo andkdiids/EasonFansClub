@@ -4,6 +4,8 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, webkit } from 'playwright'
 import { buildFixtureBundle, productionCss } from './fixtures/post-detail-harness'
+import { normalizeServerPostDraft } from '../lib/post-draft'
+import { sanitizeTextPreservingLength } from '../lib/text'
 
 const fixture = `
 import { createRoot } from 'react-dom/client'
@@ -31,6 +33,7 @@ test('post preview uses current content without a submission; only acknowledged 
         let saves = 0
         const writes: Array<{ visibility?: string; title: string }> = []
         let fail = false
+        let holdSave: (() => Promise<void>) | undefined
         let version = 2
         const current = {id:'draft-qa',title:'Original draft title',content:'',richContent:null,
           boardId:'qa-board',imageUrls:[],pendingSticker:null,topicNames:[],expiryType:null,
@@ -45,7 +48,12 @@ test('post preview uses current content without a submission; only acknowledged 
           const input = route.request().postDataJSON()
           writes.push({ visibility: input.publishSettings?.visibility, title: input.title })
           if (fail) return route.fulfill({status:503,json:{message:'Isolated save failure'}})
-          return route.fulfill({json:{draft:{...current,...input,version:++version,updatedAt:'2026-12-08T10:00:01Z'}}})
+          if (holdSave) await holdSave()
+          const draft = normalizeServerPostDraft({ ...current, ...input,
+            title: sanitizeTextPreservingLength(input.title), content: sanitizeTextPreservingLength(input.content),
+            version: ++version, updatedAt:'2026-12-08T10:00:01Z' })
+          assert.ok(draft, 'fixture follows PUT normalization rather than echoing raw editor state')
+          return route.fulfill({json:{ok:true,draft}})
         })
         const page = await context.newPage()
         await page.goto(origin + '/posts/new')
@@ -86,8 +94,22 @@ test('post preview uses current content without a submission; only acknowledged 
         await page.goBack()
         await dialog.waitFor({state:'hidden'})
         assert.equal(await title.inputValue(),'New title, same current draft')
+        await title.fill('  保存时由服务器规范化标题  ')
+        let release!: () => void
+        const waiting = new Promise<void>(resolve => { release = resolve })
+        holdSave = () => waiting
         await save.click()
-        await page.waitForURL('**/forum?board=fixture')
+        await page.getByRole('button',{name:'保存中…',exact:true}).waitFor()
+        assert.equal(new URL(page.url()).pathname, '/posts/new', 'not before cloud confirmation')
+        await title.fill('保存过程中新增的修改')
+        release()
+        await page.getByText(/保存期间内容已变化/).waitFor({timeout:5000})
+        assert.equal(new URL(page.url()).pathname, '/posts/new', 'newer local edit must not be abandoned')
+        assert.equal(await title.inputValue(), '保存过程中新增的修改')
+        holdSave = undefined
+        await title.fill('  最终保存标题  ')
+        await save.click()
+        await page.waitForURL('**/forum', {timeout:5000})
         assert.equal(published,0)
         assert.ok(saves >= 2)
         assert.ok(writes.every(row => row.visibility === 'PRIVATE'), JSON.stringify(writes))

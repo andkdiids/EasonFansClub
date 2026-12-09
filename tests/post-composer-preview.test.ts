@@ -42,9 +42,12 @@ test('cloud-save return restores the original forum position only once and only 
   assert.equal(savedDraftForumHref('/forum-extra'), '/forum')
   assert.equal(savedDraftForumHref(route + '#composer'), route)
   markForumComposerSource(storage, 'viewer:one', route, 1740, 1000)
-  markSavedDraftForumReturn(storage, 'viewer:one', route, 3000)
+  assert.deepEqual(markSavedDraftForumReturn(storage, 'viewer:one', route, 3000), { route, restoreScroll: true })
   assert.equal(consumeSavedDraftForumReturn(storage, 'viewer:two', route, 3001), null)
   assert.equal(consumeSavedDraftForumReturn(storage, 'viewer:one', '/forum', 3001), null)
   assert.equal(consumeSavedDraftForumReturn(storage, 'viewer:one', route, 3001)?.y, 1740)
   assert.equal(consumeSavedDraftForumReturn(storage, 'viewer:one', route, 3001), null)
+  // A cloud draft deep link cannot silently take the user to an arbitrary filtered feed.
+  assert.deepEqual(markSavedDraftForumReturn(storage, 'viewer:one', route, 4000), { route: '/forum', restoreScroll: false })
+  assert.equal(consumeSavedDraftForumReturn(storage, 'viewer:one', '/forum', 4001)?.y, null)
 })
