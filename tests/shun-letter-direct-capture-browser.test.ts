@@ -45,7 +45,7 @@ test('reading a mystery letter can prepare capture once, directly from its botto
       let guesses = 0
       let fail = true
       let capturable = true
-      let awaitCapture: Promise<void> | undefined
+      const delay: { request?: Promise<void> } = {}
       await context.route('**/api/shun-master/**', async route => {
         const path = new URL(route.request().url()).pathname.replace('/api/shun-master/', '')
         if (path === 'status') return route.fulfill({ json:{ enabled:true, optedOut:false, balance:40,
@@ -61,7 +61,7 @@ test('reading a mystery letter can prepare capture once, directly from its botto
           assert.deepEqual(route.request().postDataJSON(), {})
           starts++
           if (fail) return route.fulfill({ status:503, json:{ message:'隔离测试：准备失败，请重试' } })
-          if (awaitCapture) await awaitCapture
+          if (delay.request) await delay.request
           return route.fulfill({ json:{ mode:2, golden:true, serverNow, goldenUntil,
             candidates:[{ uid:201, nickname:'候选甲', avatarUrl:null }, { uid:202, nickname:'候选乙', avatarUrl:null }] } })
         }
@@ -114,7 +114,7 @@ test('reading a mystery letter can prepare capture once, directly from its botto
       assert.equal(await picker.count(), 0)
       fail = false
       let release!: () => void
-      awaitCapture = new Promise<void>(resolve => { release = resolve })
+      delay.request = new Promise<void>(resolve => { release = resolve })
       // Two events in the same task model an unusually fast double activation
       // before React commits a disabled state; only one request may run.
       await cta.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click() })
