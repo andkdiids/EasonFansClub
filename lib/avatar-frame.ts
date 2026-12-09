@@ -62,6 +62,17 @@ export function resolveAvatarFrameForAvatar(avatarSize: number, placement: Avata
   return { avatarSize: safeAvatar, frameSize, frameLeft, frameTop }
 }
 
+/** Fit only the frame art inside a centered slot. Keep the avatar fixed; scale the frame and its relative offsets together. */
+export function fitAvatarFrameLayerForAvatar(avatarSize: number, canvasSize: number, placement: AvatarFramePlacement) {
+  const geometry = resolveAvatarFrameForAvatar(avatarSize, placement)
+  const center = geometry.avatarSize / 2
+  const x = geometry.frameLeft - center
+  const y = geometry.frameTop - center
+  const halfExtent = Math.max(-x, -y, x + geometry.frameSize, y + geometry.frameSize)
+  const scale = Math.min(1, Math.max(1, canvasSize) / (2 * halfExtent))
+  return { ...geometry, frameLeft: center + x * scale, frameTop: center + y * scale, frameSize: geometry.frameSize * scale }
+}
+
 /** Fits both existing wear layers without changing their aspect, offset or common center anchor. */
 export function fitAvatarFrameForAvatar(canvasSize: number, maximumAvatarSize: number, placement: AvatarFramePlacement) {
   const canvas = Math.max(1, canvasSize)

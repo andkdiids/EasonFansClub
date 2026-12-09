@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { GameRankingRangeTabs } from '@/components/games/GameRankingRangeTabs'
-import { SafeAvatar } from '@/components/SafeAvatar'
+import { GameLeaderboardAvatar } from '@/components/games/GameLeaderboardAvatar'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { parseGameRankingRangeKey, readGameRankingRangeDates, writeGameRankingRangeDates, type GameRankingRangeKey } from '@/lib/game-ranking-range'
 import type { EquippedBadgeView } from '@/lib/badge-types'
@@ -190,7 +190,7 @@ export function GuessSongLeaderboard({
   const renderPlayer = (row: Row, key: string, className?: string) => (
     <article key={key} className={className}>
       <strong className="guess-song-rank">{row.rank}</strong>
-      <span className="guess-song-rank-avatar"><SafeAvatar src={row.avatarUrl} name={row.nickname} uid={row.uid} /></span>
+      <GameLeaderboardAvatar src={row.avatarUrl} name={row.nickname} uid={row.uid} />
       <div className="guess-song-rank-user"><strong><UserDisplayName name={row.nickname} uid={row.uid} badges={row.equippedBadges} badge={row.equippedBadge} compact /></strong></div>
       <span className="guess-song-stat">{row.score}</span>
       <span className="guess-song-stat is-desktop-only">{row.correctCount}</span>

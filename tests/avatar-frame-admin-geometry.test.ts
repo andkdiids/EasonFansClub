@@ -1,10 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveAvatarFrameForAvatar } from '../lib/avatar-frame'
+import { fitAvatarFrameLayerForAvatar, resolveAvatarFrameForAvatar } from '../lib/avatar-frame'
 import { ADMIN_FRAME_SCALE, constrainAdminFrameGeometry, previewAdminFrame, readAdminFrameGeometry, writeAdminFrameGeometry } from '../lib/avatar-frame-admin-geometry'
 
 const legacy = { avatarScale: 0.79, frameScale: 1.27, avatarOffsetX: -11.25, avatarOffsetY: 16.5 }
 const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-8, [actual, expected].join(' != '))
+
+test('compact leaderboard only scales frame art and its relative offsets into the slot', () => {
+  const extreme = { avatarScale: 0.3, frameScale: 2, avatarOffsetX: -35, avatarOffsetY: 40 }
+  for (const avatarSize of [30, 34]) {
+    const canvas = avatarSize + 10
+    const center = avatarSize / 2
+    const original = resolveAvatarFrameForAvatar(avatarSize, extreme)
+    const fitted = fitAvatarFrameLayerForAvatar(avatarSize, canvas, extreme)
+    assert.equal(fitted.avatarSize, avatarSize)
+    assert.ok(fitted.frameSize < original.frameSize)
+    for (const key of ['frameLeft', 'frameTop'] as const) {
+      assert.ok(fitted[key] >= -5 - 1e-8 && fitted[key] + fitted.frameSize <= avatarSize + 5 + 1e-8)
+      near((fitted[key] - center) / fitted.frameSize, (original[key] - center) / original.frameSize)
+    }
+    const typical = { ...extreme, avatarScale: 0.9, frameScale: 1, avatarOffsetX: 0, avatarOffsetY: 0 }
+    assert.deepEqual(fitAvatarFrameLayerForAvatar(avatarSize, canvas, typical), resolveAvatarFrameForAvatar(avatarSize, typical))
+  }
+})
 
 test('editing metadata without touching geometry retains all legacy placement fields', () => {
   const geometry = readAdminFrameGeometry(legacy)

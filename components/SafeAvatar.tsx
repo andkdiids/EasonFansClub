@@ -16,6 +16,7 @@ export function SafeAvatar({
   frame,
   showFrame = true,
   frameCanvasSize,
+  frameOutset,
 }: {
   src?: string | null
   name: string
@@ -28,6 +29,8 @@ export function SafeAvatar({
   /** 极少数场景（如背景图内的装饰头像）可关闭头像框渲染。 */
   showFrame?: boolean
   frameCanvasSize?: number
+  /** Compact surfaces can reserve this many pixels outside each avatar edge for frame art only. */
+  frameOutset?: number
 }) {
   const [failed, setFailed] = useState(false)
   const originalUrl = profileImageUrl(src)
@@ -67,7 +70,10 @@ export function SafeAvatar({
     >
       {fit ? <span style={{ position: 'absolute', width: fit.avatarSize, height: fit.avatarSize,
         left: (size - fit.avatarSize) / 2, top: (size - fit.avatarSize) / 2, overflow: 'hidden', borderRadius: '50%' }}>{avatar}</span> : avatar}
-      <AvatarFrameLayer frame={activeFrame} size={fit?.avatarSize ?? size} centeredIn={fit ? size : undefined} />
+      {(frameOutset === undefined || size > 0) ? <AvatarFrameLayer
+        frame={activeFrame} size={fit?.avatarSize ?? size} centeredIn={fit ? size : undefined}
+        maxCanvasSize={frameOutset !== undefined ? size + frameOutset * 2 : undefined}
+      /> : null}
     </span>
   )
 }
