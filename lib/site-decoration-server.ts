@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { buildPublicMediaUrl } from '@/lib/media-url'
@@ -68,15 +69,14 @@ async function listAssets(db: Db, ids?: Set<string>): Promise<DecorationAsset[]>
 export async function registerDecorationAsset(adminId: string, id: string, width: number, height: number): Promise<DecorationAsset> {
   if (!uploadedDecorationAssetId(id) || !Number.isInteger(width) || !Number.isInteger(height) ||
     width < 1 || height < 1 || width > 1600 || height > 1600) throw new DecorationError('素材尺寸无效', 400)
-  await prisma.$transaction(async (tx) => {
-    await lockRuntime(tx)
+  await withDecorationWriter(async (tx) => {
     if (await tx.siteSetting.count({ where: { group: ASSET_GROUP } }) >= ASSET_CAP) throw new DecorationError('已达到素材数量上限', 409)
     await tx.siteSetting.create({ data: {
       key: ASSET_PREFIX + id, group: ASSET_GROUP, valueType: 'JSON',
       value: JSON.stringify({ width, height }), label: '站点装扮官方素材',
     } })
     await audit(tx, adminId, 'upload_asset', { id, width, height })
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+  })
   return { id, width, height, url: buildPublicMediaUrl(decorationAssetKey(id)) }
 }
 
@@ -89,14 +89,39 @@ export async function readDecorationAdmin(): Promise<DecorationAdminSnapshot> {
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })
 }
 
-async function lockRuntime(tx: Prisma.TransactionClient) {
-  // Every editor mutation uses this one lock before reading/modifying packs or default.
-  // Prisma upsert can issue a read before insert on MySQL; the native unique-key upsert cannot race on first use.
-  await tx.$executeRaw`INSERT INTO SiteSetting (id, \`key\`, value, valueType, \`group\`, label, createdAt, updatedAt)
+async function ensureRuntimeRow() {
+  const existing = await prisma.siteSetting.findUnique({ where: { key: RUNTIME_KEY }, select: { id: true } })
+  if (existing) return
+  // Initialize the empty sentinel in autocommit. Holding its duplicate-key insert locks
+  // across SELECT FOR UPDATE and edits caused an InnoDB deadlock on the first concurrent saves.
+  await prisma.$executeRaw`INSERT INTO SiteSetting (id, \`key\`, value, valueType, \`group\`, label, createdAt, updatedAt)
     VALUES (${randomUUID()}, ${RUNTIME_KEY}, ${JSON.stringify(fallbackRuntime)}, 'JSON', ${GROUP}, '站点装扮默认主题', NOW(3), NOW(3))
     ON DUPLICATE KEY UPDATE updatedAt = updatedAt`
-  const rows = await tx.$queryRaw<Array<{ value: string }>>`SELECT value FROM SiteSetting WHERE \`key\` = ${RUNTIME_KEY} FOR UPDATE`
-  return readRuntime(rows[0]?.value)
+}
+
+function isRetryableDecorationLockFailure(error: unknown) {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false
+  if (error.code === 'P2034') return true
+  const mysqlCode = String(error.meta?.code ?? '')
+  return error.code === 'P2010' && (mysqlCode === '1213' || mysqlCode === '40001')
+}
+
+async function withDecorationWriter<T>(write: (tx: Prisma.TransactionClient, runtime: DecorationRuntime) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await ensureRuntimeRow()
+      return await prisma.$transaction(async (tx) => {
+        // Single lock order for admin and asset writes. CAS reads and audit stay in this transaction.
+        const rows = await tx.$queryRaw<Array<{ value: string }>>`SELECT value FROM SiteSetting WHERE \`key\` = ${RUNTIME_KEY} FOR UPDATE`
+        if (rows.length !== 1) throw new DecorationError('装扮配置暂不可用，请重试', 503)
+        return write(tx, readRuntime(rows[0].value))
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+    } catch (error) {
+      if (attempt >= 2 || !isRetryableDecorationLockFailure(error)) throw error
+      // Retry only a failed/rolled-back write, never a timeout or validation/concurrency response.
+      await delay(10 * (attempt + 1))
+    }
+  }
 }
 
 async function audit(db: Prisma.TransactionClient, adminId: string, action: string, detail: Prisma.InputJsonObject) {
@@ -115,8 +140,7 @@ async function assertRegisteredAssets(tx: Prisma.TransactionClient, pack: Decora
 }
 
 export async function changeDecorationAdmin(adminId: string, operation: DecorationAdminAction) {
-  return prisma.$transaction(async (db) => {
-    const runtime = await lockRuntime(db)
+  return withDecorationWriter(async (db, runtime) => {
     const saveRuntime = async (defaultPackId: string | null) => {
       const next = { defaultPackId, revision: runtime.revision + 1 }
       await db.siteSetting.update({ where: { key: RUNTIME_KEY }, data: { value: JSON.stringify(next) } })
@@ -169,7 +193,7 @@ export async function changeDecorationAdmin(adminId: string, operation: Decorati
     if (runtime.defaultPackId === safe.id && safe.status !== 'PUBLISHED') await saveRuntime(null)
     await audit(db, adminId, operation.action.toLowerCase(), { id: safe.id, revision: safe.revision, status: safe.status })
     return safe.id
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+  })
 }
 
 async function eligiblePacks(db: Db, packs: DecorationPack[], now: string, userId?: string): Promise<Set<string>> {

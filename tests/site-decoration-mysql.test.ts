@@ -12,12 +12,13 @@ if (isolated && (isolated.protocol !== 'mysql:' || isolated.hostname !== '127.0.
 test('additive migration, independent accounts, eligibility, CAS, lifecycle, audit and expiry on isolated MySQL', { skip: !isolated }, async () => {
   process.env.DATABASE_URL = database!
   const { prisma } = await import('../lib/prisma')
-  const { changeDecorationAdmin, DecorationError, readDecorationAdmin, readDecorationSnapshot, saveDecorationPreference } =
+  const { changeDecorationAdmin, DecorationError, readDecorationAdmin, readDecorationSnapshot, registerDecorationAsset, saveDecorationPreference } =
     await import('../lib/site-decoration-server')
   const { defaultDecorationPreference } = await import('../lib/site-decoration')
   const { christmasDecorationDraft } = await import('../lib/site-decoration-christmas')
   const suffix = randomUUID().slice(0, 8)
   const a = 'decoration-a-' + suffix, b = 'decoration-b-' + suffix, admin = 'decoration-admin-' + suffix
+  const secondAdmin = 'decoration-editor-' + suffix
   const priorRow = 'decoration-old-' + suffix
   const now = Date.now()
   const pack = {
@@ -28,7 +29,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
   }
   const rejectStatus = (status: number) => (error: unknown) => error instanceof DecorationError && error.status === status
   try {
-    for (const id of [a, b, admin]) await prisma.user.create({ data: {
+    for (const id of [a, b, admin, secondAdmin]) await prisma.user.create({ data: {
       id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolated-test-only',
       Profile: { create: { displayName: id } },
     } })
@@ -41,17 +42,45 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     assert.equal((await prisma.userDisplayPreference.findUniqueOrThrow({ where: { userId: a } })).decoration, null)
     assert.equal((await readDecorationSnapshot(a)).activePack, null)
 
+    const runtimeKey = 'site.decoration.runtime'
+    assert.equal(await prisma.siteSetting.count({ where: { key: runtimeKey } }), 0)
     const simultaneous = await Promise.allSettled([
       changeDecorationAdmin(admin, { action: 'SAVE', pack, revision: 0 }),
-      changeDecorationAdmin(admin, { action: 'SAVE', pack, revision: 0 }),
+      changeDecorationAdmin(secondAdmin, { action: 'SAVE', pack, revision: 0 }),
     ])
     assert.equal(simultaneous.filter((result) => result.status === 'fulfilled').length, 1)
     const rejected = simultaneous.find((result) => result.status === 'rejected')
     assert.ok(rejected && rejectStatus(409)(rejected.reason))
-    assert.equal((await readDecorationAdmin()).packs.find(({ id }) => id === pack.id)?.status, 'DRAFT')
+    const draft = (await readDecorationAdmin()).packs.filter(({ id }) => id === pack.id)
+    assert.deepEqual(draft.map(({ status, revision }) => ({ status, revision })), [{ status: 'DRAFT', revision: 1 }])
+    assert.equal(await prisma.siteSetting.count({ where: { key: runtimeKey } }), 1)
+    const actors = { in: [admin, secondAdmin] }
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_save' } }), 1)
+    await assert.rejects(changeDecorationAdmin('no-admin-row-' + suffix, {
+      action: 'SAVE', pack: { ...pack, id: 'rollback-' + suffix }, revision: 0,
+    }), (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'P2003'))
+    assert.equal(await prisma.siteSetting.count({ where: { key: 'site.decoration.pack.rollback-' + suffix } }), 0)
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_save' } }), 1)
     await assert.rejects(changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }), rejectStatus(400))
     await changeDecorationAdmin(admin, { action: 'PUBLISH', id: pack.id, revision: 1 })
-    await changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 })
+    const assetA = 'asset-' + randomUUID().replaceAll('-', '')
+    const assetB = 'asset-' + randomUUID().replaceAll('-', '')
+    const warm = await Promise.allSettled([
+      changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }),
+      changeDecorationAdmin(secondAdmin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }),
+      registerDecorationAsset(admin, assetA, 40, 20),
+      registerDecorationAsset(secondAdmin, assetB, 20, 40),
+    ])
+    const defaultWinners = warm.slice(0, 2).filter((result) => result.status === 'fulfilled')
+    const defaultConflict = warm.slice(0, 2).find((result) => result.status === 'rejected')
+    assert.equal(defaultWinners.length, 1)
+    assert.ok(defaultConflict && rejectStatus(409)(defaultConflict.reason))
+    assert.ok(warm.slice(2).every(({ status }) => status === 'fulfilled'))
+    const warmState = await readDecorationAdmin()
+    assert.deepEqual(warmState.runtime, { defaultPackId: pack.id, revision: 1 })
+    assert.equal(warmState.assets.filter(({ id }) => id === assetA || id === assetB).length, 2)
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_set_default' } }), 1)
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: actors, action: 'site_decoration_upload_asset' } }), 2)
     const scoped = await readDecorationSnapshot(a)
     assert.equal(scoped.activePack?.id, pack.id)
     assert.equal(scoped.availablePacks.length, 1)
@@ -91,7 +120,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     await changeDecorationAdmin(admin, { action: 'DELETE', id: pack.id, revision: 4 })
     assert.ok(!(await readDecorationAdmin()).packs.some(({ id }) => id === pack.id))
     assert.ok((await readDecorationAdmin()).packs.some(({ id, status }) => id === copy && status === 'DRAFT'))
-    const audit = await prisma.adminActionLog.findMany({ where: { adminId: admin }, select: { action: true } })
+    const audit = await prisma.adminActionLog.findMany({ where: { adminId: actors }, select: { action: true } })
     for (const action of ['save', 'publish', 'set_default', 'unlist', 'copy', 'delete'])
       assert.ok(audit.some((row) => row.action === 'site_decoration_' + action), action)
     const row = await prisma.userDisplayPreference.findUniqueOrThrow({ where: { userId: a } })
