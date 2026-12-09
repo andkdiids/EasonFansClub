@@ -14,7 +14,7 @@ import { UiIcon } from '@/components/UiIcon'
 import { ShunMasterLogo } from '@/components/ShunMasterLogo'
 import { EcenterEditButton, EcenterShortcutEditorPanel } from './EcenterShortcutEditor'
 import type { EcenterFeatureItem } from '@/lib/ecenter-features'
-import { isAppNavigationActive, marketBeforeStudio, primaryNavigation } from './navigation'
+import { isAppNavigationActive, primaryNavigation } from './navigation'
 
 export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures }: Readonly<{ unreadCount: number | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[] }>) {
   const pathname = usePathname()
@@ -28,8 +28,8 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
   const last = items.slice(2)
   useEffect(() => setUserFeatures(ecenterFeatures), [ecenterFeatures])
 
-  const fallbackMenuItems = ecenterFeatures.filter((item) => !item.hidden && item.showInCenter && (!item.requiresAdmin || canAccessAdmin))
-  const menuItems = marketBeforeStudio(userFeatures.length > 0 ? userFeatures.filter((item) => !item.hidden && item.showInCenter && (!item.requiresAdmin || canAccessAdmin)) : fallbackMenuItems)
+  const resolvedFeatures = userFeatures.length > 0 ? userFeatures : ecenterFeatures
+  const menuItems = resolvedFeatures.filter((item) => !item.hidden && item.showInCenter && (!item.requiresAdmin || canAccessAdmin))
   const centerActive = menuItems.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
   const renderItem = (item: (typeof items)[number]) => <Link key={item.featureKey} href={item.href} aria-current={isAppNavigationActive(pathname, item) ? 'page' : undefined} className={item.showsUnread ? 'mobile-notifications' : undefined}>
     <UiIcon name={item.icon} />{item.showsUnread && unreadCount !== null && unreadCount > 0 ? <b>{unreadCount}</b> : null}<span>{item.label}</span>

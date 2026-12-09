@@ -179,7 +179,7 @@ export const NAVIGATION_REGISTRY = [
     featureKey: 'STICKERS', label: '跳蚤市场', href: '/market', icon: 'sticker', title: '跳蚤市场',
     defaultSortOrder: 19, defaultEnabled: true, isManageable: true,
     showInCenter: true, showInQuickNavigation: true, showInDesktopSidebar: true,
-    sidebarSection: 'quick', editable: true, hideable: true,
+    sidebarSection: 'primary', editable: true, hideable: true,
     activePrefixes: ['/market', '/stickers', '/profile/stickers'],
   },
   {

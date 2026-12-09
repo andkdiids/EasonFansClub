@@ -139,7 +139,15 @@ export function applyEcenterShortcutPreferences(
   preferences: readonly EcenterShortcutPreference[] = [],
 ) {
   const preferenceByKey = new Map(preferences.map((item) => [item.itemKey, item]))
-  const ordered = [...features].sort((left, right) => {
+  // Keep the historical market placement in the unpersonalized default only.
+  // A saved market position is as authoritative as any other position.
+  const defaults = stableSort([...features])
+  const marketIndex = defaults.findIndex((feature) => feature.featureKey === 'STICKERS')
+  if (marketIndex >= 0 && defaults.some((feature) => feature.featureKey === 'STUDIO')) {
+    const [market] = defaults.splice(marketIndex, 1)
+    defaults.splice(defaults.findIndex((feature) => feature.featureKey === 'STUDIO'), 0, market)
+  }
+  const ordered = defaults.sort((left, right) => {
     const leftPreference = preferenceByKey.get(left.featureKey)
     const rightPreference = preferenceByKey.get(right.featureKey)
     if (leftPreference && rightPreference) {
@@ -149,7 +157,7 @@ export function applyEcenterShortcutPreferences(
     }
     if (leftPreference) return -1
     if (rightPreference) return 1
-    return compareFeatureOrder(left, right)
+    return 0 // stable sort preserves the resolved default order for unsaved entries
   })
   return ordered.map((feature, index) => ({
     ...feature,
@@ -291,7 +299,7 @@ export async function getEcenterFeatureEditorState(userId: string, canAccessAdmi
 }
 
 export async function getEcenterFeaturesForUser(canAccessAdmin: boolean, userId?: string) {
-  if (!userId) return filterEcenterFeaturesForEditor(mergeEcenterFeatureSettings(await readOverrides()), canAccessAdmin)
+  if (!userId) return applyEcenterShortcutPreferences(filterEcenterFeaturesForEditor(mergeEcenterFeatureSettings(await readOverrides()), canAccessAdmin))
   const features = await getEcenterFeatureEditorState(userId, canAccessAdmin)
   return features.filter((feature) => !feature.hidden)
 }
