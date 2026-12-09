@@ -53,7 +53,7 @@ async function verifyRealNextPublicDecoration(packId: string) {
     assert.equal(art.status,200)
     assert.match(art.headers.get('content-type')??'',/image\/svg\+xml/)
     assert.match(await art.text(),/<svg\b/)
-    for(const id of ['christmas-v10-garland-mobile','christmas-v6-cap','christmas-v10-garland-desktop','christmas-v10-walnut','christmas-v9-snow','christmas-v9-panel-top','christmas-v11-trim-left','christmas-v11-trim-right','christmas-v12-left-lights','christmas-v14-dock-snow-shelf']){
+    for(const id of ['christmas-v10-garland-mobile','christmas-v6-cap','christmas-v10-garland-desktop','christmas-v10-walnut','christmas-v9-snow','christmas-v9-panel-top','christmas-v11-trim-left','christmas-v11-trim-right','christmas-v12-left-lights','christmas-v14-dock-snow-shelf','christmas-v15-dock-pine-left','christmas-v15-dock-pine-right']){
       const tile=await fetch(origin+snapshot.assets.find((asset:{id:string})=>asset.id===id).url,{credentials:'omit'})
       assert.equal(tile.status,200)
       assert.match(tile.headers.get('content-type')??'',/image\/svg\+xml/)

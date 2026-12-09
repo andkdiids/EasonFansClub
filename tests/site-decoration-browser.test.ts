@@ -407,33 +407,43 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       })
       assert.ok(exterior&&exterior.pointer==='none'&&exterior.edges.length===2&&exterior.edges.map(e=>e.key).join(',')==='left,right')
       assert.ok(exterior.edges.every(e=>e.crossing&&!e.obstructs&&e.pointer==='none'&&e.line==='none'),'sprigs straddle original upper edge only: '+JSON.stringify(exterior))
-      const trim=normal.locator('[data-decoration-outer-edge="top"]')
+      assert.equal(await normal.locator('[data-decoration-outer-edge="top"]').count(),1)
       for(const wing of exterior.edges){
         const panel=decoratedGeometry[0]
         assert.ok(Math.abs(wing.key==='left'?wing.x-panel.x:wing.x+wing.width-panel.x-panel.w)<.1,'wing anchors to its true panel corner')
         assert.ok(wing.width/wing.height>=3.1,'wing keeps wider foliage with no extra vertical intrusion')
-        assert.match(await normal.locator('[data-decoration-dock-wing='+wing.key+']').evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v11-trim-'+wing.key))
-        const {data,info}=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v11-trim-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'fill'}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+        assert.match(await normal.locator('[data-decoration-dock-wing='+wing.key+']').evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v15-dock-pine-'+wing.key))
+        const {data,info}=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v15-dock-pine-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'fill'}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
         let inner=0,outer=0
         for(let y=0;y<info.height;y++)for(let x=0;x<info.width;x++){
           const alpha=data[(y*info.width+x)*4+3]
           if(wing.y+(y+.5)/info.height*wing.height>=wing.boundary)inner+=alpha;else outer+=alpha
         }
+        const prior=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v11-trim-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'fill'}).ensureAlpha().raw().toBuffer()
+        let priorAlpha=0
+        for(let i=3;i<prior.length;i+=4)priorAlpha+=prior[i]
+        assert.ok(inner+outer>priorAlpha*1.45,'more visible pine density at equal actual sprite size')
         const insideShare=inner/(inner+outer)
         assert.ok(insideShare>=.35&&insideShare<=.65,'visible alpha should split across the border: '+JSON.stringify({width,side:wing.key,insideShare}))
       }
-      const greeting=await trim.locator('[data-decoration-dock-greeting]').boundingBox()
-      assert.ok(greeting&&greeting.y>=decoratedGeometry[0].y-20&&greeting.y+greeting.height<=decoratedGeometry[0].y+1,'lowered greeting stays attached and above panel content')
+      const titleCluster=normal.locator('[data-decoration-dock-greeting]')
+      const greeting=await titleCluster.boundingBox()
+      const greetingText=titleCluster.locator('b'), greetingTextBox=await greetingText.boundingBox()
+      const panel=decoratedGeometry[0]
+      assert.ok(greeting&&greetingTextBox&&greeting.y>=panel.y-14&&greeting.y+greeting.height<=panel.y+8,'lowered greeting uses only the safe upper strip')
+      assert.equal(await greetingText.evaluate(el=>getComputedStyle(el).fontWeight),'700')
+      assert.ok(Math.abs(greeting.x+greeting.width/2-panel.x-panel.w/2)<.1)
       const base=normal.locator('[data-decoration-dock-base]')
-      const baseBox=await base.boundingBox(), panelBottom=decoratedGeometry[0].y+decoratedGeometry[0].h
-      assert.ok(baseBox&&Math.abs(baseBox.y-panelBottom)<.1&&baseBox.height<=22,'slim snow shelf touches the real bottom edge without entering content')
+      const baseBox=await base.boundingBox(),panelBottom=panel.y+panel.h
+      assert.ok(baseBox&&Math.abs(baseBox.y-panelBottom)<.1&&baseBox.height<=22,'snow touches the true bottom without entering content')
       assert.ok(baseBox.y+baseBox.height<=await normal.evaluate(()=>visualViewport?.height??innerHeight))
       assert.equal(await base.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
+      assert.equal(await base.locator('[data-decoration-dock-figure]').count(),0)
       for(const [figure,asset] of [['gingerbread','home'],['snowman','me']]){
-        const icon=base.locator('[data-decoration-dock-figure='+figure+']'),box=await icon.boundingBox()
-        assert.ok(box&&box.width>10&&box.y>=panelBottom-.01)
+        const icon=titleCluster.locator('[data-decoration-dock-figure='+figure+']'),box=await icon.boundingBox()
+        assert.ok(box&&box.width>10&&Math.abs(box.y-greetingTextBox.y)<3)
         assert.match(await icon.evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v9-nav-'+asset))
-        assert.ok(figure==='gingerbread'?box.x-baseBox.x<10:baseBox.x+baseBox.width-box.x-box.width<10,'figures sit at opposite bottom ends')
+        assert.ok(figure==='gingerbread'?box.x+box.width<=greetingTextBox.x:box.x>=greetingTextBox.x+greetingTextBox.width,'figures flank the greeting in one center cluster')
       }
       const strand=normal.locator('[data-decoration-dock-strand]')
       const strandBox=await strand.boundingBox()
@@ -477,7 +487,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         assert.deepEqual(await bulbs.evaluateAll(nodes=>nodes.map(node=>node.getAnimations().length)),Array(8).fill(0))
         await normal.emulateMedia({reducedMotion:'no-preference'})
       }
-      assert.equal(await trim.locator('[data-decoration-dock-greeting]').textContent(),'Merry Christmas')
+      assert.equal(await greetingText.textContent(),'Merry Christmas')
       assert.equal(await dockTab.getAttribute('aria-selected'),'true')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-dock.png')})
       const list=dock.locator('.friend-chat-list')

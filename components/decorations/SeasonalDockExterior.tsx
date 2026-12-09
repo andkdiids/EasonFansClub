@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type Box = Readonly<{ left:number; top:number; width:number; height:number }>
-type Accent = Readonly<{ box:Box; left:Box; right:Box; lights:Box|null; base:Box|null }>
+type Accent = Readonly<{ box:Box; left:Box; right:Box; greeting:Box|null; lights:Box|null; base:Box|null }>
 type Frame = Readonly<{ host:Element; accent:Accent }>
 const portalSelector = '.friend-dock-modal-root'
 
@@ -16,15 +16,19 @@ function topAccent(panel:Element): Accent|null {
   const width=r-x, overhead=Math.min(23,rect.top-top)
   if(width<160||overhead<8)return null
   const controls=Array.from(panel.querySelectorAll('.friend-dock-title,.friend-dock-header a,.friend-dock-header button,.friend-dock-header span,.friend-dock-tabs,.friend-dock-body'),node=>node.getBoundingClientRect()).filter(box=>box.width>0&&box.height>0)
+  const greetingWidth=Math.min(192,width*.69)
+  const greetingLeft=x+(width-greetingWidth)/2
+  const greetingLimit=controls.reduce((y,box)=>box.right>greetingLeft&&box.left<greetingLeft+greetingWidth?Math.min(y,box.top):y,rect.top+8)
+  const greetingTop=Math.min(rect.top-13,greetingLimit-21)
   const wing=(edge:'left'|'right'):Box=>{
-    const nominalWidth=Math.min(70,width*.30)
+    const nominalWidth=Math.min(102,width*.31)
     const start=edge==='left'?x:r-nominalWidth
     const limit=controls.reduce((y,box)=>box.right>start&&box.left<start+nominalWidth?Math.min(y,box.top):y,rect.top+12)
     // Alpha medians measured from the two official SVGs, not their transparent box midpoints.
-    const alphaMedian=edge==='left'?.355:.351
+    const alphaMedian=.411
     const inside=Math.max(0,Math.min(11,limit-rect.top-.75))
     const height=Math.min(22,inside/(1-alphaMedian),overhead/alphaMedian)
-    const wingWidth=nominalWidth*height/22
+    const wingWidth=nominalWidth*Math.min(1,height/17)
     return {left:edge==='left'?x:r-wingWidth,top:rect.top-height*alphaMedian,width:wingWidth,height}
   }
   const strandWidth=Math.min(13,x-left)
@@ -33,7 +37,8 @@ function topAccent(panel:Element): Accent|null {
   return {
     box:{left:x,top:rect.top-overhead,width,height:overhead},
     left:wing('left'),right:wing('right'),
-    lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.68,bottom-rect.top-2)} : null,
+    greeting:greetingTop>=top ? {left:greetingLeft,top:greetingTop,width:greetingWidth,height:20} : null,
+    lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.70,bottom-rect.top-2)} : null,
     base:baseHeight>=7 ? {left:x,top:rect.bottom,width,height:baseHeight} : null,
   }
 }
@@ -91,12 +96,12 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
   return frame?.host.isConnected ? createPortal(
     <span data-decoration-dock-exterior aria-hidden="true" data-decoration-currently-visible={visible?'true':'false'}>
       <span data-decoration-outer-edge="top" style={frame.accent.box}>
-        <span data-decoration-dock-greeting>Merry Christmas</span>
         {snow&&<span data-decoration-dock-snow/>}
       </span>
       <span data-decoration-dock-wing="left" style={frame.accent.left}/>
       <span data-decoration-dock-wing="right" style={frame.accent.right}/>
+      {frame.accent.greeting&&<span data-decoration-dock-greeting style={frame.accent.greeting}><i data-decoration-dock-figure="gingerbread"/><b>Merry Christmas</b><i data-decoration-dock-figure="snowman"/></span>}
       {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/><i/><i/><i/><i/></span>}
-      {frame.accent.base&&<span data-decoration-dock-base style={frame.accent.base}><i data-decoration-dock-figure="gingerbread"/><i data-decoration-dock-figure="snowman"/></span>}
+      {frame.accent.base&&<span data-decoration-dock-base style={frame.accent.base}/>}
     </span>,frame.host) : null
 }
