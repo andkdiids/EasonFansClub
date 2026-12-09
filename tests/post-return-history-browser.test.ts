@@ -468,17 +468,6 @@ test('real forum layout restores document and inner scroll when the source marke
               title: row.querySelector('h2')?.textContent,
               top: row.getBoundingClientRect().top, y: window.scrollY, inner: main.scrollTop,
             })
-            let visitedDetail = false
-            const firstVisible = () => {
-              if (document.querySelector('[data-detail]')) visitedDetail = true
-              const content = document.querySelector<HTMLElement>('.app-page-content')
-              if (!visitedDetail || location.pathname !== '/forum' || !content
-                || document.querySelector('[data-detail]') || content.hasAttribute('data-post-return-pending')) {
-                return requestAnimationFrame(firstVisible)
-              }
-              root.dataset.firstVisibleV2Return = JSON.stringify({ y: window.scrollY, inner: content.scrollTop })
-            }
-            requestAnimationFrame(firstVisible)
           }, { capture: true, once: true })
         })
         const link = anchor.locator('a.forum-discovery-card-link')
@@ -497,7 +486,18 @@ test('real forum layout restores document and inner scroll when the source marke
         assert.equal(await page.locator('html').getAttribute('data-rewritten-forum-source'), 'true')
         assert.equal(await page.evaluate(() => history.scrollRestoration), 'auto')
         await page.locator('[data-detail]').waitFor()
-        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+        // Evaluate as browser JS so TSX's named-function transform doesn't
+        // introduce a helper from the Node test process into page context.
+        await page.evaluate(`(() => {
+          const root = document.documentElement
+          const firstVisible = () => {
+            const content = document.querySelector('.app-page-content')
+            if (location.pathname !== '/forum' || !content || document.querySelector('[data-detail]')
+              || content.hasAttribute('data-post-return-pending')) return requestAnimationFrame(firstVisible)
+            root.dataset.firstVisibleV2Return = JSON.stringify({ y: window.scrollY, inner: content.scrollTop })
+          }
+          requestAnimationFrame(firstVisible)
+        })()`)
         // Over 20s: ordinary re-entry no longer sees this warm list. The
         // history proof must explicitly opt into the saved pagination.
         await page.evaluate(() => {
