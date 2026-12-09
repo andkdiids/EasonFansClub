@@ -33,8 +33,22 @@ function explainFixture(query: { sql: string; values: unknown[] }, qa: string) {
     env: { ...process.env, MYSQL_PWD: url.password },
   })
   // The SQL plan can contain literal values. Never print stdout or stderr.
-  assert.ok(!out.error && out.status === 0, 'Isolated MySQL CLI could not obtain an execution plan')
-  return JSON.parse(out.stdout) as unknown
+  if (out.error || out.status !== 0) {
+    const spawnCode = (out.error as NodeJS.ErrnoException | undefined)?.code
+    const serverCode = /\bERROR\s+(\d{3,5})\b/i.exec(out.stderr ?? '')?.[1]
+    const failure = serverCode ? 'mysql-' + serverCode
+      : spawnCode === 'ENOENT' ? 'client-not-installed'
+      : spawnCode === 'EACCES' ? 'client-not-executable'
+      : spawnCode === 'ETIMEDOUT' ? 'client-timeout'
+      : spawnCode === 'ENOBUFS' ? 'client-output-limit'
+      : /unknown (?:option|variable)|unrecognized option/i.test(out.stderr ?? '') ? 'client-option'
+      : out.signal ? 'client-interrupted'
+      : out.error ? 'client-launch'
+      : 'client-exit-' + String(out.status)
+    throw new Error('Isolated MySQL execution plan failed [' + failure + ']')
+  }
+  try { return JSON.parse(out.stdout) as unknown }
+  catch { throw new Error('Isolated MySQL execution plan failed [invalid-json]') }
 }
 
 function indexedOperations(plan: unknown) {
