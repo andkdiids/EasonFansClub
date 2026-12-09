@@ -3,6 +3,8 @@
 import type { CSSProperties } from 'react'
 import { builtinDecorationAssets, type DecorationSlot as Slot } from '@/lib/site-decoration'
 import { useDecoration } from './DecorationProvider'
+import { SeasonalHeaderSearchCutout } from './SeasonalHeaderSearchCutout'
+import { SeasonalDockExterior } from './SeasonalDockExterior'
 
 const navSlots:readonly Slot[] = ['desktop-topbar','desktop-logo','desktop-sidebar','desktop-quick-links','mobile-topbar','mobile-logo','mobile-bottom-nav','ecenter','friend-dock','back-to-top']
 // A built-in front placement has a matching rear section. Both share one position;
@@ -26,7 +28,7 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
     if (!asset) return []
     const isRailTile = entry.assetId === 'christmas-v3-bottom'
     const matchingRear = (name === 'mobile-topbar' || name === 'desktop-topbar') ? wrapRearByFace[entry.assetId] : undefined
-    const glints = controls.lights && controls.density !== 'LIGHT' ? ({'christmas-v9-garland-desktop':builtinDecorationAssets['christmas-v9-garland-desktop-glints'],'christmas-v9-garland-mobile':builtinDecorationAssets['christmas-v9-garland-mobile-glints']} as Record<string,string>)[entry.assetId] : undefined
+    const glints = controls.lights && controls.density !== 'LIGHT' ? ({'christmas-v10-garland-desktop':builtinDecorationAssets['christmas-v10-garland-desktop-glints'],'christmas-v10-garland-mobile':builtinDecorationAssets['christmas-v10-garland-mobile-glints'],'christmas-v9-garland-desktop':builtinDecorationAssets['christmas-v9-garland-desktop-glints'],'christmas-v9-garland-mobile':builtinDecorationAssets['christmas-v9-garland-mobile-glints']} as Record<string,string>)[entry.assetId] : undefined
     const panelMarker = entry.assetId === 'christmas-v9-panel-top' && name === 'friend-dock'
     const style = {
       ...(isRailTile ? { backgroundImage: 'url("'+asset.url+'")' } : {}),
@@ -38,7 +40,7 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
     const animation = controls.density === 'LIGHT' || (entry.category === 'LIGHTS' && !controls.lights) ? 'NONE' : entry.animation
     // The same bounded contain canvas is used by production and the editor.
     const planes = matchingRear ? [{plane:'rear',url:matchingRear},{plane:'face',url:asset.url}] : [{plane:undefined,url:asset.url}]
-    return planes.map(({plane,url})=><span key={entry.assetId+':'+index+':'+(plane??'single')} className="sd-placement" style={style} data-decoration-asset={entry.assetId} data-decoration-plane={plane} data-decoration-panel-glints={panelMarker&&controls.lights&&controls.density!=='LIGHT' ? 'yes':undefined} data-decoration-repeat={isRailTile || undefined} data-animation={animation}
+    return planes.map(({plane,url})=><span key={entry.assetId+':'+index+':'+(plane??'single')} className="sd-placement" style={style} data-decoration-asset={entry.assetId} data-decoration-plane={plane} data-decoration-repeat={isRailTile || undefined} data-animation={animation}
       data-desktop={(previewDevice || entry.devices.includes('DESKTOP')) ? 'yes':undefined}
       data-mobile={(previewDevice || entry.devices.includes('MOBILE')) ? 'yes':undefined}
       data-day={(previewScheme || entry.schemes.includes('DAY')) ? 'yes':undefined}
@@ -48,5 +50,7 @@ export function DecorationSlot({ name, previewDevice, previewScheme }: Readonly<
       {glints&&<span data-decoration-glints aria-hidden="true" style={{backgroundImage:'url("'+glints+'")'}}/>}
     </span>)
   })
-  return computed.length ? <span aria-hidden="true" className="sd-layer" data-decoration-slot={name}>{computed}</span> : null
+  const exterior = name==='friend-dock' && !previewDevice && !previewScheme && assets.some(entry=>entry.assetId==='christmas-v9-panel-top')
+  const searchCutout = name==='desktop-topbar' && !previewDevice && !previewScheme && assets.some(entry=>entry.assetId==='christmas-v10-garland-desktop')
+  return computed.length ? <><span aria-hidden="true" className="sd-layer" data-decoration-slot={name}>{computed}{searchCutout&&<SeasonalHeaderSearchCutout/>}</span>{exterior&&<SeasonalDockExterior lights={controls.lights&&controls.density!=='LIGHT'} snow={controls.snow}/>}</> : null
 }

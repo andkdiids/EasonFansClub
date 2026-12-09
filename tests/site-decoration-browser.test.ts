@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import sharp from 'sharp'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolve } from 'node:path'
@@ -183,7 +184,7 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
   const pack={...christmasDecorationDraft(new Date(Date.now()-60_000)),endsAt:new Date(Date.now()+3_600_000).toISOString(),status:'PUBLISHED' as const,revision:2}
   const active=toPublicDecorationPack(pack)
   const assets=Object.entries(builtinDecorationAssets).map(([id,url])=>({id,url}))
-  for(const [engine,width,scheme] of [[chromium,1440,'day'],[webkit,390,'midnight'],[chromium,320,'day']] as const){
+  for(const [engine,width,scheme] of [[chromium,1280,'day'],[chromium,1440,'day'],[chromium,1920,'midnight'],[webkit,390,'midnight'],[chromium,320,'day']] as const){
     const browser=await engine.launch(process.env.V9_WINDOWS_EDGE==='1'&&width===1440?{channel:'msedge'}:{})
     try {
       let live=false, revision=0, updates=0, imports=0, saves=0, publicCalls=0, personalCalls=0, establishedBoundary:string|null=null, failPublic=false
@@ -230,13 +231,27 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       const admin=await open(browserA,'/admin/decoration')
       const guest=await open(browserA,'/community?guest')
       const normal=await open(clientB,'/forum?legacy')
-      const wrapId=width<600?'christmas-v9-garland-mobile':'christmas-v9-garland-desktop'
+      const wrapId=width<600?'christmas-v10-garland-mobile':'christmas-v10-garland-desktop'
       const artwork='[data-decoration-asset="'+wrapId+'"] img'
       const guestArtwork='[data-decoration-asset="christmas-v2-hero"] img'
       const railSlot=width<600?'mobile-topbar':'desktop-topbar'
       const visibleRail=normal.locator('[data-decoration-slot="'+railSlot+'"] '+artwork)
       await normal.locator('.qa-forum').getByRole('heading',{name:'私家E院'}).waitFor()
       await guest.getByRole('heading',{name:'访客页面'}).waitFor()
+      const dock=normal.locator('.friend-dock-panel')
+      const dockOpen=normal.getByRole('button',{name:'打开活跃症窗口'})
+      const dockClose=dock.getByRole('button',{name:'关闭活跃症窗口'})
+      const dockTab=dock.getByRole('tab',{name:'好友',exact:true})
+      const geometry=()=>dock.evaluate(el=>[el,...Array.from(el.querySelectorAll('.friend-dock-header,.friend-dock-primary-tabs,.friend-dock-body,.friend-chat-list'))].map(x=>{
+        const b=x.getBoundingClientRect()
+        return {x:b.x,y:b.y,w:b.width,h:b.height,cw:x.clientWidth,ch:x.clientHeight,sw:x.scrollWidth,sh:x.scrollHeight}
+      }))
+      await dockOpen.click(); await dockTab.click()
+      await normal.waitForFunction(()=>!document.querySelector('.friend-dock-panel')?.getAnimations().some(animation=>animation.playState==='running'))
+      const classicGeometry=await geometry()
+      if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-dock-before.png')})
+      assert.equal(await normal.locator('[data-decoration-dock-exterior]').count(),0)
+      await dockClose.click(); await dock.waitFor({state:'detached'})
       assert.equal(await normal.locator(artwork).count(),0)
       assert.equal(await normal.locator('[data-decoration-asset^="christmas-v9-"]').count(),0,'classic header has no seasonal paint')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-before.png')})
@@ -265,7 +280,22 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       assert.ok(brandIcon && Math.abs(hatBox.x+hatBox.width*.43-brandIcon.x-brandIcon.width/2)<2 && hatBox.y>=0 && hatBox.y+hatBox.height<=brandIcon.y+12 && hatBox.width>=(width<600?30:33),'lower, larger level cap remains centered above the logo')
       assert.ok(railBox.width>=topbarBox.width*.97 && railBox.height>=30,'continuous foliage across the actual header')
       await visibleRail.evaluate((img:HTMLImageElement)=>img.decode())
-      assert.equal(await normal.locator('[data-decoration-plane],[data-decoration-asset="christmas-v6-beam"]').count(),0,'no timber or wrap loops in V9')
+      assert.equal(await normal.locator('[data-decoration-plane]').count(),0,'no old wrap loops')
+      const walnut=normal.locator('[data-decoration-slot$="-topbar"] [data-decoration-asset="christmas-v10-walnut"] img').filter({visible:true})
+      const timberBox=await walnut.boundingBox()
+      assert.ok(timberBox&&timberBox.width===topbarBox.width&&timberBox.height===topbarBox.height,'full-width timber reaches all edges')
+      const artExtents=await visibleRail.evaluate(async(img:HTMLImageElement)=>{
+        await img.decode()
+        const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight
+        const x=c.getContext('2d')!;x.drawImage(img,0,0);const data=x.getImageData(0,0,c.width,c.height).data
+        let left=0,right=0
+        for(let y=0;y<c.height;y++)for(let dx=0;dx<Math.max(1,Math.floor(c.width*.02));dx++){
+          if(data[(y*c.width+dx)*4+3]>90)left++
+          if(data[(y*c.width+c.width-1-dx)*4+3]>90)right++
+        }
+        return {left,right}
+      })
+      assert.ok(artExtents.left>5&&artExtents.right>5,'actual opaque art reaches both ends: '+JSON.stringify(artExtents))
       const shot=(page:typeof normal)=>page.locator('[data-decoration-snow="live"]').evaluate((el:HTMLCanvasElement)=>{
         const c=el.getContext('2d')!,data=c.getImageData(0,0,el.width,el.height).data
         let n=0,h=0
@@ -287,6 +317,22 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
       await normal.emulateMedia({reducedMotion:'no-preference'})
       await flakes.waitFor()
       if(width>=600){
+        const clearSearch=async(page:typeof normal)=>{
+          const selector='[data-decoration-asset="christmas-v10-garland-desktop"]'
+          const foliage=page.locator(selector)
+          const search=page.locator('.app-topbar-search')
+          const b=await search.boundingBox()
+          assert.ok(b&&b.width>0)
+          await page.waitForFunction(sel=>getComputedStyle(document.querySelector(sel)!).clipPath.startsWith('polygon'),selector)
+          const options={clip:{x:Math.ceil(b.x)+2,y:Math.ceil(b.y)+2,width:Math.floor(b.width)-4,height:Math.floor(b.height)-4},animations:'disabled' as const,style:'.app-topbar .app-topbar-search{background:transparent!important}[data-decoration-snow]{visibility:hidden}'}
+          const before=await page.screenshot(options)
+          await foliage.evaluate((el:HTMLElement)=>el.style.visibility='hidden')
+          const after=await page.screenshot(options)
+          await foliage.evaluate((el:HTMLElement)=>el.style.removeProperty('visibility'))
+          const [a,z]=await Promise.all([before,after].map(snapshot=>sharp(snapshot).raw().toBuffer()))
+          assert.equal(Buffer.compare(a,z),0,'with search background removed, no actual pine/glint pixels occupy the search')
+        }
+        await clearSearch(normal)
         const searchInput=normal.locator('.app-topbar-search input')
         await searchInput.click()
         await searchInput.fill('冬日')
@@ -298,16 +344,17 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await home.locator('.app-topbar-home.app-topbar-inverse').waitFor()
         await home.locator('.community-hero').waitFor()
         await home.locator(artwork).waitFor()
+        await clearSearch(home)
         const homeSearch=home.locator('.app-topbar-search input')
         await homeSearch.click()
         assert.equal(await homeSearch.evaluate(el=>document.activeElement===el),true)
         await homeSearch.blur()
         assert.equal(await home.locator('.app-topbar-theme-toggle button').isVisible(),false,'desktop home keeps its original sidebar-only toggle')
-        await home.locator('.app-sidebar').getByRole('button',{name:'切换到深夜主题'}).click()
-        assert.equal(await home.locator('html').getAttribute('data-theme'),'midnight')
-        await home.locator('.app-sidebar').getByRole('button',{name:'切换到日间主题'}).click()
-        assert.equal(await home.locator('html').getAttribute('data-theme'),'day')
-        if(artDir)await home.screenshot({path:join(artDir,'seasonal-1920-home-with-hero.png')})
+        await home.locator('.app-sidebar').getByRole('button',{name:scheme==='midnight'?'切换到日间主题':'切换到深夜主题'}).click()
+        assert.equal(await home.locator('html').getAttribute('data-theme'),scheme==='midnight'?'day':'midnight')
+        await home.locator('.app-sidebar').getByRole('button',{name:scheme==='midnight'?'切换到深夜主题':'切换到日间主题'}).click()
+        assert.equal(await home.locator('html').getAttribute('data-theme'),scheme)
+        if(artDir && width===1440)await home.screenshot({path:join(artDir,'seasonal-1920-home-with-hero.png')})
         await home.close()
       } else {
         const hitTargets=await normal.evaluate(()=>Array.from(document.querySelectorAll('.app-topbar-brand,.app-topbar-actions button')).filter(el=>el.getClientRects().length>0).map(el=>{
@@ -340,21 +387,36 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-center.png')})
         await close.click()
       }
-      const dockButton=normal.getByRole('button',{name:'打开活跃症窗口'})
-      await dockButton.click()
-      const dock=normal.locator('.friend-dock-panel')
-      await dock.waitFor()
-      assert.equal(await dock.evaluate(el=>getComputedStyle(el,'::before').pointerEvents),'none')
-      const paintedRim=await dock.evaluate(el=>getComputedStyle(el,'::before').backgroundImage)
-      assert.match(paintedRim,/christmas-v9-panel-top/)
-      assert.match(paintedRim,/christmas-v9-panel-greeting/)
-      const friendTab=dock.getByRole('tab',{name:'好友',exact:true})
-      await friendTab.click()
-      assert.equal(await friendTab.getAttribute('aria-selected'),'true')
+      await dockOpen.click(); await dockTab.click()
+      await normal.waitForFunction(()=>!document.querySelector('.friend-dock-panel')?.getAnimations().some(animation=>animation.playState==='running'))
+      await normal.locator('[data-decoration-outer-edge="top"]').waitFor()
+      const decoratedGeometry=await geometry()
+      assert.deepEqual(decoratedGeometry,classicGeometry,'opening a theme must not change panel/content/scrollbox geometry')
+      const exterior=await normal.locator('[data-decoration-dock-exterior]').evaluate(el=>{
+        const panel=el.parentElement?.querySelector('.friend-dock-panel')?.getBoundingClientRect()
+        if(!panel)return null
+        const edges=Array.from(el.querySelectorAll('[data-decoration-outer-edge]')).map(child=>{
+          const edge=child.getBoundingClientRect()
+          const w=Math.min(edge.right,panel.right)-Math.max(edge.left,panel.left)
+          const h=Math.min(edge.bottom,panel.bottom)-Math.max(edge.top,panel.top)
+          return {key:child.getAttribute('data-decoration-outer-edge'),inside:w>.01&&h>.01,pointer:getComputedStyle(child).pointerEvents}
+        })
+        return {edges,pointer:getComputedStyle(el).pointerEvents}
+      })
+      assert.ok(exterior&&exterior.pointer==='none'&&exterior.edges.length===1&&exterior.edges[0].key==='top')
+      assert.ok(exterior.edges.every(e=>!e.inside&&e.pointer==='none'),'no piece of artwork is placed inside the panel: '+JSON.stringify(exterior))
+      const trim=normal.locator('[data-decoration-outer-edge="top"]')
+      const trimBox=await trim.boundingBox()
+      assert.ok(trimBox&&Math.abs(trimBox.y+trimBox.height-decoratedGeometry[0].y)<.1,'single trim flush to panel top edge')
+      assert.match(await trim.evaluate(el=>getComputedStyle(el).backgroundImage),/christmas-v10-panel-top/)
+      assert.equal(await dockTab.getAttribute('aria-selected'),'true')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-dock.png')})
-      await normal.keyboard.press('Escape')
-      if(await dock.isVisible())await normal.locator('.friend-dock-header').getByRole('button',{name:/关闭/}).first().click()
-      await dock.waitFor({state:'detached'})
+      const list=dock.locator('.friend-chat-list')
+      await list.evaluate(el=>{const fixture=document.createElement('span');fixture.style.cssText='display:block;height:1200px;flex:none';fixture.setAttribute('aria-hidden','true');el.append(fixture)})
+      await list.hover();await normal.mouse.wheel(0,180)
+      await normal.waitForFunction(()=>Number(document.querySelector('.friend-dock-panel .friend-chat-list')?.scrollTop)>20)
+      await dockClose.click();await dock.waitFor({state:'detached'})
+      assert.equal(await normal.locator('[data-decoration-dock-exterior]').count(),0)
       const protectedPage=await open(clientB,'/community?classic')
       await protectedPage.locator('.qa-forum').getByRole('heading',{name:'私家E院'}).waitFor()
       assert.equal(await protectedPage.locator(artwork).count(),0,'advance opt-out persists')

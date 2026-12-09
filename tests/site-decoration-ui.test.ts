@@ -14,8 +14,8 @@ test('Christmas uses contrast-safe registered artwork, integrated navigation and
   assert.deepEqual(parseDecorationPack(pack),pack)
   assert.equal(pack.slots['desktop-logo']?.[0].assetId,'christmas-v6-cap')
   assert.equal(pack.slots['mobile-logo']?.[0].assetId,'christmas-v6-cap')
-  assert.deepEqual(pack.slots['desktop-topbar']?.map(row=>row.assetId),['christmas-v9-garland-desktop'])
-  assert.equal(pack.slots['mobile-topbar']?.[0].assetId,'christmas-v9-garland-mobile')
+  assert.deepEqual(pack.slots['desktop-topbar']?.map(row=>row.assetId),['christmas-v10-walnut','christmas-v10-garland-desktop'])
+  assert.equal(pack.slots['mobile-topbar']?.[1].assetId,'christmas-v10-garland-mobile')
   assert.equal(pack.slots['dialog-corner'],undefined)
   assert.equal(pack.slots.ecenter?.length,1)
   const custom={...pack.slots.ecenter![0],assetId:'asset-0123456789abcdef0123456789abcdef'}
@@ -24,9 +24,9 @@ test('Christmas uses contrast-safe registered artwork, integrated navigation and
   assert.equal(updated.revision,4)
   assert.equal(updated.endsAt,pack.endsAt)
   assert.equal(updated.slots.ecenter?.[0].assetId,custom.assetId)
-  const mobileV2={...pack.slots['mobile-topbar']![0],assetId:'christmas-v2-nav',width:520,height:21,opacity:.92,layer:'EDGE' as const,animation:'TWINKLE' as const}
+  const mobileV2={...pack.slots['mobile-topbar']![1],assetId:'christmas-v2-nav',width:520,height:21,opacity:.92,layer:'EDGE' as const,animation:'TWINKLE' as const}
   const legacy={...pack,slots:{...pack.slots,'mobile-topbar':[mobileV2]}}
-  assert.equal(resolveOfficialChristmasRailArtwork(legacy).slots['mobile-topbar']?.[0].assetId,'christmas-v9-garland-mobile')
+  assert.equal(resolveOfficialChristmasRailArtwork(legacy).slots['mobile-topbar']?.[1].assetId,'christmas-v10-garland-mobile')
   const capV2={...pack.slots['desktop-logo']![0],assetId:'christmas-v2-cap'}
   assert.equal(resolveOfficialChristmasRailArtwork({...pack,slots:{...pack.slots,'desktop-logo':[capV2]}}).slots['desktop-logo']?.[0].assetId,'christmas-v6-cap')
   assert.equal(resolveOfficialChristmasRailArtwork({...pack,slots:{...pack.slots,'desktop-logo':[{...capV2,x:2}]}}).slots['desktop-logo']?.[0].assetId,'christmas-v2-cap')
