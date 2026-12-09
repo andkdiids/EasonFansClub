@@ -446,6 +446,8 @@ test('real forum layout restores document and inner scroll when the source marke
       assert.equal(requests, 2)
       for (const bySiteArrow of [true, false]) {
         await anchor.evaluate((element, nested) => {
+          // Stop any previous scroll correction before a new user scroll.
+          window.dispatchEvent(new WheelEvent('wheel'))
           const main = document.querySelector<HTMLElement>('.app-page-content')!
           const bounds = element.getBoundingClientRect()
           if (nested) {
@@ -454,27 +456,48 @@ test('real forum layout restores document and inner scroll when the source marke
           } else window.scrollTo(0, window.scrollY + bounds.top - 140)
         }, inner)
         await page.evaluate(() => {
+          const root = document.documentElement
+          delete root.dataset.beforeReturn
+          delete root.dataset.firstVisibleV2Return
           document.addEventListener('click', (event) => {
             if (!(event.target instanceof Element)) return
             const row = event.target.closest('article')
             const main = document.querySelector<HTMLElement>('.app-page-content')
             if (!row || !main) return
-            window.document.documentElement.dataset.beforeReturn = JSON.stringify({
+            root.dataset.beforeReturn = JSON.stringify({
+              title: row.querySelector('h2')?.textContent,
               top: row.getBoundingClientRect().top, y: window.scrollY, inner: main.scrollTop,
             })
+            let visitedDetail = false
+            const firstVisible = () => {
+              if (document.querySelector('[data-detail]')) visitedDetail = true
+              const content = document.querySelector<HTMLElement>('.app-page-content')
+              if (!visitedDetail || location.pathname !== '/forum' || !content
+                || document.querySelector('[data-detail]') || content.hasAttribute('data-post-return-pending')) {
+                return requestAnimationFrame(firstVisible)
+              }
+              root.dataset.firstVisibleV2Return = JSON.stringify({ y: window.scrollY, inner: content.scrollTop })
+            }
+            requestAnimationFrame(firstVisible)
           }, { capture: true, once: true })
         })
-        // Clicking the visible coordinates doesn't let Playwright move the
-        // other scroll root to center the element as part of its action.
-        const box = await anchor.locator('a.forum-discovery-card-link').boundingBox()
-        assert.ok(box)
-        await page.mouse.click(box.x + 18, box.y + 21)
-        const clicked = JSON.parse((await page.locator('html').getAttribute('data-before-return'))!) as { top: number; y: number; inner: number }
+        const link = anchor.locator('a.forum-discovery-card-link')
+        if (inner && engine === webkit) {
+          // WebKit's automation action may center the other root; send the
+          // click through this exact already-visible anchor without auto-scroll.
+          assert.ok(await link.isVisible())
+          await link.dispatchEvent('click', { button: 0 })
+        } else await link.click({ position: { x: 18, y: 21 } })
+        const capture = await page.locator('html').getAttribute('data-before-return')
+        assert.ok(capture, 'captured the clicked forum article')
+        const clicked = JSON.parse(capture) as { title: string; top: number; y: number; inner: number }
+        assert.equal(clicked.title, 'Anchor row 25')
         assert.ok((inner ? clicked.inner : clicked.y) > 500)
         if (inner) assert.ok(clicked.y >= 50, 'the nested fixture independently scrolls both roots')
         assert.equal(await page.locator('html').getAttribute('data-rewritten-forum-source'), 'true')
         assert.equal(await page.evaluate(() => history.scrollRestoration), 'auto')
         await page.locator('[data-detail]').waitFor()
+        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
         // Over 20s: ordinary re-entry no longer sees this warm list. The
         // history proof must explicitly opt into the saved pagination.
         await page.evaluate(() => {
@@ -491,6 +514,13 @@ test('real forum layout restores document and inner scroll when the source marke
         }, { targetWindow: clicked.y, targetInner: clicked.inner, nested: inner })
         const afterTop = await anchor.evaluate((element) => element.getBoundingClientRect().top)
         assert.ok(Math.abs(afterTop - clicked.top) <= 2, 'same card and exact viewport offset')
+        await page.waitForFunction(() => document.documentElement.dataset.firstVisibleV2Return !== undefined)
+        const firstVisible = JSON.parse((await page.locator('html').getAttribute('data-first-visible-v2-return'))!) as { y: number; inner: number }
+        assert.ok(Math.abs(firstVisible.y - clicked.y) <= 2
+          && (!inner || Math.abs(firstVisible.inner - clicked.inner) <= 2), JSON.stringify({
+          description: 'first visible frame never reveals the top of either scroll root',
+          browser: engine.name(), width, inner, bySiteArrow, firstVisible, clicked,
+        }))
         assert.deepEqual(await page.locator('.forum-discovery-card h2').allTextContents(), beforeOrder)
         assert.equal(requests, 2, 'same loaded pagination; no reset/refetch')
         await page.waitForTimeout(220)
