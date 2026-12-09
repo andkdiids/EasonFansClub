@@ -39,6 +39,7 @@ export const builtinDecorationAssets = {
   'christmas-v7-desktop-b-face': '/decorations/christmas/ecfc-christmas-v7-desktop-b-face.svg',
   'christmas-v7-mobile-rear': '/decorations/christmas/ecfc-christmas-v7-mobile-rear.svg',
   'christmas-v7-mobile-face': '/decorations/christmas/ecfc-christmas-v7-mobile-face.svg',
+  'christmas-v12-left-lights': '/decorations/christmas/ecfc-christmas-v12-left-lights.svg',
   'christmas-v11-trim-left': '/decorations/christmas/ecfc-christmas-v11-trim-left.svg',
   'christmas-v11-trim-right': '/decorations/christmas/ecfc-christmas-v11-trim-right.svg',
   'christmas-v10-panel-top': '/decorations/christmas/ecfc-christmas-v10-panel-top.svg',

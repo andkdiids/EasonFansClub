@@ -4,21 +4,38 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type Box = Readonly<{ left:number; top:number; width:number; height:number }>
-type Frame = Readonly<{ host:Element; box:Box }>
+type Accent = Readonly<{ box:Box; left:Box; right:Box; lights:Box|null }>
+type Frame = Readonly<{ host:Element; accent:Accent }>
 const portalSelector = '.friend-dock-modal-root'
 
-function topAccent(panel:Element): Box|null {
+function topAccent(panel:Element): Accent|null {
   const rect=panel.getBoundingClientRect(), vv=window.visualViewport
   const left=vv?.offsetLeft??0,top=vv?.offsetTop??0
   const right=left+(vv?.width??document.documentElement.clientWidth)
   const x=Math.max(left,rect.left), r=Math.min(right,rect.right)
-  const overhead=Math.min(20,Math.max(0,rect.top-top))
-  const boundary=Array.from(panel.querySelectorAll('.friend-dock-title,.friend-dock-header a,.friend-dock-header button,.friend-dock-tabs,.friend-dock-body')).reduce((limit,node)=>Math.min(limit,node.getBoundingClientRect().top),rect.top+6)
-  const bite=Math.max(0,Math.min(6,boundary-rect.top-.5))
-  return r-x>=80&&overhead>=4&&bite>=1 ? {left:x,top:rect.top-overhead,width:r-x,height:overhead+bite} : null
+  const width=r-x, overhead=Math.min(23,rect.top-top)
+  if(width<160||overhead<8)return null
+  const controls=Array.from(panel.querySelectorAll('.friend-dock-title,.friend-dock-header a,.friend-dock-header button,.friend-dock-header span,.friend-dock-tabs,.friend-dock-body'),node=>node.getBoundingClientRect()).filter(box=>box.width>0&&box.height>0)
+  const wing=(edge:'left'|'right'):Box=>{
+    const nominalWidth=Math.min(58,width*.25)
+    const start=edge==='left'?x:r-nominalWidth
+    const limit=controls.reduce((y,box)=>box.right>start&&box.left<start+nominalWidth?Math.min(y,box.top):y,rect.top+12)
+    // Alpha medians measured from the two official SVGs, not their transparent box midpoints.
+    const alphaMedian=edge==='left'?.355:.351
+    const inside=Math.max(0,Math.min(11,limit-rect.top-.75))
+    const height=Math.min(22,inside/(1-alphaMedian),overhead/alphaMedian)
+    const wingWidth=nominalWidth*height/22
+    return {left:edge==='left'?x:r-wingWidth,top:rect.top-height*alphaMedian,width:wingWidth,height}
+  }
+  const strandWidth=Math.min(13,x-left)
+  return {
+    box:{left:x,top:rect.top-overhead,width,height:overhead},
+    left:wing('left'),right:wing('right'),
+    lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:69} : null,
+  }
 }
 
-export function SeasonalDockExterior({ snow }: Readonly<{snow:boolean}>) {
+export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;snow:boolean}>) {
   const [frame,setFrame]=useState<Frame|null>(null)
   const [visible,setVisible]=useState(true)
   useEffect(()=>{
@@ -46,9 +63,9 @@ export function SeasonalDockExterior({ snow }: Readonly<{snow:boolean}>) {
           trackUntil=performance.now()+300
         }
       }
-      const box=panel?topAccent(panel):null
-      const next=host&&box ? {host,box} : null
-      setFrame(old=>old?.host===next?.host&&JSON.stringify(old?.box)===JSON.stringify(next?.box)?old:next)
+      const accent=panel?topAccent(panel):null
+      const next=host&&accent ? {host,accent} : null
+      setFrame(old=>old?.host===next?.host&&JSON.stringify(old?.accent)===JSON.stringify(next?.accent)?old:next)
       if(host&&panel&&performance.now()<trackUntil)ready()
     }
     const children=new MutationObserver(records=>{if(records.some(record=>[...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&node.matches(portalSelector))))ready(true)})
@@ -70,9 +87,12 @@ export function SeasonalDockExterior({ snow }: Readonly<{snow:boolean}>) {
   },[])
   return frame?.host.isConnected ? createPortal(
     <span data-decoration-dock-exterior aria-hidden="true" data-decoration-currently-visible={visible?'true':'false'}>
-      <span data-decoration-outer-edge="top" style={frame.box}>
+      <span data-decoration-outer-edge="top" style={frame.accent.box}>
         <span data-decoration-dock-greeting>Merry Christmas</span>
         {snow&&<span data-decoration-dock-snow/>}
       </span>
+      <span data-decoration-dock-wing="left" style={frame.accent.left}/>
+      <span data-decoration-dock-wing="right" style={frame.accent.right}/>
+      {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/></span>}
     </span>,frame.host) : null
 }

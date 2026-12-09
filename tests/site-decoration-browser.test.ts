@@ -397,18 +397,52 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         if(!panel)return null
         const protectedRects=Array.from(panel.querySelectorAll('.friend-dock-title,.friend-dock-header a,.friend-dock-header button,.friend-dock-tabs,.friend-dock-body'),node=>node.getBoundingClientRect())
         const panelBox=panel.getBoundingClientRect()
-        const edges=Array.from(el.querySelectorAll('[data-decoration-outer-edge]')).map(child=>{
+        const edges=Array.from(el.querySelectorAll('[data-decoration-dock-wing]')).map(child=>{
           const edge=child.getBoundingClientRect()
-          const crossing=edge.top<panelBox.top && edge.bottom>panelBox.top && edge.bottom<=panelBox.top+6.01
+          const crossing=edge.top<panelBox.top && edge.bottom>panelBox.top && edge.bottom<=panelBox.top+11.01
           const obstructs=protectedRects.some(box=>box.width>0&&box.height>0&&edge.right>box.left&&edge.left<box.right&&edge.bottom>box.top&&edge.top<box.bottom)
-          return {key:child.getAttribute('data-decoration-outer-edge'),crossing,obstructs,pointer:getComputedStyle(child).pointerEvents,line:getComputedStyle(child,'::after').content}
+          return {key:child.getAttribute('data-decoration-dock-wing'),x:edge.left,y:edge.top,width:edge.width,height:edge.height,boundary:panelBox.top,crossing,obstructs,pointer:getComputedStyle(child).pointerEvents,line:getComputedStyle(child,'::after').content}
         })
         return {edges,pointer:getComputedStyle(el).pointerEvents}
       })
-      assert.ok(exterior&&exterior.pointer==='none'&&exterior.edges.length===1&&exterior.edges[0].key==='top')
+      assert.ok(exterior&&exterior.pointer==='none'&&exterior.edges.length===2&&exterior.edges.map(e=>e.key).join(',')==='left,right')
       assert.ok(exterior.edges.every(e=>e.crossing&&!e.obstructs&&e.pointer==='none'&&e.line==='none'),'sprigs straddle original upper edge only: '+JSON.stringify(exterior))
       const trim=normal.locator('[data-decoration-outer-edge="top"]')
-      assert.match(await trim.evaluate(el=>getComputedStyle(el).backgroundImage),/christmas-v11-trim-left.*christmas-v11-trim-right/)
+      for(const wing of exterior.edges){
+        assert.match(await normal.locator('[data-decoration-dock-wing='+wing.key+']').evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v11-trim-'+wing.key))
+        const {data,info}=await sharp(join(process.cwd(),'public','decorations','christmas','ecfc-christmas-v11-trim-'+wing.key+'.svg')).resize(Math.round(wing.width*4),Math.round(wing.height*4),{fit:'contain',background:'#00000000'}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+        let inner=0,outer=0
+        for(let y=0;y<info.height;y++)for(let x=0;x<info.width;x++){
+          const alpha=data[(y*info.width+x)*4+3]
+          if(wing.y+(y+.5)/info.height*wing.height>=wing.boundary)inner+=alpha;else outer+=alpha
+        }
+        const insideShare=inner/(inner+outer)
+        assert.ok(insideShare>=.35&&insideShare<=.65,'visible alpha should split across the border: '+JSON.stringify({width,side:wing.key,insideShare}))
+      }
+      const strand=normal.locator('[data-decoration-dock-strand]')
+      const strandBox=await strand.boundingBox()
+      assert.ok(strandBox&&strandBox.x+strandBox.width<=decoratedGeometry[0].x+.01,'one short strand must remain outside the left edge')
+      assert.equal(await strand.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
+      const bulbs=strand.locator('i')
+      assert.equal(await bulbs.count(),4)
+      if(width===1280){
+        const motion=await bulbs.evaluateAll(nodes=>nodes.map(node=>{
+          const delay=getComputedStyle(node).animationDelay
+          const animation=node.getAnimations()[0]
+          animation.pause()
+          const samples=[100,1100,2100,3100].map(time=>{animation.currentTime=time;return Number(getComputedStyle(node).opacity)})
+          animation.play()
+          return {delay,samples}
+        }))
+        assert.equal(new Set(motion.map(bulb=>bulb.delay)).size,4)
+        assert.ok(motion.every(bulb=>Math.max(...bulb.samples)-Math.min(...bulb.samples)>.08))
+        await normal.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))})
+        await normal.waitForFunction(()=>[...document.querySelectorAll('[data-decoration-dock-strand] i')].every(node=>getComputedStyle(node).animationPlayState==='paused'))
+        await normal.evaluate(()=>{Reflect.deleteProperty(document,'hidden');document.dispatchEvent(new Event('visibilitychange'))})
+        await normal.emulateMedia({reducedMotion:'reduce'})
+        assert.deepEqual(await bulbs.evaluateAll(nodes=>nodes.map(node=>node.getAnimations().length)),[0,0,0,0])
+        await normal.emulateMedia({reducedMotion:'no-preference'})
+      }
       assert.equal(await trim.locator('[data-decoration-dock-greeting]').textContent(),'Merry Christmas')
       assert.equal(await dockTab.getAttribute('aria-selected'),'true')
       if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-dock.png')})
