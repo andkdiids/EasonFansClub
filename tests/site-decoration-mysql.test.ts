@@ -53,15 +53,15 @@ async function verifyRealNextPublicDecoration(packId: string) {
     assert.equal(art.status,200)
     assert.match(art.headers.get('content-type')??'',/image\/svg\+xml/)
     assert.match(await art.text(),/<svg\b/)
-    for(const id of ['christmas-v7-mobile-face','christmas-v6-beam','christmas-v6-cap','christmas-v7-desktop-a-face','christmas-v3-bottom']){
+    for(const id of ['christmas-v9-garland-mobile','christmas-v6-cap','christmas-v9-garland-desktop','christmas-v9-snow','christmas-v9-panel-top']){
       const tile=await fetch(origin+snapshot.assets.find((asset:{id:string})=>asset.id===id).url,{credentials:'omit'})
       assert.equal(tile.status,200)
       assert.match(tile.headers.get('content-type')??'',/image\/svg\+xml/)
     }
-    for (const part of ['mobile','desktop-a','desktop-b']) {
-      const rear=await fetch(origin+'/decorations/christmas/ecfc-christmas-v7-'+part+'-rear.svg',{credentials:'omit'})
-      assert.equal(rear.status,200)
-      assert.match(rear.headers.get('content-type')??'',/image\/svg\+xml/)
+    for (const part of ['garland-mobile-glints','nav-center','panel-top-glints']) {
+      const companion=await fetch(origin+'/decorations/christmas/ecfc-christmas-v9-'+part+'.svg',{credentials:'omit'})
+      assert.equal(companion.status,200)
+      assert.match(companion.headers.get('content-type')??'',/image\/svg\+xml/)
     }
     for (const path of ['/api/profile/decoration','/api/admin/decoration','/api/site-decoration/not-public']) {
       const denied=await fetch(origin+path,{credentials:'omit',redirect:'manual'})
@@ -131,7 +131,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     await assert.rejects(changeDecorationAdmin(admin, { action: 'SET_DEFAULT', id: pack.id, revision: 0 }), rejectStatus(400))
     await changeDecorationAdmin(admin, { action: 'PUBLISH', id: pack.id, revision: 1 })
     await assert.rejects(changeDecorationAdmin(admin, { action:'SET_DEFAULT', id:pack.id, revision:0 }), rejectStatus(400))
-    const stockV2Mobile={...pack.slots['mobile-topbar']![1],assetId:'christmas-v2-nav',width:520,height:21,opacity:.92,layer:'EDGE' as const,animation:'TWINKLE' as const}
+    const stockV2Mobile={...pack.slots['mobile-topbar']![0],assetId:'christmas-v2-nav',width:520,height:21,opacity:.92,layer:'EDGE' as const,animation:'TWINKLE' as const}
     const official = { ...pack, id:'merry-christmas', name:'官方名称', eligibility:{type:'PUBLIC' as const},slots:{...pack.slots,'mobile-topbar':[stockV2Mobile]} }
     await changeDecorationAdmin(admin,{action:'SAVE',pack:official,revision:0})
     await changeDecorationAdmin(admin,{action:'PUBLISH',id:official.id,revision:1})
@@ -162,7 +162,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     const publicRoute = await import('../app/api/site-decoration/route')
     const snapshot = await (await publicRoute.GET()).json()
     assert.equal(snapshot.activePack.id,official.id)
-    assert.equal(snapshot.activePack.slots['mobile-topbar'][1].assetId,'christmas-v7-mobile-face')
+    assert.equal(snapshot.activePack.slots['mobile-topbar'][0].assetId,'christmas-v9-garland-mobile')
     assert.deepEqual((await readDecorationAdmin()).packs.find(row=>row.id===official.id)?.slots['mobile-topbar'],[stockV2Mobile])
     await verifyRealNextPublicDecoration(official.id)
     const shared = await Promise.all(Array.from({length:20},()=>readSitewideDecoration()))
@@ -178,7 +178,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     assert.deepEqual([revised.startsAt,revised.endsAt,revised.name,revised.status],[official.startsAt,official.endsAt,official.name,'PUBLISHED'])
     assert.equal(revised.slots['desktop-logo']?.[0].assetId,'christmas-v6-cap')
     assert.equal((await readSitewideDecoration()).activePack?.slots['mobile-logo']?.[0].assetId,'christmas-v6-cap')
-    assert.equal((await readSitewideDecoration()).activePack?.slots['desktop-topbar']?.[1].assetId,'christmas-v7-desktop-a-face')
+    assert.equal((await readSitewideDecoration()).activePack?.slots['desktop-topbar']?.[0].assetId,'christmas-v9-garland-desktop')
     assert.equal((await readDecorationAdmin()).runtime.revision,2,'editing the active pack advances the same rollout CAS generation')
     await assert.rejects(changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:1}),rejectStatus(409))
     await changeDecorationAdmin(admin,{action:'SET_DEFAULT',id:null,revision:2})
@@ -231,7 +231,7 @@ test('additive migration, independent accounts, eligibility, CAS, lifecycle, aud
     const green=await readDecorationAdmin()
     assert.equal(green.runtime.defaultPackId,'merry-christmas')
     assert.equal(green.packs.find(row=>row.id==='merry-christmas')?.status,'PUBLISHED')
-    assert.equal((await readSitewideDecoration()).activePack?.slots['mobile-bottom-nav']?.[0].assetId,'christmas-v3-bottom')
+    assert.equal((await readSitewideDecoration()).activePack?.slots['mobile-bottom-nav']?.[0].assetId,'christmas-v9-snow')
     await assert.rejects(changeDecorationAdmin(admin,{action:'ENABLE_OFFICIAL_CHRISTMAS',revision:enabledRevision}),rejectStatus(409))
   } finally {
     await prisma.$disconnect()

@@ -31,7 +31,7 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
     if(!enabled || !density || !canvas.current) return
     const target=canvas.current
     const context=target.getContext('2d',{alpha:true})
-    if(!context) return
+    if(!context) { target.dataset.snowStatus='canvas-unavailable'; return }
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
     const phone=window.matchMedia('(max-width: 767px)')
     const flakes:Flake[]=[]
@@ -45,7 +45,8 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
       const pixelsWidth=Math.max(1,Math.floor(width*dpr)),pixelsHeight=Math.max(1,Math.floor(height*dpr))
       if(target.width!==pixelsWidth||target.height!==pixelsHeight){target.width=pixelsWidth;target.height=pixelsHeight;context.setTransform(dpr,0,0,dpr,0,0)}
       const configured=limits[density]
-      count=Math.max(6,Math.round(configured*(phone.matches?.58:1)*(weak?.68:1)*(preview?.65:1)))
+      const wideArea = !preview&&!phone.matches&&density!=='LIGHT' ? Math.min(1.32,Math.max(1,Math.sqrt(width*height/850_000))) : 1
+      count=Math.max(6,Math.min(72,Math.round(configured*wideArea*(phone.matches?.58:1)*(weak?.68:1)*(preview?.65:1))))
       while(flakes.length<count) flakes.push({x:Math.random(),y:Math.random(),depth:.18+Math.random()*.82,phase:Math.random()*Math.PI*2})
       if(flakes.length>count) flakes.length=count
     }
@@ -70,9 +71,10 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
           if(flake.y>1.015){flake.y=-.015;flake.x=Math.random()}
           if(flake.x>1.03)flake.x=-.02
           if(flake.x<-.03)flake.x=1.02
-          context.fillStyle=dark?'#f3fbff':'#c6dbe4'
-          context.globalAlpha=(dark?.21:.28)+flake.depth*.40
-          context.beginPath();context.arc(flake.x*width,flake.y*height,.6+flake.depth*2.1,0,Math.PI*2);context.fill()
+          const clear = !preview&&!phone.matches
+          context.fillStyle=dark?'#f3fbff':clear?'#a5c9dd':'#c6dbe4'
+          context.globalAlpha=(dark?.21:clear?.33:.28)+flake.depth*(clear?.45:.40)
+          context.beginPath();context.arc(flake.x*width,flake.y*height,.6+flake.depth*(clear?2.55:2.1),0,Math.PI*2);context.fill()
         }
         if(performance.now()-drawStart>7 && ++drawLoad>=6 && flakes.length>8){flakes.length=Math.max(8,flakes.length-4);drawLoad=0}
         context.globalAlpha=1
@@ -83,7 +85,11 @@ export function DecorationSnow({ preview=false,previewDevice,previewScheme }: Re
       const rules=range.current
       const midnight=previewScheme ? previewScheme==='MIDNIGHT' : document.documentElement.dataset.theme==='midnight'
       const allow=rules && ((previewDevice ? previewDevice==='MOBILE' : phone.matches)?rules.mobile:rules.desktop) && (midnight?rules.midnight:rules.day)
-      if(!allow || document.hidden || reduced.matches){stop(); return}
+      if(!allow || document.hidden || reduced.matches){
+        target.dataset.snowStatus=reduced.matches?'reduced-motion':document.hidden?'background':'outside-effect-range'
+        stop(); return
+      }
+      target.dataset.snowStatus='running'
       resize()
       if(!frame)frame=requestAnimationFrame(draw)
       target.dataset.snowRunning='true'
