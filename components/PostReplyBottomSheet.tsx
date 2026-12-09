@@ -40,7 +40,6 @@ export function PostReplyBottomSheet({
   const [viewportHeight, setViewportHeight] = useState<number | null>(null)
   const historyPushedRef = useRef(false)
   const previousHistoryStateRef = useRef<unknown>(null)
-  const savedScrollYRef = useRef<number | null>(null)
   const confirmationOpenRef = useRef(confirmationOpen)
   confirmationOpenRef.current = confirmationOpen
   const confirmationCancelRef = useRef(onConfirmationCancel)
@@ -71,30 +70,12 @@ export function PostReplyBottomSheet({
   useEffect(() => {
     if (!open || !mounted) return
 
-    const body = document.body
-    const savedScrollY = window.scrollY
-    const previousBodyStyle = {
-      position: body.style.position,
-      top: body.style.top,
-      left: body.style.left,
-      right: body.style.right,
-      width: body.style.width,
-      overflow: body.style.overflow,
-    }
-    savedScrollYRef.current = savedScrollY
     previousHistoryStateRef.current = window.history.state
     const historyState = window.history.state && typeof window.history.state === 'object'
       ? window.history.state
       : {}
     window.history.pushState({ ...historyState, ecfcPostReplySheet: true }, '')
     historyPushedRef.current = true
-
-    body.style.position = 'fixed'
-    body.style.top = `-${savedScrollY}px`
-    body.style.left = '0'
-    body.style.right = '0'
-    body.style.width = '100%'
-    body.style.overflow = 'hidden'
 
     const updateViewport = () => {
       const viewport = window.visualViewport
@@ -138,15 +119,6 @@ export function PostReplyBottomSheet({
         historyPushedRef.current = false
         window.history.replaceState(previousHistoryStateRef.current, '')
       }
-      body.style.position = previousBodyStyle.position
-      body.style.top = previousBodyStyle.top
-      body.style.left = previousBodyStyle.left
-      body.style.right = previousBodyStyle.right
-      body.style.width = previousBodyStyle.width
-      body.style.overflow = previousBodyStyle.overflow
-      const restoreScrollY = savedScrollYRef.current
-      if (restoreScrollY !== null) window.scrollTo({ top: restoreScrollY, behavior: 'auto' })
-      savedScrollYRef.current = null
       setKeyboardOffset(0)
       setViewportHeight(null)
     }

@@ -1357,45 +1357,6 @@ function FriendDockForViewer({
   }, [open, viewport.height, cssSupport.dvh, cssSupport.svh, cssSupport.min, cssSupport.colorMix, cssSupport.visualViewport, activeTab, chatFriend])
 
   useEffect(() => {
-    // FriendDock is a modal overlay on every viewport. Lock the page while it
-    // is open, but leave the panel's own scroll containers available.
-    if (!open) return
-    const root = document.documentElement
-    const body = document.body
-    const scrollX = window.scrollX
-    const scrollY = window.scrollY
-    const rootOverflow = root.style.overflow
-    const bodyOverflow = body.style.overflow
-    const bodyPosition = body.style.position
-    const bodyTop = body.style.top
-    const bodyLeft = body.style.left
-    const bodyWidth = body.style.width
-    const rootOverscrollBehavior = root.style.overscrollBehavior
-    const bodyOverscrollBehavior = body.style.overscrollBehavior
-
-    root.style.overflow = 'hidden'
-    root.style.overscrollBehavior = 'none'
-    body.style.overflow = 'hidden'
-    body.style.position = 'fixed'
-    body.style.top = `-${scrollY}px`
-    body.style.left = `-${scrollX}px`
-    body.style.width = '100%'
-    body.style.overscrollBehavior = 'none'
-
-    return () => {
-      root.style.overflow = rootOverflow
-      root.style.overscrollBehavior = rootOverscrollBehavior
-      body.style.overflow = bodyOverflow
-      body.style.position = bodyPosition
-      body.style.top = bodyTop
-      body.style.left = bodyLeft
-      body.style.width = bodyWidth
-      body.style.overscrollBehavior = bodyOverscrollBehavior
-      window.scrollTo({ top: scrollY, left: scrollX, behavior: 'auto' })
-    }
-  }, [open])
-
-  useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -2223,6 +2184,7 @@ function FriendDockForViewer({
         ref={panelRef}
         className={`friend-dock-panel ${chatFriend ? 'is-chat' : 'is-list'}`}
         style={panelStyle}
+        data-scroll-boundary={isMobileDrawer ? "modal" : "panel"}
         aria-label="活跃症"
         onAnimationStart={() => recordFriendDockDiag('animation-start')}
         onAnimationEnd={() => recordFriendDockDiag('animation-end')}

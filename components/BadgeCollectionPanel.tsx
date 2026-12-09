@@ -47,8 +47,6 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
     if (!museum || !dialogRef.current) return
     const dialog = dialogRef.current
     const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const priorOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
     dialog.querySelector('button')?.focus()
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return }
@@ -62,7 +60,6 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
     document.addEventListener('keydown',key)
     return () => {
       document.removeEventListener('keydown',key)
-      document.body.style.overflow = priorOverflow
       if (origin?.isConnected) origin.focus({ preventScroll: true })
     }
   }, [museum])

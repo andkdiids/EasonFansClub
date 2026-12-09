@@ -142,6 +142,7 @@ import { HomeHero } from './components/HomeHero'
 import { FriendDock } from './components/FriendDock'
 import { Sidebar } from './components/layout/Sidebar'
 import { MobileNavigation } from './components/layout/MobileNavigation'
+import { OverlayScrollBoundaries } from './components/layout/OverlayScrollBoundaries'
 import { DecorationProvider } from './components/decorations/DecorationProvider'
 import { DecorationSlot } from './components/decorations/DecorationSlot'
 import { DecorationSnow } from './components/decorations/DecorationSnow'
@@ -163,7 +164,7 @@ function DemoForum(){
 function Screen(){
   const admin=usePathname()==='/admin/decoration'
   const homepage=usePathname()==='/community'
-  return <><DecorationSnow />{admin ? <DecorationAdmin initial={window.__admin}/> : window.__guest ?
+  return <><OverlayScrollBoundaries /><DecorationSnow />{admin ? <DecorationAdmin initial={window.__admin}/> : window.__guest ?
     <main className="sd-anchor" style={{minHeight:640}}><DecorationSlot name="home"/><h1>访客页面</h1></main> :
     <div className="app-shell">
       <Sidebar user={user} growth={growth} logoUrl="/qa-round-logo.svg" unreadCount={0} canAccessAdmin={false} ecenterFeatures={features}/>
@@ -380,6 +381,8 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         await normal.getByRole('button',{name:'E院中心',exact:true}).click()
         const dialog=normal.getByRole('dialog',{name:'E院中心'})
         await dialog.waitFor()
+        await normal.waitForFunction(()=>document.documentElement.hasAttribute('data-app-scroll-lock'))
+        const pageY=await normal.evaluate(()=>window.scrollY)
         const accent=dialog.locator('[data-decoration-slot="ecenter"] img')
         const close=dialog.getByRole('button',{name:'关闭 E院中心'})
         assert.equal(await accent.count(),1)
@@ -387,7 +390,11 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         const edit=(await dialog.getByRole('button',{name:'编辑',exact:true}).boundingBox())!
         assert.ok(safe.x+safe.width<Math.min(edit.x,controls.x),'garland must not overlap close/edit controls')
         if(artDir)await normal.screenshot({path:join(artDir,'seasonal-'+width+'-actual-center.png')})
+        await normal.mouse.move(controls.x+controls.width/2,controls.y+controls.height/2)
+        await normal.mouse.wheel(0,360)
+        assert.equal(await normal.evaluate(()=>window.scrollY),pageY)
         await close.click()
+        await normal.waitForFunction(()=>!document.documentElement.hasAttribute('data-app-scroll-lock'))
       }
       await dockOpen.click(); await dockTab.click()
       await normal.waitForFunction(()=>!document.querySelector('.friend-dock-panel')?.getAnimations().some(animation=>animation.playState==='running'))

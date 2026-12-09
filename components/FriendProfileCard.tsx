@@ -78,35 +78,6 @@ export function FriendProfileCard({
     }
   }, [friend.id])
 
-  useEffect(() => {
-    const root = document.documentElement
-    const body = document.body
-    const scrollY = window.scrollY
-    const previousRootOverflow = root.style.overflow
-    const previousBodyOverflow = body.style.overflow
-    const previousBodyPosition = body.style.position
-    const previousBodyTop = body.style.top
-    const previousBodyWidth = body.style.width
-    const shouldFixBody = window.matchMedia?.('(max-width: 767px)').matches === true && body.style.position !== 'fixed'
-
-    root.style.overflow = 'hidden'
-    body.style.overflow = 'hidden'
-    if (shouldFixBody) {
-      body.style.position = 'fixed'
-      body.style.top = `-${scrollY}px`
-      body.style.width = '100%'
-    }
-
-    return () => {
-      root.style.overflow = previousRootOverflow
-      body.style.overflow = previousBodyOverflow
-      body.style.position = previousBodyPosition
-      body.style.top = previousBodyTop
-      body.style.width = previousBodyWidth
-      if (shouldFixBody) window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' })
-    }
-  }, [friend.id])
-
   const status = friend.relationshipStatus || 'FRIEND'
   const name = getFriendDisplayName({ nickname: friend.nickname, friendRemark: friend.friendRemark, isFriendContext: status === 'FRIEND' })
   const avatar = profileImageUrl(friend.profile?.avatarUrl || friend.avatarUrl)

@@ -39,19 +39,7 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
   useEffect(() => {
     if (!centerOpen) return
     const root = document.documentElement
-    const body = document.body
-    const scrollY = window.scrollY
-    const previousRootOverflow = root.style.overflow
-    const previousBodyOverflow = body.style.overflow
-    const previousBodyPosition = body.style.position
-    const previousBodyTop = body.style.top
-    const previousBodyWidth = body.style.width
     root.dataset.easonCenterOpen = 'true'
-    root.style.overflow = 'hidden'
-    body.style.overflow = 'hidden'
-    body.style.position = 'fixed'
-    body.style.top = `-${scrollY}px`
-    body.style.width = '100%'
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && history.state?.easonCenterSheet) history.back()
     }
@@ -64,13 +52,7 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('popstate', onPopState)
     return () => {
-      root.style.overflow = previousRootOverflow
-      body.style.overflow = previousBodyOverflow
-      body.style.position = previousBodyPosition
-      body.style.top = previousBodyTop
-      body.style.width = previousBodyWidth
       delete root.dataset.easonCenterOpen
-      window.scrollTo({ top: scrollY, behavior: 'auto' })
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('popstate', onPopState)
     }

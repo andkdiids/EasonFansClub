@@ -33,6 +33,8 @@ on:
       - 'components/decorations/**'
       - 'public/decorations/christmas/**'
       - 'tests/site-decoration-browser.test.ts'
+      - 'tests/ecenter-modal-scroll-browser.test.ts'
+      - 'components/layout/OverlayScrollBoundaries.tsx'
       - '.github/workflows/profile-social-privacy-mysql.yml'
   workflow_dispatch:
 
@@ -142,6 +144,7 @@ jobs:
     timeout-minutes: 12
     env:
       HOLIDAY_QA: '1'
+      ECENTER_SCROLL_QA: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -155,4 +158,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Exercise sitewide admin, guest refresh, real navigation and accessibility
-        run: pnpm exec tsx --test --test-concurrency=1 tests/site-decoration-browser.test.ts
+        run: pnpm exec tsx --test --test-concurrency=1 tests/site-decoration-browser.test.ts tests/ecenter-modal-scroll-browser.test.ts
