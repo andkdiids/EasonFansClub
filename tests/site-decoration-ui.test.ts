@@ -6,7 +6,8 @@ import {christmasDecorationDraft} from '../lib/site-decoration-christmas'
 
 test('Christmas template uses every slot and only original registered asset files; it starts as a draft',()=>{
   const pack=christmasDecorationDraft(new Date('2026-12-15T13:00:00Z'))
-  assert.equal(pack.endsAt,'2026-12-31T15:59:00.000Z')
+  // Exclusive midnight in Beijing: the entire Dec 31 23:59 local minute remains available.
+  assert.equal(pack.endsAt,'2026-12-31T16:00:00.000Z')
   assert.equal(pack.status,'DRAFT')
   assert.deepEqual(parseDecorationPack(pack),pack)
   assert.deepEqual(Object.keys(pack.slots).sort(),[...decorationSlots].sort())
