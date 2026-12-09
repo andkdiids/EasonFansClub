@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type Box = Readonly<{ left:number; top:number; width:number; height:number }>
-type Accent = Readonly<{ box:Box; left:Box; right:Box; lights:Box|null }>
+type Accent = Readonly<{ box:Box; left:Box; right:Box; lights:Box|null; base:Box|null }>
 type Frame = Readonly<{ host:Element; accent:Accent }>
 const portalSelector = '.friend-dock-modal-root'
 
@@ -28,10 +28,13 @@ function topAccent(panel:Element): Accent|null {
     return {left:edge==='left'?x:r-wingWidth,top:rect.top-height*alphaMedian,width:wingWidth,height}
   }
   const strandWidth=Math.min(13,x-left)
+  const bottom=top+(vv?.height??document.documentElement.clientHeight)
+  const baseHeight=Math.min(22,bottom-rect.bottom-1)
   return {
     box:{left:x,top:rect.top-overhead,width,height:overhead},
     left:wing('left'),right:wing('right'),
-    lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.68,(vv?.height??document.documentElement.clientHeight)+top-rect.top-2)} : null,
+    lights:strandWidth>=8 ? {left:x-strandWidth,top:rect.top+1,width:strandWidth,height:Math.min(rect.height*.68,bottom-rect.top-2)} : null,
+    base:baseHeight>=7 ? {left:x,top:rect.bottom,width,height:baseHeight} : null,
   }
 }
 
@@ -94,5 +97,6 @@ export function SeasonalDockExterior({ lights, snow }: Readonly<{lights:boolean;
       <span data-decoration-dock-wing="left" style={frame.accent.left}/>
       <span data-decoration-dock-wing="right" style={frame.accent.right}/>
       {lights&&frame.accent.lights&&<span data-decoration-dock-strand style={frame.accent.lights}><i/><i/><i/><i/><i/><i/><i/><i/></span>}
+      {frame.accent.base&&<span data-decoration-dock-base style={frame.accent.base}><i data-decoration-dock-figure="gingerbread"/><i data-decoration-dock-figure="snowman"/></span>}
     </span>,frame.host) : null
 }

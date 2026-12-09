@@ -422,6 +422,19 @@ test('actual chrome and admin: activate once for a logged-out tab and a differen
         const insideShare=inner/(inner+outer)
         assert.ok(insideShare>=.35&&insideShare<=.65,'visible alpha should split across the border: '+JSON.stringify({width,side:wing.key,insideShare}))
       }
+      const greeting=await trim.locator('[data-decoration-dock-greeting]').boundingBox()
+      assert.ok(greeting&&greeting.y>=decoratedGeometry[0].y-20&&greeting.y+greeting.height<=decoratedGeometry[0].y+1,'lowered greeting stays attached and above panel content')
+      const base=normal.locator('[data-decoration-dock-base]')
+      const baseBox=await base.boundingBox(), panelBottom=decoratedGeometry[0].y+decoratedGeometry[0].h
+      assert.ok(baseBox&&Math.abs(baseBox.y-panelBottom)<.1&&baseBox.height<=22,'slim snow shelf touches the real bottom edge without entering content')
+      assert.ok(baseBox.y+baseBox.height<=await normal.evaluate(()=>visualViewport?.height??innerHeight))
+      assert.equal(await base.evaluate(el=>getComputedStyle(el).pointerEvents),'none')
+      for(const [figure,asset] of [['gingerbread','home'],['snowman','me']]){
+        const icon=base.locator('[data-decoration-dock-figure='+figure+']'),box=await icon.boundingBox()
+        assert.ok(box&&box.width>10&&box.y>=panelBottom-.01)
+        assert.match(await icon.evaluate(el=>getComputedStyle(el).backgroundImage),new RegExp('christmas-v9-nav-'+asset))
+        assert.ok(figure==='gingerbread'?box.x-baseBox.x<10:baseBox.x+baseBox.width-box.x-box.width<10,'figures sit at opposite bottom ends')
+      }
       const strand=normal.locator('[data-decoration-dock-strand]')
       const strandBox=await strand.boundingBox()
       assert.ok(strandBox&&strandBox.x+strandBox.width<=decoratedGeometry[0].x+.01,'one short strand must remain outside the left edge')
