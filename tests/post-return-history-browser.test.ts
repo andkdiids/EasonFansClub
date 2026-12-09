@@ -397,7 +397,7 @@ test('real forum layout restores document and inner scroll when the source marke
     "        <ForumDiscoveryDetailTopbar author={<span>测试院友</span>} backHref='/forum?sort=latest' />",
     "        <h1>合成帖子详情</h1>",
     "      </main> : <main className='site-page-main forum-page-main'><ForumHome viewerScope={scope} /></main>}",
-    "    </div></div></div></>",
+    "    </div>{window.__innerForum ? <footer aria-hidden style={{ minHeight: 410 }} /> : null}</div></div></>",
     "}",
     "history.replaceState({ __NA: true }, '', '/forum?sort=latest')",
     "createRoot(document.getElementById('root')).render(<Page />)",
@@ -450,7 +450,7 @@ test('real forum layout restores document and inner scroll when the source marke
           const bounds = element.getBoundingClientRect()
           if (nested) {
             main.scrollTop += bounds.top - main.getBoundingClientRect().top - 140
-            window.scrollTo(0, 90)
+            window.scrollTo({ top: 90, behavior: 'instant' })
           } else window.scrollTo(0, window.scrollY + bounds.top - 140)
         }, inner)
         await page.evaluate(() => {
@@ -464,7 +464,11 @@ test('real forum layout restores document and inner scroll when the source marke
             })
           }, { capture: true, once: true })
         })
-        await anchor.locator('a.forum-discovery-card-link').click({ position: { x: 18, y: 21 } })
+        // Clicking the visible coordinates doesn't let Playwright move the
+        // other scroll root to center the element as part of its action.
+        const box = await anchor.locator('a.forum-discovery-card-link').boundingBox()
+        assert.ok(box)
+        await page.mouse.click(box.x + 18, box.y + 21)
         const clicked = JSON.parse((await page.locator('html').getAttribute('data-before-return'))!) as { top: number; y: number; inner: number }
         assert.ok((inner ? clicked.inner : clicked.y) > 500)
         if (inner) assert.ok(clicked.y >= 50, 'the nested fixture independently scrolls both roots')
