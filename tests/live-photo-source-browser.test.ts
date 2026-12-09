@@ -3,6 +3,7 @@ import test from 'node:test'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, webkit } from 'playwright'
+import sharp from 'sharp'
 import { buildFixtureBundle, productionCss } from './fixtures/post-detail-harness'
 import { first,second,jpeg,movie } from './fixtures/apple-live-photo-media'
 
@@ -12,11 +13,10 @@ import { createRoot } from 'react-dom/client'
 import { ContentImageUploader } from './components/ContentImageUploader'
 function Fixture(){
   const ref=useRef(null),[value,setValue]=useState([]),[blocked,setBlocked]=useState(false)
-  return <><ContentImageUploader ref={ref} composerGallery value={value} onChange={setValue} onUploadStateChange={state=>setBlocked(state.blocked)}/><output id="blocked">{String(blocked)}</output><output id="media">{JSON.stringify(value)}</output></>
+  return <><ContentImageUploader ref={ref} composerGallery value={value} onChange={setValue} onUploadStateChange={state=>setBlocked(state.blocked)}/><output id="blocked" hidden>{String(blocked)}</output><output id="media" hidden>{JSON.stringify(value)}</output></>
 }
 createRoot(document.getElementById('root')).render(<Fixture/>)
 `
-const jpegPayload={name:'still.jpg',mimeType:'image/jpeg',buffer:jpeg(first)}
 const moviePayload=(id:string)=>({name:'clip.mov',mimeType:'video/quicktime',buffer:movie(id,false)})
 const pngPayload={name:'photo.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCJ8AAAAASUVORK5CYII=','base64')}
 
@@ -24,6 +24,8 @@ test('Web source chooser never uploads incomplete originals silently; native mat
   skip:process.env.LIVE_PHOTO_QA!=='1',timeout:120_000,
 },async()=>{
   const bundle=await buildFixtureBundle(fixture),css=await productionCss()
+  const preview=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#d8e7ed"/><circle cx="168" cy="50" r="18" fill="#f3d291"/><path d="M0 140l72-75 48 44 37-28 83 59v20H0z" fill="#7295a2"/><path d="M0 144l65-33 49 20 40-17 86 36v10H0z" fill="#4a7182"/></svg>')).jpeg().toBuffer()
+  const jpegPayload={name:'still.jpg',mimeType:'image/jpeg',buffer:Buffer.concat([preview.subarray(0,2),jpeg(first).subarray(2,-2),preview.subarray(2)])}
   for(const [engine,width] of [[chromium,1280],[webkit,390]] as const){
     const browser=await engine.launch()
     try{
@@ -56,7 +58,7 @@ test('Web source chooser never uploads incomplete originals silently; native mat
       await context.route('**/api/uploads/content-image',route=>{
         ordinary++;return route.fulfill({json:{url:'https://example.invalid/static-fixture.png'}})
       })
-      await context.route('**/fixture-live-*/cover',route=>route.fulfill({contentType:'image/png',body:pngPayload.buffer}))
+      await context.route('**/fixture-live-*/cover',route=>route.fulfill({contentType:'image/jpeg',body:preview}))
       const page=await context.newPage()
       await page.goto(origin+'/')
       await page.addScriptTag({content:bundle.js})
