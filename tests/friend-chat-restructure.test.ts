@@ -32,7 +32,7 @@ test('聊天接口只返回有可见私信的会话，不把空会话当聊天',
   assert.match(conversations, /DirectMessage: \{[\s\S]*take: 1/)
   assert.match(conversations, /ConversationParticipant: \{ some: \{ userId: \{ not: user\.id \}, isDeleted: false \} \}/)
   assert.match(conversations, /if \(!mine \|\| !latest \|\| \(mine\.clearedAt && latest <= mine\.clearedAt\)\) return \[\]/)
-  assert.match(conversations, /sort\(compareActionableConversationOrder\)[\s\S]*ranked\.slice\(offset, offset \+ 30\)/)
+  assert.match(conversations, /sort\(compareActionableConversationOrder\)[\s\S]*ranked\.slice\(offset, offset \+ pageSize\)/)
   assert.match(conversations, /const visibleIds = page\.map[\s\S]*where: \{ id: \{ in: visibleIds \}/)
 })
 

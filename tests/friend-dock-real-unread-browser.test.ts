@@ -140,6 +140,9 @@ test('actual FriendDock opens genuine unread first, appends more, and returns re
       await serveShell(context, css)
       let acknowledged = false
       let paginationCalls = 0
+      let changedOrdering = false
+      const version = 'A'.repeat(43)
+      const updatedVersion = 'B'.repeat(43)
       const row = (fixture: typeof old, unreadCount = 0, pinnedAt: string | null = null) => ({
         id: fixture.id, lastMessageAt:fixture.time, unreadCount, pinnedAt,
         otherUser:{ id: fixture.id+'-peer', uid:12542, nickname:fixture.name, displayName:fixture.name },
@@ -152,10 +155,13 @@ test('actual FriendDock opens genuine unread first, appends more, and returns re
         if (url.pathname === '/api/direct-conversations') {
           if (url.searchParams.get('offset') === '30') {
             paginationCalls++
-            return route.fulfill({ json:{ friendTotal:4, conversations:[row(more)], nextOffset:null } })
+            assert.equal(url.searchParams.get('orderVersion'), version)
+            changedOrdering = true
+            return route.fulfill({ status:409, json:{ code:'INBOX_ORDER_CHANGED' } })
           }
-          const suffix = acknowledged ? [row(latest),row(old)] : [row(old,1),row(latest)]
-          return route.fulfill({ json:{ friendTotal:4, conversations:[row(manual,0,manual.time),...suffix], nextOffset:30 } })
+          const suffix = changedOrdering ? [row(latest),row(old),row(more)] : acknowledged ? [row(latest),row(old)] : [row(old,1),row(latest)]
+          return route.fulfill({ json:{ friendTotal:4, conversations:[row(manual,0,manual.time),...suffix],
+            nextOffset:changedOrdering ? null : 30, orderVersion:changedOrdering ? updatedVersion : version } })
         }
         if (url.pathname === '/api/direct-conversations/older/messages') return route.fulfill({json:{
           messages:[{id:'older-message',content:'synthetic',senderId:'older-peer',type:'TEXT',createdAt:old.time}],

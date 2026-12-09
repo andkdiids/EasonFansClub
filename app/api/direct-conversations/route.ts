@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { compareActionableConversationOrder } from '@/lib/friend-conversation-order'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
@@ -13,6 +14,8 @@ import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { parsePostShareSnapshot, postSharePreview } from '@/lib/post-share-types'
 import { materialSharePreview, parseMaterialShareSnapshot } from '@/lib/material-share-types'
 
+const pageSize = 30
+const maxOffset = 30_000
 const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0' }
 
 export async function GET(request: Request) {
@@ -31,7 +34,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ directMessages: await inspectDirectMessageUnreadCounts(prisma, user.id) }, { headers: privateHeaders })
   }
   const rawOffset = params.get('offset')
-  const offset = rawOffset && /^\d{1,6}$/.test(rawOffset) ? Number(rawOffset) : 0
+  const orderVersion = params.get('orderVersion')
+  if ((rawOffset !== null && (!/^\d{1,5}$/.test(rawOffset) || Number(rawOffset) > maxOffset || Number(rawOffset) % pageSize !== 0)) ||
+      (orderVersion !== null && !/^[A-Za-z0-9_-]{43}$/.test(orderVersion)) || (Number(rawOffset) > 0 && orderVersion === null)) {
+    return NextResponse.json({ code: 'INVALID_INBOX_PAGE' }, { status: 400, headers: privateHeaders })
+  }
+  const offset = rawOffset === null ? 0 : Number(rawOffset)
   const [candidates, unreadByConversation, friendTotal, growthLevels] = await Promise.all([
     prisma.conversation.findMany({
       where: { AND: [
@@ -54,8 +62,15 @@ export async function GET(request: Request) {
     return [{ stableId: row.id, latestMessageAt: latest, fallbackAt: row.createdAt,
       isPinned: Boolean(mine.pinnedAt), unreadCount: unreadByConversation.get(row.id) ?? 0 }]
   }).sort(compareActionableConversationOrder)
-  const page = ranked.slice(offset, offset + 30)
-  const nextOffset = offset + page.length < ranked.length ? offset + page.length : null
+  // The token is bound to this viewer and the actual ID order, not message
+  // bodies/timestamps. A mutable unread rank cannot safely reuse a stale offset.
+  const currentOrder = createHash('sha256').update(JSON.stringify([user.id, ranked.map(row => row.stableId)])).digest('base64url')
+  if (offset > 0 && currentOrder !== orderVersion) {
+    return NextResponse.json({ code: 'INBOX_ORDER_CHANGED' }, { status: 409, headers: privateHeaders })
+  }
+  const page = ranked.slice(offset, offset + pageSize)
+  const next = offset + page.length
+  const nextOffset = next <= maxOffset && next < ranked.length ? next : null
   const visibleIds = page.map(row => row.stableId)
   // Hydrate body/peer previews only after ranking and limiting. Recheck membership
   // in case a peer or the viewer cleared/access changed after collecting candidates.
@@ -137,7 +152,7 @@ export async function GET(request: Request) {
       latestMessage,
       unreadCount: unreadByConversation.get(row.id) || 0,
     }
-  }), friendTotal, nextOffset }, { headers: privateHeaders })
+  }), friendTotal, nextOffset, orderVersion: currentOrder }, { headers: privateHeaders })
 }
 
 function getConversationMessagePreview(message: {

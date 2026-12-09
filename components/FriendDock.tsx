@@ -305,6 +305,7 @@ function FriendDockForViewer({
   const growthCache = useRef(buildGrowthDockCache<GrowthOverview>())
   const conversationRowsReady = useRef(false)
   const conversationStamp = useRef(buildDockListStamp())
+  const conversationOrderVersion = useRef<string | null>(null)
   const conversationUnreadEpoch = useRef(0)
   const contactsStamp = useRef({ alphabetical: buildDockListStamp(), groups: buildDockListStamp() })
   const contactRows = useRef<Partial<Record<FriendListViewMode, { rows: FriendDockUser[]; page: number }>>>({})
@@ -606,9 +607,22 @@ function FriendDockForViewer({
     if (offset !== null) setLoadingMoreConversations(true)
     setConversationPagingError('')
     try {
-      const response = await fetch(offset === null ? '/api/direct-conversations' : '/api/direct-conversations?offset=' + offset,{credentials:'same-origin',cache:'no-store'})
-      const data=await response.json().catch(()=>({}))
-      if(!valid() || unreadEpoch !== conversationUnreadEpoch.current)return false
+      const listUrl = '/api/direct-conversations'
+      const version = conversationOrderVersion.current
+      let pageOffset = offset
+      const options = { credentials: 'same-origin', cache: 'no-store' } as const
+      const pageUrl = offset === null ? listUrl : `${listUrl}?offset=${offset}${version ? '&orderVersion=' + encodeURIComponent(version) : ''}`
+      let response = await fetch(pageUrl, options)
+      let data = await response.json().catch(() => ({}))
+      if (!valid() || unreadEpoch !== conversationUnreadEpoch.current) return false
+      if (offset !== null && response.status === 409 && data.code === 'INBOX_ORDER_CHANGED') {
+        // Keep the current rows mounted until the refreshed first page arrives.
+        // Do not retry the changed offset against a new ordering.
+        response = await fetch(listUrl, options)
+        data = await response.json().catch(() => ({}))
+        if (!valid() || unreadEpoch !== conversationUnreadEpoch.current) return false
+        pageOffset = null
+      }
       if(!response.ok){
         if(response.status===401)window.dispatchEvent(new Event('activity-dock:auth-expired'))
         if(offset !== null)setConversationPagingError(data.message||'更多会话加载失败，请重试')
@@ -622,8 +636,9 @@ function FriendDockForViewer({
             return typeof candidate.id==='string' && Boolean(candidate.otherUser) && Boolean(candidate.latestMessage)
           })
         : []
-      setConversations(current => offset === null ? incoming : [...current, ...incoming.filter(row => !current.some(item => item.id === row.id))])
-      setNextConversationOffset(Number.isSafeInteger(data.nextOffset) && data.nextOffset > (offset ?? 0) ? data.nextOffset : null)
+      conversationOrderVersion.current = typeof data.orderVersion === 'string' ? data.orderVersion : null
+      setConversations(current => pageOffset === null ? incoming : [...current, ...incoming.filter(row => !current.some(item => item.id === row.id))])
+      setNextConversationOffset(Number.isSafeInteger(data.nextOffset) && data.nextOffset > (pageOffset ?? 0) ? data.nextOffset : null)
       conversationRowsReady.current = true
       setConversationsLoaded(true)
       setChatListError('')

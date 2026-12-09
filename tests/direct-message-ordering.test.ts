@@ -44,7 +44,7 @@ test('通讯录维持原排序，私信按真实未读排序后再分页且不�
   assert.match(friendsList, /const orderedFriendRows = scopedFriendRows[\s\S]*compareFriendConversationOrder[\s\S]*const pageStart = \(page - 1\) \* pageSize/)
   assert.match(friendsList, /const visibleRows = orderedFriendRows\.slice\(pageStart, pageStart \+ pageSize\)/)
   assert.doesNotMatch(friendsList, /Number\(b\.unreadCount > 0\)/)
-  assert.match(conversations, /const ranked = candidates[\s\S]*sort\(compareActionableConversationOrder\)[\s\S]*ranked\.slice\(offset, offset \+ 30\)/)
+  assert.match(conversations, /const ranked = candidates[\s\S]*sort\(compareActionableConversationOrder\)[\s\S]*ranked\.slice\(offset, offset \+ pageSize\)/)
   assert.doesNotMatch(conversations, /orderBy: \[[^\]]*updatedAt/)
   assert.match(messages, /updateMany\([\s\S]*lastMessageAt: \{ lt: created\.createdAt \}/)
   assert.doesNotMatch(dock, /FRIEND_LIST_REFRESH_INTERVAL_MS = 3000/)

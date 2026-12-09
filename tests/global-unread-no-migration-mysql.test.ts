@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import Module from 'node:module'
+import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 
 const database = process.env.GLOBAL_UNREAD_TEST_DATABASE_URL
@@ -10,7 +11,7 @@ if (isolated && (isolated.protocol !== 'mysql:' || isolated.hostname !== '127.0.
 
 test('legacy schema: real mutual follows stay in history without DM unread; private list/read/clear and visible notification receipts remain exact', {
   skip: !database, timeout: 180_000,
-}, async () => {
+}, async (t) => {
   process.env.DATABASE_URL = database!
   process.env.AUTH_SECRET = process.env.JWT_SECRET = randomUUID() + randomUUID()
   let session: string | null = null
@@ -23,6 +24,8 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
   }
   const auth = await import('../lib/auth').finally(() => { loader._load = previousLoad })
   const { prisma } = await import('../lib/prisma')
+  const { Prisma } = await import('@prisma/client')
+  const { actionableDirectMessagesByConversation } = await import('../lib/direct-message-unread-policy')
   const { followUser } = await import('../lib/friends')
   const { getUnreadSummary } = await import('../lib/notifications')
   const [{ GET: list }, { POST: read }, { POST: clear }, { PATCH: notify }] = await Promise.all([
@@ -108,6 +111,11 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     assert.equal((await getUnreadSummary(viewer)).directMessages, 0)
     await prisma.directMessage.create({ data: { ...base, type: 'TEXT', content: 'before clear', createdAt: new Date(at + 500) } })
     assert.equal((await getUnreadSummary(viewer)).directMessages, 1)
+    await login(chosen.senderId)
+    assert.equal((await clear(request(path + '/clear', 'POST', {}), ctx)).status, 200)
+    assert.equal((await getUnreadSummary(viewer)).directMessages, 1, 'peer clearing their own view cannot suppress viewer unread')
+    await login(viewer)
+    assert.equal((await rows()).find(row => row.id === chosen.conversationId)?.unreadCount, 1)
     // Seed all synthetic messages before the real clear timestamp.
     const waitForClock = at + 510 - Date.now()
     if (waitForClock > 0) await new Promise(resolve => setTimeout(resolve, waitForClock))
@@ -130,6 +138,36 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     await prisma.conversationParticipant.update({ where: { conversationId_userId: { conversationId: orphan.conversationId, userId: orphan.senderId } }, data: { isDeleted: true } })
     await prisma.directMessage.create({ data: { conversationId: orphan.conversationId, senderId: orphan.senderId, type: 'TEXT', content: 'Hidden peer fixture', createdAt: newerTime } })
     assert.equal((await getUnreadSummary(viewer)).directMessages, 6)
+    // Exercise the same SQL template under EXPLAIN in the isolated schema.
+    let plan = ''
+    const plannedDb = {
+      $queryRaw: async <T>(strings: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
+        const statement = Prisma.sql(strings, ...params)
+        const explained = await prisma.$queryRaw<{ EXPLAIN: string }[]>`EXPLAIN FORMAT=JSON ${statement}`
+        plan = explained[0]?.EXPLAIN || ''
+        return prisma.$queryRaw<T>(statement)
+      },
+    } as Pick<typeof prisma, '$queryRaw'>
+    assert.equal((await actionableDirectMessagesByConversation(plannedDb, viewer)).size, 6)
+    const explainedPlan: unknown = JSON.parse(plan)
+    assert.ok(explainedPlan && typeof explainedPlan === 'object' && 'query_block' in explainedPlan)
+    const nodes: Array<Record<string, unknown>> = []
+    const collect = (value: unknown) => {
+      if (!value || typeof value !== 'object') return
+      if ('table_name' in value) nodes.push(value as Record<string, unknown>)
+      for (const child of Object.values(value)) collect(child)
+    }
+    collect(explainedPlan)
+    assert.ok(nodes.some(node => node.table_name === 'dm'))
+    const planDigest = nodes.map(({ table_name, access_type, key, rows_examined_per_scan }) =>
+      ({ table_name, access_type, key, rows_examined_per_scan }))
+    const samples: number[] = []
+    for (let sample = 0; sample < 3; sample++) {
+      const start = performance.now()
+      assert.equal((await rows()).length, 30)
+      samples.push(Math.round(performance.now() - start))
+    }
+    t.diagnostic('100 synthetic threads, exact unread SQL EXPLAIN: ' + JSON.stringify(planDigest) + '; list request ms: ' + samples.join(','))
     const inspect = await list(request('/api/direct-conversations?inspect=unread-counts&userId=' + encodeURIComponent(peers[1])))
     assert.equal(inspect.status, 200)
     assert.match(inspect.headers.get('cache-control') || '', /private.*no-store/)
@@ -144,12 +182,26 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     assert.deepEqual(rankedRows.slice(1,7).map(row=>row.unreadCount), [1,1,1,1,1,1])
     const pageOne = await (await list(request('/api/direct-conversations'))).json()
     assert.ok(pageOne.nextOffset, 'older chats can be paged instead of being silently hidden')
-    const second = await (await list(request('/api/direct-conversations?offset=' + pageOne.nextOffset))).json()
+    const secondPath = '/api/direct-conversations?offset=' + pageOne.nextOffset + '&orderVersion=' + pageOne.orderVersion
+    assert.match(pageOne.orderVersion, /^[A-Za-z0-9_-]{43}$/)
+    assert.equal((await list(request('/api/direct-conversations?offset=30030'))).status, 400)
+    assert.equal((await list(request('/api/direct-conversations?offset=30'))).status, 400)
+    assert.equal((await list(request('/api/direct-conversations?offset=30&orderVersion=bad'))).status, 400)
+    const second = await (await list(request(secondPath))).json()
     assert.equal(second.conversations.length, 30)
     assert.equal(second.conversations.some((row: { id: string }) => rankedRows.some(one=>one.id===row.id)), false)
-    for (const row of olderUnread) {
+    const originalFirstOverflow = second.conversations[0].id
+    for (const [i, row] of olderUnread.entries()) {
       const newest = await prisma.directMessage.findFirstOrThrow({ where: { conversationId: row.conversationId, type: 'TEXT' }, orderBy: { createdAt: 'desc' } })
       assert.equal((await read(request('/api/direct-conversations/' + row.conversationId + '/read', 'POST', { messageId: newest.id }), {params:Promise.resolve({conversationId:row.conversationId})})).status, 200)
+      if (i === 0) {
+        const stale = await list(request(secondPath))
+        assert.equal(stale.status, 409)
+        assert.equal((await stale.json()).code, 'INBOX_ORDER_CHANGED')
+        const restarted = await (await list(request('/api/direct-conversations'))).json()
+        assert.notEqual(restarted.orderVersion, pageOne.orderVersion)
+        assert.ok(restarted.conversations.some((entry: { id: string }) => entry.id === originalFirstOverflow), 'the original 31st row is recovered on the fresh first page')
+      }
     }
     assert.equal((await getUnreadSummary(viewer)).directMessages, 0)
     const afterRankingRead = await rows()
