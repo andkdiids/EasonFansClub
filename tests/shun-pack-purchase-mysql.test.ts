@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { prisma } from '../lib/prisma'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
-import { getShunPackOffer, purchaseShunPack, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
+import { getShunPackOffer, listShunPackReceipts, purchaseShunPack, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
 
 const enabled = process.env.SHUN_PACK_MYSQL_QA === '1'
 const qa = enabled ? test : test.skip
@@ -66,6 +66,19 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     await prisma.siteSetting.update({ where: { id: setting.id }, data: { value: JSON.stringify({ ...cfg, price: 75 }) } })
     await assert.rejects(purchaseShunPack(userId, randomUUID(), offer.revision), isPurchaseError('OFFER_CHANGED'))
     assert.deepEqual((await purchaseShunPack(userId, key, offer.revision)).awards, duplicates[0].awards)
+    const firstPage = await listShunPackReceipts(userId, undefined, 1)
+    assert.equal(firstPage.receipts.length, 1)
+    assert.ok(firstPage.nextCursor)
+    const secondPage = await listShunPackReceipts(userId, firstPage.nextCursor, 1)
+    assert.equal(secondPage.receipts.length, 1)
+    assert.equal(secondPage.nextCursor, null)
+    assert.notEqual(firstPage.receipts[0].id, secondPage.receipts[0].id)
+    const originalReceipt = [...firstPage.receipts, ...secondPage.receipts].find(row => row.id === duplicates[0].id)
+    assert.equal(originalReceipt?.price, 74)
+    assert.deepEqual(originalReceipt?.awards, duplicates[0].awards)
+    const outsider = await createUser(0)
+    assert.deepEqual(await listShunPackReceipts(outsider, firstPage.nextCursor), { receipts: [], nextCursor: null })
+    await assert.rejects(listShunPackReceipts(userId, 'invalid'), isPurchaseError('INVALID_REQUEST'))
     const rollbackUser = await createUser(100)
     const newOffer = await getShunPackOffer()
     assert.ok(newOffer)

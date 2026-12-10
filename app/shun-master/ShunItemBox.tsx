@@ -7,6 +7,7 @@ import { publicImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
 import { closeDialogSafely, isDialogOpen, openDialogSafely } from '@/lib/utils/dialog'
 import { ShunPackCard, type PackOffer, type PackReceipt } from './ShunPackCard'
+import { ShunPackHistory } from './ShunPackHistory'
 import styles from './shun.module.css'
 
 const icons: Record<string, string> = {
@@ -541,6 +542,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
               </li>)}
             </ol>
           </section>}
+          {tab === 'history' && open && box.items.some(item => item.code === 'GUESS_AFFECTION') && <ShunPackHistory />}
           {tab === 'history' && <section aria-label="道具历史记录">
             <div className={styles.itemFilters}>
               {filters.map((entry) => <button key={entry.key} type="button"

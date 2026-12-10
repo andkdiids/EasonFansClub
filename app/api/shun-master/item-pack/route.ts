@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
-import { getShunPackOffer, purchaseShunPack, ShunPackPurchaseError } from '@/lib/shun-pack-purchase'
+import { getShunPackOffer, listShunPackReceipts, purchaseShunPack, ShunPackPurchaseError } from '@/lib/shun-pack-purchase'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -12,8 +12,15 @@ export async function GET(request: Request) {
   const { user, response } = await requireRequestUser(request)
   if (!user) return response
   try {
+    const query = new URL(request.url).searchParams
+    if (query.get('view') === 'history') {
+      return json(await listShunPackReceipts(user.id, query.get('cursor') ?? undefined))
+    }
     return json({ offer: await getShunPackOffer() })
-  } catch {
+  } catch (error) {
+    if (error instanceof ShunPackPurchaseError && error.code === 'INVALID_REQUEST') {
+      return json({ code: error.code }, 400)
+    }
     return json({ code: 'UNAVAILABLE', message: '道具包暂不可用。' }, 503)
   }
 }

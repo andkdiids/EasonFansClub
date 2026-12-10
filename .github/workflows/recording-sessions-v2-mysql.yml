@@ -455,7 +455,7 @@ jobs:
             mkdir -p "$qa_dir/migrations/$privacy_dir"
             cp "$privacy_migration" "$qa_dir/migrations/$privacy_dir/migration.sql"
           fi
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261210185000_add_shun_item_pack_purchase; do
             path="prisma/migrations/$entry/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"

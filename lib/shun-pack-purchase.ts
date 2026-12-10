@@ -53,6 +53,27 @@ export async function getShunPackOffer() {
   return { name: snapshot.name, price: snapshot.price, total: snapshot.total, revision: configRevision(snapshot) }
 }
 
+export async function listShunPackReceipts(userId: string, cursor?: string, limit = 20) {
+  const size = Math.min(40, Math.max(1, Number.isInteger(limit) ? limit : 20))
+  if (!packFeatureEnabled()) return { receipts: [], nextCursor: null }
+  const boundary = cursor?.match(/^(\d{1,13})_([a-f0-9]{64})$/)
+  if (cursor !== undefined && !boundary) throw new ShunPackPurchaseError('INVALID_REQUEST')
+  const where: Prisma.ShunItemPackPurchaseWhereInput = { userId }
+  if (boundary) {
+    const at = new Date(Number(boundary[1]))
+    where.OR = [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: boundary[2] } }]
+  }
+  const page = await prisma.shunItemPackPurchase.findMany({
+    where,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: size + 1,
+    select: { id: true, price: true, total: true, awards: true, createdAt: true },
+  })
+  const receipts = page.slice(0, size)
+  const last = receipts[receipts.length - 1]
+  return { receipts, nextCursor: page.length > size ? last.createdAt.getTime() + '_' + last.id : null }
+}
+
 export async function purchaseShunPack(userId: string, requestKey: string, expectedRevision: string) {
   if (!REQUEST_PATTERN.test(requestKey) || !REVISION_PATTERN.test(expectedRevision)) {
     throw new ShunPackPurchaseError('INVALID_REQUEST')
