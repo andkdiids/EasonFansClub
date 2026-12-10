@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
+import { revalidatePath, revalidateTag } from 'next/cache'
 import { invalidateCurrentUserCache } from '@/lib/auth'
-import { equipBadge, BadgeServiceError, reorderEquippedBadges, unequipBadge } from '@/lib/badge-service'
+import { equipBadge, BadgeServiceError, getEquippedBadgesForUser, reorderEquippedBadges, unequipBadge } from '@/lib/badge-service'
 import { formatUid } from '@/lib/uid'
+import { HOME_FEATURED_POSTS_CACHE_TAG } from '@/lib/home-data'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -20,6 +21,7 @@ async function revalidateBadgeViews(userId: string, uid: number) {
   revalidatePath('/profile')
   revalidatePath(`/user/${formatUid(uid)}`)
   revalidatePath(`/user/${formatUid(uid)}/badges`)
+  revalidateTag(HOME_FEATURED_POSTS_CACHE_TAG)
 }
 
 export async function POST(request: Request) {
@@ -38,8 +40,11 @@ export async function POST(request: Request) {
 
   try {
     const result = await equipBadge(guard.user.id, badgeId)
-    await revalidateBadgeViews(guard.user.id, guard.user.uid)
-    return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
+    const publicEquippedBadges = await getEquippedBadgesForUser(guard.user.id, null).catch(() => null)
+    try { await revalidateBadgeViews(guard.user.id, guard.user.uid) } catch (error) {
+      console.warn('[badge.equip.revalidate]', error)
+    }
+    return NextResponse.json({ ...result, publicEquippedBadges }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     return errorResponse(error)
   }
@@ -60,8 +65,11 @@ export async function DELETE(request: Request) {
     const badgeId = typeof body?.badgeId === 'string' ? body.badgeId.trim() : null
     if (badgeId !== null && (!badgeId || badgeId.length > 191)) return NextResponse.json({ message: '请选择有效勋章' }, { status: 400 })
     const result = await unequipBadge(guard.user.id, badgeId)
-    await revalidateBadgeViews(guard.user.id, guard.user.uid)
-    return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
+    const publicEquippedBadges = await getEquippedBadgesForUser(guard.user.id, null).catch(() => null)
+    try { await revalidateBadgeViews(guard.user.id, guard.user.uid) } catch (error) {
+      console.warn('[badge.equip.revalidate]', error)
+    }
+    return NextResponse.json({ ...result, publicEquippedBadges }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     return errorResponse(error)
   }
@@ -84,8 +92,11 @@ export async function PUT(request: Request) {
 
   try {
     const result = await reorderEquippedBadges(guard.user.id, body.badgeIds as string[])
-    await revalidateBadgeViews(guard.user.id, guard.user.uid)
-    return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
+    const publicEquippedBadges = await getEquippedBadgesForUser(guard.user.id, null).catch(() => null)
+    try { await revalidateBadgeViews(guard.user.id, guard.user.uid) } catch (error) {
+      console.warn('[badge.equip.revalidate]', error)
+    }
+    return NextResponse.json({ ...result, publicEquippedBadges }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     return errorResponse(error)
   }

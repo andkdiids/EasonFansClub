@@ -42,6 +42,7 @@ on:
           - beta38
           - beta39
           - beta40
+          - beta41
       apk_object_key:
         description: Immutable versioned Android release object key created by the guarded COS staging workflow
         required: true
@@ -94,7 +95,7 @@ jobs:
           RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
         run: |
           set -euo pipefail
-          [[ "${RELEASE_CANDIDATE}" == rc3 || "${RELEASE_CANDIDATE}" == rc4 || "${RELEASE_CANDIDATE}" == rc5 || "${RELEASE_CANDIDATE}" == rc6 || "${RELEASE_CANDIDATE}" == rc7 || "${RELEASE_CANDIDATE}" == rc8 || "${RELEASE_CANDIDATE}" == rc9 || "${RELEASE_CANDIDATE}" == rc10 || "${RELEASE_CANDIDATE}" == rc11 || "${RELEASE_CANDIDATE}" == rc12 || "${RELEASE_CANDIDATE}" == rc13 || "${RELEASE_CANDIDATE}" == rc14 || "${RELEASE_CANDIDATE}" == beta22 || "${RELEASE_CANDIDATE}" == beta23 || "${RELEASE_CANDIDATE}" == beta24 || "${RELEASE_CANDIDATE}" == beta26 || "${RELEASE_CANDIDATE}" == beta27 || "${RELEASE_CANDIDATE}" == beta28 || "${RELEASE_CANDIDATE}" == beta29 || "${RELEASE_CANDIDATE}" == beta30 || "${RELEASE_CANDIDATE}" == beta31 || "${RELEASE_CANDIDATE}" == beta32 || "${RELEASE_CANDIDATE}" == beta33 || "${RELEASE_CANDIDATE}" == beta34 || "${RELEASE_CANDIDATE}" == beta35 || "${RELEASE_CANDIDATE}" == beta36 || "${RELEASE_CANDIDATE}" == beta37 || "${RELEASE_CANDIDATE}" == beta38 || "${RELEASE_CANDIDATE}" == beta39 || "${RELEASE_CANDIDATE}" == beta40 ]] || { echo 'RELEASE_CANDIDATE_INVALID'; exit 1; }
+          [[ "${RELEASE_CANDIDATE}" == rc3 || "${RELEASE_CANDIDATE}" == rc4 || "${RELEASE_CANDIDATE}" == rc5 || "${RELEASE_CANDIDATE}" == rc6 || "${RELEASE_CANDIDATE}" == rc7 || "${RELEASE_CANDIDATE}" == rc8 || "${RELEASE_CANDIDATE}" == rc9 || "${RELEASE_CANDIDATE}" == rc10 || "${RELEASE_CANDIDATE}" == rc11 || "${RELEASE_CANDIDATE}" == rc12 || "${RELEASE_CANDIDATE}" == rc13 || "${RELEASE_CANDIDATE}" == rc14 || "${RELEASE_CANDIDATE}" == beta22 || "${RELEASE_CANDIDATE}" == beta23 || "${RELEASE_CANDIDATE}" == beta24 || "${RELEASE_CANDIDATE}" == beta26 || "${RELEASE_CANDIDATE}" == beta27 || "${RELEASE_CANDIDATE}" == beta28 || "${RELEASE_CANDIDATE}" == beta29 || "${RELEASE_CANDIDATE}" == beta30 || "${RELEASE_CANDIDATE}" == beta31 || "${RELEASE_CANDIDATE}" == beta32 || "${RELEASE_CANDIDATE}" == beta33 || "${RELEASE_CANDIDATE}" == beta34 || "${RELEASE_CANDIDATE}" == beta35 || "${RELEASE_CANDIDATE}" == beta36 || "${RELEASE_CANDIDATE}" == beta37 || "${RELEASE_CANDIDATE}" == beta38 || "${RELEASE_CANDIDATE}" == beta39 || "${RELEASE_CANDIDATE}" == beta40 || "${RELEASE_CANDIDATE}" == beta41 ]] || { echo 'RELEASE_CANDIDATE_INVALID'; exit 1; }
           if [[ "${RELEASE_CANDIDATE}" == beta29 ]]; then
             internal_commit="$(jq -r '.mobileCommit' scripts/android-internal-beta.json)"
             internal_sha="$(jq -r '.sha256' scripts/android-internal-beta.json)"
@@ -184,13 +185,21 @@ jobs:
             [[ "${EXPECTED_SIZE}" == "${internal_size}" ]] || { echo 'BETA39_PIN_SIZE_MISMATCH'; exit 1; }
             key_regex="^android/releases/ECFC-1\.0\.0-beta\.39-internal-code52-${internal_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$"
           elif [[ "${RELEASE_CANDIDATE}" == beta40 ]]; then
-            internal_commit="$(jq -r '.mobileCommit' scripts/android-internal-beta.json)"
-            internal_sha="$(jq -r '.sha256' scripts/android-internal-beta.json)"
-            internal_size="$(jq -r '.size' scripts/android-internal-beta.json)"
+            internal_commit="$(jq -r '.mobileCommit' scripts/android-beta40-release-pin.json)"
+            internal_sha="$(jq -r '.sha256' scripts/android-beta40-release-pin.json)"
+            internal_size="$(jq -r '.size' scripts/android-beta40-release-pin.json)"
             [[ "${internal_commit}" =~ ^[0-9a-f]{40}$ ]] || { echo 'BETA40_PIN_COMMIT_INVALID'; exit 1; }
             [[ "${EXPECTED_SHA256}" == "${internal_sha}" ]] || { echo 'BETA40_PIN_SHA256_MISMATCH'; exit 1; }
             [[ "${EXPECTED_SIZE}" == "${internal_size}" ]] || { echo 'BETA40_PIN_SIZE_MISMATCH'; exit 1; }
             key_regex="^android/releases/ECFC-1\.0\.0-beta\.40-internal-code53-${internal_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$"
+          elif [[ "${RELEASE_CANDIDATE}" == beta41 ]]; then
+            internal_commit="$(jq -r '.mobileCommit' scripts/android-internal-beta.json)"
+            internal_sha="$(jq -r '.sha256' scripts/android-internal-beta.json)"
+            internal_size="$(jq -r '.size' scripts/android-internal-beta.json)"
+            [[ "${internal_commit}" =~ ^[0-9a-f]{40}$ ]] || { echo 'BETA41_PIN_COMMIT_INVALID'; exit 1; }
+            [[ "${EXPECTED_SHA256}" == "${internal_sha}" ]] || { echo 'BETA41_PIN_SHA256_MISMATCH'; exit 1; }
+            [[ "${EXPECTED_SIZE}" == "${internal_size}" ]] || { echo 'BETA41_PIN_SIZE_MISMATCH'; exit 1; }
+            key_regex="^android/releases/ECFC-1\.0\.0-beta\.41-internal-code54-${internal_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$"
           elif [[ "${RELEASE_CANDIDATE}" == beta28 ]]; then
             internal_commit="$(jq -r '.mobileCommit' scripts/android-internal-beta.json)"
             internal_sha="$(jq -r '.sha256' scripts/android-internal-beta.json)"
@@ -278,6 +287,8 @@ jobs:
             [[ "${APK_OBJECT_KEY}" =~ ^android/releases/ECFC-1\.0\.0-beta\.39-internal-code52-${internal_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]] || { echo 'BETA39_OBJECT_KEY_MISMATCH'; exit 1; }
           elif [[ "${RELEASE_CANDIDATE}" == beta40 ]]; then
             [[ "${APK_OBJECT_KEY}" =~ ^android/releases/ECFC-1\.0\.0-beta\.40-internal-code53-${internal_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]] || { echo 'BETA40_OBJECT_KEY_MISMATCH'; exit 1; }
+          elif [[ "${RELEASE_CANDIDATE}" == beta41 ]]; then
+            [[ "${APK_OBJECT_KEY}" =~ ^android/releases/ECFC-1\.0\.0-beta\.41-internal-code54-${internal_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]] || { echo 'BETA41_OBJECT_KEY_MISMATCH'; exit 1; }
           elif [[ "${RELEASE_CANDIDATE}" == beta28 ]]; then
             [[ "${APK_OBJECT_KEY}" =~ ^android/releases/ECFC-1\.0\.0-beta\.28-internal-code41-${internal_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]] || { echo 'BETA28_OBJECT_KEY_MISMATCH'; exit 1; }
           elif [[ "${RELEASE_CANDIDATE}" == beta27 ]]; then
@@ -1514,13 +1525,13 @@ jobs:
           EXPECTED_SIZE: ${{ inputs.apk_size }}
         run: |
           set -euo pipefail
-          internal_sha="$(jq -r '.sha256' scripts/android-internal-beta.json)"
-          internal_size="$(jq -r '.size' scripts/android-internal-beta.json)"
+          internal_sha="$(jq -r '.sha256' scripts/android-beta40-release-pin.json)"
+          internal_size="$(jq -r '.size' scripts/android-beta40-release-pin.json)"
           [[ "${EXPECTED_SHA256}" == "${internal_sha}" ]] || { echo 'BETA40_PIN_SHA256_MISMATCH'; exit 1; }
           [[ "${EXPECTED_SIZE}" == "${internal_size}" ]] || { echo 'BETA40_PIN_SIZE_MISMATCH'; exit 1; }
-          code52_key="$(jq -r '.rollback.objectKey' scripts/android-internal-beta.json)"
-          code52_sha="$(jq -r '.rollback.sha256' scripts/android-internal-beta.json)"
-          code52_size="$(jq -r '.rollback.size' scripts/android-internal-beta.json)"
+          code52_key="$(jq -r '.rollback.objectKey' scripts/android-beta40-release-pin.json)"
+          code52_sha="$(jq -r '.rollback.sha256' scripts/android-beta40-release-pin.json)"
+          code52_size="$(jq -r '.rollback.size' scripts/android-beta40-release-pin.json)"
           [[ "${code52_key}" =~ ^android/releases/ECFC-1\.0\.0-beta\.39-internal-code52-[0-9a-f]{40}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]] || { echo 'CODE52_ROLLBACK_SOURCE_INVALID'; exit 1; }
           sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
           [[ -n "${sdk_root}" && -d "${sdk_root}/build-tools" ]] || { echo 'ANDROID_BUILD_TOOLS_NOT_AVAILABLE'; exit 1; }
@@ -1563,6 +1574,65 @@ jobs:
           cp "${api_json}" "${RUNNER_TEMP}/android-version-api-before.json"
           printf 'CODE52_ROLLBACK_OBJECT_KEY=%s\n' "${code52_key}" >> "${GITHUB_OUTPUT}"
           echo 'CODE52_ROLLBACK_SOURCE_VERIFIED=YES'
+
+
+      - name: Validate BETA41 signer and the immutable code53 rollback source
+        if: inputs.release_candidate == 'beta41' && inputs.verify_only != true
+        id: beta41-baseline
+        env:
+          EXPECTED_SHA256: ${{ inputs.apk_sha256 }}
+          EXPECTED_SIZE: ${{ inputs.apk_size }}
+        run: |
+          set -euo pipefail
+          internal_sha="$(jq -r '.sha256' scripts/android-internal-beta.json)"
+          internal_size="$(jq -r '.size' scripts/android-internal-beta.json)"
+          [[ "${EXPECTED_SHA256}" == "${internal_sha}" ]] || { echo 'BETA41_PIN_SHA256_MISMATCH'; exit 1; }
+          [[ "${EXPECTED_SIZE}" == "${internal_size}" ]] || { echo 'BETA41_PIN_SIZE_MISMATCH'; exit 1; }
+          code53_key="$(jq -r '.rollback.objectKey' scripts/android-internal-beta.json)"
+          code53_sha="$(jq -r '.rollback.sha256' scripts/android-internal-beta.json)"
+          code53_size="$(jq -r '.rollback.size' scripts/android-internal-beta.json)"
+          [[ "${code53_key}" =~ ^android/releases/ECFC-1\.0\.0-beta\.40-internal-code53-[0-9a-f]{40}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]] || { echo 'CODE53_ROLLBACK_SOURCE_INVALID'; exit 1; }
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          [[ -n "${sdk_root}" && -d "${sdk_root}/build-tools" ]] || { echo 'ANDROID_BUILD_TOOLS_NOT_AVAILABLE'; exit 1; }
+          apksigner="$(find "${sdk_root}/build-tools" -maxdepth 2 -type f -name apksigner -print | sort -V | tail -n 1)"
+          aapt="$(find "${sdk_root}/build-tools" -maxdepth 2 -type f -name aapt -print | sort -V | tail -n 1)"
+          [[ -x "${apksigner}" && -x "${aapt}" ]] || { echo 'ANDROID_APK_VALIDATION_TOOLS_NOT_AVAILABLE'; exit 1; }
+          verify_apk() {
+            local apk_path="$1" expected_code="$2" expected_sha="$3" expected_size="$4" label="$5" expected_name="$6"
+            [[ -f "${apk_path}" ]] || { echo "${label}_APK_MISSING"; exit 1; }
+            [[ "$(sha256sum "${apk_path}" | awk '{print toupper($1)}')" == "${expected_sha}" ]] || { echo "${label}_SHA256_MISMATCH"; exit 1; }
+            [[ "$(stat -c '%s' "${apk_path}")" == "${expected_size}" ]] || { echo "${label}_SIZE_MISMATCH"; exit 1; }
+            node scripts/verify-android-apk-signature.mjs "${apksigner}" "${apk_path}" '12954323F60A594D2AB69DCB93112E8EB0A63344B11C03DAB5FCCA51A3FCD52B'
+            badging="$("${aapt}" dump badging "${apk_path}")"
+            [[ "${badging}" == *"package: name='fans.ecfc.app' versionCode='${expected_code}' versionName='${expected_name}'"* ]] || { echo "${label}_PACKAGE_VERSION_MISMATCH"; exit 1; }
+            [[ "${badging}" == *"sdkVersion:'24'"* && "${badging}" == *"targetSdkVersion:'36'"* ]] || { echo "${label}_SDK_METADATA_MISMATCH"; exit 1; }
+            for abi in arm64-v8a armeabi-v7a; do [[ "${badging}" == *"'${abi}'"* ]] || { echo "${label}_ABI_MISSING"; exit 1; }; done
+          }
+          beta41_apk="${RUNNER_TEMP}/ecfc-beta21-beta41.apk"
+          verify_apk "${beta41_apk}" 54 "${EXPECTED_SHA256}" "${EXPECTED_SIZE}" BETA41 1.0.0-beta.41
+          api_json="${RUNNER_TEMP}/ecfc-version-api-before.json"
+          curl --fail --silent --show-error --location --max-time 30 \
+            'https://ecfc.fans/api/app/version?platform=android' --output "${api_json}"
+          if ! jq -e --arg sha "${code53_sha}" --argjson size "${code53_size}" '
+            .platform == "android" and .versionName == "1.0.0-beta.40" and .versionCode == 53
+            and .minimumVersionCode == 19 and .forceUpdate == false
+            and (.apkSha256 | ascii_upcase) == $sha and .size == $size
+            and .downloadUrl == "https://ecfc.fans/api/app/download/android"
+          ' "${api_json}" >/dev/null; then
+            echo 'PRODUCTION_VERSION_API_NOT_EXPECTED_CODE53'
+            exit 1
+          fi
+          code53_source="${RUNNER_TEMP}/ecfc-beta40-code53-rollback-source.apk"
+          source_url="$(jq -r '.downloadUrl' "${api_json}")"
+          expected_rollback_url="https://media.ecfc.fans/media/${code53_key}"
+          actual_source_url="$(curl --fail --silent --show-error --location --max-time 2400 \
+            --write-out '%{url_effective}' --output "${code53_source}" "${source_url}")"
+          [[ "${actual_source_url}" == "${expected_rollback_url}" ]] || { echo 'CODE53_ROLLBACK_SOURCE_URL_MISMATCH'; exit 1; }
+          verify_apk "${code53_source}" 53 "${code53_sha}" "${code53_size}" CODE53_ROLLBACK_SOURCE 1.0.0-beta.40
+          [[ "$(realpath "${code53_source}")" != "$(realpath "${beta41_apk}")" ]] || { echo 'ROLLBACK_SOURCE_ALIASES_CANDIDATE'; exit 1; }
+          cp "${api_json}" "${RUNNER_TEMP}/android-version-api-before.json"
+          printf 'CODE53_ROLLBACK_OBJECT_KEY=%s\n' "${code53_key}" >> "${GITHUB_OUTPUT}"
+          echo 'CODE53_ROLLBACK_SOURCE_VERIFIED=YES'
 
       - name: Validate BETA28 signer and the immutable code40 rollback source
         if: inputs.release_candidate == 'beta28' && inputs.verify_only != true
@@ -1810,6 +1880,7 @@ jobs:
           CODE50_ROLLBACK_OBJECT_KEY: ${{ steps.beta38-baseline.outputs.CODE50_ROLLBACK_OBJECT_KEY }}
           CODE51_ROLLBACK_OBJECT_KEY: ${{ steps.beta39-baseline.outputs.CODE51_ROLLBACK_OBJECT_KEY }}
           CODE52_ROLLBACK_OBJECT_KEY: ${{ steps.beta40-baseline.outputs.CODE52_ROLLBACK_OBJECT_KEY }}
+          CODE53_ROLLBACK_OBJECT_KEY: ${{ steps.beta41-baseline.outputs.CODE53_ROLLBACK_OBJECT_KEY }}
         run: |
           set -euo pipefail
           version_name=1.0.0-beta.21
@@ -1921,9 +1992,16 @@ jobs:
             beta40)
               version_name=1.0.0-beta.40
               version_code=53
-              notes="$(jq -c .releaseNotes scripts/android-internal-beta.json)"
-              code52_key="$(jq -r '.rollback.objectKey' scripts/android-internal-beta.json)"
+              notes="$(jq -c .releaseNotes scripts/android-beta40-release-pin.json)"
+              code52_key="$(jq -r '.rollback.objectKey' scripts/android-beta40-release-pin.json)"
               [[ "${CODE52_ROLLBACK_OBJECT_KEY}" == "${code52_key}" ]] || { echo CODE52_ROLLBACK_SOURCE_NOT_VERIFIED; exit 1; }
+              ;;
+            beta41)
+              version_name=1.0.0-beta.41
+              version_code=54
+              notes="$(jq -c .releaseNotes scripts/android-internal-beta.json)"
+              code53_key="$(jq -r '.rollback.objectKey' scripts/android-internal-beta.json)"
+              [[ "${CODE53_ROLLBACK_OBJECT_KEY}" == "${code53_key}" ]] || { echo CODE53_ROLLBACK_SOURCE_NOT_VERIFIED; exit 1; }
               ;;
             beta28)
               version_name=1.0.0-beta.28
@@ -1999,7 +2077,7 @@ jobs:
           esac
           expected_current_b64=''
           expected_current_b64=''
-          if [[ "${RELEASE_CANDIDATE}" == rc11 || "${RELEASE_CANDIDATE}" == rc12 || "${RELEASE_CANDIDATE}" == rc13 || "${RELEASE_CANDIDATE}" == rc14 || "${RELEASE_CANDIDATE}" == beta22 || "${RELEASE_CANDIDATE}" == beta23 || "${RELEASE_CANDIDATE}" == beta24 || "${RELEASE_CANDIDATE}" == beta26 || "${RELEASE_CANDIDATE}" == beta27 || "${RELEASE_CANDIDATE}" == beta28 || "${RELEASE_CANDIDATE}" == beta29 || "${RELEASE_CANDIDATE}" == beta30 || "${RELEASE_CANDIDATE}" == beta31 || "${RELEASE_CANDIDATE}" == beta32 || "${RELEASE_CANDIDATE}" == beta33 || "${RELEASE_CANDIDATE}" == beta34 || "${RELEASE_CANDIDATE}" == beta35 || "${RELEASE_CANDIDATE}" == beta36 || "${RELEASE_CANDIDATE}" == beta37 || "${RELEASE_CANDIDATE}" == beta38 || "${RELEASE_CANDIDATE}" == beta39 || "${RELEASE_CANDIDATE}" == beta40 ]]; then
+          if [[ "${RELEASE_CANDIDATE}" == rc11 || "${RELEASE_CANDIDATE}" == rc12 || "${RELEASE_CANDIDATE}" == rc13 || "${RELEASE_CANDIDATE}" == rc14 || "${RELEASE_CANDIDATE}" == beta22 || "${RELEASE_CANDIDATE}" == beta23 || "${RELEASE_CANDIDATE}" == beta24 || "${RELEASE_CANDIDATE}" == beta26 || "${RELEASE_CANDIDATE}" == beta27 || "${RELEASE_CANDIDATE}" == beta28 || "${RELEASE_CANDIDATE}" == beta29 || "${RELEASE_CANDIDATE}" == beta30 || "${RELEASE_CANDIDATE}" == beta31 || "${RELEASE_CANDIDATE}" == beta32 || "${RELEASE_CANDIDATE}" == beta33 || "${RELEASE_CANDIDATE}" == beta34 || "${RELEASE_CANDIDATE}" == beta35 || "${RELEASE_CANDIDATE}" == beta36 || "${RELEASE_CANDIDATE}" == beta37 || "${RELEASE_CANDIDATE}" == beta38 || "${RELEASE_CANDIDATE}" == beta39 || "${RELEASE_CANDIDATE}" == beta40 || "${RELEASE_CANDIDATE}" == beta41 ]]; then
             baseline_file="${RUNNER_TEMP}/android-version-api-before.json"
             [[ -s "${baseline_file}" ]] || { echo 'VERSION_API_BASELINE_MISSING'; exit 1; }
             current_file="${RUNNER_TEMP}/android-version-api-final-gate.json"
@@ -2116,12 +2194,17 @@ jobs:
           fi
           beta40_pin_b64=''
           if [[ "${RELEASE_CANDIDATE}" == beta40 ]]; then
-            beta40_pin_b64="$(jq -c . scripts/android-internal-beta.json | base64 -w0)"
+            beta40_pin_b64="$(jq -c . scripts/android-beta40-release-pin.json | base64 -w0)"
             [[ "${beta40_pin_b64}" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo BETA40_PIN_ENCODING_INVALID; exit 1; }
           fi
+          beta41_pin_b64=''
+          if [[ "${RELEASE_CANDIDATE}" == beta41 ]]; then
+            beta41_pin_b64="$(jq -c . scripts/android-internal-beta.json | base64 -w0)"
+            [[ "${beta41_pin_b64}" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo BETA41_PIN_ENCODING_INVALID; exit 1; }
+          fi
           remote_host="${SERVER_USER}@${SERVER_HOST}"
-          printf -v remote_command 'flock -n %q env APP_DIR=%q EXPECTED_PRODUCTION_SHA=%q ANDROID_RELEASE_METADATA_B64=%q ANDROID_EXPECTED_CURRENT_B64=%q ANDROID_RC13_ARTIFACT_PIN_B64=%q ANDROID_RC14_ARTIFACT_PIN_B64=%q ANDROID_BETA22_ARTIFACT_PIN_B64=%q ANDROID_BETA23_ARTIFACT_PIN_B64=%q ANDROID_BETA24_ARTIFACT_PIN_B64=%q ANDROID_BETA26_ARTIFACT_PIN_B64=%q ANDROID_BETA27_ARTIFACT_PIN_B64=%q ANDROID_BETA28_ARTIFACT_PIN_B64=%q ANDROID_BETA29_ARTIFACT_PIN_B64=%q ANDROID_BETA30_ARTIFACT_PIN_B64=%q ANDROID_BETA31_ARTIFACT_PIN_B64=%q ANDROID_BETA32_ARTIFACT_PIN_B64=%q ANDROID_BETA33_ARTIFACT_PIN_B64=%q ANDROID_BETA34_ARTIFACT_PIN_B64=%q ANDROID_BETA35_ARTIFACT_PIN_B64=%q ANDROID_BETA36_ARTIFACT_PIN_B64=%q ANDROID_BETA37_ARTIFACT_PIN_B64=%q ANDROID_BETA38_ARTIFACT_PIN_B64=%q ANDROID_BETA39_ARTIFACT_PIN_B64=%q ANDROID_BETA40_ARTIFACT_PIN_B64=%q node --input-type=module -' \
-            '/home/apps/easonfansclub/.deploy.lock' '/home/apps/easonfansclub' "${EXPECTED_PRODUCTION_SHA}" "${config_b64}" "${expected_current_b64}" "${rc13_pin_b64}" "${rc14_pin_b64}" "${beta22_pin_b64}" "${beta23_pin_b64}" "${beta24_pin_b64}" "${beta26_pin_b64}" "${beta27_pin_b64}" "${beta28_pin_b64}" "${beta29_pin_b64}" "${beta30_pin_b64}" "${beta31_pin_b64}" "${beta32_pin_b64}" "${beta33_pin_b64}" "${beta34_pin_b64}" "${beta35_pin_b64}" "${beta36_pin_b64}" "${beta37_pin_b64}" "${beta38_pin_b64}" "${beta39_pin_b64}" "${beta40_pin_b64}"
+          printf -v remote_command 'flock -n %q env APP_DIR=%q EXPECTED_PRODUCTION_SHA=%q ANDROID_RELEASE_METADATA_B64=%q ANDROID_EXPECTED_CURRENT_B64=%q ANDROID_RC13_ARTIFACT_PIN_B64=%q ANDROID_RC14_ARTIFACT_PIN_B64=%q ANDROID_BETA22_ARTIFACT_PIN_B64=%q ANDROID_BETA23_ARTIFACT_PIN_B64=%q ANDROID_BETA24_ARTIFACT_PIN_B64=%q ANDROID_BETA26_ARTIFACT_PIN_B64=%q ANDROID_BETA27_ARTIFACT_PIN_B64=%q ANDROID_BETA28_ARTIFACT_PIN_B64=%q ANDROID_BETA29_ARTIFACT_PIN_B64=%q ANDROID_BETA30_ARTIFACT_PIN_B64=%q ANDROID_BETA31_ARTIFACT_PIN_B64=%q ANDROID_BETA32_ARTIFACT_PIN_B64=%q ANDROID_BETA33_ARTIFACT_PIN_B64=%q ANDROID_BETA34_ARTIFACT_PIN_B64=%q ANDROID_BETA35_ARTIFACT_PIN_B64=%q ANDROID_BETA36_ARTIFACT_PIN_B64=%q ANDROID_BETA37_ARTIFACT_PIN_B64=%q ANDROID_BETA38_ARTIFACT_PIN_B64=%q ANDROID_BETA39_ARTIFACT_PIN_B64=%q ANDROID_BETA40_ARTIFACT_PIN_B64=%q ANDROID_BETA41_ARTIFACT_PIN_B64=%q node --input-type=module -' \
+            '/home/apps/easonfansclub/.deploy.lock' '/home/apps/easonfansclub' "${EXPECTED_PRODUCTION_SHA}" "${config_b64}" "${expected_current_b64}" "${rc13_pin_b64}" "${rc14_pin_b64}" "${beta22_pin_b64}" "${beta23_pin_b64}" "${beta24_pin_b64}" "${beta26_pin_b64}" "${beta27_pin_b64}" "${beta28_pin_b64}" "${beta29_pin_b64}" "${beta30_pin_b64}" "${beta31_pin_b64}" "${beta32_pin_b64}" "${beta33_pin_b64}" "${beta34_pin_b64}" "${beta35_pin_b64}" "${beta36_pin_b64}" "${beta37_pin_b64}" "${beta38_pin_b64}" "${beta39_pin_b64}" "${beta40_pin_b64}" "${beta41_pin_b64}"
           ssh_options=(
             -T -p "${SERVER_PORT}" -i "${RUNNER_TEMP}/easonfansclub_deploy_key"
             -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey
@@ -2183,6 +2266,7 @@ jobs:
             beta38) expected_version_code=51 ;;
             beta39) expected_version_code=52 ;;
             beta40) expected_version_code=53 ;;
+            beta41) expected_version_code=54 ;;
             *) echo 'RELEASE_CANDIDATE_INVALID'; exit 1 ;;
           esac
           remote_host="${SERVER_USER}@${SERVER_HOST}"
@@ -2206,7 +2290,7 @@ jobs:
           EXPECTED_APK_SIZE="$5"
           [[ "${APP_DIR}" == /home/apps/easonfansclub ]]
           [[ "${EXPECTED_SHA}" =~ ^[0-9a-f]{40}$ ]]
-          [[ "${EXPECTED_VERSION_CODE}" =~ ^(23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53)$ ]]
+          [[ "${EXPECTED_VERSION_CODE}" =~ ^(23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54)$ ]]
           [[ "${EXPECTED_APK_SHA256}" =~ ^[A-F0-9]{64}$ ]]
           [[ "${EXPECTED_APK_SIZE}" =~ ^[0-9]{8,9}$ ]]
           current_link="${APP_DIR}/current"
@@ -2247,7 +2331,7 @@ jobs:
               const version = await fetch('http://127.0.0.1:3000/api/app/version?platform=android', { signal: AbortSignal.timeout(3000) });
               const versionBody = await version.json();
               if (health.ok && healthBody.release === expectedSha && version.ok
-                && versionBody.versionName === (expectedCode === '53' ? '1.0.0-beta.40' : expectedCode === '52' ? '1.0.0-beta.39' : expectedCode === '51' ? '1.0.0-beta.38' : expectedCode === '50' ? '1.0.0-beta.37' : expectedCode === '49' ? '1.0.0-beta.36' : expectedCode === '48' ? '1.0.0-beta.35' : expectedCode === '47' ? '1.0.0-beta.34' : expectedCode === '46' ? '1.0.0-beta.33' : expectedCode === '45' ? '1.0.0-beta.32' : expectedCode === '44' ? '1.0.0-beta.31' : expectedCode === '43' ? '1.0.0-beta.30' : expectedCode === '42' ? '1.0.0-beta.29' : expectedCode === '41' ? '1.0.0-beta.28' : expectedCode === '40' ? '1.0.0-beta.27' : expectedCode === '39' ? '1.0.0-beta.26' : expectedCode === '37' ? '1.0.0-beta.24' : expectedCode === '36' ? '1.0.0-beta.23' : expectedCode === '35' ? '1.0.0-beta.22' : '1.0.0-beta.21')
+                && versionBody.versionName === (expectedCode === '54' ? '1.0.0-beta.41' : expectedCode === '53' ? '1.0.0-beta.40' : expectedCode === '52' ? '1.0.0-beta.39' : expectedCode === '51' ? '1.0.0-beta.38' : expectedCode === '50' ? '1.0.0-beta.37' : expectedCode === '49' ? '1.0.0-beta.36' : expectedCode === '48' ? '1.0.0-beta.35' : expectedCode === '47' ? '1.0.0-beta.34' : expectedCode === '46' ? '1.0.0-beta.33' : expectedCode === '45' ? '1.0.0-beta.32' : expectedCode === '44' ? '1.0.0-beta.31' : expectedCode === '43' ? '1.0.0-beta.30' : expectedCode === '42' ? '1.0.0-beta.29' : expectedCode === '41' ? '1.0.0-beta.28' : expectedCode === '40' ? '1.0.0-beta.27' : expectedCode === '39' ? '1.0.0-beta.26' : expectedCode === '37' ? '1.0.0-beta.24' : expectedCode === '36' ? '1.0.0-beta.23' : expectedCode === '35' ? '1.0.0-beta.22' : '1.0.0-beta.21')
                 && String(versionBody.versionCode) === expectedCode
                 && Number(versionBody.minimumVersionCode) === 19
                 && versionBody.forceUpdate === false
@@ -2912,7 +2996,7 @@ jobs:
           set -euo pipefail
           api_json="${RUNNER_TEMP}/android-version-api-after-release.json"
           curl --fail --silent --show-error --max-time 30 'https://ecfc.fans/api/app/version?platform=android' --output "${api_json}"
-          jq -e --arg sha "${EXPECTED_SHA256}" --argjson size "${EXPECTED_SIZE}" --slurpfile pin scripts/android-internal-beta.json '
+          jq -e --arg sha "${EXPECTED_SHA256}" --argjson size "${EXPECTED_SIZE}" --slurpfile pin scripts/android-beta40-release-pin.json '
             .platform == "android" and .versionName == "1.0.0-beta.40" and .versionCode == 53
             and .minimumVersionCode == 19 and .forceUpdate == false
             and (.apkSha256 | ascii_upcase) == $sha and .size == $size
@@ -2936,6 +3020,43 @@ jobs:
           health="$(curl --fail --silent --show-error --max-time 30 'https://ecfc.fans/api/health/live')"
           [[ "$(jq -r '.release' <<< "${health}")" == "${EXPECTED_PRODUCTION_SHA}" ]] || { echo 'PRODUCTION_HEALTH_MISMATCH'; exit 1; }
           echo 'LIVE_BETA40_DOWNLOAD=VERIFIED'
+
+
+      - name: Verify the live BETA41 Version API and complete download
+        if: inputs.release_candidate == 'beta41'
+        env:
+          APK_OBJECT_KEY: ${{ inputs.apk_object_key }}
+          EXPECTED_SHA256: ${{ inputs.apk_sha256 }}
+          EXPECTED_SIZE: ${{ inputs.apk_size }}
+          EXPECTED_PRODUCTION_SHA: ${{ inputs.expected_production_sha }}
+        run: |
+          set -euo pipefail
+          api_json="${RUNNER_TEMP}/android-version-api-after-release.json"
+          curl --fail --silent --show-error --max-time 30 'https://ecfc.fans/api/app/version?platform=android' --output "${api_json}"
+          jq -e --arg sha "${EXPECTED_SHA256}" --argjson size "${EXPECTED_SIZE}" --slurpfile pin scripts/android-internal-beta.json '
+            .platform == "android" and .versionName == "1.0.0-beta.41" and .versionCode == 54
+            and .minimumVersionCode == 19 and .forceUpdate == false
+            and (.apkSha256 | ascii_upcase) == $sha and .size == $size
+            and .downloadUrl == "https://ecfc.fans/api/app/download/android"
+            and .releaseNotes == $pin[0].releaseNotes and (.publishedAt | type == "string")
+          ' "${api_json}" >/dev/null || { echo 'PRODUCTION_VERSION_API_BETA41_MISMATCH'; exit 1; }
+          live="${RUNNER_TEMP}/ecfc-beta41-live.apk"
+          actual_url="$(curl --fail --silent --show-error --location --max-time 2400 --write-out '%{url_effective}' --output "${live}" 'https://ecfc.fans/api/app/download/android')"
+          [[ "${actual_url}" == "https://media.ecfc.fans/media/${APK_OBJECT_KEY}" ]] || { echo 'LIVE_BETA41_OBJECT_MISMATCH'; exit 1; }
+          [[ "$(stat -c '%s' "${live}")" == "${EXPECTED_SIZE}" ]] || { echo 'LIVE_BETA41_SIZE_MISMATCH'; exit 1; }
+          [[ "$(sha256sum "${live}" | awk '{print toupper($1)}')" == "${EXPECTED_SHA256}" ]] || { echo 'LIVE_BETA41_SHA256_MISMATCH'; exit 1; }
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          apksigner="$(find "${sdk_root}/build-tools" -maxdepth 2 -type f -name apksigner -print | sort -V | tail -n 1)"
+          aapt="$(find "${sdk_root}/build-tools" -maxdepth 2 -type f -name aapt -print | sort -V | tail -n 1)"
+          [[ -x "${apksigner}" && -x "${aapt}" ]] || { echo 'ANDROID_APK_VALIDATION_TOOLS_NOT_AVAILABLE'; exit 1; }
+          node scripts/verify-android-apk-signature.mjs "${apksigner}" "${live}" '12954323F60A594D2AB69DCB93112E8EB0A63344B11C03DAB5FCCA51A3FCD52B'
+          badging="$("${aapt}" dump badging "${live}")"
+          [[ "${badging}" == *"package: name='fans.ecfc.app' versionCode='54' versionName='1.0.0-beta.41'"* ]] || { echo 'LIVE_BETA41_PACKAGE_VERSION_MISMATCH'; exit 1; }
+          [[ "${badging}" == *"sdkVersion:'24'"* && "${badging}" == *"targetSdkVersion:'36'"* ]] || { echo 'LIVE_BETA41_SDK_MISMATCH'; exit 1; }
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do [[ "${badging}" == *"'${abi}'"* ]] || { echo 'LIVE_BETA41_ABI_MISSING'; exit 1; }; done
+          health="$(curl --fail --silent --show-error --max-time 30 'https://ecfc.fans/api/health/live')"
+          [[ "$(jq -r '.release' <<< "${health}")" == "${EXPECTED_PRODUCTION_SHA}" ]] || { echo 'PRODUCTION_HEALTH_MISMATCH'; exit 1; }
+          echo 'LIVE_BETA41_DOWNLOAD=VERIFIED'
 
       - name: Preserve BETA30 post-release snapshot
         if: inputs.release_candidate == 'beta30'
@@ -3027,6 +3148,16 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-beta40-release-after
+          path: ${{ runner.temp }}/android-version-api-after-release.json
+          if-no-files-found: error
+          retention-days: 90
+
+
+      - name: Preserve BETA41 post-release snapshot
+        if: inputs.release_candidate == 'beta41'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-beta41-release-after
           path: ${{ runner.temp }}/android-version-api-after-release.json
           if-no-files-found: error
           retention-days: 90

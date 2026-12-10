@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.40",
+  "versionCode": 53,
+  "mobileCommit": "6bf5b6da745352d5903a6e35a24137466df63b18",
+  "sha256": "C0F6F4FD0ABBD8571364161D5CE8D4123319E5D32962320F0758F5EB2FC3D4D8",
+  "size": 185604860,
+  "sourceFile": "ECFC-1.0.0-beta.40-release-anywhere-door-6bf5b6d-run47907367388.apk",
+  "releaseNotes": [
+    "随意门升级原生信息流，视频首帧展示、点击一次原地播放，默认暂停。",
+    "支持有界视频预加载、单视频播放及离屏和后台暂停。",
+    "优化图片居中与原始比例、多图轮播及日夜主题。",
+    "更新空心/红色矢量爱心、评论和分享图标。",
+    "动态默认展示最多三条评论，支持原地展开、分页、发表、回复及本人评论删除。 保留门诊部、顺大师及其他已上线功能。",
+    "Beta.40 内测版本"
+  ],
+  "rollback": {
+    "versionCode": 52,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.39-internal-code52-4db02333f550c981be136a139cc64aaecbb60627-run47028642273-attempt1.apk",
+    "sha256": "10877ECB11D3D99BF9AB2223B5E0F9F5342B3FDC3BD3854CB5D5BA5322911981",
+    "size": 185580284
+  }
+}
