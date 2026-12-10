@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { runShunItemRewardSweep } from './shun-item-rewards'
 import { runShunItemGrantSweep } from './shun-item-grants'
-import { shunSendDueCaptureNotification, shunSendDueNotification } from '@/lib/shun-master'
+import { shunAdvanceExclusive, shunSendDueCaptureNotification, shunSendDueNotification } from '@/lib/shun-master'
 import { SHUN_CAPTURE_NOTIFY_STATUS, SHUN_NOTIFY_STATUS } from '@/lib/shun-config'
 import { isDbMaintenanceAllowed, isDeploymentDbMaintenanceHeld } from '@/lib/deployment-db-maintenance-hold'
 
@@ -34,6 +34,7 @@ export type ShunNotifySweepResult = {
 }
 
 let sweeping = false
+let exclusiveSweepInFlight = false
 
 export async function runShunNotifySweepOnce(now = new Date()): Promise<ShunNotifySweepResult> {
   if (sweeping) return { scanned: 0, delivered: 0, failed: 0, captureDelivered: 0, captureFailed: 0 }
@@ -95,6 +96,26 @@ export async function runShunNotifySweepOnce(now = new Date()): Promise<ShunNoti
   }
 }
 
+export async function runExclusiveDeadlineSweep(now = new Date()) {
+  if (exclusiveSweepInFlight || process.env.SHUN_ITEM_PACK_ENABLED !== 'true') return
+  exclusiveSweepInFlight = true
+  try {
+    const due = await prisma.shunExclusiveChallenge.findMany({
+      where: { status: 'WAITING', expiresAt: { lte: now } }, select: { id: true },
+      orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }], take: SWEEP_BATCH,
+    })
+    for (const { id } of due) {
+      try {
+        await shunAdvanceExclusive(id, null, () => now)
+      } catch (error) {
+        console.error('[shun-challenge.worker.settlement-failed]', { id, errorName: error instanceof Error ? error.name : 'UNKNOWN' })
+      }
+    }
+  } finally {
+    exclusiveSweepInFlight = false
+  }
+}
+
 export function startShunNotifyWorker(isMaintenanceHeld = isDeploymentDbMaintenanceHeld) {
   let stopped = false
   const tick = () => {
@@ -106,6 +127,9 @@ export function startShunNotifyWorker(isMaintenanceHeld = isDeploymentDbMaintena
     // 全站道具发放分批推进：进程重启后从 PENDING 行继续，不依赖管理员页面。
     void runShunItemGrantSweep().catch((error) => {
       console.error('[shun-item.grant.worker.failed]', { errorName: error instanceof Error ? error.name : 'UNKNOWN' })
+    })
+    void runExclusiveDeadlineSweep().catch((error) => {
+      console.error('[shun-challenge.worker.sweep-failed]', { errorName: error instanceof Error ? error.name : 'UNKNOWN' })
     })
     void runShunNotifySweepOnce().catch((error) => {
       console.error('[shun-notify.worker.failed]', {

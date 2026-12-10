@@ -4,6 +4,9 @@ import test from 'node:test'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import { openShunExclusiveChallenge, advanceShunExclusiveChallenge, getShunExclusiveChallenge } from '../lib/shun-exclusive-challenge'
+import { defaultShunConfig } from '../lib/shun-config'
+import { shunStartExclusive } from '../lib/shun-master'
+import { runExclusiveDeadlineSweep } from '../lib/shun-notify-worker'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
 import { getShunPackOffer, listShunPackReceipts, purchaseShunPack, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
 
@@ -18,7 +21,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
   const settingKey = 'shun-item-pack-v1'
   const oldSetting = await prisma.siteSetting.findUnique({ where: { key: settingKey } })
   assert.equal(oldSetting, null, 'fixture database must not contain existing pack settings')
-  const previous = [process.env.SHUN_ITEMS_ENABLED, process.env.SHUN_ITEM_PACK_ENABLED]
+  const flags = ['SHUN_ITEMS_ENABLED', 'SHUN_ITEM_PACK_ENABLED', 'SHUN_EXCLUSIVE_ENTRY_PAUSED']
+  const previous = flags.map(name => process.env[name])
+  delete process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED
+  let settingsCreated = false
   process.env.SHUN_ITEMS_ENABLED = 'true'
   process.env.SHUN_ITEM_PACK_ENABLED = 'true'
   const users: string[] = []
@@ -134,6 +140,33 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const feeLogs = await prisma.pointLog.findMany({ where: { businessKey: { startsWith: 'shun-challenge:' + challengeId } } })
     assert.deepEqual(feeLogs.map(row => row.points).sort((a, b) => a - b), [-7, 7])
     assert.ok(feeLogs.every(row => row.after - row.before === row.points))
+    assert.equal(await prisma.shunMasterSettings.count(), 0)
+    await prisma.shunMasterSettings.create({ data: { id: 1, config: { ...defaultShunConfig, enabled: true, openHoursEnabled: false } } })
+    settingsCreated = true
+    await prisma.profile.createMany({ data: [challenger, challengeTarget].map(id => ({ userId: id, displayName: 'QA fixture' })) })
+    const guess = { targetId: challengeTarget, kind: 'GUESS_AFFECTION' as const, choice: 'ROCK', requestKey: randomUUID() }
+    const nextDay = new Date('2026-12-11T10:00:00.000Z')
+    await assert.rejects(shunStartExclusive(challenger, guess, () => nextDay), { code: 'FRIEND_UNAVAILABLE' })
+    await prisma.friendFollow.createMany({ data: [
+      { followerId: challenger, followedId: challengeTarget }, { followerId: challengeTarget, followedId: challenger },
+    ] })
+    const startedGuess = await shunStartExclusive(challenger, guess, () => nextDay)
+    assert.equal(await spendable(challenger), 28)
+    assert.equal(await spendable(challengeTarget), 6)
+    await assert.rejects(shunStartExclusive(challenger, { ...guess, requestKey: randomUUID() }, () => nextDay),
+      { code: 'FRIEND_UNAVAILABLE' })
+    await runExclusiveDeadlineSweep(new Date(startedGuess.expiresAt.getTime() - 1))
+    assert.equal((await tx(db => getShunExclusiveChallenge(db, challenger, startedGuess.id))).status, 'WAITING')
+    process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED = 'true'
+    await runExclusiveDeadlineSweep(startedGuess.expiresAt)
+    await runExclusiveDeadlineSweep(startedGuess.expiresAt)
+    const timeout = await tx(db => getShunExclusiveChallenge(db, challenger, startedGuess.id))
+    assert.equal(timeout.status, 'TIMED_OUT')
+    assert.equal(timeout.ownDelta, 14)
+    assert.equal(timeout.peerChoice, null)
+    assert.equal(await spendable(challenger), 46)
+    assert.equal(await spendable(challengeTarget), 6)
+    assert.equal(await prisma.shunMasterRound.count(), 0, 'exclusive outcomes must not generate capture candidates')
   } finally {
     if (users.length) {
       await prisma.shunExclusiveChallenge.deleteMany({ where: { actorId: { in: users } } })
@@ -143,7 +176,8 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     }
     if (version !== undefined) await prisma.shunItemConfigVersion.delete({ where: { version } })
     await prisma.siteSetting.deleteMany({ where: { key: settingKey } })
-    for (const [index, name] of ['SHUN_ITEMS_ENABLED', 'SHUN_ITEM_PACK_ENABLED'].entries()) {
+    if (settingsCreated) await prisma.shunMasterSettings.delete({ where: { id: 1 } })
+    for (const [index, name] of flags.entries()) {
       if (previous[index] === undefined) delete process.env[name]
       else process.env[name] = previous[index]
     }
