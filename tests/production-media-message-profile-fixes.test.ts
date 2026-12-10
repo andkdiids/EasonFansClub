@@ -27,9 +27,9 @@ const headerFrame = read('components/SiteHeaderFrame.tsx')
 const css = read('app/globals.css')
 const nginxWorkflow = read('.github/workflows/configure-production-entry.yml')
 
-test('FriendDock uses the shared modal lock only for the masked drawer', () => {
+test('FriendDock uses the shared modal lock for mobile and coarse touch layouts', () => {
   const boundaries = read('components/layout/OverlayScrollBoundaries.tsx')
-  assert.match(friendDock, /data-scroll-boundary=\{isMobileDrawer \? "modal" : "panel"\}/)
+  assert.match(friendDock, /data-scroll-boundary=\{isMobileDrawer \|\| hasCoarsePrimaryPointer \? "modal" : "panel"\}/)
   assert.doesNotMatch(friendDock, /body\.style\.position = 'fixed'/)
   assert.match(boundaries, /scrollOrigin = \[window.scrollX, window.scrollY\]/)
   assert.match(boundaries, /root.removeAttribute\(mark\)/)
