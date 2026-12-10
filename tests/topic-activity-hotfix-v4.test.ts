@@ -286,8 +286,20 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     '/// Automatic entertainment leaderboard monthly extra reward.',
     'LEADERBOARD_MONTHLY_REWARD',
     // Market ledger actions are appended; every historical enum ordinal above is unchanged.
-    'AVATAR_FRAME_PURCHASE','AVATAR_FRAME_RENEWAL','AVATAR_FRAME_CREATOR_SETTLEMENT'])
+    'AVATAR_FRAME_PURCHASE','AVATAR_FRAME_RENEWAL','AVATAR_FRAME_CREATOR_SETTLEMENT','SHUN_ITEM_PACK_PURCHASE'])
   comparableBlocks.set('PointActionType', pointActions)
+  const packActions = ['GUESS_AFFECTION', 'TRUST', 'SORRY_THANK_YOU']
+  const itemCodes = newBlocks.get('ShunItemCode')!
+  assert.deepEqual(itemCodes.slice(-3), packActions)
+  comparableBlocks.set('ShunItemCode', itemCodes.slice(0, -3))
+  const itemEvents = newBlocks.get('ShunItemEventType')!
+  assert.equal(itemEvents.at(-1), 'PACK_AWARD')
+  comparableBlocks.set('ShunItemEventType', itemEvents.slice(0, -1))
+  const packRelation = 'ShunItemPackPurchase ShunItemPackPurchase[]'
+  const packUserFields = comparableBlocks.get('User')!
+  assert.equal(packUserFields.filter((field) => field === packRelation).length, 1)
+  comparableBlocks.set('User', packUserFields.filter((field) => field !== packRelation))
+  assert.ok(comparableBlocks.delete('ShunItemPackPurchase'))
   // Leaderboard automatic reward additive models (config / run gate / cap / audit).
   for (const name of ['LeaderboardRewardSettings', 'LeaderboardSettlementRun', 'LeaderboardWeeklyCapUsage',
     'LeaderboardRewardGrant', 'LeaderboardBadgeGrant']) {
