@@ -51,7 +51,7 @@ test('统一图片查看器支持原图、滚轮、Pointer 缩放、长图拖动
   assert.match(viewer, /role="dialog"[\s\S]*?aria-modal="true"/)
   assert.doesNotMatch(viewer, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
   const shared = read('components/layout/OverlayScrollBoundaries.tsx')
-  assert.match(shared, /\[role="dialog"\]\[aria-modal="true"\]/)
+  assert.match(shared, /:is\(\[role="dialog"\],\s*\[role="alertdialog"\]\)\[aria-modal="true"\]/)
   assert.match(shared, /scrollOrigin = \[window\.scrollX, window\.scrollY\]/)
   assert.match(shared, /if \(sameLocation && \(window\.scrollX !== scrollOrigin\[0\] \|\| window\.scrollY !== scrollOrigin\[1\]\)\)/)
   assert.match(shared, /window\.scrollTo\(\{ left: scrollOrigin\[0\], top: scrollOrigin\[1\], behavior: 'instant' \}\)/)
