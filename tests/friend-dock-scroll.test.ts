@@ -9,7 +9,7 @@ test('移动 FriendDock 锁定并恢复背景滚动，桌面非模态面板不�
   assert.match(dock, /data-scroll-boundary=\{isMobileDrawer \? "modal" : "panel"\}/)
   assert.doesNotMatch(dock, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
   const shared = readFileSync('components/layout/OverlayScrollBoundaries.tsx', 'utf8')
-  assert.match(shared, /\[role="dialog"\]\[aria-modal="true"\]/)
+  assert.match(shared, /:is\(\[role="dialog"\],\s*\[role="alertdialog"\]\)\[aria-modal="true"\]/)
   assert.match(shared, /scrollOrigin = \[window\.scrollX, window\.scrollY\]/)
   assert.match(shared, /if \(sameLocation && \(window\.scrollX !== scrollOrigin\[0\] \|\| window\.scrollY !== scrollOrigin\[1\]\)\)/)
   assert.match(shared, /window\.scrollTo\(\{ left: scrollOrigin\[0\], top: scrollOrigin\[1\], behavior: 'instant' \}\)/)

@@ -75,6 +75,9 @@ export async function deletePost({ postId, actor, canManagePosts, reason }: Dele
       data: { isDeleted: true, deletedAt: new Date(), profilePinnedAt: null },
       select: { id: true, isDeleted: true, deletedAt: true },
     })
+    await tx.friendActivity.deleteMany({
+      where: { type: 'POST', actorId: lockedExisting.authorId, targetUrl: `/posts/${postId}` },
+    })
     const postCount = await tx.post.count({
       where: { boardId: lockedExisting.boardId, status: 'PUBLISHED', publicationStatus: 'PUBLISHED', publishedAt: { not: null }, isDeleted: false, moderationStatus: 'APPROVED' },
     })

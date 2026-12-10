@@ -92,7 +92,7 @@ export default async function RankingsPage() {
               <h2 className="text-2xl font-black text-brand-950">{group.title}</h2>
               <div className="mt-4 space-y-3">
                 {group.rows.map((row, index) => (
-                  <p key={`${row.name}-${index}`} className="rounded-xl bg-sky-50 p-3 text-sm font-bold text-slate-700">#{index + 1} {row.uid ? <UserDisplayName name={row.name} uid={row.uid} badges={row.badges} badge={row.badge} compact /> : row.name} · {row.suffix}</p>
+                  <p key={`${row.name}-${index}`} className="rounded-xl bg-sky-50 p-3 text-sm font-bold text-slate-700">#{index + 1} {row.uid ? <UserDisplayName name={row.name} uid={row.uid} badges={row.badges} badge={row.badge} compact maxDisplay={4} /> : row.name} · {row.suffix}</p>
                 ))}
               </div>
             </div>

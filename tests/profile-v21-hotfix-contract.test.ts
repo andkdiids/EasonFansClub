@@ -66,8 +66,13 @@ test('删除后回到来源并清理个人主页与广场快照', () => {
   assert.match(actions, /removePostFromProfileWorksCaches\(postId\)/)
   assert.match(actions, /notifyForumDiscoveryPostDeleted\(postId\)/)
   const profile = read('components/profile/ProfileExperience.tsx')
-  assert.match(profile, /consumeDeletedPostId\(\)/)
-  assert.match(profile, /filter\(\(item\) => item\.id !== deletedPostId\)/)
+  assert.match(profile, /const previouslyDeleted = consumeDeletedPostId\(\)\s+if \(previouslyDeleted\) deletedPosts\.current\.add\(previouslyDeleted\)/)
+  assert.match(profile, /const deletedPosts = useRef\(new Set<string>\(\)\)/)
+  assert.match(profile, /confirmed\.forEach\(\(id\) => \{\s*deletedPosts\.current\.add\(id\)/)
+  assert.match(profile, /filter\(\(item\) => !deletedPosts\.current\.has\(item\.id\)\)/)
+  assert.match(profile, /items: previous\.items\.filter\(\(post\) => !confirmed\.has\(post\.id\)\)/)
+  assert.match(profile, /removePostFromProfileWorksCaches\(id\)/)
+  assert.match(profile, /notifyForumDiscoveryPostDeleted\(id\)/)
 })
 
 test('桌面媒体限宽 800、限高 75dvh，移动端贴边规则保留', () => {

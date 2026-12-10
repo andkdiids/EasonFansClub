@@ -1,0 +1,52 @@
+name: Badge equipment isolated MySQL
+on:
+  pull_request:
+    paths:
+      - 'app/api/users/me/badge/equip/**'
+      - 'lib/badge-service.ts'
+      - 'lib/badge-validity.ts'
+      - 'tests/badge-equip-batch-mysql.test.ts'
+      - '.github/workflows/badge-equipment-mysql.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  badge-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: badge-equipment-ci-only
+          MYSQL_DATABASE: ecfc_badge_equipment_qa
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pbadge-equipment-ci-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install lockfile dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test real Prisma transactions on a disposable MySQL database
+        env:
+          DATABASE_URL: mysql://root:badge-equipment-ci-only@127.0.0.1:3306/ecfc_badge_equipment_qa
+          BADGE_EQUIP_TEST_DATABASE_URL: mysql://root:badge-equipment-ci-only@127.0.0.1:3306/ecfc_badge_equipment_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/badge-equip-batch-mysql.test.ts

@@ -62,6 +62,16 @@ test('Christmas reconstruction: real Shun art and live action share the original
          const endpoint=url.pathname.split('/').at(-1)
          if(endpoint==='status'){statuses.set(key,(statuses.get(key)??0)+1);return route.fulfill({json:status})}
          if(endpoint==='items')return route.fulfill({json:items})
+         if(endpoint==='record-pages'){
+           const incoming=url.searchParams.get('side')==='in'
+           const investigated=url.searchParams.get('investigation')==='investigated'
+           const day=new Date().toISOString().slice(0,10)
+           const record={id:'contrast-record-'+(incoming?'in':'out'),amount:incoming?4:7,recovered:0,
+             result:investigated?'FAILED':null,createdAt:new Date().toISOString(),
+             goldenUntil:new Date(Date.now()+600_000).toISOString(),hasLetter:false,canCapture:incoming&&!investigated,
+             person:incoming?null:{uid:1207,nickname:'记录测试好友',avatarUrl:null}}
+           return route.fulfill({json:{records:[record],focused:null,today:day,day,previousDate:'2026-12-07',page:1,maxPage:2}})
+         }
          if(endpoint==='attempt'){
            attempts.push(JSON.stringify(route.request().postDataJSON()))
            await new Promise(resolve=>setTimeout(resolve,1350))
@@ -138,6 +148,43 @@ test('Christmas reconstruction: real Shun art and live action share the original
          if(width<768)await page.locator('[data-mobile-main-nav]').screenshot({path:join(output,'bottom-'+width+'.png')})
        }
      }
+     const recordContrast=async (id:string,selectors:string[])=>{
+       const card=page.locator('#shun-record-'+id)
+       await card.waitFor()
+       const {background,colors}=await card.evaluate((el,paths)=>({
+         background:getComputedStyle(el.closest('#shun-records')!).backgroundColor,
+         colors:paths.map(selector=>{
+           const target=el.querySelector(selector)
+           if(!target||!target.textContent?.trim())throw new Error('Missing record text '+selector)
+           return {selector,color:getComputedStyle(target).color}
+         })
+       }),selectors)
+       const brightness=(rgb:string)=>{
+         const channels=rgb.match(/[\d.]+/g)?.slice(0,3).map(value=>{
+           const v=Number(value)/255
+           return v<=.04045?v/12.92:((v+.055)/1.055)**2.4
+         })
+         if(!channels||channels.length!==3)throw new Error('Unrecognized color '+rgb)
+         return channels[0]*.2126+channels[1]*.7152+channels[2]*.0722
+       }
+       for(const {selector,color} of colors){
+         const foreground=brightness(color)
+         const ratio=Math.min(...[background,'rgb(43, 75, 48)'].map(bg=>{
+           const underlay=brightness(bg)
+           return (Math.max(underlay,foreground)+.05)/(Math.min(underlay,foreground)+.05)
+         }))
+         assert.ok(ratio>=4.5,JSON.stringify({id,width,theme,selector,color,ratio}))
+       }
+       if(output&&(width===390||width===1280))await card.screenshot({path:join(output,id+'-'+width+'-'+theme+'.png')})
+     }
+     await recordContrast('contrast-record-out',['a span','time','strong'])
+     await page.getByRole('button',{name:'谁顺了我',exact:true}).click()
+     await recordContrast('contrast-record-in',['span span','time','strong','button'])
+     await page.getByRole('button',{name:'已调查',exact:true}).click()
+     await page.getByText('抓捕失败 · 未追回',{exact:true}).waitFor()
+     await recordContrast('contrast-record-in',['p','time','strong'])
+     await page.getByRole('button',{name:'我顺了谁',exact:true}).click()
+     await page.locator('#shun-record-contrast-record-out').waitFor()
      if(detailed){
        const beforeRequests=statuses.get(key)
        const beforeCalls=attempts.length
@@ -174,6 +221,8 @@ test('Christmas reconstruction: real Shun art and live action share the original
        assert.equal(await page.evaluate(()=>location.search),'')
        await page.goto('http://holiday-shun.test/shun-master?classic')
        await page.locator('#shun-master-v5').waitFor()
+       await page.locator('#shun-record-contrast-record-out').waitFor()
+       assert.equal(await page.locator('#shun-record-contrast-record-out').evaluate(el=>getComputedStyle(el).color),'rgb(23, 23, 23)')
        assert.equal(await hat.count(),0)
        assert.equal(await scenery.count(),0)
        assert.equal(await themed.count(),0)

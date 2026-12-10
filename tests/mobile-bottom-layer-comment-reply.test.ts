@@ -188,7 +188,7 @@ test('E院中心支持再次点击和 Esc 关闭并锁定后恢复背景滚动',
   assert.match(mobileNavigation, /className="mobile-center-sheet"[^>]*role="dialog" aria-modal="true"/)
   assert.doesNotMatch(mobileNavigation, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
   const shared = read('components/layout/OverlayScrollBoundaries.tsx')
-  assert.match(shared, /\[role="dialog"\]\[aria-modal="true"\]/)
+  assert.match(shared, /:is\(\[role="dialog"\],\s*\[role="alertdialog"\]\)\[aria-modal="true"\]/)
   assert.match(shared, /scrollOrigin = \[window\.scrollX, window\.scrollY\]/)
   assert.match(shared, /if \(sameLocation && \(window\.scrollX !== scrollOrigin\[0\] \|\| window\.scrollY !== scrollOrigin\[1\]\)\)/)
   assert.match(shared, /window\.scrollTo\(\{ left: scrollOrigin\[0\], top: scrollOrigin\[1\], behavior: 'instant' \}\)/)

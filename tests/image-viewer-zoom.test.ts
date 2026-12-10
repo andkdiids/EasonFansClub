@@ -67,7 +67,7 @@ test('viewer locks the page while open and releases the lock on close', () => {
   assert.match(viewer, /role="dialog"[\s\S]*?aria-modal="true"/)
   assert.doesNotMatch(viewer, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
   const shared = readFileSync('components/layout/OverlayScrollBoundaries.tsx', 'utf8')
-  assert.match(shared, /\[role="dialog"\]\[aria-modal="true"\]/)
+  assert.match(shared, /:is\(\[role="dialog"\],\s*\[role="alertdialog"\]\)\[aria-modal="true"\]/)
   assert.match(shared, /scrollOrigin = \[window\.scrollX, window\.scrollY\]/)
   assert.match(shared, /if \(sameLocation && \(window\.scrollX !== scrollOrigin\[0\] \|\| window\.scrollY !== scrollOrigin\[1\]\)\)/)
   assert.match(shared, /window\.scrollTo\(\{ left: scrollOrigin\[0\], top: scrollOrigin\[1\], behavior: 'instant' \}\)/)
