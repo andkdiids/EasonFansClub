@@ -7772,6 +7772,22 @@ enum ShunExclusiveChallengeStatus {
   CANCELLED
 }
 
+/// A defended attempt counts for the initiator but never creates a capturable round.
+model ShunDefenseReceipt {
+  id          String   @id @default(cuid())
+  actorId     String
+  targetId    String
+  requestId   String   @db.VarChar(36)
+  day         String   @db.Char(10)
+  reflected   Int
+  attackCodes Json
+  createdAt   DateTime @default(now())
+
+  @@unique([actorId, requestId])
+  @@index([actorId, day, targetId])
+  @@index([targetId, createdAt, id])
+}
+
 model ShunItemPackPurchase {
   id             String   @id @default(cuid())
   userId         String

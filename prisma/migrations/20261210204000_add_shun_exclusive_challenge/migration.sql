@@ -36,3 +36,18 @@ ALTER TABLE `ShunExclusiveChallenge` ADD CONSTRAINT `ShunExclusiveChallenge_acto
 
 -- AddForeignKey
 ALTER TABLE `ShunExclusiveChallenge` ADD CONSTRAINT `ShunExclusiveChallenge_targetId_fkey` FOREIGN KEY (`targetId`) REFERENCES `User`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+CREATE TABLE `ShunDefenseReceipt` (
+    `id` VARCHAR(191) NOT NULL,
+    `actorId` VARCHAR(191) NOT NULL,
+    `targetId` VARCHAR(191) NOT NULL,
+    `requestId` VARCHAR(36) NOT NULL,
+    `day` CHAR(10) NOT NULL,
+    `reflected` INTEGER NOT NULL,
+    `attackCodes` JSON NOT NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX `ShunDefenseReceipt_actorId_requestId_key`(`actorId`, `requestId`),
+    INDEX `ShunDefenseReceipt_actorId_day_targetId_idx`(`actorId`, `day`, `targetId`),
+    INDEX `ShunDefenseReceipt_targetId_createdAt_id_idx`(`targetId`, `createdAt`, `id`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

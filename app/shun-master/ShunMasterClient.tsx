@@ -737,6 +737,13 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         savePending('attempt')
         recordShunDiag('transaction-confirmed', { requestId: idempotencyId, transactionConfirmed: true })
 
+        if (raw && typeof raw === 'object' && 'outcome' in raw && raw.outcome === 'DEFENDED'
+          && 'reflected' in raw && typeof raw.reflected === 'number') {
+          setNotice('对不起，谢谢！本次未顺取成功，反被顺走 ' + raw.reflected + ' 挂号费。')
+          void loadStatus()
+          void loadItems()
+          return
+        }
         const round = normalizeShunResult(raw)
         if (round) {
           // 先持久化权威结果，再触发任何 React 渲染；展示阶段崩溃后刷新仍可恢复。

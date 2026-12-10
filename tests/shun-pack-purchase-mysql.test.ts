@@ -5,7 +5,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
 import { openShunExclusiveChallenge, advanceShunExclusiveChallenge, getShunExclusiveChallenge } from '../lib/shun-exclusive-challenge'
 import { defaultShunConfig } from '../lib/shun-config'
-import { shunStartExclusive } from '../lib/shun-master'
+import { shunAttempt, shunStartExclusive } from '../lib/shun-master'
 import { runExclusiveDeadlineSweep } from '../lib/shun-notify-worker'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
 import { getShunPackOffer, listShunPackReceipts, purchaseShunPack, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
@@ -174,8 +174,28 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await spendable(challenger), 46)
     assert.equal(await spendable(challengeTarget), 6)
     assert.equal(await prisma.shunMasterRound.count(), 0, 'exclusive outcomes must not generate capture candidates')
+    await prisma.shunItemInventory.upsert({
+      where: { userId_code: { userId: challengeTarget, code: 'SORRY_THANK_YOU' } },
+      create: { userId: challengeTarget, code: 'SORRY_THANK_YOU', available: 2 },
+      update: { available: 2 },
+    })
+    await prisma.user.update({ where: { id: challenger }, data: { points: 1 } })
+    const defenseAt = new Date('2026-12-12T10:00:00.000Z')
+    const attemptKey = randomUUID()
+    const defended = await Promise.all([1, 2, 3].map(() => shunAttempt(challenger, attemptKey, () => defenseAt, { items: [] })))
+    assert.ok(defended.every(row => 'outcome' in row && row.outcome === 'DEFENDED' && row.reflected === 1))
+    assert.equal(await prisma.shunDefenseReceipt.count({ where: { actorId: challenger, requestId: attemptKey } }), 1)
+    const defenseStock = await prisma.shunItemInventory.findUniqueOrThrow({
+      where: { userId_code: { userId: challengeTarget, code: 'SORRY_THANK_YOU' } },
+    })
+    assert.equal(defenseStock.available, 1)
+    assert.equal(await spendable(challenger), 0)
+    assert.equal(await spendable(challengeTarget), 7)
+    assert.equal(await prisma.shunMasterRound.count(), 0)
+    assert.equal(await prisma.notification.count({ where: { recipientId: challengeTarget, link: '/shun-master?items=1' } }), 1)
   } finally {
     if (users.length) {
+      await prisma.shunDefenseReceipt.deleteMany({ where: { actorId: { in: users } } })
       await prisma.shunExclusiveChallenge.deleteMany({ where: { actorId: { in: users } } })
       await prisma.shunItemEntry.deleteMany({ where: { userId: { in: users } } })
       await prisma.shunItemInventory.deleteMany({ where: { userId: { in: users } } })
