@@ -1,0 +1,135 @@
+import type { Prisma, ShunExclusiveChallenge } from '@prisma/client'
+import { applyChallengeChoice, challengeChoicesForViewer, challengeHold, escrowRelease,
+  isShunChallengeChoice, resolveChallenge, shunChallengeDeadline, type ChallengeKind, type ChallengeState } from './shun-challenge-state'
+import { lockShunItemUsers, postShunItemMovement } from './shun-item-inventory'
+import { shunDay } from './shun-master-rules'
+
+type Tx = Prisma.TransactionClient
+const maxBalance = 2_147_483_647
+const requestKeyPattern = /^[a-zA-Z0-9_-]{16,64}$/
+
+export class ShunExclusiveError extends Error {
+  constructor(readonly code: 'INVALID' | 'BALANCE' | 'CONFLICT' | 'NOT_FOUND') { super(code) }
+}
+
+function challengeState(row: ShunExclusiveChallenge): ChallengeState {
+  const { kind, round, expiresAt, actorChoice, targetChoice } = row
+  if ((actorChoice !== null && !isShunChallengeChoice(kind, actorChoice))
+    || (targetChoice !== null && !isShunChallengeChoice(kind, targetChoice))) throw new Error('INVALID_STORED_SHUN_CHOICE')
+  return { kind, round, expiresAt, actorChoice, targetChoice }
+}
+
+function asViewer(row: ShunExclusiveChallenge, viewerId: string) {
+  const seat = viewerId === row.actorId ? 'actor' : viewerId === row.targetId ? 'target' : null
+  if (!seat) throw new ShunExclusiveError('NOT_FOUND')
+  const ownDelta = seat === 'actor' ? row.actorDelta : row.targetDelta
+  const state = challengeState(row)
+  return { id: row.id, kind: row.kind, status: row.status, round: row.round, expiresAt: row.expiresAt, seat,
+    ownDelta, ...challengeChoicesForViewer(state, seat, row.status !== 'WAITING') }
+}
+
+export async function getShunExclusiveChallenge(tx: Tx, viewerId: string, id: string) {
+  const row = await tx.shunExclusiveChallenge.findFirst({ where: { id, OR: [{ actorId: viewerId }, { targetId: viewerId }] } })
+  if (!row) throw new ShunExclusiveError('NOT_FOUND')
+  return asViewer(row, viewerId)
+}
+
+type OpenChallenge = { actorId: string; targetId: string; kind: ChallengeKind; choice: unknown; requestKey: string }
+
+/**
+ * Internal only: the caller holds the Shun settings lock, and admit() checks
+ * membership, balance-independent eligibility and shared quotas under the
+ * participant locks. No client or route can call this without that policy.
+ */
+export async function openShunExclusiveChallenge(tx: Tx, input: OpenChallenge, now: Date,
+  admit: (day: string) => Promise<{ usedExtra: boolean; configVersion: number }>) {
+  const { actorId, targetId, kind, choice, requestKey } = input
+  if (actorId === targetId || !requestKeyPattern.test(requestKey) || !isShunChallengeChoice(kind, choice)) {
+    throw new ShunExclusiveError('INVALID')
+  }
+  await lockShunItemUsers(tx, [actorId, targetId])
+  const prior = await tx.shunExclusiveChallenge.findUnique({ where: { actorId_requestKey: { actorId, requestKey } } })
+  if (prior) {
+    if (prior.targetId !== targetId || prior.initialChoice !== choice || prior.kind !== kind) throw new ShunExclusiveError('CONFLICT')
+    return asViewer(prior, actorId)
+  }
+  const day = shunDay(now)
+  const { usedExtra, configVersion } = await admit(day)
+  const hold = challengeHold(kind)
+  const row = await tx.shunExclusiveChallenge.create({ data: {
+    actorId, targetId, kind, requestKey, day, initialChoice: choice, actorChoice: choice, usedExtra,
+    actorHold: hold.actor, targetHold: hold.target, expiresAt: shunChallengeDeadline(now), createdAt: now,
+  } })
+  const reserved = await postShunItemMovement(tx, {
+    userId: actorId, code: kind, type: 'RESERVED', requestKey: 'challenge:' + row.id, day, configVersion,
+  }, { exclusiveEscrow: true })
+  if (reserved.duplicate) throw new ShunExclusiveError('CONFLICT')
+  for (const [id, amount] of [[actorId, hold.actor], [targetId, hold.target]] as const) {
+    const changed = await tx.user.updateMany({ where: { id, points: { gte: amount } }, data: { points: { decrement: amount } } })
+    if (changed.count !== 1) throw new ShunExclusiveError('BALANCE')
+  }
+  return asViewer(row, actorId)
+}
+
+type MutableAction = { viewerId: string; choice: unknown; round: number } | null
+
+/** Caller uses the same outer settings lock as open and existing Shun writes. */
+export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Date, action: MutableAction,
+  refundExtra: (actorId: string, originalDay: string) => Promise<void>) {
+  const first = await tx.shunExclusiveChallenge.findFirst({ where: {
+    id, ...(action ? { OR: [{ actorId: action.viewerId }, { targetId: action.viewerId }] } : {}),
+  } })
+  if (!first) throw new ShunExclusiveError('NOT_FOUND')
+  await lockShunItemUsers(tx, [first.actorId, first.targetId])
+  const row = await tx.shunExclusiveChallenge.findUniqueOrThrow({ where: { id } })
+  const viewerId = action?.viewerId ?? row.actorId
+  if (row.status !== 'WAITING') return asViewer(row, viewerId)
+  let state = challengeState(row)
+  if (now < row.expiresAt) {
+    if (!action) return asViewer(row, viewerId)
+    const choice = applyChallengeChoice(state, row.actorId === viewerId ? 'actor' : 'target', action.choice, action.round, now)
+    if (choice.replayed) return asViewer(row, viewerId)
+    state = choice.state
+  }
+  const resolution = resolveChallenge(state, now)
+  const choices = { actorChoice: state.actorChoice, targetChoice: state.targetChoice }
+  if (resolution.status === 'WAITING' || resolution.status === 'RESELECT') {
+    const updated = await tx.shunExclusiveChallenge.update({ where: { id }, data: resolution.status === 'RESELECT'
+      ? { round: resolution.round, actorChoice: null, targetChoice: null } : choices })
+    return asViewer(updated, viewerId)
+  }
+
+  const hold = challengeHold(row.kind)
+  if (row.actorHold !== hold.actor || row.targetHold !== hold.target) throw new Error('SHUN_EXCLUSIVE_ESCROW_MISMATCH')
+  const credits = escrowRelease(row.kind, resolution.fees)
+  const reserve = await tx.shunItemEntry.findUniqueOrThrow({ where: { userId_type_requestKey: {
+    userId: row.actorId, type: 'RESERVED', requestKey: 'challenge:' + id,
+  } } })
+  const refunded = resolution.status === 'CANCELLED'
+  const movement = await postShunItemMovement(tx, {
+    userId: row.actorId, code: row.kind, type: refunded ? 'RELEASED' : 'USED', requestKey: 'challenge:' + id,
+    day: row.day, configVersion: reserve.configVersion,
+  }, { exclusiveEscrow: true, consumePending: !refunded })
+  if (movement.duplicate) throw new ShunExclusiveError('CONFLICT')
+  if (refunded && row.usedExtra && shunDay(now) === row.day) await refundExtra(row.actorId, row.day)
+
+  const logs: Prisma.PointLogCreateManyInput[] = []
+  for (const [userId, held, credit, delta, seat] of [
+    [row.actorId, hold.actor, credits.actor, resolution.fees.actorDelta, 'actor'],
+    [row.targetId, hold.target, credits.target, resolution.fees.targetDelta, 'target'],
+  ] as const) {
+    const current = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true } })
+    if (current.points > maxBalance - Math.max(credit, held)) throw new ShunExclusiveError('BALANCE')
+    if (credit) await tx.user.update({ where: { id: userId }, data: { points: { increment: credit } } })
+    if (delta) logs.push({
+      userId, action: 'SHUN_STEAL', points: delta, before: current.points + held, after: current.points + credit,
+      reason: row.kind === 'TRUST' ? '顺大师 · 信任' : '顺大师 · 猜情寻',
+      businessKey: 'shun-challenge:' + id + ':' + seat, dateKey: row.day, createdAt: now,
+    })
+  }
+  if (logs.length) await tx.pointLog.createMany({ data: logs })
+  const updated = await tx.shunExclusiveChallenge.update({ where: { id }, data: {
+    ...choices, ...resolution.fees, status: resolution.status, settledAt: now, attemptRefunded: refunded,
+  } })
+  return asViewer(updated, viewerId)
+}

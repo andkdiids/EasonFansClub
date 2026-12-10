@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
+import { openShunExclusiveChallenge, advanceShunExclusiveChallenge, getShunExclusiveChallenge } from '../lib/shun-exclusive-challenge'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
 import { getShunPackOffer, listShunPackReceipts, purchaseShunPack, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
 
@@ -106,8 +108,35 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await prisma.shunItemEntry.count({ where: { userId: rollbackUser } }), 0)
     assert.equal(await prisma.shunItemPackPurchase.count({ where: { userId: rollbackUser } }), 0)
     assert.equal(await prisma.shunItemInventory.count({ where: { userId: rollbackUser } }), 1)
+    const challenger = await createUser(100)
+    const challengeTarget = await createUser(20)
+    await purchaseShunPack(challenger, randomUUID(), (await getShunPackOffer())!.revision)
+    const started = new Date('2026-12-10T10:00:00.000Z')
+    const tx = <T>(run: (db: Prisma.TransactionClient) => Promise<T>) =>
+      prisma.$transaction(run, { isolationLevel: 'ReadCommitted' })
+    const action = { actorId: challenger, targetId: challengeTarget, kind: 'TRUST' as const, choice: 'KEEP', requestKey: randomUUID() }
+    const admission = async () => ({ configVersion: version!, usedExtra: false })
+    const start = await Promise.all([1, 2, 3].map(() => tx(db => openShunExclusiveChallenge(db, action, started, admission))))
+    assert.equal(new Set(start.map(row => row.id)).size, 1)
+    assert.equal('peerChoice' in start[0], false)
+    const challengeId = start[0].id
+    await assert.rejects(tx(db => getShunExclusiveChallenge(db, outsider, challengeId)), { code: 'NOT_FOUND' })
+    const spendable = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).points
+    assert.equal(await spendable(challenger), 18)
+    assert.equal(await spendable(challengeTarget), 13)
+    const submitted = await Promise.all([1, 2, 3].map(() => tx(db => advanceShunExclusiveChallenge(
+      db, challengeId, new Date(started.getTime() + 1), { viewerId: challengeTarget, choice: 'SPLIT', round: 1 },
+      async () => { throw new Error('Unexpected extra refund') },
+    ))))
+    assert.ok(submitted.every(row => row.status === 'SETTLED' && row.ownDelta === -7 && row.peerChoice === 'KEEP'))
+    assert.equal(await spendable(challenger), 32)
+    assert.equal(await spendable(challengeTarget), 13)
+    const feeLogs = await prisma.pointLog.findMany({ where: { businessKey: { startsWith: 'shun-challenge:' + challengeId } } })
+    assert.deepEqual(feeLogs.map(row => row.points).sort((a, b) => a - b), [-7, 7])
+    assert.ok(feeLogs.every(row => row.after - row.before === row.points))
   } finally {
     if (users.length) {
+      await prisma.shunExclusiveChallenge.deleteMany({ where: { actorId: { in: users } } })
       await prisma.shunItemEntry.deleteMany({ where: { userId: { in: users } } })
       await prisma.shunItemInventory.deleteMany({ where: { userId: { in: users } } })
       await prisma.user.deleteMany({ where: { id: { in: users } } })
