@@ -3,7 +3,7 @@
 import { useEffect } from 'react'
 
 // Native top-layer dialogs, accessible dialogs and legacy surfaces that opt in.
-const boundarySelector = 'dialog[open], [role="dialog"][aria-modal="true"], [data-scroll-boundary]'
+const boundarySelector = 'dialog[open], :is([role="dialog"], [role="alertdialog"])[aria-modal="true"], [data-scroll-boundary]'
 const scrollableOverflow = /^(auto|scroll|overlay)$/
 const backgroundRoots = '.app-main-area,.app-page-content,.app-sidebar-scroll,[data-page-scroll-root]'
 const capture = { capture: true, passive: false } as const
@@ -17,7 +17,7 @@ function isNativeModal(node: Element) {
 function modeOf(node: Element) {
   if (!node.isConnected || !node.getClientRects().length) return null
   if (node.getAttribute('data-scroll-boundary') === 'panel') return 'panel'
-  if (node.getAttribute('data-scroll-boundary') === 'modal' || (isNativeModal(node) || node.matches('[role="dialog"][aria-modal="true"]'))) return 'modal'
+  if (node.getAttribute('data-scroll-boundary') === 'modal' || (isNativeModal(node) || node.matches(':is([role="dialog"], [role="alertdialog"])[aria-modal="true"]'))) return 'modal'
   return null
 }
 
@@ -180,7 +180,7 @@ export function OverlayScrollBoundaries() {
       }
       if (changed) sync()
     })
-    observer.observe(document.body,{ subtree:true, childList:true, attributes:true, attributeFilter:['aria-modal','open','data-scroll-boundary'] })
+    observer.observe(document.body,{ subtree:true, childList:true, attributes:true, attributeFilter:['aria-modal','open','role','data-scroll-boundary'] })
     window.addEventListener('resize',sync,{passive:true})
     sync()
     return () => {

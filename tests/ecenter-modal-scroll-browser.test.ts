@@ -38,7 +38,7 @@ function App(){
       <button style={{...topButton,top:'45px'}} onClick={()=>setFloating(true)}>Floating fixture</button>
     </main></div>
     <MobileNavigation unreadCount={0} canAccessAdmin={false} ecenterFeatures={compact?many.slice(0,2):many}/></div>
-    {parent&&createPortal(<section role="dialog" aria-modal="true" aria-label="Parent fixture modal" style={{position:'fixed',inset:'18% 12%',overflowY:'auto',background:'white',zIndex:1000}}>
+    {parent&&createPortal(<section role="alertdialog" aria-modal="true" aria-label="Parent fixture modal" style={{position:'fixed',inset:'18% 12%',overflowY:'auto',background:'white',zIndex:1000}}>
       <button onClick={()=>setChild(true)}>Nested fixture</button><button onClick={()=>setParent(false)}>Close parent</button>
       <textarea aria-label="Fixture entry" defaultValue="test"/>
       <div style={{height:1400}}>Parent scrolling area</div>
@@ -161,7 +161,7 @@ test('E center production surfaces retain background scroll through boundaries, 
       await page.evaluate(()=>scrollTo(0,720))
       await page.getByRole('button',{name:'Parent fixture',exact:true}).click()
       await page.waitForFunction(()=>document.documentElement.hasAttribute('data-app-scroll-lock'))
-      const parent=page.getByRole('dialog',{name:'Parent fixture modal'})
+      const parent=page.getByRole('alertdialog',{name:'Parent fixture modal'})
       await page.getByRole('button',{name:'Nested fixture'}).click()
       const child=page.getByRole('dialog',{name:'Child fixture modal'})
       await child.waitFor()
@@ -192,7 +192,7 @@ test('E center production surfaces retain background scroll through boundaries, 
       await inner.waitForFunction(()=>document.querySelector('#columns')?.hasAttribute('data-app-scroll-lock-root'))
       await wheelOn(inner,'[aria-label="Parent fixture modal"]',520)
       assert.equal(await inner.locator('#columns').evaluate(el=>el.scrollTop),550)
-      await inner.getByRole('dialog',{name:'Parent fixture modal'}).evaluate(el=>el.scrollTop=0)
+      await inner.getByRole('alertdialog',{name:'Parent fixture modal'}).evaluate(el=>el.scrollTop=0)
       await inner.getByRole('button',{name:'Close parent'}).click()
       await inner.waitForFunction(()=>!document.querySelector('#columns')?.hasAttribute('data-app-scroll-lock-root'))
       assert.equal(await inner.locator('#columns').evaluate(el=>el.scrollTop),550)
