@@ -152,10 +152,7 @@ export function ComposerModal({ id, title, children, onClose, className = '', na
   }, [])
   useEffect(() => {
     if (!fallback) return
-    const body = document.body
-    const previous = body.style.overflow
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    body.style.overflow = 'hidden'
     legacy.current?.focus()
     function keys(event: KeyboardEvent) {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current?.() }
@@ -168,7 +165,7 @@ export function ComposerModal({ id, title, children, onClose, className = '', na
       }
     }
     document.addEventListener('keydown', keys)
-    return () => { body.style.overflow = previous; document.removeEventListener('keydown', keys); active?.focus({ preventScroll: true }) }
+    return () => { document.removeEventListener('keydown', keys); active?.focus({ preventScroll: true }) }
   }, [fallback])
   if (typeof document === 'undefined') return null
   const content = <><h2 id={label} className="composer-modal-title text-base font-bold">{title}</h2>{children}</>

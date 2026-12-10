@@ -10763,3 +10763,19 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 .profile-v2-post-actions { display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:3px 0; }
 .profile-v2-post-actions :is(a,button) { display:inline-grid; place-items:center; min-height:34px; min-width:34px; padding:3px 6px; border:1px solid var(--border); border-radius:4px; background:var(--surface); color:var(--foreground); font-size:12px; }
 .profile-v2-post-actions button { color:var(--danger); }
+
+/* Shared modal scroll policy: preserve the live document position and support independent app scrollers. */
+:root[data-app-scroll-lock] { overflow:hidden; overscroll-behavior:none; }
+:root[data-app-scroll-lock] body { overflow-y:hidden; overscroll-behavior:none; }
+:root[data-app-scroll-lock="gutter"] { scrollbar-gutter:stable; }
+@supports not (scrollbar-gutter:stable) {
+  :root[data-app-scroll-lock="gutter"] body { padding-inline-end:var(--overlay-scroll-gutter, 0px); }
+}
+[data-app-scroll-lock-root] { overflow:hidden !important; overscroll-behavior:none; }
+@media (max-width:767px) {
+  .mobile-center-sheet:not([data-center-editing]) { display:flex; flex-direction:column; overflow:hidden; }
+  .mobile-center-sheet:not([data-center-editing])>header { flex:none; }
+  .mobile-center-sheet:not([data-center-editing])>nav { min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; }
+  .mobile-center-backdrop { touch-action:none; }
+}
+@media (min-width:768px) { .mobile-center-sheet,.mobile-center-backdrop { display:none; } }

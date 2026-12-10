@@ -298,18 +298,11 @@ export function ImageViewer({
 
   useEffect(() => {
     if (!open) return
-    const documentElement = document.documentElement
-    const previousDocumentOverflow = documentElement.style.overflow
-    const previousBodyOverflow = document.body.style.overflow
-    documentElement.style.overflow = 'hidden'
-    document.body.style.overflow = 'hidden'
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close()
     }
     document.addEventListener('keydown', closeOnEscape)
     return () => {
-      documentElement.style.overflow = previousDocumentOverflow
-      document.body.style.overflow = previousBodyOverflow
       document.removeEventListener('keydown', closeOnEscape)
     }
   }, [open])
