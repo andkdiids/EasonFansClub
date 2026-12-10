@@ -3,7 +3,23 @@ export const MAX_PROFILE_POST_GROUPS = 20
 export const MAX_PROFILE_POST_GROUP_NAME_LENGTH = 20
 export const MAX_PROFILE_POST_GROUP_BATCH = 100
 
+export type ProfilePostGroupVisibility = 'PUBLIC' | 'PRIVATE'
+
+export const MAX_PROFILE_POST_GROUP_DESCRIPTION_LENGTH = 240
+
+export function normalizeProfilePostGroupDescription(value: unknown) {
+  if (value === null) return null
+  if (typeof value !== 'string' || value.trim().length > MAX_PROFILE_POST_GROUP_DESCRIPTION_LENGTH) return undefined
+  return value.trim() || null
+}
+
+export function isProfilePostGroupVisibility(value: unknown): value is ProfilePostGroupVisibility {
+  return value === 'PUBLIC' || value === 'PRIVATE'
+}
+
 export type ProfilePostGroupView = {
+  description?: string | null
+  visibility?: ProfilePostGroupVisibility
   id: string
   name: string
   sortOrder: number

@@ -390,7 +390,7 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
                 <SafeAvatar src={post.author.avatarUrl} name={post.author.displayName} uid={post.author.uid} variant="avatar-sm" frameOutset={3} className="fish-mode-preview-avatar-image h-full w-full" textClassName="fish-mode-preview-avatar-fallback" />
               </span>
               <span>
-                <UserDisplayName name={post.author.displayName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact />
+                <UserDisplayName name={post.author.displayName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact maxDisplay={4} />
                 <small>UID {formatUid(post.author.uid)}</small>
               </span>
             </Link>

@@ -4212,10 +4212,17 @@ model PostDraft {
   @@index([updatedAt])
 }
 
+enum ProfilePostGroupVisibility {
+  PUBLIC
+  PRIVATE
+}
+
 model UserPostGroup {
   id           String   @id @default(cuid())
   userId       String
   name         String   @db.VarChar(20)
+  description  String?  @db.VarChar(240)
+  visibility   ProfilePostGroupVisibility @default(PUBLIC)
   coverPostId  String?
   sortOrder    Int      @default(0)
   createdAt    DateTime @default(now())

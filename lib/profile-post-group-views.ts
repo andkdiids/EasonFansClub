@@ -23,15 +23,16 @@ export async function loadProfilePostGroupViews({
   postWhere?: ReturnType<typeof buildProfilePostWhere>
 }): Promise<ProfilePostGroupView[]> {
   const groups = await prisma.userPostGroup.findMany({
-    where: { userId: ownerId },
+    where: { userId: ownerId, ...(isSelf ? {} : { visibility: 'PUBLIC' }) },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, name: true, sortOrder: true, coverPostId: true },
+    select: { id: true, name: true, sortOrder: true, coverPostId: true, description: true, visibility: true },
   })
   if (!groups.length) return []
 
   const groupIds = groups.map((group) => group.id)
   const visibleWhere = postWhere ?? buildProfilePostWhere(ownerId, canViewPendingPosts)
-  const baseWhere = { ...visibleWhere, userPostGroupId: { in: groupIds } }
+  const publicRelation = isSelf ? {} : { UserPostGroup: { is: { visibility: 'PUBLIC' as const } } }
+  const baseWhere = { ...visibleWhere, ...publicRelation, userPostGroupId: { in: groupIds } }
 
   const counts = await prisma.post.groupBy({
     by: ['userPostGroupId'],
@@ -74,7 +75,7 @@ export async function loadProfilePostGroupViews({
   const explicitCoverIds = groups.map((group) => group.coverPostId).filter((id): id is string => Boolean(id))
   const explicitCovers = explicitCoverIds.length
     ? await prisma.post.findMany({
-      where: { id: { in: explicitCoverIds }, ...visibleWhere },
+      where: { id: { in: explicitCoverIds }, ...visibleWhere, ...publicRelation },
       select: {
         id: true,
         userPostGroupId: true,
@@ -107,6 +108,6 @@ export async function loadProfilePostGroupViews({
     const coverUrl = explicitCover?.groupId === group.id && explicitCover.coverUrl
       ? explicitCover.coverUrl
       : firstCoverByGroup.get(group.id) || null
-    return [{ id: group.id, name: group.name, sortOrder: group.sortOrder, coverUrl, postCount }]
+    return [{ id: group.id, name: group.name, sortOrder: group.sortOrder, coverUrl, postCount, description: group.description, visibility: group.visibility }]
   })
 }

@@ -508,6 +508,14 @@ async function addProgressToUnownedBadges(userId: string, badges: readonly DbCol
   }
 }
 
+
+function badgeEquipmentSummaryFromCollection(records: DbUserBadge[], equipped: number, now: Date) {
+  const obtained = new Set(records.map((record) => record.Badge.id)).size
+  const eligible = new Set(records.filter((record) => isUserBadgeActive(record, now) &&
+    record.Badge.isEnabled && record.Badge.isActive && record.Badge.isWearable).map((record) => record.Badge.id)).size
+  return { obtained, equipped, unequipped: Math.max(0, obtained - equipped), eligibleUnequipped: Math.max(0, eligible - equipped) }
+}
+
 export async function getBadgeCollection(userId: string, viewerId?: string | null): Promise<BadgeCollectionView | null> {
   const target = await prisma.user.findFirst({
     where: { id: userId, status: 'ACTIVE', isDeleted: false, Profile: { isNot: null } },
@@ -612,6 +620,7 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
     isSelf: true,
     equippedBadges: equippedBadges,
     equippedBadgeId,
+    equipmentSummary: badgeEquipmentSummaryFromCollection(records, equippedBadges.length, now),
     obtainedCount: records.length,
     visibleTotal: allBadges.filter((badge) => badge.isEnabled && badge.isActive && badge.visibility !== 'SECRET').length,
     publicObtainedCount,
@@ -1871,6 +1880,128 @@ export async function reorderEquippedBadges(userId: string, badgeIds: readonly s
 
   return equipmentMutationResult(await getEquippedBadgesForUser(userId, userId))
 }
+
+
+
+type BatchBadgeAction = 'equip-all' | 'unequip-all'
+type BatchBadgeState = Awaited<ReturnType<typeof readBatchBadgeState>>
+
+async function readBatchBadgeState(tx: Pick<Prisma.TransactionClient, 'userBadge' | 'userEquippedBadge'>, userId: string, now: Date) {
+  const records = await tx.userBadge.findMany({
+    where: { userId, ...currentUserBadgeWhere(now) },
+    orderBy: [{ awardedAt: 'desc' }, { id: 'desc' }],
+    select: {
+      badgeId: true, userId: true, status: true, obtainedAt: true, expiresAt: true, isHidden: true,
+      Badge: { select: { isEnabled: true, isActive: true, isWearable: true } },
+    },
+  })
+  const rows = await tx.userEquippedBadge.findMany({
+    where: { userId },
+    orderBy: [{ position: 'asc' }, { equippedAt: 'asc' }, { id: 'asc' }],
+    select: USER_EQUIPPED_BADGE_SELECT,
+  })
+  const activeRecords = new Map<string, (typeof records)[number]>()
+  for (const record of records) {
+    if (!isUserBadgeActive(record, now)) continue
+    if (!activeRecords.has(record.badgeId)) activeRecords.set(record.badgeId, record)
+  }
+  return { records, rows, activeRecords }
+}
+
+function summarizeBatchBadgeState(userId: string, state: BatchBadgeState) {
+  const obtained = new Set(state.records.map((record) => record.badgeId)).size
+  const valid = (badge: { isEnabled: boolean; isActive: boolean; isWearable: boolean }) => badge.isEnabled && badge.isActive && badge.isWearable
+  const eligible = [...state.activeRecords.values()].filter((record) => valid(record.Badge)).length
+  const equippedBadges: EquippedBadgeView[] = []
+  const publicEquippedBadges: EquippedBadgeView[] = []
+  for (const row of state.rows) {
+    const ownership = state.activeRecords.get(row.badgeId)
+    if (!ownership || !valid(ownership.Badge) || !valid(row.Badge)) continue
+    const ownView = resolveBadgeVisibility({ viewerId: userId, ownerId: userId, badge: row.Badge, userBadge: ownership, context: 'SOCIAL' })
+    const publicView = resolveBadgeVisibility({ viewerId: null, ownerId: userId, badge: row.Badge, userBadge: ownership, context: 'SOCIAL' })
+    if (ownView.canSeeMetadata && ownView.canSeeOwnership) equippedBadges.push(equippedBadgeView(row, ownership))
+    if (publicView.canSeeMetadata && publicView.canSeeOwnership) publicEquippedBadges.push(equippedBadgeView(row, ownership))
+  }
+  const equipped = equippedBadges.length
+  return { ...equipmentMutationResult(equippedBadges), publicEquippedBadges, summary: {
+    obtained, equipped, unequipped: obtained - equipped, eligibleUnequipped: eligible - equipped,
+  } }
+}
+
+export async function getBatchBadgeEquipmentSummary(userId: string) {
+  return prisma.$transaction(async (tx) => summarizeBatchBadgeState(userId, await readBatchBadgeState(tx, userId, new Date())).summary)
+}
+
+export async function applyBatchBadgeEquipment(userId: string, action: BatchBadgeAction, expectedCount: number) {
+  return withBadgeBatchConflictRetry(() => prisma.$transaction(async (tx) => {
+    await lockUserForMutation(tx, userId)
+    const initial = await readBatchBadgeState(tx, userId, new Date())
+    const activeIds = [...initial.activeRecords.keys()].sort()
+    // Lock badge definitions with one deterministic statement. The result is
+    // a current read, not the transaction's potentially older RR snapshot.
+    const locked = activeIds.length ? await tx.$queryRaw<Array<{
+      id: string; isEnabled: boolean | number; isActive: boolean | number; isWearable: boolean | number;
+    }>>(Prisma.sql`SELECT id, isEnabled, isActive, isWearable FROM Badge WHERE id IN (${Prisma.join(activeIds)}) ORDER BY id LOCK IN SHARE MODE`) : []
+    const lockMap = new Map(locked.map((row) => [row.id, {
+      isEnabled: Boolean(row.isEnabled), isActive: Boolean(row.isActive), isWearable: Boolean(row.isWearable),
+    }]))
+    const ineligible = { isEnabled: false, isActive: false, isWearable: false }
+    const now = new Date()
+    const alive = (entry: BatchBadgeState['records'][number]) => !entry.expiresAt || entry.expiresAt > now
+    // Recheck the clock after lock acquisition and never modify historical ownership here.
+    const records = initial.records.filter(alive)
+    const activeRecords: BatchBadgeState['activeRecords'] = new Map()
+    for (const record of records) {
+      if (record.status === 'ACTIVE' && !activeRecords.has(record.badgeId)) {
+        activeRecords.set(record.badgeId, { ...record, Badge: lockMap.get(record.badgeId) ?? ineligible })
+      }
+    }
+    const rowsWithLiveFlags = (rows: BatchBadgeState['rows']) => rows.map((row) => ({
+      ...row, Badge: { ...row.Badge, ...(lockMap.get(row.badgeId) ?? ineligible) },
+    }))
+    const current = summarizeBatchBadgeState(userId, { records, rows: rowsWithLiveFlags(initial.rows), activeRecords })
+    const expected = action === 'equip-all' ? current.summary.eligibleUnequipped : current.summary.equipped
+    // Allow a replay after completion to resolve as a successful no-op, but
+    // never silently apply a larger or different confirmation count.
+    if (expected > 0 && expected !== expectedCount) return { ...current, applied: 0, countChanged: true }
+
+    let applied = 0
+    if (action === 'equip-all' && expected > 0) {
+      const already = new Set(initial.rows.map((row) => row.badgeId))
+      const add = [...activeRecords.values()].filter((entry) => entry.Badge.isEnabled && entry.Badge.isActive && entry.Badge.isWearable && !already.has(entry.badgeId))
+        .sort((a,b) => a.obtainedAt.getTime() - b.obtainedAt.getTime() || a.badgeId.localeCompare(b.badgeId, 'en'))
+      const start = (initial.rows.at(-1)?.position ?? -1) + 1
+      const inserted = await tx.userEquippedBadge.createMany({
+        data: add.map((record, offset) => ({ userId, badgeId: record.badgeId, position: start + offset, equippedAt: now })),
+      })
+      applied = inserted.count
+      if (applied) await completeTask(tx, { userId, taskCode: 'FIRST_BADGE_EQUIP', periodKey: 'ALL', sourceEventId: add[0].badgeId })
+    } else if (action === 'unequip-all') {
+      if (initial.rows.length) await tx.userEquippedBadge.deleteMany({ where: { userId } })
+      await tx.user.updateMany({ where: { id: userId, equippedBadgeId: { not: null } }, data: { equippedBadgeId: null } })
+      // Count visible current equipment, not stale rows opportunistically purged.
+      applied = current.summary.equipped
+    }
+    if (!applied) return { ...current, applied, countChanged: false }
+    const rows = action === 'unequip-all' ? [] : await tx.userEquippedBadge.findMany({
+      where: { userId },
+      orderBy: [{ position: 'asc' }, { equippedAt: 'asc' }, { id: 'asc' }],
+      select: USER_EQUIPPED_BADGE_SELECT,
+    })
+    return { ...summarizeBatchBadgeState(userId, { records, rows: rowsWithLiveFlags(rows), activeRecords }), applied, countChanged: false }
+  }, { maxWait: 5000, timeout: 12000 }))
+}
+
+async function withBadgeBatchConflictRetry<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await operation() } catch (error) {
+      const transient = error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.code === 'P2034' || (error.code === 'P2010' && ['1213', '1205'].includes(String(error.meta?.code))))
+      if (!transient || attempt === 2) throw error
+    }
+  }
+}
+
 
 export async function disableBadge(badgeId: string, enabled: boolean, actorId?: string | null) {
   return prisma.$transaction(async (tx) => {

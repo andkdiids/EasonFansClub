@@ -190,10 +190,12 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
   useEffect(() => setLiveBadges(Array.isArray(badges) ? badges : badge ? [badge] : []), [badge, badges])
   useEffect(() => {
     const updateBadge = (event: Event) => {
-      const detail = (event as CustomEvent<{ uid?: number; equippedBadge?: UserDisplayNameBadge | null; equippedBadges?: UserDisplayNameBadge[] | null }>).detail
-      if (detail?.uid !== undefined && uid !== undefined && detail.uid !== uid) return
-      if (!detail) return
-      if (Array.isArray(detail.equippedBadges)) setLiveBadges(detail.equippedBadges)
+      const detail = (event as CustomEvent<{ uid?: number; equippedBadge?: UserDisplayNameBadge | null; equippedBadges?: UserDisplayNameBadge[] | null; publicEquippedBadges?: UserDisplayNameBadge[] | null }>).detail
+
+      if (!detail || uid === undefined || detail.uid !== uid) return
+      if (Array.isArray(detail.publicEquippedBadges)) setLiveBadges(detail.publicEquippedBadges)
+      else if (detail.publicEquippedBadges === null) return
+      else if (Array.isArray(detail.equippedBadges)) setLiveBadges(detail.equippedBadges)
       else if ('equippedBadge' in detail) setLiveBadges(detail.equippedBadge ? [detail.equippedBadge] : [])
     }
     window.addEventListener('eason-badge-updated', updateBadge)

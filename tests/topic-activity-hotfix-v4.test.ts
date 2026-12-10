@@ -616,6 +616,18 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const stickerFields = comparableBlocks.get('StickerPack')!
   assert.equal(stickerFields.filter((field) => lifecycleFields.has(field)).length, 2)
   comparableBlocks.set('StickerPack', stickerFields.filter((field) => !lifecycleFields.has(field)))
+  // Private collections: permit only its two additive metadata fields and exact enum.
+  assert.deepEqual(newBlocks.get('ProfilePostGroupVisibility'), ['PUBLIC', 'PRIVATE'])
+  assert.ok(comparableBlocks.delete('ProfilePostGroupVisibility'))
+  const collectionFields = comparableBlocks.get('UserPostGroup')!
+  const collectionAdditions = ['description String? @db.VarChar(240)', 'visibility ProfilePostGroupVisibility @default(PUBLIC)']
+  for (const field of collectionAdditions) assert.equal(collectionFields.filter((candidate) => candidate === field).length, 1)
+  comparableBlocks.set('UserPostGroup', collectionFields.filter((field) => !collectionAdditions.includes(field)))
+  assert.equal(read('prisma/migrations/20261209080000_add_profile_post_group_metadata/migration.sql').trim(), [
+    'ALTER TABLE `UserPostGroup`',
+    '  ADD COLUMN `description` VARCHAR(240) NULL,',
+    "  ADD COLUMN `visibility` ENUM('PUBLIC', 'PRIVATE') NOT NULL DEFAULT 'PUBLIC';",
+  ].join('\n'))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
