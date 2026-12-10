@@ -95,7 +95,11 @@ export async function GET(request: Request, context: RouteContext) {
     }
     // 默认列表只显示未归集帖子；归入合集的帖子必须进入对应合集查看。
     if (requestedGroupId && requestedGroupId !== PROFILE_POST_GROUP_UNGROUPED) {
-      Object.assign(postWhere, { userPostGroupId: requestedGroupId })
+      Object.assign(postWhere, {
+        userPostGroupId: requestedGroupId,
+        // Check the live relation again in the data query, not just the earlier group list.
+        ...(visibility.isSelf ? {} : { UserPostGroup: { is: { visibility: 'PUBLIC' as const } } }),
+      })
     } else {
       Object.assign(postWhere, { userPostGroupId: null })
     }

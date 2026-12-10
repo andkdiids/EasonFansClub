@@ -10,7 +10,8 @@ import { lockShunItemUsers, postShunItemMovement, reconcileShunItemInventory } f
 import { sendShunItemGift, setShunEnabled, shunStatus, shunRecords, shunTransaction, updateShunConfig, applyShunExtraAttempt, shunAttempt, shunCapture, shunSendNotification, shunItemBox, setShunItemPending, retryShunCapture, settleShunRevenge, shunTargetFriends } from '../lib/shun-master'
 import { defaultShunConfig, shunDay } from '../lib/shun-master-rules'
 import { runShunItemRewardSweep } from '../lib/shun-item-rewards'
-import { getTodayTasks } from '../lib/growth-tasks/registry'
+import { getTodayTasksForDate } from '../lib/growth-tasks/registry'
+import { getForumDailyRewardPolicy } from '../lib/forum-daily-reward-policy'
 import { getShanghaiWeekKey } from '../lib/community-rewards'
 import { SHUN_ATTACK_CODES } from '../lib/shun-combo'
 
@@ -41,6 +42,33 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
   }
   const rejectNotificationFor = (recipientId: string, operation: () => Promise<unknown>) =>
     withNotificationFailure(recipientId, () => assert.rejects(operation, { code: 'P2011' }))
+  async function seedCompletedDay(userId: string, completedAt: Date, key: string, openingBalance: number, hasCheckIn = false) {
+    const dateKey = shunDay(completedAt)
+    const policy = getForumDailyRewardPolicy(dateKey)
+    await prisma.growthTaskCompletion.createMany({ data: getTodayTasksForDate(dateKey)
+      .filter(({ code }) => !hasCheckIn || code !== 'DAILY_CHECKIN')
+      .flatMap((task) => Array.from({ length: task.dailyCap ?? task.completionThreshold ?? 1 }, (_, index) => ({
+        userId, taskCode: task.code, periodKey: dateKey, completedAt, createdAt: completedAt,
+        sourceEventId: task.code === 'POST_LIKE_ACTIVE'
+          ? `post:${key}-post-${index}:date:${dateKey}`
+          : `${key}:${task.code}:${index}`,
+      }))) })
+    await prisma.pointLog.createMany({ data: Array.from({ length: policy.commentCap }, (_, index) => ({
+      userId, action: 'COMMENT_POST' as const, points: policy.commentReward,
+      before: openingBalance + index * policy.commentReward,
+      after: openingBalance + (index + 1) * policy.commentReward,
+      dateKey, createdAt: completedAt, businessKey: `shun-qa-comment:${userId}:${key}:${index}`,
+    })) })
+    const commentBalance = openingBalance + policy.commentCap * policy.commentReward
+    // Pre-cutover completion rows count on their own. The upgraded rule counts only credited likes.
+    if (policy.upgraded) await prisma.pointLog.createMany({ data: Array.from({ length: policy.likeCap }, (_, index) => ({
+      userId, action: 'GROWTH_REWARD' as const, growthTaskCode: 'POST_LIKE_ACTIVE',
+      sourceEventId: `post:${key}-post-${index}:date:${dateKey}`, points: policy.likeReward,
+      before: commentBalance + index * policy.likeReward, after: commentBalance + (index + 1) * policy.likeReward,
+      dateKey, createdAt: completedAt, businessKey: `shun-qa-like:${userId}:${key}:${index}`,
+    })) })
+    return commentBalance + (policy.upgraded ? policy.likeCap * policy.likeReward : 0)
+  }
   const previousUsers = await prisma.user.findMany({ where: { points: { gt: 0 } }, select: { id: true } })
   const previous = process.env.SHUN_ITEMS_ENABLED
   process.env.SHUN_ITEMS_ENABLED = 'true'
@@ -262,16 +290,8 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemEntry.count({ where: { userId: unrelated.id, type: 'COMMUNITY_DROP' } }), 1)
     assert.equal(await prisma.shunItemEntry.count({ where: { userId: unrelated.id, type: 'DAILY_MAIN' } }), 0)
     const completedAt = new Date()
-    await prisma.growthTaskCompletion.createMany({ data: getTodayTasks().filter(({ code }) => code !== 'DAILY_CHECKIN')
-      .flatMap((task) => Array.from({ length: task.dailyCap ?? task.completionThreshold ?? 1 }, (_, index) => ({
-        userId: unrelated.id, taskCode: task.code, periodKey: earnedDay, completedAt,
-        sourceEventId: `synthetic:${task.code}:${index}`,
-      }))) })
-    await prisma.pointLog.createMany({ data: Array.from({ length: 10 }, (_, index) => ({
-      userId: unrelated.id, action: 'COMMENT_POST' as const, points: 1, before: index, after: index + 1,
-      dateKey: earnedDay, businessKey: 'shun-test-comment:' + unrelated.id + ':' + index, createdAt: completedAt,
-    })) })
-    await prisma.user.update({ where: { id: unrelated.id }, data: { points: 10 } })
+    const accrued = await seedCompletedDay(unrelated.id, completedAt, 'daily', 0, true)
+    await prisma.user.update({ where: { id: unrelated.id }, data: { points: accrued } })
     await withNotificationFailure(unrelated.id, runShunItemRewardSweep)
     assert.equal(await prisma.shunItemEntry.count({ where: { userId: unrelated.id, type: 'DAILY_MAIN' } }), 0)
     const dailyErrors = await prisma.shunItemRewardEvent.count({ where: { userId: unrelated.id, attempts: { gt: 0 }, processedAt: null } })
@@ -486,19 +506,12 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       createdBy: sender.id, createdAt: activation, enabled: true,
       rules: { ...defaultShunItemRules, community: false }, definitions: { create: defaultShunItemDefinitions },
     } })
+    let weeklyBalance = 0
     for (let index = 0; index < 7; index++) {
       const completedAt = new Date(monday.getTime() + (index * 24 + 15) * 60 * 60_000)
-      const dateKey = shunDay(completedAt)
-      await prisma.growthTaskCompletion.createMany({ data: getTodayTasks().flatMap((task) =>
-        Array.from({ length: task.dailyCap ?? task.completionThreshold ?? 1 }, (_, event) => ({
-          userId: weeklyUser.id, taskCode: task.code, periodKey: dateKey,
-          completedAt, createdAt: completedAt, sourceEventId: `weekly:${task.code}:${index}:${event}`,
-        }))) })
-      await prisma.pointLog.createMany({ data: Array.from({ length: 10 }, (_, event) => ({
-        userId: weeklyUser.id, action: 'COMMENT_POST' as const, points: 1, before: index * 10 + event, after: index * 10 + event + 1,
-        dateKey, createdAt: completedAt, businessKey: `weekly-qa:${weeklyUser.id}:${index}:${event}`,
-      })) })
+      weeklyBalance = await seedCompletedDay(weeklyUser.id, completedAt, `weekly-${index}`, weeklyBalance)
     }
+    await prisma.user.update({ where: { id: weeklyUser.id }, data: { points: weeklyBalance } })
     await withNotificationFailure(weeklyUser.id, async () => {
       for (let sweep = 0; sweep < 3; sweep++) await runShunItemRewardSweep()
     })

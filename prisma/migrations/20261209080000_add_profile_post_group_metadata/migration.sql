@@ -1,0 +1,3 @@
+ALTER TABLE `UserPostGroup`
+  ADD COLUMN `description` VARCHAR(240) NULL,
+  ADD COLUMN `visibility` ENUM('PUBLIC', 'PRIVATE') NOT NULL DEFAULT 'PUBLIC';
