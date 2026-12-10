@@ -48,7 +48,7 @@ export async function GET(request: Request, { params }: Context) {
       if (cursor && !/^\d{1,6}$/.test(cursor)) return json({ message: '分页参数无效。' }, 400)
       const challenge = query.get('challenge')
       if (challenge && challenge !== 'GUESS_AFFECTION' && challenge !== 'TRUST') return json({ code: 'INVALID' }, 400)
-      return json(await shunTargetFriends(guard.user.id, { q, cursor, limit, challenge: challenge || undefined }))
+      return json(await shunTargetFriends(guard.user.id, { q, cursor, limit, challenge: challenge === 'TRUST' || challenge === 'GUESS_AFFECTION' ? challenge : undefined }))
     }
     if (action === 'items') {
       const webPack = new URL(request.url).searchParams.get('view') === 'pack'
