@@ -555,9 +555,6 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
             </ul>
             <p className={styles.itemFootnote}>点击卡片查看完整说明与使用入口；没有道具时图鉴也会完整展示。</p>
           </>}
-          {tab === 'guide' && box.items.some(item => item.code === 'GUESS_AFFECTION') && <p className={styles.itemFootnote}>
-            猜情寻、信任、对不起，谢谢仅可从顺手随机道具包获得。
-          </p>}
           {tab === 'guide' && <section className={styles.itemGuide} aria-label="道具获取方式">
             <ol>
               {box.packOffer && <li><strong>{box.packOffer.name}</strong><span>猜情寻、信任、对不起，谢谢仅可通过道具包获得。</span></li>}

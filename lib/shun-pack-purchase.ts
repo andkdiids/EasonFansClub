@@ -143,3 +143,68 @@ export async function purchaseShunPack(userId: string, requestKey: string, expec
     return { ...purchased, balance: debit.totalPoints, inventory, replayed: false }
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
+
+export async function readShunPackSettings() {
+  const row = await prisma.siteSetting.findUnique({ where: { key: PACK_SETTING_KEY }, select: { value: true } })
+  const settings = canonicalConfig(parseConfig(row?.value))
+  return { settings, revision: configRevision(settings), active: packFeatureEnabled() }
+}
+
+export async function saveShunPackSettings(operatorId: string, draft: unknown, expected: string) {
+  if (!isValidShunPackConfig(draft) || !REVISION_PATTERN.test(expected)) {
+    throw new ShunPackPurchaseError('INVALID_REQUEST')
+  }
+  return prisma.$transaction(async tx => {
+    await tx.siteSetting.upsert({ where: { key: PACK_SETTING_KEY },
+      create: { key: PACK_SETTING_KEY, group: 'shun', value: JSON.stringify(canonicalConfig(DEFAULT_SHUN_PACK)) },
+      update: {},
+    })
+    const rows = await tx.$queryRaw<Array<{ value: string }>>`
+      SELECT value FROM SiteSetting WHERE \`key\` = ${PACK_SETTING_KEY} FOR UPDATE`
+    const prior = canonicalConfig(parseConfig(rows[0]?.value))
+    if (configRevision(prior) !== expected) throw new ShunPackPurchaseError('OFFER_CHANGED')
+    const settings = canonicalConfig(draft)
+    const revision = configRevision(settings)
+    if (revision !== expected) {
+      await tx.siteSetting.update({ where: { key: PACK_SETTING_KEY }, data: { value: JSON.stringify(settings) } })
+      await tx.userOperationLog.create({ data: {
+        userId: operatorId, operatorUserId: operatorId, operatorType: 'ADMIN', category: 'SHUN_MASTER',
+        action: 'PACK_CONFIG_UPDATE', source: 'WEB', summary: '更新顺手随机道具包配置',
+        targetType: 'SiteSetting', targetId: PACK_SETTING_KEY,
+        metadata: { previousRevision: expected, revision, price: settings.price, enabled: settings.enabled, total: settings.total },
+      } })
+    }
+    return { settings, revision, active: packFeatureEnabled() }
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+}
+
+export async function inspectShunPackAccount(uid: number) {
+  const user = await prisma.user.findUnique({ where: { uid }, select: { id: true, uid: true } })
+  if (!user) return null
+  const userId = user.id
+  const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
+  const [receipts, inventory, challenges, defenses, ledger] = await Promise.all([
+    prisma.shunItemPackPurchase.findMany({
+      where: { userId }, take: 25, orderBy, select: { id: true, price: true, awards: true, total: true, createdAt: true },
+    }),
+    prisma.shunItemInventory.findMany({ where: { userId }, select: { code: true, available: true, pending: true } }),
+    prisma.shunExclusiveChallenge.findMany({
+      where: { OR: [{ actorId: userId }, { targetId: userId }] }, take: 25, orderBy,
+      select: { id: true, kind: true, status: true, actorId: true, actorDelta: true, targetDelta: true, createdAt: true, expiresAt: true, settledAt: true },
+    }),
+    prisma.shunDefenseReceipt.findMany({
+      where: { OR: [{ actorId: userId }, { targetId: userId }] }, take: 25, orderBy,
+      select: { id: true, actorId: true, reflected: true, createdAt: true },
+    }),
+    prisma.pointLog.findMany({ where: { userId, OR: [
+      { action: 'SHUN_ITEM_PACK_PURCHASE' }, { businessKey: { startsWith: 'shun-challenge:' } },
+      { action: 'SHUN_STEAL', reason: '顺大师 · 对不起，谢谢' },
+    ] }, take: 25, orderBy, select: { id: true, points: true, reason: true, createdAt: true } }),
+  ])
+  return { uid: user.uid, receipts, inventory, ledger,
+    challenges: challenges.map(({ actorId, actorDelta, targetDelta, ...row }) => ({ ...row,
+      role: actorId === userId ? 'actor' : 'target', delta: actorId === userId ? actorDelta : targetDelta,
+    })),
+    defenses: defenses.map(({ actorId, reflected, ...row }) => ({ ...row, delta: actorId === userId ? -reflected : reflected })),
+  }
+}

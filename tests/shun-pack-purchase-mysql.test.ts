@@ -8,7 +8,7 @@ import { defaultShunConfig } from '../lib/shun-config'
 import { shunAttempt, shunStartExclusive } from '../lib/shun-master'
 import { runExclusiveDeadlineSweep } from '../lib/shun-notify-worker'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
-import { getShunPackOffer, listShunPackReceipts, purchaseShunPack, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
+import { getShunPackOffer, inspectShunPackAccount, listShunPackReceipts, purchaseShunPack, readShunPackSettings, saveShunPackSettings, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
 
 const enabled = process.env.SHUN_PACK_MYSQL_QA === '1'
 const qa = enabled ? test : test.skip
@@ -193,8 +193,23 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await spendable(challengeTarget), 7)
     assert.equal(await prisma.shunMasterRound.count(), 0)
     assert.equal(await prisma.notification.count({ where: { recipientId: challengeTarget, link: '/shun-master?items=1' } }), 1)
+    const active = await readShunPackSettings()
+    await assert.rejects(saveShunPackSettings(outsider, { ...active.settings, randomCount: 0 }, active.revision),
+      isPurchaseError('INVALID_REQUEST'))
+    const writes = await Promise.allSettled([80, 81].map(price =>
+      saveShunPackSettings(outsider, { ...active.settings, price }, active.revision)))
+    assert.equal(writes.filter(row => row.status === 'fulfilled').length, 1)
+    assert.equal(writes.filter(row => row.status === 'rejected' && isPurchaseError('OFFER_CHANGED')(row.reason)).length, 1)
+    assert.equal(await prisma.userOperationLog.count({ where: { operatorUserId: outsider, action: 'PACK_CONFIG_UPDATE' } }), 1)
+    const { uid } = await prisma.user.findUniqueOrThrow({ where: { id: challenger }, select: { uid: true } })
+    const audit = await inspectShunPackAccount(uid)
+    assert.ok(audit?.receipts.some(row => row.price === 75))
+    assert.ok(audit?.challenges.some(row => row.status === 'TIMED_OUT' && row.delta === 14))
+    assert.ok(audit?.defenses.some(row => row.delta === -1))
+    assert.ok(!audit?.challenges.some(row => 'actorChoice' in row || 'targetChoice' in row))
   } finally {
     if (users.length) {
+      await prisma.userOperationLog.deleteMany({ where: { userId: { in: users }, action: 'PACK_CONFIG_UPDATE' } })
       await prisma.shunDefenseReceipt.deleteMany({ where: { actorId: { in: users } } })
       await prisma.shunExclusiveChallenge.deleteMany({ where: { actorId: { in: users } } })
       await prisma.shunItemEntry.deleteMany({ where: { userId: { in: users } } })
