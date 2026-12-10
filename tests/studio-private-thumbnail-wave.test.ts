@@ -153,7 +153,7 @@ test('historical audit SELECT pages only approved, active, coverless projects fr
   assert.equal(url.hostname, '127.0.0.1')
   assert.equal(url.port, '3306')
   assert.equal(url.pathname, '/ecfc_studio_thumbnail_qa')
-  const [{ PrismaClient }, { inspectMissingStudioThumbnailPage }] = await Promise.all([
+  const [{ PrismaClient }, { inspectMissingStudioThumbnailBatch, inspectMissingStudioThumbnailPage }] = await Promise.all([
     import('@prisma/client'), import('../lib/studio/thumbnail-history-reader'),
   ])
   const db = new PrismaClient({ datasources: { db: { url: url.href } } })
@@ -180,6 +180,14 @@ test('historical audit SELECT pages only approved, active, coverless projects fr
     assert.equal(second.next, null)
     assert.equal(second.counts['missing-original'], 1)
     assert.equal(Object.values(second.counts).reduce((sum, count) => sum + count, 0), 1)
+    const partial = await inspectMissingStudioThumbnailBatch(db, { cutoff, afterId: id, pageSize: 1, maxPages: 1 })
+    assert.equal(partial.complete, false)
+    assert.equal(partial.counts.eligible, 1)
+    assert.equal(partial.next, first.next)
+    const resumed = await inspectMissingStudioThumbnailBatch(db, { cutoff, afterId: partial.next!, maxPages: 1 })
+    assert.equal(resumed.complete, true)
+    assert.equal(resumed.counts['missing-original'], 1)
+    await assert.rejects(inspectMissingStudioThumbnailBatch(db, { cutoff, maxPages: 21 }), /batch limit/)
     await db.user.update({ where: { id }, data: { status: 'BANNED' } })
     const hidden = await inspectMissingStudioThumbnailPage(db, { cutoff, afterId: id })
     assert.equal(Object.values(hidden.counts).reduce((sum, count) => sum + count, 0), 0)
