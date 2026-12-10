@@ -2266,6 +2266,7 @@ jobs:
             beta38) expected_version_code=51 ;;
             beta39) expected_version_code=52 ;;
             beta40) expected_version_code=53 ;;
+            beta41) expected_version_code=54 ;;
             *) echo 'RELEASE_CANDIDATE_INVALID'; exit 1 ;;
           esac
           remote_host="${SERVER_USER}@${SERVER_HOST}"
@@ -2289,7 +2290,7 @@ jobs:
           EXPECTED_APK_SIZE="$5"
           [[ "${APP_DIR}" == /home/apps/easonfansclub ]]
           [[ "${EXPECTED_SHA}" =~ ^[0-9a-f]{40}$ ]]
-          [[ "${EXPECTED_VERSION_CODE}" =~ ^(23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53)$ ]]
+          [[ "${EXPECTED_VERSION_CODE}" =~ ^(23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54)$ ]]
           [[ "${EXPECTED_APK_SHA256}" =~ ^[A-F0-9]{64}$ ]]
           [[ "${EXPECTED_APK_SIZE}" =~ ^[0-9]{8,9}$ ]]
           current_link="${APP_DIR}/current"
@@ -2330,7 +2331,7 @@ jobs:
               const version = await fetch('http://127.0.0.1:3000/api/app/version?platform=android', { signal: AbortSignal.timeout(3000) });
               const versionBody = await version.json();
               if (health.ok && healthBody.release === expectedSha && version.ok
-                && versionBody.versionName === (expectedCode === '53' ? '1.0.0-beta.40' : expectedCode === '52' ? '1.0.0-beta.39' : expectedCode === '51' ? '1.0.0-beta.38' : expectedCode === '50' ? '1.0.0-beta.37' : expectedCode === '49' ? '1.0.0-beta.36' : expectedCode === '48' ? '1.0.0-beta.35' : expectedCode === '47' ? '1.0.0-beta.34' : expectedCode === '46' ? '1.0.0-beta.33' : expectedCode === '45' ? '1.0.0-beta.32' : expectedCode === '44' ? '1.0.0-beta.31' : expectedCode === '43' ? '1.0.0-beta.30' : expectedCode === '42' ? '1.0.0-beta.29' : expectedCode === '41' ? '1.0.0-beta.28' : expectedCode === '40' ? '1.0.0-beta.27' : expectedCode === '39' ? '1.0.0-beta.26' : expectedCode === '37' ? '1.0.0-beta.24' : expectedCode === '36' ? '1.0.0-beta.23' : expectedCode === '35' ? '1.0.0-beta.22' : '1.0.0-beta.21')
+                && versionBody.versionName === (expectedCode === '54' ? '1.0.0-beta.41' : expectedCode === '53' ? '1.0.0-beta.40' : expectedCode === '52' ? '1.0.0-beta.39' : expectedCode === '51' ? '1.0.0-beta.38' : expectedCode === '50' ? '1.0.0-beta.37' : expectedCode === '49' ? '1.0.0-beta.36' : expectedCode === '48' ? '1.0.0-beta.35' : expectedCode === '47' ? '1.0.0-beta.34' : expectedCode === '46' ? '1.0.0-beta.33' : expectedCode === '45' ? '1.0.0-beta.32' : expectedCode === '44' ? '1.0.0-beta.31' : expectedCode === '43' ? '1.0.0-beta.30' : expectedCode === '42' ? '1.0.0-beta.29' : expectedCode === '41' ? '1.0.0-beta.28' : expectedCode === '40' ? '1.0.0-beta.27' : expectedCode === '39' ? '1.0.0-beta.26' : expectedCode === '37' ? '1.0.0-beta.24' : expectedCode === '36' ? '1.0.0-beta.23' : expectedCode === '35' ? '1.0.0-beta.22' : '1.0.0-beta.21')
                 && String(versionBody.versionCode) === expectedCode
                 && Number(versionBody.minimumVersionCode) === 19
                 && versionBody.forceUpdate === false
