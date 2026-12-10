@@ -143,3 +143,51 @@ test('older private thumbnail cannot attach after a separate DB client replaces 
     await Promise.all([prisma.$disconnect(), separate.$disconnect()])
   }
 })
+
+
+test('historical audit SELECT pages only approved, active, coverless projects from isolated MySQL', {
+  skip: process.env.STUDIO_THUMBNAIL_MYSQL_QA !== '1', timeout: 15000,
+}, async () => {
+  const url = new URL(process.env.DATABASE_URL || '')
+  assert.equal(url.protocol, 'mysql:')
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.equal(url.port, '3306')
+  assert.equal(url.pathname, '/ecfc_studio_thumbnail_qa')
+  const [{ PrismaClient }, { inspectMissingStudioThumbnailPage }] = await Promise.all([
+    import('@prisma/client'), import('../lib/studio/thumbnail-history-reader'),
+  ])
+  const db = new PrismaClient({ datasources: { db: { url: url.href } } })
+  const id = 'hist-' + randomUUID()
+  const cutoff = new Date('2026-01-02T00:00:00Z')
+  const before = new Date('2026-01-01T00:00:00Z')
+  const artwork = { version: 1, tool: 'beads', pattern: { width: 1, height: 1, palette: [{ hex: '#abc' }], cells: [0] } }
+  const base = { title: 'Synthetic history', toolSlug: 'beads', userId: id, visibility: 'PUBLIC' as const,
+    reviewStatus: 'APPROVED' as const, createdAt: before, data: artwork }
+  try {
+    await db.user.create({ data: { id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolation', status: 'ACTIVE' } })
+    await db.studioProject.createMany({ data: [
+      { ...base, id: id + '-a-private', visibility: 'PRIVATE' },
+      { ...base, id: id + '-b-pending', reviewStatus: 'PENDING' },
+      { ...base, id: id + '-c-existing', physicalCoverImage: '/not-to-be-overwritten.png' },
+      { ...base, id: id + '-d-future', createdAt: new Date('2026-01-03T00:00:00Z') },
+      { ...base, id: id + '-e-good' },
+      { ...base, id: id + '-f-malformed', data: {} },
+    ] })
+    const first = await inspectMissingStudioThumbnailPage(db, { cutoff, afterId: id, limit: 1 })
+    assert.equal(first.next, id + '-e-good')
+    assert.equal(first.counts.eligible, 1)
+    const second = await inspectMissingStudioThumbnailPage(db, { cutoff, afterId: first.next, limit: 25 })
+    assert.equal(second.next, null)
+    assert.equal(second.counts['missing-original'], 1)
+    assert.equal(Object.values(second.counts).reduce((sum, count) => sum + count, 0), 1)
+    await db.user.update({ where: { id }, data: { status: 'BANNED' } })
+    const hidden = await inspectMissingStudioThumbnailPage(db, { cutoff, afterId: id })
+    assert.equal(Object.values(hidden.counts).reduce((sum, count) => sum + count, 0), 0)
+    const unchanged = await db.studioProject.findUniqueOrThrow({ where: { id: id + '-e-good' } })
+    assert.equal(unchanged.thumbnailUrl, null)
+    assert.deepEqual(unchanged.data, artwork)
+  } finally {
+    await db.user.deleteMany({ where: { id } })
+    await db.$disconnect()
+  }
+})
