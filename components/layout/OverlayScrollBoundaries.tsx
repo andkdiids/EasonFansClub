@@ -47,6 +47,7 @@ export function OverlayScrollBoundaries() {
     const tracked = new Set<Element>(document.querySelectorAll(boundarySelector))
     const mark = 'data-app-scroll-lock'
     const nestedMark = 'data-app-scroll-lock-root'
+    const frozenDocumentMark = 'data-app-scroll-freeze-document'
     let active: Element|null = null
     let listening = false
     let lockLocation = ''
@@ -68,6 +69,9 @@ export function OverlayScrollBoundaries() {
     }
     function unlock() {
       if (!root.hasAttribute(mark)) return
+      root.removeAttribute(frozenDocumentMark)
+      root.style.removeProperty('--overlay-scroll-freeze-top')
+      root.style.removeProperty('--overlay-scroll-freeze-left')
       root.removeAttribute(mark)
       root.style.removeProperty('--overlay-scroll-gutter')
       const sameLocation = currentPath() === lockLocation
@@ -91,6 +95,13 @@ export function OverlayScrollBoundaries() {
           const gap = Math.max(0, window.innerWidth - root.clientWidth)
           if (gap > 0) root.style.setProperty('--overlay-scroll-gutter', gap + 'px')
           root.setAttribute(mark, gap > 0 ? 'gutter' : '')
+        }
+        // A touch viewport can keep moving after a gesture becomes non-cancelable.
+        // Preserve the visible background independently of the browser scroll offset.
+        if (modals.some(modal => modal.hasAttribute('data-freeze-background-document')) && !root.hasAttribute(frozenDocumentMark)) {
+          root.style.setProperty('--overlay-scroll-freeze-top', -scrollOrigin[1] + 'px')
+          root.style.setProperty('--overlay-scroll-freeze-left', -scrollOrigin[0] + 'px')
+          root.setAttribute(frozenDocumentMark, '')
         }
         if (active !== next) syncRoots(modals)
       } else unlock()
@@ -180,7 +191,7 @@ export function OverlayScrollBoundaries() {
       }
       if (changed) sync()
     })
-    observer.observe(document.body,{ subtree:true, childList:true, attributes:true, attributeFilter:['aria-modal','open','role','data-scroll-boundary'] })
+    observer.observe(document.body,{ subtree:true, childList:true, attributes:true, attributeFilter:['aria-modal','open','role','data-scroll-boundary','data-freeze-background-document'] })
     window.addEventListener('resize',sync,{passive:true})
     sync()
     return () => {

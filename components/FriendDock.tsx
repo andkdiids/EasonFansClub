@@ -277,6 +277,7 @@ function FriendDockForViewer({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [viewport, setViewport] = useState({ height: 0, top: 0 })
   const [isMobileDrawer, setIsMobileDrawer] = useState(false)
+  const [hasCoarsePrimaryPointer, setHasCoarsePrimaryPointer] = useState(false)
   const [cssSupport, setCssSupport] = useState({
     dvh: false,
     svh: false,
@@ -1059,10 +1060,18 @@ function FriendDockForViewer({
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 767px)')
-    const update = () => setIsMobileDrawer(media.matches)
+    const primaryTouch = window.matchMedia('(pointer: coarse)')
+    const update = () => {
+      setIsMobileDrawer(media.matches)
+      setHasCoarsePrimaryPointer(primaryTouch.matches)
+    }
     update()
     media.addEventListener?.('change', update)
-    return () => media.removeEventListener?.('change', update)
+    primaryTouch.addEventListener?.('change', update)
+    return () => {
+      media.removeEventListener?.('change', update)
+      primaryTouch.removeEventListener?.('change', update)
+    }
   }, [])
 
   useEffect(() => {
@@ -2217,7 +2226,8 @@ function FriendDockForViewer({
         ref={panelRef}
         className={`friend-dock-panel ${chatFriend ? 'is-chat' : 'is-list'}`}
         style={panelStyle}
-        data-scroll-boundary={isMobileDrawer ? "modal" : "panel"}
+        data-scroll-boundary={isMobileDrawer || hasCoarsePrimaryPointer ? "modal" : "panel"}
+        data-freeze-background-document={isMobileDrawer || hasCoarsePrimaryPointer ? "" : undefined}
         aria-label="活跃症"
         onAnimationStart={() => recordFriendDockDiag('animation-start')}
         onAnimationEnd={() => recordFriendDockDiag('animation-end')}

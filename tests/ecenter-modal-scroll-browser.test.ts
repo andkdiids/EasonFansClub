@@ -269,9 +269,9 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
   }
   const [baseCss,bundle,pagerCss] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides),readFile(resolve('app/friend-swipe-pager.css'),'utf8')]); const css = baseCss + pagerCss
   if (dockEvidence) await mkdir(dockEvidence,{recursive:true})
-  for (const [engine, width] of [[chromium,390],[webkit,390],[chromium,1280]] as const) {
-    const mobile = width < 768
-    const touch = mobile && engine === chromium
+  for (const [engine, width, touchscreen] of [[chromium,390,true],[webkit,390,true],[chromium,1024,true],[chromium,1280,false]] as const) {
+    const mobile = width < 768 || touchscreen
+    const touch = touchscreen && engine === chromium
     const browser = await engine.launch()
     try {
       const context = await browser.newContext({viewport:{width,height:820},hasTouch:mobile,isMobile:touch,
@@ -289,8 +289,8 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
         await page.addScriptTag({ content:bundle.js })
         const launcher = page.locator('.friend-dock-toggle[aria-expanded="false"]')
         await launcher.waitFor()
-        const position = () => page.evaluate(inner=>inner?document.querySelector('#forum-feed')!.scrollTop:window.scrollY,independent)
-        await page.evaluate(inner=>inner?document.querySelector('#forum-feed')!.scrollTo(0,700):window.scrollTo(0,700),independent)
+        const position = () => page.evaluate(inner=>inner?document.querySelector('#forum-feed')!.scrollTop:-document.querySelector('#forum-feed')!.getBoundingClientRect().top,independent)
+        await page.evaluate(inner=>inner?document.querySelector('#forum-feed')!.scrollTo(0,700):window.scrollTo(0,700 + document.querySelector('#forum-feed')!.getBoundingClientRect().top),independent)
         assert.equal(await position(),700)
         await launcher.click()
         const growthPanel = page.locator(content)
@@ -301,7 +301,16 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
           assert.equal(await page.locator('html').getAttribute(rootLock)!==null,mobile)
         }
         const openPosition = await position()
-        if (!dockBaseline) assert.equal(openPosition,700,'opening must not move the feed')
+        if (!dockBaseline) {
+          assert.equal(openPosition,700,'opening must not move the feed')
+          // Legacy root overflow:hidden still accepts document scroll, as can happen
+          // with browser viewport/focus scrolling after a touch has already begun.
+          if (mobile && !independent) {
+            await page.evaluate(() => window.scrollTo(0,1400))
+            assert.equal(await position(),openPosition,'the visible feed cannot move during the touch modal')
+          }
+          assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).position==='fixed'),mobile)
+        }
         await gesture(page,content,95,touch)
         assert.ok(await growthPanel.evaluate(el=>el.scrollTop>0),`gesture must scroll the real growth panel (${engine.name()} ${width}px, nested=${independent})`)
         assert.equal(await position(),openPosition,'available panel scrolling must not move the feed')

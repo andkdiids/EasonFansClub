@@ -10767,6 +10767,12 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 /* Shared modal scroll policy: preserve the live document position and support independent app scrollers. */
 :root[data-app-scroll-lock] { overflow:hidden; overscroll-behavior:none; }
 :root[data-app-scroll-lock] body { overflow-y:hidden; overscroll-behavior:none; }
+:root[data-app-scroll-freeze-document] body {
+  position:fixed;
+  top:var(--overlay-scroll-freeze-top,0px);
+  left:var(--overlay-scroll-freeze-left,0px);
+  width:100%;
+}
 :root[data-app-scroll-lock="gutter"] { scrollbar-gutter:stable; }
 @supports not (scrollbar-gutter:stable) {
   :root[data-app-scroll-lock="gutter"] body { padding-inline-end:var(--overlay-scroll-gutter, 0px); }
