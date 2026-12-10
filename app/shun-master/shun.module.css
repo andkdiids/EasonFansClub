@@ -838,6 +838,16 @@
   min-height:51px; border-width:2px; font-size:clamp(17px,4.75vw,24px); font-weight:850;
 }
 .pageV5.pageV3[data-shun-christmas-v4] .gameControls > button[data-shun-christmas-cta]:focus-visible { outline:2px solid #ffe2a1; outline-offset:3px; }
+/* The classic record foreground is dark; these themed rows share the forest panel. */
+.pageV5.pageV3[data-shun-christmas-v4] .recordsPanel :is(.record,.capture,.result) {
+  color:var(--xmas-cream); color-scheme:dark;
+}
+.pageV5.pageV3[data-shun-christmas-v4] .recordsPanel .transactionIdentity time {
+  color:var(--xmas-muted);
+}
+.pageV5.pageV3[data-shun-christmas-v4] .recordsPanel :is(.transactionIdentity .person,.transactionIdentity .person > span,.record > button) {
+  color:var(--xmas-cream);
+}
 .pageV5.pageV3[data-shun-christmas-v4] .recordsPanel .tabs button[aria-pressed='true'] {
   background:#2b4b30 !important; color:var(--xmas-cream) !important; border-color:#c9a35f;
 }
