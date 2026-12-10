@@ -56,7 +56,7 @@ export async function getShunPackOffer() {
 export async function listShunPackReceipts(userId: string, cursor?: string, limit = 20) {
   const size = Math.min(40, Math.max(1, Number.isInteger(limit) ? limit : 20))
   if (!packFeatureEnabled()) return { receipts: [], nextCursor: null }
-  const boundary = cursor?.match(/^(\d{1,13})_([a-f0-9]{64})$/)
+  const boundary = cursor?.match(/^(\d{1,13})_([a-z0-9]{20,64})$/)
   if (cursor !== undefined && !boundary) throw new ShunPackPurchaseError('INVALID_REQUEST')
   const where: Prisma.ShunItemPackPurchaseWhereInput = { userId }
   if (boundary) {
