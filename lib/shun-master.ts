@@ -12,9 +12,10 @@ import { pickDecoys, type DecoyCandidate } from './shun-decoys'
 import { triggerBadgeEvaluation } from './badge-rule-engine'
 import { shunClosedMessage, shunOpenHoursState } from './shun-open-hours'
 import { defaultShunItemRules, shunItemsFeatureEnabled, validateShunItemDraft } from './shun-item-config'
-import { drawShunItem, SHUN_GIFT_WEIGHTS, SHUN_ITEM_CATALOG } from './shun-item-rules'
+import { drawShunItem, isFreeShunItemCode, SHUN_GIFT_WEIGHTS, SHUN_ITEM_CATALOG } from './shun-item-rules'
 import { lockShunItemUsers, postShunItemMovement, ShunItemInventoryError } from './shun-item-inventory'
 import { normalizeAttackCodes, resolveShunCombo, SHUN_ATTACK_CODES, type ShunAttackCode, type ShunCombo } from './shun-combo'
+import { SHUN_PACK_EXCLUSIVE_ITEMS } from './shun-pack-rules'
 import { matchesTargetFriend } from './shun-friend-search'
 import { getMutualFriendIds } from '@/lib/relation'
 
@@ -1196,7 +1197,7 @@ export async function applyShunExtraAttempt(userId: string, requestId: string, c
   }
 }
 
-export async function shunItemBox(userId: string) {
+export async function shunItemBox(userId: string, includePack = false) {
   if (!shunItemsFeatureEnabled()) return { enabled: false }
   return shunTransaction(async (tx) => {
     await lockShunItemUsers(tx, [userId])
@@ -1217,11 +1218,23 @@ export async function shunItemBox(userId: string) {
       take: 50,
       select: { id: true, code: true, type: true, availableDelta: true, pendingDelta: true, createdAt: true },
     })
-    const items = active.definitions.map((definition) => {
+    const items = active.definitions.filter((item) => isFreeShunItemCode(item.code)).map((definition) => {
       const balance = inventory.find((row) => row.code === definition.code)
       return { ...definition, available: balance?.available ?? 0, pending: balance?.pending ?? 0 }
     })
     const { rules } = draft
+    if (includePack && process.env.SHUN_ITEM_PACK_ENABLED === 'true') {
+      const descriptions = {
+        GUESS_AFFECTION: '向一位好友发起剪刀石头布挑战。',
+        TRUST: '向一位好友发起独吞或平分的信任挑战。',
+        SORRY_THANK_YOU: '持有即自动生效。下一次被顺取时，免除全部损失，并反顺对方随机1—7挂号费，每次触发消耗一个道具。',
+      }
+      for (const code of Object.keys(SHUN_PACK_EXCLUSIVE_ITEMS) as (keyof typeof SHUN_PACK_EXCLUSIVE_ITEMS)[]) {
+        const row = inventory.find((item) => item.code === code)
+        items.push({ code, ...SHUN_PACK_EXCLUSIVE_ITEMS[code], description: descriptions[code], icon: code,
+          enabled: true, weight: 0, available: row?.available ?? 0, pending: 0 })
+      }
+    }
     // 获取方式说明必须来自服务端当前生效配置，后台调整后前端说明自动一致。
     const giftEnabled = active.definitions.some((item) => item.code === 'FRIEND_GIFT' && item.enabled)
     const giftPool = (Object.keys(SHUN_GIFT_WEIGHTS) as Array<keyof typeof SHUN_GIFT_WEIGHTS>).map((code) => ({
@@ -1231,7 +1244,7 @@ export async function shunItemBox(userId: string) {
     }))
     return {
       enabled: true, items, history,
-      total: inventory.reduce((sum, row) => sum + row.available + row.pending, 0),
+      total: items.reduce((sum, row) => sum + row.available + row.pending, 0),
       guide: {
         dailyMain: rules.dailyMain,
         weekly: { 3: rules.weekly[3], 5: rules.weekly[5], 7: rules.weekly[7] },
@@ -1473,6 +1486,7 @@ export async function sendShunItemGift(senderId: string, requestId: string, cloc
         await tx.shunItemGiftIntent.update({ where: key, data: { status: 'TERMINATED', finishedAt: now } })
         return null
       }
+      if (!isFreeShunItemCode(code) || (intent.senderCode !== null && !isFreeShunItemCode(intent.senderCode))) return terminate()
       if (now.getTime() - intent.createdAt.getTime() >= 86_400_000) return terminate()
       const [userAId, userBId] = [senderId, receiverId].sort()
       try {
@@ -1507,7 +1521,7 @@ export async function sendShunItemGift(senderId: string, requestId: string, cloc
       })
       // V4.2.1 双向赠礼：赠送者回礼与收礼道具在同一个事务内写入，
       // 使用独立的 GIFT_REWARD 获取来源，不占用每日主线/社区行为上限。
-      const rewardCode = intent.senderCode
+      const rewardCode = isFreeShunItemCode(intent.senderCode) ? intent.senderCode : null
       const rewardName = rewardCode
         ? intent.config.definitions.find((item) => item.code === rewardCode)?.name ?? SHUN_ITEM_CATALOG[rewardCode].name
         : null
@@ -1743,7 +1757,7 @@ export async function recentShunItemDrop(userId: string) {
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true, code: true, config: { select: { definitions: { select: { code: true, name: true } } } } },
   })
-  return { drop: entry ? {
+  return { drop: entry && isFreeShunItemCode(entry.code) ? {
     id: entry.id, name: entry.config.definitions.find((item) => item.code === entry.code)?.name ?? SHUN_ITEM_CATALOG[entry.code].name,
   } : null }
 }

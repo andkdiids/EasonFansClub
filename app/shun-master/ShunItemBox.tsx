@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 
 import { publicImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
 import { closeDialogSafely, isDialogOpen, openDialogSafely } from '@/lib/utils/dialog'
+import { ShunPackCard, type PackOffer, type PackReceipt } from './ShunPackCard'
 import styles from './shun.module.css'
 
 const icons: Record<string, string> = {
@@ -16,10 +17,13 @@ const icons: Record<string, string> = {
   TARGET_FRIEND: 'M12 2v4m0 12v4M2 12h4m12 0h4M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm0 5v4m-2-2h4',
   DOUBLE_AMOUNT: 'M3 6h18v12H3zM3 10h18m-13 5h3m3 0h2',
   RETRY_CAPTURE: 'M5 9a8 8 0 1 1 1 9M4 4v6h6m2-3v5l4 2',
+  GUESS_AFFECTION: 'M7 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6l1-2a1.5 1.5 0 0 1 3 1l-2 7a6 6 0 0 1-6 4c-2 0-4-1-5-3l-3-5a1.5 1.5 0 0 1 3-1z',
+  TRUST: 'M2 10l5-5 4 2 3-1 8 5-4 6-5 3-7-4zM8 14l4-4 5 4m-6 3 2 2',
+  SORRY_THANK_YOU: 'M12 2l8 3v7c0 4-3 7-8 10-5-3-8-6-8-10V5zM16 13a4 4 0 1 1-2-4m-3 1 3-2v3',
 }
 
 const rarityClass: Record<string, string> = {
-  普通: styles.rarityCommon, 稀有: styles.rarityRare, 珍藏: styles.rarityPrecious, 隐藏: styles.rarityHidden,
+  普通: styles.rarityCommon, 稀有: styles.rarityRare, 珍藏: styles.rarityPrecious, 隐藏: styles.rarityHidden, 专属: styles.rarityExclusive,
 }
 
 /** 用户可见文案：内部枚举不变，历史数据不重写。 */
@@ -30,6 +34,7 @@ const sourceLabels: Record<string, string> = {
   GIFT_RECEIVED: '收到好友赠礼',
   GIFT_REWARD: '赠礼回礼',
   ADMIN_GRANT: 'E院赠礼',
+  PACK_AWARD: '道具包获得道具',
   GIFT_SENT: '赠送好友礼物',
   USED: '使用道具',
   RESERVED: '设为待生效',
@@ -71,6 +76,7 @@ export type ShunBoxData = { enabled: false } | {
   items: ShunItem[]
   history: { id: string; code: string; type: string; createdAt: string }[]
   guide: ShunGuide
+  packOffer?: PackOffer | null
 }
 
 type HistoryGift = {
@@ -131,7 +137,7 @@ export function ShunInventoryGrid({ items, onSelect }: Readonly<{ items: ShunIte
   </ul>
 }
 
-export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone }: {
+export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone, onPackReceipt }: {
   box: Extract<ShunBoxData, { enabled: true }>
   open: boolean
   initialItemCode?: string
@@ -143,6 +149,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
   onTarget: (friendId: string) => void
   /** 清除已完成的赠礼展示状态并回到「我的道具」；不触发任何赠礼请求。 */
   onDeliveryDone: () => void
+  onPackReceipt?: (receipt: PackReceipt) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [fallbackBackdrop, setFallbackBackdrop] = useState(false)
@@ -459,7 +466,9 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
           {!detailItem.enabled && <p className={styles.itemFootnote}>该道具暂未开放。</p>}
           {(errorMessage || error) && <p role="alert" className={styles.itemFootnote}>{errorMessage || error}</p>}
           <div className={styles.itemDetailActions}>
-            {itemAction(detailItem)}
+            {detailItem.code === 'SORRY_THANK_YOU'
+              ? detailItem.available > 0 && <span className={styles.itemBadge}>持有生效中</span>
+              : itemAction(detailItem)}
             <button type="button" onClick={() => setView({ kind: 'list' })}>返回</button>
           </div>
         </section> : delivery ? <section className={styles.giftDelivery} data-shun-outcome="gift" role="status">
@@ -502,6 +511,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
         </section> : <>
           {(errorMessage || error) && <p role="alert">{errorMessage || error}</p>}
           {tab === 'items' && <>
+            {box.packOffer && onPackReceipt && <ShunPackCard offer={box.packOffer} onReceipt={onPackReceipt} iconPaths={icons} />}
             <ul className={styles.itemGrid} aria-label="道具图鉴">
               {box.items.map((item) => <li key={item.code}>
                 <button type="button" className={styles.itemCard} aria-label={`${item.name} 详情`} onClick={() => setView({ kind: 'detail', code: item.code })}>
@@ -524,6 +534,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
           </>}
           {tab === 'guide' && <section className={styles.itemGuide} aria-label="道具获取方式">
             <ol>
+              {box.packOffer && <li><strong>{box.packOffer.name}</strong><span>猜情寻、信任、对不起，谢谢仅可通过道具包获得。</span></li>}
               {guideRows.map((row) => <li key={row.key}>
                 <strong>{row.text}</strong>
                 <span>{row.note}</span>

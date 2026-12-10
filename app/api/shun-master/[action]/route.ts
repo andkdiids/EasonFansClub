@@ -3,6 +3,7 @@ import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } f
 import { isShunHistoryRecordId } from '@/lib/shun-result'
 import { shunTargetFriends, recentShunItemDrop, setShunItemPending, sendShunItemGift, shunItemBox, shunItemHistory, ShunError, shunAttempt, shunPermanentOptOut, shunRecords, shunStatus, applyShunExtraAttempt } from '@/lib/shun-master'
 import { normalizeAttackCodes, SHUN_ATTACK_CODES, comboEffectLines } from '@/lib/shun-combo'
+import { getShunPackOffer } from '@/lib/shun-pack-purchase'
 import { RegistrationFeeHistoryQueryError } from '@/lib/registration-fee'
 import { shunIncomingWebPage, shunOutgoingWebDay } from '@/lib/shun-web-records'
 
@@ -48,13 +49,17 @@ export async function GET(request: Request, { params }: Context) {
       return json(await shunTargetFriends(guard.user.id, { q, cursor, limit }))
     }
     if (action === 'items') {
-      const box = await shunItemBox(guard.user.id)
+      const webPack = new URL(request.url).searchParams.get('view') === 'pack'
+      const [box, packOffer] = await Promise.all([
+        shunItemBox(guard.user.id, webPack),
+        webPack ? getShunPackOffer().catch(() => null) : null,
+      ])
       if (!box.enabled) return json(box)
       const attackCombos = Array.from({ length: 2 ** SHUN_ATTACK_CODES.length }, (_, mask) => {
         const codes = SHUN_ATTACK_CODES.filter((_, index) => Boolean(mask & (1 << index)))
         return { codes, effects: comboEffectLines(codes) }
       })
-      return json({ ...box, attackCombos })
+      return json({ ...box, attackCombos, ...(webPack ? { packOffer } : {}) })
     }
     if (action === 'item-history') {
       const query = new URL(request.url).searchParams

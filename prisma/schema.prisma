@@ -5147,6 +5147,7 @@ model Task {
 }
 
 model User {
+  ShunItemPackPurchase ShunItemPackPurchase[]
   FrameMarketAssets FrameMarketAsset[]
   FrameSubmissions FrameSubmission[]
   FrameMarketProducts FrameMarketProduct[]
@@ -6279,6 +6280,7 @@ enum PointActionType {
   AVATAR_FRAME_PURCHASE
   AVATAR_FRAME_RENEWAL
   AVATAR_FRAME_CREATOR_SETTLEMENT
+  SHUN_ITEM_PACK_PURCHASE
 }
 
 enum PharmacyCampaignStatus {
@@ -7474,6 +7476,9 @@ enum ShunItemCode {
   TARGET_FRIEND
   DOUBLE_AMOUNT
   RETRY_CAPTURE
+  GUESS_AFFECTION
+  TRUST
+  SORRY_THANK_YOU
 }
 
 enum ShunItemEventType {
@@ -7487,6 +7492,7 @@ enum ShunItemEventType {
   ADMIN_GRANT
   RESERVED
   RELEASED
+  PACK_AWARD
 }
 
 model ShunItemConfigVersion {
@@ -7715,6 +7721,24 @@ model ShunItemGrant {
   @@unique([taskId, userId])
   @@index([taskId, status, userId])
 }
+
+model ShunItemPackPurchase {
+  id             String   @id @default(cuid())
+  userId         String
+  requestKey     String   @db.VarChar(64)
+  price          Int
+  total          Int
+  configRevision String   @db.Char(64)
+  configSnapshot Json
+  awards         Json
+  createdAt      DateTime @default(now())
+  User           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, requestKey])
+  @@index([userId, createdAt, id])
+  @@index([createdAt, id])
+}
+
 
 enum RedemptionCampaignStatus {
   DRAFT

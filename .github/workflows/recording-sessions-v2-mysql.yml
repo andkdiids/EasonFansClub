@@ -39,6 +39,8 @@ on:
       - 'tests/shun-master-mysql.test.ts'
       - 'tests/shun-master-match-mysql.test.ts'
       - 'tests/shun-items-mysql.test.ts'
+      - 'tests/shun-pack-*.test.ts'
+      - 'lib/shun-pack-*.ts'
       - 'lib/shun-master.ts'
       - 'lib/shun-master-rules.ts'
       - 'lib/music-listening.ts'
@@ -111,6 +113,29 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           pnpm exec prisma generate
+
+
+      - name: Verify Shun pack migration and purchases on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_shun_pack_qa
+          SHUN_PACK_MYSQL_QA: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=e883df4a5f6a23a0219088261083f5d27756f928
+          candidate_schema=$(mktemp "$RUNNER_TEMP/shun-schema.XXXXXXXX")
+          mv "$candidate_schema" "$candidate_schema.prisma"
+          candidate_schema="$candidate_schema.prisma"
+          trap 'rm -f -- "$candidate_schema"' EXIT
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git show "$baseline:prisma/schema.prisma" > "$candidate_schema"
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_shun_pack_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --schema "$candidate_schema" --skip-generate
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
+            < prisma/migrations/20261210185000_add_shun_item_pack_purchase/migration.sql
+          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          pnpm exec tsx --test tests/shun-pack-purchase-mysql.test.ts
 
       - name: Verify prescription badge matched credits and idempotent grants on isolated MySQL
         env:

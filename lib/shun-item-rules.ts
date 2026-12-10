@@ -12,6 +12,10 @@ export const SHUN_ITEM_CATALOG = {
 
 export type ShunItemCode = keyof typeof SHUN_ITEM_CATALOG
 
+export function isFreeShunItemCode(value: unknown): value is ShunItemCode {
+  return typeof value === 'string' && Object.hasOwn(SHUN_ITEM_CATALOG, value)
+}
+
 export const SHUN_GIFT_WEIGHTS = {
   EXTRA_ATTEMPT: 45,
   EXTRA_SUSPECT: 30,

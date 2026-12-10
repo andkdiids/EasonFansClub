@@ -178,7 +178,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const focusOnce = useRef(false)
   const loadItems = useCallback(async () => {
     try {
-      const data = await api<ShunBoxData>('items')
+      const data = await api<ShunBoxData>('items?view=pack')
       setBox(data)
       if (data.enabled) {
         const acquisition = data.history.find((entry) => ['DAILY_MAIN', 'COMMUNITY_DROP', 'WEEKLY_REWARD', 'GIFT_RECEIVED'].includes(entry.type))
@@ -557,7 +557,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     let snapshot = box
     if (!snapshot) {
       lock.current = true
-      try { snapshot = await api<ShunBoxData>('items'); setBox(snapshot) } catch { snapshot = undefined }
+      try { snapshot = await api<ShunBoxData>('items?view=pack'); setBox(snapshot) } catch { snapshot = undefined }
       finally { lock.current = false }
     }
     // 已勾选「不使用道具」：直接结算，不弹窗、不看库存。
@@ -1174,6 +1174,18 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     </header>
     {box?.enabled && <ShunItemBox box={box} open={boxOpen} initialItemCode={boxItem} busy={!!busy} errorMessage={boxError} delivery={delivery}
       onClose={() => { setBoxOpen(false); setDelivery(undefined); setBoxError('') }}
+      onPackReceipt={(receipt) => {
+        const inventory = new Map(receipt.inventory.map((row) => [row.code, row]))
+        setStatus((current) => current ? { ...current, balance: receipt.balance } : current)
+        setBox((current) => {
+          if (!current?.enabled) return current
+          const items = current.items.map((item) => {
+            const row = inventory.get(item.code)
+            return row ? { ...item, available: row.available, pending: row.pending } : { ...item, available: 0, pending: 0 }
+          })
+          return { ...current, items, total: items.reduce((sum, row) => sum + row.available + row.pending, 0) }
+        })
+      }}
       onDeliveryDone={() => { setDelivery(undefined); setBoxError('') }}
       onUse={submitBoxItem} onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
     {error && <p className={styles.alert} role="alert">{error}</p>}
