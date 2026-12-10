@@ -3,6 +3,7 @@ import { applyChallengeChoice, challengeChoicesForViewer, challengeHold, escrowR
   isShunChallengeChoice, resolveChallenge, shunChallengeDeadline, type ChallengeKind, type ChallengeState } from './shun-challenge-state'
 import { lockShunItemUsers, postShunItemMovement } from './shun-item-inventory'
 import { shunDay } from './shun-master-rules'
+import { createNotificationWithDb } from './notification-write'
 
 type Tx = Prisma.TransactionClient
 const maxBalance = 2_147_483_647
@@ -10,6 +11,20 @@ const requestKeyPattern = /^[a-zA-Z0-9_-]{16,64}$/
 
 export class ShunExclusiveError extends Error {
   constructor(readonly code: 'INVALID' | 'BALANCE' | 'CONFLICT' | 'NOT_FOUND') { super(code) }
+}
+
+async function sendChallengeLetter(tx: Tx, row: ShunExclusiveChallenge, recipientId: string,
+  event: 'INCOMING' | 'RESELECT' | 'RESULT') {
+  const name = row.kind === 'TRUST' ? '信任' : '猜情寻'
+  const content = event === 'INCOMING' ? '你收到一封神秘来信，请在午夜前作出选择。'
+    : event === 'RESELECT' ? '这一轮平局，请在午夜前重新选择。'
+      : '挑战结果已出炉。打开来信可查看结果。'
+  const role = recipientId === row.actorId ? 'actor' : 'target'
+  await createNotificationWithDb(tx, { data: {
+    type: 'SYSTEM', recipientId, title: name, content,
+    link: '/shun-master?challenge=' + row.id,
+    key: ['shun-challenge', row.id, row.round, event, role].join(':'),
+  } })
 }
 
 function challengeState(row: ShunExclusiveChallenge): ChallengeState {
@@ -68,6 +83,7 @@ export async function openShunExclusiveChallenge(tx: Tx, input: OpenChallenge, n
     const changed = await tx.user.updateMany({ where: { id, points: { gte: amount } }, data: { points: { decrement: amount } } })
     if (changed.count !== 1) throw new ShunExclusiveError('BALANCE')
   }
+  await sendChallengeLetter(tx, row, targetId, 'INCOMING')
   return asViewer(row, actorId)
 }
 
@@ -96,6 +112,10 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   if (resolution.status === 'WAITING' || resolution.status === 'RESELECT') {
     const updated = await tx.shunExclusiveChallenge.update({ where: { id }, data: resolution.status === 'RESELECT'
       ? { round: resolution.round, actorChoice: null, targetChoice: null } : choices })
+    if (resolution.status === 'RESELECT') {
+      await sendChallengeLetter(tx, updated, row.actorId, 'RESELECT')
+      await sendChallengeLetter(tx, updated, row.targetId, 'RESELECT')
+    }
     return asViewer(updated, viewerId)
   }
 
@@ -131,5 +151,9 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   const updated = await tx.shunExclusiveChallenge.update({ where: { id }, data: {
     ...choices, ...resolution.fees, status: resolution.status, settledAt: now, attemptRefunded: refunded,
   } })
+  for (const recipientId of [row.actorId, row.targetId]) {
+    if (recipientId === action?.viewerId && resolution.status !== 'TIMED_OUT') continue
+    await sendChallengeLetter(tx, updated, recipientId, 'RESULT')
+  }
   return asViewer(updated, viewerId)
 }

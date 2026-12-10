@@ -140,6 +140,12 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const feeLogs = await prisma.pointLog.findMany({ where: { businessKey: { startsWith: 'shun-challenge:' + challengeId } } })
     assert.deepEqual(feeLogs.map(row => row.points).sort((a, b) => a - b), [-7, 7])
     assert.ok(feeLogs.every(row => row.after - row.before === row.points))
+    const letters = await prisma.notification.findMany({ where: { link: '/shun-master?challenge=' + challengeId },
+      select: { key: true, recipientId: true, content: true } })
+    assert.equal(letters.length, 2)
+    assert.equal(letters.find(row => row.key?.includes(':INCOMING:'))?.recipientId, challengeTarget)
+    assert.equal(letters.find(row => row.key?.includes(':RESULT:'))?.recipientId, challenger)
+    assert.ok(letters.every(row => !/独吞|平分|KEEP|SPLIT/.test(row.content ?? '')))
     assert.equal(await prisma.shunMasterSettings.count(), 0)
     await prisma.shunMasterSettings.create({ data: { id: 1, config: { ...defaultShunConfig, enabled: true, openHoursEnabled: false } } })
     settingsCreated = true
@@ -164,6 +170,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(timeout.status, 'TIMED_OUT')
     assert.equal(timeout.ownDelta, 14)
     assert.equal(timeout.peerChoice, null)
+    assert.equal(await prisma.notification.count({ where: { link: '/shun-master?challenge=' + startedGuess.id } }), 3)
     assert.equal(await spendable(challenger), 46)
     assert.equal(await spendable(challengeTarget), 6)
     assert.equal(await prisma.shunMasterRound.count(), 0, 'exclusive outcomes must not generate capture candidates')
