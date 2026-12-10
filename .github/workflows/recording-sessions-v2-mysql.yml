@@ -132,15 +132,16 @@ jobs:
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
             -e 'CREATE DATABASE ecfc_shun_pack_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           pnpm exec prisma db push --schema "$candidate_schema" --skip-generate
-          # db push's emoji literal is materialized as '?' in the baseline fixture.
-          # Restore the exact pre-existing default via an explicit UTF-8 session
-          # before applying the candidate. The actual migration must still leave no drift.
-          mysql --default-character-set=utf8mb4 --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa <<'SQL'
-          ALTER TABLE `BirthdayMessage` ALTER COLUMN `title` SET DEFAULT '🎂 生日纪念';
-          SQL
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
             < prisma/migrations/20261210185000_add_shun_item_pack_purchase/migration.sql
-          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          # Compare two actual databases on the same server. Both materialize
+          # the existing BirthdayMessage emoji default via the same Prisma
+          # driver, so the gate does not confuse driver normalization with drift.
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_shun_pack_expected CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          expected_url="${DATABASE_URL%/*}/ecfc_shun_pack_expected"
+          DATABASE_URL="$expected_url" pnpm exec prisma db push --skip-generate
+          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-url "$expected_url" --exit-code
           pnpm exec tsx --test tests/shun-pack-purchase-mysql.test.ts
 
       - name: Verify prescription badge matched credits and idempotent grants on isolated MySQL

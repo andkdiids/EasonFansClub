@@ -82,6 +82,7 @@ export function resolveChallenge(state: ChallengeState, now: Date, draw?: (max: 
   if (outcome.status === 'REFUND_TIE' || outcome.status === 'RESELECT') {
     return { status: 'CANCELLED', reason: 'FINAL_TIE', refundItem: true, refundAttempt: true, fees: noFees }
   }
+  if (!('actorDelta' in outcome)) throw new ShunChallengeStateError('INVALID_CHOICE')
   return { status: outcome.status, fees: fees(outcome) }
 }
 
