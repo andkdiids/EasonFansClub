@@ -79,6 +79,19 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const outsider = await createUser(0)
     assert.deepEqual(await listShunPackReceipts(outsider, firstPage.nextCursor), { receipts: [], nextCursor: null })
     await assert.rejects(listShunPackReceipts(userId, 'invalid'), isPurchaseError('INVALID_REQUEST'))
+    const fixtureChallenge = await prisma.shunExclusiveChallenge.create({ data: {
+      actorId: userId, targetId: outsider, requestKey: randomUUID(), kind: 'TRUST', status: 'WAITING',
+      day: '2026-12-10', initialChoice: 'SPLIT', actorChoice: 'SPLIT',
+      actorHold: 7, targetHold: 7, expiresAt: new Date('2026-12-10T16:00:00.000Z'),
+    } })
+    try {
+      await assert.rejects(prisma.user.delete({ where: { id: outsider } }), { code: 'P2003' })
+      assert.equal(await prisma.shunExclusiveChallenge.count({
+        where: { id: fixtureChallenge.id, status: 'WAITING', expiresAt: { lte: new Date('2026-12-10T16:00:00.000Z') } },
+      }), 1)
+    } finally {
+      await prisma.shunExclusiveChallenge.delete({ where: { id: fixtureChallenge.id } })
+    }
     const rollbackUser = await createUser(100)
     const newOffer = await getShunPackOffer()
     assert.ok(newOffer)

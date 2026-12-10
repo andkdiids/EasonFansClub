@@ -1,0 +1,38 @@
+-- CreateTable
+CREATE TABLE `ShunExclusiveChallenge` (
+    `id` VARCHAR(191) NOT NULL,
+    `actorId` VARCHAR(191) NOT NULL,
+    `targetId` VARCHAR(191) NOT NULL,
+    `requestKey` VARCHAR(64) NOT NULL,
+    `kind` ENUM('GUESS_AFFECTION', 'TRUST') NOT NULL,
+    `status` ENUM('WAITING', 'SETTLED', 'TIMED_OUT', 'CANCELLED') NOT NULL DEFAULT 'WAITING',
+    `day` CHAR(10) NOT NULL,
+    `round` INTEGER NOT NULL DEFAULT 1,
+    `actorChoice` VARCHAR(12) NULL,
+    `targetChoice` VARCHAR(12) NULL,
+    `initialChoice` VARCHAR(12) NOT NULL,
+    `actorHold` INTEGER NOT NULL,
+    `targetHold` INTEGER NOT NULL,
+    `actorDelta` INTEGER NULL,
+    `targetDelta` INTEGER NULL,
+    `subsidy` INTEGER NULL,
+    `usedExtra` BOOLEAN NOT NULL DEFAULT false,
+    `attemptRefunded` BOOLEAN NOT NULL DEFAULT false,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `expiresAt` DATETIME(3) NOT NULL,
+    `settledAt` DATETIME(3) NULL,
+
+    INDEX `ShunExclusiveChallenge_actorId_day_attemptRefunded_idx`(`actorId`, `day`, `attemptRefunded`),
+    INDEX `ShunExclusiveChallenge_targetId_day_kind_status_idx`(`targetId`, `day`, `kind`, `status`),
+    INDEX `ShunExclusiveChallenge_actorId_createdAt_id_idx`(`actorId`, `createdAt`, `id`),
+    INDEX `ShunExclusiveChallenge_targetId_createdAt_id_idx`(`targetId`, `createdAt`, `id`),
+    INDEX `ShunExclusiveChallenge_status_expiresAt_id_idx`(`status`, `expiresAt`, `id`),
+    UNIQUE INDEX `ShunExclusiveChallenge_actorId_requestKey_key`(`actorId`, `requestKey`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- AddForeignKey
+ALTER TABLE `ShunExclusiveChallenge` ADD CONSTRAINT `ShunExclusiveChallenge_actorId_fkey` FOREIGN KEY (`actorId`) REFERENCES `User`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `ShunExclusiveChallenge` ADD CONSTRAINT `ShunExclusiveChallenge_targetId_fkey` FOREIGN KEY (`targetId`) REFERENCES `User`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;

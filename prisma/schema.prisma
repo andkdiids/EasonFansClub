@@ -5148,6 +5148,8 @@ model Task {
 
 model User {
   ShunItemPackPurchase ShunItemPackPurchase[]
+  ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")
+  ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")
   FrameMarketAssets FrameMarketAsset[]
   FrameSubmissions FrameSubmission[]
   FrameMarketProducts FrameMarketProduct[]
@@ -7720,6 +7722,54 @@ model ShunItemGrant {
 
   @@unique([taskId, userId])
   @@index([taskId, status, userId])
+}
+
+/// Exclusive challenges never enter the legacy ShunMasterRound or capture flow.
+/// RESTRICT intentionally prevents hard-deleting a participant with unresolved
+/// escrow. The account purge must clear settled records in its own transaction.
+model ShunExclusiveChallenge {
+  id              String                       @id @default(cuid())
+  actorId         String
+  targetId        String
+  requestKey      String                       @db.VarChar(64)
+  kind            ShunExclusiveChallengeKind
+  status          ShunExclusiveChallengeStatus @default(WAITING)
+  day             String                       @db.Char(10)
+  round           Int                          @default(1)
+  actorChoice     String?                      @db.VarChar(12)
+  targetChoice    String?                      @db.VarChar(12)
+  initialChoice   String                       @db.VarChar(12)
+  actorHold       Int
+  targetHold      Int
+  actorDelta      Int?
+  targetDelta     Int?
+  subsidy         Int?
+  usedExtra       Boolean                      @default(false)
+  attemptRefunded Boolean                      @default(false)
+  createdAt       DateTime                     @default(now())
+  expiresAt       DateTime
+  settledAt       DateTime?
+  actor           User                         @relation("ShunExclusiveChallengeActor", fields: [actorId], references: [id], onDelete: Restrict)
+  target          User                         @relation("ShunExclusiveChallengeTarget", fields: [targetId], references: [id], onDelete: Restrict)
+
+  @@unique([actorId, requestKey])
+  @@index([actorId, day, attemptRefunded])
+  @@index([targetId, day, kind, status])
+  @@index([actorId, createdAt, id])
+  @@index([targetId, createdAt, id])
+  @@index([status, expiresAt, id])
+}
+
+enum ShunExclusiveChallengeKind {
+  GUESS_AFFECTION
+  TRUST
+}
+
+enum ShunExclusiveChallengeStatus {
+  WAITING
+  SETTLED
+  TIMED_OUT
+  CANCELLED
 }
 
 model ShunItemPackPurchase {

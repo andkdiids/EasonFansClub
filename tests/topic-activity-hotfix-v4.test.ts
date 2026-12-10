@@ -300,6 +300,16 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.equal(packUserFields.filter((field) => field === packRelation).length, 1)
   comparableBlocks.set('User', packUserFields.filter((field) => field !== packRelation))
   assert.ok(comparableBlocks.delete('ShunItemPackPurchase'))
+  const challengeUserRelations = [
+    'ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")',
+    'ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")',
+  ]
+  const challengeUserFields = comparableBlocks.get('User')!
+  for (const field of challengeUserRelations) assert.equal(challengeUserFields.filter(row => row === field).length, 1)
+  comparableBlocks.set('User', challengeUserFields.filter(field => !challengeUserRelations.includes(field)))
+  for (const block of ['ShunExclusiveChallenge', 'ShunExclusiveChallengeKind', 'ShunExclusiveChallengeStatus']) {
+    assert.ok(comparableBlocks.delete(block))
+  }
   // Leaderboard automatic reward additive models (config / run gate / cap / audit).
   for (const name of ['LeaderboardRewardSettings', 'LeaderboardSettlementRun', 'LeaderboardWeeklyCapUsage',
     'LeaderboardRewardGrant', 'LeaderboardBadgeGrant']) {
