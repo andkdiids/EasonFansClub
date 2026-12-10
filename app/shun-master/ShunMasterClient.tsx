@@ -1204,6 +1204,12 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         })
       }}
       onDeliveryDone={() => { setDelivery(undefined); setBoxError('') }}
+      onChallengeStarted={(id) => {
+        setBoxOpen(false)
+        setChallengeId(id)
+        void loadStatus()
+        void loadItems()
+      }}
       onUse={submitBoxItem} onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
     {error && <p className={styles.alert} role="alert">{error}</p>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}

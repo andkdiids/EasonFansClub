@@ -46,7 +46,9 @@ export async function GET(request: Request, { params }: Context) {
       const limit = limitRaw === null ? undefined : Number(limitRaw)
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) return json({ message: '分页参数无效。' }, 400)
       if (cursor && !/^\d{1,6}$/.test(cursor)) return json({ message: '分页参数无效。' }, 400)
-      return json(await shunTargetFriends(guard.user.id, { q, cursor, limit }))
+      const challenge = query.get('challenge')
+      if (challenge && challenge !== 'GUESS_AFFECTION' && challenge !== 'TRUST') return json({ code: 'INVALID' }, 400)
+      return json(await shunTargetFriends(guard.user.id, { q, cursor, limit, challenge: challenge || undefined }))
     }
     if (action === 'items') {
       const webPack = new URL(request.url).searchParams.get('view') === 'pack'

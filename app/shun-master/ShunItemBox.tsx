@@ -7,6 +7,7 @@ import { publicImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
 import { closeDialogSafely, isDialogOpen, openDialogSafely } from '@/lib/utils/dialog'
 import { ShunPackCard, type PackOffer, type PackReceipt } from './ShunPackCard'
+import { ShunChallengeStart } from './ShunChallengeLetter'
 import { ShunPackHistory } from './ShunPackHistory'
 import styles from './shun.module.css'
 
@@ -112,7 +113,8 @@ type BoxView =
   | { kind: 'list' }
   | { kind: 'detail'; code: string }
   | { kind: 'confirm'; code: string }
-  | { kind: 'friends' }
+  | { kind: 'friends'; challenge?: 'GUESS_AFFECTION' | 'TRUST' }
+  | { kind: 'challenge'; challenge: 'GUESS_AFFECTION' | 'TRUST'; friend: Friend }
 
 const filters: { key: Filter; label: string }[] = [
   { key: 'all', label: '全部' }, { key: 'acquired', label: '获取' },
@@ -138,7 +140,7 @@ export function ShunInventoryGrid({ items, onSelect }: Readonly<{ items: ShunIte
   </ul>
 }
 
-export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone, onPackReceipt }: {
+export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMessage, delivery, onUse, onTarget, onDeliveryDone, onPackReceipt, onChallengeStarted }: {
   box: Extract<ShunBoxData, { enabled: true }>
   open: boolean
   initialItemCode?: string
@@ -151,6 +153,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
   /** 清除已完成的赠礼展示状态并回到「我的道具」；不触发任何赠礼请求。 */
   onDeliveryDone: () => void
   onPackReceipt?: (receipt: PackReceipt) => void
+  onChallengeStarted?: (id: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [fallbackBackdrop, setFallbackBackdrop] = useState(false)
@@ -162,6 +165,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
   const [tab, setTab] = useState<'items' | 'guide' | 'history'>('items')
   const [view, setView] = useState<BoxView>({ kind: 'list' })
   const selecting = view.kind === 'friends'
+  const challengeKind = view.kind === 'friends' ? view.challenge : undefined
   const [friends, setFriends] = useState<Friend[]>()
   const [friendQuery, setFriendQuery] = useState('')
   const [friendCursor, setFriendCursor] = useState<string | null>(null)
@@ -251,9 +255,9 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
    * 列表完全来自服务端的 target-friends（互关 + 当日额度 + 账号资格），
    * 前端不再拿通讯录全量清单再用 eligibleIds 本地标记“暂不可顺取”。
    */
-  function openFriendSelector() {
+  function openFriendSelector(challenge?: 'GUESS_AFFECTION' | 'TRUST') {
     savedBodyScroll.current = bodyRef.current?.scrollTop ?? 0
-    setView({ kind: 'friends' })
+    setView({ kind: 'friends', challenge })
     setFriendQuery('')
     setFriendCursor(null)
     setFriendTotal(0)
@@ -283,6 +287,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
     setFriendLoading(true)
     setError('')
     const query = new URLSearchParams({ q: friendQuery.trim() })
+    if (challengeKind) query.set('challenge', challengeKind)
     if (append && friendCursor) query.set('cursor', friendCursor)
     try {
       const response = await fetch('/api/shun-master/target-friends?' + query, { cache: 'no-store' })
@@ -315,7 +320,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
     const timer = window.setTimeout(() => { void loadFriends(sequence, false) }, 250)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, selecting, friendQuery])
+  }, [open, selecting, friendQuery, challengeKind])
 
   function onFriendListScroll(event: UIEvent<HTMLUListElement>) {
     if (!friendCursor || friendLoadingRef.current || error) return
@@ -332,8 +337,13 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
     if (item.code === 'FRIEND_GIFT') {
       return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => setView({ kind: 'confirm', code: item.code })}>随机赠送</button>
     }
+    const code = item.code
+    if ((code === 'GUESS_AFFECTION' || code === 'TRUST') && onChallengeStarted) {
+      return <button type="button" disabled={busy || !item.available || !item.enabled}
+        onClick={() => openFriendSelector(code)}>选择好友</button>
+    }
     if (item.code === 'TARGET_FRIEND') {
-      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={openFriendSelector}>选择好友</button>
+      return <button type="button" disabled={busy || !item.available || !item.enabled} onClick={() => openFriendSelector()}>选择好友</button>
     }
     if (['DOUBLE_AMOUNT', 'EXTRA_SUSPECT'].includes(item.code)) {
       return <button type="button" disabled={busy || (!item.pending && (!item.available || !item.enabled))}
@@ -429,7 +439,16 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
         <div className={styles.pickFooter}>
           <button type="button" disabled={busy} onClick={() => leaveFriendSelector()}>返回</button>
           <button type="button" className={styles.primary} disabled={busy || !friendSelected}
-            onClick={() => { const id = friendSelected; if (!id) return; leaveFriendSelector(false); onTarget(id) }}>确认选择</button>
+            onClick={() => {
+              if (!selectedFriend) return
+              if (challengeKind) {
+                ++friendRequest.current
+                setView({ kind: 'challenge', challenge: challengeKind, friend: selectedFriend })
+              } else {
+                leaveFriendSelector(false)
+                onTarget(selectedFriend.id)
+              }
+            }}>确认选择</button>
         </div>
       </footer>
     </div> : <>
@@ -449,7 +468,10 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
         ))}
       </div>}
       <div className={styles.itemBody} ref={bodyRef}>
-        {detailItem ? <section className={styles.itemDetail} aria-label={detailItem.name}>
+        {view.kind === 'challenge' && onChallengeStarted ? <ShunChallengeStart
+          kind={view.challenge} targetId={view.friend.id} name={view.friend.displayName || view.friend.nickname}
+          onBack={() => setView({ kind: 'friends', challenge: view.challenge })} onStarted={onChallengeStarted} />
+        : detailItem ? <section className={styles.itemDetail} aria-label={detailItem.name}>
           <div className={styles.itemDetailHead}>
             <span className={`${styles.itemIcon} ${rarityClass[detailItem.rarity] ?? ''}`} aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
@@ -533,6 +555,9 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
             </ul>
             <p className={styles.itemFootnote}>点击卡片查看完整说明与使用入口；没有道具时图鉴也会完整展示。</p>
           </>}
+          {tab === 'guide' && box.items.some(item => item.code === 'GUESS_AFFECTION') && <p className={styles.itemFootnote}>
+            猜情寻、信任、对不起，谢谢仅可从顺手随机道具包获得。
+          </p>}
           {tab === 'guide' && <section className={styles.itemGuide} aria-label="道具获取方式">
             <ol>
               {box.packOffer && <li><strong>{box.packOffer.name}</strong><span>猜情寻、信任、对不起，谢谢仅可通过道具包获得。</span></li>}

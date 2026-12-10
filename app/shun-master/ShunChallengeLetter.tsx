@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
+import { createUUID } from '@/lib/utils/uuid'
 import { closeDialogSafely, openDialogSafely } from '@/lib/utils/dialog'
 import styles from './shun.module.css'
 
@@ -90,4 +91,58 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
         onClick={() => setRetry(value => value + 1)}>刷新来信状态</button>}
     </div>
   </dialog>
+}
+
+export function ShunChallengeStart({ kind, targetId, name, onBack, onStarted }: {
+  kind: 'GUESS_AFFECTION' | 'TRUST'; targetId: string; name: string; onBack: () => void; onStarted: (id: string) => void
+}) {
+  const [choice, setChoice] = useState<Choice>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [uncertain, setUncertain] = useState(false)
+  const key = useRef<string | undefined>(undefined)
+  const pending = useRef(false)
+  const choices: Choice[] = kind === 'TRUST' ? ['KEEP', 'SPLIT'] : ['SCISSORS', 'ROCK', 'PAPER']
+  async function send() {
+    if (pending.current || !choice) return
+    try { key.current ||= createUUID() } catch { setError('暂时无法创建请求，请刷新后重试。'); return }
+    pending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch('/api/shun-master/challenges', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'start', targetId, kind, choice, requestKey: key.current }),
+      })
+      const data = await response.json() as { challenge?: Challenge; code?: string; message?: string }
+      if (!response.ok || !data.challenge) {
+        if (response.status >= 500) throw new Error('START_UNKNOWN')
+        setUncertain(false)
+        key.current = undefined
+        setError(data.message ?? (data.code === 'BALANCE' ? '双方可用挂号费不足，暂时不能发起。' : '暂时无法向这位好友发起挑战。'))
+        return
+      }
+      onStarted(data.challenge.id)
+    } catch {
+      setUncertain(true)
+      setError('还没确认是否发起成功。请重试原请求，不会重复扣除。')
+    } finally {
+      setBusy(false)
+      pending.current = false
+    }
+  }
+  return <section className={styles.itemDetail} aria-label="发起专属挑战">
+    <h3>{kind === 'TRUST' ? '信任' : '猜情寻'} · {name}</h3>
+    <p>你将消耗一次顺取机会。双方完成前，对方不会看到你的选择。</p>
+    <div className={styles.itemDetailActions}>
+      {choices.map(value => <button type="button" key={value} aria-pressed={choice === value}
+        className={choice === value ? styles.itemTabActive : undefined} disabled={busy || uncertain}
+        onClick={() => setChoice(value)}>{label[value]}</button>)}
+    </div>
+    {error && <p role="alert" className={styles.itemFootnote}>{error}</p>}
+    <div className={styles.itemDetailActions}>
+      <button type="button" disabled={busy || !choice} onClick={() => void send()}>{uncertain ? '重试确认' : '确认发起'}</button>
+      <button type="button" disabled={busy || uncertain} onClick={onBack}>返回</button>
+    </div>
+  </section>
 }
