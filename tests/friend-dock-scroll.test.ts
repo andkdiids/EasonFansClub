@@ -6,7 +6,7 @@ const dock = readFileSync('components/FriendDock.tsx', 'utf8')
 const css = readFileSync('app/globals.css', 'utf8')
 
 test('移动 FriendDock 锁定并恢复背景滚动，桌面非模态面板不锁页面', () => {
-  assert.match(dock, /data-scroll-boundary=\{isMobileDrawer \? "modal" : "panel"\}/)
+  assert.match(dock, /data-scroll-boundary=\{isMobileDrawer \|\| hasCoarsePrimaryPointer \? "modal" : "panel"\}/)
   assert.doesNotMatch(dock, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
   const shared = readFileSync('components/layout/OverlayScrollBoundaries.tsx', 'utf8')
   assert.match(shared, /:is\(\[role="dialog"\],\s*\[role="alertdialog"\]\)\[aria-modal="true"\]/)
