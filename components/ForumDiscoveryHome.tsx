@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { observeFreshPublicBadgeEquipment, restoreWarmPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { bindForumPullRefresh } from '@/lib/forum-pull-refresh'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ForumDiscoveryCard } from '@/components/ForumDiscoveryCard'
 import { ForumDiscoveryMasonry } from '@/components/ForumDiscoveryMasonry'
@@ -110,8 +111,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const initializedSessionKeyRef = useRef('')
   const memoryGeneration = useRef(-1)
   const sentinelRef = useRef<HTMLDivElement>(null)
-  const touchStartRef = useRef<number | null>(null)
-  const pullDistanceRef = useRef(0)
+  const pullSurfaceRef = useRef<HTMLElement>(null)
   const fishPreviewHistoryRef = useRef(false)
   const initializedFishHashRef = useRef(false)
   const previousDiscoveryQueryStringRef = useRef(queryString)
@@ -590,7 +590,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     refreshingRef.current = true
     setIsRefreshing(true)
     setPullDistance(0)
-    pullDistanceRef.current = 0
     try {
       await loadPage(true, true)
       if (scrollToTop) window.scrollTo({ top: 0, behavior: 'auto' })
@@ -620,32 +619,12 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   }, [boardValue, refresh])
 
   useEffect(() => {
-    const onTouchStart = (event: TouchEvent) => {
-      touchStartRef.current = window.scrollY <= 0 ? event.touches[0]?.clientY ?? null : null
-    }
-    const onTouchMove = (event: TouchEvent) => {
-      if (touchStartRef.current === null || window.scrollY > 0) return
-      const distance = Math.max(0, Math.min(96, (event.touches[0]?.clientY || 0) - touchStartRef.current))
-      pullDistanceRef.current = distance
-      setPullDistance(distance)
-      if (distance > 8) event.preventDefault()
-    }
-    const onTouchEnd = () => {
-      touchStartRef.current = null
-      if (pullDistanceRef.current >= 64) refresh()
-      else {
-        pullDistanceRef.current = 0
-        setPullDistance(0)
-      }
-    }
-    window.addEventListener('touchstart', onTouchStart, { passive: true })
-    window.addEventListener('touchmove', onTouchMove, { passive: false })
-    window.addEventListener('touchend', onTouchEnd, { passive: true })
-    return () => {
-      window.removeEventListener('touchstart', onTouchStart)
-      window.removeEventListener('touchmove', onTouchMove)
-      window.removeEventListener('touchend', onTouchEnd)
-    }
+    const surface = pullSurfaceRef.current
+    if (!surface) return
+    return bindForumPullRefresh(surface, {
+      updateDistance: setPullDistance,
+      refresh: () => void refresh(),
+    })
   }, [refresh])
 
   function updateTab(value: string) {
@@ -719,7 +698,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const fishPreviewIndex = fishPreviewPost ? posts.findIndex((post) => post.id === fishPreviewPost.id) : -1
 
   return (
-    <section className="forum-discovery-page" data-forum-discovery data-forum-presentation={presentationMode} data-forum-minimal={minimalMode ? 'true' : 'false'}>
+    <section ref={pullSurfaceRef} className="forum-discovery-page" data-forum-discovery data-forum-presentation={presentationMode} data-forum-minimal={minimalMode ? 'true' : 'false'}>
       {savedDraftNotice ? <div role="status" className="pointer-events-none fixed inset-x-0 top-20 z-50 mx-auto w-fit rounded-full bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-md">草稿已保存</div> : null}
       <div className="forum-discovery-pull-indicator" style={{ height: pullDistance ? `${pullDistance}px` : undefined }} aria-live="polite">
         {pullDistance >= 64 ? '松开刷新' : pullDistance > 8 ? '下拉刷新' : ''}
