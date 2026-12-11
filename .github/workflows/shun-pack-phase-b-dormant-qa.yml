@@ -44,10 +44,46 @@ jobs:
           pnpm exec prisma db push --schema "$schema" --skip-generate
           db=(mysql --protocol=TCP -h 127.0.0.1 -uroot ecfc_shun_pack_qa)
           "${db[@]}" -e 'SET GLOBAL log_bin_trust_function_creators=1'
-          for name in 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
+          "${db[@]}" -e 'CREATE TABLE _prisma_migrations (migration_name VARCHAR(255), checksum CHAR(64), finished_at DATETIME NULL, rolled_back_at DATETIME NULL)'
+          add_fixture_ledger() {
+            local file="$1" name digest
+            name="$(basename -- "$(dirname -- "$file")")"
+            digest="$(sha256sum "$file" | cut -d ' ' -f 1)"
+            [[ "$name" =~ ^[0-9]{14}_[a-z0-9_]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+            "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('$name', '$digest', NOW(), NULL)"
+          }
+          for file in prisma/migrations/[0-9]*/migration.sql; do
+            case "$file" in
+              */20261210184000_add_shun_escrow_headroom_column/*|*/20261210185000_add_shun_item_pack_purchase/*|*/20261210204000_add_shun_exclusive_challenge/*) continue ;;
+            esac
+            add_fixture_ledger "$file"
+          done
+          if result="$(pnpm exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
+            echo 'Missing Phase A was accepted'; exit 1
+          fi
+          grep -Fx 'SHUN_PACK_DARK_FAILED=DARK_SHUN_PHASE_A_NOT_APPLIED' <<< "$result"
+          phase_a=prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
+          "${db[@]}" < "$phase_a"
+          add_fixture_ledger "$phase_a"
+          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING'
+          for name in 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
             "${db[@]}" < "prisma/migrations/$name/migration.sql"
           done
-      - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
+      - name: Prove ordinary deploy modes cannot use the dormant source
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/deploy-safety.sh
+          deploy_require_dark_pack_commit_mode shun-pack-dark . HEAD
+          if deploy_require_dark_pack_commit_mode full . HEAD; then echo 'Unexpected allowed mode: full'; exit 1; fi
+          if deploy_require_dark_pack_commit_mode skip-db . HEAD; then echo 'Unexpected allowed mode: skip-db'; exit 1; fi
+          if deploy_require_dark_pack_commit_mode shun-column-only . HEAD; then echo 'Unexpected allowed mode: shun-column-only'; exit 1; fi
+          head_good() { return 0; }
+          no_a() { return 1; }
+          drift() { echo 'SHUN_PACK_DARK=UNVERIFIED'; }
+          if deploy_run_dark_pack_preflight head_good no_a; then echo 'Unexpected successful preflight: no_a'; exit 1; fi
+          if deploy_run_dark_pack_preflight head_good drift; then echo 'Unexpected successful preflight: drift'; exit 1; fi
+      - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-pack-dark-guard.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
       - run: pnpm exec playwright install --with-deps chromium
       - name: Verify authenticated weekly purchase against actual Next and MySQL
         env:

@@ -10,11 +10,33 @@ deploy_parse_db_mode_arg() {
       case "$1" in
         --skip-db) printf 'skip-db\n' ;;
         --shun-column-only) printf 'shun-column-only\n' ;;
+        --shun-pack-dark) printf 'shun-pack-dark\n' ;;
         *) return 2 ;;
       esac
       ;;
     *) return 2 ;;
   esac
+}
+
+deploy_require_dark_pack_commit_mode() {
+  local mode="$1" repository="$2" commit="$3" marker entry version
+  marker=scripts/shun-pack-dark.version
+  entry="$(git -C "$repository" ls-tree "$commit" -- "$marker")" || return 1
+  if [ -z "$entry" ]; then
+    [ "$mode" != shun-pack-dark ]
+    return
+  fi
+  [ "$mode" = shun-pack-dark ] && [[ "$entry" == '100644 blob '* ]] || return 1
+  version="$(git -C "$repository" show "$commit:$marker")" || return 1
+  [ "$version" = 'shun-pack-dark-v1' ]
+}
+
+deploy_run_dark_pack_preflight() {
+  local verify_head="$1" inspect="$2" observed
+  "$verify_head" || return 1
+  observed="$("$inspect")" || return 1
+  [ "$observed" = 'SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING' ] || return 1
+  "$verify_head"
 }
 
 deploy_require_reviewed_shun_live_sha() {

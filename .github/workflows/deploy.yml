@@ -93,6 +93,7 @@ on:
           - full
           - skip-db
           - shun-column-only
+          - shun-pack-dark
         default: full
       expected_live_sha:
         description: Full verified current Web and Worker SHA (required only for shun-column-only)
@@ -381,6 +382,9 @@ jobs:
           deploy_db_mode="${DEPLOY_DB_MODE:-full}"
           case "${deploy_db_mode}" in
             full|skip-db) ;;
+            shun-pack-dark)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] || exit 2
+              ;;
             shun-column-only)
               [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] || exit 2
               [[ "$EXPLICIT_EXPECTED_LIVE_SHA" =~ ^[0-9a-f]{40}$ && "$EXPLICIT_EXPECTED_LIVE_SHA" == "$EXPECTED_PRODUCTION_SHA" ]] || {
@@ -440,6 +444,9 @@ jobs:
           elif [[ "${deploy_db_mode}" == shun-column-only ]]; then
             deploy_arguments+=(--shun-column-only)
             echo "DATABASE_DEPLOYMENT_MODE=SHUN_COLUMN_ONLY"
+          elif [[ "${deploy_db_mode}" == shun-pack-dark ]]; then
+            deploy_arguments+=(--shun-pack-dark)
+            echo "DATABASE_DEPLOYMENT_MODE=SHUN_PACK_DARK"
           else
             echo "DATABASE_DEPLOYMENT_MODE=FULL"
           fi

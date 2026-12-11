@@ -52,22 +52,22 @@ export function shunDdlBlocker(f: ShunDdlFacts): string | null {
   return null
 }
 
-async function run() {
-  const [casing] = await prisma.$queryRaw<Array<{ mode: bigint | number }>>`
+export async function inspectShunPackMigration(db = prisma) {
+  const [casing] = await db.$queryRaw<Array<{ mode: bigint | number }>>`
     SELECT @@lower_case_table_names AS mode
   `
   const mode = mysqlNameMode(casing?.mode)
-  const ledger = await prisma.$queryRaw<Array<{ name: string; finished: Date | null }>>`
+  const ledger = await db.$queryRaw<Array<{ name: string; finished: Date | null }>>`
     SELECT migration_name AS name, finished_at AS finished FROM _prisma_migrations
     WHERE migration_name IN (${challenge}, ${pack}) AND rolled_back_at IS NULL
   `
-  const columns = await prisma.$queryRaw<Array<{ name: string; type: string; nullable: string; initialValue: string | null }>>`
+  const columns = await db.$queryRaw<Array<{ name: string; type: string; nullable: string; initialValue: string | null }>>`
     SELECT COLUMN_NAME AS name, DATA_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS initialValue
     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND BINARY (CASE WHEN @@lower_case_table_names = 0 THEN TABLE_NAME ELSE LOWER(TABLE_NAME) END)
       = BINARY (CASE WHEN @@lower_case_table_names = 0 THEN 'User' ELSE 'user' END)
       AND COLUMN_NAME = 'shunEscrowHeadroom'
   `
-  const phaseA = await prisma.$queryRaw<Array<{ checksum: string; finished: Date | null; rolledBack: Date | null }>>`
+  const phaseA = await db.$queryRaw<Array<{ checksum: string; finished: Date | null; rolledBack: Date | null }>>`
     SELECT checksum, finished_at AS finished, rolled_back_at AS rolledBack FROM _prisma_migrations
     WHERE migration_name = ${columnPhase}
   `
@@ -76,14 +76,14 @@ async function run() {
   if (phaseA.length !== 1 || !phaseA[0].finished || phaseA[0].rolledBack || phaseA[0].checksum !== phaseAChecksum ||
       columns.length !== 1 || !installed || installed.type !== 'int' || installed.nullable !== 'NO' ||
       String(installed.initialValue) !== '0') throw new Error('PHASE_A_UNVERIFIED')
-  const artifacts = await prisma.$queryRaw<Array<{ name: string; engine: string; format: string }>>`
+  const artifacts = await db.$queryRaw<Array<{ name: string; engine: string; format: string }>>`
     SELECT TABLE_NAME AS name, ENGINE AS engine, ROW_FORMAT AS format
     FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND ( (@@lower_case_table_names = 0 AND BINARY TABLE_NAME IN
         ('User', 'ShunItemPackPurchase', 'ShunExclusiveChallenge', 'ShunDefenseReceipt', 'ShunEscrowMovement')) OR
       (@@lower_case_table_names IN (1, 2) AND BINARY LOWER(TABLE_NAME) IN
         ('user', 'shunitempackpurchase', 'shunexclusivechallenge', 'shundefensereceipt', 'shunescrowmovement')) )
   `
-  const triggers = await prisma.$queryRaw<Array<{ name: string; kind: string; timing: string; tbl: string }>>`
+  const triggers = await db.$queryRaw<Array<{ name: string; kind: string; timing: string; tbl: string }>>`
     SELECT TRIGGER_NAME AS name, EVENT_MANIPULATION AS kind, ACTION_TIMING AS timing, EVENT_OBJECT_TABLE AS tbl
     FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
       AND TRIGGER_NAME IN ('User_guard_shun_headroom_insert', 'User_guard_shun_headroom_update')
@@ -99,7 +99,7 @@ async function run() {
   }
   const t = artifacts[0]
   if (ledger.length || triggers.length || artifacts.length !== 1 || !t || !tableNameMatches(t.name, 'User', mode)) throw new Error('PARTIAL_SCHEMA_OR_LEDGER')
-  const [server] = await prisma.$queryRaw<Array<{ schemaName: string; roleName: string; version: string; ro: bigint; sro: bigint; bin: bigint; trust: bigint }>>`
+  const [server] = await db.$queryRaw<Array<{ schemaName: string; roleName: string; version: string; ro: bigint; sro: bigint; bin: bigint; trust: bigint }>>`
     SELECT DATABASE() AS schemaName, CURRENT_ROLE() AS roleName, VERSION() AS version,
       @@GLOBAL.read_only AS ro, @@GLOBAL.super_read_only AS sro,
       @@GLOBAL.log_bin AS bin, @@GLOBAL.log_bin_trust_function_creators AS trust
@@ -107,7 +107,7 @@ async function run() {
   if (!server || server.roleName !== 'NONE') throw new Error('EFFECTIVE_GRANTS_UNVERIFIED')
   let grants: Array<Record<string, string>>
   try {
-    grants = await prisma.$queryRawUnsafe<Array<Record<string, string>>>('SHOW GRANTS FOR CURRENT_USER()')
+    grants = await db.$queryRawUnsafe<Array<Record<string, string>>>('SHOW GRANTS FOR CURRENT_USER()')
   } catch {
     throw new Error('EFFECTIVE_GRANTS_UNVERIFIED')
   }
@@ -123,7 +123,7 @@ async function run() {
 
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('/check-shun-migration-readiness.ts')) {
   const safe = /^(?:PHASE_A_UNVERIFIED|MYSQL_NAME_MODE_UNVERIFIED|APPLIED_SCHEMA_UNVERIFIED|PARTIAL_SCHEMA_OR_LEDGER|EFFECTIVE_GRANTS_UNVERIFIED|INSTANT_DICTIONARY_METADATA_UNAVAILABLE|MYSQL_VERSION_UNVERIFIED|WRITER_UNVERIFIED|TRIGGER_BINLOG_POLICY_UNVERIFIED|USER_TABLE_NOT_INSTANT_ELIGIBLE|INSTANT_DICTIONARY_CAPACITY_UNVERIFIED)$/
-  void run().then(result => console.log('SHUN_MIGRATION_PREFLIGHT=' + result)).catch((error: unknown) => {
+  void inspectShunPackMigration().then(result => console.log('SHUN_MIGRATION_PREFLIGHT=' + result)).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : ''
     console.error('SHUN_MIGRATION_PREFLIGHT_FAILED=' + (safe.test(message) ? message : 'METADATA_QUERY_FAILED'))
     process.exitCode = 1
