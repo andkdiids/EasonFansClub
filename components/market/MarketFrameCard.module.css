@@ -1,8 +1,3 @@
-:global(html:has(dialog[data-market-frame-dialog][open])),
-:global(body:has(dialog[data-market-frame-dialog][open])) {
-  overflow: hidden;
-}
-
 .dialog {
   overscroll-behavior: contain;
 }

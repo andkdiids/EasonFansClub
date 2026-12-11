@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+html:has(dialog[data-market-frame-dialog][open]),
+body:has(dialog[data-market-frame-dialog][open]) {
+  overflow: hidden;
+}
+
 @font-face {
   font-family: "ECFC-Title";
   src: url("/fonts/SourceHanSerifSC-SemiBold.ttf") format("truetype");
