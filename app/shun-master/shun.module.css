@@ -872,4 +872,24 @@
 @media(max-width:350px){.packAwards{grid-template-columns:minmax(0,1fr)}}
 
 .itemDetailActions[data-hand-choices] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.itemDetailActions[data-hand-choices] button { display: grid; place-items: center; min-height: 48px; padding: 6px; }
+.itemDetailActions[data-hand-choices] button {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+  padding: 6px;
+  border-color: var(--border);
+  background: var(--surface-subtle);
+  color: var(--foreground);
+  font-weight: inherit;
+}
+.itemDetailActions[data-hand-choices] button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--surface-subtle);
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.itemDetailActions[data-hand-choices] button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.itemDetailActions[data-hand-choices] button svg { pointer-events: none; }
