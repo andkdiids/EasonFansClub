@@ -77,7 +77,8 @@ test('好友列表、通知中心、未读数量与关闭逻辑未被改写', ()
   assert.match(client, /onClick=\{closeDock\}/)
   assert.match(client, /aria-label="关闭活跃症窗口"/)
   assert.match(client, /新建分组/)
-  assert.match(client, /friend-dock-primary-tabs/)
+  assert.match(client, /<FriendSwipePager\b/)
+  assert.match(read('components/FriendSwipePager.tsx'), /className="friend-dock-primary-tabs friend-swipe-tabs"[^>]*role="tablist"/)
 })
 
 test('活跃症的共享顶部在默认任务页保留通知入口，单人会话不显示入口', () => {
