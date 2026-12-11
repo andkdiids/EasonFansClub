@@ -90,6 +90,7 @@ test('Prisma client reads only fixed, noninterpolated metadata; wrong DB or writ
 test('dispatch has only bounded fixed redacted reader behind shared lock and exact main pin', () => {
   const yml = readFileSync(new URL('../workflows/production-shun-phase-a-redacted-diagnostic.yml', import.meta.url), 'utf8')
   assert.match(yml, /environment: Production/)
+  assert.equal([...yml.matchAll(/- name: Remove confined temporary production directory/g)].length, 1)
   assert.match(yml, /candidate_sha:\n[\s\S]+expected_production_sha:[\s\S]+required: true/)
   assert.match(yml, /StrictHostKeyChecking=yes/)
   assert.match(yml, /flock -s -n 9[\s\S]+ls-remote --exit-code origin refs\/heads\/main[\s\S]+timeout --kill-after=3s 45s node .* collect/)
