@@ -1,5 +1,8 @@
 import { listMyShunChallenges } from '../lib/shun-challenge-history'
 import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { listShunDefenseLetters, readShunDefenseLetter } from '../lib/shun-defense-letters'
 import { adjustRegistrationFeeBalance, awardRegistrationFee, consumeRegistrationFee } from '../lib/registration-fee'
 import assert from 'node:assert/strict'
@@ -386,6 +389,65 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(page2?.nextCursor, null)
     assert.equal(new Set([...page1.challenges, ...(page2?.challenges ?? [])].map(row => row.id)).size, 15)
     assert.equal((await prisma.shunItemInventory.findUniqueOrThrow({ where: { userId_code: { userId: multiActor, code: 'GUESS_AFFECTION' } } })).available, 1)
+    // The dark build must finish genuinely existing escrow after a process restart,
+    // without treating production feature flags or a mismatched cert as permission.
+    const releaseFixture = mkdtempSync(join(tmpdir(), 'shun-prod-servicing-'))
+    try {
+      const sha = 'b'.repeat(40)
+      mkdirSync(join(releaseFixture, 'scripts'))
+      writeFileSync(join(releaseFixture, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
+      const certificate = join(releaseFixture, '.shun-pack-servicing')
+      const openedAt = new Date('2026-12-14T08:00:00.000Z')
+      const seed = async () => {
+        const actor = await createUser(40)
+        const target = await createUser(40)
+        await prisma.shunItemInventory.create({ data: { userId: actor, code: 'TRUST', available: 1 } })
+        const row = await tx(db => openShunExclusiveChallenge(db, {
+          actorId: actor, targetId: target, kind: 'TRUST', choice: 'SPLIT', requestKey: randomUUID(),
+        }, openedAt, admission))
+        return { row, actor, target }
+      }
+      const chosen = await seed()
+      const expiring = await seed()
+      const denied = new URL(url)
+      denied.username = 'shun-inaccessible-test-fixture'
+      denied.password = 'synthetic-invalid-credentials'
+      const runServicingChild = (mode: 'blocked' | 'choose' | 'expiry', fixture: typeof chosen, at: Date) =>
+        execFileSync(process.execPath, ['--import', 'tsx', 'tests/fixtures/shun-prod-servicing-child.ts',
+          releaseFixture, mode, fixture.row.id, fixture.actor, fixture.target, at.toISOString()], {
+          timeout: 60_000, stdio: 'pipe', env: { ...process.env, NODE_ENV: 'production', DEPLOY_SHA: sha,
+            SHUN_ITEMS_ENABLED: 'true', SHUN_ITEM_PACK_ENABLED: 'true',
+            DATABASE_URL: mode === 'blocked' ? denied.toString() : url.toString() },
+        })
+      const accounts = [chosen.actor, chosen.target, expiring.actor, expiring.target]
+      const chooseAt = new Date(chosen.row.expiresAt.getTime() - 1000)
+      runServicingChild('blocked', chosen, expiring.row.expiresAt)
+      writeFileSync(certificate, 'shun-pack-servicing-v1 ' + 'c'.repeat(40) + '\n')
+      runServicingChild('blocked', chosen, expiring.row.expiresAt)
+      assert.equal(await prisma.shunExclusiveChallenge.count({ where: { actorId: { in: accounts }, status: 'WAITING' } }), 2)
+      assert.deepEqual(await Promise.all(accounts.map(spendable)), [33, 33, 33, 33])
+      assert.equal(await prisma.shunEscrowMovement.count({ where: { userId: { in: accounts }, kind: 'HOLD' } }), 4)
+      writeFileSync(certificate, 'shun-pack-servicing-v1 ' + sha + '\n')
+      runServicingChild('choose', chosen, chooseAt)
+      runServicingChild('expiry', expiring, expiring.row.expiresAt)
+      runServicingChild('expiry', expiring, expiring.row.expiresAt)
+      assert.equal(await prisma.shunItemPackPurchase.count({ where: { userId: { in: accounts } } }), 0)
+      assert.equal(await prisma.shunExclusiveChallenge.count({ where: { actorId: { in: accounts } } }), 2)
+      assert.deepEqual(await Promise.all(accounts.map(spendable)), [47, 47, 47, 33])
+      assert.equal(await prisma.user.count({ where: { id: { in: accounts }, shunEscrowHeadroom: 0 } }), 4)
+      assert.equal((await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: chosen.row.id } })).status, 'SETTLED')
+      assert.equal((await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: expiring.row.id } })).status, 'TIMED_OUT')
+      for (const userId of accounts) {
+        const movements = await prisma.shunEscrowMovement.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } })
+        const delta = userId === expiring.target ? -7 : 7
+        assert.deepEqual(movements.map(m => [m.kind, m.availableBefore, m.availableAfter, m.heldBefore, m.heldAfter, m.netDelta]), [
+          ['HOLD', 40, 33, 0, 7, 0], ['SETTLE', 33, 40 + delta, 7, 0, delta],
+        ])
+      }
+    } finally {
+      rmSync(releaseFixture, { recursive: true, force: true })
+    }
+
     // A row with a missing reserve cannot be settled. It must be persisted
     // on backoff rather than fail every tick or block healthy due challenges.
     const badActor = await createUser(40)
