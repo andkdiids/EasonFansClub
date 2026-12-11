@@ -6,8 +6,8 @@ export function isPublicBadgeKey(key: string) {
   return key.length <= 280 && KEY.test(key)
 }
 
-/** Select only the existing, public badge-art namespace; never proxy caller URLs. */
-export function getBadgeStaticUrl(imageUrl: string | null | undefined) {
+/** Select only the existing badge-art namespace; never proxy caller URLs. */
+export function getPublicBadgeObjectKey(imageUrl: string | null | undefined) {
   if (!imageUrl) return null
   let path: string | undefined
   try {
@@ -30,6 +30,10 @@ export function getBadgeStaticUrl(imageUrl: string | null | undefined) {
   } catch {
     return null
   }
-  if (!path || !isPublicBadgeKey(path)) return null
-  return '/api/badge-static?key=' + encodeURIComponent(path)
+  return path && isPublicBadgeKey(path) ? path : null
+}
+
+export function getBadgeStaticUrl(imageUrl: string | null | undefined) {
+  const key = getPublicBadgeObjectKey(imageUrl)
+  return key ? '/api/badge-static?key=' + encodeURIComponent(key) : null
 }
