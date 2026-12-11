@@ -88,16 +88,16 @@ export async function getPairRelation(viewerId: string | null | undefined, targe
   return 'NONE'
 }
 
-export async function getFollowingIds(userId: string) {
-  const rows = await prisma.friendFollow.findMany({
+export async function getFollowingIds(userId: string, db: Pick<typeof prisma, 'friendFollow'> = prisma) {
+  const rows = await db.friendFollow.findMany({
     where: { followerId: userId, User_FriendFollow_followedIdToUser: relationActiveUserWhere },
     select: { followedId: true },
   })
   return rows.map((row) => row.followedId)
 }
 
-export async function getFollowerIds(userId: string) {
-  const rows = await prisma.friendFollow.findMany({
+export async function getFollowerIds(userId: string, db: Pick<typeof prisma, 'friendFollow'> = prisma) {
+  const rows = await db.friendFollow.findMany({
     where: { followedId: userId, User_FriendFollow_followerIdToUser: relationActiveUserWhere },
     select: { followerId: true },
   })
@@ -105,11 +105,11 @@ export async function getFollowerIds(userId: string) {
 }
 
 /** 好友 = 互相关注且未拉黑，只返回对端 id，供通讯录、顺大师等统一复用。 */
-export async function getMutualFriendIds(userId: string) {
+export async function getMutualFriendIds(userId: string, db: Pick<typeof prisma, 'friendFollow' | 'block'> = prisma) {
   const [following, followers, blockedIds] = await Promise.all([
-    getFollowingIds(userId),
-    getFollowerIds(userId),
-    prisma.block
+    getFollowingIds(userId, db),
+    getFollowerIds(userId, db),
+    db.block
       .findMany({
         where: {
           OR: [{ blockerId: userId }, { blockedId: userId }],

@@ -49,7 +49,8 @@ type Status = { enabled: boolean; optedOut: boolean; balance: number; heldBalanc
   openHours?: OpenHours
   serverNow: string }
 type Filter = 'uninvestigated' | 'investigated'
-type Records = { records: Round[]; focused: Round | null; day?: string; today?: string; previousDate?: string | null; nextDate?: string | null; page?: number; maxPage?: number; counts?: Record<Filter, number> }
+type IncomingChallenge = { id: string; kind: 'GUESS_AFFECTION' | 'TRUST'; status: 'WAITING' | 'SETTLED' | 'TIMED_OUT' | 'CANCELLED'; answered: boolean; expiresAt: string; createdAt: string }
+type Records = { incomingChallenges?: IncomingChallenge[]; outgoingChallenges?: IncomingChallenge[]; records: Round[]; focused: Round | null; day?: string; today?: string; previousDate?: string | null; nextDate?: string | null; page?: number; maxPage?: number; counts?: Record<Filter, number> }
 type Capture = { mode: number; golden?: boolean; candidates: Person[]; serverNow: string; goldenUntil: string }
 type Side = 'in' | 'out'
 
@@ -1076,6 +1077,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   // A confirmed result stays anchored at its old visual position until dismissed.
   // It is not part of the filter, count, or server pagination.
   const pinned = side === 'in' && caught && locatedRecord?.id !== caught.id && !rows.some(row => row.id === caught.id) ? caught : null
+  const visibleChallenges = (side === 'in' ? list?.incomingChallenges : list?.outgoingChallenges) ?? []
   const shownRows = locatedRecord ? [locatedRecord, ...rows] : [...rows]
   if (pinned) shownRows.splice(caughtRowIndex.current, 0, pinned)
   const myTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
@@ -1195,9 +1197,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       window.history.replaceState(window.history.state, '', url)
     }} />}
     {challengeId && <ShunChallengeLetter key={challengeId} id={challengeId}
-      onResult={() => { void loadStatus(); void loadItems() }}
+      onResult={() => { void loadStatus(); void loadItems(); void loadRecords() }}
       onClose={() => {
         setChallengeId(undefined)
+          void loadRecords()
         const url = new URL(window.location.href)
         url.searchParams.delete('challenge')
         window.history.replaceState(window.history.state, '', url)
@@ -1220,10 +1223,18 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       onChallengeStarted={(id) => {
         setBoxOpen(false)
         setChallengeId(id)
+        void loadRecords()
         void loadStatus()
         void loadItems()
       }}
-      onUse={submitBoxItem} onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
+      onUse={submitBoxItem}
+        onCombine={() => {
+          setBoxOpen(false)
+          setSelectedCodes(['DOUBLE_AMOUNT', 'EXTRA_SUSPECT'])
+          setPickMode('items')
+          setPickOpen(true)
+        }}
+        onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
     {error && <p className={styles.alert} role="alert">{error}</p>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
     <div className={styles.columns}>
@@ -1234,7 +1245,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {!guest && !status && <button onClick={() => void loadStatus()}>刷新状态</button>}
         {status && <>
           <dl className={styles.balanceSummary}>
-            <div><dt>我的挂号费</dt><dd className={String(status.balance + (status.heldBalance ?? 0)).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance + (status.heldBalance ?? 0))}</dd>{(status.heldBalance ?? 0) > 0 && <dd><small>可用 {balanceFormatter.format(status.balance)} · 冻结 {balanceFormatter.format(status.heldBalance ?? 0)}</small></dd>}</div>
+            <div><dt>我的挂号费</dt><dd className={String(status.balance + (status.heldBalance ?? 0)).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance + (status.heldBalance ?? 0))}</dd></div>
           </dl>
           <dl className={styles.stats} aria-label="今日次数">
             <div><dt>普通剩余</dt><dd>{status.ordinaryRemaining ?? status.remaining}</dd></div>
@@ -1317,6 +1328,19 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           {list?.day && <strong>{list.day === list.today ? '今日记录' : '历史记录'} · {formatRecordDay(list.day, list.day === list.today)}</strong>}
           {recordDay && <button type="button" onClick={() => { reserveRecordViewport(); setRecordDay(null); setOutPage(1); setRecordFocus(undefined) }}>返回今日</button>}
         </div>}
+        {!!visibleChallenges.length && <section aria-label={side === 'in' ? '收到的专属挑战' : '发出的专属挑战'}>
+          {visibleChallenges.map(row => <article className={styles.record} key={row.id}>
+            <div className={styles.transactionTop}>
+              <div className={styles.transactionIdentity}>
+                <strong>{row.kind === 'TRUST' ? '信任挑战' : '猜情寻挑战'}</strong>
+                <time dateTime={row.createdAt}>{formatRecordTime(row.createdAt)}</time>
+              </div>
+              <span>{row.status === 'WAITING' ? (remaining(row.expiresAt) === 0 ? '等待超时结算' : row.answered ? '等待对方选择' : '待选择')
+                : row.status === 'SETTLED' ? '已结算' : row.status === 'TIMED_OUT' ? '超时结算' : '已结束'}</span>
+            </div>
+            <button type="button" onClick={() => setChallengeId(row.id)}>查看挑战来信</button>
+          </article>)}
+        </section>}
         {shownRows.map((row) => <article className={styles.record} key={row.id} id={`shun-record-${row.id}`} tabIndex={-1}>
           <div className={styles.transactionTop}>
             <div className={styles.transactionIdentity}>
@@ -1353,7 +1377,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {![capture?.id, caught?.id].some((id) => id && shownRows.some((row) => row.id === id)) && investigation(capture?.id ?? caught?.id)}
         {loading && <p role="status">记录加载中…</p>}
         {recordError && <p role="alert">{recordError} <button onClick={() => void loadRecords()}>重试</button></p>}
-        {list && !rows.length && !loading && <p>{side === 'out' ? (recordDay ? '这一天没有顺取记录。' : '今日暂无顺取记录。')
+        {list && !rows.length && !visibleChallenges.length && !loading && <p>{side === 'out' ? (recordDay ? '这一天没有顺取记录。' : '今日暂无顺取记录。')
           : investigationFilter === 'uninvestigated' ? '暂时没有需要调查的记录。' : '暂无已调查记录。'}</p>}
         {list && <nav className={styles.recordPager} aria-label="记录分页">
           <button type="button" disabled={loading || (side === 'out' ? !list.previousDate : (list.page || 1) <= 1)}

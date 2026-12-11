@@ -22,8 +22,8 @@ import { normalizeAttackCodes, resolveShunCombo, SHUN_ATTACK_CODES, type ShunAtt
 import { drawShunDefense, SHUN_PACK_EXCLUSIVE_ITEMS } from './shun-pack-rules'
 import { matchesTargetFriend } from './shun-friend-search'
 import { getMutualFriendIds } from '@/lib/relation'
-import { advanceShunExclusiveChallenge, openShunExclusiveChallenge, readShunHeld } from './shun-exclusive-challenge'
-import { challengeHold, type ChallengeKind } from './shun-challenge-state'
+import { advanceShunExclusiveChallenge, openShunExclusiveChallenge, readShunHeld, ShunExclusiveError } from './shun-exclusive-challenge'
+import { challengeHold, isShunChallengeChoice, type ChallengeKind } from './shun-challenge-state'
 
 // Re-exported for callers that historically imported it from the service.
 export { shunPerson } from './shun-person'
@@ -290,8 +290,47 @@ function targetChallengeQuota(day: string): Prisma.ShunExclusiveChallengeWhereIn
   return { day, kind: 'GUESS_AFFECTION', OR: [{ status: 'WAITING' }, { targetDelta: { lt: 0 } }] }
 }
 
+async function chooseRandomChallengeFriend(tx: Tx, actorId: string, day: string, kind: ChallengeKind, victimCap: number) {
+  const [actor, friends, rounds, challenges, defenses] = await Promise.all([
+    tx.user.findFirst({ where: { ...transactionAccount, id: actorId }, select: {
+      email: true, emailVerifiedAt: true, phone: true, phoneVerifiedAt: true,
+    } }),
+    getMutualFriendIds(actorId, tx),
+    tx.shunMasterRound.findMany({ where: { actorId, day }, select: { victimId: true } }),
+    tx.shunExclusiveChallenge.findMany({ where: { actorId, day, attemptRefunded: false }, select: { targetId: true } }),
+    tx.shunDefenseReceipt.findMany({ where: { actorId, day }, select: { targetId: true } }),
+  ])
+  if (!actor) throw new ShunError('ACCOUNT', '当前账号无法参与顺大师。', 403)
+  const excluded = new Set([actorId, ...rounds.map(row => row.victimId), ...challenges.map(row => row.targetId), ...defenses.map(row => row.targetId)])
+  const ids = Array.from(new Set(friends)).filter(id => !excluded.has(id))
+  if (!ids.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂时没有符合条件的好友。')
+  const linked: Prisma.UserWhereInput[] = [
+    ...(actor.email && actor.emailVerifiedAt ? [{ email: actor.email, emailVerifiedAt: { not: null } }] : []),
+    ...(actor.phone && actor.phoneVerifiedAt ? [{ phone: actor.phone, phoneVerifiedAt: { not: null } }] : []),
+  ]
+  const candidates = await tx.user.findMany({
+    where: { ...transactionAccount, id: { in: ids }, points: { gte: challengeHold(kind).target }, NOT: linked },
+    select: { id: true },
+  })
+  let eligibleIds = candidates.map(row => row.id)
+  if (kind === 'GUESS_AFFECTION' && eligibleIds.length) {
+    const [quotas, revenge] = await Promise.all([
+      receiveQuotas(tx, day, eligibleIds),
+      tx.shunItemRoundEffect.findMany({
+        where: { ...revengeReceivedWhere(day), round: { actorId: { in: eligibleIds } } },
+        select: { round: { select: { actorId: true } } },
+      }),
+    ])
+    const counts = new Map<string, number>()
+    for (const { round } of revenge) counts.set(round.actorId, (counts.get(round.actorId) ?? 0) + 1)
+    eligibleIds = eligibleIds.filter(id => (quotas.normal.get(id) ?? 0) + (counts.get(id) ?? 0) < victimCap)
+  }
+  if (!eligibleIds.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂时没有符合条件的好友。')
+  return eligibleIds[randomInt(eligibleIds.length)]
+}
+
 export async function shunStartExclusive(actorId: string, options: {
-  targetId: string; kind: ChallengeKind; choice: unknown; requestKey: string
+  targetId?: string; kind: ChallengeKind; choice: unknown; requestKey: string
 }, clock = () => new Date()) {
   if (!isShunPackRuntimeReady() || !shunItemsFeatureEnabled() || process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED === 'true') {
     throw new ShunError('DISABLED', '专属挑战暂未开放。')
@@ -299,10 +338,20 @@ export async function shunStartExclusive(actorId: string, options: {
   return shunTransaction(async tx => {
     const { config } = await settings(tx)
     const now = clock()
-    return openShunExclusiveChallenge(tx, { ...options, actorId }, now, async day => {
-      const openHours = shunOpenHoursState(config, now)
+    if (!/^[a-zA-Z0-9_-]{16,64}$/.test(options.requestKey) || !isShunChallengeChoice(options.kind, options.choice)) {
+      throw new ShunExclusiveError('INVALID')
+    }
+    const openHours = shunOpenHoursState(config, now)
+    // Pick once under the ordinary Shun settings lock; replay uses the already recorded target.
+    const previous = options.targetId === undefined ? await tx.shunExclusiveChallenge.findUnique({
+      where: { actorId_requestKey: { actorId, requestKey: options.requestKey } }, select: { targetId: true },
+    }) : null
+    if (options.targetId === undefined && !previous && (!config.enabled || !openHours.open)) {
+      throw new ShunError('SHUN_CLOSED', shunClosedMessage(config), 409, { openHours })
+    }
+    const targetId = options.targetId ?? previous?.targetId ?? await chooseRandomChallengeFriend(tx, actorId, shunDay(now), options.kind, config.victimCap)
+    return openShunExclusiveChallenge(tx, { ...options, actorId, targetId }, now, async day => {
       if (!config.enabled || !openHours.open) throw new ShunError('SHUN_CLOSED', shunClosedMessage(config), 409, { openHours })
-      const { targetId } = options
       const visible = await tx.user.findMany({ where: { ...transactionAccount, id: { in: [actorId, targetId] } },
         select: { id: true, email: true, phone: true, emailVerifiedAt: true, phoneVerifiedAt: true } })
       const actor = visible.find(row => row.id === actorId)
@@ -1545,7 +1594,8 @@ export async function shunItemHistory(userId: string, filter: ShunItemHistoryFil
   const grantReasons = new Map(grantTasks.map((task) => [task.id, task.reason]))
   const names = new Map(active.definitions.map((definition) => [definition.code as string, definition.name]))
   const nameOf = (code: string) => names.get(code)
-    ?? SHUN_ITEM_CATALOG[code as keyof typeof SHUN_ITEM_CATALOG]?.name ?? code
+    ?? SHUN_ITEM_CATALOG[code as keyof typeof SHUN_ITEM_CATALOG]?.name
+    ?? SHUN_PACK_EXCLUSIVE_ITEMS[code as keyof typeof SHUN_PACK_EXCLUSIVE_ITEMS]?.name ?? '道具'
   const records = page.map((entry) => {
     const gift = gifts.find((row) => row.sentEntryId === entry.id
       || row.receivedEntryId === entry.id || row.rewardEntryId === entry.id)

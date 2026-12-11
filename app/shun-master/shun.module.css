@@ -870,3 +870,6 @@
 .rarityExclusive{color:#96562b}
 :global([data-theme='dark']) .rarityExclusive{color:#edb37b}
 @media(max-width:350px){.packAwards{grid-template-columns:minmax(0,1fr)}}
+
+.itemDetailActions[data-hand-choices] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.itemDetailActions[data-hand-choices] button { display: grid; place-items: center; min-height: 48px; padding: 6px; }

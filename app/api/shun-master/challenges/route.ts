@@ -52,11 +52,11 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null) as Record<string, unknown> | null
   if (!body) return json({ code: 'INVALID' }, 400)
   try {
-    if (body.op === 'start' && typeof body.targetId === 'string' && idPattern.test(body.targetId)
+    if (body.op === 'start'
       && (body.kind === 'TRUST' || body.kind === 'GUESS_AFFECTION') && typeof body.requestKey === 'string') {
       if (!isShunPackRuntimeReady()) return json({ code: 'DISABLED' }, 404)
       return json({ challenge: await shunStartExclusive(user.id, {
-        targetId: body.targetId, kind: body.kind, choice: body.choice, requestKey: body.requestKey,
+        kind: body.kind, choice: body.choice, requestKey: body.requestKey,
       }) })
     }
     if (body.op === 'choose' && typeof body.id === 'string' && idPattern.test(body.id)

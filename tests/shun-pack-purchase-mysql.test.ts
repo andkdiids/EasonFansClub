@@ -1,4 +1,5 @@
 import { listMyShunChallenges } from '../lib/shun-challenge-history'
+import { shunIncomingWebPage, shunOutgoingWebDay } from '../lib/shun-web-records'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -251,13 +252,25 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     await prisma.shunMasterSettings.create({ data: { id: 1, config: { ...defaultShunConfig, enabled: true, openHoursEnabled: false } } })
     settingsCreated = true
     await prisma.profile.createMany({ data: [challenger, challengeTarget].map(id => ({ userId: id, displayName: 'QA fixture' })) })
-    const guess = { targetId: challengeTarget, kind: 'GUESS_AFFECTION' as const, choice: 'ROCK', requestKey: randomUUID() }
+    const guess = { kind: 'GUESS_AFFECTION' as const, choice: 'ROCK', requestKey: randomUUID() }
     const nextDay = new Date('2026-12-11T10:00:00.000Z')
     await assert.rejects(shunStartExclusive(challenger, guess, () => nextDay), { code: 'FRIEND_UNAVAILABLE' })
     await prisma.friendFollow.createMany({ data: [
       { followerId: challenger, followedId: challengeTarget }, { followerId: challengeTarget, followedId: challenger },
     ] })
     const startedGuess = await shunStartExclusive(challenger, guess, () => nextDay)
+    const replay = await shunStartExclusive(challenger, guess, () => nextDay)
+    assert.equal(replay.id, startedGuess.id)
+    assert.equal((await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: startedGuess.id } })).targetId, challengeTarget)
+    const inbox = await shunIncomingWebPage(challengeTarget, 'uninvestigated', 1)
+    const card = inbox.incomingChallenges.find(row => row.id === startedGuess.id)
+    assert.equal(card?.status, 'WAITING')
+    assert.equal(card?.answered, false)
+    const sent = await shunOutgoingWebDay(challenger, '2026-12-11', undefined, nextDay)
+    assert.ok(sent?.outgoingChallenges.some(row => row.id === startedGuess.id && row.answered))
+    assert.equal(sent?.outgoingChallenges.some(row => Object.hasOwn(row, 'actorChoice')), false)
+    assert.equal(Object.hasOwn(card!, 'targetChoice'), false)
+    assert.equal((await shunIncomingWebPage(outsider, 'uninvestigated', 1)).incomingChallenges.some(row => row.id === startedGuess.id), false)
     assert.equal(await spendable(challenger), 28)
     assert.equal(await spendable(challengeTarget), 6)
     await assert.rejects(shunStartExclusive(challenger, { ...guess, requestKey: randomUUID() }, () => nextDay),
