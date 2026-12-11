@@ -176,12 +176,40 @@ deploy_migration_status_is_up_to_date() {
   grep -Fq 'Database schema is up to date!' <<<"${1:-}"
 }
 
+# Once escrow writes are enabled on a host, every supported release switch
+# must retain a Web and Worker that can read and finish those transactions.
+deploy_shun_escrow_compatible() {
+  local target="$1" releases_dir="$2" floor manifest current required
+  floor="$(dirname -- "$releases_dir")/shared/.shun-escrow-floor"
+  [ -e "$floor" ] || [ -L "$floor" ] || return 0
+  if [ ! -f "$floor" ] || [ -L "$floor" ]; then
+    echo "Refusing release switch: invalid Shun escrow compatibility marker." >&2
+    return 1
+  fi
+  required="$(cat -- "$floor")" || return 1
+  if [ "$required" != 'shun-escrow-v1' ]; then
+    echo "Refusing release switch: unsupported Shun escrow compatibility requirement." >&2
+    return 1
+  fi
+  manifest="$target/scripts/shun-escrow-compat.version"
+  if [ ! -f "$manifest" ] || [ -L "$manifest" ]; then
+    echo "Refusing release switch: target cannot settle Shun escrow." >&2
+    return 1
+  fi
+  current="$(cat -- "$manifest")" || return 1
+  if [ "$current" != "$required" ]; then
+    echo "Refusing release switch: target cannot settle Shun escrow." >&2
+    return 1
+  fi
+}
+
 deploy_atomic_switch() {
   local target="$1" current_link="$2" releases_dir="$3"
   deploy_is_release_child "$target" "$releases_dir" || {
     echo "Refusing to point current outside a direct release child: $target" >&2
     return 1
   }
+  deploy_shun_escrow_compatible "$target" "$releases_dir" || return 1
   local temporary_link="${current_link}.tmp.$$.$RANDOM"
   rm -f -- "$temporary_link"
   ln -s -- "$target" "$temporary_link"
