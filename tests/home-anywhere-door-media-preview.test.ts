@@ -34,8 +34,10 @@ test('text-only posts have no media preview and image-only/video-only posts keep
 test('home media tiles lazy-load images, never autoplay video, and provide failure fallbacks', () => {
   const component = readFileSync('components/HomeAnywhereDoorMediaPreview.tsx', 'utf8')
   assert.match(component, /loading="lazy"/)
-  assert.match(component, /preload="metadata"/)
-  assert.match(component, /onError=\{\(\) => setFailed\(true\)\}/)
+  assert.match(component, /preload="none"/)
+  assert.match(component, /element\.src = url/)
+  assert.doesNotMatch(component, /<video[^>]*\bsrc=/)
+  assert.match(component, /releaseVideo\(playback\.current\)/)
   assert.match(component, /媒体预览暂不可用/)
   assert.match(component, /aria-label=\{`还有 \$\{overflowCount\} 项媒体`\}/)
   assert.doesNotMatch(component, /autoPlay/i)

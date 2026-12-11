@@ -1,0 +1,38 @@
+name: Home Anywhere Door media browser
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/home-anywhere-door-media-browser.yml'
+      - 'components/HomeAnywhereDoorMediaPreview.tsx'
+      - 'components/HomeLayoutSurface.tsx'
+      - 'lib/home-anywhere-door-preview.ts'
+      - 'tests/home-anywhere-door-media*.test.ts'
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      HOME_ANYWHERE_DOOR_BROWSER_QA: '1'
+      HOME_ANYWHERE_DOOR_QA_OUTPUT: /tmp/ecfc-home-media-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test tests/home-anywhere-door-media-preview.test.ts tests/home-content-modules.test.ts tests/home-anywhere-door-media-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: home-anywhere-door-browser-fixture
+          path: /tmp/ecfc-home-media-qa
+          if-no-files-found: ignore
+          retention-days: 7
