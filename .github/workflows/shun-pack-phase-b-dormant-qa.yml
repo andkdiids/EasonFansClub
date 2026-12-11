@@ -100,7 +100,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dark-b1/scripts" "$RUNNER_TEMP/pre-b1/scripts" "$RUNNER_TEMP/corrupt-b1/scripts"
           cp scripts/shun-pack-dark.version "$RUNNER_TEMP/dark-b1/scripts/"
           printf '%s\n' wrong-version > "$RUNNER_TEMP/corrupt-b1/scripts/shun-pack-dark.version"
+          sha="$(git rev-parse HEAD)"
+          printf '%s\n' "$sha" > "$RUNNER_TEMP/dark-b1/.deployed-sha"
+          if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/dark-b1"; then exit 1; fi
+          deploy_issue_dark_pack_servicing "$RUNNER_TEMP/dark-b1" "$sha"
+          if deploy_issue_dark_pack_servicing "$RUNNER_TEMP/dark-b1" "$sha"; then exit 1; fi
           deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/dark-b1"
+          different_sha="$(printf '%040d' 0)"
+          if deploy_verify_dark_pack_servicing "$RUNNER_TEMP/dark-b1" "$different_sha"; then exit 1; fi
+          ln -s "$RUNNER_TEMP/dark-b1/.shun-pack-servicing" "$RUNNER_TEMP/corrupt-b1/.shun-pack-servicing"
+          if deploy_issue_dark_pack_servicing "$RUNNER_TEMP/corrupt-b1" "$sha"; then exit 1; fi
           if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/pre-b1"; then exit 1; fi
           if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/corrupt-b1"; then exit 1; fi
       - name: Prove ordinary deploy modes cannot use the dormant source

@@ -1365,6 +1365,13 @@ fi
 
 log_step "7/8" "Atomically switch current and reload PM2"
 if [ "${db_mode}" = full ]; then assert_instagram_maintenance_drain_live; fi
+if [ "${shun_pack_dark}" = true ]; then
+  [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = ALL_REVIEWED_B_APPLIED ] \
+    || die "Dark release cannot attest the final installed migrations."
+  deploy_issue_dark_pack_servicing "${release_dir}" "${DEPLOY_SHA}" \
+    || die "Dark release servicing certificate could not be issued; no release switch attempted."
+  echo "SHUN_PACK_EXISTING_RECORDS=ATTESTED"
+fi
 atomic_switch "${release_dir}"
 release_switched=true
 if [ "${db_mode}" = full ]; then
