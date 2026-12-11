@@ -238,12 +238,34 @@ deploy_migration_status_is_up_to_date 'Database schema is not up to date' && fai
 grep -Fq 'pnpm_with_timeout 20m "$@"' "$deploy_script" || fail "default package-manager command timeout is missing"
 build_line="$(grep -n -F 'pnpm_run build' "$deploy_script" | cut -d: -f1)"
 migration_line="$(grep -n -F 'pnpm_run prisma migrate deploy' "$deploy_script" | cut -d: -f1)"
-integrity_line="$(grep -n -F 'pnpm_run notification:integrity' "$deploy_script" | cut -d: -f1)"
 switch_line="$(grep -n -F 'atomic_switch "${release_dir}"' "$deploy_script" | cut -d: -f1)"
-[ -n "$build_line" ] && [ -n "$migration_line" ] && [ -n "$integrity_line" ] && [ -n "$switch_line" ] \
-  || fail "bounded build, migration, integrity, and switch steps must all exist"
-[ "$build_line" -lt "$migration_line" ] && [ "$migration_line" -lt "$integrity_line" ] && [ "$integrity_line" -lt "$switch_line" ] \
-  || fail "migration and notification checks must complete before current switches"
+for line in "$build_line" "$migration_line" "$switch_line"; do
+  [[ "$line" =~ ^[0-9]+$ ]] || fail "expected one build, ordinary migration and atomic switch"
+done
+[ "$build_line" -lt "$migration_line" ] && [ "$migration_line" -lt "$switch_line" ] \
+  || fail "ordinary migration must run between the build and switch"
+if [ -f "${script_dir}/shun-pack-dark.version" ]; then
+  awk -v build="$build_line" -v migrate="$migration_line" -v switch_at="$switch_line" '
+    /^    node scripts\/run-shun-column-prisma-group\.mjs 60000 / { if (NR > build && NR < migrate) { bounded=NR; count_bounded++ } }
+    /deploy_run_dark_pack_preflight .* = ALL_REVIEWED_B_APPLIED/ { if (bounded && NR < migrate) { installed=NR; count_installed++ } }
+    /^    pnpm_run notification:integrity$/ {
+      count_integrity++
+      if (bounded && installed && NR > installed && NR < migrate) { b_int=NR }
+      else if (NR > migrate && NR < switch_at) { normal_int=NR }
+      else { invalid=1 }
+    }
+    /^  else$/ { if (b_int && NR > b_int && NR < migrate) { branch=NR; count_branch++ } }
+    END {
+      if (invalid || count_bounded != 1 || count_installed != 1 || count_integrity != 2 || count_branch != 1 ||
+          !(build < bounded && bounded < installed && installed < b_int &&
+            b_int < branch && branch < migrate && migrate < normal_int && normal_int < switch_at)) exit 1
+    }
+  ' "$deploy_script" || fail "both dark B and ordinary migration integrity checks must complete in their own branch before switch"
+else
+  integrity_line="$(grep -n -F 'pnpm_run notification:integrity' "$deploy_script" | cut -d: -f1)"
+  [[ "$integrity_line" =~ ^[0-9]+$ ]] && [ "$migration_line" -lt "$integrity_line" ] && [ "$integrity_line" -lt "$switch_line" ] \
+    || fail "migration and notification checks must complete before current switches"
+fi
 grep -Fq 'cancel-in-progress: false' "$workflow_file" || fail "workflow cancellation protection is missing"
 if grep -Fq 'queue: max' "$workflow_file"; then fail "actionlint-incompatible concurrency queue key retained"; fi
 grep -Fq "github.ref == 'refs/heads/main'" "$workflow_file" || fail "manual dispatch is not restricted to main"
