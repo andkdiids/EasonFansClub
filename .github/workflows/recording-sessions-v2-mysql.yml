@@ -62,7 +62,11 @@ on:
       - 'lib/friends.ts'
       - 'lib/follow-observability.ts'
       - 'lib/follow-perf-qa.ts'
+      - 'lib/follow-pair-reads.ts'
       - 'tests/follow-latency-mysql.test.ts'
+      - 'tests/follow-pair-http.integration.ts'
+      - 'tests/fixtures/follow-http-loopback.cjs'
+      - 'tests/fixtures/follow-http-route-server.ts'
       - 'tests/friend-relation-v3-mysql.test.ts'
       - 'scripts/database-migration/friend-relation-v3-backfill.ts'
       - 'scripts/database-migration/friend-relation-v3-audit.ts'
@@ -265,6 +269,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_relation_v3_qa?connection_limit=8
           FRIEND_V3_DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_relation_v3_qa?connection_limit=8
+          FOLLOW_COMBINED_PAIR_READS: '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -331,6 +336,7 @@ jobs:
         env:
           DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_follow_perf_qa
           FOLLOW_PERF_QA: '1'
+          FOLLOW_PERF_COMPARE_QA: '1'
           FOLLOW_PERF_DATABASE_URL: mysql://ecfc_follow_perf_qa:fixture-not-a-production-secret@127.0.0.1:3306/ecfc_follow_perf_qa?connection_limit=8
         shell: bash
         run: |
@@ -343,6 +349,95 @@ jobs:
           trap '"${mysql_qa[@]}" -e "DROP DATABASE IF EXISTS ecfc_follow_perf_qa; DROP USER IF EXISTS ecfc_follow_perf_qa;"' EXIT
           pnpm exec prisma db push --skip-generate
           timeout --signal=TERM --kill-after=5s 100s pnpm exec tsx --test tests/follow-latency-mysql.test.ts
+
+      - name: Run bounded real loopback follow HTTP comparison
+        timeout-minutes: 6
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_follow_perf_qa
+          FOLLOW_PERF_DATABASE_URL: mysql://ecfc_follow_perf_qa:fixture-not-a-production-secret@127.0.0.1:3306/ecfc_follow_perf_qa?connection_limit=8
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql_qa=(mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only)
+          "${mysql_qa[@]}" -e "
+            CREATE DATABASE ecfc_follow_perf_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            CREATE USER 'ecfc_follow_perf_qa'@'%' IDENTIFIED BY 'fixture-not-a-production-secret';
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ecfc_follow_perf_qa.* TO 'ecfc_follow_perf_qa'@'%';"
+          work="$(mktemp -d "$RUNNER_TEMP/follow-http-qa.XXXXXX")"
+          server_pid=''
+          server_waiter=''
+          stop_server() {
+            if [[ -n "$server_pid" ]]; then
+              kill -- "-$server_pid" 2>/dev/null || true
+              for tick in $(seq 1 10); do
+                kill -0 -- "-$server_pid" 2>/dev/null || break
+                sleep .2
+              done
+              kill -KILL -- "-$server_pid" 2>/dev/null || true
+              server_pid=''
+            fi
+            if [[ -n "$server_waiter" ]]; then
+              wait "$server_waiter" 2>/dev/null || true
+              server_waiter=''
+            fi
+          }
+          startup_failure() {
+            local class='unclassified'
+            if grep -q 'Non-fixture network destination refused' "$work/next.log"; then class='outbound-guard'
+            elif grep -Eq 'EADDRINUSE|port .* is in use' "$work/next.log"; then class='loopback-port-in-use'
+            elif grep -Eq 'MODULE_NOT_FOUND|Cannot find module' "$work/next.log"; then class='missing-local-module'
+            elif grep -Eqi 'MiniflareCoreError|workerd|platform proxy' "$work/next.log"; then class='local-cloudflare-bootstrap'
+            elif grep -Eqi 'heap out of memory|allocation failed' "$work/next.log"; then class='memory-limit'
+            elif [[ ! -s "$work/next.log" ]]; then class='no-app-output'
+            fi
+            echo "::error::Isolated Node/Next-handler fixture $1 [$class]"
+            exit 1
+          }
+          trap 'stop_server; "${mysql_qa[@]}" -e "DROP DATABASE IF EXISTS ecfc_follow_perf_qa; DROP USER IF EXISTS ecfc_follow_perf_qa;"; rm -rf -- "$work"' EXIT
+          pnpm exec prisma db push --skip-generate
+          fixture=(
+            PATH="$PATH" HOME="$work" TMPDIR="$work" TZ=UTC
+            DATABASE_URL="$FOLLOW_PERF_DATABASE_URL" FOLLOW_PERF_DATABASE_URL="$FOLLOW_PERF_DATABASE_URL"
+            JWT_SECRET=isolated-follow-http-only-not-a-production-secret
+            NEXT_TELEMETRY_DISABLED=1 FOLLOW_HTTP_QA=1 FOLLOW_HTTP_CAP25_QA=1
+            FOLLOW_HTTP_BASE=http://127.0.0.1:31827
+            NODE_OPTIONS="--require=$GITHUB_WORKSPACE/tests/fixtures/follow-http-loopback.cjs"
+          )
+          # Reverse repeat of the prior exact run; same warmup, fixture and gates.
+          for variant in candidate baseline; do
+            combined=0
+            [[ "$variant" == candidate ]] && combined=1
+            pid_file="$work/next-$variant.pid"
+            # Track the session leader. Direct TSX import needs no CLI IPC socket.
+            setsid --fork --wait bash -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$pid_file" \
+              env -i "${fixture[@]}" FOLLOW_COMBINED_PAIR_READS="$combined" \
+              node --import tsx tests/fixtures/follow-http-route-server.ts > "$work/next.log" 2>&1 &
+            server_waiter="$!"
+            for attempt in $(seq 1 30); do
+              [[ -s "$pid_file" ]] && break
+              kill -0 "$server_waiter" 2>/dev/null || startup_failure 'session-start'
+              sleep .1
+            done
+            [[ -s "$pid_file" ]] || startup_failure 'session-pid'
+            read -r server_pid < "$pid_file"
+            [[ "$server_pid" =~ ^[1-9][0-9]+$ ]] || startup_failure 'session-pid'
+            ready=''
+            for attempt in $(seq 1 30); do
+              kill -0 "$server_pid" 2>/dev/null || startup_failure 'server-exit'
+              if curl --noproxy '*' --silent --fail --output /dev/null --max-time 2 http://127.0.0.1:31827/health/follow-fixture; then ready=yes; break; fi
+              sleep 1
+            done
+            [[ "$ready" == yes ]] || startup_failure 'readiness-timeout'
+            grep -Fxq '[follow-http-fixture] real handler/middleware listener ready' "$work/next.log" || startup_failure 'fixture-listener-not-verified'
+            timeout --signal=TERM --kill-after=5s 96s env -i "${fixture[@]}" FOLLOW_HTTP_VARIANT="$variant" \
+              node --import tsx --test tests/follow-pair-http.integration.ts
+            stop_server
+            if [[ "$variant" == candidate ]]; then
+              # Remove only this workflow's disposable schema; mode and pool are identical.
+              "${mysql_qa[@]}" -e 'DROP DATABASE ecfc_follow_perf_qa; CREATE DATABASE ecfc_follow_perf_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
+              pnpm exec prisma db push --skip-generate
+            fi
+          done
 
       - name: Verify friend-pool observability and fallback reasons on a separate isolated database
         env:
