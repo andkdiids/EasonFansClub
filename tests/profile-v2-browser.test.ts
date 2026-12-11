@@ -790,16 +790,21 @@ test('owner can edit the same post and safely delete from the actual works grid 
           sessionStorage.setItem(key, JSON.stringify({ items: [{id:'p1'}, {id:'p2'}, {id:'p3'}] }))
         }
       })
-      const edit = page.locator('.profile-v2-post-actions').first().getByRole('link')
-      const href = new URL((await edit.getAttribute('href'))!, 'https://example.invalid')
-      assert.equal(href.pathname, '/posts/p1/edit')
-      assert.equal(href.searchParams.get('returnTo'), '/user/10086')
+      assert.equal(await page.locator('.profile-v2-post-actions').count(), 0)
+      assert.equal(await page.getByRole('link', { name: '编辑帖子', exact: true }).count(), 0)
+      const toolbar = page.locator('.profile-v2-post-toolbar')
+      assert.equal(await toolbar.getByRole('button', { name: '新建合集' }).count(), 1)
       await manage.click()
       assert.equal(await page.locator('a.profile-v2-cell').count(), 0)
       const selected = page.locator('.profile-v2-cell-select input')
       await page.locator('label.profile-v2-cell').first().click({ position: { x: 15, y: 35 } })
       assert.equal(await selected.nth(0).isChecked(), true)
+      const edit = page.getByRole('link', { name: '编辑帖子', exact: true })
+      const href = new URL((await edit.getAttribute('href'))!, 'https://example.invalid')
+      assert.equal(href.pathname, '/posts/p1/edit')
+      assert.equal(href.searchParams.get('returnTo'), '/user/10086')
       await selected.nth(1).check()
+      assert.equal(await edit.count(), 0)
       await page.getByRole('button', { name: '删除选中' }).click()
       await page.getByRole('button', { name: '取消', exact: true }).click()
       assert.equal(await page.evaluate(() => (window as unknown as { fixtureDeleteCallCount: () => number }).fixtureDeleteCallCount()), 0)
@@ -829,6 +834,72 @@ test('owner can edit the same post and safely delete from the actual works grid 
       assert.equal(await visitor.page.getByRole('button', { name: '管理帖子', exact: true }).count(), 0)
       assert.equal(await visitor.page.locator('.profile-v2-post-actions').count(), 0)
       await visitor.context.close()
+    } finally { await browser.close() }
+  }
+})
+
+test('owner toolbar stays beside the works categories at narrow and desktop widths', { skip: !QA, timeout: 120_000 }, async () => {
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch()
+    try {
+      for (const width of [320, 360, 390, 1280]) {
+        const { page, context } = await open(browser, width)
+        try {
+          await page.addScriptTag({ content: `(() => {
+            const original = window.fetch
+            window.fetch = async (input, init) => {
+              const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
+              if (url.pathname.endsWith('/public-modules') && url.searchParams.get('module') === 'posts') {
+                const response = await original(input, init)
+                return Response.json({ ...await response.json(), groups: [] })
+              }
+              return original(input, init)
+            }
+          })()` })
+          await mount(page, { id: 'self-1' }, { isSelf: true })
+          const create = page.getByRole('button', { name: '新建合集', exact: true })
+          await create.waitFor()
+          await page.locator('.profile-v2-cell').first().waitFor()
+          const boxes = await page.evaluate(() => {
+            const tabs = document.querySelector('.profile-v2-subtabs')!.getBoundingClientRect()
+            const buttons = [...document.querySelectorAll('.profile-v2-post-toolbar button')].map(node => {
+              const box = node.getBoundingClientRect()
+              return { x: box.x, right: box.right, y: box.y, width: box.width, height: box.height }
+            })
+            const header = document.querySelector('.profile-v2-works-header')!.getBoundingClientRect()
+            const grid = document.querySelector('.profile-v2-grid') as HTMLElement
+            return {
+              buttons, tabsRight: tabs.right, tabsCenter: tabs.top + tabs.height / 2,
+              overflow: document.documentElement.scrollWidth - innerWidth,
+              gap: grid.getBoundingClientRect().top - header.bottom,
+              columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+            }
+          })
+          assert.equal(boxes.buttons.length, 2)
+          const [first, second] = boxes.buttons
+          assert.equal(first.width, second.width)
+          assert.equal(first.height, second.height)
+          assert.equal(first.y, second.y)
+          assert.ok(first.width >= 34 && first.height >= 34)
+          assert.ok(first.x >= boxes.tabsRight && second.x >= first.right && second.right <= width)
+          assert.ok(Math.abs(first.y + first.height / 2 - boxes.tabsCenter) <= 1)
+          assert.ok(boxes.overflow <= 1 && boxes.gap >= 0 && boxes.gap <= 12, JSON.stringify(boxes))
+          assert.equal(boxes.columns, width < 640 ? 3 : 5)
+          assert.equal(await page.locator('.profile-v2-post-actions, .profile-v2-cell-select').count(), 0)
+          if (width === 320 || width === 1280) {
+            await mkdir(OUT, { recursive: true })
+            await page.locator('.profile-v2-works-header').screenshot({ path: join(OUT, `profile-post-toolbar-${engine.name()}-${width}.png`) })
+          }
+          await create.click()
+          await page.getByRole('textbox', { name: '新分组名称' }).waitFor()
+          await page.getByRole('button', { name: '收起合集管理' }).click()
+          assert.equal(await page.getByRole('textbox', { name: '新分组名称' }).count(), 0)
+          await page.getByRole('tab', { name: '沙龙', exact: true }).click()
+          assert.equal(await page.locator('.profile-v2-post-toolbar').count(), 0)
+          await page.getByRole('tab', { name: '贝多芬与我', exact: true }).click()
+          assert.equal(await page.locator('.profile-v2-post-toolbar').count(), 0)
+        } finally { await context.close() }
+      }
     } finally { await browser.close() }
   }
 })

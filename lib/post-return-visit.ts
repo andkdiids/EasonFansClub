@@ -7,6 +7,7 @@ type Visit = {
   detail: string
   detailEntry: Entry | null
   anchor: string
+  anchorId: string | null
   scope: string | null
   top: number
   y: number
@@ -134,7 +135,7 @@ export function capturePostReturn(event: MouseEvent) {
   const id = ++serial
   visits.set(id, {
     source: current(), sourceEntry: historyEntry(), detail: route(target), detailEntry: null,
-    anchor: target.pathname, scope, top: anchor.getBoundingClientRect().top, y: window.scrollY,
+    anchor: target.pathname, anchorId: anchor.hasAttribute('data-post-return-anchor') ? anchor.id || null : null, scope, top: anchor.getBoundingClientRect().top, y: window.scrollY,
     inner: scroller ? { path, outsideShell, y: scroller.scrollTop, offset: relativeTop(anchor, scroller) } : null,
     at: Date.now(),
   })
@@ -221,7 +222,11 @@ export function getPostReturnVisit() {
   return visit?.source === current() ? visit : null
 }
 
-function findAnchor(root: HTMLElement, path: string) {
+function findAnchor(root: HTMLElement, path: string, anchorId: string | null) {
+  if (anchorId) {
+    const anchor = document.getElementById(anchorId)
+    return anchor && root.contains(anchor) && anchor.getClientRects().length ? anchor : null
+  }
   for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     if (link.origin === window.location.origin && link.pathname === path && link.getClientRects().length) {
       const anchor = anchorElement(link)
@@ -278,7 +283,7 @@ export function restorePostReturnVisit() {
     const scope = currentVisit.scope && !shell.matches(currentVisit.scope)
       ? shell.querySelector<HTMLElement>(currentVisit.scope)
       : shell
-    const anchor = scope ? findAnchor(scope, currentVisit.anchor) : null
+    const anchor = scope ? findAnchor(scope, currentVisit.anchor, currentVisit.anchorId) : null
     if (anchor !== lastAnchor || scope !== lastScope) lastPosition = null
     lastAnchor = anchor
     lastScope = scope
