@@ -1091,6 +1091,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           {!captureExpired && <fieldset><legend>选择一位 EF</legend>{capture.data.candidates.map((person) => <label data-selected={person.uid === selected} key={person.uid}>
             <input type="radio" name="suspect" checked={person.uid === selected} onChange={() => setSelected(person.uid)} />
             <PersonLabel person={person} />
+            <small>UID {formatUid(person.uid)}</small>
           </label>)}</fieldset>}
           {captureExpired ? <button type="button" disabled={!!busy} onClick={() => void perform('start', () => openCapture(capture.id))}>更新嫌疑人</button>
             : <button type="button" disabled={!!busy || selected === undefined} onClick={() => void confirmCapture()}>确认抓捕</button>}

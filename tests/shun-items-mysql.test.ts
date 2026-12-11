@@ -404,7 +404,30 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     const delivered = await prisma.notification.findMany({ where: { recipientId: trapVictim.id, key: `shun:${trapped.id}:taken-letter` } })
     assert.equal(delivered.length, 1)
     assert.equal(delivered[0].actorId, null)
-    const golden = await shunCapture(trapVictim.id, trapped.id)
+    const originalRound = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: trapped.id } })
+    const duplicate = originalRound.goldenDecoyId!
+    assert.ok(duplicate)
+    const original = [sender.id, duplicate, ...(originalRound.candidates as string[]).filter((id) => id !== sender.id && id !== duplicate)]
+    const replaceIndex = 2
+    assert.ok(replaceIndex >= 0)
+    const corrupt = original.map((id, index) => index === replaceIndex ? duplicate : id)
+    await prisma.shunMasterRound.update({ where: { id: trapped.id }, data: { candidates: corrupt } })
+    await assert.rejects(shunCapture(trapVictim.id, trapped.id, { mode: 3, uid: sender.uid }), { code: 'MODE_CHANGED' })
+    assert.deepEqual((await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: trapped.id } })).candidates, corrupt)
+    const [golden, concurrentRead] = await Promise.all([
+      shunCapture(trapVictim.id, trapped.id), shunCapture(trapVictim.id, trapped.id),
+    ])
+    assert.deepEqual(golden.candidates, concurrentRead.candidates)
+    assert.equal(new Set(golden.candidates?.map(({ uid }) => uid)).size, 3)
+    assert.ok(!JSON.stringify(golden).includes(sender.id))
+    const repaired = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: trapped.id } })
+    const repairedIds = repaired.candidates as string[]
+    assert.equal(new Set(repairedIds).size, 4)
+    assert.equal(repairedIds.includes(trapVictim.id), false)
+    for (const [index, id] of original.entries()) if (index !== replaceIndex) assert.equal(repairedIds[index], id)
+    for (const field of ['goldenUntil', 'goldenDecoyId', 'capturedAt', 'selectedId', 'result', 'amount', 'mode'] as const) {
+      assert.deepEqual(repaired[field], originalRound[field], field)
+    }
     assert.equal(golden.mode, 3)
     assert.equal(golden.candidates?.length, 3)
     const reread = await shunCapture(trapVictim.id, trapped.id)
@@ -544,9 +567,9 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemEntry.count({
       where: { userId: sender.id, requestKey: 'forced-transaction-failure' },
     }), 0)
-    const [ambusher, onlyTarget, decoyOne, decoyTwo] = await Promise.all([fixture(), fixture(40), fixture(), fixture()])
+    const [ambusher, onlyTarget, decoyOne] = await Promise.all([fixture(), fixture(40), fixture()])
     const hidden = await prisma.user.findMany({
-      where: { id: { notIn: [ambusher.id, onlyTarget.id, decoyOne.id, decoyTwo.id] }, permanentlyOptedOutAt: null },
+      where: { id: { notIn: [ambusher.id, onlyTarget.id] }, permanentlyOptedOutAt: null },
       select: { id: true },
     })
     const hiddenIds = hidden.map(({ id }) => id)
@@ -570,6 +593,30 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       assert.equal(await prisma.pointLog.count({ where: { userId: { in: [ambusher.id, onlyTarget.id] } } }), 0)
       assert.equal(await prisma.shunItemEntry.count({ where: { userId: ambusher.id, type: 'USED' } }), 0)
       assert.equal(await prisma.shunItemPending.count({ where: { userId: ambusher.id } }), 1)
+      // With one real decoy, the ordinary two-person investigation remains
+      // possible. The ineffective Ambush reservation must be unwound.
+      await prisma.user.updateMany({ where: { id: decoyOne.id, permanentlyOptedOutAt: marker }, data: { permanentlyOptedOutAt: null } })
+      const attempt = await shunAttempt(ambusher.id, randomUUID())
+      const round = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: attempt.id } })
+      assert.equal(round.victimId, onlyTarget.id)
+      assert.deepEqual(new Set(round.candidates as string[]), new Set([ambusher.id, decoyOne.id]))
+      // Identical public display fields must not merge separate accounts.
+      await prisma.user.updateMany({
+        where: { id: { in: [ambusher.id, decoyOne.id] } },
+        data: { nickname: 'QA Same Name', avatarUrl: '/qa-shun-same-avatar.png' },
+      })
+      const investigation = await shunCapture(onlyTarget.id, round.id)
+      assert.deepEqual(investigation.candidates?.map(({ nickname }) => nickname), ['QA Same Name', 'QA Same Name'])
+      assert.deepEqual(investigation.candidates?.map(({ avatarUrl }) => avatarUrl), ['/qa-shun-same-avatar.png', '/qa-shun-same-avatar.png'])
+      assert.equal(investigation.mode, 2)
+      assert.deepEqual(new Set(investigation.candidates?.map(({ uid }) => uid)), new Set([ambusher.uid, decoyOne.uid]))
+      assert.equal(attempt.usedItems.some(({ code }) => code === 'EXTRA_SUSPECT'), false)
+      assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: round.id, code: 'EXTRA_SUSPECT' } }), 0)
+      assert.equal(await prisma.shunItemEntry.count({ where: { userId: ambusher.id, type: 'USED' } }), 0)
+      assert.equal(await prisma.shunItemPending.count({ where: { userId: ambusher.id } }), 0)
+      const after = await shunItemBox(ambusher.id)
+      assert.ok(after.enabled && 'items' in after)
+      assert.equal(after.items.find(({ code }) => code === 'EXTRA_SUSPECT')?.available, 1)
     } finally {
       await prisma.user.updateMany({ where: { id: { in: hiddenIds }, permanentlyOptedOutAt: marker }, data: { permanentlyOptedOutAt: null } })
     }
