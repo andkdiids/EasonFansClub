@@ -50,7 +50,7 @@ test('actual feedback POST, replay and administrator detail preserve the first a
   try {
     for (const id of [owner, stranger, moderator]) {
       await prisma.user.create({ data: { id, username: id, usernameNormalized: id, nickname: id,
-        passwordHash: 'isolated-only', role: id === moderator ? 'SUPER_ADMIN' : 'USER' } })
+        passwordHash: 'isolated-only', role: id === moderator ? 'SUPER_ADMIN' : 'USER', Profile: { create: { displayName: id } } } })
     }
     await login(owner)
     const description = 'Synthetic message whose later follow-up repeats verbatim.'
