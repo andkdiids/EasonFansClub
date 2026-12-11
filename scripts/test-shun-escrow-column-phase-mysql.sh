@@ -35,7 +35,18 @@ prisma=( "$repo/node_modules/.bin/prisma" migrate deploy --schema "$dir/schema.p
 inspect() {
   (cd "$base"; "$repo/node_modules/.bin/tsx" "$repo/scripts/check-shun-escrow-column-phase.ts")
 }
-for state in blocked success; do
+historical=(
+  20260815090000_add_song_ratings
+  20260816120000_add_want_listen_game
+  20260820140000_add_want_listen_session_exclusion
+)
+for i in "${!historical[@]}"; do
+  name="${historical[i]}"
+  mkdir "$dir/migrations/$name"
+  printf 'CREATE TABLE fixture_history_%s (id INT PRIMARY KEY) ENGINE=InnoDB;\n' "$i" \
+    > "$dir/migrations/$name/migration.sql"
+done
+for state in blocked success compat; do
   db="ecfc_phase_a_$state"
   "${mysql[@]}" -e "CREATE DATABASE $db"
   export DATABASE_URL="mysql://root:phase-a-fixture-only@127.0.0.1:13306/$db"
@@ -89,8 +100,8 @@ import { readFileSync } from 'node:fs'
 import { PrismaClient } from '@prisma/client'
 import { PHASE, classify, inspect } from './.github/release/production-phase-a-redacted-diagnostic.mjs'
 const migrations = process.env.ECFC_PHASE_A_TEST_PRISMA
-const base = '20261201000000_fixture_only'
-const files = new Map([base, PHASE].map(name => [name, {
+const base = ['20260815090000_add_song_ratings', '20260816120000_add_want_listen_game', '20260820140000_add_want_listen_session_exclusion', '20261201000000_fixture_only']
+const files = new Map([...base, PHASE].map(name => [name, {
   candidate: readFileSync(migrations + '/' + name + '/migration.sql'), live: null, oldId: null,
 }]))
 for (const [databaseName, expected] of [['ecfc_phase_a_success', 'ALREADY_APPLIED'], ['ecfc_phase_a_blocked', 'LEDGER_UNVERIFIED']]) {
@@ -106,3 +117,40 @@ for (const [databaseName, expected] of [['ecfc_phase_a_success', 'ALREADY_APPLIE
 }
 console.log('REDACTED_DIAGNOSTIC_LOOPBACK_MYSQL=PASS')
 NODE
+
+# Validate the reviewed exact-name exception with real Prisma migration ledger rows.
+db=ecfc_phase_a_compat
+export DATABASE_URL="mysql://root:phase-a-fixture-only@127.0.0.1:13306/$db"
+for name in "${historical[@]}"; do
+  "${mysql[@]}" "$db" -e "INSERT INTO _prisma_migrations (id, checksum, migration_name, rolled_back_at, applied_steps_count)
+    VALUES (UUID(), REPEAT('a',64), '$name', NOW(), 0)"
+done
+inspect | grep -Fx 'SHUN_ESCROW_COLUMN_PHASE=SOLE_PENDING'
+assert_rejected() {
+  local evidence
+  if evidence=$(inspect 2>&1); then echo 'Unexpected permissive historical check' >&2; exit 1; fi
+  grep -Fx 'SHUN_ESCROW_COLUMN_PHASE_FAILED=PHASE_A_LEDGER_UNVERIFIED' <<< "$evidence"
+}
+name="${historical[0]}"
+"${mysql[@]}" "$db" -e "UPDATE _prisma_migrations SET rolled_back_at=NULL WHERE migration_name='$name' AND checksum=REPEAT('a',64)"
+assert_rejected
+"${mysql[@]}" "$db" -e "UPDATE _prisma_migrations SET rolled_back_at=NOW() WHERE migration_name='$name' AND checksum=REPEAT('a',64)"
+# Save the baseline canonical digest privately; it is a synthetic checksum only.
+canonical=$("${mysql[@]}" "$db" -Ne "SELECT checksum FROM _prisma_migrations WHERE migration_name='$name' AND finished_at IS NOT NULL")
+[[ "$canonical" =~ ^[a-f0-9]{64}$ ]]
+"${mysql[@]}" "$db" -e "UPDATE _prisma_migrations SET checksum=REPEAT('b',64) WHERE migration_name='$name' AND finished_at IS NOT NULL"
+assert_rejected
+"${mysql[@]}" "$db" -e "UPDATE _prisma_migrations SET checksum='$canonical' WHERE migration_name='$name' AND finished_at IS NOT NULL"
+"${mysql[@]}" "$db" -e "INSERT INTO _prisma_migrations (id, checksum, migration_name, rolled_back_at, applied_steps_count)
+  VALUES (UUID(), REPEAT('c',64), '$name', NOW(), 0)"
+assert_rejected
+"${mysql[@]}" "$db" -e "DELETE FROM _prisma_migrations WHERE migration_name='$name' AND checksum=REPEAT('c',64)"
+"${mysql[@]}" "$db" -e "INSERT INTO _prisma_migrations (id, checksum, migration_name, rolled_back_at, applied_steps_count)
+  VALUES (UUID(), REPEAT('d',64), '20260101000000_unknown_fixture', NOW(), 0)"
+assert_rejected
+"${mysql[@]}" "$db" -e "DELETE FROM _prisma_migrations WHERE migration_name='20260101000000_unknown_fixture'"
+inspect | grep -Fx 'SHUN_ESCROW_COLUMN_PHASE=SOLE_PENDING'
+"${prisma[@]}"
+inspect | grep -Fx 'SHUN_ESCROW_COLUMN_PHASE=ALREADY_APPLIED'
+"${mysql[@]}" "$db" -Ne "SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NOT NULL AND checksum=REPEAT('a',64)" | grep -Fx 3
+echo 'PHASE_A_EXACT_HISTORICAL_ROLLBACKS_MYSQL=PASS'

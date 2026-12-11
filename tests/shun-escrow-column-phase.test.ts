@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { columnPhase, columnPhaseState, readColumnPhaseManifest } from '../scripts/check-shun-escrow-column-phase'
+import { columnPhase, columnPhaseState, pinnedHistoricalRollbackNames, readColumnPhaseManifest } from '../scripts/check-shun-escrow-column-phase'
 
 const before = '20261208000000_fixture'
 const digest = 'b'.repeat(64)
@@ -40,4 +40,29 @@ test('the checked-in canonical history has the exact bounded INSTANT phase SQL',
   const manifest = await readColumnPhaseManifest('prisma/migrations')
   assert.equal([...manifest.keys()].at(-1), columnPhase)
   assert.match(manifest.get(columnPhase) ?? '', /^[a-f0-9]{64}$/)
+})
+
+test('only one named inert historical attempt is tolerated with its separate canonical success', () => {
+  const histories = new Map([...pinnedHistoricalRollbackNames.map(name => [name, digest] as const), ...history])
+  const completed = pinnedHistoricalRollbackNames.map(name => ({ ...known, name }))
+  const rollbacks = completed.map(row => ({ ...row, checksum: 'a'.repeat(64), finished: false, rolledBack: true }))
+  const baseline = [known, ...completed, ...rollbacks]
+  assert.equal(columnPhaseState(histories, baseline, []), 'SOLE_PENDING')
+  assert.equal(columnPhaseState(histories, [...baseline].reverse(), []), 'SOLE_PENDING')
+  assert.equal(columnPhaseState(histories, [...baseline, phase], [shaped]), 'ALREADY_APPLIED')
+  const inert = rollbacks[0]
+  const peer = completed[0]
+  for (const ledger of [
+    baseline.filter(row => row !== peer),
+    baseline.map(row => row === peer ? { ...row, checksum: 'a'.repeat(64) } : row),
+    baseline.map(row => row === inert ? { ...row, rolledBack: false } : row),
+    baseline.map(row => row === inert ? { ...row, finished: true } : row),
+    baseline.map(row => row === inert ? { ...row, checksum: 'not-a-digest' } : row),
+    [...baseline, { ...inert, checksum: digest }],
+    [...baseline, { ...inert, name: '20260715000000_unknown' }],
+    [...baseline, { ...known, checksum: 'a'.repeat(64), finished: false, rolledBack: true }],
+    [...baseline, { ...phase, finished: false, rolledBack: true }],
+  ]) {
+    assert.throws(() => columnPhaseState(histories, ledger, []), /PHASE_A_LEDGER_UNVERIFIED/)
+  }
 })
