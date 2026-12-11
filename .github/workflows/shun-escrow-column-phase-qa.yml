@@ -12,6 +12,9 @@ on:
       - scripts/deploy-production-git.sh
       - scripts/deploy-safety.sh
       - scripts/shun-escrow-column-only.version
+      - scripts/shun-escrow-column-live-base.sha
+      - scripts/run-shun-column-prisma-group.mjs
+      - tests/shun-column-prisma-group.test.mjs
       - .github/workflows/deploy.yml
       - prisma/schema.prisma
       - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
@@ -27,6 +30,9 @@ on:
       - scripts/deploy-production-git.sh
       - scripts/deploy-safety.sh
       - scripts/shun-escrow-column-only.version
+      - scripts/shun-escrow-column-live-base.sha
+      - scripts/run-shun-column-prisma-group.mjs
+      - tests/shun-column-prisma-group.test.mjs
       - .github/workflows/deploy.yml
       - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
 permissions:
@@ -49,6 +55,7 @@ jobs:
       - run: pnpm exec prisma generate
       - run: pnpm exec tsx --test tests/shun-escrow-column-phase.test.ts
       - run: bash scripts/test-shun-escrow-column-only-deploy.sh
+      - run: node --test tests/shun-column-prisma-group.test.mjs
       - run: bash scripts/test-shun-escrow-column-phase-mysql.sh ${{ matrix.casing }}
 
   old-http:

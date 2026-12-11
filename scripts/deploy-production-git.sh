@@ -734,6 +734,10 @@ release_head="$(git -C "${release_dir}" rev-parse HEAD 2>/dev/null || true)"
 [ "${release_head}" = "${DEPLOY_SHA}" ] || die "Release worktree HEAD does not match DEPLOY_SHA."
 deploy_require_shun_column_mode "${db_mode}" "${release_dir}/scripts/shun-escrow-column-only.version" \
   || die "Phase-A-only source requires its explicit protected schema-only mode."
+if [ "${db_mode}" = shun-column-only ]; then
+  deploy_require_reviewed_shun_live_sha "${release_dir}/scripts/shun-escrow-column-live-base.sha" "${previous_sha}" \
+    || die "Live SHA does not match the old artifact verified by this candidate."
+fi
 if [ "${db_mode}" != shun-column-only ]; then
 # Persist candidate identity before current/PM2 health probes need the marker.
 # .deploy-in-progress still marks this release as unfinished until verification.
@@ -1278,7 +1282,8 @@ shun_column_inspect() {
 
 shun_column_migrate() {
   # The reviewed SQL sets the shorter same-session MySQL MDL deadline.
-  pnpm_with_timeout 60s prisma migrate deploy >/dev/null 2>&1
+  node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
+    "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
 }
 
 run_database_deployment_phase

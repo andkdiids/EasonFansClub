@@ -17,6 +17,13 @@ deploy_parse_db_mode_arg() {
   esac
 }
 
+deploy_require_reviewed_shun_live_sha() {
+  local pin="$1" expected="$2" reviewed
+  [ -f "$pin" ] && [ ! -L "$pin" ] || return 1
+  reviewed="$(cat -- "$pin")" || return 1
+  [[ "$reviewed" =~ ^[0-9a-f]{40}$ && "$reviewed" = "$expected" ]]
+}
+
 deploy_require_shun_column_mode() {
   local mode="$1" marker="$2"
   if [ -e "$marker" ] || [ -L "$marker" ]; then

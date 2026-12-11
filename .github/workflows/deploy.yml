@@ -387,6 +387,11 @@ jobs:
                 echo '::error::Shun schema-only deployment requires the exact observed live SHA.'
                 exit 2
               }
+              pinned_live_sha="$(cat scripts/shun-escrow-column-live-base.sha)"
+              [[ "$pinned_live_sha" =~ ^[0-9a-f]{40}$ && "$pinned_live_sha" == "$EXPLICIT_EXPECTED_LIVE_SHA" ]] || {
+                echo '::error::Live SHA was not the old artifact verified by this candidate.'
+                exit 2
+              }
               for domain in ecfc.fans www.ecfc.fans; do
                 curl --fail --silent --show-error --location --connect-timeout 10 --max-time 20 \
                   "https://$domain/api/health/live" | EXPECTED_SHA="$EXPLICIT_EXPECTED_LIVE_SHA" node -e '
@@ -548,18 +553,6 @@ jobs:
           DEPLOY_SHA: ${{ steps.rollback.outputs.verified_sha }}
         run: |
           set -euo pipefail
-          if [[ "$DEPLOY_DB_MODE" == shun-column-only ]]; then
-            [[ "$PREVIOUS_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-            for domain in ecfc.fans www.ecfc.fans; do
-              curl --fail --silent --show-error --location --connect-timeout 10 --max-time 20 \
-                "https://$domain/api/health/live" | EXPECTED_SHA="$PREVIOUS_SHA" node -e '
-                  const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-                  if (body.release !== process.env.EXPECTED_SHA) process.exit(1);
-                '
-            done
-            echo "Both public domains still serve the verified previous SHA."
-            exit 0
-          fi
           public_url="https://${PRODUCTION_DOMAIN}/api/health/live"
           for attempt in 1 2 3 4 5; do
             response="$(curl --fail --location --silent --show-error \

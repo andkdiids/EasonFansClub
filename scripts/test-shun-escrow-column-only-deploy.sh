@@ -65,4 +65,19 @@ grep -Fq 'flock -n 9' scripts/deploy-production-git.sh
 grep -Fq 'deploy_require_expected_production_sha' scripts/deploy-production-git.sh
 grep -Fq 'inputs.db_mode != '\''shun-column-only'\''' .github/workflows/deploy.yml
 grep -Fq 'EXPLICIT_EXPECTED_LIVE_SHA' .github/workflows/deploy.yml
+pin="$(cat scripts/shun-escrow-column-live-base.sha)"
+deploy_require_reviewed_shun_live_sha scripts/shun-escrow-column-live-base.sha "$pin"
+! deploy_require_reviewed_shun_live_sha scripts/shun-escrow-column-live-base.sha "${pin:0:39}0"
+rollback_verification="$(tr -d '\r' < .github/workflows/deploy.yml | awk '
+  /name: Verify public SHA after guarded rollback/ { step=1; next }
+  step && /^      - name:/ { exit }
+  step && /^        run: \|/ { body=1; next }
+  body && /^          / { print substr($0, 11); next }
+  body && !/^[[:space:]]*$/ { exit }
+')"
+[[ "$rollback_verification" == *'Public endpoint now serves verified active SHA'* ]]
+function curl() { printf '{"release":"%s"}\n' "$DEPLOY_SHA"; }
+export -f curl
+PRODUCTION_DOMAIN=rollback-fixture.invalid DEPLOY_SHA="$pin" \
+  env -u DEPLOY_DB_MODE -u PREVIOUS_SHA bash -c "$rollback_verification"
 echo 'SHUN_COLUMN_ONLY_DEPLOY_GUARDS=PASS'
