@@ -1,3 +1,4 @@
+import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
 import { getSessionUserFromCookie } from '@/lib/auth'
 import { isShunHistoryRecordId } from '@/lib/shun-result'
 import { ShunMasterClient } from './ShunMasterClient'
@@ -15,7 +16,7 @@ export default async function ShunMasterPage({ searchParams }: { searchParams: P
     : typeof letter === 'string' && letter !== '1' && /^[a-z0-9]{1,40}$/.test(letter) ? letter : undefined
   // V5: the capture counter note uses its own one-shot flag on the same record.
   const autoCaptureLetterId = captureFocus && captureLetter === '1' ? captureFocus : undefined
-  const challengeId = user && process.env.SHUN_ITEM_PACK_ENABLED === 'true' && typeof challenge === 'string'
+  const challengeId = user && isShunPackRuntimeReady() && typeof challenge === 'string'
     && /^[a-z0-9]{20,64}$/.test(challenge) ? challenge : undefined
   return <ShunMasterClient key={JSON.stringify([user?.id, focus, autoLetterId ?? null, autoCaptureLetterId ?? null, items === '1', challengeId])}
     sessionUserId={user?.id} initialItemsOpen={items === '1'} initialGuest={!user} focusedRecord={focus} initialSide={side === 'out' || !focus ? 'out' : 'in'}

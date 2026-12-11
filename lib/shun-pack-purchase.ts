@@ -1,8 +1,8 @@
+import { canBuyShunPack } from './shun-pack-runtime'
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { consumeRegistrationFee } from './registration-fee'
-import { shunItemsFeatureEnabled } from './shun-item-config'
 import { lockShunItemUsers } from './shun-item-inventory'
 import { shunDay } from './shun-master-rules'
 import { DEFAULT_SHUN_PACK, SHUN_PACK_CATALOG, SHUN_PACK_CODES, drawShunPack, isValidShunPackConfig,
@@ -20,7 +20,7 @@ export class ShunPackPurchaseError extends Error {
 }
 
 function packFeatureEnabled() {
-  return shunItemsFeatureEnabled() && process.env.SHUN_ITEM_PACK_ENABLED === 'true'
+  return canBuyShunPack()
 }
 
 function canonicalConfig(config: ShunPackConfig) {

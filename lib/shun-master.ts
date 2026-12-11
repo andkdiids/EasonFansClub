@@ -1,3 +1,4 @@
+import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
 import { Prisma } from '@prisma/client'
 import { createHmac, randomBytes, randomInt } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
@@ -279,7 +280,7 @@ export async function shunTransaction<T>(callback: (tx: Tx) => Promise<T>) {
  * counting can never release extra quota on launch day.
  */
 function exclusiveShunReady() {
-  return process.env.SHUN_ITEM_PACK_ENABLED === 'true'
+  return isShunPackRuntimeReady()
 }
 
 function targetChallengeQuota(day: string): Prisma.ShunExclusiveChallengeWhereInput {
@@ -1365,7 +1366,7 @@ export async function shunItemBox(userId: string, includePack = false) {
       return { ...definition, available: balance?.available ?? 0, pending: balance?.pending ?? 0 }
     })
     const { rules } = draft
-    if (includePack && process.env.SHUN_ITEM_PACK_ENABLED === 'true') {
+    if (includePack && isShunPackRuntimeReady()) {
       const descriptions = {
         GUESS_AFFECTION: '向一位好友发起剪刀石头布挑战。',
         TRUST: '向一位好友发起独吞或平分的信任挑战。',

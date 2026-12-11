@@ -1,3 +1,4 @@
+import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
 import { prisma } from '@/lib/prisma'
 import { runShunItemRewardSweep } from './shun-item-rewards'
 import { runShunItemGrantSweep } from './shun-item-grants'
@@ -97,7 +98,7 @@ export async function runShunNotifySweepOnce(now = new Date()): Promise<ShunNoti
 }
 
 export async function runExclusiveDeadlineSweep(now = new Date()) {
-  if (exclusiveSweepInFlight || process.env.SHUN_ITEM_PACK_ENABLED !== 'true') return
+  if (exclusiveSweepInFlight || !isShunPackRuntimeReady()) return
   exclusiveSweepInFlight = true
   try {
     const due = await prisma.shunExclusiveChallenge.findMany({

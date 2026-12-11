@@ -1,3 +1,4 @@
+import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
 import type { Prisma, UserRole } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 
@@ -310,7 +311,7 @@ export async function deleteUserPermanently(input: DeleteUserInput): Promise<Del
       }
 
       const storagePaths = collectStoragePaths([target.avatarUrl, target.backgroundUrl, target.Profile?.avatarUrl, target.Profile?.backgroundUrl])
-      const shun = process.env.SHUN_ITEM_PACK_ENABLED === 'true' ? await clearSettledShunAccountData(tx, input.userId) : null
+      const shun = isShunPackRuntimeReady() ? await clearSettledShunAccountData(tx, input.userId) : null
       const deletedRows = await deleteUserRows(tx, input.userId, input.deletePublicContent)
       if (shun) { deletedRows.shunExclusiveChallenge = shun.challenges; deletedRows.shunDefenseReceipt = shun.defenses }
 
