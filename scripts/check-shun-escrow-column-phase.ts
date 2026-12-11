@@ -11,6 +11,13 @@ const priorStopped = [
   '20261210185000_add_shun_item_pack_purchase',
   '20261210204000_add_shun_exclusive_challenge',
 ]
+
+export const pinnedHistoricalRollbackNames = [
+  '20260815090000_add_song_ratings',
+  '20260816120000_add_want_listen_game',
+  '20260820140000_add_want_listen_session_exclusion',
+] as const
+const pinnedHistoricalRollbacks = new Set<string>(pinnedHistoricalRollbackNames)
 const reviewedSql = [
   'SET SESSION lock_wait_timeout = 5;',
   'ALTER TABLE `User` ADD COLUMN `shunEscrowHeadroom` INT NOT NULL DEFAULT 0, ALGORITHM=INSTANT;',
@@ -24,10 +31,28 @@ export function columnPhaseState(manifest: Map<string, string>, ledger: Attempt[
       [...manifest].some(([name, checksum]) => !migrationName.test(name) || !sha.test(checksum))) {
     throw new Error('PHASE_A_CANONICAL_HISTORY_INVALID')
   }
+  // Compute the peer independently of ledger order. The allowance never applies
+  // to a successful checksum mismatch, an active attempt, or the reviewed phase.
+  const exactSuccessCounts = new Map<string, number>()
+  const pinnedRollbackCounts = new Map<string, number>()
+  for (const row of ledger) {
+    if (!pinnedHistoricalRollbacks.has(row.name)) continue
+    if (row.finished && !row.rolledBack && manifest.get(row.name) === row.checksum) {
+      exactSuccessCounts.set(row.name, (exactSuccessCounts.get(row.name) ?? 0) + 1)
+    }
+    if (!row.finished && row.rolledBack) {
+      pinnedRollbackCounts.set(row.name, (pinnedRollbackCounts.get(row.name) ?? 0) + 1)
+    }
+  }
   const completed = new Set<string>()
   for (const row of ledger) {
-    if (manifest.get(row.name) !== row.checksum || (row.finished && row.rolledBack) ||
-        (!row.finished && !row.rolledBack) || (row.name === columnPhase && row.rolledBack)) {
+    const canonical = manifest.get(row.name)
+    const pinned = pinnedHistoricalRollbacks.has(row.name) && !row.finished && row.rolledBack
+    const verifiedPeer = pinned && pinnedRollbackCounts.get(row.name) === 1 && exactSuccessCounts.get(row.name) === 1
+    if (!canonical || (pinned && !verifiedPeer) ||
+        (canonical !== row.checksum && !(verifiedPeer && sha.test(row.checksum))) ||
+        (row.finished && row.rolledBack) || (!row.finished && !row.rolledBack) ||
+        (row.name === columnPhase && row.rolledBack)) {
       throw new Error('PHASE_A_LEDGER_UNVERIFIED')
     }
     if (!row.rolledBack) {
