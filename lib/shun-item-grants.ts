@@ -242,7 +242,7 @@ export async function runShunItemGrantSweep() {
     }
     const { draft } = await activeDraft()
     const task = { id: pending.id, configVersion: pending.configVersion, notify: pending.notify,
-      items: pending.items.flatMap((item) => isShunItemCode(item.code) ? [{ code: item.code, quantity: item.quantity }] : []) }
+      items: pending.items.map((item) => ({ code: item.code, quantity: item.quantity })) }
 
     const batch = await prisma.shunItemGrant.findMany({
       where: { taskId: task.id, status: 'PENDING' }, orderBy: { userId: 'asc' }, take: SHUN_ITEM_GRANT_BATCH,
@@ -251,9 +251,6 @@ export async function runShunItemGrantSweep() {
       const cancelled = await prisma.shunItemGrantTask.findUnique({ where: { id: task.id }, select: { status: true } })
       if (cancelled?.status === 'CANCELLED') break
       try {
-        // Legacy/admin grants may only contain the original seven items.
-        // Do not issue a partial grant when a stored task has an invalid code.
-        if (task.items.length !== pending.items.length) throw new Error('发放任务包含不允许的道具。')
         await grantOneUser(task, row.userId, draft)
       } catch (error) {
         await prisma.shunItemGrant.updateMany({

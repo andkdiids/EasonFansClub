@@ -30,7 +30,6 @@ import {
   readSettledResult, saveSettledResult, type NormalizedRound, type ShunPerson,
 } from '@/lib/shun-result'
 import { ShunLocalBoundary } from '@/components/shun-master/ShunLocalBoundary'
-import { ShunChallengeLetter } from './ShunChallengeLetter'
 import { ShunItemBox, type GiftDelivery, type ShunBoxData } from './ShunItemBox'
 import styles from './shun.module.css'
 
@@ -59,7 +58,7 @@ class RequestError extends Error {
 async function api<T>(path: string, body?: object, method?: 'POST'): Promise<T> {
   const response = await fetch('/api/shun-master/' + path, {
     cache: 'no-store', ...(body || method
-      ? { method: method || 'POST', ...(body ? { headers: { 'Content-Type': 'application/json', ...(path === 'attempt' ? { 'X-ECFC-Shun-Outcome': 'v2' } : {}) }, body: JSON.stringify(body) } : {}) }
+      ? { method: method || 'POST', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }
       : {}),
   }).catch(() => { throw new RequestError('网络连接中断，请重试。') })
   const data = await response.json().catch(() => null)
@@ -88,8 +87,8 @@ function PersonLabel({ person, link = false }: { person: Person | null; link?: b
     : <span className={styles.person}>{content}</span>
 }
 
-export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, autoLetterId, autoCaptureLetterId, initialItemsOpen = false, sessionUserId, initialChallengeId }: {
-  initialChallengeId?: string; focusedRecord?: string; sessionUserId?: string; initialItemsOpen?: boolean; initialSide: Side; initialGuest: boolean; autoLetterId?: string
+export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, autoLetterId, autoCaptureLetterId, initialItemsOpen = false, sessionUserId }: {
+  focusedRecord?: string; sessionUserId?: string; initialItemsOpen?: boolean; initialSide: Side; initialGuest: boolean; autoLetterId?: string
   /** V5:一-shot flag from a capture notice that carries a counter note. */
   autoCaptureLetterId?: string
 }) {
@@ -179,7 +178,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const focusOnce = useRef(false)
   const loadItems = useCallback(async () => {
     try {
-      const data = await api<ShunBoxData>('items?view=pack')
+      const data = await api<ShunBoxData>('items')
       setBox(data)
       if (data.enabled) {
         const acquisition = data.history.find((entry) => ['DAILY_MAIN', 'COMMUNITY_DROP', 'WEEKLY_REWARD', 'GIFT_RECEIVED'].includes(entry.type))
@@ -278,7 +277,6 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       if (current()) setLoading(false)
     }
   }, [])
-  const [challengeId, setChallengeId] = useState(initialChallengeId)
   useEffect(() => { if (!initialGuest) { void loadStatus(); void loadItems() } }, [initialGuest, loadStatus, loadItems])
   const signedIn = !!status
   useEffect(() => { if (signedIn) void loadRecords(false) }, [signedIn, loadRecords, recordKey, recordFocus, side])
@@ -559,7 +557,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     let snapshot = box
     if (!snapshot) {
       lock.current = true
-      try { snapshot = await api<ShunBoxData>('items?view=pack'); setBox(snapshot) } catch { snapshot = undefined }
+      try { snapshot = await api<ShunBoxData>('items'); setBox(snapshot) } catch { snapshot = undefined }
       finally { lock.current = false }
     }
     // 已勾选「不使用道具」：直接结算，不弹窗、不看库存。
@@ -737,13 +735,6 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         savePending('attempt')
         recordShunDiag('transaction-confirmed', { requestId: idempotencyId, transactionConfirmed: true })
 
-        if (raw && typeof raw === 'object' && 'outcome' in raw && raw.outcome === 'DEFENDED'
-          && 'reflected' in raw && typeof raw.reflected === 'number') {
-          setNotice('对不起，谢谢！本次未顺取成功，反被顺走 ' + raw.reflected + ' 挂号费。')
-          void loadStatus()
-          void loadItems()
-          return
-        }
         const round = normalizeShunResult(raw)
         if (round) {
           // 先持久化权威结果，再触发任何 React 渲染；展示阶段崩溃后刷新仍可恢复。
@@ -1181,35 +1172,9 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             : null}
       </div>
     </header>
-    {challengeId && <ShunChallengeLetter key={challengeId} id={challengeId}
-      onResult={() => { void loadStatus(); void loadItems() }}
-      onClose={() => {
-        setChallengeId(undefined)
-        const url = new URL(window.location.href)
-        url.searchParams.delete('challenge')
-        window.history.replaceState(window.history.state, '', url)
-      }} />}
     {box?.enabled && <ShunItemBox box={box} open={boxOpen} initialItemCode={boxItem} busy={!!busy} errorMessage={boxError} delivery={delivery}
       onClose={() => { setBoxOpen(false); setDelivery(undefined); setBoxError('') }}
-      onPackReceipt={(receipt) => {
-        const inventory = new Map(receipt.inventory.map((row) => [row.code, row]))
-        setStatus((current) => current ? { ...current, balance: receipt.balance } : current)
-        setBox((current) => {
-          if (!current?.enabled) return current
-          const items = current.items.map((item) => {
-            const row = inventory.get(item.code)
-            return row ? { ...item, available: row.available, pending: row.pending } : { ...item, available: 0, pending: 0 }
-          })
-          return { ...current, items, total: items.reduce((sum, row) => sum + row.available + row.pending, 0) }
-        })
-      }}
       onDeliveryDone={() => { setDelivery(undefined); setBoxError('') }}
-      onChallengeStarted={(id) => {
-        setBoxOpen(false)
-        setChallengeId(id)
-        void loadStatus()
-        void loadItems()
-      }}
       onUse={submitBoxItem} onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
     {error && <p className={styles.alert} role="alert">{error}</p>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
