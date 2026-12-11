@@ -125,7 +125,8 @@ async function verifyShunNotificationColumns(db, lowerCaseTableNames) {
 }
 
 async function runShunProductionReadonly() {
-  const expectedLive = 'bbcd86d0a3f4ebe9f1ce89cb0b98275857b93bca'
+  const listingReview = process.argv[2] === 'legacy-diff-listing'
+  const expectedLive = listingReview ? 'c5f96216fe5cb5144ec3be27a8d00fdf22155890' : 'bbcd86d0a3f4ebe9f1ce89cb0b98275857b93bca'
   if (process.platform !== 'linux' || fs.realpathSync(APP_ROOT) !== APP_ROOT || process.cwd() !== APP_ROOT) throw new DiagnosticFailure('SHUN_PRODUCTION_PATH_UNVERIFIED')
   const releases = path.join(APP_ROOT, 'releases')
   const current = path.join(APP_ROOT, 'current')
@@ -144,7 +145,7 @@ async function runShunProductionReadonly() {
     return migration.sql
   })
   const { databaseUrl, target } = readReleaseEnvironment(release)
-  if (process.argv[2] === 'legacy-diff') {
+  if (process.argv[2] === 'legacy-diff' || listingReview) {
     emitShunLegacyDiff(release, databaseUrl)
     requireThat(fs.realpathSync(current) === release, 'SHUN_PRODUCTION_SHA_UNVERIFIED')
     console.log('SHUN_PRODUCTION_CURRENT=' + expectedLive)
