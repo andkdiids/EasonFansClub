@@ -649,9 +649,8 @@ flock -n 9 || die "Another production deployment is already in progress."
 test -L "${current_link}" || die "Production current must be a symlink into releases/."
 previous_target="$(deploy_require_expected_production_sha "${current_link}" "${releases_dir}" "${EXPECTED_PRODUCTION_SHA}")" \
   || die "Locked production SHA guard rejected this deployment."
-deploy_shun_release_floor_allows "${APP_DIR}" compatible "${EXPECTED_PRODUCTION_SHA}" &&
-  deploy_shun_release_floor_allows "${APP_DIR}" compatible "${DEPLOY_SHA}" \
-  || die "Production deployment refused by the Shun rollback floor."
+deploy_shun_release_floor_allows "${APP_DIR}" compatible "${EXPECTED_PRODUCTION_SHA}" \
+  || die "Current production release is refused by the Shun rollback floor."
 deploy_lock_acquired=true
 echo "LOCKED_PRODUCTION_SHA=${EXPECTED_PRODUCTION_SHA}"
 
@@ -719,8 +718,15 @@ echo "Previous release: ${previous_target}"
 
 log_step "2/8" "Fetch the exact GitHub commit into the server-side cache"
 fetch_exact_deploy_commit || die "Exact deployment commit fetch failed."
-deploy_require_dark_pack_commit_mode "${db_mode}" "${repo_dir}" "${DEPLOY_SHA}" \
-  || die "This revision requires the explicit dark Shun pack deployment mode, or does not support it."
+shun_pack_normal=false
+if deploy_shun_normal_successor "${db_mode}" "${repo_dir}" "${previous_target}" "${previous_sha}" "${DEPLOY_SHA}"; then
+  shun_pack_normal=true
+else
+  deploy_shun_release_floor_allows "${APP_DIR}" compatible "${DEPLOY_SHA}" \
+    || die "Production candidate is refused by the Shun rollback floor."
+  deploy_require_dark_pack_commit_mode "${db_mode}" "${repo_dir}" "${DEPLOY_SHA}" \
+    || die "This revision requires the explicit dark Shun pack deployment mode, or does not support it."
+fi
 shun_pack_dark=false
 if [ "${db_mode}" = shun-pack-dark ]; then
   shun_pack_dark=true
@@ -1420,6 +1426,19 @@ if [ "${shun_pack_dark}" = true ]; then
   deploy_issue_dark_pack_servicing "${release_dir}" "${DEPLOY_SHA}" \
     || die "Dark release servicing certificate could not be issued; no release switch attempted."
   echo "SHUN_PACK_EXISTING_RECORDS=ATTESTED"
+elif [ "${shun_pack_normal}" = true ]; then
+  # Standard schema/migration checks above are unchanged. The focused check
+  # validates the installed transaction tables before issuing the same runtime
+  # certificate that the already active release uses.
+  if ! pnpm_with_timeout 30s exec node scripts/check-shun-reviewed-schema.mjs 2>&1 |
+    grep -qx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED'; then
+    die "The installed Shun transaction structure is not compatible with the candidate."
+  fi
+  deploy_issue_dark_pack_servicing "${release_dir}" "${DEPLOY_SHA}" \
+    || die "The candidate could not inherit the Shun servicing certificate."
+  deploy_publish_shun_release_pair "${APP_DIR}" "${previous_target}" "${release_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
+    || die "The compatible Shun release pair could not be published."
+  echo "SHUN_PACK_LISTING=PRESERVED"
 fi
 atomic_switch "${release_dir}"
 release_switched=true
