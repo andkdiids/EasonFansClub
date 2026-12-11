@@ -43,5 +43,8 @@ runShunProductionReadonly().catch(error => {
   const code = error instanceof DiagnosticFailure || /^DARK_SHUN_SHAPE_[A-Z_]+$/.test(error?.message)
     ? error.message : 'UNVERIFIED'
   console.error('SHUN_PACK_REVIEWED_SCHEMA_READONLY_FAILED=' + code)
+  if (code === 'DARK_SHUN_SHAPE_EXTRA_OBJECTS' && Array.isArray(error.shunExtraObjects)) {
+    for (const object of error.shunExtraObjects) console.error('SHUN_PACK_REVIEWED_SCHEMA_EXTRA_OBJECT=' + object)
+  }
   process.exitCode = 1
 })

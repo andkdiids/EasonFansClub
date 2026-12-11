@@ -73,6 +73,7 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "SHUN_READONLY_TRANSPORT_EXIT=$status"
             grep -E '^SHUN_PACK_REVIEWED_SCHEMA_READONLY_FAILED=[A-Z_]+$' "$output" || true
+            grep -E '^SHUN_PACK_REVIEWED_SCHEMA_EXTRA_OBJECT=[A-Za-z0-9_:,]+$' "$output" || true
             if grep -q 'SyntaxError:' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=JAVASCRIPT_PARSE; fi
             if grep -q 'ERR_MODULE_NOT_FOUND' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=MODULE_LOADING; fi
             if grep -q 'Permission denied' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=ACCESS; fi
