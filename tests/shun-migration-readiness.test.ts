@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { hasShunMigrationGrants, shunDdlBlocker, type ShunDdlFacts } from '../scripts/check-shun-migration-readiness'
+import { hasShunMigrationGrants, mysqlNameMode, shunDdlBlocker, tableNameMatches, type ShunDdlFacts } from '../scripts/check-shun-migration-readiness'
 
 const G = ' TO `deployment`@`%`'
 const valid: ShunDdlFacts = { version: '8.0.43', readOnly: 0, superReadOnly: 0, logBin: 1, trust: 1,
@@ -16,6 +16,23 @@ test('release grants must cover schema create/alter and the exact User trigger',
   assert.equal(hasShunMigrationGrants([base], 'ecfc'), false)
   assert.equal(hasShunMigrationGrants([base, trigger, 'REVOKE TRIGGER ON `ecfc`.* FROM `deployment`@`%`'], 'ecfc'), false)
   assert.equal(hasShunMigrationGrants(['GRANT SELECT ON `ecfc`.*' + G], 'ecfc'), false)
+})
+
+test('metadata and exact table grant follow the server name mode only', () => {
+  const base = 'GRANT CREATE, ALTER, SELECT, INSERT, UPDATE ON `ecfc`.*' + G
+  const trigger = 'GRANT TRIGGER, REFERENCES ON `ecfc`.`user`' + G
+  assert.equal(hasShunMigrationGrants([base, trigger], 'ecfc', 0), false)
+  assert.equal(hasShunMigrationGrants([base, trigger], 'ecfc', 1), true)
+  assert.equal(hasShunMigrationGrants([base, trigger], 'ECFC', 2), true)
+  assert.equal(hasShunMigrationGrants([base, trigger.replace('user', 'user_copy')], 'ecfc', 1), false)
+  assert.equal(hasShunMigrationGrants([base, trigger, 'REVOKE TRIGGER ON `ecfc`.* FROM `deployment`@`%`'], 'ecfc', 1), false)
+  assert.equal(tableNameMatches('shunexclusivechallenge', 'ShunExclusiveChallenge', 1), true)
+  assert.equal(tableNameMatches('shunexclusivechallenge', 'ShunExclusiveChallenge', 0), false)
+  assert.equal(tableNameMatches('ecfc/user_copy', 'ecfc/User', 2), false)
+  assert.equal(mysqlNameMode(0n), 0)
+  assert.equal(mysqlNameMode(1), 1)
+  assert.equal(mysqlNameMode(2n), 2)
+  for (const unknown of [undefined, null, '1', 3, NaN]) assert.throws(() => mysqlNameMode(unknown), /MYSQL_NAME_MODE_UNVERIFIED/)
 })
 
 test('metadata and binlog checks fail closed without leaking raw content', () => {
