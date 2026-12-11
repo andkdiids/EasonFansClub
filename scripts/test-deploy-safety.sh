@@ -152,15 +152,25 @@ set -e
 assert_eq "$(deploy_current_target "$CURRENT")" "$(readlink -f "$RELEASES/candidate")" "bad SHA leaves current unchanged"
 pass "rollback refuses a target whose recorded SHA does not match"
 
+# Windows Node consumes drive paths with forward slashes; native POSIX Node
+# consumes the canonical absolute path as-is. Preserve all retention assertions.
+native_node_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    (cd -- "$1" && pwd -P)
+  fi
+}
+
 setup_fixture "pm2-retention"
-candidate_native_path="$(cygpath -m "${RELEASES}/candidate")"
+candidate_native_path="$(native_node_path "${RELEASES}/candidate")"
 pm2_json="[{\"name\":\"instagram-sync-worker\",\"pid\":999999,\"pm2_env\":{\"status\":\"online\",\"pm_cwd\":\"${candidate_native_path}\",\"pm_exec_path\":\"${candidate_native_path}/scripts/instagram-sync-worker.ts\"}}]"
 set +e
 deploy_release_reference_status "$candidate_native_path" "$pm2_json"
 pm2_match_status=$?
 set -e
 [ "$pm2_match_status" -eq 0 ] || fail "PM2 active release reference not detected (status $pm2_match_status)"
-base_native_path="$(cygpath -m "${RELEASES}/base")"
+base_native_path="$(native_node_path "${RELEASES}/base")"
 set +e
 deploy_release_reference_status "$base_native_path" "$pm2_json" >/dev/null 2>&1
 pm2_match_status=$?
@@ -174,8 +184,8 @@ set -e
 pass "retention detects active PM2 cwd/script references without exposing PM2 env"
 
 setup_fixture "unrelated-pm2"
-base_native_path="$(cygpath -m "${RELEASES}/base")"
-elsewhere_native_path="$(cygpath -m "${tmp_root}/elsewhere")"
+base_native_path="$(native_node_path "${RELEASES}/base")"
+elsewhere_native_path="$(native_node_path "${tmp_root}/elsewhere")"
 pm2_json="[{\"name\":\"unrelated-service\",\"pid\":999999,\"pm2_env\":{\"status\":\"online\",\"pm_cwd\":\"${elsewhere_native_path}\",\"pm_exec_path\":\"${elsewhere_native_path}/server.js\"}}]"
 set +e
 deploy_release_reference_status "$base_native_path" "$pm2_json" >/dev/null 2>&1

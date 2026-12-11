@@ -7,7 +7,7 @@ permissions:
 jobs:
   phase-b:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 22
     services:
       mysql:
         image: mysql:8.0.46
@@ -48,3 +48,27 @@ jobs:
             "${db[@]}" < "prisma/migrations/$name/migration.sql"
           done
       - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Verify authenticated weekly purchase against actual Next and MySQL
+        env:
+          JWT_SECRET: dormant-browser-qa-signing-only-test-token
+          MOBILE_ACCESS_TOKEN_SECRET: dormant-browser-qa-mobile-signing-only-test-token
+          SHUN_ITEMS_ENABLED: 'true'
+          SHUN_ITEM_PACK_ENABLED: 'true'
+          SHUN_PACK_HTTP_BROWSER_QA: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid pnpm exec next dev --hostname 127.0.0.1 --port 3126 > "$RUNNER_TEMP/shun-pack-next.log" 2>&1 &
+          server_pid=$!
+          trap 'kill -TERM -- "-$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 90); do
+            if [[ "$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' http://127.0.0.1:3126/api/shun-master/status || true)" == 401 ]]; then break; fi
+            kill -0 "$server_pid"
+            sleep 1
+          done
+          if ! pnpm exec tsx --test tests/shun-pack-http-browser.test.ts; then
+            tail -70 "$RUNNER_TEMP/shun-pack-next.log"
+            exit 1
+          fi
