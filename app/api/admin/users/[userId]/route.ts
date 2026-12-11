@@ -50,6 +50,7 @@ function deletionErrorResponse(error: unknown) {
   const message = error instanceof Error ? error.message : ''
   const messages: Record<string, string> = {
     USER_NOT_FOUND: '用户不存在',
+    SHUN_ESCROW_PENDING: '该账号还有未结算的顺大师挑战。请等待结算后再删除，以免丢失挂号费。',
     UID_CONFIRM_MISMATCH: 'UID 确认不匹配',
     ADMIN_NOT_FOUND: '管理员身份无效',
     SELF_DELETE_REQUIRES_CONFIRMATION: '删除自己的账号需要额外确认',

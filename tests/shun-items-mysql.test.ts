@@ -445,6 +445,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     await assert.rejects(shunAttempt(sender.id, randomUUID(), undefined, chosen.id), { code: 'FRIEND_UNAVAILABLE' })
     await createV3Friendship(prisma, { data: { userAId: left, userBId: right } })
     const directed = await shunAttempt(sender.id, randomUUID(), undefined, chosen.id)
+    assert.ok(!('outcome' in directed), 'expected an ordinary take')
     assert.equal(directed.person?.uid, chosen.uid)
     assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: directed.id, code: 'TARGET_FRIEND' } }), 1)
 
@@ -460,6 +461,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       }
     })
     const claim = await shunAttempt(drainedActor.id, randomUUID(), undefined, compensatedVictim.id)
+    assert.ok(!('outcome' in claim), 'expected an ordinary take')
     const guess = await shunCapture(compensatedVictim.id, claim.id)
     assert.ok(guess.candidates && guess.mode)
     const decoy = guess.candidates.find((candidate) => candidate.uid !== drainedActor.uid)
@@ -638,6 +640,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
         })
       })
       const result = await shunAttempt(actor.id, requestId, undefined, { items: codes, friendId })
+      assert.ok(!('outcome' in result), 'expected an ordinary take')
       assert.equal((await shunAttempt(actor.id, requestId, undefined, { items: codes, friendId })).id, result.id)
       assert.deepEqual(result.usedItems.map(item => item.code).sort(), [...codes].sort())
       const persisted = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: result.id } })

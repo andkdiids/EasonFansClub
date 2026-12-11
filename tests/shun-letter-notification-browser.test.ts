@@ -6,7 +6,7 @@ import test from 'node:test'
 import { chromium } from 'playwright'
 import { authCookieName, createSessionToken } from '../lib/auth'
 import { prisma } from '../lib/prisma'
-import { setShunEnabled, shunAttempt, shunSendNotification, updateShunConfig } from '../lib/shun-master'
+import { setShunEnabled, shunAttempt as attemptAny, shunSendNotification, updateShunConfig } from '../lib/shun-master'
 import { defaultShunConfig } from '../lib/shun-master-rules'
 
 /**
@@ -206,3 +206,10 @@ test('notification center opens the anonymous letter and jumps straight into the
     await prisma.$disconnect()
   }
 })
+
+// This fixture covers ordinary rounds only. Treat defense as a regression here.
+async function shunAttempt(...args: Parameters<typeof attemptAny>) {
+  const result = await attemptAny(...args)
+  assert.ok(!('outcome' in result), 'expected an ordinary take')
+  return result
+}

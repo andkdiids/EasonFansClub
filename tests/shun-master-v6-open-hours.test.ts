@@ -150,7 +150,7 @@ test('服务端在顺取结算事务内做权威时间校验，拒绝时不产�
   // The gate lives in the settlement transaction, right after the enabled check
   // and before every balance/target/round operation.
   const transactionStart = service.indexOf('const result = await shunTransaction(async (tx) => {')
-  const gate = service.indexOf("throw new ShunError('SHUN_CLOSED'")
+  const gate = service.indexOf("throw new ShunError('SHUN_CLOSED'", transactionStart)
   const firstRoundWrite = service.indexOf('tx.shunMasterRound.create')
   assert.ok(transactionStart > 0 && gate > transactionStart, '开放时间校验必须在结算事务内')
   assert.ok(firstRoundWrite > gate, '开放时间校验必须早于任何对局写入')

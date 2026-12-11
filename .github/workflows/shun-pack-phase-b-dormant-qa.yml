@@ -1,0 +1,50 @@
+name: Shun Phase B isolated MySQL
+on:
+  push:
+    branches: [feature/shun-pack-phase-b-dormant]
+permissions:
+  contents: read
+jobs:
+  phase-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: shun-phase-b-qa-only
+          MYSQL_DATABASE: ecfc_shun_pack_qa
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:shun-phase-b-qa-only@127.0.0.1:3306/ecfc_shun_pack_qa
+      MYSQL_PWD: shun-phase-b-qa-only
+      SHUN_PACK_MYSQL_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - name: Apply exact A then B migration bytes to old Web source on loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=ec363174d92fc39579e9753d58dbc884e66fa9c0
+          git fetch --no-tags --depth=1 origin "$baseline"
+          schema="$RUNNER_TEMP/old-web.prisma"
+          git show "$baseline:prisma/schema.prisma" > "$schema"
+          pnpm exec prisma db push --schema "$schema" --skip-generate
+          db=(mysql --protocol=TCP -h 127.0.0.1 -uroot ecfc_shun_pack_qa)
+          "${db[@]}" -e 'SET GLOBAL log_bin_trust_function_creators=1'
+          for name in 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
+            "${db[@]}" < "prisma/migrations/$name/migration.sql"
+          done
+      - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
