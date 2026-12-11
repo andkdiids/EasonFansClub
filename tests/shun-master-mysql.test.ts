@@ -152,6 +152,7 @@ test('isolated MySQL enforces limits, privacy, idempotency and balanced recovery
     assert.equal((await shunStatus(owner.id)).enabled, true)
     const lowBudgetTarget = await createUser(20)
     const lowBudgetAttempt = await shunAttempt(owner.id, randomUUID())
+    assert.ok(!('outcome' in lowBudgetAttempt), 'expected an ordinary take')
     assert.ok(lowBudgetAttempt.amount >= 1 && lowBudgetAttempt.amount <= 7)
     assert.equal(lowBudgetAttempt.person?.uid, lowBudgetTarget.uid)
     assert.equal((await prisma.shunMasterSettings.findUniqueOrThrow({ where: { id: 1 } })).reserved,
@@ -177,7 +178,11 @@ test('isolated MySQL enforces limits, privacy, idempotency and balanced recovery
     // Reset balances in this disposable fixture to isolate the one-point targets.
     await prisma.user.updateMany({ where: { id: { notIn: targets.map(({ id }) => id) } }, data: { points: 0 } })
     const dayResults = await Promise.allSettled(Array.from({ length: 10 }, () => shunAttempt(limitActor.id, randomUUID())))
-    const won = dayResults.flatMap((outcome) => outcome.status === 'fulfilled' ? [outcome.value] : [])
+    const won = dayResults.flatMap((result) => {
+      if (result.status !== 'fulfilled') return []
+      assert.ok(!('outcome' in result.value), 'expected an ordinary take')
+      return [result.value]
+    })
     assert.equal(won.length, 7)
     assert.equal(new Set(won.map((round) => round.person?.uid)).size, 7)
     assert.ok(won.every((round) => round.amount === 1))

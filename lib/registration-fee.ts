@@ -45,6 +45,7 @@ export const REGISTRATION_FEE_SOURCE_LABELS: Partial<Record<PointActionType, str
   SHUN_STEAL: '顺大师 · 顺取',
   SHUN_RECOVERY: '顺大师 · 追回',
   SHUN_COMPENSATION: '顺大师 · 平台补偿',
+  SHUN_ITEM_PACK_PURCHASE: '顺手随机道具包',
   SHUN_BONUS: '顺大师 · 额外奖励',
   LEADERBOARD_WEEKLY_REWARD: '排行榜周榜奖励',
   LEADERBOARD_MONTHLY_REWARD: '排行榜月榜奖励',
@@ -278,67 +279,6 @@ export async function consumeRegistrationFee(
     },
   })
   return { consumedAmount: input.amount, totalPoints: after, duplicate: false, dateKey }
-}
-
-type RegistrationFeeBalanceAdjustmentInput = {
-  userId: string
-  targetPoints: number
-  reason: string
-  now?: Date
-  businessKey?: string
-}
-
-export async function adjustRegistrationFeeBalance(
-  tx: Prisma.TransactionClient,
-  input: RegistrationFeeBalanceAdjustmentInput,
-) {
-  if (!Number.isSafeInteger(input.targetPoints) || input.targetPoints < 0) {
-    throw new RangeError('REGISTRATION_FEE_BALANCE_MUST_BE_NON_NEGATIVE_INTEGER')
-  }
-
-  const now = input.now || new Date()
-  const { dateKey } = getShanghaiDayRange(now)
-  await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${input.userId} FOR UPDATE`
-  const user = await tx.user.findUniqueOrThrow({ where: { id: input.userId }, select: { points: true } })
-  const difference = input.targetPoints - user.points
-
-  if (!difference) return { awardedAmount: 0, totalPoints: user.points, duplicate: false, dateKey }
-  if (difference > 0) {
-    return awardRegistrationFee(tx, {
-      userId: input.userId,
-      requestedAmount: difference,
-      action: 'ADMIN_ADJUST',
-      reason: input.reason,
-      businessKey: input.businessKey,
-      now,
-    })
-  }
-
-  if (input.businessKey) {
-    const existing = await tx.pointLog.findUnique({ where: { businessKey: input.businessKey }, select: { id: true } })
-    if (existing) return { awardedAmount: 0, totalPoints: user.points, duplicate: true, dateKey }
-  }
-
-  const updatedUser = await tx.user.update({
-    where: { id: input.userId },
-    data: { points: { decrement: Math.abs(difference) } },
-    select: { points: true },
-  })
-  await tx.pointLog.create({
-    data: {
-      userId: input.userId,
-      action: 'ADMIN_ADJUST',
-      points: difference,
-      before: user.points,
-      after: updatedUser.points,
-      reason: input.reason,
-      businessKey: input.businessKey,
-      dateKey,
-      createdAt: now,
-    },
-  })
-
-  return { awardedAmount: difference, totalPoints: updatedUser.points, duplicate: false, dateKey }
 }
 
 export function sumPositiveRegistrationFees(records: ReadonlyArray<{ points: number }>) {

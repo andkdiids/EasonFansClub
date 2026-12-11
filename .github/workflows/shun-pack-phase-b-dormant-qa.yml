@@ -1,0 +1,161 @@
+name: Shun Phase B isolated MySQL
+on:
+  push:
+    branches: [feature/shun-pack-phase-b-dormant]
+permissions:
+  contents: read
+jobs:
+  phase-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: shun-phase-b-qa-only
+          MYSQL_DATABASE: ecfc_shun_pack_qa
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:shun-phase-b-qa-only@127.0.0.1:3306/ecfc_shun_pack_qa
+      MYSQL_PWD: shun-phase-b-qa-only
+      SHUN_PACK_MYSQL_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - name: Apply exact A then B migration bytes to old Web source on loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=ec363174d92fc39579e9753d58dbc884e66fa9c0
+          git fetch --no-tags --depth=1 origin "$baseline"
+          schema="$RUNNER_TEMP/old-web.prisma"
+          git show "$baseline:prisma/schema.prisma" > "$schema"
+          pnpm exec prisma db push --schema "$schema" --skip-generate
+          db=(mysql --protocol=TCP -h 127.0.0.1 -uroot ecfc_shun_pack_qa)
+          "${db[@]}" -e 'SET GLOBAL log_bin_trust_function_creators=1'
+          "${db[@]}" -e 'CREATE TABLE _prisma_migrations (migration_name VARCHAR(255), checksum CHAR(64), finished_at DATETIME NULL, rolled_back_at DATETIME NULL)'
+          add_fixture_ledger() {
+            local file="$1" name digest
+            name="$(basename -- "$(dirname -- "$file")")"
+            digest="$(sha256sum "$file" | cut -d ' ' -f 1)"
+            [[ "$name" =~ ^[0-9]{14}_[a-z0-9_]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+            "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('$name', '$digest', NOW(), NULL)"
+          }
+          for file in prisma/migrations/[0-9]*/migration.sql; do
+            case "$file" in
+              */20261210184000_add_shun_escrow_headroom_column/*|*/20261210185000_add_shun_item_pack_purchase/*|*/20261210204000_add_shun_exclusive_challenge/*) continue ;;
+            esac
+            add_fixture_ledger "$file"
+          done
+          expect_gate_failure() {
+            local result
+            if result="$(pnpm exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
+              echo "Unexpected successful preflight: wanted $1"; exit 1
+            fi
+            grep -Fx "SHUN_PACK_DARK_FAILED=$1" <<< "$result"
+          }
+          for name in 20260815090000_add_song_ratings 20260816120000_add_want_listen_game 20260820140000_add_want_listen_session_exclusion; do
+            "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('$name', REPEAT('a',64), NULL, NOW())"
+          done
+          if result="$(pnpm exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
+            echo 'Missing Phase A was accepted'; exit 1
+          fi
+          grep -Fx 'SHUN_PACK_DARK_FAILED=DARK_SHUN_PHASE_A_NOT_APPLIED' <<< "$result"
+          phase_a=prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
+          "${db[@]}" < "$phase_a"
+          add_fixture_ledger "$phase_a"
+          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING'
+          for name in 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
+            "${db[@]}" < "prisma/migrations/$name/migration.sql"
+            add_fixture_ledger "prisma/migrations/$name/migration.sql"
+          done
+          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
+          "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('20260101000000_unknown_fixture', REPEAT('a',64), NULL, NOW())"
+          expect_gate_failure PHASE_A_LEDGER_UNVERIFIED
+          "${db[@]}" -e "DELETE FROM _prisma_migrations WHERE migration_name='20260101000000_unknown_fixture'"
+          peer=prisma/migrations/20260815090000_add_song_ratings/migration.sql
+          "${db[@]}" -e "DELETE FROM _prisma_migrations WHERE migration_name='20260815090000_add_song_ratings' AND finished_at IS NOT NULL"
+          expect_gate_failure PHASE_A_LEDGER_UNVERIFIED
+          add_fixture_ledger "$peer"
+          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
+      - name: Prove compatible B2 may keep B1 as rollback target without deploying
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/deploy-safety.sh
+          head_good() { return 0; }
+          all_applied() { echo 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'; }
+          test "$(deploy_run_dark_pack_preflight head_good all_applied)" = ALL_REVIEWED_B_APPLIED
+          mkdir -p "$RUNNER_TEMP/dark-b1/scripts" "$RUNNER_TEMP/pre-b1/scripts" "$RUNNER_TEMP/corrupt-b1/scripts"
+          cp scripts/shun-pack-dark.version "$RUNNER_TEMP/dark-b1/scripts/"
+          printf '%s\n' wrong-version > "$RUNNER_TEMP/corrupt-b1/scripts/shun-pack-dark.version"
+          sha="$(git rev-parse HEAD)"
+          printf '%s\n' "$sha" > "$RUNNER_TEMP/dark-b1/.deployed-sha"
+          if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/dark-b1"; then exit 1; fi
+          deploy_issue_dark_pack_servicing "$RUNNER_TEMP/dark-b1" "$sha"
+          if deploy_issue_dark_pack_servicing "$RUNNER_TEMP/dark-b1" "$sha"; then exit 1; fi
+          deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/dark-b1"
+          different_sha="$(printf '%040d' 0)"
+          if deploy_verify_dark_pack_servicing "$RUNNER_TEMP/dark-b1" "$different_sha"; then exit 1; fi
+          ln -s "$RUNNER_TEMP/dark-b1/.shun-pack-servicing" "$RUNNER_TEMP/corrupt-b1/.shun-pack-servicing"
+          if deploy_issue_dark_pack_servicing "$RUNNER_TEMP/corrupt-b1" "$sha"; then exit 1; fi
+          if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/pre-b1"; then exit 1; fi
+          if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/corrupt-b1"; then exit 1; fi
+      - name: Prove ordinary deploy modes cannot use the dormant source
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/deploy-safety.sh
+          deploy_require_dark_pack_commit_mode shun-pack-dark . HEAD
+          if deploy_require_dark_pack_commit_mode full . HEAD; then echo 'Unexpected allowed mode: full'; exit 1; fi
+          if deploy_require_dark_pack_commit_mode skip-db . HEAD; then echo 'Unexpected allowed mode: skip-db'; exit 1; fi
+          if deploy_require_dark_pack_commit_mode shun-column-only . HEAD; then echo 'Unexpected allowed mode: shun-column-only'; exit 1; fi
+          head_good() { return 0; }
+          no_a() { return 1; }
+          drift() { echo 'SHUN_PACK_DARK=UNVERIFIED'; }
+          if deploy_run_dark_pack_preflight head_good no_a; then echo 'Unexpected successful preflight: no_a'; exit 1; fi
+          if deploy_run_dark_pack_preflight head_good drift; then echo 'Unexpected successful preflight: drift'; exit 1; fi
+      - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-pack-dark-guard.test.ts tests/shun-pack-service-attestation.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Verify authenticated weekly purchase against actual Next and MySQL
+        env:
+          JWT_SECRET: dormant-browser-qa-signing-only-test-token
+          MOBILE_ACCESS_TOKEN_SECRET: dormant-browser-qa-mobile-signing-only-test-token
+          SHUN_ITEMS_ENABLED: 'true'
+          SHUN_ITEM_PACK_ENABLED: 'true'
+          SHUN_PACK_HTTP_BROWSER_QA: '1'
+          SHUN_PACK_HTTP_EVIDENCE_DIR: ${{ runner.temp }}/shun-pack-browser-evidence
+          NEXT_TELEMETRY_DISABLED: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid pnpm exec next dev --hostname 127.0.0.1 --port 3126 > "$RUNNER_TEMP/shun-pack-next.log" 2>&1 &
+          server_pid=$!
+          trap 'kill -TERM -- "-$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 90); do
+            if [[ "$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' http://127.0.0.1:3126/api/shun-master/status || true)" == 401 ]]; then break; fi
+            kill -0 "$server_pid"
+            sleep 1
+          done
+          if ! pnpm exec tsx --test tests/shun-pack-http-browser.test.ts; then
+            tail -70 "$RUNNER_TEMP/shun-pack-next.log"
+            exit 1
+          fi
+      - name: Store synthetic browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shun-pack-synthetic-browser
+          path: ${{ runner.temp }}/shun-pack-browser-evidence/*.png
+          if-no-files-found: ignore

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { prisma } from '../lib/prisma'
 import {
-  ShunError, setShunEnabled, shunAttempt, shunCapture, shunPermanentOptOut, shunRecords,
+  ShunError, setShunEnabled, shunAttempt as attemptAny, shunCapture, shunPermanentOptOut, shunRecords,
   shunSendCaptureNotification, shunSendNotification, shunStatus, updateShunConfig,
 } from '../lib/shun-master'
 import { runShunNotifySweepOnce } from '../lib/shun-notify-worker'
@@ -344,3 +344,10 @@ shunTests('同一 requestId 在休息时段重放不会重复结算', async () =
   assert.equal(await prisma.pointLog.count({ where: { businessKey: { contains: first.id } } }), 2)
   assert.equal(await pointsOf(victim.id), 60 - first.amount, '重放不得再次扣费')
 })
+
+// This fixture covers ordinary rounds only. Treat defense as a regression here.
+async function shunAttempt(...args: Parameters<typeof attemptAny>) {
+  const result = await attemptAny(...args)
+  assert.ok(!('outcome' in result), 'expected an ordinary take')
+  return result
+}

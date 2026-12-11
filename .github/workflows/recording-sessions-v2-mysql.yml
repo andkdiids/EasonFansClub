@@ -287,8 +287,15 @@ jobs:
             cp prisma/migrations/20261201210000_friend_relation_v3/migration.sql "$qa_dir/migrations/20261201210000_friend_relation_v3/migration.sql"
           fi
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261210184000_add_shun_escrow_headroom_column; do
+          if [ -f scripts/shun-pack-dark.version ]; then
+            mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'SET GLOBAL log_bin_trust_function_creators=1'
+          fi
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
             path="prisma/migrations/$entry/migration.sql"
+            case "$entry" in
+              20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)
+                if [ ! -f scripts/shun-pack-dark.version ] && [ ! -f "$path" ]; then continue; fi ;;
+            esac
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"
               cp "$path" "$qa_dir/migrations/$entry/migration.sql"
@@ -457,8 +464,15 @@ jobs:
             mkdir -p "$qa_dir/migrations/$privacy_dir"
             cp "$privacy_migration" "$qa_dir/migrations/$privacy_dir/migration.sql"
           fi
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261210184000_add_shun_escrow_headroom_column; do
+          if [ -f scripts/shun-pack-dark.version ]; then
+            mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'SET GLOBAL log_bin_trust_function_creators=1'
+          fi
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
             path="prisma/migrations/$entry/migration.sql"
+            case "$entry" in
+              20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)
+                if [ ! -f scripts/shun-pack-dark.version ] && [ ! -f "$path" ]; then continue; fi ;;
+            esac
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"
               cp "$path" "$qa_dir/migrations/$entry/migration.sql"

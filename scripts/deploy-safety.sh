@@ -10,12 +10,73 @@ deploy_parse_db_mode_arg() {
       case "$1" in
         --skip-db) printf 'skip-db\n' ;;
         --shun-column-only) printf 'shun-column-only\n' ;;
+        --shun-pack-dark) printf 'shun-pack-dark\n' ;;
         *) return 2 ;;
       esac
       ;;
     *) return 2 ;;
   esac
 }
+
+deploy_require_dark_pack_commit_mode() {
+  local mode="$1" repository="$2" commit="$3" marker entry version
+  marker=scripts/shun-pack-dark.version
+  entry="$(git -C "$repository" ls-tree "$commit" -- "$marker")" || return 1
+  if [ -z "$entry" ]; then
+    [ "$mode" != shun-pack-dark ]
+    return
+  fi
+  [ "$mode" = shun-pack-dark ] && [[ "$entry" == '100644 blob '* ]] || return 1
+  version="$(git -C "$repository" show "$commit:$marker")" || return 1
+  [ "$version" = 'shun-pack-dark-v1' ]
+}
+
+deploy_run_dark_pack_preflight() {
+  local verify_head="$1" inspect="$2" observed
+  "$verify_head" || return 1
+  observed="$("$inspect")" || return 1
+  case "$observed" in
+    SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING|SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED) ;;
+    *) return 1 ;;
+  esac
+  "$verify_head" || return 1
+  printf '%s\n' "${observed#SHUN_PACK_DARK=}"
+}
+
+# Only an actual compatible release can be the immediate rollback target of
+# dark B2. This is not a permanent activation or a generic rollback policy.
+deploy_require_dark_pack_compatible_target() {
+  local target="$1" sha
+  [ -f "$target/.deployed-sha" ] && [ ! -L "$target/.deployed-sha" ] || return 1
+  sha="$(cat -- "$target/.deployed-sha")" || return 1
+  cmp -s -- "$target/.deployed-sha" <(printf '%s\n' "$sha") || return 1
+  deploy_verify_dark_pack_servicing "$target" "$sha"
+}
+
+deploy_has_dark_pack_marker() {
+  local target="$1" marker="$1/scripts/shun-pack-dark.version"
+  [ -d "$target" ] && [ ! -L "$target" ] && [ -d "$target/scripts" ] && [ ! -L "$target/scripts" ] &&
+    [ -f "$marker" ] && [ ! -L "$marker" ] &&
+    cmp -s -- "$marker" <(printf 'shun-pack-dark-v1\n')
+}
+
+deploy_verify_dark_pack_servicing() {
+  local target="$1" sha="$2" certificate="$1/.shun-pack-servicing"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && deploy_has_dark_pack_marker "$target" &&
+    [ -f "$certificate" ] && [ ! -L "$certificate" ] &&
+    cmp -s -- "$certificate" <(printf 'shun-pack-servicing-v1 %s\n' "$sha")
+}
+
+# The locked deploy calls this only after verifying the final database state.
+deploy_issue_dark_pack_servicing() (
+  local target="$1" sha="$2" temporary
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && deploy_has_dark_pack_marker "$target" || return 1
+  temporary="$(mktemp "$target/.shun-pack-servicing.XXXXXX")" || return 1
+  trap 'rm -f -- "$temporary"' EXIT
+  printf 'shun-pack-servicing-v1 %s\n' "$sha" > "$temporary" && chmod 0444 -- "$temporary" &&
+    ln -T -- "$temporary" "$target/.shun-pack-servicing" &&
+    deploy_verify_dark_pack_servicing "$target" "$sha"
+)
 
 deploy_require_reviewed_shun_live_sha() {
   local pin="$1" expected="$2" reviewed

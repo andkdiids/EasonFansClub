@@ -30,6 +30,8 @@ import {
   readSettledResult, saveSettledResult, type NormalizedRound, type ShunPerson,
 } from '@/lib/shun-result'
 import { ShunLocalBoundary } from '@/components/shun-master/ShunLocalBoundary'
+import { ShunChallengeLetter } from './ShunChallengeLetter'
+import { ShunDefenseLetter } from './ShunDefenseLetter'
 import { ShunItemBox, type GiftDelivery, type ShunBoxData } from './ShunItemBox'
 import styles from './shun.module.css'
 
@@ -39,7 +41,7 @@ type Person = ShunPerson
 /** 所有渲染用的回合数据必须先经过 normalizeShunResult 收敛。 */
 type Round = NormalizedRound
 type OpenHours = { openHoursEnabled: boolean; openTime: string; closeTime: string; label: string; open: boolean; nextOpenAt: string | null }
-type Status = { enabled: boolean; optedOut: boolean; balance: number; remaining: number; received: number; attempts: number; victimCap: number; goldenMinutes: number
+type Status = { enabled: boolean; optedOut: boolean; balance: number; heldBalance?: number; remaining: number; received: number; attempts: number; victimCap: number; goldenMinutes: number
   targetFriendVictimCap?: number; totalVictimCap?: number
   ordinaryUsed?: number; ordinaryRemaining?: number; extraRemaining?: number
   todayLedger?: { taken: number; lost: number; recovered: number }
@@ -58,7 +60,7 @@ class RequestError extends Error {
 async function api<T>(path: string, body?: object, method?: 'POST'): Promise<T> {
   const response = await fetch('/api/shun-master/' + path, {
     cache: 'no-store', ...(body || method
-      ? { method: method || 'POST', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }
+      ? { method: method || 'POST', ...(body ? { headers: { 'Content-Type': 'application/json', ...(path === 'attempt' ? { 'X-ECFC-Shun-Outcome': 'v2' } : {}) }, body: JSON.stringify(body) } : {}) }
       : {}),
   }).catch(() => { throw new RequestError('网络连接中断，请重试。') })
   const data = await response.json().catch(() => null)
@@ -87,8 +89,8 @@ function PersonLabel({ person, link = false }: { person: Person | null; link?: b
     : <span className={styles.person}>{content}</span>
 }
 
-export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, autoLetterId, autoCaptureLetterId, initialItemsOpen = false, sessionUserId }: {
-  focusedRecord?: string; sessionUserId?: string; initialItemsOpen?: boolean; initialSide: Side; initialGuest: boolean; autoLetterId?: string
+export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, autoLetterId, autoCaptureLetterId, initialItemsOpen = false, sessionUserId, initialChallengeId, initialDefenseLetterId }: {
+  initialChallengeId?: string; initialDefenseLetterId?: string; focusedRecord?: string; sessionUserId?: string; initialItemsOpen?: boolean; initialSide: Side; initialGuest: boolean; autoLetterId?: string
   /** V5:一-shot flag from a capture notice that carries a counter note. */
   autoCaptureLetterId?: string
 }) {
@@ -178,7 +180,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const focusOnce = useRef(false)
   const loadItems = useCallback(async () => {
     try {
-      const data = await api<ShunBoxData>('items')
+      const data = await api<ShunBoxData>('items?view=pack')
       setBox(data)
       if (data.enabled) {
         const acquisition = data.history.find((entry) => ['DAILY_MAIN', 'COMMUNITY_DROP', 'WEEKLY_REWARD', 'GIFT_RECEIVED'].includes(entry.type))
@@ -203,13 +205,17 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     setNewItems(false)
   }, [box, boxOpen])
 
+  const statusRequest = useRef(0)
   const loadStatus = useCallback(async () => {
+    const accepted = ++statusRequest.current
     try {
       const response = await api<Status>('status?view=web-v5')
+      if (accepted !== statusRequest.current) return
       setStatus(response)
       setClockOffset(Date.parse(response.serverNow) - Date.now())
       setGuest(false)
     } catch (error) {
+      if (accepted !== statusRequest.current) return
       if (error instanceof RequestError && error.status === 401) { setGuest(true); return }
       setError(error instanceof Error ? error.message : '状态加载失败。')
     }
@@ -277,6 +283,8 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       if (current()) setLoading(false)
     }
   }, [])
+  const [challengeId, setChallengeId] = useState(initialChallengeId)
+  const [defenseLetterId, setDefenseLetterId] = useState(initialDefenseLetterId)
   useEffect(() => { if (!initialGuest) { void loadStatus(); void loadItems() } }, [initialGuest, loadStatus, loadItems])
   const signedIn = !!status
   useEffect(() => { if (signedIn) void loadRecords(false) }, [signedIn, loadRecords, recordKey, recordFocus, side])
@@ -557,7 +565,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     let snapshot = box
     if (!snapshot) {
       lock.current = true
-      try { snapshot = await api<ShunBoxData>('items'); setBox(snapshot) } catch { snapshot = undefined }
+      try { snapshot = await api<ShunBoxData>('items?view=pack'); setBox(snapshot) } catch { snapshot = undefined }
       finally { lock.current = false }
     }
     // 已勾选「不使用道具」：直接结算，不弹窗、不看库存。
@@ -735,6 +743,13 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         savePending('attempt')
         recordShunDiag('transaction-confirmed', { requestId: idempotencyId, transactionConfirmed: true })
 
+        if (raw && typeof raw === 'object' && 'outcome' in raw && raw.outcome === 'DEFENDED'
+          && 'reflected' in raw && typeof raw.reflected === 'number') {
+          setNotice('对不起，谢谢！本次未顺取成功，反被顺走 ' + raw.reflected + ' 挂号费。')
+          void loadStatus()
+          void loadItems()
+          return
+        }
         const round = normalizeShunResult(raw)
         if (round) {
           // 先持久化权威结果，再触发任何 React 渲染；展示阶段崩溃后刷新仍可恢复。
@@ -1173,9 +1188,41 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             : null}
       </div>
     </header>
+    {defenseLetterId && <ShunDefenseLetter key={defenseLetterId} id={defenseLetterId} onClose={() => {
+      setDefenseLetterId(undefined)
+      const url = new URL(window.location.href)
+      url.searchParams.delete('defense')
+      window.history.replaceState(window.history.state, '', url)
+    }} />}
+    {challengeId && <ShunChallengeLetter key={challengeId} id={challengeId}
+      onResult={() => { void loadStatus(); void loadItems() }}
+      onClose={() => {
+        setChallengeId(undefined)
+        const url = new URL(window.location.href)
+        url.searchParams.delete('challenge')
+        window.history.replaceState(window.history.state, '', url)
+      }} />}
     {box?.enabled && <ShunItemBox box={box} open={boxOpen} initialItemCode={boxItem} busy={!!busy} errorMessage={boxError} delivery={delivery}
       onClose={() => { setBoxOpen(false); setDelivery(undefined); setBoxError('') }}
+      onPackReceipt={(receipt) => {
+        const inventory = new Map(receipt.inventory.map((row) => [row.code, row]))
+        setStatus((current) => current ? { ...current, balance: receipt.balance } : current)
+        setBox((current) => {
+          if (!current?.enabled) return current
+          const items = current.items.map((item) => {
+            const row = inventory.get(item.code)
+            return row ? { ...item, available: row.available, pending: row.pending } : { ...item, available: 0, pending: 0 }
+          })
+          return { ...current, items, packOffer: current.packOffer ? { ...current.packOffer, quota: receipt.quota } : current.packOffer, total: items.reduce((sum, row) => sum + row.available + row.pending, 0) }
+        })
+      }}
       onDeliveryDone={() => { setDelivery(undefined); setBoxError('') }}
+      onChallengeStarted={(id) => {
+        setBoxOpen(false)
+        setChallengeId(id)
+        void loadStatus()
+        void loadItems()
+      }}
       onUse={submitBoxItem} onTarget={(friendId) => { setBoxOpen(false); void attempt(friendId, [...pendingAttack.map((item) => item.code), 'TARGET_FRIEND']) }} />}
     {error && <p className={styles.alert} role="alert">{error}</p>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
@@ -1187,7 +1234,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {!guest && !status && <button onClick={() => void loadStatus()}>刷新状态</button>}
         {status && <>
           <dl className={styles.balanceSummary}>
-            <div><dt>我的挂号费</dt><dd className={String(status.balance).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance)}</dd></div>
+            <div><dt>我的挂号费</dt><dd className={String(status.balance + (status.heldBalance ?? 0)).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance + (status.heldBalance ?? 0))}</dd>{(status.heldBalance ?? 0) > 0 && <dd><small>可用 {balanceFormatter.format(status.balance)} · 冻结 {balanceFormatter.format(status.heldBalance ?? 0)}</small></dd>}</div>
           </dl>
           <dl className={styles.stats} aria-label="今日次数">
             <div><dt>普通剩余</dt><dd>{status.ordinaryRemaining ?? status.remaining}</dd></div>

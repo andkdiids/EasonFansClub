@@ -5,16 +5,27 @@ set -euo pipefail
 [ "$(deploy_parse_db_mode_arg --skip-db)" = skip-db ]
 [ "$(deploy_parse_db_mode_arg --shun-column-only)" = shun-column-only ]
 ! deploy_parse_db_mode_arg --shun-column-only --skip-db
-for ordinary in full skip-db; do
-  ! deploy_require_shun_column_mode "$ordinary" scripts/shun-escrow-column-only.version
-done
-! deploy_require_shun_column_mode shun-column-only scripts/nonexistent-phase-marker
-deploy_require_shun_column_mode shun-column-only scripts/shun-escrow-column-only.version
-
 tmp="$(mktemp -d)"
 state="$tmp/state"
 trace="$tmp/trace"
-trap 'rm -f -- "$state" "$trace"; rmdir -- "$tmp"' EXIT
+marker="scripts/shun-escrow-column-only.version"
+pin_file="scripts/shun-escrow-column-live-base.sha"
+trap 'rm -f -- "$state" "$trace" "$tmp/phase-a-marker" "$tmp/phase-a-pin"; rmdir -- "$tmp"' EXIT
+if [ -f scripts/shun-pack-dark.version ]; then
+  [ ! -e "$marker" ] && [ ! -L "$marker" ] && [ ! -e "$pin_file" ] && [ ! -L "$pin_file" ]
+  if deploy_require_shun_column_mode shun-column-only "$marker"; then exit 1; fi
+  if deploy_require_dark_pack_commit_mode shun-column-only . HEAD; then exit 1; fi
+  marker="$tmp/phase-a-marker"
+  pin_file="$tmp/phase-a-pin"
+  printf '%s\n' shun-escrow-column-only-v1 > "$marker"
+  printf '%s\n' b5a5b6892f34d8322597e98a38aef4d2505a2e33 > "$pin_file"
+fi
+for ordinary in full skip-db; do
+  ! deploy_require_shun_column_mode "$ordinary" "$marker"
+done
+! deploy_require_shun_column_mode shun-column-only scripts/nonexistent-phase-marker
+deploy_require_shun_column_mode shun-column-only "$marker"
+
 snapshot() {
   echo snapshot >> "$trace"
   if [ "${SHAPE:-valid}" = churn ] && [ "$(cat "$state")" = ALREADY_APPLIED ]; then
@@ -65,9 +76,9 @@ grep -Fq 'flock -n 9' scripts/deploy-production-git.sh
 grep -Fq 'deploy_require_expected_production_sha' scripts/deploy-production-git.sh
 grep -Fq 'inputs.db_mode != '\''shun-column-only'\''' .github/workflows/deploy.yml
 grep -Fq 'EXPLICIT_EXPECTED_LIVE_SHA' .github/workflows/deploy.yml
-pin="$(cat scripts/shun-escrow-column-live-base.sha)"
-deploy_require_reviewed_shun_live_sha scripts/shun-escrow-column-live-base.sha "$pin"
-! deploy_require_reviewed_shun_live_sha scripts/shun-escrow-column-live-base.sha "${pin:0:39}0"
+pin="$(cat -- "$pin_file")"
+deploy_require_reviewed_shun_live_sha "$pin_file" "$pin"
+! deploy_require_reviewed_shun_live_sha "$pin_file" "${pin:0:39}0"
 rollback_verification="$(tr -d '\r' < .github/workflows/deploy.yml | awk '
   /name: Verify public SHA after guarded rollback/ { step=1; next }
   step && /^      - name:/ { exit }

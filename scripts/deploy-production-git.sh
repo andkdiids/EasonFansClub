@@ -10,11 +10,11 @@ umask 027
 export GIT_TERMINAL_PROMPT=0
 
 if [ "$#" -lt 6 ] || [ "$#" -gt 7 ]; then
-  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only]" >&2
+  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only|--shun-pack-dark]" >&2
   exit 2
 fi
 if ! db_mode="$(deploy_parse_db_mode_arg "${@:7}")"; then
-  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only]" >&2
+  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only|--shun-pack-dark]" >&2
   exit 2
 fi
 
@@ -700,10 +700,7 @@ if [ -n "$(git -C "${repo_dir}" status --porcelain --untracked-files=all)" ]; th
   die "Cached repository has local changes; refusing to fetch into a dirty checkout."
 fi
 
-if [ "${db_mode}" != shun-column-only ]; then
-  prune_worktrees
-  recover_abandoned_releases
-fi
+
 
 release_id_base="$(date -u +%Y%m%d%H%M%S)-${DEPLOY_SHA:0:12}"
 release_id="${release_id_base}"
@@ -722,6 +719,15 @@ echo "Previous release: ${previous_target}"
 
 log_step "2/8" "Fetch the exact GitHub commit into the server-side cache"
 fetch_exact_deploy_commit || die "Exact deployment commit fetch failed."
+deploy_require_dark_pack_commit_mode "${db_mode}" "${repo_dir}" "${DEPLOY_SHA}" \
+  || die "This revision requires the explicit dark Shun pack deployment mode, or does not support it."
+shun_pack_dark=false
+if [ "${db_mode}" = shun-pack-dark ]; then
+  shun_pack_dark=true
+elif [ "${db_mode}" != shun-column-only ]; then
+  prune_worktrees
+  recover_abandoned_releases
+fi
 run_database_deployment_phase() {
 if [ "${db_mode}" = skip-db ]; then
   deploy_skip_db_schema_guard "${repo_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
@@ -841,6 +847,21 @@ if [ "${db_mode}" = shun-column-only ]; then
   return
 fi
 
+if [ "${shun_pack_dark}" = true ]; then
+  dark_pack_state="$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" \
+    || die "Dark Shun pack read-only gate refused; no database migration or process stop attempted."
+  if [ "${dark_pack_state}" = ALL_REVIEWED_B_APPLIED ]; then
+    deploy_require_dark_pack_compatible_target "${previous_target}" \
+      || die "Current is not a supported dark B1 rollback target; refusing code-only deployment."
+    deploy_skip_db_schema_guard "${repo_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
+      || die "Dark code-only source differs in schema or migrations from its rollback target."
+    migration_shape_output="$(pnpm_with_timeout 60s exec prisma migrate diff \
+      --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code 2>&1)" \
+      || die "Installed schema is not the exact compatible dark release shape."
+    echo "SHUN_PACK_DARK_CODE_ONLY=VERIFIED"
+  fi
+fi
+
 log_step "5/8" "Build the release before touching current"
 build_started="$(date +%s)"
 build_node_options="${BUILD_NODE_OPTIONS:---max-old-space-size=4096}"
@@ -851,6 +872,17 @@ test -s "${release_dir}/.next/BUILD_ID"
 test -d "${release_dir}/.next/static"
 test -d "${release_dir}/public"
 echo "Build completed successfully in $(( $(date +%s) - build_started ))s."
+if [ "${shun_pack_dark}" = true ] && [ "${dark_pack_state}" = ALL_REVIEWED_B_APPLIED ]; then
+  verified="$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" \
+    || die "Dark code-only preflight could not be renewed."
+  [ "${verified}" = ALL_REVIEWED_B_APPLIED ] && deploy_require_dark_pack_compatible_target "${previous_target}" \
+    || die "Dark code-only state changed; refusing the release switch."
+  if ! pnpm_with_timeout 60s exec prisma migrate diff \
+    --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code >/dev/null 2>&1; then
+    die "Installed schema drifted before the code-only switch."
+  fi
+  db_mode=skip-db
+fi
 
 if [ "${db_mode}" = skip-db ]; then
   log_step "6/8" "Skip all database migration and maintenance phases"
@@ -867,6 +899,12 @@ else
   log_step "5/8" "Stop legacy Web/Worker processes and establish the cross-instance maintenance drain"
   # This filesystem-only gate must pass before stopping the live application.
   pnpm_with_timeout 1m migration:check:mysql
+  if [ "${shun_pack_dark}" = true ]; then
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = SOLE_REVIEWED_B_PENDING ] \
+      || die "Dark Shun pack read-only gate changed; no database migration or process stop attempted."
+    # Continue standard full deployment now that the separately gated source is safe.
+    db_mode=full
+  fi
   stop_legacy_web_app
   stop_legacy_instagram_worker
   start_instagram_maintenance_drain \
@@ -879,11 +917,27 @@ else
   fi
   [[ "${lottery_migration_timeout_seconds}" =~ ^[0-9]+$ ]] || die "Lottery migration timeout guard returned invalid output."
   assert_instagram_maintenance_drain_live
-  database_migration_started=true
-  pnpm_run prisma migrate deploy
-  pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
-  assert_instagram_maintenance_drain_live
-  pnpm_run notification:integrity
+  if [ "${shun_pack_dark}" = true ]; then
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = SOLE_REVIEWED_B_PENDING ] \
+      || die "Dark Shun pack ledger changed after drain; refusing database migration."
+  fi
+  if [ "${shun_pack_dark}" = true ]; then
+    database_migration_started=true
+    node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
+      "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = ALL_REVIEWED_B_APPLIED ] \
+      || die "Dark B1 exact completed migrations could not be verified; no release switch attempted."
+    pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
+    assert_instagram_maintenance_drain_live
+    pnpm_run notification:integrity
+  else
+    assert_instagram_maintenance_drain_live
+    database_migration_started=true
+    pnpm_run prisma migrate deploy
+    pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
+    assert_instagram_maintenance_drain_live
+    pnpm_run notification:integrity
+  fi
   if ! migration_status_output="$(pnpm_with_timeout 2m prisma migrate status 2>&1)"; then
     printf '%s\n' "${migration_status_output}" \
       | sed -E 's#(mysql|postgresql|postgres)://[^[:space:]]+#\1://[REDACTED]#g' >&2
@@ -1283,6 +1337,16 @@ shun_column_inspect() {
   printf '%s\n' "$state" | grep -xE 'SHUN_ESCROW_COLUMN_PHASE=(SOLE_PENDING|ALREADY_APPLIED)'
 }
 
+shun_pack_dark_inspect() {
+  local state
+  if ! state="$(pnpm_with_timeout 30s exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
+    state="$(printf '%s\n' "$state" | grep -E '^SHUN_PACK_DARK_FAILED=[A-Z_]+$' || true)"
+    printf '%s\n' "${state:-SHUN_PACK_DARK_FAILED=METADATA_UNVERIFIED}" >&2
+    return 1
+  fi
+  printf '%s\n' "$state" | grep -xE 'SHUN_PACK_DARK=(SOLE_REVIEWED_B_PENDING|ALL_REVIEWED_B_APPLIED)'
+}
+
 shun_column_migrate() {
   # The reviewed SQL sets the shorter same-session MySQL MDL deadline.
   node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
@@ -1301,6 +1365,13 @@ fi
 
 log_step "7/8" "Atomically switch current and reload PM2"
 if [ "${db_mode}" = full ]; then assert_instagram_maintenance_drain_live; fi
+if [ "${shun_pack_dark}" = true ]; then
+  [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = ALL_REVIEWED_B_APPLIED ] \
+    || die "Dark release cannot attest the final installed migrations."
+  deploy_issue_dark_pack_servicing "${release_dir}" "${DEPLOY_SHA}" \
+    || die "Dark release servicing certificate could not be issued; no release switch attempted."
+  echo "SHUN_PACK_EXISTING_RECORDS=ATTESTED"
+fi
 atomic_switch "${release_dir}"
 release_switched=true
 if [ "${db_mode}" = full ]; then

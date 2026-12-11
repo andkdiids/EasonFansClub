@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { columnPhase, columnPhaseState, pinnedHistoricalRollbackNames, readColumnPhaseManifest } from '../scripts/check-shun-escrow-column-phase'
@@ -38,7 +39,12 @@ test('present column without a completed ledger, wrong shape, or foreign pending
 
 test('the checked-in canonical history has the exact bounded INSTANT phase SQL', async () => {
   const manifest = await readColumnPhaseManifest('prisma/migrations')
-  assert.equal([...manifest.keys()].at(-1), columnPhase)
+  if (existsSync('scripts/shun-escrow-column-only.version')) {
+    assert.equal([...manifest.keys()].at(-1), columnPhase)
+  } else {
+    assert.equal(existsSync('scripts/shun-pack-dark.version'), true, 'only explicit dark B may carry successors')
+    assert.throws(() => columnPhaseState(manifest, [], []), /CANONICAL_HISTORY_INVALID/, 'cannot run A with B present')
+  }
   assert.match(manifest.get(columnPhase) ?? '', /^[a-f0-9]{64}$/)
 })
 

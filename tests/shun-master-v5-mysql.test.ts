@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { prisma } from '../lib/prisma'
 import {
-  ShunError, setShunEnabled, shunAttempt, shunCapture, shunSendCaptureNotification, updateShunConfig,
+  ShunError, setShunEnabled, shunAttempt as attemptAny, shunCapture, shunSendCaptureNotification, updateShunConfig,
 } from '../lib/shun-master'
 import { runShunNotifySweepOnce } from '../lib/shun-notify-worker'
 import { defaultShunConfig } from '../lib/shun-master-rules'
@@ -389,3 +389,10 @@ shunTests('a permanent opt-out keeps the cumulative progress', async () => {
   assert.equal(outcome.record.result, 'SUCCESS')
   assert.equal(await getUserBadgeMetric(fx.victim.id, 'SHUN_RECOVERED_TOTAL'), outcome.record.recovered)
 })
+
+// This fixture covers ordinary rounds only. Treat defense as a regression here.
+async function shunAttempt(...args: Parameters<typeof attemptAny>) {
+  const result = await attemptAny(...args)
+  assert.ok(!('outcome' in result), 'expected an ordinary take')
+  return result
+}
