@@ -122,6 +122,47 @@ function lock(appDir, fd) {
  * requires a separately reviewed successor-certification path under this lock;
  * otherwise any future compatible deployment would still be refused.
  */
+/** Inactive successor installer: intended only for a future authenticated host caller. */
+export function extendShunFloorLocked({ appDir, fd, review, attest }) {
+  lock(appDir, fd)
+  directory(appDir)
+  const releaseRoot = path.join(appDir, 'releases'), shared = path.join(appDir, 'shared')
+  directory(releaseRoot)
+  directory(shared)
+  const current = path.join(appDir, 'current'), file = path.join(shared, record)
+  function verifyActive() {
+    must(fs.lstatSync(current).isSymbolicLink(), 'FLOOR_ARTIFACT_UNVERIFIED')
+    const release = fs.realpathSync(current)
+    must(path.dirname(release) === releaseRoot, 'FLOOR_ARTIFACT_UNVERIFIED')
+    directory(release)
+    shaFile(release, review.running)
+    const cert = read(path.join(release, '.shun-pack-servicing'), 128).toString()
+    must(cert === 'shun-pack-servicing-v1 ' + review.running + '\n', 'FLOOR_ARTIFACT_UNVERIFIED')
+    return release
+  }
+  const active = verifyActive()
+  const original = read(file)
+  const evidence = attest(active)
+  const extended = certifyShunSuccessorPlan(original, review, evidence)
+  must(evidence.runningRelease === active && verifyActive() === active &&
+    read(file).equals(original), 'FLOOR_ARTIFACT_UNVERIFIED')
+  if (extended.equals(original)) return 'UNCHANGED'
+  const pending = path.join(shared, '.shun-floor-next-' + randomBytes(16).toString('hex'))
+  const out = fs.openSync(pending, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600)
+  try {
+    fs.writeFileSync(out, extended)
+    fs.fsyncSync(out)
+    must(verifyActive() === active && read(file).equals(original), 'FLOOR_ARTIFACT_UNVERIFIED')
+    fs.renameSync(pending, file)
+    const dir = fs.openSync(shared, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY)
+    try { fs.fsyncSync(dir) } finally { fs.closeSync(dir) }
+  } finally {
+    fs.closeSync(out)
+    if (fs.existsSync(pending)) fs.unlinkSync(pending)
+  }
+  return 'EXTENDED'
+}
+
 export function installShunFloorLocked({ appDir, fd, review, attest }) {
   lock(appDir, fd)
   const initial = layout(appDir, review)

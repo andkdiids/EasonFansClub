@@ -94,6 +94,27 @@ test('under Linux flock only the approved pair installs once; live/candidate/flo
     assert.equal(launch().status,1)
     assert.equal(fs.readFileSync(floor,'utf8'),exact+'f'.repeat(40)+'\n')
 
+
+    fs.writeFileSync(floor,exact)
+    fs.writeFileSync(path.join(b2,'.shun-pack-servicing'),'shun-pack-servicing-v1 '+review.b2+'\n')
+    const candidate = 'a'.repeat(40)
+    const next = { protected: candidate, running: review.b2, candidate, schemaDigest: review.schemaDigest,
+      matrixRun: review.matrixRun, matrixDigest: review.matrixDigest }
+    const evidence = { protocol, protected: candidate, running: next.running, candidate, schemaDigest: review.schemaDigest,
+      matrix: { ...proof().matrix, running: next.running, candidate }, runningRelease:b2 }
+    const runSuccessor = proofData => {
+      const code='import {extendShunFloorLocked} from '+JSON.stringify(ms)+';'
+        +'console.log(extendShunFloorLocked({appDir:process.argv[1],fd:9,review:'+JSON.stringify(next)
+        +',attest:()=>('+JSON.stringify(proofData)+')}))'
+      return spawnSync('bash',['-c','set -euo pipefail; exec 9<>"$1/.deploy.lock"; flock -n 9; exec "$2" --input-type=module -e "$3" "$1"',
+        'fixture',root,process.execPath,code],{encoding:'utf8'})
+    }
+    assert.equal(runSuccessor({...evidence,runningRelease:b1}).status,1)
+    assert.equal(fs.readFileSync(floor,'utf8'),exact)
+    assert.equal(runSuccessor(evidence).stdout.trim(),'EXTENDED')
+    assert.equal(fs.readFileSync(floor,'utf8'),exact+candidate+'\n')
+    assert.equal(runSuccessor(evidence).stdout.trim(),'UNCHANGED')
+
     // Exercise the existing terminal switch in the isolated host shape, not PM2.
     fs.writeFileSync(floor,exact)
     const switchTo=target=>spawnSync('bash',['-c',[
