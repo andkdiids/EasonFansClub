@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { canServiceExistingShunPack, hasShunPackLaunchPermit, hasShunPackServiceAttestation } from '../lib/shun-pack-service-attestation'
+import { canServiceExistingShunPack, hasShunPackCompatibleRuntime, hasShunPackLaunchPermit, hasShunPackServiceAttestation } from '../lib/shun-pack-service-attestation'
 import { isShunPackRuntimeReady } from '../lib/shun-pack-runtime'
 
 test('an exact launch permit only qualifies in the active release with an installed compatible pair', t => {
@@ -104,4 +104,28 @@ test('production servicing proof never opens purchase or new challenge entry', (
   assert.equal(isShunPackRuntimeReady(), false)
   Object.assign(process.env, { DEPLOY_SHA: '8'.repeat(40) })
   assert.equal(canServiceExistingShunPack(), false)
+})
+
+
+test('one configured listing works on both compatible releases without a release-specific permit', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'shun-listing-compatible-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const first = '7'.repeat(40), second = '8'.repeat(40), other = '9'.repeat(40)
+  const shared = join(root, 'shared')
+  mkdirSync(shared)
+  const makeRelease = (sha: string) => {
+    const release = join(root, 'releases', sha)
+    mkdirSync(join(release, 'scripts'), { recursive: true })
+    writeFileSync(join(release, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
+    writeFileSync(join(release, '.shun-pack-servicing'), 'shun-pack-servicing-v1 ' + sha + '\n')
+    writeFileSync(join(release, '.deployed-sha'), sha + '\n')
+    return release
+  }
+  const a = makeRelease(first), b = makeRelease(second), c = makeRelease(other)
+  assert.equal(hasShunPackCompatibleRuntime(a, first), false)
+  writeFileSync(join(shared, '.shun-rollback-floor-v1'), ['ECFC_SHUN_ESCROW_FLOOR_V1', first, second, ''].join('\n'))
+  assert.equal(hasShunPackCompatibleRuntime(a, first), true)
+  assert.equal(hasShunPackCompatibleRuntime(b, second), true)
+  assert.equal(hasShunPackCompatibleRuntime(c, other), false)
+  assert.equal(hasShunPackCompatibleRuntime(a, second), false)
 })
