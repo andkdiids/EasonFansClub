@@ -919,7 +919,7 @@ async function readLedger(db, emit, migrationNames) {
   return { present, rows: result, allRows }
 }
 
-async function readActualSchema(db, tableNames) {
+export async function readActualSchema(db, tableNames) {
   const actual = { tables: [], columns: [], indexes: [], foreignKeys: [], checks: [] }
   if (!tableNames.length) return actual
   const inTables = tableNames.map(() => 'LOWER(?)').join(', ')
