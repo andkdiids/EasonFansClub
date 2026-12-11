@@ -1,3 +1,4 @@
+import { adjustRegistrationFeeBalance, awardRegistrationFee, consumeRegistrationFee } from '../lib/registration-fee'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
@@ -132,6 +133,17 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await spendable(challenger), 18)
     assert.equal(await spendable(challengeTarget), 13)
     await assert.rejects(tx(db => clearSettledShunAccountData(db, challengeTarget)), { message: 'SHUN_ESCROW_PENDING' })
+    await assert.rejects(tx(db => adjustRegistrationFeeBalance(db, {
+      userId: challengeTarget, targetPoints: 99, reason: 'QA held wallet',
+    })), { message: 'SHUN_ESCROW_PENDING' })
+    const owned = { userId: challengeTarget, action: 'ADMIN_ADJUST' as const, reason: 'QA held wallet', now: started }
+    await assert.rejects(tx(db => consumeRegistrationFee(db, {
+      ...owned, amount: 14, businessKey: 'qa-hold-too-much:' + challengeId,
+    })), { message: 'REGISTRATION_FEE_INSUFFICIENT' })
+    await tx(db => consumeRegistrationFee(db, { ...owned, amount: 3, businessKey: 'qa-hold-consume:' + challengeId }))
+    assert.equal(await spendable(challengeTarget), 10)
+    await tx(db => awardRegistrationFee(db, { ...owned, requestedAmount: 3, businessKey: 'qa-hold-award:' + challengeId }))
+    assert.equal(await spendable(challengeTarget), 13)
     await assert.rejects(prisma.user.update({ where: { id: challenger }, data: { points: 2147483647 } }))
     assert.equal(await spendable(challenger), 18, 'outside awards cannot invalidate escrow headroom')
     const guards = await prisma.$queryRaw<Array<{ name: string }>>`
@@ -160,6 +172,11 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const feeLogs = await prisma.pointLog.findMany({ where: { businessKey: { startsWith: 'shun-challenge:' + challengeId } } })
     assert.deepEqual(feeLogs.map(row => row.points).sort((a, b) => a - b), [-7, 7])
     assert.ok(feeLogs.every(row => row.after - row.before === row.points))
+    const movements = await prisma.shunEscrowMovement.findMany({ where: { challengeId, userId: challengeTarget }, orderBy: { createdAt: 'asc' } })
+    assert.deepEqual(movements.map(m => [m.kind, m.availableBefore, m.availableAfter, m.heldBefore, m.heldAfter, m.netDelta]), [
+      ['HOLD', 20, 13, 0, 7, 0], ['SETTLE', 13, 13, 7, 0, -7],
+    ])
+    assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId } }), 4)
     const letters = await prisma.notification.findMany({ where: { link: '/shun-master?challenge=' + challengeId },
       select: { key: true, recipientId: true, content: true } })
     assert.equal(letters.length, 2)

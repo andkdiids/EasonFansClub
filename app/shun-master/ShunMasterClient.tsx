@@ -40,7 +40,7 @@ type Person = ShunPerson
 /** 所有渲染用的回合数据必须先经过 normalizeShunResult 收敛。 */
 type Round = NormalizedRound
 type OpenHours = { openHoursEnabled: boolean; openTime: string; closeTime: string; label: string; open: boolean; nextOpenAt: string | null }
-type Status = { enabled: boolean; optedOut: boolean; balance: number; remaining: number; received: number; attempts: number; victimCap: number; goldenMinutes: number
+type Status = { enabled: boolean; optedOut: boolean; balance: number; heldBalance?: number; remaining: number; received: number; attempts: number; victimCap: number; goldenMinutes: number
   targetFriendVictimCap?: number; totalVictimCap?: number
   ordinaryUsed?: number; ordinaryRemaining?: number; extraRemaining?: number
   todayLedger?: { taken: number; lost: number; recovered: number }
@@ -1222,7 +1222,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {!guest && !status && <button onClick={() => void loadStatus()}>刷新状态</button>}
         {status && <>
           <dl className={styles.balanceSummary}>
-            <div><dt>我的挂号费</dt><dd className={String(status.balance).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance)}</dd></div>
+            <div><dt>我的挂号费</dt><dd className={String(status.balance + (status.heldBalance ?? 0)).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance + (status.heldBalance ?? 0))}</dd>{(status.heldBalance ?? 0) > 0 && <dd><small>可用 {balanceFormatter.format(status.balance)} · 冻结 {balanceFormatter.format(status.heldBalance ?? 0)}</small></dd>}</div>
           </dl>
           <dl className={styles.stats} aria-label="今日次数">
             <div><dt>普通剩余</dt><dd>{status.ordinaryRemaining ?? status.remaining}</dd></div>

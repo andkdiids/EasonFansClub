@@ -7759,6 +7759,8 @@ model ShunExclusiveChallenge {
   @@index([actorId, createdAt, id])
   @@index([targetId, createdAt, id])
   @@index([status, expiresAt, id])
+  @@index([actorId, status])
+  @@index([targetId, status])
 }
 
 enum ShunExclusiveChallengeKind {
@@ -7771,6 +7773,24 @@ enum ShunExclusiveChallengeStatus {
   SETTLED
   TIMED_OUT
   CANCELLED
+}
+
+/// Immutable monetary evidence retained independently of gameplay/account rows.
+model ShunEscrowMovement {
+  id              String   @id @default(cuid())
+  challengeId     String
+  userId          String
+  kind            String   @db.VarChar(8)
+  stake           Int
+  netDelta        Int
+  availableBefore Int
+  availableAfter  Int
+  heldBefore      Int
+  heldAfter       Int
+  createdAt       DateTime @default(now())
+
+  @@unique([challengeId, userId, kind])
+  @@index([userId, createdAt, id])
 }
 
 /// A defended attempt counts for the initiator but never creates a capturable round.

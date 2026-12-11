@@ -21,7 +21,7 @@ import { normalizeAttackCodes, resolveShunCombo, SHUN_ATTACK_CODES, type ShunAtt
 import { drawShunDefense, SHUN_PACK_EXCLUSIVE_ITEMS } from './shun-pack-rules'
 import { matchesTargetFriend } from './shun-friend-search'
 import { getMutualFriendIds } from '@/lib/relation'
-import { advanceShunExclusiveChallenge, openShunExclusiveChallenge } from './shun-exclusive-challenge'
+import { advanceShunExclusiveChallenge, openShunExclusiveChallenge, readShunHeld } from './shun-exclusive-challenge'
 import { challengeHold, type ChallengeKind } from './shun-challenge-state'
 
 // Re-exported for callers that historically imported it from the service.
@@ -480,10 +480,11 @@ export async function shunStatus(userId: string, includeWebLedger = false) {
   const defensesUsed = exclusiveShunReady() ? await prisma.shunDefenseReceipt.count({ where: { actorId: userId, day } }) : 0
   const ordinaryRemaining = Math.max(0, config.attempts - attempts - challengesUsed - defensesUsed)
   const extraRemaining = shunExtraRemaining(itemDaily)
+  const heldBalance = includeWebLedger && exclusiveShunReady() ? await readShunHeld(prisma, userId) : 0
   return { enabled: config.enabled, optedOut,
     balance: account.points,
     remaining: ordinaryRemaining + extraRemaining,
-    ...(includeWebLedger ? { ordinaryUsed: config.attempts - ordinaryRemaining, ordinaryRemaining, extraRemaining,
+    ...(includeWebLedger ? { heldBalance, ordinaryUsed: config.attempts - ordinaryRemaining, ordinaryRemaining, extraRemaining,
       ...(summary[0] ? { todayLedger: { taken: Number(summary[0].taken), lost: Number(summary[0].lost), recovered: Number(summary[0].recovered) } } : {}),
     } : {}),
     received: received + revengesReceived + challengeLosses, attempts: config.attempts,

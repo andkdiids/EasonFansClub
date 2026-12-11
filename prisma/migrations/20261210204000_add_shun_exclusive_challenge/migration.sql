@@ -27,6 +27,8 @@ CREATE TABLE `ShunExclusiveChallenge` (
     INDEX `ShunExclusiveChallenge_actorId_createdAt_id_idx`(`actorId`, `createdAt`, `id`),
     INDEX `ShunExclusiveChallenge_targetId_createdAt_id_idx`(`targetId`, `createdAt`, `id`),
     INDEX `ShunExclusiveChallenge_status_expiresAt_id_idx`(`status`, `expiresAt`, `id`),
+    INDEX `ShunExclusiveChallenge_actorId_status_idx`(`actorId`, `status`),
+    INDEX `ShunExclusiveChallenge_targetId_status_idx`(`targetId`, `status`),
     UNIQUE INDEX `ShunExclusiveChallenge_actorId_requestKey_key`(`actorId`, `requestKey`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -49,6 +51,23 @@ CREATE TABLE `ShunDefenseReceipt` (
     UNIQUE INDEX `ShunDefenseReceipt_actorId_requestId_key`(`actorId`, `requestId`),
     INDEX `ShunDefenseReceipt_actorId_day_targetId_idx`(`actorId`, `day`, `targetId`),
     INDEX `ShunDefenseReceipt_targetId_createdAt_id_idx`(`targetId`, `createdAt`, `id`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `ShunEscrowMovement` (
+    `id` VARCHAR(191) NOT NULL,
+    `challengeId` VARCHAR(191) NOT NULL,
+    `userId` VARCHAR(191) NOT NULL,
+    `kind` VARCHAR(8) NOT NULL,
+    `stake` INTEGER NOT NULL,
+    `netDelta` INTEGER NOT NULL,
+    `availableBefore` INTEGER NOT NULL,
+    `availableAfter` INTEGER NOT NULL,
+    `heldBefore` INTEGER NOT NULL,
+    `heldAfter` INTEGER NOT NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    UNIQUE INDEX `ShunEscrowMovement_challengeId_userId_kind_key`(`challengeId`, `userId`, `kind`),
+    INDEX `ShunEscrowMovement_userId_createdAt_id_idx`(`userId`, `createdAt`, `id`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 

@@ -1,3 +1,4 @@
+import { shunEscrowMovement, shunEscrowSnapshot } from '../lib/shun-escrow-movement'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyChallengeChoice, challengeChoicesForViewer, challengeHold, escrowRelease, resolveChallenge,
@@ -37,4 +38,16 @@ test('escrow safely releases outcomes, including seven-credit counter against a 
   assert.deepEqual(escrowRelease('GUESS_AFFECTION', { actorDelta: -4, targetDelta: 7, subsidy: 3 }), { actor: 0, target: 14 })
   assert.throws(() => escrowRelease('GUESS_AFFECTION', { actorDelta: -5, targetDelta: 7, subsidy: 2 }), /INVALID/)
   assert.throws(() => escrowRelease('TRUST', { actorDelta: 7, targetDelta: 7, subsidy: 0 }), /INVALID/)
+})
+
+test('escrow audit accounts for multiple holds and a competing ordinary debit without calling a hold a charge', () => {
+  const first = shunEscrowMovement(shunEscrowSnapshot(100, 0), 'HOLD', 7)
+  const second = shunEscrowMovement(first.after, 'HOLD', 4)
+  assert.deepEqual(second.after, { available: 89, held: 11, total: 100 })
+  const afterNormalDebit = shunEscrowSnapshot(second.after.available - 12, second.after.held)
+  const result = shunEscrowMovement(afterNormalDebit, 'SETTLE', 4, 14)
+  assert.deepEqual(result.after, { available: 95, held: 7, total: 102 })
+  const cancelled = shunEscrowMovement(result.after, 'RELEASE', 7)
+  assert.deepEqual(cancelled.after, { available: 102, held: 0, total: 102 })
+  assert.throws(() => shunEscrowMovement(cancelled.after, 'RELEASE', 7), RangeError)
 })

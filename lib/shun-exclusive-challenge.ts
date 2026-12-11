@@ -4,11 +4,30 @@ import { applyChallengeChoice, challengeChoicesForViewer, challengeHold, escrowR
 import { lockShunItemUsers, postShunItemMovement } from './shun-item-inventory'
 import { shunDay } from './shun-master-rules'
 import { SHUN_EXCLUSIVE_RULES } from './shun-pack-rules'
+import { shunEscrowMovement, shunEscrowSnapshot } from './shun-escrow-movement'
 import { createNotificationWithDb } from './notification-write'
 
 type Tx = Prisma.TransactionClient
 const maxBalance = 2_147_483_647
 const requestKeyPattern = /^[a-zA-Z0-9_-]{16,64}$/
+
+export async function readShunHeld(tx: Pick<Tx, 'shunExclusiveChallenge'>, userId: string, excludeChallenge?: string) {
+  const where = { status: 'WAITING' as const, ...(excludeChallenge ? { id: { not: excludeChallenge } } : {}) }
+  const [asActor, asTarget] = await Promise.all([
+    tx.shunExclusiveChallenge.aggregate({ where: { ...where, actorId: userId }, _sum: { actorHold: true } }),
+    tx.shunExclusiveChallenge.aggregate({ where: { ...where, targetId: userId }, _sum: { targetHold: true } }),
+  ])
+  return (asActor._sum.actorHold ?? 0) + (asTarget._sum.targetHold ?? 0)
+}
+
+async function recordEscrowMovement(tx: Tx, challengeId: string, userId: string,
+  movement: ReturnType<typeof shunEscrowMovement>, now: Date) {
+  const { kind, amount: stake, delta: netDelta, before, after } = movement
+  await tx.shunEscrowMovement.create({ data: {
+    challengeId, userId, kind, stake, netDelta, availableBefore: before.available, availableAfter: after.available,
+    heldBefore: before.held, heldAfter: after.held, createdAt: now,
+  } })
+}
 
 function releaseHeadroom(kind: ChallengeKind) {
   const hold = challengeHold(kind)
@@ -95,9 +114,12 @@ export async function openShunExclusiveChallenge(tx: Tx, input: OpenChallenge, n
     if (account.points < amount || account.points - amount + account.shunEscrowHeadroom + reserve > maxBalance) {
       throw new ShunExclusiveError('BALANCE')
     }
+    const heldBefore = await readShunHeld(tx, id, row.id)
+    const movement = shunEscrowMovement(shunEscrowSnapshot(account.points, heldBefore), 'HOLD', amount)
     await tx.user.update({ where: { id }, data: {
       points: { decrement: amount }, shunEscrowHeadroom: { increment: reserve },
     } })
+    await recordEscrowMovement(tx, row.id, id, movement, now)
   }
   await sendChallengeLetter(tx, row, targetId, 'INCOMING')
   return asViewer(row, actorId)
@@ -157,11 +179,14 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   ] as const) {
     const current = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, shunEscrowHeadroom: true } })
     if (current.shunEscrowHeadroom < reserve || credit > reserve) throw new Error('SHUN_ESCROW_HEADROOM_MISSING')
+    const heldBefore = await readShunHeld(tx, userId)
+    const audit = shunEscrowMovement(shunEscrowSnapshot(current.points, heldBefore), refunded ? 'RELEASE' : 'SETTLE', held, delta)
     await tx.user.update({ where: { id: userId }, data: {
       points: { increment: credit }, shunEscrowHeadroom: { decrement: reserve },
     } })
+    await recordEscrowMovement(tx, id, userId, audit, now)
     if (delta) logs.push({
-      userId, action: 'SHUN_STEAL', points: delta, before: current.points + held, after: current.points + credit,
+      userId, action: 'SHUN_STEAL', points: delta, before: audit.before.total, after: audit.after.total,
       reason: row.kind === 'TRUST' ? '顺大师 · 信任' : '顺大师 · 猜情寻',
       businessKey: 'shun-challenge:' + id + ':' + seat, dateKey: row.day, createdAt: now,
     })

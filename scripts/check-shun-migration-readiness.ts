@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma'
 const columnPhase = '20261210184000_add_shun_escrow_headroom_column'
 const challenge = '20261210204000_add_shun_exclusive_challenge'
 const pack = '20261210185000_add_shun_item_pack_purchase'
-const relevantTables = ['User', 'ShunItemPackPurchase', 'ShunExclusiveChallenge', 'ShunDefenseReceipt']
+const relevantTables = ['User', 'ShunItemPackPurchase', 'ShunExclusiveChallenge', 'ShunDefenseReceipt', 'ShunEscrowMovement']
 const expectedTriggers = ['User_guard_shun_headroom_insert', 'User_guard_shun_headroom_update']
 
 export type MysqlNameMode = 0 | 1 | 2
@@ -79,9 +79,9 @@ async function run() {
   const artifacts = await prisma.$queryRaw<Array<{ name: string; engine: string; format: string }>>`
     SELECT TABLE_NAME AS name, ENGINE AS engine, ROW_FORMAT AS format
     FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND ( (@@lower_case_table_names = 0 AND BINARY TABLE_NAME IN
-        ('User', 'ShunItemPackPurchase', 'ShunExclusiveChallenge', 'ShunDefenseReceipt')) OR
+        ('User', 'ShunItemPackPurchase', 'ShunExclusiveChallenge', 'ShunDefenseReceipt', 'ShunEscrowMovement')) OR
       (@@lower_case_table_names IN (1, 2) AND BINARY LOWER(TABLE_NAME) IN
-        ('user', 'shunitempackpurchase', 'shunexclusivechallenge', 'shundefensereceipt')) )
+        ('user', 'shunitempackpurchase', 'shunexclusivechallenge', 'shundefensereceipt', 'shunescrowmovement')) )
   `
   const triggers = await prisma.$queryRaw<Array<{ name: string; kind: string; timing: string; tbl: string }>>`
     SELECT TRIGGER_NAME AS name, EVENT_MANIPULATION AS kind, ACTION_TIMING AS timing, EVENT_OBJECT_TABLE AS tbl
