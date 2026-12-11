@@ -95,3 +95,57 @@ test('protected writers stream only the assembled legacy programs and retain cur
     assert.doesNotMatch(yml, /cat candidate\/scripts\/deploy-safety\.sh/)
   }
 })
+
+test('normal Shun deployment carries the existing listing through consecutive compatible releases', { skip: process.platform !== 'linux' }, () => fixture(scratch => {
+  const script = current + [
+    'set -Eeuo pipefail',
+    'app="$1"',
+    'repo="$app/repo"',
+    'mkdir -p "$repo/scripts" "$app/releases"',
+    'git -C "$repo" init --quiet',
+    'git -C "$repo" config user.name ReleaseTest',
+    'git -C "$repo" config user.email fixture@example.invalid',
+    "printf 'shun-pack-dark-v1\\n' > \"$repo/scripts/shun-pack-dark.version\"",
+    'git -C "$repo" add scripts',
+    'git -C "$repo" commit --quiet -m first',
+    'old="$(git -C "$repo" rev-parse HEAD)"',
+    'git -C "$repo" commit --quiet --allow-empty -m second',
+    'next="$(git -C "$repo" rev-parse HEAD)"',
+    'git -C "$repo" commit --quiet --allow-empty -m third',
+    'last="$(git -C "$repo" rev-parse HEAD)"',
+    'for sha in "$old" "$next" "$last"; do',
+    '  dir="$app/releases/$sha"',
+    '  mkdir -p "$dir/scripts"',
+    '  cp "$repo/scripts/shun-pack-dark.version" "$dir/scripts/"',
+    "  printf '%s\\n' \"$sha\" > \"$dir/.deployed-sha\"",
+    '  deploy_issue_dark_pack_servicing "$dir" "$sha"',
+    'done',
+    'a="$app/releases/$old"; b="$app/releases/$next"; c="$app/releases/$last"',
+    'ln -s "$a" "$app/current"',
+    "printf '%s\\n%s\\n' \"$a\" \"$old\" > \"$b/.rollback-target\"",
+    "printf '%s\\n%s\\n' \"$b\" \"$next\" > \"$c/.rollback-target\"",
+    'vault="$app/shared/.shun-rollback-floor-v1"',
+    'if deploy_publish_shun_release_pair "$app" "$a" "$b" "$old" "$next"; then exit 66; fi',
+    'exec 9<>"$app/.deploy.lock"',
+    'flock -n 9',
+    'deploy_shun_normal_successor skip-db "$repo" "$a" "$old" "$next"',
+    'if deploy_shun_normal_successor skip-db "$repo" "$b" "$next" "$old"; then exit 66; fi',
+    'if deploy_shun_normal_successor shun-column-only "$repo" "$a" "$old" "$next"; then exit 66; fi',
+    'if deploy_publish_shun_release_pair "$app" "$a" "$c" "$old" "$last"; then exit 66; fi',
+    '[[ ! -e "$vault" ]]',
+    'deploy_publish_shun_release_pair "$app" "$a" "$b" "$old" "$next"',
+    'deploy_shun_release_floor_allows "$app" compatible "$old"',
+    'deploy_shun_release_floor_allows "$app" compatible "$next"',
+    'if deploy_shun_release_floor_allows "$app" compatible "$last"; then exit 66; fi',
+    'if deploy_shun_release_floor_allows "$app" legacy; then exit 66; fi',
+    'ln -sfn "$b" "$app/current"',
+    'deploy_shun_normal_successor full "$repo" "$b" "$next" "$last"',
+    'deploy_publish_shun_release_pair "$app" "$b" "$c" "$next" "$last"',
+    'deploy_shun_release_floor_allows "$app" compatible "$next"',
+    'deploy_shun_release_floor_allows "$app" compatible "$last"',
+    'if deploy_shun_release_floor_allows "$app" compatible "$old"; then exit 66; fi',
+    '',
+  ].join('\n')
+  const result = shell(scratch, script)
+  assert.equal(result.status, 0, result.stderr)
+}))

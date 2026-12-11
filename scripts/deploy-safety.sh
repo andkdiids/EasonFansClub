@@ -455,6 +455,42 @@ deploy_shun_release_floor_allows() {
   return 1
 }
 
+# Only the regular deployment path may carry forward an already-installed
+# Shun protocol. A legacy artifact or a non-descendant can never inherit it.
+deploy_shun_normal_successor() {
+  local mode="$1" repo="$2" previous_target="$3" previous_sha="$4" candidate_sha="$5"
+  [[ "$mode" == full || "$mode" == skip-db ]] || return 1
+  [[ "$previous_sha" != "$candidate_sha" ]] || return 1
+  deploy_verify_dark_pack_servicing "$previous_target" "$previous_sha" &&
+    deploy_require_dark_pack_commit_mode shun-pack-dark "$repo" "$candidate_sha" &&
+    git -C "$repo" merge-base --is-ancestor "$previous_sha" "$candidate_sha"
+}
+
+# The same deployment lock covers the previous/current check, this atomic
+# publication, and the subsequent release switch. Keep the current release
+# in the pair so neither an overlapping request nor the immediate rollback
+# loses the existing listing.
+deploy_publish_shun_release_pair() (
+  local app="$1" previous="$2" candidate="$3" previous_sha="$4" candidate_sha="$5"
+  local floor="$app/shared/.shun-rollback-floor-v1" temporary
+  [[ -f "$app/.deploy.lock" && ! -L "$app/.deploy.lock" &&
+     "$app/.deploy.lock" -ef /proc/self/fd/9 ]] && flock -n 9 || return 1
+  [[ "$previous" != "$candidate" && "$previous_sha" != "$candidate_sha" &&
+     "${previous%/*}" == "$app/releases" && "${candidate%/*}" == "$app/releases" &&
+     -L "$app/current" && "$(readlink -f -- "$app/current")" == "$previous" ]] || return 1
+  deploy_shun_release_floor_allows "$app" compatible "$previous_sha" &&
+    deploy_verify_dark_pack_servicing "$previous" "$previous_sha" &&
+    deploy_verify_dark_pack_servicing "$candidate" "$candidate_sha" &&
+    cmp -s -- "$previous/.deployed-sha" <(printf '%s\n' "$previous_sha") &&
+    cmp -s -- "$candidate/.deployed-sha" <(printf '%s\n' "$candidate_sha") &&
+    cmp -s -- "$candidate/.rollback-target" <(printf '%s\n%s\n' "$previous" "$previous_sha") || return 1
+  temporary="$(mktemp "$app/shared/.shun-release-pair.XXXXXX")" || return 1
+  trap 'rm -f -- "$temporary"' EXIT
+  printf 'ECFC_SHUN_ESCROW_FLOOR_V1\n%s\n%s\n' "$previous_sha" "$candidate_sha" > "$temporary" &&
+    chmod 0644 -- "$temporary" &&
+    mv -Tf -- "$temporary" "$floor"
+)
+
 deploy_shun_legacy_gate_locked() {
   local app_dir="$1" protected="$2" observed
   [[ "$protected" =~ ^[0-9a-f]{40}$ ]] || return 1
