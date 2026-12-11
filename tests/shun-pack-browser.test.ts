@@ -177,6 +177,33 @@ run('exclusive challenge confirmation, retries and private result in Chromium an
       assert.equal(await page.getByRole('button',{name:'剪刀',exact:true}).locator('svg').count(),1)
       assert.equal(await page.getByRole('button',{name:'石头',exact:true}).locator('svg').count(),1)
       assert.equal(await page.getByRole('button',{name:'布',exact:true}).locator('svg').count(),1)
+      await page.locator('[data-hand-choices]').evaluate(el => {
+        const box = el as HTMLElement
+        box.style.setProperty('--primary', '#1369d4')
+        box.style.setProperty('--surface-subtle', '#282828')
+        box.style.setProperty('--foreground', '#eeeeee')
+        box.style.setProperty('--border', '#8f8f8f')
+      })
+      const getStates = () => handButtons.evaluateAll(buttons => buttons.map(button => ({
+        selected: button.getAttribute('aria-pressed'),
+        color: getComputedStyle(button).color,
+        background: getComputedStyle(button).backgroundColor,
+        border: getComputedStyle(button).borderTopColor,
+      })))
+      const initial = await getStates()
+      assert.deepEqual(initial.map(state => state.selected), ['false','false','false'])
+      assert.ok(initial.every(state => state.color === initial[0].color && state.background === initial[0].background && state.border === initial[0].border))
+      for (const name of ['剪刀','石头','布','石头']) {
+        const control = page.getByRole('button', {name, exact:true})
+        if (width < 600) await control.tap()
+        else await control.click()
+        const states = await getStates()
+        const selectedIndex = ['剪刀','石头','布'].indexOf(name)
+        assert.deepEqual(states.map(state=>state.selected), [0,1,2].map(i=>String(i===selectedIndex)))
+        assert.notEqual(states[selectedIndex].border, initial[selectedIndex].border, 'selection emphasis must follow the clicked hand')
+        assert.ok(states.every((state,i)=> i===selectedIndex || state.border===initial[i].border))
+        assert.equal(writes.length, 3, 'changing hands must not start a real challenge')
+      }
     } finally { await browser.close() }
   }
 })
