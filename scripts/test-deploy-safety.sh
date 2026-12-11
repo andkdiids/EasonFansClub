@@ -245,9 +245,21 @@ if grep -Fq 'queue: max' "$workflow_file"; then fail "actionlint-incompatible co
 grep -Fq "github.ref == 'refs/heads/main'" "$workflow_file" || fail "manual dispatch is not restricted to main"
 grep -Fq 'flock -n 9' "$deploy_script" || fail "server-side deploy lock is missing"
 grep -Fq 'flock -w 360 9' "${script_dir}/rollback-production-git.sh" || fail "rollback lock wait is missing"
-if grep -Eq 'pm2 (reload|restart|stop|delete) all|pm2 save' "$deploy_script" "${script_dir}/rollback-production-git.sh"; then
+if grep -Eq 'pm2 (reload|restart|stop|delete) all' "$deploy_script" "${script_dir}/rollback-production-git.sh"; then
   fail "unrelated/global PM2 operation detected"
 fi
+# Publishing the resurrection dump is permitted once, only after the managed
+# app's exact release identity check. Rollback must not write the PM2 dump.
+save_pattern='^[[:space:]]*(if[[:space:]]+)?pm2[[:space:]]+save([[:space:]]|$)'
+[ "$(grep -Ec "$save_pattern" "$deploy_script" || true)" -eq 1 ] || fail "expected exactly one managed PM2 save"
+if grep -Eq "$save_pattern" "${script_dir}/rollback-production-git.sh"; then fail "rollback must not write the PM2 dump"; fi
+awk -v save="$save_pattern" -v gate='if read_pm2_snapshot "${app_name}" && pm2_is_current_release "${app_name}" "${release_sha}"; then' '
+  index($0, gate) { verified = 1 }
+  verified && /PM2_RELEASE_SHA_MATCH app=/ { logged = 1 }
+  $0 ~ save { if (!verified || !logged) exit 1; seen = 1 }
+  verified && /^[[:space:]]*return 0[[:space:]]*$/ { verified = 0; logged = 0 }
+  END { if (!seen) exit 1 }
+' "$deploy_script" || fail "PM2 save must remain in the named-app exact-SHA verification branch"
 grep -Fq 'PRODUCTION_DOMAIN: ecfc.fans' "$workflow_file" || fail "public health canonical domain is missing"
 pass "deployment keeps migration bounded and ordered before switch without cancelling a running deployment"
 
