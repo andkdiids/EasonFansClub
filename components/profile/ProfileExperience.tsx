@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
 import { ProfilePostVisibilityControl } from '@/components/profile/ProfilePostVisibilityControl'
@@ -173,6 +174,7 @@ export function ProfileExperience({
   const canViewConnectionLists = profile.canViewConnectionLists !== false
   const [tab, setTab] = useState<ProfileTabKey>(initialTab || 'works')
   const [worksTab, setWorksTab] = useState<WorksTabKey>(initialWorksTab)
+  const [postToolbar, setPostToolbar] = useState<HTMLDivElement | null>(null)
   const [collectionTab, setCollectionTab] = useState<CollectionTabKey>(initialCollectionTab)
   const [visited, setVisited] = useState<ProfileTabKey[]>([initialTab || 'works'])
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false)
@@ -480,23 +482,26 @@ export function ProfileExperience({
       >
         {visited.includes('works') ? (
           <section className="profile-v2-panel" data-panel="works" hidden={tab !== 'works'} aria-hidden={tab !== 'works'}>
-            <div className="profile-v2-subtabs" role="tablist" aria-label="作品分类">
-              {WORKS_TABS.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={worksTab === item.key}
-                  className={`profile-v2-subtab${worksTab === item.key ? ' is-active' : ''}`}
-                  onClick={() => setWorksTab(item.key)}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div className="profile-v2-works-header" data-no-swipe>
+              <div className="profile-v2-subtabs" role="tablist" aria-label="作品分类">
+                {WORKS_TABS.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={worksTab === item.key}
+                    className={`profile-v2-subtab${worksTab === item.key ? ' is-active' : ''}`}
+                    onClick={() => setWorksTab(item.key)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {isSelf && worksTab === 'posts' ? <div className="profile-v2-post-toolbar" ref={setPostToolbar} /> : null}
             </div>
             {worksTab === 'posts' ? (
               <ProfilePanelBoundary label="帖子">
-                <PostsGrid uid={formatUid(profile.uid)} isSelf={isSelf} initialPage={initialPostsPage} initialGroupId={initialGroupId} />
+                <PostsGrid uid={formatUid(profile.uid)} isSelf={isSelf} initialPage={initialPostsPage} initialGroupId={initialGroupId} toolbar={postToolbar} />
               </ProfilePanelBoundary>
             ) : worksTab === 'salon' ? (
               <ProfilePanelBoundary label="沙龙">
@@ -638,7 +643,7 @@ function MoreMenu({ isSelf, uid, onClose }: {
   )
 }
 
-function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid: string; isSelf: boolean; initialPage?: number; initialGroupId?: string }) {
+function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar }: { uid: string; isSelf: boolean; initialPage?: number; initialGroupId?: string; toolbar: HTMLDivElement | null }) {
   const [state, setState] = useState<{ loading: boolean; failed: boolean; items: PostCard[]; pagination?: PostPage['pagination']; groups: PostGroup[]; profilePostWindow?: ProfilePostWindow | null }>({
     loading: true, failed: false, items: [], groups: [],
   })
@@ -843,6 +848,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
 
   const groups = useMemo(() => state.groups || [], [state.groups])
   const [batchMode, setBatchMode] = useState(false)
+  const [collectionManageOpen, setCollectionManageOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [deleteIds, setDeleteIds] = useState<string[]>([])
   const [deleting, setDeleting] = useState(false)
@@ -850,6 +856,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
   const [deleteNotice, setDeleteNotice] = useState('')
   const [deleteError, setDeleteError] = useState('')
   const visibleIds = state.items.slice(0, 100).map((post) => post.id)
+  const selectedPost = selectedIds.length === 1 ? state.items.find((post) => post.id === selectedIds[0] && post.publicationStatus !== 'CANCELLED') : undefined
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id))
 
   function openDelete(ids: string[]) {
@@ -915,6 +922,18 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
 
   return (
     <div ref={visitorWorkContainer} className="profile-v2-works">
+      {isSelf && toolbar ? createPortal(<>
+        <button type="button" aria-label={collectionManageOpen ? '收起合集管理' : '新建合集'}
+          title="新建合集" aria-expanded={collectionManageOpen} disabled={deleting}
+          onClick={() => setCollectionManageOpen((value) => !value)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6m-3-3h6" /></svg>
+        </button>
+        <button type="button" aria-label={batchMode ? '完成管理' : '管理帖子'}
+          title="管理帖子" aria-pressed={batchMode} disabled={deleting}
+          onClick={() => { setBatchMode((value) => !value); setSelectedIds([]) }}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 6 2 2 3-4m3 3h10M3 13h4m4 0h10M3 19h4m4 0h10" /></svg>
+        </button>
+      </>, toolbar) : null}
       <ProfilePostCollectionCards
         groups={groups}
         activeGroupId={groupId}
@@ -922,6 +941,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
         uid={uid}
         onSelect={selectGroup}
         onChanged={() => loadPage(1, groupId, false)}
+        manageOpen={collectionManageOpen}
       />
       {groups.length ? (
         <div className="profile-v2-chips" data-no-swipe>
@@ -931,14 +951,6 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
           ))}
         </div>
       ) : null}
-      {isSelf ? (
-        <div className="profile-v2-batch-toggle" data-no-swipe>
-          <button type="button" disabled={deleting} aria-pressed={batchMode}
-            onClick={() => { setBatchMode((value) => !value); setSelectedIds([]) }}>
-            {batchMode ? '完成管理' : '管理帖子'}
-          </button>
-        </div>
-      ) : null}
       {isSelf && batchMode ? (
         <div className="profile-post-batch-bar" data-no-swipe>
           <label>
@@ -946,6 +958,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
               onChange={() => setSelectedIds(allVisibleSelected ? [] : visibleIds)} /> {state.items.length > 100 ? '选择前 100 篇' : '全选已载入'}
           </label>
           <span aria-live="polite">已选 {selectedIds.length} 篇</span>
+          {selectedPost && !deleting ? <Link href={postEditHref(selectedPost.id, profilePostReturnTo())} onClick={rememberPosition}>编辑帖子</Link> : null}
           <button type="button" disabled={deleting || !selectedIds.length} onClick={() => openDelete(selectedIds)}>删除选中</button>
         </div>
       ) : null}
@@ -1036,15 +1049,6 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '' }: { uid:
                 </label>
               ) : (
                 <Link href={postDetailHref(post.id, profilePostReturnTo())} className={cardClassName} onClick={rememberPosition} aria-label={post.title || '文字作品'}>{cardBody}</Link>
-              )}
-              {isSelf && !batchMode && (
-                <div className="profile-v2-post-actions" data-no-swipe>
-                  {post.publicationStatus !== 'CANCELLED' ? <Link href={postEditHref(post.id, profilePostReturnTo())} onClick={rememberPosition}
-                    aria-label={`编辑帖子 ${post.title || post.id}`}>
-                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4" /></svg>
-                  </Link> : null}
-                  <button type="button" aria-label={`删除帖子 ${post.title || post.id}`} onClick={() => openDelete([post.id])}>删除</button>
-                </div>
               )}
               {isSelf && post.isPrivate && !batchMode ? (
                 <ProfilePostVisibilityControl postId={post.id} pinned={post.isProfilePinned} artwork={Boolean(art)}

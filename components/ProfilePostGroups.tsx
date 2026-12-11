@@ -8,6 +8,7 @@ type CoverChoice = { id: string; title: string; coverUrl: string | null }
 
 type GroupBarProps = {
   manageOnly?: boolean
+  manageOpen?: boolean
   groups: ProfilePostGroupView[]
   activeGroupId: string
   isSelf: boolean
@@ -20,8 +21,9 @@ async function readError(response: Response, fallback: string) {
   return typeof data.message === 'string' ? data.message : fallback
 }
 
-export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, onChanged, manageOnly = false }: Readonly<GroupBarProps>) {
-  const [manageOpen, setManageOpen] = useState(false)
+export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, onChanged, manageOnly = false, manageOpen: controlledOpen }: Readonly<GroupBarProps>) {
+  const [localManageOpen, setManageOpen] = useState(false)
+  const manageOpen = controlledOpen ?? localManageOpen
   const [newName, setNewName] = useState('')
   const [newDescription, setNewDescription] = useState('')
   const [newVisibility, setNewVisibility] = useState<ProfilePostGroupVisibility>('PUBLIC')
@@ -113,7 +115,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
   }
 
   return (
-    <section className={manageOnly ? "min-w-0" : "mb-4 min-w-0 border-b border-[var(--border)] pb-3"} aria-label="个人帖子合集">
+    <section hidden={manageOnly && controlledOpen === false} className={manageOnly ? "min-w-0" : "mb-4 min-w-0 border-b border-[var(--border)] pb-3"} aria-label="个人帖子合集">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {!manageOnly ? <>
         <button type="button" aria-pressed={activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED} onClick={() => onSelect(PROFILE_POST_GROUP_UNGROUPED)} className={`rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>未分组</button>
@@ -121,7 +123,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
           <button key={group.id} type="button" aria-pressed={activeGroupId === group.id} onClick={() => onSelect(group.id)} className={`max-w-full truncate rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === group.id ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>{group.name}</button>
         ))}
         </> : null}
-        {isSelf ? <button type="button" onClick={() => { setManageOpen((value) => !value); setError('') }} className="ml-auto rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--primary)] hover:bg-[var(--surface-subtle)]">{manageOpen ? '收起管理' : manageOnly ? (groups.length ? '管理合集' : '新建合集') : '管理分组'}</button> : null}
+        {isSelf && controlledOpen === undefined ? <button type="button" onClick={() => { setManageOpen((value) => !value); setError('') }} className="ml-auto rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--primary)] hover:bg-[var(--surface-subtle)]">{manageOpen ? '收起管理' : manageOnly ? (groups.length ? '管理合集' : '新建合集') : '管理分组'}</button> : null}
       </div>
 
       {isSelf && manageOpen ? (
@@ -178,6 +180,7 @@ export function ProfilePostCollectionCards({
   uid,
   onSelect,
   onChanged,
+  manageOpen,
 }: Readonly<{
   groups: ProfilePostGroupView[]
   activeGroupId: string
@@ -185,6 +188,7 @@ export function ProfilePostCollectionCards({
   uid: string
   onSelect: (groupId: string) => void
   onChanged: () => void
+  manageOpen?: boolean
 }>) {
   const [coverPickerId, setCoverPickerId] = useState<string | null>(null)
   const [coverChoices, setCoverChoices] = useState<CoverChoice[]>([])
@@ -242,8 +246,8 @@ export function ProfilePostCollectionCards({
 
   if (!groups.length && !isSelf) return null
   return (
-    <section className="profile-collection-cards" aria-label="帖子合集">
-      {isSelf ? <ProfilePostGroupBar {...{ groups, activeGroupId, isSelf, onSelect, onChanged }} manageOnly /> : null}
+    <section className="profile-collection-cards" hidden={!groups.length && manageOpen === false} aria-label="帖子合集">
+      {isSelf ? <ProfilePostGroupBar {...{ groups, activeGroupId, isSelf, onSelect, onChanged }} manageOnly manageOpen={manageOpen} /> : null}
       {groups.length ? <div className="profile-collection-card-row">
         <button
           type="button"
@@ -271,7 +275,7 @@ export function ProfilePostCollectionCards({
           </button>
         ))}
       </div> : null}
-      {isSelf && groups.length ? (
+      {isSelf && groups.length && manageOpen !== false ? (
         <div className="profile-collection-manage">
           <button type="button" onClick={() => {
               if (coverPickerId) { coverRequest.current?.abort(); setCoverPickerId(null); setCoverLoading(false); return }
