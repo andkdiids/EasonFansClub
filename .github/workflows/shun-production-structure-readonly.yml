@@ -54,6 +54,10 @@ jobs:
           HOSTS_FILE: ${{ steps.ssh.outputs.hosts_file }}
         run: |
           set -euo pipefail
+          output="$RUNNER_TEMP/shun-readonly-transport-result"
+          umask 077
+          trap 'rm -f -- "$output"' EXIT
+          status=0
           {
             cat .github/release/production-migration-ledger-diagnostic-v2.mjs
             printf '\n'
@@ -65,7 +69,17 @@ jobs:
             -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOSTS_FILE" \
             -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 "$SSH_USER@$SSH_HOST" \
-            'cd /home/apps/easonfansclub && test -f .deploy.lock && test ! -L .deploy.lock && exec flock -s -n .deploy.lock node --input-type=module -' 2>/dev/null
+            'cd /home/apps/easonfansclub && test -f .deploy.lock && test ! -L .deploy.lock && exec flock -s -n -E 78 .deploy.lock node --input-type=module -' >"$output" 2>&1 || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "SHUN_READONLY_TRANSPORT_EXIT=$status"
+            grep -E '^SHUN_PACK_REVIEWED_SCHEMA_READONLY_FAILED=[A-Z_]+$' "$output" || true
+            if grep -q 'SyntaxError:' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=JAVASCRIPT_PARSE; fi
+            if grep -q 'ERR_MODULE_NOT_FOUND' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=MODULE_LOADING; fi
+            if grep -q 'Permission denied' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=ACCESS; fi
+            exit "$status"
+          fi
+          grep -Fx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED' "$output"
+          grep -Ex '^SHUN_PRODUCTION_CURRENT=[0-9a-f]{40}$' "$output"
       - name: Remove runner connection files
         if: always() && steps.ssh.outputs.key_file != ''
         env:
