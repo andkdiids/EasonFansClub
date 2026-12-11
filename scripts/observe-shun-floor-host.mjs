@@ -17,6 +17,21 @@ try {
   const root = resolve(appDir)
   const pinnedSchema = execFileSync('git', ['-C', resolve(root, 'repo'), 'show', B2 + ':prisma/schema.prisma'],
     { timeout: 10000, maxBuffer: 1048576, stdio: ['ignore', 'pipe', 'pipe'] })
+  // These exact B1/B2 artifacts were separately deployed and tested. B2 changes
+  // only the entry predicate and evidence tooling; never infer compatibility for
+  // arbitrary future SHAs from this initial pair.
+  const pairChangeList = execFileSync('git', ['-C', resolve(root, 'repo'), 'diff', '--name-only', '--no-renames', B1, B2, '--'],
+    { encoding: 'utf8', timeout: 10000, maxBuffer: 8192, stdio: ['ignore', 'pipe', 'pipe'] })
+  const expectedChanges = [
+    'lib/shun-pack-runtime.ts',
+    'lib/shun-pack-service-attestation.ts',
+    'scripts/shun-floor-install-offline.mjs',
+    'tests/shun-floor-install-offline.fixture.mjs',
+    'tests/shun-floor-install-offline.test.ts',
+    'tests/shun-pack-service-attestation.test.ts',
+    '',
+  ].join('\n')
+  if (pairChangeList !== expectedChanges) throw new Error('FLOOR_ARTIFACT_UNVERIFIED')
   const expectedSchema = createHash('sha256').update(pinnedSchema).digest('hex')
   const observed = observeInitialShunFloorHost({ appDir: root, fd: 9,
     review: { protected: protectedSha, b1: B1, b2: B2, schemaDigest: expectedSchema } })
