@@ -159,3 +159,76 @@ test('opening stays unread; one click reads only its card; bulk preserves arriva
     }
   }
 })
+
+test('feedback notification consumes one notice and preserves its siblings on destination refreshes', { skip: !QA, timeout: 30_000 }, async () => {
+  const title = 'Open precise feedback notice'
+  const noticeRow = { ...notice, title, id: 'feedback-notice', type: 'FEEDBACK', category: 'feedback', link: '/feedback/ticket?focus=reply-one' }
+  const { js, css } = await buildFixtureBundle(`
+    import { createElement } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { NotificationsClient } from './app/notifications/NotificationsClient'
+    import { FeedbackCenter } from './app/feedback/FeedbackCenter'
+    document.addEventListener('DOMContentLoaded', () => {
+      const query = new URLSearchParams(window.location.search)
+      createRoot(document.getElementById('root')).render(window.location.pathname === '/feedback/ticket'
+        ? createElement(FeedbackCenter, {
+            initialFeedbackId: 'ticket', initialFocusId: query.get('focus'),
+            initialNotificationEntry: query.get('notificationEntry') === '1'
+          })
+        : createElement(NotificationsClient, {
+            viewerId: 'notification-feedback-qa', initialNotifications: ${JSON.stringify([noticeRow])},
+            initialPagination: {page:1,pageSize:20,total:1,totalPages:1}, initialSnapshotAt: Date.now()
+          }))
+    })
+  `, new Map([[join(process.cwd(), 'components/NotificationProvider.tsx'), `
+    const summary = {total:1, notifications:1, system:0, replies:0, likes:0, feedbackReplies:1,
+      feedback:1, friendRequests:0, directMessages:0, messages:0, review:0}
+    export function useNotificationSummary() { return { summary, summaryAvailable:true, updateSummary(){}, refresh(){} } }
+  `]]))
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({ viewport: { width: engine === chromium ? 1280 : 390, height: 844 } })
+      await serveShell(context, css)
+      await context.route('http://post-qa.test/feedback/ticket?**', route => route.fulfill({
+        contentType: 'text/html', body: '<!doctype html><html><body><div id="root"></div></body></html>',
+      }))
+      const ticket = { id: 'ticket', title: 'Original feedback ticket', typeLabel: 'Bug', statusLabel: 'Open',
+        status: 'OPEN', replies: [], createdAt: notice.createdAt, updatedAt: notice.createdAt }
+      await context.route('**/api/feedback?**', route => route.fulfill({ json: { feedbacks: [ticket] } }))
+      await context.route('**/api/changelog', route => route.fulfill({ json: { changelogs: [] } }))
+      let noticeWrites = 0
+      await context.route('**/api/notifications/feedback-notice/read', route => {
+        assert.equal(route.request().method(), 'POST')
+        noticeWrites++
+        return route.fulfill({ json: { ok: true, readAt: new Date().toISOString() } })
+      })
+      const detailRequests: string[] = []
+      await context.route(/\/api\/feedback\/ticket(?:[?].*)?$/, route => {
+        detailRequests.push(new URL(route.request().url()).search)
+        return route.fulfill({ json: { feedback: ticket } })
+      })
+      await context.addInitScript({ content: js })
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.getByRole('heading', { name: title, exact: true }).click()
+      await page.waitForURL('**/feedback/ticket?**')
+      assert.equal(new URL(page.url()).searchParams.get('focus'), 'reply-one')
+      assert.equal(new URL(page.url()).searchParams.get('notificationEntry'), '1')
+      const sidebar = page.getByRole('button', { name: /Original feedback ticket/ })
+      await sidebar.waitFor()
+      assert.equal(noticeWrites, 1)
+      assert.equal(detailRequests[0], '?notificationEntry=1')
+      const reloaded = page.waitForResponse(response => /\/api\/feedback\/ticket[?]notificationEntry=1$/.test(response.url()))
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('realtime:event', { detail: { changed: ['feedback'] } })))
+      await reloaded
+      const direct = page.waitForResponse(response => response.url().endsWith('/api/feedback/ticket'))
+      await sidebar.click()
+      await direct
+      assert.deepEqual(detailRequests, ['?notificationEntry=1', '?notificationEntry=1', ''])
+      assert.equal(noticeWrites, 1)
+    } finally {
+      await browser.close()
+    }
+  }
+})
