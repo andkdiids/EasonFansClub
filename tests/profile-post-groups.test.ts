@@ -105,7 +105,7 @@ test('profile content regions share one max-width and gutter', () => {
   const css = read('app/globals.css')
   assert.match(css, /\.profile-v2\{[^}]*--profile-content-max:1120px[^}]*--profile-content-gutter:16px/u)
   assert.match(css, /\.profile-v2-content\{[^}]*max-width:var\(--profile-content-max\)[^}]*padding-inline:var\(--profile-content-gutter\)/u)
-  for (const selector of ['profile-v2-tabs', 'profile-v2-subtabs', 'profile-v2-works']) {
+  for (const selector of ['profile-v2-tabs', 'profile-v2-works-header', 'profile-v2-works']) {
     assert.match(css, new RegExp(`\\.${selector}\\{[^}]*max-width:var\\(--profile-content-max\\)`, 'u'))
   }
   assert.match(css, /\.profile-v2-grid\{[^}]*padding:0 var\(--profile-content-gutter\)/u)
