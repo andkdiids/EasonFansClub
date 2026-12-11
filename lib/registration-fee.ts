@@ -1,4 +1,4 @@
-import { isShunPackRuntimeReady } from './shun-pack-runtime'
+import { isShunPackRuntimeReady } from './shun-pack-runtime-state'
 import type { PointActionType, Prisma } from '@prisma/client'
 import { formatBeijingDateTimeMinute } from '@/lib/beijing-time'
 import { getShanghaiDateKey, getShanghaiDayRange, parseBeijingDate, shiftShanghaiDateKey } from '@/lib/checkin'

@@ -12,7 +12,7 @@ test('默认生产部署保留原有 migration、通知完整性及状态核验�
   const fullStart = deployScript.indexOf('\nelse\n  log_step "5/8" "Stop legacy Web/Worker processes and establish the cross-instance maintenance drain"', skipStart)
   const fullEnd = deployScript.indexOf('\nfi\n}\n\natomic_switch()', fullStart)
   const migrationStart = deployScript.indexOf('pnpm_run prisma migrate deploy')
-  const integrityStart = deployScript.indexOf('pnpm_run notification:integrity')
+  const integrityStart = deployScript.indexOf('pnpm_run notification:integrity', migrationStart)
   const switchStep = deployScript.indexOf('log_step "7/8" "Atomically switch current and reload PM2"')
   const switchCall = deployScript.indexOf('atomic_switch "${release_dir}"', switchStep)
   const reloadCall = deployScript.indexOf('if ! reload_release_processes "${DEPLOY_SHA}"', switchStep)

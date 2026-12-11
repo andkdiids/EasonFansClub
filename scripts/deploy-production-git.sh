@@ -918,20 +918,23 @@ else
     [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = SOLE_REVIEWED_B_PENDING ] \
       || die "Dark Shun pack ledger changed after drain; refusing database migration."
   fi
-  database_migration_started=true
   if [ "${shun_pack_dark}" = true ]; then
+    database_migration_started=true
     node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
       "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
-  else
-    pnpm_run prisma migrate deploy
-  fi
-  if [ "${shun_pack_dark}" = true ]; then
     [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = ALL_REVIEWED_B_APPLIED ] \
       || die "Dark B1 exact completed migrations could not be verified; no release switch attempted."
+    pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
+    assert_instagram_maintenance_drain_live
+    pnpm_run notification:integrity
+  else
+    assert_instagram_maintenance_drain_live
+    database_migration_started=true
+    pnpm_run prisma migrate deploy
+    pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
+    assert_instagram_maintenance_drain_live
+    pnpm_run notification:integrity
   fi
-  pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
-  assert_instagram_maintenance_drain_live
-  pnpm_run notification:integrity
   if ! migration_status_output="$(pnpm_with_timeout 2m prisma migrate status 2>&1)"; then
     printf '%s\n' "${migration_status_output}" \
       | sed -E 's#(mysql|postgresql|postgres)://[^[:space:]]+#\1://[REDACTED]#g' >&2
