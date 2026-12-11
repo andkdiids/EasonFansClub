@@ -4,7 +4,27 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { APP_ROOT, SHA, databaseIdentityMatches, readReleaseEnvironment } from './production-migration-ledger-diagnostic-v2.mjs'
+const APP_ROOT = '/home/apps/easonfansclub'
+const SHA = /^[a-f0-9]{40}$/
+function databaseIdentityMatches(configured, observed, schemaPresent, mode) {
+  return schemaPresent && typeof configured === 'string' && configured.length > 0 && typeof observed === 'string' &&
+    (mode === 0 ? configured === observed : /^[\x00-\x7f]+$/.test(configured) &&
+      /^[\x00-\x7f]+$/.test(observed) && configured.toLowerCase() === observed.toLowerCase())
+}
+function readReleaseEnvironment(release) {
+  const shared = path.join(APP_ROOT, 'shared', '.env')
+  const target = fs.realpathSync(shared)
+  must(fs.realpathSync(path.join(release, '.env')) === target, 'DB_CONTEXT_UNVERIFIED')
+  const requireFromRelease = createRequire(path.join(release, 'package.json'))
+  const dotenv = requireFromRelease('dotenv')
+  const databaseUrl = dotenv.parse(bytes(target, 1024 * 1024)).DATABASE_URL
+  must(typeof databaseUrl === 'string' && databaseUrl.length > 0, 'DB_CONTEXT_UNVERIFIED')
+  const url = new URL(databaseUrl)
+  must(url.protocol === 'mysql:' && url.hostname && url.pathname.length > 1, 'DB_CONTEXT_UNVERIFIED')
+  const databaseName = decodeURIComponent(url.pathname.slice(1))
+  must(databaseName.length > 0 && !/[\0/\\]/.test(databaseName), 'DB_CONTEXT_UNVERIFIED')
+  return { databaseUrl, target: { databaseName } }
+}
 
 const NAME = /^\d{14}_[a-z0-9_]+$/
 export const PHASE = '20261210184000_add_shun_escrow_headroom_column'

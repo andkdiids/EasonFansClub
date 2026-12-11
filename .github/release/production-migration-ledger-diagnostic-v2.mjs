@@ -805,7 +805,7 @@ export function metadataVisibilityStatus({ schemaPresent, ledgerVisible, grantSc
   return 'UNKNOWN'
 }
 
-export function readReleaseEnvironment(release) {
+function readReleaseEnvironment(release) {
   const releaseEnv = path.join(release, '.env')
   const sharedEnv = path.join(APP_ROOT, 'shared', '.env')
   const releaseEnvReal = fs.realpathSync(releaseEnv)

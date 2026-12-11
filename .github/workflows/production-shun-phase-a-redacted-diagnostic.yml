@@ -86,9 +86,9 @@ jobs:
           mkdir -m 700 "$base"
           mkdir -m 700 "$package_dir"
           source="$GITHUB_WORKSPACE/workflow-source"
-          cp -- "$source/.github/release/"{production-migration-ledger-diagnostic-v2,production-phase-a-redacted-diagnostic}.mjs "$package_dir/"
+          cp -- "$source/.github/release/production-phase-a-redacted-diagnostic.mjs" "$package_dir/"
           node "$package_dir/production-phase-a-redacted-diagnostic.mjs" prepare "$source" "$package_dir" "$CANDIDATE_SHA" "$EXPECTED_PRODUCTION_SHA"
-          tar -czf "$archive" -C "$package_dir" production-phase-a-redacted-diagnostic.mjs production-migration-ledger-diagnostic-v2.mjs phase-manifest.json candidate
+          tar -czf "$archive" -C "$package_dir" production-phase-a-redacted-diagnostic.mjs phase-manifest.json candidate
 
       - name: Prepare and verify pinned production SSH identity
         id: ssh
@@ -202,7 +202,7 @@ jobs:
           grep -Fxq 'production-phase-a-redacted-diagnostic.mjs' "$listing" || { printf 'DIAGNOSTIC_STATUS=UNAVAILABLE\nREASON=PACKAGE_PATHS_INVALID\n'; exit 1; }
           grep -Eq '^candidate/[0-9]{14}_[a-z0-9_]+/migration\.sql$' "$listing" || { printf 'DIAGNOSTIC_STATUS=UNAVAILABLE\nREASON=PACKAGE_PATHS_INVALID\n'; exit 1; }
           while IFS= read -r entry; do
-            if [[ "$entry" != production-phase-a-redacted-diagnostic.mjs && "$entry" != production-migration-ledger-diagnostic-v2.mjs &&
+            if [[ "$entry" != production-phase-a-redacted-diagnostic.mjs &&
                   "$entry" != phase-manifest.json && "$entry" != candidate/ &&
                   ! "$entry" =~ ^candidate/[0-9]{14}_[a-z0-9_]+/(migration\.sql)?$ ]]; then
               printf 'DIAGNOSTIC_STATUS=UNAVAILABLE\nREASON=PACKAGE_PATHS_INVALID\n'

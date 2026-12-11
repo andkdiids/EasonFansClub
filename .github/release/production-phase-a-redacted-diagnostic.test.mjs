@@ -143,3 +143,9 @@ test('actual workflow blocks and remote Bash heredocs parse; output only control
   assert.match(envelope, /\|\s*tr -d '\\r'/)
   assert.equal(envelope.split('\n').at(-1), 'printf \'%s\\n\' "$report"')
 })
+
+test('diagnostic transport keeps legacy RC artifact untouched and unshipped', () => {
+  const yml = readFileSync(new URL('../workflows/production-shun-phase-a-redacted-diagnostic.yml', import.meta.url), 'utf8')
+  assert.equal([...yml.matchAll(/production-migration-ledger-diagnostic-v2\.mjs/g)].length, 1)
+  assert.match(yml, /production-migration-ledger-diagnostic-v2\.mjs" validate-host/)
+})
