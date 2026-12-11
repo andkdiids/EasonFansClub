@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/shun-random-item-pack-v1
     paths:
       - 'prisma/schema.prisma'
       - 'prisma/migrations/**'
@@ -40,6 +41,9 @@ on:
       - 'tests/shun-master-match-mysql.test.ts'
       - 'tests/shun-items-mysql.test.ts'
       - 'tests/shun-pack-*.test.ts'
+      - 'tests/shun-migration-readiness.test.ts'
+      - 'scripts/check-shun-migration-readiness.ts'
+      - 'scripts/prepare-shun-pack-activation.ts'
       - 'lib/shun-pack-*.ts'
       - 'lib/shun-master.ts'
       - 'lib/shun-master-rules.ts'
