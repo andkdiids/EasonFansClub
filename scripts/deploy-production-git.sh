@@ -10,11 +10,11 @@ umask 027
 export GIT_TERMINAL_PROMPT=0
 
 if [ "$#" -lt 6 ] || [ "$#" -gt 7 ]; then
-  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db]" >&2
+  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only]" >&2
   exit 2
 fi
 if ! db_mode="$(deploy_parse_db_mode_arg "${@:7}")"; then
-  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db]" >&2
+  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only]" >&2
   exit 2
 fi
 
@@ -124,6 +124,7 @@ PNPM_CMD=()
 
 prune_worktrees() {
   [ "${deploy_lock_acquired}" = true ] || return 0
+  [ "${db_mode}" != shun-column-only ] || return 0
   if [ -d "${repo_dir}" ] &&
      [ "$(git -C "${repo_dir}" rev-parse --is-inside-work-tree 2>/dev/null || true)" = true ]; then
     git -C "${repo_dir}" worktree prune --expire now >/dev/null 2>&1 || true
@@ -696,8 +697,10 @@ if [ -n "$(git -C "${repo_dir}" status --porcelain --untracked-files=all)" ]; th
   die "Cached repository has local changes; refusing to fetch into a dirty checkout."
 fi
 
-prune_worktrees
-recover_abandoned_releases
+if [ "${db_mode}" != shun-column-only ]; then
+  prune_worktrees
+  recover_abandoned_releases
+fi
 
 release_id_base="$(date -u +%Y%m%d%H%M%S)-${DEPLOY_SHA:0:12}"
 release_id="${release_id_base}"
@@ -707,7 +710,7 @@ while [ -e "${releases_dir}/${release_id}" ] || [ -L "${releases_dir}/${release_
   release_id="${release_id_base}-${release_counter}"
 done
 release_dir="${releases_dir}/${release_id}"
-echo "DEPLOY_CANDIDATE_RELEASE=${release_dir}"
+if [ "${db_mode}" != shun-column-only ]; then echo "DEPLOY_CANDIDATE_RELEASE=${release_dir}"; fi
 
 echo "Node: $(node --version)"
 echo "PM2: $(pm2 --version)"
@@ -729,6 +732,13 @@ timeout --foreground --signal=TERM --kill-after=30s 2m \
 touch "${release_dir}/.deploy-in-progress"
 release_head="$(git -C "${release_dir}" rev-parse HEAD 2>/dev/null || true)"
 [ "${release_head}" = "${DEPLOY_SHA}" ] || die "Release worktree HEAD does not match DEPLOY_SHA."
+deploy_require_shun_column_mode "${db_mode}" "${release_dir}/scripts/shun-escrow-column-only.version" \
+  || die "Phase-A-only source requires its explicit protected schema-only mode."
+if [ "${db_mode}" = shun-column-only ]; then
+  deploy_require_reviewed_shun_live_sha "${release_dir}/scripts/shun-escrow-column-live-base.sha" "${previous_sha}" \
+    || die "Live SHA does not match the old artifact verified by this candidate."
+fi
+if [ "${db_mode}" != shun-column-only ]; then
 # Persist candidate identity before current/PM2 health probes need the marker.
 # .deploy-in-progress still marks this release as unfinished until verification.
 candidate_sha_tmp="${release_dir}/.deployed-sha.tmp"
@@ -742,6 +752,7 @@ rollback_record_tmp="${release_dir}/.rollback-target.tmp"
 printf '%s\n%s\n' "${previous_target}" "${previous_sha}" > "${rollback_record_tmp}"
 mv -Tf -- "${rollback_record_tmp}" "${release_dir}/.rollback-target"
 rollback_target="${previous_target}"
+fi
 if [ -e "${release_dir}/.env" ] || [ -L "${release_dir}/.env" ]; then
   die "Release source unexpectedly contains .env; refusing to overwrite it."
 fi
@@ -821,6 +832,11 @@ pnpm_with_timeout 12m install --frozen-lockfile --prefer-offline --store-dir "${
 test -d node_modules
 echo "Dependency install completed in $(( $(date +%s) - install_started ))s."
 pnpm_with_timeout 3m prisma generate
+
+if [ "${db_mode}" = shun-column-only ]; then
+  deploy_run_shun_column_only shun_column_snapshot shun_column_protected_head shun_column_inspect shun_column_migrate
+  return
+fi
 
 log_step "5/8" "Build the release before touching current"
 build_started="$(date +%s)"
@@ -1229,7 +1245,56 @@ rollback_release() {
   return 1
 }
 
+shun_column_protected_head() {
+  local observed
+  observed="$(timeout --foreground 25s git -C "${repo_dir}" ls-remote --exit-code origin refs/heads/main 2>/dev/null)" || return 1
+  [ "$observed" = "$(printf '%s\trefs/heads/main' "${DEPLOY_SHA}")" ]
+}
+
+shun_column_snapshot() {
+  local app_name stats rest started
+  check_health "${previous_target}" "${previous_sha}" >/dev/null || return 1
+  pm2 jlist 2>/dev/null | node -e '
+    const apps = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    for (const name of process.argv.slice(1)) {
+      if (apps.filter(app => app.name === name).length !== 1) process.exit(1);
+    }
+  ' "${PM2_APP_NAME}" instagram-sync-worker || return 1
+  while IFS= read -r app_name; do
+    read_pm2_snapshot "$app_name" >/dev/null && pm2_is_current_release "$app_name" "${previous_sha}" || return 1
+    stats="$(cat "/proc/${pm2_pid}/stat" 2>/dev/null)" || return 1
+    rest="${stats##*) }"
+    started="$(awk '{ print $20 }' <<< "$rest")"
+    [[ "$started" =~ ^[0-9]+$ ]] || return 1
+    printf '%s:%s:%s\n' "$app_name" "$pm2_pid" "$started"
+  done < <(deploy_release_pm2_names "${PM2_APP_NAME}")
+}
+
+shun_column_inspect() {
+  local state
+  if ! state="$(pnpm_with_timeout 30s exec tsx scripts/check-shun-escrow-column-phase.ts 2>&1)"; then
+    state="$(printf '%s\n' "$state" | grep -E '^SHUN_ESCROW_COLUMN_PHASE_FAILED=[A-Z_]+$' || true)"
+    printf '%s\n' "${state:-SHUN_ESCROW_COLUMN_PHASE_FAILED=METADATA_UNVERIFIED}" >&2
+    return 1
+  fi
+  printf '%s\n' "$state" | grep -xE 'SHUN_ESCROW_COLUMN_PHASE=(SOLE_PENDING|ALREADY_APPLIED)'
+}
+
+shun_column_migrate() {
+  # The reviewed SQL sets the shorter same-session MySQL MDL deadline.
+  node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
+    "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
+}
+
 run_database_deployment_phase
+
+if [ "${db_mode}" = shun-column-only ]; then
+  cd "${APP_DIR}"
+  remove_release "${release_dir}" || die "Unable to clean schema-only temporary worktree."
+  release_dir=""
+  deployment_succeeded=true
+  exit 0
+fi
 
 log_step "7/8" "Atomically switch current and reload PM2"
 if [ "${db_mode}" = full ]; then assert_instagram_maintenance_drain_live; fi

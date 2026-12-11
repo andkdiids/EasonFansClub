@@ -5184,6 +5184,7 @@ model User {
   canPlayFullMusic                                       Boolean                            @default(false)
   level                                                  Int                                @default(1)
   points                                                 Int                                @default(0)
+  shunEscrowHeadroom Int @default(0)
   consecutiveDays                                        Int                                @default(0)
   lastCheckInDate                                        DateTime?
   isDeleted                                              Boolean                            @default(false)

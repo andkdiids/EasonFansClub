@@ -651,6 +651,16 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     '  ADD COLUMN `description` VARCHAR(240) NULL,',
     "  ADD COLUMN `visibility` ENUM('PUBLIC', 'PRIVATE') NOT NULL DEFAULT 'PUBLIC';",
   ].join('\n'))
+  // Phase A accepts only the exact default-zero column paired with the
+  // bounded INSTANT-only SQL. All historical schema remains under equality.
+  const shunHeadroom = 'shunEscrowHeadroom Int @default(0)'
+  const shunUserFields = comparableBlocks.get('User')!
+  assert.deepEqual(shunUserFields.filter(field => /^shunEscrowHeadroom\b/.test(field)), [shunHeadroom])
+  comparableBlocks.set('User', shunUserFields.filter(field => field !== shunHeadroom))
+  assert.equal(read('prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql').trim(), [
+    'SET SESSION lock_wait_timeout = 5;',
+    'ALTER TABLE `User` ADD COLUMN `shunEscrowHeadroom` INT NOT NULL DEFAULT 0, ALGORITHM=INSTANT;',
+  ].join('\n'))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

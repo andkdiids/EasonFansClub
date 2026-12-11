@@ -1,0 +1,73 @@
+name: Shun escrow column phase isolated QA
+on:
+  push:
+    branches: [fix/shun-phase-a-instant-column]
+    paths:
+      - .github/workflows/shun-escrow-column-phase-qa.yml
+      - 'scripts/*shun-escrow-column-phase*'
+      - tests/shun-escrow-column-phase.test.ts
+      - tests/shun-escrow-column-old-http.fixture.ts
+      - scripts/test-shun-escrow-column-old-http.sh
+      - scripts/test-shun-escrow-column-only-deploy.sh
+      - scripts/deploy-production-git.sh
+      - scripts/deploy-safety.sh
+      - scripts/shun-escrow-column-only.version
+      - scripts/shun-escrow-column-live-base.sha
+      - scripts/run-shun-column-prisma-group.mjs
+      - tests/shun-column-prisma-group.test.mjs
+      - .github/workflows/deploy.yml
+      - prisma/schema.prisma
+      - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/shun-escrow-column-phase-qa.yml
+      - 'scripts/*shun-escrow-column-phase*'
+      - tests/shun-escrow-column-phase.test.ts
+      - tests/shun-escrow-column-old-http.fixture.ts
+      - scripts/test-shun-escrow-column-old-http.sh
+      - scripts/test-shun-escrow-column-only-deploy.sh
+      - scripts/deploy-production-git.sh
+      - scripts/deploy-safety.sh
+      - scripts/shun-escrow-column-only.version
+      - scripts/shun-escrow-column-live-base.sha
+      - scripts/run-shun-column-prisma-group.mjs
+      - tests/shun-column-prisma-group.test.mjs
+      - .github/workflows/deploy.yml
+      - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        casing: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec tsx --test tests/shun-escrow-column-phase.test.ts
+      - run: bash scripts/test-shun-escrow-column-only-deploy.sh
+      - run: node --test tests/shun-column-prisma-group.test.mjs
+      - run: bash scripts/test-shun-escrow-column-phase-mysql.sh ${{ matrix.casing }}
+
+  old-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: bash scripts/test-shun-escrow-column-old-http.sh
