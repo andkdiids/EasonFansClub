@@ -564,7 +564,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
               </li>)}
             </ol>
           </section>}
-          {tab === 'history' && open && box.items.some(item => item.code === 'GUESS_AFFECTION') && <ShunPackHistory />}
+          {tab === 'history' && open && box.items.some(item => item.code === 'GUESS_AFFECTION') && <ShunPackHistory onOpenChallenge={onChallengeStarted} />}
           {tab === 'history' && <section aria-label="道具历史记录">
             <div className={styles.itemFilters}>
               {filters.map((entry) => <button key={entry.key} type="button"

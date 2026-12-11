@@ -832,7 +832,7 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
         await ledger(tx, receipt.id, victim.id, victimBalance, reflected, 'defense')
         if (usesExtra) await moveShunExtraAttempts(tx, actorId, day, 0, 1)
         await notify(tx, receipt.id, victim.id, '对不起，谢谢',
-          '道具已自动生效：免除本次损失，并反顺 ' + reflected + ' 挂号费。', 'defense-target', '/shun-master?items=1')
+          '道具已自动生效：免除本次损失，并反顺 ' + reflected + ' 挂号费。', 'defense-target', '/shun-master?defense=' + receipt.id)
         return presentShunDefense(receipt)
       }
     }

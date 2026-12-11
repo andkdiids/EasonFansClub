@@ -9,7 +9,12 @@ type CatalogItem = { code: ShunPackCode; name: string; exclusive: boolean }
 type State = { settings: ShunPackConfig; revision: string; active: boolean; catalog: CatalogItem[] }
 type Receipt = { id: string; price: number; total: number; createdAt: string; awards: { code: string; name: string; quantity: number }[] }
 type Dated = { id: string; createdAt: string }
-type Audit = { uid: number; quota: { weekKey: string; purchased: number; remaining: number; weeklyLimit: number }; receipts: Receipt[]; inventory: { code: string; available: number; pending: number }[];
+type EscrowEvent = { id: string; challengeId: string; kind: 'HOLD' | 'RELEASE' | 'SETTLE';
+  stake: number; netDelta: number; createdAt: string; availableBefore: number; availableAfter: number;
+  heldBefore: number; heldAfter: number }
+const escrowLabels = { HOLD: '冻结', RELEASE: '退还冻结', SETTLE: '结算与释放' } as const
+
+type Audit = { uid: number; escrow: EscrowEvent[]; quota: { weekKey: string; purchased: number; remaining: number; weeklyLimit: number }; receipts: Receipt[]; inventory: { code: string; available: number; pending: number }[];
   challenges: (Dated & { kind: ShunPackCode; status: string; delta: number | null })[];
   defenses: (Dated & { delta: number })[]; ledger: (Dated & { points: number; reason: string | null })[] }
 
@@ -126,6 +131,9 @@ export function ShunPackAdmin({ canInspect }: { canInspect: boolean }) {
         <li key={row.id}>{date(row.createdAt)} · {items.get(row.kind)} · {row.status === 'WAITING' ? '等待选择' : row.status === 'TIMED_OUT' ? '超时结算' : row.status === 'CANCELLED' ? '已取消' : '已结算'}{row.delta === null ? '' : ' · ' + row.delta}</li>)}</ul></details>
       <details><summary>自动防御（{audit.defenses.length}）</summary><ul>{audit.defenses.map(row =>
         <li key={row.id}>{date(row.createdAt)} · {row.delta > 0 ? '+' : ''}{row.delta}挂号费</li>)}</ul></details>
+      <details><summary>冻结流水（{audit.escrow.length} 条）</summary><ul>{audit.escrow.map(row =>
+        <li key={row.id}>{date(row.createdAt)} · {escrowLabels[row.kind]} {row.stake} · 可用 {row.availableBefore} → {row.availableAfter}
+          {' · 冻结 '}{row.heldBefore} → {row.heldAfter}{' · 净变动 '}{row.netDelta} · 挑战 {row.challengeId}</li>)}</ul></details>
       <details><summary>挂号费流水（{audit.ledger.length}）</summary><ul>{audit.ledger.map(row =>
         <li key={row.id}>{date(row.createdAt)} · {row.reason ?? '道具包'} · {row.points > 0 ? '+' : ''}{row.points}挂号费</li>)}</ul></details>
     </div>}

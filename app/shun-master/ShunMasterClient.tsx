@@ -31,6 +31,7 @@ import {
 } from '@/lib/shun-result'
 import { ShunLocalBoundary } from '@/components/shun-master/ShunLocalBoundary'
 import { ShunChallengeLetter } from './ShunChallengeLetter'
+import { ShunDefenseLetter } from './ShunDefenseLetter'
 import { ShunItemBox, type GiftDelivery, type ShunBoxData } from './ShunItemBox'
 import styles from './shun.module.css'
 
@@ -88,8 +89,8 @@ function PersonLabel({ person, link = false }: { person: Person | null; link?: b
     : <span className={styles.person}>{content}</span>
 }
 
-export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, autoLetterId, autoCaptureLetterId, initialItemsOpen = false, sessionUserId, initialChallengeId }: {
-  initialChallengeId?: string; focusedRecord?: string; sessionUserId?: string; initialItemsOpen?: boolean; initialSide: Side; initialGuest: boolean; autoLetterId?: string
+export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, autoLetterId, autoCaptureLetterId, initialItemsOpen = false, sessionUserId, initialChallengeId, initialDefenseLetterId }: {
+  initialChallengeId?: string; initialDefenseLetterId?: string; focusedRecord?: string; sessionUserId?: string; initialItemsOpen?: boolean; initialSide: Side; initialGuest: boolean; autoLetterId?: string
   /** V5:一-shot flag from a capture notice that carries a counter note. */
   autoCaptureLetterId?: string
 }) {
@@ -283,6 +284,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     }
   }, [])
   const [challengeId, setChallengeId] = useState(initialChallengeId)
+  const [defenseLetterId, setDefenseLetterId] = useState(initialDefenseLetterId)
   useEffect(() => { if (!initialGuest) { void loadStatus(); void loadItems() } }, [initialGuest, loadStatus, loadItems])
   const signedIn = !!status
   useEffect(() => { if (signedIn) void loadRecords(false) }, [signedIn, loadRecords, recordKey, recordFocus, side])
@@ -1186,6 +1188,12 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             : null}
       </div>
     </header>
+    {defenseLetterId && <ShunDefenseLetter key={defenseLetterId} id={defenseLetterId} onClose={() => {
+      setDefenseLetterId(undefined)
+      const url = new URL(window.location.href)
+      url.searchParams.delete('defense')
+      window.history.replaceState(window.history.state, '', url)
+    }} />}
     {challengeId && <ShunChallengeLetter key={challengeId} id={challengeId}
       onResult={() => { void loadStatus(); void loadItems() }}
       onClose={() => {

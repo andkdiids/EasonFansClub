@@ -4,10 +4,11 @@ import { useRef, useState } from 'react'
 import type { PackReceipt } from './ShunPackCard'
 import styles from './shun.module.css'
 import { ShunDefenseLetters } from './ShunDefenseLetters'
+import { ShunPackChallengeHistory } from './ShunPackChallengeHistory'
 
 type Receipt = Pick<PackReceipt, 'id' | 'total' | 'awards'> & { price: number; createdAt: string }
 
-export function ShunPackHistory() {
+export function ShunPackHistory({ onOpenChallenge }: { onOpenChallenge?: (id: string) => void }) {
   const [receipts, setReceipts] = useState<Receipt[] | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -56,6 +57,7 @@ export function ShunPackHistory() {
     </ol>}
     {cursor && <button type="button" className={styles.itemMore} disabled={busy}
       onClick={() => void load(cursor)}>加载更多购买记录</button>}
+    <ShunPackChallengeHistory onOpen={onOpenChallenge} />
     <ShunDefenseLetters />
   </section>
 }

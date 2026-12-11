@@ -199,7 +199,7 @@ export async function inspectShunPackAccount(uid: number, now = new Date()) {
   if (!user) return null
   const userId = user.id
   const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
-  const [receipts, inventory, challenges, defenses, ledger, configRow] = await Promise.all([
+  const [receipts, inventory, challenges, defenses, ledger, configRow, escrow] = await Promise.all([
     prisma.shunItemPackPurchase.findMany({
       where: { userId }, take: 25, orderBy, select: { id: true, price: true, awards: true, total: true, createdAt: true },
     }),
@@ -217,9 +217,15 @@ export async function inspectShunPackAccount(uid: number, now = new Date()) {
       { action: 'SHUN_STEAL', reason: '顺大师 · 对不起，谢谢' },
     ] }, take: 25, orderBy, select: { id: true, points: true, reason: true, createdAt: true } }),
     prisma.siteSetting.findUnique({ where: { key: PACK_SETTING_KEY }, select: { value: true } }),
+    prisma.shunEscrowMovement.findMany({
+      where: { userId }, take: 25, orderBy, select: {
+        id: true, challengeId: true, kind: true, stake: true, netDelta: true, createdAt: true,
+        availableBefore: true, availableAfter: true, heldBefore: true, heldAfter: true,
+      },
+    }),
   ])
   const quota = await readPackQuota(prisma, userId, canonicalConfig(parseConfig(configRow?.value)).weeklyLimit, now)
-  return { uid: user.uid, receipts, inventory, ledger, quota,
+  return { uid: user.uid, receipts, inventory, ledger, quota, escrow,
     challenges: challenges.map(({ actorId, actorDelta, targetDelta, ...row }) => ({ ...row,
       role: actorId === userId ? 'actor' : 'target', delta: actorId === userId ? actorDelta : targetDelta,
     })),

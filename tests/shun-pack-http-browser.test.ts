@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { chromium } from 'playwright'
+import { chromium, type Page } from 'playwright'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { authCookieName, createSessionToken } from '../lib/auth'
 import { prisma } from '../lib/prisma'
 import { defaultShunItemDefinitions, defaultShunItemRules } from '../lib/shun-item-config'
@@ -21,6 +23,11 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
   assert.equal(database.pathname, '/ecfc_shun_pack_qa')
   assert.equal(process.env.GITHUB_ACTIONS, 'true')
   assert.notEqual(process.env.NODE_ENV, 'production')
+  const evidenceDir = process.env.SHUN_PACK_HTTP_EVIDENCE_DIR
+  if (evidenceDir) await mkdir(evidenceDir, { recursive: true })
+  async function capture(page: Page, name: string) {
+    if (evidenceDir) await page.screenshot({ path: join(evidenceDir, name + '.png'), animations: 'disabled' })
+  }
   const name = 'shun-pack-browser-' + randomUUID()
   const buyer = await prisma.user.create({ data: {
     username: name, usernameNormalized: name, nickname: name, passwordHash: 'synthetic', points: 450,
@@ -57,6 +64,7 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
     for (const action of ['再想想', '关闭']) {
       await picker.click()
       await dialog.getByText('共11个随机道具，是否确定购买？', { exact: true }).waitFor()
+      if (action === '再想想') await capture(page, 'mobile-confirmation')
       await dialog.getByRole('button', { name: action, exact: true }).click()
       await dialog.waitFor({ state: 'hidden' })
       assert.equal(posted.length, 0)
@@ -64,7 +72,10 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
       assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: buyer.id } })).points, 450)
     }
     for (let count = 1; count <= 3; count += 1) {
+      if (count === 2) await page.setViewportSize({ width: 1280, height: 870 })
+      if (count === 3) await page.setViewportSize({ width: 390, height: 780 })
       await picker.click()
+      if (count === 2) await capture(page, 'desktop-confirmation')
       const [response] = await Promise.all([
         page.waitForResponse(res => res.request().method() === 'POST' && res.url() === origin + endpoint),
         dialog.getByRole('button', { name: '确定', exact: true }).click(),
@@ -80,6 +91,8 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
       }
       const result = page.getByRole('dialog', { name: '本次获得', exact: true })
       await result.waitFor()
+      if (count === 1) await capture(page, 'mobile-eleven-item-result')
+      if (count === 2) await capture(page, 'desktop-eleven-item-result')
       assert.equal(await result.getByRole('listitem').count(), purchase.awards.length)
       for (const item of purchase.awards) {
         const row = result.getByRole('listitem').filter({ has: page.getByText(item.name, { exact: true }) })
@@ -95,6 +108,10 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
     assert.equal(posted.length, 3)
     const soldOut = page.getByRole('button', { name: '本周已售罄', exact: true })
     assert.equal(await soldOut.isDisabled(), true)
+    await capture(page, 'mobile-sold-out')
+    await page.setViewportSize({ width: 1280, height: 870 })
+    await capture(page, 'desktop-sold-out')
+    await page.setViewportSize({ width: 390, height: 780 })
     await soldOut.dispatchEvent('click')
     assert.equal(await dialog.isVisible(), false)
     assert.equal(posted.length, 3)
@@ -112,6 +129,37 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
     await box.getByRole('button', { name: '查看道具包购买记录', exact: true }).click()
     await box.getByText('购买道具包 · 74挂号费 · 11个道具', { exact: true }).first().waitFor()
     assert.equal(await box.getByText('购买道具包 · 74挂号费 · 11个道具', { exact: true }).count(), 3)
+    await capture(page, 'mobile-purchase-history')
+    await page.setViewportSize({ width: 1280, height: 870 })
+    await capture(page, 'desktop-purchase-history')
+    // Synthetic receipts exercise actual authenticated history/deep-link rendering.
+    const otherName = 'shun-pack-browser-target-' + randomUUID()
+    const target = await prisma.user.create({ data: {
+      username: otherName, usernameNormalized: otherName, nickname: '测试玩家', passwordHash: 'synthetic', points: 40,
+      Profile: { create: { displayName: '测试玩家' } },
+    } })
+    const defense = await prisma.shunDefenseReceipt.create({ data: {
+      actorId: buyer.id, targetId: target.id, requestId: randomUUID(), day: '2026-12-11', reflected: 3, attackCodes: [],
+    } })
+    const challenge = await prisma.shunExclusiveChallenge.create({ data: {
+      actorId: buyer.id, targetId: target.id, requestKey: randomUUID(), kind: 'TRUST', status: 'WAITING',
+      day: '2026-12-11', initialChoice: 'SPLIT', actorChoice: 'SPLIT', actorHold: 7, targetHold: 7,
+      expiresAt: new Date('2026-12-12T16:00:00Z'), retryAvailableAt: new Date('2026-12-12T16:00:00Z'),
+    } })
+    await box.getByRole('button', { name: '查看专属挑战历史', exact: true }).click()
+    const challengeHistory = box.getByRole('region', { name: '专属挑战历史' })
+    await challengeHistory.getByText('信任 · 等待选择', { exact: true }).waitFor()
+    assert.equal(await challengeHistory.getByText('平分', { exact: true }).count(), 0)
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 870 }, colorScheme: 'dark' })
+    await desktop.addCookies([{ name: authCookieName, value: await createSessionToken(target), url: origin }])
+    const defender = await desktop.newPage()
+    await defender.goto(origin + '/shun-master?defense=' + defense.id, { waitUntil: 'domcontentloaded' })
+    const targetDialog = defender.getByRole('dialog', { name: '结果来信 · 对不起，谢谢' })
+    await targetDialog.getByText('并反顺了对方 3 挂号费', { exact: false }).waitFor()
+    await capture(defender, 'desktop-target-defense-letter')
+    const privatePayload = await desktop.request.get(origin + '/api/shun-master/challenges?id=' + challenge.id)
+    assert.equal(privatePayload.status(), 200)
+    assert.equal('peerChoice' in (await privatePayload.json()).challenge, false)
   } finally {
     await browser.close()
     await prisma.$disconnect()

@@ -56,6 +56,7 @@ jobs:
           SHUN_ITEMS_ENABLED: 'true'
           SHUN_ITEM_PACK_ENABLED: 'true'
           SHUN_PACK_HTTP_BROWSER_QA: '1'
+          SHUN_PACK_HTTP_EVIDENCE_DIR: ${{ runner.temp }}/shun-pack-browser-evidence
           NEXT_TELEMETRY_DISABLED: '1'
         shell: bash
         run: |
@@ -72,3 +73,10 @@ jobs:
             tail -70 "$RUNNER_TEMP/shun-pack-next.log"
             exit 1
           fi
+      - name: Store synthetic browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shun-pack-synthetic-browser
+          path: ${{ runner.temp }}/shun-pack-browser-evidence/*.png
+          if-no-files-found: ignore

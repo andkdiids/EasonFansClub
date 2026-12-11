@@ -1,5 +1,6 @@
+import { listMyShunChallenges } from '../lib/shun-challenge-history'
 import { execFileSync } from 'node:child_process'
-import { listShunDefenseLetters } from '../lib/shun-defense-letters'
+import { listShunDefenseLetters, readShunDefenseLetter } from '../lib/shun-defense-letters'
 import { adjustRegistrationFeeBalance, awardRegistrationFee, consumeRegistrationFee } from '../lib/registration-fee'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -178,6 +179,14 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const start = await Promise.all([1, 2, 3].map(() => tx(db => openShunExclusiveChallenge(db, action, started, admission))))
     assert.equal(new Set(start.map(row => row.id)).size, 1)
     assert.equal('peerChoice' in start[0], false)
+    const waitingHistory = await listMyShunChallenges(challenger)
+    assert.ok(waitingHistory)
+    assert.deepEqual(Object.keys(waitingHistory.challenges[0]).sort(), [
+      'attemptRefunded', 'createdAt', 'id', 'kind', 'ownDelta', 'seat', 'settledAt', 'status',
+    ])
+    assert.equal(waitingHistory.challenges[0].ownDelta, null)
+    assert.equal(await listMyShunChallenges(outsider, start[0].id), null)
+    assert.deepEqual((await listMyShunChallenges(outsider))?.challenges, [])
     const challengeId = start[0].id
     await assert.rejects(tx(db => getShunExclusiveChallenge(db, outsider, challengeId)), { code: 'NOT_FOUND' })
     const spendable = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).points
@@ -280,7 +289,14 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await spendable(challenger), 0)
     assert.equal(await spendable(challengeTarget), 7)
     assert.equal(await prisma.shunMasterRound.count(), 0)
-    assert.equal(await prisma.notification.count({ where: { recipientId: challengeTarget, link: '/shun-master?items=1' } }), 1)
+    assert.equal(await prisma.notification.count({ where: { recipientId: challengeTarget, link: '/shun-master?defense=' + defended[0].id } }), 1)
+    const targetLetter = await readShunDefenseLetter(challengeTarget, defended[0].id)
+    assert.ok(targetLetter)
+    assert.equal(targetLetter.seat, 'target')
+    assert.equal(targetLetter.reflected, 1)
+    assert.equal((await readShunDefenseLetter(challenger, defended[0].id))?.seat, 'actor')
+    assert.deepEqual(Object.keys(targetLetter).sort(), ['createdAt', 'id', 'reflected', 'seat'])
+    assert.equal(await readShunDefenseLetter(outsider, defended[0].id), null)
     const letterPage = await listShunDefenseLetters(challenger)
     assert.ok(letterPage)
     assert.deepEqual(letterPage.letters.map(({ id, reflected }) => [id, reflected]), [[defended[0].id, 1]])
@@ -302,6 +318,12 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.ok(audit?.receipts.some(row => row.price === 75))
     assert.ok(audit?.challenges.some(row => row.status === 'TIMED_OUT' && row.delta === 14))
     assert.ok(audit?.defenses.some(row => row.delta === -1))
+    assert.ok(audit?.escrow.some(row => row.kind === 'HOLD' && row.challengeId === challengeId && row.stake === 7))
+    assert.ok(audit?.escrow.some(row => row.kind === 'SETTLE' && row.challengeId === challengeId && row.netDelta === 7))
+    const participantHistory = await listMyShunChallenges(challengeTarget)
+    assert.deepEqual(participantHistory?.challenges.map(row => [row.status, row.seat, row.ownDelta]), [
+      ['TIMED_OUT', 'target', -7], ['SETTLED', 'target', -7],
+    ])
     assert.ok(!audit?.challenges.some(row => 'actorChoice' in row || 'targetChoice' in row))
     assert.deepEqual(await tx(db => clearSettledShunAccountData(db, challengeTarget)), { challenges: 2, defenses: 1 })
     assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId } }), 4, 'account purge must not remove peer escrow audit evidence')
@@ -348,6 +370,21 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.deepEqual(phases.map(row => [row.kind, row.availableBefore, row.availableAfter, row.heldBefore, row.heldAfter, row.netDelta])
       .sort((a, b) => Number(a[1]) - Number(b[1])), [['SETTLE', 77, 84, 11, 4, 0], ['RELEASE', 84, 88, 4, 0, 0]])
     assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId: { in: [trustHold.id, guessHold.id] } } }), 8)
+    const cancellations = await listMyShunChallenges(multiActor)
+    assert.ok(cancellations?.challenges.some(row => row.id === guessHold.id && row.status === 'CANCELLED' && row.attemptRefunded))
+    const stamp = new Date('2026-12-19T00:00:00Z')
+    await prisma.shunExclusiveChallenge.createMany({ data: Array.from({ length: 13 }, () => ({
+      actorId: multiActor, targetId: multiSecond, requestKey: randomUUID(), kind: 'GUESS_AFFECTION' as const, status: 'CANCELLED' as const,
+      day: '2026-12-19', initialChoice: 'ROCK', actorHold: 4, targetHold: 7,
+      createdAt: stamp, expiresAt: stamp, retryAvailableAt: stamp, settledAt: stamp, attemptRefunded: true,
+    })) })
+    const page1 = await listMyShunChallenges(multiActor)
+    assert.equal(page1?.challenges.length, 12)
+    assert.ok(page1?.nextCursor)
+    const page2 = await listMyShunChallenges(multiActor, page1.nextCursor)
+    assert.equal(page2?.challenges.length, 3)
+    assert.equal(page2?.nextCursor, null)
+    assert.equal(new Set([...page1.challenges, ...(page2?.challenges ?? [])].map(row => row.id)).size, 15)
     assert.equal((await prisma.shunItemInventory.findUniqueOrThrow({ where: { userId_code: { userId: multiActor, code: 'GUESS_AFFECTION' } } })).available, 1)
     // A row with a missing reserve cannot be settled. It must be persisted
     // on backoff rather than fail every tick or block healthy due challenges.
