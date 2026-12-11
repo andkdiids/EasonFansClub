@@ -8,9 +8,9 @@ const expectedTriggers = ['User_guard_shun_headroom_insert', 'User_guard_shun_he
 
 export type MysqlNameMode = 0 | 1 | 2
 export function mysqlNameMode(raw: unknown): MysqlNameMode {
-  if (raw === 0 || raw === 0n) return 0
-  if (raw === 1 || raw === 1n) return 1
-  if (raw === 2 || raw === 2n) return 2
+  if (raw === 0 || raw === BigInt(0)) return 0
+  if (raw === 1 || raw === BigInt(1)) return 1
+  if (raw === 2 || raw === BigInt(2)) return 2
   throw new Error('MYSQL_NAME_MODE_UNVERIFIED')
 }
 export function tableNameMatches(seen: string, expected: string, mode: MysqlNameMode): boolean {

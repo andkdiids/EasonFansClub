@@ -29,9 +29,9 @@ test('metadata and exact table grant follow the server name mode only', () => {
   assert.equal(tableNameMatches('shunexclusivechallenge', 'ShunExclusiveChallenge', 1), true)
   assert.equal(tableNameMatches('shunexclusivechallenge', 'ShunExclusiveChallenge', 0), false)
   assert.equal(tableNameMatches('ecfc/user_copy', 'ecfc/User', 2), false)
-  assert.equal(mysqlNameMode(0n), 0)
+  assert.equal(mysqlNameMode(BigInt(0)), 0)
   assert.equal(mysqlNameMode(1), 1)
-  assert.equal(mysqlNameMode(2n), 2)
+  assert.equal(mysqlNameMode(BigInt(2)), 2)
   for (const unknown of [undefined, null, '1', 3, NaN]) assert.throws(() => mysqlNameMode(unknown), /MYSQL_NAME_MODE_UNVERIFIED/)
 })
 
