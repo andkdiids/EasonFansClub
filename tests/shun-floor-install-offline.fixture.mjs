@@ -4,7 +4,20 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { certifyShunFloorPlan } from '../scripts/shun-floor-install-offline.mjs'
+import { certifyShunFloorPlan, certifyShunSuccessorPlan, verifyShunLiveProcessPair } from '../scripts/shun-floor-install-offline.mjs'
+
+test('live pair proof checks distinct online processes and their actual cwd', () => {
+  const active = path.resolve('served-release')
+  const sha = 'a'.repeat(40)
+  const rows = ['easonfansclub', 'instagram-sync-worker'].map((name, i) => ({
+    name, pid: 1000 + i, pm2_env: { status: 'online', DEPLOY_SHA: sha },
+  }))
+  assert.deepEqual(verifyShunLiveProcessPair(active, sha, rows, () => active), { runningWeb: true, runningWorker: true })
+  assert.throws(() => verifyShunLiveProcessPair(active, sha, [rows[0]], () => active), /FLOOR_PROCESS_UNVERIFIED/)
+  assert.throws(() => verifyShunLiveProcessPair(active, sha, [...rows, rows[1]], () => active), /FLOOR_PROCESS_UNVERIFIED/)
+  assert.throws(() => verifyShunLiveProcessPair(active, sha, rows, pid => pid === 1000 ? active : path.resolve('old-release')), /FLOOR_PROCESS_UNVERIFIED/)
+  assert.throws(() => verifyShunLiveProcessPair(active, sha, [rows[0], { ...rows[1], pm2_env: { ...rows[1].pm2_env, DEPLOY_SHA: 'b'.repeat(40) } }], () => active), /FLOOR_PROCESS_UNVERIFIED/)
+})
 
 const protocol = 'ECFC_SHUN_ESCROW_HOLD_V1'
 const review = { protected: 'a'.repeat(40), b1: 'b'.repeat(40), b2: 'c'.repeat(40),
@@ -14,6 +27,25 @@ const proof = () => ({ protected: review.protected, schemaDigest: review.schemaD
   matrix:{run:review.matrixRun,digest:review.matrixDigest,b1:review.b1,b2:review.b2,
     checks:{recovery_b2_to_b1:'PASS',below_floor_denial:'PASS',pending_hold_restart:'PASS',dormant_wallet:'PASS'}} })
 
+
+test('successor plan only appends an independently reviewed exact candidate and preserves recovery entries', () => {
+  const installed = certifyShunFloorPlan(review, proof())
+  const candidate = 'a'.repeat(40)
+  const next = { protected: candidate, running: review.b2, candidate, schemaDigest: review.schemaDigest,
+    matrixRun: review.matrixRun, matrixDigest: review.matrixDigest }
+  const evidence = { protocol, protected: candidate, running: next.running, candidate,
+    schemaDigest: review.schemaDigest, matrix: { ...proof().matrix, running: next.running, candidate } }
+  const result = certifyShunSuccessorPlan(installed, next, evidence)
+  assert.deepEqual(result.toString().split('\n'), ['ECFC_SHUN_ESCROW_FLOOR_V1', review.b1, review.b2, candidate, ''])
+  assert.deepEqual(certifyShunSuccessorPlan(result, next, evidence), result)
+  assert.throws(() => certifyShunSuccessorPlan(Buffer.from(''), next, evidence), /FLOOR_RECORD_UNVERIFIED/)
+  assert.throws(() => certifyShunSuccessorPlan(Buffer.concat([installed, Buffer.from(review.b1 + '\n')]), next, evidence), /FLOOR_RECORD_UNVERIFIED/)
+  assert.throws(() => certifyShunSuccessorPlan(installed, { ...next, running: '9'.repeat(40) }, evidence), /FLOOR_REVIEW_UNVERIFIED/)
+  assert.throws(() => certifyShunSuccessorPlan(installed, { ...next, protected: review.b2 }, evidence), /FLOOR_REVIEW_UNVERIFIED/)
+  assert.throws(() => certifyShunSuccessorPlan(installed, next, { ...evidence, schemaDigest: 'f'.repeat(64) }), /FLOOR_EVIDENCE_UNVERIFIED/)
+  assert.throws(() => certifyShunSuccessorPlan(installed, next, { ...evidence,
+    matrix: { ...evidence.matrix, checks: { ...evidence.matrix.checks, pending_hold_restart: 'SKIP' } } }), /FLOOR_EVIDENCE_UNVERIFIED/)
+})
 test('floor pair requires the exact reviewed protocol, schema, old/new artifact and dark restart/rollback matrix', () => {
   const expected = ['ECFC_SHUN_ESCROW_FLOOR_V1',review.b1,review.b2,''].join('\n')
   assert.equal(String(certifyShunFloorPlan(review, proof())), expected)

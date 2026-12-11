@@ -62,6 +62,48 @@ export function certifyShunFloorPlan(review, evidence) {
   return Buffer.from([header, review.b1, review.b2, ''].join('\n'))
 }
 
+
+// Pure plan only. The trusted installer supplies protected, source-pinned evidence;
+// a requested ref or an environment flag is not proof of compatibility.
+export function certifyShunSuccessorPlan(installed, review, evidence) {
+  must(Buffer.isBuffer(installed) && installed.length <= 4096, 'FLOOR_RECORD_UNVERIFIED')
+  const rows = installed.toString('ascii').split('\n')
+  must(rows.shift() === header && rows.pop() === '' && rows.length >= 2 && rows.length <= 64 &&
+    rows.every(sha => SHA.test(sha)) && new Set(rows).size === rows.length &&
+    Buffer.from([header, ...rows, ''].join('\n')).equals(installed), 'FLOOR_RECORD_UNVERIFIED')
+  must(review && [review.protected, review.running, review.candidate].every(sha => SHA.test(sha ?? '')) &&
+    rows.includes(review.running) && review.running !== review.candidate &&
+    review.protected === review.candidate && DIGEST.test(review.schemaDigest ?? '') &&
+    DIGEST.test(review.matrixDigest ?? '') && /^\d{6,20}$/.test(review.matrixRun ?? ''), 'FLOOR_REVIEW_UNVERIFIED')
+  must(evidence?.protocol === protocol && evidence.protected === review.protected &&
+    evidence.running === review.running && evidence.candidate === review.candidate &&
+    evidence.schemaDigest === review.schemaDigest &&
+    evidence.matrix?.digest === review.matrixDigest && evidence.matrix?.run === review.matrixRun &&
+    evidence.matrix.running === review.running && evidence.matrix.candidate === review.candidate &&
+    matrixChecks.every(name => evidence.matrix.checks?.[name] === 'PASS'), 'FLOOR_EVIDENCE_UNVERIFIED')
+  if (rows.includes(review.candidate)) return installed
+  must(rows.length < 64, 'FLOOR_CAPACITY_EXCEEDED')
+  return Buffer.from([header, ...rows, review.candidate, ''].join('\n'))
+}
+
+// Pure process verifier. A trusted host caller must obtain pm2Rows locally
+// and resolve the live Linux /proc/<pid>/cwd; never use caller-provided JSON.
+export function verifyShunLiveProcessPair(activeRelease, releaseSha, pm2Rows, processCwd) {
+  must(path.isAbsolute(activeRelease) && SHA.test(releaseSha) && Array.isArray(pm2Rows) &&
+    typeof processCwd === 'function', 'FLOOR_PROCESS_UNVERIFIED')
+  const ids = []
+  for (const name of ['easonfansclub', 'instagram-sync-worker']) {
+    const matching = pm2Rows.filter(row => row?.name === name)
+    must(matching.length === 1, 'FLOOR_PROCESS_UNVERIFIED')
+    const row = matching[0], env = row.pm2_env
+    must(env?.status === 'online' && env.DEPLOY_SHA === releaseSha && Number.isSafeInteger(row.pid) && row.pid > 1 &&
+      processCwd(row.pid) === activeRelease, 'FLOOR_PROCESS_UNVERIFIED')
+    ids.push(row.pid)
+  }
+  must(ids[0] !== ids[1], 'FLOOR_PROCESS_UNVERIFIED')
+  return { runningWeb: true, runningWorker: true }
+}
+
 function lock(appDir, fd) {
   must(process.platform === 'linux' && fd === 9, 'FLOOR_LOCK_UNVERIFIED')
   const expected = fs.lstatSync(path.join(appDir, '.deploy.lock'))
