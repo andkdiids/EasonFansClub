@@ -15,7 +15,7 @@ import { prisma } from '../lib/prisma'
 import { clearSettledShunAccountData } from '../lib/admin-user-deletion'
 import { openShunExclusiveChallenge, advanceShunExclusiveChallenge, getShunExclusiveChallenge } from '../lib/shun-exclusive-challenge'
 import { defaultShunConfig } from '../lib/shun-config'
-import { shunAttempt, shunStartExclusive } from '../lib/shun-master'
+import { shunAttempt, shunStartExclusive, shunAdvanceExclusive } from '../lib/shun-master'
 import { runExclusiveDeadlineSweep } from '../lib/shun-notify-worker'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
 import { getShunPackOffer, inspectShunPackAccount, listShunPackReceipts, purchaseShunPack, readShunPackSettings, saveShunPackSettings, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
@@ -490,6 +490,58 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       }
     } finally {
       rmSync(releaseFixture, { recursive: true, force: true })
+    }
+
+    // Special item admissions keep independent pair usage, while all
+    // potential or actual receiver losses share one seven-slot ceiling.
+    const quotaActor = await createUser(100)
+    const quotaTarget = await createUser(100)
+    const fixturePastActor = await createUser(100)
+    await prisma.profile.createMany({ data: [quotaActor, quotaTarget, fixturePastActor].map(userId => ({ userId, displayName: 'Quota QA' })) })
+    await prisma.friendFollow.createMany({ data: [
+      { followerId: quotaActor, followedId: quotaTarget },
+      { followerId: quotaTarget, followedId: quotaActor },
+    ] })
+    await prisma.shunItemInventory.createMany({ data: [
+      { userId: quotaActor, code: 'TRUST', available: 2 },
+      { userId: quotaActor, code: 'GUESS_AFFECTION', available: 2 },
+    ] })
+    const quotaDay = '2026-12-14'
+    const quotaNow = new Date(quotaDay + 'T10:00:00+08:00')
+    const trustOption = { kind: 'TRUST' as const, choice: 'SPLIT', requestKey: randomUUID() }
+    const guessOption = { kind: 'GUESS_AFFECTION' as const, choice: 'ROCK', requestKey: randomUUID() }
+    delete process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED
+    const seeded = await Promise.all(Array.from({ length: 5 }, () => prisma.shunMasterRound.create({
+      data: { actorId: fixturePastActor, victimId: quotaTarget, requestId: randomUUID(), day: quotaDay, rolled: 1, amount: 1,
+        createdAt: quotaNow, goldenUntil: quotaNow, candidates: [] },
+      select: { id: true },
+    })))
+    try {
+      const triggered = await Promise.all([
+        shunStartExclusive(quotaActor, trustOption, () => quotaNow),
+        shunStartExclusive(quotaActor, guessOption, () => quotaNow),
+      ])
+      assert.ok(triggered.every(entry => entry.status === 'WAITING'))
+      await assert.rejects(shunStartExclusive(quotaActor, { ...trustOption, requestKey: randomUUID() }, () => quotaNow),
+        { code: 'FRIEND_UNAVAILABLE' })
+      const quotaOther = await createUser(100)
+      await prisma.profile.create({ data: { userId: quotaOther, displayName:'Second quota actor' } })
+      await prisma.friendFollow.createMany({ data: [
+        { followerId: quotaOther, followedId: quotaTarget }, { followerId: quotaTarget, followedId: quotaOther },
+      ] })
+      await prisma.shunItemInventory.create({ data: { userId: quotaOther, code: 'TRUST', available: 1 } })
+      const requested = { ...trustOption, requestKey: randomUUID() }
+      await assert.rejects(shunStartExclusive(quotaOther, requested, () => quotaNow), { code: 'FRIEND_UNAVAILABLE' })
+      assert.equal(await spendable(quotaOther), 100)
+      await shunAdvanceExclusive(triggered[0].id, { viewerId: quotaTarget, choice: 'SPLIT', round: 1 }, () => new Date(quotaNow.getTime()+1))
+      const accepted = await shunStartExclusive(quotaOther, requested, () => new Date(quotaNow.getTime()+2))
+      assert.equal(accepted.status, 'WAITING')
+      assert.equal((await shunStartExclusive(quotaOther, requested, () => new Date(quotaNow.getTime()+3))).id, accepted.id)
+      await shunAdvanceExclusive(accepted.id, { viewerId: quotaTarget, choice: 'SPLIT', round: 1 }, () => new Date(quotaNow.getTime()+4))
+      await shunAdvanceExclusive(triggered[1].id, { viewerId: quotaTarget, choice: 'SCISSORS', round: 1 }, () => new Date(quotaNow.getTime()+5))
+    } finally {
+      await prisma.shunMasterRound.deleteMany({where:{id:{in:seeded.map(row=>row.id)}}})
+      process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED = 'true'
     }
 
     // A row with a missing reserve cannot be settled. It must be persisted

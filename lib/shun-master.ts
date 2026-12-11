@@ -24,6 +24,7 @@ import { matchesTargetFriend } from './shun-friend-search'
 import { getMutualFriendIds } from '@/lib/relation'
 import { advanceShunExclusiveChallenge, openShunExclusiveChallenge, readShunHeld, ShunExclusiveError } from './shun-exclusive-challenge'
 import { challengeHold, isShunChallengeChoice, type ChallengeKind } from './shun-challenge-state'
+import { readShunDailyReceiveQuota, shunReceiveQuotaUsed, SHUN_DAILY_RECEIVE_LIMIT } from './shun-daily-receive-limit'
 
 // Re-exported for callers that historically imported it from the service.
 export { shunPerson } from './shun-person'
@@ -286,22 +287,22 @@ function exclusiveShunReady() {
   return canServiceExistingShunPack()
 }
 
-function targetChallengeQuota(day: string): Prisma.ShunExclusiveChallengeWhereInput {
-  return { day, kind: 'GUESS_AFFECTION', OR: [{ status: 'WAITING' }, { targetDelta: { lt: 0 } }] }
+function shunReceiveQuota(tx: Tx, day: string, ids: readonly string[], reservations = true) {
+  return readShunDailyReceiveQuota(tx, day, ids, {
+    itemEffects: shunItemsFeatureEnabled(), exclusive: exclusiveShunReady(), reservations,
+  })
 }
 
-async function chooseRandomChallengeFriend(tx: Tx, actorId: string, day: string, kind: ChallengeKind, victimCap: number) {
-  const [actor, friends, rounds, challenges, defenses] = await Promise.all([
+async function chooseRandomChallengeFriend(tx: Tx, actorId: string, day: string, kind: ChallengeKind) {
+  const [actor, friends, challenges] = await Promise.all([
     tx.user.findFirst({ where: { ...transactionAccount, id: actorId }, select: {
       email: true, emailVerifiedAt: true, phone: true, phoneVerifiedAt: true,
     } }),
     getMutualFriendIds(actorId, tx),
-    tx.shunMasterRound.findMany({ where: { actorId, day }, select: { victimId: true } }),
-    tx.shunExclusiveChallenge.findMany({ where: { actorId, day, attemptRefunded: false }, select: { targetId: true } }),
-    tx.shunDefenseReceipt.findMany({ where: { actorId, day }, select: { targetId: true } }),
+    tx.shunExclusiveChallenge.findMany({ where: { actorId, day, kind, attemptRefunded: false }, select: { targetId: true } }),
   ])
   if (!actor) throw new ShunError('ACCOUNT', '当前账号无法参与顺大师。', 403)
-  const excluded = new Set([actorId, ...rounds.map(row => row.victimId), ...challenges.map(row => row.targetId), ...defenses.map(row => row.targetId)])
+  const excluded = new Set([actorId, ...challenges.map(row => row.targetId)])
   const ids = Array.from(new Set(friends)).filter(id => !excluded.has(id))
   if (!ids.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂时没有符合条件的好友。')
   const linked: Prisma.UserWhereInput[] = [
@@ -312,19 +313,12 @@ async function chooseRandomChallengeFriend(tx: Tx, actorId: string, day: string,
     where: { ...transactionAccount, id: { in: ids }, points: { gte: challengeHold(kind).target }, NOT: linked },
     select: { id: true },
   })
-  let eligibleIds = candidates.map(row => row.id)
-  if (kind === 'GUESS_AFFECTION' && eligibleIds.length) {
-    const [quotas, revenge] = await Promise.all([
-      receiveQuotas(tx, day, eligibleIds),
-      tx.shunItemRoundEffect.findMany({
-        where: { ...revengeReceivedWhere(day), round: { actorId: { in: eligibleIds } } },
-        select: { round: { select: { actorId: true } } },
-      }),
-    ])
-    const counts = new Map<string, number>()
-    for (const { round } of revenge) counts.set(round.actorId, (counts.get(round.actorId) ?? 0) + 1)
-    eligibleIds = eligibleIds.filter(id => (quotas.normal.get(id) ?? 0) + (counts.get(id) ?? 0) < victimCap)
+  const candidateIds = candidates.map(row => row.id)
+  const totals = await shunReceiveQuota(tx, day, [actorId, ...candidateIds])
+  if (shunReceiveQuotaUsed(totals, actorId) >= SHUN_DAILY_RECEIVE_LIMIT) {
+    throw new ShunError('RECEIVE_LIMIT', '你今天的被顺次数已达上限，暂时无法发起可能扣费的挑战。')
   }
+  const eligibleIds = candidateIds.filter(id => shunReceiveQuotaUsed(totals, id) < SHUN_DAILY_RECEIVE_LIMIT)
   if (!eligibleIds.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂时没有符合条件的好友。')
   return eligibleIds[randomInt(eligibleIds.length)]
 }
@@ -349,7 +343,7 @@ export async function shunStartExclusive(actorId: string, options: {
     if (options.targetId === undefined && !previous && (!config.enabled || !openHours.open)) {
       throw new ShunError('SHUN_CLOSED', shunClosedMessage(config), 409, { openHours })
     }
-    const targetId = options.targetId ?? previous?.targetId ?? await chooseRandomChallengeFriend(tx, actorId, shunDay(now), options.kind, config.victimCap)
+    const targetId = options.targetId ?? previous?.targetId ?? await chooseRandomChallengeFriend(tx, actorId, shunDay(now), options.kind)
     return openShunExclusiveChallenge(tx, { ...options, actorId, targetId }, now, async day => {
       if (!config.enabled || !openHours.open) throw new ShunError('SHUN_CLOSED', shunClosedMessage(config), 409, { openHours })
       const visible = await tx.user.findMany({ where: { ...transactionAccount, id: { in: [actorId, targetId] } },
@@ -370,27 +364,22 @@ export async function shunStartExclusive(actorId: string, options: {
         select: { blockerId: true },
       })
       if (!friends.length || blocked) throw new ShunError('FRIEND_UNAVAILABLE', '暂时不能向这位好友发起挑战。')
-      const [legacyCount, challengeCount, prior, activeVersion, pending] = await Promise.all([
+      const [legacyCount, challengeCount, activeVersion, pending] = await Promise.all([
         tx.shunMasterRound.count({ where: { actorId, day } }),
         tx.shunExclusiveChallenge.count({ where: { actorId, day, attemptRefunded: false } }),
-        tx.shunMasterRound.count({ where: { actorId, victimId: targetId, day } }),
         tx.shunItemConfigVersion.findFirst({ orderBy: { version: 'desc' }, select: { version: true, enabled: true } }),
         currentShunPending(tx, actorId, day),
       ])
       if (!activeVersion?.enabled) throw new ShunError('DISABLED', '专属挑战暂未开放。')
       if (pending) throw new ShunError('ITEM_PENDING', '请先取消已生效道具。')
       const earlierChallenge = await tx.shunExclusiveChallenge.count({
-        where: { actorId, targetId, day, attemptRefunded: false },
+        where: { actorId, targetId, day, kind: options.kind, attemptRefunded: false },
       })
       const priorDefenses = await tx.shunDefenseReceipt.findMany({ where: { actorId, day }, select: { targetId: true } })
-      if (prior || earlierChallenge || priorDefenses.some(row => row.targetId === targetId)) throw new ShunError('FRIEND_UNAVAILABLE', '今天已向这位好友使用过顺取机会。')
-      if (options.kind === 'GUESS_AFFECTION') {
-        const [quota, revenges] = await Promise.all([
-          receiveQuotas(tx, day, [targetId]), tx.shunItemRoundEffect.count({ where: revengeReceivedWhere(day, targetId) }),
-        ])
-        if ((quota.normal.get(targetId) ?? 0) + revenges >= config.victimCap) {
-          throw new ShunError('FRIEND_UNAVAILABLE', '这位好友今天的被顺次数已满。')
-        }
+      if (earlierChallenge) throw new ShunError('FRIEND_UNAVAILABLE', '今天已向这位好友使用过这件挑战道具。')
+      const totals = await shunReceiveQuota(tx, day, [actorId, targetId])
+      if ([actorId, targetId].some(id => shunReceiveQuotaUsed(totals, id) >= SHUN_DAILY_RECEIVE_LIMIT)) {
+        throw new ShunError('RECEIVE_LIMIT', '双方有一方已达到每日被顺上限，暂时不能发起挑战。')
       }
       const usedExtra = legacyCount + challengeCount + priorDefenses.length >= config.attempts
       if (usedExtra) await moveShunExtraAttempts(tx, actorId, day, 0, 1)
@@ -418,18 +407,15 @@ export async function shunAdvanceExclusive(id: string, action: { viewerId: strin
 
 async function receiveQuotas(tx: Pick<Tx, 'shunMasterRound' | 'shunItemRoundEffect' | 'shunExclusiveChallenge'>, day: string, ids: string[]) {
   if (!ids.length) return { normal: new Map<string, number>(), targetUsed: new Set<string>() }
-  const [rounds, targetEffects, challenges] = await Promise.all([
+  const [rounds, targetEffects] = await Promise.all([
     tx.shunMasterRound.findMany({ where: { day, victimId: { in: ids } }, select: { id: true, victimId: true } }),
     tx.shunItemRoundEffect.findMany({
       where: { code: 'TARGET_FRIEND', round: { day, victimId: { in: ids } } },
       select: { roundId: true },
     }),
-    exclusiveShunReady() ? tx.shunExclusiveChallenge.groupBy({
-      by: ['targetId'], where: { ...targetChallengeQuota(day), targetId: { in: ids } }, _count: { _all: true },
-    }) : [],
   ])
   const targetRounds = new Set(targetEffects.map((effect) => effect.roundId))
-  const normal = new Map<string, number>(challenges.map(row => [row.targetId, row._count._all]))
+  const normal = new Map<string, number>()
   const targetUsed = new Set<string>()
   for (const round of rounds) {
     if (targetRounds.has(round.id)) {
@@ -515,15 +501,13 @@ export async function shunStatus(userId: string, includeWebLedger = false) {
     COALESCE(SUM(CASE WHEN action IN ('SHUN_RECOVERY', 'SHUN_COMPENSATION') AND points > 0 THEN points ELSE 0 END), 0) AS recovered
     FROM PointLog WHERE userId = ${userId} AND createdAt >= ${window.start} AND createdAt < ${window.end}
     AND action IN ('SHUN_STEAL', 'SHUN_RECOVERY', 'SHUN_COMPENSATION')` : []
-  const [state, account, attempts, received, itemDaily, revengesReceived, challengesUsed, challengeLosses] = await Promise.all([
+  const [state, account, attempts, itemDaily, challengesUsed, receive] = await Promise.all([
     prisma.shunMasterSettings.findUnique({ where: { id: 1 } }),
     prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, permanentlyOptedOutAt: true } }),
     prisma.shunMasterRound.count({ where: { actorId: userId, day } }),
-    prisma.shunMasterRound.count({ where: { victimId: userId, day } }),
     shunItemsFeatureEnabled() ? prisma.shunItemDaily.findUnique({ where: { userId_day: { userId, day } } }) : null,
-    shunItemsFeatureEnabled() ? prisma.shunItemRoundEffect.count({ where: revengeReceivedWhere(day, userId) }) : 0,
     exclusiveShunReady() ? prisma.shunExclusiveChallenge.count({ where: { actorId: userId, day, attemptRefunded: false } }) : 0,
-    exclusiveShunReady() ? prisma.shunExclusiveChallenge.count({ where: { targetId: userId, day, kind: 'GUESS_AFFECTION', targetDelta: { lt: 0 } } }) : 0,
+    shunReceiveQuota(prisma, day, [userId], false),
   ])
   const config = validateShunConfig(state?.config) || defaultShunConfig
   const optedOut = account.permanentlyOptedOutAt !== null
@@ -537,10 +521,10 @@ export async function shunStatus(userId: string, includeWebLedger = false) {
     ...(includeWebLedger ? { heldBalance, ordinaryUsed: config.attempts - ordinaryRemaining, ordinaryRemaining, extraRemaining,
       ...(summary[0] ? { todayLedger: { taken: Number(summary[0].taken), lost: Number(summary[0].lost), recovered: Number(summary[0].recovered) } } : {}),
     } : {}),
-    received: received + revengesReceived + challengeLosses, attempts: config.attempts,
+    received: receive.actual.get(userId) ?? 0, attempts: config.attempts,
     victimCap: config.victimCap, goldenMinutes: config.goldenMinutes,
     // V4.2.4: the 任我顺 allowance is per victim and shared by the whole site.
-    targetFriendVictimCap: 1, totalVictimCap: config.victimCap + 1,
+    targetFriendVictimCap: 1, totalVictimCap: SHUN_DAILY_RECEIVE_LIMIT,
     // The page renders the closed state and its copy from this snapshot alone,
     // so a window changed in the admin panel shows up without a redeploy.
     openHours: shunOpenHoursState(config, serverNow),
@@ -729,7 +713,7 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     const blocks = await tx.block.findMany({ where: { OR: [{ blockerId: actorId }, { blockedId: actorId }] },
       select: { blockerId: true, blockedId: true } })
     const quotaIds = [...new Set([...population.map((target) => target.id), ...played.map((round) => round.victimId)])]
-    const quotas = await receiveQuotas(tx, day, quotaIds)
+    const [quotas, sharedQuota] = await Promise.all([receiveQuotas(tx, day, quotaIds), shunReceiveQuota(tx, day, quotaIds)])
     mark('quotas+blocks')
     const hitsByUser = quotas.normal
     if (shunItemsFeatureEnabled()) {
@@ -749,14 +733,17 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     const relatedAccounts = new Set(linked.length
       ? (await tx.user.findMany({ where: { OR: linked }, select: { id: true } })).map(({ id }) => id)
       : [])
-    const targetExclusions = new Set([...excluded, ...relatedAccounts])
+    const sharedCapped = new Set(quotaIds.filter(id => shunReceiveQuotaUsed(sharedQuota, id) >= SHUN_DAILY_RECEIVE_LIMIT))
+    const targetExclusions = new Set([...excluded, ...relatedAccounts, ...sharedCapped])
     // The population and its activity tiers were read before the transaction;
     // only the per-actor exclusions and the victim verification stay serialised.
     const eligibleTargets = population.filter((target) => !targetExclusions.has(target.id))
     // 任我顺 uses its own whole-site allowance: a friend at the ordinary cap is
     // still eligible, but only until the single shared 任我顺 slot is taken.
     const targeted = targetFriendId ? population.find((target) => target.id === targetFriendId
-      && friendIds.has(target.id) && !baseExcluded.has(target.id) && !relatedAccounts.has(target.id)) : undefined
+      && friendIds.has(target.id) && !sharedCapped.has(target.id) && !relatedAccounts.has(target.id)
+      && !played.some(round => round.victimId === target.id) && !defenseAttempts.some(round => round.targetId === target.id)
+      && !blocks.some(block => block.blockerId === target.id || block.blockedId === target.id)) : undefined
     if (targetFriendId && (!targeted || quotas.targetUsed.has(targetFriendId))) {
       throw new ShunError('FRIEND_UNAVAILABLE', '这位好友今天暂时不能再顺取啦，换一位好友试试吧。')
     }
@@ -803,7 +790,10 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     // Re-check quotas while the victim row is locked: two 任我顺 requests from
     // different actors can both pass the pre-lock read above, but only the
     // first one may consume the single whole-site allowance.
-    const quotaNow = await receiveQuotas(tx, day, [victim.id])
+    const [quotaNow, sharedNow] = await Promise.all([receiveQuotas(tx, day, [victim.id]), shunReceiveQuota(tx, day, [actorId, victim.id])])
+    if (shunReceiveQuotaUsed(sharedNow, victim.id) >= SHUN_DAILY_RECEIVE_LIMIT) {
+      throw new ShunError('RECEIVE_LIMIT', '这位好友今天的被顺次数已达上限。')
+    }
     if (targeted && quotaNow.targetUsed.has(victim.id)) {
       throw new ShunError('FRIEND_UNAVAILABLE', '这位好友今天暂时不能再顺取啦，换一位好友试试吧。')
     }
@@ -868,6 +858,9 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
       })
       if (version?.enabled) {
         const reflected = drawShunDefense(actorBalance)
+          if (reflected > 0 && shunReceiveQuotaUsed(sharedNow, actorId) >= SHUN_DAILY_RECEIVE_LIMIT) {
+            throw new ShunError('RECEIVE_LIMIT', '今日被顺次数已达上限，这次反顺未发生，道具和次数未扣除。')
+          }
         const receipt = await tx.shunDefenseReceipt.create({ data: {
           actorId, targetId: victim.id, requestId, day, reflected, attackCodes: codes, createdAt: settledAt,
         } })
@@ -1970,13 +1963,14 @@ export async function settleShunRevenge(userId: string, roundId: string, clock =
       const day = shunDay(clock())
       const pending = await currentShunPending(tx, userId, day)
       if (pending) throw new ShunError('ITEM_PENDING', '请先取消待生效道具。')
-      const [legacyTakes, challengeTakes] = await Promise.all([
+      const [legacyTakes, revenges, combined] = await Promise.all([
         tx.shunMasterRound.count({ where: { day, victimId: round.actorId } }),
-        exclusiveShunReady() ? tx.shunExclusiveChallenge.count({ where: { ...targetChallengeQuota(day), targetId: round.actorId } }) : 0,
+        tx.shunItemRoundEffect.count({ where: revengeReceivedWhere(day, round.actorId) }),
+        shunReceiveQuota(tx, day, [round.actorId]),
       ])
-      const takes = legacyTakes + challengeTakes
-      const revenges = await tx.shunItemRoundEffect.count({ where: revengeReceivedWhere(day, round.actorId) })
-      if (takes + revenges >= config.victimCap) throw new ShunError('REVENGE_UNAVAILABLE', '暂不可反击。')
+      if (legacyTakes + revenges >= config.victimCap || shunReceiveQuotaUsed(combined, round.actorId) >= SHUN_DAILY_RECEIVE_LIMIT) {
+        throw new ShunError('REVENGE_UNAVAILABLE', '这位玩家已达到每日被顺上限，暂不可反击。')
+      }
 
       const amount = Math.min(rolled, target)
       const { entry } = await postShunItemMovement(tx, {
@@ -2022,7 +2016,7 @@ export async function shunTargetFriends(actorId: string, options: { q?: string; 
   if (!shunItemsFeatureEnabled()) return empty
   if (options.challenge && (!isShunPackRuntimeReady() || process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED === 'true')) return empty
   const day = shunDay(new Date())
-  const [friends, actor, previous, blocks, challengeTargets, defendedTargets, state] = await Promise.all([
+  const [friends, actor, previous, blocks, challengeTargets, defendedTargets] = await Promise.all([
     loadFriendIds(actorId),
     prisma.user.findFirst({
       where: { ...transactionAccount, id: actorId },
@@ -2033,14 +2027,14 @@ export async function shunTargetFriends(actorId: string, options: { q?: string; 
       where: { OR: [{ blockerId: actorId }, { blockedId: actorId }] },
       select: { blockerId: true, blockedId: true },
     }),
-    exclusiveShunReady() ? prisma.shunExclusiveChallenge.findMany({
-      where: { actorId, day, attemptRefunded: false }, select: { targetId: true },
+    options.challenge && exclusiveShunReady() ? prisma.shunExclusiveChallenge.findMany({
+      where: { actorId, day, kind: options.challenge, attemptRefunded: false }, select: { targetId: true },
     }) : [],
     exclusiveShunReady() ? prisma.shunDefenseReceipt.findMany({ where: { actorId, day }, select: { targetId: true } }) : [],
-    options.challenge === 'GUESS_AFFECTION' ? prisma.shunMasterSettings.findUnique({ where: { id: 1 }, select: { config: true } }) : null,
   ])
   if (!actor || !friends.size) return empty
-  const excluded = new Set([actorId, ...previous.map(({ victimId }) => victimId), ...challengeTargets.map(row => row.targetId), ...defendedTargets.map(row => row.targetId),
+  const excluded = new Set([actorId, ...(options.challenge ? challengeTargets.map(row => row.targetId)
+    : [...previous.map(row => row.victimId), ...defendedTargets.map(row => row.targetId)]),
     ...blocks.map(({ blockerId, blockedId }) => blockerId === actorId ? blockedId : blockerId)])
   const ids = [...friends].filter((id) => !excluded.has(id))
   if (!ids.length) return empty
@@ -2048,7 +2042,7 @@ export async function shunTargetFriends(actorId: string, options: { q?: string; 
     ...(actor.email && actor.emailVerifiedAt ? [{ email: actor.email, emailVerifiedAt: { not: null } }] : []),
     ...(actor.phone && actor.phoneVerifiedAt ? [{ phone: actor.phone, phoneVerifiedAt: { not: null } }] : []),
   ]
-  const [eligibleFriends, quotas, remarks] = await Promise.all([
+  const [eligibleFriends, quotas, remarks, combined] = await Promise.all([
     prisma.user.findMany({
       where: { ...transactionAccount, id: { in: ids }, points: options.challenge ? { gte: challengeHold(options.challenge).target } : { gt: 0 }, NOT: linked },
       select: { id: true, uid: true, nickname: true, avatarUrl: true, Profile: { select: { displayName: true } } },
@@ -2056,24 +2050,14 @@ export async function shunTargetFriends(actorId: string, options: { q?: string; 
     }),
     receiveQuotas(prisma, day, ids),
     prisma.friendRemark.findMany({ where: { ownerId: actorId, friendId: { in: ids } }, select: { friendId: true, remark: true } }),
+    shunReceiveQuota(prisma, day, ids),
   ])
   // Only the viewer's own aliases are read; nothing from another user's
   // address book can reach this list.
   const remarkMap = new Map(remarks.map((row) => [row.friendId, row.remark]))
-  const cap = state ? (validateShunConfig(state.config) || defaultShunConfig).victimCap : defaultShunConfig.victimCap
-  const revengeHits = new Map<string, number>()
-  if (options.challenge === 'GUESS_AFFECTION') {
-    const effects = await prisma.shunItemRoundEffect.findMany({
-      where: { ...revengeReceivedWhere(day), round: { actorId: { in: ids } } },
-      select: { round: { select: { actorId: true } } },
-    })
-    for (const { round } of effects) revengeHits.set(round.actorId, (revengeHits.get(round.actorId) ?? 0) + 1)
-  }
   const all = eligibleFriends
-    // A friend with the ordinary quota full is still eligible for 任我顺:
-    // only the one shared 任我顺 slot can remove them from this list.
-    .filter((user) => options.challenge === 'TRUST' ? true : options.challenge === 'GUESS_AFFECTION'
-      ? (quotas.normal.get(user.id) ?? 0) + (revengeHits.get(user.id) ?? 0) < cap : !quotas.targetUsed.has(user.id))
+    .filter(user => shunReceiveQuotaUsed(combined, user.id) < SHUN_DAILY_RECEIVE_LIMIT
+      && (options.challenge || !quotas.targetUsed.has(user.id)))
     .map((user) => ({
       id: user.id, uid: user.uid, nickname: user.nickname,
       displayName: remarkMap.get(user.id) || user.Profile?.displayName || user.nickname,
