@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { chromium, webkit, type Page, type Video } from 'playwright'
@@ -267,7 +267,7 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
     const file = 'components/FriendDock.tsx'
     overrides.set(resolve(file),execFileSync('git',['show',dockBaseline+':'+file],{encoding:'utf8'}))
   }
-  const [baseCss,bundle,pagerCss] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides),readFile(resolve('app/friend-swipe-pager.css'),'utf8')]); const css = baseCss + pagerCss
+  const [css,bundle] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides)])
   if (dockEvidence) await mkdir(dockEvidence,{recursive:true})
   for (const [engine, width, touchscreen] of [[chromium,390,true],[webkit,390,true],[chromium,1024,true],[chromium,1280,false]] as const) {
     const mobile = width < 768 || touchscreen
@@ -345,8 +345,8 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
 test('FriendDock renders live adjacent pages during drag and leaves header fixed', {
   skip: !enabled, timeout: 75_000,
 }, async () => {
-  const [baseCss, bundle, swipeCss] = await Promise.all([productionCss(),buildFixtureBundle(dockSource),readFile(resolve('app/friend-swipe-pager.css'),'utf8')])
-  const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+baseCss+swipeCss+'</style><div id="root"></div>'
+  const [css, bundle] = await Promise.all([productionCss(),buildFixtureBundle(dockSource)])
+  const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style><div id="root"></div>'
   for (const engine of [chromium,webkit]) {
     const browser = await engine.launch()
     try {
