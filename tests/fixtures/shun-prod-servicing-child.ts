@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { prisma } from '../../lib/prisma'
-import { adjustRegistrationFeeBalance } from '../../lib/registration-fee'
+import { adjustRegistrationFeeBalance } from '../../lib/admin-registration-fee-balance'
 import { clearSettledShunAccountData } from '../../lib/admin-user-deletion'
 import { listMyShunChallenges } from '../../lib/shun-challenge-history'
 import { shunAdvanceExclusive, shunStartExclusive, ShunError } from '../../lib/shun-master'

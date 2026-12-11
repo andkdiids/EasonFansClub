@@ -190,7 +190,9 @@ test('每日经验上限仍保留且与挂号费统计分离', () => {
 
 test('管理员余额修改也通过统一挂号费余额服务记录正负变动', () => {
   const route = read('app/api/admin/users/[userId]/route.ts')
-  const service = read('lib/registration-fee.ts')
+  const service = read('lib/admin-registration-fee-balance.ts')
+  const shared = read('lib/registration-fee.ts')
+  assert.doesNotMatch(shared, /shun-pack-service-attestation/)
   assert.match(route, /adjustRegistrationFeeBalance\(tx/)
   assert.doesNotMatch(route, /data\.points\s*=/)
   assert.doesNotMatch(route, /data:\s*\{\s*points\s*:/)
