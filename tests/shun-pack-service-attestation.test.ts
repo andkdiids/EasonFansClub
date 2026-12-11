@@ -3,8 +3,47 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { canServiceExistingShunPack, hasShunPackServiceAttestation } from '../lib/shun-pack-service-attestation'
+import { canServiceExistingShunPack, hasShunPackLaunchPermit, hasShunPackServiceAttestation } from '../lib/shun-pack-service-attestation'
 import { isShunPackRuntimeReady } from '../lib/shun-pack-runtime-state'
+
+test('an exact launch permit only qualifies in the active release with an installed compatible pair', t => {
+  const root = mkdtempSync(join(tmpdir(), 'shun-launch-proof-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const sha = '7'.repeat(40), previous = '8'.repeat(40), wrong = '9'.repeat(40)
+  const release = join(root, 'releases', 'candidate'), shared = join(root, 'shared')
+  const current = join(root, 'current')
+  mkdirSync(join(release, 'scripts'), { recursive: true })
+  mkdirSync(shared)
+  writeFileSync(join(release, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
+  writeFileSync(join(release, '.shun-pack-servicing'), 'shun-pack-servicing-v1 ' + sha + '\n')
+  writeFileSync(join(release, '.deployed-sha'), sha + '\n')
+  const floor = join(shared, '.shun-rollback-floor-v1')
+  const permit = join(shared, '.shun-pack-launch-v1')
+  const writeFloor = (...rows: string[]) => writeFileSync(floor, ['ECFC_SHUN_ESCROW_FLOOR_V1', ...rows, ''].join('\n'))
+  const verify = () => hasShunPackLaunchPermit(release, sha)
+  assert.equal(verify(), false)
+  symlinkSync(release, current, process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal(verify(), false)
+  writeFileSync(permit, 'shun-pack-launch-v1 ' + sha + '\n')
+  assert.equal(verify(), false)
+  writeFloor(sha)
+  assert.equal(verify(), false)
+  writeFloor(sha, sha)
+  assert.equal(verify(), false)
+  writeFloor(previous, wrong)
+  assert.equal(verify(), false)
+  writeFloor(previous, sha)
+  assert.equal(verify(), true)
+  writeFileSync(permit, 'shun-pack-launch-v1 ' + wrong + '\n')
+  assert.equal(verify(), false)
+  writeFileSync(permit, 'shun-pack-launch-v1 ' + sha + '\n')
+  rmSync(current)
+  const otherRelease = join(root, 'releases', 'previous')
+  mkdirSync(otherRelease)
+  symlinkSync(otherRelease, current, process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal(verify(), false)
+})
+
 
 test('only exact regular certificate and source marker for the running release qualify', (t) => {
   const release = mkdtempSync(join(tmpdir(), 'shun-attestation-'))
