@@ -219,7 +219,7 @@ type SelectedActor = {
 
 // 通过 NotificationProvider 即时递减共享未读数，随后用服务端汇总校正为权威值。
 const NOTIFICATION_LIST_PAGE_SIZE = 20
-const OPTIMISTIC_READ_STORAGE_KEY = 'notifications:optimistic-read'
+const OPTIMISTIC_READ_STORAGE_KEY = 'notifications:read-revision'
 const DISMISSED_SYSTEM_STORAGE_KEY = 'notifications:dismissed-system'
 
 type NotificationPagination = {
@@ -235,6 +235,10 @@ function notificationKey(item: Pick<UnifiedNotification, 'id' | 'source'>) {
 
 function notificationStorageKey(prefix: string, viewerId: string) {
   return prefix + ':v2:' + encodeURIComponent(viewerId)
+}
+
+function notificationReadKey(item: Pick<UnifiedNotification, 'id' | 'source' | 'createdAt'>) {
+  return notificationKey(item) + ':' + new Date(item.createdAt).getTime()
 }
 
 function persistOptimisticRead(viewerId: string, key: string, readAt: Date) {
@@ -280,7 +284,7 @@ function rememberDismissedSystemIds(viewerId: string, ids: string[]) {
 
 function filterDismissedSystemNotifications(viewerId: string, items: UnifiedNotification[]) {
   const dismissed = readDismissedSystemIds(viewerId)
-  return items.filter((item) => item.source !== 'system' || !dismissed.has(item.id))
+  return items.filter((item) => item.source !== 'system' || !dismissed.has(item.id) || !isNotificationRead(item))
 }
 
 function isNotificationRead(item: UnifiedNotification) {
@@ -366,9 +370,6 @@ export function NotificationsClient({
   const listSummaryRevision = useRef(0)
   const checkedMismatch = useRef<string | null>(null)
   const revalidateAfter = 15_000
-  const [entryReadCandidate, setEntryReadCandidate] = useState<UnifiedNotification[] | null>(null)
-  const [entryReadFailed, setEntryReadFailed] = useState(false)
-  const entryReadStatus = useRef<'idle' | 'pending' | 'complete'>('idle')
 
 
   const [isUpdating, setIsUpdating] = useState(false)
@@ -404,7 +405,7 @@ export function NotificationsClient({
 
   const mergeServerNotifications = useCallback((serverNotifications: UnifiedNotification[], nextPagination?: NotificationPagination) => {
     const merged = filterDismissedSystemNotifications(viewerId, serverNotifications).map((item) => {
-      const key = notificationKey(item)
+      const key = notificationReadKey(item)
       if (isNotificationRead(item)) {
         optimisticReadRef.current.delete(key)
         return item
@@ -487,10 +488,6 @@ export function NotificationsClient({
             ? { page: data.page, pageSize: data.pageSize, total: data.total, totalPages: data.totalPages }
             : undefined
           mergeServerNotifications(data.notifications, nextPagination)
-          if (!data.degraded && nextPagination?.page === currentPage) {
-            const confirmedRows = data.notifications
-            setEntryReadCandidate((current) => current ?? confirmedRows)
-          }
           if (!data.degraded && nextPagination && nextPagination.page === currentPage) {
             listMemory.put(viewerId, memoryGeneration, requestKey, { items: data.notifications, pagination: nextPagination, validatedAt: Date.now() })
           }
@@ -535,10 +532,6 @@ export function NotificationsClient({
     else mergeServerNotifications(initialNotifications, initialPagination)
     if (!initialLoadError && !initialLoadWarning) {
       listMemory.put(viewerId, generation, initialKey, { items: initialNotifications, pagination: initialPagination, validatedAt: initialSnapshotAt ?? Date.now() })
-      // A stale App Router snapshot is refreshed before determining the entry batch.
-      if (initialSnapshotAt !== undefined && Date.now() - initialSnapshotAt <= revalidateAfter) {
-        setEntryReadCandidate((current) => current ?? initialNotifications)
-      }
     }
     setLoadError(initialLoadError || '')
     setLoadWarning(initialLoadWarning || '')
@@ -631,96 +624,6 @@ export function NotificationsClient({
       // Ignore stale navigation state.
     }
   }, [viewerId])
-
-  useEffect(() => {
-    const dismissed = readDismissedSystemIds(viewerId)
-    if (!dismissed.size) return
-    const hiddenUnread = notifications.filter((item) => item.source === 'system' && dismissed.has(item.id) && !isNotificationRead(item))
-    setNotifications((current) => current.filter((item) => item.source !== 'system' || !dismissed.has(item.id)))
-    if (!hiddenUnread.length) return
-    updateSummary((current) => ({
-      ...current,
-      notifications: Math.max(0, current.notifications - hiddenUnread.length),
-      system: Math.max(0, current.system - hiddenUnread.length),
-      total: Math.max(0, current.total - hiddenUnread.length),
-    }))
-    void fetch('/api/notifications', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: hiddenUnread.map((item) => ({ id: item.id, source: 'system' })) }),
-    }).then((response) => {
-      if (response.ok) window.dispatchEvent(new Event('unread-summary:refresh'))
-    })
-    // The initial server list is the only input needed to reconcile legacy local dismissals.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-
-  const acknowledgeEntry = useCallback(async () => {
-    if (!entryReadCandidate || entryReadStatus.current !== 'idle' || document.visibilityState !== 'visible') return
-    const candidates = filterDismissedSystemNotifications(viewerId, entryReadCandidate)
-      .filter((item) => !isNotificationRead(item)
-        && !notificationReadMemory.get(viewerId, notificationKey(item))
-        && !markingReadRef.current.has(notificationKey(item)))
-      .slice(0, NOTIFICATION_LIST_PAGE_SIZE)
-    if (!candidates.length) {
-      entryReadStatus.current = 'complete'
-      return
-    }
-    const keys = new Set(candidates.map(notificationKey))
-    const receiptGeneration = notificationReadMemory.open(viewerId)
-    for (const key of keys) markingReadRef.current.add(key)
-    entryReadStatus.current = 'pending'
-    setEntryReadFailed(false)
-    try {
-      const response = await fetch('/api/notifications', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'visible',
-          viewerId,
-          ids: candidates.map(({ source, id }) => ({ source, id })),
-        }),
-        keepalive: true,
-      })
-      const data = await response.json().catch(() => null) as {
-        ok?: boolean
-        receipts?: { id: string; source: 'personal' | 'system'; readAt: string }[]
-      } | null
-      if (!response.ok || !data?.ok || !Array.isArray(data.receipts)) throw new Error('notification entry write not confirmed')
-      if (notificationReadMemory.generationFor(viewerId) !== receiptGeneration) return
-      const receipts = new Map<string, Date>()
-      for (const receipt of data.receipts) {
-        const key = notificationKey(receipt)
-        const readAt = new Date(receipt.readAt)
-        if (!keys.has(key) || Number.isNaN(readAt.getTime())) continue
-        receipts.set(key, readAt)
-        notificationReadMemory.put(viewerId, receiptGeneration, key, readAt.toISOString())
-      }
-      entryReadStatus.current = 'complete'
-      listMemory.invalidate(() => true)
-      setNotifications((current) => current.map((row) => {
-        const readAt = receipts.get(notificationKey(row))
-        return readAt && !isNotificationRead(row) ? { ...row, isRead: true, read: true, readAt } : row
-      }))
-      // A fresh shared summary after the ACK preserves notices arriving during
-      // the request and avoids subtracting IDs already read on another device.
-      void refreshUnreadSummary()
-    } catch {
-      entryReadStatus.current = 'idle'
-      setEntryReadFailed(true)
-    } finally {
-      for (const key of keys) markingReadRef.current.delete(key)
-    }
-  }, [entryReadCandidate, refreshUnreadSummary, viewerId])
-
-  useEffect(() => {
-    if (entryReadFailed) return
-    const run = () => void acknowledgeEntry()
-    run()
-    document.addEventListener('visibilitychange', run)
-    return () => document.removeEventListener('visibilitychange', run)
-  }, [acknowledgeEntry, entryReadFailed])
 
   const categoryCounts = useMemo(() => summaryAvailable ? ({
     all: unreadSummary.total,
@@ -883,15 +786,14 @@ export function NotificationsClient({
     if (isNotificationRead(item)) return true
 
     listMemory.invalidate(() => true)
-    const matchesItem = (row: UnifiedNotification) => row.id === item.id && row.source === item.source
-    const itemKey = notificationKey(item)
+    const itemKey = notificationReadKey(item)
+    const matchesItem = (row: UnifiedNotification) => notificationReadKey(row) === itemKey
     // 同一条通知已读请求进行中时不重复发起（连点 / 双击只算一次）。
     if (markingReadRef.current.has(itemKey)) return true
     markingReadRef.current.add(itemKey)
     const receiptGeneration = notificationReadMemory.open(viewerId)
     const optimisticReadAt = new Date()
     optimisticReadRef.current.set(itemKey, optimisticReadAt)
-    persistOptimisticRead(viewerId, itemKey, optimisticReadAt)
     updateSummary((current) => decrementUnreadSummary(current, [item]))
     // Update the card before waiting for the network. If the request fails,
     // the exact optimistic row is restored below.
@@ -904,12 +806,12 @@ export function NotificationsClient({
       const response = await fetch(`/api/notifications/${item.id}/read`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: item.source }),
+        body: JSON.stringify({ source: item.source, createdAt: item.createdAt }),
         // Keep the write alive when a card immediately navigates away.
         keepalive: true,
       })
       const data = await response.json().catch(() => null) as NotificationReadResponse | null
-      if (!response.ok || data?.ok === false) {
+      if (!response.ok || data?.ok !== true) {
         optimisticReadRef.current.delete(itemKey)
         removePersistedOptimisticRead(viewerId, itemKey)
         setNotifications((current) => current.map((row) => matchesItem(row) && row.readAt === optimisticReadAt
@@ -927,6 +829,9 @@ export function NotificationsClient({
           : optimisticReadAt
       const safeReadAt = persistedReadAt && Number.isNaN(persistedReadAt.getTime()) ? optimisticReadAt : persistedReadAt
       notificationReadMemory.put(viewerId, receiptGeneration, itemKey, (safeReadAt ?? optimisticReadAt).toISOString())
+      if (notificationReadMemory.generationFor(viewerId) === receiptGeneration) {
+        persistOptimisticRead(viewerId, itemKey, safeReadAt ?? optimisticReadAt)
+      }
       setNotifications((current) => current.map((row) => matchesItem(row)
         ? { ...row, isRead: true, read: true, readAt: safeReadAt }
         : row))
@@ -1019,7 +924,15 @@ export function NotificationsClient({
       category: activeCategory,
       scrollY: window.scrollY,
     }))
-    router.push(target)
+    const url = new URL(target, window.location.origin)
+    if (url.origin === window.location.origin && /^\/(?:posts\/|clinic\/|checkin(?:\/|$)|user\/[^/]+\/wall(?:\/|$))/.test(url.pathname)) {
+      // Destination pages have a legacy resource-wide read action when opened
+      // normally. Opening one notification must never clear its siblings.
+      url.searchParams.set('notificationEntry', '1')
+      router.push(url.pathname + url.search + url.hash)
+    } else {
+      router.push(target)
+    }
     return true
   }
 
@@ -1077,116 +990,41 @@ export function NotificationsClient({
   }
 
   async function markCurrentCategoryRead() {
-    if (activeCategory === 'all' || categoryReadPending.current || isMarkingAllRead) return
-    listMemory.invalidate(() => true)
-    const category = activeCategory
-    const view = searchParamsStringRef.current
-    const knownUnreadKeys = new Set(notifications.filter((item) => item.category === category && !isNotificationRead(item)).map(notificationKey))
-    categoryReadPending.current = true
-    setIsMarkingCategoryRead(true)
-    setAllReadError('')
-    try {
-      const response = await fetch('/api/notifications/read-all?category=' + encodeURIComponent(category), { method: 'POST' })
-      if (!response.ok) throw new Error('read-category-failed')
-      const readAt = new Date()
-      // The response confirms the write. Remember just the rows that existed
-      // before it, so a new notification is never optimistically marked read.
-      knownUnreadKeys.forEach((key) => optimisticReadRef.current.set(key, readAt))
-      setNotifications((current) => current.map((item) => knownUnreadKeys.has(notificationKey(item)) && !isNotificationRead(item)
-        ? { ...item, isRead: true, read: true, readAt }
-        : item))
-      if (searchParamsStringRef.current === view) {
-        notificationListRequestRef.current?.controller.abort()
-        notificationListRequestRef.current = null
-        notificationListRequestSequenceRef.current += 1
-        void refreshNotifications()
-      }
-      await refreshUnreadSummary()
-    } catch {
-      setAllReadError('此分类暂时无法标记已读，请重试')
-    } finally {
-      categoryReadPending.current = false
-      setIsMarkingCategoryRead(false)
-    }
+    if (activeCategory === 'all') return
+    await markBatchRead(activeCategory)
   }
 
   async function markAllRead() {
-    // 防止连续点击产生多个请求（与单条已读、清除互不干扰）。
-    if (isMarkingAllRead) return
+    await markBatchRead()
+  }
+
+  async function markBatchRead(category?: NotificationCategory) {
     if (categoryReadPending.current) return
-    listMemory.invalidate(() => true)
-    const previousSummary = unreadSummary
-    const previousNotifications = notifications
-    const optimisticReadAt = new Date()
-    const optimisticItems = notifications.filter((item) => !isNotificationRead(item))
-    const zeroSummary: UnreadSummary = {
-      notifications: 0,
-      system: 0,
-      replies: 0,
-      likes: 0,
-      wall: 0,
-      feedbackReplies: 0,
-      feedback: 0,
-      friendRequests: 0,
-      // Private-message unread state belongs to the conversation list and is
-      // intentionally untouched by the notification-center "全部已读" action.
-      directMessages: unreadSummary.directMessages,
-      messages: unreadSummary.messages,
-      review: 0,
-      total: 0,
-    }
-    optimisticItems.forEach((item) => {
-      const key = notificationKey(item)
-      optimisticReadRef.current.set(key, optimisticReadAt)
-      persistOptimisticRead(viewerId, key, optimisticReadAt)
-    })
-    // 乐观更新：先让列表与未读角标立即归零，不等服务端返回。
-    setNotifications((current) => current.map((row) => ({
-      ...row,
-      isRead: true,
-      read: true,
-      readAt: row.readAt || optimisticReadAt,
-    })))
-    updateSummary(() => zeroSummary)
-    setIsMarkingAllRead(true)
+    categoryReadPending.current = true
+    const setPending = category ? setIsMarkingCategoryRead : setIsMarkingAllRead
+    setPending(true)
     setAllReadError('')
     try {
-      // keepalive：即使用户立刻切走页面 / 关闭标签页，请求仍会被发出并完成，
-      // 避免"点了没反应、回来还是未读"的问题。
-      const response = await fetch('/api/notifications/read-all', {
-        method: 'POST',
-        keepalive: true,
-      })
-      if (!response.ok) {
-        optimisticItems.forEach((item) => {
-          const key = notificationKey(item)
-          optimisticReadRef.current.delete(key)
-          removePersistedOptimisticRead(viewerId, key)
-        })
-        setNotifications(previousNotifications)
-        updateSummary(() => previousSummary)
-        void refreshUnreadSummary()
-        setAllReadError('操作失败，请重试')
-        return
-      }
-      await refreshUnreadSummary()
+      const url = category ? '/api/notifications/read-all?category=' + encodeURIComponent(category) : '/api/notifications/read-all'
+      const response = await fetch(url, { method: 'POST', keepalive: true })
+      const data = await response.json().catch(() => null) as { ok?: boolean } | null
+      if (!response.ok || data?.ok !== true) throw new Error('read-batch-failed')
+
+      // Do not guess which IDs were read, or reset the summary to zero.
+      // A same-ID aggregate may have new activity while the write runs.
+      listMemory.invalidate(() => true)
+      notificationListRequestRef.current?.controller.abort()
+      notificationListRequestRef.current = null
+      notificationListRequestSequenceRef.current += 1
+      await Promise.all([refreshNotifications(), refreshUnreadSummary()])
     } catch {
-      optimisticItems.forEach((item) => {
-        const key = notificationKey(item)
-        optimisticReadRef.current.delete(key)
-        removePersistedOptimisticRead(viewerId, key)
-      })
-      setNotifications(previousNotifications)
-      updateSummary(() => previousSummary)
-      void refreshUnreadSummary()
       setAllReadError('操作失败，请重试')
     } finally {
-      setIsMarkingAllRead(false)
+      categoryReadPending.current = false
+      setPending(false)
     }
   }
 
-  // 只负责真正的删除请求与本地状态更新；调用前必须经过 clearConfirm 二次确认。
-  // 返回是否成功——失败时保留原列表与原未读数，并显示错误。
   async function clearNotifications(items: UnifiedNotification[], clearAll = false): Promise<boolean> {
     listMemory.invalidate(() => true)
     // A list request started before the delete must not be allowed to put its
@@ -1501,6 +1339,7 @@ export function NotificationsClient({
                     aria-expanded={replyingKey === itemKey}
                     onClick={(event) => {
                       event.stopPropagation()
+                      if (replyingKey !== itemKey) void markRead(item)
                       setReplyingKey((current) => current === itemKey ? null : itemKey)
                     }}
                     className="notification-plain-action notification-paired-action notification-quick-reply"
@@ -1565,7 +1404,6 @@ export function NotificationsClient({
           <div>
             <h1 className="text-2xl font-bold text-brand-950 sm:text-3xl">通知中心</h1>
             <p className="mt-1 text-sm text-[var(--text-secondary)]">未读通知 <span className="text-brand-700">{unreadCount === null ? (summaryAvailable ? '待同步' : '暂不可用') : unreadCount}</span>{unreadCount === null ? '' : ' 条'}</p>
-            {entryReadFailed ? <button type="button" onClick={() => void acknowledgeEntry()} className="mt-1 text-sm text-brand-700">同步已读失败，点击重试</button> : null}
           </div>
           <div className="flex flex-wrap gap-2"><button
             type="button"

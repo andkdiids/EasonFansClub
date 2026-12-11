@@ -11,10 +11,10 @@ test('notification unread summary and list share the same personal visibility/ca
   assert.match(notifications, /getNotificationVisibilityFilter\(userId/)
   assert.match(notifications, /getUnreadNotificationWhere\(userId/)
   assert.match(notifications, /getNotificationCategory\(item\.type, link, item\.key\)/)
-  assert.match(notifications, /reconcileStalePersonalNotifications/)
+  assert.doesNotMatch(notifications, /scheduleNotificationReconciliation/)
   assert.doesNotMatch(notifications, /prisma\.friendRequest\.count\(/)
-  assert.match(client, /const zeroSummary: UnreadSummary/)
-  assert.match(client, /updateSummary\(\(\) => zeroSummary\)/)
+  assert.doesNotMatch(client, /const zeroSummary: UnreadSummary/)
+  assert.match(client, /refreshNotifications\(\), refreshUnreadSummary\(\)/)
 })
 
 test('follow notifications are keyed and legacy request decisions mark only the related request read', () => {

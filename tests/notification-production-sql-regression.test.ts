@@ -153,13 +153,14 @@ test('readAt 非空不会被普通未读过滤器选中', () => {
 test('单条已读接口写入 readAt 并限定 recipientId', () => {
   const route = read('app/api/notifications/[notificationId]/read/route.ts')
   assert.match(route, /markUnifiedNotificationReadWithState\(guard\.user\.id/)
-  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ id \}\)/)
+  assert.match(service, /const readScope = \{ \.\.\.getNotificationCategoryFilter\('all', canReview\), id, .*createdAt: expectedCreatedAt/)
+  assert.match(service, /where: getUnreadNotificationWhere\(userId, readScope\)/)
   assert.match(service, /data: \{ isRead: true, readAt \}/)
 })
 
 test('全部已读使用 readAt 批量更新', () => {
-  assert.match(service, /markAllUnifiedNotificationsRead\(userId: string\)/)
-  assert.match(service, /where: getUnreadNotificationWhere\(userId\)[\s\S]*data: \{ isRead: true, readAt: now \}/)
+  assert.match(service, /markAllUnifiedNotificationsRead\(userId: string, cutoff = new Date\(\), canReview = false\)/)
+  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ \.\.\.getNotificationCategoryFilter\('all', canReview\), createdAt: \{ lt: cutoff \}, updatedAt: \{ lt: cutoff \} \}\)[\s\S]*data: \{ isRead: true, readAt: now \}/)
 })
 
 test('普通用户不能看到审核分类', () => {
