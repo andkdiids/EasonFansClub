@@ -161,10 +161,16 @@ export async function POST(request: Request, { params }: Context) {
       }
       const hasItems = Object.prototype.hasOwnProperty.call(body, 'items')
       if (hasItems && !normalizeAttackCodes(body.items)) return json({ message: '道具组合无效，请重新选择。' }, 400)
-      return json(await shunAttempt(guard.user.id, body.requestId, undefined, {
+      const result = await shunAttempt(guard.user.id, body.requestId, undefined, {
         friendId: body.friendId || undefined,
         items: hasItems ? body.items : undefined,
-      }))
+      })
+      // Legacy clients expect a capturable transfer DTO on success. An
+      // explicit, stable result prevents an ordinary letter from being offered.
+      if ('outcome' in result && request.headers.get('x-ecfc-shun-outcome') !== 'v2') {
+        return json({ code: 'DEFENDED', message: '对不起，谢谢！本次未顺取成功，反被顺走 ' + result.reflected + ' 挂号费。' }, 409)
+      }
+      return json(result)
     }
     return json({ message: '请求参数无效。' }, 400)
   } catch (error) { return handleShunError(error) }

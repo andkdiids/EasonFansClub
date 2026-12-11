@@ -260,6 +260,20 @@ async function deleteUserRows(tx: Tx, userId: string, deletePublicContent: boole
   return deletedRows
 }
 
+export async function clearSettledShunAccountData(tx: Tx, userId: string) {
+  // A User lock serializes with auxiliary match creation and either side's
+  // escrow movement. Do not delete any record for someone with pending funds.
+  await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`
+  const participants = { OR: [{ actorId: userId }, { targetId: userId }] }
+  const pending = await tx.shunExclusiveChallenge.findFirst({
+    where: { ...participants, status: 'WAITING' }, select: { id: true },
+  })
+  if (pending) throw new Error('SHUN_ESCROW_PENDING')
+  const challenges = await tx.shunExclusiveChallenge.deleteMany({ where: participants })
+  const defenses = await tx.shunDefenseReceipt.deleteMany({ where: participants })
+  return { challenges: challenges.count, defenses: defenses.count }
+}
+
 export async function deleteUserPermanently(input: DeleteUserInput): Promise<DeleteUserResult> {
   const transactionResult = await prisma.$transaction(
     async (tx) => {
@@ -296,7 +310,9 @@ export async function deleteUserPermanently(input: DeleteUserInput): Promise<Del
       }
 
       const storagePaths = collectStoragePaths([target.avatarUrl, target.backgroundUrl, target.Profile?.avatarUrl, target.Profile?.backgroundUrl])
+      const shun = process.env.SHUN_ITEM_PACK_ENABLED === 'true' ? await clearSettledShunAccountData(tx, input.userId) : null
       const deletedRows = await deleteUserRows(tx, input.userId, input.deletePublicContent)
+      if (shun) { deletedRows.shunExclusiveChallenge = shun.challenges; deletedRows.shunDefenseReceipt = shun.defenses }
 
       if (!isSelf) {
         await tx.adminAction.create({

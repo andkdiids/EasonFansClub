@@ -59,7 +59,7 @@ class RequestError extends Error {
 async function api<T>(path: string, body?: object, method?: 'POST'): Promise<T> {
   const response = await fetch('/api/shun-master/' + path, {
     cache: 'no-store', ...(body || method
-      ? { method: method || 'POST', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }
+      ? { method: method || 'POST', ...(body ? { headers: { 'Content-Type': 'application/json', ...(path === 'attempt' ? { 'X-ECFC-Shun-Outcome': 'v2' } : {}) }, body: JSON.stringify(body) } : {}) }
       : {}),
   }).catch(() => { throw new RequestError('网络连接中断，请重试。') })
   const data = await response.json().catch(() => null)

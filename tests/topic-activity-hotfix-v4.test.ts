@@ -301,6 +301,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   comparableBlocks.set('User', packUserFields.filter((field) => field !== packRelation))
   assert.ok(comparableBlocks.delete('ShunItemPackPurchase'))
   const challengeUserRelations = [
+    'shunEscrowHeadroom Int @default(0)',
     'ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")',
     'ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")',
   ]

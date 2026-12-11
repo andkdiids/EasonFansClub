@@ -5147,6 +5147,7 @@ model Task {
 }
 
 model User {
+  shunEscrowHeadroom Int @default(0)
   ShunItemPackPurchase ShunItemPackPurchase[]
   ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")
   ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")

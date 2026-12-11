@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma'
+import { clearSettledShunAccountData } from '../lib/admin-user-deletion'
 import { openShunExclusiveChallenge, advanceShunExclusiveChallenge, getShunExclusiveChallenge } from '../lib/shun-exclusive-challenge'
 import { defaultShunConfig } from '../lib/shun-config'
 import { shunAttempt, shunStartExclusive } from '../lib/shun-master'
@@ -130,12 +131,17 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const spendable = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).points
     assert.equal(await spendable(challenger), 18)
     assert.equal(await spendable(challengeTarget), 13)
+    await assert.rejects(tx(db => clearSettledShunAccountData(db, challengeTarget)), { message: 'SHUN_ESCROW_PENDING' })
+    await assert.rejects(prisma.user.update({ where: { id: challenger }, data: { points: 2147483647 } }))
+    assert.equal(await spendable(challenger), 18, 'outside awards cannot invalidate escrow headroom')
     const submitted = await Promise.all([1, 2, 3].map(() => tx(db => advanceShunExclusiveChallenge(
       db, challengeId, new Date(started.getTime() + 1), { viewerId: challengeTarget, choice: 'SPLIT', round: 1 },
       async () => { throw new Error('Unexpected extra refund') },
     ))))
     assert.ok(submitted.every(row => row.status === 'SETTLED' && row.ownDelta === -7 && row.peerChoice === 'KEEP'))
     assert.equal(await spendable(challenger), 32)
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: challenger } })).shunEscrowHeadroom, 0)
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: challengeTarget } })).shunEscrowHeadroom, 0)
     assert.equal(await spendable(challengeTarget), 13)
     const feeLogs = await prisma.pointLog.findMany({ where: { businessKey: { startsWith: 'shun-challenge:' + challengeId } } })
     assert.deepEqual(feeLogs.map(row => row.points).sort((a, b) => a - b), [-7, 7])
@@ -207,6 +213,8 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.ok(audit?.challenges.some(row => row.status === 'TIMED_OUT' && row.delta === 14))
     assert.ok(audit?.defenses.some(row => row.delta === -1))
     assert.ok(!audit?.challenges.some(row => 'actorChoice' in row || 'targetChoice' in row))
+    assert.deepEqual(await tx(db => clearSettledShunAccountData(db, challengeTarget)), { challenges: 2, defenses: 1 })
+    assert.equal(await spendable(challenger), 0)
   } finally {
     if (users.length) {
       await prisma.userOperationLog.deleteMany({ where: { userId: { in: users }, action: 'PACK_CONFIG_UPDATE' } })

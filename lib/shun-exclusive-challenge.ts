@@ -3,11 +3,21 @@ import { applyChallengeChoice, challengeChoicesForViewer, challengeHold, escrowR
   isShunChallengeChoice, resolveChallenge, shunChallengeDeadline, type ChallengeKind, type ChallengeState } from './shun-challenge-state'
 import { lockShunItemUsers, postShunItemMovement } from './shun-item-inventory'
 import { shunDay } from './shun-master-rules'
+import { SHUN_EXCLUSIVE_RULES } from './shun-pack-rules'
 import { createNotificationWithDb } from './notification-write'
 
 type Tx = Prisma.TransactionClient
 const maxBalance = 2_147_483_647
 const requestKeyPattern = /^[a-zA-Z0-9_-]{16,64}$/
+
+function releaseHeadroom(kind: ChallengeKind) {
+  const hold = challengeHold(kind)
+  if (kind === 'TRUST') return {
+    actor: hold.actor + SHUN_EXCLUSIVE_RULES.trust.stake, target: hold.target + SHUN_EXCLUSIVE_RULES.trust.stake,
+  }
+  const guess = SHUN_EXCLUSIVE_RULES.guess
+  return { actor: hold.actor + guess.base + guess.subsidy, target: hold.target + guess.reverseMax }
+}
 
 export class ShunExclusiveError extends Error {
   constructor(readonly code: 'INVALID' | 'BALANCE' | 'CONFLICT' | 'NOT_FOUND') { super(code) }
@@ -79,9 +89,15 @@ export async function openShunExclusiveChallenge(tx: Tx, input: OpenChallenge, n
     userId: actorId, code: kind, type: 'RESERVED', requestKey: 'challenge:' + row.id, day, configVersion,
   }, { exclusiveEscrow: true })
   if (reserved.duplicate) throw new ShunExclusiveError('CONFLICT')
-  for (const [id, amount] of [[actorId, hold.actor], [targetId, hold.target]] as const) {
-    const changed = await tx.user.updateMany({ where: { id, points: { gte: amount } }, data: { points: { decrement: amount } } })
-    if (changed.count !== 1) throw new ShunExclusiveError('BALANCE')
+  const capacity = releaseHeadroom(kind)
+  for (const [id, amount, reserve] of [[actorId, hold.actor, capacity.actor], [targetId, hold.target, capacity.target]] as const) {
+    const account = await tx.user.findUniqueOrThrow({ where: { id }, select: { points: true, shunEscrowHeadroom: true } })
+    if (account.points < amount || account.points - amount + account.shunEscrowHeadroom + reserve > maxBalance) {
+      throw new ShunExclusiveError('BALANCE')
+    }
+    await tx.user.update({ where: { id }, data: {
+      points: { decrement: amount }, shunEscrowHeadroom: { increment: reserve },
+    } })
   }
   await sendChallengeLetter(tx, row, targetId, 'INCOMING')
   return asViewer(row, actorId)
@@ -122,6 +138,7 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   const hold = challengeHold(row.kind)
   if (row.actorHold !== hold.actor || row.targetHold !== hold.target) throw new Error('SHUN_EXCLUSIVE_ESCROW_MISMATCH')
   const credits = escrowRelease(row.kind, resolution.fees)
+  const capacity = releaseHeadroom(row.kind)
   const reserve = await tx.shunItemEntry.findUniqueOrThrow({ where: { userId_type_requestKey: {
     userId: row.actorId, type: 'RESERVED', requestKey: 'challenge:' + id,
   } } })
@@ -134,13 +151,15 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   if (refunded && row.usedExtra && shunDay(now) === row.day) await refundExtra(row.actorId, row.day)
 
   const logs: Prisma.PointLogCreateManyInput[] = []
-  for (const [userId, held, credit, delta, seat] of [
-    [row.actorId, hold.actor, credits.actor, resolution.fees.actorDelta, 'actor'],
-    [row.targetId, hold.target, credits.target, resolution.fees.targetDelta, 'target'],
+  for (const [userId, held, credit, delta, seat, reserve] of [
+    [row.actorId, hold.actor, credits.actor, resolution.fees.actorDelta, 'actor', capacity.actor],
+    [row.targetId, hold.target, credits.target, resolution.fees.targetDelta, 'target', capacity.target],
   ] as const) {
-    const current = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true } })
-    if (current.points > maxBalance - Math.max(credit, held)) throw new ShunExclusiveError('BALANCE')
-    if (credit) await tx.user.update({ where: { id: userId }, data: { points: { increment: credit } } })
+    const current = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, shunEscrowHeadroom: true } })
+    if (current.shunEscrowHeadroom < reserve || credit > reserve) throw new Error('SHUN_ESCROW_HEADROOM_MISSING')
+    await tx.user.update({ where: { id: userId }, data: {
+      points: { increment: credit }, shunEscrowHeadroom: { decrement: reserve },
+    } })
     if (delta) logs.push({
       userId, action: 'SHUN_STEAL', points: delta, before: current.points + held, after: current.points + credit,
       reason: row.kind === 'TRUST' ? '顺大师 · 信任' : '顺大师 · 猜情寻',

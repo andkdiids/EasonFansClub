@@ -51,3 +51,9 @@ CREATE TABLE `ShunDefenseReceipt` (
     INDEX `ShunDefenseReceipt_targetId_createdAt_id_idx`(`targetId`, `createdAt`, `id`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- Reserve release headroom in the same row all balance mutations already lock.
+ALTER TABLE `User` ADD COLUMN `shunEscrowHeadroom` INT NOT NULL DEFAULT 0, ALGORITHM=INSTANT;
+ALTER TABLE `User` ADD CONSTRAINT `User_shunEscrowHeadroom_safe` CHECK (
+  `shunEscrowHeadroom` >= 0 AND `points` + `shunEscrowHeadroom` <= 2147483647
+) ENFORCED, ALGORITHM=INPLACE, LOCK=NONE;
