@@ -1,0 +1,38 @@
+name: Market avatar frame dialog browser
+on:
+  pull_request:
+    paths:
+      - 'app/market/**'
+      - 'components/market/**'
+      - 'app/api/market/avatar-frames/**'
+      - 'tests/market-frame-modal-browser.test.ts'
+      - '.github/workflows/market-frame-modal-browser.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Test actual dialog and frame card in desktop and mobile viewports
+        env:
+          MARKET_FRAME_MODAL_QA: "1"
+        run: node --import tsx --test tests/market-frame-modal-browser.test.ts
