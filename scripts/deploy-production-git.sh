@@ -848,7 +848,6 @@ else
   log_step "5/8" "Stop legacy Web/Worker processes and establish the cross-instance maintenance drain"
   # This filesystem-only gate must pass before stopping the live application.
   pnpm_with_timeout 1m migration:check:mysql
-  pnpm_with_timeout 1m exec tsx scripts/check-shun-migration-readiness.ts
   stop_legacy_web_app
   stop_legacy_instagram_worker
   start_instagram_maintenance_drain \
