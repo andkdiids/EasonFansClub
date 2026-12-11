@@ -134,6 +134,20 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     await assert.rejects(tx(db => clearSettledShunAccountData(db, challengeTarget)), { message: 'SHUN_ESCROW_PENDING' })
     await assert.rejects(prisma.user.update({ where: { id: challenger }, data: { points: 2147483647 } }))
     assert.equal(await spendable(challenger), 18, 'outside awards cannot invalidate escrow headroom')
+    const guards = await prisma.$queryRaw<Array<{ name: string }>>`
+      SELECT TRIGGER_NAME AS name FROM information_schema.TRIGGERS
+      WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME IN ('User_guard_shun_headroom_insert', 'User_guard_shun_headroom_update')`
+    assert.deepEqual(guards.map(row => row.name).sort(), ['User_guard_shun_headroom_insert', 'User_guard_shun_headroom_update'])
+    await tx(async db => {
+      const [{ mode }] = await db.$queryRaw<Array<{ mode: string }>>`SELECT @@session.sql_mode AS mode`
+      try {
+        await db.$executeRaw`SET SESSION sql_mode = ''`
+        await assert.rejects(db.user.update({ where: { id: challenger }, data: { points: 2147483647 } }))
+        assert.equal((await db.user.findUniqueOrThrow({ where: { id: challenger } })).points, 18)
+      } finally {
+        await db.$executeRaw`SET SESSION sql_mode = ${mode}`
+      }
+    })
     const submitted = await Promise.all([1, 2, 3].map(() => tx(db => advanceShunExclusiveChallenge(
       db, challengeId, new Date(started.getTime() + 1), { viewerId: challengeTarget, choice: 'SPLIT', round: 1 },
       async () => { throw new Error('Unexpected extra refund') },

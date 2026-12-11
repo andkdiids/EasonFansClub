@@ -53,7 +53,22 @@ CREATE TABLE `ShunDefenseReceipt` (
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- Reserve release headroom in the same row all balance mutations already lock.
+-- Enforced CHECK would require a full table copy in MySQL 8. The guards below
+-- use a single-statement trigger so the same migration works in the mysql
+-- CLI and Prisma. Invalid JSON is evaluated only on an invalid balance and
+-- raises a SQL error even in a permissive session (no silent truncation).
 ALTER TABLE `User` ADD COLUMN `shunEscrowHeadroom` INT NOT NULL DEFAULT 0, ALGORITHM=INSTANT;
-ALTER TABLE `User` ADD CONSTRAINT `User_shunEscrowHeadroom_safe` CHECK (
-  `shunEscrowHeadroom` >= 0 AND `points` + `shunEscrowHeadroom` <= 2147483647
-) ENFORCED, ALGORITHM=INPLACE, LOCK=NONE;
+
+CREATE TRIGGER `User_guard_shun_headroom_insert` BEFORE INSERT ON `User` FOR EACH ROW
+SET NEW.shunEscrowHeadroom = CASE
+  WHEN NEW.shunEscrowHeadroom >= 0 AND NEW.points + NEW.shunEscrowHeadroom <= 2147483647
+    THEN NEW.shunEscrowHeadroom
+  ELSE JSON_EXTRACT(CONCAT('SHUN_ESCROW_HEADROOM_VIOLATION:', NEW.shunEscrowHeadroom), '$')
+END;
+
+CREATE TRIGGER `User_guard_shun_headroom_update` BEFORE UPDATE ON `User` FOR EACH ROW
+SET NEW.shunEscrowHeadroom = CASE
+  WHEN NEW.shunEscrowHeadroom >= 0 AND NEW.points + NEW.shunEscrowHeadroom <= 2147483647
+    THEN NEW.shunEscrowHeadroom
+  ELSE JSON_EXTRACT(CONCAT('SHUN_ESCROW_HEADROOM_VIOLATION:', NEW.shunEscrowHeadroom), '$')
+END;
