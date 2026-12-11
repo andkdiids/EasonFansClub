@@ -38,19 +38,24 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (mode === 'remove') {
       // 移出合集：仅影响当前合集的帖子，避免越权清空其他合集。
       const targets = posts.filter((post) => post.userPostGroupId === groupId).map((post) => post.id)
-      if (targets.length) {
-        await tx.post.updateMany({ where: { id: { in: targets }, authorId: guard.user.id, userPostGroupId: groupId }, data: { userPostGroupId: null } })
-      }
-      return { kind: 'ok' as const, moved: targets.length }
+      const updated = targets.length ? await tx.post.updateMany({
+        where: { id: { in: targets }, authorId: guard.user.id, isDeleted: false, userPostGroupId: groupId },
+        data: { userPostGroupId: null },
+      }) : { count: 0 }
+      return { kind: 'ok' as const, moved: updated.count, unchanged: posts.length - targets.length, skipped: targets.length - updated.count }
     }
 
     // 批量移入 / 跨合集移动：全部归入目标合集，覆盖原归属。
-    await tx.post.updateMany({ where: { id: { in: postIds }, authorId: guard.user.id, isDeleted: false }, data: { userPostGroupId: groupId } })
-    return { kind: 'ok' as const, moved: postIds.length }
+    const targets = posts.filter((post) => post.userPostGroupId !== groupId).map((post) => post.id)
+    const updated = targets.length ? await tx.post.updateMany({
+      where: { id: { in: targets }, authorId: guard.user.id, isDeleted: false },
+      data: { userPostGroupId: groupId },
+    }) : { count: 0 }
+    return { kind: 'ok' as const, moved: updated.count, unchanged: posts.length - targets.length, skipped: targets.length - updated.count }
   })
 
   if (result.kind === 'invalid-group') return NextResponse.json({ message: '只能使用自己的个人合集' }, { status: 403 })
   if (result.kind === 'not-found') return NextResponse.json({ message: '部分帖子不存在或已经被删除' }, { status: 404 })
   if (result.kind === 'forbidden') return NextResponse.json({ message: '只能整理自己发布的帖子' }, { status: 403 })
-  return NextResponse.json({ ok: true, moved: result.moved }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  return NextResponse.json({ ok: true, moved: result.moved, unchanged: result.unchanged, skipped: result.skipped }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }

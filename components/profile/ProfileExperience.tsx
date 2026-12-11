@@ -10,6 +10,9 @@ import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
 import { ProfileWall } from '@/components/ProfileWall'
 import { PublicUserModules } from '@/components/PublicUserModules'
 import { ProfilePostBatchBar, ProfilePostCollectionCards } from '@/components/ProfilePostGroups'
+import { ProfileCollectionCreateDialog } from '@/components/ProfileCollectionDialog'
+import collectionStyles from '@/components/ProfileCollectionDialog.module.css'
+import type { ProfilePostGroupView } from '@/lib/profile-post-groups'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
 import { UserDisplayName } from '@/components/UserDisplayName'
@@ -70,7 +73,7 @@ export type ProfileExperienceRelationship = {
   initialRemark: string | null
 }
 
-type PostGroup = { id: string; name: string; sortOrder: number; coverUrl?: string | null; postCount?: number }
+type PostGroup = ProfilePostGroupView
 type PostCard = {
   id: string
   title: string
@@ -848,7 +851,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
 
   const groups = useMemo(() => state.groups || [], [state.groups])
   const [batchMode, setBatchMode] = useState(false)
-  const [collectionManageOpen, setCollectionManageOpen] = useState(false)
+  const [collectionCreateOpen, setCollectionCreateOpen] = useState(false)
+  const collectionMetadataEpoch = useRef(0)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [deleteIds, setDeleteIds] = useState<string[]>([])
   const [deleting, setDeleting] = useState(false)
@@ -858,6 +862,52 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
   const visibleIds = state.items.slice(0, 100).map((post) => post.id)
   const selectedPost = selectedIds.length === 1 ? state.items.find((post) => post.id === selectedIds[0] && post.publicationStatus !== 'CANCELLED') : undefined
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id))
+
+  function rememberNewGroup(group: ProfilePostGroupView) {
+    collectionMetadataEpoch.current += 1
+    setState(previous => ({ ...previous, groups: [...previous.groups.filter(item => item.id !== group.id), { ...group, postCount: 0 }] }))
+  }
+
+  function applyGroupChange(result: { mode: 'add'|'remove'; target: string; ids: string[]; moved: number; skipped: number }) {
+    if (!result.moved) return
+    const epoch = ++collectionMetadataEpoch.current
+    // Reconcile server-chosen covers and counts without replacing loaded cards or pagination.
+    const query = new URLSearchParams({module:'posts',postsPage:'1',groupId:UNGROUPED})
+    void fetch('/api/users/' + encodeURIComponent(uid) + '/public-modules?' + query.toString(), {cache:'no-store'})
+      .then(response => response.ok ? response.json() as Promise<PostPage> : null)
+      .then(payload => {
+        if (epoch !== collectionMetadataEpoch.current || !payload?.groups) return
+        setState(previous=>({...previous,groups:payload.groups ?? previous.groups}))
+      }).catch(()=>{})
+    if (result.skipped) return
+    const wanted = new Set(result.ids)
+    const target = result.mode === 'add' ? result.target : null
+    setState(previous => {
+      const changes = previous.items.filter(post => wanted.has(post.id) && (
+        result.mode === 'add' ? post.userPostGroupId !== target : post.userPostGroupId === result.target
+      ))
+      if (changes.length !== result.moved) return previous
+      const byGroup = new Map<string,number>()
+      for (const post of changes) {
+        if (post.userPostGroupId) byGroup.set(post.userPostGroupId, (byGroup.get(post.userPostGroupId) ?? 0) - 1)
+      }
+      if (target) byGroup.set(target, (byGroup.get(target) ?? 0) + result.moved)
+      const changedIds = new Set(changes.map(post => post.id))
+      const firstCover = changes.find(post=>post.visibility==='PUBLIC' && post.media.some(image=>image.coverUrl))?.media.find(image=>image.coverUrl)?.coverUrl
+      const stays = (groupId === UNGROUPED ? null : groupId) === target
+      return {
+        ...previous,
+        items: stays ? previous.items.map(post=>changedIds.has(post.id)?{...post,userPostGroupId:target}:post)
+          : previous.items.filter(post=>!changedIds.has(post.id)),
+        groups: previous.groups.map(group=>{
+          const delta = byGroup.get(group.id)
+          if (!delta) return group
+          const postCount = Math.max(0,(group.postCount ?? 0)+delta)
+          return {...group,postCount,coverUrl:postCount===0?null:group.coverUrl || (group.id===target ? firstCover : null)}
+        }),
+      }
+    })
+  }
 
   function openDelete(ids: string[]) {
     if (!isSelf || deletePending.current || !ids.length) return
@@ -921,11 +971,11 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
   }, [])
 
   return (
-    <div ref={visitorWorkContainer} className="profile-v2-works">
+    <div ref={visitorWorkContainer} className={`profile-v2-works ${batchMode && isSelf ? collectionStyles.batchActive : ''}`}>
       {isSelf && toolbar ? createPortal(<>
-        <button type="button" aria-label={collectionManageOpen ? '收起合集管理' : '新建合集'}
-          title="新建合集" aria-expanded={collectionManageOpen} disabled={deleting}
-          onClick={() => setCollectionManageOpen((value) => !value)}>
+        <button type="button" aria-label="新建合集" aria-haspopup="dialog"
+          title="新建合集" aria-expanded={collectionCreateOpen} disabled={deleting}
+          onClick={() => setCollectionCreateOpen(true)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6m-3-3h6" /></svg>
         </button>
         <button type="button" aria-label={batchMode ? '完成管理' : '管理帖子'}
@@ -934,6 +984,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 6 2 2 3-4m3 3h10M3 13h4m4 0h10M3 19h4m4 0h10" /></svg>
         </button>
       </>, toolbar) : null}
+      {isSelf ? <ProfileCollectionCreateDialog open={collectionCreateOpen} onClose={() => setCollectionCreateOpen(false)}
+        onCreated={rememberNewGroup} /> : null}
       <ProfilePostCollectionCards
         groups={groups}
         activeGroupId={groupId}
@@ -941,7 +993,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
         uid={uid}
         onSelect={selectGroup}
         onChanged={() => loadPage(1, groupId, false)}
-        manageOpen={collectionManageOpen}
+        manageOpen={groups.length ? undefined : false}
       />
       {groups.length ? (
         <div className="profile-v2-chips" data-no-swipe>
@@ -952,23 +1004,26 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
         </div>
       ) : null}
       {isSelf && batchMode ? (
-        <div className="profile-post-batch-bar" data-no-swipe>
+        <div className={collectionStyles.batchTop} data-no-swipe>
           <label>
             <input type="checkbox" checked={allVisibleSelected} disabled={deleting || !visibleIds.length}
               onChange={() => setSelectedIds(allVisibleSelected ? [] : visibleIds)} /> {state.items.length > 100 ? '选择前 100 篇' : '全选已载入'}
           </label>
           <span aria-live="polite">已选 {selectedIds.length} 篇</span>
           {selectedPost && !deleting ? <Link href={postEditHref(selectedPost.id, profilePostReturnTo())} onClick={rememberPosition}>编辑帖子</Link> : null}
-          <button type="button" disabled={deleting || !selectedIds.length} onClick={() => openDelete(selectedIds)}>删除选中</button>
+          <button type="button" disabled={deleting} onClick={() => { setBatchMode(false); setSelectedIds([]) }}>退出管理</button>
         </div>
       ) : null}
-      {isSelf && batchMode && groups.length > 0 && !deleting ? (
+      {isSelf && batchMode ? (
         <ProfilePostBatchBar
           groupId={groupId === UNGROUPED ? '' : groupId}
           selectedIds={selectedIds}
           groups={groups}
           onClear={() => setSelectedIds([])}
-          onDone={() => loadPage(1, groupId, false)}
+          onDone={applyGroupChange}
+          onCreated={rememberNewGroup}
+          onDelete={() => openDelete(selectedIds)}
+          onExit={() => { setBatchMode(false); setSelectedIds([]) }}
         />
       ) : null}
 

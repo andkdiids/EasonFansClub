@@ -1,0 +1,42 @@
+name: Profile collection management browser
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/profile-collection-v2-browser.yml'
+      - 'components/ProfileCollectionDialog*'
+      - 'components/ProfilePostGroups.tsx'
+      - 'components/profile/ProfileExperience.tsx'
+      - 'app/api/profile/post-groups/**'
+      - 'tests/profile-collection-v2-browser.test.ts'
+permissions:
+  contents: read
+jobs:
+  collections:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      PROFILE_COLLECTION_V2_QA: '1'
+      PROFILE_COLLECTION_BROWSER_QA: '1'
+      PROFILE_QA: '1'
+      PROFILE_QA_OUTPUT: /tmp/ecfc-profile-collections
+      PROFILE_COLLECTION_V2_EVIDENCE: /tmp/ecfc-profile-collections
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/profile-post-groups.test.ts tests/profile-collection-v2-browser.test.ts tests/profile-collection-management-browser.test.ts tests/profile-v2-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-collection-v2-browser-fixture
+          path: /tmp/ecfc-profile-collections
+          if-no-files-found: ignore
+          retention-days: 7
