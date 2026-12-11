@@ -106,7 +106,21 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
   const paths = execFileSync('git', ['ls-tree', '-r', '--name-only', '80b62a5938aba4d2b50075ed0ed55da169c94f4d', '.github'], { encoding: 'utf8' })
     .trim().split('\n').filter(path => !intentionallyReviewedReleaseControlPaths.has(path))
   assert.equal(paths.length, 25, 'all other diagnostic/release-policy files retain their original protection')
-  for (const path of paths) assert.equal(source(path), baseSource(path), path)
+  for (const path of paths) {
+    const historical = baseSource(path)
+    if (path !== '.github/workflows/production-release-approved.yml') {
+      assert.equal(source(path), historical, path)
+      continue
+    }
+    // Only replace the two legacy writer streams; retain every other historic gate.
+    let expected = historical
+    for (const mode of ['deploy', 'rollback']) {
+      const anchor = 'cat candidate/scripts/deploy-safety.sh candidate/scripts/' + mode + '-production-git.sh'
+      assert.equal(expected.split(anchor).length, 2, mode + ' legacy writer anchor')
+      expected = expected.replace(anchor, 'node scripts/assemble-shun-legacy-writer.mjs ' + mode + ' candidate "$GITHUB_SHA"')
+    }
+    assert.equal(source(path), expected, path)
+  }
   const mainUnifiedCi = baseSource('.github/workflows/unified-ci.yml')
   // 两处已评审的堆上限覆盖：生产构建（RC14）与全量类型检查。
   // 后者是因为 app + components + lib + 测试文件的完整 program 已经超过默认 4GB，

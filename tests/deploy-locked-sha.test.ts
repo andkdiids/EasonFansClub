@@ -17,6 +17,7 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'ecfc-locked-sha-'))
+  mkdirSync(path.join(root, 'shared'))
   const releases = path.join(root, 'releases')
   for (const name of ['base', 'newer']) mkdirSync(path.join(releases, name), { recursive: true })
   writeFileSync(path.join(releases, 'base/.deployed-sha'), base + '\n')
@@ -35,6 +36,7 @@ APP_DIR=${quote(f.root.replaceAll('\\', '/'))}
 releases_dir="$APP_DIR/releases"
 current_link="$APP_DIR/current"
 EXPECTED_PRODUCTION_SHA=${quote(base)}
+DEPLOY_SHA=${quote(newer)}
 die() { echo "ERROR: $*" >&2; exit 1; }
 test() { if [ "$1" = -L ] && [ "$2" = "$current_link" ]; then return 0; else command test "$@"; fi; }
 readlink() {
