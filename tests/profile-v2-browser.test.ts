@@ -891,9 +891,10 @@ test('owner toolbar stays beside the works categories at narrow and desktop widt
             await page.locator('.profile-v2-works-header').screenshot({ path: join(OUT, `profile-post-toolbar-${engine.name()}-${width}.png`) })
           }
           await create.click()
-          await page.getByRole('textbox', { name: '新分组名称' }).waitFor()
-          await page.getByRole('button', { name: '收起合集管理' }).click()
-          assert.equal(await page.getByRole('textbox', { name: '新分组名称' }).count(), 0)
+          const dialog = page.getByRole('dialog', { name: '新建合集' })
+          await dialog.getByRole('textbox', { name: '合集名称' }).waitFor()
+          await dialog.getByRole('button', {name:'关闭',exact:true}).click()
+          assert.equal(await dialog.count(), 0)
           await page.getByRole('tab', { name: '沙龙', exact: true }).click()
           assert.equal(await page.locator('.profile-v2-post-toolbar').count(), 0)
           await page.getByRole('tab', { name: '贝多芬与我', exact: true }).click()
