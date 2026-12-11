@@ -995,9 +995,6 @@ export function shunCapture(userId: string, id: string, guess?: { mode: number; 
         } })
       }
     }
-    const actor = options[visible.indexOf(round.actorId)]
-    await notify(tx, id, userId, correct ? '抓到你啦！' : '让 TA 溜了！',
-      correct ? `你成功追回了 ${round.amount} 挂号费！` : `真正顺走你挂号费的是「${actor?.nickname}」，这次没能追回。`, 'capture')
     // Re-read so the capturer's own result carries the persisted bonus amount
     // instead of the pre-roll snapshot.
     const settled = correct ? await tx.shunMasterRound.findUniqueOrThrow({ where: { id } }) : final

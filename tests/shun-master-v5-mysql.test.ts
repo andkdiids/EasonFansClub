@@ -137,10 +137,17 @@ test('V5 MySQL fixture is isolated', { skip: !qa }, async () => {
 
 // ------------------------------------------------------------ bonus roll
 
+async function assertNoCapturerResultNotification(roundId: string, capturerId: string) {
+  const key = `shun:${roundId}:capture`
+  assert.equal(await prisma.notification.count({ where: { recipientId: capturerId, key } }), 0)
+  assert.equal(await prisma.mobilePushDelivery.count({ where: { userId: capturerId, dedupeKey: `notif:${key}` } }), 0)
+}
+
 shunTests('0% never pays a bonus and keeps the settlement unchanged', async () => {
   const fx = await stageTake({ bonusChance: 0 })
   const outcome = await captureCorrect(fx)
   assert.equal(outcome.record.result, 'SUCCESS')
+  await assertNoCapturerResultNotification(fx.round.id, fx.victim.id)
   assert.equal(outcome.record.bonusAwarded, 0)
   // Recovered in full, no extra leg.
   assert.equal(await pointsOf(fx.victim.id), fx.baseline)
@@ -191,6 +198,7 @@ shunTests('a failed capture never rolls the bonus', async () => {
   const decoy = detail.candidates.find((person) => person.uid !== fx.actor.uid)!
   const outcome = await shunCapture(fx.victim.id, fx.round.id, { mode: 2, uid: decoy.uid }) as unknown as SettledCapture
   assert.equal(outcome.record.result, 'FAILED')
+  await assertNoCapturerResultNotification(fx.round.id, fx.victim.id)
   assert.equal(outcome.record.bonusAwarded, 0)
   assert.equal(outcome.record.recovered, 0)
   assert.equal(await prisma.pointLog.count({ where: { action: 'SHUN_BONUS', businessKey: { contains: fx.round.id } } }), 0)
@@ -206,6 +214,9 @@ shunTests('the plain arrest notice uses its own key and lands on 「我顺了谁
   assert.equal(outcome.status, 'SENT_PLAIN')
   const notice = await prisma.notification.findFirstOrThrow({ where: { key: captureNotifyKey(fx.round.id, false) } })
   assert.equal(notice.recipientId, fx.actor.id, '被通知的是被抓到的顺取者')
+  assert.equal(await prisma.mobilePushDelivery.count({
+    where: { userId: fx.actor.id, dedupeKey: `notif:${captureNotifyKey(fx.round.id, false)}` },
+  }), 1)
   assert.equal(notice.title, CAPTURE_RESULT_NOTIFICATION.title)
   assert.equal(notice.content, CAPTURE_RESULT_NOTIFICATION.plain(fx.round.amount))
   assert.equal(notice.link, captureInvestigationLink(fx.round.id))
