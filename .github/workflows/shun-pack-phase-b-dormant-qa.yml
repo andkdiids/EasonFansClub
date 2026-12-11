@@ -117,7 +117,7 @@ jobs:
           drift() { echo 'SHUN_PACK_DARK=UNVERIFIED'; }
           if deploy_run_dark_pack_preflight head_good no_a; then echo 'Unexpected successful preflight: no_a'; exit 1; fi
           if deploy_run_dark_pack_preflight head_good drift; then echo 'Unexpected successful preflight: drift'; exit 1; fi
-      - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-pack-dark-guard.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
+      - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-pack-dark-guard.test.ts tests/shun-pack-service-attestation.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
       - run: pnpm exec playwright install --with-deps chromium
       - name: Verify authenticated weekly purchase against actual Next and MySQL
         env:
