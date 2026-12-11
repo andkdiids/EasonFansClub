@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { canServiceExistingShunPack, hasShunPackLaunchPermit, hasShunPackServiceAttestation } from '../lib/shun-pack-service-attestation'
-import { isShunPackRuntimeReady } from '../lib/shun-pack-runtime-state'
+import { isShunPackRuntimeReady } from '../lib/shun-pack-runtime'
 
 test('an exact launch permit only qualifies in the active release with an installed compatible pair', t => {
   const root = mkdtempSync(join(tmpdir(), 'shun-launch-proof-'))
