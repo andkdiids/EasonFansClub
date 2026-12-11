@@ -1,4 +1,4 @@
-import { isShunPackRuntimeReady } from './shun-pack-runtime-state'
+import { canServiceExistingShunPack } from './shun-pack-service-attestation'
 import type { PointActionType, Prisma } from '@prisma/client'
 import { formatBeijingDateTimeMinute } from '@/lib/beijing-time'
 import { getShanghaiDateKey, getShanghaiDayRange, parseBeijingDate, shiftShanghaiDateKey } from '@/lib/checkin'
@@ -304,7 +304,7 @@ export async function adjustRegistrationFeeBalance(
   const user = await tx.user.findUniqueOrThrow({ where: { id: input.userId }, select: { points: true } })
   // Replacing a balance is ambiguous while some of the user's points are held.
   // Ordinary debit/credit deltas continue to work against spendable points.
-  if (isShunPackRuntimeReady() && await tx.shunExclusiveChallenge.count({ where: {
+  if (canServiceExistingShunPack() && await tx.shunExclusiveChallenge.count({ where: {
     status: 'WAITING', OR: [{ actorId: input.userId }, { targetId: input.userId }],
   } })) throw new Error('SHUN_ESCROW_PENDING')
   const difference = input.targetPoints - user.points

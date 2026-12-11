@@ -283,7 +283,7 @@ export async function shunTransaction<T>(callback: (tx: Tx) => Promise<T>) {
  * counting can never release extra quota on launch day.
  */
 function exclusiveShunReady() {
-  return isShunPackRuntimeReady()
+  return canServiceExistingShunPack()
 }
 
 function targetChallengeQuota(day: string): Prisma.ShunExclusiveChallengeWhereInput {
@@ -293,7 +293,7 @@ function targetChallengeQuota(day: string): Prisma.ShunExclusiveChallengeWhereIn
 export async function shunStartExclusive(actorId: string, options: {
   targetId: string; kind: ChallengeKind; choice: unknown; requestKey: string
 }, clock = () => new Date()) {
-  if (!exclusiveShunReady() || !shunItemsFeatureEnabled() || process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED === 'true') {
+  if (!isShunPackRuntimeReady() || !shunItemsFeatureEnabled() || process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED === 'true') {
     throw new ShunError('DISABLED', '专属挑战暂未开放。')
   }
   return shunTransaction(async tx => {
@@ -1970,7 +1970,7 @@ export async function shunTargetFriends(actorId: string, options: { q?: string; 
     id: string; uid: number; nickname: string; displayName: string; remark: string | null; avatarUrl: string | null
   }>, total: 0, nextCursor: null as string | null }
   if (!shunItemsFeatureEnabled()) return empty
-  if (options.challenge && (!exclusiveShunReady() || process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED === 'true')) return empty
+  if (options.challenge && (!isShunPackRuntimeReady() || process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED === 'true')) return empty
   const day = shunDay(new Date())
   const [friends, actor, previous, blocks, challengeTargets, defendedTargets, state] = await Promise.all([
     loadFriendIds(actorId),

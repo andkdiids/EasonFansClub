@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { prisma } from '../../lib/prisma'
+import { adjustRegistrationFeeBalance } from '../../lib/registration-fee'
+import { clearSettledShunAccountData } from '../../lib/admin-user-deletion'
+import { listMyShunChallenges } from '../../lib/shun-challenge-history'
 import { shunAdvanceExclusive, shunStartExclusive, ShunError } from '../../lib/shun-master'
 import { runExclusiveDeadlineSweep } from '../../lib/shun-notify-worker'
 import { getShunPackOffer, purchaseShunPack, ShunPackPurchaseError } from '../../lib/shun-pack-purchase'
@@ -30,6 +33,13 @@ async function main() {
     await assert.rejects(choose, disabled)
     await runExclusiveDeadlineSweep(at)
   } else if (mode === 'choose') {
+    const existing = await listMyShunChallenges(viewerId)
+    assert.ok(existing?.challenges.some(challenge => challenge.id === id && challenge.status === 'WAITING'))
+    await assert.rejects(prisma.$transaction(tx => adjustRegistrationFeeBalance(tx, {
+      userId: viewerId, targetPoints: 0, reason: 'Isolated held balance guard', now: at,
+    })), { message: 'SHUN_ESCROW_PENDING' })
+    await assert.rejects(prisma.$transaction(tx => clearSettledShunAccountData(tx, viewerId)),
+      { message: 'SHUN_ESCROW_PENDING' })
     assert.equal((await choose()).status, 'SETTLED')
   } else {
     await runExclusiveDeadlineSweep(at)
