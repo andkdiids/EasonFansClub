@@ -42,7 +42,7 @@ test('1 — an unresolved letter keeps the anonymous heading and signature', () 
 test('2 — identity is resolved only after the round is settled', () => {
   assert.match(letterLib, /const outcome: AnonymousLetterOutcome \| null = round\.result === 'SUCCESS' \|\| round\.result === 'FAILED' \? round\.result : null/)
   assert.match(letterLib, /captured: outcome !== null/, 'captured 必须由结算状态推导')
-  assert.match(letterLib, /capturable: outcome === null && \(round\.candidates as string\[\]\)\.length === 3/)
+  assert.match(letterLib, /capturable: outcome === null && hasShunCaptureSnapshot\(round\.candidates\)/)
   // shunPerson is called only inside the settled branch of the payload.
   const projection = letterLib.slice(letterLib.indexOf('export async function readAnonymousLetter'))
   assert.match(projection, /result: outcome && \{[\s\S]{0,160}shunPerson\(prisma, round\.actorId\) \}/,
