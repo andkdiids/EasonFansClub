@@ -90,7 +90,11 @@ test('shine uses a duplicate alpha image and a clipped scan instead of a rectang
   assert.match(component, /<img src=\{badge\.imageUrl \|\| ''\} alt="" className="badge-shimmer-layer" loading="lazy" \/>/)
   assert.match(component, /<img src=\{badge\.imageUrl \|\| ''\} alt="" aria-hidden="true" loading="lazy" className="badge-exterior-halo" \/>/)
   assert.match(component, /className="user-badge-image"/)
-  assert.equal((component.match(/className="user-badge-image"/g) || []).length, 1)
+  const [animated, summary] = component.split('function StaticBadgeThumbnail(')
+  assert.equal((animated.match(/className="user-badge-image"/g) || []).length, 1)
+  const summaryBody = summary.split('function BadgeDetail(')[0]
+  assert.equal((summaryBody.match(/className="user-badge-image"/g) || []).length, 1)
+  assert.doesNotMatch(summaryBody, /badge-(?:shimmer|exterior|visual-sparkles)/)
   assert.doesNotMatch(component, /badge-shine-mask/)
   assert.match(css, /\.badge-shimmer-clip \{[\s\S]*overflow:hidden[\s\S]*opacity:0/)
   assert.match(css, /@supports \(\(mask-image:linear-gradient[\s\S]*\.badge-effect-shine \.badge-shimmer-clip \{ opacity:1/)
