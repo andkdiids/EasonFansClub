@@ -565,9 +565,9 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemEntry.count({
       where: { userId: sender.id, requestKey: 'forced-transaction-failure' },
     }), 0)
-    const [ambusher, onlyTarget, decoyOne, decoyTwo] = await Promise.all([fixture(), fixture(40), fixture(), fixture()])
+    const [ambusher, onlyTarget, decoyOne] = await Promise.all([fixture(), fixture(40), fixture()])
     const hidden = await prisma.user.findMany({
-      where: { id: { notIn: [ambusher.id, onlyTarget.id, decoyOne.id, decoyTwo.id] }, permanentlyOptedOutAt: null },
+      where: { id: { notIn: [ambusher.id, onlyTarget.id] }, permanentlyOptedOutAt: null },
       select: { id: true },
     })
     const hiddenIds = hidden.map(({ id }) => id)
@@ -591,6 +591,23 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       assert.equal(await prisma.pointLog.count({ where: { userId: { in: [ambusher.id, onlyTarget.id] } } }), 0)
       assert.equal(await prisma.shunItemEntry.count({ where: { userId: ambusher.id, type: 'USED' } }), 0)
       assert.equal(await prisma.shunItemPending.count({ where: { userId: ambusher.id } }), 1)
+      // With one real decoy, the ordinary two-person investigation remains
+      // possible. The ineffective Ambush reservation must be unwound.
+      await prisma.user.updateMany({ where: { id: decoyOne.id, permanentlyOptedOutAt: marker }, data: { permanentlyOptedOutAt: null } })
+      const attempt = await shunAttempt(ambusher.id, randomUUID())
+      const round = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: attempt.id } })
+      assert.equal(round.victimId, onlyTarget.id)
+      assert.deepEqual(new Set(round.candidates as string[]), new Set([ambusher.id, decoyOne.id]))
+      const investigation = await shunCapture(onlyTarget.id, round.id)
+      assert.equal(investigation.mode, 2)
+      assert.deepEqual(new Set(investigation.candidates?.map(({ uid }) => uid)), new Set([ambusher.uid, decoyOne.uid]))
+      assert.equal(attempt.usedItems.some(({ code }) => code === 'EXTRA_SUSPECT'), false)
+      assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: round.id, code: 'EXTRA_SUSPECT' } }), 0)
+      assert.equal(await prisma.shunItemEntry.count({ where: { userId: ambusher.id, type: 'USED' } }), 0)
+      assert.equal(await prisma.shunItemPending.count({ where: { userId: ambusher.id } }), 0)
+      const after = await shunItemBox(ambusher.id)
+      assert.ok(after.enabled && 'items' in after)
+      assert.equal(after.items.find(({ code }) => code === 'EXTRA_SUSPECT')?.available, 1)
     } finally {
       await prisma.user.updateMany({ where: { id: { in: hiddenIds }, permanentlyOptedOutAt: marker }, data: { permanentlyOptedOutAt: null } })
     }
