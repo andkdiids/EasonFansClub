@@ -7,7 +7,7 @@ export const FORUM_DISCOVERY_RECENT_RECOMMENDATION_LIMIT = 60
 export const FORUM_PRESENTATION_MODE_STORAGE_KEY = 'forum-presentation-mode'
 export const FORUM_FISH_MINIMAL_STORAGE_KEY = 'forum-fish-minimal'
 
-export type ForumDiscoveryMode = 'recommend' | 'latest' | 'hot'
+export type ForumDiscoveryMode = 'recommend' | 'latest' | 'hot' | 'friends'
 export type ForumPresentationMode = 'xiaochenshu' | 'fish'
 
 export type ForumDiscoveryTab = { value: string; label: string }
@@ -30,7 +30,7 @@ export function buildForumDiscoveryTabs(boards: ReadonlyArray<{ slug: string; na
 
 export function parseForumDiscoveryMode(value: unknown): ForumDiscoveryMode | null {
   if (value === undefined) return 'recommend'
-  return value === 'recommend' || value === 'latest' || value === 'hot' ? value : null
+  return value === 'recommend' || value === 'latest' || value === 'hot' || value === 'friends' ? value : null
 }
 
 export function parseForumPresentationMode(value: unknown): ForumPresentationMode {
