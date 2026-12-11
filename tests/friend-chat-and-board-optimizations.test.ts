@@ -50,7 +50,10 @@ test('私信列表保留当前用户的手动置顶优先级', () => {
 })
 
 test('好友聊天列表和通讯录好友行都限制为一枚勋章，资料卡默认不受影响', () => {
-  assert.equal((friendDock.match(/maxDisplay=\{1\}/g) || []).length, 2)
+  assert.match(friendDock, /badge=\{peer\.equippedBadge\} badgePresentation="summary"/)
+  assert.match(friendDock, /badge=\{chatFriend\.equippedBadge\} badgePresentation="summary"/)
+  assert.match(friendDock, /badge=\{friend\.equippedBadge\} compact maxDisplay=\{1\}/)
+  assert.doesNotMatch(read('components/FriendProfileCard.tsx'), /badgePresentation="summary"/)
   assert.match(friendDock, /置顶聊天/)
   assert.match(friendDock, /取消置顶/)
   assert.match(friendDock, /onTogglePin/)
