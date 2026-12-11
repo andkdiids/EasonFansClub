@@ -1,5 +1,47 @@
 // The workflow appends this entry to the unmodified, reviewed ledger reader
 // and the already tested schema inspector. No release or data changes.
+import { spawnSync as shunSpawnSync } from 'node:child_process'
+
+function emitShunLegacyDiff(release, env) {
+  const pkg = createRequire(path.join(release, 'package.json'))
+  const prismaCli = pkg.resolve('prisma/build/index.js')
+  const schema = path.join(release, 'prisma', 'schema.prisma')
+  const diff = shunSpawnSync(process.execPath,
+    [prismaCli, 'migrate', 'diff', '--from-schema-datasource', schema, '--to-schema-datamodel', schema, '--script', '--exit-code'],
+    { cwd: release, encoding: 'utf8', timeout: 65000, maxBuffer: 512000, env: { ...process.env, DATABASE_URL: env } })
+  requireThat(!diff.error && (diff.status === 0 || diff.status === 2), 'SHUN_PRODUCTION_DIFF_UNVERIFIED')
+  const clean = stripComments(diff.stdout ?? '').trim()
+  if (diff.status === 0) {
+    requireThat(clean.length === 0, 'SHUN_PRODUCTION_DIFF_UNVERIFIED')
+    console.log('SHUN_LEGACY_DIFF_COUNT=0')
+    return
+  }
+  const ops = splitSqlStatements(clean)
+  requireThat(ops.length > 0 && ops.length <= 160, 'SHUN_PRODUCTION_DIFF_UNVERIFIED')
+  const quote = String.fromCharCode(96)
+  const identifier = quote + '([A-Za-z_][A-Za-z0-9_]{0,63})' + quote
+  const table = new RegExp('^(ALTER|CREATE|DROP) TABLE ' + identifier + '([\\s\\S]*)$', 'i')
+  const index = new RegExp('^(CREATE (?:UNIQUE )?|DROP )INDEX ' + identifier + ' ON ' + identifier, 'i')
+  const foreign = new RegExp('^(?:DROP FOREIGN KEY|ADD CONSTRAINT) ' + identifier + '(?: FOREIGN KEY.*)?$', 'i')
+  const rows = []
+  for (const statement of ops) {
+    const t = table.exec(statement.trim())
+    const k = index.exec(statement.trim())
+    if (t) {
+      const change = t[3].trim()
+      const fk = foreign.exec(change)
+      rows.push([t[1].toUpperCase(), t[2], fk ? fk[1] : 'na'])
+    } else if (k) {
+      rows.push([k[1].trim().replace(/ /g, '_').toUpperCase(), k[3], k[2]])
+    } else {
+      rows.push(['UNKNOWN','na','na'])
+    }
+  }
+  console.log('SHUN_LEGACY_DIFF_SHA256=' + createHash('sha256').update(clean).digest('hex'))
+  console.log('SHUN_LEGACY_DIFF_COUNT=' + rows.length)
+  for (const row of rows) console.log('SHUN_LEGACY_DIFF_OBJECT=' + row.join(':'))
+}
+
 async function runShunProductionReadonly() {
   const expectedLive = 'bbcd86d0a3f4ebe9f1ce89cb0b98275857b93bca'
   if (process.platform !== 'linux' || fs.realpathSync(APP_ROOT) !== APP_ROOT || process.cwd() !== APP_ROOT) throw new DiagnosticFailure('SHUN_PRODUCTION_PATH_UNVERIFIED')
@@ -20,6 +62,13 @@ async function runShunProductionReadonly() {
     return migration.sql
   })
   const { databaseUrl, target } = readReleaseEnvironment(release)
+  if (process.argv[2] === 'legacy-diff') {
+    emitShunLegacyDiff(release, databaseUrl)
+    requireThat(fs.realpathSync(current) === release, 'SHUN_PRODUCTION_SHA_UNVERIFIED')
+    console.log('SHUN_PRODUCTION_CURRENT=' + expectedLive)
+    return
+  }
+  requireThat(!process.argv[2] || process.argv[2] === 'transaction-shape', 'SHUN_PRODUCTION_MODE_INVALID')
   process.env.DATABASE_URL = databaseUrl
   const { PrismaClient } = createRequire(path.join(release, 'package.json'))('@prisma/client')
   const db = new PrismaClient({ log: [] })

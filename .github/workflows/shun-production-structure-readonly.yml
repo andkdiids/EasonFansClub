@@ -1,6 +1,13 @@
 name: Shun transaction structure read-only evidence
 on:
   workflow_dispatch:
+    inputs:
+      evidence_mode:
+        description: Existing transaction metadata or separate read-only Prisma legacy-difference inventory
+        required: true
+        type: choice
+        options: [transaction-shape, legacy-diff]
+        default: transaction-shape
 permissions:
   contents: read
 concurrency:
@@ -52,8 +59,10 @@ jobs:
           SSH_PORT: ${{ secrets.SERVER_PORT }}
           KEY_FILE: ${{ steps.ssh.outputs.key_file }}
           HOSTS_FILE: ${{ steps.ssh.outputs.hosts_file }}
+          SHUN_EVIDENCE_MODE: ${{ inputs.evidence_mode }}
         run: |
           set -euo pipefail
+          case "$SHUN_EVIDENCE_MODE" in transaction-shape|legacy-diff) ;; *) exit 1 ;; esac
           output="$RUNNER_TEMP/shun-readonly-transport-result"
           umask 077
           trap 'rm -f -- "$output"' EXIT
@@ -69,7 +78,7 @@ jobs:
             -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOSTS_FILE" \
             -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 "$SSH_USER@$SSH_HOST" \
-            'cd /home/apps/easonfansclub && test -f .deploy.lock && test ! -L .deploy.lock && exec flock -s -n -E 78 .deploy.lock node --input-type=module -' >"$output" 2>&1 || status=$?
+            "cd /home/apps/easonfansclub && test -f .deploy.lock && test ! -L .deploy.lock && exec flock -s -n -E 78 .deploy.lock node --input-type=module - '$SHUN_EVIDENCE_MODE'" >"$output" 2>&1 || status=$?
           if [ "$status" -ne 0 ]; then
             echo "SHUN_READONLY_TRANSPORT_EXIT=$status"
             grep -E '^SHUN_PACK_REVIEWED_SCHEMA_READONLY_FAILED=[A-Z_]+$' "$output" || true
@@ -79,7 +88,11 @@ jobs:
             if grep -q 'Permission denied' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=ACCESS; fi
             exit "$status"
           fi
-          grep -Fx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED' "$output"
+          if [[ "$SHUN_EVIDENCE_MODE" == legacy-diff ]]; then
+            grep -Ex '^SHUN_LEGACY_DIFF_(SHA256=[0-9a-f]{64}|COUNT=[0-9]+|OBJECT=[A-Za-z0-9_:]+)$' "$output"
+          else
+            grep -Fx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED' "$output"
+          fi
           grep -Ex '^SHUN_PRODUCTION_CURRENT=[0-9a-f]{40}$' "$output"
       - name: Remove runner connection files
         if: always() && steps.ssh.outputs.key_file != ''
