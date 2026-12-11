@@ -138,7 +138,7 @@ export function HomeAnywhereDoorMediaPreview({ media, mediaCount, title, href }:
 
   return (
     <>
-      <div className={`grid ${items.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5`} aria-label={`动态媒体预览，共 ${mediaCount} 项`}>
+      <div className={`grid w-full self-stretch ${items.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5`} aria-label={`动态媒体预览，共 ${mediaCount} 项`}>
         {items.map((item, index) => (
           <HomeAnywhereDoorMediaTile key={item.id + ':' + item.url + ':' + item.thumbnailUrl}
             media={item} label={`${item.type === 'VIDEO' ? '视频' : '图片'} ${index + 1}`}
