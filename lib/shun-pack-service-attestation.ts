@@ -1,10 +1,10 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { isShunPackRuntimeReady } from './shun-pack-runtime-state'
 
-function readRegularFile(path: string): string {
+function readRegularFile(path: string, limit = 128): string {
   const stat = lstatSync(path)
-  if (!stat.isFile() || stat.size > 128) return ''
+  if (!stat.isFile() || stat.size > limit) return ''
   return readFileSync(path, 'utf8')
 }
 
@@ -17,6 +17,29 @@ export function hasShunPackServiceAttestation(releaseDirectory: string, deploySh
     if (!lstatSync(source).isDirectory()) return false
     return readRegularFile(join(source, 'shun-pack-dark.version')) === 'shun-pack-dark-v1\n'
       && readRegularFile(join(release, '.shun-pack-servicing')) === 'shun-pack-servicing-v1 ' + deploySha + '\n'
+  } catch {
+    return false
+  }
+}
+
+/** Inspect only; it does not issue permits, enable entry, or modify shared state. */
+export function hasShunPackLaunchPermit(releaseDirectory: string, deploySha: string): boolean {
+  try {
+    const release = realpathSync(releaseDirectory)
+    if (!hasShunPackServiceAttestation(release, deploySha)) return false
+    const releases = dirname(release)
+    if (basename(releases) !== 'releases') return false
+    const app = dirname(releases)
+    const current = join(app, 'current')
+    if (!lstatSync(current).isSymbolicLink() || realpathSync(current) !== release) return false
+    if (readRegularFile(join(release, '.deployed-sha')) !== deploySha + '\n') return false
+    const shared = join(app, 'shared')
+    if (!lstatSync(shared).isDirectory() || realpathSync(shared) !== shared) return false
+    const floor = readRegularFile(join(shared, '.shun-rollback-floor-v1'), 4096).split('\n')
+    if (floor.shift() !== 'ECFC_SHUN_ESCROW_FLOOR_V1' || floor.pop() !== '' ||
+      floor.length < 2 || floor.length > 64 || new Set(floor).size !== floor.length ||
+      !floor.every(sha => /^[a-f0-9]{40}$/.test(sha)) || !floor.includes(deploySha)) return false
+    return readRegularFile(join(shared, '.shun-pack-launch-v1')) === 'shun-pack-launch-v1 ' + deploySha + '\n'
   } catch {
     return false
   }
