@@ -404,7 +404,30 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     const delivered = await prisma.notification.findMany({ where: { recipientId: trapVictim.id, key: `shun:${trapped.id}:taken-letter` } })
     assert.equal(delivered.length, 1)
     assert.equal(delivered[0].actorId, null)
-    const golden = await shunCapture(trapVictim.id, trapped.id)
+    const originalRound = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: trapped.id } })
+    const duplicate = originalRound.goldenDecoyId!
+    assert.ok(duplicate)
+    const original = [sender.id, duplicate, ...(originalRound.candidates as string[]).filter((id) => id !== sender.id && id !== duplicate)]
+    const replaceIndex = 2
+    assert.ok(replaceIndex >= 0)
+    const corrupt = original.map((id, index) => index === replaceIndex ? duplicate : id)
+    await prisma.shunMasterRound.update({ where: { id: trapped.id }, data: { candidates: corrupt } })
+    await assert.rejects(shunCapture(trapVictim.id, trapped.id, { mode: 3, uid: sender.uid }), { code: 'MODE_CHANGED' })
+    assert.deepEqual((await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: trapped.id } })).candidates, corrupt)
+    const [golden, concurrentRead] = await Promise.all([
+      shunCapture(trapVictim.id, trapped.id), shunCapture(trapVictim.id, trapped.id),
+    ])
+    assert.deepEqual(golden.candidates, concurrentRead.candidates)
+    assert.equal(new Set(golden.candidates?.map(({ uid }) => uid)).size, 3)
+    assert.ok(!JSON.stringify(golden).includes(sender.id))
+    const repaired = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: trapped.id } })
+    const repairedIds = repaired.candidates as string[]
+    assert.equal(new Set(repairedIds).size, 4)
+    assert.equal(repairedIds.includes(trapVictim.id), false)
+    for (const [index, id] of original.entries()) if (index !== replaceIndex) assert.equal(repairedIds[index], id)
+    for (const field of ['goldenUntil', 'goldenDecoyId', 'capturedAt', 'selectedId', 'result', 'amount', 'mode'] as const) {
+      assert.deepEqual(repaired[field], originalRound[field], field)
+    }
     assert.equal(golden.mode, 3)
     assert.equal(golden.candidates?.length, 3)
     const reread = await shunCapture(trapVictim.id, trapped.id)

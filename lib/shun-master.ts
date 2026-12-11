@@ -3,11 +3,13 @@ import { createHmac, randomBytes, randomInt } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { createNotificationWithDb } from '@/lib/notification-write'
 import { awardRegistrationFee, consumeRegistrationFee, getRegistrationFeeHistoryWindow, type RegistrationFeeHistoryRange } from '@/lib/registration-fee'
-import { activityTier, captureMode, defaultShunConfig, friendPoolDraw, pickStratified, shunDay, shunRulesChanged, shuffle, validateShunConfig, weightedIndex, SHUN_CAPTURE_NOTIFY_STATUS, SHUN_CAPTURE_NOTIFY_WINDOW_MS, SHUN_NOTIFY_STATUS, SHUN_NOTIFY_WINDOW_MS, type ShunConfig } from './shun-master-rules'
+import { activityTier, captureMode, defaultShunConfig, friendPoolDraw, pickStratified, shunDay, shunRulesChanged, validateShunConfig, weightedIndex, SHUN_CAPTURE_NOTIFY_STATUS, SHUN_CAPTURE_NOTIFY_WINDOW_MS, SHUN_NOTIFY_STATUS, SHUN_NOTIFY_WINDOW_MS, type ShunConfig } from './shun-master-rules'
 import { ANONYMOUS_LETTER_NOTIFICATION, anonymousLetterNotificationLink, readAnonymousMessageField, type AnonymousMessageField } from './shun-anonymous-letter'
 import { CAPTURE_RESULT_NOTIFICATION, captureInvestigationLink, captureLetterLink, readCaptureMessageField } from './shun-capture-letter'
 import { shunInvestigationLink } from './shun-letter-notification'
-import { shunPerson } from './shun-person'
+import { shunPerson, shunPersonFields } from './shun-person'
+import { getPublicUserDisplayName } from '@/lib/friend-display'
+import { buildShunCaptureSnapshot, completeShunCaptureSlots, hasShunCaptureSnapshot, prepareShunCaptureSlots, visibleShunCaptureIds } from './shun-capture-candidates'
 import { pickDecoys, type DecoyCandidate } from './shun-decoys'
 import { triggerBadgeEvaluation } from './badge-rule-engine'
 import { shunClosedMessage, shunOpenHoursState } from './shun-open-hours'
@@ -343,7 +345,7 @@ async function present(tx: Tx, round: Round, side: 'out' | 'in', hasLetter = fal
     .map((effect) => effect.code)
   return {
     id: round.id, amount: round.amount, recovered: round.recovered, result: round.result,
-    createdAt: round.createdAt, goldenUntil: round.goldenUntil, canCapture: [3, 4].includes((round.candidates as string[]).length),
+    createdAt: round.createdAt, goldenUntil: round.goldenUntil, canCapture: hasShunCaptureSnapshot(round.candidates),
     usedItems: attackCodes.map((code) => ({ code, name: SHUN_ITEM_CATALOG[code as ShunAttackCode].name })),
     // The platform bonus is part of the capturer's own settlement view. It is
     // never shown to anybody else and never leaks into the caught player's copy.
@@ -433,14 +435,14 @@ function decoyCandidate(row: { id: string; avatarUrl: string | null; lastActiveA
  * touches the ledger, so the settlement transaction stays short.
  */
 async function selectDecoys(tx: Tx, input: {
-  actorId: string; victimId: string; actorHasAvatar: boolean; actorTier: number; count?: number
+  actorId: string; victimId: string; actorHasAvatar: boolean; actorTier: number; count?: number; keepIds?: string[]
 }) {
   const links = await tx.friendship.findMany({
     where: { OR: [{ userAId: input.victimId }, { userBId: input.victimId }] },
     select: { userAId: true, userBId: true }, take: 500,
   })
   const friendIds = [...new Set(links.map((link) => link.userAId === input.victimId ? link.userBId : link.userAId))]
-  const excluded = [input.actorId, input.victimId]
+  const excluded = [...new Set([input.actorId, input.victimId, ...(input.keepIds ?? [])])]
   const rows = Prisma.sql`
     SELECT u.id, u.avatarUrl, u.lastActiveAt FROM User u
   `
@@ -458,7 +460,7 @@ async function selectDecoys(tx: Tx, input: {
     friends: friends.map(decoyCandidate),
     active: active.map(decoyCandidate),
     fallback: fallback.map(decoyCandidate),
-  }, { id: input.actorId, hasAvatar: input.actorHasAvatar, tier: input.actorTier }, input.count ?? 2, randomInt, [input.victimId])
+  }, { id: input.actorId, hasAvatar: input.actorHasAvatar, tier: input.actorTier }, input.count ?? 2, randomInt, excluded)
 }
 
 /**
@@ -699,12 +701,21 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
       actorTier: recencyTier(actor.lastActiveAt), count: combo.decoyCount,
     })
     mark('decoys')
-    if (selectedDecoys.length !== combo.decoyCount) {
+    if (selectedDecoys.length === 0) {
       await tx.userOperationLog.create({ data: { userId: actorId, category: 'SHUN_MASTER', action: 'NO_TARGET',
         summary: '候选不足，未扣除挂号费', source: 'WEB', operatorType: 'USER', metadata: { reason: 'INSUFFICIENT_DECOYS' } } })
       return null
     }
-    const candidates = shuffle([actorId, ...selectedDecoys])
+    const candidates = buildShunCaptureSnapshot(actorId, victim.id, selectedDecoys, randomInt)
+    if (!hasShunCaptureSnapshot(candidates) || candidates.length !== 1 + selectedDecoys.length) {
+      throw new Error('SHUN_CAPTURE_SNAPSHOT_INVARIANT')
+    }
+    // An Ambush with too few distinct decoys does not consume stock. Release
+    // its reservation (if any) while retaining all other stacked item effects.
+    const effectiveCodes = codes.filter((code) => code !== 'EXTRA_SUSPECT' || selectedDecoys.length === combo.decoyCount)
+    if (pending?.code === 'EXTRA_SUSPECT' && codes.includes('EXTRA_SUSPECT') && !effectiveCodes.includes('EXTRA_SUSPECT')) {
+      await releaseShunPending(tx, pending, day, `expire:${pending.reservationId}`)
+    }
     const round = await tx.shunMasterRound.create({ data: {
       actorId, victimId: victim.id, requestId, day, rolled, amount, createdAt: now,
       goldenUntil: new Date(now.getTime() + config.goldenMinutes * 60000), candidates,
@@ -723,8 +734,8 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     await ledger(tx, round.id, actorId, actorBalance, amount, 'take')
     await ledger(tx, round.id, victim.id, victimBalance, -amount, 'take')
     if (activeItems) {
-      const usedPending = pending?.code && codes.includes(pending.code as ShunAttackCode)
-      for (const code of codes) {
+      const usedPending = pending?.code && effectiveCodes.includes(pending.code as ShunAttackCode)
+      for (const code of effectiveCodes) {
         const consumePending = pending?.code === code
         const { entry } = await postShunItemMovement(tx, {
           userId: actorId, code, type: 'USED',
@@ -919,6 +930,49 @@ export async function readShunRecordPage(userId: string, side: 'in' | 'out', pag
   return { records: await Promise.all(page.map(renderHistory)), focused: focused && await renderHistory(focused) }
 }
 
+async function loadShunCaptureSnapshot(tx: Tx, round: Round, submitting: boolean) {
+  const unavailable = () => new ShunError('UNAVAILABLE', '可用嫌疑人不足，本次不可抓捕。')
+  const raw = round.candidates
+  if (!hasShunCaptureSnapshot(raw) || round.actorId === round.victimId || round.capturedAt || round.selectedId) throw unavailable()
+  const read = (ids: string[]) => tx.user.findMany({
+    where: { id: { in: ids }, ...eligible, OR: [{ id: round.actorId }, transactionAccount] },
+    select: { ...shunPersonFields, id: true, lastActiveAt: true },
+  })
+  const ids = [...new Set([round.actorId, ...raw.filter((id): id is string => typeof id === 'string')])]
+  const rows = await read(ids)
+  const actor = rows.find((row) => row.id === round.actorId)
+  if (!actor) throw unavailable()
+  const slots = prepareShunCaptureSlots(raw, round.actorId, round.victimId, new Set(rows.map(({ id }) => id)))
+  if (!slots) throw unavailable()
+  const missing = slots.filter((id) => id === null).length
+  const keepIds = slots.filter((id): id is string => id !== null)
+  // A guess made from a stale/damaged list must never settle against a new list.
+  // The authenticated start call performs the repair under the existing global
+  // transaction lock, so concurrent devices then receive the exact same list.
+  if (submitting && missing > 0) throw new ShunError('MODE_CHANGED', '抓捕名单已变化，请重新查看候选人。')
+  const replacements = missing ? await selectDecoys(tx, {
+    actorId: round.actorId, victimId: round.victimId, actorHasAvatar: !!actor.avatarUrl,
+    actorTier: recencyTier(actor.lastActiveAt), count: missing, keepIds,
+  }) : []
+  const filled = replacements.length ? await read(replacements) : []
+  const candidates = completeShunCaptureSlots(slots, filled.map(({ id }) => id), round.victimId)
+  if (!hasShunCaptureSnapshot(candidates) || !candidates.includes(round.actorId)) throw unavailable()
+  const goldenDecoyId = candidates.find((id) => id !== round.actorId && id === round.goldenDecoyId)
+    ?? candidates.find((id) => id !== round.actorId) ?? null
+  const repaired = candidates.length !== raw.length || candidates.some((id, i) => id !== raw[i]) || goldenDecoyId !== round.goldenDecoyId
+  if (repaired && !submitting) {
+    const saved = await tx.shunMasterRound.updateMany({
+      where: { id: round.id, victimId: round.victimId, result: null, capturedAt: null, selectedId: null },
+      data: { candidates, goldenDecoyId },
+    })
+    if (saved.count !== 1) throw unavailable()
+  }
+  const people = new Map([...rows, ...filled].map((row) => [row.id, {
+    uid: row.uid, nickname: getPublicUserDisplayName(row), avatarUrl: row.avatarUrl,
+  }]))
+  return { candidates, goldenDecoyId, repaired, people }
+}
+
 export function shunCapture(userId: string, id: string, guess?: { mode: number; uid: number }) {
   // Captured for the post-commit badge refresh: both sides gained cumulative
   // progress (the victim recovered, the actor's take becomes a real loss).
@@ -932,18 +986,21 @@ export function shunCapture(userId: string, id: string, guess?: { mode: number; 
     if (!round) throw new ShunError('NOT_FOUND', '未找到这条记录。', 404)
     actorId = round.actorId
     if (round.result) return { record: await present(tx, round, 'in') }
-    const candidates = round.candidates as string[]
-    if (candidates.length !== 3 && candidates.length !== 4) throw new ShunError('UNAVAILABLE', '可用嫌疑人不足，本次不可抓捕。')
-    const accounts = guess ? await lockAccounts(tx, [round.actorId, userId]) : null
     const now = new Date()
+    const accounts = guess ? await lockAccounts(tx, [round.actorId, userId]) : null
     const golden = captureMode(now, round.goldenUntil) === 2
-    const mode = golden ? candidates.length - 1 : candidates.length
-    if (guess && guess.mode !== mode) throw new ShunError('MODE_CHANGED', '抓捕模式已变化，请重新查看候选人。')
-    const hidden = golden ? [...candidates].reverse().find((candidate) => candidate !== round.actorId && candidate !== round.goldenDecoyId) : undefined
-    const visible = candidates.filter((candidate) => candidate !== hidden)
-    const people = await Promise.all(visible.map((candidate) => shunPerson(tx, candidate)))
-    if (people.some((person) => person === null)) throw new ShunError('UNAVAILABLE', '候选账号不可展示，本次不可抓捕。')
-    const options = people.filter((person) => person !== null)
+    const { candidates, goldenDecoyId, people, repaired } = await loadShunCaptureSnapshot(tx, round, Boolean(guess))
+    const visible = visibleShunCaptureIds(candidates, round.actorId, goldenDecoyId, golden)
+    const options = visible.flatMap((candidate) => {
+      const person = people.get(candidate)
+      return person ? [person] : []
+    })
+    if (options.length !== visible.length) throw new ShunError('UNAVAILABLE', '候选账号不可展示，本次不可抓捕。')
+    if (new Set(options.map((person) => person.uid)).size !== visible.length) throw new Error('SHUN_CAPTURE_IDENTITY_INVARIANT')
+    const mode = visible.length
+    if (guess && (repaired || guess.mode !== mode || captureMode(new Date(), round.goldenUntil) !== captureMode(now, round.goldenUntil))) {
+      throw new ShunError('MODE_CHANGED', '抓捕模式已变化，请重新查看候选人。')
+    }
     if (!guess || !accounts) return { mode, golden, candidates: options, goldenUntil: round.goldenUntil, serverNow: now }
     const chosen = options.findIndex((person) => person.uid === guess.uid)
     if (chosen < 0) throw new ShunError('INVALID_CHOICE', '请选择当前候选名单中的 EF。', 400)
