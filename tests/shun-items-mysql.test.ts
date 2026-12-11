@@ -610,6 +610,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       assert.deepEqual(investigation.candidates?.map(({ avatarUrl }) => avatarUrl), ['/qa-shun-same-avatar.png', '/qa-shun-same-avatar.png'])
       assert.equal(investigation.mode, 2)
       assert.deepEqual(new Set(investigation.candidates?.map(({ uid }) => uid)), new Set([ambusher.uid, decoyOne.uid]))
+      assert.ok('usedItems' in attempt, 'fixture must settle a take, not automatic defense')
       assert.equal(attempt.usedItems.some(({ code }) => code === 'EXTRA_SUSPECT'), false)
       assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: round.id, code: 'EXTRA_SUSPECT' } }), 0)
       assert.equal(await prisma.shunItemEntry.count({ where: { userId: ambusher.id, type: 'USED' } }), 0)
