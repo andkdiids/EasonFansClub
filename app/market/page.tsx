@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/auth'
 import { getMarketCatalog } from '@/lib/frame-market-catalog'
-import { SafeAvatar } from '@/components/SafeAvatar'
+import { MarketFrameCard } from '@/components/market/MarketFrameCard'
 import { OfficialFrameOffers } from './OfficialFrameOffers'
 import { MarketEmojiPackCard } from './MarketEmojiPackCard'
 export const dynamic='force-dynamic'
@@ -25,14 +25,7 @@ export default async function MarketPage({searchParams}:{searchParams:Promise<{t
   <form className="flex flex-wrap gap-2" action="/market"><input type="hidden" name="type" value={catalog.type}/><label className="min-w-0 flex-1">搜索商品<input className="block w-full border bg-transparent p-2" name="q" maxLength={100} defaultValue={catalog.search} placeholder="商品名称或介绍"/></label><label>排序<select className="block min-h-11 border bg-transparent px-3" name="sort" defaultValue={catalog.sort}><option value="new">最新上架</option><option value="hot">兑换量</option></select></label><button className="min-h-11 self-end border px-4">搜索</button></form>
   {catalog.type !== "stickers" ? <OfficialFrameOffers userId={user.id} avatar={user.avatarUrl ?? null} nickname={user.nickname} search={catalog.search} /> : null}
   <p className="text-sm">共{catalog.total}件商品 · 第{catalog.page}页</p>
-  <section className="grid auto-rows-fr grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 min-[1440px]:grid-cols-7 sm:gap-3" aria-label="商品列表">{catalog.items.map(item=>item.kind==='STICKER'?<MarketEmojiPackCard key={`STICKER:${item.id}`} {...item}/>:<article key={`AVATAR_FRAME:${item.id}`} className="flex min-w-0 flex-col gap-1.5 border border-current/15 bg-[var(--surface)] p-2">
-   <Link href={`/market/avatar-frames/${item.id}`} className="relative flex aspect-square min-w-0 items-center justify-center bg-[var(--surface-subtle)]" aria-label={`查看${item.name}`}>
-    <div className="aspect-square w-[46%] max-w-24"><SafeAvatar src={user.avatarUrl} name={user.nickname} frame={item.frame}/></div>
-   </Link><h2 className="line-clamp-2 min-h-9 break-words text-sm font-bold leading-[1.125rem]">{item.name}</h2>
-   <p className="text-xs">头像框 · {item.creator?.nickname||'官方'}</p>
-   <p>{item.prices[30]}挂号费起 <span className="text-xs">· 30/60天</span></p><p className="text-xs">有效兑换{item.saleCount}次{item.ownership.equipped?' · 佩戴中':item.ownership.state==='PERMANENT'?' · 永久拥有':item.ownership.state==='EXPIRING'?' · 即将过期':item.ownership.state==='OWNED'?' · 已拥有':item.ownership.state==='EXPIRED'?' · 已过期':''}</p>
-   <Link className="mt-auto flex min-h-9 items-center justify-center border px-1 py-1.5 text-center text-xs font-semibold" href={`/market/avatar-frames/${item.id}`}>{item.ownership.canPurchase?'试戴与兑换':'查看使用权'}</Link>
-  </article>)}</section>
+  <section className="grid auto-rows-fr grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 min-[1440px]:grid-cols-7 sm:gap-3" aria-label="商品列表">{catalog.items.map(item=>item.kind==='STICKER'?<MarketEmojiPackCard key={`STICKER:${item.id}`} {...item}/>:<MarketFrameCard key={`AVATAR_FRAME:${item.id}`} product={item} viewerUid={user.uid} avatar={user.avatarUrl} nickname={user.nickname}/>)}</section>
   {!catalog.items.length&&<p className="border border-dashed p-8 text-center">暂无符合条件的商品。</p>}
   <nav className="flex gap-4" aria-label="商城分页">{catalog.page>1&&<Link className="min-h-11 border px-4 py-2" href={link({page:String(catalog.page-1)})}>上一页</Link>}{catalog.page*catalog.pageSize<catalog.total&&<Link className="min-h-11 border px-4 py-2" href={link({page:String(catalog.page+1)})}>下一页</Link>}</nav>
  </main>
