@@ -35,7 +35,7 @@ export function verifyReviewedShunMetadata(manifest, actual, lowerCaseTableNames
   const normTable = x => lowerCaseTableNames === 0 ? x : x.toLowerCase()
   const fresh = new Set(tables.map(normTable))
   const freshRows = rows => rows.filter(o => fresh.has(normTable(o.table)))
-  const identity = o => [normTable(o.table), o.kind, o.name].join(':')
+  const identity = o => [normTable(o.table), o.kind, o.kind === 'TABLE' ? normTable(o.name) : o.name].join(':')
   const expectedRows = freshRows(result.expected)
   const actualRows = freshRows(result.actual)
   const expectedIds = new Set(expectedRows.map(identity))
