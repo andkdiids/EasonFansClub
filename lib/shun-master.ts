@@ -942,10 +942,10 @@ async function loadShunCaptureSnapshot(tx: Tx, round: Round, submitting: boolean
   const rows = await read(ids)
   const actor = rows.find((row) => row.id === round.actorId)
   if (!actor) throw unavailable()
-  const slots = prepareShunCaptureSlots(raw, round.actorId, round.victimId, new Set(rows.map(({ id }) => id)))
-  if (!slots) throw unavailable()
-  const missing = slots.filter((id) => id === null).length
-  const keepIds = slots.filter((id): id is string => id !== null)
+  const candidatePositions = prepareShunCaptureSlots(raw, round.actorId, round.victimId, new Set(rows.map(({ id }) => id)))
+  if (!candidatePositions) throw unavailable()
+  const missing = candidatePositions.filter((id) => id === null).length
+  const keepIds = candidatePositions.filter((id): id is string => id !== null)
   // A guess made from a stale/damaged list must never settle against a new list.
   // The authenticated start call performs the repair under the existing global
   // transaction lock, so concurrent devices then receive the exact same list.
@@ -955,7 +955,7 @@ async function loadShunCaptureSnapshot(tx: Tx, round: Round, submitting: boolean
     actorTier: recencyTier(actor.lastActiveAt), count: missing, keepIds,
   }) : []
   const filled = replacements.length ? await read(replacements) : []
-  const candidates = completeShunCaptureSlots(slots, filled.map(({ id }) => id), round.victimId)
+  const candidates = completeShunCaptureSlots(candidatePositions, filled.map(({ id }) => id), round.victimId)
   if (!hasShunCaptureSnapshot(candidates) || !candidates.includes(round.actorId)) throw unavailable()
   const goldenDecoyId = candidates.find((id) => id !== round.actorId && id === round.goldenDecoyId)
     ?? candidates.find((id) => id !== round.actorId) ?? null
