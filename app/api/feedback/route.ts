@@ -67,6 +67,7 @@ export async function POST(request: Request) {
   const rawAttachmentCount = Array.isArray(body?.attachments) ? body.attachments.length : 0
   if (rawAttachmentCount > FEEDBACK_MAX_ATTACHMENTS) return NextResponse.json({ message: `最多只能上传 ${FEEDBACK_MAX_ATTACHMENTS} 张图片` }, { status: 400 })
   const attachments = parseFeedbackAttachments(body?.attachments)
+  if (attachments.length !== rawAttachmentCount) return NextResponse.json({ message: '部分图片附件无效，请重新上传后再提交' }, { status: 400 })
   if ((await checkBannedWords(`${title}\n${content}`)).blocked) return NextResponse.json({ error: CONTENT_CONTAINS_BANNED_WORD, message: BANNED_WORD_MESSAGE }, { status: 400 })
 
   if (!title) return NextResponse.json({ message: '请填写反馈标题', errors: { title: '请填写反馈标题' } }, { status: 400 })

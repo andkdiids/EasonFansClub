@@ -49,7 +49,7 @@ export const feedbackInclude = {
     orderBy: { createdAt: 'asc' },
   },
   FeedbackReply: {
-    orderBy: { createdAt: 'asc' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     include: {
       User: {
         select: {
@@ -159,11 +159,22 @@ export function serializeFeedback(item: FeedbackWithThread, options: { includeCo
     author: displayUser({ ...reply.User, forAdmin }),
     attachments: reply.FeedbackAttachment.map(serializeAttachment).filter((attachment) => attachment.url),
   }))
-  const hasStoredInitialMessage = item.FeedbackReply.some((reply) => (
-    reply.authorRole === 'USER' &&
-    reply.content === item.content &&
-    Math.abs(new Date(reply.createdAt).getTime() - item.createdAt.getTime()) < 10_000
-  ))
+  const first = item.FeedbackReply[0]
+  // Creation stores a USER thread message, while older feedback may only
+  // contain the root body. Only classify the first owner message as a possible
+  // historical opening; never deduplicate any later reply by text or time.
+  const hasStoredInitialMessage = Boolean(first &&
+    first.authorRole === 'USER' &&
+    first.adminId === item.userId &&
+    first.content === item.content &&
+    Math.abs(first.createdAt.getTime() - item.createdAt.getTime()) < 10_000
+  )
+  const rootAttachments = item.FeedbackAttachment.map(serializeAttachment).filter((attachment) => attachment.url)
+  if (hasStoredInitialMessage && serializedReplies[0]) {
+    const opening = serializedReplies[0]
+    const linkedIds = new Set(opening.attachments.map((attachment) => attachment.id))
+    opening.attachments = [...opening.attachments, ...rootAttachments.filter((attachment) => !linkedIds.has(attachment.id))]
+  }
   const initialMessage = {
     id: `initial-${item.id}`,
     content: forAdmin ? item.content : publicModerationText(item.content, item.moderationStatus),
@@ -172,7 +183,7 @@ export function serializeFeedback(item: FeedbackWithThread, options: { includeCo
     isReadByAdmin: !item.adminUnread,
     createdAt: item.createdAt,
     author: user,
-    attachments: item.FeedbackAttachment.map(serializeAttachment).filter((attachment) => attachment.url),
+    attachments: rootAttachments,
   }
 
   return {
@@ -193,7 +204,7 @@ export function serializeFeedback(item: FeedbackWithThread, options: { includeCo
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     user,
-    attachments: item.FeedbackAttachment.map(serializeAttachment).filter((attachment) => attachment.url),
+    attachments: rootAttachments,
     replies: hasStoredInitialMessage ? serializedReplies : [initialMessage, ...serializedReplies],
   }
 }
