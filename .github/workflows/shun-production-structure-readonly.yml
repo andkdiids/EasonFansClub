@@ -90,7 +90,7 @@ jobs:
             exit "$status"
           fi
           if [[ "$SHUN_EVIDENCE_MODE" == legacy-diff ]]; then
-            grep -Ex '^SHUN_LEGACY_DIFF_(SHA256=[0-9a-f]{64}|COUNT=[0-9]+|OBJECT=[A-Za-z0-9_:]+|COLUMN=(user|checkin|notification):(ADD|DROP|MODIFY|ALTER|UNKNOWN):[A-Za-z0-9_]+)$' "$output"
+            grep -Ex '^SHUN_LEGACY_DIFF_(SHA256=[0-9a-f]{64}|REVIEW_SHA512=[0-9a-f]{128}|COUNT=[0-9]+|OBJECT=[A-Za-z0-9_:]+|COLUMN=(user|checkin|notification):(ADD|DROP|MODIFY|ALTER|UNKNOWN):[A-Za-z0-9_]+)$' "$output"
           elif [[ "$SHUN_EVIDENCE_MODE" == notification-shape ]]; then
             grep -Fx 'SHUN_NOTIFICATION_METADATA_READONLY=VERIFIED' "$output"
             grep -Ex '^SHUN_NOTIFICATION_COLUMN=(type|title|link|updatedAt):VERIFIED$' "$output"
