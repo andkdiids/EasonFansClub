@@ -1,0 +1,74 @@
+name: Shun transaction structure read-only evidence
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: production-migration-ledger-diagnostic-v2
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    environment: Production
+    runs-on: ubuntu-22.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Require protected current main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/assert-release-main.mjs
+      - name: Prepare and verify pinned production SSH identity
+        id: ssh
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SERVER_HOST }}
+          SSH_USER: ${{ secrets.SERVER_USER }}
+          SSH_PORT: ${{ secrets.SERVER_PORT }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          PINNED_HOSTS: ${{ vars.PRODUCTION_SSH_KNOWN_HOSTS }}
+          PINNED_FINGERPRINT: ${{ vars.PRODUCTION_SSH_HOST_KEY_SHA256 }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/ecfc-shun-schema-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.key"
+          hosts="$RUNNER_TEMP/ecfc-shun-schema-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.hosts"
+          printf 'key_file=%s\nhosts_file=%s\n' "$key" "$hosts" >> "$GITHUB_OUTPUT"
+          umask 077
+          SSH_HOST="$SSH_HOST" SSH_USER="$SSH_USER" SSH_PORT="$SSH_PORT" SSH_KEY="$SSH_KEY" PINNED_HOSTS="$PINNED_HOSTS" PINNED_FINGERPRINT="$PINNED_FINGERPRINT" \
+            node "$GITHUB_WORKSPACE/.github/release/production-migration-ledger-diagnostic-v2.mjs" validate-host
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$key"
+          printf '%s\n' "$PINNED_HOSTS" > "$hosts"
+          chmod 600 "$key" "$hosts"
+
+      - name: Inspect only reviewed transaction metadata under the existing lock
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SERVER_HOST }}
+          SSH_USER: ${{ secrets.SERVER_USER }}
+          SSH_PORT: ${{ secrets.SERVER_PORT }}
+          KEY_FILE: ${{ steps.ssh.outputs.key_file }}
+          HOSTS_FILE: ${{ steps.ssh.outputs.hosts_file }}
+        run: |
+          set -euo pipefail
+          {
+            cat .github/release/production-migration-ledger-diagnostic-v2.mjs
+            printf '\n'
+            tail -n +2 scripts/shun-reviewed-schema.mjs
+            printf '\n'
+            cat .github/release/shun-production-readonly-entry.mjs
+          } | timeout 90s ssh -q -T -i "$KEY_FILE" -p "$SSH_PORT" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
+            -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOSTS_FILE" \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 "$SSH_USER@$SSH_HOST" \
+            'cd /home/apps/easonfansclub && test -f .deploy.lock && test ! -L .deploy.lock && exec flock -s -n .deploy.lock node --input-type=module -' 2>/dev/null
+      - name: Remove runner connection files
+        if: always() && steps.ssh.outputs.key_file != ''
+        env:
+          KEY_FILE: ${{ steps.ssh.outputs.key_file }}
+          HOSTS_FILE: ${{ steps.ssh.outputs.hosts_file }}
+        run: rm -f -- "$KEY_FILE" "$HOSTS_FILE"
