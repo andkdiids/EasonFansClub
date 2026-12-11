@@ -1,0 +1,12 @@
+.catalogGrid {
+  grid-auto-rows: auto;
+  align-content: start;
+  align-items: stretch;
+  gap: .5rem;
+}
+
+@media (min-width: 640px) {
+  .catalogGrid {
+    gap: .75rem;
+  }
+}
