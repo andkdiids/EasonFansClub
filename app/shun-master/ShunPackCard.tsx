@@ -86,9 +86,9 @@ export function ShunPackCard({ offer, onReceipt, iconPaths }: {
     <path d={iconPaths[code] ?? iconPaths.FRIEND_GIFT} />
   </svg>
 
-  return <div className={styles.packCard}>
-    <span className={styles.itemIcon}>{icon('FRIEND_GIFT')}</span>
-    <div><strong>{offer.name}</strong><br /><small>本周剩余 {quota.remaining}/{quota.weeklyLimit} 次</small></div>
+  return <div className={styles.packCard} data-shun-pack-card>
+    <span className={styles.itemIcon} aria-hidden="true">{icon('FRIEND_GIFT')}</span>
+    <div className={styles.packCardCopy}><strong>{offer.name}</strong><small>本周剩余 {quota.remaining}/{quota.weeklyLimit} 次</small></div>
     <button type="button" ref={trigger} disabled={soldOut}
       onClick={() => { if (!soldOut) { setError(''); setPhase('confirm') } }}>
       {soldOut ? '本周已售罄' : offer.price + '挂号费'}

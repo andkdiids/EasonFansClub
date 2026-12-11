@@ -15,6 +15,23 @@ const origin = 'http://127.0.0.1:3126'
 const endpoint = '/api/shun-master/item-pack'
 const settingKey = 'shun-item-pack-v1'
 
+
+async function assertPackCardRow(page: Page, expected: string) {
+  const card = page.locator('[data-shun-pack-card]')
+  const svg = card.locator(':scope > span > svg')
+  const copy = card.locator(':scope > div')
+  const cta = card.getByRole('button', { name: expected, exact: true })
+  await cta.waitFor()
+  const [icon, text, button, frame] = await Promise.all([
+    svg.boundingBox(), copy.boundingBox(), cta.boundingBox(), card.boundingBox(),
+  ])
+  assert.ok(icon && text && button && frame)
+  assert.ok(icon.x + icon.width <= text.x + 1 && text.x + text.width <= button.x + 1, 'left icon, centered names, right button')
+  const centerY = (r: { y: number; height: number }) => r.y + r.height / 2
+  assert.ok(Math.abs(centerY(icon) - centerY(button)) <= 2 && Math.abs(centerY(text) - centerY(button)) <= 2, 'one-row vertical alignment')
+  assert.ok(frame.height <= 72, 'compact one-row card')
+  assert.ok(await cta.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'complete button label fits')
+}
 test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wallet and weekly cap', { skip: !enabled, timeout: 180_000 }, async () => {
   const database = new URL(process.env.DATABASE_URL ?? '')
   assert.equal(database.protocol, 'mysql:')
@@ -53,6 +70,12 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
     const picker = page.getByRole('button', { name: '74挂号费', exact: true })
     await picker.waitFor({ timeout: 90_000 })
     await page.getByText('本周剩余 3/3 次', { exact: true }).waitFor()
+    for (const width of [320, 360, 390, 1280]) {
+      await page.setViewportSize({ width, height: 780 })
+      await assertPackCardRow(page, '74挂号费')
+      if (width === 390 || width === 1280) await capture(page, width === 390 ? 'mobile-pack-entry' : 'desktop-pack-entry')
+    }
+    await page.setViewportSize({ width: 390, height: 780 })
     const box = page.locator('dialog[aria-labelledby="shun-item-title"]')
     const cards = box.getByRole('list', { name: '道具图鉴' })
     assert.equal(await cards.getByRole('listitem').count(), 10)
@@ -108,6 +131,11 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
     assert.equal(posted.length, 3)
     const soldOut = page.getByRole('button', { name: '本周已售罄', exact: true })
     assert.equal(await soldOut.isDisabled(), true)
+    for (const width of [320, 360, 390, 1280]) {
+      await page.setViewportSize({ width, height: 780 })
+      await assertPackCardRow(page, '本周已售罄')
+    }
+    await page.setViewportSize({ width: 390, height: 780 })
     await capture(page, 'mobile-sold-out')
     await page.setViewportSize({ width: 1280, height: 870 })
     await capture(page, 'desktop-sold-out')
