@@ -68,7 +68,23 @@ jobs:
           pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING'
           for name in 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
             "${db[@]}" < "prisma/migrations/$name/migration.sql"
+            add_fixture_ledger "prisma/migrations/$name/migration.sql"
           done
+          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
+      - name: Prove compatible B2 may keep B1 as rollback target without deploying
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/deploy-safety.sh
+          head_good() { return 0; }
+          all_applied() { echo 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'; }
+          test "$(deploy_run_dark_pack_preflight head_good all_applied)" = ALL_REVIEWED_B_APPLIED
+          mkdir -p "$RUNNER_TEMP/dark-b1/scripts" "$RUNNER_TEMP/pre-b1/scripts" "$RUNNER_TEMP/corrupt-b1/scripts"
+          cp scripts/shun-pack-dark.version "$RUNNER_TEMP/dark-b1/scripts/"
+          printf '%s\n' wrong-version > "$RUNNER_TEMP/corrupt-b1/scripts/shun-pack-dark.version"
+          deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/dark-b1"
+          if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/pre-b1"; then exit 1; fi
+          if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/corrupt-b1"; then exit 1; fi
       - name: Prove ordinary deploy modes cannot use the dormant source
         shell: bash
         run: |

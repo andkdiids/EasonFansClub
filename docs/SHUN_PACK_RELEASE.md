@@ -15,7 +15,14 @@ before database writes. Normal full/skip-db/Phase A modes refuse this marked
 source. Ambiguous errors are redacted and handled without an automatic
 migration retry or ledger mutation.
 
-The legacy application remains the rollback reference while writes are off.
+For a second compatible dark release, both B rows must each be completed and
+exact, with installed tables and their guard trigger bodies verified. The
+canonical installed schema must have no differences from the candidate. Only
+code-only source with unchanged schema and a real dark-B1 current target can
+use the skip path; mixed, unfinished, corrupt and rolled-back states do not
+qualify. This path does not change permanent rollback policy.
+
+The legacy application remains the first dark release rollback reference while writes are off.
 Do not authorize a later independently reviewed activation until guarded
 rollback compatibility and the live rollout, settlement, audit, user privacy
 and support paths are independently verified.

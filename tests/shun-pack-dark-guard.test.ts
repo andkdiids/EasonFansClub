@@ -21,6 +21,14 @@ test('dark gate refuses missing A, extra pending, corrupt checksum, and any B at
     { name: b[0], checksum: manifest.get(b[0])!, finished: false, rolledBack: true },
   ], column), /PRIOR_B_ATTEMPT/)
   assert.throws(() => verifyDarkShunLedger(new Map(manifest).set(b[0], '0'.repeat(64)), baseline, column), /CANONICAL_UNVERIFIED/)
+  const applied = b.map(name => ({ name, checksum: manifest.get(name)!, finished: true, rolledBack: false }))
+  assert.equal(verifyDarkShunLedger(manifest, [...baseline, ...applied], column), 'ALL_REVIEWED_B_APPLIED')
+  assert.throws(() => verifyDarkShunLedger(manifest, [...baseline, applied[0]], column), /PRIOR_B_ATTEMPT/)
+  assert.throws(() => verifyDarkShunLedger(manifest, [...baseline, ...applied, applied[0]], column), /PRIOR_B_ATTEMPT/)
+  assert.throws(() => verifyDarkShunLedger(manifest, [...baseline, applied[0], { ...applied[1], finished: false }], column), /PRIOR_B_ATTEMPT/)
+  assert.throws(() => verifyDarkShunLedger(manifest, [...baseline, applied[0], { ...applied[1], rolledBack: true }], column), /PRIOR_B_ATTEMPT/)
+  assert.throws(() => verifyDarkShunLedger(manifest, [...baseline, applied[0], { ...applied[1], checksum: '0'.repeat(64) }], column), /PRIOR_B_ATTEMPT/)
+  assert.throws(() => verifyDarkShunLedger(manifest, [...baseline, ...applied], []), /COLUMN_UNVERIFIED/)
 })
 
 test('app remained hard off and the explicit guard precedes process stops and DDL', () => {
@@ -34,5 +42,8 @@ test('app remained hard off and the explicit guard precedes process stops and DD
   const reverify = deployment.indexOf(preflight, verify + 1)
   assert.ok(verify >= 0 && verify < reverify && reverify < stop)
   const lastCheck = deployment.indexOf(preflight, stop + 1)
+  assert.match(deployment, /deploy_require_dark_pack_compatible_target "\$\{previous_target\}"/)
+  assert.match(deployment, /deploy_skip_db_schema_guard "\$\{repo_dir\}" "\$\{previous_sha\}" "\$\{DEPLOY_SHA\}"/)
+  assert.match(deployment, /if \[ "\$\{shun_pack_dark\}" = true \] && \[ "\$\{dark_pack_state\}" = ALL_REVIEWED_B_APPLIED \]; then[\s\S]+?db_mode=skip-db/)
   assert.ok(lastCheck > stop && lastCheck < deployment.indexOf('  database_migration_started=true'))
 })

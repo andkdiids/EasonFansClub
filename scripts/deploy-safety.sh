@@ -35,8 +35,21 @@ deploy_run_dark_pack_preflight() {
   local verify_head="$1" inspect="$2" observed
   "$verify_head" || return 1
   observed="$("$inspect")" || return 1
-  [ "$observed" = 'SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING' ] || return 1
-  "$verify_head"
+  case "$observed" in
+    SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING|SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED) ;;
+    *) return 1 ;;
+  esac
+  "$verify_head" || return 1
+  printf '%s\n' "${observed#SHUN_PACK_DARK=}"
+}
+
+# Only an actual compatible release can be the immediate rollback target of
+# dark B2. This is not a permanent activation or a generic rollback policy.
+deploy_require_dark_pack_compatible_target() {
+  local target="$1" marker
+  marker="$target/scripts/shun-pack-dark.version"
+  [ -f "$marker" ] && [ ! -L "$marker" ] &&
+    [ "$(cat -- "$marker")" = 'shun-pack-dark-v1' ]
 }
 
 deploy_require_reviewed_shun_live_sha() {

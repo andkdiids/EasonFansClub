@@ -16,10 +16,17 @@ export function verifyDarkShunLedger(manifest: Map<string, string>, ledger: Para
       || Object.entries(reviewedShunPackMigrations).some(([name, hash]) => manifest.get(name) !== hash)) {
     throw new Error('DARK_SHUN_CANONICAL_UNVERIFIED')
   }
-  if (ledger.some(row => reviewedB.includes(row.name))) throw new Error('DARK_SHUN_PRIOR_B_ATTEMPT')
+  const phaseBRows = ledger.filter(row => reviewedB.includes(row.name))
   const prior = new Map([...manifest].filter(([name]) => !reviewedB.includes(name)))
-  if (columnPhaseState(prior, ledger, columns) !== 'ALREADY_APPLIED') throw new Error('DARK_SHUN_PHASE_A_NOT_APPLIED')
-  return 'SOLE_REVIEWED_B_PENDING'
+  if (columnPhaseState(prior, ledger.filter(row => !reviewedB.includes(row.name)), columns) !== 'ALREADY_APPLIED') {
+    throw new Error('DARK_SHUN_PHASE_A_NOT_APPLIED')
+  }
+  if (!phaseBRows.length) return 'SOLE_REVIEWED_B_PENDING'
+  if (phaseBRows.length !== reviewedB.length || new Set(phaseBRows.map(row => row.name)).size !== reviewedB.length
+    || phaseBRows.some(row => !row.finished || row.rolledBack || row.checksum !== manifest.get(row.name))) {
+    throw new Error('DARK_SHUN_PRIOR_B_ATTEMPT')
+  }
+  return 'ALL_REVIEWED_B_APPLIED'
 }
 
 async function inspectDarkDeployment() {
@@ -40,7 +47,21 @@ async function inspectDarkDeployment() {
     const state = verifyDarkShunLedger(manifest, ledger.map(row => ({
       ...row, finished: row.finished !== null, rolledBack: row.rolledBack !== null,
     })), columns)
-    if (await inspectShunPackMigration(db) !== 'READ_ONLY_CHECKS_PASSED') throw new Error('DARK_SHUN_STATE_UNVERIFIED')
+    const inspected = await inspectShunPackMigration(db)
+    if (inspected !== (state === 'ALL_REVIEWED_B_APPLIED' ? 'ALREADY_APPLIED' : 'READ_ONLY_CHECKS_PASSED')) {
+      throw new Error('DARK_SHUN_STATE_UNVERIFIED')
+    }
+    if (state === 'ALL_REVIEWED_B_APPLIED') {
+      const triggers = await db.$queryRaw<Array<{ statement: string }>>`
+        SELECT ACTION_STATEMENT AS statement FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
+        AND TRIGGER_NAME IN ('User_guard_shun_headroom_insert', 'User_guard_shun_headroom_update')
+      `
+      const normalized = (sql: string) => sql.toLowerCase().replace(/[\s`;]+/g, '')
+      const expected = normalized("SET NEW.shunEscrowHeadroom = CASE WHEN NEW.shunEscrowHeadroom >= 0 AND NEW.points + NEW.shunEscrowHeadroom <= 2147483647 THEN NEW.shunEscrowHeadroom ELSE JSON_EXTRACT(CONCAT('SHUN_ESCROW_HEADROOM_VIOLATION:', NEW.shunEscrowHeadroom), '$') END")
+      if (triggers.length !== 2 || triggers.some(row => normalized(row.statement) !== expected)) {
+        throw new Error('DARK_SHUN_TRIGGER_BODY_UNVERIFIED')
+      }
+    }
     return state
   } finally {
     await db.$disconnect()

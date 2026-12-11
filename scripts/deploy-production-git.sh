@@ -845,8 +845,18 @@ if [ "${db_mode}" = shun-column-only ]; then
 fi
 
 if [ "${shun_pack_dark}" = true ]; then
-  deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect \
+  dark_pack_state="$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" \
     || die "Dark Shun pack read-only gate refused; no database migration or process stop attempted."
+  if [ "${dark_pack_state}" = ALL_REVIEWED_B_APPLIED ]; then
+    deploy_require_dark_pack_compatible_target "${previous_target}" \
+      || die "Current is not a supported dark B1 rollback target; refusing code-only deployment."
+    deploy_skip_db_schema_guard "${repo_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
+      || die "Dark code-only source differs in schema or migrations from its rollback target."
+    migration_shape_output="$(pnpm_with_timeout 60s exec prisma migrate diff \
+      --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code 2>&1)" \
+      || die "Installed schema is not the exact compatible dark release shape."
+    echo "SHUN_PACK_DARK_CODE_ONLY=VERIFIED"
+  fi
 fi
 
 log_step "5/8" "Build the release before touching current"
@@ -859,6 +869,17 @@ test -s "${release_dir}/.next/BUILD_ID"
 test -d "${release_dir}/.next/static"
 test -d "${release_dir}/public"
 echo "Build completed successfully in $(( $(date +%s) - build_started ))s."
+if [ "${shun_pack_dark}" = true ] && [ "${dark_pack_state}" = ALL_REVIEWED_B_APPLIED ]; then
+  verified="$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" \
+    || die "Dark code-only preflight could not be renewed."
+  [ "${verified}" = ALL_REVIEWED_B_APPLIED ] && deploy_require_dark_pack_compatible_target "${previous_target}" \
+    || die "Dark code-only state changed; refusing the release switch."
+  if ! pnpm_with_timeout 60s exec prisma migrate diff \
+    --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code >/dev/null 2>&1; then
+    die "Installed schema drifted before the code-only switch."
+  fi
+  db_mode=skip-db
+fi
 
 if [ "${db_mode}" = skip-db ]; then
   log_step "6/8" "Skip all database migration and maintenance phases"
@@ -876,7 +897,7 @@ else
   # This filesystem-only gate must pass before stopping the live application.
   pnpm_with_timeout 1m migration:check:mysql
   if [ "${shun_pack_dark}" = true ]; then
-    deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect \
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = SOLE_REVIEWED_B_PENDING ] \
       || die "Dark Shun pack read-only gate changed; no database migration or process stop attempted."
     # Continue standard full deployment now that the separately gated source is safe.
     db_mode=full
@@ -894,7 +915,7 @@ else
   [[ "${lottery_migration_timeout_seconds}" =~ ^[0-9]+$ ]] || die "Lottery migration timeout guard returned invalid output."
   assert_instagram_maintenance_drain_live
   if [ "${shun_pack_dark}" = true ]; then
-    deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect \
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = SOLE_REVIEWED_B_PENDING ] \
       || die "Dark Shun pack ledger changed after drain; refusing database migration."
   fi
   database_migration_started=true
@@ -903,6 +924,10 @@ else
       "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
   else
     pnpm_run prisma migrate deploy
+  fi
+  if [ "${shun_pack_dark}" = true ]; then
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = ALL_REVIEWED_B_APPLIED ] \
+      || die "Dark B1 exact completed migrations could not be verified; no release switch attempted."
   fi
   pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
   assert_instagram_maintenance_drain_live
@@ -1313,7 +1338,7 @@ shun_pack_dark_inspect() {
     printf '%s\n' "${state:-SHUN_PACK_DARK_FAILED=METADATA_UNVERIFIED}" >&2
     return 1
   fi
-  printf '%s\n' "$state" | grep -xF 'SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING'
+  printf '%s\n' "$state" | grep -xE 'SHUN_PACK_DARK=(SOLE_REVIEWED_B_PENDING|ALL_REVIEWED_B_APPLIED)'
 }
 
 shun_column_migrate() {
