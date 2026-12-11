@@ -1024,6 +1024,45 @@ export async function getEquippedBadgesForUsers(userIds: Iterable<string>, now =
   return result
 }
 
+/**
+ * Lightweight social projection for the scrolling feed and conversation list.
+ * Preserve the canonical equipment ordering and latest ownership visibility,
+ * and never materialize artwork effects or full badge definitions here.
+ */
+export async function getFirstEquippedBadgeForUsers(userIds: Iterable<string>, now = new Date()) {
+  const ids = [...new Set([...userIds].filter(Boolean))]
+  const result = new Map<string, EquippedBadgeView[]>()
+  if (!ids.length) return result
+  const equipment = await prisma.userEquippedBadge.findMany({
+    where: { userId: { in: ids }, Badge: { isEnabled: true, isActive: true, isWearable: true, visibility: { not: 'SECRET' } } },
+    orderBy: [{ position: 'asc' }, { equippedAt: 'asc' }, { id: 'asc' }],
+    select: { userId: true, badgeId: true, position: true, Badge: { select: { id: true, name: true, iconUrl: true, visibility: true } } },
+  })
+  if (!equipment.length) return result
+  const records = await prisma.userBadge.findMany({
+    where: { userId: { in: ids }, badgeId: { in: [...new Set(equipment.map(row => row.badgeId))] }, ...activeUserBadgeWhere(now) },
+    orderBy: [{ awardedAt: 'desc' }, { id: 'desc' }],
+    select: { userId: true, badgeId: true, status: true, expiresAt: true, isHidden: true },
+  })
+  const ownership = new Map<string, typeof records[number]>()
+  for (const row of records) {
+    const key = row.userId + ':' + row.badgeId
+    if (!ownership.has(key) && isUserBadgeActive(row, now)) ownership.set(key, row)
+  }
+  for (const row of equipment) {
+    if (result.has(row.userId)) continue
+    const userBadge = ownership.get(row.userId + ':' + row.badgeId)
+    if (!userBadge) continue
+    const visibility = resolveBadgeVisibility({ ownerId: row.userId, badge: row.Badge, userBadge, context: 'SOCIAL' })
+    if (!visibility.canSeeOwnership || !visibility.canSeeMetadata) continue
+    result.set(row.userId, [{
+      id: row.Badge.id, position: row.position, name: row.Badge.name, imageUrl: toPublicMediaUrl(row.Badge.iconUrl),
+      effectType: 'NONE', nicknameEffect: 'NONE', nicknameColor: null, nicknameGradientStart: null, nicknameGradientEnd: null,
+    }])
+  }
+  return result
+}
+
 export async function getEquippedBadgesForUser(userId: string, viewerId?: string | null): Promise<EquippedBadgeView[]> {
   // Preserve the legacy one-argument self-view contract while treating an
   // explicit undefined viewer as anonymous on public target surfaces.

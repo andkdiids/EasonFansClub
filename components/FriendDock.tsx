@@ -608,11 +608,11 @@ function FriendDockForViewer({
     if (offset !== null) setLoadingMoreConversations(true)
     setConversationPagingError('')
     try {
-      const listUrl = '/api/direct-conversations'
+      const listUrl = '/api/direct-conversations?badgeDisplay=summary'
       const version = conversationOrderVersion.current
       let pageOffset = offset
       const options = { credentials: 'same-origin', cache: 'no-store' } as const
-      const pageUrl = offset === null ? listUrl : `${listUrl}?offset=${offset}${version ? '&orderVersion=' + encodeURIComponent(version) : ''}`
+      const pageUrl = offset === null ? listUrl : `${listUrl}&offset=${offset}${version ? '&orderVersion=' + encodeURIComponent(version) : ''}`
       let response = await fetch(pageUrl, options)
       let data = await response.json().catch(() => ({}))
       if (!valid() || unreadEpoch !== conversationUnreadEpoch.current) return false
@@ -2205,7 +2205,7 @@ function FriendDockForViewer({
               <button type="button" onClick={leaveChat} aria-label="返回好友列表">←</button>
               <button type="button" className="friend-dock-chat-person" onClick={() => setProfileFriend(chatFriend)}>
                 <SafeAvatar uid={chatFriend.uid} src={profileImageUrl(chatFriend.profile?.avatarUrl || chatFriend.avatarUrl)} name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} className="h-8 w-8 shrink-0 rounded-full" frameOutset={4} />
-                <span className="friend-dock-chat-person-copy"><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
+                <span className="friend-dock-chat-person-copy"><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} badgePresentation="summary" compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
               </button>
             </>
           ) : <strong className="friend-dock-title">活跃症</strong>}
@@ -2962,7 +2962,7 @@ function ConversationRow({
         <span className="friend-chat-row-avatar avatar-frame-fit-slot"><SafeAvatar src={profileImageUrl(peer.profile?.avatarUrl || peer.avatarUrl)} name={name} uid={peer.uid} className="h-full w-full" frameOutset={4} /></span>
         <span className="friend-chat-row-copy">
           <span className="friend-chat-row-heading">
-            <strong><UserDisplayName name={name} uid={peer.uid} badges={peer.equippedBadges} badge={peer.equippedBadge} compact maxDisplay={1} /></strong>
+            <strong><UserDisplayName name={name} uid={peer.uid} badges={peer.equippedBadges} badge={peer.equippedBadge} badgePresentation="summary" compact /></strong>
           </span>
           <span className="friend-chat-row-preview">
             <span>{preview}</span>
