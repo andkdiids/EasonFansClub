@@ -728,6 +728,42 @@ elif [ "${db_mode}" != shun-column-only ]; then
   prune_worktrees
   recover_abandoned_releases
 fi
+
+# A single reviewed code-only transition. Normal releases never take this path.
+# Read-only evidence: 48818858106 (full diff), 48796033983 (transaction metadata),
+# 48813610936 (notification compatibility). No generated SQL is executed.
+deploy_verify_reviewed_shun_b2_drift() {
+  local parents changed evidence
+  local live='bbcd86d0a3f4ebe9f1ce89cb0b98275857b93bca'
+  local base='2ea932cdd757f637b2c524b2b9e5b1d4ed4debfe'
+  local fingerprint='fc0f96d7d0b46e36c2f8ea1646af2fccfd62cc768a70caddf70d9b0c4f63a4894cf3ee8eff98d73bb6b6c38818d3d84b738a43205019782e191b1788d992ace8'
+  [ "$1" = 2 ] && [ "${db_mode}" = shun-pack-dark ] &&
+    [ "${previous_sha}" = "$live" ] && [ "${EXPECTED_PRODUCTION_SHA}" = "$live" ] || return 1
+  shun_column_protected_head || return 1
+  parents="$(git -C "${repo_dir}" show -s --format=%P "${DEPLOY_SHA}")" || return 1
+  [ "$parents" = "$base" ] || return 1
+  changed="$(git -C "${repo_dir}" diff --name-only "$base" "${DEPLOY_SHA}" --)" || return 1
+  [ "$changed" = scripts/deploy-production-git.sh ] || return 1
+  deploy_skip_db_schema_guard "${repo_dir}" "$live" "${DEPLOY_SHA}" || return 1
+  [ "$(readlink -f -- "${previous_target}/.env")" = "${shared_env_real}" ] || return 1
+  evidence="$(
+    set -o pipefail
+    cd "${APP_DIR}" || exit 1
+    {
+      cat "${release_dir}/.github/release/production-migration-ledger-diagnostic-v2.mjs" &&
+      printf '\n' &&
+      tail -n +2 "${release_dir}/scripts/shun-reviewed-schema.mjs" &&
+      printf '\n' &&
+      cat "${release_dir}/.github/release/shun-production-readonly-entry.mjs"
+    } | timeout --foreground 85s node --input-type=module - legacy-diff 2>/dev/null
+  )" || return 1
+  [ "$(grep -x 'SHUN_PRODUCTION_CURRENT=.*' <<< "$evidence")" = "SHUN_PRODUCTION_CURRENT=$live" ] &&
+    [ "$(grep -x 'SHUN_LEGACY_DIFF_REVIEW_SHA512=.*' <<< "$evidence")" = "SHUN_LEGACY_DIFF_REVIEW_SHA512=$fingerprint" ] &&
+    [ "$(grep -x 'SHUN_LEGACY_DIFF_COUNT=.*' <<< "$evidence")" = "SHUN_LEGACY_DIFF_COUNT=47" ] || return 1
+  echo "SHUN_PACK_ONETIME_LEGACY_FINGERPRINT=VERIFIED"
+}
+
+
 run_database_deployment_phase() {
 if [ "${db_mode}" = skip-db ]; then
   deploy_skip_db_schema_guard "${repo_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
@@ -862,6 +898,7 @@ if [ "${shun_pack_dark}" = true ]; then
       migration_shape_status="$?"
       printf '%s\n' "$migration_shape_output" |
         deploy_report_shun_schema_diff_failure "$migration_shape_status" prisma/schema.prisma >&2
+      deploy_verify_reviewed_shun_b2_drift "$migration_shape_status" ||
       die "Installed schema is not the exact compatible dark release shape."
     fi
     echo "SHUN_PACK_DARK_CODE_ONLY=VERIFIED"
@@ -883,9 +920,11 @@ if [ "${shun_pack_dark}" = true ] && [ "${dark_pack_state}" = ALL_REVIEWED_B_APP
     || die "Dark code-only preflight could not be renewed."
   [ "${verified}" = ALL_REVIEWED_B_APPLIED ] && deploy_require_dark_pack_compatible_target "${previous_target}" \
     || die "Dark code-only state changed; refusing the release switch."
-  if ! pnpm_with_timeout 60s exec prisma migrate diff \
+  if pnpm_with_timeout 60s exec prisma migrate diff \
     --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code >/dev/null 2>&1; then
-    die "Installed schema drifted before the code-only switch."
+    :
+  else
+    deploy_verify_reviewed_shun_b2_drift "$?" || die "Installed schema drifted before the code-only switch."
   fi
   db_mode=skip-db
 fi
