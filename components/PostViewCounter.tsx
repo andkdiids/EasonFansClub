@@ -2,26 +2,35 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-export function PostViewCounter({ postId, initialCount, showCount = true }: { postId: string; initialCount: number; showCount?: boolean }) {
+export function PostViewCounter({ postId, initialCount, showCount = true, browsePermit }: { postId: string; initialCount: number; showCount?: boolean; browsePermit?: string }) {
   const [count, setCount] = useState(initialCount)
-  const requested = useRef(false)
+  const requested = useRef<string | null>(null)
 
   useEffect(() => {
-    if (requested.current) return
-    requested.current = true
-    fetch(`/api/posts/${encodeURIComponent(postId)}/view`, { method: 'POST', credentials: 'same-origin' })
-      .then(async (response) => {
-        if (!response.ok) return null
-        return await response.json() as { viewCount?: number }
+    function recordVisibleVisit() {
+      if (document.visibilityState !== 'visible' || requested.current === postId) return
+      requested.current = postId
+      document.removeEventListener('visibilitychange', recordVisibleVisit)
+      fetch(`/api/posts/${encodeURIComponent(postId)}/view`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: browsePermit ? { 'x-ecfc-browse-permit': browsePermit } : undefined,
       })
-      .then((result) => {
-        if (typeof result?.viewCount === 'number') setCount(result.viewCount)
-      })
-      .catch(() => null)
-  }, [postId])
+        .then(async (response) => {
+          if (!response.ok) return null
+          return await response.json() as { viewCount?: number }
+        })
+        .then((result) => {
+          if (typeof result?.viewCount === 'number') setCount(result.viewCount)
+        })
+        .catch(() => null)
+    }
+    document.addEventListener('visibilitychange', recordVisibleVisit)
+    recordVisibleVisit()
+    return () => document.removeEventListener('visibilitychange', recordVisibleVisit)
+  }, [postId, browsePermit])
 
-  // The detail page no longer shows a view total at the top, but the visit must
-  // still be counted, so the request above stays and only the label is dropped.
+  // The detail page keeps recording views even with its count label hidden.
   if (!showCount) return null
-  return <span>浏览 {count}</span>
+  return <span>阅读 {count}</span>
 }

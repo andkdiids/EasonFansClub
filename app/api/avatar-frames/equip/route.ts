@@ -30,6 +30,10 @@ export async function DELETE(request: Request) {
   if (invalidOrigin) return invalidOrigin
   const guard = await requireUser()
   if (!guard.user) return guard.response
-  await unequipAvatarFrame(guard.user.id)
+  const expectedId = new URL(request.url).searchParams.get('expectedId')
+  if (expectedId !== null && !idPattern.test(expectedId)) return NextResponse.json({ message: '头像框记录无效' }, { status: 400 })
+  if (!await unequipAvatarFrame(guard.user.id, expectedId ?? undefined)) {
+    return NextResponse.json({ message: '佩戴状态已变化，请重新确认' }, { status: 409 })
+  }
   return NextResponse.json({ ok: true, uid: guard.user.uid, frame: null }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }

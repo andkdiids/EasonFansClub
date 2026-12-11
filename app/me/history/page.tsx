@@ -64,7 +64,7 @@ function ActivityCard({
 }>) {
   const anchor = 'footprint-' + item.id
   const returnTo = historyHref(tab, range, page) + '#' + encodeURIComponent(anchor)
-  const interactionLabel = item.kind === 'LIKE' ? '点赞过' : '评论过'
+  const interactionLabel = item.kind === 'LIKE' ? '点赞过' : item.kind === 'COMMENT' ? '评论过' : '浏览过'
   const interactionTime = (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-slate-500">
       <span className="font-black text-brand-700">{interactionLabel}</span>
@@ -157,12 +157,7 @@ export default async function RecentHistoryPage({ searchParams }: { searchParams
         </nav>
       </section>
 
-      {!activity.available ? (
-        <section className="border border-amber-200 bg-amber-50 p-6 text-sm font-bold leading-7 text-amber-950 shadow-sm" role="status">
-          {activity.unavailableMessage}
-          <p className="mt-2 text-xs font-bold text-amber-800">浏览记录需要单独的账号级数据表；当前不会把匿名浏览量或列表曝光误当作你的浏览历史。</p>
-        </section>
-      ) : activity.items.length ? (
+      {activity.items.length ? (
         <>
           <section data-post-return-scope className="space-y-3" aria-label={tabLabels[tab]}>
             {activity.items.map((item) => <ActivityCard key={`${item.kind}-${item.id}`} item={item} tab={tab} range={range} page={activity.page} />)}
