@@ -1,4 +1,4 @@
-import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
+import { canServiceExistingShunPack } from '@/lib/shun-pack-service-attestation'
 import { getSessionUserFromCookie } from '@/lib/auth'
 import { isShunHistoryRecordId } from '@/lib/shun-result'
 import { ShunMasterClient } from './ShunMasterClient'
@@ -16,9 +16,10 @@ export default async function ShunMasterPage({ searchParams }: { searchParams: P
     : typeof letter === 'string' && letter !== '1' && /^[a-z0-9]{1,40}$/.test(letter) ? letter : undefined
   // V5: the capture counter note uses its own one-shot flag on the same record.
   const autoCaptureLetterId = captureFocus && captureLetter === '1' ? captureFocus : undefined
-  const challengeId = user && isShunPackRuntimeReady() && typeof challenge === 'string'
+  const canOpenExistingLetters = Boolean(user) && canServiceExistingShunPack()
+  const challengeId = canOpenExistingLetters && typeof challenge === 'string'
     && /^[a-z0-9]{20,64}$/.test(challenge) ? challenge : undefined
-  const defenseId = user && isShunPackRuntimeReady() && typeof defense === 'string'
+  const defenseId = canOpenExistingLetters && typeof defense === 'string'
     && /^[a-z0-9]{20,36}$/.test(defense) ? defense : undefined
   return <ShunMasterClient key={JSON.stringify([user?.id, focus, autoLetterId ?? null, autoCaptureLetterId ?? null, items === '1', challengeId, defenseId])}
     sessionUserId={user?.id} initialItemsOpen={items === '1'} initialGuest={!user} focusedRecord={focus} initialSide={side === 'out' || !focus ? 'out' : 'in'}

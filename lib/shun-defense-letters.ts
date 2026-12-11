@@ -1,11 +1,11 @@
 import { prisma } from '@/lib/prisma'
-import { isShunPackRuntimeReady } from './shun-pack-runtime'
+import { canServiceExistingShunPack } from './shun-pack-service-attestation'
 
 const pageSize = 12
 const validCursor = /^[a-z0-9]{20,36}$/
 
 export async function listShunDefenseLetters(actorId: string, cursor?: string) {
-  if (!isShunPackRuntimeReady()) return null
+  if (!canServiceExistingShunPack()) return null
   if (cursor && !validCursor.test(cursor)) return null
   const anchor = cursor ? await prisma.shunDefenseReceipt.findFirst({
     where: { id: cursor, actorId }, select: { id: true, createdAt: true },
@@ -23,7 +23,7 @@ export async function listShunDefenseLetters(actorId: string, cursor?: string) {
 }
 
 export async function readShunDefenseLetter(userId: string, id: string) {
-  if (!isShunPackRuntimeReady() || !validCursor.test(id)) return null
+  if (!canServiceExistingShunPack() || !validCursor.test(id)) return null
   const row = await prisma.shunDefenseReceipt.findFirst({
     where: { id, OR: [{ actorId: userId }, { targetId: userId }] },
     select: { id: true, actorId: true, reflected: true, createdAt: true },

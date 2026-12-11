@@ -1,11 +1,11 @@
 import { prisma } from '@/lib/prisma'
-import { isShunPackRuntimeReady } from './shun-pack-runtime'
+import { canServiceExistingShunPack } from './shun-pack-service-attestation'
 
 const pageSize = 12
 const idPattern = /^[a-z0-9]{20,36}$/
 
 export async function listMyShunChallenges(userId: string, cursor?: string) {
-  if (!isShunPackRuntimeReady() || (cursor && !idPattern.test(cursor))) return null
+  if (!canServiceExistingShunPack() || (cursor && !idPattern.test(cursor))) return null
   const anchor = cursor ? await prisma.shunExclusiveChallenge.findFirst({
     where: { id: cursor, OR: [{ actorId: userId }, { targetId: userId }] },
     select: { id: true, createdAt: true },
