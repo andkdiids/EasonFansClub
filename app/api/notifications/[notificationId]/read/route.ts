@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { markUnifiedNotificationReadWithState } from '@/lib/notifications'
+import { hasAdminPermission } from '@/lib/admin-permissions'
 import { emitRealtime } from '@/lib/realtime'
 import { logNotificationError } from '@/lib/notification-errors'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
@@ -24,7 +25,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ not
   }
   let result
   try {
-    result = await markUnifiedNotificationReadWithState(guard.user.id, source, notificationId, expectedCreatedAt)
+    const canReview = source === 'personal' && await hasAdminPermission(guard.user).catch(() => false)
+    result = await markUnifiedNotificationReadWithState(guard.user.id, source, notificationId, expectedCreatedAt, canReview)
   } catch (error) {
     logNotificationError('mark-read', { userId: guard.user.id, notificationId, source }, error)
     return NextResponse.json({ ok: false, code: 'NOTIFICATIONS_ACTION_UNAVAILABLE', message: '通知暂时无法更新，请稍后重试' }, {

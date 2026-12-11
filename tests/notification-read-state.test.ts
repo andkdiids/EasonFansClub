@@ -38,5 +38,5 @@ test('重复点击和已读通知不会重复扣减全局未读数，失败后�
   assert.match(client, /if \(isNotificationRead\(item\)\) return true/)
   assert.match(client, /if \(markingReadRef\.current\.has\(itemKey\)\) return true/)
   assert.match(client, /updateSummary\(\(current\) => incrementUnreadSummary\(current, \[item\]\)\)[\s\S]*void refreshUnreadSummary\(\)/)
-  assert.match(client, /if \(!response\.ok \|\| data\?\.ok === false\)[\s\S]*return false/)
+  assert.match(client, /if \(!response\.ok \|\| data\?\.ok !== true\)[\s\S]*return false/)
 })

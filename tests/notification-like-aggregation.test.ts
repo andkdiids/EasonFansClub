@@ -19,11 +19,10 @@ test('帖子和评论点赞使用不同的稳定聚合 key，并通过 upsert �
   assert.match(replyLikeRoute, /target: \{ kind: 'reply', id: reply\.id, link: `\/posts\/\$\{reply\.postId\}\?focus=\$\{reply\.id\}` \}/)
 })
 
-test('聚合通知人数来自 Like/ReplyLike 数据，并在分页前合并旧通知', () => {
+test('聚合通知人数来自 Like/ReplyLike，列表读取不会改写聚合通知', () => {
   assert.match(helper, /tx\.like\.count\(/)
   assert.match(helper, /tx\.replyLike\.count\(/)
-  assert.match(notifications, /reconcileLikeNotifications\(userId\)/)
-  assert.match(notifications, /Promise\.allSettled\(\[/)
+  assert.doesNotMatch(notifications, /reconcileLikeNotifications\(userId\)/)
   assert.match(notifications, /loadLikeNotificationStats\(likeTargets\)/)
   assert.match(notifications, /formatLikeNotificationText\(actorName, likeCount, likeTarget\.kind\)/)
   assert.match(helper, /if \(snapshot\.count === 0\)/)
@@ -42,7 +41,7 @@ test('点赞通知对账有界且通知事务不再并发读取两条查询', ()
   assert.doesNotMatch(helper, /Promise\.all\(\[[\s\S]*tx\.notification\.findUnique/)
   assert.match(helper, /take: MAX_LIKE_RECONCILIATION_ROWS/)
   assert.match(helper, /slice\(0, MAX_LIKE_RECONCILIATION_TARGETS\)/)
-  assert.match(notifications, /take: MAX_STALE_NOTIFICATION_RECONCILIATION_ROWS/)
+  assert.doesNotMatch(notifications, /scheduleNotificationReconciliation|reconcileStalePersonalNotifications/)
 })
 
 test('清除全部由服务端按当前用户全量删除，不依赖当前页 ids', () => {

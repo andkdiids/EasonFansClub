@@ -21,10 +21,10 @@ export async function POST(request: Request) {
     if (category !== null && !isNotificationCategory(category)) {
       return NextResponse.json({ ok: false, code: 'INVALID_CATEGORY' }, { status: 400, headers: privateHeaders })
     }
+    const canReview = (category === null || category === 'all' || category === 'review') && await hasAdminPermission(guard.user).catch(() => false)
     if (category === null || category === 'all') {
-      await markAllUnifiedNotificationsRead(guard.user.id, cutoff)
+      await markAllUnifiedNotificationsRead(guard.user.id, cutoff, canReview)
     } else {
-      const canReview = category === 'review' && await hasAdminPermission(guard.user).catch(() => false)
       if (category === 'review' && !canReview) {
         return NextResponse.json({ ok: false, code: 'FORBIDDEN' }, { status: 403, headers: privateHeaders })
       }

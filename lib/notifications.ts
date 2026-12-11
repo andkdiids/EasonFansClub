@@ -23,7 +23,6 @@ import { isModerationResultNotification, SYSTEM_REVIEW_SENDER_NAME, SYSTEM_REVIE
 // module. Re-exported below so existing importers keep working, but anything
 // client-reachable must import them from there instead of from this module,
 // which owns Prisma queries and badge lookups (badge-service -> node:crypto).
-import { FRIEND_REQUEST_ACCEPTED_NOTIFICATION_KEY_PREFIX, FRIEND_REQUEST_NOTIFICATION_KEY_PREFIX } from '@/lib/notification-keys'
 export { getNotificationTarget } from '@/lib/notification-target'
 export { notificationCategoryValues, parseNotificationCategory } from '@/lib/notification-categories'
 export type { NotificationCategory } from '@/lib/notification-categories'
@@ -1449,7 +1448,7 @@ export type MarkUnifiedNotificationReadResult = {
  * send the server value back to the client (rather than inventing a local
  * timestamp).
  */
-export async function markUnifiedNotificationReadWithState(userId: string, source: string, id: string, expectedCreatedAt?: Date): Promise<MarkUnifiedNotificationReadResult> {
+export async function markUnifiedNotificationReadWithState(userId: string, source: string, id: string, expectedCreatedAt?: Date, canReview = false): Promise<MarkUnifiedNotificationReadResult> {
   if (source === 'system') {
     const existingRead = await prisma.systemNotificationRead.findUnique({
       where: { notificationId_userId: { notificationId: id, userId } },
@@ -1475,8 +1474,9 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
   }
 
   const readAt = new Date()
+  const readScope = { ...getNotificationCategoryFilter('all', canReview), id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }
   const result = await prisma.notification.updateMany({
-    where: getUnreadNotificationWhere(userId, { id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }),
+    where: getUnreadNotificationWhere(userId, readScope),
     data: { isRead: true, readAt },
   })
 
@@ -1486,15 +1486,15 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
   // racing to read the same notification without turning a successful read
   // into a misleading 404 response.
   const existing = await prisma.notification.findFirst({
-    where: getNotificationVisibilityFilter(userId, { id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }),
+    where: getNotificationVisibilityFilter(userId, readScope),
     select: { isRead: true, readAt: true },
   })
   return existing?.readAt ? { ok: true, readAt: existing.readAt } : { ok: false, readAt: null }
 }
 
 /** Backwards-compatible boolean helper used by batch/read-all callers. */
-export async function markUnifiedNotificationRead(userId: string, source: string, id: string) {
-  return (await markUnifiedNotificationReadWithState(userId, source, id)).ok
+export async function markUnifiedNotificationRead(userId: string, source: string, id: string, canReview = false) {
+  return (await markUnifiedNotificationReadWithState(userId, source, id, undefined, canReview)).ok
 }
 
 /** Mark only notifications whose link points at the resource just opened. */
@@ -1545,16 +1545,16 @@ export async function markNotificationCategoryRead(userId: string, category: Exc
   })
 }
 
-export async function markAllUnifiedNotificationsRead(userId: string, cutoff = new Date()) {
+export async function markAllUnifiedNotificationsRead(userId: string, cutoff = new Date(), canReview = false) {
   const now = new Date()
   const unreadSystem = await prisma.systemNotification.findMany({
-    where: { ...effectiveSystemNotificationWhere(cutoff), type: { not: 'UPDATE' }, createdAt: { lt: cutoff }, updatedAt: { lt: cutoff }, SystemNotificationRead: { none: { userId } } },
+    where: { ...getSystemNotificationWhere(cutoff, 'all', userId, true), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } },
     select: { id: true },
   })
 
   await prisma.$transaction([
     prisma.notification.updateMany({
-      where: getUnreadNotificationWhere(userId, { createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
+      where: getUnreadNotificationWhere(userId, { ...getNotificationCategoryFilter('all', canReview), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
       data: { isRead: true, readAt: now },
     }),
     prisma.feedback.updateMany({

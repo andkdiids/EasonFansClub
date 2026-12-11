@@ -98,6 +98,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const cutoff = new Date()
   const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
@@ -123,12 +124,13 @@ export async function PATCH(request: Request) {
 
     if (!ids.length) {
       if (body?.all !== true) return NextResponse.json({ ok: false, code: 'EXPLICIT_READ_INTENT_REQUIRED' }, { status: 400, headers: privateHeaders })
-      await markAllUnifiedNotificationsRead(guard.user.id)
+      await markAllUnifiedNotificationsRead(guard.user.id, cutoff, await hasAdminPermission(guard.user).catch(() => false))
       emitRealtime(guard.user.id, 'notification')
       return NextResponse.json({ ok: true }, { headers: privateHeaders })
     }
 
-    await Promise.all(ids.map((item) => markUnifiedNotificationRead(guard.user.id, item.source || 'personal', item.id)))
+    const canReview = ids.some(item => item.source !== 'system') && await hasAdminPermission(guard.user).catch(() => false)
+    await Promise.all(ids.map((item) => markUnifiedNotificationRead(guard.user.id, item.source || 'personal', item.id, canReview)))
     emitRealtime(guard.user.id, 'notification')
     return NextResponse.json({ ok: true }, { headers: privateHeaders })
   } catch (error) {
