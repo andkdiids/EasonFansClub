@@ -80,3 +80,29 @@ inspect | grep -Fx 'SHUN_ESCROW_COLUMN_PHASE=ALREADY_APPLIED'
 "${mysql[@]}" "$db" -Ne 'SELECT CONCAT(points,":",shunEscrowHeadroom) FROM `User` WHERE id=1' | grep -Fx '17:0'
 "${mysql[@]}" "$db" -Ne 'SELECT CONCAT(points,":",shunEscrowHeadroom) FROM `User` WHERE id=2' | grep -Fx '9:0'
 "${mysql[@]}" "$db" -Ne "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='$db'" | grep -Fx 0
+
+# Inspect the same real loopback ledgers via the redacted reader, including byte typing.
+export ECFC_PHASE_A_TEST_PRISMA="$dir/migrations"
+node --input-type=module <<'NODE'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { PrismaClient } from '@prisma/client'
+import { PHASE, classify, inspect } from './.github/release/production-phase-a-redacted-diagnostic.mjs'
+const migrations = process.env.ECFC_PHASE_A_TEST_PRISMA
+const base = '20261201000000_fixture_only'
+const files = new Map([base, PHASE].map(name => [name, {
+  candidate: readFileSync(migrations + '/' + name + '/migration.sql'), live: null, oldId: null,
+}]))
+for (const [databaseName, expected] of [['ecfc_phase_a_success', 'ALREADY_APPLIED'], ['ecfc_phase_a_blocked', 'LEDGER_UNVERIFIED']]) {
+  process.env.DATABASE_URL = 'mysql://root:phase-a-fixture-only@127.0.0.1:13306/' + databaseName
+  const db = new PrismaClient({ log: [] })
+  try {
+    const { rows, columns } = await inspect(db, { databaseName })
+    const report = classify(files, rows, columns)
+    assert.equal(report.guard, expected)
+    assert.equal(report.counts.DRIVER_BYTES_UNVERIFIED, undefined)
+    if (expected === 'LEDGER_UNVERIFIED') assert.equal(report.counts.UNFINISHED, 1)
+  } finally { await db.$disconnect() }
+}
+console.log('REDACTED_DIAGNOSTIC_LOOPBACK_MYSQL=PASS')
+NODE
