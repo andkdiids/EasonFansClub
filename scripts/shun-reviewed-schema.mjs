@@ -34,9 +34,23 @@ export function verifyReviewedShunMetadata(manifest, actual, lowerCaseTableNames
   must(result.match === 'YES', 'DARK_SHUN_SHAPE_MISMATCH')
   const normTable = x => lowerCaseTableNames === 0 ? x : x.toLowerCase()
   const fresh = new Set(tables.map(normTable))
-  const keys = rows => rows.filter(o => fresh.has(normTable(o.table))).map(o =>
-    [normTable(o.table), o.kind, o.name].join(':')).sort()
-  must(keys(result.expected).join(',') === keys(result.actual).join(','), 'DARK_SHUN_SHAPE_EXTRA_OBJECTS')
+  const freshRows = rows => rows.filter(o => fresh.has(normTable(o.table)))
+  const identity = o => [normTable(o.table), o.kind, o.name].join(':')
+  const expectedRows = freshRows(result.expected)
+  const actualRows = freshRows(result.actual)
+  const expectedIds = new Set(expectedRows.map(identity))
+  if (expectedRows.map(identity).sort().join(',') !== actualRows.map(identity).sort().join(',')) {
+    const error = new Error('DARK_SHUN_SHAPE_EXTRA_OBJECTS')
+    const columns = new Set(expectedRows.filter(o => o.kind === 'COLUMN').map(o => normTable(o.table) + ':' + o.name))
+    error.shunExtraObjects = actualRows.filter(o => !expectedIds.has(identity(o))).slice(0, 12).map(o => {
+      const table = tables.find(name => normTable(name) === normTable(o.table))
+      const index = o.kind === 'INDEX'
+      const safeColumns = index && o.columns.length <= 10 && o.columns.every(name => columns.has(normTable(o.table) + ':' + name))
+      return [table, o.kind, /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(o.name) ? o.name : 'REDACTED',
+        index ? (o.unique ? 'unique' : 'nonunique') : 'na', safeColumns ? o.columns.join(',') : 'na'].join(':')
+    })
+    throw error
+  }
   for (const column of manifest.columns.filter(c => c.type.startsWith('enum('))) {
     const row = actual.columns.find(c => normTable(c.table) === normTable(column.table) && c.name === column.name)
     // Preserve the configured storage order; MySQL enum ordinals matter.
