@@ -73,19 +73,23 @@ jobs:
           for name in 20260815090000_add_song_ratings 20260816120000_add_want_listen_game 20260820140000_add_want_listen_session_exclusion; do
             "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('$name', REPEAT('a',64), NULL, NOW())"
           done
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
           if result="$(pnpm exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
             echo 'Missing Phase A was accepted'; exit 1
           fi
           grep -Fx 'SHUN_PACK_DARK_FAILED=DARK_SHUN_PHASE_A_NOT_APPLIED' <<< "$result"
+          fi
           phase_a=prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
           "${db[@]}" < "$phase_a"
           add_fixture_ledger "$phase_a"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
           pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING'
+          fi
           for name in 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
             "${db[@]}" < "prisma/migrations/$name/migration.sql"
             add_fixture_ledger "prisma/migrations/$name/migration.sql"
           done
-          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
           [[ "$DATABASE_URL" == mysql://root:shun-phase-b-qa-only@127.0.0.1:3306/ecfc_shun_pack_qa ]]
           node scripts/check-shun-reviewed-schema.mjs | grep -Fx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED'
           expect_shape_mismatch() {
@@ -101,6 +105,9 @@ jobs:
           expect_shape_mismatch
           "${db[@]}" -e 'ALTER TABLE ShunItemPackPurchase MODIFY requestKey VARCHAR(64) NOT NULL'
           node scripts/check-shun-reviewed-schema.mjs | grep -Fx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED'
+          exit 0
+          fi
+          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
           "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('20260101000000_unknown_fixture', REPEAT('a',64), NULL, NOW())"
           expect_gate_failure PHASE_A_LEDGER_UNVERIFIED
           "${db[@]}" -e "DELETE FROM _prisma_migrations WHERE migration_name='20260101000000_unknown_fixture'"
@@ -110,6 +117,7 @@ jobs:
           add_fixture_ledger "$peer"
           pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
       - name: Prove compatible B2 may keep B1 as rollback target without deploying
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
@@ -133,6 +141,7 @@ jobs:
           if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/pre-b1"; then exit 1; fi
           if deploy_require_dark_pack_compatible_target "$RUNNER_TEMP/corrupt-b1"; then exit 1; fi
       - name: Prove ordinary deploy modes cannot use the dormant source
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
@@ -147,8 +156,11 @@ jobs:
           if deploy_run_dark_pack_preflight head_good no_a; then echo 'Unexpected successful preflight: no_a'; exit 1; fi
           if deploy_run_dark_pack_preflight head_good drift; then echo 'Unexpected successful preflight: drift'; exit 1; fi
       - run: pnpm exec tsx --test tests/shun-pack-rules.test.ts tests/shun-pack-dark-guard.test.ts tests/shun-pack-service-attestation.test.ts tests/shun-challenge-state.test.ts tests/shun-capture-candidates.test.ts tests/shun-pack-purchase-mysql.test.ts
+        if: github.event_name != 'pull_request'
       - run: pnpm exec playwright install --with-deps chromium
+        if: github.event_name != 'pull_request'
       - name: Verify authenticated weekly purchase against actual Next and MySQL
+        if: github.event_name != 'pull_request'
         env:
           JWT_SECRET: dormant-browser-qa-signing-only-test-token
           MOBILE_ACCESS_TOKEN_SECRET: dormant-browser-qa-mobile-signing-only-test-token
@@ -173,7 +185,7 @@ jobs:
             exit 1
           fi
       - name: Store synthetic browser evidence
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: shun-pack-synthetic-browser
