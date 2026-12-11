@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 
 const SHA = /^[a-f0-9]{40}$/
@@ -227,4 +227,65 @@ export function publishShunLaunchPermitLocked({ appDir, fd, review, attestLaunch
     fs.unlinkSync(draft)
   }
   return 'PERMIT_PUBLISHED'
+}
+
+// Pure process verifier. A trusted host caller must obtain pm2Rows locally
+// and resolve the live Linux /proc/<pid>/cwd; never use caller-provided JSON.
+export function verifyShunLiveProcessPair(activeRelease, releaseSha, pm2Rows, processCwd) {
+  must(path.isAbsolute(activeRelease) && SHA.test(releaseSha) && Array.isArray(pm2Rows) &&
+    typeof processCwd === 'function', 'FLOOR_PROCESS_UNVERIFIED')
+  const ids = []
+  for (const name of ['easonfansclub', 'instagram-sync-worker']) {
+    const matching = pm2Rows.filter(row => row?.name === name)
+    must(matching.length === 1, 'FLOOR_PROCESS_UNVERIFIED')
+    const row = matching[0], env = row.pm2_env
+    must(env?.status === 'online' && env.DEPLOY_SHA === releaseSha && Number.isSafeInteger(row.pid) && row.pid > 1 &&
+      processCwd(row.pid) === activeRelease, 'FLOOR_PROCESS_UNVERIFIED')
+    ids.push(row.pid)
+  }
+  must(ids[0] !== ids[1], 'FLOOR_PROCESS_UNVERIFIED')
+  return { runningWeb: true, runningWorker: true }
+}
+
+
+/** Collect evidence under the existing host lock; read-only and deliberately no CLI. */
+export function observeInitialShunFloorHost({ appDir, fd, review, run = execFileSync }) {
+  lock(appDir, fd)
+  must([review?.protected, review?.b1, review?.b2].every(sha => typeof sha === 'string' && SHA.test(sha)) &&
+    review.b1 !== review.b2, 'FLOOR_REVIEW_UNVERIFIED')
+  const first = layout(appDir, review)
+  for (const [release, sha] of [[first.b1, review.b1], [first.b2, review.b2]]) {
+    must(read(path.join(release, '.shun-pack-servicing'), 128).toString() ===
+      'shun-pack-servicing-v1 ' + sha + '\n', 'FLOOR_ARTIFACT_UNVERIFIED')
+  }
+  must(!fs.lstatSync(path.join(first.shared, '.shun-pack-launch-v1'), { throwIfNoEntry: false }), 'FLOOR_NOT_DORMANT')
+  const repo = path.join(appDir, 'repo')
+  directory(repo)
+  const remote = run('git', ['-C', repo, 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'],
+    { encoding: 'utf8', timeout: 25000, maxBuffer: 2048, stdio: ['ignore', 'pipe', 'pipe'] })
+  must(remote === review.protected + '\trefs/heads/main\n', 'FLOOR_REVIEW_UNVERIFIED')
+  const schema1 = read(path.join(first.b1, 'prisma', 'schema.prisma'), 1048576)
+  const schema2 = read(path.join(first.b2, 'prisma', 'schema.prisma'), 1048576)
+  must(schema1.equals(schema2), 'FLOOR_SCHEMA_UNVERIFIED')
+  const schemaDigest = createHash('sha256').update(schema2).digest('hex')
+  must(schemaDigest === review.schemaDigest, 'FLOOR_SCHEMA_UNVERIFIED')
+  const sharedEnv = path.join(first.shared, '.env'), releaseEnv = path.join(first.b2, '.env')
+  must(fs.lstatSync(sharedEnv).isFile() && fs.lstatSync(releaseEnv).isSymbolicLink() &&
+    fs.realpathSync(releaseEnv) === sharedEnv, 'FLOOR_SCHEMA_UNVERIFIED')
+  const databaseEnv = { ...process.env }
+  for (const key of Object.keys(databaseEnv)) {
+    if (key === 'DATABASE_URL' || key.startsWith('DOTENV_CONFIG_') || key === 'NODE_OPTIONS') delete databaseEnv[key]
+  }
+  const report = run('pnpm', ['exec', 'tsx', 'scripts/check-shun-pack-dark.ts'],
+    { cwd: first.b2, env: databaseEnv, encoding: 'utf8', timeout: 45000, maxBuffer: 16384, stdio: ['ignore', 'pipe', 'pipe'] })
+  must(report === 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED\n', 'FLOOR_SCHEMA_UNVERIFIED')
+  const rows = JSON.parse(run('pm2', ['jlist'],
+    { encoding: 'utf8', timeout: 10000, maxBuffer: 4194304, stdio: ['ignore', 'pipe', 'pipe'] }))
+  const alive = verifyShunLiveProcessPair(first.b2, review.b2, rows, pid => fs.realpathSync('/proc/' + pid + '/cwd'))
+  const current = layout(appDir, review)
+  must(current.b1 === first.b1 && current.b2 === first.b2 && current.shared === first.shared, 'FLOOR_ARTIFACT_UNVERIFIED')
+  // CI rollback evidence must be supplied independently. The snapshot cannot install the floor by itself.
+  return { protected: review.protected, schemaDigest, protocol, dark: true,
+    b1: { sha: review.b1, releasePath: first.b1, protocol },
+    b2: { sha: review.b2, releasePath: first.b2, protocol, ...alive } }
 }
