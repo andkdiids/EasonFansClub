@@ -598,7 +598,14 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       const round = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: attempt.id } })
       assert.equal(round.victimId, onlyTarget.id)
       assert.deepEqual(new Set(round.candidates as string[]), new Set([ambusher.id, decoyOne.id]))
+      // Identical public display fields must not merge separate accounts.
+      await prisma.user.updateMany({
+        where: { id: { in: [ambusher.id, decoyOne.id] } },
+        data: { nickname: 'QA Same Name', avatarUrl: '/qa-shun-same-avatar.png' },
+      })
       const investigation = await shunCapture(onlyTarget.id, round.id)
+      assert.deepEqual(investigation.candidates?.map(({ nickname }) => nickname), ['QA Same Name', 'QA Same Name'])
+      assert.deepEqual(investigation.candidates?.map(({ avatarUrl }) => avatarUrl), ['/qa-shun-same-avatar.png', '/qa-shun-same-avatar.png'])
       assert.equal(investigation.mode, 2)
       assert.deepEqual(new Set(investigation.candidates?.map(({ uid }) => uid)), new Set([ambusher.uid, decoyOne.uid]))
       assert.equal(attempt.usedItems.some(({ code }) => code === 'EXTRA_SUSPECT'), false)
