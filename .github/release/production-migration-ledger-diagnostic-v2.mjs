@@ -1054,6 +1054,96 @@ function outputMigration(name, prod, rc, rows, present, schema, emit, migrationN
   emit('MIGRATION_END', name)
 }
 
+const tables = ['ShunDefenseReceipt', 'ShunEscrowMovement', 'ShunExclusiveChallenge', 'ShunItemPackPurchase']
+const touched = [
+  'PointLog.action', 'ShunItemDefinition.code', 'ShunItemEntry.code', 'ShunItemEntry.type',
+  'ShunItemGiftIntent.code', 'ShunItemGiftIntent.senderCode', 'ShunItemGrantTaskItem.code',
+  'ShunItemInventory.code', 'ShunItemPending.code', 'ShunItemRoundEffect.code',
+]
+
+function must(value, reason) { if (!value) throw new Error(reason) }
+
+export function reviewedShunMetadata(packSql, challengeSql) {
+  const marker = '-- Phase A created the release headroom column;'
+  const parts = challengeSql.split(marker)
+  must(parts.length === 2, 'DARK_SHUN_SHAPE_MANIFEST_UNVERIFIED')
+  // A parse-only transform of the already checksum-verified DDL. Never send
+  // this output to MySQL; the new triggers are checked by the existing guard.
+  const pack = parseMigrationSql(packSql
+    .replace(/\bMODIFY (?=`[A-Za-z_])/g, 'ADD COLUMN ')
+    .replace(/, ALGORITHM=INPLACE, LOCK=NONE;/g, ';'))
+  const challenge = parseMigrationSql(parts[0])
+  const manifest = Object.fromEntries(Object.keys(pack).map(key => [key, [...pack[key], ...challenge[key]]]))
+  must([...manifest.tables].sort().join(',') === tables.join(','), 'DARK_SHUN_SHAPE_MANIFEST_UNVERIFIED')
+  const added = new Set(tables)
+  const existing = manifest.columns.filter(c => !added.has(c.table))
+  must(existing.map(c => c.table + '.' + c.name).sort().join(',') === touched.join(',') &&
+    existing.every(c => c.type.startsWith('enum(')), 'DARK_SHUN_SHAPE_MANIFEST_UNVERIFIED')
+  return manifest
+}
+
+export function verifyReviewedShunMetadata(manifest, actual, lowerCaseTableNames) {
+  must([0, 1, 2].includes(lowerCaseTableNames), 'DARK_SHUN_SHAPE_CASE_MODE_UNVERIFIED')
+  const result = compareSchema(manifest, actual, { lowerCaseTableNames })
+  must(result.match === 'YES', 'DARK_SHUN_SHAPE_MISMATCH')
+  const normTable = x => lowerCaseTableNames === 0 ? x : x.toLowerCase()
+  const fresh = new Set(tables.map(normTable))
+  const keys = rows => rows.filter(o => fresh.has(normTable(o.table))).map(o =>
+    [normTable(o.table), o.kind, o.name].join(':')).sort()
+  must(keys(result.expected).join(',') === keys(result.actual).join(','), 'DARK_SHUN_SHAPE_EXTRA_OBJECTS')
+  for (const column of manifest.columns.filter(c => c.type.startsWith('enum('))) {
+    const row = actual.columns.find(c => normTable(c.table) === normTable(column.table) && c.name === column.name)
+    // Preserve the configured storage order; MySQL enum ordinals matter.
+    const members = type => Array.from(type.matchAll(/'([A-Z_]+)'/gi), m => m[1].toUpperCase()).join(',')
+    must(row && members(row.columnType) === members(column.type), 'DARK_SHUN_SHAPE_ENUM_ORDER_UNVERIFIED')
+  }
+  return true
+}
+
+export async function inspectReviewedShunMetadata(db, packSql, challengeSql, lowerCaseTableNames) {
+  const manifest = reviewedShunMetadata(packSql, challengeSql)
+  const names = [...new Set([...manifest.tables, ...manifest.columns.map(c => c.table),
+    'User', 'ShunMasterRound', 'SiteSetting', 'ShunItemConfigVersion', 'ShunItemDaily'])]
+  verifyReviewedShunMetadata(manifest, await readActualSchema(db, names), lowerCaseTableNames)
+  const slots = names.map(() => 'LOWER(?)').join(', ')
+  const engines = await db.$queryRawUnsafe(
+    'SELECT TABLE_NAME AS name, ENGINE AS engine FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) IN (' + slots + ')',
+    ...names,
+  )
+  const eq = (a, b) => lowerCaseTableNames === 0 ? a === b : a.toLowerCase() === b.toLowerCase()
+  must(names.every(n => engines.filter(x => eq(x.name, n) && x.engine === 'InnoDB').length === 1),
+    'DARK_SHUN_SHAPE_ENGINE_UNVERIFIED')
+}
+
+const SHUN_REVIEWED_SCHEMA_SQL = [
+  ['20261210185000_add_shun_item_pack_purchase', '315c43c6f0f9b076e28350eca03c6bb9f9785923dbb5c6d7ea2ebdfc882c08d6'],
+  ['20261210204000_add_shun_exclusive_challenge', 'b9df8b1845f65a7e7ad7bcf14f57c6ddf6b6ccf2637f2f5be6f837095d9c2830'],
+]
+
+export async function reportInstalledShunSchema({ db, files, hashes, ledger, metadataVisibility, databaseContext, emit }) {
+  // Optional evidence only. It does not authorize production deploys, schema
+  // changes, or purchase activation and never reads users or business rows.
+  if (!SHUN_REVIEWED_SCHEMA_SQL.every(([name]) => files.has(name))) return
+  const reviewed = metadataVisibility === 'VERIFIED' && SHUN_REVIEWED_SCHEMA_SQL.every(([name, checksum]) => {
+    const rows = ledger.rows.get(name) ?? []
+    return files.get(name).sha256 === checksum && hashes.get(name) === checksum &&
+      rows.length === 1 && reviewsSuccessfulRow(rows[0], checksum)
+  })
+  if (!reviewed) { emit('SHUN_PACK_REVIEWED_SCHEMA_READONLY', 'UNVERIFIED_LEDGER'); return }
+  const [pack, challenge] = SHUN_REVIEWED_SCHEMA_SQL.map(([name]) => files.get(name).sql)
+  try {
+    await inspectReviewedShunMetadata(db, pack, challenge, databaseContext.lowerCaseTableNames)
+    emit('SHUN_PACK_REVIEWED_SCHEMA_READONLY', 'VERIFIED')
+  } catch (error) {
+    const code = /^DARK_SHUN_SHAPE_[A-Z_]+$/.test(error?.message) ? error.message : 'UNVERIFIED'
+    emit('SHUN_PACK_REVIEWED_SCHEMA_READONLY_FAILED', code)
+  }
+}
+
+function reviewsSuccessfulRow(row, checksum) {
+  return row.checksum === checksum && row.finished_at != null && row.rolled_back_at === null
+}
+
 async function collect({ packageRoot, appRoot, expectedProductionSha, candidateSha }) {
   const emit = (key, value) => console.log(`${key}=${value}`)
   requireThat(path.resolve(appRoot) === APP_ROOT, 'APP_ROOT_INVALID')
@@ -1133,6 +1223,7 @@ async function collect({ packageRoot, appRoot, expectedProductionSha, candidateS
     emit('SCHEMA_METADATA_READ', 'PASS')
     emit('PRODUCTION_RELEASE_SHA', productionSha)
     emit('CANDIDATE_SHA', candidateSha)
+    await reportInstalledShunSchema({ db, files: productionFiles, hashes: validatedPackage.hashes, ledger, metadataVisibility, databaseContext, emit })
 
     for (const name of validatedPackage.names) {
       const production = productionFiles.get(name)
