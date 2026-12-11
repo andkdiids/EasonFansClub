@@ -25,11 +25,13 @@ test('actual feedback POST, replay and administrator detail preserve the first a
   }
   const auth = await import('../lib/auth').finally(() => { loader._load = realLoad })
   const { prisma } = await import('../lib/prisma')
-  const [{ POST: create }, { POST: add }, { GET: selfDetail }, { GET: adminDetail }] = await Promise.all([
+  const [{ POST: create }, { POST: add }, { GET: selfDetail }, { GET: adminDetail }, { POST: adminReply }, { POST: readOne }] = await Promise.all([
     import('../app/api/feedback/route'),
     import('../app/api/feedback/[feedbackId]/replies/route'),
     import('../app/api/feedback/[feedbackId]/route'),
     import('../app/api/admin/feedback/[feedbackId]/route'),
+    import('../app/api/admin/feedback/[feedbackId]/replies/route'),
+    import('../app/api/notifications/[notificationId]/read/route'),
   ])
   const suffix = randomUUID().slice(0, 8)
   const [owner, stranger, moderator] = ['owner', 'stranger', 'super'].map(role => 'feedback-' + role + '-' + suffix)
@@ -84,6 +86,49 @@ test('actual feedback POST, replay and administrator detail preserve the first a
     const after = (await (await adminDetail(request('/api/admin/feedback/' + ticket.id), context)).json()).feedback as Payload
     assert.deepEqual(after.replies.map(urls), [expected(firstImages), expected(followup)])
     assert.equal(after.replies[0].content, after.replies[1].content)
+
+    // Exercise the actual administrator writer, selected-notification POST
+    // and owner GET with the browser's notification entry marker.
+    const route = '/feedback/' + ticket.id
+    const readState = async (id: string) => (await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt
+    const makeReplyNotice = async (text: string) => {
+      await login(moderator)
+      const result = await adminReply(request('/api/admin' + route + '/replies', 'POST', { content: text }), context)
+      assert.equal(result.status, 200)
+      const replyId = ((await result.json()).feedback as Payload).replies.at(-1)!.id
+      const row = await prisma.notification.findFirstOrThrow({ where: { recipientId: owner, key: 'feedback-reply:' + ticket.id + ':' + replyId } })
+      assert.equal(row.link, route + '?focus=' + replyId)
+      return row.id
+    }
+    const selectedId = await makeReplyNotice('Selected notification message.')
+    const siblingId = await makeReplyNotice('A separate notification in the same thread.')
+    const otherThread = await prisma.notification.create({ data: {
+      recipientId: owner, type: 'FEEDBACK', title: 'Other thread', link: route + 'other?focus=elsewhere',
+    } })
+    const otherViewer = await prisma.notification.create({ data: {
+      recipientId: stranger, type: 'FEEDBACK', title: 'Other viewer', link: route + '?focus=foreign',
+    } })
+    await login(owner)
+    const read = await readOne(request('/api/notifications/' + selectedId + '/read', 'POST', { source: 'personal' }), {
+      params: Promise.resolve({ notificationId: selectedId }),
+    })
+    assert.equal(read.status, 200)
+    const before = await selfDetail(request('/api' + route + '?notificationEntry=1'), context)
+    assert.equal(before.status, 200)
+    const opened = (await before.json()).feedback as { userUnread: boolean; replies: Array<{ authorRole: string; isReadByUser: boolean }> }
+    assert.equal(opened.userUnread, false)
+    assert.ok(opened.replies.filter(item => item.authorRole === 'ADMIN').every(item => item.isReadByUser))
+    assert.ok(await readState(selectedId))
+    assert.equal(await readState(siblingId), null)
+    const arrivalId = await makeReplyNotice('New notification arrived after entry.')
+    await login(owner)
+    assert.equal((await selfDetail(request('/api' + route + '?notificationEntry=1'), context)).status, 200)
+    for (const id of [siblingId, arrivalId, otherThread.id, otherViewer.id]) assert.equal(await readState(id), null)
+    assert.equal((await selfDetail(request('/api' + route), context)).status, 200)
+    assert.ok(await readState(siblingId))
+    assert.ok(await readState(arrivalId))
+    assert.equal(await readState(otherThread.id), null)
+    assert.equal(await readState(otherViewer.id), null)
 
     await login(stranger)
     assert.equal((await selfDetail(request('/api/feedback/' + ticket.id), context)).status, 404)
