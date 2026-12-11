@@ -395,6 +395,17 @@ jobs:
           qa_dir="$(mktemp -d "$RUNNER_TEMP/beethoven-market-qa.XXXXXX")"
           trap 'rm -rf -- "$qa_dir"; mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS beethoven_market_qa"' EXIT
           git fetch --depth=1 origin "$BASE_SHA"
+          # Recovery-only CI baseline: the failed Shun candidate never ran its migrations.
+          # Require a byte-identical application tree with this CI file as the sole difference.
+          failed_candidate=ba07a1d89dba70a143139f7cd1e4f7ffc88e9f64
+          already_running=e883df4a5f6a23a0219088261083f5d27756f928
+          if [[ "$BASE_SHA" == "$failed_candidate" ]]; then
+            git fetch --depth=1 origin "$already_running"
+            if [[ "$(git diff --name-only "$already_running" HEAD)" == '.github/workflows/recording-sessions-v2-mysql.yml' ]]; then
+              BASE_SHA="$already_running"
+              printf '%s\n' 'Isolated fixture uses the verified production baseline for exact source restoration.'
+            fi
+          fi
           git show "$BASE_SHA:prisma/schema.prisma" > "$qa_dir/schema.prisma"
           mkdir -p "$qa_dir/migrations/20261204000000_isolated_base"
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
