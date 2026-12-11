@@ -1,0 +1,47 @@
+// The workflow appends this entry to the unmodified, reviewed ledger reader
+// and the already tested schema inspector. No release or data changes.
+async function runShunProductionReadonly() {
+  const expectedLive = 'bbcd86d0a3f4ebe9f1ce89cb0b98275857b93bca'
+  if (process.platform !== 'linux' || fs.realpathSync(APP_ROOT) !== APP_ROOT || process.cwd() !== APP_ROOT) throw new DiagnosticFailure('SHUN_PRODUCTION_PATH_UNVERIFIED')
+  const releases = path.join(APP_ROOT, 'releases')
+  const current = path.join(APP_ROOT, 'current')
+  requireThat(fs.lstatSync(current).isSymbolicLink() && fs.realpathSync(releases) === releases, 'SHUN_PRODUCTION_PATH_UNVERIFIED')
+  const release = fs.realpathSync(current)
+  requireThat(path.dirname(release) === releases, 'SHUN_PRODUCTION_PATH_UNVERIFIED')
+  const sha = lstatRegular(path.join(release, '.deployed-sha'), 'SHUN_PRODUCTION_SHA_UNVERIFIED', 64)
+  requireThat(sha.toString() === expectedLive + '\n', 'SHUN_PRODUCTION_SHA_UNVERIFIED')
+  const migrationChecks = [
+    ['20261210185000_add_shun_item_pack_purchase', '315c43c6f0f9b076e28350eca03c6bb9f9785923dbb5c6d7ea2ebdfc882c08d6'],
+    ['20261210204000_add_shun_exclusive_challenge', 'b9df8b1845f65a7e7ad7bcf14f57c6ddf6b6ccf2637f2f5be6f837095d9c2830'],
+  ]
+  const sql = migrationChecks.map(([name, hash]) => {
+    const migration = safeMigrationDirectory(release, name)
+    requireThat(migration.sha256 === hash, 'SHUN_PRODUCTION_MIGRATIONS_UNVERIFIED')
+    return migration.sql
+  })
+  const { databaseUrl, target } = readReleaseEnvironment(release)
+  process.env.DATABASE_URL = databaseUrl
+  const { PrismaClient } = createRequire(path.join(release, 'package.json'))('@prisma/client')
+  const db = new PrismaClient({ log: [] })
+  try {
+    await db.$connect()
+    const context = await readDatabaseContext(db, target, ['User', 'ShunItemPackPurchase', 'ShunExclusiveChallenge', 'ShunDefenseReceipt', 'ShunEscrowMovement'])
+    requireThat(context.identityVerified && context.ledgerTableVisible, 'SHUN_PRODUCTION_DATABASE_UNVERIFIED')
+    for (const [name, hash] of migrationChecks) {
+      const rows = await db.$queryRawUnsafe('SELECT checksum, finished_at, rolled_back_at FROM _prisma_migrations WHERE migration_name = ?', name)
+      requireThat(rows.length === 1 && rows[0].checksum === hash && rows[0].finished_at != null && rows[0].rolled_back_at === null, 'SHUN_PRODUCTION_MIGRATIONS_UNVERIFIED')
+    }
+    await inspectReviewedShunMetadata(db, sql[0], sql[1], context.lowerCaseTableNames)
+    requireThat(fs.realpathSync(current) === release, 'SHUN_PRODUCTION_SHA_UNVERIFIED')
+    console.log('SHUN_PRODUCTION_CURRENT=' + expectedLive)
+    console.log('SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED')
+  } finally {
+    await db.$disconnect()
+  }
+}
+runShunProductionReadonly().catch(error => {
+  const code = error instanceof DiagnosticFailure || /^DARK_SHUN_SHAPE_[A-Z_]+$/.test(error?.message)
+    ? error.message : 'UNVERIFIED'
+  console.error('SHUN_PACK_REVIEWED_SCHEMA_READONLY_FAILED=' + code)
+  process.exitCode = 1
+})
