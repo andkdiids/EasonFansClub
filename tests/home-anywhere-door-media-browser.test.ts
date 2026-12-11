@@ -29,7 +29,7 @@ test('home media browser: photo zoom, deferred video, one active player, navigat
     execFileSync(ffmpeg.path, ['-f','lavfi','-i','color=c=blue:s=160x90:r=12','-t','4','-pix_fmt','yuv420p','-c:v','libx264','-movflags','+faststart','-y',clip], { stdio:'ignore' })
     const mp4 = await readFile(clip)
     const css = (await postcss([tailwind({ content: ['./components/HomeAnywhereDoorMediaPreview.tsx'] })])
-      .process('@tailwind base; @tailwind components; @tailwind utilities;', { from: undefined })).css
+      .process(await readFile(join(root,'app/globals.css'),'utf8'), { from: join(root,'app/globals.css') })).css
     const app = `
       import React from 'react';
       import {createRoot} from 'react-dom/client';
@@ -40,9 +40,9 @@ test('home media browser: photo zoom, deferred video, one active player, navigat
       const src={text:[],single:[p1],photos:[p1,p2],video:[v1],mixed:[p1,v1,v2],broken:[media('broken.mp4','VIDEO','/poster.svg')]};
       const root=createRoot(document.getElementById('root'));
       const mode=location.search.slice(1);
-      root.render(React.createElement('div',{style:{width:'min(100%, 640px)'}},
+      root.render(React.createElement('div',{className:'home-first-row',style:{width:'min(100%, 270px)',display:'block'}}, React.createElement('article',{className:'home-anywhere-door-item'},
         React.createElement(Preview,{media:src[mode],mediaCount:src[mode].length,title:'测试动态',href:'/anywhere-door/post'}),
-        React.createElement('button',{onClick:()=>root.unmount()},'离开首页')));
+        React.createElement('button',{onClick:()=>root.unmount()},'离开首页'))));
     `
     const js = (await esbuild.build({
       stdin: { contents: app, resolveDir: root, loader: 'tsx' },
@@ -112,7 +112,10 @@ test('home media browser: photo zoom, deferred video, one active player, navigat
         await page.getByRole('button',{name:'放大 图片 2'}).waitFor()
         assert.equal(await page.getByRole('button',{name:/放大 图片/}).count(),2)
         await page.goto(example+'/?video')
-        await page.getByRole('button',{name:'播放 视频 1'}).waitFor()
+        const loneVideo = page.getByRole('button',{name:'播放 视频 1'})
+        await loneVideo.waitFor()
+        const coverBox = await loneVideo.boundingBox()
+        assert.ok(coverBox && coverBox.width > 200 && coverBox.height > 100, 'single video keeps a usable preview in the actual flex-start home card: ' + JSON.stringify(coverBox))
         assert.deepEqual(requests.filter(s=>s.endsWith('.mp4')),[])
         await page.goto(example+'/?mixed')
         await page.getByRole('button',{name:'播放 视频 3'}).waitFor()
