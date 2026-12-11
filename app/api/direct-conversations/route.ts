@@ -5,7 +5,7 @@ import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } f
 import { ensureFriendConversation } from '@/lib/friends'
 import { getConversationRelation, getConnectionCounts } from '@/lib/relation'
 import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@/lib/growth'
-import { getEquippedBadgesForUsers } from '@/lib/badge-service'
+import { getEquippedBadgesForUsers, getFirstEquippedBadgeForUsers } from '@/lib/badge-service'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { actionableDirectMessagesByConversation, inspectDirectMessageUnreadCounts } from '@/lib/direct-message-unread-policy'
@@ -95,7 +95,9 @@ export async function GET(request: Request) {
     .map((participant) => participant.userId))
   const [remarkMap, equippedBadges] = await Promise.all([
     loadFriendRemarkMap(user.id, otherUserIds),
-    getEquippedBadgesForUsers(otherUserIds),
+    params.get('badgeDisplay') === 'summary'
+      ? getFirstEquippedBadgeForUsers(otherUserIds)
+      : getEquippedBadgesForUsers(otherUserIds),
   ])
   return NextResponse.json({ conversations: conversations.map((row) => {
     const other = row.ConversationParticipant.find((participant) => participant.userId !== user.id && !participant.isDeleted)

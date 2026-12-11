@@ -193,7 +193,7 @@ export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{
                 </a>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <a href={`/user/${formatUid(item.actor.uid)}`} className="font-black text-brand-950"><UserDisplayName name={name} uid={item.actor.uid} badges={item.actor.equippedBadges} badge={item.actor.equippedBadge} compact maxDisplay={4} /></a>
+                    <a href={`/user/${formatUid(item.actor.uid)}`} className="font-black text-brand-950"><UserDisplayName name={name} uid={item.actor.uid} badges={item.actor.equippedBadges} badge={item.actor.equippedBadge} badgePresentation="summary" compact /></a>
                     <span className="rounded-full bg-white px-2 py-1 text-xs font-black text-brand-700">UID {formatUid(item.actor.uid)}</span>
                     <span className="rounded-full bg-white px-2 py-1 text-xs font-black text-brand-700">{item.type === 'CHECKIN' ? `${mood?.icon || '✚'} ${mood?.label || typeLabel}` : item.type === 'BADGE' ? `🎖 ${typeLabel}` : `✎ ${typeLabel}`}</span>
                   </div>
