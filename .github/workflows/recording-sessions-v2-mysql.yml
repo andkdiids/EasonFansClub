@@ -133,6 +133,16 @@ jobs:
             -e 'CREATE DATABASE ecfc_shun_pack_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           pnpm exec prisma db push --schema "$candidate_schema" --skip-generate
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
+            -e 'CREATE TABLE _prisma_migrations (migration_name VARCHAR(255), finished_at DATETIME NULL, rolled_back_at DATETIME NULL)'
+          prior_trust="$(mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -N -e 'SELECT @@GLOBAL.log_bin_trust_function_creators')"
+          [[ "$prior_trust" =~ ^[01]$ ]]
+          (
+            trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "SET GLOBAL log_bin_trust_function_creators=$prior_trust"' EXIT
+            mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'SET GLOBAL log_bin_trust_function_creators=1'
+            pnpm exec tsx scripts/check-shun-migration-readiness.ts | grep -Fx 'SHUN_MIGRATION_PREFLIGHT=READ_ONLY_CHECKS_PASSED'
+          )
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa -e 'DROP TABLE _prisma_migrations'
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
             < prisma/migrations/20261210185000_add_shun_item_pack_purchase/migration.sql
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
             < prisma/migrations/20261210204000_add_shun_exclusive_challenge/migration.sql
