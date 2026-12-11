@@ -41,7 +41,7 @@ function shunSummarizeColumnActions(table, change, labels) {
   }
   if (quote || depth !== 0 || clauses.length > 24) return [[key, 'UNKNOWN', 'na']]
   clauses.push(change.slice(offset))
-  const action = new RegExp('^(ADD|DROP|MODIFY|ALTER|RENAME|CHANGE) COLUMN\\s+' + backtick + '([A-Za-z_]\\w{0,63})' + backtick, 'i')
+  const action = new RegExp('^(ADD|DROP|MODIFY|ALTER|RENAME|CHANGE)(?:\\s+COLUMN)?\\s+' + backtick + '([A-Za-z_]\\w{0,63})' + backtick, 'i')
   return clauses.map(part => {
     const source = part.trim()
     const m = action.exec(source)
