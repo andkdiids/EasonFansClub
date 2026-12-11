@@ -10,7 +10,7 @@ import { getReviewNotificationTarget, parseNotificationReplyTarget, type Notific
 import { resolveReplyLikeTargetId } from '@/lib/reply-like'
 import { compareNotificationOrder } from '@/lib/notification-order'
 import { clampPaginationPage } from '@/lib/pagination'
-import { formatLikeNotificationText, loadLikeNotificationStats, parseLikeNotificationTarget, reconcileLikeNotifications, type LikeNotificationTargetKind } from '@/lib/like-notifications'
+import { formatLikeNotificationText, loadLikeNotificationStats, parseLikeNotificationTarget, type LikeNotificationTargetKind } from '@/lib/like-notifications'
 import { normalizeActionUrl, normalizeStoredInternalPath } from '@/lib/url-safety'
 import { logNotificationError } from '@/lib/notification-errors'
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
@@ -35,13 +35,8 @@ const REPLY_NOT_FOUND_TEXT = '该回复不存在或已失效'
 const REPLY_DELETED_TEXT = '该回复已被删除'
 const REPLY_NO_PERMISSION_TEXT = '你暂时无法查看这条回复'
 const POPUP_SYSTEM_TYPES: SystemNotificationType[] = ['SYSTEM', 'ANNOUNCEMENT', 'MAINTENANCE', 'SECURITY']
-const NOTIFICATION_RECONCILIATION_TTL_MS = 60_000
-const MAX_NOTIFICATION_RECONCILIATION_USERS = 10_000
-const MAX_STALE_NOTIFICATION_RECONCILIATION_ROWS = 200
 const DUEL_INVITE_LINK_PREFIX = '/games/guess-song/duel'
 const FRIEND_BIRTHDAY_LINK_PREFIX = '/user/'
-const notificationReconciliationInFlight = new Map<string, Promise<void>>()
-const notificationReconciliationLastRun = new Map<string, number>()
 
 /**
  * Before FEEDBACK/REVIEW became first-class Notification types, the affected
@@ -436,154 +431,6 @@ async function loadDailyNotificationComments(
   }
 }
 
-async function reconcileStalePersonalNotifications(userId: string) {
-  const unread = await prisma.notification.findMany({
-    where: getUnreadNotificationWhere(userId),
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    take: MAX_STALE_NOTIFICATION_RECONCILIATION_ROWS,
-    select: {
-      id: true,
-      type: true,
-      title: true,
-      link: true,
-      createdAt: true,
-      key: true,
-      actorId: true,
-      User_Notification_actorIdToUser: { select: { id: true } },
-    },
-  })
-  if (!unread.length) return
-
-  const targetRows = unread.map((item) => ({
-    item,
-    target: parseNotificationReplyTarget({
-      id: item.id,
-      source: 'personal' as const,
-      type: item.type,
-      link: item.link,
-      targetUrl: item.link,
-    }),
-  }))
-  const postTargets = targetRows.flatMap(({ target }) => target?.kind === 'post' ? [target] : [])
-  const dailyTargets = targetRows.flatMap(({ target }) => target?.kind === 'daily-message' ? [target] : [])
-  const feedbackTargets = targetRows.flatMap(({ target }) => target?.kind === 'feedback' ? [target] : [])
-  const wallTargets = targetRows.flatMap(({ target }) => target?.kind === 'profile-wall' ? [target] : [])
-
-  const requestIds = unread.flatMap(({ key }) => {
-    if (key?.startsWith(FRIEND_REQUEST_NOTIFICATION_KEY_PREFIX)) return [key.slice(FRIEND_REQUEST_NOTIFICATION_KEY_PREFIX.length)]
-    if (key?.startsWith(FRIEND_REQUEST_ACCEPTED_NOTIFICATION_KEY_PREFIX)) return [key.slice(FRIEND_REQUEST_ACCEPTED_NOTIFICATION_KEY_PREFIX.length)]
-    return []
-  })
-  const legacyIncomingActorIds = unread.flatMap((item) => (
-    item.type === 'FRIEND_REQUEST' && !item.key && item.title === '好友申请' && item.actorId ? [item.actorId] : []
-  ))
-
-  const [requests, legacyIncomingRequests, postReplies, dailyCommentLookup, feedbacks, wallMessages] = await Promise.all([
-    requestIds.length ? prisma.friendRequest.findMany({
-      where: { id: { in: Array.from(new Set(requestIds)) } },
-      select: { id: true, status: true, senderId: true, receiverId: true },
-    }) : [],
-    legacyIncomingActorIds.length ? prisma.friendRequest.findMany({
-      where: { receiverId: userId, senderId: { in: Array.from(new Set(legacyIncomingActorIds)) } },
-      select: { senderId: true, status: true, createdAt: true },
-    }) : [],
-    postTargets.length ? prisma.reply.findMany({
-      where: { id: { in: postTargets.map((target) => target.parentId) }, isDeleted: false },
-      select: { id: true, postId: true },
-    }) : [],
-    loadDailyNotificationComments(dailyTargets, 'reconcile'),
-    feedbackTargets.length ? prisma.feedback.findMany({
-      where: { id: { in: feedbackTargets.map((target) => target.resourceId) }, userId },
-      select: { id: true },
-    }) : [],
-    wallTargets.length ? prisma.profileWallMessage.findMany({
-      where: { id: { in: wallTargets.map((target) => target.parentId) }, deletedAt: null },
-      select: { id: true, User_ProfileWallMessage_receiverIdToUser: { select: { uid: true } } },
-    }) : [],
-  ])
-  const dailyComments = dailyCommentLookup.rows
-
-  const requestById = new Map(requests.map((request) => [request.id, request]))
-  const pendingLegacyIncomingRequests = new Map(legacyIncomingRequests
-    .filter((request) => request.status === 'PENDING')
-    .map((request) => [request.senderId, request.createdAt]))
-  const staleIds = new Set<string>()
-
-  for (const { item, target } of targetRows) {
-    if ((item.type === 'FRIEND_REQUEST' || item.type === 'FOLLOW') && item.actorId && !item.User_Notification_actorIdToUser) {
-      staleIds.add(item.id)
-      continue
-    }
-
-    if (item.type === 'FRIEND_REQUEST' && item.key?.startsWith(FRIEND_REQUEST_NOTIFICATION_KEY_PREFIX)) {
-      const request = requestById.get(item.key.slice(FRIEND_REQUEST_NOTIFICATION_KEY_PREFIX.length))
-      if (!request || request.receiverId !== userId || request.status !== 'PENDING') staleIds.add(item.id)
-    } else if (item.type === 'FRIEND_REQUEST' && item.key?.startsWith(FRIEND_REQUEST_ACCEPTED_NOTIFICATION_KEY_PREFIX)) {
-      const request = requestById.get(item.key.slice(FRIEND_REQUEST_ACCEPTED_NOTIFICATION_KEY_PREFIX.length))
-      if (!request || request.senderId !== userId || request.status !== 'ACCEPTED') staleIds.add(item.id)
-    } else if (item.type === 'FRIEND_REQUEST' && !item.key && item.title === '好友申请' && item.actorId) {
-      // Legacy rows did not store requestId. Keep only the row created for the
-      // currently pending request; older rows from a processed request are
-      // historical ghosts and can be retired safely.
-      const pendingCreatedAt = pendingLegacyIncomingRequests.get(item.actorId)
-      if (!pendingCreatedAt || item.createdAt < pendingCreatedAt) staleIds.add(item.id)
-    }
-
-    if (!target) continue
-    if (target.kind === 'post' && !postReplies.some((reply) => reply.id === target.parentId && reply.postId === target.resourceId)) staleIds.add(item.id)
-    if (target.kind === 'daily-message' && !dailyCommentLookup.failed && !dailyComments.some((comment) => comment.id === target.parentId && !comment.isDeleted && !comment.DailyMessage.isDeleted && ['APPROVED', 'VIOLATION'].includes(comment.DailyMessage.moderationStatus))) staleIds.add(item.id)
-    if (target.kind === 'feedback' && !feedbacks.some((feedback) => feedback.id === target.resourceId)) staleIds.add(item.id)
-    if (target.kind === 'profile-wall' && !wallMessages.some((message) => message.id === target.parentId && String(message.User_ProfileWallMessage_receiverIdToUser.uid) === String(Number(target.resourceId)))) staleIds.add(item.id)
-  }
-
-  if (staleIds.size) {
-    await prisma.notification.updateMany({
-      where: getUnreadNotificationWhere(userId, { id: { in: Array.from(staleIds) } }),
-      data: { isRead: true, readAt: new Date() },
-    })
-  }
-}
-
-/**
- * Reconciliation is maintenance work, not part of an unread read path. Keep
- * one in-flight job per user and rate-limit subsequent list/read-all calls so
- * a navbar refresh cannot create a transaction storm.
- */
-function scheduleNotificationReconciliation(userId: string, source: 'list' | 'read-all') {
-  if (notificationReconciliationInFlight.has(userId)) return
-
-  const now = Date.now()
-  if (notificationReconciliationLastRun.size > MAX_NOTIFICATION_RECONCILIATION_USERS) {
-    for (const [cachedUserId, lastRunAt] of notificationReconciliationLastRun) {
-      if (now - lastRunAt >= NOTIFICATION_RECONCILIATION_TTL_MS) notificationReconciliationLastRun.delete(cachedUserId)
-    }
-    while (notificationReconciliationLastRun.size > MAX_NOTIFICATION_RECONCILIATION_USERS) {
-      const oldestUserId = notificationReconciliationLastRun.keys().next().value as string | undefined
-      if (!oldestUserId) break
-      notificationReconciliationLastRun.delete(oldestUserId)
-    }
-  }
-  const lastRun = notificationReconciliationLastRun.get(userId) || 0
-  if (now - lastRun < NOTIFICATION_RECONCILIATION_TTL_MS) return
-
-  notificationReconciliationLastRun.set(userId, now)
-  const task = (async () => {
-    const [likeResult, staleResult] = await Promise.allSettled([
-      reconcileLikeNotifications(userId),
-      reconcileStalePersonalNotifications(userId),
-    ])
-    if (likeResult.status === 'rejected') {
-      logNotificationError(`${source}.like-reconciliation`, { userId }, likeResult.reason)
-    }
-    if (staleResult.status === 'rejected') {
-      logNotificationError(`${source}.stale-reconciliation`, { userId }, staleResult.reason)
-    }
-  })().finally(() => {
-    notificationReconciliationInFlight.delete(userId)
-  })
-  notificationReconciliationInFlight.set(userId, task)
-}
-
 async function getDirectMessageUnreadCount(userId: string) {
   return countActionableDirectMessages(prisma, userId)
 }
@@ -620,7 +467,7 @@ export function buildUnreadSummary(personal: UnreadPersonalCounts, systemCount: 
 
 async function loadUnreadSummary(userId: string, canReview = false): Promise<UnreadSummary> {
   // This endpoint is polled by the navigation/realtime fallback. It must stay
-  // read-only and cheap; reconciliation belongs to the paginated list path.
+  // read-only and cheap; loading a list never acknowledges notifications.
   const now = new Date()
   // Keep the complete CASE expression in one stable SQL fragment. Interpolating
   // only the WHEN condition made the generated MySQL statement sensitive to
@@ -1504,11 +1351,6 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
     }, new Error('notification(s) rendered with placeholder due to missing related content'))
   }
 
-  // Maintenance is deliberately after the page has been assembled. A database
-  // failure above must not race a background task that changes readAt or removes
-  // a notification while the user is looking at an error state.
-  scheduleNotificationReconciliation(userId, 'list')
-
   return {
     items,
     total,
@@ -1607,7 +1449,7 @@ export type MarkUnifiedNotificationReadResult = {
  * send the server value back to the client (rather than inventing a local
  * timestamp).
  */
-export async function markUnifiedNotificationReadWithState(userId: string, source: string, id: string): Promise<MarkUnifiedNotificationReadResult> {
+export async function markUnifiedNotificationReadWithState(userId: string, source: string, id: string, expectedCreatedAt?: Date): Promise<MarkUnifiedNotificationReadResult> {
   if (source === 'system') {
     const existingRead = await prisma.systemNotificationRead.findUnique({
       where: { notificationId_userId: { notificationId: id, userId } },
@@ -1634,7 +1476,7 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
 
   const readAt = new Date()
   const result = await prisma.notification.updateMany({
-    where: getUnreadNotificationWhere(userId, { id }),
+    where: getUnreadNotificationWhere(userId, { id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }),
     data: { isRead: true, readAt },
   })
 
@@ -1644,7 +1486,7 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
   // racing to read the same notification without turning a successful read
   // into a misleading 404 response.
   const existing = await prisma.notification.findFirst({
-    where: getNotificationVisibilityFilter(userId, { id }),
+    where: getNotificationVisibilityFilter(userId, { id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }),
     select: { isRead: true, readAt: true },
   })
   return existing?.readAt ? { ok: true, readAt: existing.readAt } : { ok: false, readAt: null }
@@ -1653,46 +1495,6 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
 /** Backwards-compatible boolean helper used by batch/read-all callers. */
 export async function markUnifiedNotificationRead(userId: string, source: string, id: string) {
   return (await markUnifiedNotificationReadWithState(userId, source, id)).ok
-}
-
-/** Acknowledge only the notifications actually shown on entry, never all unread. */
-export async function markVisibleNotificationsRead(
-  userId: string,
-  items: readonly { id: string; source: 'personal' | 'system' }[],
-  canReview: boolean,
-) {
-  const now = new Date()
-  const ids = (source: 'personal' | 'system') => [...new Set(items.filter(item => item.source === source).map(item => item.id))]
-  const personalIds = ids('personal')
-  const systemIds = ids('system')
-  return prisma.$transaction(async (tx) => {
-    const receipts: { id: string; source: 'personal' | 'system'; readAt: Date }[] = []
-    if (personalIds.length) {
-      const where = getNotificationVisibilityFilter(userId, { ...getNotificationCategoryFilter('all', canReview), id: { in: personalIds } })
-      await tx.notification.updateMany({ where: { ...where, readAt: null }, data: { isRead: true, readAt: now } })
-      const rows = await tx.notification.findMany({ where: { ...where, readAt: { not: null } }, select: { id: true, readAt: true } })
-      for (const row of rows) if (row.readAt) receipts.push({ id: row.id, source: 'personal', readAt: row.readAt })
-    }
-    if (systemIds.length) {
-      const eligible = await tx.systemNotification.findMany({
-        where: { ...getSystemNotificationWhere(now, 'all', userId), id: { in: systemIds } },
-        select: { id: true },
-      })
-      if (eligible.length) {
-        const allowedIds = eligible.map(row => row.id)
-        await tx.systemNotificationRead.createMany({
-          data: allowedIds.map(notificationId => ({ userId, notificationId, readAt: now })),
-          skipDuplicates: true,
-        })
-        const rows = await tx.systemNotificationRead.findMany({
-          where: { userId, notificationId: { in: allowedIds } },
-          select: { notificationId: true, readAt: true },
-        })
-        for (const row of rows) receipts.push({ id: row.notificationId, source: 'system', readAt: row.readAt })
-      }
-    }
-    return receipts
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
 /** Mark only notifications whose link points at the resource just opened. */
@@ -1712,25 +1514,25 @@ export async function markPersonalNotificationsForTargetRead(input: {
   return result.count
 }
 
-export async function markNotificationCategoryRead(userId: string, category: Exclude<NotificationCategory, 'all'>, canReview = false) {
+export async function markNotificationCategoryRead(userId: string, category: Exclude<NotificationCategory, 'all'>, canReview = false, cutoff = new Date()) {
   if (category === 'review' && !canReview) return
   const now = new Date()
 
   await prisma.$transaction(async (tx) => {
     const unreadSystem = category === 'system' || category === 'feedback'
       ? await tx.systemNotification.findMany({
-          where: getSystemNotificationWhere(now, category, userId, true),
+          where: { ...getSystemNotificationWhere(cutoff, category, userId, true), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } },
           select: { id: true },
         })
       : []
 
     await tx.notification.updateMany({
-      where: getUnreadNotificationWhere(userId, getNotificationCategoryFilter(category, canReview)),
+      where: getUnreadNotificationWhere(userId, { ...getNotificationCategoryFilter(category, canReview), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
       data: { isRead: true, readAt: now },
     })
     if (category === 'feedback') {
       await tx.feedback.updateMany({
-        where: { userId, userUnread: true },
+        where: { userId, userUnread: true, updatedAt: { lt: cutoff } },
         data: { userUnread: false },
       })
     }
@@ -1743,20 +1545,20 @@ export async function markNotificationCategoryRead(userId: string, category: Exc
   })
 }
 
-export async function markAllUnifiedNotificationsRead(userId: string) {
+export async function markAllUnifiedNotificationsRead(userId: string, cutoff = new Date()) {
   const now = new Date()
   const unreadSystem = await prisma.systemNotification.findMany({
-    where: { ...effectiveSystemNotificationWhere(now), type: { not: 'UPDATE' }, SystemNotificationRead: { none: { userId } } },
+    where: { ...effectiveSystemNotificationWhere(cutoff), type: { not: 'UPDATE' }, createdAt: { lt: cutoff }, updatedAt: { lt: cutoff }, SystemNotificationRead: { none: { userId } } },
     select: { id: true },
   })
 
   await prisma.$transaction([
     prisma.notification.updateMany({
-      where: getUnreadNotificationWhere(userId),
+      where: getUnreadNotificationWhere(userId, { createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
       data: { isRead: true, readAt: now },
     }),
     prisma.feedback.updateMany({
-      where: { userId, userUnread: true },
+      where: { userId, userUnread: true, updatedAt: { lt: cutoff } },
       data: { userUnread: false },
     }),
     ...(unreadSystem.length
@@ -1768,11 +1570,6 @@ export async function markAllUnifiedNotificationsRead(userId: string) {
         ]
       : []),
   ])
-
-  // 对账（清理历史幽灵通知 / 点赞聚合）属于维护性工作，不是"全部已读"的必要路径。
-  // 列表接口已经在后台异步对账，这里改为后台执行，避免阻塞用户点击的响应时间，
-  // 让"全部已读"在一笔事务内完成（一次 UPDATE WHERE readAt IS NULL + 系统通知已读标记）。
-  scheduleNotificationReconciliation(userId, 'read-all')
 }
 
 /**

@@ -12,6 +12,7 @@ export const revalidate = 0
 const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' }
 
 export async function POST(request: Request) {
+  const cutoff = new Date()
   const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
@@ -21,13 +22,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, code: 'INVALID_CATEGORY' }, { status: 400, headers: privateHeaders })
     }
     if (category === null || category === 'all') {
-      await markAllUnifiedNotificationsRead(guard.user.id)
+      await markAllUnifiedNotificationsRead(guard.user.id, cutoff)
     } else {
       const canReview = category === 'review' && await hasAdminPermission(guard.user).catch(() => false)
       if (category === 'review' && !canReview) {
         return NextResponse.json({ ok: false, code: 'FORBIDDEN' }, { status: 403, headers: privateHeaders })
       }
-      await markNotificationCategoryRead(guard.user.id, category, canReview)
+      await markNotificationCategoryRead(guard.user.id, category, canReview, cutoff)
     }
     emitRealtime(guard.user.id, 'notification')
     return NextResponse.json({ ok: true }, { headers: privateHeaders })

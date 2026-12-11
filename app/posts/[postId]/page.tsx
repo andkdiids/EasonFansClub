@@ -868,7 +868,7 @@ async function loadFocusedReplyChain(postId: string, focusId: string) {
   return chain
 }
 
-export default async function PostDetailPage({ params, searchParams }: Readonly<{ params: Promise<{ postId: string }>; searchParams: Promise<{ focus?: string; commentId?: string; replyId?: string; reply?: string; commentSort?: string; direction?: string; sort?: string; commentPage?: string; topicStatus?: string; topicTab?: string; topicPlatform?: string; formUserId?: string; returnTo?: string }> }>) {
+export default async function PostDetailPage({ params, searchParams }: Readonly<{ params: Promise<{ postId: string }>; searchParams: Promise<{ focus?: string; commentId?: string; replyId?: string; reply?: string; commentSort?: string; direction?: string; sort?: string; commentPage?: string; topicStatus?: string; topicTab?: string; topicPlatform?: string; formUserId?: string; returnTo?: string; notificationEntry?: string }> }>) {
   const { postId } = await params
   const query = await searchParams
   const returnTo = normalizePostReturnTo(query.returnTo)
@@ -1102,7 +1102,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   }
 
   const focusedReplyExists = Boolean(focusId && postReplies.some((reply) => reply.id === focusId))
-  if (user && (!focusId || focusedReplyExists)) {
+  if (user && query.notificationEntry !== '1' && (!focusId || focusedReplyExists)) {
     const notificationReadStartedAt = Date.now()
     const markedNotifications = await markPersonalNotificationsForTargetRead({
       userId: user.id,
