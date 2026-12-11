@@ -7,11 +7,64 @@ deploy_parse_db_mode_arg() {
   case "$#" in
     0) printf 'full\n' ;;
     1)
-      [ "$1" = "--skip-db" ] || return 2
-      printf 'skip-db\n'
+      case "$1" in
+        --skip-db) printf 'skip-db\n' ;;
+        --shun-column-only) printf 'shun-column-only\n' ;;
+        *) return 2 ;;
+      esac
       ;;
     *) return 2 ;;
   esac
+}
+
+deploy_require_reviewed_shun_live_sha() {
+  local pin="$1" expected="$2" reviewed
+  [ -f "$pin" ] && [ ! -L "$pin" ] || return 1
+  reviewed="$(cat -- "$pin")" || return 1
+  [[ "$reviewed" =~ ^[0-9a-f]{40}$ && "$reviewed" = "$expected" ]]
+}
+
+deploy_require_shun_column_mode() {
+  local mode="$1" marker="$2"
+  if [ -e "$marker" ] || [ -L "$marker" ]; then
+    [ "$mode" = shun-column-only ] && [ -f "$marker" ] && [ ! -L "$marker" ] &&
+      [ "$(cat -- "$marker")" = 'shun-escrow-column-only-v1' ]
+  else
+    [ "$mode" != shun-column-only ]
+  fi
+}
+
+# Callbacks bind all reads and writes to the same verified release environment.
+# There is no recovery write, retry, or schema fallback in this phase.
+deploy_run_shun_column_only() {
+  local snapshot="$1" protected_head="$2" inspect="$3" migrate="$4" before after phase
+  before="$("$snapshot")" || return 1
+  [ -n "$before" ] || return 1
+  "$protected_head" || return 1
+  phase="$("$inspect")" || return 1
+  case "$phase" in
+    SHUN_ESCROW_COLUMN_PHASE=ALREADY_APPLIED) ;;
+    SHUN_ESCROW_COLUMN_PHASE=SOLE_PENDING)
+      "$protected_head" || return 1
+      if ! "$migrate"; then
+        after="$("$snapshot")" || after=
+        if [ "$after" = "$before" ]; then echo 'SHUN_COLUMN_PREVIOUS_PROCESSES=UNCHANGED'; fi
+        echo 'SHUN_COLUMN_ONLY_RESULT=MIGRATION_OUTCOME_REQUIRES_REVIEW' >&2
+        return 1
+      fi
+      if ! phase="$("$inspect")" || [ "$phase" != SHUN_ESCROW_COLUMN_PHASE=ALREADY_APPLIED ]; then
+        echo 'SHUN_COLUMN_ONLY_RESULT=MIGRATION_OUTCOME_REQUIRES_REVIEW' >&2
+        return 1
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+  if ! after="$("$snapshot")" || [ "$before" != "$after" ]; then
+    echo 'SHUN_COLUMN_ONLY_RESULT=APPLIED_BUT_PROCESS_IDENTITY_UNVERIFIED' >&2
+    return 1
+  fi
+  echo 'SHUN_COLUMN_PREVIOUS_PROCESSES=UNCHANGED'
+  echo 'SHUN_COLUMN_ONLY_RESULT=APPLIED'
 }
 
 deploy_skip_db_schema_guard() {

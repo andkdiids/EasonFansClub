@@ -53,11 +53,15 @@ ${afterGuard}
 }
 
 test('locked production SHA gate precedes every production-changing phase and keeps descriptor 9 open', () => {
-  for (const marker of ['prune_worktrees\nrecover_abandoned_releases', 'fetch_exact_deploy_commit || die', 'pnpm_run build', 'pnpm_run prisma migrate deploy', 'atomic_switch "${release_dir}"']) {
+  const ordinaryRecovery = 'if [ "${db_mode}" != shun-column-only ]; then\n  prune_worktrees\n  recover_abandoned_releases\nfi'
+  for (const marker of [ordinaryRecovery, 'fetch_exact_deploy_commit || die', 'pnpm_run build', 'pnpm_run prisma migrate deploy', 'atomic_switch "${release_dir}"']) {
     assert.ok(deploy.indexOf(marker) > gateEnd, marker)
   }
   assert.match(deploy, /\[ "\$#" -lt 6 \] \|\| \[ "\$#" -gt 7 \]/)
   assert.match(deploy, /EXPECTED_PRODUCTION_SHA="\$6"/)
+  const phaseGate = deploy.indexOf('deploy_require_reviewed_shun_live_sha')
+  const execute = deploy.indexOf('deploy_run_shun_column_only')
+  assert.ok(phaseGate > gateEnd && execute > phaseGate, 'schema-only must keep flock/CAS and use the tested old live pin')
   assert.doesNotMatch(deploy.slice(lockStart), /flock -u|exec 9>&-/)
 })
 
