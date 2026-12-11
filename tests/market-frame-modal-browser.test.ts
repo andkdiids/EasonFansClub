@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { chromium, webkit } from 'playwright'
-import { buildFixtureBundle, serveShell } from './fixtures/post-detail-harness'
+import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-detail-harness'
 
 const QA = process.env.MARKET_FRAME_MODAL_QA === '1'
 const fixture = {
@@ -26,7 +26,7 @@ test('real card and modal keep the catalog in place and use a confirmed server q
     try {
       const context = await browser.newContext({viewport:{width,height:740}})
       await context.addInitScript({content: "Object.defineProperty(crypto,'randomUUID',{value:()=> '00000000-0000-4000-8000-000000000001'});"})
-      await serveShell(context,css)
+      await serveShell(context,(await productionCss()) + css)
       let posts = 0
       let equip = 0
       let reads = 0
@@ -76,6 +76,13 @@ test('real card and modal keep the catalog in place and use a confirmed server q
       assert.equal(posts,0)
       assert.equal(equip,0)
       assert.equal(reads,1)
+      assert.deepEqual(await page.evaluate(() => [document.documentElement, document.body].map(el => getComputedStyle(el).overflowY)), ['hidden', 'hidden'])
+      if (width === 1280) {
+        await page.mouse.move(1, 350)
+        await page.mouse.wheel(0, 330)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert.equal(await page.evaluate(() => scrollY), scroll)
+      }
       assert.equal((await modal.locator('button').filter({hasText:'刷新服务端状态'}).count()),0)
       const box = await modal.boundingBox()
       assert.ok(box && box.x>=0 && box.y>=0 && box.x+box.width<=width && box.y+box.height<=740)
@@ -103,6 +110,7 @@ test('real card and modal keep the catalog in place and use a confirmed server q
       assert.equal(page.url(),'http://post-qa.test/')
       assert.equal(await page.evaluate(()=>scrollY),scroll)
       assert.equal(await trigger.evaluate(el=>document.activeElement===el),true)
+      assert.equal(await page.evaluate(() => [document.documentElement, document.body].some(el => getComputedStyle(el).overflowY === 'hidden')), false)
     } finally {await browser.close()}
   }
 })
