@@ -96,6 +96,33 @@ function emitShunLegacyDiff(release, env) {
   for (const row of columns) console.log('SHUN_LEGACY_DIFF_COLUMN=' + row.join(':'))
 }
 
+function shunNotificationColumnChecks(rows) {
+  const by = new Map(rows.map(row => [row.column_name, row]))
+  const type = by.get('type'), title = by.get('title'), link = by.get('link'), time = by.get('updatedAt')
+  const text = row => Boolean(row && ['varchar', 'tinytext', 'text', 'mediumtext', 'longtext'].includes(row.data_type) &&
+    Number(row.char_len) >= 191 && ['utf8mb4', 'utf8mb3', 'utf8'].includes(row.charset) && !/GENERATED/i.test(row.extra ?? ''))
+  return {
+    type: Boolean(type?.data_type === 'enum' && /(?:\(|,)'SYSTEM'(?:,|\))/.test(type.column_type) &&
+      type.nullable === 'NO' && !/GENERATED/i.test(type.extra ?? '')),
+    title: text(title) && title.nullable === 'NO',
+    link: text(link) && link.nullable === 'YES',
+    updatedAt: Boolean(time?.data_type === 'datetime' && time.nullable === 'NO' && !/\b(?:VIRTUAL|STORED) GENERATED\b/i.test(time.extra ?? '')),
+  }
+}
+
+async function verifyShunNotificationColumns(db, lowerCaseTableNames) {
+  const matchTable = Number(lowerCaseTableNames) === 0 ? 'BINARY TABLE_NAME = BINARY ?' : 'LOWER(TABLE_NAME) = LOWER(?)'
+  const rows = await db.$queryRawUnsafe(
+    "SELECT COLUMN_NAME AS column_name, DATA_TYPE AS data_type, COLUMN_TYPE AS column_type, IS_NULLABLE AS nullable, CHARACTER_MAXIMUM_LENGTH AS char_len, CHARACTER_SET_NAME AS charset, EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND " + matchTable + " AND BINARY COLUMN_NAME IN ('type','title','link','updatedAt')",
+    'Notification'
+  )
+  const checks = shunNotificationColumnChecks(rows)
+  for (const [name, verified] of Object.entries(checks)) {
+    console.log('SHUN_NOTIFICATION_COLUMN=' + name + ':' + (verified ? 'VERIFIED' : 'UNVERIFIED'))
+  }
+  requireThat(rows.length === 4 && Object.values(checks).every(Boolean), 'SHUN_NOTIFICATION_METADATA_UNVERIFIED')
+}
+
 async function runShunProductionReadonly() {
   const expectedLive = 'bbcd86d0a3f4ebe9f1ce89cb0b98275857b93bca'
   if (process.platform !== 'linux' || fs.realpathSync(APP_ROOT) !== APP_ROOT || process.cwd() !== APP_ROOT) throw new DiagnosticFailure('SHUN_PRODUCTION_PATH_UNVERIFIED')
@@ -122,7 +149,7 @@ async function runShunProductionReadonly() {
     console.log('SHUN_PRODUCTION_CURRENT=' + expectedLive)
     return
   }
-  requireThat(!process.argv[2] || process.argv[2] === 'transaction-shape', 'SHUN_PRODUCTION_MODE_INVALID')
+  requireThat(!process.argv[2] || ['transaction-shape', 'notification-shape'].includes(process.argv[2]), 'SHUN_PRODUCTION_MODE_INVALID')
   process.env.DATABASE_URL = databaseUrl
   const { PrismaClient } = createRequire(path.join(release, 'package.json'))('@prisma/client')
   const db = new PrismaClient({ log: [] })
@@ -130,6 +157,13 @@ async function runShunProductionReadonly() {
     await db.$connect()
     const context = await readDatabaseContext(db, target, ['User', 'ShunItemPackPurchase', 'ShunExclusiveChallenge', 'ShunDefenseReceipt', 'ShunEscrowMovement'])
     requireThat(context.identityVerified && context.ledgerTableVisible, 'SHUN_PRODUCTION_DATABASE_UNVERIFIED')
+    if (process.argv[2] === 'notification-shape') {
+      await verifyShunNotificationColumns(db, context.lowerCaseTableNames)
+      requireThat(fs.realpathSync(current) === release, 'SHUN_PRODUCTION_SHA_UNVERIFIED')
+      console.log('SHUN_PRODUCTION_CURRENT=' + expectedLive)
+      console.log('SHUN_NOTIFICATION_METADATA_READONLY=VERIFIED')
+      return
+    }
     for (const [name, hash] of migrationChecks) {
       const rows = await db.$queryRawUnsafe('SELECT checksum, finished_at, rolled_back_at FROM _prisma_migrations WHERE migration_name = ?', name)
       requireThat(rows.length === 1 && rows[0].checksum === hash && rows[0].finished_at != null && rows[0].rolled_back_at === null, 'SHUN_PRODUCTION_MIGRATIONS_UNVERIFIED')

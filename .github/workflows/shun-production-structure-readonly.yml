@@ -6,7 +6,7 @@ on:
         description: Existing transaction metadata or separate read-only Prisma legacy-difference inventory
         required: true
         type: choice
-        options: [transaction-shape, legacy-diff]
+        options: [transaction-shape, legacy-diff, notification-shape]
         default: transaction-shape
 permissions:
   contents: read
@@ -62,7 +62,7 @@ jobs:
           SHUN_EVIDENCE_MODE: ${{ inputs.evidence_mode }}
         run: |
           set -euo pipefail
-          case "$SHUN_EVIDENCE_MODE" in transaction-shape|legacy-diff) ;; *) exit 1 ;; esac
+          case "$SHUN_EVIDENCE_MODE" in transaction-shape|legacy-diff|notification-shape) ;; *) exit 1 ;; esac
           output="$RUNNER_TEMP/shun-readonly-transport-result"
           umask 077
           trap 'rm -f -- "$output"' EXIT
@@ -82,6 +82,7 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "SHUN_READONLY_TRANSPORT_EXIT=$status"
             grep -E '^SHUN_PACK_REVIEWED_SCHEMA_READONLY_FAILED=[A-Z_]+$' "$output" || true
+            grep -E '^SHUN_NOTIFICATION_COLUMN=(type|title|link|updatedAt):(VERIFIED|UNVERIFIED)$' "$output" || true
             grep -E '^SHUN_PACK_REVIEWED_SCHEMA_EXTRA_OBJECT=[A-Za-z0-9_:,]+$' "$output" || true
             if grep -q 'SyntaxError:' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=JAVASCRIPT_PARSE; fi
             if grep -q 'ERR_MODULE_NOT_FOUND' "$output"; then echo SHUN_READONLY_TRANSPORT_CLASS=MODULE_LOADING; fi
@@ -90,6 +91,9 @@ jobs:
           fi
           if [[ "$SHUN_EVIDENCE_MODE" == legacy-diff ]]; then
             grep -Ex '^SHUN_LEGACY_DIFF_(SHA256=[0-9a-f]{64}|COUNT=[0-9]+|OBJECT=[A-Za-z0-9_:]+|COLUMN=(user|checkin|notification):(ADD|DROP|MODIFY|ALTER|UNKNOWN):[A-Za-z0-9_]+)$' "$output"
+          elif [[ "$SHUN_EVIDENCE_MODE" == notification-shape ]]; then
+            grep -Fx 'SHUN_NOTIFICATION_METADATA_READONLY=VERIFIED' "$output"
+            grep -Ex '^SHUN_NOTIFICATION_COLUMN=(type|title|link|updatedAt):VERIFIED$' "$output"
           else
             grep -Fx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED' "$output"
           fi
