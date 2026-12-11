@@ -31,6 +31,45 @@ deploy_require_dark_pack_commit_mode() {
   [ "$version" = 'shun-pack-dark-v1' ]
 }
 
+# Never print raw Prisma output: connection errors can contain endpoints and
+# drift summaries can name objects outside the reviewed repository. On failure
+# emit only the exit status, an allowlisted error code and known schema models.
+deploy_report_shun_schema_diff_failure() {
+  local status="$1" schema="$2" line code=''
+  local code_re='^Error:[[:space:]]+(P[0-9]{4})([^a-zA-Z0-9]|$)'
+  printf 'SHUN_PACK_SCHEMA_DIFF_EXIT=%s\n' "$status"
+  if [ "$status" -ne 2 ]; then
+    while IFS= read -r line; do
+      if [[ "$line" =~ $code_re ]]; then
+        case "${BASH_REMATCH[1]}" in
+          P1000|P1001|P1002|P1003|P1010|P1011|P1012|P1013|P1017|P3000|P3005|P3014|P3018|P4001)
+            code="${BASH_REMATCH[1]}"; break ;;
+        esac
+      fi
+    done
+    printf 'SHUN_PACK_SCHEMA_DIFF_ERROR=%s\n' "${code:-UNCLASSIFIED}"
+    return 0
+  fi
+  awk '
+    FNR == NR {
+      if (($1 == "model" || $1 == "enum") && $2 ~ /^[A-Za-z_][A-Za-z0-9_]*$/) known[$2] = 1
+      next
+    }
+    /^\[[+*-]\][[:space:]]/ {
+      count++
+      for (i = 3; i <= NF; i++) {
+        name = $i
+        gsub(/[^A-Za-z0-9_]/, "", name)
+        if (name in known && !seen[name]++ && reported < 24) {
+          printf "SHUN_PACK_SCHEMA_DIFF_OBJECT=%s\n", name
+          reported++
+        }
+      }
+    }
+    END { printf "SHUN_PACK_SCHEMA_DIFF_HEADINGS=%d\n", count }
+  ' "$schema" -
+}
+
 deploy_run_dark_pack_preflight() {
   local verify_head="$1" inspect="$2" observed
   "$verify_head" || return 1

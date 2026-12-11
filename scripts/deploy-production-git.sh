@@ -855,9 +855,15 @@ if [ "${shun_pack_dark}" = true ]; then
       || die "Current is not a supported dark B1 rollback target; refusing code-only deployment."
     deploy_skip_db_schema_guard "${repo_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
       || die "Dark code-only source differs in schema or migrations from its rollback target."
-    migration_shape_output="$(pnpm_with_timeout 60s exec prisma migrate diff \
-      --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code 2>&1)" \
-      || die "Installed schema is not the exact compatible dark release shape."
+    if migration_shape_output="$(pnpm_with_timeout 60s exec prisma migrate diff \
+      --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code 2>&1)"; then
+      :
+    else
+      migration_shape_status="$?"
+      printf '%s\n' "$migration_shape_output" |
+        deploy_report_shun_schema_diff_failure "$migration_shape_status" prisma/schema.prisma >&2
+      die "Installed schema is not the exact compatible dark release shape."
+    fi
     echo "SHUN_PACK_DARK_CODE_ONLY=VERIFIED"
   fi
 fi
