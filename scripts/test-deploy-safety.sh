@@ -243,8 +243,18 @@ if grep -Fq 'queue: max' "$workflow_file"; then fail "actionlint-incompatible co
 grep -Fq "github.ref == 'refs/heads/main'" "$workflow_file" || fail "manual dispatch is not restricted to main"
 grep -Fq 'flock -n 9' "$deploy_script" || fail "server-side deploy lock is missing"
 grep -Fq 'flock -w 360 9' "${script_dir}/rollback-production-git.sh" || fail "rollback lock wait is missing"
-if grep -Eq 'pm2 (reload|restart|stop|delete) all|pm2 save' "$deploy_script" "${script_dir}/rollback-production-git.sh"; then
+rollback_script="${script_dir}/rollback-production-git.sh"
+if grep -Eq 'pm2 (reload|restart|stop|delete) all' "$deploy_script" "$rollback_script"; then
   fail "unrelated/global PM2 operation detected"
+fi
+# Existing deploy behavior persists verified process state for systemd resurrection.
+# Allow only that explicit save; rollback must never write the process dump.
+pm2_save_pattern='^[[:space:]]*[^#[:space:]].*pm2[[:space:]]+save|^[[:space:]]*pm2[[:space:]]+save'
+save_count="$(grep -Ec "$pm2_save_pattern" "$deploy_script" || true)"
+[ "$save_count" -eq 1 ] || fail "unexpected number of PM2 process dump writes"
+grep -Fqx '      if pm2 save >/dev/null 2>&1; then' "$deploy_script" || fail "expected verified PM2 process dump write missing"
+if grep -Eq "$pm2_save_pattern" "$rollback_script"; then
+  fail "rollback must not write the PM2 process dump"
 fi
 grep -Fq 'PRODUCTION_DOMAIN: ecfc.fans' "$workflow_file" || fail "public health canonical domain is missing"
 pass "deployment keeps migration bounded and ordered before switch without cancelling a running deployment"
