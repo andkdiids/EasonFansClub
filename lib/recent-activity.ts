@@ -119,7 +119,7 @@ export type RecentActivityPost = Readonly<{
 
 type UnavailablePostStatus = 'DELETED' | 'EXPIRED' | 'REJECTED' | 'UNAVAILABLE'
 type CommentStatus = 'DELETED' | 'REMOVED' | 'UNAVAILABLE'
-type RecordIdentity = Readonly<{ kind: 'LIKE' | 'COMMENT'; id: string; occurredAt: string }>
+type RecordIdentity = Readonly<{ kind: 'LIKE' | 'COMMENT' | 'VIEW'; id: string; occurredAt: string }>
 
 export type RecentActivityItem = RecordIdentity & (
   | { post: null; postStatus: UnavailablePostStatus }
@@ -177,11 +177,11 @@ export function unavailablePostStatus(
   return 'UNAVAILABLE'
 }
 
-type ActivityDb = Pick<PrismaClient, 'like' | 'reply' | 'post' | 'adminAction'>
+type ActivityDb = Pick<PrismaClient, 'like' | 'reply' | 'post' | 'adminAction' | 'profilePostViewHistory'>
 
 const referenceSelect = { id: true, postId: true, createdAt: true } as const
 
-async function hydrateActivity(db: ActivityDb, userId: string, kind: 'LIKE' | 'COMMENT', rows: ActivityRow[], now: Date): Promise<RecentActivityItem[]> {
+async function hydrateActivity(db: ActivityDb, userId: string, kind: 'LIKE' | 'COMMENT' | 'VIEW', rows: ActivityRow[], now: Date): Promise<RecentActivityItem[]> {
   if (!rows.length) return []
   const ids = [...new Set(rows.map(row => row.postId))]
   const visible = visiblePostWhere(userId, now)
@@ -213,7 +213,7 @@ async function hydrateActivity(db: ActivityDb, userId: string, kind: 'LIKE' | 'C
     const identity = { id: row.id, kind, occurredAt: row.createdAt.toISOString() }
     const post = postById.get(row.postId)
     if (!post) return { ...identity, post: null, postStatus: unavailablePostStatus(statusById.get(row.postId), now) }
-    if (kind === 'LIKE') return { ...identity, post, postStatus: 'VISIBLE' }
+    if (kind !== 'COMMENT') return { ...identity, post, postStatus: 'VISIBLE' }
     if (row.isDeleted || row.deletedAt) return { ...identity, post, postStatus: 'VISIBLE', commentStatus: removedByAdmin.has(row.id) ? 'REMOVED' : 'DELETED' }
     const comment = commentById.get(row.id)
     if (!comment) return { ...identity, post, postStatus: 'VISIBLE', commentStatus: 'UNAVAILABLE' }
@@ -266,15 +266,25 @@ export async function getRecentActivityPage({
 }>, db: ActivityDb = prisma): Promise<RecentActivityPage> {
   const safePage = parseRecentActivityPage(page)
   if (tab === 'views') {
+    const { start, end } = getRecentActivityDateRange(range, now)
+    const rows = await db.profilePostViewHistory.findMany({
+      where: { userId, ...(start && end ? { viewedAt: { gte: start, lt: end } } : {}) },
+      orderBy: [{ viewedAt: 'desc' }, { id: 'desc' }],
+      skip: (safePage - 1) * RECENT_ACTIVITY_PAGE_SIZE,
+      take: RECENT_ACTIVITY_PAGE_SIZE + 1,
+      select: { id: true, postId: true, viewedAt: true },
+    })
+    const pageRows = rows.slice(0, RECENT_ACTIVITY_PAGE_SIZE).map(row => ({
+      id: row.id, postId: row.postId, createdAt: row.viewedAt,
+    }))
     return {
       tab,
       range,
       page: safePage,
       pageSize: RECENT_ACTIVITY_PAGE_SIZE,
-      items: [],
-      hasMore: false,
-      available: false,
-      unavailableMessage: '浏览历史需要启用账号级记录，当前暂未开放。',
+      items: await hydrateActivity(db, userId, 'VIEW', pageRows, now),
+      hasMore: rows.length > RECENT_ACTIVITY_PAGE_SIZE,
+      available: true,
     }
   }
 

@@ -93,3 +93,19 @@ test('unavailable data keeps exact expiration boundary and is never hydrated as 
   assert.equal(unavailablePostStatus({ isDeleted: false, expiresAt: now, moderationStatus: 'APPROVED' }, now), 'EXPIRED')
   assert.equal(unavailablePostStatus({ isDeleted: false, expiresAt: null, moderationStatus: 'REJECTED' }, now), 'REJECTED')
 })
+
+
+test('browse-history reads only the owner page and returns a content-free unavailable card', async () => {
+  const history = track(async (...[]: [Prisma.ProfilePostViewHistoryFindManyArgs]) => [
+    { id: 'opaque-history-id', postId: 'private-post-id', viewedAt: now },
+  ])
+  const posts = track(async (...[]: [Prisma.PostFindManyArgs]) => [])
+  const result = await getRecentActivityPage({ userId: 'viewer', tab: 'views', range: 'today', page: 2, now },
+    asDb({ profilePostViewHistory: { findMany: history }, post: { findMany: posts } }))
+  assert.equal(history.calls[0]?.where?.userId, 'viewer')
+  assert.equal(history.calls[0]?.skip, result.pageSize)
+  assert.equal(history.calls[0]?.take, result.pageSize + 1)
+  assert.ok(history.calls[0]?.where?.viewedAt)
+  assert.deepEqual(result.items, [{ id: 'opaque-history-id', kind: 'VIEW', occurredAt: now.toISOString(), post: null, postStatus: 'DELETED' }])
+  assert.doesNotMatch(JSON.stringify(result), /private-post-id/)
+})
