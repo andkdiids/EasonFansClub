@@ -11,10 +11,13 @@ import { formatPostExpiry, isPostExpired } from '@/lib/post-lifecycle'
 import { activityDateLabel } from '@/lib/activity'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 
-export function DiscoveryCover({ post, priority, onOpen }: Readonly<{ post: Pick<ForumDiscoveryPost, 'id' | 'title' | 'publishedAt' | 'cover' | 'isArtisticTextCover'>; priority: boolean; onOpen?: () => void }>) {
+export function DiscoveryCover({ post, priority, onOpen, natural = false }: Readonly<{ post: Pick<ForumDiscoveryPost, 'id' | 'title' | 'publishedAt' | 'cover' | 'isArtisticTextCover'>; priority: boolean; onOpen?: () => void; natural?: boolean }>) {
   const [fit, setFit] = useState<'cover' | 'contain'>(getForumDiscoveryCoverFit(post.cover?.width, post.cover?.height))
   const [failed, setFailed] = useState(false)
   const cover = post.cover
+  const ratio = cover?.width && cover.height && cover.width > 0 && cover.height > 0 ? cover.width / cover.height : 4 / 3
+  const coverStyle = natural ? { aspectRatio: Math.max(0.5, Math.min(2.3, ratio)) } : undefined
+  const coverFit = natural ? 'contain' : fit
 
   if (!cover && post.isArtisticTextCover) {
     return <ArtisticTextPostCover postId={post.id} title={post.title} publishedAt={post.publishedAt} priority={priority} />
@@ -32,14 +35,14 @@ export function DiscoveryCover({ post, priority, onOpen }: Readonly<{ post: Pick
 
   if (cover.mediaType === 'LIVE_PHOTO' && cover.videoUrl) {
     return (
-      <div className="forum-discovery-cover">
+      <div className="forum-discovery-cover" style={coverStyle}>
         <LivePhotoSurface
           coverUrl={cover.url}
           videoUrl={cover.videoUrl}
           alt="帖子实况照片封面"
           loading={priority ? 'eager' : 'lazy'}
           fetchPriority={priority ? 'high' : 'auto'}
-          imageClassName={`forum-discovery-cover-image is-${fit}`}
+          imageClassName={`forum-discovery-cover-image is-${coverFit}`}
           onOpen={onOpen}
           onError={() => setFailed(true)}
         />
@@ -48,17 +51,20 @@ export function DiscoveryCover({ post, priority, onOpen }: Readonly<{ post: Pick
   }
 
   return (
-    <div className="forum-discovery-cover">
+    <div className="forum-discovery-cover" style={coverStyle}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={cover.url}
         alt=""
-        className={`forum-discovery-cover-image is-${fit}`}
+        className={`forum-discovery-cover-image is-${coverFit}`}
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : 'auto'}
         onLoad={(event) => setFit(getForumDiscoveryCoverFit(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight))}
         onError={() => setFailed(true)}
       />
+      {natural && cover.mediaType === 'VIDEO' ? <span className="xiaochenshu-video-marker" aria-label="视频">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75 12 8 6 12.25z" fill="currentColor" /></svg>
+      </span> : null}
     </div>
   )
 }
@@ -72,7 +78,7 @@ export function ForumDiscoveryCard({ post, priority = false, returnTo = null, on
   return (
     <article className="forum-discovery-card" data-post-return-anchor>
       <Link href={postDetailHref(post.id, returnTo)} className="forum-discovery-card-link" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return; event.preventDefault(); onOpen(post.id) }}>
-        <DiscoveryCover post={post} priority={priority} onOpen={() => onOpen(post.id)} />
+        <DiscoveryCover post={post} priority={priority} natural onOpen={() => onOpen(post.id)} />
         <div className="forum-discovery-card-body">
           <div className="forum-discovery-card-badges" aria-label="帖子标签">
             {post.isPinned ? <span>置顶</span> : null}
