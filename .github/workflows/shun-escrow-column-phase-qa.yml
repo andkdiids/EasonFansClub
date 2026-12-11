@@ -6,6 +6,8 @@ on:
       - .github/workflows/shun-escrow-column-phase-qa.yml
       - 'scripts/*shun-escrow-column-phase*'
       - tests/shun-escrow-column-phase.test.ts
+      - tests/shun-escrow-column-old-http.fixture.ts
+      - scripts/test-shun-escrow-column-old-http.sh
       - prisma/schema.prisma
       - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
   pull_request:
@@ -14,6 +16,8 @@ on:
       - .github/workflows/shun-escrow-column-phase-qa.yml
       - 'scripts/*shun-escrow-column-phase*'
       - tests/shun-escrow-column-phase.test.ts
+      - tests/shun-escrow-column-old-http.fixture.ts
+      - scripts/test-shun-escrow-column-old-http.sh
       - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
 permissions:
   contents: read
@@ -35,3 +39,17 @@ jobs:
       - run: pnpm exec prisma generate
       - run: pnpm exec tsx --test tests/shun-escrow-column-phase.test.ts
       - run: bash scripts/test-shun-escrow-column-phase-mysql.sh ${{ matrix.casing }}
+
+  old-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: bash scripts/test-shun-escrow-column-old-http.sh
