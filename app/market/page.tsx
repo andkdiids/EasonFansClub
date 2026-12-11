@@ -5,6 +5,7 @@ import { getMarketCatalog } from '@/lib/frame-market-catalog'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { OfficialFrameOffers } from './OfficialFrameOffers'
 import { MarketEmojiPackCard } from './MarketEmojiPackCard'
+import gridStyles from './MarketProductGrid.module.css'
 export const dynamic='force-dynamic'
 export const metadata={title:'跳蚤市场'}
 export default async function MarketPage({searchParams}:{searchParams:Promise<{type?:string;q?:string;sort?:string;page?:string}>}){
@@ -25,7 +26,7 @@ export default async function MarketPage({searchParams}:{searchParams:Promise<{t
   <form className="flex flex-wrap gap-2" action="/market"><input type="hidden" name="type" value={catalog.type}/><label className="min-w-0 flex-1">搜索商品<input className="block w-full border bg-transparent p-2" name="q" maxLength={100} defaultValue={catalog.search} placeholder="商品名称或介绍"/></label><label>排序<select className="block min-h-11 border bg-transparent px-3" name="sort" defaultValue={catalog.sort}><option value="new">最新上架</option><option value="hot">兑换量</option></select></label><button className="min-h-11 self-end border px-4">搜索</button></form>
   {catalog.type !== "stickers" ? <OfficialFrameOffers userId={user.id} avatar={user.avatarUrl ?? null} nickname={user.nickname} search={catalog.search} /> : null}
   <p className="text-sm">共{catalog.total}件商品 · 第{catalog.page}页</p>
-  <section className="grid auto-rows-fr grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 min-[1440px]:grid-cols-7 sm:gap-3" aria-label="商品列表">{catalog.items.map(item=>item.kind==='STICKER'?<MarketEmojiPackCard key={`STICKER:${item.id}`} {...item}/>:<article key={`AVATAR_FRAME:${item.id}`} className="flex min-w-0 flex-col gap-1.5 border border-current/15 bg-[var(--surface)] p-2">
+  <section className={`${gridStyles.catalogGrid} grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 min-[1440px]:grid-cols-7`} aria-label="商品列表">{catalog.items.map(item=>item.kind==='STICKER'?<MarketEmojiPackCard key={`STICKER:${item.id}`} {...item}/>:<article key={`AVATAR_FRAME:${item.id}`} className="flex min-w-0 flex-col gap-1.5 border border-current/15 bg-[var(--surface)] p-2">
    <Link href={`/market/avatar-frames/${item.id}`} className="relative flex aspect-square min-w-0 items-center justify-center bg-[var(--surface-subtle)]" aria-label={`查看${item.name}`}>
     <div className="aspect-square w-[46%] max-w-24"><SafeAvatar src={user.avatarUrl} name={user.nickname} frame={item.frame}/></div>
    </Link><h2 className="line-clamp-2 min-h-9 break-words text-sm font-bold leading-[1.125rem]">{item.name}</h2>

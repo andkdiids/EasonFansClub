@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 import { getForumBoardDisplayName } from '@/lib/boards'
 import { getShanghaiDateKey, parseBeijingDate, shiftShanghaiDateKey } from '@/lib/checkin'
 import { contentImageSrc, publicContentImageMarkers, splitContentImages } from '@/lib/content-images'
@@ -61,10 +61,13 @@ function dateWhere(range: RecentActivityRange, now = new Date()) {
   return start && end ? { createdAt: { gte: start, lt: end } } : {}
 }
 
-function visiblePostWhere(now = new Date()): Prisma.PostWhereInput {
+function visiblePostWhere(viewerId: string, now: Date): Prisma.PostWhereInput {
   return {
     ...publicPostWhere,
-    ...buildPostExpiryWhere(now),
+    visibility: { in: ['PUBLIC', 'PRIVATE'] },
+    OR: [{ visibility: 'PUBLIC' }, { visibility: 'PRIVATE', authorId: viewerId }],
+    moderationStatus: 'APPROVED',
+    AND: [buildPostExpiryWhere(now)],
     User: { status: 'ACTIVE', isDeleted: false, Profile: { isNot: null } },
     Board: { isActive: true },
   }
@@ -99,24 +102,6 @@ const activityPostSelect = {
 
 type ActivityPostRow = Prisma.PostGetPayload<{ select: typeof activityPostSelect }>
 
-const likeSelect = {
-  id: true,
-  createdAt: true,
-  Post: { select: activityPostSelect },
-} satisfies Prisma.LikeSelect
-
-type LikeRow = Prisma.LikeGetPayload<{ select: typeof likeSelect }>
-
-const commentSelect = {
-  id: true,
-  postId: true,
-  content: true,
-  moderationStatus: true,
-  createdAt: true,
-} satisfies Prisma.ReplySelect
-
-type CommentRow = Prisma.ReplyGetPayload<{ select: typeof commentSelect }>
-
 export type RecentActivityPost = Readonly<{
   id: string
   title: string
@@ -132,13 +117,14 @@ export type RecentActivityPost = Readonly<{
   imageCount: number
 }>
 
-export type RecentActivityItem = Readonly<{
-  kind: 'LIKE' | 'COMMENT'
-  id: string
-  occurredAt: string
-  commentSummary?: string
-  post: RecentActivityPost
-}>
+type UnavailablePostStatus = 'DELETED' | 'EXPIRED' | 'REJECTED' | 'UNAVAILABLE'
+type CommentStatus = 'DELETED' | 'REMOVED' | 'UNAVAILABLE'
+type RecordIdentity = Readonly<{ kind: 'LIKE' | 'COMMENT'; id: string; occurredAt: string }>
+
+export type RecentActivityItem = RecordIdentity & (
+  | { post: null; postStatus: UnavailablePostStatus }
+  | { post: RecentActivityPost; postStatus: 'VISIBLE'; commentStatus?: CommentStatus; commentSummary?: string; commentImageUrls?: string[] }
+)
 
 export type RecentActivityPage = Readonly<{
   tab: RecentActivityTab
@@ -179,102 +165,90 @@ function mapPost(row: ActivityPostRow): RecentActivityPost {
   }
 }
 
-function mapLike(row: LikeRow): RecentActivityItem {
-  return {
-    kind: 'LIKE',
-    id: row.id,
-    occurredAt: row.createdAt.toISOString(),
-    post: mapPost(row.Post),
-  }
+type ActivityRow = { id: string; postId: string; createdAt: Date; isDeleted?: boolean; deletedAt?: Date | null; moderationStatus?: string }
+
+export function unavailablePostStatus(
+  post: { isDeleted: boolean; expiresAt: Date | null; moderationStatus: string } | undefined,
+  now: Date,
+): UnavailablePostStatus {
+  if (!post || post.isDeleted) return 'DELETED'
+  if (post.moderationStatus === 'REJECTED' || post.moderationStatus === 'VIOLATION') return 'REJECTED'
+  if (post.expiresAt && post.expiresAt <= now) return 'EXPIRED'
+  return 'UNAVAILABLE'
 }
 
-function mapComment(row: CommentRow, post: ActivityPostRow): RecentActivityItem {
-  const content = publicContentImageMarkers(row.content)
-  return {
-    kind: 'COMMENT',
-    id: row.id,
-    occurredAt: row.createdAt.toISOString(),
-    commentSummary: publicModerationText(summarizePlainText(postContentPlainText(content), 140), row.moderationStatus) || '评论内容已隐藏',
-    post: mapPost(post),
-  }
-}
+type ActivityDb = Pick<PrismaClient, 'like' | 'reply' | 'post' | 'adminAction'>
 
-export async function getRecentLikesPage(userId: string, range: RecentActivityRange, page: number, now = new Date()) {
-  const where: Prisma.LikeWhereInput = {
-    userId,
-    Post: visiblePostWhere(),
-    ...dateWhere(range, now),
-  }
-  const [total, rows] = await Promise.all([
-    prisma.like.count({ where }),
-    prisma.like.findMany({
-      where,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      skip: (page - 1) * RECENT_ACTIVITY_PAGE_SIZE,
-      take: RECENT_ACTIVITY_PAGE_SIZE,
-      select: likeSelect,
+const referenceSelect = { id: true, postId: true, createdAt: true } as const
+
+async function hydrateActivity(db: ActivityDb, userId: string, kind: 'LIKE' | 'COMMENT', rows: ActivityRow[], now: Date): Promise<RecentActivityItem[]> {
+  if (!rows.length) return []
+  const ids = [...new Set(rows.map(row => row.postId))]
+  const visible = visiblePostWhere(userId, now)
+  const [statuses, visibleRows] = await Promise.all([
+    db.post.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, isDeleted: true, expiresAt: true, moderationStatus: true },
     }),
+    // The query must enforce access before fetching any post text, images, or authors.
+    db.post.findMany({ where: { ...visible, id: { in: ids } }, select: activityPostSelect }),
   ])
-  return {
-    items: rows.map(mapLike),
-    total,
-    hasMore: page * RECENT_ACTIVITY_PAGE_SIZE < total,
-  }
+  const statusById = new Map(statuses.map(post => [post.id, post]))
+  const postById = new Map(visibleRows.map(post => [post.id, mapPost(post)]))
+  const rawCommentIds = kind === 'COMMENT' ? rows.filter(row => postById.has(row.postId) && !row.isDeleted && !row.deletedAt && row.moderationStatus === 'NORMAL').map(row => row.id) : []
+  const removedCommentIds = kind === 'COMMENT' ? rows.filter(row => postById.has(row.postId) && (row.isDeleted || row.deletedAt)).map(row => row.id) : []
+  const [comments, removals] = await Promise.all([
+    rawCommentIds.length ? db.reply.findMany({
+      where: { id: { in: rawCommentIds }, authorId: userId, isDeleted: false, deletedAt: null, moderationStatus: 'NORMAL', Post: visible },
+      select: { id: true, content: true, sticker: { select: { url: true, moderationStatus: true } } },
+    }) : [],
+    removedCommentIds.length ? db.adminAction.findMany({
+      where: { replyId: { in: removedCommentIds }, action: 'DELETE_REPLY', result: 'SUCCESS' },
+      select: { replyId: true },
+    }) : [],
+  ])
+  const commentById = new Map(comments.map(comment => [comment.id, comment]))
+  const removedByAdmin = new Set(removals.map(removal => removal.replyId))
+  return rows.map((row) => {
+    const identity = { id: row.id, kind, occurredAt: row.createdAt.toISOString() }
+    const post = postById.get(row.postId)
+    if (!post) return { ...identity, post: null, postStatus: unavailablePostStatus(statusById.get(row.postId), now) }
+    if (kind === 'LIKE') return { ...identity, post, postStatus: 'VISIBLE' }
+    if (row.isDeleted || row.deletedAt) return { ...identity, post, postStatus: 'VISIBLE', commentStatus: removedByAdmin.has(row.id) ? 'REMOVED' : 'DELETED' }
+    const comment = commentById.get(row.id)
+    if (!comment) return { ...identity, post, postStatus: 'VISIBLE', commentStatus: 'UNAVAILABLE' }
+    const { text, images } = splitContentImages(comment.content)
+    const sticker = comment.sticker?.moderationStatus === 'NORMAL' ? publicImageVariantUrl(comment.sticker.url, 'thumb-md') : null
+    return {
+      ...identity,
+      post,
+      postStatus: 'VISIBLE',
+      commentSummary: text,
+      commentImageUrls: [...new Set([...images.map(contentImageSrc), ...(sticker ? [sticker] : [])])],
+    }
+  })
 }
 
-const emptyCommentPage = { items: [] as RecentActivityItem[], hasMore: false }
+const newestFirst = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
 
-export async function getRecentCommentsPage(userId: string, range: RecentActivityRange, page: number, now = new Date()) {
-  const where: Prisma.ReplyWhereInput = {
-    authorId: userId,
-    isDeleted: false,
-    deletedAt: null,
-    Post: visiblePostWhere(),
-    ...dateWhere(range, now),
-  }
-  const groups = await prisma.reply.groupBy({
-    by: ['postId'],
-    where,
-    _max: { createdAt: true },
-    orderBy: [{ _max: { createdAt: 'desc' } }, { postId: 'desc' }],
+export async function getRecentLikesPage(userId: string, range: RecentActivityRange, page: number, now = new Date(), db: ActivityDb = prisma) {
+  const where: Prisma.LikeWhereInput = { userId, ...dateWhere(range, now) }
+  const [total, rows] = await Promise.all([
+    db.like.count({ where }),
+    db.like.findMany({ where, orderBy: newestFirst, skip: (page - 1) * RECENT_ACTIVITY_PAGE_SIZE, take: RECENT_ACTIVITY_PAGE_SIZE, select: referenceSelect }),
+  ])
+  return { items: await hydrateActivity(db, userId, 'LIKE', rows, now), total, hasMore: page * RECENT_ACTIVITY_PAGE_SIZE < total }
+}
+
+export async function getRecentCommentsPage(userId: string, range: RecentActivityRange, page: number, now = new Date(), db: ActivityDb = prisma) {
+  const rows = await db.reply.findMany({
+    where: { authorId: userId, ...dateWhere(range, now) },
+    orderBy: newestFirst,
     skip: (page - 1) * RECENT_ACTIVITY_PAGE_SIZE,
     take: RECENT_ACTIVITY_PAGE_SIZE + 1,
+    select: { ...referenceSelect, isDeleted: true, deletedAt: true, moderationStatus: true },
   })
-  if (!groups.length) return emptyCommentPage
-
-  const pageGroups = groups.slice(0, RECENT_ACTIVITY_PAGE_SIZE)
-  const latestConditions = pageGroups.flatMap((group) => {
-    const createdAt = group._max.createdAt
-    return createdAt ? [{ postId: group.postId, createdAt }] : []
-  })
-  if (!latestConditions.length) return emptyCommentPage
-
-  const [latestRows, posts] = await Promise.all([
-    prisma.reply.findMany({
-      where: { ...where, OR: latestConditions },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: commentSelect,
-    }),
-    prisma.post.findMany({
-      where: { ...visiblePostWhere(), id: { in: pageGroups.map((group) => group.postId) } },
-      select: activityPostSelect,
-    }),
-  ])
-  const postById = new Map(posts.map((post) => [post.id, post]))
-  const commentByPostId = new Map<string, CommentRow>()
-  latestRows.forEach((row) => {
-    if (!commentByPostId.has(row.postId)) commentByPostId.set(row.postId, row)
-  })
-  const items = pageGroups.flatMap((group) => {
-    const comment = commentByPostId.get(group.postId)
-    const post = postById.get(group.postId)
-    return comment && post ? [mapComment(comment, post)] : []
-  })
-
-  return {
-    items,
-    hasMore: groups.length > RECENT_ACTIVITY_PAGE_SIZE,
-  }
+  return { items: await hydrateActivity(db, userId, 'COMMENT', rows.slice(0, RECENT_ACTIVITY_PAGE_SIZE), now), hasMore: rows.length > RECENT_ACTIVITY_PAGE_SIZE }
 }
 
 export async function getRecentActivityPage({
@@ -289,7 +263,7 @@ export async function getRecentActivityPage({
   range: RecentActivityRange
   page: number
   now?: Date
-}>): Promise<RecentActivityPage> {
+}>, db: ActivityDb = prisma): Promise<RecentActivityPage> {
   const safePage = parseRecentActivityPage(page)
   if (tab === 'views') {
     return {
@@ -305,7 +279,7 @@ export async function getRecentActivityPage({
   }
 
   if (tab === 'likes') {
-    const result = await getRecentLikesPage(userId, range, safePage, now)
+    const result = await getRecentLikesPage(userId, range, safePage, now, db)
     return {
       tab,
       range,
@@ -318,7 +292,7 @@ export async function getRecentActivityPage({
     }
   }
 
-  const result = await getRecentCommentsPage(userId, range, safePage, now)
+  const result = await getRecentCommentsPage(userId, range, safePage, now, db)
   return {
     tab,
     range,
