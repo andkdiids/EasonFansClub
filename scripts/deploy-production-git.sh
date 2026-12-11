@@ -734,8 +734,8 @@ fi
 # 48813610936 (notification compatibility). No generated SQL is executed.
 deploy_verify_reviewed_shun_b2_drift() {
   local parents changed evidence
-  local live='bbcd86d0a3f4ebe9f1ce89cb0b98275857b93bca'
-  local base='2ea932cdd757f637b2c524b2b9e5b1d4ed4debfe'
+  local live='c5f96216fe5cb5144ec3be27a8d00fdf22155890'
+  local base='c5f96216fe5cb5144ec3be27a8d00fdf22155890'
   local fingerprint='fc0f96d7d0b46e36c2f8ea1646af2fccfd62cc768a70caddf70d9b0c4f63a4894cf3ee8eff98d73bb6b6c38818d3d84b738a43205019782e191b1788d992ace8'
   [ "$1" = 2 ] && [ "${db_mode}" = shun-pack-dark ] &&
     [ "${previous_sha}" = "$live" ] && [ "${EXPECTED_PRODUCTION_SHA}" = "$live" ] || return 1
@@ -743,7 +743,11 @@ deploy_verify_reviewed_shun_b2_drift() {
   parents="$(git -C "${repo_dir}" show -s --format=%P "${DEPLOY_SHA}")" || return 1
   [ "$parents" = "$base" ] || return 1
   changed="$(git -C "${repo_dir}" diff --name-only "$base" "${DEPLOY_SHA}" --)" || return 1
-  [ "$changed" = scripts/deploy-production-git.sh ] || return 1
+  [ "$changed" = '.github/release/shun-production-readonly-entry.mjs
+lib/shun-pack-runtime.ts
+lib/shun-pack-service-attestation.ts
+scripts/deploy-production-git.sh
+tests/shun-pack-service-attestation.test.ts' ] || return 1
   deploy_skip_db_schema_guard "${repo_dir}" "$live" "${DEPLOY_SHA}" || return 1
   [ "$(readlink -f -- "${previous_target}/.env")" = "${shared_env_real}" ] || return 1
   evidence="$(
@@ -755,7 +759,7 @@ deploy_verify_reviewed_shun_b2_drift() {
       tail -n +2 "${release_dir}/scripts/shun-reviewed-schema.mjs" &&
       printf '\n' &&
       cat "${release_dir}/.github/release/shun-production-readonly-entry.mjs"
-    } | timeout --foreground 85s node --input-type=module - legacy-diff 2>/dev/null
+    } | timeout --foreground 85s node --input-type=module - legacy-diff-listing 2>/dev/null
   )" || return 1
   [ "$(grep -x 'SHUN_PRODUCTION_CURRENT=.*' <<< "$evidence")" = "SHUN_PRODUCTION_CURRENT=$live" ] &&
     [ "$(grep -x 'SHUN_LEGACY_DIFF_REVIEW_SHA512=.*' <<< "$evidence")" = "SHUN_LEGACY_DIFF_REVIEW_SHA512=$fingerprint" ] &&

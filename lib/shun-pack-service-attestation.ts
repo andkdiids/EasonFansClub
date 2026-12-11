@@ -52,3 +52,23 @@ export function canServiceExistingShunPack() {
   return typeof sha === 'string' &&
     hasShunPackServiceAttestation(process.cwd(), sha)
 }
+
+// Open/closed is the existing SiteSetting, not a per-release permit. Require
+// the existing settlement-compatible deployment floor and certificate, but
+// allow both qualified Web/Worker versions during a normal rolling update.
+export function hasShunPackCompatibleRuntime(releaseDirectory: string, deploySha: string): boolean {
+  try {
+    const release = realpathSync(releaseDirectory)
+    if (!hasShunPackServiceAttestation(release, deploySha)) return false
+    const releases = dirname(release)
+    if (basename(releases) !== 'releases' || readRegularFile(join(release, '.deployed-sha')) !== deploySha + '\n') return false
+    const shared = join(dirname(releases), 'shared')
+    if (!lstatSync(shared).isDirectory() || realpathSync(shared) !== shared) return false
+    const floor = readRegularFile(join(shared, '.shun-rollback-floor-v1'), 4096).split('\n')
+    return floor.shift() === 'ECFC_SHUN_ESCROW_FLOOR_V1' && floor.pop() === '' &&
+      floor.length >= 2 && floor.length <= 64 && new Set(floor).size === floor.length &&
+      floor.every(sha => /^[a-f0-9]{40}$/.test(sha)) && floor.includes(deploySha)
+  } catch {
+    return false
+  }
+}
