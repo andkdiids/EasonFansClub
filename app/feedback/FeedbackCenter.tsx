@@ -69,11 +69,13 @@ function formatTime(value?: string | null) {
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
-export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab = 'feedback' }: { initialFeedbackId?: string; initialFocusId?: string; initialTab?: 'feedback' | 'changelog' }) {
+export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialNotificationEntry = false, initialTab = 'feedback' }: { initialFeedbackId?: string; initialFocusId?: string; initialNotificationEntry?: boolean; initialTab?: 'feedback' | 'changelog' }) {
   const router = useRouter()
   const [tab, setTab] = useState<'feedback' | 'changelog'>(initialTab)
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([])
   const [selectedId, setSelectedId] = useState(initialFeedbackId || '')
+  const [notificationEntryTicket, setNotificationEntryTicket] = useState(initialNotificationEntry ? initialFeedbackId : undefined)
+  const preserveSiblingNotifications = selectedId === notificationEntryTicket
   const [detail, setDetail] = useState<FeedbackItem | null>(null)
   const [changelogs, setChangelogs] = useState<ChangelogItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -116,19 +118,19 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
   }, [])
 
   useEffect(() => {
-    if (selectedId) loadDetail(selectedId)
-  }, [selectedId])
+    if (selectedId) loadDetail(selectedId, preserveSiblingNotifications)
+  }, [selectedId, preserveSiblingNotifications])
 
   useEffect(() => {
     const onRealtimeEvent = (event: Event) => {
       const detail = (event as CustomEvent<{ changed?: string[]; source?: string }>).detail
       if (detail?.source !== 'fallback' && !detail?.changed?.includes('feedback')) return
       void loadFeedbacks()
-      if (selectedId) void loadDetail(selectedId)
+      if (selectedId) void loadDetail(selectedId, preserveSiblingNotifications)
     }
     window.addEventListener('realtime:event', onRealtimeEvent)
     return () => window.removeEventListener('realtime:event', onRealtimeEvent)
-  }, [selectedId])
+  }, [selectedId, preserveSiblingNotifications])
 
   async function requestJson(url: string, init?: RequestInit) {
     const response = await fetch(url, init)
@@ -152,9 +154,10 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
     }
   }
 
-  async function loadDetail(id: string) {
+  async function loadDetail(id: string, preserveNotifications: boolean) {
     try {
-      const data = await requestJson(`/api/feedback/${id}`)
+      const query = preserveNotifications ? '?notificationEntry=1' : ''
+      const data = await requestJson(`/api/feedback/${encodeURIComponent(id)}${query}`)
       setDetail(data.feedback)
       setFeedbacks((current) => current.map((item) => (item.id === id ? { ...item, ...data.feedback } : item)))
       window.dispatchEvent(new Event('unread-summary:refresh'))
@@ -307,7 +310,7 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
               {loading ? <p className="p-3 text-sm font-bold text-slate-500">加载中...</p> : null}
               {!loading && !feedbacks.length ? <p className="rounded-2xl bg-sky-50 p-4 text-sm font-bold text-slate-500">还没有反馈。遇到问题或有好点子时，可以从上方提交给管理员。</p> : null}
               {feedbacks.map((item) => (
-                <button key={item.id} onClick={() => setSelectedId(item.id)} className={`mb-2 w-full rounded-2xl p-3 text-left transition ${selectedId === item.id ? 'bg-sky-100' : 'bg-sky-50/70 hover:bg-sky-50'}`}>
+                <button key={item.id} onClick={() => { setNotificationEntryTicket(undefined); setSelectedId(item.id) }} className={`mb-2 w-full rounded-2xl p-3 text-left transition ${selectedId === item.id ? 'bg-sky-100' : 'bg-sky-50/70 hover:bg-sky-50'}`}>
                   <div className="flex items-center justify-between gap-2">
                     <p className="truncate text-sm font-black text-brand-950">{item.title}</p>
                     {item.userUnread ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" /> : null}
