@@ -1,6 +1,6 @@
 import { listMyShunChallenges } from '../lib/shun-challenge-history'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { listShunDefenseLetters, readShunDefenseLetter } from '../lib/shun-defense-letters'
@@ -395,9 +395,25 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const releaseFixture = mkdtempSync(join(tmpdir(), 'shun-prod-servicing-'))
     try {
       const sha = 'b'.repeat(40)
-      mkdirSync(join(releaseFixture, 'scripts'))
-      writeFileSync(join(releaseFixture, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
-      const certificate = join(releaseFixture, '.shun-pack-servicing')
+      const successorSha = 'c'.repeat(40)
+      const releases = join(releaseFixture, 'releases')
+      const previous = join(releases, 'previous')
+      const successor = join(releases, 'successor')
+      const current = join(releaseFixture, 'current')
+      const useRealSwitch = process.platform === 'linux'
+      for (const [target, targetSha] of [[previous, sha], [successor, successorSha]]) {
+        mkdirSync(join(target, 'scripts'), { recursive: true })
+        writeFileSync(join(target, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
+        writeFileSync(join(target, '.deployed-sha'), targetSha + '\n')
+      }
+      const certificate = join(previous, '.shun-pack-servicing')
+      const runReleaseGuard = (operation: string, args: string[]) =>
+        execFileSync('bash', ['-euc', 'source scripts/deploy-safety.sh; "$@"', 'shun-pack-qa', operation, ...args], { stdio: 'pipe' })
+      const switchTo = (target: string) => {
+        runReleaseGuard('deploy_require_dark_pack_compatible_target', [target])
+        runReleaseGuard('deploy_atomic_switch', [target, current, releases])
+        assert.equal(realpathSync(current), realpathSync(target))
+      }
       const openedAt = new Date('2026-12-14T08:00:00.000Z')
       const seed = async () => {
         const actor = await createUser(40)
@@ -413,10 +429,11 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       const denied = new URL(url)
       denied.username = 'shun-inaccessible-test-fixture'
       denied.password = 'synthetic-invalid-credentials'
-      const runServicingChild = (mode: 'blocked' | 'choose' | 'expiry', fixture: typeof chosen, at: Date) =>
+      const runServicingChild = (mode: 'blocked' | 'choose' | 'expiry', fixture: typeof chosen, at: Date,
+        directory = previous, runningSha = sha) =>
         execFileSync(process.execPath, ['--import', 'tsx', 'tests/fixtures/shun-prod-servicing-child.ts',
-          releaseFixture, mode, fixture.row.id, fixture.actor, fixture.target, at.toISOString()], {
-          timeout: 60_000, stdio: 'pipe', env: { ...process.env, NODE_ENV: 'production', DEPLOY_SHA: sha,
+          directory, mode, fixture.row.id, fixture.actor, fixture.target, at.toISOString()], {
+          timeout: 60_000, stdio: 'pipe', env: { ...process.env, NODE_ENV: 'production', DEPLOY_SHA: runningSha,
             SHUN_ITEMS_ENABLED: 'true', SHUN_ITEM_PACK_ENABLED: 'true',
             DATABASE_URL: mode === 'blocked' ? denied.toString() : url.toString() },
         })
@@ -428,10 +445,23 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       assert.equal(await prisma.shunExclusiveChallenge.count({ where: { actorId: { in: accounts }, status: 'WAITING' } }), 2)
       assert.deepEqual(await Promise.all(accounts.map(spendable)), [33, 33, 33, 33])
       assert.equal(await prisma.shunEscrowMovement.count({ where: { userId: { in: accounts }, kind: 'HOLD' } }), 4)
-      writeFileSync(certificate, 'shun-pack-servicing-v1 ' + sha + '\n')
-      runServicingChild('choose', chosen, chooseAt)
-      runServicingChild('expiry', expiring, expiring.row.expiresAt)
-      runServicingChild('expiry', expiring, expiring.row.expiresAt)
+      if (useRealSwitch) {
+        await import('node:fs/promises').then(fs => fs.unlink(certificate))
+        runReleaseGuard('deploy_issue_dark_pack_servicing', [previous, sha])
+        runReleaseGuard('deploy_issue_dark_pack_servicing', [successor, successorSha])
+        switchTo(previous)
+        switchTo(successor)
+        runServicingChild('choose', chosen, chooseAt, current, successorSha)
+        assert.equal(await spendable(expiring.target), 33)
+        switchTo(previous)
+        runServicingChild('expiry', expiring, expiring.row.expiresAt, current, sha)
+        runServicingChild('expiry', expiring, expiring.row.expiresAt, current, sha)
+      } else {
+        writeFileSync(certificate, 'shun-pack-servicing-v1 ' + sha + '\n')
+        runServicingChild('choose', chosen, chooseAt)
+        runServicingChild('expiry', expiring, expiring.row.expiresAt)
+        runServicingChild('expiry', expiring, expiring.row.expiresAt)
+      }
       assert.equal(await prisma.shunItemPackPurchase.count({ where: { userId: { in: accounts } } }), 0)
       assert.equal(await prisma.shunExclusiveChallenge.count({ where: { actorId: { in: accounts } } }), 2)
       assert.deepEqual(await Promise.all(accounts.map(spendable)), [47, 47, 47, 33])
