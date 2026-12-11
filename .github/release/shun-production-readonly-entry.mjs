@@ -91,6 +91,7 @@ function emitShunLegacyDiff(release, env) {
     }
   }
   console.log('SHUN_LEGACY_DIFF_SHA256=' + createHash('sha256').update(clean).digest('hex'))
+  console.log('SHUN_LEGACY_DIFF_REVIEW_SHA512=' + createHash('sha512').update('ecfc-shun-legacy-review-v1\0').update(clean).digest('hex'))
   console.log('SHUN_LEGACY_DIFF_COUNT=' + rows.length)
   for (const row of rows) console.log('SHUN_LEGACY_DIFF_OBJECT=' + row.join(':'))
   for (const row of columns) console.log('SHUN_LEGACY_DIFF_COLUMN=' + row.join(':'))
