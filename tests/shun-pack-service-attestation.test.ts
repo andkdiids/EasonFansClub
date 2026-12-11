@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { hasShunPackServiceAttestation } from '../lib/shun-pack-service-attestation'
+import { canServiceExistingShunPack, hasShunPackServiceAttestation } from '../lib/shun-pack-service-attestation'
+import { isShunPackRuntimeReady } from '../lib/shun-pack-runtime-state'
 
 test('only exact regular certificate and source marker for the running release qualify', (t) => {
   const release = mkdtempSync(join(tmpdir(), 'shun-attestation-'))
@@ -40,4 +41,28 @@ test('a symlink cannot supply service evidence', (t) => {
     throw error
   }
   assert.equal(hasShunPackServiceAttestation(release, sha), false)
+})
+
+test('production servicing proof never opens purchase or new challenge entry', (t) => {
+  const release = mkdtempSync(join(tmpdir(), 'shun-service-ready-'))
+  const sha = '7'.repeat(40)
+  const keys = ['NODE_ENV', 'DEPLOY_SHA', 'SHUN_ITEM_PACK_ENABLED'] as const
+  const before = keys.map(key => [key, process.env[key]] as const)
+  t.after(() => {
+    for (const [key, value] of before) {
+      if (value === undefined) delete process.env[key]
+      else Object.assign(process.env, { [key]: value })
+    }
+    rmSync(release, { recursive: true, force: true })
+  })
+  t.mock.method(process, 'cwd', () => release)
+  Object.assign(process.env, { NODE_ENV: 'production', DEPLOY_SHA: sha, SHUN_ITEM_PACK_ENABLED: 'true' })
+  mkdirSync(join(release, 'scripts'))
+  writeFileSync(join(release, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
+  assert.equal(canServiceExistingShunPack(), false)
+  writeFileSync(join(release, '.shun-pack-servicing'), 'shun-pack-servicing-v1 ' + sha + '\n')
+  assert.equal(canServiceExistingShunPack(), true)
+  assert.equal(isShunPackRuntimeReady(), false)
+  Object.assign(process.env, { DEPLOY_SHA: '8'.repeat(40) })
+  assert.equal(canServiceExistingShunPack(), false)
 })

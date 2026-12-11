@@ -1,5 +1,5 @@
 import { SHUN_DEADLINE_BATCH, shunChallengeRetryAt } from './shun-challenge-retry'
-import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
+import { canServiceExistingShunPack } from '@/lib/shun-pack-service-attestation'
 import { prisma } from '@/lib/prisma'
 import { runShunItemRewardSweep } from './shun-item-rewards'
 import { runShunItemGrantSweep } from './shun-item-grants'
@@ -99,7 +99,7 @@ export async function runShunNotifySweepOnce(now = new Date()): Promise<ShunNoti
 }
 
 export async function runExclusiveDeadlineSweep(now = new Date()) {
-  if (exclusiveSweepInFlight || !isShunPackRuntimeReady()) return
+  if (exclusiveSweepInFlight || !canServiceExistingShunPack()) return
   exclusiveSweepInFlight = true
   try {
     const due = await prisma.shunExclusiveChallenge.findMany({

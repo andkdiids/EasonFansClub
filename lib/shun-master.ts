@@ -1,4 +1,5 @@
 import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
+import { canServiceExistingShunPack } from '@/lib/shun-pack-service-attestation'
 import { Prisma } from '@prisma/client'
 import { createHmac, randomBytes, randomInt } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
@@ -351,7 +352,7 @@ export async function shunStartExclusive(actorId: string, options: {
 
 export async function shunAdvanceExclusive(id: string, action: { viewerId: string; choice: unknown; round: number } | null,
   clock = () => new Date()) {
-  if (!exclusiveShunReady()) throw new ShunError('DISABLED', '专属挑战暂未开放。')
+  if (!canServiceExistingShunPack()) throw new ShunError('DISABLED', '专属挑战暂未开放。')
   return shunTransaction(async tx => {
     // Use the same clock and global lock as ordinary takes; a click waiting for
     // this lock cannot override a deadline that has already passed.

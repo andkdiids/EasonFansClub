@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
+import { isShunPackRuntimeReady } from './shun-pack-runtime-state'
 
 function readRegularFile(path: string): string {
   const stat = lstatSync(path)
@@ -19,4 +20,12 @@ export function hasShunPackServiceAttestation(releaseDirectory: string, deploySh
   } catch {
     return false
   }
+}
+
+/** Capability for servicing existing records only. No entry or purchase uses this. */
+export function canServiceExistingShunPack() {
+  if (process.env.NODE_ENV !== 'production') return isShunPackRuntimeReady()
+  const sha = process.env.DEPLOY_SHA
+  return typeof sha === 'string' &&
+    hasShunPackServiceAttestation(process.cwd(), sha)
 }
