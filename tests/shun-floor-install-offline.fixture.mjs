@@ -81,3 +81,42 @@ test('under Linux flock only the approved pair installs once; live/candidate/flo
     assert.equal(fs.realpathSync(path.join(root,'current')),b1)
   } finally {fs.rmSync(root,{recursive:true,force:true})}
 })
+
+
+test('launch stays closed until an exact floor, successor path and configuration are verified', {skip:process.platform!=='linux'}, () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ecfc-shun-permit-'))
+  try {
+    const shared=path.join(root,'shared'), releases=path.join(root,'releases')
+    const b1=path.join(releases,'one'), b2=path.join(releases,'two')
+    const floor=path.join(shared,'.shun-rollback-floor-v1'), permit=path.join(shared,'.shun-pack-launch-v1')
+    for(const p of [b1,b2,shared]) fs.mkdirSync(p,{recursive:true})
+    fs.writeFileSync(path.join(root,'.deploy.lock'),'')
+    fs.writeFileSync(path.join(b1,'.deployed-sha'),review.b1+'\n')
+    fs.writeFileSync(path.join(b2,'.deployed-sha'),review.b2+'\n')
+    fs.writeFileSync(path.join(b2,'.shun-pack-servicing'),'shun-pack-servicing-v1 '+review.b2+'\n')
+    fs.writeFileSync(path.join(b2,'.rollback-target'),b1+'\n'+review.b1+'\n')
+    fs.symlinkSync(b2,path.join(root,'current'))
+    const ms = new URL('../scripts/shun-floor-install-offline.mjs', import.meta.url).href
+    const policyDigest='a'.repeat(64)
+    const r={...review,successorPolicyDigest:policyDigest}
+    const p={...proof(),successorPolicyDigest:policyDigest,
+      b1:{...proof().b1,releasePath:b1}, b2:{...proof().b2,releasePath:b2}}
+    const launch=(status,config=true)=> {
+      const program='import {publishShunLaunchPermitLocked} from '+JSON.stringify(ms)+';'
+        +'const appDir=process.argv[1], review='+JSON.stringify(r)+', proof='+JSON.stringify({...p,successorPathVerified:status})+';'
+        +'try{console.log(publishShunLaunchPermitLocked({appDir,fd:9,review,attestLaunch:()=>proof,'
+        +'preparePackConfig:()=>'+JSON.stringify(config?'SHUN_PACK_DATABASE_GUARDS=VERIFIED\n':'FAILED')+'}))}catch(e){console.error(e.message);process.exitCode=1}'
+      return spawnSync('bash',['-c','set -euo pipefail; exec 9<>"$1/.deploy.lock"; flock -n 9; exec "$2" --input-type=module -e "$3" "$1"','fixture',root,process.execPath,program],{encoding:'utf8'})
+    }
+    assert.equal(launch(true).status,1)
+    fs.writeFileSync(floor,certifyShunFloorPlan(review,proof()))
+    assert.match(launch(false).stderr,/FLOOR_SUCCESSOR_UNVERIFIED/)
+    assert.match(launch(true,false).stderr,/SHUN_PACK_CONFIG_UNVERIFIED/)
+    assert.equal(fs.existsSync(permit),false)
+    const opened=launch(true)
+    assert.equal(opened.status,0,opened.stderr)
+    assert.equal(opened.stdout.trim(),'PERMIT_PUBLISHED')
+    assert.equal(fs.readFileSync(permit,'utf8'),'shun-pack-launch-v1 '+review.b2+'\n')
+    assert.equal(launch(true).stdout.trim(),'UNCHANGED')
+  } finally { fs.rmSync(root,{recursive:true,force:true}) }
+})
