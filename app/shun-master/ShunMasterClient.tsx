@@ -204,13 +204,17 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     setNewItems(false)
   }, [box, boxOpen])
 
+  const statusRequest = useRef(0)
   const loadStatus = useCallback(async () => {
+    const accepted = ++statusRequest.current
     try {
       const response = await api<Status>('status?view=web-v5')
+      if (accepted !== statusRequest.current) return
       setStatus(response)
       setClockOffset(Date.parse(response.serverNow) - Date.now())
       setGuest(false)
     } catch (error) {
+      if (accepted !== statusRequest.current) return
       if (error instanceof RequestError && error.status === 401) { setGuest(true); return }
       setError(error instanceof Error ? error.message : '状态加载失败。')
     }

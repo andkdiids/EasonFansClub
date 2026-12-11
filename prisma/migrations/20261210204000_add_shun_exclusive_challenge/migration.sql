@@ -50,6 +50,7 @@ CREATE TABLE `ShunDefenseReceipt` (
     `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE INDEX `ShunDefenseReceipt_actorId_requestId_key`(`actorId`, `requestId`),
     INDEX `ShunDefenseReceipt_actorId_day_targetId_idx`(`actorId`, `day`, `targetId`),
+    INDEX `ShunDefenseReceipt_actorId_createdAt_id_idx`(`actorId`, `createdAt`, `id`),
     INDEX `ShunDefenseReceipt_targetId_createdAt_id_idx`(`targetId`, `createdAt`, `id`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

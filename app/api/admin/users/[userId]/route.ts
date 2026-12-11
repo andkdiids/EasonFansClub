@@ -456,8 +456,11 @@ export async function PATCH(request: Request, context: RouteContext) {
     })
 
     return updated
+  }).catch((error: unknown) => {
+    if (!(error instanceof Error) || error.message !== 'SHUN_ESCROW_PENDING') throw error
+    return NextResponse.json({ code: 'SHUN_ESCROW_PENDING', message: '该用户仍有冻结的挂号费，请在顺大师挑战结算后调整总额。' }, { status: 409 })
   })
-
+  if (user instanceof NextResponse) return user
   return NextResponse.json({ user })
 }
 

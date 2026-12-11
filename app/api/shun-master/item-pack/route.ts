@@ -1,3 +1,4 @@
+import { listShunDefenseLetters } from '@/lib/shun-defense-letters'
 import { NextResponse } from 'next/server'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { getShunPackOffer, listShunPackReceipts, purchaseShunPack, ShunPackPurchaseError } from '@/lib/shun-pack-purchase'
@@ -13,6 +14,10 @@ export async function GET(request: Request) {
   if (!user) return response
   try {
     const query = new URL(request.url).searchParams
+    if (query.get('view') === 'defense-history') {
+      const letters = await listShunDefenseLetters(user.id, query.get('cursor') ?? undefined)
+      return letters ? json(letters) : json({ code: 'NOT_FOUND' }, 404)
+    }
     if (query.get('view') === 'history') {
       return json(await listShunPackReceipts(user.id, query.get('cursor') ?? undefined))
     }

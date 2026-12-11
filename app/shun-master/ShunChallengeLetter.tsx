@@ -20,6 +20,7 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const inFlight = useRef(false)
+  const appliedResult = useRef<string | null>(null)
   const [retry, setRetry] = useState(0)
   const [fallback, setFallback] = useState(false)
 
@@ -41,6 +42,14 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
     return () => abort.abort()
   }, [id, retry])
 
+  // Also refresh when a result first arrives through a letter lookup (for
+  // example, the scheduled timeout), not just from this browser's own choice.
+  useEffect(() => {
+    if (!record || record.status === 'WAITING' || appliedResult.current === record.id) return
+    appliedResult.current = record.id
+    onResult()
+  }, [record, onResult])
+
   async function choose(choice: Choice) {
     if (inFlight.current || !record) return
     inFlight.current = true
@@ -54,7 +63,6 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
       if (!response.ok) throw new Error('CHOICE_UNAVAILABLE')
       const data = await response.json() as { challenge: Challenge }
       setRecord(data.challenge)
-      if (data.challenge.status !== 'WAITING') onResult()
     } catch {
       setError('暂时无法确认选择，请先刷新来信状态。')
     } finally {

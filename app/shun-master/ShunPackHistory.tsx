@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react'
 import type { PackReceipt } from './ShunPackCard'
 import styles from './shun.module.css'
+import { ShunDefenseLetters } from './ShunDefenseLetters'
 
 type Receipt = Pick<PackReceipt, 'id' | 'total' | 'awards'> & { price: number; createdAt: string }
 
@@ -55,5 +56,6 @@ export function ShunPackHistory() {
     </ol>}
     {cursor && <button type="button" className={styles.itemMore} disabled={busy}
       onClick={() => void load(cursor)}>加载更多购买记录</button>}
+    <ShunDefenseLetters />
   </section>
 }

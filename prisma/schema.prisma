@@ -7806,6 +7806,7 @@ model ShunDefenseReceipt {
 
   @@unique([actorId, requestId])
   @@index([actorId, day, targetId])
+  @@index([actorId, createdAt, id])
   @@index([targetId, createdAt, id])
 }
 

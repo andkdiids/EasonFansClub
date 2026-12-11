@@ -1,3 +1,4 @@
+import { listShunDefenseLetters } from '../lib/shun-defense-letters'
 import { adjustRegistrationFeeBalance, awardRegistrationFee, consumeRegistrationFee } from '../lib/registration-fee'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -230,6 +231,14 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await spendable(challengeTarget), 7)
     assert.equal(await prisma.shunMasterRound.count(), 0)
     assert.equal(await prisma.notification.count({ where: { recipientId: challengeTarget, link: '/shun-master?items=1' } }), 1)
+    const letterPage = await listShunDefenseLetters(challenger)
+    assert.ok(letterPage)
+    assert.deepEqual(letterPage.letters.map(({ id, reflected }) => [id, reflected]), [[defended[0].id, 1]])
+    assert.deepEqual(Object.keys(letterPage.letters[0]).sort(), ['createdAt', 'id', 'reflected'])
+    assert.equal(await listShunDefenseLetters(outsider, defended[0].id), null)
+    assert.equal(await listShunDefenseLetters(challengeTarget, defended[0].id), null)
+    assert.deepEqual((await listShunDefenseLetters(outsider))?.letters, [])
+    assert.equal(await prisma.notification.count({ where: { recipientId: challenger, key: { startsWith: 'shun:' + defended[0].id } } }), 0)
     const active = await readShunPackSettings()
     await assert.rejects(saveShunPackSettings(outsider, { ...active.settings, randomCount: 0 }, active.revision),
       isPurchaseError('INVALID_REQUEST'))
@@ -246,8 +255,52 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.ok(!audit?.challenges.some(row => 'actorChoice' in row || 'targetChoice' in row))
     assert.deepEqual(await tx(db => clearSettledShunAccountData(db, challengeTarget)), { challenges: 2, defenses: 1 })
     assert.equal(await spendable(challenger), 0)
+    // Two actual holds on one account, one simultaneous wallet spend (using
+    // the ordinary wallet service) and independent zero-net settle/release.
+    const multiActor = await createUser(100)
+    const multiFirst = await createUser(30)
+    const multiSecond = await createUser(30)
+    await prisma.shunItemInventory.createMany({ data: [
+      { userId: multiActor, code: 'TRUST', available: 1 },
+      { userId: multiActor, code: 'GUESS_AFFECTION', available: 1 },
+    ] })
+    const trustMulti = { actorId: multiActor, targetId: multiFirst, kind: 'TRUST' as const, choice: 'KEEP', requestKey: randomUUID() }
+    const guessMulti = { actorId: multiActor, targetId: multiSecond, kind: 'GUESS_AFFECTION' as const, choice: 'ROCK', requestKey: randomUUID() }
+    const [trustHold, guessHold] = await Promise.all([
+      tx(db => openShunExclusiveChallenge(db, trustMulti, started, admission)),
+      tx(db => openShunExclusiveChallenge(db, guessMulti, started, admission)),
+    ])
+    const multiHoldRows = await prisma.shunEscrowMovement.findMany({ where: { userId: multiActor, kind: 'HOLD' } })
+    assert.deepEqual(multiHoldRows.map(row => row.heldAfter).sort((a, b) => a - b), [multiHoldRows.find(row => row.heldBefore === 0)?.stake, 11])
+    assert.ok(multiHoldRows.every(row => row.availableBefore + row.heldBefore === row.availableAfter + row.heldAfter))
+    await tx(db => consumeRegistrationFee(db, {
+      userId: multiActor, amount: 12, action: 'ADMIN_ADJUST', reason: 'QA independent spend', businessKey: 'qa-multi-hold:' + trustHold.id,
+    }))
+    assert.equal(await spendable(multiActor), 77)
+    const chooseAt = new Date(started.getTime() + 1000)
+    const forbiddenRefund = async () => { throw new Error('Unexpected extra refund') }
+    await assert.rejects(tx(db => advanceShunExclusiveChallenge(db, trustHold.id, chooseAt,
+      { viewerId: outsider, choice: 'KEEP', round: 1 }, forbiddenRefund)), { code: 'NOT_FOUND' })
+    await Promise.all([1, 2].map(() => tx(db => advanceShunExclusiveChallenge(db, trustHold.id, chooseAt,
+      { viewerId: multiFirst, choice: 'KEEP', round: 1 }, forbiddenRefund))))
+    assert.equal(await spendable(multiActor), 84)
+    const tie = await tx(db => advanceShunExclusiveChallenge(db, guessHold.id, chooseAt,
+      { viewerId: multiSecond, choice: 'ROCK', round: 1 }, forbiddenRefund))
+    assert.equal(tie.round, 2)
+    await tx(db => advanceShunExclusiveChallenge(db, guessHold.id, chooseAt,
+      { viewerId: multiSecond, choice: 'PAPER', round: 2 }, forbiddenRefund))
+    await Promise.all([1, 2].map(() => tx(db => advanceShunExclusiveChallenge(db, guessHold.id, guessHold.expiresAt, null, forbiddenRefund))))
+    assert.equal(await spendable(multiActor), 88)
+    assert.equal(await spendable(multiFirst), 30)
+    assert.equal(await spendable(multiSecond), 30)
+    const phases = await prisma.shunEscrowMovement.findMany({ where: { userId: multiActor, kind: { not: 'HOLD' } } })
+    assert.deepEqual(phases.map(row => [row.kind, row.availableBefore, row.availableAfter, row.heldBefore, row.heldAfter, row.netDelta])
+      .sort((a, b) => Number(a[1]) - Number(b[1])), [['SETTLE', 77, 84, 11, 4, 0], ['RELEASE', 84, 88, 4, 0, 0]])
+    assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId: { in: [trustHold.id, guessHold.id] } } }), 8)
+    assert.equal((await prisma.shunItemInventory.findUniqueOrThrow({ where: { userId_code: { userId: multiActor, code: 'GUESS_AFFECTION' } } })).available, 1)
   } finally {
     if (users.length) {
+      await prisma.shunEscrowMovement.deleteMany({ where: { userId: { in: users } } })
       await prisma.userOperationLog.deleteMany({ where: { userId: { in: users }, action: 'PACK_CONFIG_UPDATE' } })
       await prisma.shunDefenseReceipt.deleteMany({ where: { actorId: { in: users } } })
       await prisma.shunExclusiveChallenge.deleteMany({ where: { actorId: { in: users } } })
