@@ -3,6 +3,7 @@ import { getShanghaiDateKey } from '@/lib/checkin'
 import { prisma } from '@/lib/prisma'
 import { getRegistrationFeeHistoryWindow } from '@/lib/registration-fee'
 import { shunItemsFeatureEnabled } from './shun-item-config'
+import { canServiceExistingShunPack } from './shun-pack-service-attestation'
 import { readShunRecordPage, type ShunHistoryEntry } from './shun-master'
 
 export const SHUN_WEB_PAGE_SIZE = 10
@@ -26,25 +27,33 @@ export async function shunOutgoingWebDay(userId: string, dateKey?: string, focus
   const owner = { actorId: userId }
   const revenge = { code: 'REVENGE' as const, round: { victimId: userId } }
   const enabled = shunItemsFeatureEnabled()
+  const challengesEnabled = canServiceExistingShunPack()
   async function adjacent(createdAt: Prisma.DateTimeFilter, direction: 'asc' | 'desc') {
-    const [r, e] = await Promise.all([
+    const [r, e, c] = await Promise.all([
       prisma.shunMasterRound.findFirst({ where: { ...owner, createdAt }, orderBy: { createdAt: direction }, select: { createdAt: true } }),
       enabled ? prisma.shunItemRoundEffect.findFirst({ where: { ...revenge, createdAt },
         orderBy: { createdAt: direction }, select: { createdAt: true } }) : null,
+      challengesEnabled ? prisma.shunExclusiveChallenge.findFirst({ where: { ...owner, createdAt },
+        orderBy: { createdAt: direction }, select: { createdAt: true } }) : null,
     ])
-    if (!r || !e) return r ?? e
-    return direction === 'asc' ? (r.createdAt < e.createdAt ? r : e) : (r.createdAt > e.createdAt ? r : e)
+    return [r, e, c].filter(row => row !== null).sort((left, right) =>
+      (direction === 'asc' ? 1 : -1) * (left.createdAt.getTime() - right.createdAt.getTime()))[0] ?? null
   }
   const span = { gte: start, lt: end }
-  const [rounds, effects, previous, next, focused] = await Promise.all([
+  const [rounds, effects, previous, next, focused, outgoing] = await Promise.all([
     prisma.shunMasterRound.findMany({ where: { ...owner, createdAt: span } }),
     enabled ? prisma.shunItemRoundEffect.findMany({ where: { ...revenge, createdAt: span }, select: effectSelect }) : [],
     day === today ? null : adjacent({ gte: end, lt: todayStart }, 'asc'),
     adjacent({ lt: start }, 'desc'),
     focus && !dateKey ? prisma.shunMasterRound.findFirst({ where: { ...owner, id: focus } }) : null,
+    challengesEnabled ? prisma.shunExclusiveChallenge.findMany({
+      where: { ...owner, createdAt: span }, take: 20,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, kind: true, status: true, actorChoice: true, expiresAt: true, createdAt: true },
+    }) : [],
   ])
   const data = await readShunRecordPage(userId, 'out', [...rounds.map(asRound), ...effects.map(asEffect)].sort(order), focused && asRound(focused))
-  return { ...data, day, today, previousDate: day === today ? null : (previous ? getShanghaiDateKey(previous.createdAt) : today),
+  return { ...data, outgoingChallenges: outgoing.map(({ actorChoice, ...row }) => ({ ...row, answered: actorChoice !== null })), day, today, previousDate: day === today ? null : (previous ? getShanghaiDateKey(previous.createdAt) : today),
     nextDate: next ? getShanghaiDateKey(next.createdAt) : null }
 }
 
@@ -53,11 +62,16 @@ export async function shunIncomingWebPage(userId: string, filter: ShunInvestigat
   const enabled = shunItemsFeatureEnabled()
   const owner = { victimId: userId }
   const revenge = { code: 'REVENGE' as const, round: { actorId: userId } }
-  const [uninvestigated, completed, reversals, focused] = await Promise.all([
+  const [uninvestigated, completed, reversals, focused, incoming] = await Promise.all([
     prisma.shunMasterRound.count({ where: { ...owner, result: null } }),
     prisma.shunMasterRound.count({ where: { ...owner, result: { not: null } } }),
     enabled ? prisma.shunItemRoundEffect.count({ where: revenge }) : 0,
     focus ? prisma.shunMasterRound.findFirst({ where: { ...owner, id: focus } }) : null,
+    canServiceExistingShunPack() ? prisma.shunExclusiveChallenge.findMany({
+      where: { targetId: userId }, take: 20,
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, kind: true, status: true, targetChoice: true, expiresAt: true, createdAt: true },
+    }) : [],
   ])
   const total = investigated ? completed + reversals : uninvestigated
   const maxPage = Math.max(1, Math.ceil(total / SHUN_WEB_PAGE_SIZE))
@@ -102,5 +116,5 @@ export async function shunIncomingWebPage(userId: string, filter: ShunInvestigat
   const rows = keys.flatMap(k => { const row = rowMap.get(Number(k.reversal) ? 'revenge-' + k.id : k.id); return row ? [row] : [] })
   const availability = new Map(normal.map(k => [k.id, !investigated && Number(k.actionable) === 1]))
   const data = await readShunRecordPage(userId, 'in', rows, focused && asRound(focused), availability)
-  return { ...data, page, maxPage, total, counts: { uninvestigated, investigated: completed + reversals } }
+  return { ...data, incomingChallenges: incoming.map(({ targetChoice, ...row }) => ({ ...row, answered: targetChoice !== null })), page, maxPage, total, counts: { uninvestigated, investigated: completed + reversals } }
 }

@@ -4,6 +4,7 @@ on:
     branches: [feature/shun-pack-phase-b-dormant]
   pull_request:
     paths:
+      - 'tests/shun-pack-purchase-mysql.test.ts'
       - 'scripts/check-shun-reviewed-schema.mjs'
       - 'scripts/shun-reviewed-schema.mjs'
       - '.github/workflows/shun-pack-phase-b-dormant-qa.yml'

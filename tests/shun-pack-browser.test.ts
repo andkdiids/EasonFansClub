@@ -114,7 +114,7 @@ run('exclusive challenge confirmation, retries and private result in Chromium an
           const [id, setId] = React.useState('');
           const [ready, setReady] = React.useState(false);
           return id ? <ShunChallengeLetter id={id} onClose={()=>setId('')} onResult={()=>setReady(true)} />
-            : ready ? <p>结果已同步</p> : <ShunChallengeStart kind="TRUST" targetId="fixture-friend" name="测试好友"
+            : ready ? <p>结果已同步</p> : <ShunChallengeStart kind={location.search.includes('hands') ? 'GUESS_AFFECTION' : 'TRUST'}
                 onBack={()=>setReady(true)} onStarted={setId} />;
         }
         createRoot(document.getElementById('root')).render(<App />);
@@ -157,7 +157,7 @@ run('exclusive challenge confirmation, retries and private result in Chromium an
       assert.equal(await page.getByRole('button', { name: '平分', exact: true }).isDisabled(), true)
       await page.getByRole('button', { name: '重试确认' }).click()
       assert.deepEqual(writes.slice(0, 2), [writes[0], writes[0]])
-      assert.equal(writes[1].targetId, 'fixture-friend')
+      assert.equal(Object.hasOwn(writes[1], 'targetId'), false)
       const dialog = page.getByRole('dialog')
       await dialog.getByText('双方完成前', { exact: false }).waitFor()
       assert.equal(await dialog.getByText('对方：独吞', { exact: false }).count(), 0)
@@ -168,6 +168,15 @@ run('exclusive challenge confirmation, retries and private result in Chromium an
       await dialog.getByText('挂号费变化：-7').waitFor()
       await dialog.getByRole('button', { name: '关闭', exact: true }).click()
       await page.getByText('结果已同步').waitFor()
+      await page.goto('http://127.0.0.1:18442/?hands=1')
+      await page.addScriptTag({content: js})
+      const handButtons = page.locator('[data-hand-choices] button')
+      assert.equal(await handButtons.count(), 3)
+      const positions = await Promise.all([0,1,2].map(index=>handButtons.nth(index).boundingBox()))
+      assert.ok(positions.every(box=>box && Math.abs(box.y - positions[0]!.y) < 1))
+      assert.equal(await page.getByRole('button',{name:'剪刀',exact:true}).locator('svg').count(),1)
+      assert.equal(await page.getByRole('button',{name:'石头',exact:true}).locator('svg').count(),1)
+      assert.equal(await page.getByRole('button',{name:'布',exact:true}).locator('svg').count(),1)
     } finally { await browser.close() }
   }
 })
