@@ -134,3 +134,57 @@ test('under Linux flock only the approved pair installs once; live/candidate/flo
     assert.equal(fs.realpathSync(path.join(root,'current')),b1)
   } finally {fs.rmSync(root,{recursive:true,force:true})}
 })
+
+
+test('host observation uses exact active and rollback artifacts and never issues permits', { skip: process.platform !== 'linux' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ecfc-shun-host-proof-'))
+  try {
+    const shared = path.join(root, 'shared'), previous = path.join(root, 'releases', 'one')
+    const active = path.join(root, 'releases', 'two'), activeLink = path.join(root, 'current')
+    for (const folder of [shared, path.join(root, 'repo'), path.join(previous, 'prisma'), path.join(active, 'prisma')])
+      fs.mkdirSync(folder, { recursive: true })
+    const schema = 'fixture schema bytes\n'
+    fs.writeFileSync(path.join(root, '.deploy.lock'), '')
+    for (const [dir, sha] of [[previous, review.b1], [active, review.b2]]) {
+      fs.writeFileSync(path.join(dir, '.deployed-sha'), sha + '\n')
+      fs.writeFileSync(path.join(dir, '.shun-pack-servicing'), 'shun-pack-servicing-v1 ' + sha + '\n')
+      fs.writeFileSync(path.join(dir, 'prisma', 'schema.prisma'), schema)
+    }
+    fs.writeFileSync(path.join(shared, '.env'), '')
+    fs.symlinkSync(path.join(shared, '.env'), path.join(active, '.env'))
+    fs.symlinkSync(active, activeLink)
+    fs.writeFileSync(path.join(active, '.rollback-target'), previous + '\n' + review.b1 + '\n')
+    const source = new URL('../scripts/shun-floor-install-offline.mjs', import.meta.url).href
+    const code = 'import {observeInitialShunFloorHost} from '+JSON.stringify(source)+';'
+      +"import {createHash} from 'node:crypto';"
+      +'const [appDir,worker1,worker2,variant]=process.argv.slice(1), review='+JSON.stringify(review)+';'
+      +'review.schemaDigest=createHash("sha256").update('+JSON.stringify(schema)+').digest("hex");'
+      +'const run=(command,args,options)=>{'
+      +'if(command==="git")return review.protected+"\\trefs/heads/main\\n";'
+      +'if(command==="pnpm") {if(options.env.DATABASE_URL) throw Error("unsafe");'
+      +'return variant==="db"?"SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING\\n":"SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED\\n";}'
+      +'if(command==="pm2") return JSON.stringify(["easonfansclub","instagram-sync-worker"].map((name,i)=>'
+      +'({name,pid:i?(variant==="worker"?process.pid:Number(worker2)):Number(worker1),pm2_env:{status:"online",DEPLOY_SHA:review.b2}})));'
+      +'throw Error("unexpected");};'
+      +'console.log(JSON.stringify(observeInitialShunFloorHost({appDir,fd:9,review,run})));'
+    const launch = variant => spawnSync('bash',['-c',[
+      'set -euo pipefail',
+      'exec 9<>"$1/.deploy.lock"; flock -n 9',
+      '(cd "$2"; exec sleep 15) & one=$!',
+      '(cd "$2"; exec sleep 15) & two=$!',
+      'trap \'kill "$one" "$two" 2>/dev/null || true; wait "$one" "$two" 2>/dev/null || true\' EXIT',
+      'DATABASE_URL=sentinel "$3" --input-type=module -e "$4" "$1" "$one" "$two" "$5"',
+    ].join('\n'),'fixture',root,active,process.execPath,code,variant],{encoding:'utf8',timeout:12000})
+    const matched=launch('good')
+    assert.equal(matched.status,0,matched.stderr)
+    assert.equal(JSON.parse(matched.stdout).b2.runningWorker,true)
+    const db=launch('db')
+    assert.equal(db.status,1)
+    assert.match(db.stderr,/FLOOR_SCHEMA_UNVERIFIED/)
+    const worker=launch('worker')
+    assert.equal(worker.status,1)
+    assert.match(worker.stderr,/FLOOR_PROCESS_UNVERIFIED/)
+    assert.equal(fs.existsSync(path.join(shared,'.shun-rollback-floor-v1')),false)
+    assert.equal(fs.existsSync(path.join(shared,'.shun-pack-launch-v1')),false)
+  } finally { fs.rmSync(root,{recursive:true,force:true}) }
+})

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 
 const SHA = /^[a-f0-9]{40}$/
@@ -122,6 +122,48 @@ function lock(appDir, fd) {
  * requires a separately reviewed successor-certification path under this lock;
  * otherwise any future compatible deployment would still be refused.
  */
+/** Collect evidence under the existing host lock; read-only and deliberately no CLI. */
+export function observeInitialShunFloorHost({ appDir, fd, review, run = execFileSync }) {
+  lock(appDir, fd)
+  must([review?.protected, review?.b1, review?.b2].every(sha => typeof sha === 'string' && SHA.test(sha)) &&
+    review.b1 !== review.b2, 'FLOOR_REVIEW_UNVERIFIED')
+  const first = layout(appDir, review)
+  for (const [release, sha] of [[first.b1, review.b1], [first.b2, review.b2]]) {
+    must(read(path.join(release, '.shun-pack-servicing'), 128).toString() ===
+      'shun-pack-servicing-v1 ' + sha + '\n', 'FLOOR_ARTIFACT_UNVERIFIED')
+  }
+  must(!fs.lstatSync(path.join(first.shared, '.shun-pack-launch-v1'), { throwIfNoEntry: false }), 'FLOOR_NOT_DORMANT')
+  const repo = path.join(appDir, 'repo')
+  directory(repo)
+  const remote = run('git', ['-C', repo, 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'],
+    { encoding: 'utf8', timeout: 25000, maxBuffer: 2048, stdio: ['ignore', 'pipe', 'pipe'] })
+  must(remote === review.protected + '\trefs/heads/main\n', 'FLOOR_REVIEW_UNVERIFIED')
+  const schema1 = read(path.join(first.b1, 'prisma', 'schema.prisma'), 1048576)
+  const schema2 = read(path.join(first.b2, 'prisma', 'schema.prisma'), 1048576)
+  must(schema1.equals(schema2), 'FLOOR_SCHEMA_UNVERIFIED')
+  const schemaDigest = createHash('sha256').update(schema2).digest('hex')
+  must(schemaDigest === review.schemaDigest, 'FLOOR_SCHEMA_UNVERIFIED')
+  const sharedEnv = path.join(first.shared, '.env'), releaseEnv = path.join(first.b2, '.env')
+  must(fs.lstatSync(sharedEnv).isFile() && fs.lstatSync(releaseEnv).isSymbolicLink() &&
+    fs.realpathSync(releaseEnv) === sharedEnv, 'FLOOR_SCHEMA_UNVERIFIED')
+  const databaseEnv = { ...process.env }
+  for (const key of Object.keys(databaseEnv)) {
+    if (key === 'DATABASE_URL' || key.startsWith('DOTENV_CONFIG_') || key === 'NODE_OPTIONS') delete databaseEnv[key]
+  }
+  const report = run('pnpm', ['exec', 'tsx', 'scripts/check-shun-pack-dark.ts'],
+    { cwd: first.b2, env: databaseEnv, encoding: 'utf8', timeout: 45000, maxBuffer: 16384, stdio: ['ignore', 'pipe', 'pipe'] })
+  must(report === 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED\n', 'FLOOR_SCHEMA_UNVERIFIED')
+  const rows = JSON.parse(run('pm2', ['jlist'],
+    { encoding: 'utf8', timeout: 10000, maxBuffer: 4194304, stdio: ['ignore', 'pipe', 'pipe'] }))
+  const alive = verifyShunLiveProcessPair(first.b2, review.b2, rows, pid => fs.realpathSync('/proc/' + pid + '/cwd'))
+  const current = layout(appDir, review)
+  must(current.b1 === first.b1 && current.b2 === first.b2 && current.shared === first.shared, 'FLOOR_ARTIFACT_UNVERIFIED')
+  // CI rollback evidence must be supplied independently. The snapshot cannot install the floor by itself.
+  return { protected: review.protected, schemaDigest, protocol, dark: true,
+    b1: { sha: review.b1, releasePath: first.b1, protocol },
+    b2: { sha: review.b2, releasePath: first.b2, protocol, ...alive } }
+}
+
 /** Inactive successor installer: intended only for a future authenticated host caller. */
 export function extendShunFloorLocked({ appDir, fd, review, attest }) {
   lock(appDir, fd)
