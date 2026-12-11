@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     if (query.get('view') === 'history') {
       return json(await listShunPackReceipts(user.id, query.get('cursor') ?? undefined))
     }
-    return json({ offer: await getShunPackOffer() })
+    return json({ offer: await getShunPackOffer(user.id) })
   } catch (error) {
     if (error instanceof ShunPackPurchaseError && error.code === 'INVALID_REQUEST') {
       return json({ code: error.code }, 400)
@@ -51,6 +51,7 @@ export async function POST(request: Request) {
     return json({ purchase })
   } catch (error) {
     if (error instanceof ShunPackPurchaseError) {
+      if (error.code === 'WEEKLY_LIMIT') return json({ code: error.code, message: '本周购买次数已用完。', quota: error.quota }, 409)
       if (error.code === 'INSUFFICIENT') return json({ code: error.code, message: '挂号费不足。' }, 409)
       if (error.code === 'OFFER_CHANGED') return json({ code: error.code, message: '道具包配置已更新，请重新确认。' }, 409)
       if (error.code === 'INVALID_REQUEST') return json({ code: error.code, message: '购买请求无效。' }, 400)

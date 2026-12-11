@@ -54,7 +54,7 @@ export async function GET(request: Request, { params }: Context) {
       const webPack = new URL(request.url).searchParams.get('view') === 'pack'
       const [box, packOffer] = await Promise.all([
         shunItemBox(guard.user.id, webPack),
-        webPack ? getShunPackOffer().catch(() => null) : null,
+        webPack ? getShunPackOffer(guard.user.id).catch(() => null) : null,
       ])
       if (!box.enabled) return json(box)
       const attackCombos = Array.from({ length: 2 ** SHUN_ATTACK_CODES.length }, (_, mask) => {

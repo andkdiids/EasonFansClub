@@ -16,6 +16,7 @@ export type ShunPackConfig = Readonly<{
   enabled: boolean
   total: number
   randomCount: number
+  weeklyLimit?: number
   guaranteed: Readonly<Partial<Record<ShunPackCode, number>>>
   weights: Readonly<Record<ShunPackCode, number>>
 }>
@@ -26,6 +27,7 @@ export const DEFAULT_SHUN_PACK = {
   enabled: false, // Explicit opt-in after deployment gates.
   total: 11,
   randomCount: 7,
+  weeklyLimit: 3,
   guaranteed: { GUESS_AFFECTION: 1, TRUST: 1, TARGET_FRIEND: 1, DOUBLE_AMOUNT: 1 },
   weights: { EXTRA_ATTEMPT: 15, FRIEND_GIFT: 15, EXTRA_SUSPECT: 13, REVENGE: 13, TARGET_FRIEND: 10,
     DOUBLE_AMOUNT: 10, RETRY_CAPTURE: 6, GUESS_AFFECTION: 7, TRUST: 7, SORRY_THANK_YOU: 4 },
@@ -39,10 +41,10 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 export function isValidShunPackConfig(value: unknown): value is ShunPackConfig {
   if (!isObject(value)) return false
-  const { name, price, enabled, total, randomCount, guaranteed, weights } = value
+  const { name, price, enabled, total, randomCount, weeklyLimit, guaranteed, weights } = value
   if (typeof name !== 'string' || !name.trim() || name.length > 64 || typeof enabled !== 'boolean'
     || !boundedInt(price, 1, 1_000_000) || !boundedInt(total, 1, 100) || !boundedInt(randomCount, 0, total)
-    || !isObject(guaranteed) || !isObject(weights)) return false
+    || (weeklyLimit !== undefined && !boundedInt(weeklyLimit, 1, 100)) || !isObject(guaranteed) || !isObject(weights)) return false
   const entries = Object.entries(weights)
   if (entries.length !== SHUN_PACK_CODES.length
     || !entries.every(([key, count]) => itemCodes.has(key) && boundedInt(count, 0, 100))

@@ -1205,7 +1205,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             const row = inventory.get(item.code)
             return row ? { ...item, available: row.available, pending: row.pending } : { ...item, available: 0, pending: 0 }
           })
-          return { ...current, items, total: items.reduce((sum, row) => sum + row.available + row.pending, 0) }
+          return { ...current, items, packOffer: current.packOffer ? { ...current.packOffer, quota: receipt.quota } : current.packOffer, total: items.reduce((sum, row) => sum + row.available + row.pending, 0) }
         })
       }}
       onDeliveryDone={() => { setDelivery(undefined); setBoxError('') }}

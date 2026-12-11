@@ -1,3 +1,4 @@
+import { shunPackWeek, type ShunPackQuota } from './shun-pack-week'
 import { canBuyShunPack } from './shun-pack-runtime'
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
@@ -14,7 +15,7 @@ const REVISION_PATTERN = /^[a-f0-9]{64}$/
 const purchaseView = { id: true, price: true, total: true, configRevision: true, awards: true, createdAt: true } as const
 
 export class ShunPackPurchaseError extends Error {
-  constructor(readonly code: 'INVALID_REQUEST' | 'UNAVAILABLE' | 'OFFER_CHANGED' | 'INSUFFICIENT') {
+  constructor(readonly code: 'INVALID_REQUEST' | 'UNAVAILABLE' | 'OFFER_CHANGED' | 'INSUFFICIENT' | 'WEEKLY_LIMIT', readonly quota?: ShunPackQuota) {
     super(code)
   }
 }
@@ -27,6 +28,7 @@ function canonicalConfig(config: ShunPackConfig) {
   return {
     name: config.name.trim(), price: config.price, enabled: config.enabled, total: config.total,
     randomCount: config.randomCount,
+    weeklyLimit: config.weeklyLimit ?? DEFAULT_SHUN_PACK.weeklyLimit,
     guaranteed: Object.fromEntries(SHUN_PACK_CODES.map((key) => [key, config.guaranteed[key] ?? 0])),
     weights: Object.fromEntries(SHUN_PACK_CODES.map((key) => [key, config.weights[key]])),
   }
@@ -44,13 +46,23 @@ function parseConfig(value: string | undefined): ShunPackConfig {
   return DEFAULT_SHUN_PACK
 }
 
-export async function getShunPackOffer() {
+async function readPackQuota(tx: Pick<Prisma.TransactionClient, 'shunItemPackPurchase'>, userId: string,
+  weeklyLimit: number, now: Date, alreadyCounted?: number): Promise<ShunPackQuota> {
+  const { weekKey, start, end } = shunPackWeek(now)
+  const purchased = alreadyCounted ?? await tx.shunItemPackPurchase.count({
+    where: { userId, createdAt: { gte: start, lt: end } },
+  })
+  return { weekKey, weeklyLimit, purchased, remaining: Math.max(0, weeklyLimit - purchased) }
+}
+
+export async function getShunPackOffer(userId: string, now = new Date()) {
   if (!packFeatureEnabled()) return null
   const row = await prisma.siteSetting.findUnique({ where: { key: PACK_SETTING_KEY }, select: { value: true } })
   const config = parseConfig(row?.value)
   if (!config.enabled) return null
   const snapshot = canonicalConfig(config)
-  return { name: snapshot.name, price: snapshot.price, total: snapshot.total, revision: configRevision(snapshot) }
+  const quota = await readPackQuota(prisma, userId, snapshot.weeklyLimit, now)
+  return { name: snapshot.name, price: snapshot.price, total: snapshot.total, revision: configRevision(snapshot), quota }
 }
 
 export async function listShunPackReceipts(userId: string, cursor?: string, limit = 20) {
@@ -74,7 +86,7 @@ export async function listShunPackReceipts(userId: string, cursor?: string, limi
   return { receipts, nextCursor: page.length > size ? last.createdAt.getTime() + '_' + last.id : null }
 }
 
-export async function purchaseShunPack(userId: string, requestKey: string, expectedRevision: string) {
+export async function purchaseShunPack(userId: string, requestKey: string, expectedRevision: string, clock: () => Date = () => new Date()) {
   if (!REQUEST_PATTERN.test(requestKey) || !REVISION_PATTERN.test(expectedRevision)) {
     throw new ShunPackPurchaseError('INVALID_REQUEST')
   }
@@ -87,21 +99,24 @@ export async function purchaseShunPack(userId: string, requestKey: string, expec
     const prior = await tx.shunItemPackPurchase.findUnique({
       where: { userId_requestKey: { userId, requestKey } }, select: purchaseView,
     })
+    const lockedOffer = await tx.$queryRaw<Array<{ value: string }>>`
+      SELECT value FROM SiteSetting WHERE \`key\` = ${PACK_SETTING_KEY} FOR SHARE`
+    const config = parseConfig(lockedOffer[0]?.value)
+    const snapshot = canonicalConfig(config)
+    const now = clock()
     if (prior) {
       if (prior.configRevision !== expectedRevision) throw new ShunPackPurchaseError('OFFER_CHANGED')
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true } })
       const inventory = await tx.shunItemInventory.findMany({ where: { userId }, select: { code: true, available: true, pending: true } })
-      return { ...prior, balance: user.points, inventory, replayed: true }
+      const quota = await readPackQuota(tx, userId, snapshot.weeklyLimit, now)
+      return { ...prior, balance: user.points, inventory, quota, replayed: true }
     }
-    const lockedOffer = await tx.$queryRaw<Array<{ value: string }>>`
-      SELECT value FROM SiteSetting WHERE \`key\` = ${PACK_SETTING_KEY} FOR SHARE`
-    const config = parseConfig(lockedOffer[0]?.value)
     if (!config.enabled) throw new ShunPackPurchaseError('UNAVAILABLE')
-    const snapshot = canonicalConfig(config)
     if (configRevision(snapshot) !== expectedRevision) throw new ShunPackPurchaseError('OFFER_CHANGED')
     const catalogVersion = await tx.shunItemConfigVersion.findFirst({ orderBy: { version: 'desc' }, select: { version: true, enabled: true } })
     if (!catalogVersion?.enabled) throw new ShunPackPurchaseError('UNAVAILABLE')
-    const now = new Date()
+    const quota = await readPackQuota(tx, userId, snapshot.weeklyLimit, now)
+    if (quota.remaining === 0) throw new ShunPackPurchaseError('WEEKLY_LIMIT', quota)
     const purchaseId = createHash('sha256').update(JSON.stringify([userId, requestKey])).digest('hex')
     const debit = await consumeRegistrationFee(tx, {
       userId, amount: config.price, action: 'SHUN_ITEM_PACK_PURCHASE', reason: snapshot.name,
@@ -140,7 +155,8 @@ export async function purchaseShunPack(userId: string, requestKey: string, expec
       select: purchaseView,
     })
     const inventory = await tx.shunItemInventory.findMany({ where: { userId }, select: { code: true, available: true, pending: true } })
-    return { ...purchased, balance: debit.totalPoints, inventory, replayed: false }
+    const committedQuota = await readPackQuota(tx, userId, snapshot.weeklyLimit, now, quota.purchased + 1)
+    return { ...purchased, balance: debit.totalPoints, inventory, quota: committedQuota, replayed: false }
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
@@ -178,12 +194,12 @@ export async function saveShunPackSettings(operatorId: string, draft: unknown, e
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
-export async function inspectShunPackAccount(uid: number) {
+export async function inspectShunPackAccount(uid: number, now = new Date()) {
   const user = await prisma.user.findUnique({ where: { uid }, select: { id: true, uid: true } })
   if (!user) return null
   const userId = user.id
   const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
-  const [receipts, inventory, challenges, defenses, ledger] = await Promise.all([
+  const [receipts, inventory, challenges, defenses, ledger, configRow] = await Promise.all([
     prisma.shunItemPackPurchase.findMany({
       where: { userId }, take: 25, orderBy, select: { id: true, price: true, awards: true, total: true, createdAt: true },
     }),
@@ -200,8 +216,10 @@ export async function inspectShunPackAccount(uid: number) {
       { action: 'SHUN_ITEM_PACK_PURCHASE' }, { businessKey: { startsWith: 'shun-challenge:' } },
       { action: 'SHUN_STEAL', reason: '顺大师 · 对不起，谢谢' },
     ] }, take: 25, orderBy, select: { id: true, points: true, reason: true, createdAt: true } }),
+    prisma.siteSetting.findUnique({ where: { key: PACK_SETTING_KEY }, select: { value: true } }),
   ])
-  return { uid: user.uid, receipts, inventory, ledger,
+  const quota = await readPackQuota(prisma, userId, canonicalConfig(parseConfig(configRow?.value)).weeklyLimit, now)
+  return { uid: user.uid, receipts, inventory, ledger, quota,
     challenges: challenges.map(({ actorId, actorDelta, targetDelta, ...row }) => ({ ...row,
       role: actorId === userId ? 'actor' : 'target', delta: actorId === userId ? actorDelta : targetDelta,
     })),

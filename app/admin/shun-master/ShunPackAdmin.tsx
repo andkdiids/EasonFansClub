@@ -9,7 +9,7 @@ type CatalogItem = { code: ShunPackCode; name: string; exclusive: boolean }
 type State = { settings: ShunPackConfig; revision: string; active: boolean; catalog: CatalogItem[] }
 type Receipt = { id: string; price: number; total: number; createdAt: string; awards: { code: string; name: string; quantity: number }[] }
 type Dated = { id: string; createdAt: string }
-type Audit = { uid: number; receipts: Receipt[]; inventory: { code: string; available: number; pending: number }[];
+type Audit = { uid: number; quota: { weekKey: string; purchased: number; remaining: number; weeklyLimit: number }; receipts: Receipt[]; inventory: { code: string; available: number; pending: number }[];
   challenges: (Dated & { kind: ShunPackCode; status: string; delta: number | null })[];
   defenses: (Dated & { delta: number })[]; ledger: (Dated & { points: number; reason: string | null })[] }
 
@@ -88,6 +88,8 @@ export function ShunPackAdmin({ canInspect }: { canInspect: boolean }) {
         <label>名称 <input className="rounded border px-2" value={config.name} required maxLength={64} onChange={e => edit({ name: e.target.value })} /></label>
         <label>售价 <input className="w-24 rounded border px-2" type="number" min={1} max={1_000_000} value={config.price}
           onChange={e => edit({ price: Number(e.target.value) })} required /> 挂号费</label>
+        <label>每周限购 <input className="w-20 rounded border px-2" type="number" min={1} max={100}
+          value={config.weeklyLimit ?? 3} onChange={e => edit({ weeklyLimit: Number(e.target.value) })} required /> 次</label>
         <label>每包数量 <input className="w-20 rounded border px-2" type="number" min={1} max={100} value={config.total}
           onChange={e => edit({ total: Number(e.target.value) })} required /></label>
         <label>随机数量 <input className="w-20 rounded border px-2" type="number" min={0} max={100} value={config.randomCount}
@@ -115,6 +117,7 @@ export function ShunPackAdmin({ canInspect }: { canInspect: boolean }) {
     </form>}
     {audit && <div className="space-y-3" aria-label="用户道具包记录">
       <h3 className="font-semibold">UID {audit.uid} · 各项最近 25 条</h3>
+      <p>本周（{audit.quota.weekKey} 起）已购 {audit.quota.purchased} 次，剩余 {audit.quota.remaining}/{audit.quota.weeklyLimit} 次。</p>
       <details><summary>购买记录（{audit.receipts.length}）</summary><ul>{audit.receipts.map(row =>
         <li key={row.id}>{date(row.createdAt)} · {row.price}挂号费 · {row.awards.map(item => item.name + ' ×' + item.quantity).join('、')}</li>)}</ul></details>
       <details><summary>道具库存（{audit.inventory.length} 种）</summary><ul>{audit.inventory.map(row =>

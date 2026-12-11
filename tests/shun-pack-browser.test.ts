@@ -18,10 +18,11 @@ run('pack confirmation/cancel/retry/result in Chromium and WebKit with mocked se
         import { ShunPackCard } from './app/shun-master/ShunPackCard';
         function App() {
           const [balance,setBalance] = React.useState(148);
+          const [quota,setQuota] = React.useState({weekKey:'2026-12-07',weeklyLimit:3,purchased:0,remaining:3});
           return <><div id="shell" style={{height:270,overflow:'auto'}}>
             <div style={{height:220}} />
-            <ShunPackCard iconPaths={{FRIEND_GIFT:'M2 2h20v20H2z'}} offer={{name:'顺手随机道具包',price:74,total:11,revision:'a'.repeat(64)}}
-              onReceipt={(result)=>setBalance(result.balance)} />
+            <ShunPackCard iconPaths={{FRIEND_GIFT:'M2 2h20v20H2z'}} offer={{name:'顺手随机道具包',price:74,total:11,revision:'a'.repeat(64),quota}}
+              onReceipt={(result)=>{setBalance(result.balance);setQuota(result.quota)}} />
             <div style={{height:600}} />
           </div><span>余额：{balance}</span></>;
         }
@@ -47,12 +48,14 @@ run('pack confirmation/cancel/retry/result in Chromium and WebKit with mocked se
         const payload = route.request().postDataJSON() as { requestKey: string }
         writes.push(payload.requestKey)
         if (writes.length === 1) return route.fulfill({ status: 503, json: { message: '暂时无法确认购买结果，请重试。' } })
-        return route.fulfill({ json: { purchase: { id: 'fixture', balance: 74, total: 11, inventory: [],
+        if (writes.length === 3) return route.fulfill({ status: 409, json: { code: 'WEEKLY_LIMIT', message: '本周购买次数已用完。', quota: { weekKey: '2026-12-07', weeklyLimit: 3, purchased: 3, remaining: 0 } } })
+        return route.fulfill({ json: { purchase: { id: 'fixture', balance: 74, total: 11, quota: { weekKey: '2026-12-07', weeklyLimit: 3, purchased: 1, remaining: 2 }, inventory: [],
           awards: [{ code: 'TRUST', name: '信任', rarity: '专属', quantity: 11 }] } } })
       })
       await page.goto('http://127.0.0.1:18442/')
       await page.addScriptTag({ content: js })
       await page.getByRole('button', { name: '74挂号费' }).waitFor()
+      await page.getByText('本周剩余 3/3 次').waitFor()
       await page.locator('#shell').evaluate((element) => { element.scrollTop = 180 })
       await page.getByRole('button', { name: '74挂号费' }).click()
       const dialog = page.getByRole('dialog')
@@ -63,6 +66,10 @@ run('pack confirmation/cancel/retry/result in Chromium and WebKit with mocked se
       await dialog.waitFor({ state: 'hidden' })
       assert.equal(writes.length, 0)
       await page.getByRole('button', { name: '74挂号费' }).click()
+      await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(writes.length, 0)
+      await page.getByRole('button', { name: '74挂号费' }).click()
       await dialog.getByRole('button', { name: '确定', exact: true }).click()
       await dialog.getByRole('alert').waitFor()
       await page.getByText('余额：148').waitFor()
@@ -70,11 +77,23 @@ run('pack confirmation/cancel/retry/result in Chromium and WebKit with mocked se
       await dialog.getByRole('heading', { name: '本次获得' }).waitFor()
       await dialog.getByText('×11').waitFor()
       await page.getByText('余额：74').waitFor()
+      await page.getByText('本周剩余 2/3 次').waitFor()
       assert.equal(writes.length, 2)
       assert.equal(writes[0], writes[1])
       await dialog.getByRole('button', { name: '返回百宝箱' }).click()
       await dialog.waitFor({ state: 'hidden' })
       assert.equal(await page.locator('#shell').evaluate((element) => element.scrollTop), 180)
+      await page.getByRole('button', { name: '74挂号费' }).click()
+      await dialog.getByRole('button', { name: '确定', exact: true }).click()
+      await dialog.getByText('本周购买次数已用完。').waitFor()
+      assert.equal(await dialog.getByRole('button', { name: '确定', exact: true }).isDisabled(), true)
+      await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      const soldOut = page.getByRole('button', { name: '本周已售罄' })
+      assert.equal(await soldOut.isDisabled(), true)
+      await page.getByText('本周剩余 0/3 次').waitFor()
+      await page.getByText('余额：74').waitFor()
+      assert.equal(writes.length, 3)
     } finally {
       await browser.close()
     }

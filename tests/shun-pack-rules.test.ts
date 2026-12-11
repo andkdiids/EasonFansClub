@@ -1,3 +1,4 @@
+import { shunPackWeek } from '../lib/shun-pack-week'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { SHUN_ITEM_CATALOG } from '../lib/shun-item-rules'
@@ -90,4 +91,21 @@ test('all trust selections and both timeout branches', () => {
   assert.deepEqual(resolveShunTrust('KEEP', 'KEEP'), { status: 'SETTLED', actorDelta: 0, targetDelta: 0, subsidy: 0 })
   for (const c of ['SPLIT', 'KEEP'] as const) assert.deepEqual(resolveShunTrust(c, null),
     { status: 'TIMED_OUT', actorDelta: 7, targetDelta: -7, subsidy: 0 })
+})
+
+
+test('pack week shares Shanghai Monday midnight and handles year boundaries', () => {
+  for (const [time, key] of [
+    ['2026-12-13T15:59:59.999Z', '2026-12-07'],
+    ['2026-12-13T16:00:00.000Z', '2026-12-14'],
+    ['2026-12-31T16:00:00.000Z', '2026-12-28'],
+  ]) {
+    const now = new Date(time)
+    const range = shunPackWeek(now)
+    assert.equal(range.weekKey, key)
+    assert.ok(range.start <= now && now < range.end)
+  }
+  assert.equal(DEFAULT_SHUN_PACK.weeklyLimit, 3)
+  assert.equal(isValidShunPackConfig({ ...DEFAULT_SHUN_PACK, weeklyLimit: 0 }), false)
+  assert.equal(isValidShunPackConfig({ ...DEFAULT_SHUN_PACK, weeklyLimit: 4 }), true)
 })

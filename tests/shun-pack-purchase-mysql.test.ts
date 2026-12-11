@@ -45,16 +45,16 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
   const isPurchaseError = (code: string) => (error: unknown) =>
     error instanceof ShunPackPurchaseError && error.code === code
   try {
-    assert.equal(await getShunPackOffer(), null)
+    assert.equal(await getShunPackOffer('fixture-not-signed-in'), null)
     const cfg = { ...DEFAULT_SHUN_PACK, enabled: true }
     const setting = await prisma.siteSetting.create({ data: { key: settingKey, value: JSON.stringify(cfg), group: 'shun' } })
     version = (await prisma.shunItemConfigVersion.create({
       data: { createdBy: 'test-fixture', enabled: true, rules: {} }, select: { version: true },
     })).version
-    const offer = await getShunPackOffer()
+    const userId = await createUser(148)
+    const offer = await getShunPackOffer(userId)
     assert.equal(offer?.price, 74)
     assert.ok(offer)
-    const userId = await createUser(148)
     const key = randomUUID()
     const duplicates = await Promise.all(Array.from({ length: 6 }, () => purchaseShunPack(userId, key, offer.revision)))
     assert.equal(new Set(duplicates.map((result) => result.id)).size, 1)
@@ -74,6 +74,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.ok(rejected?.status === 'rejected' && isPurchaseError('INSUFFICIENT')(rejected.reason))
     assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).points, 0)
     assert.equal(await prisma.shunItemPackPurchase.count({ where: { userId } }), 2)
+    assert.equal((await getShunPackOffer(userId))?.quota.remaining, 1, 'insufficient purchase must not count')
     assert.equal((await prisma.shunItemEntry.aggregate({ where: { userId, type: 'PACK_AWARD' }, _sum: { availableDelta: true } }))._sum.availableDelta, 22)
     await prisma.siteSetting.update({ where: { id: setting.id }, data: { value: JSON.stringify({ ...cfg, price: 75 }) } })
     await assert.rejects(purchaseShunPack(userId, randomUUID(), offer.revision), isPurchaseError('OFFER_CHANGED'))
@@ -105,8 +106,54 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     } finally {
       await prisma.shunExclusiveChallenge.delete({ where: { id: fixtureChallenge.id } })
     }
+    const weeklyBuyer = await createUser(1_000)
+    const beforeMonday = new Date('2026-12-13T15:59:59.999Z')
+    const monday = new Date('2026-12-13T16:00:00.000Z')
+    const weeklyOffer = await getShunPackOffer(weeklyBuyer, beforeMonday)
+    assert.ok(weeklyOffer)
+    assert.deepEqual(weeklyOffer.quota, { weekKey: '2026-12-07', purchased: 0, remaining: 3, weeklyLimit: 3 })
+    const weeklyKeys = Array.from({ length: 4 }, () => randomUUID())
+    const attempts = await Promise.allSettled(weeklyKeys.map(key =>
+      purchaseShunPack(weeklyBuyer, key, weeklyOffer.revision, () => beforeMonday)))
+    assert.equal(attempts.filter(row => row.status === 'fulfilled').length, 3)
+    const denied = attempts.find(row => row.status === 'rejected')
+    assert.ok(denied?.status === 'rejected' && isPurchaseError('WEEKLY_LIMIT')(denied.reason))
+    assert.deepEqual(denied.reason.quota, { weekKey: '2026-12-07', purchased: 3, remaining: 0, weeklyLimit: 3 })
+    const paidIndex = attempts.findIndex(row => row.status === 'fulfilled')
+    const weeklyPaid = attempts[paidIndex]
+    assert.ok(weeklyPaid?.status === 'fulfilled')
+    const atCapReplay = await purchaseShunPack(weeklyBuyer, weeklyKeys[paidIndex], weeklyOffer.revision, () => beforeMonday)
+    assert.equal(atCapReplay.id, weeklyPaid.value.id)
+    assert.deepEqual(atCapReplay.awards, weeklyPaid.value.awards)
+    assert.equal(atCapReplay.replayed, true)
+    assert.equal(atCapReplay.quota.remaining, 0)
+    assert.equal(await prisma.shunItemPackPurchase.count({ where: { userId: weeklyBuyer } }), 3)
+    assert.equal(await prisma.pointLog.count({ where: { userId: weeklyBuyer, action: 'SHUN_ITEM_PACK_PURCHASE' } }), 3)
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: weeklyBuyer } })).points, 1000 - 3 * weeklyOffer.price)
+    const usedBeforeReset = await getShunPackOffer(weeklyBuyer, beforeMonday)
+    assert.equal(usedBeforeReset?.quota.remaining, 0)
+    const nextWeek = await purchaseShunPack(weeklyBuyer, randomUUID(), weeklyOffer.revision, () => monday)
+    assert.deepEqual(nextWeek.quota, { weekKey: '2026-12-14', purchased: 1, remaining: 2, weeklyLimit: 3 })
+    const nextWeekReplay = await purchaseShunPack(weeklyBuyer, weeklyKeys[paidIndex], weeklyOffer.revision, () => monday)
+    assert.equal(nextWeekReplay.id, weeklyPaid.value.id)
+    assert.equal(nextWeekReplay.quota.remaining, 2)
+    assert.equal(await prisma.pointLog.count({ where: { userId: weeklyBuyer, action: 'SHUN_ITEM_PACK_PURCHASE' } }), 4)
+    const quotaUid = await prisma.user.findUniqueOrThrow({ where: { id: weeklyBuyer }, select: { uid: true } })
+    assert.deepEqual((await inspectShunPackAccount(quotaUid.uid, monday))?.quota, nextWeek.quota)
+    const oldCap = await readShunPackSettings()
+    const lowered = await saveShunPackSettings(weeklyBuyer, { ...oldCap.settings, weeklyLimit: 2 }, oldCap.revision)
+    const reducedOffer = await getShunPackOffer(weeklyBuyer, beforeMonday)
+    assert.ok(reducedOffer)
+    assert.deepEqual(reducedOffer.quota, { weekKey: '2026-12-07', purchased: 3, remaining: 0, weeklyLimit: 2 })
+    await assert.rejects(purchaseShunPack(weeklyBuyer, randomUUID(), reducedOffer.revision, () => beforeMonday),
+      isPurchaseError('WEEKLY_LIMIT'))
+    const afterAdminReplay = await purchaseShunPack(weeklyBuyer, weeklyKeys[paidIndex], weeklyOffer.revision, () => beforeMonday)
+    assert.equal(afterAdminReplay.id, weeklyPaid.value.id)
+    assert.equal(afterAdminReplay.quota.weeklyLimit, 2)
+    assert.equal(await prisma.pointLog.count({ where: { userId: weeklyBuyer, action: 'SHUN_ITEM_PACK_PURCHASE' } }), 4)
+    await saveShunPackSettings(weeklyBuyer, oldCap.settings, lowered.revision)
     const rollbackUser = await createUser(100)
-    const newOffer = await getShunPackOffer()
+    const newOffer = await getShunPackOffer(userId)
     assert.ok(newOffer)
     // A guaranteed award overflows an INT in strict MySQL. This is after
     // the guarded debit, so the balance, receipt and other items must roll back.
@@ -118,10 +165,11 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await prisma.pointLog.count({ where: { userId: rollbackUser } }), 0)
     assert.equal(await prisma.shunItemEntry.count({ where: { userId: rollbackUser } }), 0)
     assert.equal(await prisma.shunItemPackPurchase.count({ where: { userId: rollbackUser } }), 0)
+    assert.equal((await getShunPackOffer(rollbackUser))?.quota.remaining, 3, 'returned transaction cannot use quota')
     assert.equal(await prisma.shunItemInventory.count({ where: { userId: rollbackUser } }), 1)
     const challenger = await createUser(100)
     const challengeTarget = await createUser(20)
-    await purchaseShunPack(challenger, randomUUID(), (await getShunPackOffer())!.revision)
+    await purchaseShunPack(challenger, randomUUID(), (await getShunPackOffer(challenger))!.revision)
     const started = new Date('2026-12-10T10:00:00.000Z')
     const tx = <T>(run: (db: Prisma.TransactionClient) => Promise<T>) =>
       prisma.$transaction(run, { isolationLevel: 'ReadCommitted' })

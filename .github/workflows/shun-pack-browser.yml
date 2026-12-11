@@ -1,6 +1,8 @@
 name: Shun item pack browser QA
 
 on:
+  push:
+    branches: [feature/shun-pack-phase-b-dormant]
   pull_request:
     paths:
       - 'app/shun-master/**'

@@ -1,12 +1,14 @@
 'use client'
 
+import type { ShunPackQuota } from '@/lib/shun-pack-week'
+
 import { useEffect, useId, useRef, useState } from 'react'
 import { closeDialogSafely, openDialogSafely } from '@/lib/utils/dialog'
 import styles from './shun.module.css'
 
-export type PackOffer = { name: string; price: number; total: number; revision: string }
+export type PackOffer = { name: string; price: number; total: number; revision: string; quota: ShunPackQuota }
 export type PackReceipt = {
-  id: string; balance: number; total: number
+  id: string; balance: number; total: number; quota: ShunPackQuota
   awards: { code: string; name: string; rarity: string; quantity: number }[]
   inventory: { code: string; available: number; pending: number }[]
 }
@@ -24,6 +26,10 @@ export function ShunPackCard({ offer, onReceipt, iconPaths }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState<PackReceipt>()
+  const [override, setOverride] = useState<ShunPackQuota>()
+  const quota = override ?? offer.quota
+  const soldOut = quota.remaining === 0
+  useEffect(() => setOverride(undefined), [offer.quota])
   const [fallback, setFallback] = useState(false)
   useEffect(() => {
     if (phase === 'closed') { closeDialogSafely(dialog.current); return }
@@ -39,7 +45,7 @@ export function ShunPackCard({ offer, onReceipt, iconPaths }: {
   }
 
   async function purchase() {
-    if (pending.current) return
+    if (pending.current || soldOut) return
     // An ambiguous network failure keeps the same key, including on a retry
     // after closing and reopening this confirmation.
     if (!request.current || request.current.revision !== offer.revision) {
@@ -56,9 +62,10 @@ export function ShunPackCard({ offer, onReceipt, iconPaths }: {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ requestKey: request.current.key, revision: request.current.revision }),
       })
-      const payload = await response.json() as { purchase?: PackReceipt; message?: string; code?: string }
+      const payload = await response.json() as { purchase?: PackReceipt; message?: string; code?: string; quota?: ShunPackQuota }
       if (!response.ok || !payload.purchase) {
         if (response.status === 400 || response.status === 409) request.current = null
+        if (payload.code === 'WEEKLY_LIMIT' && payload.quota) setOverride(payload.quota)
         setError(payload.message || '暂时无法确认购买结果，请重试。')
         return
       }
@@ -80,8 +87,12 @@ export function ShunPackCard({ offer, onReceipt, iconPaths }: {
   </svg>
 
   return <div className={styles.packCard}>
-    <span className={styles.itemIcon}>{icon('FRIEND_GIFT')}</span><strong>{offer.name}</strong>
-    <button type="button" ref={trigger} onClick={() => { setError(''); setPhase('confirm') }}>{offer.price}挂号费</button>
+    <span className={styles.itemIcon}>{icon('FRIEND_GIFT')}</span>
+    <div><strong>{offer.name}</strong><br /><small>本周剩余 {quota.remaining}/{quota.weeklyLimit} 次</small></div>
+    <button type="button" ref={trigger} disabled={soldOut}
+      onClick={() => { if (!soldOut) { setError(''); setPhase('confirm') } }}>
+      {soldOut ? '本周已售罄' : offer.price + '挂号费'}
+    </button>
     <dialog ref={dialog} className={styles.packDialog} data-overlay-scroll={fallback && phase !== 'closed' ? 'modal' : undefined}
       aria-labelledby={titleId} aria-describedby={phase === 'confirm' ? messageId : undefined} aria-modal="true"
       onCancel={(event) => { event.preventDefault(); close() }}>
@@ -93,7 +104,7 @@ export function ShunPackCard({ offer, onReceipt, iconPaths }: {
         <p id={messageId}>共{offer.total}个随机道具，是否确定购买？</p>
         {error && <p role="alert">{error}</p>}
         <div className={styles.itemDetailActions}>
-          <button type="button" disabled={busy} onClick={() => void purchase()}>{busy ? '正在确认…' : '确定'}</button>
+          <button type="button" disabled={busy || soldOut} onClick={() => void purchase()}>{busy ? '正在确认…' : '确定'}</button>
           <button type="button" disabled={busy} onClick={close}>再想想</button>
         </div>
       </div>}
