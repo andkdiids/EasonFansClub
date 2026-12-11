@@ -69,23 +69,28 @@ async function publish(overrides: Partial<typeof baseConfig> = {}) {
 /**
  * Deterministic take + capture fixture.
  *
- * Only the victim is funded, so the two-stage lottery has exactly one possible
- * target; decoys are funded-neutral and stay usable for the suspect list. Every
- * other pre-existing account is protected so it can never be drawn.
+ * This actor blocks earlier fixtures with balances, so the ordinary lottery
+ * can only draw the intended funded victim. Unfunded decoys remain usable.
  */
 async function stageTake(overrides: Partial<typeof baseConfig> = {}) {
-  await prisma.shunMasterProtection.deleteMany({})
   await publish(overrides)
   const [actor, victim] = [await createUser(0), await createUser(60)]
-  // Decoy pool: unfunded (so never a target) and unprotected (so they can appear
-  // in the suspect list). Protecting them instead would starve `selectDecoys`.
-  const fillers = await bulkUsers(6)
-  const keep = [actor.id, victim.id, ...fillers]
-  const outsiders = await prisma.user.findMany({ where: { id: { notIn: keep } }, select: { id: true } })
-  await prisma.shunMasterProtection.createMany({
-    data: outsiders.map(({ id }) => ({ userId: id, protected: true })), skipDuplicates: true,
+  await bulkUsers(6)
+  const outsiders = await prisma.user.findMany({
+    where: { id: { notIn: [actor.id, victim.id] }, points: { gt: 0 } },
+    select: { id: true },
   })
+  if (outsiders.length) {
+    await prisma.block.createMany({
+      data: outsiders.map(({ id }) => ({ blockerId: actor.id, blockedId: id })),
+      skipDuplicates: true,
+    })
+  }
   const round = await shunAttempt(actor.id, randomUUID())
+  const parties = await prisma.shunMasterRound.findUniqueOrThrow({
+    where: { id: round.id }, select: { actorId: true, victimId: true },
+  })
+  assert.deepEqual(parties, { actorId: actor.id, victimId: victim.id }, 'fixture must select the intended victim')
   // Every funded fixture starts from the same baseline, so wallet assertions can
   // compare against the pre-take balance instead of the post-take one.
   return { actor, victim, round, baseline: 60 }
