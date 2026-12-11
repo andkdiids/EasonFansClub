@@ -20,6 +20,8 @@ CREATE TABLE `ShunExclusiveChallenge` (
     `attemptRefunded` BOOLEAN NOT NULL DEFAULT false,
     `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     `expiresAt` DATETIME(3) NOT NULL,
+    `retryAvailableAt` DATETIME(3) NOT NULL,
+    `retryAttempts` INTEGER NOT NULL DEFAULT 0,
     `settledAt` DATETIME(3) NULL,
 
     INDEX `ShunExclusiveChallenge_actorId_day_attemptRefunded_idx`(`actorId`, `day`, `attemptRefunded`),
@@ -27,6 +29,7 @@ CREATE TABLE `ShunExclusiveChallenge` (
     INDEX `ShunExclusiveChallenge_actorId_createdAt_id_idx`(`actorId`, `createdAt`, `id`),
     INDEX `ShunExclusiveChallenge_targetId_createdAt_id_idx`(`targetId`, `createdAt`, `id`),
     INDEX `ShunExclusiveChallenge_status_expiresAt_id_idx`(`status`, `expiresAt`, `id`),
+    INDEX `ShunExclusiveChallenge_status_retryAvailableAt_id_idx`(`status`, `retryAvailableAt`, `id`),
     INDEX `ShunExclusiveChallenge_actorId_status_idx`(`actorId`, `status`),
     INDEX `ShunExclusiveChallenge_targetId_status_idx`(`targetId`, `status`),
     UNIQUE INDEX `ShunExclusiveChallenge_actorId_requestKey_key`(`actorId`, `requestKey`),

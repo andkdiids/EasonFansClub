@@ -99,10 +99,11 @@ export async function openShunExclusiveChallenge(tx: Tx, input: OpenChallenge, n
   }
   const day = shunDay(now)
   const { usedExtra, configVersion } = await admit(day)
+  const expiresAt = shunChallengeDeadline(now)
   const hold = challengeHold(kind)
   const row = await tx.shunExclusiveChallenge.create({ data: {
     actorId, targetId, kind, requestKey, day, initialChoice: choice, actorChoice: choice, usedExtra,
-    actorHold: hold.actor, targetHold: hold.target, expiresAt: shunChallengeDeadline(now), createdAt: now,
+    actorHold: hold.actor, targetHold: hold.target, expiresAt, retryAvailableAt: expiresAt, createdAt: now,
   } })
   const reserved = await postShunItemMovement(tx, {
     userId: actorId, code: kind, type: 'RESERVED', requestKey: 'challenge:' + row.id, day, configVersion,

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { listShunDefenseLetters } from '../lib/shun-defense-letters'
 import { adjustRegistrationFeeBalance, awardRegistrationFee, consumeRegistrationFee } from '../lib/registration-fee'
 import assert from 'node:assert/strict'
@@ -94,6 +95,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       actorId: userId, targetId: outsider, requestKey: randomUUID(), kind: 'TRUST', status: 'WAITING',
       day: '2026-12-10', initialChoice: 'SPLIT', actorChoice: 'SPLIT',
       actorHold: 7, targetHold: 7, expiresAt: new Date('2026-12-10T16:00:00.000Z'),
+      retryAvailableAt: new Date('2026-12-10T16:00:00.000Z'),
     } })
     try {
       await assert.rejects(prisma.user.delete({ where: { id: outsider } }), { code: 'P2003' })
@@ -254,6 +256,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.ok(audit?.defenses.some(row => row.delta === -1))
     assert.ok(!audit?.challenges.some(row => 'actorChoice' in row || 'targetChoice' in row))
     assert.deepEqual(await tx(db => clearSettledShunAccountData(db, challengeTarget)), { challenges: 2, defenses: 1 })
+    assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId } }), 4, 'account purge must not remove peer escrow audit evidence')
     assert.equal(await spendable(challenger), 0)
     // Two actual holds on one account, one simultaneous wallet spend (using
     // the ordinary wallet service) and independent zero-net settle/release.
@@ -298,6 +301,40 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       .sort((a, b) => Number(a[1]) - Number(b[1])), [['SETTLE', 77, 84, 11, 4, 0], ['RELEASE', 84, 88, 4, 0, 0]])
     assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId: { in: [trustHold.id, guessHold.id] } } }), 8)
     assert.equal((await prisma.shunItemInventory.findUniqueOrThrow({ where: { userId_code: { userId: multiActor, code: 'GUESS_AFFECTION' } } })).available, 1)
+    // A row with a missing reserve cannot be settled. It must be persisted
+    // on backoff rather than fail every tick or block healthy due challenges.
+    const badActor = await createUser(40)
+    const badTarget = await createUser(40)
+    const poisonAt = new Date('2026-12-15T16:00:00.000Z')
+    const poison = await prisma.shunExclusiveChallenge.create({ data: {
+      actorId: badActor, targetId: badTarget, requestKey: randomUUID(), kind: 'TRUST', status: 'WAITING',
+      day: '2026-12-15', initialChoice: 'SPLIT', actorChoice: 'SPLIT', actorHold: 7, targetHold: 7,
+      expiresAt: poisonAt, retryAvailableAt: poisonAt,
+    } })
+    const healthyActor = await createUser(40)
+    const healthyTarget = await createUser(40)
+    await prisma.shunItemInventory.create({ data: { userId: healthyActor, code: 'TRUST', available: 1 } })
+    const healthy = await tx(db => openShunExclusiveChallenge(db, {
+      actorId: healthyActor, targetId: healthyTarget, kind: 'TRUST', choice: 'SPLIT', requestKey: randomUUID(),
+    }, new Date(poisonAt.getTime() + 1), admission))
+    const checkAt = healthy.expiresAt
+    await Promise.all([runExclusiveDeadlineSweep(checkAt), runExclusiveDeadlineSweep(checkAt)])
+    const retry = await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: poison.id } })
+    assert.equal(retry.status, 'WAITING')
+    assert.equal(retry.retryAttempts, 1)
+    assert.equal(retry.retryAvailableAt.getTime(), checkAt.getTime() + 60_000)
+    assert.equal((await tx(db => getShunExclusiveChallenge(db, healthyActor, healthy.id))).status, 'TIMED_OUT')
+    assert.equal(await spendable(healthyActor), 47)
+    assert.equal(await spendable(healthyTarget), 33)
+    assert.equal(await spendable(badActor), 40)
+    assert.equal(await spendable(badTarget), 40)
+    await runExclusiveDeadlineSweep(new Date(retry.retryAvailableAt.getTime() - 1))
+    assert.equal((await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: poison.id } })).retryAttempts, 1)
+    execFileSync(process.execPath, ['--import', 'tsx', 'tests/fixtures/shun-deadline-sweep-child.ts', retry.retryAvailableAt.toISOString()], { timeout: 60_000, stdio: 'pipe' })
+    const retried = await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: poison.id } })
+    assert.equal(retried.retryAttempts, 2)
+    assert.equal(retried.retryAvailableAt.getTime(), retry.retryAvailableAt.getTime() + 120_000)
+    assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId: healthy.id } }), 4)
   } finally {
     if (users.length) {
       await prisma.shunEscrowMovement.deleteMany({ where: { userId: { in: users } } })

@@ -7749,6 +7749,8 @@ model ShunExclusiveChallenge {
   attemptRefunded Boolean                      @default(false)
   createdAt       DateTime                     @default(now())
   expiresAt       DateTime
+  retryAvailableAt DateTime
+  retryAttempts   Int                          @default(0)
   settledAt       DateTime?
   actor           User                         @relation("ShunExclusiveChallengeActor", fields: [actorId], references: [id], onDelete: Restrict)
   target          User                         @relation("ShunExclusiveChallengeTarget", fields: [targetId], references: [id], onDelete: Restrict)
@@ -7759,6 +7761,7 @@ model ShunExclusiveChallenge {
   @@index([actorId, createdAt, id])
   @@index([targetId, createdAt, id])
   @@index([status, expiresAt, id])
+  @@index([status, retryAvailableAt, id])
   @@index([actorId, status])
   @@index([targetId, status])
 }

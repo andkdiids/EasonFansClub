@@ -1,3 +1,4 @@
+import { SHUN_DEADLINE_BATCH, shunChallengeRetryAt } from './shun-challenge-retry'
 import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
 import { prisma } from '@/lib/prisma'
 import { runShunItemRewardSweep } from './shun-item-rewards'
@@ -102,14 +103,24 @@ export async function runExclusiveDeadlineSweep(now = new Date()) {
   exclusiveSweepInFlight = true
   try {
     const due = await prisma.shunExclusiveChallenge.findMany({
-      where: { status: 'WAITING', expiresAt: { lte: now } }, select: { id: true },
-      orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }], take: SWEEP_BATCH,
+      where: { status: 'WAITING', retryAvailableAt: { lte: now }, expiresAt: { lte: now } },
+      select: { id: true, retryAttempts: true, retryAvailableAt: true },
+      orderBy: [{ retryAvailableAt: 'asc' }, { id: 'asc' }], take: SHUN_DEADLINE_BATCH,
     })
-    for (const { id } of due) {
+    for (const { id, retryAttempts, retryAvailableAt } of due) {
       try {
+        // Claim with a persisted lease before settling. A competing worker or
+        // a restarted process cannot retry it immediately, and poison rows
+        // leave the head of the bounded queue without losing the game state.
+        const claimed = await prisma.shunExclusiveChallenge.updateMany({
+          where: { id, status: 'WAITING', retryAttempts, retryAvailableAt, expiresAt: { lte: now } },
+          data: { retryAttempts: Math.min(retryAttempts + 1, 1_000_000), retryAvailableAt: shunChallengeRetryAt(now, retryAttempts) },
+        })
+        if (claimed.count === 0) continue
         await shunAdvanceExclusive(id, null, () => now)
       } catch (error) {
-        console.error('[shun-challenge.worker.settlement-failed]', { id, errorName: error instanceof Error ? error.name : 'UNKNOWN' })
+        console.error('[shun-challenge.worker.settlement-failed]', { id, attempt: retryAttempts + 1,
+          errorName: error instanceof Error ? error.name : 'UNKNOWN' })
       }
     }
   } finally {
