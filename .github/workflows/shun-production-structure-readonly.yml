@@ -89,7 +89,7 @@ jobs:
             exit "$status"
           fi
           if [[ "$SHUN_EVIDENCE_MODE" == legacy-diff ]]; then
-            grep -Ex '^SHUN_LEGACY_DIFF_(SHA256=[0-9a-f]{64}|COUNT=[0-9]+|OBJECT=[A-Za-z0-9_:]+)$' "$output"
+            grep -Ex '^SHUN_LEGACY_DIFF_(SHA256=[0-9a-f]{64}|COUNT=[0-9]+|OBJECT=[A-Za-z0-9_:]+|COLUMN=(user|checkin|notification):(ADD|DROP|MODIFY|ALTER|UNKNOWN):[A-Za-z0-9_]+)$' "$output"
           else
             grep -Fx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED' "$output"
           fi
