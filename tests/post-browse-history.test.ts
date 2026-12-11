@@ -25,3 +25,24 @@ test('transient history write failures do not leak or prevent retries', async ()
   await record(db, 'a', 'post', 'hash-a', 1_800_000_000_000)
   assert.equal(calls, 2)
 })
+
+
+test('post detail permits cannot be moved between accounts/posts, forged, or replayed after expiry', async () => {
+  const { createPostBrowsePermit, verifyPostBrowsePermit } = await import('../lib/post-browse-permit')
+  const oldSecret = process.env.AUTH_SECRET
+  process.env.AUTH_SECRET = 'isolated-secret-test'
+  try {
+    const time = 1_800_000_000_000
+    const permit = createPostBrowsePermit('alice', 'first', time)
+    assert.ok(permit)
+    assert.ok(verifyPostBrowsePermit(permit, 'alice', 'first', time))
+    assert.equal(verifyPostBrowsePermit(permit, 'bob', 'first', time), false)
+    assert.equal(verifyPostBrowsePermit(permit, 'alice', 'other', time), false)
+    assert.equal(verifyPostBrowsePermit(permit, 'alice', 'first', time - 1), false)
+    assert.equal(verifyPostBrowsePermit(permit, 'alice', 'first', time + 30 * 60_000), false)
+    assert.equal(verifyPostBrowsePermit(permit.slice(0, -1), 'alice', 'first', time), false)
+  } finally {
+    if (oldSecret === undefined) delete process.env.AUTH_SECRET
+    else process.env.AUTH_SECRET = oldSecret
+  }
+})

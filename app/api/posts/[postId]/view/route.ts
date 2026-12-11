@@ -14,6 +14,7 @@ import {
 } from '@/lib/post-views'
 import { prisma } from '@/lib/prisma'
 import { recordAccountPostBrowse } from '@/lib/post-browse-history'
+import { verifyPostBrowsePermit } from '@/lib/post-browse-permit'
 import { buildPublicPostWhere as publicPostWhere } from '@/lib/post-moderation'
 import { rejectInvalidRequestOrigin } from '@/lib/security'
 
@@ -59,7 +60,9 @@ export async function POST(request: Request, context: { params: Promise<{ postId
     return NextResponse.json({ message: '帖子不存在或不可用' }, { status: 404 })
   }
 
-  if (user) await recordAccountPostBrowse(prisma, user.id, postId, key, now)
+  if (user && verifyPostBrowsePermit(request.headers.get('x-ecfc-browse-permit'), user.id, postId, now)) {
+    await recordAccountPostBrowse(prisma, user.id, postId, key, now)
+  }
 
   const response = NextResponse.json({ viewCount: post.viewCount, counted: shouldIncrement }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
   response.cookies.set(POST_VIEW_HISTORY_COOKIE, serializePostViewHistory(recordPostView(history, key, now)), {
