@@ -223,7 +223,10 @@ jobs:
             exit 1
           }
           pinned_head || { printf 'PHASE_A_REDACTED_DIAGNOSTIC_FAILED=PROTECTED_SHA_CHANGED\n'; exit 1; }
-          [[ "$report" == PHASE_A_REDACTED_DIAGNOSTIC=* && "$report" != *
+          [[ "$report" == PHASE_A_REDACTED_DIAGNOSTIC=* && "${#report}" -le 50000 ]] || exit 1
+          [[ "$(printf '%s' "$report" | wc -l)" == 0 ]] || exit 1
+          [[ "$(printf '%s' "$report" | tr -d '\r')" == "$report" ]] || exit 1
+          printf '%s\n' "$report"
           REMOTE
 
       - name: Remove confined temporary production directory
@@ -271,6 +274,3 @@ jobs:
           [[ -z "$ARCHIVE" ]] || rm -f -- "$ARCHIVE"
           [[ -z "$KEY_FILE" ]] || rm -f -- "$KEY_FILE"
           [[ -z "$HOSTS_FILE" ]] || rm -f -- "$HOSTS_FILE"
-\n'* ]] || exit 1
-          printf '%s\n' "$report"
-          REMOTE

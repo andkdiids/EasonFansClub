@@ -96,3 +96,50 @@ test('dispatch has only bounded fixed redacted reader behind shared lock and exa
   assert.match(yml, /flock -s -n 9[\s\S]+ls-remote --exit-code origin refs\/heads\/main[\s\S]+timeout --kill-after=3s 45s node .* collect/)
   assert.doesNotMatch(yml, /LEDGER_CHECKSUMS|migrate deploy|^  push:/m)
 })
+
+test('actual workflow blocks and remote Bash heredocs parse; output only controlled envelopes', () => {
+  const yml = readFileSync(new URL('../workflows/production-shun-phase-a-redacted-diagnostic.yml', import.meta.url), 'utf8')
+  const bash = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash'
+  const lines = yml.split(/\r?\n/)
+  assert.ok(lines.every(line => !line || !line.trim() || /^\s|^[A-Za-z]+:/.test(line)), 'stray YAML top-level line')
+  const scripts = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)run: \|$/.exec(lines[i])
+    if (!m) continue
+    const block = []
+    const indent = m[1].length + 2
+    for (++i; i < lines.length && (!lines[i].trim() || lines[i].startsWith(' '.repeat(indent))); i++) {
+      block.push(lines[i].slice(indent))
+    }
+    i--
+    scripts.push(block.join('\n'))
+  }
+  assert.equal(scripts.length, 9)
+  let remoteBlock
+  let checkedHeredocs = 0
+  function parses(script) {
+    execFileSync(bash, ['-n'], { input: script + '\n', stdio: ['pipe', 'pipe', 'pipe'] })
+  }
+  for (const script of scripts) {
+    parses(script)
+    const innerLines = script.split('\n')
+    for (let i = 0; i < innerLines.length; i++) {
+      const declaration = /<<'(REMOTE|REMOTE_CLEANUP)'\s*$/.exec(innerLines[i])
+      if (!declaration) continue
+      const end = innerLines.indexOf(declaration[1], i + 1)
+      assert.ok(end > i, 'missing remote heredoc terminator')
+      const remote = innerLines.slice(i + 1, end).join('\n')
+      parses(remote)
+      if (declaration[1] === 'REMOTE') remoteBlock = remote
+      checkedHeredocs++
+    }
+  }
+  assert.equal(checkedHeredocs, 2)
+  assert.ok(remoteBlock)
+  const envelope = remoteBlock.slice(remoteBlock.indexOf('report="$('))
+  assert.match(envelope, /PHASE_A_REDACTED_DIAGNOSTIC_FAILED=\[A-Z_\]\+/)
+  assert.match(envelope, /"\$\{#report\}" -le 50000/)
+  assert.match(envelope, /\|\s*wc -l/)
+  assert.match(envelope, /\|\s*tr -d '\\r'/)
+  assert.equal(envelope.split('\n').at(-1), 'printf \'%s\\n\' "$report"')
+})
