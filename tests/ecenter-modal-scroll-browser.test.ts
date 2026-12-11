@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { chromium, webkit, type Page, type Video } from 'playwright'
@@ -229,7 +229,7 @@ const growthFixture = {
   newLife: { total: 0, completedCount: 0, items: [] }, rewardRules: [],
 }
 const panel = '.friend-dock-panel'
-const content = panel + ' .growth-panel'
+const content = panel + ' .growth-panel:not([inert] .growth-panel)'
 const feed = '#forum-feed'
 const rootLock = 'data-app-scroll-lock'
 
@@ -267,7 +267,7 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
     const file = 'components/FriendDock.tsx'
     overrides.set(resolve(file),execFileSync('git',['show',dockBaseline+':'+file],{encoding:'utf8'}))
   }
-  const [css,bundle] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides)])
+  const [baseCss,bundle,pagerCss] = await Promise.all([productionCss(),buildFixtureBundle(dockSource,overrides),readFile(resolve('app/friend-swipe-pager.css'),'utf8')]); const css = baseCss + pagerCss
   if (dockEvidence) await mkdir(dockEvidence,{recursive:true})
   for (const [engine, width, touchscreen] of [[chromium,390,true],[webkit,390,true],[chromium,1024,true],[chromium,1280,false]] as const) {
     const mobile = width < 768 || touchscreen
@@ -337,6 +337,66 @@ test('real FriendDock on a scrolling forum shell: growth gestures, viewport and 
         if (dockEvidence && video) await video.saveAs(resolve(dockEvidence,
           `${dockBaseline?'before':'after'}-${engine.name()}-${width}-${independent?'inner':'document'}.webm`))
       }
+      await context.close()
+    } finally { await browser.close() }
+  }
+})
+
+test('FriendDock renders live adjacent pages during drag and leaves header fixed', {
+  skip: !enabled, timeout: 75_000,
+}, async () => {
+  const [baseCss, bundle, swipeCss] = await Promise.all([productionCss(),buildFixtureBundle(dockSource),readFile(resolve('app/friend-swipe-pager.css'),'utf8')])
+  const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+baseCss+swipeCss+'</style><div id="root"></div>'
+  for (const engine of [chromium,webkit]) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({viewport:{width:390,height:820},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
+      let growthRequests = 0
+      await context.route('http://post-qa.test/forum',route=>route.fulfill({contentType:'text/html',body:html}))
+      await context.route(/http:\/\/post-qa\.test\/api\//,route=>{
+        if(new URL(route.request().url()).pathname==='/api/growth'){
+          growthRequests++
+          return route.fulfill({json:growthFixture})
+        }
+        return route.fulfill({json:{friendTotal:0,total:0,groups:[],friends:[],conversations:[]}})
+      })
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/forum')
+      await page.addScriptTag({content:bundle.js})
+      await page.locator('.friend-dock-toggle[aria-expanded="false"]').click()
+      await page.getByRole('tab',{name:'今天只做一件事',selected:true}).waitFor()
+      const viewport=page.getByTestId('friend-swipe-viewport')
+      await page.waitForFunction(()=>document.querySelectorAll('[data-swipe-scroll].growth-panel').length===2)
+      const box=await viewport.boundingBox()
+      assert.ok(box)
+      const header=await page.locator('.friend-dock-header').boundingBox()
+      const x=Math.round(box.x+box.width*.91), y=Math.round(box.y+box.height*.80)
+      const cdp=engine===chromium?await context.newCDPSession(page):null
+      if(!cdp) await viewport.evaluate(node=>{
+        node.setPointerCapture=()=>{}
+        node.releasePointerCapture=()=>{}
+        node.hasPointerCapture=()=>false
+      })
+      let lastX=x
+      async function move(action:'down'|'move'|'up', to=action==='up'?lastX:x) {
+        lastX=to
+        if(cdp) {
+          const type=action==='down'?'touchStart':action==='move'?'touchMove':'touchEnd'
+          await cdp.send('Input.dispatchTouchEvent',{type,touchPoints:action==='up'?[]:[{x:Math.round(to),y,id:1}]})
+        } else {
+          await viewport.dispatchEvent('pointer'+action,{pointerId:1,pointerType:'touch',isPrimary:true,clientX:to,clientY:y,bubbles:true})
+        }
+      }
+      await move('down')
+      for(const fraction of [.25,.5,.75,.50]){
+        await move('move',x-box.width*fraction)
+        await page.waitForFunction(f=>Math.abs(Number(document.querySelector('[data-testid="friend-swipe-viewport"]')?.getAttribute('data-position'))-2-f)<.06, fraction, {timeout:1500})
+        assert.deepEqual(await page.locator('.friend-dock-header').boundingBox(),header)
+      }
+      await move('move',x-box.width*.80)
+      await move('up')
+      await page.getByRole('tab',{name:'新生活',selected:true}).waitFor()
+      assert.equal(growthRequests,1,'the already rendered pane needs no second request')
       await context.close()
     } finally { await browser.close() }
   }

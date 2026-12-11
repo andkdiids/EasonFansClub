@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ACTIVITY_DOCK_WARM_TTL, type GrowthDockCache } from '@/lib/activity-dock-warm'
 import { formatListenDuelProgress } from '@/lib/growth-tasks/presentation'
 import { RegistrationFeeHistoryDialog } from '@/components/RegistrationFeeHistoryDialog'
@@ -172,12 +172,14 @@ function GrowthNewLifeRow({
   )
 }
 
-export function GrowthPanel({
-  view,
+export function useGrowthDockController({
+  enabled,
+  prewarm = false,
   onOverviewChange,
   cache,
 }: {
-  view: GrowthView
+  enabled: boolean
+  prewarm?: boolean
   cache: GrowthDockCache<GrowthOverview>
   onOverviewChange?: (overview: GrowthOverview) => void
 }) {
@@ -186,7 +188,6 @@ export function GrowthPanel({
   const [busyKey, setBusyKey] = useState('')
   const [error, setError] = useState('')
   const [rewardNotice, setRewardNotice] = useState('')
-  const [feeHistoryOpen, setFeeHistoryOpen] = useState(false)
 
   const applyOverview = useCallback((next: GrowthOverview) => {
     setOverview(next)
@@ -201,7 +202,6 @@ export function GrowthPanel({
     }
   }, [onOverviewChange])
 
-  const viewportRef = useRef<HTMLDivElement>(null)
   const mountedRef = useRef(false)
   useEffect(() => {
     mountedRef.current = true
@@ -263,18 +263,40 @@ export function GrowthPanel({
   // Both Growth tabs use the same account overview; changing the presentation
   // never invokes the POST reconciliation route.
   useEffect(() => {
+    if (enabled || !prewarm || cache.overview || cache.pending) return
+    const abort = new AbortController()
+    const revision = cache.revision
+    void (async () => {
+      try {
+        const response = await fetch('/api/growth?mode=preview', {
+          credentials: 'same-origin', cache: 'no-store', signal: abort.signal,
+        })
+        if (abort.signal.aborted || !mountedRef.current || revision !== cache.revision) return
+        if (response.status === 401) window.dispatchEvent(new Event('activity-dock:auth-expired'))
+        if (!response.ok) return
+        const overview = await response.json() as GrowthOverview
+        if (abort.signal.aborted || !mountedRef.current || revision !== cache.revision) return
+        const snapshot = { ...overview, weeklyMilestoneRewards: [] }
+        cache.overview = snapshot
+        // No freshUntil update: first committed Growth must still reconcile.
+        setOverview(snapshot)
+        setLoading(false)
+      } catch {
+        // Speculative failure must not alter the visible pane or cause a mutation.
+      }
+    })()
+    return () => abort.abort()
+  }, [cache, enabled, prewarm])
+
+  useEffect(() => {
+    if (!enabled) return
     const reconcile = cache.needsReconcile
     cache.needsReconcile=false
     void requestOverview(reconcile, Boolean(cache.overview))
-  }, [cache, requestOverview, view])
-
-  const hasOverview = Boolean(overview)
-  useLayoutEffect(() => {
-    const viewport = viewportRef.current
-    if (viewport) viewport.scrollTop = cache.scroll[view]
-  }, [cache, hasOverview, view])
+  }, [cache, enabled, requestOverview])
 
   useEffect(() => {
+    if (!enabled) return
     const refreshAfterProfileUpdate = () => {
       void requestOverview(true, Boolean(cache.overview), true)
     }
@@ -314,7 +336,7 @@ export function GrowthPanel({
       window.removeEventListener('pageshow', refreshWhenVisible)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
     }
-  }, [cache, requestOverview])
+  }, [cache, enabled, requestOverview])
 
   const claim = useCallback(async (payload: { taskCode?: string; milestone?: number }, key: string) => {
     setBusyKey(key)
@@ -338,6 +360,29 @@ export function GrowthPanel({
     }
   }, [cache, commitOverview])
 
+  return useMemo(() => ({ overview, loading, error, rewardNotice, busyKey, claim, requestOverview }), [overview, loading, error, rewardNotice, busyKey, claim, requestOverview])
+}
+
+type GrowthPanelProps = { view: GrowthView; cache: GrowthDockCache<GrowthOverview>; onOverviewChange?: (overview: GrowthOverview) => void }
+export function GrowthPanel(props: GrowthPanelProps) {
+  const controller = useGrowthDockController({ ...props, enabled: true })
+  return <GrowthDockPane view={props.view} cache={props.cache} controller={controller} />
+}
+
+// The two Growth views receive one reactive controller, but retain independently scoped scroll and controls.
+export const GrowthDockPane = memo(function GrowthDockPane({ view, cache, controller }: {
+  view: GrowthView
+  cache: GrowthDockCache<GrowthOverview>
+  controller: ReturnType<typeof useGrowthDockController>
+}) {
+  const { overview, loading, error, rewardNotice, busyKey, claim, requestOverview } = controller
+  const [feeHistoryOpen, setFeeHistoryOpen] = useState(false)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const hasOverview = Boolean(overview)
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (viewport) viewport.scrollTop = cache.scroll[view]
+  }, [cache, hasOverview, view])
   if (loading && !overview) return <div className="growth-panel-state">加载中…</div>
 
   if (!overview) {
@@ -355,7 +400,7 @@ export function GrowthPanel({
 
   return (
     <>
-      <div ref={viewportRef} role="region" aria-label={view === 'today' ? '今天只做一件事' : '新生活'} tabIndex={0} onScroll={(event) => { cache.scroll[view] = event.currentTarget.scrollTop }} className={`growth-panel ${view === 'today' ? 'growth-today-panel' : 'growth-new-life-panel'}`}>
+      <div ref={viewportRef} data-swipe-scroll role="region" aria-label={view === 'today' ? '今天只做一件事' : '新生活'} tabIndex={0} onScroll={(event) => { cache.scroll[view] = event.currentTarget.scrollTop }} className={`growth-panel ${view === 'today' ? 'growth-today-panel' : 'growth-new-life-panel'}`}>
         {view === 'today' ? (
           <>
             <section className="growth-today-summary" aria-label="医保余额与本周进度">
@@ -448,4 +493,4 @@ export function GrowthPanel({
       <RegistrationFeeHistoryDialog open={feeHistoryOpen} onClose={() => setFeeHistoryOpen(false)} />
     </>
   )
-}
+})
