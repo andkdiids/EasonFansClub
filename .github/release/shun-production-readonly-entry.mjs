@@ -2,6 +2,56 @@
 // and the already tested schema inspector. No release or data changes.
 import { spawnSync as shunSpawnSync } from 'node:child_process'
 
+
+const shunLegacyColumnScopes = new Set(['user', 'checkin', 'notification'])
+
+function shunKnownColumnLabels(schemaText) {
+  const labels = new Map()
+  for (const model of schemaText.matchAll(/^model (User|CheckIn|Notification) \{([\s\S]*?)^\}/gm)) {
+    const fields = new Map()
+    for (const line of model[2].split('\n')) {
+      const f = /^\s*(\w+)\s+(?:String|Boolean|Int|BigInt|Float|Decimal|DateTime|Json|Bytes|[A-Z]\w+)(?:[?\s]|$)/.exec(line)
+      if (!f || !/^[A-Za-z_]\w{0,63}$/.test(f[1])) continue
+      const name = /@map\("([A-Za-z_]\w{0,63})"\)/.exec(line)?.[1] ?? f[1]
+      fields.set(name.toLowerCase(), name)
+    }
+    labels.set(model[1].toLowerCase(), fields)
+  }
+  return labels
+}
+
+function shunSummarizeColumnActions(table, change, labels) {
+  const key = table.toLowerCase()
+  if (!shunLegacyColumnScopes.has(key)) return []
+  const fields = labels.get(key)
+  // Tokenize quotes and punctuation first; commas in SQL defaults or types are not clause boundaries.
+  const clauses = []
+  let offset = 0, depth = 0, quote = ''
+  const backtick = String.fromCharCode(96)
+  for (let i = 0; i < change.length; i++) {
+    const c = change[i]
+    if (quote) {
+      if (c === '\\' && quote !== backtick) i++
+      else if (c === quote && change[i + 1] === quote) i++
+      else if (c === quote) quote = ''
+    } else if (c === "'" || c === '"' || c === backtick) quote = c
+    else if (c === '(') depth++
+    else if (c === ')') { if (--depth < 0) return [[key, 'UNKNOWN', 'na']] }
+    else if (c === ',' && depth === 0) { clauses.push(change.slice(offset, i)); offset = i + 1 }
+  }
+  if (quote || depth !== 0 || clauses.length > 24) return [[key, 'UNKNOWN', 'na']]
+  clauses.push(change.slice(offset))
+  const action = new RegExp('^(ADD|DROP|MODIFY|ALTER|RENAME|CHANGE) COLUMN\\s+' + backtick + '([A-Za-z_]\\w{0,63})' + backtick, 'i')
+  return clauses.map(part => {
+    const source = part.trim()
+    const m = action.exec(source)
+    if (!m) return [key, 'UNKNOWN', 'na']
+    const op = m[1].toUpperCase()
+    if (op === 'RENAME' || op === 'CHANGE') return [key, 'UNKNOWN', 'na']
+    return [key, op, fields?.get(m[2].toLowerCase()) ?? 'unrecognized']
+  })
+}
+
 function emitShunLegacyDiff(release, env) {
   const pkg = createRequire(path.join(release, 'package.json'))
   const prismaCli = pkg.resolve('prisma/build/index.js')
@@ -24,6 +74,8 @@ function emitShunLegacyDiff(release, env) {
   const index = new RegExp('^(CREATE (?:UNIQUE )?|DROP )INDEX ' + identifier + ' ON ' + identifier, 'i')
   const foreign = new RegExp('^(?:DROP FOREIGN KEY|ADD CONSTRAINT) ' + identifier + '(?: FOREIGN KEY.*)?$', 'i')
   const rows = []
+  const columns = []
+  const columnLabels = shunKnownColumnLabels(fs.readFileSync(schema, 'utf8'))
   for (const statement of ops) {
     const t = table.exec(statement.trim())
     const k = index.exec(statement.trim())
@@ -31,6 +83,7 @@ function emitShunLegacyDiff(release, env) {
       const change = t[3].trim()
       const fk = foreign.exec(change)
       rows.push([t[1].toUpperCase(), t[2], fk ? fk[1] : 'na'])
+      if (t[1].toUpperCase() === 'ALTER' && !fk) columns.push(...shunSummarizeColumnActions(t[2], change, columnLabels))
     } else if (k) {
       rows.push([k[1].trim().replace(/ /g, '_').toUpperCase(), k[3], k[2]])
     } else {
@@ -40,6 +93,7 @@ function emitShunLegacyDiff(release, env) {
   console.log('SHUN_LEGACY_DIFF_SHA256=' + createHash('sha256').update(clean).digest('hex'))
   console.log('SHUN_LEGACY_DIFF_COUNT=' + rows.length)
   for (const row of rows) console.log('SHUN_LEGACY_DIFF_OBJECT=' + row.join(':'))
+  for (const row of columns) console.log('SHUN_LEGACY_DIFF_COLUMN=' + row.join(':'))
 }
 
 async function runShunProductionReadonly() {
