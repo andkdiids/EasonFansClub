@@ -357,3 +357,44 @@ deploy_rollback_if_owned() {
   deploy_atomic_switch "$rollback_target" "$current_link" "$releases_dir" || return 1
   "$verifier" "$rollback_target" "$rollback_sha"
 }
+
+# BEGIN SHUN RELEASE FLOOR POLICY
+# This file is a shared compatibility record, not a switch for enabling sales.
+# Its installation/update must use the same exclusive .deploy.lock as every
+# caller below; never remove it while the database can contain post-floor state.
+deploy_shun_release_floor_allows() {
+  local app_dir="$1" mode="$2" sha="${3:-}" root floor size entry
+  local -a rows=() seen=()
+  root="$app_dir/shared"
+  floor="$root/.shun-rollback-floor-v1"
+  [[ "$mode" == legacy || "$mode" == compatible ]] || return 1
+  [[ -d "$root" && ! -L "$root" && -r "$root" && -x "$root" ]] || return 1
+  if [[ ! -e "$floor" && ! -L "$floor" ]]; then return 0; fi
+  # Alternate candidate overrides are never compatible recovery lanes.
+  [[ "$mode" == compatible && "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ -f "$floor" && ! -L "$floor" && -r "$floor" ]] || return 1
+  size="$(wc -c < "$floor")" || return 1
+  [[ "$size" =~ ^[0-9]+$ && "$size" -le 4096 ]] || return 1
+  mapfile -t rows < "$floor" || return 1
+  [[ "${#rows[@]}" -ge 2 && "${#rows[@]}" -le 65 && "${rows[0]}" == ECFC_SHUN_ESCROW_FLOOR_V1 ]] || return 1
+  [[ "$size" -eq $(( ${#rows[0]} + 1 + 41 * (${#rows[@]} - 1) )) ]] || return 1
+  for entry in "${rows[@]:1}"; do
+    [[ "$entry" =~ ^[0-9a-f]{40}$ ]] || return 1
+    if [[ "${#seen[@]}" -gt 0 ]]; then
+      local earlier
+      for earlier in "${seen[@]}"; do [[ "$earlier" != "$entry" ]] || return 1; done
+    fi
+    seen+=("$entry")
+  done
+  for entry in "${seen[@]}"; do [[ "$entry" != "$sha" ]] || return 0; done
+  return 1
+}
+
+deploy_shun_legacy_gate_locked() {
+  local app_dir="$1" protected="$2" observed
+  [[ "$protected" =~ ^[0-9a-f]{40}$ ]] || return 1
+  observed="$(timeout --kill-after=2s 25s git -C "$app_dir/repo" ls-remote --exit-code origin refs/heads/main 2>/dev/null)" || return 1
+  [[ "$observed" == "$(printf '%s\trefs/heads/main' "$protected")" ]] || return 1
+  deploy_shun_release_floor_allows "$app_dir" legacy
+}
+# END SHUN RELEASE FLOOR POLICY

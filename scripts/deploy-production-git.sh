@@ -643,13 +643,16 @@ test -w "${APP_DIR}" || die "Application directory is not writable: ${APP_DIR}"
 test -f "${APP_DIR}/.deploy.lock" || die "Deployment lock file is missing; refusing to create production state implicitly."
 exec 9<>"${APP_DIR}/.deploy.lock"
 flock -n 9 || die "Another production deployment is already in progress."
-deploy_lock_acquired=true
 
 # The read and every later mutation share descriptor 9's exclusive flock.
 # Do not fetch, prune, create a release, migrate, or reload before this gate.
 test -L "${current_link}" || die "Production current must be a symlink into releases/."
 previous_target="$(deploy_require_expected_production_sha "${current_link}" "${releases_dir}" "${EXPECTED_PRODUCTION_SHA}")" \
   || die "Locked production SHA guard rejected this deployment."
+deploy_shun_release_floor_allows "${APP_DIR}" compatible "${EXPECTED_PRODUCTION_SHA}" &&
+  deploy_shun_release_floor_allows "${APP_DIR}" compatible "${DEPLOY_SHA}" \
+  || die "Production deployment refused by the Shun rollback floor."
+deploy_lock_acquired=true
 echo "LOCKED_PRODUCTION_SHA=${EXPECTED_PRODUCTION_SHA}"
 
 test -d "${releases_dir}" || die "Release directory does not exist: ${releases_dir}"

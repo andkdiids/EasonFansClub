@@ -105,6 +105,9 @@ if [ -n "$EXPECTED_ROLLBACK_SHA" ] && [ "$rollback_sha" != "$EXPECTED_ROLLBACK_S
   die "Recorded rollback target does not match the requested rollback SHA."
 fi
 
+deploy_shun_release_floor_allows "${APP_DIR}" compatible "$rollback_sha" \
+  || die "Rollback target refused by the Shun rollback floor."
+
 pm2_app_snapshot() {
   local app_name="$1" raw
   raw="$(pm2 jlist)" || return 1
