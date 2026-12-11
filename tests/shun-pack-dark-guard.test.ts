@@ -28,6 +28,7 @@ test('app remained hard off and the explicit guard precedes process stops and DD
   assert.match(runtime, /process.env.NODE_ENV !== 'production' && process.env.SHUN_ITEM_PACK_ENABLED === 'true'/)
   const deployment = readFileSync('scripts/deploy-production-git.sh', 'utf8')
   const preflight = 'deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect'
+  assert.match(deployment, /if \[ "\$\{shun_pack_dark\}" = true \]; then\s+node scripts\/run-shun-column-prisma-group\.mjs 60000/)
   const stop = deployment.indexOf('  stop_legacy_web_app\n  stop_legacy_instagram_worker')
   const verify = deployment.indexOf(preflight)
   const reverify = deployment.indexOf(preflight, verify + 1)

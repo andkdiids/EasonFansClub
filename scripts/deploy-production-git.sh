@@ -899,7 +899,7 @@ else
   fi
   database_migration_started=true
   if [ "${shun_pack_dark}" = true ]; then
-    node scripts/run-shun-column-prisma-group.mjs 120000 "${PNPM_CMD[@]}" \
+    node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
       "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
   else
     pnpm_run prisma migrate deploy
