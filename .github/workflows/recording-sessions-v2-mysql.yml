@@ -38,6 +38,7 @@ on:
       - 'tests/shun-master-http.integration.ts'
       - 'tests/shun-master-mysql.test.ts'
       - 'tests/shun-master-match-mysql.test.ts'
+      - 'tests/shun-master-v5-mysql.test.ts'
       - 'tests/shun-items-mysql.test.ts'
       - 'lib/shun-master.ts'
       - 'lib/shun-master-rules.ts'
@@ -344,6 +345,19 @@ jobs:
           trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS ecfc_shun_match_qa"' EXIT
           pnpm exec prisma db push --skip-generate
           pnpm exec tsx --test tests/shun-master-match-mysql.test.ts
+
+      - name: Verify capturer result and caught-player delivery on isolated MySQL 8
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_shun_match_qa?connection_limit=8
+          SHUN_V5_MYSQL_QA: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_shun_match_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS ecfc_shun_match_qa"' EXIT
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test --test-name-pattern='V5 MySQL fixture|bonus|arrest notice|counter note|failed capture|120-second sweep' tests/shun-master-v5-mysql.test.ts
 
       - name: Verify isolated Shun item inventory, quota and settlement
         env:
