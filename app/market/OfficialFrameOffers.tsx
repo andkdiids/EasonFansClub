@@ -1,12 +1,11 @@
+import gridStyles from './MarketProductGrid.module.css'
 import { Prisma } from '@prisma/client'
-import { SafeAvatar } from '@/components/SafeAvatar'
+import { FRAME_MARKET_CARD, FRAME_MARKET_PREVIEW, FrameMarketPreview } from '@/components/market/FrameMarketPreview'
 import { prisma } from '@/lib/prisma'
 import { toPublicInfo } from '@/lib/avatar-frame-service'
 import { readOfficialFrameProgress } from '@/lib/official-frame-evidence'
 import { frameOfferIsClaimable, officialFrameOfferSchema, type OfficialFrameCondition } from '@/lib/official-frame-offer'
 import { ClaimOfficialFrameButton } from './ClaimOfficialFrameButton'
-
-import gridStyles from './MarketProductGrid.module.css'
 
 const descriptions: Record<OfficialFrameCondition['kind'], string> = {
   CHECKIN_DATE: '指定日正式挂号', CHECKIN_TOTAL: '累计挂号', CHECKIN_STREAK: '连续挂号',
@@ -46,9 +45,9 @@ export async function OfficialFrameOffers({ userId, avatar, nickname, search }: 
   return <section className="space-y-2" aria-label="官方头像框">
     <h2 className="font-bold">官方头像框</h2>
     <div className={`${gridStyles.catalogGrid} grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5`}>
-      {offers.map(({ frame, offer, current, progress, valid }) => <article key={frame.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-current/15 p-2">
-        <div className="grid min-h-28 place-items-center rounded-lg bg-[var(--surface-subtle)]">
-          <SafeAvatar src={avatar} name={nickname} frame={toPublicInfo(frame)} className="size-12 rounded-full" />
+      {offers.map(({ frame, offer, current, progress, valid }) => <article key={frame.id} className={FRAME_MARKET_CARD}>
+        <div className={FRAME_MARKET_PREVIEW}>
+          <FrameMarketPreview avatar={avatar} nickname={nickname} frame={toPublicInfo(frame)} />
         </div>
         <h3 className="break-words text-sm font-bold">{frame.name}</h3>
         {frame.description ? <p className="break-words text-xs">{frame.description}</p> : null}

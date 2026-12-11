@@ -55,6 +55,7 @@ export function productionCss(): Promise<string> {
         'components/FriendFollowButton.tsx',
         'components/ConfirmDialog.tsx',
         'components/SafeAvatar.tsx',
+        'components/market/*.tsx',
         'components/PostRepliesSection.tsx',
         'components/PostCreateForm.tsx',
         'components/posts/PostComposerPreview.tsx',
