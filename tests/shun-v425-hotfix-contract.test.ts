@@ -45,7 +45,7 @@ test('百宝箱好友选择器是同 dialog 内的独立子页，搜索走服务
   assert.match(source, /aria-label="清空搜索"/)
   assert.match(source, /没有找到符合条件的好友/)
   assert.match(source, /暂无可顺取的好友/)
-  assert.match(source, /else \{\s*leaveFriendSelector\(false\)\s*onTarget\(selectedFriend\.id\)/, '确认后才进入既有道具组合与权限流程')
+  assert.match(source, /if \(!selectedFriend\) return\s*leaveFriendSelector\(false\)\s*onTarget\(selectedFriend\.id\)/, '确认后才进入既有道具组合与权限流程')
   assert.match(source, /savedBodyScroll\.current = bodyRef\.current\?\.scrollTop \?\? 0/, '返回时恢复百宝箱滚动位置')
   assert.doesNotMatch(source, /' · 暂不可顺取'/, '不合格好友不得作为标签填充列表')
 })

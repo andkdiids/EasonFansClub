@@ -105,7 +105,7 @@ test('the friend pool is a subset of the already eligible targets, never a bypas
   assert.doesNotMatch(friendBlock, /candidateFilter|hasSpendableBalance/, '资格过滤必须只有一处定义')
 })
 
-test('a friendship is the undirected Friendship row and nothing weaker', () => {
+test('a friendship requires both follows, the shared candidate rule, and no block', () => {
   // FRIEND_RELATION_V3: the shun friend pool no longer runs its own inline
   // Friendship query. It resolves friends through the canonical relation
   // layer, which must still mean "undirected mutual relation", never a
@@ -114,8 +114,8 @@ test('a friendship is the undirected Friendship row and nothing weaker', () => {
   assert.doesNotMatch(service, /friendRequest|follow\.findMany/, '仅关注或待处理申请不得算作好友')
 
   const relation = read('lib/relation.ts')
-  assert.match(relation, /getFollowingIds\(userId\)/, '好友判定必须读取关注方向')
-  assert.match(relation, /getFollowerIds\(userId\)/, '好友判定必须读取粉丝方向')
+  assert.match(relation, /getFollowingIds\(userId, db\)/, '好友判定必须读取关注方向')
+  assert.match(relation, /getFollowerIds\(userId, db\)/, '好友判定必须读取粉丝方向')
   assert.match(
     relation,
     /following\.filter\(\(id\) => followerSet\.has\(id\) && !blockedSet\.has\(id\)\)/,
