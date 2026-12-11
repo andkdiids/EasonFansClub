@@ -1291,7 +1291,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
           {typeof status?.ordinaryUsed === 'number' && <p>今日已使用 {status.ordinaryUsed} 次普通顺取机会。</p>}
           <h2>顺大师 · 玩法说明</h2>
           <p>顺一手，缘分随天。</p>
-          <p>每天有 {status?.attempts ?? 7} 次「顺一手」的机会，每次随机顺走一位幸运 EF 的 1–7 挂号费。每位用户每日最多被普通顺取 {status?.victimCap ?? 4} 次，另可被任我顺顺取 1 次。</p>
+          <p>每天有 {status?.attempts ?? 7} 次「顺一手」的机会，每次随机顺走一位幸运 EF 的 1–7 挂号费。每位用户每日最多被普通顺取 {status?.victimCap ?? 4} 次，另可被任我顺顺取 1 次。普通顺取与所有道具造成的被顺结果，每人每日合计最多 {status?.totalVictimCap ?? 7} 次。</p>
           <p>任我顺、碌卡、十面埋伏可同时使用，效果叠加生效。</p>
           <p>被顺走挂号费后，你会收到站内通知，并获得一次抓捕机会。</p>
           <p>{status?.goldenMinutes ?? 10} 分钟内抓捕：二选一。</p>
