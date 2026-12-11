@@ -54,7 +54,12 @@ function closestTo(candidates: DecoyCandidate[], actor: DecoyActor) {
 
 function takeRandom(pool: DecoyCandidate[], count: number, draw: (max: number) => number,
   chosen: Set<string>, excluded: Set<string>) {
-  const available = pool.filter((candidate) => !chosen.has(candidate.id) && !excluded.has(candidate.id))
+  const seen = new Set(chosen)
+  const available = pool.filter((candidate) => {
+    if (!candidate.id || seen.has(candidate.id) || excluded.has(candidate.id)) return false
+    seen.add(candidate.id)
+    return true
+  })
   let taken = 0
   while (taken < count && available.length) {
     const index = draw(available.length)

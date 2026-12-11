@@ -925,7 +925,7 @@ export function NotificationsClient({
       scrollY: window.scrollY,
     }))
     const url = new URL(target, window.location.origin)
-    if (url.origin === window.location.origin && /^\/(?:posts\/|clinic\/|checkin(?:\/|$)|user\/[^/]+\/wall(?:\/|$))/.test(url.pathname)) {
+    if (url.origin === window.location.origin && /^\/(?:posts\/|clinic\/|checkin(?:\/|$)|feedback\/[A-Za-z0-9_-]+\/?$|user\/[^/]+\/wall(?:\/|$))/.test(url.pathname)) {
       // Destination pages have a legacy resource-wide read action when opened
       // normally. Opening one notification must never clear its siblings.
       url.searchParams.set('notificationEntry', '1')

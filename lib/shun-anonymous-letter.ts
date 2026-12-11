@@ -1,3 +1,4 @@
+import { hasShunCaptureSnapshot } from './shun-capture-candidates'
 import { prisma } from '@/lib/prisma'
 import { shunPerson, type ShunPerson } from './shun-person'
 
@@ -123,7 +124,7 @@ export async function readAnonymousLetter(userId: string, id: string): Promise<A
     createdAt: letter.createdAt.toISOString(),
     isRead: true,
     captured: outcome !== null,
-    capturable: outcome === null && (round.candidates as string[]).length === 3,
+    capturable: outcome === null && hasShunCaptureSnapshot(round.candidates),
     // Resolved only after settlement: the account projection is the shared one,
     // so the letter and the record list can never disagree about the nickname.
     result: outcome && { outcome, recovered: round.recovered, amount: round.amount, person: await shunPerson(prisma, round.actorId) },
