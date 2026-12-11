@@ -158,7 +158,11 @@ native_node_path() {
   if command -v cygpath >/dev/null 2>&1; then
     cygpath -m "$1"
   else
-    (cd -- "$1" && pwd -P)
+    if [ -d "$1" ]; then
+      (cd -- "$1" && pwd -P)
+    else
+      printf '%s/%s\n' "$(cd -- "$(dirname -- "$1")" && pwd -P)" "$(basename -- "$1")"
+    fi
   fi
 }
 
