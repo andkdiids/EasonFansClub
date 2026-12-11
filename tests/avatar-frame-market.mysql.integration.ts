@@ -69,6 +69,16 @@ test('real MySQL avatar market financial transactions and recovery',async t=>{
     assert.equal(replay.duplicate,true);assert.equal(replay.exchange.id,first.exchange.id)
     await assert.rejects(purchaseFrame({buyerId:buyer.id,productId:p.id,durationDays:60,requestKey},{db,clock:()=>now}),/IDEMPOTENCY_CONFLICT/)
   })
+  await scenario('unequip only the frame the buyer actually confirmed',async()=>{
+    const {unequipAvatarFrame}=await import('../lib/avatar-frame-service')
+    const owned=await db.userAvatarFrame.findFirstOrThrow({where:{userId:buyer.id,avatarFrameId:p.avatarFrameId}})
+    await db.user.update({where:{id:buyer.id},data:{equippedAvatarFrameId:owned.id}})
+    assert.equal(await unequipAvatarFrame(buyer.id,'stale-record'),false)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:buyer.id}})).equippedAvatarFrameId,owned.id)
+    assert.equal(await unequipAvatarFrame(buyer.id,owned.id),true)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:buyer.id}})).equippedAvatarFrameId,null)
+    assert.equal((await db.userAvatarFrame.findUniqueOrThrow({where:{id:owned.id}})).status,'ACTIVE')
+  })
   await scenario('new keys and competing durations do not bypass active rights',async()=>{
     const outcomes=await Promise.allSettled([30,60].map(days=>purchaseFrame({buyerId:buyer.id,productId:p.id,durationDays:days as 30|60,requestKey:randomUUID()},{db,clock:()=>now})))
     assert.ok(outcomes.every(r=>r.status==='rejected'))
