@@ -82,7 +82,7 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
       await result.waitFor()
       assert.equal(await result.getByRole('listitem').count(), purchase.awards.length)
       for (const item of purchase.awards) {
-        const row = result.getByRole('listitem').filter({ has: result.getByText(item.name, { exact: true }) })
+        const row = result.getByRole('listitem').filter({ has: page.getByText(item.name, { exact: true }) })
         await row.getByText('×' + item.quantity, { exact: true }).waitFor()
       }
       await result.getByRole('button', { name: '返回百宝箱', exact: true }).click()
