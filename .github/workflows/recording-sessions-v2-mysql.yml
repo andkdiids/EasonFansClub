@@ -55,6 +55,7 @@ on:
       - 'tests/post-composer-lifecycle-mysql.test.ts'
       - 'lib/official-frame-backfill.ts'
       - 'tests/official-frame-auto-grant.mysql.integration.ts'
+      - 'tests/avatar-frame-market.mysql.integration.ts'
       - 'lib/badge-prescription-amount.ts'
       - 'tests/badge-prescription-amount-mysql.test.ts'
       - 'prisma/migrations/*_add_prescription_amount_badge_rule/**'
