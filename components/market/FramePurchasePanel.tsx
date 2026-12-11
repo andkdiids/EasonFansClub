@@ -5,7 +5,13 @@ import { applyConfirmedAvatarFrame } from '@/lib/avatar-frame-client'
 
 type Intent={requestKey:string;durationDays:30|60;ruleVersion:number}
 type Receipt={id:string;amount:number;expiresAt:string;ownershipId:string;productId:string}
-const status = { UNOWNED:'未拥有',OWNED:'已拥有',EXPIRING:'即将过期，可续期',EXPIRED:'已过期',PERMANENT:'永久拥有' } as const
+const ownershipLabels = { UNOWNED:'未拥有',OWNED:'已拥有',EXPIRING:'即将过期，可续期',EXPIRED:'已过期',PERMANENT:'永久拥有' } as const
+
+function ownershipLabel(state: string) {
+ return Object.prototype.hasOwnProperty.call(ownershipLabels, state)
+  ? ownershipLabels[state as keyof typeof ownershipLabels]
+  : '状态暂不可用'
+}
 const button = 'min-h-9 rounded-md border border-current/20 px-3 text-sm font-semibold disabled:opacity-50'
 const primary = button + ' bg-[var(--foreground)] text-[var(--background)]'
 
@@ -76,7 +82,7 @@ export function FramePurchasePanel({product,viewerUid,refresh,unavailable,balanc
  const verb=product.ownership.renewal?'续期':product.ownership.state==='EXPIRED'?'重新兑换':'兑换'
  const disabled=busy||unavailable
  return <section className="space-y-2" aria-label="使用权与兑换">
-  <p className="text-xs">{status[product.ownership.state]}{equipped?' · 佩戴中':''}{balance!==undefined?' · 余额 '+balance+' 挂号费':''}
+  <p className="text-xs">{ownershipLabel(product.ownership.state)}{equipped?' · 佩戴中':''}{balance!==undefined?' · 余额 '+balance+' 挂号费':''}
    {product.ownership.expiresAt?' · 到期 '+new Date(product.ownership.expiresAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'}):''}</p>
   {confirm?<section className="space-y-2" aria-label="确认头像框兑换">
    <p className="text-sm">确认使用 {product.prices[duration]} 挂号费{verb} {duration} 天使用权？{product.ownership.renewal?'续期从原到期日延长。':''}</p>
