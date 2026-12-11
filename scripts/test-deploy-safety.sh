@@ -274,4 +274,21 @@ NODE
   pass "cross-process exclusive lock rejects a concurrent deployment (Windows simulation; GNU flock checked by production preflight)"
 fi
 
+# Once the shared escrow floor exists, normal deploy and rollback use the
+# same atomic switch boundary and may never point to an incompatible release.
+mkdir -p "$(dirname -- "$RELEASES")/shared" "$RELEASES/candidate/scripts"
+escrow_floor="$(dirname -- "$RELEASES")/shared/.shun-escrow-floor"
+printf '%s\n' 'shun-escrow-v1' > "$escrow_floor"
+printf '%s\n' 'shun-escrow-v1' > "$RELEASES/candidate/scripts/shun-escrow-compat.version"
+deploy_atomic_switch "$RELEASES/candidate" "$CURRENT" "$RELEASES" || fail "compatible escrow switch"
+if deploy_atomic_switch "$RELEASES/newer" "$CURRENT" "$RELEASES" 2>/dev/null; then
+  fail "missing escrow compatibility manifest allowed a switch"
+fi
+[ "$(deploy_current_target "$CURRENT")" = "$(deploy_normalize_path "$RELEASES/candidate")" ] || fail "blocked escrow switch changed current"
+printf '%s\n' 'invalid' > "$escrow_floor"
+if deploy_atomic_switch "$RELEASES/candidate" "$CURRENT" "$RELEASES" 2>/dev/null; then
+  fail "malformed escrow floor allowed a switch"
+fi
+pass "standard deploy and rollback switch refuses escrow-incompatible targets and malformed floor"
+
 echo "DEPLOY_SAFETY_TESTS=${pass_count}"
