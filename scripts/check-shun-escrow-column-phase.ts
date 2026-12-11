@@ -1,3 +1,4 @@
+import 'dotenv/config'
 import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { resolve } from 'node:path'

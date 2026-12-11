@@ -92,7 +92,13 @@ on:
         options:
           - full
           - skip-db
+          - shun-column-only
         default: full
+      expected_live_sha:
+        description: Full verified current Web and Worker SHA (required only for shun-column-only)
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -368,12 +374,27 @@ jobs:
           TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE: ${{ vars.TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE }}
           DEPLOY_DB_MODE: ${{ inputs.db_mode || 'full' }}
           EXPECTED_PRODUCTION_SHA: ${{ steps.production_sha_preflight.outputs.production_sha }}
+          EXPLICIT_EXPECTED_LIVE_SHA: ${{ inputs.expected_live_sha }}
         run: |
           set -euo pipefail
 
           deploy_db_mode="${DEPLOY_DB_MODE:-full}"
           case "${deploy_db_mode}" in
             full|skip-db) ;;
+            shun-column-only)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] || exit 2
+              [[ "$EXPLICIT_EXPECTED_LIVE_SHA" =~ ^[0-9a-f]{40}$ && "$EXPLICIT_EXPECTED_LIVE_SHA" == "$EXPECTED_PRODUCTION_SHA" ]] || {
+                echo '::error::Shun schema-only deployment requires the exact observed live SHA.'
+                exit 2
+              }
+              for domain in ecfc.fans www.ecfc.fans; do
+                curl --fail --silent --show-error --location --connect-timeout 10 --max-time 20 \
+                  "https://$domain/api/health/live" | EXPECTED_SHA="$EXPLICIT_EXPECTED_LIVE_SHA" node -e '
+                    const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                    if (body.release !== process.env.EXPECTED_SHA) process.exit(1);
+                  '
+              done
+              ;;
             *) echo "::error::Unknown database deployment mode."; exit 2 ;;
           esac
 
@@ -411,6 +432,9 @@ jobs:
           if [[ "${deploy_db_mode}" == skip-db ]]; then
             deploy_arguments+=(--skip-db)
             echo "DATABASE_DEPLOYMENT_MODE=SKIP_DB"
+          elif [[ "${deploy_db_mode}" == shun-column-only ]]; then
+            deploy_arguments+=(--shun-column-only)
+            echo "DATABASE_DEPLOYMENT_MODE=SHUN_COLUMN_ONLY"
           else
             echo "DATABASE_DEPLOYMENT_MODE=FULL"
           fi
@@ -430,13 +454,28 @@ jobs:
 
       - name: Verify public website
         id: public_health
+        if: ${{ success() || (inputs.db_mode == 'shun-column-only' && steps.deploy.outcome == 'failure') }}
         timeout-minutes: 5
         env:
           PRODUCTION_DOMAIN: ${{ env.PRODUCTION_DOMAIN }}
           DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_DB_MODE: ${{ inputs.db_mode || 'full' }}
+          PREVIOUS_SHA: ${{ steps.production_sha_preflight.outputs.production_sha }}
         run: |
           set -euo pipefail
 
+          if [[ "$DEPLOY_DB_MODE" == shun-column-only ]]; then
+            [[ "$PREVIOUS_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            for domain in ecfc.fans www.ecfc.fans; do
+              curl --fail --silent --show-error --location --connect-timeout 10 --max-time 20 \
+                "https://$domain/api/health/live" | EXPECTED_SHA="$PREVIOUS_SHA" node -e '
+                  const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                  if (body.release !== process.env.EXPECTED_SHA) process.exit(1);
+                '
+            done
+            echo "Both public domains still serve the verified previous SHA."
+            exit 0
+          fi
           public_url="https://${PRODUCTION_DOMAIN}/api/health/live"
           for attempt in 1 2 3 4 5; do
             response="$(curl --fail --location --silent --show-error \
@@ -460,7 +499,7 @@ jobs:
 
       - name: Guarded rollback after deploy or public-health failure
         id: rollback
-        if: ${{ always() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.candidate_release != '' && (steps.deploy.outcome != 'success' || steps.public_health.outcome != 'success') }}
+        if: ${{ always() && inputs.db_mode != 'shun-column-only' && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.candidate_release != '' && (steps.deploy.outcome != 'success' || steps.public_health.outcome != 'success') }}
         timeout-minutes: 16
         env:
           SERVER_HOST: ${{ secrets.SERVER_HOST }}
@@ -509,6 +548,18 @@ jobs:
           DEPLOY_SHA: ${{ steps.rollback.outputs.verified_sha }}
         run: |
           set -euo pipefail
+          if [[ "$DEPLOY_DB_MODE" == shun-column-only ]]; then
+            [[ "$PREVIOUS_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            for domain in ecfc.fans www.ecfc.fans; do
+              curl --fail --silent --show-error --location --connect-timeout 10 --max-time 20 \
+                "https://$domain/api/health/live" | EXPECTED_SHA="$PREVIOUS_SHA" node -e '
+                  const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                  if (body.release !== process.env.EXPECTED_SHA) process.exit(1);
+                '
+            done
+            echo "Both public domains still serve the verified previous SHA."
+            exit 0
+          fi
           public_url="https://${PRODUCTION_DOMAIN}/api/health/live"
           for attempt in 1 2 3 4 5; do
             response="$(curl --fail --location --silent --show-error \

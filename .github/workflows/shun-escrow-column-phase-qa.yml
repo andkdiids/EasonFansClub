@@ -8,6 +8,11 @@ on:
       - tests/shun-escrow-column-phase.test.ts
       - tests/shun-escrow-column-old-http.fixture.ts
       - scripts/test-shun-escrow-column-old-http.sh
+      - scripts/test-shun-escrow-column-only-deploy.sh
+      - scripts/deploy-production-git.sh
+      - scripts/deploy-safety.sh
+      - scripts/shun-escrow-column-only.version
+      - .github/workflows/deploy.yml
       - prisma/schema.prisma
       - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
   pull_request:
@@ -18,6 +23,11 @@ on:
       - tests/shun-escrow-column-phase.test.ts
       - tests/shun-escrow-column-old-http.fixture.ts
       - scripts/test-shun-escrow-column-old-http.sh
+      - scripts/test-shun-escrow-column-only-deploy.sh
+      - scripts/deploy-production-git.sh
+      - scripts/deploy-safety.sh
+      - scripts/shun-escrow-column-only.version
+      - .github/workflows/deploy.yml
       - prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql
 permissions:
   contents: read
@@ -38,6 +48,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec prisma generate
       - run: pnpm exec tsx --test tests/shun-escrow-column-phase.test.ts
+      - run: bash scripts/test-shun-escrow-column-only-deploy.sh
       - run: bash scripts/test-shun-escrow-column-phase-mysql.sh ${{ matrix.casing }}
 
   old-http:

@@ -1,9 +1,10 @@
 # Shun escrow column: offline Phase A candidate
 
-Do not deploy or merge this candidate until a separate protected workflow
-implements the schema-only phase and proves it cannot use the standard full or
-skip-db deployment path while the column is pending. This branch has no
-production runner, activation, application switch, or database credentials.
+This is a schema-only candidate, not a Shun feature release. The protected Web
+deploy workflow accepts the explicit manual shun-column-only mode on main with
+the reviewed current-live SHA. Full and skip-db deployments of this marked
+candidate are denied. It cannot update the release pointer, restart services,
+activate the feature, or publish a candidate live SHA.
 
 Phase A adds only a default-zero, signed INT column through canonical Prisma
 Migrate. MySQL's literal ALGORITHM=INSTANT forbids a table rebuild fallback.
@@ -20,14 +21,14 @@ change previous migration files, filter the canonical path, resolve or retry an
 interrupted row automatically, or accept the column without successful ledger
 evidence. No schema change is activated here.
 
-Future protected Phase A wiring must hold the existing production deploy flock
-and verify the immutable candidate and the current healthy Web/Worker SHA
-before checking or migrating, use the same verified shared DATABASE_URL for
-both check and Prisma invocation, and verify the old Web/Worker SHA again after.
-It must not stop or restart the old processes or change the release symlink.
+The schema-only runner holds the existing deploy flock, verifies protected
+main, and verifies the same healthy Web/Worker SHA and process identities
+before and after using the verified shared configuration for the Prisma
+inspection and invocation. Interruption or disagreement requires review;
+normal deployment rollback is not invoked.
 
-This candidate's isolated QA uses synthetic baseline history, the exact new
-migration file, real MySQL and Prisma, a real concurrent metadata lock, and
-ordinary inserts/credits with the old SQL shape. It is not an old Next.js HTTP
-acceptance or a production snapshot. The actual old app with independently
-generated Prisma client and authenticated HTTP must be verified before rollout.
+The isolated matrix uses synthetic baseline history, exact new migration bytes,
+real MySQL and Prisma, and a real concurrent metadata lock. A separate case
+generates a prior app's own Prisma Client and tests actual authenticated Next.js
+HTTP settlement before, after without restart, and after an old-artifact
+restart. Require run results for the release SHA; none are production evidence.

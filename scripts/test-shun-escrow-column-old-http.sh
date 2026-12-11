@@ -2,7 +2,7 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true ]]
 repo="$(pwd -P)"
-old_sha=80b295333e3a6b78f775c9783cd6bbabc10c9186
+old_sha=ec363174d92fc39579e9753d58dbc884e66fa9c0
 base="$(mktemp -d "${RUNNER_TEMP:?}/shun-old-http.XXXXXXXX")"
 old="$base/old"
 fixture="$base/fixture"
