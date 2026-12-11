@@ -25,6 +25,10 @@ async function main() {
   const [actor, victim] = [await create(71), await create(63)]
   await Promise.all([create(0), create(0), create(0)])
   await prisma.user.updateMany({ where: { id: { notIn: [actor.id, victim.id] } }, data: { points: 0 } })
+  // The synthetic schema applies structural DDL only, not the original seed.
+  await prisma.shunMasterSettings.upsert({
+    where: { id: 1 }, create: { id: 1, config: { ...defaultShunConfig } }, update: {},
+  })
   await updateShunConfig(actor.id, { ...defaultShunConfig, enabled: false, openHoursEnabled: false, bonusChance: 0 })
   await setShunEnabled(actor.id, true)
   const origin = 'http://127.0.0.1:3126'
