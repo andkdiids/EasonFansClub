@@ -39,6 +39,8 @@ on:
       - 'tests/shun-master-mysql.test.ts'
       - 'tests/shun-master-match-mysql.test.ts'
       - 'tests/shun-items-mysql.test.ts'
+      - 'tests/shun-pack-*.test.ts'
+      - 'lib/shun-pack-*.ts'
       - 'lib/shun-master.ts'
       - 'lib/shun-master-rules.ts'
       - 'lib/music-listening.ts'
@@ -111,6 +113,83 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           pnpm exec prisma generate
+
+
+      - name: Verify Shun pack migration and purchases on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_shun_pack_qa
+          SHUN_PACK_MYSQL_QA: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=e883df4a5f6a23a0219088261083f5d27756f928
+          candidate_schema=$(mktemp "$RUNNER_TEMP/shun-schema.XXXXXXXX")
+          mv "$candidate_schema" "$candidate_schema.prisma"
+          candidate_schema="$candidate_schema.prisma"
+          trap 'rm -f -- "$candidate_schema"' EXIT
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git show "$baseline:prisma/schema.prisma" > "$candidate_schema"
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_shun_pack_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --schema "$candidate_schema" --skip-generate
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
+            -e 'CREATE TABLE _prisma_migrations (migration_name VARCHAR(255), finished_at DATETIME NULL, rolled_back_at DATETIME NULL)'
+          prior_trust="$(mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -N -e 'SELECT @@GLOBAL.log_bin_trust_function_creators')"
+          [[ "$prior_trust" =~ ^[01]$ ]]
+          (
+            trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "SET GLOBAL log_bin_trust_function_creators=$prior_trust"' EXIT
+            mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'SET GLOBAL log_bin_trust_function_creators=1'
+            pnpm exec tsx scripts/check-shun-migration-readiness.ts | grep -Fx 'SHUN_MIGRATION_PREFLIGHT=READ_ONLY_CHECKS_PASSED'
+          )
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa -e 'DROP TABLE _prisma_migrations'
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
+            < prisma/migrations/20261210185000_add_shun_item_pack_purchase/migration.sql
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_shun_pack_qa \
+            < prisma/migrations/20261210204000_add_shun_exclusive_challenge/migration.sql
+          # Compare two actual databases on the same server. Both materialize
+          # the existing BirthdayMessage emoji default via the same Prisma
+          # driver, so the gate does not confuse driver normalization with drift.
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only \
+            -e 'CREATE DATABASE ecfc_shun_pack_expected CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          expected_url="${DATABASE_URL%/*}/ecfc_shun_pack_expected"
+          DATABASE_URL="$expected_url" pnpm exec prisma db push --skip-generate
+          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-url "$expected_url" --exit-code
+          pnpm exec tsx --test tests/shun-pack-purchase-mysql.test.ts
+
+      - name: Verify pending, partial and applied Shun readiness on lowercase MySQL 8
+        timeout-minutes: 5
+        env:
+          DATABASE_URL: mysql://root:shun-lowercase-fixture-only@127.0.0.1:13306/ecfc_shun_lowercase_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=e883df4a5f6a23a0219088261083f5d27756f928
+          schema=$(mktemp --suffix=.prisma "$RUNNER_TEMP/shun-lowercase.XXXXXXXX")
+          container="ecfc-shun-lowercase-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true; rm -f -- "$schema"' EXIT
+          docker run --rm -d --name "$container" -p 127.0.0.1:13306:3306 \
+            -e MYSQL_ROOT_PASSWORD=shun-lowercase-fixture-only \
+            -e MYSQL_DATABASE=ecfc_shun_lowercase_qa mysql:8.0.46 \
+            --lower-case-table-names=1 --log-bin-trust-function-creators=1
+          db=(mysql --protocol=TCP -h 127.0.0.1 -P 13306 -uroot -pshun-lowercase-fixture-only ecfc_shun_lowercase_qa)
+          for attempt in $(seq 1 60); do
+            if "${db[@]}" -Ne 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          "${db[@]}" -Ne 'SELECT @@lower_case_table_names' | grep -Fx '1'
+          git show "$baseline:prisma/schema.prisma" > "$schema"
+          pnpm exec prisma db push --schema "$schema" --skip-generate
+          "${db[@]}" -e 'CREATE TABLE _prisma_migrations (migration_name VARCHAR(255), finished_at DATETIME NULL, rolled_back_at DATETIME NULL)'
+          pnpm exec tsx scripts/check-shun-migration-readiness.ts | grep -Fx 'SHUN_MIGRATION_PREFLIGHT=READ_ONLY_CHECKS_PASSED'
+          "${db[@]}" < prisma/migrations/20261210185000_add_shun_item_pack_purchase/migration.sql
+          "${db[@]}" < prisma/migrations/20261210204000_add_shun_exclusive_challenge/migration.sql
+          if state=$(pnpm exec tsx scripts/check-shun-migration-readiness.ts 2>&1); then
+            echo 'Partial DDL without a migration ledger must not pass' >&2
+            exit 1
+          fi
+          grep -Fx 'SHUN_MIGRATION_PREFLIGHT_FAILED=PARTIAL_SCHEMA_OR_LEDGER' <<< "$state"
+          "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('20261210185000_add_shun_item_pack_purchase', NOW(), NULL), ('20261210204000_add_shun_exclusive_challenge', NOW(), NULL)"
+          pnpm exec tsx scripts/check-shun-migration-readiness.ts | grep -Fx 'SHUN_MIGRATION_PREFLIGHT=ALREADY_APPLIED'
 
       - name: Verify prescription badge matched credits and idempotent grants on isolated MySQL
         env:
@@ -252,6 +331,12 @@ jobs:
           if ! git cat-file -e "$BASE_SHA:$frame_review_migration" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$frame_review_migration"
           fi
+          for entry in 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
+            path="prisma/migrations/$entry/migration.sql"
+            if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
+              pnpm exec prisma db execute --url "$DATABASE_URL" --file "$path"
+            fi
+          done
           pnpm exec tsx --test tests/shun-master-mysql.test.ts
 
       - name: Verify FRIEND_RELATION_V3 formal migrations and reconciliation on isolated MySQL
@@ -281,7 +366,7 @@ jobs:
             cp prisma/migrations/20261201210000_friend_relation_v3/migration.sql "$qa_dir/migrations/20261201210000_friend_relation_v3/migration.sql"
           fi
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge; do
             path="prisma/migrations/$entry/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"
@@ -434,7 +519,7 @@ jobs:
             mkdir -p "$qa_dir/migrations/$privacy_dir"
             cp "$privacy_migration" "$qa_dir/migrations/$privacy_dir/migration.sql"
           fi
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261210204000_add_shun_exclusive_challenge 20261210185000_add_shun_item_pack_purchase; do
             path="prisma/migrations/$entry/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               mkdir -p "$qa_dir/migrations/$entry"
