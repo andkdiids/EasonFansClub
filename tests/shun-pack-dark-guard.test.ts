@@ -47,3 +47,19 @@ test('app remained hard off and the explicit guard precedes process stops and DD
   assert.match(deployment, /if \[ "\$\{shun_pack_dark\}" = true \] && \[ "\$\{dark_pack_state\}" = ALL_REVIEWED_B_APPLIED \]; then[\s\S]+?db_mode=skip-db/)
   assert.ok(lastCheck > stop && lastCheck < deployment.indexOf('  database_migration_started=true'))
 })
+
+test('paired history stays permitted in both dark B states, not unknown or unmatched rows', async () => {
+  const manifest = await readColumnPhaseManifest('prisma/migrations')
+  const b = Object.keys(reviewedShunPackMigrations)
+  const { pinnedHistoricalRollbackNames } = await import('../scripts/check-shun-escrow-column-phase')
+  const complete = (name: string) => ({ name, checksum: manifest.get(name)!, finished: true, rolledBack: false })
+  const prior = [...manifest.keys()].filter(name => !b.includes(name)).map(complete)
+  const rolled = pinnedHistoricalRollbackNames.map(name => ({ name, checksum: 'a'.repeat(64), finished: false, rolledBack: true }))
+  for (const installed of [false, true]) {
+    const ledger = [...rolled, ...prior, ...(installed ? b.map(complete) : [])]
+    assert.equal(verifyDarkShunLedger(manifest, ledger, column), installed ? 'ALL_REVIEWED_B_APPLIED' : 'SOLE_REVIEWED_B_PENDING')
+    assert.throws(() => verifyDarkShunLedger(manifest, ledger.filter(r => r.name !== rolled[0].name || r.rolledBack), column), /LEDGER_UNVERIFIED/)
+    assert.throws(() => verifyDarkShunLedger(manifest, [...ledger, { ...rolled[0], name: '20260101000000_unknown_fixture' }], column), /LEDGER_UNVERIFIED/)
+    assert.throws(() => verifyDarkShunLedger(manifest, ledger.filter(r => r.name !== columnPhase), []), /PHASE_A_NOT_APPLIED/)
+  }
+})

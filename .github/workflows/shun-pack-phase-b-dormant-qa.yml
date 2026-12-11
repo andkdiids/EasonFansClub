@@ -58,6 +58,16 @@ jobs:
             esac
             add_fixture_ledger "$file"
           done
+          expect_gate_failure() {
+            local result
+            if result="$(pnpm exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
+              echo "Unexpected successful preflight: wanted $1"; exit 1
+            fi
+            grep -Fx "SHUN_PACK_DARK_FAILED=$1" <<< "$result"
+          }
+          for name in 20260815090000_add_song_ratings 20260816120000_add_want_listen_game 20260820140000_add_want_listen_session_exclusion; do
+            "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('$name', REPEAT('a',64), NULL, NOW())"
+          done
           if result="$(pnpm exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
             echo 'Missing Phase A was accepted'; exit 1
           fi
@@ -70,6 +80,14 @@ jobs:
             "${db[@]}" < "prisma/migrations/$name/migration.sql"
             add_fixture_ledger "prisma/migrations/$name/migration.sql"
           done
+          pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
+          "${db[@]}" -e "INSERT INTO _prisma_migrations VALUES ('20260101000000_unknown_fixture', REPEAT('a',64), NULL, NOW())"
+          expect_gate_failure PHASE_A_LEDGER_UNVERIFIED
+          "${db[@]}" -e "DELETE FROM _prisma_migrations WHERE migration_name='20260101000000_unknown_fixture'"
+          peer=prisma/migrations/20260815090000_add_song_ratings/migration.sql
+          "${db[@]}" -e "DELETE FROM _prisma_migrations WHERE migration_name='20260815090000_add_song_ratings' AND finished_at IS NOT NULL"
+          expect_gate_failure PHASE_A_LEDGER_UNVERIFIED
+          add_fixture_ledger "$peer"
           pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
       - name: Prove compatible B2 may keep B1 as rollback target without deploying
         shell: bash
