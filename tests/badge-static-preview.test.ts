@@ -4,7 +4,7 @@ import test from 'node:test'
 import sharp from 'sharp'
 import { firstFrameBadgePreview, readBoundedBadgeImage, MAX_BADGE_SOURCE_BYTES } from '../lib/badge-static-preview'
 import { getBadgeStaticUrl, isPublicBadgeKey } from '../lib/badge-static-url'
-import { GET } from '../app/api/badge-static/route'
+import { createStaticBadgeHandler } from '../lib/badge-static-handler'
 
 const key = 'badges/example-user/deadbeef.webp'
 const urls = [
@@ -51,31 +51,122 @@ test('transport enforces byte caps for both stated length and streamed data', as
   await assert.rejects(readBoundedBadgeImage(new Response(new Uint8Array(MAX_BADGE_SOURCE_BYTES + 1))), /TOO_LARGE/)
 })
 
-test('public preview endpoint rejects other keys and coalesces a cold badge into one fixed-media fetch', async (ctx) => {
+const req = (param: string, ip = 'normal') => new Request('https://www.ecfc.fans/api/badge-static?' + param, {
+  headers: { 'x-fixture-ip': ip },
+})
+const requestKey = (key: string, ip?: string) => req('key=' + encodeURIComponent(key), ip)
+const caller = (request: Request) => request.headers.get('x-fixture-ip') || 'unknown'
+
+test('publication gate rejects other keys and coalesces cold approved art into one media fetch', async () => {
   const calls: string[] = []
-  ctx.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    calls.push(String(input))
-    assert.equal(init?.redirect, 'error')
-    assert.ok(init?.signal)
-    return new Response(new Uint8Array(gif))
+  const valid = 'badges/summary-test/asset.gif'
+  const drafts = 'badges/summary-test/unpublished.gif'
+  let catalogReads = 0
+  const get = createStaticBadgeHandler({
+    caller,
+    loadPublished: async () => { catalogReads += 1; return new Set([valid]) },
+    fetchPublished: async key => {
+      calls.push(key)
+      return new Response(new Uint8Array(gif))
+    },
   })
-  const req = (param: string) => new Request('https://www.ecfc.fans/api/badge-static?' + param)
   for (const param of ['key=private%2Fa.png', 'key=badges/a.png&key=badges/b.png', 'key=badges/a.png&url=https://evil.invalid/']) {
-    assert.equal((await GET(req(param))).status, 404)
+    assert.equal((await get(req(param))).status, 404)
   }
-  assert.equal(calls.length, 0)
-  const valid = req('key=badges%2Fsummary-test%2Fasset.gif')
-  const results = await Promise.all(Array.from({ length: 25 }, () => GET(valid)))
-  assert.equal(calls.length, 1)
-  assert.match(calls[0], /^https:\/\/[^/]+\/media\/badges\/summary-test\/asset\.gif$/)
+  assert.equal(catalogReads, 0)
+  assert.equal((await get(requestKey(drafts))).status, 404)
+  assert.deepEqual(calls, [])
+  const results = await Promise.all(Array.from({ length: 25 }, () => get(requestKey(valid))))
+  assert.equal(catalogReads, 1)
+  assert.deepEqual(calls, [valid])
   for (const item of results) {
     assert.equal(item.status, 200)
     assert.equal(item.headers.get('content-type'), 'image/webp')
-    assert.match(item.headers.get('cache-control') || '', /s-maxage=86400/)
+    assert.equal(item.headers.get('cache-control'), 'private, max-age=10, must-revalidate')
     assert.equal((await sharp(Buffer.from(await item.arrayBuffer())).metadata()).height, 1)
   }
-  assert.equal((await GET(valid)).status, 200)
-  assert.equal(calls.length, 1)
+  assert.equal((await get(requestKey(valid))).status, 200)
+  assert.deepEqual(calls, [valid])
+  const endpoint = read('app/api/badge-static/route.ts')
+  assert.match(endpoint, /visibility: 'PUBLIC', isActive: true, isEnabled: true, isWearable: true/)
+  assert.match(endpoint, /getClientIpResolution\(request\)\.ip/)
+  assert.match(endpoint, /fetch\(buildPublicMediaUrl\(key\)/)
+  assert.match(endpoint, /redirect: 'error'/)
+})
+
+test('revocation clears access to warm bytes and requests that span a catalog generation', async () => {
+  const valid = 'badges/revocation/asset.gif'
+  let tick = 0
+  let include = true
+  let outage = false
+  let fetches = 0
+  let finish = () => {}
+  let blocked = false
+  const get = createStaticBadgeHandler({
+    caller, now: () => tick,
+    loadPublished: async () => {
+      if (outage) throw new Error('catalog failed')
+      return new Set(include ? [valid] : [])
+    },
+    fetchPublished: async () => {
+      fetches += 1
+      if (blocked) await new Promise<void>(resolve => { finish = resolve })
+      return new Response(new Uint8Array(gif))
+    },
+  })
+  assert.equal((await get(requestKey(valid))).status, 200)
+  tick += 31_000
+  include = false
+  assert.equal((await get(requestKey(valid))).status, 404)
+  assert.equal(fetches, 1)
+  tick += 31_000
+  include = true
+  outage = true
+  assert.equal((await get(requestKey(valid))).status, 404)
+  assert.equal(fetches, 1)
+  outage = false
+  blocked = true
+  tick += 310_000
+  const late = get(requestKey(valid))
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(fetches, 2)
+  tick += 31_000
+  include = false
+  finish()
+  assert.equal((await late).status, 404)
+})
+
+test('per-caller request and cold concurrency budgets preserve access for another visitor', async () => {
+  const keys = Array.from({ length: 18 }, (_, i) => 'badges/queue/art-' + i + '.gif')
+  let rush = true
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  let maximum = 0
+  let active = 0
+  const get = createStaticBadgeHandler({
+    caller,
+    loadPublished: async () => new Set(keys),
+    fetchPublished: async () => {
+      active += 1
+      maximum = Math.max(maximum, active)
+      if (rush) await held
+      active -= 1
+      return new Response(new Uint8Array(gif))
+    },
+  })
+  const burst = keys.slice(0, 12).map(key => get(requestKey(key, 'one')))
+  const capped = get(requestKey(keys[13], 'one'))
+  const other = get(requestKey(keys[14], 'two'))
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal((await capped).status, 429)
+  assert.equal(maximum, 5)
+  rush = false
+  release()
+  assert.ok((await Promise.all(burst)).every(response => response.status === 200))
+  assert.equal((await other).status, 200)
+  for (let i = 0; i < 180; i++) assert.equal((await get(requestKey('badges/guess/unknown.gif', 'three'))).status, 404)
+  assert.equal((await get(requestKey(keys[0], 'three'))).status, 429)
+  assert.equal((await get(requestKey(keys[0], 'two'))).status, 200)
 })
 
 test('feed and chat use the dedicated lightweight mode, while other consumers keep existing projections', () => {
