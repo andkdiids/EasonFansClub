@@ -3,7 +3,6 @@ import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } f
 import { isShunHistoryRecordId } from '@/lib/shun-result'
 import { shunTargetFriends, recentShunItemDrop, setShunItemPending, sendShunItemGift, shunItemBox, shunItemHistory, ShunError, shunAttempt, shunPermanentOptOut, shunRecords, shunStatus, applyShunExtraAttempt } from '@/lib/shun-master'
 import { normalizeAttackCodes, SHUN_ATTACK_CODES, comboEffectLines } from '@/lib/shun-combo'
-import { getShunPackOffer } from '@/lib/shun-pack-purchase'
 import { RegistrationFeeHistoryQueryError } from '@/lib/registration-fee'
 import { shunIncomingWebPage, shunOutgoingWebDay } from '@/lib/shun-web-records'
 
@@ -46,22 +45,16 @@ export async function GET(request: Request, { params }: Context) {
       const limit = limitRaw === null ? undefined : Number(limitRaw)
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) return json({ message: '分页参数无效。' }, 400)
       if (cursor && !/^\d{1,6}$/.test(cursor)) return json({ message: '分页参数无效。' }, 400)
-      const challenge = query.get('challenge')
-      if (challenge && challenge !== 'GUESS_AFFECTION' && challenge !== 'TRUST') return json({ code: 'INVALID' }, 400)
-      return json(await shunTargetFriends(guard.user.id, { q, cursor, limit, challenge: challenge === 'TRUST' || challenge === 'GUESS_AFFECTION' ? challenge : undefined }))
+      return json(await shunTargetFriends(guard.user.id, { q, cursor, limit }))
     }
     if (action === 'items') {
-      const webPack = new URL(request.url).searchParams.get('view') === 'pack'
-      const [box, packOffer] = await Promise.all([
-        shunItemBox(guard.user.id, webPack),
-        webPack ? getShunPackOffer().catch(() => null) : null,
-      ])
+      const box = await shunItemBox(guard.user.id)
       if (!box.enabled) return json(box)
       const attackCombos = Array.from({ length: 2 ** SHUN_ATTACK_CODES.length }, (_, mask) => {
         const codes = SHUN_ATTACK_CODES.filter((_, index) => Boolean(mask & (1 << index)))
         return { codes, effects: comboEffectLines(codes) }
       })
-      return json({ ...box, attackCombos, ...(webPack ? { packOffer } : {}) })
+      return json({ ...box, attackCombos })
     }
     if (action === 'item-history') {
       const query = new URL(request.url).searchParams
@@ -161,16 +154,10 @@ export async function POST(request: Request, { params }: Context) {
       }
       const hasItems = Object.prototype.hasOwnProperty.call(body, 'items')
       if (hasItems && !normalizeAttackCodes(body.items)) return json({ message: '道具组合无效，请重新选择。' }, 400)
-      const result = await shunAttempt(guard.user.id, body.requestId, undefined, {
+      return json(await shunAttempt(guard.user.id, body.requestId, undefined, {
         friendId: body.friendId || undefined,
         items: hasItems ? body.items : undefined,
-      })
-      // Legacy clients expect a capturable transfer DTO on success. An
-      // explicit, stable result prevents an ordinary letter from being offered.
-      if ('outcome' in result && request.headers.get('x-ecfc-shun-outcome') !== 'v2') {
-        return json({ code: 'DEFENDED', message: '对不起，谢谢！本次未顺取成功，反被顺走 ' + result.reflected + ' 挂号费。' }, 409)
-      }
-      return json(result)
+      }))
     }
     return json({ message: '请求参数无效。' }, 400)
   } catch (error) { return handleShunError(error) }

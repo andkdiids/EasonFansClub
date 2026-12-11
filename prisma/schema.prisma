@@ -5147,10 +5147,6 @@ model Task {
 }
 
 model User {
-  shunEscrowHeadroom Int @default(0)
-  ShunItemPackPurchase ShunItemPackPurchase[]
-  ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")
-  ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")
   FrameMarketAssets FrameMarketAsset[]
   FrameSubmissions FrameSubmission[]
   FrameMarketProducts FrameMarketProduct[]
@@ -6283,7 +6279,6 @@ enum PointActionType {
   AVATAR_FRAME_PURCHASE
   AVATAR_FRAME_RENEWAL
   AVATAR_FRAME_CREATOR_SETTLEMENT
-  SHUN_ITEM_PACK_PURCHASE
 }
 
 enum PharmacyCampaignStatus {
@@ -7479,9 +7474,6 @@ enum ShunItemCode {
   TARGET_FRIEND
   DOUBLE_AMOUNT
   RETRY_CAPTURE
-  GUESS_AFFECTION
-  TRUST
-  SORRY_THANK_YOU
 }
 
 enum ShunItemEventType {
@@ -7495,7 +7487,6 @@ enum ShunItemEventType {
   ADMIN_GRANT
   RESERVED
   RELEASED
-  PACK_AWARD
 }
 
 model ShunItemConfigVersion {
@@ -7724,88 +7715,6 @@ model ShunItemGrant {
   @@unique([taskId, userId])
   @@index([taskId, status, userId])
 }
-
-/// Exclusive challenges never enter the legacy ShunMasterRound or capture flow.
-/// RESTRICT intentionally prevents hard-deleting a participant with unresolved
-/// escrow. The account purge must clear settled records in its own transaction.
-model ShunExclusiveChallenge {
-  id              String                       @id @default(cuid())
-  actorId         String
-  targetId        String
-  requestKey      String                       @db.VarChar(64)
-  kind            ShunExclusiveChallengeKind
-  status          ShunExclusiveChallengeStatus @default(WAITING)
-  day             String                       @db.Char(10)
-  round           Int                          @default(1)
-  actorChoice     String?                      @db.VarChar(12)
-  targetChoice    String?                      @db.VarChar(12)
-  initialChoice   String                       @db.VarChar(12)
-  actorHold       Int
-  targetHold      Int
-  actorDelta      Int?
-  targetDelta     Int?
-  subsidy         Int?
-  usedExtra       Boolean                      @default(false)
-  attemptRefunded Boolean                      @default(false)
-  createdAt       DateTime                     @default(now())
-  expiresAt       DateTime
-  settledAt       DateTime?
-  actor           User                         @relation("ShunExclusiveChallengeActor", fields: [actorId], references: [id], onDelete: Restrict)
-  target          User                         @relation("ShunExclusiveChallengeTarget", fields: [targetId], references: [id], onDelete: Restrict)
-
-  @@unique([actorId, requestKey])
-  @@index([actorId, day, attemptRefunded])
-  @@index([targetId, day, kind, status])
-  @@index([actorId, createdAt, id])
-  @@index([targetId, createdAt, id])
-  @@index([status, expiresAt, id])
-}
-
-enum ShunExclusiveChallengeKind {
-  GUESS_AFFECTION
-  TRUST
-}
-
-enum ShunExclusiveChallengeStatus {
-  WAITING
-  SETTLED
-  TIMED_OUT
-  CANCELLED
-}
-
-/// A defended attempt counts for the initiator but never creates a capturable round.
-model ShunDefenseReceipt {
-  id          String   @id @default(cuid())
-  actorId     String
-  targetId    String
-  requestId   String   @db.VarChar(36)
-  day         String   @db.Char(10)
-  reflected   Int
-  attackCodes Json
-  createdAt   DateTime @default(now())
-
-  @@unique([actorId, requestId])
-  @@index([actorId, day, targetId])
-  @@index([targetId, createdAt, id])
-}
-
-model ShunItemPackPurchase {
-  id             String   @id @default(cuid())
-  userId         String
-  requestKey     String   @db.VarChar(64)
-  price          Int
-  total          Int
-  configRevision String   @db.Char(64)
-  configSnapshot Json
-  awards         Json
-  createdAt      DateTime @default(now())
-  User           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, requestKey])
-  @@index([userId, createdAt, id])
-  @@index([createdAt, id])
-}
-
 
 enum RedemptionCampaignStatus {
   DRAFT

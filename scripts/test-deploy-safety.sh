@@ -152,23 +152,15 @@ set -e
 assert_eq "$(deploy_current_target "$CURRENT")" "$(readlink -f "$RELEASES/candidate")" "bad SHA leaves current unchanged"
 pass "rollback refuses a target whose recorded SHA does not match"
 
-fixture_native_path() {
-  if command -v cygpath >/dev/null 2>&1; then
-    cygpath -m "$1"
-  else
-    printf '%s\n' "$1"
-  fi
-}
-
 setup_fixture "pm2-retention"
-candidate_native_path="$(fixture_native_path "${RELEASES}/candidate")"
+candidate_native_path="$(cygpath -m "${RELEASES}/candidate")"
 pm2_json="[{\"name\":\"instagram-sync-worker\",\"pid\":999999,\"pm2_env\":{\"status\":\"online\",\"pm_cwd\":\"${candidate_native_path}\",\"pm_exec_path\":\"${candidate_native_path}/scripts/instagram-sync-worker.ts\"}}]"
 set +e
 deploy_release_reference_status "$candidate_native_path" "$pm2_json"
 pm2_match_status=$?
 set -e
 [ "$pm2_match_status" -eq 0 ] || fail "PM2 active release reference not detected (status $pm2_match_status)"
-base_native_path="$(fixture_native_path "${RELEASES}/base")"
+base_native_path="$(cygpath -m "${RELEASES}/base")"
 set +e
 deploy_release_reference_status "$base_native_path" "$pm2_json" >/dev/null 2>&1
 pm2_match_status=$?
@@ -182,8 +174,8 @@ set -e
 pass "retention detects active PM2 cwd/script references without exposing PM2 env"
 
 setup_fixture "unrelated-pm2"
-base_native_path="$(fixture_native_path "${RELEASES}/base")"
-elsewhere_native_path="$(fixture_native_path "${tmp_root}/elsewhere")"
+base_native_path="$(cygpath -m "${RELEASES}/base")"
+elsewhere_native_path="$(cygpath -m "${tmp_root}/elsewhere")"
 pm2_json="[{\"name\":\"unrelated-service\",\"pid\":999999,\"pm2_env\":{\"status\":\"online\",\"pm_cwd\":\"${elsewhere_native_path}\",\"pm_exec_path\":\"${elsewhere_native_path}/server.js\"}}]"
 set +e
 deploy_release_reference_status "$base_native_path" "$pm2_json" >/dev/null 2>&1
@@ -243,18 +235,8 @@ if grep -Fq 'queue: max' "$workflow_file"; then fail "actionlint-incompatible co
 grep -Fq "github.ref == 'refs/heads/main'" "$workflow_file" || fail "manual dispatch is not restricted to main"
 grep -Fq 'flock -n 9' "$deploy_script" || fail "server-side deploy lock is missing"
 grep -Fq 'flock -w 360 9' "${script_dir}/rollback-production-git.sh" || fail "rollback lock wait is missing"
-rollback_script="${script_dir}/rollback-production-git.sh"
-if grep -Eq 'pm2 (reload|restart|stop|delete) all' "$deploy_script" "$rollback_script"; then
+if grep -Eq 'pm2 (reload|restart|stop|delete) all|pm2 save' "$deploy_script" "${script_dir}/rollback-production-git.sh"; then
   fail "unrelated/global PM2 operation detected"
-fi
-# Existing deploy behavior persists verified process state for systemd resurrection.
-# Allow only that explicit save; rollback must never write the process dump.
-pm2_save_pattern='^[[:space:]]*[^#[:space:]].*pm2[[:space:]]+save|^[[:space:]]*pm2[[:space:]]+save'
-save_count="$(grep -Ec "$pm2_save_pattern" "$deploy_script" || true)"
-[ "$save_count" -eq 1 ] || fail "unexpected number of PM2 process dump writes"
-grep -Fqx '      if pm2 save >/dev/null 2>&1; then' "$deploy_script" || fail "expected verified PM2 process dump write missing"
-if grep -Eq "$pm2_save_pattern" "$rollback_script"; then
-  fail "rollback must not write the PM2 process dump"
 fi
 grep -Fq 'PRODUCTION_DOMAIN: ecfc.fans' "$workflow_file" || fail "public health canonical domain is missing"
 pass "deployment keeps migration bounded and ordered before switch without cancelling a running deployment"
@@ -291,22 +273,5 @@ if (contender.status !== 9) {
 NODE
   pass "cross-process exclusive lock rejects a concurrent deployment (Windows simulation; GNU flock checked by production preflight)"
 fi
-
-# Once the shared escrow floor exists, normal deploy and rollback use the
-# same atomic switch boundary and may never point to an incompatible release.
-mkdir -p "$(dirname -- "$RELEASES")/shared" "$RELEASES/candidate/scripts"
-escrow_floor="$(dirname -- "$RELEASES")/shared/.shun-escrow-floor"
-printf '%s\n' 'shun-escrow-v1' > "$escrow_floor"
-printf '%s\n' 'shun-escrow-v1' > "$RELEASES/candidate/scripts/shun-escrow-compat.version"
-deploy_atomic_switch "$RELEASES/candidate" "$CURRENT" "$RELEASES" || fail "compatible escrow switch"
-if deploy_atomic_switch "$RELEASES/newer" "$CURRENT" "$RELEASES" 2>/dev/null; then
-  fail "missing escrow compatibility manifest allowed a switch"
-fi
-[ "$(deploy_current_target "$CURRENT")" = "$(deploy_normalize_path "$RELEASES/candidate")" ] || fail "blocked escrow switch changed current"
-printf '%s\n' 'invalid' > "$escrow_floor"
-if deploy_atomic_switch "$RELEASES/candidate" "$CURRENT" "$RELEASES" 2>/dev/null; then
-  fail "malformed escrow floor allowed a switch"
-fi
-pass "standard deploy and rollback switch refuses escrow-incompatible targets and malformed floor"
 
 echo "DEPLOY_SAFETY_TESTS=${pass_count}"

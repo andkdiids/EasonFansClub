@@ -1,7 +1,5 @@
 import { Prisma, type ShunItemCode, type ShunItemEventType } from '@prisma/client'
 
-import { isFreeShunItemCode } from './shun-item-rules'
-
 type Tx = Prisma.TransactionClient
 
 export class ShunItemInventoryError extends Error {
@@ -20,9 +18,7 @@ export async function lockShunItemUsers(tx: Tx, userIds: readonly string[]) {
   if (rows.length !== ids.length) throw new ShunItemInventoryError('MISSING_USER')
 }
 
-type SingleMovementType = Exclude<ShunItemEventType, 'PACK_AWARD'>
-
-const changes: Record<SingleMovementType, readonly [number, number]> = {
+const changes: Record<ShunItemEventType, readonly [number, number]> = {
   DAILY_MAIN: [1, 0],
   COMMUNITY_DROP: [1, 0],
   WEEKLY_REWARD: [1, 0],
@@ -35,13 +31,12 @@ const changes: Record<SingleMovementType, readonly [number, number]> = {
   USED: [-1, 0],
   RESERVED: [-1, 1],
   RELEASED: [1, -1],
-  // Pack awards use an atomic bulk path, never the free single-item writer.
 }
 
 type ItemMovement = {
   userId: string
   code: ShunItemCode
-  type: SingleMovementType
+  type: ShunItemEventType
   requestKey: string
   day: string
   configVersion: number
@@ -52,12 +47,9 @@ type ItemMovement = {
 export async function postShunItemMovement(
   tx: Tx,
   movement: ItemMovement,
-  options: { consumePending?: boolean; exclusiveEscrow?: boolean } = {},
+  options: { consumePending?: boolean } = {},
 ) {
   const { userId, code, type, requestKey } = movement
-  const challengeEscrow = options.exclusiveEscrow && (code === 'GUESS_AFFECTION' || code === 'TRUST')
-    && (type === 'RESERVED' || type === 'RELEASED' || (type === 'USED' && options.consumePending))
-  if (type !== 'USED' && !isFreeShunItemCode(code) && !challengeEscrow) throw new Error('INVALID_SHUN_ITEM_SOURCE')
   if (options.consumePending && type !== 'USED') throw new Error('INVALID_SHUN_ITEM_MOVEMENT')
   const [availableDelta, pendingDelta] = options.consumePending ? [0, -1] : changes[type]
   const prior = await tx.shunItemEntry.findUnique({
