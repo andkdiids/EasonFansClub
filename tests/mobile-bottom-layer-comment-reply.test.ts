@@ -108,7 +108,9 @@ test('页面容器和社区内容不再重复叠加固定 86 或 88 像素补偿
 test('E院广场发现流使用可持续加载的 sentinel，并保留独立滚动底部间距', () => {
   assert.match(forum, /forum-discovery-sentinel/)
   assert.match(forum, /IntersectionObserver/)
-  assert.match(forum, /rootMargin: '420px 0px'/)
+  assert.match(forum, /const distance = Math\.max\(560, Math\.min\(960, window\.innerHeight\)\)/)
+  assert.match(forum, /rootMargin: '0px 0px ' \+ distance \+ 'px 0px'/)
+  assert.match(forum, /if \(entries\.some\(entry => entry\.isIntersecting\)\) void loadPage\(false\)/)
   assert.match(css, /\.forum-discovery-page \{ display:block; min-height:100dvh;/)
 })
 

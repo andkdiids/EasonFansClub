@@ -52,7 +52,7 @@ test('isolated MySQL: forum discovery preserves eligibility and keyset order', {
     await prisma.profile.createMany({ data: ids.map(userId => ({ userId, displayName: userId })) })
     const featured = Array.from({ length: 620 }, (_, i) => {
       const createdAt = new Date(lead.getTime() - i * 120_000)
-      return { id: prefix + '-post-' + String(i).padStart(4, '0'), title: 'Fixture ' + i, content: 'Fixture body', boardId, authorId: ids[i % ids.length],
+      return { id: prefix + '-post-' + String(i).padStart(4, '0'), title: 'Fixture ' + i, content: 'Fixture body', boardId, authorId: ids[!loadEnabled && i >= 440 && i < 570 ? 4 : i % ids.length],
         createdAt, publishedAt: createdAt, likeCount: i % 23, replyCount: i % 5, favoriteCount: i % 7, viewCount: i % 61 }
     })
     await prisma.post.createMany({ data: [
@@ -170,6 +170,33 @@ test('isolated MySQL: forum discovery preserves eligibility and keyset order', {
     assert.equal(new Set(resultIds).size, 24)
     assert.ok(hiddenIds.every(id => !resultIds.includes(id)))
     assert.equal(first.body.trendingTopics?.length ?? 0, 0)
+
+    const rollingPostIds = new Set<string>()
+    const rollingAuthorIds = new Set<string>()
+    const usedCursors = new Set<string>()
+    let recommendationAnchor: string | null = null
+    let exhausted = false
+    for (let page = 0; page < 100; page += 1) {
+      const result = await call({ mode: 'recommend', feedSeed: seed, limit: 12, includeTopics: false,
+        recommendationPaging: 'keyset-v2', cursor: recommendationAnchor,
+        seenPostIds: [...rollingPostIds].slice(-500), seenAuthorIds: [...rollingAuthorIds].slice(-500) })
+      assert.equal(result.status, 200)
+      assert.ok(result.body.posts.length > 0)
+      for (const post of result.body.posts) {
+        assert.ok(!rollingPostIds.has(post.id), 'no repeats even after the 500-entry transport cap')
+        rollingPostIds.add(post.id)
+        rollingAuthorIds.add(post.author.id)
+      }
+      if (!result.body.hasMore) { exhausted = true; break }
+      assert.ok(result.body.nextCursor?.startsWith('r2|'))
+      assert.ok(!usedCursors.has(result.body.nextCursor!), 'a continuation cannot return its own cursor')
+      usedCursors.add(result.body.nextCursor!)
+      recommendationAnchor = result.body.nextCursor
+    }
+    assert.ok(exhausted, 'recommendation traversal terminates')
+    assert.equal(rollingPostIds.values().next().value, pinnedId, 'ordinary pins still precede recommendation')
+    assert.deepEqual([...rollingPostIds].sort(), [pinnedId, ...featured.map(post => post.id)].sort(),
+      'entire 621-post stream across multiple windows, including a one-author window, remains visible without omissions')
     const summarize = ({ ms, queries, bytes }: typeof first) => ({ ms, queries, bytes })
     console.log(JSON.stringify({ directHandler: true, syntheticRows: featured.length + 4,
       latest: summarize(latest), latestNext: summarize(latestNext), recommend: summarize(first), recommendNext: summarize(next) }))

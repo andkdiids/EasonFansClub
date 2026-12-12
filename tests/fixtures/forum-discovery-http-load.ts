@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 
 type Mode = 'recommend' | 'latest' | 'friends'
-type Body = { mode: Mode; board?: string; limit: number; includeTopics: boolean; cursor?: string | null; feedSeed?: string | null; seenPostIds?: string[]; seenAuthorIds?: string[] }
+type Body = { mode: Mode; recommendationPaging?: 'keyset-v2'; board?: string; limit: number; includeTopics: boolean; cursor?: string | null; feedSeed?: string | null; seenPostIds?: string[]; seenAuthorIds?: string[] }
 type Phase = 'first' | 'next' | 'refresh'
 type Page = {
   posts: { id: string; author: { id: string } }[]
@@ -132,7 +132,7 @@ export async function runIsolatedForumLoad(options: {
     const mode: Mode = (['recommend', 'latest', 'friends'] as const)[idx % 3]
     const base: Body = { mode, limit: 12, includeTopics: true,
       ...(mode === 'latest' && fixtureBoard && idx % 2 === 0 ? { board: fixtureBoard } : {}),
-      ...(mode === 'recommend' ? { feedSeed: started.toString(36) + '.forum-load-fixed-' + idx } : {}) }
+      ...(mode === 'recommend' ? { feedSeed: started.toString(36) + '.forum-load-fixed-' + idx, ...(variant === 'after' ? { recommendationPaging: 'keyset-v2' as const } : {}) } : {}) }
     const token = accessTokens[Math.floor(idx / 3) % accessTokens.length]
     async function call(phase: Phase, body: Body): Promise<Page | undefined> {
       const requestText = JSON.stringify(body)

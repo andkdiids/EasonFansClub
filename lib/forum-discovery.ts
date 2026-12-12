@@ -4,6 +4,8 @@ export const FORUM_DISCOVERY_PAGE_SIZE = 12
 export const FORUM_DISCOVERY_MIN_PAGE_SIZE = 8
 export const FORUM_DISCOVERY_MAX_PAGE_SIZE = 20
 export const FORUM_DISCOVERY_RECENT_RECOMMENDATION_LIMIT = 60
+export const FORUM_DISCOVERY_SEEN_LIMIT = 500
+export const FORUM_RECOMMENDATION_KEYSET = 'keyset-v2'
 export const FORUM_PRESENTATION_MODE_STORAGE_KEY = 'forum-presentation-mode'
 export const FORUM_FISH_MINIMAL_STORAGE_KEY = 'forum-fish-minimal'
 
@@ -164,7 +166,7 @@ export function appendUniqueDiscoveryPosts<T extends { id: string }>(
   return next
 }
 
-export function normalizeDiscoveryIds(values: unknown, max = 500) {
+export function normalizeDiscoveryIds(values: unknown, max = FORUM_DISCOVERY_SEEN_LIMIT) {
   if (!Array.isArray(values)) return []
   return [...new Set(values
     .filter((value): value is string => typeof value === 'string')

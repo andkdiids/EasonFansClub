@@ -22,6 +22,8 @@ import {
   buildForumDiscoveryTabs,
   appendUniqueDiscoveryPosts,
   FORUM_DISCOVERY_PAGE_SIZE,
+  FORUM_DISCOVERY_SEEN_LIMIT,
+  FORUM_RECOMMENDATION_KEYSET,
   FORUM_FISH_MINIMAL_STORAGE_KEY,
   FORUM_PRESENTATION_MODE_STORAGE_KEY,
   mergeRecentRecommendedPostIds,
@@ -214,8 +216,9 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
           cursor: requestCursor,
           feedSeed: requestFeedSeed,
           includeTopics: false,
-          seenPostIds: !reset && mode === 'recommend' ? [...seenPostIdsRef.current] : [],
-          seenAuthorIds: !reset && mode === 'recommend' ? [...seenAuthorIdsRef.current] : [],
+          recommendationPaging: mode === 'recommend' && presentationMode !== 'fish' ? FORUM_RECOMMENDATION_KEYSET : undefined,
+          seenPostIds: !reset && mode === 'recommend' ? [...seenPostIdsRef.current].slice(-FORUM_DISCOVERY_SEEN_LIMIT) : [],
+          seenAuthorIds: !reset && mode === 'recommend' ? [...seenAuthorIdsRef.current].slice(-FORUM_DISCOVERY_SEEN_LIMIT) : [],
           recentRecommendedPostIds: requestRecentRecommendedPostIds,
         }),
         })
@@ -292,7 +295,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
       if (requestRef.current?.promise === request) requestRef.current = null
     })
     return request
-  }, [boardValue, mode, persistSession, query, sessionKey, viewerScope])
+  }, [boardValue, mode, persistSession, presentationMode, query, sessionKey, viewerScope])
 
   useEffect(() => setSearchValue(query), [query])
 
