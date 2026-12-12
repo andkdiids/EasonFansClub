@@ -18,7 +18,16 @@ export function challengeHold(kind: ChallengeKind) {
     : { actor: Math.ceil(SHUN_EXCLUSIVE_RULES.guess.reverseMax / 2), target: SHUN_EXCLUSIVE_RULES.guess.base }
 }
 
+export const SHUN_CHALLENGE_WINDOW_MS = 12 * 60 * 60 * 1000
+
+
 export function shunChallengeDeadline(now: Date) {
+  const started = now.getTime()
+  if (!Number.isFinite(started)) throw new RangeError('INVALID_SHUN_CHALLENGE_TIME')
+  return new Date(started + SHUN_CHALLENGE_WINDOW_MS)
+}
+
+export function legacyShunChallengeDeadline(now: Date) {
   const shift = 8 * 60 * 60 * 1000
   const clock = new Date(now.getTime() + shift)
   if (Number.isNaN(clock.getTime())) throw new RangeError('INVALID_SHUN_CHALLENGE_TIME')
@@ -98,4 +107,8 @@ export function challengeChoicesForViewer(state: ChallengeState, seat: Challenge
   const viewerChoice = seat === 'actor' ? state.actorChoice : state.targetChoice
   const peerChoice = seat === 'actor' ? state.targetChoice : state.actorChoice
   return { viewerChoice, ...(complete ? { peerChoice } : {}) }
+}
+export function effectiveShunChallengeDeadline(createdAt: Date, expiresAt: Date) {
+  return expiresAt.getTime() === legacyShunChallengeDeadline(createdAt).getTime()
+    ? shunChallengeDeadline(createdAt) : expiresAt
 }

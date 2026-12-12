@@ -12,6 +12,7 @@ import { topicActivityTestDirty } from '@/lib/topic-activity-test-presentation'
 import { isTopicActivityOriginalObjectKey } from '@/lib/topic-activity-image-original'
 import { assertTopicLotterySourceRules, lockTopicLotteryRulesForSubmission, syncTopicLotteryEligibilityInTransaction } from '@/lib/topic-activity-v2-lottery'
 import { topicRewardReleaseDue } from '@/lib/topic-activity-reward-timing'
+import { december22Start, december22End, effectiveMemoirShareRewardTiming, uses2026MemoirShareRewards } from '@/lib/annual-memoir-share-rewards'
 import {
   createDefaultTopicActivityV2Program, normalizeTopicActivityV2Program,
   publicTopicActivityV2Program, readTopicActivityV2Program,
@@ -111,8 +112,12 @@ export function topicV2EntryGrantKey(activityId: string, rewardEntryId: string, 
 }
 function fixedKey(activityId: string, userId: string) { return 'topic-activity:' + activityId + ':' + userId + ':points' }
 function medalKey(activityId: string, userId: string, badgeId: string) { return 'topic-activity:' + activityId + ':' + userId + ':badge:' + badgeId }
-function rewardReleaseDue(activity: Pick<Activity, 'rewardGrantMode' | 'rewardGrantAt'>, now: Date) {
+function rewardReleaseDue(activity: Parameters<typeof topicRewardReleaseDue>[0], now: Date) {
   return topicRewardReleaseDue(activity, now)
+}
+const memoirShareSelect = { year: true, publishedYear: true, enabled: true, settlementAt: true, annualBadgeId: true } as const
+function readMemoirShareConfig(tx: Prisma.TransactionClient, activityId: string) {
+  return tx.annualMemoirConfig.findUnique({ where: { activityId }, select: memoirShareSelect })
 }
 function snapshotDate(value: unknown) {
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null
@@ -187,10 +192,11 @@ async function grantBadgeForGrant(tx: Prisma.TransactionClient, activity: Pick<A
   const snapshot = record(grant.rewardSnapshot)
   const badgeId = typeof snapshot.badgeId === 'string' ? snapshot.badgeId : grant.badgeId
   const effectiveAt = snapshotDate(snapshot.effectiveAt) || now
+  const annualShare = uses2026MemoirShareRewards(await readMemoirShareConfig(tx, activity.id))
   if (!badgeId) fail('TOPIC_V2_BADGE_INVALID', '活动勋章快照不完整')
   const badge = await grantBadgeWithTransaction(tx, {
     userId: grant.userId, badgeId, sourceType: 'TOPIC_ACTIVITY_REWARD', sourceId: activity.id,
-    grantKey: grant.grantKey, obtainedAt: effectiveAt,
+    grantKey: grant.grantKey, obtainedAt: annualShare ? now : effectiveAt,
     availabilityMode: 'HISTORICAL_WINDOW',
     historicalWindow: { from: activity.startsAt || effectiveAt, until: activity.endsAt || effectiveAt },
     grantReason: '话题活动「' + activity.title + '」限定勋章', deferPhase3Effects: true,
@@ -206,11 +212,15 @@ export async function grantTopicActivityV2MedalForEventInTransaction(
   input: { userId: string; event: 'PLATFORM' | 'APPROVED_COMMENT' | 'POLL' | 'TEST'; effectiveAt: Date; now: Date; rewardEntryId?: string | null; submissionId?: string | null },
 ) {
   const program = requireTopicV2Program(activity)
-  const medal = program.medal
-  if (!medal.enabled || !medal.badgeId || !medal.triggers.includes(input.event)) return null
+  const memoir = await readMemoirShareConfig(tx, activity.id)
+  const annualShare = uses2026MemoirShareRewards(memoir)
+  const medal = annualShare
+    ? { ...program.medal, enabled: true, badgeId: memoir.annualBadgeId, triggers: ['PLATFORM'] as const, allowLateReview: true }
+    : program.medal
+  if (!medal.enabled || !medal.badgeId || !medal.triggers.some(trigger => trigger === input.event)) return null
   requireReviewWindow(activity, input.effectiveAt)
   if (!medal.allowLateReview && activity.endsAt && input.now > activity.endsAt) return null
-  const previousMedal = await tx.topicActivityRewardGrant.findFirst({ where: { activityId: activity.id, userId: input.userId, kind: 'BADGE', status: 'GRANTED' } })
+  const previousMedal = await tx.topicActivityRewardGrant.findFirst({ where: { activityId: activity.id, userId: input.userId, kind: 'BADGE', status: 'GRANTED', ...(annualShare ? { badgeId: medal.badgeId } : {}) } })
   if (previousMedal) return previousMedal
   const participation = await syncParticipation(tx, activity.id, input.userId, input.now)
   const grant = await createGrant(tx, {
@@ -228,7 +238,7 @@ export async function grantTopicActivityV2MedalForEventInTransaction(
     ? grant
     : await tx.topicActivityRewardGrant.update({ where: { id: grant.id }, data: { status: 'PENDING', errorMessage: null } })
   if (activeGrant.status === 'GRANTED') return activeGrant
-  if (!rewardReleaseDue(activity, input.now)) {
+  if (annualShare || !rewardReleaseDue(activity, input.now)) {
     await refreshParticipation(tx, participation.id, input.now)
     return activeGrant
   }
@@ -445,7 +455,7 @@ export async function reviewTopicActivityV2Submission(input: { activityId?: stri
       if (entryGrant.status !== 'GRANTED') entryGrant = await tx.topicActivityRewardGrant.update({ where: { id: entryGrant.id }, data: { status: 'PENDING', errorMessage: null } })
       const approvedSnapshot = snapshotWithApproval(entryGrant.rewardSnapshot, { approvalStatus: 'APPROVED', approvedAt: now.toISOString(), approvedById: input.reviewerId })
       entryGrant = await tx.topicActivityRewardGrant.update({ where: { id: entryGrant.id }, data: { rewardSnapshot: json(approvedSnapshot) } })
-      if (rewardReleaseDue(activity, now)) entryGrant = await grantPoints(tx, activity, entryGrant, now)
+      if (!uses2026MemoirShareRewards(await readMemoirShareConfig(tx, activity.id)) && rewardReleaseDue(activity, now)) entryGrant = await grantPoints(tx, activity, entryGrant, now)
     } else if (entry && input.status === 'REJECTED') {
       const anotherApprovedSubmission = await hasApprovedSubmission(tx, activity, submission.userId, entry.id, submission.id)
       if (!anotherApprovedSubmission && entryGrant && entryGrant.status !== 'GRANTED' && entryGrant.status !== 'CANCELLED') {
@@ -526,7 +536,7 @@ export async function claimTopicActivityV2FixedReward(input: { activityId: strin
           status: 'PENDING', errorMessage: null,
           rewardSnapshot: json(snapshotWithApproval(snapshot, { approvalStatus: 'APPROVED', approvedAt: now.toISOString(), approvedById: input.reviewerId })),
         } })
-        if (rewardReleaseDue(activity, now)) grant = await grantPoints(tx, activity, grant, now)
+        if (rewardReleaseDue(effectiveMemoirShareRewardTiming(activity, await readMemoirShareConfig(tx, activity.id)), now)) grant = await grantPoints(tx, activity, grant, now)
       }
       await refreshParticipation(tx, grant.participationId, now)
       return { grant, changed: true, pendingReview: false }
@@ -548,7 +558,7 @@ export async function claimTopicActivityV2FixedReward(input: { activityId: strin
     grant = await createGrant(tx, { participationId: participation.id, activityId: activity.id, userId: input.userId,
       points: program.fixedReward.points, origin: 'FIXED', grantKey: key,
       snapshot: { ...program.fixedReward, ...evidenceSnapshot, claimedAt: now.toISOString(), effectiveAt: evidence.toISOString(), approvalStatus: pendingReview ? 'PENDING' : 'APPROVED', ...(pendingReview ? {} : { approvedAt: now.toISOString() }) } })
-    if (!pendingReview && rewardReleaseDue(activity, now)) grant = await grantPoints(tx, activity, grant, now)
+    if (!pendingReview && rewardReleaseDue(effectiveMemoirShareRewardTiming(activity, await readMemoirShareConfig(tx, activity.id)), now)) grant = await grantPoints(tx, activity, grant, now)
     await refreshParticipation(tx, participation.id, now)
     return { grant, changed: true, pendingReview }
   })
@@ -621,7 +631,8 @@ async function processTopicActivityV2RewardGrant(rewardId: string, now: Date) {
       await refreshParticipation(tx, grant.participationId, now)
       return 'CANCELLED' as const
     }
-    if (!rewardReleaseDue(activity, now)) return 'PENDING' as const
+    const config = await readMemoirShareConfig(tx, activity.id)
+    if (!rewardReleaseDue(effectiveMemoirShareRewardTiming(activity, config), now)) return 'PENDING' as const
     await tx.topicActivityRewardGrant.update({ where: { id: rewardId }, data: { status: 'PROCESSING', errorMessage: null } })
     let current = grant
     if (grant.origin === 'PLATFORM') {
@@ -678,15 +689,67 @@ async function markTopicActivityV2RewardFailed(rewardId: string, now: Date, erro
   }
 }
 
+// Stage only absent historical badge items; leave all proven past payments untouched.
+// The item and participant locks used by normal review also serialize this repair.
+async function stage2026MemoirShareBadgeBacklog(now: Date) {
+  // Only the existing 2026 campaign needs a historical repair; no all-time scan.
+  if (now < new Date('2026-12-13T00:00:00+08:00') || now >= new Date('2027-01-01T00:00:00+08:00')) return
+  const entries = await prisma.$queryRaw<Array<{ activityId: string; userId: string; approvedAt: Date }>>`
+    SELECT s.activityId, s.userId, MIN(s.submittedAt) AS approvedAt
+    FROM TopicActivitySubmission s
+    JOIN AnnualMemoirConfig c ON c.activityId = s.activityId
+    JOIN Activity a ON a.id = s.activityId
+    JOIN TopicActivityRewardEntry e ON e.id = s.rewardEntryId AND e.activityId = s.activityId
+    JOIN Reply cm ON cm.id = s.commentId AND cm.postId = a.activityPostId
+    WHERE c.year = 2026 AND c.publishedYear = 2026 AND c.enabled = TRUE AND c.annualBadgeId IS NOT NULL
+      AND a.status = 'PUBLISHED'
+      AND s.status = 'APPROVED' AND s.commentDeletedAt IS NULL AND cm.isDeleted = FALSE AND cm.parentId IS NULL
+      AND (a.startsAt IS NULL OR s.submittedAt >= a.startsAt)
+      AND (a.endsAt IS NULL OR s.submittedAt <= a.endsAt)
+      AND e.platformKey IN (${Prisma.join(annualMemoirPlatforms.map(([platform]) => platform))})
+      AND NOT EXISTS (
+        SELECT 1 FROM TopicActivityRewardGrant r
+        WHERE r.activityId = s.activityId AND r.userId = s.userId
+          AND r.kind = 'BADGE' AND r.badgeId = c.annualBadgeId AND r.status <> 'CANCELLED'
+      )
+    GROUP BY s.activityId, s.userId
+    ORDER BY MIN(s.submittedAt), s.userId LIMIT 24
+  `
+  for (const { activityId, userId, approvedAt } of entries) {
+    try {
+      await withTopicV2Transaction(async (tx) => {
+        const activity = await lockTopicV2Activity(tx, activityId)
+        if (!uses2026MemoirShareRewards(await readMemoirShareConfig(tx, activityId)) ||
+          !await hasApprovedSubmission(tx, activity, userId, null, undefined, true)) return
+        await grantTopicActivityV2MedalForEventInTransaction(tx, activity, {
+          userId, event: 'PLATFORM', effectiveAt: approvedAt, now,
+        })
+      })
+    } catch (error) {
+      console.error('[topic-v2.annual-share.backlog]', { activityId, errorName: error instanceof Error ? error.name : 'UNKNOWN' })
+    }
+  }
+}
+
 export async function dispatchDueTopicActivityV2Rewards(input: { now?: Date; batchSize?: number } = {}) {
   const now = input.now || new Date()
   const batchSize = Math.min(Math.max(Math.trunc(input.batchSize || 100), 1), 500)
+  await stage2026MemoirShareBadgeBacklog(now)
   const rows = await prisma.topicActivityRewardGrant.findMany({
     where: {
       origin: { in: ['PLATFORM', 'FIXED', 'BADGE'] }, status: { in: ['PENDING', 'FAILED'] },
       Activity: { status: { not: 'CANCELLED' }, OR: [
-        { rewardGrantMode: 'IMMEDIATE' },
-        { rewardGrantMode: 'SCHEDULED', rewardGrantAt: { lte: now } },
+        { rewardGrantMode: 'IMMEDIATE', OR: [
+          { annualMemoirConfig: { is: null } },
+          { annualMemoirConfig: { isNot: { enabled: true, year: 2026, publishedYear: 2026 } } },
+          { annualMemoirConfig: { is: { enabled: true, year: 2026, publishedYear: 2026,
+            settlementAt: { gte: new Date(december22Start), lt: new Date(december22End), lte: now } } } },
+        ] },
+        { rewardGrantMode: 'SCHEDULED', rewardGrantAt: { lte: now }, OR: [
+          { annualMemoirConfig: { is: null } },
+          { annualMemoirConfig: { isNot: { enabled: true, year: 2026, publishedYear: 2026 } } },
+          { rewardGrantAt: { gte: new Date(december22Start) } },
+        ] },
       ] },
       OR: [
         { origin: { in: ['PLATFORM', 'BADGE'] } },
@@ -711,10 +774,12 @@ export async function dispatchDueTopicActivityV2Rewards(input: { now?: Date; bat
 }
 
 export async function getTopicActivityV2View(activityId: string, userId?: string | null, isAdmin = false) {
-  const activity = await prisma.activity.findUnique({ where: { id: activityId }, select: { id: true, title: true, type: true, status: true, startsAt: true, endsAt: true, allowImageAttachments: true, activityPostId: true, topicProgram: true, annualMemoirConfig: { select: { enabled: true, previewAt: true } }, ActivityPost: { select: { authorId: true } } } })
+  const activity = await prisma.activity.findUnique({ where: { id: activityId }, select: { id: true, title: true, type: true, status: true, startsAt: true, endsAt: true, allowImageAttachments: true, activityPostId: true, topicProgram: true, rewardGrantMode: true, rewardGrantAt: true, annualMemoirConfig: { select: { ...memoirShareSelect, previewAt: true } }, ActivityPost: { select: { authorId: true } } } })
   if (!activity || activity.type !== 'TOPIC_ACTIVITY' || (!isAdmin && !['PUBLISHED', 'CANCELLED'].includes(activity.status))) fail('TOPIC_V2_ACTIVITY_NOT_FOUND', '活动不存在', 404)
   const program = readTopicActivityV2Program(activity.topicProgram)
   const memoir = activity.annualMemoirConfig
+  const annualShare = uses2026MemoirShareRewards(memoir)
+  const rewardTiming = effectiveMemoirShareRewardTiming(activity, memoir)
   if (memoir && !isAdmin && (!memoir.enabled || new Date() < memoir.previewAt)) fail('TOPIC_V2_ACTIVITY_NOT_FOUND', '活动不存在', 404)
   const visible = isAdmin ? program || createDefaultTopicActivityV2Program() : program?.enabled ? program : null
   const entries = visible?.entries.filter((entry) =>
@@ -743,13 +808,18 @@ export async function getTopicActivityV2View(activityId: string, userId?: string
     myProgress = { submissions, grants, pollVotes: votes, testAttempts: attempts, completedPlatforms: platforms,
       fixedRewardGranted: fixedPoints > 0, platformGrantedPoints: platformPoints, fixedGrantedPoints: fixedPoints, totalGrantedPoints: platformPoints + fixedPoints,
       submittedCount, approvedCount,
-      medal: paid.find((grant) => grant.kind === 'BADGE' && (!visible.medal.badgeId || grant.badgeId === visible.medal.badgeId)) || null,
+      medal: paid.find((grant) => grant.kind === 'BADGE' &&
+        (annualShare ? grant.badgeId === memoir.annualBadgeId : !visible.medal.badgeId || grant.badgeId === visible.medal.badgeId)) || null,
+      ...(annualShare ? {
+        shareMedalStatus: grants.find(grant => grant.kind === 'BADGE' && grant.badgeId === memoir.annualBadgeId && grant.status !== 'CANCELLED')?.status
+          || (approvedCount > 0 ? 'PENDING' : null),
+      } : {}),
       remainingPlatformCount: limit === null ? null : Math.max(0, limit - platforms.length),
       remainingPlatforms: [...new Set(entries.map((entry) => entry.platformKey))].filter((key) => !platforms.includes(key)),
     }
   }
   return { activity: { id: activity.id, title: activity.title, status: activity.status, startsAt: activity.startsAt, endsAt: activity.endsAt,
-    allowImageAttachments: activity.allowImageAttachments, activityPostId: activity.activityPostId, postAuthorId: activity.ActivityPost?.authorId || null },
+    allowImageAttachments: activity.allowImageAttachments, activityPostId: activity.activityPostId, rewardGrantAt: rewardTiming.rewardGrantAt, postAuthorId: activity.ActivityPost?.authorId || null },
     program: visible ? isAdmin ? visible : publicTopicActivityV2Program(memoir ? { ...visible, entries } : visible) : null, entries, myProgress, canReview: isAdmin }
 }
 

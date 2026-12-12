@@ -102,8 +102,22 @@ export async function runExclusiveDeadlineSweep(now = new Date()) {
   if (exclusiveSweepInFlight || !canServiceExistingShunPack()) return
   exclusiveSweepInFlight = true
   try {
+    // Convert only the known Shanghai-midnight rule on rows still waiting;
+    // cap each sweep and retain any backoff already assigned by the worker.
+    await prisma.$executeRaw`
+      UPDATE ShunExclusiveChallenge
+      SET retryAvailableAt = CASE WHEN retryAttempts = 0 THEN DATE_ADD(createdAt, INTERVAL 12 HOUR)
+          ELSE GREATEST(retryAvailableAt, DATE_ADD(createdAt, INTERVAL 12 HOUR)) END,
+          expiresAt = DATE_ADD(createdAt, INTERVAL 12 HOUR)
+      WHERE status = 'WAITING'
+        AND expiresAt = DATE_ADD(DATE(DATE_ADD(createdAt, INTERVAL 8 HOUR)), INTERVAL 16 HOUR)
+        AND expiresAt <> DATE_ADD(createdAt, INTERVAL 12 HOUR)
+      ORDER BY expiresAt, id LIMIT 25
+    `
+    // Keep a short worker grace so a timely complete request can reach the same write lock.
+    const dueAt = new Date(now.getTime() - 5000)
     const due = await prisma.shunExclusiveChallenge.findMany({
-      where: { status: 'WAITING', retryAvailableAt: { lte: now }, expiresAt: { lte: now } },
+      where: { status: 'WAITING', retryAvailableAt: { lte: now }, expiresAt: { lte: dueAt } },
       select: { id: true, retryAttempts: true, retryAvailableAt: true },
       orderBy: [{ retryAvailableAt: 'asc' }, { id: 'asc' }], take: SHUN_DEADLINE_BATCH,
     })
@@ -113,7 +127,7 @@ export async function runExclusiveDeadlineSweep(now = new Date()) {
         // a restarted process cannot retry it immediately, and poison rows
         // leave the head of the bounded queue without losing the game state.
         const claimed = await prisma.shunExclusiveChallenge.updateMany({
-          where: { id, status: 'WAITING', retryAttempts, retryAvailableAt, expiresAt: { lte: now } },
+          where: { id, status: 'WAITING', retryAttempts, retryAvailableAt, expiresAt: { lte: dueAt } },
           data: { retryAttempts: Math.min(retryAttempts + 1, 1_000_000), retryAvailableAt: shunChallengeRetryAt(now, retryAttempts) },
         })
         if (claimed.count === 0) continue

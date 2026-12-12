@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { effectiveShunChallengeDeadline } from './shun-challenge-state'
 import { canServiceExistingShunPack } from './shun-pack-service-attestation'
 
 const pageSize = 12
@@ -15,7 +16,7 @@ export async function listMyShunChallenges(userId: string, cursor?: string) {
     { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
   ] } : {}
   const select = { id: true, kind: true, status: true, actorDelta: true, targetDelta: true,
-    actorId: true, createdAt: true, settledAt: true, attemptRefunded: true } as const
+    actorId: true, createdAt: true, expiresAt: true, settledAt: true, attemptRefunded: true } as const
   const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
   const [asActor, asTarget] = await Promise.all([
     prisma.shunExclusiveChallenge.findMany({ where: { actorId: userId, ...seek }, take: pageSize + 1, select, orderBy }),
@@ -24,7 +25,7 @@ export async function listMyShunChallenges(userId: string, cursor?: string) {
   const rows = [...asActor, ...asTarget].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
   const challenges = rows.slice(0, pageSize).map(({ actorId, actorDelta, targetDelta, ...row }) => {
     const seat = actorId === userId ? 'actor' : 'target'
-    return { ...row, seat, ownDelta: row.status === 'WAITING' ? null : seat === 'actor' ? actorDelta : targetDelta }
+    return { ...row, expiresAt: row.status === 'WAITING' ? effectiveShunChallengeDeadline(row.createdAt, row.expiresAt) : row.expiresAt, seat, ownDelta: row.status === 'WAITING' ? null : seat === 'actor' ? actorDelta : targetDelta }
   })
-  return { challenges, nextCursor: rows.length > pageSize ? challenges.at(-1)!.id : null }
+  return { challenges, serverNow: Date.now(), nextCursor: rows.length > pageSize ? challenges.at(-1)!.id : null }
 }
