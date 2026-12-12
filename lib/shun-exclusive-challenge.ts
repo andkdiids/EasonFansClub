@@ -130,7 +130,8 @@ type MutableAction = { viewerId: string; choice: unknown; round: number } | null
 
 /** Caller uses the same outer settings lock as open and existing Shun writes. */
 export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Date, action: MutableAction,
-  refundExtra: (actorId: string, originalDay: string) => Promise<void>) {
+  refundExtra: (actorId: string, originalDay: string) => Promise<void>,
+  canChargeTarget?: (targetId: string) => Promise<boolean>) {
   const first = await tx.shunExclusiveChallenge.findFirst({ where: {
     id, ...(action ? { OR: [{ actorId: action.viewerId }, { targetId: action.viewerId }] } : {}),
   } })
@@ -146,7 +147,7 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
     if (choice.replayed) return asViewer(row, viewerId)
     state = choice.state
   }
-  const resolution = resolveChallenge(state, now)
+  let resolution = resolveChallenge(state, now)
   const choices = { actorChoice: state.actorChoice, targetChoice: state.targetChoice }
   if (resolution.status === 'WAITING' || resolution.status === 'RESELECT') {
     const updated = await tx.shunExclusiveChallenge.update({ where: { id }, data: resolution.status === 'RESELECT'
@@ -158,6 +159,12 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
     return asViewer(updated, viewerId)
   }
 
+  // Admissions already reserve the target seat. Fail closed for old or inconsistent rows.
+  if ((resolution.status === 'SETTLED' || resolution.status === 'TIMED_OUT')
+    && resolution.fees.targetDelta < 0 && canChargeTarget && !await canChargeTarget(row.targetId)) {
+    resolution = { status: 'CANCELLED', reason: 'TARGET_RECEIVE_LIMIT', refundItem: true, refundAttempt: true,
+      fees: { actorDelta: 0, targetDelta: 0, subsidy: 0 } }
+  }
   const hold = challengeHold(row.kind)
   if (row.actorHold !== hold.actor || row.targetHold !== hold.target) throw new Error('SHUN_EXCLUSIVE_ESCROW_MISMATCH')
   const credits = escrowRelease(row.kind, resolution.fees)

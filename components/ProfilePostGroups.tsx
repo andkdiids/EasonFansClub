@@ -288,8 +288,10 @@ export function ProfilePostCollectionCards({
 
 /** The selected posts stay mounted while membership changes. */
 export function ProfilePostBatchBar({
-  groupId, selectedIds, groups, onDone, onClear, onCreated, onDelete, onExit,
+  groupId, selectedIds, groups, onDone, onClear, onCreated, onDelete, onExit, selectionControls, deleting = false,
 }: Readonly<{
+  selectionControls?: import('react').ReactNode
+  deleting?: boolean
   groupId: string
   selectedIds: string[]
   groups: ProfilePostGroupView[]
@@ -338,17 +340,23 @@ export function ProfilePostBatchBar({
   }
 
   return <>
-    <div className={collectionStyles.batchBar} data-no-swipe aria-label="批量操作">
-      <span aria-live="polite">已选 {selectedIds.length} 篇</span>
-      <button type="button" data-primary disabled={busy || !selectedIds.length} onClick={() => { setError(''); setPicking(true) }}>加入合集</button>
-      {groupId ? <button type="button" disabled={busy || !selectedIds.length} onClick={() => void submit('remove')}>从合集移除</button> : null}
-      <button type="button" data-danger aria-label="删除选中" disabled={busy || !selectedIds.length} onClick={onDelete}>删除</button>
-      <button type="button" disabled={busy} onClick={onExit}>完成</button>
+    <div className={collectionStyles.batchBar} data-profile-batch-toolbar data-no-swipe role="group" aria-label="批量操作">
+      <div className={collectionStyles.batchSummary}>
+        {selectionControls}
+        <span aria-live="polite" className={collectionStyles.selectionCount}>已选 {selectedIds.length} 篇</span>
+      </div>
+      <div className={collectionStyles.batchActions}>
+        <button type="button" data-primary disabled={busy || deleting || !selectedIds.length} onClick={() => { setError(''); setPicking(true) }}>加入合集</button>
+        <button type="button" data-danger aria-label="删除选中" disabled={busy || deleting || !selectedIds.length} onClick={onDelete}>删除</button>
+        <button type="button" onClick={onExit}>完成</button>
+      </div>
+      {groupId ? <button type="button" className={collectionStyles.batchRemove} disabled={busy || deleting || !selectedIds.length} onClick={() => void submit('remove')}>从合集移除</button> : null}
       {feedback && <p role="status" className={collectionStyles.feedback}>{feedback}</p>}
       {error && !picking && <p role="alert" className={collectionStyles.error}>{error}</p>}
     </div>
     <ProfileCollectionDialog open={picking} title="加入合集" busy={busy} onClose={()=>setPicking(false)}>
       <div className={collectionStyles.scroll}>
+        <p className={collectionStyles.feedback}>已选 {selectedIds.length} 篇作品</p>
         {groupId && <p className={collectionStyles.feedback}>加入其他合集后，作品会从当前合集移出。</p>}
         {groups.length ? <div className={collectionStyles.targets} role="group" aria-label="选择目标合集">
           {groups.map(group => <button key={group.id} type="button" aria-pressed={targetGroupId===group.id} onClick={()=>setTargetGroupId(group.id)} disabled={busy}>
@@ -367,6 +375,7 @@ export function ProfilePostBatchBar({
       </div>
       <footer className={collectionStyles.actions}>
         <button type="button" disabled={busy} onClick={()=>setCreateOpen(true)}>新建合集</button>
+        <button type="button" disabled={busy} onClick={()=>setPicking(false)}>取消</button>
         <button type="button" data-primary disabled={busy || !targetGroupId} onClick={()=>void submit('add')}>{busy ? '处理中…' : '确认加入'}</button>
       </footer>
     </ProfileCollectionDialog>

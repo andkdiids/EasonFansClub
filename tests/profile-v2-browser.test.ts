@@ -904,3 +904,81 @@ test('owner toolbar stays beside the works categories at narrow and desktop widt
     } finally { await browser.close() }
   }
 })
+
+
+test('batch actions are bordered, top-sticky and preserve the current grid on Finish', { skip: !QA, timeout: 120_000 }, async () => {
+  for (const [engine, widths] of [[chromium, [320, 360, 390, 430, 1280]], [webkit, [390]]] as const) {
+    const browser = await engine.launch()
+    try {
+      for (const width of widths) {
+        const {page, context} = await open(browser, width)
+        try {
+          await page.addScriptTag({ content: "window.__posts = Array.from({length:36}, (_,i) => ({ ...window.__posts[0], id:'fixture-toolbar-'+i, title:'作品 '+i }))" })
+          await mount(page, { id:'self-1' }, { isSelf:true })
+          const toolbar = page.getByRole('group', { name:'批量操作' })
+          const grid = page.locator('.profile-v2-grid')
+          const select = grid.locator('.profile-v2-cell-select input')
+          const add = toolbar.getByRole('button', { name:'加入合集', exact:true })
+          const remove = toolbar.getByRole('button', { name:'删除选中' })
+          const finish = toolbar.getByRole('button', { name:'完成', exact:true })
+          await grid.locator('.profile-v2-cell').first().waitFor()
+          await page.getByRole('button', { name:'管理帖子' }).click()
+          await toolbar.waitFor()
+          assert.equal(await page.getByRole('button', {name:'退出管理'}).count(),0)
+          assert.equal(await add.isDisabled(), true)
+          assert.equal(await remove.isDisabled(), true)
+          assert.equal(await finish.isEnabled(), true)
+          const measures = await toolbar.locator('button[data-primary],button[data-danger],button:has-text("完成")').evaluateAll(nodes => nodes.map(node => {
+            const rect = node.getBoundingClientRect()
+            return { width:rect.width, height:rect.height, y:rect.y, border:getComputedStyle(node).borderTopWidth }
+          }))
+          assert.equal(measures.length,3)
+          for(const m of measures) {
+            assert.ok(Math.abs(m.width - measures[0].width) < 1 && m.height === measures[0].height && m.y === measures[0].y)
+            assert.equal(m.border,'1px')
+          }
+          assert.equal(await select.first().locator('..').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1,true)
+          await mkdir(OUT,{recursive:true})
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-empty-'+engine.name()+'.png')})
+          await toolbar.getByRole('checkbox',{name:'全选已载入'}).check()
+          await toolbar.getByText('已选 36 篇',{exact:true}).waitFor()
+          await toolbar.getByRole('checkbox',{name:'全选已载入'}).uncheck()
+          await select.first().check()
+          await toolbar.getByText('已选 1 篇',{exact:true}).waitFor()
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-selected-'+engine.name()+'.png')})
+          await add.click()
+          const collection = page.getByRole('dialog',{name:'加入合集'})
+          await collection.getByText('已选 1 篇作品',{exact:true}).waitFor()
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-collection-'+engine.name()+'.png')})
+          await collection.getByRole('button',{name:'取消',exact:true}).click()
+          assert.equal(await select.first().isChecked(),true)
+          await remove.click()
+          const warning = page.getByRole('alertdialog',{name:'删除帖子'}).or(page.getByRole('dialog',{name:'删除帖子'}))
+          await warning.getByText('确定删除这 1 篇帖子？删除后无法恢复。',{exact:true}).waitFor()
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-remove-'+engine.name()+'.png')})
+          await warning.getByRole('button',{name:'取消',exact:true}).click()
+          assert.equal(await select.first().isChecked(),true)
+          await page.evaluate(() => { window.scrollTo(0, Math.min(900,document.documentElement.scrollHeight - innerHeight - 170)) })
+          await page.waitForFunction(() => {
+            const sticky = document.querySelector('[data-profile-batch-toolbar]')!
+            const header = document.querySelector('.profile-v2-works-header')!
+            return scrollY > 500 && Math.abs(sticky.getBoundingClientRect().top - header.getBoundingClientRect().bottom) <= 2
+          })
+          const before = await grid.evaluate(node => node.getBoundingClientRect().top)
+          assert.equal(await toolbar.evaluate(node => getComputedStyle(node).position),'sticky')
+          if (width === 390) {
+            await page.screenshot({path:join(OUT,'profile-batch-sticky-'+engine.name()+'.png')})
+            await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight' })
+            await page.screenshot({path:join(OUT,'profile-batch-dark-'+engine.name()+'.png')})
+          }
+          await finish.click()
+          await toolbar.waitFor({state:'detached'})
+          assert.equal(await select.count(),0)
+          assert.ok(Math.abs((await grid.evaluate(node => node.getBoundingClientRect().top)) - before) <= 2)
+          assert.ok(await page.evaluate(() => scrollY > 300))
+        } finally { await context.close() }
+      }
+    } finally { await browser.close() }
+  }
+})

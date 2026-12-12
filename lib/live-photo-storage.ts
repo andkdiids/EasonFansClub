@@ -1,4 +1,6 @@
+import { Readable } from 'node:stream'
 import COS from 'cos-nodejs-sdk-v5'
+import { retainLivePhotoPut } from '@/lib/live-photo-admission'
 import { deleteFromCos, readCosEnv } from '@/lib/tencent-cos'
 
 const STORAGE_TIMEOUT_MS = 120_000
@@ -19,15 +21,20 @@ function storageConfig() {
 }
 
 let cachedClient: COS | null = null
-function client() {
-  if (cachedClient) return cachedClient
+let guardedWriteClient: COS | null = null
+function client(guardedWrite = false) {
+  const cached = guardedWrite ? guardedWriteClient : cachedClient
+  if (cached) return cached
   const config = storageConfig()
-  cachedClient = new COS({
+  const value = new COS({
     SecretId: config.secretId,
+    ...(guardedWrite ? { Timeout: STORAGE_TIMEOUT_MS } : {}),
     SecretKey: config.secretKey,
     ...(config.sessionToken ? { SecurityToken: config.sessionToken } : {}),
   })
-  return cachedClient
+  if (guardedWrite) guardedWriteClient = value
+  else cachedClient = value
+  return value
 }
 
 function normalizeKey(key: string) {
@@ -36,11 +43,49 @@ function normalizeKey(key: string) {
   return value
 }
 
+const definitePutRejections = new Set([
+  'AccessDenied', 'InvalidAccessKeyId', 'InvalidArgument', 'InvalidBucketName', 'NoSuchBucket',
+  'SignatureDoesNotMatch', 'RequestTimeTooSkewed', 'ExpiredToken', 'EntityTooLarge',
+  'InvalidDigest', 'BadDigest', 'MissingContentLength', 'InvalidRequest', 'InvalidObjectState',
+])
+
+function confirmedPutRejection(error: unknown) {
+  const value = error as { code?: unknown; statusCode?: unknown; headers?: Record<string, unknown> } | null
+  return typeof value?.code === 'string' && definitePutRejections.has(value.code)
+    && typeof value.statusCode === 'number' && value.statusCode >= 400 && value.statusCode < 500
+    && typeof value.headers?.['x-cos-request-id'] === 'string' && Boolean(value.headers['x-cos-request-id'])
+}
+
 /** Unapproved originals and transcoded results stay private; only the
  * controlled API can read them after checking ownership/review status. */
 export async function uploadPrivateLivePhotoObject(params: { key: string; body: Buffer; contentType: string }) {
   const config = storageConfig()
   const key = normalizeKey(params.key)
+  if (process.env.LIVE_PHOTO_DEPLOY_GATE_DIR !== undefined) {
+    const guarded = client(true)
+    const acknowledge = await retainLivePhotoPut(key)
+    try {
+      // The SDK's submitRequest does not retry stream bodies. A fixed-length
+      // one-shot PUT also makes an explicit response attributable to this attempt.
+      await guarded.putObject({
+        Bucket: config.bucket,
+        Region: config.region,
+        Key: key,
+        Body: Readable.from([params.body]),
+        ContentLength: params.body.byteLength,
+        ContentType: params.contentType,
+        CacheControl: 'private, no-store, max-age=0',
+        ACL: 'private',
+      })
+    } catch (error) {
+      // An aborted socket or missing response does not prove COS did not write.
+      // Preserve the marker for a controlled check instead of allowing a false drain.
+      if (confirmedPutRejection(error)) await acknowledge()
+      throw error
+    }
+    await acknowledge()
+    return key
+  }
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([

@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/prisma'
+import { getPairRelations, type PairRelation } from '@/lib/relation'
+import { publicProfileIpRegion } from '@/lib/ip-region'
 import { countActionableDirectMessages } from '@/lib/direct-message-unread-policy'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { publicImageUrl } from '@/lib/images'
@@ -752,6 +754,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
             bio: true,
             gender: true,
             customGender: true,
+            ipRegion: true,
             bioModerationStatus: true,
             experience: true,
             isOnline: true,
@@ -806,17 +809,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
     loadFriendRemarkMap(userId, actorIds),
     loadLikeNotificationStats(likeTargets),
     getEquippedBadgesForUsers(actorIds),
-    actorIds.length
-      ? prisma.friendship.findMany({
-          where: {
-            OR: [
-              { userAId: userId, userBId: { in: actorIds } },
-              { userBId: userId, userAId: { in: actorIds } },
-            ],
-          },
-          select: { userAId: true, userBId: true },
-        })
-      : Promise.resolve([]),
+    getPairRelations(userId, actorIds),
     actorIds.length
       ? prisma.friendRequest.findMany({
           where: {
@@ -852,13 +845,13 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         logNotificationError('list.actor-badge', { userId, page, pageSize, category }, actorBadgeResult.reason)
         return new Map<string, EquippedBadgeView[]>()
       })()
-  const actorFriendshipRows = friendshipResult.status === 'fulfilled'
+  const actorRelations = friendshipResult.status === 'fulfilled'
     ? friendshipResult.value
     : (() => {
         logNotificationError('list.actor-friendships', { userId, page, pageSize, category }, friendshipResult.reason)
-        return []
+        return new Map<string, PairRelation>()
       })()
-  const actorFriendIds = new Set(actorFriendshipRows.flatMap((row) => [row.userAId, row.userBId]).filter((id) => id !== userId))
+  const actorFriendIds = new Set(actorIds.filter(id => actorRelations.get(id) === 'MUTUAL'))
   const actorRequestRows = actorRequestResult.status === 'fulfilled'
     ? actorRequestResult.value
     : (() => {
@@ -893,11 +886,13 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
       const actorRequest = actor
         ? actorRequestRows.find((request) => request.senderId === actor.id || request.receiverId === actor.id)
         : null
+      const pair = actor ? actorRelations.get(actor.id) : undefined
       const relationshipStatus = actor?.id === userId
         ? 'SELF' as const
-        : actor && actorFriendIds.has(actor.id)
-          ? 'FRIEND' as const
-          : actorRequest?.senderId === userId
+        : pair === 'BLOCKED' ? 'BLOCKED' as const
+          : pair === 'MUTUAL' ? 'FRIEND' as const
+            : pair === 'FOLLOWING' ? 'FOLLOWED' as const
+              : actorRequest?.senderId === userId
             ? 'OUTGOING_PENDING' as const
             : actorRequest
               ? 'INCOMING_PENDING' as const
@@ -916,6 +911,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
               bio,
               gender: actor.gender,
               customGender: actor.customGender,
+              ipRegion: publicProfileIpRegion(actor.ipRegion),
               isOnline: actor.isOnline,
               lastActiveAt: actor.lastActiveAt?.toISOString() || null,
               createdAt: actor.createdAt.toISOString(),
@@ -933,6 +929,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
                   }
                 : null,
               relationshipStatus,
+              quickRelation: pair === 'SELF' || pair === 'BLOCKED' ? undefined : pair,
               requestId: relationshipStatus === 'INCOMING_PENDING' ? actorRequest?.id || null : null,
             } satisfies FriendDockUser
           })()

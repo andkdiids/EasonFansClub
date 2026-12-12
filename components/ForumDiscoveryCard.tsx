@@ -1,23 +1,45 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { memo, useState, type SyntheticEvent } from 'react'
 import { LikeButton } from '@/components/PostActions'
 import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
-import { getForumDiscoveryCoverFit, type ForumDiscoveryPost } from '@/lib/forum-discovery'
+import { getForumDiscoveryCoverFit, getForumDiscoveryCoverRatio, type ForumDiscoveryPost } from '@/lib/forum-discovery'
 import { postDetailHref } from '@/lib/post-navigation'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { formatPostExpiry, isPostExpired } from '@/lib/post-lifecycle'
 import { activityDateLabel } from '@/lib/activity'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 
+// Size-less legacy posts settle once at decode. Warm navigation reuses the
+// measurement without changing the URL, requesting another image, or reflowing again.
+const legacyCoverRatios = new Map<string, number>()
+const LEGACY_COVER_RATIO_LIMIT = 240
+
 export function DiscoveryCover({ post, priority, onOpen, natural = false }: Readonly<{ post: Pick<ForumDiscoveryPost, 'id' | 'title' | 'publishedAt' | 'cover' | 'isArtisticTextCover'>; priority: boolean; onOpen?: () => void; natural?: boolean }>) {
   const [fit, setFit] = useState<'cover' | 'contain'>(getForumDiscoveryCoverFit(post.cover?.width, post.cover?.height))
   const [failed, setFailed] = useState(false)
   const cover = post.cover
-  const ratio = cover?.width && cover.height && cover.width > 0 && cover.height > 0 ? cover.width / cover.height : 4 / 3
-  const coverStyle = natural ? { aspectRatio: Math.max(0.5, Math.min(2.3, ratio)) } : undefined
-  const coverFit = natural ? 'contain' : fit
+  const [decoded, setDecoded] = useState<{ url: string; ratio: number } | null>(null)
+  const hasSize = Boolean(cover?.width && cover.height && cover.width > 0 && cover.height > 0)
+  const cached = cover && (decoded?.url === cover.url ? decoded.ratio : legacyCoverRatios.get(cover.url))
+  const coverStyle = natural ? { aspectRatio: (hasSize ? undefined : cached) ?? getForumDiscoveryCoverRatio(cover?.width, cover?.height) } : undefined
+  function measureCover(event: SyntheticEvent<HTMLImageElement>) {
+    const image = event.currentTarget
+    if (!natural) {
+      setFit(getForumDiscoveryCoverFit(image.naturalWidth, image.naturalHeight))
+      return
+    }
+    if (!cover || hasSize || cached || !image.naturalWidth || !image.naturalHeight) return
+    const ratio = getForumDiscoveryCoverRatio(image.naturalWidth, image.naturalHeight)
+    legacyCoverRatios.set(cover.url, ratio)
+    if (legacyCoverRatios.size > LEGACY_COVER_RATIO_LIMIT) {
+      const oldest = legacyCoverRatios.keys().next().value
+      if (oldest) legacyCoverRatios.delete(oldest)
+    }
+    setDecoded({ url: cover.url, ratio })
+  }
+  const coverFit = natural ? 'cover' : fit
 
   if (!cover && post.isArtisticTextCover) {
     return <ArtisticTextPostCover postId={post.id} title={post.title} publishedAt={post.publishedAt} priority={priority} />
@@ -59,7 +81,7 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false }: Read
         className={`forum-discovery-cover-image is-${coverFit}`}
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : 'auto'}
-        onLoad={(event) => setFit(getForumDiscoveryCoverFit(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight))}
+        onLoad={measureCover}
         onError={() => setFailed(true)}
       />
       {natural && cover.mediaType === 'VIDEO' ? <span className="xiaochenshu-video-marker" aria-label="视频">
@@ -69,7 +91,7 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false }: Read
   )
 }
 
-export function ForumDiscoveryCard({ post, priority = false, returnTo = null, onOpen }: Readonly<{
+export const ForumDiscoveryCard = memo(function ForumDiscoveryCard({ post, priority = false, returnTo = null, onOpen }: Readonly<{
   post: ForumDiscoveryPost
   priority?: boolean
   returnTo?: string | null
@@ -115,4 +137,4 @@ export function ForumDiscoveryCard({ post, priority = false, returnTo = null, on
       </div>
     </article>
   )
-}
+})

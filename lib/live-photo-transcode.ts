@@ -7,6 +7,7 @@ import sharp from 'sharp'
 import type { LivePhotoConfig } from '@/lib/live-photo-config'
 import { getLivePhotoConfig } from '@/lib/live-photo-config-store'
 import { prisma } from '@/lib/prisma'
+import { withLivePhotoAdmission } from '@/lib/live-photo-admission'
 import { buildTranscodeArgs, getFfmpegExecutable } from '@/lib/live-photo-ffmpeg'
 import { readPrivateLivePhotoObject, uploadPrivateLivePhotoObject } from '@/lib/live-photo-storage'
 
@@ -103,11 +104,16 @@ async function transcodeAsset(assetId: string, config: LivePhotoConfig) {
 
     await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { stage: 'upload-results' } })
     const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
-    const [coverKey, thumbnailKey, videoKey] = await Promise.all([
+    // The release gate must not drain while a sibling result put is still running.
+    const results = await Promise.allSettled([
       uploadPrivateLivePhotoObject({ key: `${prefix}/cover.webp`, body: cover, contentType: 'image/webp' }),
       uploadPrivateLivePhotoObject({ key: `${prefix}/thumb.webp`, body: thumbnail, contentType: 'image/webp' }),
       uploadPrivateLivePhotoObject({ key: `${prefix}/video.mp4`, body: video, contentType: 'video/mp4' }),
     ])
+    const [coverKey, thumbnailKey, videoKey] = results.map((result) => {
+      if (result.status === 'rejected') throw result.reason
+      return result.value
+    })
 
     await prisma.livePhotoAsset.update({
       where: { id: assetId },
@@ -153,7 +159,10 @@ async function drain() {
       const assetId = queue.shift()
       if (!assetId || running.has(assetId)) continue
       running.add(assetId)
-      void transcodeAsset(assetId, config).finally(() => {
+      // Denied work remains PENDING and is recovered after the maintenance epoch changes.
+      void withLivePhotoAdmission(() => transcodeAsset(assetId, config)).catch(() => {
+        console.warn('[live-photo.transcode]', { code: 'ADMISSION_UNAVAILABLE' })
+      }).finally(() => {
         running.delete(assetId)
         void drain()
       })

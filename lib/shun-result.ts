@@ -18,6 +18,8 @@ export type NormalizedRound = {
   id: string
   recordKind?: 'REVENGE'
   amount: number
+  takenAmount?: number
+  cardSubsidy?: number
   recovered: number
   result: 'SUCCESS' | 'FAILED' | null
   createdAt: string
@@ -93,6 +95,9 @@ export function normalizeShunResult(value: unknown): NormalizedRound | null {
     id: asString(raw.id),
     ...(raw.recordKind === 'REVENGE' ? { recordKind: 'REVENGE' as const } : {}),
     amount: asFiniteNumber(raw.amount),
+    ...(Number.isSafeInteger(raw.takenAmount) && raw.takenAmount === raw.cardSubsidy
+      && Number(raw.cardSubsidy) > 0 && Number(raw.cardSubsidy) <= 7 && raw.amount === Number(raw.takenAmount) * 2
+      ? { takenAmount: Number(raw.takenAmount), cardSubsidy: Number(raw.cardSubsidy) } : {}),
     recovered: asFiniteNumber(raw.recovered),
     result: outcome === 'SUCCESS' || outcome === 'FAILED' ? outcome : null,
     createdAt: asString(raw.createdAt),

@@ -136,14 +136,16 @@ test('活动帖子封面优先使用 Activity.cover，推荐和最新置顶共�
   const badgeRoute = read('app/api/admin/activities/badges/route.ts')
   // Activity covers still win; live photo markers resolve to their guarded
   // cover before this comparison so the ordering is unchanged.
-  assert.match(forum, /activityCover \|\| \(contentImages\[0\] \? contentImageSrc\(contentImages\[0\]\) : null\)/)
+  assert.match(forum, /const inlineCover = contentImages\[0\] \? contentImageSrc\(contentImages\[0\]\) : null/)
+  assert.match(forum, /const coverMedia = activityCover \? undefined :/)
+  assert.match(forum, /const coverSource = activityCover \|\| \(inlineCover \? coverMedia\?\.thumbnail \|\| inlineCover : mediaCoverSource\)/)
   assert.match(forum, /coverUrl: true/)
   assert.match(forum, /await expireTopicActivityPins\(new Date\(\)\)/)
   assert.match(forum, /activePinWhere:[\s\S]*\{ isPinned: true \}, \{ activityPinned: true \}/)
   assert.match(forum, /skip: pinOffset/)
   assert.match(forum, /activePinCount > nextPinOffset/)
   assert.match(forum, /for \(const row of pinRows\)/)
-  assert.match(forum, /\.filter\(\(row\) => !row\.isPinned && !row\.activityPinned\)/)
+  assert.match(forum, /candidates\.filter\(row => !row\.isPinned && !row\.activityPinned\)\.map\(row => \[row\.id, row\]\)/)
   assert.match(forum, /orderBy: \[\{ isPinned: 'desc' \}, \{ activityPinned: 'desc' \}/)
   assert.match(posts, /activityCover \|\| postImageCover/)
   assert.match(posts, /coverUrl,/)

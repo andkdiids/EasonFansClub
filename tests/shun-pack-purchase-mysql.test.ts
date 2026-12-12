@@ -16,6 +16,7 @@ import { clearSettledShunAccountData } from '../lib/admin-user-deletion'
 import { openShunExclusiveChallenge, advanceShunExclusiveChallenge, getShunExclusiveChallenge } from '../lib/shun-exclusive-challenge'
 import { defaultShunConfig } from '../lib/shun-config'
 import { shunAttempt, shunStartExclusive, shunAdvanceExclusive } from '../lib/shun-master'
+import { readShunDailyReceiveQuota } from '../lib/shun-daily-receive-limit'
 import { runExclusiveDeadlineSweep } from '../lib/shun-notify-worker'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
 import { getShunPackOffer, inspectShunPackAccount, listShunPackReceipts, purchaseShunPack, readShunPackSettings, saveShunPackSettings, ShunPackPurchaseError } from '../lib/shun-pack-purchase'
@@ -496,8 +497,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     // potential or actual receiver losses share one seven-slot ceiling.
     const quotaActor = await createUser(100)
     const quotaTarget = await createUser(100)
-    const fixturePastActor = await createUser(100)
-    await prisma.profile.createMany({ data: [quotaActor, quotaTarget, fixturePastActor].map(userId => ({ userId, displayName: 'Quota QA' })) })
+    // Each settled round must have a distinct actor for the same day and receiver.
+    const fixturePastActors: string[] = []
+    for (let i = 0; i < 13; i += 1) fixturePastActors.push(await createUser(100))
+    await prisma.profile.createMany({ data: [quotaActor, quotaTarget].map(userId => ({ userId, displayName: 'Quota QA' })) })
     await prisma.friendFollow.createMany({ data: [
       { followerId: quotaActor, followedId: quotaTarget },
       { followerId: quotaTarget, followedId: quotaActor },
@@ -511,8 +514,8 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const trustOption = { kind: 'TRUST' as const, choice: 'SPLIT', requestKey: randomUUID() }
     const guessOption = { kind: 'GUESS_AFFECTION' as const, choice: 'ROCK', requestKey: randomUUID() }
     delete process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED
-    const seeded = await Promise.all(Array.from({ length: 5 }, () => prisma.shunMasterRound.create({
-      data: { actorId: fixturePastActor, victimId: quotaTarget, requestId: randomUUID(), day: quotaDay, rolled: 1, amount: 1,
+    const seeded = await Promise.all(Array.from({ length: 12 }, (_, i) => prisma.shunMasterRound.create({
+      data: { actorId: fixturePastActors[i], victimId: i < 5 ? quotaTarget : quotaActor, requestId: randomUUID(), day: quotaDay, rolled: 1, amount: 1,
         createdAt: quotaNow, goldenUntil: quotaNow, candidates: [] },
       select: { id: true },
     })))
@@ -529,7 +532,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       await prisma.friendFollow.createMany({ data: [
         { followerId: quotaOther, followedId: quotaTarget }, { followerId: quotaTarget, followedId: quotaOther },
       ] })
-      await prisma.shunItemInventory.create({ data: { userId: quotaOther, code: 'TRUST', available: 1 } })
+      await prisma.shunItemInventory.createMany({ data: [
+        { userId: quotaOther, code: 'TRUST', available: 1 },
+        { userId: quotaOther, code: 'GUESS_AFFECTION', available: 1 },
+      ] })
       const requested = { ...trustOption, requestKey: randomUUID() }
       await assert.rejects(shunStartExclusive(quotaOther, requested, () => quotaNow), { code: 'FRIEND_UNAVAILABLE' })
       assert.equal(await spendable(quotaOther), 100)
@@ -539,6 +545,44 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       assert.equal((await shunStartExclusive(quotaOther, requested, () => new Date(quotaNow.getTime()+3))).id, accepted.id)
       await shunAdvanceExclusive(accepted.id, { viewerId: quotaTarget, choice: 'SPLIT', round: 1 }, () => new Date(quotaNow.getTime()+4))
       await shunAdvanceExclusive(triggered[1].id, { viewerId: quotaTarget, choice: 'SCISSORS', round: 1 }, () => new Date(quotaNow.getTime()+5))
+      const incoming = async (userId: string) => (await readShunDailyReceiveQuota(prisma, quotaDay, [userId], {
+        itemEffects: true, exclusive: true, reservations: false,
+      })).actual.get(userId) ?? 0
+      assert.equal(await incoming(quotaActor), 7, 'at-cap initiator may challenge without incoming count')
+      assert.equal(await incoming(quotaTarget), 6, 'target loss alone used one incoming slot')
+      const loss = await shunStartExclusive(quotaOther, { ...guessOption, choice: 'SCISSORS', requestKey: randomUUID() }, () => new Date(quotaNow.getTime()+6))
+      const tied = await shunAdvanceExclusive(loss.id, {viewerId:quotaTarget,choice:'SCISSORS',round:1}, () => new Date(quotaNow.getTime()+7))
+      assert.equal(tied.status, 'WAITING')
+      assert.equal(tied.round, 2)
+      assert.equal(await incoming(quotaOther), 0, 'tie does not charge initiator an incoming slot')
+      assert.equal(await incoming(quotaTarget), 6, 'tie has no settled incoming loss')
+      await shunAdvanceExclusive(loss.id, {viewerId:quotaOther,choice:'SCISSORS',round:2}, () => new Date(quotaNow.getTime()+8))
+      const lossResult = await shunAdvanceExclusive(loss.id, {viewerId:quotaTarget,choice:'ROCK',round:2}, () => new Date(quotaNow.getTime()+9))
+      assert.equal(lossResult.status, 'SETTLED')
+      assert.equal(await incoming(quotaOther), 0, 'initiator loss does not use an incoming slot')
+      assert.equal(await incoming(quotaTarget), 6, 'target win does not use a settled incoming slot')
+      const lateActor = await createUser(100)
+      await prisma.profile.create({ data: { userId: lateActor, displayName:'Late quota actor' } })
+      await prisma.friendFollow.createMany({ data: [
+        { followerId: lateActor, followedId: quotaTarget }, { followerId: quotaTarget, followedId: lateActor },
+      ] })
+      await prisma.shunItemInventory.create({ data: { userId: lateActor, code: 'GUESS_AFFECTION', available: 1 } })
+      const againstLateQuota = await shunStartExclusive(lateActor, { ...guessOption, requestKey: randomUUID() }, () => new Date(quotaNow.getTime()+10))
+      // Simulate a legacy writer that ignored the target reservation.
+      seeded.push(await prisma.shunMasterRound.create({ data: {
+        actorId: fixturePastActors[12], victimId: quotaTarget, requestId: randomUUID(), day: quotaDay,
+        rolled: 1, amount: 1, createdAt: quotaNow, goldenUntil: quotaNow, candidates: [],
+      }, select: { id: true } }))
+      const chooseAtCap = () => shunAdvanceExclusive(againstLateQuota.id, {viewerId:quotaTarget,choice:'SCISSORS',round:1}, () => new Date(quotaNow.getTime()+11))
+      const [cancelA, cancelB] = await Promise.all([chooseAtCap(),chooseAtCap()])
+      assert.equal(cancelA.status, 'CANCELLED')
+      assert.equal(cancelB.status, 'CANCELLED')
+      assert.equal(await incoming(quotaTarget), 7)
+      assert.equal(await spendable(lateActor), 100)
+      assert.equal((await prisma.shunItemInventory.findUniqueOrThrow({where:{userId_code:{userId:lateActor,code:'GUESS_AFFECTION'}}})).available,1)
+      assert.equal((await prisma.shunExclusiveChallenge.findUniqueOrThrow({where:{id:againstLateQuota.id}})).attemptRefunded,true)
+      assert.equal(await prisma.pointLog.count({where:{businessKey:{startsWith:'shun-challenge:'+againstLateQuota.id+':'}}}),0)
+      await assert.rejects(shunStartExclusive(lateActor, { ...guessOption, requestKey: randomUUID() }, () => new Date(quotaNow.getTime()+12)), { code: 'FRIEND_UNAVAILABLE' })
     } finally {
       await prisma.shunMasterRound.deleteMany({where:{id:{in:seeded.map(row=>row.id)}}})
       process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED = 'true'

@@ -1,11 +1,15 @@
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg'
 import { execFile } from 'node:child_process'
+import { randomInt } from 'node:crypto'
+import sharp from 'sharp'
+import { parseMp4DurationMs } from '../live-photo-probe'
+import { MANUAL_POST_MAX_VIDEO_BYTES } from './manual-media-policy'
 import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
-export const ARCHIVED_VIDEO_POSTER_INPUT_LIMIT = 32 * 1024 * 1024
+export const ARCHIVED_VIDEO_POSTER_INPUT_LIMIT = MANUAL_POST_MAX_VIDEO_BYTES
 const run = promisify(execFile)
 
 /** Derive only from an existing archived object in the configured bucket.
@@ -26,7 +30,29 @@ export function archivedVideoPosterKeys(storageUrl: string, bucketBase: string, 
   }
 }
 
-/** First-frame work is bounded and offline. Never call it during a public read. */
+/** Sample separated sections once, then keep the first visibly non-blank frame. */
+export function archivedPosterSampleTimes(durationMs: number, choose: (min: number, max: number) => number = randomInt): number[] {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return [0.35, 1, 2, 0]
+  const ranges = [[12, 31], [33, 54], [56, 75], [77, 94]] as const
+  const order = [...ranges]
+  for (let i = order.length - 1; i > 0; i -= 1) {
+    const j = choose(0, i + 1)
+    const previous = order[i]
+    order[i] = order[j]
+    order[j] = previous
+  }
+  return [...order.map(([low, high]) => durationMs / 1000 * choose(low, high + 1) / 100), 0]
+}
+
+async function isUsablePoster(frame: Buffer) {
+  if (frame.length < 20 || frame.length > 160 * 1024 || frame.toString('ascii', 8, 12) !== 'WEBP') return false
+  const { channels } = await sharp(frame, { limitInputPixels: 480 * 480 }).stats()
+  // Reject uniformly black, white or solid-color frames, while preserving
+  // real dark shots with visible contrast.
+  return channels.slice(0, 3).some(channel => channel.stdev >= 9)
+}
+
+/** Offline, with a shared time budget. Never called during a public read. */
 export async function deriveArchivedVideoPoster(bytes: Buffer) {
   if (bytes.length < 12 || bytes.length > ARCHIVED_VIDEO_POSTER_INPUT_LIMIT || bytes.toString('ascii',4,8) !== 'ftyp') {
     throw new Error('ARCHIVED_POSTER_INPUT_INVALID')
@@ -42,15 +68,19 @@ export async function deriveArchivedVideoPoster(bytes: Buffer) {
     const outputArgs = ['-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-threads','1','-vf',
       'scale=480:480:force_original_aspect_ratio=decrease','-frames:v','1','-c:v','libwebp','-q:v','75','-y',output]
     const ffmpeg = process.env.FFMPEG_PATH?.trim() || ffmpegInstaller.path
-    try {
-      await run(ffmpeg,[...input,'-ss','0.35','-threads','1','-i',clip,...outputArgs],{timeout:8000,maxBuffer:64*1024,windowsHide:true})
-      const frame = await readFile(output)
-      if (frame.length >= 20 && frame.length <= 160*1024 && frame.toString('ascii',8,12)==='WEBP') return frame
-    } catch { /* Short clips can have no frame at the offset. */ }
-    await run(ffmpeg,[...input,'-threads','1','-i',clip,...outputArgs],{timeout:8000,maxBuffer:64*1024,windowsHide:true})
-    const frame = await readFile(output)
-    if (frame.length < 20 || frame.length > 160*1024 || frame.toString('ascii',8,12)!=='WEBP') throw new Error('ARCHIVED_POSTER_OUTPUT_INVALID')
-    return frame
+    const deadline = Date.now() + 9000
+    for (const seconds of archivedPosterSampleTimes(parseMp4DurationMs(bytes))) {
+      const timeout = Math.min(2500, deadline - Date.now())
+      if (timeout < 1) break
+      await unlink(output).catch(() => {})
+      try {
+        await run(ffmpeg, [...input, '-ss', seconds.toFixed(3), '-threads', '1', '-i', clip, ...outputArgs],
+          { timeout, maxBuffer: 64 * 1024, windowsHide: true })
+        const frame = await readFile(output)
+        if (await isUsablePoster(frame)) return frame
+      } catch { /* A single undecodable or short sample must not hide other frames. */ }
+    }
+    throw new Error('ARCHIVED_POSTER_NO_VISIBLE_FRAME')
   } finally {
     await Promise.all([unlink(clip).catch(()=>{}),unlink(output).catch(()=>{})])
     await rmdir(directory).catch(()=>{})

@@ -5,6 +5,7 @@ import { ANYWHERE_DOOR_TARGET } from '@/lib/anywhere-door/config'
 import { acquireInstagramSyncLease, releaseInstagramSyncLease, withInstagramLeaseTransaction } from '@/lib/instagram/sync-state'
 import { withInstagramWorkerAdmission } from '@/lib/instagram/maintenance-protocol'
 import { fillOneArchivedVideoPoster } from '@/lib/anywhere-door/archived-video-poster-admin'
+import { invalidateHomeAnywhereDoorCache } from '@/lib/home-data'
 
 export const runtime = 'nodejs'
 export const maxDuration = 45
@@ -26,6 +27,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (limited) return limited
     try {
       const result = await fillOneArchivedVideoPoster(postId)
+      if (result.kind === 'done') invalidateHomeAnywhereDoorCache()
       if (result.kind === 'done' || result.kind === 'nothing-to-do') return NextResponse.json(result, {headers:{'Cache-Control':'no-store'}})
       const messages = {
         'storage-not-ready':'媒体存储暂不可用',

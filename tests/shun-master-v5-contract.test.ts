@@ -215,7 +215,7 @@ test('the bonus is decided once per successful capture, inside the settlement', 
 })
 
 test('the bonus has its own ledger action, business key and display label', () => {
-  assert.match(service, /const action = kind === 'take' \? 'SHUN_STEAL' : kind === 'recover' \? 'SHUN_RECOVERY'\s*\n?\s*: kind === 'bonus' \? 'SHUN_BONUS' : 'SHUN_COMPENSATION'/)
+  assert.match(service, /const action = kind === 'take' \? 'SHUN_STEAL' : kind === 'recover' \? 'SHUN_RECOVERY'\s*\n?\s*: kind === 'bonus' \|\| kind === 'card-subsidy' \|\| kind === 'card-revoke' \? 'SHUN_BONUS' : 'SHUN_COMPENSATION'/)
   assert.match(service, /businessKey: `shun:\$\{id\}:\$\{kind\}:\$\{userId\}`/)
   assert.match(migration, /ALTER TABLE `PointLog` MODIFY `action` ENUM\([^)]*'SHUN_BONUS'\)/)
   const registrationFee = read('lib/registration-fee.ts')

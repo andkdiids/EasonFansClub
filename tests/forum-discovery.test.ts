@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   appendUniqueDiscoveryPosts,
   getForumDiscoveryCoverFit,
+  getForumDiscoveryCoverRatio,
   mergeRecentRecommendedPostIds,
   normalizeDiscoveryIds,
   parseForumDiscoveryLimit,
@@ -17,6 +18,12 @@ test('发现流封面按 4:3 规则选择裁切或完整展示', () => {
   assert.equal(getForumDiscoveryCoverFit(4, 3), 'cover')
   assert.equal(getForumDiscoveryCoverFit(1600, 900), 'contain')
   assert.equal(getForumDiscoveryCoverFit(null, null), 'cover')
+  assert.equal(getForumDiscoveryCoverRatio(240, 4800), 2 / 3)
+  assert.equal(getForumDiscoveryCoverRatio(900, 1200), 3 / 4)
+  assert.equal(getForumDiscoveryCoverRatio(600, 600), 1)
+  assert.equal(getForumDiscoveryCoverRatio(1600, 1000), 1.6)
+  assert.equal(getForumDiscoveryCoverRatio(5000, 1000), 16 / 9)
+  assert.equal(getForumDiscoveryCoverRatio(null, null), 4 / 3)
 })
 
 test('推荐流跨批次同时排除已见帖子和已见作者', () => {
@@ -76,7 +83,7 @@ test('E院广场只挂载小臣书流，详情页仍按移动端边界启用发�
   const discovery = readFileSync('components/ForumDiscoveryHome.tsx', 'utf8')
   const detail = readFileSync('components/ForumDiscoveryDetailController.tsx', 'utf8')
   const css = readFileSync('app/globals.css', 'utf8')
-  assert.match(home, /<ForumDiscoveryHome key=\{viewerScope\} showDesktopRefresh viewerScope=\{viewerScope\} \/>/)
+  assert.match(home, /<ForumDiscoveryHome key=\{viewerScope\} showDesktopRefresh viewerScope=\{viewerScope\} initialBoards=\{initialBoards\} \/>/)
   assert.doesNotMatch(home, /ForumPlazaHome|ecfc-forum-theme|localStorage|showModeSwitch|onSwitchToPlaza/)
   assert.doesNotMatch(discovery, /forum-discovery-mode-button|onSwitchToPlaza|showModeSwitch/)
   assert.doesNotMatch(detail, /matchMedia|forumDetailDiscover|data-forum-detail-discover/)
@@ -159,9 +166,9 @@ test('小臣书首页只挂载一个 feed，请求具备取消、去重和错误
   assert.match(discovery, /appendUniqueDiscoveryPosts/)
   assert.match(discovery, /recentRecommendedPostIds/)
   assert.match(discovery, /autoLoadBlockedRef/)
-  assert.match(discovery, /loadPage\(false, true\)/)
-  assert.match(discovery, /rootMargin: '420px 0px'/)
-  assert.match(discovery, /\[hasMore, loadPage, loadingMore\]/)
+  assert.match(discovery, /loadPage\(failedResetRef\.current, true\)/)
+  assert.match(discovery, /rootMargin: '0px 0px ' \+ distance \+ 'px 0px'/)
+  assert.match(discovery, /if \(!sentinel \|\| loading \|\| loadingMore \|\| !hasMore \|\| error\) return/)
   assert.match(discovery, /feedSeed: requestFeedSeed/)
   assert.match(discovery, /payload\.nextCursor === requestCursor/)
   const session = readFileSync('lib/forum-discovery-session.ts', 'utf8')
@@ -169,7 +176,7 @@ test('小臣书首页只挂载一个 feed，请求具备取消、去重和错误
   assert.match(discovery, /forumNavigationMemory\.get\(viewerScope, sessionKey\)/)
   assert.doesNotMatch(discovery, /sessionStorage\.setItem\(sessionKey/)
   assert.match(discovery, /savedAt: Date\.now\(\)/)
-  assert.doesNotMatch(discovery, /setPosts\(\[\]\)/)
+  assert.doesNotMatch(discovery, /if \(reset\) \{[^}]*setPosts\(/)
   assert.doesNotMatch(discovery, /ForumDiscoveryCard key=\{index\}/)
   assert.doesNotMatch(discovery, /setInterval|SWR|mutate\(|addEventListener\(['"](?:focus|reconnect)/i)
   assert.match(discovery, /if \(!error\) return[\s\S]{0,500}addEventListener\('online', recover\)/)
@@ -212,7 +219,7 @@ test('recommendation updates stay keyed by post id and interactions do not refre
   assert.doesNotMatch(css, /\.forum-discovery-grid\s*\{\s*column-count:2/)
   assert.match(card, /refreshOnSuccess=\{false\}/)
   assert.doesNotMatch(card, /useState\(post\)/)
-  assert.match(card, /onLoad=\{\(event\) => setFit/)
+  assert.match(card, /onLoad=\{measureCover\}/)
   assert.match(actions, /post\.id === detail\.postId/)
 })
 
@@ -254,7 +261,7 @@ test('旧广场模式 URL 只被忽略，不会恢复旧布局或触发模式重
   const discovery = readFileSync('components/ForumDiscoveryHome.tsx', 'utf8')
   const layout = readFileSync('app/layout.tsx', 'utf8')
 
-  assert.match(page, /<ForumHome viewerScope=\{viewerScope\} \/>/)
+  assert.match(page, /<ForumHome viewerScope=\{viewerScope\} initialBoards=\{initialBoards\} \/>/)
   assert.match(home, /<ForumDiscoveryHome/)
   assert.doesNotMatch(home, /router|redirect|searchParams|view=square|mode=plaza|layout=grid|plaza/i)
   assert.doesNotMatch(discovery, /searchParams\.get\(['"](?:view|layout|displayMode|viewMode)['"]\)/)

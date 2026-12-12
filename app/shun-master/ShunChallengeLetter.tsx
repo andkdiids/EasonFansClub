@@ -151,7 +151,9 @@ export function ShunChallengeStart({ kind, onBack, onStarted }: {
   }
   return <section className={styles.itemDetail} aria-label="发起专属挑战">
     <h3>{kind === 'TRUST' ? '信任' : '猜情寻'}</h3>
-    <p>系统将随机抽取一位符合条件的好友，并消耗一次顺取机会。双方完成前，对方不会看到你的选择。</p>
+    <p>{kind === 'GUESS_AFFECTION'
+      ? '随机挑战一位符合条件的好友，消耗一次顺取机会，不占用你的每日被顺次数。双方完成前，对方不会看到你的选择。'
+      : '系统将随机抽取一位符合条件的好友，并消耗一次顺取机会。双方完成前，对方不会看到你的选择。'}</p>
     <div className={styles.itemDetailActions} data-hand-choices={kind === 'GUESS_AFFECTION' || undefined}>
       {choices.map(value => <button type="button" key={value} aria-label={label[value]} aria-pressed={choice === value}
         className={choice === value ? styles.itemTabActive : undefined} disabled={busy || uncertain}
