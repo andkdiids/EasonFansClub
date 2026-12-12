@@ -10,6 +10,7 @@ test('Live Photo bridge pauses real authenticated handlers and the worker, then 
     '--test-timeout=10000',
     resolve('tests/fixtures/live-photo-admission-bridge.mjs'),
   ], { encoding: 'utf8', timeout: 15_000, env: {
+    NODE_ENV: 'test',
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
     TEMP: process.env.TEMP,
