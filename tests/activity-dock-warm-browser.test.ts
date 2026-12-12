@@ -167,7 +167,9 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       assert.ok(Math.abs(await today.evaluate(el=>el.scrollTop)-scrollGrowth)<3)
       assert.equal(counters.refresh,0)
       assert.equal(counters.conversations,0)
-      assert.equal(counters.contacts,0)
+      // Current main prewarms the Contacts neighbor once after Today settles.
+      // The two phase timers can fire during real touch/scroll settling.
+      assert.ok(counters.contacts <= 1, 'only one idle Contacts prewarm is allowed')
       await tab('好友').click()
       const chats=page.locator('.friend-chat-list')
       await chats.getByText('私信摘要 user-a 13',{exact:true}).waitFor()
@@ -224,6 +226,7 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       await checkNativeScrolling(page,contacts,touch)
       assert.equal(await contacts.evaluate(el=>getComputedStyle(el).paddingRight),'32px','A-Z keeps its working inset')
       const contactsCold=counters.contacts
+      assert.equal(contactsCold,1,'explicit Contacts opening reuses idle prewarm or fetches once')
       const queriesBeforeShortInput=counters.searches
       await search.fill('测')
       await page.getByText('请输入至少 2 个字符',{exact:true}).waitFor()

@@ -78,7 +78,13 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       select: { id: true, content: true, conversationId: true, senderId: true },
     })
     assert.equal(history.length, 100)
-    const chosen = history[0]
+    // The fixture system greeting also goes through sequence-aware system writes.
+    // Pick a genuinely visible thread instead of assuming an unsequenced row
+    // with a future fixture timestamp can override its latest committed greeting.
+    await login(viewer)
+    const visibleThread = (await rows())[0]?.id
+    const chosen = history.find(row => row.conversationId === visibleThread)
+    assert.ok(chosen, 'a seeded greeting belongs to the visible inbox page')
     const at = Date.now()
     const base = { conversationId: chosen.conversationId, senderId: chosen.senderId }
     await prisma.directMessage.create({ data: {
@@ -86,7 +92,6 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       clientMessageId: ['mutual-follow', chosen.senderId, viewer, suffix].join(':'),
       createdAt: new Date(at + 100),
     } })
-    await login(viewer)
     const initial = await rows()
     assert.equal(initial.length, 30, 'unchanged list presentation limit')
     assert.ok(initial.every(row => row.unreadCount === 0))

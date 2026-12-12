@@ -152,9 +152,9 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
     }), /simulated transaction rollback/)
     assert.equal((await create(thread, 'after-rollback-' + suffix)).sequence, BigInt(4))
 
-    // The notification-center entry batch may acknowledge only captured,
-    // visible IDs. A legacy MESSAGE notification, an outsider's notice, an
-    // expired announcement and a later valid notice must not be affected.
+    // A stale tab's former entry acknowledgement cannot mark even visible items.
+    // The current explicit endpoint remains scoped to authorized, captured IDs;
+    // legacy MESSAGE mirrors, outsiders, expired system notices and later arrivals stay untouched.
     const laterNotice = 'later-notice-' + suffix
     const validNotice = 'visible-notice-' + suffix
     const legacyNotice = 'legacy-message-notice-' + suffix
@@ -170,23 +170,37 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
       { id: liveSystem, createdById: peerId, title: 'Visible bulletin', content: 'Fixture' },
       { id: expiredSystem, createdById: peerId, title: 'Expired bulletin', content: 'Fixture', expireAt: legacyAt },
     ] })
-    const patchVisible = (owner: string, ids: unknown[]) => notices.PATCH(new Request(origin + '/api/notifications', {
+    const patchNotifications = (body: Record<string, unknown>) => notices.PATCH(new Request(origin + '/api/notifications', {
       method: 'PATCH', headers: { origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'visible', viewerId: owner, ids }),
+      body: JSON.stringify(body),
     }))
-    assert.equal((await patchVisible(outsiderId, [{ id: validNotice, source: 'personal' }])).status, 409)
-    assert.equal((await patchVisible(viewerId, [])).status, 400)
     const captured = [
       { id: validNotice, source: 'personal' }, { id: liveSystem, source: 'system' },
       { id: legacyNotice, source: 'personal' }, { id: outsiderNotice, source: 'personal' }, { id: expiredSystem, source: 'system' },
     ]
     await prisma.notification.create({ data: { id: laterNotice, recipientId: viewerId, type: 'SYSTEM', title: 'Arrived after snapshot' } })
-    const entry = await patchVisible(viewerId, captured)
-    assert.equal(entry.status, 200)
-    const entryResult = await entry.json()
-    assert.deepEqual(entryResult.receipts.map((row: { id: string }) => row.id).sort(), [validNotice, liveSystem].sort())
-    const repeat = await patchVisible(viewerId, captured)
-    assert.deepEqual((await repeat.json()).receipts, entryResult.receipts)
+    for (const [owner, ids] of [[outsiderId, captured], [viewerId, []], [viewerId, captured]] as const) {
+      const compatibility = await patchNotifications({ mode: 'visible', viewerId: owner, ids })
+      assert.equal(compatibility.status, 200)
+      assert.deepEqual(await compatibility.json(), { ok: true, receipts: [] })
+    }
+    assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: validNotice } })).readAt, null)
+    assert.equal(await prisma.systemNotificationRead.count({ where: { notificationId: liveSystem, userId: viewerId } }), 0)
+    assert.equal((await patchNotifications({ ids: [] })).status, 400)
+    const explicit = await patchNotifications({ ids: captured })
+    assert.equal(explicit.status, 200)
+    assert.deepEqual(await explicit.json(), { ok: true })
+    const personalRead = await prisma.notification.findUniqueOrThrow({ where: { id: validNotice } })
+    const systemRead = await prisma.systemNotificationRead.findUniqueOrThrow({
+      where: { notificationId_userId: { notificationId: liveSystem, userId: viewerId } },
+    })
+    assert.ok(personalRead.readAt)
+    const repeat = await patchNotifications({ ids: captured })
+    assert.equal(repeat.status, 200)
+    assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: validNotice } })).readAt?.getTime(), personalRead.readAt.getTime())
+    assert.equal((await prisma.systemNotificationRead.findUniqueOrThrow({
+      where: { notificationId_userId: { notificationId: liveSystem, userId: viewerId } },
+    })).readAt.getTime(), systemRead.readAt.getTime())
     for (const id of [laterNotice, legacyNotice, outsiderNotice]) {
       const row = await prisma.notification.findUniqueOrThrow({ where: { id } })
       assert.equal(row.readAt, null)

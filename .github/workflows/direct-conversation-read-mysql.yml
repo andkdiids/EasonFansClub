@@ -14,7 +14,7 @@ on:
       - 'app/api/posts/**/share/**'
       - 'app/api/material-redemptions/**/share/**'
       - 'tests/direct-conversation-sequence-http.test.ts'
-      - 'tests/fixtures/direct-conversation-sequence-http.cjs'
+      - 'tests/fixtures/direct-conversation-sequence-http.mjs'
       - 'lib/direct-message-quote-server.ts'
       - 'components/FriendDock.tsx'
       - 'tests/direct-conversation-read-browser.test.ts'

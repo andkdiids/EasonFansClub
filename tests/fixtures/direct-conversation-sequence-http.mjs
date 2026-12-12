@@ -1,10 +1,16 @@
 
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),a=require('node:assert/strict');
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import a from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import prisma from '@prisma/client';
+import nextServer from 'next/server.js';
 // Exercise the real NextResponse handlers in a restricted local VM.
 // Prisma SQL construction is real; authentication and database effects are fixture stubs.
-const base=path.resolve(__dirname,'..','..');
-const project=require('node:module').createRequire(path.join(base,'package.json'));
-const ts=project('typescript'),{Prisma}=project('@prisma/client'),{NextResponse}=project('next/server');
+const base=fileURLToPath(new URL('../../',import.meta.url));
+const {Prisma}=prisma,{NextResponse}=nextServer;
 function load(p,require) {
  const f=path.join(base,p);
  const t=ts.transpileModule(fs.readFileSync(f,'utf8'),{reportDiagnostics:true,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
