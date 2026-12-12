@@ -1,16 +1,36 @@
 import 'dotenv/config'
+import { isAnywhereDoorEnabled } from '@/lib/anywhere-door/config'
 import { runInstagramSyncWorkerOnce, type InstagramWorkerResult } from '@/lib/instagram/worker'
 import { prisma } from '@/lib/prisma'
 import { isDeploymentDbMaintenanceHeld } from '@/lib/deployment-db-maintenance-hold'
 import { runUnlessDeploymentHeld } from '@/lib/instagram/worker-hold'
 import { InstagramAdmissionUnavailableError } from '@/lib/instagram/maintenance-protocol'
+import { fillOneArchivedVideoPoster } from '@/lib/anywhere-door/archived-video-poster-admin'
 
 /**
  * Independent one-shot worker entrypoint. PM2 or a scheduler may invoke this
  * file against the atomic `current` release; it is never called by a page
  * request and is intentionally not started by the Phase 5.1 code gate.
  */
+const POSTER_CHECK_INTERVAL_MS = 5 * 60 * 1000
+let nextPosterCheck = 0
 let stopping = false
+
+async function checkHomepageVideoPoster() {
+  if (stopping || !isAnywhereDoorEnabled() || Date.now() < nextPosterCheck) return
+  // This is the existing worker loop, not a browser request or provider call.
+  nextPosterCheck = Date.now() + POSTER_CHECK_INTERVAL_MS
+  try {
+    const attempt = await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld, () => fillOneArchivedVideoPoster())
+    if (!attempt.held && attempt.result.kind === 'done') {
+      console.info('[anywhere-door.home-poster]', { status: 'done' })
+    }
+  } catch (error) {
+    if (error instanceof InstagramAdmissionUnavailableError) return
+    const reason = error instanceof Error && /^ARCHIVED_POSTER_|^POSTER_VIDEO_/.test(error.message) ? error.message : 'UNAVAILABLE'
+    console.warn('[anywhere-door.home-poster]', { status: reason })
+  }
+}
 let wakeCurrentWait: (() => void) | null = null
 function requestStop() {
   stopping = true
@@ -52,6 +72,8 @@ async function main() {
         continue
       }
       const result = attempt.result
+      if (result.result?.createdCount) nextPosterCheck = 0
+      await checkHomepageVideoPoster()
       console.info('[instagram-sync-worker]', { status: result.status, errorCode: result.errorCode || null })
       const waitMs = result.status === 'SYNC_DISABLED' ? 15 * 60 * 1000 : 60 * 1000
       await waitOrStop(waitMs)
