@@ -88,6 +88,29 @@ export async function getPairRelation(viewerId: string | null | undefined, targe
   return 'NONE'
 }
 
+/** Resolve only the displayed targets, in two bounded queries. */
+export async function getPairRelations(viewerId: string, targetIds: readonly string[]): Promise<Map<string, PairRelation>> {
+  const ids = [...new Set(targetIds)].filter(id => id !== viewerId)
+  const result = new Map<string, PairRelation>()
+  if (targetIds.includes(viewerId)) result.set(viewerId, 'SELF')
+  if (!ids.length) return result
+  const [follows, blocks] = await Promise.all([
+    prisma.friendFollow.findMany({
+      where: { OR: [{ followerId: viewerId, followedId: { in: ids } }, { followedId: viewerId, followerId: { in: ids } }] },
+      select: { followerId: true, followedId: true },
+    }),
+    prisma.block.findMany({
+      where: { OR: [{ blockerId: viewerId, blockedId: { in: ids } }, { blockedId: viewerId, blockerId: { in: ids } }] },
+      select: { blockerId: true, blockedId: true },
+    }),
+  ])
+  const outgoing = new Set(follows.filter(row => row.followerId === viewerId).map(row => row.followedId))
+  const incoming = new Set(follows.filter(row => row.followedId === viewerId).map(row => row.followerId))
+  const blocked = new Set(blocks.map(row => row.blockerId === viewerId ? row.blockedId : row.blockerId))
+  for (const id of ids) result.set(id, blocked.has(id) ? 'BLOCKED' : outgoing.has(id) ? (incoming.has(id) ? 'MUTUAL' : 'FOLLOWING') : incoming.has(id) ? 'FOLLOW_BACK' : 'NONE')
+  return result
+}
+
 export async function getFollowingIds(userId: string, db: Pick<typeof prisma, 'friendFollow'> = prisma) {
   const rows = await db.friendFollow.findMany({
     where: { followerId: userId, User_FriendFollow_followedIdToUser: relationActiveUserWhere },

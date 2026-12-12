@@ -43,13 +43,13 @@ test('好友搜索的真实用户头像和昵称都打开公共资料卡', () =>
 })
 
 test('资料卡按本人、好友、申请中和非好友状态提供相应操作', () => {
-  assert.match(profileCard, /status === 'FRIEND' && showMessage && onMessage/)
-  assert.match(profileCard, /status === 'NONE'/)
-  assert.match(profileCard, /status === 'OUTGOING_PENDING'/)
+  assert.match(profileCard, /relation === 'MUTUAL'\) onMessage/)
+  assert.match(profileCard, /status !== 'SELF'/)
   assert.match(profileCard, /status === 'INCOMING_PENDING'/)
-  assert.match(profileCard, /查看好友申请/)
+  assert.match(profileCard, /NONE: '\+ 关注'/)
+  assert.match(profileCard, /FOLLOW_BACK: '回关'/)
   assert.match(profileCard, /查看主页/)
-  assert.match(profileCard, /initialStatus="NONE"/)
+  assert.doesNotMatch(profileCard, /非好友|friend-profile-card-status/)
 })
 
 test('资料卡处理收到的申请只调用共享决策组件一次', () => {
@@ -114,5 +114,6 @@ test('关注成功后立即切换为已关注，重复提交被禁用', () => {
   assert.match(requestActions, /onStatusChange\?\./)
   assert.match(requestActions, /disabled=\{followed \|\| isSubmitting\}/)
   assert.match(friendDock, /updateFriendRelationship/)
-  assert.match(profileCard, /onStatusChange={reportRelationshipChange}/)
+  assert.match(profileCard, /onRelationshipChange\?\.\(next === 'MUTUAL'/)
+  assert.match(profileCard, /disabled=\{pending\} aria-busy=\{pending\}/)
 })

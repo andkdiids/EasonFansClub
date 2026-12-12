@@ -38,7 +38,7 @@ test('帖子详情作者栏展示全部已佩戴勋章，正文不再重复作�
 })
 
 test('无勋章时仍由 UserDisplayName 的空数组逻辑不渲染占位', () => {
-  assert.match(displayName, /displayBadges\.length && showBadgeIcon/)
+  assert.match(displayName, /\(displayBadges\.length > 0 \|\| badgeTail\) && showBadgeIcon/)
   assert.match(detail, /equippedBadgeMap\.get\(post\.User\.id\) \|\| \[\]/)
   assert.match(replies, /reply\.author\.equippedBadges/)
 })

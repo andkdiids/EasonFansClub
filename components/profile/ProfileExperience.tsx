@@ -17,6 +17,7 @@ import { SafeAvatar } from '@/components/SafeAvatar'
 import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { FriendProfileActions } from '@/components/FriendProfileActions'
+import { observeQuickRelationshipChanges } from '@/lib/quick-relationship'
 import { ProfileBackgroundLikeControl } from '@/components/ProfileBackgroundLikeControl'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { postDetailHref, postEditHref } from '@/lib/post-navigation'
@@ -175,6 +176,19 @@ export function ProfileExperience({
   const admission = formatAdmission(profile.createdAt)
   // 隐私开启只关闭「名单」入口；关注/粉丝数字继续展示给所有访问者。
   const canViewConnectionLists = profile.canViewConnectionLists !== false
+  const [counts, setCounts] = useState({ following: profile.followingCount, followers: profile.followersCount })
+  useEffect(() => {
+    setCounts({ following: profile.followingCount, followers: profile.followersCount })
+    if (!relationship.viewerId) return
+    return observeQuickRelationshipChanges(change => {
+      if (change.viewerId !== relationship.viewerId || !change.followDelta) return
+      const delta = change.followDelta
+      setCounts(current => ({
+        following: profile.id === change.viewerId ? Math.max(0, current.following + delta) : current.following,
+        followers: profile.id === change.targetId ? Math.max(0, current.followers + delta) : current.followers,
+      }))
+    })
+  }, [profile.id, profile.followingCount, profile.followersCount, relationship.viewerId])
   const [tab, setTab] = useState<ProfileTabKey>(initialTab || 'works')
   const [worksTab, setWorksTab] = useState<WorksTabKey>(initialWorksTab)
   const [postToolbar, setPostToolbar] = useState<HTMLDivElement | null>(null)
@@ -405,19 +419,19 @@ export function ProfileExperience({
             {canViewConnectionLists ? (
               <>
                 <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=following`}>
-                  <strong>{profile.followingCount}</strong><span>关注</span>
+                  <strong>{counts.following}</strong><span>关注</span>
                 </Link>
                 <Link className="profile-v2-stat" href={`/user/${formatUid(profile.uid)}/connections?tab=followers`}>
-                  <strong>{profile.followersCount}</strong><span>粉丝</span>
+                  <strong>{counts.followers}</strong><span>粉丝</span>
                 </Link>
               </>
             ) : (
               <>
-                <span className="profile-v2-stat profile-v2-stat-private" title="该用户已隐藏关注与粉丝名单" aria-label={`关注 ${profile.followingCount}，名单已隐藏`}>
-                  <strong>{profile.followingCount}</strong><span>关注</span>
+                <span className="profile-v2-stat profile-v2-stat-private" title="该用户已隐藏关注与粉丝名单" aria-label={`关注 ${counts.following}，名单已隐藏`}>
+                  <strong>{counts.following}</strong><span>关注</span>
                 </span>
-                <span className="profile-v2-stat profile-v2-stat-private" title="该用户已隐藏关注与粉丝名单" aria-label={`粉丝 ${profile.followersCount}，名单已隐藏`}>
-                  <strong>{profile.followersCount}</strong><span>粉丝</span>
+                <span className="profile-v2-stat profile-v2-stat-private" title="该用户已隐藏关注与粉丝名单" aria-label={`粉丝 ${counts.followers}，名单已隐藏`}>
+                  <strong>{counts.followers}</strong><span>粉丝</span>
                 </span>
               </>
             )}

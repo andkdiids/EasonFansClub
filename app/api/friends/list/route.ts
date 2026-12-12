@@ -1,7 +1,7 @@
 import { actionableDirectMessagesByConversation } from '@/lib/direct-message-unread-policy'
 import { NextResponse } from 'next/server'
 import { activeUserWhere } from '@/lib/friends'
-import { getMutualFriendIds } from '@/lib/relation'
+import { getPairRelations } from '@/lib/relation'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap, normalizeFriendRemark } from '@/lib/friend-remarks'
 import { getUndercoverPresenceForUsers } from '@/lib/undercover-star'
 import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@/lib/growth'
@@ -259,8 +259,8 @@ async function searchUsers(currentUserId: string, q: string) {
     })
     .slice(0, 20)
   const ids = users.map((item) => item.id)
-  const [mutualFriendIdsForSearch, requests, blocks] = ids.length ? await Promise.all([
-    getMutualFriendIds(currentUserId),
+  const [pairRelations, requests] = ids.length ? await Promise.all([
+    getPairRelations(currentUserId, ids),
     prisma.friendRequest.findMany({
       where: {
         status: 'PENDING',
@@ -271,16 +271,8 @@ async function searchUsers(currentUserId: string, q: string) {
       },
       select: { id: true, senderId: true, receiverId: true },
     }),
-    prisma.block.findMany({
-      where: { OR: [
-        { blockerId: currentUserId, blockedId: { in: ids } },
-        { blockedId: currentUserId, blockerId: { in: ids } },
-      ] },
-      select: { blockerId: true, blockedId: true },
-    }),
-  ]) : [[], [], []]
-  const friendIds = new Set(mutualFriendIdsForSearch.filter((id) => ids.includes(id)))
-  const blockedIds = new Set(blocks.flatMap((item) => [item.blockerId, item.blockedId]).filter((id) => id !== currentUserId))
+  ]) : [new Map(), []]
+  const friendIds = new Set(ids.filter(id => pairRelations.get(id) === 'MUTUAL'))
   const [remarkMap, groupMembers, equippedBadgesMap] = await Promise.all([
     loadFriendRemarkMap(currentUserId, friendIds),
     friendIds.size
@@ -296,11 +288,13 @@ async function searchUsers(currentUserId: string, q: string) {
   return NextResponse.json({
     results: users.map((item) => {
       const request = requests.find((row) => row.senderId === item.id || row.receiverId === item.id)
+      const pair = pairRelations.get(item.id)
       const relationshipStatus =
         item.id === currentUserId ? 'SELF'
-          : blockedIds.has(item.id) ? 'BLOCKED'
+          : pair === 'BLOCKED' ? 'BLOCKED'
             : friendIds.has(item.id) ? 'FRIEND'
-              : request?.senderId === currentUserId ? 'OUTGOING_PENDING'
+              : pair === 'FOLLOWING' ? 'FOLLOWED'
+                : request?.senderId === currentUserId ? 'OUTGOING_PENDING'
                 : request ? 'INCOMING_PENDING'
                   : 'NONE'
       const growth = calculateGrowthSummary(item.experience, growthLevels)
@@ -310,6 +304,7 @@ async function searchUsers(currentUserId: string, q: string) {
         ...serializePublicUser(item, growth.level, growth.levelName, remarkMap.get(item.id) || null, equippedBadgesMap.get(item.id) || [], relationshipStatus === 'FRIEND'),
         groupId: groupByFriend.get(item.id) || null,
         relationshipStatus,
+        quickRelation: pair === 'SELF' || pair === 'BLOCKED' ? undefined : pair,
         requestId: relationshipStatus === 'INCOMING_PENDING' ? request?.id : null,
       }
     }),
