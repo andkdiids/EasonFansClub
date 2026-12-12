@@ -84,13 +84,13 @@ test('badge rows are omitted when a user has no equipped badge', () => {
   const component = read('components/UserDisplayName.tsx')
   assert.match(component, /const displayBadges = showBadge[\s\S]*?: \[\]/)
   assert.match(component, /const stackedBadge = Boolean\(displayBadgeName && showBadgeIcon\)/)
-  assert.match(component, /displayBadges\.length && showBadgeIcon \?/)
-  assert.match(component, /\{stackedBadge \? <span className="user-display-name-nickname-row">\{nickname\}<\/span> : nickname\}/)
+  assert.match(component, /\(displayBadges\.length > 0 \|\| badgeTail\) && showBadgeIcon \?/)
+  assert.match(component, /\{showName \? \(stackedBadge \? <span className="user-display-name-nickname-row">\{nickname\}<\/span> : nickname\) : null\}/)
 })
 
 test('profile and friend identity surfaces use the shared stacked badge behavior', () => {
   assert.match(read('components/ProfileSummary.tsx'), /<UserDisplayName name=\{displayName\}[^>]*showBadgeName/)
-  assert.match(read('components/FriendProfileCard.tsx'), /<UserDisplayName name=\{name\}[^>]*showBadgeName/)
+  assert.match(read('components/FriendProfileCard.tsx'), /<UserDisplayName name=\{name\}[^>]*showBadgeIcon=\{false\}/)
   assert.doesNotMatch(read('components/ProfileSummary.tsx'), /badgeTextEffectClass|badgeTextStyle/)
   assert.doesNotMatch(read('components/FriendProfileCard.tsx'), /text-overflow|line-clamp/)
 })

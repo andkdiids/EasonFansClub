@@ -1,5 +1,5 @@
 export type QuickRelation = 'NONE' | 'FOLLOWING' | 'FOLLOW_BACK' | 'MUTUAL'
-export type QuickRelationshipChange = { viewerId: string; targetId: string; relation: QuickRelation }
+export type QuickRelationshipChange = { viewerId: string; targetId: string; relation: QuickRelation; followDelta?: -1 | 0 | 1 }
 
 const eventName = 'ecfc:connection-changed'
 const inFlight = new Set<string>()
@@ -58,7 +58,7 @@ export async function requestQuickRelationship(
       : data.relation === 'FOLLOW_BACK' || data.relation === 'NONE'
         ? data.relation as QuickRelation : predictQuickRelation(current, false)
     if (viewerId) {
-      window.dispatchEvent(new CustomEvent<QuickRelationshipChange>(eventName, { detail: { viewerId, targetId, relation } }))
+      window.dispatchEvent(new CustomEvent<QuickRelationshipChange>(eventName, { detail: { viewerId, targetId, relation, followDelta: data.followDelta === 1 || data.followDelta === -1 ? data.followDelta : 0 } }))
     }
     window.dispatchEvent(new Event('friend-dock:refresh'))
     window.dispatchEvent(new Event('unread-summary:refresh'))

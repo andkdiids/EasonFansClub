@@ -153,7 +153,7 @@ test('the admin surface exposes the friend chance and the read-only statistics',
 
 test('the existing game rules are untouched by the new lottery', () => {
   assert.match(service, /const rolled = weightedIndex\(config\.probabilities\) \+ 1/, '金额仍按七档概率抽取')
-  assert.match(service, /const amount = Math\.min\(rolled \* combo\.multiplier, 14, victimBalance\)/, '金额上限仍受账户余额约束')
+  assert.match(service, /shunTakeAmounts\(rolled, victimBalance, combo\.doubleAmount\)/, '金额上限仍受账户余额约束')
   assert.match(readFileSync('lib/shun-combo.ts', 'utf8'), /multiplier: set\.has\('DOUBLE_AMOUNT'\) \? 2 : 1/, '碌卡仍为两倍')
   assert.match(service, /const usesExtra = played\.length \+ exclusiveAttempts\.length \+ defenseAttempts\.length >= config\.attempts\s*if \(usesExtra && shunExtraRemaining\(itemDaily\) === 0\) \{\s*throw new ShunError\('LIMIT'/, '基础次数不变，超过后从共享道具池扣减')
   assert.match(service, /hitsByUser\]\.filter\(\(\[, count\]\) => count >= config\.victimCap\)/, '每日被顺上限不变')
