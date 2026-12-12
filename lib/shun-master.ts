@@ -464,8 +464,8 @@ async function revokeShunCardSubsidy(tx: Tx, round: Round, remainingBalance: num
     select: { amount: true, compensation: true },
   })
   if (card?.amount !== round.amount || card.compensation !== round.amount) return
-  const held = exclusiveShunReady() ? await readShunHeld(tx, round.actorId) : 0
-  const reversal = Math.min(card.compensation, Math.max(0, remainingBalance - held))
+  // User.points already excludes escrowed fees; do not subtract them twice.
+  const reversal = Math.min(card.compensation, remainingBalance)
   if (reversal) await ledger(tx, round.id, round.actorId, remainingBalance, -reversal, 'card-revoke',
     ['shun', round.id, 'card-subsidy', round.actorId].join(':'))
 }
@@ -901,7 +901,13 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
         return presentShunDefense(receipt)
       }
     }
-    const { amount, subsidy } = shunTakeAmounts(rolled, victimBalance, combo.doubleAmount)
+    const { amount, subsidy, total } = shunTakeAmounts(rolled, victimBalance, combo.doubleAmount)
+    if (subsidy && exclusiveShunReady()) {
+      const headroom = await tx.user.findUniqueOrThrow({ where: { id: actorId }, select: { shunEscrowHeadroom: true } })
+      if (actorBalance + total + headroom.shunEscrowHeadroom > 2147483647) {
+        throw new ShunError('BALANCE', '目前无法完成挂号费结算，请稍后重试。')
+      }
+    }
     // Decoys are chosen from the victim's friends first, then from recently
     // active accounts, always preferring the same public look as the real actor
     // so the true answer cannot be spotted by avatar or activity alone.
