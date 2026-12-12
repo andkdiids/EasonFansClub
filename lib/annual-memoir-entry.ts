@@ -25,7 +25,7 @@ export async function readMemoirEntry(activityId: string | undefined, userId?: s
   if (!config) return null
   const [reservation, snapshot] = userId ? await Promise.all([
     prisma.annualMemoirReservation.findUnique({ where: { activityId_userId: { activityId: config.activityId, userId } } }),
-    prisma.annualMemoirSnapshot.findUnique({ where: { userId_year: { userId, year: config.year } }, select: { activityId: true } }),
+    prisma.annualMemoirSnapshot.findUnique({ where: { userId_year_activityId: { userId, year: config.year, activityId: config.activityId } }, select: { activityId: true } }),
   ]) : [null, null]
   const hasSnapshot = snapshot?.activityId === config.activityId
   const state = getMemoirAvailability({ schedule: config, now, hasSnapshot,

@@ -7,7 +7,7 @@ const read = (path: string) => readFileSync(path, 'utf8')
 
 test('report is created once under the configuration lock and never recalculated on read', () => {
   const service = read('lib/annual-memoir-report.ts')
-  assert.match(service, /FOR UPDATE[\s\S]*userId_year[\s\S]*if \(existing\) return[\s\S]*await collect/)
+  assert.match(service, /FOR UPDATE[\s\S]*userId_year_activityId[\s\S]*if \(existing\) return[\s\S]*await collect/)
   assert.match(service, /annualMemoirSnapshot\.create/)
   assert.doesNotMatch(service, /annualMemoirSnapshot\.(update|upsert)/)
   assert.match(service, /where: \{ activityId, userId \}/)
@@ -36,4 +36,17 @@ test('reader displays the eleven named chapters and renders the frozen memory an
   assert.match(describeMemoirPage({ ...report, monthlyFirsts: null, weeklyFirsts: null }, 5), /月度第一 —。周度第一 —/)
   assert.match(describeMemoirPage(report, 7), /参与过的话题活动 2 场。和大家线下见面 0 次/)
   assert.match(describeMemoirPage({ ...report, offlineMeetups: undefined }, 7), /和大家线下见面 — 次/)
+})
+
+test('snapshot uniqueness and all four owner queries have the same activity scope', () => {
+  const model = read('prisma/schema.prisma').split('model AnnualMemoirSnapshot {')[1].split('\n}')[0]
+  assert.match(model, /@@unique\(\[userId, year, activityId\]\)/)
+  const migration = read('prisma/migrations/20261212175000_scope_annual_memoir_snapshots_to_activity/migration.sql')
+  assert.match(migration, /ADD UNIQUE INDEX[^\n]+\(`userId`, `year`, `activityId`\)/)
+  assert.match(migration, /DROP INDEX `AnnualMemoirSnapshot_userId_year_key`/)
+  assert.doesNotMatch(migration, /DELETE|UPDATE|DROP TABLE/)
+  for (const path of ['lib/annual-memoir-report.ts', 'lib/annual-memoir-entry.ts', 'lib/topic-activity-v2.ts', 'app/api/uploads/topic-activity-image/route.ts']) {
+    assert.match(read(path), /userId_year_activityId:\s*\{[^}]+\bactivityId\b/)
+    assert.doesNotMatch(read(path), /\buserId_year:/)
+  }
 })
