@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client'
 export const SHUN_DAILY_RECEIVE_LIMIT = 7
 
 type ReceiveQuotaDb = Pick<Prisma.TransactionClient, 'shunMasterRound' | 'shunItemRoundEffect' | 'shunDefenseReceipt' | 'shunExclusiveChallenge'>
-type ChallengeHit = { actorId: string; targetId: string; status: string; actorDelta: number | null; targetDelta: number | null }
+type ChallengeHit = { targetId: string; status: string; targetDelta: number | null }
 type CountMap = Map<string, number>
 
 function add(counts: CountMap, id: string, count = 1) {
@@ -20,13 +20,10 @@ export function tallyChallengeReceiptSeats(ids: ReadonlySet<string>, rows: reado
   const actual: CountMap = new Map()
   const pending: CountMap = new Map()
   for (const row of rows) {
-    if (row.status === 'WAITING') {
-      if (ids.has(row.actorId)) add(pending, row.actorId)
-      if (ids.has(row.targetId)) add(pending, row.targetId)
-    } else {
-      if (ids.has(row.actorId) && (row.actorDelta ?? 0) < 0) add(actual, row.actorId)
-      if (ids.has(row.targetId) && (row.targetDelta ?? 0) < 0) add(actual, row.targetId)
-    }
+    if (!ids.has(row.targetId)) continue
+    // Initiator losses are voluntary and do not consume incoming protection.
+    if (row.status === 'WAITING') add(pending, row.targetId)
+    else if ((row.status === 'SETTLED' || row.status === 'TIMED_OUT') && (row.targetDelta ?? 0) < 0) add(actual, row.targetId)
   }
   return { actual, pending }
 }
@@ -52,14 +49,11 @@ export async function readShunDailyReceiveQuota(tx: ReceiveQuotaDb, day: string,
       by: ['actorId'], where: { actorId: { in: ids }, day, reflected: { gt: 0 } }, _count: { _all: true },
     }) : [],
     options.exclusive ? tx.shunExclusiveChallenge.findMany({
-      where: { AND: [
-        { OR: [{ actorId: { in: ids } }, { targetId: { in: ids } }] },
-        { OR: [
-          ...(options.reservations === false ? [] : [{ status: 'WAITING' as const }]),
-          { settledAt, OR: [{ actorDelta: { lt: 0 } }, { targetDelta: { lt: 0 } }] },
-        ] },
+      where: { targetId: { in: ids }, OR: [
+        ...(options.reservations === false ? [] : [{ status: 'WAITING' as const }]),
+        { settledAt, status: { in: ['SETTLED', 'TIMED_OUT'] }, targetDelta: { lt: 0 } },
       ] },
-      select: { actorId: true, targetId: true, status: true, actorDelta: true, targetDelta: true },
+      select: { targetId: true, status: true, targetDelta: true },
     }) : [],
   ])
   const counts = tallyChallengeReceiptSeats(new Set(ids), challenges)
