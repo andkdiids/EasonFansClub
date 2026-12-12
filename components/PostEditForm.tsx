@@ -193,8 +193,9 @@ export function PostEditForm({
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draftReady || submitGuard.current) return
-    if (imagesUploading) {
-      setError('图片仍在处理中，请等待上传完成后再保存。')
+    const uploadState=imagesUploaderRef.current?.getUploadState()
+    if (imagesUploading || uploadState?.blocked) {
+      setError(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存修改。':'图片仍在处理中，请等待上传完成后再保存。')
       return
     }
     submitGuard.current = true

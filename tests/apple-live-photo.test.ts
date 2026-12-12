@@ -3,67 +3,8 @@ import { test } from 'node:test'
 import { readAppleStillIdentifier, readAppleVideoIdentifier } from '../lib/apple-live-photo'
 import { classifySelection, probeLivePhotoUpload } from '../lib/live-photo-probe'
 
-const first = '3f1c2b44-1111-2222-3333-444455556666'
-const second = '99999999-8888-7777-6666-555544443333'
-const u16 = (value: number) => { const result = Buffer.alloc(2); result.writeUInt16BE(value); return result }
-const u32 = (value: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(value); return result }
-const bytes = (value: string) => Buffer.from(value, 'ascii')
-const box = (type: string | Buffer, ...parts: Buffer[]) => {
-  const body = Buffer.concat(parts)
-  return Buffer.concat([u32(body.length + 8), typeof type === 'string' ? bytes(type) : type, body])
-}
-const full = (version = 0) => Buffer.from([version, 0, 0, 0])
-const ftyp = (brand: string) => box('ftyp', bytes(brand), u32(0), bytes(brand))
-const reader = (value: Buffer) => (offset: number, length: number) => value.subarray(offset, offset + length)
-
-function tiff(identifier: string) {
-  const value = Buffer.from(`${identifier}\0`, 'ascii')
-  const note = Buffer.concat([
-    bytes('Apple iOS\0'), Buffer.from([0, 1]), bytes('MM'), u16(1),
-    u16(0x11), u16(2), u32(value.length), u32(32), u32(0), value,
-  ])
-  return Buffer.concat([
-    bytes('MM'), u16(42), u32(8),
-    u16(1), u16(0x8769), u16(4), u32(1), u32(26), u32(0),
-    u16(1), u16(0x927c), u16(7), u32(note.length), u32(44), u32(0), note,
-  ])
-}
-
-function jpeg(identifier: string) {
-  const payload = Buffer.concat([bytes('Exif\0\0'), tiff(identifier)])
-  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1]), u16(payload.length + 2), payload, Buffer.from([0xff, 0xd9])])
-}
-
-function heic(identifier: string) {
-  const exif = Buffer.concat([u32(0), tiff(identifier)])
-  const image = Buffer.alloc(5 * 1024 * 1024)
-  const infe = (id: number, type: string) => box('infe', full(2), u16(id), u16(0), bytes(type), Buffer.from([0]))
-  const iinf = box('iinf', full(), u16(2), infe(1, 'hvc1'), infe(2, 'Exif'))
-  const makeMeta = (imageOffset: number, exifOffset: number) => {
-    const item = (id: number, offset: number, length: number) => Buffer.concat([u16(id), u16(0), u16(1), u32(offset), u32(length)])
-    const iloc = box('iloc', full(), Buffer.from([0x44, 0]), u16(2), item(1, imageOffset, image.length), item(2, exifOffset, exif.length))
-    return box('meta', full(), iinf, iloc)
-  }
-  const header = ftyp('heic')
-  const initial = makeMeta(0, 0)
-  const imageOffset = header.length + initial.length + 8
-  const meta = makeMeta(imageOffset, imageOffset + image.length)
-  return Buffer.concat([header, meta, box('mdat', image, exif)])
-}
-
-function movie(identifier: string, fullMeta: boolean) {
-  const name = bytes('com.apple.quicktime.content.identifier')
-  const key = Buffer.concat([u32(name.length + 8), bytes('mdta'), name])
-  const keys = box('keys', full(), u32(1), key)
-  const data = box('data', u32(1), u32(0), bytes(identifier))
-  const list = box('ilst', box(u32(1), data))
-  const meta = box('meta', ...(fullMeta ? [full()] : []), keys, list)
-  const mvhdBody = Buffer.alloc(24); u32(1000).copy(mvhdBody, 12); u32(2500).copy(mvhdBody, 16)
-  const tkhdBody = Buffer.alloc(84); u32(1080 * 65536).copy(tkhdBody, 76); u32(1920 * 65536).copy(tkhdBody, 80)
-  const handler = Buffer.alloc(12); bytes('vide').copy(handler, 8)
-  const track = box('trak', box('tkhd', tkhdBody), box('mdia', box('hdlr', handler)))
-  return Buffer.concat([ftyp('qt  '), box('moov', box('mvhd', mvhdBody), track, meta)])
-}
+import { first, second, reader, jpeg, heic, movie, u16, bytes, tiff } from './fixtures/apple-live-photo-media'
+import { detectSelectedMedia } from '../lib/live-photo-browser'
 
 test('Apple JPEG EXIF and QuickTime metadata pair by the actual content identifier', () => {
   const still = jpeg(first)
@@ -116,4 +57,68 @@ test('missing, mismatched, forged and truncated metadata never invent a pair', (
     assert.equal(readAppleStillIdentifier(truncated.length, reader(truncated)), undefined)
     assert.equal(readAppleVideoIdentifier(truncated.length, reader(truncated)), undefined)
   }
+})
+
+test('raw browser files use bounded structured reads for deep HEIC EXIF and exact MOV pairing', async()=>{
+  const still=heic(first), video=movie(first,false)
+  class MeasuredFile extends File{
+    read=0
+    override slice(start?:number,end?:number,contentType?:string):Blob{
+      const result=super.slice(start,end,contentType)
+      this.read+=result.size
+      return result
+    }
+  }
+  const a=new MeasuredFile([new Uint8Array(still)],'fixture.heic',{type:'image/heic'})
+  const b=new File([new Uint8Array(video)],'other-name.mov',{type:'video/quicktime'})
+  const result=await detectSelectedMedia([a,b])
+  assert.equal(result.items[0].kind,'live-photo')
+  assert.equal(result.items[0].pairing,'APPLE')
+  assert.equal(result.items[0].pairedVideo,b)
+  assert.ok(a.read<1024*1024,'do not read the 5 MB image data for a metadata identifier')
+})
+
+test('an impossible Motion Photo offset stays an incomplete candidate, not a silent ordinary upload',()=>{
+  const xmp=Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta GCamera:MicroVideo="1" GCamera:MicroVideoOffset="990000"/>')
+  const raw=Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe1,0,xmp.length+2]),xmp,Buffer.from([0xff,0xd9])])
+  const [item]=classifySelection([{head:raw,size:raw.length}])
+  assert.equal(item.notifyMissingVideo,true)
+  assert.equal(item.pairedVideoIndex,undefined)
+  const app2=Buffer.from(raw)
+  app2[3]=0xe2 // Looks like XMP text, but is not a real JPEG APP1 XMP packet.
+  const [forged]=classifySelection([{head:app2,size:app2.length}])
+  assert.equal(forged.notifyMissingVideo,false)
+  assert.equal(forged.kind,'image')
+})
+
+test('a selected substitute is validated by bytes and never labeled an Apple original',()=>{
+  const cover=jpeg(first),video=movie(second,false)
+  const base={cover,video,maxDurationSeconds:5,maxUploadBytes:30*1024*1024,manualPairing:true}
+  assert.equal(probeLivePhotoUpload(base).ok,true)
+  assert.equal(probeLivePhotoUpload(base).pairing,'MANUAL')
+  assert.equal(probeLivePhotoUpload({...base,video:movie(first,false)}).pairing,'APPLE')
+  assert.equal(probeLivePhotoUpload({...base,video:Buffer.from('not a video')}).ok,false)
+})
+
+test('complete Android XMP motion submits original bytes while a confirmed replacement overrides an embedded clip',async()=>{
+  const clip=movie(first,false)
+  clip.write('isom',8,4,'ascii')
+  clip.write('isom',16,4,'ascii')
+  const xmp=Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta GCamera:MicroVideo="1" GCamera:MicroVideoOffset="'+clip.length+'"/>')
+  const cover=Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe1,0,xmp.length+2]),xmp,Buffer.from([0xff,0xd9]),clip])
+  const file=new File([new Uint8Array(cover)],'fixture-motion.jpg',{type:'image/jpeg'})
+  const found=await detectSelectedMedia([file])
+  assert.equal(found.items[0].kind,'live-photo')
+  assert.equal(found.items[0].pairing,'MOTION_PHOTO')
+  assert.equal(found.items[0].file,file)
+  assert.equal(found.items[0].notifyMissingVideo,false)
+  const base={cover,maxDurationSeconds:5,maxUploadBytes:30*1024*1024}
+  const original=probeLivePhotoUpload(base)
+  assert.equal(original.ok,true)
+  assert.equal(original.pairing,'MOTION_PHOTO')
+  assert.deepEqual(Buffer.from(original.embeddedVideo!),clip)
+  const replacement=probeLivePhotoUpload({...base,video:movie(second,false),manualPairing:true})
+  assert.equal(replacement.ok,true)
+  assert.equal(replacement.pairing,'MANUAL')
+  assert.equal(replacement.embeddedVideo,undefined)
 })

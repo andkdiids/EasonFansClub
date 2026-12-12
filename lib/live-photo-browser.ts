@@ -1,10 +1,12 @@
 import {
   classifySelection,
+  detectImageContainer,
   detectVideoContainer,
   summarizeSelection,
   type ClassifiedSelection,
   type SelectionSummary,
 } from './live-photo-probe'
+import { readAppleStillIdentifier, readAppleVideoIdentifier, type MediaReadAt } from './apple-live-photo'
 
 export type LivePhotoErrorDetails = {
   assetId?: string
@@ -50,10 +52,12 @@ export function uploadLivePhotoMedia(params: {
   cover: File | Blob
   video?: File | Blob | null
   requestId: string
+  manualPairing?: boolean
   onProgress?: (percent: number) => void
   signal?: AbortSignal
 }) {
   return new Promise<LivePhotoUploadResult>((resolve, reject) => {
+    if (params.signal?.aborted) { reject(new LivePhotoClientError('ABORTED', '上传已取消')); return }
     const form = new FormData()
     const coverName = params.cover instanceof File ? params.cover.name : 'cover.jpg'
     form.append('cover', params.cover, coverName)
@@ -64,7 +68,7 @@ export function uploadLivePhotoMedia(params: {
     form.append('requestId', params.requestId)
     // Native motion photos carry their own embedded clip; the server extracts
     // and verifies it, so this is never a user-made pairing.
-    form.append('manual', '0')
+    form.append('manual', params.manualPairing ? '1' : '0')
 
     const xhr = new XMLHttpRequest()
     xhr.open('POST', '/api/media/live-photo', true)
@@ -123,6 +127,7 @@ export async function waitForLivePhotoAsset(
 
 const DETECTION_HEAD_BYTES = 512 * 1024
 const DETECTION_TAIL_BYTES = 1024 * 1024
+const MAX_META_READ = 4 * 1024 * 1024
 
 async function readHead(file: File) {
   return new Uint8Array(await file.slice(0, Math.min(file.size, DETECTION_HEAD_BYTES)).arrayBuffer())
@@ -132,6 +137,41 @@ async function readTail(file: File) {
   if (file.size <= DETECTION_HEAD_BYTES) return undefined
   const start = Math.max(DETECTION_HEAD_BYTES, file.size - DETECTION_TAIL_BYTES)
   return new Uint8Array(await file.slice(start).arrayBuffer())
+}
+
+/** Structured parser is synchronous; satisfy only the byte ranges it actually
+ * requests and rerun it over the sparse cache. Never read image/video payloads
+ * just to guess pairing. This bounds read volume and iterations for hostile files. */
+async function readAppleFileIdentifier(file: File, parser: (size:number,get:MediaReadAt)=>string|undefined, head:Uint8Array,tail?:Uint8Array) {
+  const chunks=[{start:0,bytes:head},...(tail?[{start:file.size-tail.length,bytes:tail}]:[])]
+  const requested=new Set<string>()
+  let readBytes=0
+  for(let step=0;step<48;step++){
+    const queued:Array<{offset:number;length:number}>=[]
+    const value=parser(file.size,(offset,length)=>{
+      const chunk=chunks.find(entry=>entry.start<=offset&&entry.start+entry.bytes.length>=offset+length)
+      if(chunk)return chunk.bytes.subarray(offset-chunk.start,offset-chunk.start+length)
+      if(!queued.length&&!requested.has(offset+':'+length))queued.push({offset,length})
+      return new Uint8Array()
+    })
+    if(value)return value
+    const missing=queued[0]
+    if(!missing||missing.length<=0||readBytes+missing.length>MAX_META_READ)break
+    const {offset,length}=missing
+    requested.add(offset+':'+length)
+    readBytes+=length
+    const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer())
+    if(bytes.length===length)chunks.push({start:offset,bytes})
+  }
+  return undefined
+}
+
+export async function inspectSelectedLiveVideo(file:File) {
+  const head=await readHead(file)
+  const videoContainer=detectVideoContainer(head)
+  if(videoContainer==='unknown')return {videoContainer,appleIdentifier:undefined}
+  const tail=await readTail(file)
+  return {videoContainer,appleIdentifier:await readAppleFileIdentifier(file,readAppleVideoIdentifier,head,tail)}
 }
 
 export type DetectedMedia = ClassifiedSelection & {
@@ -151,11 +191,17 @@ export async function detectSelectedMedia(files: readonly File[]): Promise<{ ite
   const tails = await Promise.all(heads.map((head, index) => (
     detectVideoContainer(head) === 'unknown' ? undefined : readTail(files[index])
   )))
+  const identifiers = await Promise.all(heads.map((head,index)=>{
+    if(detectVideoContainer(head)!=='unknown')return readAppleFileIdentifier(files[index],readAppleVideoIdentifier,head,tails[index])
+    if(detectImageContainer(head)==='heic')return readAppleFileIdentifier(files[index],readAppleStillIdentifier,head)
+    return undefined
+  }))
   const classified = classifySelection(heads.map((head, index) => ({
     head,
     tail: tails[index],
     size: files[index].size,
     mime: files[index].type,
+    appleIdentifier: identifiers[index],
   })))
   const items = classified.map((item, index) => ({
     ...item,

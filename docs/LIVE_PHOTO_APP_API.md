@@ -141,3 +141,7 @@ Web 的图片入口使用 `accept="image/*"`，不使用 MIME + 扩展名的长�
 - `accept="image/*"` 是所有 Android / 微信构建唯一稳定映射到相册的取值；MIME + 扩展名长列表会退回“档案/文件”选择器。
 - iOS 原生相册选择器内部的 LIVE 标识由系统绘制，Web 无法控制；`<input type="file">` 只交回静态照片（HEIC/JPEG），不会附带配对 MOV。因此 iOS Safari / iOS 微信只能上传静态照片，这不是本项目的缺陷，也不得用静态图伪造实况。
 - Android 的 Motion Photo 是**自带嵌入视频的 JPG**，不需要选择器接受 MOV/MP4；服务端负责提取与转码。
+
+### Live Photo processing cancellation rollout
+
+Do not run pre-CAS and CAS-aware processors concurrently. The processing queue lives inside each Web process, not just the external worker. Before publishing this code, the release owner must use the approved maintenance gate to stop admission to Live Photo uploads and cancellation and observe that all old Web/worker processes with an in-flight Live Photo job have drained or stopped. Confirm the prior fleet is gone before starting new processes and before reopening mutation traffic. The old version writes terminal rows unconditionally; a regular overlapping rolling reload (or partial rollback) is not acceptable. If the approved gate cannot prove separation, hold the release. Use the same barrier for rollback. No data migration; existing published media keys remain readable.
