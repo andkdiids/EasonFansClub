@@ -669,7 +669,7 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       assert.equal(await prisma.shunItemEntry.count({ where: { userId: actor.id, type: 'USED' } }), codes.length)
       if (codes.includes('DOUBLE_AMOUNT')) {
         const options = await shunCapture(victim.id, result.id)
-        assert.ok('candidates' in options && options.candidates.some(person => person.uid === actor.uid))
+        assert.ok('candidates' in options && typeof options.mode === 'number' && options.candidates?.some(person => person.uid === actor.uid))
         const answers = await Promise.all([
           shunCapture(victim.id, result.id, { mode: options.mode, uid: actor.uid }),
           shunCapture(victim.id, result.id, { mode: options.mode, uid: actor.uid }),
