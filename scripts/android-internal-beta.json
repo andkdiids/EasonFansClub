@@ -1,22 +1,22 @@
 {
-  "versionName": "1.0.0-beta.40",
-  "versionCode": 53,
-  "mobileCommit": "6bf5b6da745352d5903a6e35a24137466df63b18",
-  "sha256": "C0F6F4FD0ABBD8571364161D5CE8D4123319E5D32962320F0758F5EB2FC3D4D8",
+  "versionName": "1.0.0-beta.41",
+  "versionCode": 54,
+  "mobileCommit": "4428e68a5a31343818de93cd8b6bf1858f80c4bb",
+  "sha256": "FC8BDC88A94A05D19ADC1E485A3DA01E29268744A7BD24AF54C351E862DBF38B",
   "size": 185604860,
-  "sourceFile": "ECFC-1.0.0-beta.40-release-anywhere-door-6bf5b6d-run47907367388.apk",
+  "sourceFile": "ECFC-1.0.0-beta.41-production-shun-message-4428e68-run48415174670.apk",
   "releaseNotes": [
-    "随意门升级原生信息流，视频首帧展示、点击一次原地播放，默认暂停。",
-    "支持有界视频预加载、单视频播放及离屏和后台暂停。",
-    "优化图片居中与原始比例、多图轮播及日夜主题。",
-    "更新空心/红色矢量爱心、评论和分享图标。",
-    "动态默认展示最多三条评论，支持原地展开、分页、发表、回复及本人评论删除。 保留门诊部、顺大师及其他已上线功能。",
-    "Beta.40 内测版本"
+    "修复顺大师留言寄出动画中的 Worklets 调用错误。",
+    "保留留言草稿，返回后重新打开可继续编辑。",
+    "保留匿名留言、发送失败重试及重复提交保护。",
+    "不改变顺取次数、挂号费结算、道具及抓捕规则。",
+    "保留门诊部、随意门及其他已上线功能。",
+    "Beta.41 内测版本"
   ],
   "rollback": {
-    "versionCode": 52,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.39-internal-code52-4db02333f550c981be136a139cc64aaecbb60627-run47028642273-attempt1.apk",
-    "sha256": "10877ECB11D3D99BF9AB2223B5E0F9F5342B3FDC3BD3854CB5D5BA5322911981",
-    "size": 185580284
+    "sha256": "C0F6F4FD0ABBD8571364161D5CE8D4123319E5D32962320F0758F5EB2FC3D4D8",
+    "size": 185604860,
+    "versionCode": 53,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.40-internal-code53-6bf5b6da745352d5903a6e35a24137466df63b18-run48005356700-attempt1.apk"
   }
 }

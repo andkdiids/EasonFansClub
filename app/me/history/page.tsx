@@ -38,19 +38,56 @@ function formatActivityTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
 }
 
+const unavailablePostLabels = {
+  DELETED: '该帖子已删除',
+  EXPIRED: '该帖子已到期',
+  REJECTED: '该帖子已不可见',
+  UNAVAILABLE: '该帖子暂不可见',
+}
+
+const unavailableCommentLabels = {
+  DELETED: '该评论已删除',
+  REMOVED: '该评论已被移除',
+  UNAVAILABLE: '该评论暂不可见',
+}
+
 function ActivityCard({
   item,
   tab,
   range,
+  page,
 }: Readonly<{
   item: Awaited<ReturnType<typeof getRecentActivityPage>>['items'][number]
   tab: RecentActivityTab
   range: RecentActivityRange
+  page: number
 }>) {
-  const returnTo = historyHref(tab, range)
+  const anchor = 'footprint-' + item.id
+  const returnTo = historyHref(tab, range, page) + '#' + encodeURIComponent(anchor)
+  const interactionLabel = item.kind === 'LIKE' ? '点赞过' : item.kind === 'COMMENT' ? '评论过' : '浏览过'
+  const interactionTime = (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-slate-500">
+      <span className="font-black text-brand-700">{interactionLabel}</span>
+      <time dateTime={item.occurredAt}>{formatActivityTime(item.occurredAt)}</time>
+    </div>
+  )
+  if (item.postStatus !== 'VISIBLE') {
+    return (
+      <article id={anchor} className="flex scroll-mt-24 items-center gap-3 border border-sky-100 bg-white/85 p-4 shadow-sm sm:p-5">
+        <div className="grid h-12 w-12 shrink-0 place-items-center rounded border border-slate-200 bg-slate-100 text-slate-500" aria-hidden="true">—</div>
+        <div className="min-w-0">
+          {interactionTime}
+          <p className="mt-1 text-sm font-bold text-slate-600">{item.kind === 'COMMENT' && item.postStatus === 'DELETED' ? '原帖已删除' : unavailablePostLabels[item.postStatus]}</p>
+        </div>
+      </article>
+    )
+  }
+
+  const detail = new URL(postDetailHref(item.post.id, returnTo), 'https://ecfc.internal')
+  if (item.kind === 'COMMENT' && !item.commentStatus) detail.searchParams.set('focus', item.id)
   return (
-    <article className="overflow-hidden border border-sky-100 bg-white/85 shadow-sm">
-      <Link href={postDetailHref(item.post.id, returnTo)} className="flex min-w-0 gap-3 p-4 transition hover:bg-sky-50/60 sm:gap-4 sm:p-5">
+    <article id={anchor} data-post-return-anchor className="scroll-mt-24 overflow-hidden border border-sky-100 bg-white/85 shadow-sm">
+      <Link href={detail.pathname + detail.search} className="flex min-w-0 gap-3 p-4 transition hover:bg-sky-50/60 sm:gap-4 sm:p-5">
         {item.post.imageUrl ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img src={item.post.imageUrl} alt="帖子图片缩略图" className="h-20 w-20 shrink-0 object-cover sm:h-24 sm:w-28" loading="lazy" />
@@ -58,12 +95,21 @@ function ActivityCard({
           <div className="grid h-20 w-20 shrink-0 place-items-center border border-dashed border-sky-100 bg-sky-50 text-2xl text-brand-300 sm:h-24 sm:w-28" aria-hidden="true">✎</div>
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-slate-500">
-            <span className="font-black text-brand-700">{item.kind === 'LIKE' ? '点赞过' : '评论过'}</span>
-            <time dateTime={item.occurredAt}>{formatActivityTime(item.occurredAt)}</time>
-          </div>
+          {interactionTime}
           <h2 className="mt-2 line-clamp-2 break-words text-base font-black text-brand-950 sm:text-lg">{item.post.title}</h2>
-          <p className="mt-1 line-clamp-2 break-words text-sm font-bold leading-6 text-slate-600">{item.kind === 'COMMENT' ? `“${item.commentSummary}”` : item.post.summary}</p>
+          <p className="mt-1 line-clamp-2 whitespace-pre-line break-words text-sm font-bold leading-6 text-slate-600">
+            {item.kind === 'COMMENT'
+              ? item.commentStatus ? unavailableCommentLabels[item.commentStatus] : item.commentSummary
+              : item.post.summary}
+          </p>
+          {item.commentImageUrls?.length ? (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {item.commentImageUrls.map(src => (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img key={src} src={src} alt="评论附件" className="h-10 w-10 rounded object-cover" loading="lazy" />
+              ))}
+            </div>
+          ) : null}
           <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-slate-500">
             <span className="max-w-[12rem] truncate">作者：{item.post.author.name}</span>
             <span className="max-w-[12rem] truncate">分区：{item.post.board.name}</span>
@@ -93,7 +139,7 @@ export default async function RecentHistoryPage({ searchParams }: { searchParams
         <div className="mt-6">
           <p className="text-xs font-black uppercase tracking-[0.2em] text-brand-700">Recent Activity</p>
           <h1 className="mt-2 text-3xl font-black text-brand-950 sm:text-4xl">最近足迹</h1>
-          <p className="mt-2 text-sm font-bold leading-7 text-slate-500">仅你可见。已删除或不再公开的帖子不会出现在这里。</p>
+          <p className="mt-2 text-sm font-bold leading-7 text-slate-500">仅你可见。已删除或不可见的帖子仅保留足迹记录。</p>
         </div>
         <nav aria-label="足迹类型" className="mt-5 flex min-w-0 gap-2 overflow-x-auto pb-1">
           {recentActivityTabs.map((itemTab) => (
@@ -111,15 +157,10 @@ export default async function RecentHistoryPage({ searchParams }: { searchParams
         </nav>
       </section>
 
-      {!activity.available ? (
-        <section className="border border-amber-200 bg-amber-50 p-6 text-sm font-bold leading-7 text-amber-950 shadow-sm" role="status">
-          {activity.unavailableMessage}
-          <p className="mt-2 text-xs font-bold text-amber-800">浏览记录需要单独的账号级数据表；当前不会把匿名浏览量或列表曝光误当作你的浏览历史。</p>
-        </section>
-      ) : activity.items.length ? (
+      {activity.items.length ? (
         <>
-          <section className="space-y-3" aria-label={tabLabels[tab]}>
-            {activity.items.map((item) => <ActivityCard key={`${item.kind}-${item.id}`} item={item} tab={tab} range={range} />)}
+          <section data-post-return-scope className="space-y-3" aria-label={tabLabels[tab]}>
+            {activity.items.map((item) => <ActivityCard key={`${item.kind}-${item.id}`} item={item} tab={tab} range={range} page={activity.page} />)}
           </section>
           <RecentActivityPagination tab={tab} range={range} page={activity.page} hasMore={activity.hasMore} />
         </>

@@ -4,10 +4,12 @@ export const FORUM_DISCOVERY_PAGE_SIZE = 12
 export const FORUM_DISCOVERY_MIN_PAGE_SIZE = 8
 export const FORUM_DISCOVERY_MAX_PAGE_SIZE = 20
 export const FORUM_DISCOVERY_RECENT_RECOMMENDATION_LIMIT = 60
+export const FORUM_DISCOVERY_SEEN_LIMIT = 500
+export const FORUM_RECOMMENDATION_KEYSET = 'keyset-v2'
 export const FORUM_PRESENTATION_MODE_STORAGE_KEY = 'forum-presentation-mode'
 export const FORUM_FISH_MINIMAL_STORAGE_KEY = 'forum-fish-minimal'
 
-export type ForumDiscoveryMode = 'recommend' | 'latest' | 'hot'
+export type ForumDiscoveryMode = 'recommend' | 'latest' | 'hot' | 'friends'
 export type ForumPresentationMode = 'xiaochenshu' | 'fish'
 
 export type ForumDiscoveryTab = { value: string; label: string }
@@ -30,7 +32,7 @@ export function buildForumDiscoveryTabs(boards: ReadonlyArray<{ slug: string; na
 
 export function parseForumDiscoveryMode(value: unknown): ForumDiscoveryMode | null {
   if (value === undefined) return 'recommend'
-  return value === 'recommend' || value === 'latest' || value === 'hot' ? value : null
+  return value === 'recommend' || value === 'latest' || value === 'hot' || value === 'friends' ? value : null
 }
 
 export function parseForumPresentationMode(value: unknown): ForumPresentationMode {
@@ -164,7 +166,7 @@ export function appendUniqueDiscoveryPosts<T extends { id: string }>(
   return next
 }
 
-export function normalizeDiscoveryIds(values: unknown, max = 500) {
+export function normalizeDiscoveryIds(values: unknown, max = FORUM_DISCOVERY_SEEN_LIMIT) {
   if (!Array.isArray(values)) return []
   return [...new Set(values
     .filter((value): value is string => typeof value === 'string')
@@ -197,6 +199,13 @@ export function stableRecommendationWeight(feedSeed: string, postId: string) {
  * The list is always a 4:3 box. Tall images are cropped, while images that
  * are materially wider than 4:3 are contained so the original is not cut.
  */
+/** List-only aspect; known dimensions reserve height before the image loads.
+ * Do not use for the post detail or rewrite the original source URL. */
+export function getForumDiscoveryCoverRatio(width?: number | null, height?: number | null) {
+  if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) return 4 / 3
+  return Math.min(16 / 9, Math.max(2 / 3, width / height))
+}
+
 export function getForumDiscoveryCoverFit(width: number | null | undefined, height: number | null | undefined): 'cover' | 'contain' {
   if (!width || !height || width <= 0 || height <= 0) return 'cover'
   return width / height > 1.45 ? 'contain' : 'cover'

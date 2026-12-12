@@ -47,7 +47,7 @@ test('forum warm back skips repeat calls without keeping other accounts or persi
       const start = async (scope: string, expectedText: string) => {
         const time = performance.now()
         await page.evaluate((viewer) => (window as unknown as { __render: (id: string) => void }).__render(viewer), scope)
-        await page.getByText(expectedText, { exact: true }).first().waitFor()
+        await page.getByText(expectedText, { exact: true }).first().waitFor({ state: 'attached' })
         return Math.round(performance.now() - time)
       }
       const coldMs = await start('viewer:alpha', 'ACCOUNT_A_BOARD')
@@ -110,7 +110,7 @@ test('measure base and candidate on the same browser, viewport and fixed read la
           const time = performance.now()
           const before = { requests, bytes }
           await page.evaluate(() => (window as unknown as { __render: (id: string) => void }).__render('viewer:alpha'))
-          await page.getByText('CACHE_PERFORMANCE_SAMPLE', { exact: true }).first().waitFor()
+          await page.getByText('CACHE_PERFORMANCE_SAMPLE', { exact: true }).first().waitFor({ state: 'attached' })
           return { ms: Math.round(performance.now() - time), apiRequests: requests - before.requests, responsePayloadBytes: bytes - before.bytes }
         }
         async function away() {

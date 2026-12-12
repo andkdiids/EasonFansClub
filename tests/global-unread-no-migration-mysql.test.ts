@@ -10,7 +10,7 @@ const isolated = database ? new URL(database) : null
 if (isolated && (isolated.protocol !== 'mysql:' || isolated.hostname !== '127.0.0.1' || isolated.pathname !== '/ecfc_unread_qa'))
   throw new Error('Unread acceptance requires the isolated loopback QA schema')
 
-test('legacy schema: real mutual follows stay in history without DM unread; private list/read/clear and visible notification receipts remain exact', {
+test('legacy schema: real mutual follows stay in history without DM unread; private list/read/clear and notification entry remains read-only', {
   skip: !database, timeout: 180_000,
 }, async (t) => {
   process.env.DATABASE_URL = database!
@@ -297,22 +297,73 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       { id: live, createdById: peers[0], title: 'Visible', content: 'Fixture' },
       { id: expiry, createdById: peers[0], title: 'Expired', content: 'Fixture', expireAt: new Date('2020-01-01') },
     ] })
+    const review = 'hidden-review-' + suffix
+    await prisma.notification.create({ data: { id: review, recipientId: viewer, type: 'REVIEW', title: 'Reviewer only' } })
     const captured = [
       { id: valid, source: 'personal' }, { id: mirror, source: 'personal' }, { id: other, source: 'personal' },
       { id: live, source: 'system' }, { id: expiry, source: 'system' },
     ] as const
     await prisma.notification.create({ data: { id: later, recipientId: viewer, type: 'SYSTEM', title: 'Arrived later' } })
-    assert.equal((await notice(peers[0], [...captured])).status, 409)
-    assert.equal((await notice(viewer, [])).status, 400)
-    const ack = await notice(viewer, [...captured])
-    assert.equal(ack.status, 200)
-    const receipt = (await ack.json()).receipts
-    assert.deepEqual(receipt.map((row: { id: string }) => row.id).sort(), [valid, live].sort())
-    assert.deepEqual((await (await notice(viewer, [...captured])).json()).receipts, receipt)
-    for (const id of [mirror, other, later]) {
-      assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt, null)
+    const { GET: notificationList } = await import('../app/api/notifications/route')
+    const { POST: readOne } = await import('../app/api/notifications/[notificationId]/read/route')
+    const { POST: readAll } = await import('../app/api/notifications/read-all/route')
+    const { markAllUnifiedNotificationsRead } = await import('../lib/notifications')
+    assert.equal((await notificationList(request('/api/notifications?page=1&pageSize=5'))).status, 200)
+    assert.equal((await notificationList(request('/api/notifications?page=2&pageSize=5&category=application'))).status, 200)
+    for (const viewerId of [viewer, peers[0]]) {
+      assert.deepEqual((await (await notice(viewerId, [...captured])).json()).receipts, [])
     }
-    assert.equal(await prisma.systemNotificationRead.count({ where: { userId: viewer, notificationId: expiry } }), 0)
+    assert.equal((await notify(request('/api/notifications', 'PATCH', { ids: [] }))).status, 400)
+    for (const id of [valid, mirror, other, later]) {
+      assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt, null, id)
+    }
+    const one = (id: string, createdAt?: Date) => readOne(
+      request('/api/notifications/' + id + '/read', 'POST', { source: 'personal', createdAt }),
+      { params: Promise.resolve({ notificationId: id }) },
+    )
+    assert.equal((await one(other)).status, 404)
+    assert.equal((await one(mirror)).status, 404)
+    assert.equal((await one(review)).status, 404)
+    const firstRead = await (await one(valid)).json()
+    assert.ok(firstRead.readAt)
+    assert.equal((await (await one(valid)).json()).readAt, firstRead.readAt)
+    assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: later } })).readAt, null)
+
+    // Supply the fixed timestamp captured when handling an explicit action.
+    // Other writes have committed by the time the bulk predicates execute.
+    const cutoff = new Date(Date.now() + 30_000)
+    const afterCutoff = new Date(cutoff.getTime() + 1)
+    const [newNotice, aggregate, newSystem] = ['new-notice', 'aggregate', 'new-system'].map(id => id + suffix)
+    await prisma.notification.createMany({ data: [
+      { id: newNotice, recipientId: viewer, type: 'SYSTEM', title: 'Arrived during request', createdAt: afterCutoff, updatedAt: afterCutoff },
+      { id: aggregate, recipientId: viewer, type: 'LIKE', title: 'Aggregate received a new interaction', createdAt: new Date(cutoff.getTime() - 1), updatedAt: afterCutoff },
+    ] })
+    await prisma.systemNotification.create({
+      data: { id: newSystem, createdById: peers[0], title: 'After cutoff', content: 'Fixture', createdAt: afterCutoff, updatedAt: afterCutoff, publishAt: afterCutoff },
+    })
+    assert.equal((await one(aggregate, new Date(cutoff.getTime() - 2))).status, 404, 'old aggregate revision must not clear the new item')
+    await markAllUnifiedNotificationsRead(viewer, cutoff)
+    assert.ok((await prisma.notification.findUniqueOrThrow({ where: { id: later } })).readAt)
+    for (const id of [mirror, other, newNotice, aggregate, review]) {
+      assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt, null, id)
+    }
+    assert.deepEqual((await prisma.systemNotificationRead.findMany({
+      where: { userId: viewer, notificationId: { in: [live, expiry, newSystem] } }, select: { notificationId: true },
+    })).map(row => row.notificationId), [live])
+    const unreadConversation = ranked[38]
+    await prisma.directMessage.create({ data: { conversationId: unreadConversation.conversationId, senderId: unreadConversation.senderId, type: 'TEXT', content: 'Unrelated DM' } })
+    assert.equal((await getUnreadSummary(viewer)).directMessages, 1)
+    assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
+    assert.equal((await getUnreadSummary(viewer)).directMessages, 1)
+    assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: review } })).readAt, null)
+    const reviewer = peers.at(-1)!
+    const reviewerNotice = 'authorized-review-' + suffix
+    await prisma.user.update({ where: { id: reviewer }, data: { role: 'SUPER_ADMIN' } })
+    await prisma.notification.create({ data: { id: reviewerNotice, recipientId: reviewer, type: 'REVIEW', title: 'Authorized review', createdAt: new Date(Date.now() - 1_000), updatedAt: new Date(Date.now() - 1_000) } })
+    await login(reviewer)
+    assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
+    assert.ok((await prisma.notification.findUniqueOrThrow({ where: { id: reviewerNotice } })).readAt)
+    assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: newNotice } })).readAt, null)
   } finally {
     await prisma.$disconnect()
   }

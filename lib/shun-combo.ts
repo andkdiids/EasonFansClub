@@ -54,6 +54,13 @@ export function resolveShunCombo(codes: readonly ShunAttackCode[]): ShunCombo {
 
 export const EMPTY_COMBO = resolveShunCombo([])
 
+/** DOUBLE_AMOUNT only changes the actor credit, never the victim debit. */
+export function shunTakeAmounts(rolled: number, victimBalance: number, doubled: boolean) {
+  const amount = Math.max(0, Math.min(rolled, 7, victimBalance))
+  const subsidy = doubled ? amount : 0
+  return { amount, subsidy, total: amount + subsidy }
+}
+
 /** Stable fingerprint persisted on a round through its item-effect rows. */
 export function comboFingerprint(codes: readonly ShunAttackCode[]) {
   return SHUN_ATTACK_CODES.map((code) => (codes.includes(code) ? '1' : '0')).join('')
@@ -64,7 +71,7 @@ export function comboEffectLines(codes: readonly ShunAttackCode[]): string[] {
   const combo = resolveShunCombo(codes)
   const lines: string[] = []
   if (combo.targetFriend) lines.push('指定一位通讯录好友。')
-  if (combo.doubleAmount) lines.push('顺取金额翻倍，最多14挂号费。')
+  if (combo.doubleAmount) lines.push('额外收益由系统补贴，最多14挂号费，对方不多扣。')
   if (combo.extraSuspect) lines.push('对方黄金抓捕期三选一，普通抓捕期四选一。')
   return lines
 }

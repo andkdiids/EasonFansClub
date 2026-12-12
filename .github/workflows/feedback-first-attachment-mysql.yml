@@ -1,0 +1,39 @@
+name: Feedback first attachment MySQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**/feedback/**'
+      - 'components/FeedbackImageUploader.tsx'
+      - 'lib/feedback.ts'
+      - 'tests/feedback-first-attachment*'
+      - '.github/workflows/feedback-first-attachment-mysql.yml'
+jobs:
+  feedback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: feedback-isolated-only
+          MYSQL_DATABASE: ecfc_feedback_first_qa
+        ports:
+          - '3306:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:feedback-isolated-only@127.0.0.1:3306/ecfc_feedback_first_qa
+      FEEDBACK_FIRST_MYSQL_URL: mysql://root:feedback-isolated-only@127.0.0.1:3306/ecfc_feedback_first_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec prisma generate
+      - run: pnpm exec tsx --test tests/feedback-first-attachment.test.ts tests/feedback-first-attachment-mysql.test.ts

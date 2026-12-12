@@ -219,11 +219,11 @@ test('post, forum, check-in, friend, search and leaderboard surfaces use batch b
     'app/api/forum/feed/route.ts',
     'lib/checkin-messages.ts',
     'app/api/friends/list/route.ts',
-    'app/api/friends/activity/route.ts',
     'app/api/search/route.ts',
     'lib/guess-song-leaderboard.ts',
     'lib/want-listen-leaderboard.ts',
   ]) assert.match(read(path), /getEquippedBadgesForUsers/)
+  assert.match(read('app/api/friends/activity/route.ts'), /getFirstEquippedBadgeForUsers/)
 })
 
 test('major nickname surfaces render through the shared UserDisplayName component', () => {

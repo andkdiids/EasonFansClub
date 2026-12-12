@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { observeFreshPublicBadgeEquipment, restoreWarmPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
 import { usePathname, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -53,6 +54,7 @@ export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{
   const { timeFilter, activityType, customStart, customEnd, page } = filters
   const requestKey = JSON.stringify(filters)
   const restoredKey = useRef<string | null>(null)
+  const capturedAt = useRef<number | undefined>(undefined)
   const [activities, setActivities] = useState<FriendActivity[]>([])
   const limit = compact ? 10 : 20
   const [pagination, setPagination] = useState<FriendActivityPagination>({ page: 1, limit, total: 0, totalPages: 1, hasPrevious: false, hasNext: false })
@@ -66,7 +68,11 @@ export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{
     if (!saved) return
     restoredKey.current = JSON.stringify(saved.filters)
     setFilters(saved.filters)
-    setActivities(saved.activities)
+    capturedAt.current = saved.capturedAt
+    setActivities(saved.activities.map((activity) => {
+      const projection = restoreWarmPublicBadgeEquipment(viewerScope, activity.actor.uid, saved.capturedAt)
+      return projection ? { ...activity, actor: { ...activity.actor, equippedBadges: projection, equippedBadge: projection[0] || null } } : activity
+    }))
     setPagination(saved.pagination)
     setLoading(false)
   }, [source, viewerScope])
@@ -76,6 +82,7 @@ export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{
       if (restoredKey.current === requestKey) restoredKey.current = null
       return
     }
+    const requestedAt = Date.now()
     const controller = new AbortController()
     const range = dateRange(timeFilter, customStart, customEnd)
     const params = new URLSearchParams({ page: compact ? '1' : String(page), limit: String(limit) })
@@ -93,7 +100,10 @@ export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{
       })
       .then((data) => {
         if (controller.signal.aborted) return
-        setActivities(Array.isArray(data.activities) ? data.activities : [])
+        const next = Array.isArray(data.activities) ? data.activities as FriendActivity[] : []
+        observeFreshPublicBadgeEquipment(viewerScope, next.map((activity) => activity.actor.uid), requestedAt)
+        capturedAt.current = requestedAt
+        setActivities(next)
         setPagination(data.pagination || { page, limit, total: 0, totalPages: 1, hasPrevious: false, hasNext: false })
       })
       .catch((error) => {
@@ -183,7 +193,7 @@ export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{
                 </a>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <a href={`/user/${formatUid(item.actor.uid)}`} className="font-black text-brand-950"><UserDisplayName name={name} uid={item.actor.uid} badges={item.actor.equippedBadges} badge={item.actor.equippedBadge} compact /></a>
+                    <a href={`/user/${formatUid(item.actor.uid)}`} className="font-black text-brand-950"><UserDisplayName name={name} uid={item.actor.uid} badges={item.actor.equippedBadges} badge={item.actor.equippedBadge} badgePresentation="summary" compact /></a>
                     <span className="rounded-full bg-white px-2 py-1 text-xs font-black text-brand-700">UID {formatUid(item.actor.uid)}</span>
                     <span className="rounded-full bg-white px-2 py-1 text-xs font-black text-brand-700">{item.type === 'CHECKIN' ? `${mood?.icon || '✚'} ${mood?.label || typeLabel}` : item.type === 'BADGE' ? `🎖 ${typeLabel}` : `✎ ${typeLabel}`}</span>
                   </div>
@@ -194,7 +204,7 @@ export function FriendActivityPanel({ compact = false, viewerScope }: Readonly<{
                         if (item.type !== 'POST' || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
                         const sourceKey = window.location.pathname + window.location.search
                         friendActivityReturnMemory.put(viewerScope, friendActivityReturnMemory.generationFor(viewerScope), sourceKey,
-                          { activities, pagination, filters })
+                          { activities, capturedAt: capturedAt.current, pagination, filters })
                       }}>查看原动态</Link> : <span />}
                     <time className="text-xs font-bold text-slate-400">{new Date(item.createdAt).toLocaleString('zh-CN')}</time>
                   </div>

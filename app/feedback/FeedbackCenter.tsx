@@ -69,11 +69,13 @@ function formatTime(value?: string | null) {
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
-export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab = 'feedback' }: { initialFeedbackId?: string; initialFocusId?: string; initialTab?: 'feedback' | 'changelog' }) {
+export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialNotificationEntry = false, initialTab = 'feedback' }: { initialFeedbackId?: string; initialFocusId?: string; initialNotificationEntry?: boolean; initialTab?: 'feedback' | 'changelog' }) {
   const router = useRouter()
   const [tab, setTab] = useState<'feedback' | 'changelog'>(initialTab)
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([])
   const [selectedId, setSelectedId] = useState(initialFeedbackId || '')
+  const [notificationEntryTicket, setNotificationEntryTicket] = useState(initialNotificationEntry ? initialFeedbackId : undefined)
+  const preserveSiblingNotifications = selectedId === notificationEntryTicket
   const [detail, setDetail] = useState<FeedbackItem | null>(null)
   const [changelogs, setChangelogs] = useState<ChangelogItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -88,6 +90,9 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
   const [attachments, setAttachments] = useState<UploadedFeedbackAttachment[]>([])
   const [replyAttachments, setReplyAttachments] = useState<UploadedFeedbackAttachment[]>([])
   const [uploadingCreate, setUploadingCreate] = useState(false)
+  const createAttachmentsRef = useRef<UploadedFeedbackAttachment[]>([])
+  const createUploadBusyRef = useRef(false)
+  const createSubmitBusyRef = useRef(false)
   const [uploadingReply, setUploadingReply] = useState(false)
   const [uploadReset, setUploadReset] = useState(0)
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
@@ -113,19 +118,19 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
   }, [])
 
   useEffect(() => {
-    if (selectedId) loadDetail(selectedId)
-  }, [selectedId])
+    if (selectedId) loadDetail(selectedId, preserveSiblingNotifications)
+  }, [selectedId, preserveSiblingNotifications])
 
   useEffect(() => {
     const onRealtimeEvent = (event: Event) => {
       const detail = (event as CustomEvent<{ changed?: string[]; source?: string }>).detail
       if (detail?.source !== 'fallback' && !detail?.changed?.includes('feedback')) return
       void loadFeedbacks()
-      if (selectedId) void loadDetail(selectedId)
+      if (selectedId) void loadDetail(selectedId, preserveSiblingNotifications)
     }
     window.addEventListener('realtime:event', onRealtimeEvent)
     return () => window.removeEventListener('realtime:event', onRealtimeEvent)
-  }, [selectedId])
+  }, [selectedId, preserveSiblingNotifications])
 
   async function requestJson(url: string, init?: RequestInit) {
     const response = await fetch(url, init)
@@ -149,9 +154,10 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
     }
   }
 
-  async function loadDetail(id: string) {
+  async function loadDetail(id: string, preserveNotifications: boolean) {
     try {
-      const data = await requestJson(`/api/feedback/${id}`)
+      const query = preserveNotifications ? '?notificationEntry=1' : ''
+      const data = await requestJson(`/api/feedback/${encodeURIComponent(id)}${query}`)
       setDetail(data.feedback)
       setFeedbacks((current) => current.map((item) => (item.id === id ? { ...item, ...data.feedback } : item)))
       window.dispatchEvent(new Event('unread-summary:refresh'))
@@ -171,7 +177,8 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
 
   async function submitFeedback(event: FormEvent) {
     event.preventDefault()
-    if (submitting || uploadingCreate) return
+    if (createSubmitBusyRef.current || createUploadBusyRef.current) return
+    const selectedAttachments = createAttachmentsRef.current
     setFieldErrors({})
     if (form.description.length > FEEDBACK_DESCRIPTION_MAX_LENGTH) {
       const message = '反馈内容过长，请减少部分文字后再提交'
@@ -185,11 +192,12 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
       setError('请填写反馈标题')
       return
     }
-    if (form.description.trim().length < FEEDBACK_DESCRIPTION_MIN_LENGTH) {
+    if (form.description.trim().length < FEEDBACK_DESCRIPTION_MIN_LENGTH && !selectedAttachments.length) {
       setFieldErrors({ description: `反馈描述至少需要 ${FEEDBACK_DESCRIPTION_MIN_LENGTH} 个字` })
       setError(`反馈描述至少需要 ${FEEDBACK_DESCRIPTION_MIN_LENGTH} 个字`)
       return
     }
+    createSubmitBusyRef.current = true
     setSubmitting(true)
     setError('')
     setMessage('')
@@ -199,12 +207,13 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
       const data = await requestJson('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': feedbackIdempotencyKey.current },
-        body: JSON.stringify({ ...form, attachments }),
+        body: JSON.stringify({ ...form, attachments: selectedAttachments }),
       })
       setFeedbacks((items) => [data.feedback, ...items])
       setSelectedId(data.feedback.id)
       setDetail(data.feedback)
       setForm({ title: '', type: 'BUG', description: '', contact: '' })
+      createAttachmentsRef.current = []
       setAttachments([])
       setUploadReset((value) => value + 1)
       feedbackIdempotencyKey.current = newFeedbackRequestKey()
@@ -220,6 +229,7 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
         setError(err instanceof Error ? err.message : '提交失败')
       }
     } finally {
+      createSubmitBusyRef.current = false
       setSubmitting(false)
     }
   }
@@ -280,12 +290,12 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
               <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className="mt-3 w-full rounded-2xl border border-sky-100 px-4 py-2 text-sm font-bold outline-none">
                 {typeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              <textarea ref={descriptionRef} value={form.description} maxLength={FEEDBACK_DESCRIPTION_MAX_LENGTH} required onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-3 min-h-32 w-full rounded-2xl border border-sky-100 px-4 py-2 text-sm font-bold outline-none" placeholder="详细描述" />
-              <p aria-live="polite" className={`mt-1 text-xs font-bold ${form.description.length > FEEDBACK_DESCRIPTION_MAX_LENGTH ? 'text-red-600' : form.description.trim().length < FEEDBACK_DESCRIPTION_MIN_LENGTH ? 'text-orange-600' : 'text-emerald-600'}`}>{form.description.length} / {FEEDBACK_DESCRIPTION_MAX_LENGTH} 字<span className="ml-2">至少 {FEEDBACK_DESCRIPTION_MIN_LENGTH} 字</span></p>
+              <textarea ref={descriptionRef} value={form.description} maxLength={FEEDBACK_DESCRIPTION_MAX_LENGTH} required={!attachments.length} onChange={(e) => setForm({ ...form, description: e.target.value })} className="mt-3 min-h-32 w-full rounded-2xl border border-sky-100 px-4 py-2 text-sm font-bold outline-none" placeholder="详细描述" />
+              <p aria-live="polite" className={`mt-1 text-xs font-bold ${form.description.length > FEEDBACK_DESCRIPTION_MAX_LENGTH ? 'text-red-600' : form.description.trim().length < FEEDBACK_DESCRIPTION_MIN_LENGTH ? 'text-orange-600' : 'text-emerald-600'}`}>{form.description.length} / {FEEDBACK_DESCRIPTION_MAX_LENGTH} 字<span className="ml-2">{attachments.length ? '可只提交图片' : `至少 ${FEEDBACK_DESCRIPTION_MIN_LENGTH} 字，或添加图片`}</span></p>
               {fieldErrors.description ? <p className="mt-1 text-xs font-bold text-red-600">{fieldErrors.description}</p> : null}
               <input value={form.contact} maxLength={120} onChange={(e) => setForm({ ...form, contact: e.target.value })} className="mt-3 w-full rounded-2xl border border-sky-100 px-4 py-2 text-sm font-bold outline-none" placeholder="联系方式（选填，仅本人和管理员可见）" />
-              <div className="mt-3"><FeedbackImageUploader key={`create-${uploadReset}`} onChange={setAttachments} onBusyChange={setUploadingCreate} /></div>
-              <button disabled={submitting || uploadingCreate || !form.title.trim() || form.description.trim().length < FEEDBACK_DESCRIPTION_MIN_LENGTH} className="mt-4 w-full rounded-full bg-brand-950 px-4 py-2 text-sm font-black text-white disabled:opacity-60">{submitting ? '提交中...' : uploadingCreate ? '请等待图片上传完成' : '提交反馈'}</button>
+              <div className="mt-3"><FeedbackImageUploader key={`create-${uploadReset}`} disabled={submitting} onChange={(items) => { createAttachmentsRef.current = items; setAttachments(items) }} onBusyChange={(busy) => { createUploadBusyRef.current = busy; setUploadingCreate(busy) }} /></div>
+              <button disabled={submitting || uploadingCreate || !form.title.trim() || (form.description.trim().length < FEEDBACK_DESCRIPTION_MIN_LENGTH && !attachments.length)} className="mt-4 w-full rounded-full bg-brand-950 px-4 py-2 text-sm font-black text-white disabled:opacity-60">{submitting ? '提交中...' : uploadingCreate ? '请等待图片上传完成' : '提交反馈'}</button>
             </form>
 
             <div className="rounded-[24px] border border-sky-100 bg-white/88 p-3 shadow-sm">
@@ -300,7 +310,7 @@ export function FeedbackCenter({ initialFeedbackId, initialFocusId, initialTab =
               {loading ? <p className="p-3 text-sm font-bold text-slate-500">加载中...</p> : null}
               {!loading && !feedbacks.length ? <p className="rounded-2xl bg-sky-50 p-4 text-sm font-bold text-slate-500">还没有反馈。遇到问题或有好点子时，可以从上方提交给管理员。</p> : null}
               {feedbacks.map((item) => (
-                <button key={item.id} onClick={() => setSelectedId(item.id)} className={`mb-2 w-full rounded-2xl p-3 text-left transition ${selectedId === item.id ? 'bg-sky-100' : 'bg-sky-50/70 hover:bg-sky-50'}`}>
+                <button key={item.id} onClick={() => { setNotificationEntryTicket(undefined); setSelectedId(item.id) }} className={`mb-2 w-full rounded-2xl p-3 text-left transition ${selectedId === item.id ? 'bg-sky-100' : 'bg-sky-50/70 hover:bg-sky-50'}`}>
                   <div className="flex items-center justify-between gap-2">
                     <p className="truncate text-sm font-black text-brand-950">{item.title}</p>
                     {item.userUnread ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-500" /> : null}

@@ -108,7 +108,9 @@ test('页面容器和社区内容不再重复叠加固定 86 或 88 像素补偿
 test('E院广场发现流使用可持续加载的 sentinel，并保留独立滚动底部间距', () => {
   assert.match(forum, /forum-discovery-sentinel/)
   assert.match(forum, /IntersectionObserver/)
-  assert.match(forum, /rootMargin: '420px 0px'/)
+  assert.match(forum, /const distance = Math\.max\(560, Math\.min\(960, window\.innerHeight\)\)/)
+  assert.match(forum, /rootMargin: '0px 0px ' \+ distance \+ 'px 0px'/)
+  assert.match(forum, /if \(entries\.some\(entry => entry\.isIntersecting\)\) void loadPage\(false\)/)
   assert.match(css, /\.forum-discovery-page \{ display:block; min-height:100dvh;/)
 })
 
@@ -185,8 +187,15 @@ test('E院中心作为完整卡片止于底部导航上方', () => {
 test('E院中心支持再次点击和 Esc 关闭并锁定后恢复背景滚动', () => {
   assert.match(mobileNavigation, /onClick=\{centerOpen \? closeCenter : openCenter\}/)
   assert.match(mobileNavigation, /event\.key === 'Escape'/)
-  assert.match(mobileNavigation, /body\.style\.position = 'fixed'/)
-  assert.match(mobileNavigation, /window\.scrollTo\(\{ top: scrollY, behavior: 'auto' \}\)/)
+  assert.match(mobileNavigation, /className="mobile-center-sheet"[^>]*role="dialog" aria-modal="true"/)
+  assert.doesNotMatch(mobileNavigation, /(?:root|body|documentElement)\.style\.(?:overflow|position)\s*=\s*['"](?:hidden|fixed)['"]/)
+  const shared = read('components/layout/OverlayScrollBoundaries.tsx')
+  assert.match(shared, /:is\(\[role="dialog"\],\s*\[role="alertdialog"\]\)\[aria-modal="true"\]/)
+  assert.match(shared, /scrollOrigin = \[window\.scrollX, window\.scrollY\]/)
+  assert.match(shared, /if \(sameLocation && \(window\.scrollX !== scrollOrigin\[0\] \|\| window\.scrollY !== scrollOrigin\[1\]\)\)/)
+  assert.match(shared, /window\.scrollTo\(\{ left: scrollOrigin\[0\], top: scrollOrigin\[1\], behavior: 'instant' \}\)/)
+  assert.match(shared, /root\.removeAttribute\(mark\)/)
+  assert.match(css, /:root\[data-app-scroll-lock\] \{ overflow:hidden; overscroll-behavior:none; \}/)
 })
 
 test('E院中心打开时隐藏好友和返回顶部按钮，且不再存在布局工具', () => {

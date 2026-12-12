@@ -263,7 +263,7 @@ export function ForumFishModePostRow({ post, minimal = false, active = false, on
           <span className="fish-mode-avatar avatar-frame-fit-slot" aria-hidden="true">
             <SafeAvatar src={post.author.avatarUrl} name={authorName} uid={post.author.uid} variant="avatar-sm" frameOutset={3} className="fish-mode-avatar-image h-full w-full" textClassName="fish-mode-avatar-fallback" />
           </span>
-          <UserDisplayName name={authorName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact />
+          <UserDisplayName name={authorName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact maxDisplay={4} />
         </Link>
         <span className="fish-mode-uid">· UID {formatUid(post.author.uid)}</span>
         {post.board.name && !minimal ? <span className="fish-mode-board">· {post.board.name}</span> : null}

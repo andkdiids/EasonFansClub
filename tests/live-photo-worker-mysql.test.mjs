@@ -23,6 +23,7 @@ function load(file,stubs){
 }
 process.env.FFMPEG_PATH = loadFixtureDependency('@ffmpeg-installer/ffmpeg').path;
 const ff=load('lib/live-photo-ffmpeg.ts',{});
+const gate=load('lib/live-photo-admission.ts',{});
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'ecfc-348-worker-'));
 const objects=new Map();
 let hold=null, beforeCAS;
@@ -45,7 +46,7 @@ const storage={
 };
 const config={maxVideoEdge:120,maxFps:15,maxDurationSeconds:1,quality:24,keepAudio:false,maxAssetBytes:1e6,transcodeTimeoutMs:10000,transcodeConcurrency:1};
 const common={'@/lib/prisma':{prisma:db},'@/lib/live-photo-storage':storage};
-const newWorker=()=>load('lib/live-photo-transcode.ts',{...common,'@/lib/live-photo-config-store':{getLivePhotoConfig:async()=>config},'@/lib/live-photo-ffmpeg':ff});
+const newWorker=()=>load('lib/live-photo-transcode.ts',{...common,'@/lib/live-photo-config-store':{getLivePhotoConfig:async()=>config},'@/lib/live-photo-ffmpeg':ff,'@/lib/live-photo-admission':gate});
 const worker=newWorker();
 class ServiceError extends Error {constructor(code,message,status){super(message);this.code=code;this.status=status}}
 const cancel=load('app/api/media/live-photo/[assetId]/cancel/route.ts',{...common,'next/server':{NextResponse:Response},'@/lib/security':{requireRequestUser:async req=>{const id=req.headers.get('x-fixture-owner');return id?{user:{id,role:'USER'}}:{response:Response.json({}, {status:401})}},isAdminRole:()=>false},'@/lib/live-photo-service':{LivePhotoServiceError:ServiceError,getOwnedAsset:async(id,owner)=>{const row=await persisted.livePhotoAsset.findUnique({where:{id}});if(!row||row.ownerId!==owner)throw new ServiceError('FORBIDDEN','denied',403);return {...row}},deleteLivePhotoAsset:async()=>{throw Error('not used: only in-flight cancellation')}}});

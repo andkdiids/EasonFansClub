@@ -26,6 +26,9 @@ export type FriendDockUser = {
   bio: string | null
   gender?: string | null
   customGender?: string | null
+  ipRegion?: string | null
+  /** Viewer-relative follow state, separate from legacy friend requests. */
+  quickRelation?: import('@/lib/quick-relationship').QuickRelation
   isOnline: boolean
   lastActiveAt: string | null
   createdAt: string

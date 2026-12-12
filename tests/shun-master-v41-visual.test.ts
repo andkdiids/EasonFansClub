@@ -6,7 +6,7 @@ import test from 'node:test'
 import { chromium, type Page } from 'playwright'
 import { authCookieName, createSessionToken } from '../lib/auth'
 import { prisma } from '../lib/prisma'
-import { setShunEnabled, shunAttempt, shunCapture, shunSendNotification, updateShunConfig } from '../lib/shun-master'
+import { setShunEnabled, shunAttempt as attemptAny, shunCapture, shunSendNotification, updateShunConfig } from '../lib/shun-master'
 import { defaultShunConfig } from '../lib/shun-master-rules'
 
 /**
@@ -266,3 +266,10 @@ test('sending animation is captured beat by beat on a phone viewport', {
     await prisma.$disconnect()
   }
 })
+
+// This fixture covers ordinary rounds only. Treat defense as a regression here.
+async function shunAttempt(...args: Parameters<typeof attemptAny>) {
+  const result = await attemptAny(...args)
+  assert.ok(!('outcome' in result), 'expected an ordinary take')
+  return result
+}

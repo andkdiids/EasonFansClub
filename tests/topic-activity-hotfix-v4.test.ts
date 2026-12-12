@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -286,8 +287,45 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     '/// Automatic entertainment leaderboard monthly extra reward.',
     'LEADERBOARD_MONTHLY_REWARD',
     // Market ledger actions are appended; every historical enum ordinal above is unchanged.
-    'AVATAR_FRAME_PURCHASE','AVATAR_FRAME_RENEWAL','AVATAR_FRAME_CREATOR_SETTLEMENT'])
+    'AVATAR_FRAME_PURCHASE','AVATAR_FRAME_RENEWAL','AVATAR_FRAME_CREATOR_SETTLEMENT','SHUN_ITEM_PACK_PURCHASE'])
   comparableBlocks.set('PointActionType', pointActions)
+  const packActions = ['GUESS_AFFECTION', 'TRUST', 'SORRY_THANK_YOU']
+  const itemCodes = newBlocks.get('ShunItemCode')!
+  assert.deepEqual(itemCodes.slice(-3), packActions)
+  comparableBlocks.set('ShunItemCode', itemCodes.slice(0, -3))
+  const itemEvents = newBlocks.get('ShunItemEventType')!
+  assert.equal(itemEvents.at(-1), 'PACK_AWARD')
+  comparableBlocks.set('ShunItemEventType', itemEvents.slice(0, -1))
+  const packRelation = 'ShunItemPackPurchase ShunItemPackPurchase[]'
+  const packUserFields = comparableBlocks.get('User')!
+  assert.equal(packUserFields.filter((field) => field === packRelation).length, 1)
+  comparableBlocks.set('User', packUserFields.filter((field) => field !== packRelation))
+  const challengeUserRelations = [
+    'ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")',
+    'ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")',
+  ]
+  const challengeUserFields = comparableBlocks.get('User')!
+  for (const field of challengeUserRelations) assert.equal(challengeUserFields.filter(row => row === field).length, 1)
+  comparableBlocks.set('User', challengeUserFields.filter(field => !challengeUserRelations.includes(field)))
+  // Digests of the separately reviewed, immutable 97760e99 candidate blocks.
+  const approvedShun = [
+    ['ShunExclusiveChallenge', '9d0a6ce932ef7cd08f7640acf707d6d515f3ec1644348152856e5c2aa42bd4fb'],
+    ['ShunExclusiveChallengeKind', 'a273b72711bae1b097be474b3cd2ecdb59ddc532cf65a66d52d1eb93212e445f'],
+    ['ShunExclusiveChallengeStatus', '86b3538fef3d24a6e1ca177621dd1bf9f41d082ef384b06a45f5044962a06a67'],
+    ['ShunEscrowMovement', 'ced742e65c57a6acda5d7b73430aa508c016dc28155453c7cf0a13b7a7e3d5b9'],
+    ['ShunDefenseReceipt', 'cb99cbba75bad8ca8bdaff2d42ad68cd21bae503ea21a94e01219e2b7b558957'],
+    ['ShunItemPackPurchase', '7b5c4335507699436043e0af98c85b3dd4e779be0c5ae3b52de8ca8a6b024ca4'],
+  ]
+  for (const [name, digest] of approvedShun) {
+    assert.equal(createHash('sha256').update(JSON.stringify(newBlocks.get(name) ?? null)).digest('hex'), digest, name)
+    assert.ok(comparableBlocks.delete(name))
+  }
+  for (const [name, digest] of [
+    ['20261210185000_add_shun_item_pack_purchase', '315c43c6f0f9b076e28350eca03c6bb9f9785923dbb5c6d7ea2ebdfc882c08d6'],
+    ['20261210204000_add_shun_exclusive_challenge', 'b9df8b1845f65a7e7ad7bcf14f57c6ddf6b6ccf2637f2f5be6f837095d9c2830'],
+  ]) {
+    assert.equal(createHash('sha256').update(readFileSync(join(root, 'prisma/migrations', name, 'migration.sql'))).digest('hex'), digest, name)
+  }
   // Leaderboard automatic reward additive models (config / run gate / cap / audit).
   for (const name of ['LeaderboardRewardSettings', 'LeaderboardSettlementRun', 'LeaderboardWeeklyCapUsage',
     'LeaderboardRewardGrant', 'LeaderboardBadgeGrant']) {
@@ -616,6 +654,28 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const stickerFields = comparableBlocks.get('StickerPack')!
   assert.equal(stickerFields.filter((field) => lifecycleFields.has(field)).length, 2)
   comparableBlocks.set('StickerPack', stickerFields.filter((field) => !lifecycleFields.has(field)))
+  // Private collections: permit only its two additive metadata fields and exact enum.
+  assert.deepEqual(newBlocks.get('ProfilePostGroupVisibility'), ['PUBLIC', 'PRIVATE'])
+  assert.ok(comparableBlocks.delete('ProfilePostGroupVisibility'))
+  const collectionFields = comparableBlocks.get('UserPostGroup')!
+  const collectionAdditions = ['description String? @db.VarChar(240)', 'visibility ProfilePostGroupVisibility @default(PUBLIC)']
+  for (const field of collectionAdditions) assert.equal(collectionFields.filter((candidate) => candidate === field).length, 1)
+  comparableBlocks.set('UserPostGroup', collectionFields.filter((field) => !collectionAdditions.includes(field)))
+  assert.equal(read('prisma/migrations/20261209080000_add_profile_post_group_metadata/migration.sql').trim(), [
+    'ALTER TABLE `UserPostGroup`',
+    '  ADD COLUMN `description` VARCHAR(240) NULL,',
+    "  ADD COLUMN `visibility` ENUM('PUBLIC', 'PRIVATE') NOT NULL DEFAULT 'PUBLIC';",
+  ].join('\n'))
+  // Phase A accepts only the exact default-zero column paired with the
+  // bounded INSTANT-only SQL. All historical schema remains under equality.
+  const shunHeadroom = 'shunEscrowHeadroom Int @default(0)'
+  const shunUserFields = comparableBlocks.get('User')!
+  assert.deepEqual(shunUserFields.filter(field => /^shunEscrowHeadroom\b/.test(field)), [shunHeadroom])
+  comparableBlocks.set('User', shunUserFields.filter(field => field !== shunHeadroom))
+  assert.equal(read('prisma/migrations/20261210184000_add_shun_escrow_headroom_column/migration.sql').trim(), [
+    'SET SESSION lock_wait_timeout = 5;',
+    'ALTER TABLE `User` ADD COLUMN `shunEscrowHeadroom` INT NOT NULL DEFAULT 0, ALGORITHM=INSTANT;',
+  ].join('\n'))
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

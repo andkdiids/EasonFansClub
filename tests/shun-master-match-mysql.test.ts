@@ -270,7 +270,9 @@ test('two-stage stratified draw ignores population size differences', {
   await ensureSettings()
   // Five non-empty tiers whose base sizes differ by 10x; equal weights.
   await publish({ friendChance: 0, weights: [100, 100, 100, 100, 100] })
-  const sizes = [3, 6, 9, 12, 30]
+  // Keep the 10x ratio and all five tiers eligible through the sampled range.
+  // Three targets capped at seven only supply 21 hits, below the 40 expected.
+  const sizes = [12, 24, 36, 48, 120]
   const targets: Array<{ id: string; tier: number }> = []
   for (const [tier, size] of sizes.entries()) {
     const ids = await bulkUsers(size, 100)

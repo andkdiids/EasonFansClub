@@ -86,23 +86,10 @@ export function ProfileEditorDrawer({
   useEffect(() => {
     if (!isOpen) return
     const root = document.documentElement
-    const body = document.body
-    const scrollY = window.scrollY
     const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const editorUrl = location.href
-    const rootOverflow = root.style.overflow
-    const bodyOverflow = body.style.overflow
-    const bodyPosition = body.style.position
-    const bodyTop = body.style.top
-    const bodyWidth = body.style.width
-
     root.dataset.profileEditorOpen = 'true'
-    root.style.overflow = 'hidden'
-    body.style.overflow = 'hidden'
-    body.style.position = 'fixed'
-    body.style.top = `-${scrollY}px`
-    body.style.width = '100%'
-    window.requestAnimationFrame(() => closeButtonRef.current?.focus())
+    window.requestAnimationFrame(() => closeButtonRef.current?.focus({ preventScroll: true }))
 
     const onKeyDown = (event: KeyboardEvent) => {
       const modal = drawerRef.current?.querySelector<HTMLElement>('section[aria-modal="true"]')
@@ -147,12 +134,6 @@ export function ProfileEditorDrawer({
       window.removeEventListener('click', onLink, true)
       window.removeEventListener('popstate', onBack, true)
       delete root.dataset.profileEditorOpen
-      root.style.overflow = rootOverflow
-      body.style.overflow = bodyOverflow
-      body.style.position = bodyPosition
-      body.style.top = bodyTop
-      body.style.width = bodyWidth
-      window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' })
       if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
     }
   }, [cancelEditor, confirmLeave, isOpen, updateEditorState])

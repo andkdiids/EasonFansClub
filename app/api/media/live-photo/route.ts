@@ -4,12 +4,23 @@ import { enforceApiRateLimit, isAdminRole, requireRequestUser } from '@/lib/secu
 import { getLivePhotoConfig } from '@/lib/live-photo-config-store'
 import { publicLivePhotoConfig } from '@/lib/live-photo-config'
 import { createLivePhotoAsset, listLivePhotoAssets, LivePhotoServiceError } from '@/lib/live-photo-service'
+import { livePhotoAdmissionEpoch, withLivePhotoAdmission } from '@/lib/live-photo-admission'
 import { recoverUnfinishedLivePhotos } from '@/lib/live-photo-transcode'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-let recoveryStarted = false
+let recoveryEpoch: string | undefined
+let recoveryStarting = false
+
+async function recoverForAdmissionEpoch() {
+  if (recoveryStarting) return
+  recoveryStarting = true
+  try {
+    const epoch = await livePhotoAdmissionEpoch()
+    if (recoveryEpoch !== epoch && (await withLivePhotoAdmission(recoverUnfinishedLivePhotos)).admitted) recoveryEpoch = epoch
+  } finally { recoveryStarting = false }
+}
 
 function multipartFile(value: FormDataEntryValue | null): File | null {
   return value && typeof value !== 'string' && typeof value.arrayBuffer === 'function' ? value as File : null
@@ -18,10 +29,7 @@ function multipartFile(value: FormDataEntryValue | null): File | null {
 export async function GET(request: Request) {
   const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
-  if (!recoveryStarted) {
-    recoveryStarted = true
-    void recoverUnfinishedLivePhotos().catch(() => undefined)
-  }
+  void recoverForAdmissionEpoch().catch(() => undefined)
   const [config, assets] = await Promise.all([
     getLivePhotoConfig(),
     listLivePhotoAssets(guard.user.id),
@@ -81,15 +89,16 @@ export async function POST(request: Request) {
   const requestKey = `${guard.user.id}-${requestId}-${digest}`
 
   try {
-    const asset = await createLivePhotoAsset({
+    const admitted = await withLivePhotoAdmission(() => createLivePhotoAsset({
       ownerId: guard.user.id,
       requestKey,
       cover: coverBytes,
       video: videoBytes.byteLength ? videoBytes : null,
       manualPairing: form.get('manual') === '1',
       config,
-    })
-    return NextResponse.json({ asset }, { status: 202 })
+    }))
+    if (!admitted.admitted) return NextResponse.json({ code: 'STORAGE_UNAVAILABLE', message: '实况照片维护中，请稍后重试' }, { status: 503, headers: { 'Retry-After': '60' } })
+    return NextResponse.json({ asset: admitted.value }, { status: 202 })
   } catch (error) {
     if (error instanceof LivePhotoServiceError) {
       return NextResponse.json({ code: error.code, message: error.message }, { status: error.status })

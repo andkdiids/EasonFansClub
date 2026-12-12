@@ -71,6 +71,7 @@ on:
       - 'tests/production-attestation-quarantine-integrity.test.mjs'
       - 'tests/deploy-policy.test.ts'
       - 'scripts/deploy-production-git.sh'
+      - 'scripts/prewarm-production-git.sh'
       - 'tests/topic-v2-main-integration.test.ts'
       - 'middleware.ts'
       - 'tests/deploy-skip-db-mode.test.ts'
@@ -92,7 +93,19 @@ on:
         options:
           - full
           - skip-db
+          - shun-column-only
+          - shun-pack-dark
         default: full
+      expected_live_sha:
+        description: Full verified current Web and Worker SHA for schema-only or Git-source recovery
+        type: string
+        required: false
+        default: ''
+      recover_git_source:
+        description: Recover exact Git source for a skip-db or dark Shun deployment
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -149,7 +162,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: ${{ inputs.recover_git_source && 32 || 1 }}
 
       - name: Require protected current main before production deployment
         env:
@@ -353,6 +366,40 @@ jobs:
           printf '%s\n' "${result}" | grep -Fxq "TARGET_SHA=${DEPLOY_SHA}" || exit 1
           echo "production_sha=${production_sha}" >> "${GITHUB_OUTPUT}"
 
+      - name: Recover exact Git source into the server cache
+        if: github.event_name == 'workflow_dispatch' && inputs.recover_git_source
+        timeout-minutes: 8
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_DB_MODE: ${{ inputs.db_mode }}
+          EXPECTED_SHA: ${{ inputs.expected_live_sha }}
+          LOCKED_SHA: ${{ steps.production_sha_preflight.outputs.production_sha }}
+        run: |
+          set -euo pipefail
+          [[ ( "$DEPLOY_DB_MODE" == skip-db || "$DEPLOY_DB_MODE" == shun-pack-dark ) && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_SHA" == "$LOCKED_SHA" && "$EXPECTED_SHA" != "$DEPLOY_SHA" ]]
+          [[ "$GITHUB_REPOSITORY" == andkdiids/EasonFansClub ]]
+          [[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" ]]
+          git merge-base --is-ancestor "$EXPECTED_SHA" "$DEPLOY_SHA"
+          # Ship only the delta against the observed current release; no
+          # alternate source ref, arbitrary upload or database access.
+          bundle="$(mktemp)"
+          trap 'rm -f -- "$bundle"' EXIT
+          git bundle create "$bundle" HEAD "^$EXPECTED_SHA"
+          (( $(wc -c < "$bundle") <= 16777216 ))
+          digest="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
+          receiver="$(cat scripts/deploy-safety.sh scripts/prewarm-production-git.sh)"
+          printf -v receiver_arg '%q' "$receiver"
+          ssh -T -i "${RUNNER_TEMP}/easonfansclub_deploy_key" -p "$SERVER_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            "$SERVER_USER@$SERVER_HOST" \
+            "bash -c $receiver_arg -- $EXPECTED_SHA $DEPLOY_SHA $GITHUB_REPOSITORY $digest $DEPLOY_DB_MODE" < "$bundle"
+
       - name: Deploy exact commit from server Git
         id: deploy
         timeout-minutes: 45
@@ -368,12 +415,35 @@ jobs:
           TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE: ${{ vars.TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE }}
           DEPLOY_DB_MODE: ${{ inputs.db_mode || 'full' }}
           EXPECTED_PRODUCTION_SHA: ${{ steps.production_sha_preflight.outputs.production_sha }}
+          EXPLICIT_EXPECTED_LIVE_SHA: ${{ inputs.expected_live_sha }}
         run: |
           set -euo pipefail
 
           deploy_db_mode="${DEPLOY_DB_MODE:-full}"
           case "${deploy_db_mode}" in
             full|skip-db) ;;
+            shun-pack-dark)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] || exit 2
+              ;;
+            shun-column-only)
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] || exit 2
+              [[ "$EXPLICIT_EXPECTED_LIVE_SHA" =~ ^[0-9a-f]{40}$ && "$EXPLICIT_EXPECTED_LIVE_SHA" == "$EXPECTED_PRODUCTION_SHA" ]] || {
+                echo '::error::Shun schema-only deployment requires the exact observed live SHA.'
+                exit 2
+              }
+              pinned_live_sha="$(cat scripts/shun-escrow-column-live-base.sha)"
+              [[ "$pinned_live_sha" =~ ^[0-9a-f]{40}$ && "$pinned_live_sha" == "$EXPLICIT_EXPECTED_LIVE_SHA" ]] || {
+                echo '::error::Live SHA was not the old artifact verified by this candidate.'
+                exit 2
+              }
+              for domain in ecfc.fans www.ecfc.fans; do
+                curl --fail --silent --show-error --location --connect-timeout 10 --max-time 20 \
+                  "https://$domain/api/health/live" | EXPECTED_SHA="$EXPLICIT_EXPECTED_LIVE_SHA" node -e '
+                    const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                    if (body.release !== process.env.EXPECTED_SHA) process.exit(1);
+                  '
+              done
+              ;;
             *) echo "::error::Unknown database deployment mode."; exit 2 ;;
           esac
 
@@ -411,6 +481,12 @@ jobs:
           if [[ "${deploy_db_mode}" == skip-db ]]; then
             deploy_arguments+=(--skip-db)
             echo "DATABASE_DEPLOYMENT_MODE=SKIP_DB"
+          elif [[ "${deploy_db_mode}" == shun-column-only ]]; then
+            deploy_arguments+=(--shun-column-only)
+            echo "DATABASE_DEPLOYMENT_MODE=SHUN_COLUMN_ONLY"
+          elif [[ "${deploy_db_mode}" == shun-pack-dark ]]; then
+            deploy_arguments+=(--shun-pack-dark)
+            echo "DATABASE_DEPLOYMENT_MODE=SHUN_PACK_DARK"
           else
             echo "DATABASE_DEPLOYMENT_MODE=FULL"
           fi
@@ -430,13 +506,28 @@ jobs:
 
       - name: Verify public website
         id: public_health
+        if: ${{ success() || (inputs.db_mode == 'shun-column-only' && steps.deploy.outcome == 'failure') }}
         timeout-minutes: 5
         env:
           PRODUCTION_DOMAIN: ${{ env.PRODUCTION_DOMAIN }}
           DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_DB_MODE: ${{ inputs.db_mode || 'full' }}
+          PREVIOUS_SHA: ${{ steps.production_sha_preflight.outputs.production_sha }}
         run: |
           set -euo pipefail
 
+          if [[ "$DEPLOY_DB_MODE" == shun-column-only ]]; then
+            [[ "$PREVIOUS_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            for domain in ecfc.fans www.ecfc.fans; do
+              curl --fail --silent --show-error --location --connect-timeout 10 --max-time 20 \
+                "https://$domain/api/health/live" | EXPECTED_SHA="$PREVIOUS_SHA" node -e '
+                  const body = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                  if (body.release !== process.env.EXPECTED_SHA) process.exit(1);
+                '
+            done
+            echo "Both public domains still serve the verified previous SHA."
+            exit 0
+          fi
           public_url="https://${PRODUCTION_DOMAIN}/api/health/live"
           for attempt in 1 2 3 4 5; do
             response="$(curl --fail --location --silent --show-error \
@@ -460,7 +551,7 @@ jobs:
 
       - name: Guarded rollback after deploy or public-health failure
         id: rollback
-        if: ${{ always() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.candidate_release != '' && (steps.deploy.outcome != 'success' || steps.public_health.outcome != 'success') }}
+        if: ${{ always() && inputs.db_mode != 'shun-column-only' && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.candidate_release != '' && (steps.deploy.outcome != 'success' || steps.public_health.outcome != 'success') }}
         timeout-minutes: 16
         env:
           SERVER_HOST: ${{ secrets.SERVER_HOST }}

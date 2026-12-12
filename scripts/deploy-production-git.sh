@@ -10,11 +10,11 @@ umask 027
 export GIT_TERMINAL_PROMPT=0
 
 if [ "$#" -lt 6 ] || [ "$#" -gt 7 ]; then
-  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db]" >&2
+  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only|--shun-pack-dark]" >&2
   exit 2
 fi
 if ! db_mode="$(deploy_parse_db_mode_arg "${@:7}")"; then
-  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db]" >&2
+  echo "Usage: $0 APP_DIR APP_PORT DEPLOY_SHA PM2_APP_NAME GITHUB_REPOSITORY EXPECTED_PRODUCTION_SHA [--skip-db|--shun-column-only|--shun-pack-dark]" >&2
   exit 2
 fi
 
@@ -124,6 +124,7 @@ PNPM_CMD=()
 
 prune_worktrees() {
   [ "${deploy_lock_acquired}" = true ] || return 0
+  [ "${db_mode}" != shun-column-only ] || return 0
   if [ -d "${repo_dir}" ] &&
      [ "$(git -C "${repo_dir}" rev-parse --is-inside-work-tree 2>/dev/null || true)" = true ]; then
     git -C "${repo_dir}" worktree prune --expire now >/dev/null 2>&1 || true
@@ -642,13 +643,15 @@ test -w "${APP_DIR}" || die "Application directory is not writable: ${APP_DIR}"
 test -f "${APP_DIR}/.deploy.lock" || die "Deployment lock file is missing; refusing to create production state implicitly."
 exec 9<>"${APP_DIR}/.deploy.lock"
 flock -n 9 || die "Another production deployment is already in progress."
-deploy_lock_acquired=true
 
 # The read and every later mutation share descriptor 9's exclusive flock.
 # Do not fetch, prune, create a release, migrate, or reload before this gate.
 test -L "${current_link}" || die "Production current must be a symlink into releases/."
 previous_target="$(deploy_require_expected_production_sha "${current_link}" "${releases_dir}" "${EXPECTED_PRODUCTION_SHA}")" \
   || die "Locked production SHA guard rejected this deployment."
+deploy_shun_release_floor_allows "${APP_DIR}" compatible "${EXPECTED_PRODUCTION_SHA}" \
+  || die "Current production release is refused by the Shun rollback floor."
+deploy_lock_acquired=true
 echo "LOCKED_PRODUCTION_SHA=${EXPECTED_PRODUCTION_SHA}"
 
 test -d "${releases_dir}" || die "Release directory does not exist: ${releases_dir}"
@@ -696,8 +699,7 @@ if [ -n "$(git -C "${repo_dir}" status --porcelain --untracked-files=all)" ]; th
   die "Cached repository has local changes; refusing to fetch into a dirty checkout."
 fi
 
-prune_worktrees
-recover_abandoned_releases
+
 
 release_id_base="$(date -u +%Y%m%d%H%M%S)-${DEPLOY_SHA:0:12}"
 release_id="${release_id_base}"
@@ -707,7 +709,7 @@ while [ -e "${releases_dir}/${release_id}" ] || [ -L "${releases_dir}/${release_
   release_id="${release_id_base}-${release_counter}"
 done
 release_dir="${releases_dir}/${release_id}"
-echo "DEPLOY_CANDIDATE_RELEASE=${release_dir}"
+if [ "${db_mode}" != shun-column-only ]; then echo "DEPLOY_CANDIDATE_RELEASE=${release_dir}"; fi
 
 echo "Node: $(node --version)"
 echo "PM2: $(pm2 --version)"
@@ -716,6 +718,62 @@ echo "Previous release: ${previous_target}"
 
 log_step "2/8" "Fetch the exact GitHub commit into the server-side cache"
 fetch_exact_deploy_commit || die "Exact deployment commit fetch failed."
+shun_pack_normal=false
+if deploy_shun_normal_successor "${db_mode}" "${repo_dir}" "${previous_target}" "${previous_sha}" "${DEPLOY_SHA}"; then
+  shun_pack_normal=true
+else
+  deploy_shun_release_floor_allows "${APP_DIR}" compatible "${DEPLOY_SHA}" \
+    || die "Production candidate is refused by the Shun rollback floor."
+  deploy_require_dark_pack_commit_mode "${db_mode}" "${repo_dir}" "${DEPLOY_SHA}" \
+    || die "This revision requires the explicit dark Shun pack deployment mode, or does not support it."
+fi
+shun_pack_dark=false
+if [ "${db_mode}" = shun-pack-dark ]; then
+  shun_pack_dark=true
+elif [ "${db_mode}" != shun-column-only ]; then
+  prune_worktrees
+  recover_abandoned_releases
+fi
+
+# A single reviewed code-only transition. Normal releases never take this path.
+# Read-only evidence: 48818858106 (full diff), 48796033983 (transaction metadata),
+# 48813610936 (notification compatibility). No generated SQL is executed.
+deploy_verify_reviewed_shun_b2_drift() {
+  local parents changed evidence
+  local live='c5f96216fe5cb5144ec3be27a8d00fdf22155890'
+  local base='c5f96216fe5cb5144ec3be27a8d00fdf22155890'
+  local fingerprint='fc0f96d7d0b46e36c2f8ea1646af2fccfd62cc768a70caddf70d9b0c4f63a4894cf3ee8eff98d73bb6b6c38818d3d84b738a43205019782e191b1788d992ace8'
+  [ "$1" = 2 ] && [ "${db_mode}" = shun-pack-dark ] &&
+    [ "${previous_sha}" = "$live" ] && [ "${EXPECTED_PRODUCTION_SHA}" = "$live" ] || return 1
+  shun_column_protected_head || return 1
+  parents="$(git -C "${repo_dir}" show -s --format=%P "${DEPLOY_SHA}")" || return 1
+  [ "$parents" = "$base" ] || return 1
+  changed="$(git -C "${repo_dir}" diff --name-only "$base" "${DEPLOY_SHA}" --)" || return 1
+  [ "$changed" = '.github/release/shun-production-readonly-entry.mjs
+lib/shun-pack-runtime.ts
+lib/shun-pack-service-attestation.ts
+scripts/deploy-production-git.sh
+tests/shun-pack-service-attestation.test.ts' ] || return 1
+  deploy_skip_db_schema_guard "${repo_dir}" "$live" "${DEPLOY_SHA}" || return 1
+  [ "$(readlink -f -- "${previous_target}/.env")" = "${shared_env_real}" ] || return 1
+  evidence="$(
+    set -o pipefail
+    cd "${APP_DIR}" || exit 1
+    {
+      cat "${release_dir}/.github/release/production-migration-ledger-diagnostic-v2.mjs" &&
+      printf '\n' &&
+      tail -n +2 "${release_dir}/scripts/shun-reviewed-schema.mjs" &&
+      printf '\n' &&
+      cat "${release_dir}/.github/release/shun-production-readonly-entry.mjs"
+    } | timeout --foreground 85s node --input-type=module - legacy-diff-listing 2>/dev/null
+  )" || return 1
+  [ "$(grep -x 'SHUN_PRODUCTION_CURRENT=.*' <<< "$evidence")" = "SHUN_PRODUCTION_CURRENT=$live" ] &&
+    [ "$(grep -x 'SHUN_LEGACY_DIFF_REVIEW_SHA512=.*' <<< "$evidence")" = "SHUN_LEGACY_DIFF_REVIEW_SHA512=$fingerprint" ] &&
+    [ "$(grep -x 'SHUN_LEGACY_DIFF_COUNT=.*' <<< "$evidence")" = "SHUN_LEGACY_DIFF_COUNT=47" ] || return 1
+  echo "SHUN_PACK_ONETIME_LEGACY_FINGERPRINT=VERIFIED"
+}
+
+
 run_database_deployment_phase() {
 if [ "${db_mode}" = skip-db ]; then
   deploy_skip_db_schema_guard "${repo_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
@@ -729,6 +787,13 @@ timeout --foreground --signal=TERM --kill-after=30s 2m \
 touch "${release_dir}/.deploy-in-progress"
 release_head="$(git -C "${release_dir}" rev-parse HEAD 2>/dev/null || true)"
 [ "${release_head}" = "${DEPLOY_SHA}" ] || die "Release worktree HEAD does not match DEPLOY_SHA."
+deploy_require_shun_column_mode "${db_mode}" "${release_dir}/scripts/shun-escrow-column-only.version" \
+  || die "Phase-A-only source requires its explicit protected schema-only mode."
+if [ "${db_mode}" = shun-column-only ]; then
+  deploy_require_reviewed_shun_live_sha "${release_dir}/scripts/shun-escrow-column-live-base.sha" "${previous_sha}" \
+    || die "Live SHA does not match the old artifact verified by this candidate."
+fi
+if [ "${db_mode}" != shun-column-only ]; then
 # Persist candidate identity before current/PM2 health probes need the marker.
 # .deploy-in-progress still marks this release as unfinished until verification.
 candidate_sha_tmp="${release_dir}/.deployed-sha.tmp"
@@ -742,6 +807,7 @@ rollback_record_tmp="${release_dir}/.rollback-target.tmp"
 printf '%s\n%s\n' "${previous_target}" "${previous_sha}" > "${rollback_record_tmp}"
 mv -Tf -- "${rollback_record_tmp}" "${release_dir}/.rollback-target"
 rollback_target="${previous_target}"
+fi
 if [ -e "${release_dir}/.env" ] || [ -L "${release_dir}/.env" ]; then
   die "Release source unexpectedly contains .env; refusing to overwrite it."
 fi
@@ -822,6 +888,33 @@ test -d node_modules
 echo "Dependency install completed in $(( $(date +%s) - install_started ))s."
 pnpm_with_timeout 3m prisma generate
 
+if [ "${db_mode}" = shun-column-only ]; then
+  deploy_run_shun_column_only shun_column_snapshot shun_column_protected_head shun_column_inspect shun_column_migrate
+  return
+fi
+
+if [ "${shun_pack_dark}" = true ]; then
+  dark_pack_state="$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" \
+    || die "Dark Shun pack read-only gate refused; no database migration or process stop attempted."
+  if [ "${dark_pack_state}" = ALL_REVIEWED_B_APPLIED ]; then
+    deploy_require_dark_pack_compatible_target "${previous_target}" \
+      || die "Current is not a supported dark B1 rollback target; refusing code-only deployment."
+    deploy_skip_db_schema_guard "${repo_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
+      || die "Dark code-only source differs in schema or migrations from its rollback target."
+    if migration_shape_output="$(pnpm_with_timeout 60s exec prisma migrate diff \
+      --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code 2>&1)"; then
+      :
+    else
+      migration_shape_status="$?"
+      printf '%s\n' "$migration_shape_output" |
+        deploy_report_shun_schema_diff_failure "$migration_shape_status" prisma/schema.prisma >&2
+      deploy_verify_reviewed_shun_b2_drift "$migration_shape_status" ||
+      die "Installed schema is not the exact compatible dark release shape."
+    fi
+    echo "SHUN_PACK_DARK_CODE_ONLY=VERIFIED"
+  fi
+fi
+
 log_step "5/8" "Build the release before touching current"
 build_started="$(date +%s)"
 build_node_options="${BUILD_NODE_OPTIONS:---max-old-space-size=4096}"
@@ -832,6 +925,19 @@ test -s "${release_dir}/.next/BUILD_ID"
 test -d "${release_dir}/.next/static"
 test -d "${release_dir}/public"
 echo "Build completed successfully in $(( $(date +%s) - build_started ))s."
+if [ "${shun_pack_dark}" = true ] && [ "${dark_pack_state}" = ALL_REVIEWED_B_APPLIED ]; then
+  verified="$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" \
+    || die "Dark code-only preflight could not be renewed."
+  [ "${verified}" = ALL_REVIEWED_B_APPLIED ] && deploy_require_dark_pack_compatible_target "${previous_target}" \
+    || die "Dark code-only state changed; refusing the release switch."
+  if pnpm_with_timeout 60s exec prisma migrate diff \
+    --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code >/dev/null 2>&1; then
+    :
+  else
+    deploy_verify_reviewed_shun_b2_drift "$?" || die "Installed schema drifted before the code-only switch."
+  fi
+  db_mode=skip-db
+fi
 
 if [ "${db_mode}" = skip-db ]; then
   log_step "6/8" "Skip all database migration and maintenance phases"
@@ -848,6 +954,12 @@ else
   log_step "5/8" "Stop legacy Web/Worker processes and establish the cross-instance maintenance drain"
   # This filesystem-only gate must pass before stopping the live application.
   pnpm_with_timeout 1m migration:check:mysql
+  if [ "${shun_pack_dark}" = true ]; then
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = SOLE_REVIEWED_B_PENDING ] \
+      || die "Dark Shun pack read-only gate changed; no database migration or process stop attempted."
+    # Continue standard full deployment now that the separately gated source is safe.
+    db_mode=full
+  fi
   stop_legacy_web_app
   stop_legacy_instagram_worker
   start_instagram_maintenance_drain \
@@ -860,11 +972,27 @@ else
   fi
   [[ "${lottery_migration_timeout_seconds}" =~ ^[0-9]+$ ]] || die "Lottery migration timeout guard returned invalid output."
   assert_instagram_maintenance_drain_live
-  database_migration_started=true
-  pnpm_run prisma migrate deploy
-  pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
-  assert_instagram_maintenance_drain_live
-  pnpm_run notification:integrity
+  if [ "${shun_pack_dark}" = true ]; then
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = SOLE_REVIEWED_B_PENDING ] \
+      || die "Dark Shun pack ledger changed after drain; refusing database migration."
+  fi
+  if [ "${shun_pack_dark}" = true ]; then
+    database_migration_started=true
+    node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
+      "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
+    [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = ALL_REVIEWED_B_APPLIED ] \
+      || die "Dark B1 exact completed migrations could not be verified; no release switch attempted."
+    pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
+    assert_instagram_maintenance_drain_live
+    pnpm_run notification:integrity
+  else
+    assert_instagram_maintenance_drain_live
+    database_migration_started=true
+    pnpm_run prisma migrate deploy
+    pnpm_run exec tsx scripts/check-instagram-lease-generation-migration.ts after
+    assert_instagram_maintenance_drain_live
+    pnpm_run notification:integrity
+  fi
   if ! migration_status_output="$(pnpm_with_timeout 2m prisma migrate status 2>&1)"; then
     printf '%s\n' "${migration_status_output}" \
       | sed -E 's#(mysql|postgresql|postgres)://[^[:space:]]+#\1://[REDACTED]#g' >&2
@@ -1229,10 +1357,89 @@ rollback_release() {
   return 1
 }
 
+shun_column_protected_head() {
+  local observed
+  observed="$(timeout --foreground 25s git -C "${repo_dir}" ls-remote --exit-code origin refs/heads/main 2>/dev/null)" || return 1
+  [ "$observed" = "$(printf '%s\trefs/heads/main' "${DEPLOY_SHA}")" ]
+}
+
+shun_column_snapshot() {
+  local app_name stats rest started
+  check_health "${previous_target}" "${previous_sha}" >/dev/null || return 1
+  pm2 jlist 2>/dev/null | node -e '
+    const apps = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    for (const name of process.argv.slice(1)) {
+      if (apps.filter(app => app.name === name).length !== 1) process.exit(1);
+    }
+  ' "${PM2_APP_NAME}" instagram-sync-worker || return 1
+  while IFS= read -r app_name; do
+    read_pm2_snapshot "$app_name" >/dev/null && pm2_is_current_release "$app_name" "${previous_sha}" || return 1
+    stats="$(cat "/proc/${pm2_pid}/stat" 2>/dev/null)" || return 1
+    rest="${stats##*) }"
+    started="$(awk '{ print $20 }' <<< "$rest")"
+    [[ "$started" =~ ^[0-9]+$ ]] || return 1
+    printf '%s:%s:%s\n' "$app_name" "$pm2_pid" "$started"
+  done < <(deploy_release_pm2_names "${PM2_APP_NAME}")
+}
+
+shun_column_inspect() {
+  local state
+  if ! state="$(pnpm_with_timeout 30s exec tsx scripts/check-shun-escrow-column-phase.ts 2>&1)"; then
+    state="$(printf '%s\n' "$state" | grep -E '^SHUN_ESCROW_COLUMN_PHASE_FAILED=[A-Z_]+$' || true)"
+    printf '%s\n' "${state:-SHUN_ESCROW_COLUMN_PHASE_FAILED=METADATA_UNVERIFIED}" >&2
+    return 1
+  fi
+  printf '%s\n' "$state" | grep -xE 'SHUN_ESCROW_COLUMN_PHASE=(SOLE_PENDING|ALREADY_APPLIED)'
+}
+
+shun_pack_dark_inspect() {
+  local state
+  if ! state="$(pnpm_with_timeout 30s exec tsx scripts/check-shun-pack-dark.ts 2>&1)"; then
+    state="$(printf '%s\n' "$state" | grep -E '^SHUN_PACK_DARK_FAILED=[A-Z_]+$' || true)"
+    printf '%s\n' "${state:-SHUN_PACK_DARK_FAILED=METADATA_UNVERIFIED}" >&2
+    return 1
+  fi
+  printf '%s\n' "$state" | grep -xE 'SHUN_PACK_DARK=(SOLE_REVIEWED_B_PENDING|ALL_REVIEWED_B_APPLIED)'
+}
+
+shun_column_migrate() {
+  # The reviewed SQL sets the shorter same-session MySQL MDL deadline.
+  node scripts/run-shun-column-prisma-group.mjs 60000 "${PNPM_CMD[@]}" \
+    "--config.store-dir=${pnpm_store_dir}" prisma migrate deploy
+}
+
 run_database_deployment_phase
+
+if [ "${db_mode}" = shun-column-only ]; then
+  cd "${APP_DIR}"
+  remove_release "${release_dir}" || die "Unable to clean schema-only temporary worktree."
+  release_dir=""
+  deployment_succeeded=true
+  exit 0
+fi
 
 log_step "7/8" "Atomically switch current and reload PM2"
 if [ "${db_mode}" = full ]; then assert_instagram_maintenance_drain_live; fi
+if [ "${shun_pack_dark}" = true ]; then
+  [ "$(deploy_run_dark_pack_preflight shun_column_protected_head shun_pack_dark_inspect)" = ALL_REVIEWED_B_APPLIED ] \
+    || die "Dark release cannot attest the final installed migrations."
+  deploy_issue_dark_pack_servicing "${release_dir}" "${DEPLOY_SHA}" \
+    || die "Dark release servicing certificate could not be issued; no release switch attempted."
+  echo "SHUN_PACK_EXISTING_RECORDS=ATTESTED"
+elif [ "${shun_pack_normal}" = true ]; then
+  # Standard schema/migration checks above are unchanged. The focused check
+  # validates the installed transaction tables before issuing the same runtime
+  # certificate that the already active release uses.
+  if ! pnpm_with_timeout 30s exec node scripts/check-shun-reviewed-schema.mjs 2>&1 |
+    grep -qx 'SHUN_PACK_REVIEWED_SCHEMA_READONLY=VERIFIED'; then
+    die "The installed Shun transaction structure is not compatible with the candidate."
+  fi
+  deploy_issue_dark_pack_servicing "${release_dir}" "${DEPLOY_SHA}" \
+    || die "The candidate could not inherit the Shun servicing certificate."
+  deploy_publish_shun_release_pair "${APP_DIR}" "${previous_target}" "${release_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
+    || die "The compatible Shun release pair could not be published."
+  echo "SHUN_PACK_LISTING=PRESERVED"
+fi
 atomic_switch "${release_dir}"
 release_switched=true
 if [ "${db_mode}" = full ]; then

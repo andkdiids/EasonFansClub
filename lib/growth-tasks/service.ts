@@ -534,11 +534,13 @@ export async function claimWeeklyMilestone(userId: string, milestone: number, no
   }
 }
 
-export async function getGrowthOverview(userId: string, now = new Date()) {
+export async function getGrowthOverview(userId: string, now = new Date(), options: { reconcile?: boolean } = {}) {
   const { prisma } = await import('@/lib/prisma')
   const dateKey = getShanghaiDateKey(now)
   const weekKey = getShanghaiWeekKey(now)
-  const weeklyReconciliation = await resolveAndGrantWeeklyMilestones(userId, now)
+  const weeklyReconciliation = options.reconcile === false
+    ? { balance: 0, rewards: [] }
+    : await resolveAndGrantWeeklyMilestones(userId, now)
   const todayRange = getShanghaiDayRange(now)
   const todayRegistrationFeeWindow = getTodayRegistrationFeeWindow(now)
   const weekDateKeys = dayKeysForWeek(weekKey)

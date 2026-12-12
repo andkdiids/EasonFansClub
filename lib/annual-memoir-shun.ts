@@ -7,7 +7,7 @@ import { publicImageUrl } from '@/lib/images'
  * 口径（累计实际发生额，而非净收益）：
  * - 只有真实成功结算的顺取才计入：ShunMasterRound 只在事务提交时创建，
  *   失败 / 取消 / 被拒绝的请求不会留下行。
- * - round.amount 是本次实际到账金额（已含碌卡翻倍、任我顺、顺手牵羊、
+ * - round.amount 是实际从对方扣除的本金（新碌卡补贴单列；旧记录仍按历史账面本金；任我顺、顺手牵羊、
  *   十面埋伏叠加后的结果，并被受害者余额截断），直接使用它。
  * - 最佳损友是一次真实的「反向顺取」，只记录为 ShunItemRoundEffect（REVENGE），
  *   不新增 round；这里把 actor/victim 互换后并入同一份流水。

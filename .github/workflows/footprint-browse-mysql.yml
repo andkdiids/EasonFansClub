@@ -1,0 +1,53 @@
+name: Footprint browse history MySQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/api/posts/**/view/route.ts'
+      - 'app/posts/**/page.tsx'
+      - 'app/me/history/**'
+      - 'components/PostViewCounter.tsx'
+      - 'lib/post-browse-*.ts'
+      - 'lib/recent-activity.ts'
+      - 'prisma/schema.prisma'
+      - 'tests/post-browse-history*.test.ts'
+      - '.github/workflows/footprint-browse-mysql.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-route:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: footprint-qa-local
+          MYSQL_DATABASE: ecfc_post_browse_qa
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pfootprint-qa-local"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:footprint-qa-local@127.0.0.1:3306/ecfc_post_browse_qa
+      POST_BROWSE_HISTORY_TEST_DATABASE_URL: mysql://root:footprint-qa-local@127.0.0.1:3306/ecfc_post_browse_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+          node --import tsx --test tests/post-browse-history-mysql.test.ts tests/post-browse-history.test.ts tests/personal-footprint-retention.test.ts

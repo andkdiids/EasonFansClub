@@ -40,6 +40,10 @@ export const HOME_FEATURED_POSTS_CACHE_TTL_SECONDS = 60
 const homeDataCacheTtlMs = Number(process.env.HOME_DATA_CACHE_TTL_MS || 30000)
 const homeDataCache = new Map<string, { expiresAt: number; promise: Promise<unknown> }>()
 
+export function invalidateHomeAnywhereDoorCache() {
+  homeDataCache.delete('home.anywhereDoor.latest:v2')
+}
+
 export function invalidateHomeDataCache() {
   homeDataCache.clear()
 }

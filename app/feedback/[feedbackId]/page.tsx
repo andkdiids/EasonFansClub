@@ -4,15 +4,16 @@ import { getCurrentUser } from '@/lib/auth'
 
 export const dynamic = 'force-dynamic'
 
-export default async function FeedbackDetailPage({ params, searchParams }: { params: Promise<{ feedbackId: string }>; searchParams: Promise<{ focus?: string }> }) {
+export default async function FeedbackDetailPage({ params, searchParams }: { params: Promise<{ feedbackId: string }>; searchParams: Promise<{ focus?: string; notificationEntry?: string }> }) {
   const user = await getCurrentUser()
   if (!user) redirect('/login?redirect=%2Ffeedback')
   const { feedbackId } = await params
-  const focusId = (await searchParams).focus?.slice(0, 80)
+  const query = await searchParams
+  const focusId = query.focus?.slice(0, 80)
 
   return (
     <>
-      <FeedbackCenter initialFeedbackId={feedbackId} initialFocusId={focusId} />
+      <FeedbackCenter initialFeedbackId={feedbackId} initialFocusId={focusId} initialNotificationEntry={query.notificationEntry === '1'} />
     </>
   )
 }

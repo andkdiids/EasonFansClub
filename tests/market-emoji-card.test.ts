@@ -16,5 +16,5 @@ test('market emoji cards use real count and preserve sticker detail navigation',
   assert.match(card, /added \? '查看表情包' : '查看并添加'/)
   assert.match(card, /styles\.titleOverlay[\s\S]*?<h2 className=\{styles\.title\}/)
   assert.match(source('MarketEmojiPackCard.module.css'), /-webkit-line-clamp:2/)
-  assert.match(page, /frame=\{item\.frame\}[\s\S]*?有效兑换\{item\.saleCount\}次[\s\S]*?试戴与兑换/)
+  assert.match(page, /<MarketFrameCard [^>]*product=\{item\}/)
 })

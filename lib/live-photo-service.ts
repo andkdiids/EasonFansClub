@@ -148,10 +148,13 @@ export async function createLivePhotoAsset(params: {
   const sourceCoverKey = `${prefix}/source-cover`
   const sourceVideoKey = `${prefix}/source-video`
   try {
-    await Promise.all([
+    // A sibling put may still be in flight after one put fails. Keep this
+    // whole source operation admitted until every put settles before cleanup.
+    const writes = await Promise.allSettled([
       uploadPrivateLivePhotoObject({ key: sourceCoverKey, body: params.cover, contentType: 'application/octet-stream' }),
       uploadPrivateLivePhotoObject({ key: sourceVideoKey, body: videoBytes, contentType: 'application/octet-stream' }),
     ])
+    if (writes.some((result) => result.status === 'rejected')) throw new Error('LIVE_PHOTO_SOURCE_UPLOAD_FAILED')
   } catch {
     await deleteLivePhotoObjects([sourceCoverKey, sourceVideoKey])
     throw new LivePhotoServiceError('STORAGE_UNAVAILABLE', '媒体存储暂时不可用，请稍后重试', 503)
@@ -247,13 +250,14 @@ export async function deleteLivePhotoAsset(assetId: string, userId: string, isAd
   if (references || await draftReferencesAsset(assetId, asset.ownerId)) {
     throw new LivePhotoServiceError('STILL_REFERENCED', '媒体已被帖子或草稿引用，不能删除', 409)
   }
-  await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'deleted' } })
+  // Capture the worker's last committed keys at the tombstone, not at the earlier owner read.
+  const tombstone = await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'deleted' } })
   await prisma.livePhotoAsset.delete({ where: { id: assetId } })
   const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
   await deleteLivePhotoObjects([
     asset.sourceCoverKey, asset.sourceVideoKey,
     `${prefix}/cover.webp`, `${prefix}/thumb.webp`, `${prefix}/video.mp4`,
-    asset.coverKey, asset.thumbnailKey, asset.videoKey,
+    tombstone.coverKey, tombstone.thumbnailKey, tombstone.videoKey,
   ])
   return { id: assetId }
 }

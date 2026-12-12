@@ -58,78 +58,175 @@ for (const scenario of ['missing', 'stale', 'fresh'] as const) {
   })
 }
 
-test('entry auto-read waits for ACK, corrects downward mismatch and leaves later notices unread', { skip: !QA, timeout: 25_000 }, async () => {
-  const later = { ...notice, id: 'after-entry', title: 'Later arrival' }
+test('opening stays unread; one click reads only its card; bulk preserves arrivals', { skip: !QA, timeout: 45_000 }, async () => {
+  const first = { ...notice, title: 'First unread notice' }
+  const second = { ...notice, id: 'second', title: 'Other unread notice' }
+  const later = { ...notice, id: 'after-batch', title: 'Arrived during bulk read' }
   const { js, css } = await buildFixtureBundle(`
     import { createElement } from 'react'
     import { createRoot } from 'react-dom/client'
     import { NotificationsClient } from './app/notifications/NotificationsClient'
     createRoot(document.getElementById('root')).render(createElement(NotificationsClient, {
-      viewerId:'notification-entry-qa', initialNotifications: ${JSON.stringify([notice])},
-      initialPagination: {page:1,pageSize:20,total:1,totalPages:1}, initialSnapshotAt: Date.now()
+      viewerId:'notification-entry-qa', initialNotifications: ${JSON.stringify([first, second])},
+      initialPagination: {page:1,pageSize:20,total:2,totalPages:1}, initialSnapshotAt: Date.now()
     }))
   `, new Map([[join(process.cwd(), 'components/NotificationProvider.tsx'), `
     import { useCallback, useState } from 'react'
+    const summary = (total) => ({total, notifications:total, system:total, replies:0, likes:0,
+      feedbackReplies:0, feedback:0, friendRequests:0, directMessages:0, messages:0, review:0})
     export function useNotificationSummary() {
-      const [total,setTotal] = useState(0)
-      const refresh = useCallback(async () => { setTotal(1) }, [])
-      return { summary: { total, notifications:total, system:total, replies:0, likes:0, feedbackReplies:0,
-        feedback:0, friendRequests:0, directMessages:0, messages:0, review:0 }, summaryAvailable:true, updateSummary:()=>{}, refresh }
+      const [value, updateSummary] = useState(summary(2))
+      const refresh = useCallback(async () => {
+        const response = await fetch('/api/notifications/unread-summary')
+        updateSummary(summary((await response.json()).total))
+      }, [])
+      return { summary: value, summaryAvailable:true, updateSummary, refresh }
     }
   `]]))
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch()
     try {
-      const context = await browser.newContext({viewport:{width:engine === chromium ? 1280 : 390,height:844},
-        colorScheme:engine === chromium ? 'light' : 'dark'})
+      const context = await browser.newContext({ viewport: { width: engine === chromium ? 1280 : 390, height: 844 } })
       await serveShell(context, css)
-      const ackAt = new Date().toISOString()
-      let arrived = false
-      let committed = false
-      let patches = 0
-      let reads = 0
-      let releaseAck!: () => void
-      const ackGate = new Promise<void>(resolve => { releaseAck = resolve })
-      let patchPending!: () => void
-      const pending = new Promise<void>(resolve => { patchPending = resolve })
-      const bodies: unknown[] = []
-      await context.route('**/api/notifications?**', async route => {
-        reads++
-        const existing = committed ? {...notice,isRead:true,read:true,readAt:ackAt} : notice
-        const notifications = arrived ? [later, existing] : [existing]
-        await route.fulfill({json:{notifications,page:1,pageSize:20,total:notifications.length,totalPages:1}})
-      })
+      const readAt = new Date().toISOString()
+      let rows = [first, second] as (Omit<typeof first, 'readAt'> & { readAt: string | null })[]
+      const writes: string[] = []
+      await context.route('**/api/notifications?**', route => route.fulfill({
+        json: { notifications: rows, page: 1, pageSize: 20, total: rows.length, totalPages: 1 },
+      }))
+      await context.route('**/api/notifications/unread-summary', route => route.fulfill({
+        json: { total: rows.filter(row => row.readAt === null).length },
+      }))
       await context.route('**/api/notifications', async route => {
         if (route.request().method() !== 'PATCH') return route.fallback()
-        patches++
-        bodies.push(route.request().postDataJSON())
-        if (patches === 1) return route.fulfill({status:503,json:{ok:false}})
-        patchPending()
-        await ackGate
-        committed = true
-        return route.fulfill({json:{ok:true,receipts:[{id:notice.id,source:'personal',readAt:ackAt}]}})
+        writes.push('unexpected entry PATCH')
+        await route.fulfill({ json: { ok: true, receipts: [] } })
+      })
+      let singleAttempts = 0
+      await context.route('**/api/notifications/new-system/read', route => {
+        writes.push('single')
+        if (++singleAttempts === 1) return route.fulfill({ status: 503, json: { ok: false } })
+        rows = rows.map(row => row.id === first.id ? { ...row, isRead: true, read: true, readAt } : row)
+        return route.fulfill({ json: { ok: true, readAt } })
+      })
+      let beginBatch!: () => void
+      const batchStarted = new Promise<void>(resolve => { beginBatch = resolve })
+      let releaseBatch!: () => void
+      const batchGate = new Promise<void>(resolve => { releaseBatch = resolve })
+      await context.route('**/api/notifications/read-all', async route => {
+        writes.push('bulk')
+        beginBatch()
+        await batchGate
+        rows = rows.map(row => row.id === second.id ? { ...row, isRead: true, read: true, readAt } : row)
+        await route.fulfill({ json: { ok: true } })
       })
       const page = await context.newPage()
       await page.goto('http://post-qa.test/')
-      await page.addScriptTag({content:js})
-      const retry = page.getByRole('button',{name:'同步已读失败，点击重试'})
-      await retry.waitFor()
-      await page.locator('#notification-new-system .is-unread').waitFor()
-      await page.getByRole('button', { name: '全部 待同步', exact: true }).waitFor()
-      assert.equal(reads,1,'zero summary against one cached unread row causes one reconciliation GET')
-      await retry.click()
-      await pending
-      arrived = true
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('realtime:event',{detail:{changed:['notification']}})))
-      await page.locator('#notification-after-entry .is-unread').waitFor()
-      await page.locator('#notification-new-system .is-unread').waitFor()
-      releaseAck()
-      await page.locator('#notification-new-system .is-read').waitFor()
-      await page.getByRole('button', { name: '全部 1', exact: true }).waitFor()
-      await page.locator('#notification-after-entry .is-unread').waitFor()
-      assert.deepEqual(bodies, [0,1].map(() => ({mode:'visible',viewerId:'notification-entry-qa',ids:[{id:notice.id,source:'personal'}]})))
-      assert.equal(patches,2,'no repeated PATCH or new-item auto-read')
-      assert.ok(reads <= 3, 'entry plus realtime reconciliation does not poll')
+      await page.addScriptTag({ content: js })
+      const firstCard = page.locator('#notification-new-system')
+      const secondCard = page.locator('#notification-second')
+      await firstCard.locator('.is-unread').waitFor()
+      await secondCard.locator('.is-unread').waitFor()
+      await page.evaluate(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        window.dispatchEvent(new Event('focus'))
+        window.dispatchEvent(new Event('pageshow'))
+      })
+      assert.deepEqual(writes, [])
+      const firstTitle = firstCard.getByText(first.title, { exact: true })
+      await firstTitle.click()
+      await firstCard.locator('.is-unread').waitFor()
+      await firstTitle.click()
+      await firstCard.locator('.is-read').waitFor()
+      await secondCard.locator('.is-unread').waitFor()
+      const readAll = page.getByRole('button', { name: '全部已读', exact: true })
+      await readAll.click()
+      await batchStarted
+      await secondCard.locator('.is-unread').waitFor()
+      rows = rows.map(row => row.id === first.id ? {
+        ...row, createdAt: '2026-12-08T11:01:00Z', isRead: false, read: false, readAt: null,
+      } : row)
+      rows.unshift(later)
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('realtime:event', {detail:{changed:['notification']}})))
+      await page.locator('#notification-after-batch .is-unread').waitFor()
+      releaseBatch()
+      await secondCard.locator('.is-read').waitFor()
+      await page.locator('#notification-after-batch .is-unread').waitFor()
+      await firstCard.locator('.is-unread').waitFor()
+      assert.deepEqual(writes, ['single', 'single', 'bulk'])
+    } finally {
+      await browser.close()
+    }
+  }
+})
+
+test('feedback notification consumes one notice and preserves its siblings on destination refreshes', { skip: !QA, timeout: 30_000 }, async () => {
+  const title = 'Open precise feedback notice'
+  const noticeRow = { ...notice, title, id: 'feedback-notice', type: 'FEEDBACK', category: 'feedback', link: '/feedback/ticket?focus=reply-one' }
+  const { js, css } = await buildFixtureBundle(`
+    import { createElement } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { NotificationsClient } from './app/notifications/NotificationsClient'
+    import { FeedbackCenter } from './app/feedback/FeedbackCenter'
+    document.addEventListener('DOMContentLoaded', () => {
+      const query = new URLSearchParams(window.location.search)
+      createRoot(document.getElementById('root')).render(window.location.pathname === '/feedback/ticket'
+        ? createElement(FeedbackCenter, {
+            initialFeedbackId: 'ticket', initialFocusId: query.get('focus'),
+            initialNotificationEntry: query.get('notificationEntry') === '1'
+          })
+        : createElement(NotificationsClient, {
+            viewerId: 'notification-feedback-qa', initialNotifications: ${JSON.stringify([noticeRow])},
+            initialPagination: {page:1,pageSize:20,total:1,totalPages:1}, initialSnapshotAt: Date.now()
+          }))
+    })
+  `, new Map([[join(process.cwd(), 'components/NotificationProvider.tsx'), `
+    const summary = {total:1, notifications:1, system:0, replies:0, likes:0, feedbackReplies:1,
+      feedback:1, friendRequests:0, directMessages:0, messages:0, review:0}
+    export function useNotificationSummary() { return { summary, summaryAvailable:true, updateSummary(){}, refresh(){} } }
+  `]]))
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({ viewport: { width: engine === chromium ? 1280 : 390, height: 844 } })
+      await serveShell(context, css)
+      await context.route('http://post-qa.test/feedback/ticket?**', route => route.fulfill({
+        contentType: 'text/html', body: '<!doctype html><html><body><div id="root"></div></body></html>',
+      }))
+      const ticket = { id: 'ticket', title: 'Original feedback ticket', typeLabel: 'Bug', statusLabel: 'Open',
+        status: 'OPEN', replies: [], createdAt: notice.createdAt, updatedAt: notice.createdAt }
+      await context.route('**/api/feedback?**', route => route.fulfill({ json: { feedbacks: [ticket] } }))
+      await context.route('**/api/changelog', route => route.fulfill({ json: { changelogs: [] } }))
+      let noticeWrites = 0
+      await context.route('**/api/notifications/feedback-notice/read', route => {
+        assert.equal(route.request().method(), 'POST')
+        noticeWrites++
+        return route.fulfill({ json: { ok: true, readAt: new Date().toISOString() } })
+      })
+      const detailRequests: string[] = []
+      await context.route(/\/api\/feedback\/ticket(?:[?].*)?$/, route => {
+        detailRequests.push(new URL(route.request().url()).search)
+        return route.fulfill({ json: { feedback: ticket } })
+      })
+      await context.addInitScript({ content: js })
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.getByRole('heading', { name: title, exact: true }).click()
+      await page.waitForURL('**/feedback/ticket?**')
+      assert.equal(new URL(page.url()).searchParams.get('focus'), 'reply-one')
+      assert.equal(new URL(page.url()).searchParams.get('notificationEntry'), '1')
+      const sidebar = page.getByRole('button', { name: /Original feedback ticket/ })
+      await sidebar.waitFor()
+      assert.equal(noticeWrites, 1)
+      assert.equal(detailRequests[0], '?notificationEntry=1')
+      const reloaded = page.waitForResponse(response => /\/api\/feedback\/ticket[?]notificationEntry=1$/.test(response.url()))
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('realtime:event', { detail: { changed: ['feedback'] } })))
+      await reloaded
+      const direct = page.waitForResponse(response => response.url().endsWith('/api/feedback/ticket'))
+      await sidebar.click()
+      await direct
+      assert.deepEqual(detailRequests, ['?notificationEntry=1', '?notificationEntry=1', ''])
+      assert.equal(noticeWrites, 1)
     } finally {
       await browser.close()
     }

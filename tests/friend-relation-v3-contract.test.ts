@@ -35,7 +35,9 @@ test('single proactive message quota is persistent and uniquely keyed', () => {
 
 test('friend qualification uses mutual Follow, not legacy Friendship', () => {
   const friendsRoute = read('app/api/friends/list/route.ts')
-  assert.match(friendsRoute, /getMutualFriendIds\(/)
+  assert.match(friendsRoute, /getPairRelations\(currentUserId, ids\)/)
+  assert.match(friendsRoute, /pairRelations\.get\(id\) === 'MUTUAL'/)
+  assert.match(read('lib/relation.ts'), /prisma\.friendFollow\.findMany\([\s\S]*?outgoing\.has\(id\).*incoming\.has\(id\) \? 'MUTUAL'/)
   assert.doesNotMatch(friendsRoute, /prisma\.friendship\.findMany/)
 
   const profileCounts = read('lib/profile-connections.ts')

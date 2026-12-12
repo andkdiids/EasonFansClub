@@ -2,8 +2,9 @@
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { EquippedBadgeView } from '@/lib/badge-types'
+import { getBadgeStaticUrl } from '@/lib/badge-static-url'
 import { getBadgeNicknameShineColor, isBadgeNicknameShineEnabled, normalizeBadgeColor } from '@/lib/badge-types'
 
 export type UserDisplayNameBadge = EquippedBadgeView
@@ -17,8 +18,13 @@ type UserDisplayNameProps = {
   showBadge?: boolean
   showBadgeName?: boolean
   badgeInteraction?: 'interactive' | 'static'
+  /** One truly static badge on high-frequency scrolling surfaces. */
+  badgePresentation?: 'summary'
   compact?: boolean
   showBadgeIcon?: boolean
+  showName?: boolean
+  badgeTail?: ReactNode
+  profileBadgeDetails?: boolean
   /** Optional per-context display cap; omitted means show every equipped badge. */
   maxDisplay?: number
   className?: string
@@ -100,37 +106,54 @@ export function badgeTextStyle(badge?: BadgeNameBadge | null): BadgeTextStyle {
 
 export function BadgeName({ badge, className = '' }: { badge: BadgeNameBadge; className?: string }) {
   const effectClass = badgeNameEffectClass(badge.effectType)
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (effectClass && ref.current) return observeBadgeMotion(ref.current)
+  }, [effectClass])
   return (
-    <span className={`badge-name-display ${effectClass} ${className}`.trim()} style={badgeTextStyle(badge)}>
+    <span ref={ref} data-badge-motion={effectClass ? 'pause' : undefined} className={`badge-name-display ${effectClass} ${className}`.trim()} style={badgeTextStyle(badge)}>
       {badge.name}
     </span>
   )
 }
 
 let badgeMotionObserver: IntersectionObserver | undefined
-let observedBadges = 0
+const observedBadges = new Map<HTMLElement, boolean>()
+
+function applyBadgeMotion(element: HTMLElement, inViewport: boolean) {
+  element.dataset.badgeMotion = inViewport && !document.hidden ? 'play' : 'pause'
+}
+
+function refreshBadgeMotionForTab() {
+  for (const [element, inViewport] of observedBadges) applyBadgeMotion(element, inViewport)
+}
 
 function observeBadgeMotion(element: HTMLSpanElement) {
-  if (typeof IntersectionObserver === 'undefined') {
-    element.dataset.badgeMotion = 'play'
-    return
+  if (!observedBadges.size) document.addEventListener('visibilitychange', refreshBadgeMotionForTab)
+  const supportsObserver = typeof IntersectionObserver !== 'undefined'
+  observedBadges.set(element, !supportsObserver)
+  applyBadgeMotion(element, !supportsObserver)
+  if (supportsObserver) {
+    badgeMotionObserver ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const node = target as HTMLElement
+        if (!observedBadges.has(node)) continue
+        observedBadges.set(node, isIntersecting)
+        applyBadgeMotion(node, isIntersecting)
+      }
+    })
+    badgeMotionObserver.observe(element)
   }
-  badgeMotionObserver ??= new IntersectionObserver(entries => {
-    for (const entry of entries) (entry.target as HTMLElement).dataset.badgeMotion = entry.isIntersecting ? 'play' : 'pause'
-  })
-  const observer = badgeMotionObserver
-  observer.observe(element)
-  observedBadges += 1
   return () => {
-    observer.unobserve(element)
-    observedBadges -= 1
-    if (!observedBadges) {
-      observer.disconnect()
+    badgeMotionObserver?.unobserve(element)
+    observedBadges.delete(element)
+    if (!observedBadges.size) {
+      badgeMotionObserver?.disconnect()
       badgeMotionObserver = undefined
+      document.removeEventListener('visibilitychange', refreshBadgeMotionForTab)
     }
   }
 }
-
 export function BadgeImage({ badge, size = 'inline', className = '', grayscale = false }: { badge: Pick<UserDisplayNameBadge, 'name' | 'imageUrl' | 'effectType'> & { isGrayed?: boolean }; size?: 'inline' | 'wall' | 'detail'; className?: string; grayscale?: boolean }) {
   const [failedSource, setFailedSource] = useState<string | null>(null)
   const visual = useRef<HTMLSpanElement>(null)
@@ -165,11 +188,44 @@ export function BadgeImage({ badge, size = 'inline', className = '', grayscale =
   )
 }
 
-function BadgeDetail({ badge, onClose }: { badge: UserDisplayNameBadge; onClose: () => void }) {
+function StaticBadgeThumbnail({ badge }: { badge: UserDisplayNameBadge }) {
+  const source = getBadgeStaticUrl(badge.imageUrl)
+  const [failed, setFailed] = useState<string | null>(null)
+  if (!source || failed === source) {
+    return <span className="user-badge-placeholder badge-image-inline" aria-label={badge.name}>?</span>
+  }
+  return (
+    <span className="badge-visual badge-image-inline">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={source} alt={badge.name} onError={() => setFailed(source)} className="user-badge-image" loading="lazy" />
+    </span>
+  )
+}
+
+function BadgeDetail({ badge, onClose, inProfileCard }: { badge: UserDisplayNameBadge; onClose: () => void; inProfileCard?: boolean }) {
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const latestClose = useRef(onClose)
+  latestClose.current = onClose
+  useEffect(() => {
+    if (!inProfileCard) return
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeButton.current?.focus()
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      latestClose.current()
+    }
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('keydown', escape, true)
+      trigger?.focus({ preventScroll: true })
+    }
+  }, [inProfileCard])
   const content = (
-    <div className="badge-detail-backdrop" role="presentation" onMouseDown={(event) => { event.stopPropagation(); onClose() }} onClick={(event) => event.stopPropagation()}>
+    <div className="badge-detail-backdrop" data-profile-preview-badge={inProfileCard || undefined} role="presentation" onMouseDown={(event) => { event.stopPropagation(); onClose() }} onClick={(event) => event.stopPropagation()}>
       <section className="badge-detail-dialog" role="dialog" aria-modal="true" aria-label={`${badge.name}勋章详情`} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-        <button type="button" className="badge-detail-close" onClick={onClose} aria-label="关闭勋章详情">×</button>
+        <button ref={closeButton} type="button" className="badge-detail-close" onClick={onClose} aria-label="关闭勋章详情">×</button>
         <BadgeImage badge={badge} size="detail" />
         <h3><BadgeName badge={badge} /></h3>
         {badge.rarity ? <p className="badge-detail-rarity">{badge.rarity}</p> : null}
@@ -183,17 +239,19 @@ function BadgeDetail({ badge, onClose }: { badge: UserDisplayNameBadge; onClose:
   return typeof document === 'undefined' ? null : createPortal(content, document.body)
 }
 
-export function UserDisplayName({ name, uid, href, badge, badges, showBadge = true, showBadgeName = false, badgeInteraction = 'interactive', compact = false, showBadgeIcon = true, maxDisplay, className = '', nameClassName = '' }: UserDisplayNameProps) {
+export function UserDisplayName({ name, uid, href, badge, badges, showBadge = true, showBadgeName = false, badgeInteraction = 'interactive', badgePresentation, compact = false, showBadgeIcon = true, showName = true, badgeTail, profileBadgeDetails, maxDisplay, className = '', nameClassName = '' }: UserDisplayNameProps) {
   const [detailBadge, setDetailBadge] = useState<UserDisplayNameBadge | null>(null)
   const initialBadges = Array.isArray(badges) ? badges : badge ? [badge] : []
   const [liveBadges, setLiveBadges] = useState<UserDisplayNameBadge[]>(initialBadges)
   useEffect(() => setLiveBadges(Array.isArray(badges) ? badges : badge ? [badge] : []), [badge, badges])
   useEffect(() => {
     const updateBadge = (event: Event) => {
-      const detail = (event as CustomEvent<{ uid?: number; equippedBadge?: UserDisplayNameBadge | null; equippedBadges?: UserDisplayNameBadge[] | null }>).detail
-      if (detail?.uid !== undefined && uid !== undefined && detail.uid !== uid) return
-      if (!detail) return
-      if (Array.isArray(detail.equippedBadges)) setLiveBadges(detail.equippedBadges)
+      const detail = (event as CustomEvent<{ uid?: number; equippedBadge?: UserDisplayNameBadge | null; equippedBadges?: UserDisplayNameBadge[] | null; publicEquippedBadges?: UserDisplayNameBadge[] | null }>).detail
+
+      if (!detail || uid === undefined || detail.uid !== uid) return
+      if (Array.isArray(detail.publicEquippedBadges)) setLiveBadges(detail.publicEquippedBadges)
+      else if (detail.publicEquippedBadges === null) return
+      else if (Array.isArray(detail.equippedBadges)) setLiveBadges(detail.equippedBadges)
       else if ('equippedBadge' in detail) setLiveBadges(detail.equippedBadge ? [detail.equippedBadge] : [])
     }
     window.addEventListener('eason-badge-updated', updateBadge)
@@ -203,17 +261,20 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
     .map((item, index) => ({ item, index }))
     .sort((left, right) => (left.item.position ?? left.index) - (right.item.position ?? right.index) || left.index - right.index)
     .map(({ item }) => item)
-  const displayBadges = showBadge
+  const useSummary = badgePresentation === 'summary'
+  const displayBadges = showBadge && useSummary
+    ? orderedBadges.slice(0, 1)
+    : showBadge
     ? Number.isFinite(maxDisplay)
       ? orderedBadges.slice(0, Math.max(0, Math.floor(maxDisplay as number)))
       : orderedBadges
     : []
   const nicknameBadge = displayBadges.find((item) => isBadgeNicknameShineEnabled(item) || Boolean(normalizeBadgeColor(item.nicknameColor))) || displayBadges[0]
-  const isStaticBadge = badgeInteraction === 'static'
+  const isStaticBadge = useSummary || badgeInteraction === 'static'
   const displayBadgeName = showBadgeName && !compact && displayBadges.length === 1
   const stackedBadge = Boolean(displayBadgeName && showBadgeIcon)
   const style = useMemo(() => badgeNicknameStyle(nicknameBadge), [nicknameBadge])
-  const nicknameShineEnabled = isBadgeNicknameShineEnabled(nicknameBadge)
+  const nicknameShineEnabled = !useSummary && isBadgeNicknameShineEnabled(nicknameBadge)
   const badgeClick = (displayBadge: UserDisplayNameBadge, event: MouseEvent<HTMLSpanElement>) => {
     event.preventDefault()
     event.stopPropagation()
@@ -250,10 +311,14 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
 
   const content = (
     <span className={`user-display-name ${compact ? 'user-display-name-compact' : ''} ${stackedBadge ? 'user-display-name-stacked' : ''} ${className}`}>
-      {stackedBadge ? <span className="user-display-name-nickname-row">{nickname}</span> : nickname}
-      {displayBadges.length && showBadgeIcon ? (
+      {showName ? (stackedBadge ? <span className="user-display-name-nickname-row">{nickname}</span> : nickname) : null}
+      {(displayBadges.length > 0 || badgeTail) && showBadgeIcon ? (
         <span className={`user-display-badge-list ${stackedBadge ? 'user-display-badge-row' : ''}`}>
-          {displayBadges.map((displayBadge) => isStaticBadge ? (
+          {displayBadges.map((displayBadge) => useSummary ? (
+            <span key={displayBadge.id} className="user-display-badge user-display-badge-static" title={displayBadge.name}>
+              <StaticBadgeThumbnail badge={displayBadge} />
+            </span>
+          ) : isStaticBadge ? (
             <span key={displayBadge.id} className="user-display-badge user-display-badge-static" title={displayBadge.name} aria-label={displayBadge.name}>{badgeInner(displayBadge)}</span>
           ) : (
             <span
@@ -269,6 +334,7 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
               {badgeInner(displayBadge)}
             </span>
           ))}
+          {badgeTail}
         </span>
       ) : null}
     </span>
@@ -277,7 +343,7 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
   return (
     <>
       {href ? <Link href={href} className={`user-display-name-link ${stackedBadge ? 'user-display-name-link-stacked' : ''}`}>{content}</Link> : content}
-      {!isStaticBadge && detailBadge ? <BadgeDetail badge={detailBadge} onClose={() => setDetailBadge(null)} /> : null}
+      {!isStaticBadge && detailBadge ? <BadgeDetail badge={detailBadge} inProfileCard={profileBadgeDetails} onClose={() => setDetailBadge(null)} /> : null}
     </>
   )
 }
