@@ -57,7 +57,16 @@ export function fixture(entries = [rewardEntry('weibo')]) {
   const table = (name: string, defaults: any = {}) => ({
     findMany: async ({ where = {}, take, orderBy }: any = {}) => {
       let rows = state[name].filter((row: any) => matches(row, where))
-      if (orderBy) rows = [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      if (orderBy) rows = [...rows].sort((a, b) => {
+        for (const item of (Array.isArray(orderBy) ? orderBy : [orderBy])) {
+          const [field, direction] = Object.entries(item)[0] ?? []
+          if (!field) continue
+          const left = comparable(a[field]), right = comparable(b[field])
+          const compare = left === right ? 0 : left == null ? -1 : right == null ? 1 : left < right ? -1 : 1
+          if (compare) return direction === 'desc' ? -compare : compare
+        }
+        return String(a.id).localeCompare(String(b.id))
+      })
       return rows.slice(0, take ?? rows.length)
     },
     findFirst: async ({ where = {} }: any = {}) => state[name].find((row: any) => matches(row, where)) || null,
@@ -82,7 +91,7 @@ export function fixture(entries = [rewardEntry('weibo')]) {
     reply: { create: async ({ data }: any) => ({ id: 'reply-' + state.submissions.length, ...data }) },
     topicActivitySubmission: table('submissions', { status: 'PENDING', commentDeletedAt: null }),
     annualMemoirConfig: { findUnique: async () => null },
-    topicActivityParticipation: table('participations'), topicActivityRewardGrant: table('grants', { status: 'PENDING' }),
+    topicActivityParticipation: table('participations'), topicActivityRewardGrant: table('grants', { status: 'PENDING', updatedAt: instant }),
     topicActivityRewardEntry: table('entries'), topicActivityImageAsset: table('assets'), topicActivityFormSubmission: table('forms'),
     topicActivityReviewLog: table('reviews'), adminActionLog: table('audits'), pointLog: table('logs'),
     topicActivityPollVote: table('votes'), topicActivityTestAttempt: table('attempts'), badge: { findUnique: async () => ({ isEnabled: true, isActive: true }) },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { claimTopicActivityV2FixedReward, dispatchDueTopicActivityV2Rewards, grantTopicActivityV2MedalForEventInTransaction, reviewTopicActivityV2Submission } from '@/lib/topic-activity-v2'
+import { claimTopicActivityV2FixedReward, dispatchDueTopicActivityV2Rewards, grantTopicActivityV2MedalForEventInTransaction, queueTopicActivityV2FailedReward, reviewTopicActivityV2Submission } from '@/lib/topic-activity-v2'
 import { reviewTopicActivitySubmission } from '@/lib/topic-activity'
 import { fixture, instant, rewardEntry } from './fixtures/topic-v2-transaction'
 import { topicRewardReleaseDue } from '@/lib/topic-activity-reward-timing'
@@ -144,8 +144,26 @@ test('dispatcher retries a failed points grant and uses the original poll snapsh
   await f.run(() => dispatchDueTopicActivityV2Rewards({ now: new Date(instant.getTime() + 60_000) }))
   assert.equal(f.state.grants[0].status, 'FAILED')
   f.state.points = 100
-  await f.run(() => dispatchDueTopicActivityV2Rewards({ now: new Date(instant.getTime() + 60_000) }))
+  await f.run(() => dispatchDueTopicActivityV2Rewards({ now: new Date(instant.getTime() + 179_999) }))
+  assert.equal(f.state.grants[0].status, 'FAILED'); assert.equal(f.state.points, 100)
+  await f.run(() => dispatchDueTopicActivityV2Rewards({ now: new Date(instant.getTime() + 180_000) }))
   assert.equal(f.state.grants[0].status, 'GRANTED'); assert.equal(f.state.points, 174)
+})
+
+test('a failed reward does not block a fresh pending reward in a tiny batch', async () => {
+  const f = fixture([rewardEntry('one'), rewardEntry('two')])
+  f.activity.rewardGrantMode = 'SCHEDULED'; f.activity.rewardGrantAt = new Date(instant.getTime() + 60_000)
+  f.submission('one', f.program.entries[0]); f.submission('two', f.program.entries[1])
+  await f.run(async () => {
+    await reviewTopicActivityV2Submission({ submissionId: 'one', reviewerId: 'admin-one', status: 'APPROVED', now: instant })
+    await reviewTopicActivityV2Submission({ submissionId: 'two', reviewerId: 'admin-one', status: 'APPROVED', now: instant })
+    f.state.grants[0].points = 0 // failure before point writes
+    assert.equal((await dispatchDueTopicActivityV2Rewards({ now: new Date(instant.getTime() + 60_000), batchSize: 1 })).failed, 1)
+    assert.equal((await dispatchDueTopicActivityV2Rewards({ now: new Date(instant.getTime() + 120_000), batchSize: 1 })).processed, 1)
+  })
+  assert.equal(f.state.grants[0].status, 'FAILED')
+  assert.equal(f.state.grants[1].status, 'GRANTED')
+  assert.equal(f.state.logs.length, 1)
 })
 
 test('fixed TEST evidence uses its snapshot identity after the test is replaced', async () => {
@@ -194,4 +212,28 @@ test('old unreviewed FIXED rows cannot starve an eligible platform reward with b
   })
   assert.equal(f.state.logs.length, 1)
   assert.equal(f.state.grants.find((row: { id: string }) => row.id === '000-first-unreviewed').status, 'PENDING')
+})
+
+test('manual retry queues only an existing due failed item and never credits inline', async () => {
+  const f = fixture()
+  f.activity.rewardGrantMode = 'SCHEDULED'; f.activity.rewardGrantAt = new Date(instant.getTime() + 60_000)
+  f.submission('scheduled-one', f.program.entries[0])
+  await f.run(async () => {
+    await reviewTopicActivityV2Submission({ submissionId: 'scheduled-one', reviewerId: 'admin-one', status: 'APPROVED', now: instant })
+    const grant = f.state.grants[0]
+    grant.status = 'FAILED'
+    const input = { activityId: f.activity.id, rewardId: grant.id, actorId: 'admin-one', now: instant }
+    await assert.rejects(queueTopicActivityV2FailedReward(input), { code: 'TOPIC_V2_REWARD_NOT_DUE' })
+    const due = new Date(instant.getTime() + 60_000)
+    const invalid = { ...input, rewardId: 'foreign-item', now: due }
+    await assert.rejects(queueTopicActivityV2FailedReward(invalid), { code: 'TOPIC_V2_REWARD_NOT_FOUND' })
+    assert.equal((await queueTopicActivityV2FailedReward({ ...input, now: due })).queued, true)
+    assert.equal((await queueTopicActivityV2FailedReward({ ...input, now: due })).queued, false)
+    assert.equal(f.state.grants.find(row => row.id === grant.id)?.status, 'PENDING')
+    assert.equal(f.state.logs.length, 0)
+    assert.equal(f.state.audits.filter(row => row.action === 'TOPIC_ACTIVITY_V2_REWARD_RETRY_QUEUED').length, 1)
+    await dispatchDueTopicActivityV2Rewards({ now: due })
+    assert.equal(f.state.grants.find(row => row.id === grant.id)?.status, 'GRANTED')
+    assert.equal(f.state.logs.length, 1)
+  })
 })
