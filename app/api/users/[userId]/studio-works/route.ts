@@ -1,3 +1,4 @@
+import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import { NextResponse } from 'next/server'
 import { safeDb } from '@/lib/db-timeout'
 import { publicImageUrl } from '@/lib/images'
@@ -74,7 +75,7 @@ export async function GET(request: Request, context: RouteContext) {
     items: rows.map((row) => ({
       id: row.id,
       title: row.title,
-      coverUrl: publicImageUrl(row.physicalCoverImage || row.thumbnailUrl),
+      coverUrl: publicImageUrl(row.physicalCoverImage) || studioThumbnailView(row.id, row.thumbnailUrl),
       likeCount: row.likeCount,
       updatedAt: row.updatedAt.toISOString(),
     })),

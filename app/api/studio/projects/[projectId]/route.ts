@@ -1,3 +1,4 @@
+import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -30,7 +31,7 @@ function projectView(project: { id: string; toolSlug: string; title: string; des
     description: project.description,
     version: project.version,
     data: project.data,
-    thumbnailUrl: project.thumbnailUrl,
+    thumbnailUrl: studioThumbnailView(project.id, project.thumbnailUrl),
     physicalCoverImage: publicStudioPhysicalCover(project.physicalCoverImage),
     likeCount: project.likeCount,
     favoriteCount: project.favoriteCount,

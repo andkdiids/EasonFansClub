@@ -16,6 +16,9 @@ let uploadMode: 'ok' | 'fail' = 'ok'
 let createCount = 0
 let updateCount = 0
 let idSeq = 0
+let protectedSaveOk = true
+let lastPrivateSnapshot: { data: unknown; userId: string } | null = null
+let publicUploads = 0
 const knownIds = new Set<string>()
 
 const prismaStub = {
@@ -80,6 +83,7 @@ const securityStub = {
 
 const mediaStub = {
   uploadSiteImage: async () => {
+    publicUploads++
     if (uploadMode === 'fail') throw new Error('COS unavailable')
     return 'https://cos.example/studio/projects/u1/p1/abc.webp'
   },
@@ -91,6 +95,12 @@ const originalLoad = (Module as unknown as { _load: (request: string, parent?: u
   parent?: unknown,
   isMain?: boolean,
 ) {
+  if (request === '@/lib/studio/private-thumbnail-store') return {
+    persistPrivateProjectThumbnail: async (snapshot: { data: unknown; userId: string }) => {
+      lastPrivateSnapshot = snapshot
+      return protectedSaveOk ? { saved: true, marker: 'studio-thumb:v1:' + 'a'.repeat(64) } : { saved: false }
+    },
+  }
   if (request === '@/lib/prisma') return { prisma: prismaStub }
   if (request === '@/lib/security') {
     return {
@@ -138,6 +148,9 @@ function resetModes() {
   updateCount = 0
   knownIds.clear()
   idSeq = 0
+  protectedSaveOk = true
+  lastPrivateSnapshot = null
+  publicUploads = 0
 }
 
 // Real 8x8 PNG (96 bytes) so the route's real sharp pipeline decodes it and uploads succeed.
@@ -320,4 +333,35 @@ test('首次云端保存返回的 ID 会同步到分享状态，且本地 ID 不
   assert.match(editor, /if \(saveStatus !== 'saved'\) \{[\s\S]*?请先保存最新修改/)
   assert.match(editor, /shareDisabled=\{saveStatus === 'saving'\}/)
   assert.equal((shell.match(/disabled=\{shareDisabled\}/g) || []).length, 2)
+})
+
+test('Studio POST protects new saved artwork and keeps the work on provider failure', async () => {
+  resetModes()
+  const savedFlag = process.env.STUDIO_PRIVATE_THUMBNAIL_WRITES
+  process.env.STUDIO_PRIVATE_THUMBNAIL_WRITES = 'true'
+  try {
+    const route = await loadRoute()
+    const data = makeProjectData(29, 17)
+    const body = { toolSlug: 'beads', data, thumbnailUrl }
+    const saved = await route.POST(makeRequest(body))
+    assert.equal(saved.status, 200)
+    const good = await saved.json()
+    assert.equal(good.previewSaved, true)
+    assert.match(good.project.thumbnailUrl, /^\/api\/studio\/projects\/p_1\/thumbnail\?v=[a-f]+$/)
+    assert.equal(lastPrivateSnapshot?.userId, 'u1')
+    assert.deepEqual(lastPrivateSnapshot?.data, good.project.data)
+    assert.equal(publicUploads, 0)
+    protectedSaveOk = false
+    const failedThumbnail = await route.POST(makeRequest(body))
+    assert.equal(failedThumbnail.status, 200)
+    const stillSaved = await failedThumbnail.json()
+    assert.equal(stillSaved.ok, true)
+    assert.equal(stillSaved.previewSaved, false)
+    assert.deepEqual(stillSaved.project.data, good.project.data)
+    assert.equal(createCount, 2)
+    assert.equal(publicUploads, 0)
+  } finally {
+    if (savedFlag === undefined) delete process.env.STUDIO_PRIVATE_THUMBNAIL_WRITES
+    else process.env.STUDIO_PRIVATE_THUMBNAIL_WRITES = savedFlag
+  }
 })

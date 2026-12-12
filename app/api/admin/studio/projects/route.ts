@@ -1,3 +1,4 @@
+import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import { NextResponse } from 'next/server'
 import { getStudioTool } from '@/lib/studio/tools'
 import { prisma } from '@/lib/prisma'
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
   ])
   const rows = projects.map(({ data, ...project }) => {
     const pattern = extractStudioReviewPattern(data)
-    return { ...project, pattern, metadata: getStudioReviewMetadata(pattern), createdAt: project.createdAt.toISOString(), updatedAt: project.updatedAt.toISOString(), toolName: getStudioTool(project.toolSlug)?.name || '创作项目' }
+    return { ...project, thumbnailUrl: studioThumbnailView(project.id, project.thumbnailUrl), pattern, metadata: getStudioReviewMetadata(pattern), createdAt: project.createdAt.toISOString(), updatedAt: project.updatedAt.toISOString(), toolName: getStudioTool(project.toolSlug)?.name || '创作项目' }
   })
   return NextResponse.json({ total, pending, published, engagement: { likes: engagement._sum.likeCount || 0, favorites: engagement._sum.favoriteCount || 0, views: engagement._sum.viewCount || 0 }, projects: rows }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
