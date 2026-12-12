@@ -11,7 +11,7 @@ export async function GET(request: Request, context: Context) {
   const { activityId } = await context.params
   if (!topicV2IdPattern.test(activityId)) return topicV2Json({ message: '活动不存在' }, 404)
   return topicV2Json({ claims: await prisma.topicActivityRewardGrant.findMany({ where: { activityId, origin: 'FIXED' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100,
-    select: { id: true, userId: true, points: true, status: true, createdAt: true, rewardSnapshot: true, errorMessage: true, User: { select: { nickname: true, uid: true } } } }) })
+    select: { id: true, userId: true, kind: true, points: true, status: true, createdAt: true, rewardSnapshot: true, errorMessage: true, User: { select: { nickname: true, uid: true } } } }) })
 }
 export async function POST(request: Request, context: Context) {
   const origin = rejectInvalidRequestOrigin(request)

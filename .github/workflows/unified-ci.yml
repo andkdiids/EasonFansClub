@@ -336,6 +336,58 @@ jobs:
           git diff --check "$BASE" HEAD
 
 
+
+  topic-fixed-xp-mysql:
+    name: Topic fixed XP additive compatibility + payouts
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_topic_fixed_xp_qa
+        ports:
+          - '127.0.0.1:33389:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:33389/ecfc_topic_fixed_xp_qa
+      TOPIC_FIXED_XP_MYSQL_URL: mysql://root@127.0.0.1:33389/ecfc_topic_fixed_xp_qa
+      TOPIC_FIXED_XP_MYSQL_QA: '1'
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate exact prior and Stage A readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .topic-fixed-xp-ci
+          git show f6bf3bde1f8f560b0f2f8e4f3bd9fcc96eb10858:prisma/schema.prisma > .topic-fixed-xp-ci/old.prisma
+          sed -i '/provider *= *"prisma-client-js"/a  output = "./old-client"' .topic-fixed-xp-ci/old.prisma
+          pnpm exec prisma generate --schema .topic-fixed-xp-ci/old.prisma
+          pnpm exec prisma generate
+          pnpm exec prisma db push --schema .topic-fixed-xp-ci/old.prisma --skip-generate
+      - name: Actual database reader boundary and fixed XP settlement
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TOPIC_FIXED_XP_OLD_CLIENT="$PWD/.topic-fixed-xp-ci/old-client"
+          pnpm exec tsx --test tests/topic-activity-fixed-xp-reader.mysql.test.ts
+          pnpm exec tsx --test tests/topic-activity-fixed-xp-mysql.test.ts
+
   anywhere-door-mysql-http:
     name: Anywhere Door preview MySQL + HTTP
     runs-on: ubuntu-22.04
