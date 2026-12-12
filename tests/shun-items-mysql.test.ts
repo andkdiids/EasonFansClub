@@ -375,7 +375,8 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(pool.extraAttemptsGranted, (poolBefore?.extraAttemptsGranted ?? 0) + 1)
     assert.equal(pool.extraAttemptsUsed, (poolBefore?.extraAttemptsUsed ?? 0) + 1)
     assert.equal((await shunStatus(target.id)).remaining, actorStatusBefore.remaining)
-    assert.equal((await shunStatus(sender.id)).received, victimStatusBefore.received + 1)
+    assert.equal((await shunStatus(sender.id)).received, victimStatusBefore.received)
+    assert.equal((await shunStatus(target.id)).received, actorStatusBefore.received)
     const senderHistory = await shunRecords(sender.id, 'in')
     const reverse = senderHistory.records.find(row => row.id.startsWith('revenge-'))
     assert.ok(reverse)
@@ -397,6 +398,52 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(settledLegs.filter(leg => !leg.businessKey?.startsWith(cardPrefix)).length, 6)
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, sender.id)), [])
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, target.id)), [])
+
+
+    // Every original successful capture permits one revenge, including when the
+    // original actor is already at the regular cap or the shared seven-slot cap.
+    for (const received of [0, 1, 2, 3, 4, 7]) {
+      const [originalActor, capturer] = await Promise.all([fixture(20), fixture(20)])
+      const pair = [originalActor.id, capturer.id].sort()
+      await createV3Friendship(prisma, { data: { userAId: pair[0], userBId: pair[1] } })
+      const record = await prisma.shunMasterRound.create({ data: {
+        actorId: originalActor.id, victimId: capturer.id, requestId: randomUUID(), day,
+        rolled: 1, amount: 1, result: 'SUCCESS', goldenUntil: now, candidates: [],
+      } })
+      const quotaRounds = Array.from({ length: received }, () => ({
+        actorId: sender.id, victimId: originalActor.id, requestId: randomUUID(), day,
+        rolled: 1, amount: 1, goldenUntil: now, candidates: [],
+      }))
+      if (quotaRounds.length) await prisma.shunMasterRound.createMany({ data: quotaRounds })
+      await shunTransaction(async (tx) => {
+        await lockShunItemUsers(tx, [capturer.id])
+        await postShunItemMovement(tx, {
+          userId: capturer.id, code: 'REVENGE', day, type: 'WEEKLY_REWARD', configVersion: config.version, requestKey: randomUUID(),
+        })
+      })
+      assert.equal((await shunStatus(originalActor.id)).received, received)
+      assert.equal((await shunStatus(capturer.id)).received, 1)
+      const [one, replay] = await Promise.all([
+        settleShunRevenge(capturer.id, record.id, () => now),
+        settleShunRevenge(capturer.id, record.id, () => now),
+      ])
+      assert.deepEqual(replay, one)
+      assert.ok(one.amount >= 1 && one.amount <= 3)
+      assert.equal((await shunStatus(originalActor.id)).received, received)
+      assert.equal((await shunStatus(capturer.id)).received, 1)
+      assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: record.id, code: 'REVENGE' } }), 1)
+      assert.equal((await prisma.shunItemInventory.findUniqueOrThrow({
+        where: { userId_code: { userId: capturer.id, code: 'REVENGE' } },
+      })).available, 0)
+      const legs = await prisma.pointLog.findMany({ where: { businessKey: { startsWith: 'shun:' + record.id + ':revenge:take:' } } })
+      assert.equal(legs.length, 2)
+      assert.equal(legs.find(leg => leg.userId === originalActor.id)?.points, -one.amount)
+      assert.equal(legs.find(leg => leg.userId === capturer.id)?.points, one.amount)
+      if (received === 7) {
+        assert.equal((await shunTargetFriends(capturer.id)).eligibleIds.includes(originalActor.id), false)
+      }
+    }
+    console.log('best-bad-friend-real-mysql: 0,1,2,3,4,7, quota unchanged, one item, two fee legs, shared cap remains')
 
     // The earlier gift can randomly award EXTRA_SUSPECT. Reservation expiry
     // must restore the actual starting inventory regardless of that reward.

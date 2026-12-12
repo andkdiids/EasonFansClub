@@ -557,7 +557,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       await shunAdvanceExclusive(accepted.id, { viewerId: quotaTarget, choice: 'SPLIT', round: 1 }, () => new Date(quotaNow.getTime()+4))
       await shunAdvanceExclusive(triggered[1].id, { viewerId: quotaTarget, choice: 'SCISSORS', round: 1 }, () => new Date(quotaNow.getTime()+5))
       const incoming = async (userId: string) => (await readShunDailyReceiveQuota(prisma, quotaDay, [userId], {
-        itemEffects: true, exclusive: true, reservations: false,
+        exclusive: true, reservations: false,
       })).actual.get(userId) ?? 0
       assert.equal(await incoming(quotaActor), 7, 'at-cap initiator may challenge without incoming count')
       assert.equal(await incoming(quotaTarget), 6, 'target loss alone used one incoming slot')
@@ -633,7 +633,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(await spendable(healthyActor), 47)
     assert.equal(await spendable(healthyTarget), 33)
     const targetQuota = async (day: string) => (await readShunDailyReceiveQuota(prisma, day, [healthyTarget], {
-      itemEffects: true, exclusive: true, reservations: false,
+      exclusive: true, reservations: false,
     })).actual.get(healthyTarget) ?? 0
     assert.equal(await targetQuota('2026-12-15'), 1, 'cross-midnight timeout belongs to the original admission day')
     assert.equal(await targetQuota('2026-12-16'), 0)
