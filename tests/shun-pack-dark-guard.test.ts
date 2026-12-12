@@ -5,15 +5,22 @@ import { columnPhase, readColumnPhaseManifest } from '../scripts/check-shun-escr
 import { reviewedShunPackMigrations, verifyDarkShunLedger } from '../scripts/check-shun-pack-dark'
 
 const column = [{ type: 'int', nullable: 'NO', initialValue: '0', extra: '' }]
+async function reviewedOpeningManifest() {
+  const all = await readColumnPhaseManifest('prisma/migrations')
+  const lastReviewedMigration = Object.keys(reviewedShunPackMigrations).at(-1)!
+  return new Map([...all].filter(([name]) => name <= lastReviewedMigration))
+}
 
 test('dark gate refuses missing A, extra pending, corrupt checksum, and any B attempt', async () => {
-  const manifest = await readColumnPhaseManifest('prisma/migrations')
+  const manifest = await reviewedOpeningManifest()
   const b = Object.keys(reviewedShunPackMigrations)
   const baseline = [...manifest].filter(([name]) => !b.includes(name))
     .map(([name, checksum]) => ({ name, checksum, finished: true, rolledBack: false }))
   assert.equal(verifyDarkShunLedger(manifest, baseline, column), 'SOLE_REVIEWED_B_PENDING')
   assert.throws(() => verifyDarkShunLedger(manifest, baseline.filter(row => row.name !== columnPhase), []), /PHASE_A_NOT_APPLIED/)
   const notA = baseline.find(row => row.name !== columnPhase)!
+  const later = new Map(manifest).set('20991231000000_future_fixture', 'a'.repeat(64))
+  assert.throws(() => verifyDarkShunLedger(later, baseline, column), /CANONICAL_UNVERIFIED/)
   assert.throws(() => verifyDarkShunLedger(manifest, baseline.filter(row => row !== notA), column), /UNRELATED_MIGRATION_PENDING/)
   assert.throws(() => verifyDarkShunLedger(manifest, baseline.map(row => row.name === columnPhase
     ? { ...row, checksum: '0'.repeat(64) } : row), column), /LEDGER_UNVERIFIED/)
@@ -49,7 +56,7 @@ test('app remained hard off and the explicit guard precedes process stops and DD
 })
 
 test('paired history stays permitted in both dark B states, not unknown or unmatched rows', async () => {
-  const manifest = await readColumnPhaseManifest('prisma/migrations')
+  const manifest = await reviewedOpeningManifest()
   const b = Object.keys(reviewedShunPackMigrations)
   const { pinnedHistoricalRollbackNames } = await import('../scripts/check-shun-escrow-column-phase')
   const complete = (name: string) => ({ name, checksum: manifest.get(name)!, finished: true, rolledBack: false })

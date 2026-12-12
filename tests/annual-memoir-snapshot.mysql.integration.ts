@@ -6,7 +6,7 @@ if (process.env.DATABASE_URL !== 'mysql://root@127.0.0.1:33389/ecfc_anywhere_nat
   throw new Error('Annual memoir migration requires the disposable CI database')
 }
 
-async function main() {
+export async function verifyAnnualMemoirSnapshotMigration() {
   const { prisma } = await import('../lib/prisma')
   const { generateMemoir, readMemoir } = await import('../lib/annual-memoir-report')
   const prefix = 'annual-qa-' + randomUUID()
@@ -69,7 +69,7 @@ async function main() {
     } }), { code: 'P2002' })
     assert.deepEqual(await prisma.annualMemoirSnapshot.findUnique({ where: { id: historical.id } }), historical)
     assert.deepEqual(await prisma.annualMemoirReservation.findUnique({ where: { id: reservation.id } }), reservation)
-    assert.deepEqual(await prisma.$queryRaw`SELECT COUNT(*) AS total FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'AnnualMemoirSnapshot'`, [{ total: 2n }])
+    assert.deepEqual(await prisma.$queryRaw`SELECT COUNT(*) AS total FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'AnnualMemoirSnapshot'`, [{ total: BigInt(2) }])
     console.log(JSON.stringify({ oldIndexCollision: true, noDuplicateFormal: true, replay: true, newAccount: true, oldSnapshotUnchanged: true, reservationUnchanged: true, coldConcurrentMs: elapsed, replayTwoReadsMs: replayElapsed }))
   } finally {
     await prisma.annualMemoirSnapshot.deleteMany({ where: { activityId: { in: [oldActivity, currentActivity] } } })
@@ -80,4 +80,3 @@ async function main() {
     await prisma.$disconnect()
   }
 }
-void main().catch((error) => { console.error(error); process.exitCode = 1 })
