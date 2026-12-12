@@ -145,7 +145,7 @@ test('活动帖子封面优先使用 Activity.cover，推荐和最新置顶共�
   assert.match(forum, /skip: pinOffset/)
   assert.match(forum, /activePinCount > nextPinOffset/)
   assert.match(forum, /for \(const row of pinRows\)/)
-  assert.match(forum, /\.filter\(\(row\) => !row\.isPinned && !row\.activityPinned\)/)
+  assert.match(forum, /candidates\.filter\(row => !row\.isPinned && !row\.activityPinned\)\.map\(row => \[row\.id, row\]\)/)
   assert.match(forum, /orderBy: \[\{ isPinned: 'desc' \}, \{ activityPinned: 'desc' \}/)
   assert.match(posts, /activityCover \|\| postImageCover/)
   assert.match(posts, /coverUrl,/)

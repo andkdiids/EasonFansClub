@@ -1,0 +1,104 @@
+name: Forum discovery isolated MySQL
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/api/forum/discover/**'
+      - 'lib/forum-discovery.ts'
+      - 'lib/topic-service.ts'
+      - 'tests/forum-discovery-isolated-mysql.test.ts'
+      - 'tests/fixtures/forum-discovery-http-load.ts'
+      - '.github/workflows/forum-discovery-isolated-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mysql-comparison:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: forum-discovery-fixture-only
+          MYSQL_DATABASE: ecfc_forum_discovery_qa_00000001
+        ports: ['33397:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pforum-discovery-fixture-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      FORUM_BEFORE: 5838fc6aeb216652ec823357d623f0a1947a8c16
+      FORUM_DB_BEFORE: mysql://root:forum-discovery-fixture-only@127.0.0.1:33397/ecfc_forum_discovery_qa_00000001?connection_limit=12
+      FORUM_DB_AFTER: mysql://root:forum-discovery-fixture-only@127.0.0.1:33397/ecfc_forum_discovery_qa_00000002?connection_limit=12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Record candidate and retain only the portable benchmark
+        run: |
+          echo "FORUM_AFTER=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "FORUM_DISCOVERY_LOAD_REFERENCE_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/forum-benchmark"
+          cp tests/forum-discovery-isolated-mysql.test.ts tests/fixtures/forum-discovery-http-load.ts "$RUNNER_TEMP/forum-benchmark/"
+      - name: Establish baseline with the deployed source
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ env.FORUM_DB_BEFORE }}
+          FORUM_DISCOVERY_ISOLATED_MYSQL_URL: ${{ env.FORUM_DB_BEFORE }}
+          FORUM_DISCOVERY_LOAD_QA: '1'
+          FORUM_DISCOVERY_LOAD_VARIANT: before
+        run: |
+          git switch --detach "$FORUM_BEFORE"
+          mkdir -p tests/fixtures
+          cp "$RUNNER_TEMP/forum-benchmark/forum-discovery-isolated-mysql.test.ts" tests/
+          cp "$RUNNER_TEMP/forum-benchmark/forum-discovery-http-load.ts" tests/fixtures/
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/forum-discovery-isolated-mysql.test.ts | tee "$RUNNER_TEMP/forum-benchmark/before.log"
+      - name: Set up a new local candidate database
+        env:
+          MYSQL_PWD: forum-discovery-fixture-only
+        run: |
+          rm -f tests/forum-discovery-isolated-mysql.test.ts tests/fixtures/forum-discovery-http-load.ts
+          git switch --detach "$FORUM_AFTER"
+          mysql -h 127.0.0.1 -P 33397 -uroot -e 'CREATE DATABASE ecfc_forum_discovery_qa_00000002'
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          DATABASE_URL="$FORUM_DB_AFTER" pnpm exec prisma db push --skip-generate
+      - name: Exercise actual candidate correctness
+        env:
+          FORUM_DISCOVERY_ISOLATED_MYSQL_URL: ${{ env.FORUM_DB_AFTER }}
+        run: pnpm exec tsx --test tests/forum-discovery-isolated-mysql.test.ts
+      - name: Load test the candidate against the same corpus
+        env:
+          FORUM_DISCOVERY_ISOLATED_MYSQL_URL: ${{ env.FORUM_DB_AFTER }}
+          FORUM_DISCOVERY_LOAD_QA: '1'
+          FORUM_DISCOVERY_LOAD_VARIANT: after
+        run: pnpm exec tsx --test tests/forum-discovery-isolated-mysql.test.ts | tee "$RUNNER_TEMP/forum-benchmark/after.log"
+      - name: Require a complete comparison
+        run: |
+          test "$(grep -c FORUM_ISOLATED_HTTP_LOAD_V2 "$RUNNER_TEMP/forum-benchmark/before.log")" = 6
+          test "$(grep -c FORUM_ISOLATED_HTTP_LOAD_V2 "$RUNNER_TEMP/forum-benchmark/after.log")" = 6
+      - name: Save aggregate measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-forum-discovery-measurements
+          path: ${{ runner.temp }}/forum-benchmark/*.log
+          if-no-files-found: warn

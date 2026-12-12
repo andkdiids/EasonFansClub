@@ -10857,8 +10857,15 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 .xiaochenshu-topic-strip a { flex:none; display:block; padding:5px 0; white-space:nowrap; text-decoration:none; }
 .xiaochenshu-topic-strip::-webkit-scrollbar { display:none; }
 [data-forum-presentation='xiaochenshu'] .forum-discovery-tabs {
-  max-width:100%; margin:0; gap:0; border:0; background:transparent;
+  max-width:100%; margin:0; gap:0; border:0; border-bottom:1px solid var(--border); background:transparent;
 }
+[data-forum-presentation='xiaochenshu'] .forum-discovery-tabs > :first-child { margin-inline-start:auto; }
+[data-forum-presentation='xiaochenshu'] .forum-discovery-tabs > :last-child { margin-inline-end:auto; }
+[data-forum-presentation='xiaochenshu'] .forum-discovery-tabs::-webkit-scrollbar { display:none; }
+:root:has([data-forum-presentation='xiaochenshu']):not([data-app-scroll-lock]) {
+  scrollbar-width:none; scrollbar-gutter:auto;
+}
+:root:has([data-forum-presentation='xiaochenshu']):not([data-app-scroll-lock])::-webkit-scrollbar { display:none; }
 [data-forum-presentation='xiaochenshu'] .forum-discovery-tabs button {
   flex:none; min-height:34px; padding:0 10px; border:0; white-space:nowrap;
   background:transparent; box-shadow:none;
@@ -10867,12 +10874,16 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 [data-forum-presentation='xiaochenshu'] .forum-discovery-tabs button[aria-current='page']::after { display:none; }
 @media (max-width:767px) {
   [data-forum-presentation='xiaochenshu'] .forum-discovery-header-row { display:none; }
-  [data-forum-presentation='xiaochenshu'] .forum-discovery-header > .forum-discovery-content { padding-inline:10px; }
   [data-forum-presentation='xiaochenshu'] .xiaochenshu-primary-tabs {
-    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) 40px; gap:0; padding:0;
+    --forum-search-slot:44px;
+    position:relative; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0;
+    padding-inline:var(--forum-search-slot);
   }
-  [data-forum-presentation='xiaochenshu'] .xiaochenshu-primary-tabs button { min-width:0; min-height:40px; }
-  [data-forum-presentation='xiaochenshu'] .xiaochenshu-primary-tabs .xiaochenshu-search-toggle { display:grid; }
+  [data-forum-presentation='xiaochenshu'] .xiaochenshu-primary-tabs button { min-width:0; min-height:44px; }
+  [data-forum-presentation='xiaochenshu'] .xiaochenshu-primary-tabs .xiaochenshu-search-toggle {
+    position:absolute; inset:0 0 auto auto; display:grid; width:var(--forum-search-slot);
+  }
+  :root:has([data-forum-presentation='xiaochenshu']):not([data-app-scroll-lock]) { overscroll-behavior-y:none; }
   [data-forum-presentation='xiaochenshu'] .xiaochenshu-search-toggle svg { width:17px; height:17px; }
   [data-forum-presentation='xiaochenshu'] .forum-discovery-search[data-mobile-open='false'] { display:none; }
   [data-forum-presentation='xiaochenshu'] .forum-discovery-masonry { touch-action:pan-y pinch-zoom; }
@@ -10911,3 +10922,46 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 .friend-profile-card-footer .friend-profile-card-action-primary{color:var(--primary-foreground,#fff)}
 .friend-profile-card-confirm,.friend-profile-card-footer .friend-profile-card-request-error{margin:0 0 8px;line-height:1.45;overflow-wrap:anywhere;font-size:12px}
 .badge-detail-backdrop[data-profile-preview-badge]{z-index:calc(var(--layer-friend-profile) + 2)}
+
+/* Compact, low-contrast standalone feed states. Fish Mode keeps its existing chrome. */
+[data-forum-presentation='xiaochenshu'] .forum-discovery-content { position:relative; }
+.xiaochenshu-pull-overlay {
+  position:absolute; top:0; z-index:2; left:50%; width:36px; height:36px; pointer-events:none;
+  transform:translate(-50%,var(--forum-pull-shift)); display:grid; place-items:center; border:1px solid var(--border);
+  border-radius:50%; background:var(--surface-elevated); color:var(--foreground-muted);
+}
+.xiaochenshu-pull-overlay:is([data-armed='true'], [data-refreshing='true']) { color:var(--primary); }
+.xiaochenshu-feed-spinner {
+  display:block; width:22px; height:22px; border:2px solid color-mix(in srgb,currentColor 23%,transparent);
+  border-top-color:currentColor; border-radius:50%;
+}
+[data-forum-presentation='xiaochenshu'] .forum-discovery-loading-more { display:grid; place-items:center; padding:5px; color:var(--primary); }
+.forum-discovery-loading-more .xiaochenshu-feed-spinner, .xiaochenshu-pull-overlay[data-refreshing='true'] .xiaochenshu-feed-spinner { animation:share-card-spin .8s linear infinite; }
+.xiaochenshu-card-skeleton {
+  break-inside:avoid; min-width:0; margin-bottom:9px; overflow:hidden; border:1px solid var(--border);
+  border-radius:10px; background:var(--surface-elevated); visibility:hidden;
+  animation:xiaochenshu-skeleton-show 0s linear .16s forwards;
+  --forum-skeleton-fill:color-mix(in srgb,var(--foreground) 9%,var(--surface-elevated));
+}
+@keyframes xiaochenshu-skeleton-show { to { visibility:visible; } }
+.xiaochenshu-card-skeleton :is(.xiaochenshu-skeleton-cover,span) { display:block; background:var(--forum-skeleton-fill); }
+.xiaochenshu-skeleton-cover { aspect-ratio:1; }
+[data-skeleton-shape='1'] .xiaochenshu-skeleton-cover { aspect-ratio:3 / 4; }
+[data-skeleton-shape='2'] .xiaochenshu-skeleton-cover { aspect-ratio:4 / 3; }
+.xiaochenshu-skeleton-body { display:grid; gap:6px; padding:8px 9px; }
+.xiaochenshu-skeleton-body span { height:8px; border-radius:5px; }
+.xiaochenshu-skeleton-title { width:87%; }
+.xiaochenshu-skeleton-title.is-short { width:60%; }
+.xiaochenshu-skeleton-meta { display:flex; align-items:center; gap:5px; min-height:20px; }
+.xiaochenshu-skeleton-meta .xiaochenshu-skeleton-avatar { width:19px; height:19px; border-radius:50%; }
+.xiaochenshu-skeleton-author { width:34%; }
+.xiaochenshu-skeleton-like { width:16%; margin-inline-start:auto; }
+@media (prefers-reduced-motion:reduce) {
+  .forum-discovery-loading-more .xiaochenshu-feed-spinner, .xiaochenshu-pull-overlay[data-refreshing='true'] .xiaochenshu-feed-spinner { animation:none; }
+}
+
+[data-forum-presentation='xiaochenshu'] .forum-discovery-topics { min-height:28px; }
+[data-forum-presentation='xiaochenshu'] .xiaochenshu-topic-strip { overflow:hidden; gap:7px; }
+[data-forum-presentation='xiaochenshu'] .xiaochenshu-topic-strip a {
+  min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis;
+}
