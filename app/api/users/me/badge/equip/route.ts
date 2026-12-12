@@ -34,7 +34,8 @@ export async function POST(request: Request) {
   }, '勋章佩戴操作过于频繁，请稍后再试')
   if (limited) return limited
 
-  const body = await request.json().catch(() => null) as { badgeId?: unknown } | null
+  const body = await request.json().catch(() => null) as { badgeId?: unknown; expectedUid?: unknown } | null
+  if (body?.expectedUid !== undefined && body.expectedUid !== guard.user.uid) return NextResponse.json({ message: '账号状态已变化，请刷新' }, { status: 409 })
   const badgeId = typeof body?.badgeId === 'string' ? body.badgeId.trim() : ''
   if (!badgeId || badgeId.length > 191) return NextResponse.json({ message: '请选择有效勋章' }, { status: 400 })
 
@@ -61,7 +62,8 @@ export async function DELETE(request: Request) {
   if (limited) return limited
 
   try {
-    const body = await request.json().catch(() => null) as { badgeId?: unknown } | null
+    const body = await request.json().catch(() => null) as { badgeId?: unknown; expectedUid?: unknown } | null
+    if (body?.expectedUid !== undefined && body.expectedUid !== guard.user.uid) return NextResponse.json({ message: '账号状态已变化，请刷新' }, { status: 409 })
     const badgeId = typeof body?.badgeId === 'string' ? body.badgeId.trim() : null
     if (badgeId !== null && (!badgeId || badgeId.length > 191)) return NextResponse.json({ message: '请选择有效勋章' }, { status: 400 })
     const result = await unequipBadge(guard.user.id, badgeId)

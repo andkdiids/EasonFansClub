@@ -102,3 +102,62 @@ test('profile recent acquisitions form two compact columns and display at most s
     } finally { await browser.close() }
   }
 })
+
+test('badge acquisition history appends a second page and permits only owner equipment', {
+  skip: process.env.BADGE_EQUIP_QA !== '1', timeout: 90_000,
+}, async () => {
+  const entry = [
+    "import React from 'react'",
+    "import { createRoot } from 'react-dom/client'",
+    "import { BadgeAcquisitionHistory } from './components/BadgeAcquisitionHistory'",
+    "createRoot(document.getElementById('root')).render(<BadgeAcquisitionHistory uid={1696} ownerId={location.search.includes('public') ? undefined : 'fixture-owner'} />)",
+  ].join('\n')
+  const bundle = await buildFixtureBundle(entry)
+  const css = await productionCss()
+  const rows = Array.from({ length: 28 }, (_, i) => ({ recordId: 'r' + i, status: i === 25 ? 'EXPIRED' : 'ACTIVE',
+    badge: { id: 'b' + i, name: 'History ' + i, status: 'OBTAINED', isWearable: i !== 25, isEnabled: true,
+      obtainedAt: '2026-12-01T00:00:00.000Z', visibility: 'PUBLIC', rarity: 'COMMON', effectType: 'NONE' } }))
+  for (const [engine, width] of [[chromium, 1280], [webkit, 320]] as const) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({ viewport: { width, height: 750 } })
+      await serveShell(context, css + bundle.css)
+      const calls: string[] = []
+      await context.route(/\/api\/users\/1696\/badges\?/, (route) => {
+        const query = new URL(route.request().url()).searchParams
+        const second = query.get('cursor') === 'page-2'
+        calls.push(query.get('scope') + (second ? '-2' : '-1'))
+        assert.equal(query.get('view'), 'history')
+        return route.fulfill({ json: { items: second ? rows.slice(24) : rows.slice(0, 24), nextCursor: second ? null : 'page-2' } })
+      })
+      await context.route('http://post-qa.test/api/users/me/badge/equip', (route) => {
+        assert.deepEqual(route.request().postDataJSON(), { badgeId: 'b26', expectedUid: 1696 })
+        calls.push('equip')
+        return route.fulfill({ json: { equippedBadges: [{ id: 'b26' }] } })
+      })
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.addScriptTag({ content: bundle.js })
+      const grid = page.locator('[data-badge-history-grid]')
+      await page.getByRole('button', { name: '加载更多' }).click()
+      await grid.getByRole('button', { name: /History 27/ }).waitFor()
+      assert.equal(await grid.getByRole('button').count(), 28)
+      const modal = page.getByRole('dialog')
+      await grid.getByRole('button', { name: /History 25/ }).click()
+      assert.equal(await modal.getByRole('button', { name: '佩戴', exact: true }).count(), 0)
+      await modal.getByRole('button', { name: /关闭/ }).click()
+      await grid.getByRole('button', { name: /History 26/ }).click()
+      const before = await page.evaluate(() => scrollY)
+      await modal.getByRole('button', { name: '佩戴', exact: true }).click()
+      await modal.getByRole('button', { name: '取消佩戴', exact: true }).waitFor()
+      await modal.getByRole('button', { name: /关闭/ }).click()
+      assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) <= 2)
+      await page.goto('http://post-qa.test/')
+      await page.evaluate(() => history.replaceState(null, '', '/?public=1'))
+      await page.addScriptTag({ content: bundle.js })
+      await grid.getByRole('button', { name: /History 0/ }).click()
+      assert.equal(await modal.getByRole('button', { name: '佩戴', exact: true }).count(), 0)
+      assert.deepEqual(calls, ['owner-1', 'owner-2', 'equip', 'public-1'])
+    } finally { await browser.close() }
+  }
+})

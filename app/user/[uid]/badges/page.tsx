@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation'
 import { BadgeCollectionPanel } from '@/components/BadgeCollectionPanel'
+import { BadgeAcquisitionHistory } from '@/components/BadgeAcquisitionHistory'
 import { BadgeExhibitionHall } from '@/components/BadgeExhibitionHall'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { getCurrentUser } from '@/lib/auth'
@@ -24,7 +25,13 @@ export default async function UserBadgesPage({ params, searchParams }: PageProps
   if (!target) notFound()
   const visibility = await getProfileVisibility(target.id, viewer?.id)
   if (!visibility.isSelf && !visibility.settings.showBadgeHistory) notFound()
-  const isExhibition = (await searchParams).view === 'exhibition'
+  const view = (await searchParams).view
+  if (view === 'history') return (
+    <main className="site-page-main flat-page mx-auto max-w-5xl px-4 py-5 sm:px-5 sm:py-7">
+      <BadgeAcquisitionHistory key={target.id + (visibility.isSelf ? ":self" : ":public")} uid={target.uid} ownerId={visibility.isSelf ? target.id : undefined} />
+    </main>
+  )
+  const isExhibition = view === 'exhibition'
   const exhibition = isExhibition ? await getBadgeCollection(target.id, viewer?.id) : null
   if (isExhibition && !exhibition) notFound()
   // Only the existing target-scoped, viewer-authorized projection reaches this view.
