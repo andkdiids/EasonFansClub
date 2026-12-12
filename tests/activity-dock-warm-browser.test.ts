@@ -44,6 +44,25 @@ async function checkHiddenRail(pane: Locator) {
   assert.ok(style.gap <= 1, JSON.stringify(style))
 }
 
+async function settleNativeScroll(pane: Locator) {
+  // Native wheel and touch momentum may continue after the first nonzero
+  // scrollTop. A new test position must not be captured during that motion.
+  await pane.evaluate(el => new Promise<void>((resolve, reject) => {
+    const started = performance.now()
+    let lastMotion = started
+    let previous = el.scrollTop
+    const frames = [(now: number) => {
+      const current = el.scrollTop
+      if (Math.abs(current - previous) > 0.1) lastMotion = now
+      previous = current
+      if (now - lastMotion >= 160) { resolve(); return }
+      if (now - started >= 2_500) { reject(new Error('Native scroll did not settle')); return }
+      requestAnimationFrame(frames[0])
+    }]
+    requestAnimationFrame(frames[0])
+  }))
+}
+
 async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
   await checkHiddenRail(pane)
   await pane.evaluate(el=>{el.scrollTop=0})
@@ -64,26 +83,82 @@ async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
     await viewport?.dispose()
   }
   assert.ok((await scrollValue(pane))>=10,'native keyboard scroll')
-  // Wait for PageDown's native smooth animation before independently testing pointer input.
-  await delay(300)
+  // PageDown must settle before independently testing pointer input.
+  await settleNativeScroll(pane)
   await pane.evaluate(el=>{el.scrollTop=0})
+  const mode = touch ? 'emulated touch scroll' : 'native wheel scroll'
   if(touch) {
+    // Real taps/scrolls are dispatched in viewport coordinates. An animating
+    // neighboring pane can have a nonempty box while a different surface is
+    // hit at that point. Require a stable, hittable path inside this scroller.
+    const path = await pane.evaluate(el => new Promise<{ x:number; start:number; end:number }>((resolve, reject) => {
+      const deadline = performance.now() + 2_500
+      let previous = ""
+      let stableFrames = 0
+      // Object methods remain self-contained when Playwright serializes the page function.
+      const gesture = {
+        ownsPoint(x: number, y: number) {
+          let target = document.elementFromPoint(x, y)
+          if (!target || !el.contains(target)) return false
+          for (; target && target !== el; target = target.parentElement) {
+            const css = getComputedStyle(target)
+            if (css.touchAction === "none" || (/(auto|scroll)/.test(css.overflowY) && target.scrollHeight > target.clientHeight)) return false
+          }
+          return target === el
+        },
+        findFrame() {
+          const rect = el.getBoundingClientRect()
+          const left = Math.max(0, rect.left)
+          const right = Math.min(window.innerWidth, rect.right)
+          const top = Math.max(0, rect.top)
+          const bottom = Math.min(window.innerHeight, rect.bottom)
+          let found: { x:number; start:number; end:number } | null = null
+          for (const vertical of [0.75, 0.65, 0.85]) {
+            const start = Math.floor(top + (bottom - top) * vertical)
+            const end = start - 120
+            if (end < top + 8 || start >= bottom - 8) continue
+            for (const horizontal of [0.55, 0.35, 0.75]) {
+              const x = Math.floor(left + (right - left) * horizontal)
+              if (gesture.ownsPoint(x, start) && gesture.ownsPoint(x, start - 60) && gesture.ownsPoint(x, end)) {
+                found = { x, start, end }; break
+              }
+            }
+            if (found) break
+          }
+          const signature = found ? JSON.stringify({ found, left, right, top, bottom }) : ""
+          stableFrames = signature && signature === previous ? stableFrames + 1 : 0
+          previous = signature
+          if (found && stableFrames >= 3) return resolve(found)
+          if (performance.now() >= deadline) return reject(new Error("No stable native touch path in " + el.className))
+          requestAnimationFrame(gesture.findFrame)
+        }
+      }
+      requestAnimationFrame(gesture.findFrame)
+    }))
     const cdp = await page.context().newCDPSession(page)
-    const box = await pane.boundingBox()
-    assert.ok(box)
-    const x = Math.round(box.x+box.width*0.55), y = Math.round(box.y+Math.min(box.height-12,220))
-    for(let i=0;i<9;i++) {
-      await cdp.send('Input.dispatchTouchEvent',{type:i===0?'touchStart':'touchMove',touchPoints:[{id:1,x,y:y-i*15}]})
-      await delay(15)
+    try {
+      for (let i = 0; i <= 8; i++) {
+        const y = Math.round(path.start + (path.end - path.start) * i / 8)
+        await cdp.send('Input.dispatchTouchEvent', { type:i===0?'touchStart':'touchMove', touchPoints:[{id:1,x:path.x,y}] })
+        await delay(20)
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] })
+    } finally {
+      await cdp.detach()
     }
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-    await cdp.detach()
   } else {
     await pane.hover()
     await page.mouse.wheel(0,210)
   }
-  for(let i=0;i<24&&(await scrollValue(pane))<10;i++) await delay(40)
-  assert.ok((await scrollValue(pane))>=10,touch?'emulated touch scroll':'native wheel scroll')
+  const scrollTarget = await pane.elementHandle()
+  try {
+    await page.waitForFunction(el => el instanceof HTMLElement && el.scrollTop >= 10, scrollTarget,
+      { polling:'raf', timeout:3_000 })
+  } finally {
+    await scrollTarget?.dispose()
+  }
+  assert.ok((await scrollValue(pane))>=10,mode)
+  await settleNativeScroll(pane)
 }
 
 test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mounted owners', {skip:process.env.ACTIVITY_DOCK_WARM_QA!=='1',timeout:150_000},async()=>{
@@ -155,7 +230,9 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       await today.waitFor()
       assert.equal(await tab('今天只做一件事').getAttribute('aria-selected'),'true')
       await checkNativeScrolling(page,today,touch)
-      const scrollGrowth=await today.evaluate((element)=>{element.scrollTop=220;return element.scrollTop})
+      await today.evaluate((element)=>{element.scrollTop=220})
+      await settleNativeScroll(today)
+      const scrollGrowth=await scrollValue(today)
       assert.ok(scrollGrowth>0)
       await tab('新生活').click()
       const life=page.locator('.growth-new-life-panel')
@@ -164,10 +241,14 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       assert.equal(counters.growth,1)
       await life.evaluate((element)=>{element.scrollTop=160})
       await tab('今天只做一件事').click()
+      await today.waitFor({state:'visible'})
+      await settleNativeScroll(today)
       assert.ok(Math.abs(await today.evaluate(el=>el.scrollTop)-scrollGrowth)<3)
       assert.equal(counters.refresh,0)
       assert.equal(counters.conversations,0)
-      assert.equal(counters.contacts,0)
+      // Current main prewarms the Contacts neighbor once after Today settles.
+      // The two phase timers can fire during real touch/scroll settling.
+      assert.ok(counters.contacts <= 1, 'only one idle Contacts prewarm is allowed')
       await tab('好友').click()
       const chats=page.locator('.friend-chat-list')
       await chats.getByText('私信摘要 user-a 13',{exact:true}).waitFor()
@@ -224,6 +305,7 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       await checkNativeScrolling(page,contacts,touch)
       assert.equal(await contacts.evaluate(el=>getComputedStyle(el).paddingRight),'32px','A-Z keeps its working inset')
       const contactsCold=counters.contacts
+      assert.equal(contactsCold,1,'explicit Contacts opening reuses idle prewarm or fetches once')
       const queriesBeforeShortInput=counters.searches
       await search.fill('测')
       await page.getByText('请输入至少 2 个字符',{exact:true}).waitFor()
