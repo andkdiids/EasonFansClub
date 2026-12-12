@@ -75,7 +75,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const presentationMode: ForumPresentationMode = isDesktop && presentationPreference === 'fish' ? 'fish' : 'xiaochenshu'
   const friendsActive = requestedSort === 'friends' && presentationMode !== 'fish'
   const [searchOpen, setSearchOpen] = useState(Boolean(searchParams.get('query')))
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const tabScroll = useRef(new Map<string, number>())
   const pendingTabScroll = useRef<{ url: string; y: number } | null>(null)
@@ -89,6 +88,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const [boards, setBoards] = useState<ForumDiscoveryResponse['boards']>([])
   const [trendingTopics, setTrendingTopics] = useState<ForumDiscoveryResponse['trendingTopics']>([])
   const [permissions, setPermissions] = useState<ForumDiscoveryResponse['permissions']>({ canCreatePost: false, canCreateAnnouncement: false })
+  const categoryBarRef = useRef<HTMLElement>(null)
   const [draftCount, setDraftCount] = useState(0)
   const [savedDraftNotice, setSavedDraftNotice] = useState(false)
   const draftReturnScroll = useRef<number | null>(null)
@@ -290,7 +290,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   useEffect(() => setSearchValue(query), [query])
 
   useEffect(() => {
-    if (!permissions.canCreatePost) {
+    if (!isDesktop || !permissions.canCreatePost) {
       setDraftCount(0)
       return
     }
@@ -311,7 +311,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     return () => {
       cancelled = true
     }
-  }, [permissions.canCreatePost])
+  }, [isDesktop, permissions.canCreatePost])
 
   useEffect(() => {
     try {
@@ -655,7 +655,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       tabScroll.current.set(discoveryReturnTo, window.scrollY)
       const restore = tabScroll.current.get(url)
       pendingTabScroll.current = restore === undefined ? null : { url, y: restore }
-      setMobileFiltersOpen(false)
     }
     router.push(url, { scroll: pendingTabScroll.current == null })
   }
@@ -718,11 +717,22 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     { value: 'latest', label: '最新' },
   ] as const
   const tabItems = useMemo(() => buildForumDiscoveryTabs(boards), [boards])
-  const displayedTabs = presentationMode === 'fish' ? tabItems : tabItems.filter(tab => tab.value !== 'recommend' && tab.value !== 'latest')
+  const displayedTabs = useMemo(() => presentationMode === 'fish' ? tabItems : tabItems.filter(tab => tab.value !== 'recommend' && tab.value !== 'latest'), [presentationMode, tabItems])
 
   useEffect(() => {
     if (searchOpen && !isDesktop) searchInputRef.current?.focus()
   }, [searchOpen, isDesktop])
+
+  useEffect(() => {
+    if (presentationMode !== 'xiaochenshu') return
+    const bar = categoryBarRef.current
+    const active = bar?.querySelector<HTMLButtonElement>('button[aria-current="page"]')
+    if (!bar || !active) return
+    const bounds = bar.getBoundingClientRect()
+    const selected = active.getBoundingClientRect()
+    if (selected.left < bounds.left) bar.scrollLeft += selected.left - bounds.left
+    else if (selected.right > bounds.right) bar.scrollLeft += selected.right - bounds.right
+  }, [activeTab, presentationMode, displayedTabs])
 
   function onFeedTouchStart(event: React.TouchEvent<HTMLElement>) {
     const hit = event.target
@@ -752,6 +762,10 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   }
   const fishPreviewPost = fishPreviewPostId ? posts.find((post) => post.id === fishPreviewPostId) || null : null
   const fishPreviewIndex = fishPreviewPost ? posts.findIndex((post) => post.id === fishPreviewPost.id) : -1
+
+  const trendingTopicLinks = trendingTopics.map(topic => (
+    <Link key={topic.id} href={'/topics/' + encodeURIComponent(topic.id)} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>
+  ))
 
   return (
     <section ref={pullSurfaceRef} className="forum-discovery-page" data-forum-discovery data-forum-presentation={presentationMode} data-forum-minimal={minimalMode ? 'true' : 'false'} onTouchStart={onFeedTouchStart} onTouchEnd={onFeedTouchEnd} onTouchCancel={() => { touchStart.current = null }}>
@@ -812,9 +826,11 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
             />
             <button type="submit" aria-label="执行搜索">⌕</button>
           </form>
-          {trendingTopics.length ? <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-black text-slate-500" aria-label="大家正在聊"><span className="text-brand-900">大家正在聊</span>{trendingTopics.map((topic) => <Link key={topic.id} href={`/topics/${encodeURIComponent(topic.id)}`} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>)}</div> : null}
-          {presentationMode === 'xiaochenshu' ? <button type="button" className="xiaochenshu-filters-toggle" aria-expanded={mobileFiltersOpen} aria-controls="forum-discovery-extra-tabs" onClick={() => setMobileFiltersOpen(value => !value)}>更多分类</button> : null}
-          <nav className="forum-discovery-tabs" id="forum-discovery-extra-tabs" data-mobile-open={mobileFiltersOpen} aria-label="广场分区">
+          {trendingTopics.length ? <div className="forum-discovery-topics mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-black text-slate-500" aria-label="大家正在聊">
+            <span className="text-brand-900">大家正在聊</span>
+            {presentationMode === 'xiaochenshu' ? <div className="xiaochenshu-topic-strip">{trendingTopicLinks}</div> : trendingTopicLinks}
+          </div> : null}
+          <nav className="forum-discovery-tabs" id="forum-discovery-extra-tabs" ref={categoryBarRef} aria-label="广场分区">
             {displayedTabs.map((tab) => (
               <button key={tab.value} type="button" onClick={() => updateTab(tab.value)} aria-current={activeTab === tab.value ? 'page' : undefined}>
                 {tab.label}
