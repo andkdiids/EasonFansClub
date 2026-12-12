@@ -386,6 +386,8 @@ jobs:
           const file = path.join(process.env.RUNNER_TEMP, 'door-qa-config.json')
           fs.writeFileSync(file, JSON.stringify({databaseUrl:process.env.DATABASE_URL,baseUrl:'http://127.0.0.1:32189',jwtSecret:crypto.randomBytes(32).toString('hex'),mobileSecret:crypto.randomBytes(32).toString('hex')}), {mode:0o600})
           NODE
+      - name: Test annual memoir activity-scoped snapshot migration on the disposable DB
+        run: pnpm exec tsx tests/annual-memoir-snapshot.mysql.integration.ts
       - name: Start isolated HTTP API and execute real database checks
         shell: bash
         run: |
