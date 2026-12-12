@@ -100,12 +100,15 @@ test('guarded delivery refuses with a non-cacheable response', async () => {
   assert.doesNotMatch(delivery, /NextResponse\.json\(\{ code: '[A-Z_]+', message: '[^']*' \}, \{ status: \d+ \}\)/, 'no refusal may bypass the wrapper')
 })
 
-test('the shared image picker detects native live photos instead of a manual entry', () => {
+test('the shared picker detects native motion first and ordinary picks need no manual step', () => {
   const uploader = read('components/ContentImageUploader.tsx')
-  // The product decision changed: users pick a photo once, never a cover + clip.
-  assert.doesNotMatch(uploader, /添加实况照片/, 'the separate live photo entry must be gone')
-  assert.doesNotMatch(uploader, /配对动态视频/, 'no manual pairing field may remain')
-  assert.doesNotMatch(uploader, /layer-modal/, 'the misplaced dialog must not come back')
+  assert.match(uploader, /onChange=\{selectFiles\}/, 'the ordinary image picker keeps its default intent')
+  assert.match(uploader, /expectLive=false/, 'metadata-free images stay ordinary unless intentionally selected as Live')
+  assert.match(uploader, /composerGallery\?<label[^>]*>添加实况照片<input[^>]*onChange=\{event=>selectFiles\(event,true\)\}/, 'the composer offers an explicit Live entry when the browser strips identifying metadata')
+  assert.doesNotMatch(uploader, /layer-modal/, 'the old detached pairing dialog must not come back')
+  assert.match(uploader, /const needsSource=item\.notifyMissingVideo===true\|\|\(expectLive&&item\.kind==='image'\)/)
+  assert.match(uploader, /phase: needsSource \? 'source-choice' : 'queued'/)
+  assert.match(uploader, /if\(item\.phase==='queued'\) await uploadItem\(item\)/, 'incomplete Live media is not uploaded as a regular photo')
 
   const addFiles = uploader.slice(uploader.indexOf('async function addFiles'))
   const detectAt = addFiles.indexOf('await detectSelectedMedia(')
@@ -177,11 +180,14 @@ test('upload diagnostics are admin-gated and never carry media', () => {
   assert.doesNotMatch(uploader, /sourceCoverKey|sourceVideoKey/, 'no internal storage keys in diagnostics')
 })
 
-test('the composer no longer explains the internals', () => {
+test('the composer explains missing motion only at the affected media card', () => {
   const uploader = read('components/ContentImageUploader.tsx')
   assert.doesNotMatch(uploader, /相册中的实况照片会被自动识别/)
-  // The one hint that stays is shown only when a clip was objectively missing.
-  assert.match(uploader, /missingVideoNotice/)
+  assert.match(uploader, /item\.phase === 'source-choice' \? <p>\{LIVE_PHOTO_MISSING_VIDEO_NOTICE\}<\/p> : null/, 'no generic notice for ordinary or successfully paired media')
+  assert.match(uploader, /补选动态视频/)
+  assert.match(uploader, /使用这段视频作为替代/)
+  assert.match(uploader, /onClick=\{\(\) => uploadAsImage\(item\)\}/)
+  assert.match(uploader, /item\.phase==='source-choice'\?'取消':'删除'/)
 })
 
 test('the post detail page reads the same media set as the feed', () => {

@@ -612,8 +612,9 @@ export function PostCreateForm({
           await new Promise<void>(resolve => window.setTimeout(resolve, 160))
         }
         if (!mountedRef.current) return
-        if (imagesUploaderRef.current?.getUploadState().blocked || editorMediaBusyRef.current) {
-          setDraftStatus('图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
+        const uploadState=imagesUploaderRef.current?.getUploadState()
+        if (uploadState?.blocked || editorMediaBusyRef.current) {
+          setDraftStatus(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存草稿。':'图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
           return
         }
       }
@@ -765,8 +766,9 @@ export function PostCreateForm({
   async function submitPost() {
     setShowPublishConfirm(false)
     if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || !draftReady || draftPublishedRef.current) return
-    if (imagesUploading || editorMediaBusy || imagesUploaderRef.current?.getUploadState().blocked) {
-      setErrors({ form: '图片仍在处理中，请等待上传完成后再发布。' })
+    const uploadState=imagesUploaderRef.current?.getUploadState()
+    if (imagesUploading || editorMediaBusy || uploadState?.blocked) {
+      setErrors({ form: uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再发布。': '图片仍在处理中，请等待上传完成后再发布。' })
       return
     }
     setErrors({})
