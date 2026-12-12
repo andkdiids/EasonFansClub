@@ -10780,6 +10780,23 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 /* Owner controls are outside the post link; selecting a card never navigates. */
 .profile-v2-cell-wrap > label.profile-v2-cell { cursor:pointer; }
 .profile-v2-cell-select { pointer-events:auto; }
+.profile-v2-panel:has([data-profile-batch-active]) { --profile-batch-subtabs-h:54px; }
+.profile-v2-panel:has([data-profile-batch-active]) > .profile-v2-works-header {
+  position:sticky; z-index:53;
+  top:calc(var(--profile-topbar-h) + var(--profile-tabs-h) + env(safe-area-inset-top,0px) + 1px);
+  min-height:var(--profile-batch-subtabs-h); background:var(--background);
+}
+[data-profile-batch-active] .profile-v2-cell-select { top:7px; left:7px; right:auto; width:24px; height:24px; background:none; }
+[data-profile-batch-active] .profile-v2-cell-select input {
+  appearance:none; border-radius:50%; width:21px; height:21px; margin:0;
+  border:2px solid #fff; background:transparent; display:grid; place-items:center; box-shadow:0 1px 4px #0005;
+}
+[data-profile-batch-active] .profile-v2-cell-select input:checked { background:var(--primary); }
+[data-profile-batch-active] .profile-v2-cell-select input:checked::before {
+  content:''; width:5px; height:9px; transform:rotate(45deg) translate(-1px,-1px);
+  border:solid white; border-width:0 2px 2px 0;
+}
+[data-profile-batch-active] .profile-v2-cell-select input:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 
 /* Shared modal scroll policy: preserve the live document position and support independent app scrollers. */
 :root[data-app-scroll-lock] { overflow:hidden; overscroll-behavior:none; }

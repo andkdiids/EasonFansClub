@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
 import { ProfilePostVisibilityControl } from '@/components/profile/ProfilePostVisibilityControl'
 import { notifyForumDiscoveryFeedChanged, notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
@@ -865,6 +865,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
 
   const groups = useMemo(() => state.groups || [], [state.groups])
   const [batchMode, setBatchMode] = useState(false)
+  const batchExitAnchor = useRef<{ grid: HTMLElement; top: number } | null>(null)
   const [collectionCreateOpen, setCollectionCreateOpen] = useState(false)
   const collectionMetadataEpoch = useRef(0)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -966,6 +967,27 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
     }
   }
 
+  function finishBatch() {
+    const root = visitorWorkContainer.current
+    const grid = root?.querySelector<HTMLElement>('.profile-v2-grid')
+    const toolbar = root?.querySelector<HTMLElement>('[data-profile-batch-toolbar]')
+    if (grid && toolbar) {
+      const top = grid.getBoundingClientRect().top
+      if (top < toolbar.getBoundingClientRect().bottom) batchExitAnchor.current = { grid, top }
+    }
+    setBatchMode(false)
+    setSelectedIds([])
+  }
+
+  useLayoutEffect(() => {
+    if (batchMode) return
+    const anchor = batchExitAnchor.current
+    batchExitAnchor.current = null
+    if (!anchor?.grid.isConnected) return
+    const delta = anchor.grid.getBoundingClientRect().top - anchor.top
+    if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' })
+  }, [batchMode])
+
   function profilePostReturnTo() {
     const path = typeof window !== 'undefined' && window.location.pathname === '/profile' ? '/profile' : `/user/${uid}`
     const query = new URLSearchParams()
@@ -985,21 +1007,41 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
   }, [])
 
   return (
-    <div ref={visitorWorkContainer} className={`profile-v2-works ${batchMode && isSelf ? collectionStyles.batchActive : ''}`}>
+    <div ref={visitorWorkContainer} className="profile-v2-works" data-profile-batch-active={batchMode && isSelf ? true : undefined}>
       {isSelf && toolbar ? createPortal(<>
         <button type="button" aria-label="新建合集" aria-haspopup="dialog"
           title="新建合集" aria-expanded={collectionCreateOpen} disabled={deleting}
           onClick={() => setCollectionCreateOpen(true)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6m-3-3h6" /></svg>
         </button>
-        <button type="button" aria-label={batchMode ? '完成管理' : '管理帖子'}
-          title="管理帖子" aria-pressed={batchMode} disabled={deleting}
-          onClick={() => { setBatchMode((value) => !value); setSelectedIds([]) }}>
+        <button type="button" aria-label="管理帖子"
+          title="管理帖子" aria-pressed={batchMode} disabled={deleting || batchMode}
+          onClick={() => { setBatchMode(true); setSelectedIds([]) }}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 6 2 2 3-4m3 3h10M3 13h4m4 0h10M3 19h4m4 0h10" /></svg>
         </button>
       </>, toolbar) : null}
       {isSelf ? <ProfileCollectionCreateDialog open={collectionCreateOpen} onClose={() => setCollectionCreateOpen(false)}
         onCreated={rememberNewGroup} /> : null}
+      {isSelf && batchMode ? (
+        <ProfilePostBatchBar
+          groupId={groupId === UNGROUPED ? '' : groupId}
+          selectedIds={selectedIds}
+          groups={groups}
+          deleting={deleting}
+          selectionControls={<div className={collectionStyles.batchSelectionControls}>
+            <label>
+              <input type="checkbox" checked={allVisibleSelected} disabled={deleting || !visibleIds.length}
+                onChange={() => setSelectedIds(allVisibleSelected ? [] : visibleIds)} /> {state.items.length > 100 ? '选择前 100 篇' : '全选已载入'}
+            </label>
+            {selectedPost && !deleting ? <Link href={postEditHref(selectedPost.id, profilePostReturnTo())} onClick={rememberPosition}>编辑帖子</Link> : null}
+          </div>}
+          onClear={() => setSelectedIds([])}
+          onDone={applyGroupChange}
+          onCreated={rememberNewGroup}
+          onDelete={() => openDelete(selectedIds)}
+          onExit={finishBatch}
+        />
+      ) : null}
       <ProfilePostCollectionCards
         groups={groups}
         activeGroupId={groupId}
@@ -1017,30 +1059,6 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
           ))}
         </div>
       ) : null}
-      {isSelf && batchMode ? (
-        <div className={collectionStyles.batchTop} data-no-swipe>
-          <label>
-            <input type="checkbox" checked={allVisibleSelected} disabled={deleting || !visibleIds.length}
-              onChange={() => setSelectedIds(allVisibleSelected ? [] : visibleIds)} /> {state.items.length > 100 ? '选择前 100 篇' : '全选已载入'}
-          </label>
-          <span aria-live="polite">已选 {selectedIds.length} 篇</span>
-          {selectedPost && !deleting ? <Link href={postEditHref(selectedPost.id, profilePostReturnTo())} onClick={rememberPosition}>编辑帖子</Link> : null}
-          <button type="button" disabled={deleting} onClick={() => { setBatchMode(false); setSelectedIds([]) }}>退出管理</button>
-        </div>
-      ) : null}
-      {isSelf && batchMode ? (
-        <ProfilePostBatchBar
-          groupId={groupId === UNGROUPED ? '' : groupId}
-          selectedIds={selectedIds}
-          groups={groups}
-          onClear={() => setSelectedIds([])}
-          onDone={applyGroupChange}
-          onCreated={rememberNewGroup}
-          onDelete={() => openDelete(selectedIds)}
-          onExit={() => { setBatchMode(false); setSelectedIds([]) }}
-        />
-      ) : null}
-
       {state.loading && !state.items.length ? <p className="profile-v2-placeholder">正在加载作品…</p> : null}
       {state.failed && !state.items.length ? (
         <>
@@ -1052,10 +1070,10 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
 
       {deleteNotice ? <p role="status" className="profile-v2-hint">{deleteNotice}</p> : null}
       {deleteError && !deleteIds.length ? <p role="alert" className="profile-post-batch-error">{deleteError}</p> : null}
-      <ConfirmDialog open={deleteIds.length > 0} title="删除帖子"
+      {deleteIds.length > 0 ? createPortal(<ConfirmDialog open title="删除帖子"
         description={`确定删除这 ${deleteIds.length} 篇帖子？删除后无法恢复。`}
         confirmLabel="确认删除" loading={deleting} error={deleteError}
-        onConfirm={() => void confirmDelete()} onCancel={() => { if (!deletePending.current) { setDeleteIds([]); setDeleteError('') } }} />
+        onConfirm={() => void confirmDelete()} onCancel={() => { if (!deletePending.current) { setDeleteIds([]); setDeleteError('') } }} />, document.body) : null}
       {visibilityStatus && <p role="status" className="profile-v2-private-status">{visibilityStatus}</p>}
       <div className="profile-v2-grid">
         {state.items.map((post) => {
