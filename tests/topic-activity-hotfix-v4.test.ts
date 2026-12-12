@@ -252,6 +252,20 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.equal(decorationMigration, 'ALTER TABLE `UserDisplayPreference` ADD COLUMN `decoration` JSON NULL;')
   comparableBlocks.set('UserDisplayPreference', newDisplayPreferences.filter(field =>
     field !== entertainmentThemeField && field !== decorationThemeField))
+  // Explicit additive DM counters; historic messages continue to have a NULL sequence.
+  const directReadFields = new Map<string, string[]>([
+    ['Conversation', ['lastMessageSequence BigInt @default(0)']],
+    ['ConversationParticipant', ['lastReadSequence BigInt @default(0)', 'clearedSequence BigInt @default(0)']],
+    ['DirectMessage', ['sequence BigInt?', '@@unique([conversationId, sequence])']],
+  ])
+  for (const [model, fields] of directReadFields) {
+    const actual = comparableBlocks.get(model)!
+    for (const field of fields) assert.equal(actual.filter((value) => value === field).length, 1)
+    comparableBlocks.set(model, actual.filter((field) => !fields.includes(field)))
+  }
+  const directReadSql = read('prisma/migrations/20261209090000_add_direct_conversation_read_sequence/migration.sql')
+    .split(/\r?\n/).filter((line) => !line.startsWith('--')).join(' ').replace(/\s+/g, ' ').trim()
+  assert.equal(directReadSql, 'ALTER TABLE `Conversation` ADD COLUMN `lastMessageSequence` BIGINT NOT NULL DEFAULT 0; ALTER TABLE `ConversationParticipant` ADD COLUMN `lastReadSequence` BIGINT NOT NULL DEFAULT 0, ADD COLUMN `clearedSequence` BIGINT NOT NULL DEFAULT 0; ALTER TABLE `DirectMessage` ADD COLUMN `sequence` BIGINT NULL, ADD UNIQUE INDEX `DirectMessage_conversationId_sequence_key`(`conversationId`, `sequence`);')
   comparableBlocks.set('MusicPlayRecord', originalMusicFields)
   comparableBlocks.delete('MusicPlaySource')
   comparableBlocks.set('SocialSyncState', syncFields.filter((field) => field !== 'leaseGeneration BigInt @default(0)'))

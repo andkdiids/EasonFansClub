@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client'
+import { directClearBoundarySql } from '@/lib/direct-conversation-read'
 import { parseMaterialShareSnapshot } from '@/lib/material-share-types'
 import { parsePostShareSnapshot } from '@/lib/post-share-types'
 import { resolveMaterialShareViews } from '@/lib/material-share-service'
@@ -7,7 +8,7 @@ import { prisma } from '@/lib/prisma'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { directQuoteTarget, summarizeDirectQuote, unavailableDirectQuote, type DirectQuoteView } from '@/lib/direct-message-quote'
 
-type Target = { id: string; senderId: string; type: string; content: string; createdAt: Date; metadata: unknown; stickerId: string | null }
+type Target = { id: string; senderId: string; type: string; content: string; createdAt: Date; sequence: bigint | null; metadata: unknown; stickerId: string | null }
 type Reader = Pick<Prisma.TransactionClient, '$queryRaw'>
 
 export const DIRECT_QUOTE_CHECK_LIMIT = 100
@@ -22,13 +23,13 @@ export async function getVisibleQuotedTargets(
   const ids = [...new Set(targetIds)]
   if (!ids.length) return new Map<string, Target>()
   const rows = await db.$queryRaw<Target[]>(Prisma.sql`
-    SELECT dm.id, dm.senderId, dm.type, dm.content, dm.createdAt, dm.metadata, dm.stickerId
+    SELECT dm.id, dm.senderId, dm.type, dm.content, dm.createdAt, dm.sequence, dm.metadata, dm.stickerId
     FROM DirectMessage dm
     INNER JOIN ConversationParticipant cp ON cp.conversationId = dm.conversationId
       AND cp.userId = ${viewerId} AND cp.isDeleted = false
     WHERE dm.conversationId = ${conversationId} AND dm.id IN (${Prisma.join(ids)})
       AND dm.isDeleted = false AND dm.moderationStatus <> 'VIOLATION'
-      AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt)
+      AND ${directClearBoundarySql}
   `)
   return new Map(rows.map(row => {
     let metadata = row.metadata

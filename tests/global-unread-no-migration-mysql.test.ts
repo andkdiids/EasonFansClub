@@ -78,7 +78,13 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       select: { id: true, content: true, conversationId: true, senderId: true },
     })
     assert.equal(history.length, 100)
-    const chosen = history[0]
+    // The fixture system greeting also goes through sequence-aware system writes.
+    // Pick a genuinely visible thread instead of assuming an unsequenced row
+    // with a future fixture timestamp can override its latest committed greeting.
+    await login(viewer)
+    const visibleThread = (await rows())[0]?.id
+    const chosen = history.find(row => row.conversationId === visibleThread)
+    assert.ok(chosen, 'a seeded greeting belongs to the visible inbox page')
     const at = Date.now()
     const base = { conversationId: chosen.conversationId, senderId: chosen.senderId }
     await prisma.directMessage.create({ data: {
@@ -86,7 +92,6 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       clientMessageId: ['mutual-follow', chosen.senderId, viewer, suffix].join(':'),
       createdAt: new Date(at + 100),
     } })
-    await login(viewer)
     const initial = await rows()
     assert.equal(initial.length, 30, 'unchanged list presentation limit')
     assert.ok(initial.every(row => row.unreadCount === 0))
@@ -169,6 +174,10 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       },
     } as Pick<typeof prisma, '$queryRaw'>
     assert.equal((await actionableDirectMessagesByConversation(plannedDb, viewer)).size, 6)
+    const legacyUnreadSql = exactUnreadSql
+    assert.equal((await actionableDirectMessagesByConversation(plannedDb, viewer, undefined, true)).size, 6)
+    assert.notEqual(exactUnreadSql, legacyUnreadSql, "the live sequence query must be measured separately")
+    assert.match(exactUnreadSql, /dm\.sequence > cp\.lastReadSequence/)
     assert.ok(plan.trim(), 'isolated MySQL returned an empty EXPLAIN plan')
     const explainedPlan: unknown = JSON.parse(plan)
     assert.ok(explainedPlan && typeof explainedPlan === 'object' && 'query_block' in explainedPlan)
@@ -222,7 +231,7 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     }).trim()
     const candidate = exactUnreadSql.replace(/^SELECT\s+/i, 'SELECT STRAIGHT_JOIN ')
     assert.notEqual(candidate, exactUnreadSql, 'comparison variant must force viewer-first join')
-    for (const [name, sql] of [['baseline', exactUnreadSql], ['viewer-first', candidate]] as const) {
+    for (const [name, sql] of [['legacy', legacyUnreadSql], ['baseline', exactUnreadSql], ['viewer-first', candidate]] as const) {
       const tree = benchCli('EXPLAIN ANALYZE ' + sql)
       // Match the DirectMessage iterator, not the filter above it. Indexed
       // probe work is average rows per loop × actual loops.
@@ -236,7 +245,9 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
       // unrelated rows. Assert operations, not noisy CI wall-clock.
       assert.ok(visited < unrelatedThreads * messagesPerUnrelatedThread * 0.05,
         name + ' visited too many unrelated rows: ' + visited + '\n' + tree)
-      assert.match(trace, /index (?:lookup|range scan|skip scan).*\bdm\b.*conversationId_createdAt|(?:covering )?index.*\bdm\b.*conversationId_createdAt/i)
+      // Either index can probe the same conversationId prefix. Adding the
+      // sequence key must not make a full table or cross-thread scan pass.
+      assert.match(trace, /index (?:lookup|range scan|skip scan) on dm using DirectMessage_conversationId_(?:createdAt_idx|sequence_key)\b[^\n]*\(conversationId=cp\.conversationId\)/i)
     }
     const loadedSamples: number[] = []
     for (let sample = 0; sample < 5; sample++) {
@@ -356,13 +367,36 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
     assert.equal((await getUnreadSummary(viewer)).directMessages, 1)
     assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: review } })).readAt, null)
-    const reviewer = peers.at(-1)!
+    // Make the actor privileged from creation. Direct role mutation on a
+    // previously used peer can leave the current-user auth cache stale.
+    const reviewer = 'synthetic-reviewer-' + suffix
     const reviewerNotice = 'authorized-review-' + suffix
-    await prisma.user.update({ where: { id: reviewer }, data: { role: 'SUPER_ADMIN' } })
-    await prisma.notification.create({ data: { id: reviewerNotice, recipientId: reviewer, type: 'REVIEW', title: 'Authorized review', createdAt: new Date(Date.now() - 1_000), updatedAt: new Date(Date.now() - 1_000) } })
+    const reviewerBulkNotice = 'authorized-review-bulk-' + suffix
+    await prisma.user.create({ data: {
+      id: reviewer, username: reviewer, usernameNormalized: reviewer, nickname: reviewer,
+      passwordHash: 'isolated-test-only', role: 'SUPER_ADMIN',
+    } })
+    await prisma.profile.create({ data: { userId: reviewer, displayName: 'Synthetic reviewer' } })
+    const beforeReviewClick = new Date(Date.now() - 1_000)
+    await prisma.notification.createMany({ data: [reviewerNotice, reviewerBulkNotice].map(id => ({
+      id, recipientId: reviewer, type: 'REVIEW', title: 'Authorized review',
+      createdAt: beforeReviewClick, updatedAt: beforeReviewClick,
+    })) })
+    assert.equal((await auth.getCurrentUserById(reviewer))?.role, 'SUPER_ADMIN')
     await login(reviewer)
-    assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
+    const reviewPage = await notificationList(request('/api/notifications?page=1&pageSize=10&category=review'))
+    assert.equal(reviewPage.status, 200)
+    const reviewBody = await reviewPage.json()
+    assert.ok(reviewBody.items.some((item: { id: string }) => item.id === reviewerNotice))
+    assert.deepEqual((await (await notice(reviewer, [{ id: reviewerNotice, source: 'personal' }])).json()).receipts, [])
+    for (const id of [reviewerNotice, reviewerBulkNotice]) {
+      assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt, null)
+    }
+    assert.equal((await one(reviewerNotice, beforeReviewClick)).status, 200)
     assert.ok((await prisma.notification.findUniqueOrThrow({ where: { id: reviewerNotice } })).readAt)
+    assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: reviewerBulkNotice } })).readAt, null)
+    assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
+    assert.ok((await prisma.notification.findUniqueOrThrow({ where: { id: reviewerBulkNotice } })).readAt)
     assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: newNotice } })).readAt, null)
   } finally {
     await prisma.$disconnect()

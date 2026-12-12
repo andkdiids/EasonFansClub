@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { lockRelationPair, withRelationRetry } from '@/lib/relation-lock'
 import { prisma } from '@/lib/prisma'
 import { RELATIONSHIP_DM_SOURCE_PREFIX } from '@/lib/direct-message-unread-policy'
+import { allocateDirectMessageSequence } from '@/lib/direct-conversation-read'
 // Imported from the browser-safe key module, not from '@/lib/notifications':
 // that module owns Prisma queries and badge lookups, and pulling it in would
 // carry `node:crypto` (via badge-service) into any bundle that reaches friends.
@@ -153,17 +154,21 @@ async function writeMutualFollowSystemMessage(
 ) {
   // 幂等键只由用户对决定：同一组用户重复回关/重新关注不会重复发系统消息。
   const clientMessageId = mutualFollowMessageClientMessageId(userAId, userBId)
-  const message = await tx.directMessage.upsert({
-    where: { senderId_clientMessageId: { senderId: userAId, clientMessageId } },
+  const key = { senderId_clientMessageId: { senderId: userAId, clientMessageId } }
+  const select = { id: true, createdAt: true } as const
+  const existing = await tx.directMessage.findUnique({ where: key, select })
+  const message = existing ?? await tx.directMessage.upsert({
+    where: key,
     update: {},
     create: {
       conversationId,
       senderId: userAId,
       type: 'SYSTEM',
+      sequence: await allocateDirectMessageSequence(tx, conversationId),
       content: MUTUAL_FOLLOW_MESSAGE,
       clientMessageId,
     },
-    select: { id: true, createdAt: true },
+    select,
   })
   await tx.conversation.updateMany({
     where: {
