@@ -120,13 +120,16 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
         const [friend, recommend, latest, search] = [...primary.querySelectorAll('button')].map(element => element.getBoundingClientRect())
         const centerOfRecommend = recommend.x + recommend.width / 2
         const feed = document.querySelector('.forum-discovery-masonry')!.getBoundingClientRect()
+        const cards = [...document.querySelectorAll('.forum-discovery-masonry > .forum-discovery-card')].map(card => card.getBoundingClientRect())
+        const cardEdgeLeft = Math.min(...cards.map(card => card.left))
+        const cardEdgeRight = Math.max(...cards.map(card => card.right))
         const category = document.querySelector('.forum-discovery-tabs')!.getBoundingClientRect()
         const topic = document.querySelector('.forum-discovery-topics')!.getBoundingClientRect()
         return {
           centered: Math.abs(centerOfRecommend - innerWidth / 2) < 1,
           symmetric: Math.abs((centerOfRecommend - (friend.x + friend.width / 2)) - ((latest.x + latest.width / 2) - centerOfRecommend)) < 1,
           searchAtEnd: Math.abs(search.right - feed.right) < 1,
-          sameEdges: [category, topic, primary.getBoundingClientRect()].every(rect => Math.abs(rect.left - feed.left) < 1 && Math.abs(rect.right - feed.right) < 1),
+          sameEdges: [category, topic, primary.getBoundingClientRect()].every(rect => Math.abs(rect.left - cardEdgeLeft) < 1 && Math.abs(rect.right - cardEdgeRight) < 1),
           topicsInside: [...document.querySelectorAll('.xiaochenshu-topic-strip a')].every(link => link.getBoundingClientRect().right <= feed.right + 1),
         }
       })

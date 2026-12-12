@@ -10923,6 +10923,16 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 .friend-profile-card-confirm,.friend-profile-card-footer .friend-profile-card-request-error{margin:0 0 8px;line-height:1.45;overflow-wrap:anywhere;font-size:12px}
 .badge-detail-backdrop[data-profile-preview-badge]{z-index:calc(var(--layer-friend-profile) + 2)}
 
+
+[data-forum-presentation='xiaochenshu'] .forum-discovery-header { border-bottom:0; }
+@media (max-width:767px) {
+  [data-forum-presentation='xiaochenshu'] { --xiaochenshu-side-inset:8px; }
+  [data-forum-presentation='xiaochenshu'] .forum-discovery-content {
+    width:calc(100% - 2 * var(--xiaochenshu-side-inset)); margin-inline:auto;
+  }
+  [data-forum-presentation='xiaochenshu'] .forum-discovery-grid { padding-inline:0; }
+}
+
 /* Compact, low-contrast standalone feed states. Fish Mode keeps its existing chrome. */
 [data-forum-presentation='xiaochenshu'] .forum-discovery-content { position:relative; }
 .xiaochenshu-pull-overlay {
