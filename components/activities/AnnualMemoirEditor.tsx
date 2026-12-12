@@ -15,7 +15,7 @@ type Props = { activity?: ActivityView; badges: { id: string; name: string }[]; 
 
 export function AnnualMemoirEditor({ activity, badges, onSaved }: Props) {
   const url = activity ? '/api/admin/activities/' + encodeURIComponent(activity.id) + '/annual-memoir' : '/api/admin/activities'
-  const [loaded, setLoaded] = useState<{ config: Config; platformPoints: number[]; outstanding: Outstanding[]; stats: Stats } | null>(null)
+  const [loaded, setLoaded] = useState<{ config: Config; platformPoints: number[]; outstanding: Outstanding[]; stats: Stats; shareRewardTiming?: { rewardGrantAt?: string | null } | null } | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
@@ -106,6 +106,7 @@ export function AnnualMemoirEditor({ activity, badges, onSaved }: Props) {
   return <section className="mt-5 space-y-4" aria-label="年度活动配置">
     <h3 className="text-xl font-bold">《葡萄成熟时》年度活动配置</h3>
     {activity ? <Link className="underline" href={'/admin/activities/' + encodeURIComponent(activity.id) + '/annual-memoir-preview'}>打开只读预览</Link> : <p>保存后为关闭、未公开的草稿。</p>}
+    {activity && loaded?.shareRewardTiming && <ShareRewardTiming activityId={activity.id} rewardAt={loaded.shareRewardTiming.rewardGrantAt || null} />}
     {message && <p tabIndex={-1} role={message === '年度活动已保存。' ? 'status' : 'alert'}>{message}</p>}
     {(!activity || config) && <fieldset disabled={busy} className="space-y-5" onKeyDown={(event) => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault() }}>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -163,5 +164,35 @@ export function AnnualMemoirEditor({ activity, badges, onSaved }: Props) {
     </fieldset>}
     {loaded && <p>预约 {loaded.stats.reservations} 人 · 已发挂号费 {loaded.stats.points} · 预约勋章 {loaded.stats.medals} 人 · 通知 {loaded.stats.notified} 人 · 已生成报告 {loaded.stats.reports} 份 · 年度勋章 {loaded.stats.settled} 人</p>}
     {loaded?.outstanding.map((row) => <p key={row.id}>UID {row.user.uid} 有预约奖励待发 <button type="button" disabled={busy} onClick={() => void retryReward(row.id)}>补发未到账奖励</button></p>)}
+  </section>
+}
+
+function ShareRewardTiming({ activityId, rewardAt }: { activityId: string; rewardAt: string | null }) {
+  const time = rewardAt ? Date.parse(rewardAt) : Number.NaN
+  const local = Number.isFinite(time) ? new Date(time + 8 * 60 * 60 * 1000).toISOString().slice(0, 16) : ''
+  const [minute, setMinute] = useState(local)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+  async function save() {
+    if (saving || !minute) return
+    setSaving(true); setMessage('')
+    try {
+      const response = await fetch('/api/admin/activities/' + encodeURIComponent(activityId) + '/annual-memoir', {
+        method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shareRewardAt: minute }),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !body?.shareRewardAt) throw new Error(body?.message || '保存失败，请重试。')
+      setMessage('分享奖励发放时间已保存。')
+    } catch (error) { setMessage(error instanceof Error ? error.message : '保存失败，请重试。') }
+    finally { setSaving(false) }
+  }
+  return <section aria-label="分享奖励定时发放" className="space-y-2 rounded border border-[var(--border)] p-3">
+    <h2 className="font-bold">分享奖励定时发放</h2>
+    <p className="text-sm">北京时间 12 月 22 日统一发放。已到账的奖励和预约奖励不受影响。</p>
+    <label className="block text-sm">发放时间（北京时间）<input type="datetime-local" min="2026-12-22T00:00" max="2026-12-22T23:59" step={60}
+      className={fieldClass} value={minute} onChange={event => setMinute(event.target.value)} /></label>
+    <button type="button" onClick={() => void save()} disabled={saving || !minute} className="rounded border border-[var(--border)] px-3 py-1.5 text-sm">
+      {saving ? '保存中…' : '保存发放时间'}</button>
+    {message && <p role="status" className="text-sm">{message}</p>}
   </section>
 }
