@@ -361,13 +361,36 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
     assert.equal((await getUnreadSummary(viewer)).directMessages, 1)
     assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: review } })).readAt, null)
-    const reviewer = peers.at(-1)!
+    // Make the actor privileged from creation. Direct role mutation on a
+    // previously used peer can leave the current-user auth cache stale.
+    const reviewer = 'synthetic-reviewer-' + suffix
     const reviewerNotice = 'authorized-review-' + suffix
-    await prisma.user.update({ where: { id: reviewer }, data: { role: 'SUPER_ADMIN' } })
-    await prisma.notification.create({ data: { id: reviewerNotice, recipientId: reviewer, type: 'REVIEW', title: 'Authorized review', createdAt: new Date(Date.now() - 1_000), updatedAt: new Date(Date.now() - 1_000) } })
+    const reviewerBulkNotice = 'authorized-review-bulk-' + suffix
+    await prisma.user.create({ data: {
+      id: reviewer, username: reviewer, usernameNormalized: reviewer, nickname: reviewer,
+      passwordHash: 'isolated-test-only', role: 'SUPER_ADMIN',
+    } })
+    await prisma.profile.create({ data: { userId: reviewer, displayName: 'Synthetic reviewer' } })
+    const beforeReviewClick = new Date(Date.now() - 1_000)
+    await prisma.notification.createMany({ data: [reviewerNotice, reviewerBulkNotice].map(id => ({
+      id, recipientId: reviewer, type: 'REVIEW', title: 'Authorized review',
+      createdAt: beforeReviewClick, updatedAt: beforeReviewClick,
+    })) })
+    assert.equal((await auth.getCurrentUserById(reviewer))?.role, 'SUPER_ADMIN')
     await login(reviewer)
-    assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
+    const reviewPage = await notificationList(request('/api/notifications?page=1&pageSize=10&category=review'))
+    assert.equal(reviewPage.status, 200)
+    const reviewBody = await reviewPage.json()
+    assert.ok(reviewBody.items.some((item: { id: string }) => item.id === reviewerNotice))
+    assert.deepEqual((await (await notice(reviewer, [{ id: reviewerNotice, source: 'personal' }])).json()).receipts, [])
+    for (const id of [reviewerNotice, reviewerBulkNotice]) {
+      assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt, null)
+    }
+    assert.equal((await one(reviewerNotice, beforeReviewClick)).status, 200)
     assert.ok((await prisma.notification.findUniqueOrThrow({ where: { id: reviewerNotice } })).readAt)
+    assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: reviewerBulkNotice } })).readAt, null)
+    assert.equal((await readAll(request('/api/notifications/read-all', 'POST'))).status, 200)
+    assert.ok((await prisma.notification.findUniqueOrThrow({ where: { id: reviewerBulkNotice } })).readAt)
     assert.equal((await prisma.notification.findUniqueOrThrow({ where: { id: newNotice } })).readAt, null)
   } finally {
     await prisma.$disconnect()

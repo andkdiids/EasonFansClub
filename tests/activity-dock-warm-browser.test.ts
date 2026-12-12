@@ -44,6 +44,25 @@ async function checkHiddenRail(pane: Locator) {
   assert.ok(style.gap <= 1, JSON.stringify(style))
 }
 
+async function settleNativeScroll(pane: Locator) {
+  // Native wheel and touch momentum may continue after the first nonzero
+  // scrollTop. A new test position must not be captured during that motion.
+  await pane.evaluate(el => new Promise<void>((resolve, reject) => {
+    const started = performance.now()
+    let lastMotion = started
+    let previous = el.scrollTop
+    const frames = [(now: number) => {
+      const current = el.scrollTop
+      if (Math.abs(current - previous) > 0.1) lastMotion = now
+      previous = current
+      if (now - lastMotion >= 160) { resolve(); return }
+      if (now - started >= 2_500) { reject(new Error('Native scroll did not settle')); return }
+      requestAnimationFrame(frames[0])
+    }]
+    requestAnimationFrame(frames[0])
+  }))
+}
+
 async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
   await checkHiddenRail(pane)
   await pane.evaluate(el=>{el.scrollTop=0})
@@ -64,8 +83,8 @@ async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
     await viewport?.dispose()
   }
   assert.ok((await scrollValue(pane))>=10,'native keyboard scroll')
-  // Wait for PageDown's native smooth animation before independently testing pointer input.
-  await delay(300)
+  // PageDown must settle before independently testing pointer input.
+  await settleNativeScroll(pane)
   await pane.evaluate(el=>{el.scrollTop=0})
   if(touch) {
     const cdp = await page.context().newCDPSession(page)
@@ -84,6 +103,7 @@ async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
   }
   for(let i=0;i<24&&(await scrollValue(pane))<10;i++) await delay(40)
   assert.ok((await scrollValue(pane))>=10,touch?'emulated touch scroll':'native wheel scroll')
+  await settleNativeScroll(pane)
 }
 
 test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mounted owners', {skip:process.env.ACTIVITY_DOCK_WARM_QA!=='1',timeout:150_000},async()=>{
@@ -155,7 +175,9 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       await today.waitFor()
       assert.equal(await tab('今天只做一件事').getAttribute('aria-selected'),'true')
       await checkNativeScrolling(page,today,touch)
-      const scrollGrowth=await today.evaluate((element)=>{element.scrollTop=220;return element.scrollTop})
+      await today.evaluate((element)=>{element.scrollTop=220})
+      await settleNativeScroll(today)
+      const scrollGrowth=await scrollValue(today)
       assert.ok(scrollGrowth>0)
       await tab('新生活').click()
       const life=page.locator('.growth-new-life-panel')
@@ -164,6 +186,8 @@ test('real dock: warm four surfaces, chat back, realtime/slow-error, separate mo
       assert.equal(counters.growth,1)
       await life.evaluate((element)=>{element.scrollTop=160})
       await tab('今天只做一件事').click()
+      await today.waitFor({state:'visible'})
+      await settleNativeScroll(today)
       assert.ok(Math.abs(await today.evaluate(el=>el.scrollTop)-scrollGrowth)<3)
       assert.equal(counters.refresh,0)
       assert.equal(counters.conversations,0)
