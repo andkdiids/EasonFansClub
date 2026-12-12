@@ -95,42 +95,45 @@ async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
       const deadline = performance.now() + 2_500
       let previous = ""
       let stableFrames = 0
-      const ownsPoint = (x: number, y: number) => {
-        let target = document.elementFromPoint(x, y)
-        if (!target || !el.contains(target)) return false
-        for (; target && target !== el; target = target.parentElement) {
-          const css = getComputedStyle(target)
-          if (css.touchAction === "none" || (/(auto|scroll)/.test(css.overflowY) && target.scrollHeight > target.clientHeight)) return false
-        }
-        return target === el
-      }
-      const findFrame = () => {
-        const rect = el.getBoundingClientRect()
-        const left = Math.max(0, rect.left)
-        const right = Math.min(window.innerWidth, rect.right)
-        const top = Math.max(0, rect.top)
-        const bottom = Math.min(window.innerHeight, rect.bottom)
-        let found: { x:number; start:number; end:number } | null = null
-        for (const vertical of [0.75, 0.65, 0.85]) {
-          const start = Math.floor(top + (bottom - top) * vertical)
-          const end = start - 120
-          if (end < top + 8 || start >= bottom - 8) continue
-          for (const horizontal of [0.55, 0.35, 0.75]) {
-            const x = Math.floor(left + (right - left) * horizontal)
-            if (ownsPoint(x, start) && ownsPoint(x, start - 60) && ownsPoint(x, end)) {
-              found = { x, start, end }; break
-            }
+      // Object methods remain self-contained when Playwright serializes the page function.
+      const gesture = {
+        ownsPoint(x: number, y: number) {
+          let target = document.elementFromPoint(x, y)
+          if (!target || !el.contains(target)) return false
+          for (; target && target !== el; target = target.parentElement) {
+            const css = getComputedStyle(target)
+            if (css.touchAction === "none" || (/(auto|scroll)/.test(css.overflowY) && target.scrollHeight > target.clientHeight)) return false
           }
-          if (found) break
+          return target === el
+        },
+        findFrame() {
+          const rect = el.getBoundingClientRect()
+          const left = Math.max(0, rect.left)
+          const right = Math.min(window.innerWidth, rect.right)
+          const top = Math.max(0, rect.top)
+          const bottom = Math.min(window.innerHeight, rect.bottom)
+          let found: { x:number; start:number; end:number } | null = null
+          for (const vertical of [0.75, 0.65, 0.85]) {
+            const start = Math.floor(top + (bottom - top) * vertical)
+            const end = start - 120
+            if (end < top + 8 || start >= bottom - 8) continue
+            for (const horizontal of [0.55, 0.35, 0.75]) {
+              const x = Math.floor(left + (right - left) * horizontal)
+              if (gesture.ownsPoint(x, start) && gesture.ownsPoint(x, start - 60) && gesture.ownsPoint(x, end)) {
+                found = { x, start, end }; break
+              }
+            }
+            if (found) break
+          }
+          const signature = found ? JSON.stringify({ found, left, right, top, bottom }) : ""
+          stableFrames = signature && signature === previous ? stableFrames + 1 : 0
+          previous = signature
+          if (found && stableFrames >= 3) return resolve(found)
+          if (performance.now() >= deadline) return reject(new Error("No stable native touch path in " + el.className))
+          requestAnimationFrame(gesture.findFrame)
         }
-        const signature = found ? JSON.stringify({ found, left, right, top, bottom }) : ""
-        stableFrames = signature && signature === previous ? stableFrames + 1 : 0
-        previous = signature
-        if (found && stableFrames >= 3) return resolve(found)
-        if (performance.now() >= deadline) return reject(new Error("No stable native touch path in " + el.className))
-        requestAnimationFrame(findFrame)
       }
-      requestAnimationFrame(findFrame)
+      requestAnimationFrame(gesture.findFrame)
     }))
     const cdp = await page.context().newCDPSession(page)
     try {

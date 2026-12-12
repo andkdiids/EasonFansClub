@@ -15,7 +15,7 @@ function load(p,require) {
  const f=path.join(base,p);
  const t=ts.transpileModule(fs.readFileSync(f,'utf8'),{reportDiagnostics:true,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
  a.deepEqual(t.diagnostics,[]);
- const e={};vm.runInNewContext(t.outputText,{exports:e,require,URL,Date,Request,Response,console,Error});return e;
+ const e={};vm.runInNewContext(t.outputText,{exports:e,require,URL,Date,Request,Response,console,Error,process:{env:{NODE_ENV:process.env.NODE_ENV,DIRECT_SEQUENCE_QA_ACTIVATED:process.env.DIRECT_SEQUENCE_QA_ACTIVATED}}});return e;
 }
 const policy=load('lib/direct-message-unread-policy.ts',()=>({Prisma}));
 const at=new Date('2026-12-11Z');
