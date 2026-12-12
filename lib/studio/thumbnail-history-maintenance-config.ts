@@ -1,6 +1,6 @@
 import { parseStudioThumbnailSampleDate } from './thumbnail-history-sample'
 
-export function readStudioAuditCommand(args: string[], env: NodeJS.ProcessEnv) {
+export function readStudioAuditCommand(args: string[], env: Readonly<Record<string, string | undefined>>) {
   if (args.length !== 3 || args[0] !== '--dry-run' || !['--coverless-only', '--include-legacy'].includes(args[1])) {
     throw new Error('Expected explicit Studio audit mode')
   }
@@ -21,7 +21,7 @@ export function readStudioAuditCommand(args: string[], env: NodeJS.ProcessEnv) {
   return { cutoff, connection: db.href, includeLegacy: args[1] === '--include-legacy' }
 }
 
-export function readStudioAuditCosCredentials(env: NodeJS.ProcessEnv) {
+export function readStudioAuditCosCredentials(env: Readonly<Record<string, string | undefined>>) {
   const secretId = env.STUDIO_AUDIT_COS_SECRET_ID?.trim()
   const secretKey = env.STUDIO_AUDIT_COS_SECRET_KEY?.trim()
   const token = env.STUDIO_AUDIT_COS_SESSION_TOKEN?.trim()
