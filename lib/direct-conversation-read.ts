@@ -17,11 +17,14 @@ type Position = { sequence: bigint | null; createdAt: Date }
 
 // Flip only after the compatible schema and runtime have shipped. A rollback
 // must keep assigning sequences to conversations that have already started.
-const START_DIRECT_MESSAGE_SEQUENCES = false
+const START_DIRECT_MESSAGE_SEQUENCES = true
 
 export function directConversationReadMenuEnabled() {
-  return START_DIRECT_MESSAGE_SEQUENCES ||
-    (process.env.NODE_ENV === 'test' && process.env.DIRECT_SEQUENCE_QA_ACTIVATED === '1')
+  if (process.env.NODE_ENV === 'test') {
+    const override = process.env.DIRECT_SEQUENCE_QA_ACTIVATED
+    if (override === '0' || override === '1') return override === '1'
+  }
+  return START_DIRECT_MESSAGE_SEQUENCES
 }
 
 export function directPositionReadAt(message: Position, reader: Pick<ReadMarker, 'lastReadAt' | 'lastReadSequence'> | undefined) {
