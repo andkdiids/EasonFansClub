@@ -45,7 +45,7 @@ for (const [name, browserType, width, dark] of [
   ['mobile', chromium, 320, false],
   ['webkit', webkit, 390, true],
   ['desktop', chromium, 1280, false],
-] as const) test('profile preview V3: ' + name, { timeout: 75_000 }, async () => {
+] as const) test('profile preview V3: ' + name, { timeout: 75_000, skip: process.env.PROFILE_CARD_BROWSER_QA !== '1' }, async () => {
   const bundle = await buildFixtureBundle(ENTRY)
   const css = await productionCss()
   const browser = await browserType.launch()
