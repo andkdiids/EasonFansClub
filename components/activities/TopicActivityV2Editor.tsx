@@ -1,5 +1,7 @@
 'use client'
 
+import { TopicActivityRewardOperations } from '@/components/activities/TopicActivityRewardOperations'
+
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createDefaultTopicActivityV2Program, readTopicActivityV2Program, type TopicActivityV2Program, type TopicRewardEntryConfig } from '@/lib/topic-activity-v2-config'
 import { TopicActivityV2FixedRewardReview } from '@/components/activities/TopicActivityV2FixedRewardReview'
@@ -159,7 +161,7 @@ export function TopicActivityV2Editor({ activityId, disabled = false, onSaved }:
       {postId ? <a href={'/posts/' + encodeURIComponent(postId) + '?topicStatus=PENDING'} className="inline-block text-sm underline">前往活动主帖评论旁审核任务</a> : <p className="text-sm">活动发布后将沿用现有流程创建关联主帖。</p>}
       <button type="button" className={buttonClass} onClick={() => void save()} disabled={saving || loading || posterUploading}>{posterUploading ? '图片上传中…' : saving ? '保存中…' : '保存活动模块配置'}</button>
     </fieldset><TopicActivityV2LotteryAdmin activityId={activityId} disabled={disabled || saving || loading} entries={program.entries.map((entry) => ({ id: entry.id, platformName: entry.platformName, title: entry.title, enabled: entry.enabled, maxImages: entry.maxImages }))} /></>}{error ? <p role="alert" className="text-sm text-red-600">{error}</p> : null}{message ? <p role="status" className="text-sm">{message}</p> : null}
-      {!loading ? <><TopicActivityV2FixedRewardReview activityId={activityId} disabled={disabled || saving} /><TopicActivityV2Statistics activityId={activityId} /></> : null}
+      {!loading ? <><TopicActivityV2FixedRewardReview activityId={activityId} disabled={disabled || saving} /><TopicActivityV2Statistics activityId={activityId} /><TopicActivityRewardOperations activityId={activityId} /></> : null}
     </div> : null}
   </section>
 }
