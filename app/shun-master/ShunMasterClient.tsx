@@ -1450,6 +1450,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             </div>
           </> : <>
             <strong className={styles.resultAmount} data-shun-doubled={result.usedItems?.some(item => item.code === 'DOUBLE_AMOUNT')}>+{result.amount} 挂号费</strong>
+            {!!result.cardSubsidy && <p className={styles.resultNext}>顺取收益 +{result.takenAmount} · 碌卡补贴 +{result.cardSubsidy}</p>}
             {typeof status?.remaining === 'number' && <p className={styles.resultNext}>今日还可顺 {status.remaining} 次</p>}
             {!!result.usedItems?.length && <div className={styles.usedItems} aria-label="已使用道具">
               <span>已使用道具</span>
