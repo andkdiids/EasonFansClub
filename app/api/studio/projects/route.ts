@@ -1,3 +1,5 @@
+import { persistPrivateProjectThumbnail } from '@/lib/studio/private-thumbnail-store'
+import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
@@ -90,7 +92,7 @@ function projectView(project: { id: string; toolSlug: string; title: string; des
     title: project.title,
     description: project.description,
     version: project.version,
-    thumbnailUrl: project.thumbnailUrl,
+    thumbnailUrl: studioThumbnailView(project.id, project.thumbnailUrl),
     physicalCoverImage: publicStudioPhysicalCover(project.physicalCoverImage),
     likeCount: project.likeCount,
     favoriteCount: project.favoriteCount,
@@ -177,7 +179,17 @@ export async function POST(request: Request) {
             await completeTask(tx, { userId: guard.user.id, taskCode: 'FIRST_BEAD_PROJECT', periodKey: 'ALL', sourceEventId: created.id })
             return created
           })
-    const uploadedThumbnail = await uploadStudioThumbnail(thumbnailUrl, guard.user.id, project.id, existing?.thumbnailUrl || null)
+    // Keep new private objects off until the deployment's unsigned COS/CDN denial canary passes.
+    if (toolSlug === 'beads' && process.env.STUDIO_PRIVATE_THUMBNAIL_WRITES === 'true') {
+      const result = await persistPrivateProjectThumbnail({ ...project, userActive: true })
+      const view = result.saved ? { ...project, thumbnailUrl: result.marker } : project
+      return NextResponse.json(
+        { ok: true, project: projectView(view, true), previewSaved: result.saved },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      )
+    }
+    // A rollout pause must not replace a guarded thumbnail with a legacy public object.
+    const uploadedThumbnail = project.thumbnailUrl?.startsWith('studio-thumb:') ? null : await uploadStudioThumbnail(thumbnailUrl, guard.user.id, project.id, existing?.thumbnailUrl || null)
     const persistedProject = uploadedThumbnail ? await prisma.studioProject.update({ where: { id: project.id }, data: { thumbnailUrl: uploadedThumbnail } }) : project
     return NextResponse.json(
       { ok: true, project: projectView(persistedProject, true), previewSaved: Boolean(uploadedThumbnail) },
