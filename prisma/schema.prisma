@@ -98,7 +98,7 @@ model AnnualMemoirSnapshot {
   settledAt DateTime?
   activity Activity @relation(fields: [activityId], references: [id], onDelete: Restrict)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  @@unique([userId, year])
+  @@unique([userId, year, activityId])
   @@index([activityId, settledAt, id])
 }
 

@@ -54,7 +54,8 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
   for (const [engine,width] of [[chromium,1440],[chromium,320],[chromium,360],[chromium,375],[chromium,390],[chromium,414],[chromium,430],[webkit,390]] as const) {
     const browser = await engine.launch()
     try {
-      const context = await browser.newContext({viewport:{width,height:810},hasTouch:width<768, isMobile:width<768})
+      const recordVideo = out && width === 390 && engine === chromium ? { dir: join(out, 'video'), size: { width, height: 810 } } : undefined
+      const context = await browser.newContext({viewport:{width,height:810},hasTouch:width<768, isMobile:width<768, recordVideo})
       await serveShell(context,css+'\n'+bundle.css)
       const page = await context.newPage()
       const modes: string[] = []
@@ -70,10 +71,17 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
         await route.fulfill({ json: { trendingTopics: fish ? topics.slice(0, 5) : topics.slice(0, 3) } })
       })
       await page.route('**/api/forum/discover',async route=>{
-        const mode: ForumDiscoveryMode = route.request().postDataJSON().mode
+        const body = route.request().postDataJSON()
+        const mode: ForumDiscoveryMode = body.mode
         modes.push(mode)
-        await route.fulfill({json:{posts:[fixturePost(mode),{...fixturePost(mode),id:"qa-tall-"+mode,title:"QA tall poster",isArtisticTextCover:false,cover:{url:"http://post-qa.test/qa-tall.svg",width:180,height:1200}}],boards: Array.from({length:12}, (_, i) => ({ slug:"qa-board-"+i, name:"分类测试"+i })),selectedBoard:null,hasMore:false,
-          nextCursor:null,feedSeed:mode==='recommend'?'xcs-tab-fixture':null,mode, permissions:{canCreatePost:false, canCreateAnnouncement:false}}})
+        const scrollFixture = width === 390 && engine === chromium
+        const here = fixturePost(mode)
+        const firstPage = [here,{...here,id:'qa-tall-'+mode,title:'QA tall poster',isArtisticTextCover:false,cover:{url:'http://post-qa.test/qa-tall.svg',width:180,height:1200}}]
+        if (scrollFixture) firstPage.push(...Array.from({length:20},(_, i) => ({...here, id:mode+'-scroll-'+i, title:mode+' scroll '+i})))
+        const more = scrollFixture && mode === 'latest' && !body.cursor
+        await route.fulfill({json:{posts:body.cursor ? [{...here,id:'latest-extra',title:'latest page two'}] : firstPage,
+          boards:Array.from({length:12}, (_, i) => ({ slug:'qa-board-'+i, name:'分类测试'+i })),selectedBoard:null,hasMore:more,
+          nextCursor:more ? 'latest-page-two' : null,feedSeed:mode==='recommend'?'xcs-tab-fixture':null,mode,permissions:{canCreatePost:false,canCreateAnnouncement:false}}})
       })
       await page.goto('http://post-qa.test/')
       await page.addScriptTag({content:bundle.js})
@@ -130,7 +138,17 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
           symmetric: Math.abs((centerOfRecommend - (friend.x + friend.width / 2)) - ((latest.x + latest.width / 2) - centerOfRecommend)) < 1,
           searchAtEnd: Math.abs(search.right - feed.right) < 1,
           sameEdges: [category, topic, primary.getBoundingClientRect()].every(rect => Math.abs(rect.left - cardEdgeLeft) < 1 && Math.abs(rect.right - cardEdgeRight) < 1),
-          topicsInside: [...document.querySelectorAll('.xiaochenshu-topic-strip a')].every(link => link.getBoundingClientRect().right <= feed.right + 1),
+          topicsInside: (() => {
+              const strip = document.querySelector<HTMLElement>('.xiaochenshu-topic-strip')!
+              const links = [...strip.querySelectorAll('a')]
+              const bounds = strip.getBoundingClientRect()
+              strip.scrollLeft = strip.scrollWidth
+              const last = links.at(-1)?.getBoundingClientRect()
+              const reachable = last !== undefined && last.right <= bounds.right + 1
+              strip.scrollLeft = 0
+              return links.length === 3 && bounds.left >= feed.left - 1 && bounds.right <= feed.right + 1
+                && reachable && links.every(link => link.scrollWidth <= link.clientWidth + 1)
+            })(),
         }
       })
       if (width < 768) assert.deepEqual(aligned, { centered:true, symmetric:true, searchAtEnd:true, sameEdges:true, topicsInside:true })
@@ -152,25 +170,74 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
         const box = await card.boundingBox()
         assert.ok(box)
         const x = Math.round(box.x + box.width - 15), y = Math.round(Math.min(box.y + 70, 650))
-        if (engine === chromium) {
-          const cdp = await context.newCDPSession(page)
-          await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y}]})
-          for(const delta of [20,45,75,105]){
-            await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-delta,y:y+2}]})
-          }
-          await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-        } else {
-          await feed.locator('.forum-discovery-card-link').first().evaluate((node, coords) => {
-            const start = new Event('touchstart', {bubbles:true,cancelable:true})
-            const end = new Event('touchend', {bubbles:true,cancelable:true})
-            Object.defineProperties(start, {touches:{value:[{clientX:coords.x,clientY:coords.y}]}})
-            Object.defineProperties(end, {touches:{value:[]},changedTouches:{value:[{clientX:coords.x-105,clientY:coords.y}]}})
-            node.dispatchEvent(start)
-            node.dispatchEvent(end)
-          },{x,y})
+        const dragCard = feed.locator('.forum-discovery-card-link').first()
+        const moving = page.locator('[data-forum-swipe-moving="drag"]')
+        const preview = page.locator('[data-forum-swipe-preview="latest"]')
+        const indicator = page.locator('[data-forum-swipe-indicator="true"]')
+        const noPreview = () => page.locator('[data-forum-swipe-preview]').waitFor({ state: 'detached' })
+        const verifyOffset = async (distance: number) => {
+          await moving.waitFor()
+          const actual = await moving.locator('[data-forum-swipe-live]').evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m41)
+          assert.ok(Math.abs(actual + distance) < 2, 'the visible page follows the finger before release')
+          assert.match(await preview.textContent() ?? '', /fixture latest/, 'the neighboring pane renders real cached cards during drag')
+          assert.equal(await page.getByRole('heading', { name: 'fixture recommend' }).count(), 1)
+          const targetRect = await preview.boundingBox()
+          const activeRect = await moving.boundingBox()
+          assert.ok(targetRect && activeRect && Math.abs(targetRect.x - activeRect.x - activeRect.width + distance) < 2)
+          const before = primary.locator('[data-forum-primary-tab="recommend"]')
+          const after = primary.locator('[data-forum-primary-tab="latest"]')
+          const a = await before.boundingBox(), b = await after.boundingBox(), line = await indicator.boundingBox()
+          assert.ok(a && b && line && line.x + line.width / 2 > a.x + a.width / 2 && line.x + line.width / 2 < b.x + b.width / 2, 'indicator interpolates between tab centers')
+          assert.equal(new URL(page.url()).searchParams.get('sort'), null, 'the URL changes only after a committed snap')
         }
+        const cdp = engine === chromium ? await context.newCDPSession(page) : undefined
+        const touch = async (phase: 'start' | 'move' | 'end', delta = 0, deltaY = 0) => {
+          if (cdp) {
+            await cdp.send('Input.dispatchTouchEvent', {
+              type: phase === 'start' ? 'touchStart' : phase === 'move' ? 'touchMove' : 'touchEnd',
+              touchPoints: phase === 'end' ? [] : [{ x: x - delta, y: y + deltaY }],
+            })
+            return
+          }
+          await dragCard.evaluate((node, value) => {
+            const event = new Event('touch' + value.phase, { bubbles: true, cancelable: true })
+            const point = { identifier: 0, clientX: value.x, clientY: value.y }
+            Object.defineProperties(event, { touches: { value: value.phase === 'end' ? [] : [point] }, changedTouches: { value: [point] } })
+            node.dispatchEvent(event)
+          }, { phase, x: x - delta, y: y + deltaY })
+        }
+        await touch('start')
+        await touch('move', 20, 1)
+        await verifyOffset(20)
+        await touch('end', 20, 1)
+        await noPreview()
+        assert.equal(new URL(page.url()).searchParams.get('sort'), null, 'a short drag snaps back without changing the tab')
+        await touch('start')
+        await touch('move', 75, 2)
+        await verifyOffset(75)
+        await touch('move', 37, 1)
+        await verifyOffset(37)
+        if (out && width === 390) await page.screenshot({ path: join(out, 'xcs-real-swipe-' + engine.name() + '.png') })
+        await touch('move', 105, 2)
+        await touch('end', 105, 2)
+        await noPreview()
         await feed.getByRole('heading',{name:'fixture latest'}).waitFor()
         assert.deepEqual(modes,['recommend','friends','latest'], 'swipe revisits the cached tab without a new request')
+        if (width === 390 && engine === chromium) {
+          const sentinel = page.locator('.forum-discovery-sentinel')
+          await sentinel.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - innerHeight - 350))
+          await feed.getByRole('heading',{name:'latest page two'}).waitFor()
+          const y = await page.evaluate(() => window.scrollY)
+          assert.ok(y > 200)
+          await primary.locator('[data-forum-primary-tab="recommend"]').evaluate((el: HTMLButtonElement) => el.click())
+          await feed.getByRole('heading',{name:'fixture recommend'}).waitFor()
+          await page.waitForFunction(() => window.scrollY < 2)
+          await primary.locator('[data-forum-primary-tab="latest"]').evaluate((el: HTMLButtonElement) => el.click())
+          await feed.getByRole('heading',{name:'latest page two'}).waitFor()
+          await page.waitForFunction(expected => Math.abs(window.scrollY - expected) < 2, y)
+          assert.deepEqual(modes,['recommend','friends','latest','latest'], 'restoring the paged tab must not refetch either page')
+          await page.evaluate(() => window.scrollTo(0,0))
+        }
         assert.equal(await page.getByRole('search').isVisible(),false)
         await primary.getByRole('button',{name:'\u641c\u7d22\u5e16\u5b50'}).click()
         assert.equal(await page.getByRole('search').isVisible(),true)
@@ -230,6 +297,11 @@ test('cold feed reserves its header, then a real Chromium pull refreshes, preser
     await page.route('**/api/forum/discover/topics', route => route.fulfill({ json: { trendingTopics: [1, 2, 3].map(i => ({ id: 'test-' + i, name: '活动话题' + i, participantCount: 4 - i })) } }))
     await page.route('**/api/forum/discover', async route => {
       const body = route.request().postDataJSON()
+      if (body.mode !== 'recommend') {
+        await route.fulfill({ json: { posts: [fixturePost(body.mode)], boards: [], selectedBoard: null, hasMore: false,
+          nextCursor: null, feedSeed: null, mode: body.mode, permissions: { canCreatePost: false, canCreateAnnouncement: false } } })
+        return
+      }
       cursors.push(body.cursor)
       if (cursors.length === 1) await initialGate
       if (cursors.length === 2) {
@@ -306,6 +378,11 @@ test('next page starts a viewport early, and a pull refresh cannot append the ol
     await page.route('**/api/forum/discover/topics', route => route.fulfill({ json: { trendingTopics: [] } }))
     await page.route('**/api/forum/discover', async route => {
       const body = route.request().postDataJSON()
+      if (body.mode !== 'recommend') {
+        await route.fulfill({ json: { posts: [fixturePost(body.mode)], boards: [], selectedBoard: null, hasMore: false,
+          nextCursor: null, feedSeed: null, mode: body.mode, permissions: { canCreatePost: false, canCreateAnnouncement: false } } })
+        return
+      }
       cursors.push(body.cursor)
       const first = cursors.length === 1
       const oldPage = body.cursor === 'page-2'

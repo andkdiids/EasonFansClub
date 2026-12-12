@@ -65,7 +65,7 @@ test('前后端图片上传字段、multipart 边界和逐图状态保持一致'
   assert.match(uploader, /上传成功/)
   assert.match(uploader, /正在压缩/)
   assert.match(uploader, /重试/)
-  assert.match(uploader, /for \(const item of newItems\) await uploadItem\(item\)/)
+  assert.match(uploader, /for \(const item of newItems\) if\(item\.phase==='queued'\) await uploadItem\(item\)/)
   assert.doesNotMatch(uploader, /headers:\s*\{[^}]*Content-Type/i)
   assert.match(browser, /CONTENT_IMAGE_COMPRESSION_THRESHOLD/)
   assert.match(browser, /CONTENT_IMAGE_COMPRESSION_TARGET/)

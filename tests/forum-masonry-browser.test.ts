@@ -66,8 +66,14 @@ test('real discovery cards pack independently, preserve covers and keep position
         let feedCalls = 0
         let likes = 0
         await page.route('**/api/forum/discover', async (route) => {
+          const body = route.request().postDataJSON()
+          if (body.mode !== 'recommend') return route.fulfill({ json: {
+            mode: body.mode, posts: [], boards: [], selectedBoard: null,
+            feedSeed: null, nextCursor: null, hasMore: false,
+            permissions: { canCreatePost: false, canCreateAnnouncement: false }, trendingTopics: [],
+          } })
           feedCalls++
-          const second = Boolean(route.request().postDataJSON().cursor)
+          const second = Boolean(body.cursor)
           const payload: ForumDiscoveryResponse = {
             mode: 'recommend', posts: list.slice(second ? 12 : 0, second ? 24 : 12), boards: [], selectedBoard: null,
             feedSeed: 'forum-masonry-fixture', nextCursor: second ? null : 'page-two', hasMore: !second,

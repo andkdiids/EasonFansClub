@@ -1,3 +1,5 @@
+import { readAnnualShareRewardAudit } from '@/lib/annual-memoir-share-reward-audit'
+import { effectiveMemoirShareRewardTiming, uses2026MemoirShareRewards } from '@/lib/annual-memoir-share-rewards'
 import { annualMemoirPlatforms } from '@/lib/annual-memoir-platforms'
 import { parseMemoirPlatformPoints, syncMemoirPlatforms } from '@/lib/annual-memoir-platform-admin'
 import { readTopicActivityV2Program } from '@/lib/topic-activity-v2-config'
@@ -14,7 +16,7 @@ import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 type Context = { params: Promise<{ activityId: string }> }
 const reply = (body: object, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 
-export async function GET(_request: Request, { params }: Context) {
+export async function GET(request: Request, { params }: Context) {
   const guard = await requireAdmin('activity_manage')
   if (!guard.user) return guard.response
   const { activityId } = await params
@@ -30,10 +32,18 @@ export async function GET(_request: Request, { params }: Context) {
     prisma.annualMemoirReservation.count({ where: { activityId, badgeGrantedAt: { not: null } } }),
     prisma.annualMemoirReservation.aggregate({ where: { activityId, pointsGrantedAt: { not: null } }, _sum: { points: true } }),
   ])
-  const activity = await prisma.activity.findUnique({ where: { id: activityId }, select: { topicProgram: true } })
+  const activity = await prisma.activity.findUnique({ where: { id: activityId }, select: { topicProgram: true, rewardGrantAt: true, rewardGrantMode: true } })
   const entries = readTopicActivityV2Program(activity?.topicProgram)?.entries ?? []
   const platformPoints = annualMemoirPlatforms.map(([key]) => entries.find((entry) => entry.platformKey === key)?.points ?? 74)
-  return reply({ config, badges, outstanding, platformPoints, stats: { reservations, reports, notified, settled, medals, points: points._sum.points ?? 0 } })
+  const timing = activity ? effectiveMemoirShareRewardTiming(activity, config) : null
+  const url = new URL(request.url)
+  const after = url.searchParams.get('after')
+  if (after && !/^[a-zA-Z0-9_-]{1,100}$/.test(after)) return reply({ message: '无效的记录游标。' }, 400)
+  if (url.searchParams.get('auditShareRewards') === '1') {
+    if (!uses2026MemoirShareRewards(config)) return reply({ message: '活动没有启用正式年度分享发放。' }, 404)
+    return reply({ timing, audit: await readAnnualShareRewardAudit(prisma, activityId, config.annualBadgeId, after || undefined) })
+  }
+  return reply({ config, badges, outstanding, platformPoints, shareRewardTiming: uses2026MemoirShareRewards(config) ? { rewardGrantMode: timing?.rewardGrantMode, rewardGrantAt: timing?.rewardGrantAt } : null, stats: { reservations, reports, notified, settled, medals, points: points._sum.points ?? 0 } })
 }
 
 export async function PUT(request: Request, { params }: Context) {
@@ -124,4 +134,41 @@ export async function POST(request: Request, { params }: Context) {
     action: 'ANNUAL_MEMOIR_REWARD_RETRY', detail: { activityId, reservationId: row.id } } })
   const ok = await fulfillMemoirReservation(row.id)
   return reply({ ok, message: ok ? '补发已完成。' : '仍有奖励未到账，后台任务将继续重试。' }, ok ? 200 : 409)
+}
+
+// Only the formal share payout minute is changed. Unlike the general
+// activity-settings PATCH, this never runs reservation or cosmetic rewards.
+export async function PATCH(request: Request, { params }: Context) {
+  const blocked = rejectInvalidRequestOrigin(request)
+  if (blocked) return blocked
+  const guard = await requireAdmin('activity_manage')
+  if (!guard.user) return guard.response
+  const { activityId } = await params
+  const input = await request.json().catch(() => null)
+  const minute = typeof input?.shareRewardAt === 'string' ? input.shareRewardAt : ''
+  if (!/^2026-12-22T(?:[01]\d|2[0-3]):[0-5]\d$/.test(minute)) {
+    return reply({ message: '请选择北京时间 2026 年 12 月 22 日的发放时分。' }, 400)
+  }
+  const value = new Date(minute + ':00+08:00')
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM Activity WHERE id = ${activityId} FOR UPDATE`
+    const config = await tx.annualMemoirConfig.findUnique({ where: { activityId }, select: {
+      enabled: true, year: true, publishedYear: true, settlementAt: true, annualBadgeId: true,
+    } })
+    if (!uses2026MemoirShareRewards(config)) return 'NOT_FOUND'
+    const activity = await tx.activity.findUnique({ where: { id: activityId }, select: { status: true, rewardGrantMode: true, rewardGrantAt: true } })
+    if (activity?.status !== 'PUBLISHED') return 'NOT_FOUND'
+    const now = new Date()
+    const before = effectiveMemoirShareRewardTiming(activity, config).rewardGrantAt
+    if (value <= now || (before instanceof Date && before <= now)) return 'LOCKED'
+    await tx.activity.update({ where: { id: activityId }, data: { rewardGrantMode: 'SCHEDULED', rewardGrantAt: value } })
+    await tx.adminActionLog.create({ data: {
+      adminId: guard.user.id, targetUserId: guard.user.id, action: 'ANNUAL_MEMOIR_SHARE_REWARD_TIMING_UPDATED',
+      detail: { activityId, shareRewardAt: value.toISOString() },
+    } })
+    return 'OK'
+  })
+  if (result === 'NOT_FOUND') return reply({ message: '未找到正式年度分享活动。' }, 404)
+  if (result === 'LOCKED') return reply({ message: '不能提前发奖，已到期的计划也不能重新安排。' }, 409)
+  return reply({ shareRewardAt: value.toISOString() })
 }

@@ -77,11 +77,21 @@ export function AnnualMemoirActions(props: Props) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }),
       })
       if (response.status === 401) { router.push('/login?next=' + encodeURIComponent(href)); return }
-      if (!response.ok) throw new Error()
+      if (!response.ok) {
+        const result = await response.json().catch(() => null)
+        if (response.status === 429 || [502, 503, 504].includes(response.status)) {
+          setError('系统繁忙，请稍后再试。')
+        } else if (result?.code === 'REPORT_UNAVAILABLE') {
+          setError('当前无法开启年度回忆，请稍后再试。')
+        } else {
+          setError('年度回忆生成失败，请重试。')
+        }
+        return
+      }
       // The report document must read the newly committed snapshot, not a prefetched route.
       window.location.assign(href + '/annual-memoir')
     } catch {
-      setError('暂时无法开启年度回忆，请重试。')
+      setError('网络连接异常，请检查网络后重试。')
     } finally {
       opening.current = false
       setGenerating(false)
