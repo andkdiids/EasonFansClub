@@ -131,18 +131,19 @@ run('exclusive challenge confirmation, retries and private result in Chromium an
     try {
       const page = await browser.newPage({ viewport: { width, height: 720 }, hasTouch: width < 600 })
       const writes: Array<{ op: string; choice: string; requestKey?: string; targetId?: string }> = []
-      const challenge = { id: 'fixture-challenge', kind: 'TRUST', round: 1, expiresAt: '2026-12-11T16:00:00Z' }
+      const challenge = { id: 'fixture-challenge', kind: 'TRUST', round: 1, expiresAt: '2026-12-12T03:59:00Z' }
+      const serverNow = Date.parse('2026-12-11T16:00:00Z')
       await page.route('http://127.0.0.1:18442/**', async route => {
         const request = route.request()
         if (new URL(request.url()).pathname === '/') return route.fulfill({
           contentType: 'text/html;charset=UTF-8', body: '<div id="root"></div><style>' + css + '</style>',
         })
-        if (request.method() === 'GET') return route.fulfill({ json: { challenge: { ...challenge,
+        if (request.method() === 'GET') return route.fulfill({ json: { serverNow, challenge: { ...challenge,
           status: 'WAITING', viewerChoice: null, ownDelta: null } } })
         const data = request.postDataJSON() as typeof writes[number]
         writes.push(data)
         if (writes.length === 1) return route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } })
-        return route.fulfill({ json: { challenge: { ...challenge,
+        return route.fulfill({ json: { serverNow, challenge: { ...challenge,
           ...(data.op === 'start' ? { status: 'WAITING', viewerChoice: 'KEEP', ownDelta: null } :
             { status: 'SETTLED', viewerChoice: 'SPLIT', peerChoice: 'KEEP', ownDelta: -7 }),
         } } })
@@ -161,11 +162,13 @@ run('exclusive challenge confirmation, retries and private result in Chromium an
       const dialog = page.getByRole('dialog')
       await dialog.getByText('双方完成前', { exact: false }).waitFor()
       assert.equal(await dialog.getByText('对方：独吞', { exact: false }).count(), 0)
+      await dialog.getByText(/剩余时间：11:5[89]:\d\d/).waitFor()
       const bounds = await dialog.boundingBox()
       assert.ok(bounds && Math.abs(bounds.x + bounds.width / 2 - width / 2) < 3)
       await dialog.getByRole('button', { name: '平分', exact: true }).click()
       await dialog.getByText('你的选择：平分 · 对方：独吞').waitFor()
       await dialog.getByText('挂号费变化：-7').waitFor()
+      assert.equal(await dialog.getByText(/剩余时间：/).count(), 0)
       await dialog.getByRole('button', { name: '关闭', exact: true }).click()
       await page.getByText('结果已同步').waitFor()
       await page.goto('http://127.0.0.1:18442/?hands=1')

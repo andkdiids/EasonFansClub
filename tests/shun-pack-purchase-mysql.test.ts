@@ -188,9 +188,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const waitingHistory = await listMyShunChallenges(challenger)
     assert.ok(waitingHistory)
     assert.deepEqual(Object.keys(waitingHistory.challenges[0]).sort(), [
-      'attemptRefunded', 'createdAt', 'id', 'kind', 'ownDelta', 'seat', 'settledAt', 'status',
+      'attemptRefunded', 'createdAt', 'expiresAt', 'id', 'kind', 'ownDelta', 'seat', 'settledAt', 'status',
     ])
     assert.equal(waitingHistory.challenges[0].ownDelta, null)
+    assert.equal(waitingHistory.challenges[0].expiresAt.toISOString(), '2026-12-10T22:00:00.000Z')
     assert.equal(await listMyShunChallenges(outsider, start[0].id), null)
     assert.deepEqual((await listMyShunChallenges(outsider))?.challenges, [])
     const challengeId = start[0].id
@@ -279,8 +280,17 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     await runExclusiveDeadlineSweep(new Date(startedGuess.expiresAt.getTime() - 1))
     assert.equal((await tx(db => getShunExclusiveChallenge(db, challenger, startedGuess.id))).status, 'WAITING')
     process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED = 'true'
-    await runExclusiveDeadlineSweep(startedGuess.expiresAt)
-    await runExclusiveDeadlineSweep(startedGuess.expiresAt)
+    const guessDeadline = startedGuess.expiresAt.getTime()
+    assert.equal(guessDeadline - nextDay.getTime(), 12 * 60 * 60 * 1000)
+    const late = await tx(db => advanceShunExclusiveChallenge(db, startedGuess.id, startedGuess.expiresAt,
+      { viewerId: challengeTarget, choice: 'SCISSORS', round: 1, receivedAt: startedGuess.expiresAt },
+      async () => { throw new Error('Unexpected refund before worker settlement') }))
+    assert.equal(late.status, 'WAITING', 'a late choice neither settles nor wins the worker race')
+    assert.equal(late.viewerChoice, null)
+    await runExclusiveDeadlineSweep(new Date(guessDeadline + 4999))
+    assert.equal((await tx(db => getShunExclusiveChallenge(db, challenger, startedGuess.id))).status, 'WAITING', 'grace is for in-flight eligible replies, not early settlement')
+    await runExclusiveDeadlineSweep(new Date(guessDeadline + 5000))
+    await runExclusiveDeadlineSweep(new Date(guessDeadline + 5000))
     const timeout = await tx(db => getShunExclusiveChallenge(db, challenger, startedGuess.id))
     assert.equal(timeout.status, 'TIMED_OUT')
     assert.equal(timeout.ownDelta, 14)
@@ -453,9 +463,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
         })
       const accounts = [chosen.actor, chosen.target, expiring.actor, expiring.target]
       const chooseAt = new Date(chosen.row.expiresAt.getTime() - 1000)
-      runServicingChild('blocked', chosen, expiring.row.expiresAt)
+      const expiringSweepAt = new Date(expiring.row.expiresAt.getTime() + 5000)
+      runServicingChild('blocked', chosen, expiringSweepAt)
       writeFileSync(certificate, 'shun-pack-servicing-v1 ' + 'c'.repeat(40) + '\n')
-      runServicingChild('blocked', chosen, expiring.row.expiresAt)
+      runServicingChild('blocked', chosen, expiringSweepAt)
       assert.equal(await prisma.shunExclusiveChallenge.count({ where: { actorId: { in: accounts }, status: 'WAITING' } }), 2)
       assert.deepEqual(await Promise.all(accounts.map(spendable)), [33, 33, 33, 33])
       assert.equal(await prisma.shunEscrowMovement.count({ where: { userId: { in: accounts }, kind: 'HOLD' } }), 4)
@@ -468,13 +479,13 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
         runServicingChild('choose', chosen, chooseAt, current, successorSha)
         assert.equal(await spendable(expiring.target), 33)
         switchTo(previous)
-        runServicingChild('expiry', expiring, expiring.row.expiresAt, current, sha)
-        runServicingChild('expiry', expiring, expiring.row.expiresAt, current, sha)
+        runServicingChild('expiry', expiring, expiringSweepAt, current, sha)
+        runServicingChild('expiry', expiring, expiringSweepAt, current, sha)
       } else {
         writeFileSync(certificate, 'shun-pack-servicing-v1 ' + sha + '\n')
         runServicingChild('choose', chosen, chooseAt)
-        runServicingChild('expiry', expiring, expiring.row.expiresAt)
-        runServicingChild('expiry', expiring, expiring.row.expiresAt)
+        runServicingChild('expiry', expiring, expiringSweepAt)
+        runServicingChild('expiry', expiring, expiringSweepAt)
       }
       assert.equal(await prisma.shunItemPackPurchase.count({ where: { userId: { in: accounts } } }), 0)
       assert.equal(await prisma.shunExclusiveChallenge.count({ where: { actorId: { in: accounts } } }), 2)
@@ -596,15 +607,23 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const poison = await prisma.shunExclusiveChallenge.create({ data: {
       actorId: badActor, targetId: badTarget, requestKey: randomUUID(), kind: 'TRUST', status: 'WAITING',
       day: '2026-12-15', initialChoice: 'SPLIT', actorChoice: 'SPLIT', actorHold: 7, targetHold: 7,
-      expiresAt: poisonAt, retryAvailableAt: poisonAt,
+      createdAt: new Date(poisonAt.getTime() - 12 * 60 * 60 * 1000), expiresAt: poisonAt, retryAvailableAt: poisonAt,
     } })
     const healthyActor = await createUser(40)
     const healthyTarget = await createUser(40)
     await prisma.shunItemInventory.create({ data: { userId: healthyActor, code: 'TRUST', available: 1 } })
     const healthy = await tx(db => openShunExclusiveChallenge(db, {
       actorId: healthyActor, targetId: healthyTarget, kind: 'TRUST', choice: 'SPLIT', requestKey: randomUUID(),
-    }, new Date(poisonAt.getTime() + 1), admission))
-    const checkAt = healthy.expiresAt
+    }, new Date(poisonAt.getTime() - 60_000), admission))
+    assert.equal(healthy.expiresAt.toISOString(), '2026-12-16T03:59:00.000Z')
+    await prisma.shunExclusiveChallenge.update({ where: { id: healthy.id }, data: {
+      expiresAt: poisonAt, retryAvailableAt: poisonAt,
+    } })
+    await runExclusiveDeadlineSweep(poisonAt)
+    const extended = await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: healthy.id } })
+    assert.equal(extended.status, 'WAITING', 'an old 23:59 start must not lose the response window at midnight')
+    assert.equal(extended.expiresAt.getTime(), healthy.expiresAt.getTime())
+    const checkAt = new Date(healthy.expiresAt.getTime() + 5_000)
     await Promise.all([runExclusiveDeadlineSweep(checkAt), runExclusiveDeadlineSweep(checkAt)])
     const retry = await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: poison.id } })
     assert.equal(retry.status, 'WAITING')
@@ -613,6 +632,12 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal((await tx(db => getShunExclusiveChallenge(db, healthyActor, healthy.id))).status, 'TIMED_OUT')
     assert.equal(await spendable(healthyActor), 47)
     assert.equal(await spendable(healthyTarget), 33)
+    const targetQuota = async (day: string) => (await readShunDailyReceiveQuota(prisma, day, [healthyTarget], {
+      itemEffects: true, exclusive: true, reservations: false,
+    })).actual.get(healthyTarget) ?? 0
+    assert.equal(await targetQuota('2026-12-15'), 1, 'cross-midnight timeout belongs to the original admission day')
+    assert.equal(await targetQuota('2026-12-16'), 0)
+    assert.equal(await prisma.pointLog.count({ where: { businessKey: { startsWith: 'shun-challenge:' + healthy.id + ':' } } }), 2)
     assert.equal(await spendable(badActor), 40)
     assert.equal(await spendable(badTarget), 40)
     await runExclusiveDeadlineSweep(new Date(retry.retryAvailableAt.getTime() - 1))

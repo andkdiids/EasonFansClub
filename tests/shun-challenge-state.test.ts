@@ -2,15 +2,15 @@ import { shunEscrowMovement, shunEscrowSnapshot } from '../lib/shun-escrow-movem
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyChallengeChoice, challengeChoicesForViewer, challengeHold, escrowRelease, resolveChallenge,
-  shunChallengeDeadline, type ChallengeState } from '../lib/shun-challenge-state'
+  shunChallengeDeadline, effectiveShunChallengeDeadline, legacyShunChallengeDeadline, type ChallengeState } from '../lib/shun-challenge-state'
 
 const now = new Date('2026-12-10T13:17:00Z')
 const expiresAt = shunChallengeDeadline(now)
 const guess: ChallengeState = { kind: 'GUESS_AFFECTION', round: 1, expiresAt, actorChoice: 'PAPER', targetChoice: null }
 
-test('Shanghai midnight expiry is exclusive and independent of browser offset', () => {
-  assert.equal(expiresAt.toISOString(), '2026-12-10T16:00:00.000Z')
-  assert.equal(shunChallengeDeadline(expiresAt).toISOString(), '2026-12-11T16:00:00.000Z')
+test('12h expiry is exclusive and independent of browser offset', () => {
+  assert.equal(expiresAt.toISOString(), '2026-12-11T01:17:00.000Z')
+  assert.equal(shunChallengeDeadline(expiresAt).toISOString(), '2026-12-11T13:17:00.000Z')
   assert.throws(() => applyChallengeChoice(guess, 'target', 'ROCK', 1, expiresAt), /DEADLINE/)
   assert.deepEqual(resolveChallenge(guess, expiresAt),
     { status: 'TIMED_OUT', fees: { actorDelta: 14, targetDelta: -7, subsidy: 7 } })
@@ -50,4 +50,27 @@ test('escrow audit accounts for multiple holds and a competing ordinary debit wi
   const cancelled = shunEscrowMovement(result.after, 'RELEASE', 7)
   assert.deepEqual(cancelled.after, { available: 102, held: 0, total: 102 })
   assert.throws(() => shunEscrowMovement(cancelled.after, 'RELEASE', 7), RangeError)
+})
+test('08:00, 15:30 and 23:59 each receive 12 hours; legacy midnight is not a result', () => {
+  for (const [start, end] of [
+    ['2026-12-10T08:00:00+08:00', '2026-12-10T20:00:00+08:00'],
+    ['2026-12-10T15:30:00+08:00', '2026-12-11T03:30:00+08:00'],
+    ['2026-12-10T23:59:00+08:00', '2026-12-11T11:59:00+08:00'],
+  ]) {
+    const created = new Date(start)
+    const deadline = new Date(end)
+    assert.deepEqual(shunChallengeDeadline(created), deadline)
+    assert.deepEqual(effectiveShunChallengeDeadline(created, legacyShunChallengeDeadline(created)), deadline)
+    assert.deepEqual(effectiveShunChallengeDeadline(created, deadline), deadline)
+  }
+  const late = new Date('2026-12-10T23:59:00+08:00')
+  const newGuess = { ...guess, expiresAt: shunChallengeDeadline(late) }
+  assert.equal(resolveChallenge(newGuess, legacyShunChallengeDeadline(late)).status, 'WAITING')
+  assert.equal(resolveChallenge(newGuess, newGuess.expiresAt).status, 'TIMED_OUT')
+  const justBefore = new Date(newGuess.expiresAt.getTime() - 1)
+  const accepted = applyChallengeChoice(newGuess, 'target', 'ROCK', 1, justBefore)
+  assert.equal(resolveChallenge(accepted.state, justBefore).status, 'SETTLED')
+  const trust: ChallengeState = { ...newGuess, kind: 'TRUST', actorChoice: 'SPLIT' }
+  assert.deepEqual(resolveChallenge(trust, trust.expiresAt),
+    { status: 'TIMED_OUT', fees: { actorDelta: 7, targetDelta: -7, subsidy: 0 } })
 })

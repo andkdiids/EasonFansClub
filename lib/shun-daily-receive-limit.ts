@@ -38,7 +38,6 @@ export async function readShunDailyReceiveQuota(tx: ReceiveQuotaDb, day: string,
   options: { itemEffects: boolean; exclusive: boolean; reservations?: boolean }) {
   const ids = [...new Set(userIds)]
   if (!ids.length) return { actual: new Map<string, number>(), pending: new Map<string, number>() }
-  const settledAt = shunReceiveDayWindow(day)
   const [takes, revenges, defenses, challenges] = await Promise.all([
     tx.shunMasterRound.groupBy({ by: ['victimId'], where: { victimId: { in: ids }, day, amount: { gt: 0 } }, _count: { _all: true } }),
     options.itemEffects ? tx.shunItemRoundEffect.findMany({
@@ -49,9 +48,9 @@ export async function readShunDailyReceiveQuota(tx: ReceiveQuotaDb, day: string,
       by: ['actorId'], where: { actorId: { in: ids }, day, reflected: { gt: 0 } }, _count: { _all: true },
     }) : [],
     options.exclusive ? tx.shunExclusiveChallenge.findMany({
-      where: { targetId: { in: ids }, OR: [
+      where: { day, targetId: { in: ids }, OR: [
         ...(options.reservations === false ? [] : [{ status: 'WAITING' as const }]),
-        { settledAt, status: { in: ['SETTLED', 'TIMED_OUT'] }, targetDelta: { lt: 0 } },
+        { status: { in: ['SETTLED', 'TIMED_OUT'] }, targetDelta: { lt: 0 } },
       ] },
       select: { targetId: true, status: true, targetDelta: true },
     }) : [],
