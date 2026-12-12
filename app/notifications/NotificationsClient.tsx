@@ -51,6 +51,12 @@ function isBirthdayNotification(item: UnifiedNotification) {
  * - 返回 null 时该通知不展示智能入口（如无任何跳转目标的系统公告，仅可标记已读 / 清除）。
  */
 function getSmartEntry(item: UnifiedNotification): { label: string; href?: string; action?: 'dock' } | null {
+  if (item.key?.startsWith('post-publication-failure:')) {
+    const prefix = '/admin/posts/publication-events?postId='
+    if (item.link?.startsWith(prefix)) return { label: '查看详情', href: item.link }
+    const legacyPostId = /^帖子 ([a-zA-Z0-9_-]{1,100}) 的公开副作用/.exec(item.content ?? '')?.[1]
+    if (legacyPostId) return { label: '查看详情', href: prefix + encodeURIComponent(legacyPostId) }
+  }
   // 匿名信优先：即便它使用 SYSTEM 类型，也要给出「打开神秘来信」而不是通用系统详情。
   const letterHref = shunLetterHref(item)
   if (letterHref) return { label: ANONYMOUS_LETTER_ENTRY_LABEL, href: letterHref }

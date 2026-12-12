@@ -1,3 +1,4 @@
+import { isPublicationIsolated, POST_PUBLICATION_ADMIN_PATH, POST_PUBLICATION_STAGES, publicationFailureAvailableAt, readPublicationFailure, type PostPublicationStage } from '@/lib/post-publication-operations'
 import { randomUUID } from 'node:crypto'
 import { mapWithConcurrency } from '@/lib/bounded-concurrency'
 import { revalidatePath, revalidateTag } from 'next/cache'
@@ -15,9 +16,10 @@ import { isApprovedScheduledPostDue } from '@/lib/post-scheduling'
 const PUBLICATION_EVENT_LEASE_MS = 5 * 60 * 1000
 const PUBLICATION_EVENT_HEARTBEAT_MS = Math.floor(PUBLICATION_EVENT_LEASE_MS / 3)
 const MAX_PUBLICATION_BATCH_SIZE = 100
-const MAX_PUBLICATION_BATCH_CONCURRENCY = 6
+// Preserve database connection headroom for concurrent web requests.
+const MAX_PUBLICATION_BATCH_CONCURRENCY = 2
 const MAX_PUBLICATION_JOB_WORK_MS = 35_000
-const MAX_RETRY_DELAY_MS = 60 * 60 * 1000
+
 
 type PublicationJobResult = {
   duePostsFound: number
@@ -26,11 +28,6 @@ type PublicationJobResult = {
   eventsSkipped: number
   eventsFailed: number
   eventsDeferred: number
-}
-
-function retryDelayMs(attempts: number) {
-  const exponent = Math.min(6, Math.max(0, attempts - 1))
-  return Math.min(MAX_RETRY_DELAY_MS, 60_000 * (2 ** exponent))
 }
 
 function safePublicationError(error: unknown) {
@@ -204,23 +201,38 @@ async function finishPublicationEvent(eventId: string, lockToken: string, comple
   })
 }
 
-async function failPublicationEvent(eventId: string, lockToken: string, attempts: number, now: Date, error: unknown) {
-  const message = safePublicationError(error)
+async function failPublicationEvent(eventId: string, lockToken: string, attempts: number, now: Date, stage: PostPublicationStage, error: unknown) {
+  const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    && /^P\d{4}$/.test(error.code) ? error.code + ' ' : ''
+  const message = code + safePublicationError(error)
+  const availableAt = publicationFailureAvailableAt(now, attempts, message)
+  const isolated = isPublicationIsolated(availableAt)
   const failed = await prisma.postPublicationEvent.updateMany({
     where: { id: eventId, status: 'PROCESSING', lockToken },
     data: {
       status: 'FAILED',
-      availableAt: new Date(now.getTime() + retryDelayMs(attempts)),
+      availableAt,
       lockedAt: null,
       lockToken: null,
-      lastError: message,
+      lastError: '[' + stage + '] ' + message,
     },
   })
-  console.error('[post-publication.event.failed]', { eventId, attempts, retryDelayMs: retryDelayMs(attempts), error: message })
-  if (failed.count === 1 && attempts >= 3) {
+  console.error('[post-publication.event.failed]', { eventId, attempts, stage, isolated, retryDelayMs: isolated ? null : availableAt.getTime() - now.getTime(), error: message })
+  if (failed.count === 1 && (attempts >= 3 || isolated)) {
     try {
-      const event = await prisma.postPublicationEvent.findUnique({ where: { id: eventId }, select: { postId: true } })
+      const event = await prisma.postPublicationEvent.findUnique({ where: { id: eventId }, select: {
+        postId: true, Post: { select: { title: true, scheduledPublishAt: true,
+          status: true, publicationStatus: true, moderationStatus: true, isDeleted: true,
+          User: { select: { uid: true, nickname: true } } } } } })
       if (!event) return
+      const post = event.Post
+      const title = post.scheduledPublishAt ? '定时帖子发布异常' : '帖子发布后续任务异常'
+      const actual = !post.isDeleted && post.status === 'PUBLISHED' && post.publicationStatus === 'PUBLISHED'
+        && post.moderationStatus === 'APPROVED' ? '已发布' : '当前不在发布状态'
+      const plan = post.scheduledPublishAt?.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) ?? '即时发布'
+      const failure = readPublicationFailure('[' + stage + '] ' + message)
+      const content = `《${post.title}》 · ${post.User.nickname}（UID ${String(post.User.uid).padStart(5, '0')}）\n计划：${plan}\n实际：${actual}\n失败环节：${POST_PUBLICATION_STAGES[stage]}。${failure.friendly}\n已重试 ${Math.max(0, attempts - 1)} 次 · ${isolated ? '已暂停自动重试' : '将自动重试'}`
+      const link = POST_PUBLICATION_ADMIN_PATH + '?postId=' + encodeURIComponent(event.postId)
       const admins = await prisma.user.findMany({
         where: {
           role: { in: ['ADMIN', 'SUPER_ADMIN'] },
@@ -233,24 +245,13 @@ async function failPublicationEvent(eventId: string, lockToken: string, attempts
         },
         select: { id: true },
       })
-      await Promise.all(admins.map((admin) => upsertNotification({
-        where: { recipientId_key: { recipientId: admin.id, key: `post-publication-failure:${eventId}` } },
-        create: {
-          recipientId: admin.id,
-          type: 'ADMIN',
-          key: `post-publication-failure:${eventId}`,
-          title: '定时帖子发布任务需要处理',
-          content: `帖子 ${event.postId} 的公开副作用已连续失败 ${attempts} 次，任务会继续自动重试。最近错误：${message}`,
-          link: '/admin/posts/review?status=APPROVED',
-        },
-        update: {
-          title: '定时帖子发布任务需要处理',
-          content: `帖子 ${event.postId} 的公开副作用已连续失败 ${attempts} 次，任务会继续自动重试。最近错误：${message}`,
-          link: '/admin/posts/review?status=APPROVED',
-          isRead: false,
-          readAt: null,
-        },
-      }, { operation: 'post-publication-failure-alert', userId: admin.id })))
+      await mapWithConcurrency(admins, 2, async (admin) => {
+        await upsertNotification({
+          where: { recipientId_key: { recipientId: admin.id, key: `post-publication-failure:${eventId}` } },
+          create: { recipientId: admin.id, type: 'ADMIN', key: `post-publication-failure:${eventId}`, title, content, link },
+          update: { title, content, link },
+        }, { operation: 'post-publication-failure-alert', userId: admin.id })
+      })
     } catch (alertError) {
       console.error('[post-publication.alert.failed]', { eventId, error: safePublicationError(alertError) })
     }
@@ -299,21 +300,25 @@ async function processPublicationEvent(eventId: string, now: Date) {
         { status: 'PROCESSING', lockedAt: { lt: leaseBefore } },
       ],
     },
-    data: { status: 'PROCESSING', lockedAt: claimedAt, lockToken, lastError: null, attempts: { increment: 1 } },
+    data: { status: 'PROCESSING', lockedAt: claimedAt, lockToken, attempts: { increment: 1 } },
   })
   if (claim.count !== 1) return 'SKIPPED' as const
 
-  const claimed = await prisma.postPublicationEvent.findFirst({ where: { id: eventId, lockToken }, select: { attempts: true } })
+  const claimed = await prisma.postPublicationEvent.findFirst({ where: { id: eventId, lockToken }, select: { attempts: true, lastError: true } })
   if (!claimed) return 'SKIPPED' as const
 
   const stopHeartbeat = startPublicationEventLeaseHeartbeat(eventId, lockToken)
+  let stage: PostPublicationStage = 'DATABASE'
   try {
     const post = await applyPublicationDatabaseEffects(eventId, lockToken, now)
     if (!post) return 'SKIPPED' as const
 
+    stage = 'ACHIEVEMENTS'
     await syncUserAchievements(post.userId, ['POST'])
+    stage = 'FRAMES'
     const { triggerOfficialAvatarFrames } = await import('@/lib/official-frame-event')
     await triggerOfficialAvatarFrames(post.userId, 'POST')
+    stage = 'BADGES'
     const badgeEvent = post.triggerType as BadgeEvaluationEvent
     const badgeEvaluationOk = await triggerBadgeEvaluation(post.userId, badgeEvent, post.postId)
     if (!badgeEvaluationOk) throw new Error('POST_PUBLICATION_BADGE_EVALUATION_RETRY')
@@ -334,11 +339,23 @@ async function processPublicationEvent(eventId: string, now: Date) {
       console.error('[post-publication.cache-or-realtime.failed]', { postId: post.postId, error: safePublicationError(error) })
     }
 
+    stage = 'COMPLETE'
     const completed = await finishPublicationEvent(eventId, lockToken, now)
     if (completed.count !== 1) return 'SKIPPED' as const
+    if (claimed.attempts >= 3 || claimed.lastError) {
+      try {
+        await prisma.notification.updateMany({
+          where: { type: 'ADMIN', key: `post-publication-failure:${eventId}` },
+          data: { title: '帖子发布任务已恢复', content: '帖子发布后的任务已处理完成。',
+            link: POST_PUBLICATION_ADMIN_PATH + '?postId=' + encodeURIComponent(post.postId) },
+        })
+      } catch (error) {
+        console.error('[post-publication.recovery-alert.failed]', { eventId, error: safePublicationError(error) })
+      }
+    }
     return 'PROCESSED' as const
   } catch (error) {
-    await failPublicationEvent(eventId, lockToken, claimed.attempts, new Date(), error)
+    await failPublicationEvent(eventId, lockToken, claimed.attempts, new Date(), stage, error)
     return 'FAILED' as const
   } finally {
     stopHeartbeat()
@@ -422,7 +439,13 @@ export async function runScheduledPostPublicationJob(now = new Date()): Promise<
         eventsDeferred += authorEvents.length - index
         return
       }
-      const outcome = await processPublicationEvent(authorEvents[index].id, now)
+      let outcome: Awaited<ReturnType<typeof processPublicationEvent>>
+      try {
+        outcome = await processPublicationEvent(authorEvents[index].id, now)
+      } catch (error) {
+        console.error('[post-publication.event.claim-failed]', { eventId: authorEvents[index].id, error: safePublicationError(error) })
+        outcome = 'FAILED'
+      }
       if (outcome === 'PROCESSED') eventsProcessed += 1
       else if (outcome === 'FAILED') eventsFailed += 1
       else eventsSkipped += 1

@@ -153,7 +153,7 @@ test('publication and cancellation use database locks and conditional state chan
   assert.match(publisher, /SELECT \\\x60id\\\x60 FROM \\\x60Post\\\x60 WHERE \\\x60id\\\x60 = \$\{postId\} FOR UPDATE/)
   assert.match(publisher, /moderationStatus:\s*'APPROVED'[\s\S]{0,120}publicationStatus:\s*'SCHEDULED'/)
   assert.match(publisher, /const updated = await tx\.post\.updateMany/)
-  assert.match(publisher, /lockToken, lastError: null, attempts: \{ increment: 1 \}/)
+  assert.match(publisher, /lockToken, attempts: \{ increment: 1 \}/)
   assert.match(applyEffects, /const eventSnapshot = await prisma\.postPublicationEvent\.findUnique/)
   const userRewardLock = applyEffects.indexOf('FROM \\`User\\` WHERE \\`id\\` = ${lockedPost.authorId} FOR UPDATE')
   assert.ok(userRewardLock >= 0)
@@ -169,7 +169,7 @@ test('publication and cancellation use database locks and conditional state chan
 test('outbox retries failures and migration preserves legacy published rows', () => {
   const publisher = read('lib/post-publication.ts')
   const migration = read('prisma/migrations/20261105120000_add_scheduled_post_publication/migration.sql')
-  assert.match(publisher, /availableAt: new Date\(now\.getTime\(\) \+ retryDelayMs\(attempts\)\)/)
+  assert.match(publisher, /publicationFailureAvailableAt\(now, attempts, message\)/)
   assert.match(publisher, /\[post-publication\.event\.failed\]/)
   assert.match(publisher, /post-publication-failure:/)
   assert.match(migration, /publicationStatus` ENUM[\s\S]{0,120}DEFAULT 'PUBLISHED'/)
@@ -200,13 +200,13 @@ test('publication event claims use fresh lease time and renew without overlappin
 test('scheduled publication batches are capped, bounded, grouped per author and defer before the cron timeout', () => {
   const publisher = read('lib/post-publication.ts')
   assert.match(publisher, /MAX_PUBLICATION_BATCH_SIZE = 100/)
-  assert.match(publisher, /MAX_PUBLICATION_BATCH_CONCURRENCY = 6/)
+  assert.match(publisher, /MAX_PUBLICATION_BATCH_CONCURRENCY = 2/)
   assert.match(publisher, /MAX_PUBLICATION_JOB_WORK_MS = 35_000/)
   assert.match(publisher, /const eventsByAuthor = new Map<string, typeof pendingEvents>\(\)/)
   assert.match(publisher, /const authorId = event\.Post\.authorId/)
   assert.match(publisher, /eventsDeferred \+= authorEvents\.length - index/)
   assert.match(publisher, /eventsDeferred,/)
-  assert.equal((publisher.match(/mapWithConcurrency\(/g) || []).length, 2)
+  assert.equal((publisher.match(/mapWithConcurrency\(/g) || []).length, 3)
 })
 test('owner edits requeue publication effects for re-review and cannot reopen a cancelled schedule', () => {
   const editRoute = read('app/api/posts/[postId]/route.ts')
