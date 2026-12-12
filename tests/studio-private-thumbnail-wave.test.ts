@@ -267,3 +267,57 @@ test('history repair CAS preserves newer covers and source, active-owner gate an
     await Promise.all([db.$disconnect(), second.$disconnect()])
   }
 })
+
+
+test('one-project admin CAS and journal commit together and rollback together on isolated MySQL', {
+  skip: process.env.STUDIO_THUMBNAIL_MYSQL_QA !== '1', timeout: 15000,
+}, async () => {
+  const url = new URL(process.env.DATABASE_URL || '')
+  assert.equal(url.protocol, 'mysql:')
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.equal(url.port, '3306')
+  assert.equal(url.pathname, '/ecfc_studio_thumbnail_qa')
+  assert.ok(![...url.searchParams.keys()].some(key => ['socket', 'host', 'port', 'database'].includes(key.toLowerCase())))
+  const [{ PrismaClient }, { readStudioThumbnailSource, sourceDigest, thumbnailMarker },
+    { attachStudioHistoryDerivativeIfCurrent }] = await Promise.all([
+      import('@prisma/client'), import('../lib/studio/thumbnail-core'), import('../lib/studio/thumbnail-history-repair-store'),
+    ])
+  const db = new PrismaClient({ datasources: { db: { url: url.href } } })
+  const owner = 'qa-repair-owner-' + randomUUID(), actor = 'qa-repair-actor-' + randomUUID()
+  const before = new Date('2026-01-01T00:00:00.000Z'), cutoff = new Date('2026-01-02T00:00:00.000Z')
+  const art = { version: 1, tool: 'beads', pattern: { width: 1, height: 1, palette: [{ hex: '#abc' }], cells: [0] } }
+  const original = readStudioThumbnailSource(art)
+  assert.ok(original.ok)
+  const marker = thumbnailMarker('c'.repeat(64))
+  const projectId = owner + '-project'
+  const blank = { id: projectId, toolSlug: 'beads', userId: owner, visibility: 'PUBLIC' as const, reviewStatus: 'APPROVED' as const,
+    createdAt: before, updatedAt: before, physicalCoverImage: '', thumbnailUrl: null }
+  const expected = { ...blank, marker, cutoff, userActive: true, sourceHash: sourceDigest(original) }
+  try {
+    await db.user.createMany({ data: [owner, actor].map(id => ({
+      id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolation',
+      status: 'ACTIVE' as const, role: id === actor ? 'SUPER_ADMIN' as const : 'USER' as const,
+    })) })
+    await db.studioProject.create({ data: { ...blank, title: 'Synthetic repair', data: art } })
+    const noJournal = { $transaction: (work: (tx: unknown) => Promise<boolean>, options: { maxWait: number; timeout: number }) => db.$transaction(
+      tx => work({
+        $queryRaw: tx.$queryRaw.bind(tx), $executeRaw: tx.$executeRaw.bind(tx), studioProject: tx.studioProject,
+        userOperationLog: { create: async () => { throw Error('synthetic forced journal failure') } },
+      }), options,
+    ) } as unknown as Parameters<typeof attachStudioHistoryDerivativeIfCurrent>[0]
+    await assert.rejects(attachStudioHistoryDerivativeIfCurrent(noJournal, expected, actor), /forced journal failure/)
+    assert.equal((await db.studioProject.findUniqueOrThrow({ where: { id: projectId } })).thumbnailUrl, null)
+    assert.equal(await db.userOperationLog.count({ where: { targetId: projectId } }), 0)
+    await db.user.update({ where: { id: actor }, data: { role: 'ADMIN' } })
+    assert.equal(await attachStudioHistoryDerivativeIfCurrent(db, expected, actor), false)
+    await db.user.update({ where: { id: actor }, data: { role: 'SUPER_ADMIN' } })
+    assert.equal(await attachStudioHistoryDerivativeIfCurrent(db, expected, actor), true)
+    assert.equal(await attachStudioHistoryDerivativeIfCurrent(db, expected, actor), false)
+    const journal = await db.userOperationLog.findMany({ where: { targetId: projectId, action: 'STUDIO_THUMBNAIL_REPAIR' } })
+    assert.equal(journal.length, 1); assert.equal(journal[0].operatorUserId, actor)
+    assert.equal(journal[0].userId, owner); assert.equal((await db.studioProject.findUniqueOrThrow({ where: { id: projectId } })).thumbnailUrl, marker)
+  } finally {
+    await db.user.deleteMany({ where: { id: { in: [owner, actor] } } })
+    await db.$disconnect()
+  }
+})
