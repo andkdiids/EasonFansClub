@@ -299,7 +299,7 @@ async function followUserCore(
       await completeTask(tx, { userId: currentUser.id, taskCode: 'FIRST_FRIEND', periodKey: 'ALL', sourceEventId: friendshipId })
       await completeTask(tx, { userId: targetId, taskCode: 'FIRST_FRIEND', periodKey: 'ALL', sourceEventId: friendshipId })
     }
-    return { relation: 'MUTUAL' as FollowRelation, friendshipCreated: created, conversationId }
+    return { relation: 'MUTUAL' as FollowRelation, friendshipCreated: created, conversationId, followCreated: !previousFollow }
   }, { timeout: 15_000, maxWait: 5_000 })), metric?.retry)
 
   if ('denied' in outcome) return { status: 403, body: { ok: false, message: '无法关注该用户' } }
@@ -353,6 +353,7 @@ async function followUserCore(
       relation: outcome.relation,
       isFriend: outcome.relation === 'MUTUAL',
       followed: true,
+      followDelta: outcome.followCreated ? 1 : 0,
       friendshipCreated: outcome.friendshipCreated,
       // App API compatibility: legacy followers/following paths stay unchanged;
       // new explicit fields let future clients avoid client-side guessing.
@@ -374,7 +375,7 @@ export async function unfollowUser(
   if (targetId === viewerId) {
     return { status: 400, body: { ok: false, message: '不能取消关注自己' } }
   }
-  await withRelationRetry(() => prisma.$transaction(async (tx) => {
+  const removed = await withRelationRetry(() => prisma.$transaction(async (tx) => {
     await lockRelationPair(tx, viewerId, targetId)
     const [userAId, userBId] = normalizeFriendPair(viewerId, targetId)
     await tx.friendship.deleteMany({ where: { userAId, userBId } })
@@ -386,13 +387,15 @@ export async function unfollowUser(
         ],
       },
     })
-    await tx.friendFollow.deleteMany({ where: { followerId: viewerId, followedId: targetId } })
+    const { count } = await tx.friendFollow.deleteMany({ where: { followerId: viewerId, followedId: targetId } })
     await tx.follow.deleteMany({ where: { followerId: viewerId, followingId: targetId } })
+    const reverse = await tx.friendFollow.findUnique({ where: { followerId_followedId: { followerId: targetId, followedId: viewerId } }, select: { id: true } })
+    return { count, relation: reverse ? 'FOLLOW_BACK' : 'NONE' }
   }, { timeout: 15_000, maxWait: 5_000 }))
 
   invalidateCheckInMessagesCache()
   // Removing a relationship is private. Do not notify either party or emit a notification refresh.
-  return { status: 200, body: { ok: true, followed: false, isFriend: false, unfollowed: true } }
+  return { status: 200, body: { ok: true, followed: false, isFriend: false, unfollowed: true, followDelta: removed.count ? -1 : 0, relation: removed.relation } }
 }
 
 /** 查询两人之间的展示关系（供主页按钮与列表使用）。 */

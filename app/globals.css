@@ -10780,6 +10780,23 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 /* Owner controls are outside the post link; selecting a card never navigates. */
 .profile-v2-cell-wrap > label.profile-v2-cell { cursor:pointer; }
 .profile-v2-cell-select { pointer-events:auto; }
+.profile-v2-panel:has([data-profile-batch-active]) { --profile-batch-subtabs-h:54px; }
+.profile-v2-panel:has([data-profile-batch-active]) > .profile-v2-works-header {
+  position:sticky; z-index:53;
+  top:calc(var(--profile-topbar-h) + var(--profile-tabs-h) + env(safe-area-inset-top,0px) + 1px);
+  min-height:var(--profile-batch-subtabs-h); background:var(--background);
+}
+[data-profile-batch-active] .profile-v2-cell-select { top:7px; left:7px; right:auto; width:24px; height:24px; background:none; }
+[data-profile-batch-active] .profile-v2-cell-select input {
+  appearance:none; border-radius:50%; width:21px; height:21px; margin:0;
+  border:2px solid #fff; background:transparent; display:grid; place-items:center; box-shadow:0 1px 4px #0005;
+}
+[data-profile-batch-active] .profile-v2-cell-select input:checked { background:var(--primary); }
+[data-profile-batch-active] .profile-v2-cell-select input:checked::before {
+  content:''; width:5px; height:9px; transform:rotate(45deg) translate(-1px,-1px);
+  border:solid white; border-width:0 2px 2px 0;
+}
+[data-profile-batch-active] .profile-v2-cell-select input:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 
 /* Shared modal scroll policy: preserve the live document position and support independent app scrollers. */
 :root[data-app-scroll-lock] { overflow:hidden; overscroll-behavior:none; }
@@ -10866,3 +10883,31 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   width:21px; height:21px; border-radius:50%; color:white; background:#111a; pointer-events:none;
 }
 [data-forum-presentation='xiaochenshu'] .xiaochenshu-video-marker svg { width:13px; height:13px; }
+
+/* Profile preview: keep actions visible while the profile itself scrolls. */
+.friend-profile-card-layer:has(.friend-profile-card-scroll){overflow:hidden;block-size:100dvh;touch-action:auto}
+.friend-profile-card:has(.friend-profile-card-scroll){display:flex;flex-direction:column;padding:0;max-block-size:100%;overflow:hidden;border-radius:18px}
+.friend-profile-card-close{z-index:2;border-radius:50%}
+.friend-profile-card-scroll{min-block-size:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain;padding:24px 20px 13px;touch-action:pan-y}
+.friend-profile-card-scroll::-webkit-scrollbar{display:none}
+.friend-profile-card .friend-profile-card-avatar{width:84px;height:84px;margin:4px auto 12px;overflow:visible}
+.friend-profile-card-scroll h2{margin:6px auto 0;text-align:center}
+.friend-profile-card-scroll h2 .user-display-name{justify-content:center;width:100%}
+.friend-profile-card-scroll h2 .user-display-name-text{text-align:center;white-space:normal;overflow-wrap:anywhere}
+.friend-profile-card-scroll .friend-profile-card-meta{display:block;color:var(--foreground-muted);font-size:12px;font-weight:700;line-height:1.55}
+.friend-profile-card-medals{margin:10px auto 0;padding:4px}
+.friend-profile-card-medals .user-display-name{display:flex;justify-content:center}
+.friend-profile-card-medals .user-display-badge-list{display:flex;width:218px;max-width:100%;justify-content:center;gap:8px;overflow:visible}
+.friend-profile-card-medals .user-display-badge,.friend-profile-card-medals-more{display:inline-flex;justify-content:center;align-items:center;width:36px;height:35px;flex:0 0 36px}
+.friend-profile-card-medals .user-display-badge-tooltip{display:none}
+.friend-profile-card-medals-more{border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--primary);background:var(--surface-subtle)}
+.friend-profile-card-personal{margin:8px 0 0;color:var(--foreground-muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.friend-profile-card-scroll .friend-profile-card-bio{display:block;margin-top:10px;overflow:visible;white-space:pre-wrap}
+.friend-profile-card-footer{flex:none;padding:0 20px 16px;background:var(--surface-elevated)}
+.friend-profile-card-footer .friend-profile-card-actions{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:9px;margin:0}
+.friend-profile-card-footer .friend-profile-card-actions:not(.is-three-actions):has(>a:only-child){grid-auto-columns:minmax(0,170px)}
+.friend-profile-card-footer .friend-profile-card-action{width:100%;max-width:none;min-width:0;padding-inline:8px}
+.friend-profile-card-footer .friend-profile-card-action-secondary{color:var(--foreground);background:var(--surface-subtle)}
+.friend-profile-card-footer .friend-profile-card-action-primary{color:var(--primary-foreground,#fff)}
+.friend-profile-card-confirm,.friend-profile-card-footer .friend-profile-card-request-error{margin:0 0 8px;line-height:1.45;overflow-wrap:anywhere;font-size:12px}
+.badge-detail-backdrop[data-profile-preview-badge]{z-index:calc(var(--layer-friend-profile) + 2)}

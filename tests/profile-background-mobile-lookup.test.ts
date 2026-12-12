@@ -10,7 +10,7 @@ test('authenticated profile lookup selects and sanitizes only the public custom 
   assert.match(route, /nicknameUsers,[\s\S]*?select: publicProfileLookupSelect/)
   assert.match(route, /remarkOnlyUsers[\s\S]*?select: publicProfileLookupSelect/)
   assert.match(route, /backgroundUrl: publicImageUrl\(friend\.Profile\.backgroundUrl\)/)
-  assert.match(route, /relationshipStatus =([\s\S]*?)blockedIds\.has\(item\.id\) \? 'BLOCKED'/)
+  assert.match(route, /relationshipStatus =([\s\S]*?)pair === 'BLOCKED' \? 'BLOCKED'/)
   assert.match(route, /profile: friend\.Profile \? \{[\s\S]*?backgroundUrl !== undefined/)
   assert.doesNotMatch(route, /backgroundImageSecret|privateBackground|backgroundAccessToken/)
 })

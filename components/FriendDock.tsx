@@ -25,6 +25,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { FriendGroupDialog, type FriendGroupDialogMode } from '@/components/FriendGroupDialog'
 import { FriendAlphabetIndex } from '@/components/FriendAlphabetIndex'
 import { FriendProfileCard } from '@/components/FriendProfileCard'
+import type { QuickRelation } from '@/lib/quick-relationship'
 import { FriendDockBodyBoundary } from '@/components/FriendDockBodyBoundary'
 import { AddFriendButton } from '@/components/FriendRequestActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -2118,11 +2119,12 @@ function FriendDockForViewer({
     }
   }
 
-  function updateFriendRelationship(friendId: string, relationshipStatus: RelationshipStatus) {
+  function updateFriendRelationship(friendId: string, relationshipStatus: RelationshipStatus, quickRelation?: QuickRelation) {
     const update = (items: FriendDockUser[]) => items.map((item) => item.id === friendId
       ? {
           ...item,
           relationshipStatus,
+          quickRelation: quickRelation ?? item.quickRelation,
           requestId: relationshipStatus === 'INCOMING_PENDING' ? item.requestId || null : null,
         }
       : item)
@@ -2814,12 +2816,14 @@ function FriendDockForViewer({
         </FriendDockBodyBoundary>
         {error ? <p className="friend-dock-error">{error}<button type="button" onClick={() => setError('')}>×</button></p> : null}
         {profileFriend ? <FriendProfileCard
+          key={profileFriend.id}
           fromActivityDock
+          viewerId={currentUserId}
           friend={profileFriend}
           onClose={() => setProfileFriend(null)}
           onNavigate={closeDock}
           onMessage={() => void openChat(profileFriend)}
-          onRelationshipChange={(status) => updateFriendRelationship(profileFriend.id, status)}
+          onRelationshipChange={(status, relation) => updateFriendRelationship(profileFriend.id, status, relation)}
         /> : null}
         <ConfirmDialog
           open={Boolean(deleteFriendGroupTarget)}
