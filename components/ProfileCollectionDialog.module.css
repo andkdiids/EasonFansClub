@@ -23,16 +23,25 @@
 .error { color:#dc2626; margin:4px 0; font-size:13px; }
 
 .batchBar {
-  position:fixed; z-index:var(--layer-profile-batch,60); left:50%; bottom:18px; transform:translateX(-50%);
-  width:max-content; max-width:calc(100% - 28px); display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
-  gap:5px; padding:7px; border:1px solid var(--border); border-radius:14px; color:var(--foreground); background:var(--surface);
-  box-shadow:0 5px 24px #0002; font-size:12px;
+  position:sticky; z-index:52;
+  top:calc(var(--profile-topbar-h, 0px) + var(--profile-tabs-h, 0px) + var(--profile-batch-subtabs-h, 0px) + env(safe-area-inset-top, 0px) + 1px);
+  margin:0 var(--profile-content-gutter,10px) 7px; padding:5px 0 7px;
+  color:var(--foreground); background:var(--background); font-size:12px;
 }
-.batchBar button { min-height:37px; border-radius:9px; padding:0 8px; white-space:nowrap; font-weight:650; }
-.batchBar button[data-primary] { color:var(--primary-foreground); background:var(--primary); }
-.batchBar button[data-danger] { color:#dc2626; }
-.batchBar button:disabled { opacity:.47; cursor:not-allowed; }
-.batchBar p { width:100%; text-align:center; margin:0; }
+.batchSummary,.batchSelectionControls,.batchSelectionControls label { display:flex; align-items:center; min-width:0; gap:7px; }
+.batchSummary { justify-content:space-between; min-height:25px; margin-bottom:3px; }
+.selectionCount,.batchSelectionControls label { white-space:nowrap; }
+.batchSelectionControls input { accent-color:var(--primary); }
+.batchSelectionControls a { color:var(--primary); white-space:nowrap; }
+.batchActions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+.batchActions button,.batchRemove { display:grid; min-width:0; min-height:36px; place-items:center;
+  border:1px solid var(--border); border-radius:9px; padding:0 4px;
+  background:var(--surface-elevated); color:var(--foreground); font-weight:700; white-space:nowrap; }
+.batchActions button[data-primary] { color:var(--primary-foreground); background:var(--primary); border-color:var(--primary); }
+.batchActions button[data-danger] { color:var(--danger); border-color:var(--danger); background:color-mix(in srgb,var(--danger) 7%,var(--surface)); }
+.batchBar button:disabled { opacity:.5; cursor:not-allowed; }
+.batchBar p { margin:4px 0 0; }
+.batchRemove { margin-top:5px; min-height:29px; padding-inline:8px; }
 .feedback { color:var(--foreground-muted); font-size:12px; line-height:1.55; }
 .targets { display:grid; gap:6px; }
 .targets button { min-width:0; width:100%; display:flex; align-items:center; gap:10px; text-align:left;
@@ -46,24 +55,3 @@
 .targetCopy small { color:var(--foreground-muted); }
 .targetCheck { width:19px; height:19px; border:1px solid var(--border); border-radius:50%; display:grid; place-items:center; }
 .targets button[aria-pressed='true'] .targetCheck { background:var(--primary); color:var(--primary-foreground); border-color:var(--primary); }
-@media (max-width:767px) {
-  .batchBar { transform:none; left:10px; right:66px; width:auto; max-width:none; bottom:calc(var(--mobile-bottom-nav-total,64px) + 14px); }
-  .batchBar button { padding:0 6px; }
-}
-
-.batchTop { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:0 var(--profile-content-gutter,10px) 8px; padding:4px 0; font-size:12px; }
-.batchTop label { display:inline-flex; align-items:center; gap:5px; }
-.batchTop button { margin-left:auto; color:var(--primary); min-height:32px; }
-.batchTop a { color:var(--primary); }
-.batchActive { padding-bottom:80px; }
-.batchActive :global(.profile-v2-cell-select) { top:7px; left:7px; right:auto; width:24px; height:24px; }
-.batchActive :global(.profile-v2-cell-select input) {
-  appearance:none; border-radius:50%; width:21px; height:21px; margin:0;
-  border:2px solid #fff; background:#1114; display:grid; place-items:center; box-shadow:0 1px 4px #0005;
-}
-.batchActive :global(.profile-v2-cell-select input:checked) { background:var(--primary); }
-.batchActive :global(.profile-v2-cell-select input:checked)::before {
-  content:''; width:5px; height:9px; transform:rotate(45deg) translate(-1px,-1px);
-  border:solid white; border-width:0 2px 2px 0;
-}
-.batchActive :global(.profile-v2-cell-select input:focus-visible) { outline:2px solid var(--primary); outline-offset:2px; }
