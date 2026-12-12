@@ -603,8 +603,16 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     await prisma.shunItemInventory.create({ data: { userId: healthyActor, code: 'TRUST', available: 1 } })
     const healthy = await tx(db => openShunExclusiveChallenge(db, {
       actorId: healthyActor, targetId: healthyTarget, kind: 'TRUST', choice: 'SPLIT', requestKey: randomUUID(),
-    }, new Date(poisonAt.getTime() + 1), admission))
-    const checkAt = healthy.expiresAt
+    }, new Date(poisonAt.getTime() - 60_000), admission))
+    assert.equal(healthy.expiresAt.toISOString(), '2026-12-16T03:59:00.000Z')
+    await prisma.shunExclusiveChallenge.update({ where: { id: healthy.id }, data: {
+      expiresAt: poisonAt, retryAvailableAt: poisonAt,
+    } })
+    await runExclusiveDeadlineSweep(poisonAt)
+    const extended = await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: healthy.id } })
+    assert.equal(extended.status, 'WAITING', 'an old 23:59 start must not lose the response window at midnight')
+    assert.equal(extended.expiresAt.getTime(), healthy.expiresAt.getTime())
+    const checkAt = new Date(healthy.expiresAt.getTime() + 5_000)
     await Promise.all([runExclusiveDeadlineSweep(checkAt), runExclusiveDeadlineSweep(checkAt)])
     const retry = await prisma.shunExclusiveChallenge.findUniqueOrThrow({ where: { id: poison.id } })
     assert.equal(retry.status, 'WAITING')
@@ -613,6 +621,12 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal((await tx(db => getShunExclusiveChallenge(db, healthyActor, healthy.id))).status, 'TIMED_OUT')
     assert.equal(await spendable(healthyActor), 47)
     assert.equal(await spendable(healthyTarget), 33)
+    const targetQuota = async (day: string) => (await readShunDailyReceiveQuota(prisma, day, [healthyTarget], {
+      itemEffects: true, exclusive: true, reservations: false,
+    })).actual.get(healthyTarget) ?? 0
+    assert.equal(await targetQuota('2026-12-15'), 1, 'cross-midnight timeout belongs to the original admission day')
+    assert.equal(await targetQuota('2026-12-16'), 0)
+    assert.equal(await prisma.pointLog.count({ where: { businessKey: { startsWith: 'shun-challenge:' + healthy.id + ':' } } }), 2)
     assert.equal(await spendable(badActor), 40)
     assert.equal(await spendable(badTarget), 40)
     await runExclusiveDeadlineSweep(new Date(retry.retryAvailableAt.getTime() - 1))

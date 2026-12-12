@@ -13,7 +13,7 @@ export const runtime = 'nodejs'
 
 const header = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' }
 const idPattern = /^[a-zA-Z0-9_-]{1,100}$/
-const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: header })
+const json = (body: Record<string, unknown>, status = 200) => NextResponse.json({ ...body, serverNow: Date.now() }, { status, headers: header })
 
 function handle(error: unknown) {
   if (error instanceof ShunError) return json({ code: error.code, message: error.message }, error.status)
@@ -59,9 +59,10 @@ export async function POST(request: Request) {
         kind: body.kind, choice: body.choice, requestKey: body.requestKey,
       }) })
     }
+    const receivedAt = new Date()
     if (body.op === 'choose' && typeof body.id === 'string' && idPattern.test(body.id)
       && (body.round === 1 || body.round === 2) && typeof body.choice === 'string') {
-      return json({ challenge: await shunAdvanceExclusive(body.id, { viewerId: user.id, round: body.round, choice: body.choice }) })
+      return json({ challenge: await shunAdvanceExclusive(body.id, { viewerId: user.id, round: body.round, choice: body.choice, receivedAt }) })
     }
     return json({ code: 'INVALID' }, 400)
   } catch (error) {
