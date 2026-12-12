@@ -1,3 +1,4 @@
+import { legacyStudioShareThumbnail } from '@/lib/studio/thumbnail-view'
 import type { Prisma } from '@prisma/client'
 import { getForumBoardDisplayName } from '@/lib/boards'
 import { publicImageVariantUrl } from '@/lib/image-variants'
@@ -295,7 +296,7 @@ export async function loadStudioShareCardData(projectId: string): Promise<ShareC
   if (!tool) return null
   const metadata = studioProjectMetadata(project.data)
   const dimensions = metadata.width && metadata.height ? `${metadata.width} × ${metadata.height}` : '自定义尺寸图纸'
-  const image = publicImageUrl(project.physicalCoverImage) || publicImageUrl(project.thumbnailUrl)
+  const image = publicImageUrl(project.physicalCoverImage) || legacyStudioShareThumbnail(project.thumbnailUrl)
   const author = project.User.status === 'ACTIVE' && !project.User.isDeleted ? project.User.nickname : '私家E院'
   return {
     type: 'studio',

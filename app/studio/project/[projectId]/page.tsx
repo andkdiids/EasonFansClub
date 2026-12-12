@@ -1,3 +1,4 @@
+import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { StudioPublicProject } from '@/components/studio/StudioPublicProject'
@@ -24,5 +25,5 @@ export default async function StudioPublicProjectPage({ params }: Readonly<{ par
   if (!project || !data || !getStudioTool(data.tool)) notFound()
   void prisma.studioProject.updateMany({ where: { ...PUBLIC_STUDIO_PROJECT_WHERE, id: project.id }, data: { viewCount: { increment: 1 } } }).catch(() => undefined)
   const creator = publicCreatorSummary(project.User)
-  return <StudioPublicProject project={{ id: project.id, title: project.title, description: project.description, thumbnailUrl: publicImageUrl(project.thumbnailUrl), physicalCoverImage: publicImageUrl(project.physicalCoverImage), likeCount: project.likeCount, favoriteCount: project.favoriteCount, viewCount: project.viewCount, downloadCount: project.downloadCount, data, createdAt: project.createdAt.toISOString(), updatedAt: project.updatedAt.toISOString(), author: projectOwnerDisplayName(project.User), creator }} />
+  return <StudioPublicProject project={{ id: project.id, title: project.title, description: project.description, thumbnailUrl: studioThumbnailView(project.id, project.thumbnailUrl), physicalCoverImage: publicImageUrl(project.physicalCoverImage), likeCount: project.likeCount, favoriteCount: project.favoriteCount, viewCount: project.viewCount, downloadCount: project.downloadCount, data, createdAt: project.createdAt.toISOString(), updatedAt: project.updatedAt.toISOString(), author: projectOwnerDisplayName(project.User), creator }} />
 }
