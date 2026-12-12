@@ -413,7 +413,9 @@ export function findEmbeddedMotionVideo(bytes: Uint8Array): Uint8Array | undefin
 
 export function probeLivePhotoUpload(input: LivePhotoProbeInput): LivePhotoProbeResult {
   const imageContainer = detectImageContainer(input.cover)
-  const embedded = imageContainer === 'jpeg' ? findEmbeddedMotionVideo(input.cover) : undefined
+  // A user-confirmed replacement takes precedence over any embedded trailer.
+  const explicitSubstitute=input.manualPairing===true&&Boolean(input.video?.byteLength)
+  const embedded = imageContainer === 'jpeg'&&!explicitSubstitute ? findEmbeddedMotionVideo(input.cover) : undefined
   const videoBytes = input.video?.byteLength ? input.video : embedded
   const videoContainer = detectVideoContainer(videoBytes)
   const appleCover = extractAppleContentIdentifier(input.cover)
@@ -503,6 +505,8 @@ export type SelectionBytes = {
   /** Declared MIME. Only used as a hint for containers we do not parse —
    * it never upgrades a file to a live photo. */
   mime?: string
+  /** Result of bounded random-access Apple metadata inspection, never file names. */
+  appleIdentifier?: string
 }
 
 export type InspectedSelection = {
@@ -552,6 +556,27 @@ function motionPhotoTrailer(input: SelectionBytes, imageContainer: ImageContaine
   return trailer
 }
 
+/** Only a real JPEG APP1 XMP segment can establish a deficient Motion Photo
+ * when its offset cannot describe a local clip; random matching strings cannot. */
+function hasJpegMotionClaim(head:Uint8Array) {
+  for(let cursor=2;cursor+4<=head.length;){
+    if(head[cursor]!==0xff)return false
+    while(head[cursor]===0xff)cursor++
+    const marker=head[cursor++]
+    if(marker===0xda||marker===0xd9||cursor+2>head.length)return false
+    if(marker===0x01||(marker>=0xd0&&marker<=0xd7))continue
+    const length=u16(head,cursor)
+    if(length<2||cursor+length>head.length)return false
+    if(marker===0xe1){
+      const payload=head.subarray(cursor+2,cursor+length)
+      const text=latin1Text(payload,payload.length)
+      if(/^http:\/\/ns\.adobe\.com\/(?:xap\/1\.0\/|xmp\/extension\/)\0/.test(text)&&motionPhotoMetadata(text).marker)return true
+    }
+    cursor+=length
+  }
+  return false
+}
+
 export function inspectSelection(input: SelectionBytes): InspectedSelection {
   const imageContainer = detectImageContainer(input.head)
   const videoContainer = detectVideoContainer(input.head)
@@ -561,7 +586,7 @@ export function inspectSelection(input: SelectionBytes): InspectedSelection {
       kind: 'video',
       imageContainer,
       videoContainer,
-      appleIdentifier: findIdentifier(input.tail) ?? findIdentifier(input.head),
+      appleIdentifier: input.appleIdentifier ?? findIdentifier(input.tail) ?? findIdentifier(input.head),
     }
   }
   if (imageContainer === 'unknown') {
@@ -587,10 +612,9 @@ export function inspectSelection(input: SelectionBytes): InspectedSelection {
   if (meta.marker) {
     const declared = meta.paddedLength ?? meta.videoLength
     const knownSize = input.size ?? 0
-    // A length that cannot fit inside the file is a false claim: the photo is
-    // provably not a motion photo, so it must not take the live photo path.
+    // Motion metadata without a complete clip must not silently become a still.
     if (declared && knownSize > 0 && declared >= knownSize) {
-      return { kind: 'image', imageContainer, videoContainer, hasXmp }
+      return { kind: 'image', imageContainer, videoContainer, hasXmp, ...(hasJpegMotionClaim(input.head)?{motionPhotoClaimed:true,missingPairedVideo:true}: {}) }
     }
     // The still says it carries a clip but this 512KB head has no usable
     // length, so only the server can decide. Sending it down the live photo
@@ -599,7 +623,7 @@ export function inspectSelection(input: SelectionBytes): InspectedSelection {
     return { kind: 'live-photo', pairing: 'MOTION_PHOTO', imageContainer, videoContainer, motionPhotoClaimed: true, hasXmp }
   }
 
-  const appleIdentifier = findIdentifier(input.head) ?? findIdentifier(input.tail)
+  const appleIdentifier = input.appleIdentifier ?? findIdentifier(input.head) ?? findIdentifier(input.tail)
   if (appleIdentifier) {
     // The still claims a paired clip. Until that exact clip shows up in the
     // same selection it is only a normal photo, and it must stay one.
@@ -622,9 +646,8 @@ export function classifySelection(inputs: readonly SelectionBytes[]): Classified
   })
 
   return inspected.map((item) => {
-    if (item.kind !== 'image' || !item.missingPairedVideo || !item.appleIdentifier) {
-      return { ...item, notifyMissingVideo: false }
-    }
+    if (item.kind !== 'image' || !item.missingPairedVideo) return { ...item, notifyMissingVideo: false }
+    if (!item.appleIdentifier) return { ...item, notifyMissingVideo: true }
     const pairedVideoIndex = videoByAppleId.get(item.appleIdentifier)
     if (pairedVideoIndex === undefined) return { ...item, notifyMissingVideo: true }
     return {
@@ -638,7 +661,7 @@ export function classifySelection(inputs: readonly SelectionBytes[]): Classified
   })
 }
 
-export const LIVE_PHOTO_MISSING_VIDEO_NOTICE = '当前浏览器未提供完整实况资源，将作为普通照片上传。'
+export const LIVE_PHOTO_MISSING_VIDEO_NOTICE = '浏览器没有提供完整的实况资源。你可以补选动态视频、明确作为普通照片上传，或取消。'
 
 export type SelectionSummary = {
   accepted: number

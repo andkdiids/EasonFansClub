@@ -117,6 +117,9 @@ jobs:
           expect_gate_failure PHASE_A_LEDGER_UNVERIFIED
           add_fixture_ledger "$peer"
           pnpm exec tsx scripts/check-shun-pack-dark.ts | grep -Fx 'SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED'
+      - name: Test exclusive challenge settlement and balances on loopback
+        if: github.event_name == 'pull_request'
+        run: pnpm exec tsx --test tests/shun-pack-purchase-mysql.test.ts
       - name: Prove compatible B2 may keep B1 as rollback target without deploying
         if: github.event_name != 'pull_request'
         shell: bash

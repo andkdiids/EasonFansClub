@@ -79,7 +79,7 @@ export async function POST(request: Request) {
           return jsonError('ANNUAL_MEMOIR_SHARE_UNAVAILABLE', '当前不在年度分享时段', 403)
         }
         const snapshot = await prisma.annualMemoirSnapshot.findUnique({
-          where: { userId_year: { userId: user.id, year: memoir.year } }, select: { activityId: true },
+          where: { userId_year_activityId: { userId: user.id, year: memoir.year, activityId: activity.id } }, select: { activityId: true },
         })
         if (snapshot?.activityId !== activityId) return jsonError('ANNUAL_MEMOIR_SHARE_UNAVAILABLE', '请先生成年度报告', 403)
       }

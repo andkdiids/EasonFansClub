@@ -385,12 +385,11 @@ export async function shunStartExclusive(actorId: string, options: {
   })
 }
 
-export async function shunAdvanceExclusive(id: string, action: { viewerId: string; choice: unknown; round: number } | null,
+export async function shunAdvanceExclusive(id: string, action: { viewerId: string; choice: unknown; round: number; receivedAt?: Date } | null,
   clock = () => new Date()) {
   if (!canServiceExistingShunPack()) throw new ShunError('DISABLED', '专属挑战暂未开放。')
   return shunTransaction(async tx => {
-    // Use the same clock and global lock as ordinary takes; a click waiting for
-    // this lock cannot override a deadline that has already passed.
+    // Use the same settings lock as ordinary takes for reservations and quota conversion.
     await settings(tx)
     const now = clock()
     return advanceShunExclusiveChallenge(tx, id, now, action, async (actorId, day) => {
@@ -399,9 +398,9 @@ export async function shunAdvanceExclusive(id: string, action: { viewerId: strin
         data: { extraAttemptsUsed: { decrement: 1 } },
       })
       if (changed.count !== 1) throw new Error('SHUN_EXTRA_REFUND_MISSING')
-    }, async targetId => {
+    }, async (targetId, originalDay) => {
       // Recheck actual losses under the same lock; never double count our own reservation.
-      const quota = await shunReceiveQuota(tx, shunDay(now), [targetId], false)
+      const quota = await shunReceiveQuota(tx, originalDay, [targetId], false)
       return shunReceiveQuotaUsed(quota, targetId) < SHUN_DAILY_RECEIVE_LIMIT
     })
   })

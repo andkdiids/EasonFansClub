@@ -48,6 +48,20 @@ export async function withLivePhotoAdmission<T>(work: () => Promise<T>): Promise
   } finally { await unlink(path) }
 }
 
+/** Preserve an independent write lease even if the admitted Web process crashes. */
+export async function retainLivePhotoPut(key: string) {
+  const root = await livePhotoAdmissionRoot()
+  if (!root) throw new Error('Live Photo admission directory not configured')
+  const path = join(root, 'put-' + process.pid + '-' + randomUUID())
+  const marker = await open(path, 'wx', 0o600)
+  try {
+    // Private maintenance-only metadata; not a public log or an object URL.
+    await marker.writeFile(JSON.stringify({ key, startedAt: new Date().toISOString() }))
+    await marker.sync()
+  } finally { await marker.close() }
+  return () => unlink(path)
+}
+
 // Local maintenance only. Invoke as the Web OS user under the existing deployment lock.
 export async function freezeLivePhotoAdmission() {
   const root = await livePhotoAdmissionRoot()

@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { createUUID } from '@/lib/utils/uuid'
+import { sampleShunClock, useShunClock, formatShunTimeLeft, type ShunClockSample } from './ShunChallengeCountdown'
+import { SHUN_CHALLENGE_NOTICE } from './ShunChallengeCountdown'
 import { closeDialogSafely, openDialogSafely } from '@/lib/utils/dialog'
 import styles from './shun.module.css'
 
@@ -27,6 +29,10 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
   const root = useRef<HTMLDialogElement>(null)
   const title = useId()
   const [record, setRecord] = useState<Challenge>()
+  const [clock, setClock] = useState<ShunClockSample | null>(null)
+  const serverNow = useShunClock(clock, record?.status === 'WAITING')
+  const expired = !!record && serverNow !== null && Date.parse(record.expiresAt) <= serverNow
+  const autoRead = useRef(new Set<string>())
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const inFlight = useRef(false)
@@ -45,8 +51,8 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
     fetch('/api/shun-master/challenges?id=' + encodeURIComponent(id), { cache: 'no-store', signal: abort.signal })
       .then(async response => {
         if (!response.ok) throw new Error('LETTER_UNAVAILABLE')
-        const data = await response.json() as { challenge: Challenge }
-        if (!abort.signal.aborted) { setRecord(data.challenge); setError('') }
+        const data = await response.json() as { challenge: Challenge; serverNow: number }
+        if (!abort.signal.aborted) { setRecord(data.challenge); setClock(sampleShunClock(data.serverNow)); setError('') }
       })
       .catch(() => { if (!abort.signal.aborted) setError('暂时无法读取神秘来信，请重试。') })
     return () => abort.abort()
@@ -60,8 +66,22 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
     onResult()
   }, [record, onResult])
 
+  useEffect(() => {
+    if (!expired || record?.status !== 'WAITING') return
+    const key = record.expiresAt
+    const revalidate = () => {
+      if (document.visibilityState !== 'visible' || autoRead.current.has(key)) return
+      autoRead.current.add(key)
+      setRetry(value => value + 1)
+    }
+    // One request after the existing background settlement tick, never a polling loop.
+    const timeout = setTimeout(revalidate, 21_000)
+    document.addEventListener('visibilitychange', revalidate)
+    return () => { clearTimeout(timeout); document.removeEventListener('visibilitychange', revalidate) }
+  }, [expired, record])
+
   async function choose(choice: Choice) {
-    if (inFlight.current || !record) return
+    if (inFlight.current || !record || expired) return
     inFlight.current = true
     setWorking(true)
     setError('')
@@ -71,8 +91,9 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
         body: JSON.stringify({ op: 'choose', id, round: record.round, choice }),
       })
       if (!response.ok) throw new Error('CHOICE_UNAVAILABLE')
-      const data = await response.json() as { challenge: Challenge }
+      const data = await response.json() as { challenge: Challenge; serverNow: number }
       setRecord(data.challenge)
+      setClock(sampleShunClock(data.serverNow))
     } catch {
       setError('暂时无法确认选择，请先刷新来信状态。')
     } finally {
@@ -95,7 +116,9 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
       {record?.status === 'WAITING' && <>
         <p>{record.round > 1 ? '上一轮平局。' : ''}{record.viewerChoice ? '你已作出选择，正在等待对方。' : '作出选择后，双方完成前不会看到彼此的选择。'}</p>
         <small>截止：北京时间 {new Date(record.expiresAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</small>
-        {!record.viewerChoice && <div className={styles.itemDetailActions} data-hand-choices={record.kind === 'GUESS_AFFECTION' || undefined}>
+        {serverNow !== null && !expired && <p>剩余时间：{formatShunTimeLeft(record.expiresAt, serverNow)}</p>}
+        {expired && <p role="status">已到截止时间，正在等待结算。</p>}
+        {!expired && !record.viewerChoice && <div className={styles.itemDetailActions} data-hand-choices={record.kind === 'GUESS_AFFECTION' || undefined}>
           {choices.map(choice => <button key={choice} type="button" aria-label={label[choice]} disabled={working || !!error}
             onClick={() => void choose(choice)}><HandChoice choice={choice} /></button>)}
         </div>}
@@ -154,6 +177,7 @@ export function ShunChallengeStart({ kind, onBack, onStarted }: {
     <p>{kind === 'GUESS_AFFECTION'
       ? '随机挑战一位符合条件的好友，消耗一次顺取机会，不占用你的每日被顺次数。双方完成前，对方不会看到你的选择。'
       : '系统将随机抽取一位符合条件的好友，并消耗一次顺取机会。双方完成前，对方不会看到你的选择。'}</p>
+    <p className={styles.itemFootnote}>{SHUN_CHALLENGE_NOTICE}</p>
     <div className={styles.itemDetailActions} data-hand-choices={kind === 'GUESS_AFFECTION' || undefined}>
       {choices.map(value => <button type="button" key={value} aria-label={label[value]} aria-pressed={choice === value}
         className={choice === value ? styles.itemTabActive : undefined} disabled={busy || uncertain}
