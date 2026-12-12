@@ -138,7 +138,17 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
           symmetric: Math.abs((centerOfRecommend - (friend.x + friend.width / 2)) - ((latest.x + latest.width / 2) - centerOfRecommend)) < 1,
           searchAtEnd: Math.abs(search.right - feed.right) < 1,
           sameEdges: [category, topic, primary.getBoundingClientRect()].every(rect => Math.abs(rect.left - cardEdgeLeft) < 1 && Math.abs(rect.right - cardEdgeRight) < 1),
-          topicsInside: [...document.querySelectorAll('.xiaochenshu-topic-strip a')].every(link => link.getBoundingClientRect().right <= feed.right + 1),
+          topicsInside: (() => {
+              const strip = document.querySelector<HTMLElement>('.xiaochenshu-topic-strip')!
+              const links = [...strip.querySelectorAll('a')]
+              const bounds = strip.getBoundingClientRect()
+              strip.scrollLeft = strip.scrollWidth
+              const last = links.at(-1)?.getBoundingClientRect()
+              const reachable = last !== undefined && last.right <= bounds.right + 1
+              strip.scrollLeft = 0
+              return links.length === 3 && bounds.left >= feed.left - 1 && bounds.right <= feed.right + 1
+                && reachable && links.every(link => link.scrollWidth <= link.clientWidth + 1)
+            })(),
         }
       })
       if (width < 768) assert.deepEqual(aligned, { centered:true, symmetric:true, searchAtEnd:true, sameEdges:true, topicsInside:true })

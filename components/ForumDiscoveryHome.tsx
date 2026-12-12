@@ -74,6 +74,10 @@ function currentUrlWithoutFishPreview() {
   return `${url.pathname}${url.search}`
 }
 
+function requestForumDiscovery(init: RequestInit) {
+  return fetch('/api/forum/discover', init)
+}
+
 export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, initialBoards = [] }: Readonly<{ showDesktopRefresh?: boolean; viewerScope: string; initialBoards?: ForumDiscoveryResponse['boards'] }>) {
   const router = useRouter()
   const pathname = usePathname()
@@ -216,7 +220,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
         let payload = warming?.scope === viewerScope && warming.generation === expectedMemoryGeneration ? await warming.promise : null
         if (controller.signal.aborted) return
         if (!payload) {
-          const response = await fetch('/api/forum/discover', {
+          const response = await requestForumDiscovery({
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
@@ -720,7 +724,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
         const timeout = window.setTimeout(() => controller.abort(), 12_000)
         const promise = (async () => {
           try {
-            const response = await fetch('/api/forum/discover', {
+            const response = await requestForumDiscovery({
               method: 'POST', cache: 'no-store', signal: controller.signal,
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
