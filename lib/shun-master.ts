@@ -304,7 +304,7 @@ async function chooseRandomChallengeFriend(tx: Tx, actorId: string, day: string,
   if (!actor) throw new ShunError('ACCOUNT', '当前账号无法参与顺大师。', 403)
   const excluded = new Set([actorId, ...challenges.map(row => row.targetId)])
   const ids = Array.from(new Set(friends)).filter(id => !excluded.has(id))
-  if (!ids.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂时没有符合条件的好友。')
+  if (!ids.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂无符合挑战条件的好友，请稍后再试。')
   const linked: Prisma.UserWhereInput[] = [
     ...(actor.email && actor.emailVerifiedAt ? [{ email: actor.email, emailVerifiedAt: { not: null } }] : []),
     ...(actor.phone && actor.phoneVerifiedAt ? [{ phone: actor.phone, phoneVerifiedAt: { not: null } }] : []),
@@ -314,12 +314,9 @@ async function chooseRandomChallengeFriend(tx: Tx, actorId: string, day: string,
     select: { id: true },
   })
   const candidateIds = candidates.map(row => row.id)
-  const totals = await shunReceiveQuota(tx, day, [actorId, ...candidateIds])
-  if (shunReceiveQuotaUsed(totals, actorId) >= SHUN_DAILY_RECEIVE_LIMIT) {
-    throw new ShunError('RECEIVE_LIMIT', '你今天的被顺次数已达上限，暂时无法发起可能扣费的挑战。')
-  }
+  const totals = await shunReceiveQuota(tx, day, candidateIds)
   const eligibleIds = candidateIds.filter(id => shunReceiveQuotaUsed(totals, id) < SHUN_DAILY_RECEIVE_LIMIT)
-  if (!eligibleIds.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂时没有符合条件的好友。')
+  if (!eligibleIds.length) throw new ShunError('FRIEND_UNAVAILABLE', '暂无符合挑战条件的好友，请稍后再试。')
   return eligibleIds[randomInt(eligibleIds.length)]
 }
 
@@ -377,9 +374,9 @@ export async function shunStartExclusive(actorId: string, options: {
       })
       const priorDefenses = await tx.shunDefenseReceipt.findMany({ where: { actorId, day }, select: { targetId: true } })
       if (earlierChallenge) throw new ShunError('FRIEND_UNAVAILABLE', '今天已向这位好友使用过这件挑战道具。')
-      const totals = await shunReceiveQuota(tx, day, [actorId, targetId])
-      if ([actorId, targetId].some(id => shunReceiveQuotaUsed(totals, id) >= SHUN_DAILY_RECEIVE_LIMIT)) {
-        throw new ShunError('RECEIVE_LIMIT', '双方有一方已达到每日被顺上限，暂时不能发起挑战。')
+      const totals = await shunReceiveQuota(tx, day, [targetId])
+      if (shunReceiveQuotaUsed(totals, targetId) >= SHUN_DAILY_RECEIVE_LIMIT) {
+        throw new ShunError('FRIEND_UNAVAILABLE', '暂无符合挑战条件的好友，请稍后再试。')
       }
       const usedExtra = legacyCount + challengeCount + priorDefenses.length >= config.attempts
       if (usedExtra) await moveShunExtraAttempts(tx, actorId, day, 0, 1)
@@ -395,12 +392,17 @@ export async function shunAdvanceExclusive(id: string, action: { viewerId: strin
     // Use the same clock and global lock as ordinary takes; a click waiting for
     // this lock cannot override a deadline that has already passed.
     await settings(tx)
-    return advanceShunExclusiveChallenge(tx, id, clock(), action, async (actorId, day) => {
+    const now = clock()
+    return advanceShunExclusiveChallenge(tx, id, now, action, async (actorId, day) => {
       const changed = await tx.shunItemDaily.updateMany({
         where: { userId: actorId, day, extraAttemptsUsed: { gt: 0 } },
         data: { extraAttemptsUsed: { decrement: 1 } },
       })
       if (changed.count !== 1) throw new Error('SHUN_EXTRA_REFUND_MISSING')
+    }, async targetId => {
+      // Recheck actual losses under the same lock; never double count our own reservation.
+      const quota = await shunReceiveQuota(tx, shunDay(now), [targetId], false)
+      return shunReceiveQuotaUsed(quota, targetId) < SHUN_DAILY_RECEIVE_LIMIT
     })
   })
 }
@@ -1466,7 +1468,7 @@ export async function shunItemBox(userId: string, includePack = false) {
     const { rules } = draft
     if (includePack && isShunPackRuntimeReady()) {
       const descriptions = {
-        GUESS_AFFECTION: '向一位好友发起剪刀石头布挑战。',
+        GUESS_AFFECTION: '随机向一位符合条件的好友发起猜拳挑战，消耗一次顺取机会。主动发起挑战不占用自身每日被顺次数，被选中的好友仍受每日被顺次数限制。',
         TRUST: '向一位好友发起独吞或平分的信任挑战。',
         SORRY_THANK_YOU: '持有即自动生效。下一次被顺取时，免除全部损失，并反顺对方随机1—7挂号费，每次触发消耗一个道具。',
       }

@@ -54,7 +54,7 @@ export function applyChallengeChoice(state: ChallengeState, seat: ChallengeSeat,
 export type ChallengeResolution =
   | { status: 'WAITING' }
   | { status: 'RESELECT'; round: number }
-  | { status: 'CANCELLED'; reason: 'FINAL_TIE' | 'ACTOR_DID_NOT_RESELECT'; refundItem: boolean; refundAttempt: boolean; fees: Fees }
+  | { status: 'CANCELLED'; reason: 'FINAL_TIE' | 'ACTOR_DID_NOT_RESELECT' | 'TARGET_RECEIVE_LIMIT'; refundItem: boolean; refundAttempt: boolean; fees: Fees }
   | { status: 'SETTLED' | 'TIMED_OUT'; fees: Fees }
 
 const noFees: Fees = { actorDelta: 0, targetDelta: 0, subsidy: 0 }
