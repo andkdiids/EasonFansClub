@@ -172,13 +172,21 @@ function serializePost(row: DiscoveryRow) {
   const contentImages = splitContentImages(row.content).images
   const imageMedia = row.PostMedia.find((item) => item.type === 'IMAGE' || item.type === 'LIVE_PHOTO')
   const activityCover = row.TopicActivity?.type === 'TOPIC_ACTIVITY' && row.TopicActivity.coverUrl ? publicImageUrl(row.TopicActivity.coverUrl) || row.TopicActivity.coverUrl : null
-  const coverSource = activityCover || (contentImages[0] ? contentImageSrc(contentImages[0]) : null) || imageMedia?.thumbnail || imageMedia?.url || historicalStickerUrl(row.sticker) || null
+  const inlineCover = contentImages[0] ? contentImageSrc(contentImages[0]) : null
+  const videoWithPoster = row.PostMedia.find(item => item.type === 'VIDEO' && item.thumbnail)
+  const inlineMedia = inlineCover ? row.PostMedia.find(item => (item.type === 'IMAGE' || item.type === 'LIVE_PHOTO')
+    && (item.url === inlineCover || (publicImageUrl(inlineCover) && publicImageUrl(item.url) === publicImageUrl(inlineCover)))) : undefined
+  const coverMedia = activityCover ? undefined : inlineCover ? inlineMedia : imageMedia || videoWithPoster
+  const mediaCoverSource = coverMedia && (coverMedia.thumbnail || coverMedia.url)
+  const coverSource = activityCover || (inlineCover ? coverMedia?.thumbnail || inlineCover : mediaCoverSource)
+    || historicalStickerUrl(row.sticker) || null
+  const liveId = coverMedia?.type === 'LIVE_PHOTO' ? livePhotoIdFromUrl(coverMedia.url) : null
   const cover = coverSource ? {
     url: publicImageVariantUrl(coverSource, 'card') || coverSource,
-    width: contentImages[0] ? null : imageMedia?.width || null,
-    height: contentImages[0] ? null : imageMedia?.height || null,
-    mediaType: imageMedia?.type ?? 'IMAGE',
-    videoUrl: livePhotoIdFromUrl(imageMedia?.url) ? `/api/media/live-photo/${livePhotoIdFromUrl(imageMedia?.url)}/video` : null,
+    width: coverMedia?.width || null,
+    height: coverMedia?.height || null,
+    mediaType: coverMedia?.type ?? 'IMAGE',
+    videoUrl: liveId ? '/api/media/live-photo/' + liveId + '/video' : null,
   } : null
   const media = row.PostMedia.map((item) => ({
     id: item.id,
