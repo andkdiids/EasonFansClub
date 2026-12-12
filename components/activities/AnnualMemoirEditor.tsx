@@ -190,7 +190,7 @@ function ShareRewardTiming({ activityId, rewardAt }: { activityId: string; rewar
     <h2 className="font-bold">分享奖励定时发放</h2>
     <p className="text-sm">北京时间 12 月 22 日统一发放。已到账的奖励和预约奖励不受影响。</p>
     <label className="block text-sm">发放时间（北京时间）<input type="datetime-local" min="2026-12-22T00:00" max="2026-12-22T23:59" step={60}
-      className={fieldClass} value={minute} onChange={event => setMinute(event.target.value)} /></label>
+      className="block min-h-10 w-full rounded border border-[var(--border)] bg-[var(--surface)] px-2" value={minute} onChange={event => setMinute(event.target.value)} /></label>
     <button type="button" onClick={() => void save()} disabled={saving || !minute} className="rounded border border-[var(--border)] px-3 py-1.5 text-sm">
       {saving ? '保存中…' : '保存发放时间'}</button>
     {message && <p role="status" className="text-sm">{message}</p>}
