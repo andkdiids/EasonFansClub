@@ -49,3 +49,23 @@ source or output storage and database calls. No pause is needed for ordinary upd
 The handler fixture combines actual GET/POST and the worker with isolated doubles for
 authentication, database, and storage; it is not production, COS, or physical-device
 verification.
+
+### Private storage errors
+
+Configured cutover mode records a separate private PUT marker before dispatch. The
+fixed-length stream has one SDK HTTP attempt with a native transport timeout; the app
+does not race that callback with its own timer. Acknowledged success or an explicit
+authoritative COS rejection retires the marker. A timeout, lost response, unexpected
+provider error, or process exit leaves it unresolved and keeps drain closed. Outside
+configured cutover mode, ordinary storage behavior is unchanged.
+
+A surviving marker is not proof of an object or permission to delete it. Investigate
+its exact key and time through authorized COS request/object evidence and the relevant
+asset state. A HEAD miss alone during an unresolved provider request is not proof.
+Do not delete marker or media on age, PID guess, or a generic 5xx/timeout. If the
+outcome cannot be established, abort the conversion cutover; retain the guarded
+legacy revision and leave marker debt for a controlled follow-up.
+
+If the host itself restarts during cutover, invalidate the old drain proof and recheck
+the filesystem and exact process inventory under the deployment lock before continuing.
+A closed local socket or vanished process is not a remote COS acknowledgment.
