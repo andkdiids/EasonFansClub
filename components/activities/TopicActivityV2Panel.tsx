@@ -13,8 +13,21 @@ import type { TopicActivityUploadedAsset } from '@/lib/content-image-browser'
 import type { TopicActivityV2PublicProgram } from '@/lib/topic-activity-v2-config'
 
 type Payload = { program: TopicActivityV2PublicProgram | null; entries: unknown; canReview: boolean;
-  activity: { activityPostId: string | null; postAuthorId?: string | null; status: string; startsAt: string | null; endsAt: string | null; allowImageAttachments: boolean };
-  myProgress: { totalGrantedPoints: number; platformGrantedPoints: number; fixedGrantedPoints: number; remainingPlatformCount: number | null; medal: unknown; submissions: unknown[]; grants: unknown[]; testAttempts?: unknown[]; submittedCount: number; approvedCount: number } | null }
+  activity: { activityPostId: string | null; postAuthorId?: string | null; status: string; startsAt: string | null; endsAt: string | null; rewardGrantAt?: string | null; allowImageAttachments: boolean };
+  myProgress: { totalGrantedPoints: number; platformGrantedPoints: number; fixedGrantedPoints: number; remainingPlatformCount: number | null; medal: unknown; shareMedalStatus?: string | null; submissions: unknown[]; grants: unknown[]; testAttempts?: unknown[]; submittedCount: number; approvedCount: number } | null }
+function annualRewardText(status: string | null | undefined) {
+  return ({ GRANTED: '奖励已发放', FAILED: '奖励发放失败', PROCESSING: '奖励发放中', PENDING: '奖励待发放' } as Record<string, string>)[status || ''] || '奖励待审核'
+}
+function annualRewardDate(value: string | null | undefined) {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric',
+  }).format(date)
+}
+function rewardRow(row: unknown) {
+  return row && typeof row === 'object' ? row as { rewardEntryId?: string; kind?: string; status?: string; grantedAt?: string; points?: number } : null
+}
 const button = 'min-h-10 rounded-sm border border-[var(--border)] px-4 text-sm font-bold disabled:opacity-40'
 function statusLabel(status: string) { return ({ PENDING: '待审核', APPROVED: '已通过', REJECTED: '未通过', WITHDRAWN: '已撤回，可重新提交', GRANTED: '奖励已发放', NOT_STARTED: '尚未提交' } as Record<string, string>)[status] || '暂不可用' }
 
@@ -127,6 +140,7 @@ export function TopicActivityV2Panel({ activityId, isAuthenticated = false, curr
   const selected = entries.find((entry) => entry.id === activeEntry && entry.enabled)
   const selectedProgress = progress.find((item) => item.rewardEntryId === activeEntry)
   const selectedState = selectedProgress?.status || 'NOT_STARTED'
+  const rewardDate = annualMemoir ? annualRewardDate(payload.activity.rewardGrantAt) : null
   const selectedCanSubmit = Boolean((!annualMemoir || annualMemoir.canShare) && program.platformRewards.enabled && selected && isAuthenticated && active && canSubmitTopicActivityV2Entry(selectedState, selected.allowResubmit) && (!selected.startsAt || Date.now() >= Date.parse(selected.startsAt)) && (!selected.endsAt || Date.now() <= Date.parse(selected.endsAt)) && (selected.maxImages === 0 || payload.activity.allowImageAttachments))
   const selectedCanWithdraw = Boolean(isAuthenticated && selectedState === 'PENDING' && selectedProgress?.submissionId)
   const selectedStatusLabel = selectedState === 'GRANTED' && selectedProgress?.grantedPoints !== null && selectedProgress?.grantedPoints !== undefined ? `已获得 ${selectedProgress.grantedPoints} 挂号费` : statusLabel(selectedState)
@@ -137,14 +151,26 @@ export function TopicActivityV2Panel({ activityId, isAuthenticated = false, curr
     {!annualMemoir && payload.myProgress ? <section className="space-y-2 border border-[var(--border)] p-3"><h3 className="font-bold">我的参与进度</h3><p className="text-sm">已提交 {payload.myProgress.submittedCount} 次 · 已通过 {payload.myProgress.approvedCount} 次</p><p className="text-sm">固定奖励：{payload.myProgress.fixedGrantedPoints} · 平台奖励：{payload.myProgress.platformGrantedPoints} · 累计：{payload.myProgress.totalGrantedPoints} 挂号费</p><p className="text-sm">{payload.myProgress.remainingPlatformCount === null ? '平台数量不设上限' : '剩余可领奖平台数量：' + payload.myProgress.remainingPlatformCount} · 限定勋章：{payload.myProgress.medal ? '已获得' : '尚未获得'}</p></section> : null}
     {!annualMemoir && program.fixedReward.enabled ? <section className="space-y-2 border-t border-[var(--border)] pt-4"><h3 className="font-bold">固定奖励{program.showRewards ? ' · ' + program.fixedReward.points + ' 挂号费' : ''}</h3><p className="text-sm">{program.fixedReward.description}</p><p className="text-xs text-[var(--foreground-muted)]">完成指定站内行为后独立领取；不要求完成所有平台任务。</p>{isAuthenticated ? <button type="button" className={button} disabled={pending || Boolean(payload.myProgress?.fixedGrantedPoints)} onClick={() => void write(base + '/fixed-reward')}>{pending ? '处理中…' : payload.myProgress?.fixedGrantedPoints ? '固定奖励已获得' : '领取 / 申请固定奖励'}</button> : null}</section> : null}
     {!annualMemoir && program.medal.enabled ? <section className="space-y-2 border-t border-[var(--border)] pt-4"><h3 className="font-bold">活动限定勋章</h3><p className="text-sm">{program.medal.description}</p><p className="text-xs text-[var(--foreground-muted)]">首次符合配置的有效参与后授予；多个平台或重复测试不会重复授予。</p></section> : null}
+    {annualMemoir && payload.myProgress?.shareMedalStatus &&
+      <p className="text-sm text-[var(--foreground-muted)]">
+        年度限定勋章 · {annualRewardText(payload.myProgress.shareMedalStatus)}
+        {payload.myProgress.shareMedalStatus === 'PENDING' && rewardDate ? ' · 奖励将于' + rewardDate + '统一发放' : null}
+      </p>}
     {program.platformRewards.enabled ? <section className="space-y-3 border-t border-[var(--border)] pt-4"><h3 className="font-bold">{annualMemoir ? '五平台分享进度' : '参与平台'}</h3><p className="text-sm text-[var(--foreground-muted)]">{annualMemoir ? '分享你的年度回忆，上传截图后可在这里查看审核结果。' : '选择平台查看要求与提交状态；相同平台的不同入口分别计算奖励资格。'}</p>{shareLocked && <p className="border-l-2 border-[#8c536a] bg-[#f9eee3] px-3 py-2 text-sm text-[#4d2a3e]">生成年度回忆后，即可上传分享截图。</p>}<div className={annualMemoir ? 'grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2' : 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap'}>{entries.filter((entry) => entry.enabled).map((entry) => {
       const entryProgress = progress.find((item) => item.rewardEntryId === entry.id)
       const state = entryProgress?.status || 'NOT_STARTED'
+      const reward = annualMemoir ? payload.myProgress?.grants.map(rewardRow).find(row => row?.rewardEntryId === entry.id && row.kind === 'POINTS' && row.status !== 'CANCELLED') : null
+      const approvalPassed = state === 'GRANTED' || state === 'APPROVED'
       const label = state === 'GRANTED' && entryProgress?.grantedPoints !== null && entryProgress?.grantedPoints !== undefined ? `已获得 ${entryProgress.grantedPoints} 挂号费` : statusLabel(state)
       if (shareLocked) return <article key={entry.id} className="min-w-0 rounded-sm border border-[#ddbec4] bg-[#f9eee3] px-3 py-3 text-[#4d2a3e]">
         <p className="break-words font-bold">{entry.platformName}</p><p className="mt-1 text-sm">{entry.points} 挂号费 · 分享未解锁</p>
       </article>
-      return <button key={entry.id} type="button" aria-haspopup="dialog" className={button + (annualMemoir ? ' min-w-0 w-full rounded-sm border-[#ddbec4] bg-[#f9eee3] px-3 py-3 text-left text-[#4d2a3e] hover:bg-[#f4e4db]' : ' min-w-0 px-3 py-2 text-left sm:max-w-xs')} disabled={pending || uploading} onClick={(event) => { triggerRef.current = event.currentTarget; setActiveEntry(entry.id); setAssets([]); setRemark('') }}><span className="block break-words">{entry.platformName}</span><span className="block text-xs font-normal">{label}</span>{annualMemoir && <span className="mt-1 block text-sm font-normal">{entry.points} 挂号费 · {state !== 'NOT_STARTED' ? '查看审核结果' : annualMemoir.canShare ? '上传截图' : '查看分享要求'}</span>}</button>
+      return <button key={entry.id} type="button" aria-haspopup="dialog" className={button + (annualMemoir ? ' min-w-0 w-full rounded-sm border-[#ddbec4] bg-[#f9eee3] px-3 py-3 text-left text-[#4d2a3e] hover:bg-[#f4e4db]' : ' min-w-0 px-3 py-2 text-left sm:max-w-xs')} disabled={pending || uploading} onClick={(event) => { triggerRef.current = event.currentTarget; setActiveEntry(entry.id); setAssets([]); setRemark('') }}><span className="block break-words">{entry.platformName}</span><span className="block text-xs font-normal">{annualMemoir && approvalPassed ? '审核通过' : label}</span>
+        {annualMemoir && approvalPassed && <span className="block text-xs font-normal">
+          {annualRewardText(reward?.status || 'PENDING')}
+          {reward?.status === 'GRANTED' ? ' · ' + (reward.points ?? entry.points) + ' 挂号费' + (annualRewardDate(reward.grantedAt) ? ' · ' + annualRewardDate(reward.grantedAt) : '')
+            : (!reward || reward.status === 'PENDING') && rewardDate ? ' · 奖励将于' + rewardDate + '统一发放' : null}
+        </span>}{annualMemoir && <span className="mt-1 block text-sm font-normal">{entry.points} 挂号费 · {state !== 'NOT_STARTED' ? '查看审核结果' : annualMemoir.canShare ? '上传截图' : '查看分享要求'}</span>}</button>
     })}</div></section> : null}
     {selected ? <dialog ref={dialogRef} aria-labelledby="platform-task-title" aria-describedby="platform-task-status" onCancel={(event) => { event.preventDefault(); closeEntry() }} onKeyDown={(event) => {
       if (event.key !== 'Tab') return

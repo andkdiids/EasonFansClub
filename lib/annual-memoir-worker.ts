@@ -1,5 +1,6 @@
 import { fulfillMemoirReservation } from '@/lib/annual-memoir-reservation'
 import { getMemoirAvailability } from '@/lib/annual-memoir-policy'
+import { uses2026MemoirShareRewards } from '@/lib/annual-memoir-share-rewards'
 import { upsertNotificationWithDb } from '@/lib/notification-write'
 import { prisma } from '@/lib/prisma'
 import { grantBadgeWithTransaction } from '@/lib/badge-service'
@@ -17,7 +18,7 @@ async function settleSnapshot(id: string, activityId: string, now: Date) {
       where: { id }, include: { activity: { include: { annualMemoirConfig: true } } },
     })
     const config = row?.activity.annualMemoirConfig
-    if (!row || row.settledAt || !config?.enabled || config.publishedYear !== config.year || !config.annualBadgeId ||
+    if (!row || row.settledAt || uses2026MemoirShareRewards(config) || !config?.enabled || config.publishedYear !== config.year || !config.annualBadgeId ||
       row.activity.type !== 'TOPIC_ACTIVITY' || row.activity.status !== 'PUBLISHED' ||
       config.settlementAt < config.endsAt || now < config.settlementAt ||
       row.createdAt < config.reportOpensAt || row.createdAt >= config.endsAt) return
@@ -94,7 +95,7 @@ export async function runAnnualMemoirMaintenance(now = new Date()) {
     where: {
       id: settlementCursor ? { gt: settlementCursor } : undefined,
       settledAt: null,
-      activity: { status: 'PUBLISHED', annualMemoirConfig: { enabled: true, publishedYear: { not: null }, annualBadgeId: { not: null }, settlementAt: { lte: now }, endsAt: { lte: now } } },
+      activity: { status: 'PUBLISHED', annualMemoirConfig: { enabled: true, publishedYear: { not: null }, annualBadgeId: { not: null }, settlementAt: { lte: now }, endsAt: { lte: now }, NOT: { year: 2026, publishedYear: 2026 } } },
     },
     orderBy: { id: 'asc' }, take: 25, select: { id: true, activityId: true },
   })
