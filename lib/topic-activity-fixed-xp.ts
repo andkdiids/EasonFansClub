@@ -13,20 +13,24 @@ export class TopicFixedXpError extends Error {
   }
 }
 
-// Stage A: regenerate readers with the new enum without permitting production writes.
-const TOPIC_FIXED_XP_RELEASE_ENABLED: boolean = false
+// Stage B: enable with the Stage A enum and compatible readers already deployed.
+const TOPIC_FIXED_XP_RELEASE_ENABLED: boolean = true
 
 export function topicFixedXpWritesEnabled() {
-  if (TOPIC_FIXED_XP_RELEASE_ENABLED) return true
-  if (process.env.NODE_ENV !== 'test' || process.env.TOPIC_FIXED_XP_TEST_ONLY !== '1') return false
+  if (process.env.NODE_ENV !== 'test') return TOPIC_FIXED_XP_RELEASE_ENABLED
+  const override = process.env.TOPIC_FIXED_XP_TEST_ONLY
+  if (override !== '0' && override !== '1') return TOPIC_FIXED_XP_RELEASE_ENABLED
   const database = process.env.DATABASE_URL
-  if (!database) return true // in-memory fixtures only
-  if (process.env.TOPIC_FIXED_XP_MYSQL_QA !== '1' || database !== process.env.TOPIC_FIXED_XP_MYSQL_URL) return false
-  try {
-    const url = new URL(database)
-    return url.protocol === 'mysql:' && url.hostname === '127.0.0.1' && url.port === '33389' &&
-      url.pathname === '/ecfc_topic_fixed_xp_qa' && !url.search && !url.hash
-  } catch { return false }
+  // Do not allow a test fixture override with any non-disposable database.
+  if (database) {
+    if (process.env.TOPIC_FIXED_XP_MYSQL_QA !== '1' || database !== process.env.TOPIC_FIXED_XP_MYSQL_URL) return false
+    try {
+      const url = new URL(database)
+      if (url.protocol !== 'mysql:' || url.hostname !== '127.0.0.1' || url.port !== '33389' ||
+          url.pathname !== '/ecfc_topic_fixed_xp_qa' || url.search || url.hash) return false
+    } catch { return false }
+  }
+  return override === '1'
 }
 
 export function normalizeTopicFixedXpConfig(input: {

@@ -11,7 +11,7 @@ test('fixed topic XP, fully migrated disposable MySQL', { skip: process.env.TOPI
   process.env.DATABASE_URL = expected
   const { prisma } = await import('@/lib/prisma')
   const { saveTopicActivityV2Program, claimTopicActivityV2FixedReward, dispatchDueTopicActivityV2Rewards,
-    submitTopicActivityV2Task, reviewTopicActivityV2Submission } = await import('@/lib/topic-activity-v2')
+    submitTopicActivityV2Task, reviewTopicActivityV2Submission, getTopicActivityV2View } = await import('@/lib/topic-activity-v2')
   const { createDefaultTopicActivityV2Program } = await import('@/lib/topic-activity-v2-config')
   const id = (part: string) => prefix + '-' + part
   const prefix = 'qa-xp-' + randomUUID().slice(0, 12)
@@ -45,11 +45,14 @@ test('fixed topic XP, fully migrated disposable MySQL', { skip: process.env.TOPI
     const {activityId}=generic
     generic.program.fixedReward={...generic.program.fixedReward,type:'EXPERIENCE',points:0,experience:xp}
     generic.program.platformRewards.enabled=true
+    const badgeId = id('medal')
+    await prisma.badge.create({ data:{ id:badgeId, name:badgeId, slug:badgeId, code:badgeId } })
+    generic.program.medal={enabled:true,badgeId,description:'isolated fixture',triggers:['PLATFORM'],allowLateReview:true}
     generic.program.entries=[{id:id('platform'),platformKey:'weibo',platformName:'weibo',title:'投稿',instructions:'测试',materialRequirement:'',
       minImages:0,maxImages:0,points:96,enabled:true,sortOrder:0,startsAt:null,endsAt:null,allowResubmit:true}]
-    delete process.env.TOPIC_FIXED_XP_TEST_ONLY
+    process.env.TOPIC_FIXED_XP_TEST_ONLY='0'
     await assert.rejects(saveTopicActivityV2Program(activityId,admin,generic.program),{code:'TOPIC_FIXED_XP_NOT_ENABLED'})
-    process.env.TOPIC_FIXED_XP_TEST_ONLY='1'
+    delete process.env.TOPIC_FIXED_XP_TEST_ONLY
     await assert.rejects(saveTopicActivityV2Program(activityId,limited,generic.program),{code:'TOPIC_FIXED_XP_FORBIDDEN'})
     await saveTopicActivityV2Program(activityId,admin,generic.program)
     await prisma.activity.update({where:{id:activityId},data:{rewardGrantMode:'SCHEDULED',rewardGrantAt:time(60_000)}})
@@ -65,6 +68,17 @@ test('fixed topic XP, fully migrated disposable MySQL', { skip: process.env.TOPI
     const receipt = {sourceType:'TOPIC_ACTIVITY_FIXED_XP',sourceId:claim.grant.id}
     await dispatchDueTopicActivityV2Rewards({now:time(60_000)})
     assert.equal(await prisma.experienceLog.count({where:receipt}),0)
+    // Exercise the same readable/off path as rolling back to Stage A.
+    process.env.TOPIC_FIXED_XP_TEST_ONLY='0'
+    await dispatchDueTopicActivityV2Rewards({now:time(120_000)})
+    const paused = await getTopicActivityV2View(activityId,userId)
+    const pending = (paused.myProgress?.grants as Array<{id:string;kind:string;status:string}>).find(row=>row.id===claim.grant.id)
+    assert.equal(pending?.kind,'EXPERIENCE');assert.equal(pending?.status,'PENDING')
+    assert.equal(await prisma.experienceLog.count({where:receipt}),0)
+    assert.equal(await prisma.pointLog.count({where:{activityId,userId}}),1)
+    assert.equal(await prisma.userBadge.count({where:{userId,badgeId}}),1)
+    assert.equal(await prisma.topicActivityRewardGrant.count({where:{activityId,userId,kind:'BADGE',status:'GRANTED'}}),1)
+    delete process.env.TOPIC_FIXED_XP_TEST_ONLY
     await prisma.user.update({where:{id:userId},data:{exp:2_147_483_646}})
     await dispatchDueTopicActivityV2Rewards({now:time(120_000)})
     const failed=await prisma.topicActivityRewardGrant.findUniqueOrThrow({where:{id:claim.grant.id}})
@@ -80,6 +94,16 @@ test('fixed topic XP, fully migrated disposable MySQL', { skip: process.env.TOPI
     assert.equal(user.exp,120);assert.equal(user.experience,120)
     assert.equal(await prisma.dailyExperienceRecord.count({where:{userId}}),0)
     assert.equal(await prisma.pointLog.count({where:{activityId,userId}}),1)
+    assert.equal(await prisma.userBadge.count({where:{userId,badgeId}}),1)
+    process.env.TOPIC_FIXED_XP_TEST_ONLY='0'
+    await dispatchDueTopicActivityV2Rewards({now:time(360_000)})
+    const pausedPaid = await getTopicActivityV2View(activityId,userId)
+    assert.equal(pausedPaid.myProgress?.fixedGrantedExperience,xp)
+    assert.equal(pausedPaid.myProgress?.fixedRewardGranted,true)
+    assert.equal(await prisma.experienceLog.count({where:receipt}),1)
+    assert.equal(await prisma.pointLog.count({where:{activityId,userId}}),1)
+    assert.equal(await prisma.userBadge.count({where:{userId,badgeId}}),1)
+    delete process.env.TOPIC_FIXED_XP_TEST_ONLY
 
     const legacy=await setup('legacy')
     await saveTopicActivityV2Program(legacy.activityId,admin,legacy.program)
