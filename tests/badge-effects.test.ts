@@ -112,7 +112,9 @@ test('shine uses a duplicate alpha image and a clipped scan instead of a rectang
   assert.match(css, /\.badge-effect-glow \.badge-exterior-halo[^}]*animation:eason-badge-halo-glow/)
   assert.match(css, /\[data-badge-motion='pause'\][^}]*animation-play-state:paused/)
   assert.match(component, /IntersectionObserver/)
-  assert.match(component, /observer\.unobserve\(element\)/)
+  assert.match(component, /badgeMotionObserver\?\.unobserve\(element\)/)
+  assert.match(component, /observedBadges\.delete\(element\)/)
+  assert.match(component, /removeEventListener\('visibilitychange', refreshBadgeMotionForTab\)/)
   assert.match(css, /filter:drop-shadow/)
   assert.doesNotMatch(css, /@property[^}]*badge-shine/)
   assert.doesNotMatch(component, /<img[^>]+badge-visual-shine/)
@@ -148,7 +150,7 @@ test('profile UID stays static while the shared nickname overlay remains text-on
 
 test('museum list retains grayscale and the mini showcase shares the alpha-based halo', () => {
   const css = read('app/globals.css')
-  assert.match(read('components/BadgeExhibitionHall.tsx'), /effectType: 'NONE'[^>]*grayscale=\{!obtained \|\| badge\.isGrayed\}/)
+  assert.match(read('components/BadgeExhibitionHall.tsx'), /<BadgeImage badge=\{badge\}[^>]*grayscale=\{!obtained \|\| badge\.isGrayed\}/)
   assert.match(read('components/BadgeMiniShowcase.tsx'), /<BadgeImage badge=\{item\}/)
   assert.match(css, /\.badge-museum-item:not\(\.is-obtained\)[^{}]*:is\(\.badge-shimmer-layer,\.badge-exterior-halo\) \{ display:none/)
   assert.doesNotMatch(css, /\.badge-museum-item[^}]*box-shadow:[^n]/)

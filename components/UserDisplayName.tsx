@@ -103,37 +103,54 @@ export function badgeTextStyle(badge?: BadgeNameBadge | null): BadgeTextStyle {
 
 export function BadgeName({ badge, className = '' }: { badge: BadgeNameBadge; className?: string }) {
   const effectClass = badgeNameEffectClass(badge.effectType)
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (effectClass && ref.current) return observeBadgeMotion(ref.current)
+  }, [effectClass])
   return (
-    <span className={`badge-name-display ${effectClass} ${className}`.trim()} style={badgeTextStyle(badge)}>
+    <span ref={ref} data-badge-motion={effectClass ? 'pause' : undefined} className={`badge-name-display ${effectClass} ${className}`.trim()} style={badgeTextStyle(badge)}>
       {badge.name}
     </span>
   )
 }
 
 let badgeMotionObserver: IntersectionObserver | undefined
-let observedBadges = 0
+const observedBadges = new Map<HTMLElement, boolean>()
+
+function applyBadgeMotion(element: HTMLElement, inViewport: boolean) {
+  element.dataset.badgeMotion = inViewport && !document.hidden ? 'play' : 'pause'
+}
+
+function refreshBadgeMotionForTab() {
+  for (const [element, inViewport] of observedBadges) applyBadgeMotion(element, inViewport)
+}
 
 function observeBadgeMotion(element: HTMLSpanElement) {
-  if (typeof IntersectionObserver === 'undefined') {
-    element.dataset.badgeMotion = 'play'
-    return
+  if (!observedBadges.size) document.addEventListener('visibilitychange', refreshBadgeMotionForTab)
+  const supportsObserver = typeof IntersectionObserver !== 'undefined'
+  observedBadges.set(element, !supportsObserver)
+  applyBadgeMotion(element, !supportsObserver)
+  if (supportsObserver) {
+    badgeMotionObserver ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const node = target as HTMLElement
+        if (!observedBadges.has(node)) continue
+        observedBadges.set(node, isIntersecting)
+        applyBadgeMotion(node, isIntersecting)
+      }
+    })
+    badgeMotionObserver.observe(element)
   }
-  badgeMotionObserver ??= new IntersectionObserver(entries => {
-    for (const entry of entries) (entry.target as HTMLElement).dataset.badgeMotion = entry.isIntersecting ? 'play' : 'pause'
-  })
-  const observer = badgeMotionObserver
-  observer.observe(element)
-  observedBadges += 1
   return () => {
-    observer.unobserve(element)
-    observedBadges -= 1
-    if (!observedBadges) {
-      observer.disconnect()
+    badgeMotionObserver?.unobserve(element)
+    observedBadges.delete(element)
+    if (!observedBadges.size) {
+      badgeMotionObserver?.disconnect()
       badgeMotionObserver = undefined
+      document.removeEventListener('visibilitychange', refreshBadgeMotionForTab)
     }
   }
 }
-
 export function BadgeImage({ badge, size = 'inline', className = '', grayscale = false }: { badge: Pick<UserDisplayNameBadge, 'name' | 'imageUrl' | 'effectType'> & { isGrayed?: boolean }; size?: 'inline' | 'wall' | 'detail'; className?: string; grayscale?: boolean }) {
   const [failedSource, setFailedSource] = useState<string | null>(null)
   const visual = useRef<HTMLSpanElement>(null)

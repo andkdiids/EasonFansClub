@@ -516,6 +516,52 @@ function badgeEquipmentSummaryFromCollection(records: DbUserBadge[], equipped: n
   return { obtained, equipped, unequipped: Math.max(0, obtained - equipped), eligibleUnequipped: Math.max(0, eligible - equipped) }
 }
 
+const BADGE_HISTORY_PAGE_SIZE = 24
+
+export function parseBadgeHistoryCursor(value: string | null) {
+  if (!value) return value === null ? null : undefined
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)~([a-zA-Z0-9_-]{1,64})$/.exec(value)
+  if (!match) return undefined
+  const obtainedAt = new Date(match[1])
+  return Number.isFinite(obtainedAt.getTime()) && obtainedAt.toISOString() === match[1]
+    ? { obtainedAt, id: match[2] }
+    : undefined
+}
+
+/** An authorized, target-scoped page. The caller enforces showBadgeHistory. */
+export async function getBadgeAcquisitionPage(userId: string, viewerId: string | null | undefined, cursor: NonNullable<ReturnType<typeof parseBadgeHistoryCursor>> | null) {
+  const isSelf = userId === viewerId
+  const records = await prisma.userBadge.findMany({
+    where: {
+      userId,
+      ...(isSelf ? {} : { isHidden: false, Badge: { visibility: 'PUBLIC' }, AND: [currentUserBadgeWhere()] }),
+      ...(cursor ? { OR: [{ obtainedAt: { lt: cursor.obtainedAt } }, { obtainedAt: cursor.obtainedAt, id: { lt: cursor.id } }] } : {}),
+    },
+    orderBy: [{ obtainedAt: 'desc' }, { id: 'desc' }],
+    take: BADGE_HISTORY_PAGE_SIZE + 1,
+    select: USER_BADGE_SELECT,
+  })
+  const page = records.slice(0, BADGE_HISTORY_PAGE_SIZE)
+  const visible = page.filter((record) => {
+    const decision = resolveBadgeVisibility({ viewerId, ownerId: userId, badge: record.Badge, userBadge: record, context: 'PROFILE' })
+    return decision.canSeeMetadata && decision.canSeeOwnership && decision.canSeeAcquisition
+  })
+  const current = new Set(visible.filter((record) => isUserBadgeActive(record)).map((record) => record.Badge.id))
+  const equipped = isSelf && current.size ? await prisma.userEquippedBadge.findMany({
+    where: { userId, badgeId: { in: [...current] } },
+    select: { badgeId: true },
+  }) : []
+  const equippedIds = new Set(equipped.map((row) => row.badgeId))
+  const end = page[page.length - 1]
+  return {
+    items: visible.map((record) => {
+      const canEquip = isUserBadgeActive(record)
+      const badge = obtainedBadgeView(record, canEquip && equippedIds.has(record.Badge.id))
+      return { recordId: record.id, badge: { ...badge, isWearable: canEquip && badge.isWearable }, status: record.status === 'ACTIVE' && !canEquip ? 'EXPIRED' : record.status }
+    }),
+    nextCursor: records.length > BADGE_HISTORY_PAGE_SIZE && end ? end.obtainedAt.toISOString() + '~' + end.id : null,
+  }
+}
 export async function getBadgeCollection(userId: string, viewerId?: string | null): Promise<BadgeCollectionView | null> {
   const target = await prisma.user.findFirst({
     where: { id: userId, status: 'ACTIVE', isDeleted: false, Profile: { isNot: null } },
@@ -574,7 +620,7 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
     const highest = getHighestOwnedTierByGroup(relationVisibleRecords.map((record) => record.Badge), new Set(relationVisibleRecords.map((record) => record.Badge.id)))
     const recordByVisibleBadgeId = new Map(relationVisibleRecords.map((record) => [record.Badge.id, record]))
     const showcase = await buildShowcaseViews(userId, false, recordByVisibleBadgeId)
-    const recent = relationVisibleRecords.slice(0, 5).map((record) => obtainedBadgeView(record, equippedPositions.has(record.Badge.id), undefined, false, equippedPositions.get(record.Badge.id)))
+    const recent = relationVisibleRecords.slice(0, 6).map((record) => obtainedBadgeView(record, equippedPositions.has(record.Badge.id), undefined, false, equippedPositions.get(record.Badge.id)))
     return {
       target: { id: target.id, uid: target.uid },
       isSelf: false,
@@ -612,7 +658,7 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
   const hiddenObtainedCount = records.filter((record) => record.Badge.visibility === 'HIDDEN').length
   const itemByBadgeId = new Map(items.map((item) => [item.id, item]))
   const showcase = await buildShowcaseViews(userId, true, recordByBadgeId)
-  const recent = records.slice(0, 5).flatMap((record) => itemByBadgeId.get(record.Badge.id) ? [itemByBadgeId.get(record.Badge.id)!] : [])
+  const recent = records.slice(0, 6).flatMap((record) => itemByBadgeId.get(record.Badge.id) ? [itemByBadgeId.get(record.Badge.id)!] : [])
   const seriesCompletions = await buildSeriesCompletionViews(allBadges, ownedIds, itemByBadgeId)
 
   return {
@@ -860,7 +906,7 @@ export async function getBadgeProfileSummary(userId: string, viewerId?: string |
     prisma.userBadge.findMany({
       where: { userId, ...currentUserBadgeWhere(now), ...(isSelf ? {} : { isHidden: false }) },
       orderBy: [{ awardedAt: 'desc' }, { grantedAt: 'desc' }, { id: 'desc' }],
-      take: 5,
+      take: 6,
       select: USER_BADGE_SELECT,
     }),
     prisma.userBadgeShowcase.findMany({
