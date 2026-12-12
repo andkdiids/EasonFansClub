@@ -1,3 +1,4 @@
+import { auditShunRevengeDay } from '../lib/shun-revenge-audit'
 import { createV3Friendship, createManyV3Friendships, deleteV3Friendship } from './fixtures/relation-v3'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -443,6 +444,11 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
         assert.equal((await shunTargetFriends(capturer.id)).eligibleIds.includes(originalActor.id), false)
       }
     }
+
+    const audited = await auditShunRevengeDay(prisma, day, null)
+    assert.ok(audited.verified >= 7)
+    assert.equal(audited.missingOrInvalidEffect + audited.itemMismatch + audited.feeMismatch, 0)
+    console.log('best-bad-friend-history-audit-real-mysql: successful receipts and item debits reconcile')
     console.log('best-bad-friend-real-mysql: 0,1,2,3,4,7, quota unchanged, one item, two fee legs, shared cap remains')
 
     // The earlier gift can randomly award EXTRA_SUSPECT. Reservation expiry
