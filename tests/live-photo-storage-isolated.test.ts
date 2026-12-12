@@ -38,7 +38,8 @@ test('private media storage wrapper round-trips and ranges against an isolated C
     readPrivateLivePhotoObject: (input: { key: string; range: { start: number; end: number; total: number } | null }) => Promise<{ body: Buffer; status: number; contentRange: string | null }>
     deleteLivePhotoObjects: (keys: string[]) => Promise<void>
   } }
-  runInNewContext(js, { module: isolatedModule, exports: isolatedModule.exports, require: (name: string) => modules[name], Buffer, setTimeout, clearTimeout })
+  // Exercise the original, unconfigured storage path without exposing the host environment.
+  runInNewContext(js, { module: isolatedModule, exports: isolatedModule.exports, require: (name: string) => modules[name], process: { env: {} }, Buffer, setTimeout, clearTimeout })
   const storage = isolatedModule.exports
   const bytes = Buffer.from('synthetic private media for isolated storage')
   const key = 'isolated/live/clip.mp4'

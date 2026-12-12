@@ -16,13 +16,13 @@ const calls=[]
 function load(file, modules={}) {
   const source=fs.readFileSync(join(root,file),'utf8')
   const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
-  const module={exports:{}}
-  new Function('module','exports','require',js)(module,module.exports,spec=>{
+  const isolatedModule={exports:{}}
+  new Function('module','exports','require',js)(isolatedModule,isolatedModule.exports,spec=>{
     if (Object.hasOwn(modules,spec)) return modules[spec]
     if (spec.startsWith('node:')) return requireFromFixture(spec)
     throw Error('Unexpected dependency '+spec)
   })
-  return module.exports
+  return isolatedModule.exports
 }
 const gate=load('lib/live-photo-admission.ts')
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
