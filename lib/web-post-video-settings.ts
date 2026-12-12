@@ -1,0 +1,50 @@
+import { parseVideoPolicy, VideoPolicyError, type DurationLimitSeconds, type Policy } from './web-post-video-policy'
+
+export type VideoPostSettings = Readonly<{
+  enabled: boolean
+  maxDurationSeconds: DurationLimitSeconds
+  maxBytes: number | null
+  maxCount: number | null
+}>
+
+export const DEFAULT_VIDEO_POST_SETTINGS: VideoPostSettings = Object.freeze({
+  enabled: false,
+  maxDurationSeconds: 60,
+  maxBytes: null,
+  maxCount: null,
+})
+
+const keys = ['enabled', 'maxDurationSeconds', 'maxBytes', 'maxCount'] as const
+const unsetOrPositive = (value: unknown): value is number | null =>
+  value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+
+/** A complete replacement of the one server-owned setting; no arbitrary setting keys or worker options. */
+export function parseVideoPostSettings(input: unknown): VideoPostSettings {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new VideoPolicyError('invalid_settings')
+  const raw = input as Record<string, unknown>
+  if (Object.keys(raw).length !== keys.length || !keys.every((key) => Object.prototype.hasOwnProperty.call(raw, key))) {
+    throw new VideoPolicyError('invalid_settings')
+  }
+  const { enabled, maxDurationSeconds, maxBytes, maxCount } = raw
+  if (typeof enabled !== 'boolean'
+      || !(maxDurationSeconds === 15 || maxDurationSeconds === 30 || maxDurationSeconds === 60 || maxDurationSeconds === null)
+      || !unsetOrPositive(maxBytes) || !unsetOrPositive(maxCount)) throw new VideoPolicyError('invalid_settings')
+  return { enabled, maxDurationSeconds, maxBytes, maxCount }
+}
+
+/** A worker deployment must supply every resource bound. Admin settings can only tighten that envelope. */
+export type VideoWorkerEnvelope = Omit<Policy, 'enabled' | 'maxDurationSeconds'>
+export function resolveVideoPostPolicy(settings: VideoPostSettings, workerEnvelope: VideoWorkerEnvelope | null): Policy | null {
+  const settingsValue = parseVideoPostSettings(settings)
+  if (!workerEnvelope) return null
+  const worker = parseVideoPolicy({
+    ...workerEnvelope,
+    enabled: settingsValue.enabled,
+    maxDurationSeconds: settingsValue.maxDurationSeconds,
+  })
+  return {
+    ...worker,
+    maxBytes: Math.min(worker.maxBytes, settingsValue.maxBytes ?? worker.maxBytes),
+    maxCount: Math.min(worker.maxCount, settingsValue.maxCount ?? worker.maxCount),
+  }
+}
