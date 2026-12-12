@@ -48,4 +48,3 @@ export function createLegacyStudioCoverInspector(
     return 'confirmed-missing'
   }
 }
-
