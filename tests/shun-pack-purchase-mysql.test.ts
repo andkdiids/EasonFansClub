@@ -497,8 +497,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     // potential or actual receiver losses share one seven-slot ceiling.
     const quotaActor = await createUser(100)
     const quotaTarget = await createUser(100)
-    const fixturePastActor = await createUser(100)
-    await prisma.profile.createMany({ data: [quotaActor, quotaTarget, fixturePastActor].map(userId => ({ userId, displayName: 'Quota QA' })) })
+    // Each settled round must have a distinct actor for the same day and receiver.
+    const fixturePastActors: string[] = []
+    for (let i = 0; i < 13; i += 1) fixturePastActors.push(await createUser(100))
+    await prisma.profile.createMany({ data: [quotaActor, quotaTarget].map(userId => ({ userId, displayName: 'Quota QA' })) })
     await prisma.friendFollow.createMany({ data: [
       { followerId: quotaActor, followedId: quotaTarget },
       { followerId: quotaTarget, followedId: quotaActor },
@@ -513,7 +515,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const guessOption = { kind: 'GUESS_AFFECTION' as const, choice: 'ROCK', requestKey: randomUUID() }
     delete process.env.SHUN_EXCLUSIVE_ENTRY_PAUSED
     const seeded = await Promise.all(Array.from({ length: 12 }, (_, i) => prisma.shunMasterRound.create({
-      data: { actorId: fixturePastActor, victimId: i < 5 ? quotaTarget : quotaActor, requestId: randomUUID(), day: quotaDay, rolled: 1, amount: 1,
+      data: { actorId: fixturePastActors[i], victimId: i < 5 ? quotaTarget : quotaActor, requestId: randomUUID(), day: quotaDay, rolled: 1, amount: 1,
         createdAt: quotaNow, goldenUntil: quotaNow, candidates: [] },
       select: { id: true },
     })))
@@ -568,7 +570,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       const againstLateQuota = await shunStartExclusive(lateActor, { ...guessOption, requestKey: randomUUID() }, () => new Date(quotaNow.getTime()+10))
       // Simulate a legacy writer that ignored the target reservation.
       seeded.push(await prisma.shunMasterRound.create({ data: {
-        actorId: fixturePastActor, victimId: quotaTarget, requestId: randomUUID(), day: quotaDay,
+        actorId: fixturePastActors[12], victimId: quotaTarget, requestId: randomUUID(), day: quotaDay,
         rolled: 1, amount: 1, createdAt: quotaNow, goldenUntil: quotaNow, candidates: [],
       }, select: { id: true } }))
       const chooseAtCap = () => shunAdvanceExclusive(againstLateQuota.id, {viewerId:quotaTarget,choice:'SCISSORS',round:1}, () => new Date(quotaNow.getTime()+11))
