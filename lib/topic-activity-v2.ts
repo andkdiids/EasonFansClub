@@ -1,3 +1,4 @@
+import { assertTopicFixedXpAdmin, grantFixedTopicXpInTransaction, topicFixedXpWritesEnabled, TopicFixedXpError } from '@/lib/topic-activity-fixed-xp'
 import { annualMemoirPlatforms, isAnnualMemoirPlatform } from '@/lib/annual-memoir-platforms'
 import { createHash } from 'node:crypto'
 import { Prisma, type Activity, type TopicActivityRewardGrant } from '@prisma/client'
@@ -29,6 +30,13 @@ export class TopicActivityV2Error extends Error {
   }
 }
 function fail(code: string, message: string, status = 409): never { throw new TopicActivityV2Error(code, message, status) }
+async function requireTopicFixedXpAdmin(tx: Prisma.TransactionClient, actorId: string) {
+  try { await assertTopicFixedXpAdmin(tx, actorId) }
+  catch (error) {
+    if (error instanceof TopicFixedXpError) fail(error.code, error.status === 403 ? '需要活动管理和用户奖励权限' : '活动固定经验尚未开放', error.status)
+    throw error
+  }
+}
 function json(value: unknown) { return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue }
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -153,14 +161,14 @@ async function refreshParticipation(tx: Prisma.TransactionClient, participationI
 }
 async function createGrant(tx: Prisma.TransactionClient, input: {
   participationId: string; activityId: string; userId: string; origin: string; grantKey: string;
-  points?: number; badgeId?: string; rewardEntryId?: string; snapshot: unknown;
+  points?: number; badgeId?: string; rewardEntryId?: string; experience?: boolean; snapshot: unknown;
 }) {
   const existing = await tx.topicActivityRewardGrant.findUnique({ where: { grantKey: input.grantKey } })
   if (existing) return existing
   return tx.topicActivityRewardGrant.create({ data: {
     participationId: input.participationId, activityId: input.activityId, userId: input.userId,
     origin: input.origin, grantKey: input.grantKey, rewardEntryId: input.rewardEntryId || null,
-    rewardSnapshot: json(input.snapshot), kind: input.badgeId ? 'BADGE' : 'POINTS',
+    rewardSnapshot: json(input.snapshot), kind: input.experience ? 'EXPERIENCE' : input.badgeId ? 'BADGE' : 'POINTS',
     points: input.points ?? null, badgeId: input.badgeId || null, status: 'PENDING',
   } })
 }
@@ -268,6 +276,7 @@ export async function saveTopicActivityV2Program(activityId: string, actorId: st
       if (!badge?.isActive || !badge.isEnabled) fail('TOPIC_V2_BADGE_UNAVAILABLE', '绑定的勋章不存在或已停用', 400)
     }
     const previous = readTopicActivityV2Program(activity.topicProgram)
+    if (program.fixedReward.type === 'EXPERIENCE' || previous?.fixedReward.type === 'EXPERIENCE') await requireTopicFixedXpAdmin(tx, actorId)
     if (previous) {
       const ballots = await tx.topicActivityPollVote.count({ where: { activityId, pollId: previous.poll.id } })
       if (ballots && program.poll.id === previous.poll.id && JSON.stringify(program.poll) !== JSON.stringify(previous.poll)) fail('TOPIC_V2_POLL_VERSION_LOCKED', '已有投票记录，请使用新的投票 ID 保留历史')
@@ -508,11 +517,12 @@ async function fixedEvidence(tx: Prisma.TransactionClient, activity: Activity, p
 
 export async function claimTopicActivityV2FixedReward(input: { activityId: string; userId: string; reviewerId?: string; decision?: 'APPROVED' | 'REJECTED'; now?: Date }) {
   const now = input.now || new Date()
-  return withTopicV2Transaction(async (tx) => {
+  const result = await withTopicV2Transaction(async (tx) => {
     const activity = await lockTopicV2Activity(tx, input.activityId)
     const program = requireTopicV2Program(activity)
     const key = fixedKey(activity.id, input.userId)
     let grant = await tx.topicActivityRewardGrant.findUnique({ where: { grantKey: key } })
+    if (input.decision && input.reviewerId && grant?.kind === 'EXPERIENCE') await requireTopicFixedXpAdmin(tx, input.reviewerId)
     if (grant?.status === 'GRANTED') return { grant, changed: false, pendingReview: false }
     if (input.decision) {
       if (!input.reviewerId || !grant || grant.origin !== 'FIXED') fail('TOPIC_V2_CLAIM_NOT_FOUND', '待审核固定奖励申请不存在', 404)
@@ -536,7 +546,7 @@ export async function claimTopicActivityV2FixedReward(input: { activityId: strin
           status: 'PENDING', errorMessage: null,
           rewardSnapshot: json(snapshotWithApproval(snapshot, { approvalStatus: 'APPROVED', approvedAt: now.toISOString(), approvedById: input.reviewerId })),
         } })
-        if (rewardReleaseDue(effectiveMemoirShareRewardTiming(activity, await readMemoirShareConfig(tx, activity.id)), now)) grant = await grantPoints(tx, activity, grant, now)
+        if (grant.kind !== 'EXPERIENCE' && rewardReleaseDue(effectiveMemoirShareRewardTiming(activity, await readMemoirShareConfig(tx, activity.id)), now)) grant = await grantPoints(tx, activity, grant, now)
       }
       await refreshParticipation(tx, grant.participationId, now)
       return { grant, changed: true, pendingReview: false }
@@ -545,6 +555,7 @@ export async function claimTopicActivityV2FixedReward(input: { activityId: strin
     if (!program.fixedReward.enabled) fail('TOPIC_V2_FIXED_REWARD_DISABLED', '固定奖励未启用')
     if (activity.status !== 'PUBLISHED') fail('ACTIVITY_CLOSED', '活动当前未开放')
     requireWindow(program.fixedReward.startsAt || activity.startsAt?.toISOString() || null, program.fixedReward.endsAt || activity.endsAt?.toISOString() || null, now)
+    if (program.fixedReward.type === 'EXPERIENCE' && !topicFixedXpWritesEnabled()) fail('TOPIC_FIXED_XP_NOT_ENABLED', '活动固定经验尚未开放', 503)
     await requireActiveUser(tx, input.userId)
     const evidence = await fixedEvidence(tx, activity, program, input.userId, now)
     if (!evidence || !withinActivity(activity, evidence)) fail('TOPIC_V2_FIXED_REWARD_NOT_ELIGIBLE', '尚未完成指定的站内参与行为')
@@ -556,12 +567,24 @@ export async function claimTopicActivityV2FixedReward(input: { activityId: strin
         ? { testId: program.test.id, configVersion: program.test.version }
         : {}
     grant = await createGrant(tx, { participationId: participation.id, activityId: activity.id, userId: input.userId,
-      points: program.fixedReward.points, origin: 'FIXED', grantKey: key,
+      ...(program.fixedReward.type === 'EXPERIENCE' ? { experience: true } : { points: program.fixedReward.points }), origin: 'FIXED', grantKey: key,
       snapshot: { ...program.fixedReward, ...evidenceSnapshot, claimedAt: now.toISOString(), effectiveAt: evidence.toISOString(), approvalStatus: pendingReview ? 'PENDING' : 'APPROVED', ...(pendingReview ? {} : { approvedAt: now.toISOString() }) } })
     if (!pendingReview && rewardReleaseDue(effectiveMemoirShareRewardTiming(activity, await readMemoirShareConfig(tx, activity.id)), now)) grant = await grantPoints(tx, activity, grant, now)
     await refreshParticipation(tx, participation.id, now)
     return { grant, changed: true, pendingReview }
   })
+  // Persist the authorized approval first. A transient XP ledger failure must
+  // not roll back review or accidentally block unrelated fee/medal items.
+  if (input.decision === 'APPROVED' && result.changed && result.grant.kind === 'EXPERIENCE') {
+    try {
+      await processTopicActivityV2RewardGrant(result.grant.id, now, new Date(now.getTime() - TOPIC_REWARD_FAILURE_COOLDOWN_MS))
+    } catch (error) {
+      await markTopicActivityV2RewardFailed(result.grant.id, now, error)
+    }
+    const fresh = await prisma.topicActivityRewardGrant.findUnique({ where: { id: result.grant.id } })
+    if (fresh) return { ...result, grant: fresh }
+  }
+  return result
 }
 
 async function hasApprovedSubmission(
@@ -628,6 +651,7 @@ async function processTopicActivityV2RewardGrant(rewardId: string, now: Date, re
     await lockTopicV2RewardGrant(tx, rewardId)
     const grant = await tx.topicActivityRewardGrant.findUnique({ where: { id: rewardId } })
     if (!grant || grant.status === 'GRANTED' || grant.status === 'CANCELLED') return grant?.status || 'MISSING'
+    if (grant.kind === 'EXPERIENCE' && !topicFixedXpWritesEnabled()) return 'DEFERRED' as const
     if (grant.status === 'FAILED' && grant.updatedAt > retryBefore) return 'DEFERRED' as const
     if (activity.status === 'CANCELLED') {
       await tx.topicActivityRewardGrant.update({ where: { id: rewardId }, data: { status: 'CANCELLED', errorMessage: '活动已取消' } })
@@ -656,7 +680,10 @@ async function processTopicActivityV2RewardGrant(rewardId: string, now: Date, re
         await refreshParticipation(tx, grant.participationId, now)
         return current.status
       }
-      current = await grantPoints(tx, activity, { ...grant, status: 'PROCESSING' }, now)
+      if (grant.kind === 'EXPERIENCE') {
+        await grantFixedTopicXpInTransaction(tx, { ...grant, status: 'PROCESSING' }, now)
+        current = await tx.topicActivityRewardGrant.findUniqueOrThrow({ where: { id: rewardId } })
+      } else current = await grantPoints(tx, activity, { ...grant, status: 'PROCESSING' }, now)
     } else if (grant.origin === 'BADGE') {
       if (!(await badgeGrantEvidenceStillValid(tx, activity, grant))) {
         current = await tx.topicActivityRewardGrant.update({ where: { id: rewardId }, data: { status: 'CANCELLED', errorMessage: '勋章对应参与资格已取消' } })
@@ -742,6 +769,7 @@ export async function dispatchDueTopicActivityV2Rewards(input: { now?: Date; bat
   const rows = await prisma.topicActivityRewardGrant.findMany({
     where: {
       origin: { in: ['PLATFORM', 'FIXED', 'BADGE'] },
+      ...(!topicFixedXpWritesEnabled() ? { kind: { not: 'EXPERIENCE' } as const } : {}),
       AND: [{ OR: [{ status: 'PENDING' }, { status: 'FAILED', updatedAt: { lte: retryBefore } }] }],
       Activity: { status: { not: 'CANCELLED' }, OR: [
         { rewardGrantMode: 'IMMEDIATE', OR: [
@@ -836,7 +864,11 @@ export async function getTopicActivityV2View(activityId: string, userId?: string
     const fixedPoints = paid.filter((grant) => !grant.rewardEntryId && grant.kind === 'POINTS').reduce((total, grant) => total + (grant.points || 0), 0)
     const limit = visible.platformRewards.allowStacking ? visible.platformRewards.maxPlatforms : 1
     myProgress = { submissions, grants, pollVotes: votes, testAttempts: attempts, completedPlatforms: platforms,
-      fixedRewardGranted: fixedPoints > 0, platformGrantedPoints: platformPoints, fixedGrantedPoints: fixedPoints, totalGrantedPoints: platformPoints + fixedPoints,
+      fixedGrantedExperience: paid.filter((grant) => grant.origin === 'FIXED' && grant.kind === 'EXPERIENCE').reduce((sum, grant) => {
+        const amount = record(grant.rewardSnapshot).experience
+        return sum + (typeof amount === 'number' && Number.isSafeInteger(amount) && amount > 0 ? amount : 0)
+      }, 0),
+      fixedRewardGranted: fixedPoints > 0 || paid.some((grant) => grant.origin === 'FIXED' && grant.kind === 'EXPERIENCE'), platformGrantedPoints: platformPoints, fixedGrantedPoints: fixedPoints, totalGrantedPoints: platformPoints + fixedPoints,
       submittedCount, approvedCount,
       medal: paid.find((grant) => grant.kind === 'BADGE' &&
         (annualShare ? grant.badgeId === memoir.annualBadgeId : !visible.medal.badgeId || grant.badgeId === visible.medal.badgeId)) || null,
