@@ -94,7 +94,7 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
         post('/api/direct-conversations/' + rollout + '/read', { messageId, ...(menu ? { intent: 'menu' } : {}) }),
         routeCtx(rollout),
       )
-      delete process.env.DIRECT_SEQUENCE_QA_ACTIVATED
+      process.env.DIRECT_SEQUENCE_QA_ACTIVATED = '0'
       const old = await create(rollout, 'phase-a-' + suffix)
       assert.equal(old.sequence, null)
       assert.equal((await anchor(old.id, true)).status, 404)
@@ -105,7 +105,7 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
       const menuAcknowledged = await anchor(captured.id, true)
       assert.equal(menuAcknowledged.status, 200)
       assert.equal((await menuAcknowledged.json()).readSequence, '1')
-      delete process.env.DIRECT_SEQUENCE_QA_ACTIVATED
+      process.env.DIRECT_SEQUENCE_QA_ACTIVATED = '0'
       const latest = await create(rollout, 'phase-a-rollback-' + suffix)
       assert.equal(latest.sequence, BigInt(2))
       assert.equal(latest.createdAt.getTime(), captured.createdAt.getTime())
