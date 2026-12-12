@@ -326,10 +326,22 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     await assert.rejects(shunAttempt(sender.id, randomUUID(), undefined, target.id), { code: 'ITEM_PENDING' })
     const takeId = randomUUID()
     const doubled = await shunAttempt(sender.id, takeId)
+    assert.ok(!('outcome' in doubled))
     assert.equal((await shunAttempt(sender.id, takeId)).id, doubled.id)
     const actual = await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: doubled.id } })
     assert.equal(actual.victimId, target.id)
-    assert.equal(actual.amount, Math.min(actual.rolled * 2, 14))
+    assert.equal(actual.amount, actual.rolled)
+    assert.equal(doubled.amount, actual.amount * 2)
+    const cardLegs = await prisma.pointLog.findMany({
+      where: { businessKey: { startsWith: 'shun:' + doubled.id + ':' } },
+      select: { userId: true, action: true, points: true, reason: true },
+    })
+    assert.equal(cardLegs.length, 3)
+    assert.equal(cardLegs.find(leg => leg.userId === target.id && leg.action === 'SHUN_STEAL')?.points, -actual.amount)
+    assert.equal(cardLegs.find(leg => leg.userId === sender.id && leg.action === 'SHUN_STEAL')?.points, actual.amount)
+    assert.equal(cardLegs.find(leg => leg.userId === sender.id && leg.reason === '碌卡系统补贴')?.points, actual.amount)
+    assert.equal((await shunStatus(sender.id, true)).todayLedger?.taken, actual.amount * 2)
+    assert.equal((await shunStatus(target.id, true)).todayLedger?.lost, actual.amount)
     assert.equal(await prisma.shunItemPending.count({ where: { userId: sender.id } }), 0)
     const options = await shunCapture(target.id, doubled.id)
     assert.ok('candidates' in options && options.candidates)
@@ -344,6 +356,10 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: doubled.id, code: 'RETRY_CAPTURE' } }), 0)
     const recovery = await Promise.all([retryShunCapture(target.id, doubled.id), retryShunCapture(target.id, doubled.id)])
     assert.deepEqual(recovery, [{ recovered: actual.amount }, { recovered: actual.amount }])
+    const revoked = await prisma.pointLog.findMany({ where: { businessKey: 'shun:' + doubled.id + ':card-revoke:' + sender.id } })
+    assert.equal(revoked.length, 1)
+    assert.equal(revoked[0].points, -actual.amount)
+    assert.equal(revoked[0].reversalOfBusinessKey, 'shun:' + doubled.id + ':card-subsidy:' + sender.id)
     assert.equal((await prisma.shunMasterRound.findUniqueOrThrow({ where: { id: doubled.id } })).result, 'FAILED')
     const beforeRevenge = await prisma.user.findUniqueOrThrow({ where: { id: sender.id }, select: { points: true } })
     const poolBefore = await prisma.shunItemDaily.findUnique({ where: { userId_day: { userId: target.id, day } } })
@@ -649,8 +665,26 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       assert.equal(result.amount, persisted.rolled * (codes.includes('DOUBLE_AMOUNT') ? 2 : 1))
       assert.equal((persisted.candidates as string[]).length, codes.includes('EXTRA_SUSPECT') ? 4 : 3)
       assert.equal((await shunStatus(actor.id)).balance, result.amount)
-      assert.equal((await shunStatus(victim.id)).balance, 42 - result.amount)
+      assert.equal((await shunStatus(victim.id)).balance, 42 - persisted.rolled)
       assert.equal(await prisma.shunItemEntry.count({ where: { userId: actor.id, type: 'USED' } }), codes.length)
+      if (codes.includes('DOUBLE_AMOUNT')) {
+        const options = await shunCapture(victim.id, result.id)
+        assert.ok('candidates' in options && options.candidates.some(person => person.uid === actor.uid))
+        const answers = await Promise.all([
+          shunCapture(victim.id, result.id, { mode: options.mode, uid: actor.uid }),
+          shunCapture(victim.id, result.id, { mode: options.mode, uid: actor.uid }),
+        ])
+        for (const answer of answers) {
+          assert.ok('record' in answer && answer.record?.result === 'SUCCESS')
+          assert.equal(answer.record.amount, persisted.rolled)
+          assert.equal(answer.record.recovered, persisted.rolled)
+        }
+        assert.equal((await shunStatus(actor.id)).balance, 0, '本金和系统补贴各撤回一次')
+        const subsidyRevokes = await prisma.pointLog.count({
+          where: { businessKey: 'shun:' + result.id + ':card-revoke:' + actor.id, points: -persisted.rolled },
+        })
+        assert.equal(subsidyRevokes, 1)
+      }
       assert.deepEqual(await shunTransaction(tx => reconcileShunItemInventory(tx, actor.id)), [])
     }
   } finally {

@@ -316,6 +316,13 @@ export function getShunLedgerDisplay(record: Pick<RegistrationFeeRecord, 'action
       ? { label: '顺大师 · 顺走', description: '顺大师 · 成功顺走' }
       : { label: '顺大师 · 被顺', description: '顺大师 · 被其他 EF 顺取' }
   }
+  if (record.action === 'SHUN_BONUS' && kind === 'card-subsidy' && record.points > 0 && !record.reversalOfBusinessKey) {
+    return { label: '碌卡系统补贴', description: '额外收益由系统发放，对方不会因此多扣' }
+  }
+  if (record.action === 'SHUN_BONUS' && kind === 'card-revoke' && record.points < 0
+    && record.reversalOfBusinessKey === ['shun', roundId, 'card-subsidy', account].join(':')) {
+    return { label: '碌卡系统补贴撤回', description: '抓捕成功后退回系统，与对方追回挂号费分开' }
+  }
   // The platform bonus is a separate, platform-funded leg: it has its own
   // business key, no reversal, and never debits the caught player.
   if (record.action === 'SHUN_BONUS' && kind === 'bonus' && record.points > 0) {
