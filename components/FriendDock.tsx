@@ -1518,7 +1518,7 @@ function FriendDockForViewer({
       const response = await fetch(`/api/direct-conversations/${id}/read`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messageId }),
+        body: JSON.stringify(menu ? { messageId, intent: 'menu' } : { messageId }),
         cache: 'no-store',
       })
       const data = await response.json().catch(() => null)

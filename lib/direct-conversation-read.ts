@@ -15,6 +15,15 @@ type ReadMarker = {
 }
 type Position = { sequence: bigint | null; createdAt: Date }
 
+// Flip only after the compatible schema and runtime have shipped. A rollback
+// must keep assigning sequences to conversations that have already started.
+const START_DIRECT_MESSAGE_SEQUENCES = false
+
+export function directConversationReadMenuEnabled() {
+  return START_DIRECT_MESSAGE_SEQUENCES ||
+    (process.env.NODE_ENV === 'test' && process.env.DIRECT_SEQUENCE_QA_ACTIVATED === '1')
+}
+
 export function directPositionReadAt(message: Position, reader: Pick<ReadMarker, 'lastReadAt' | 'lastReadSequence'> | undefined) {
   if (!reader?.lastReadAt) return null
   const read = message.sequence !== null
@@ -33,6 +42,11 @@ export function directVisibleAfterClear(viewer: Pick<ReadMarker, 'clearedSequenc
 
 /** Keep the row lock until the direct message and all related writes are committed. */
 export async function allocateDirectMessageSequence(tx: Prisma.TransactionClient, conversationId: string) {
+  if (!directConversationReadMenuEnabled()) {
+    const current = await lockDirectConversation(tx, conversationId)
+    if (current === null) throw new Error('Direct conversation disappeared before message allocation')
+    if (current === BigInt(0)) return null
+  }
   const updated = await tx.conversation.update({
     where: { id: conversationId }, data: { lastMessageSequence: { increment: 1 } },
     select: { lastMessageSequence: true },
@@ -48,12 +62,12 @@ async function lockDirectConversation(tx: Prisma.TransactionClient, conversation
 }
 
 export async function advanceDirectSenderRead(
-  tx: Prisma.TransactionClient, conversationId: string, userId: string, sequence: bigint, now: Date,
+  tx: Prisma.TransactionClient, conversationId: string, userId: string, sequence: bigint | null, now: Date,
 ) {
   // The caller holds the parent row lock. Preserve legacy readAt without turning a new message into wall-clock read.
   await tx.$executeRaw`
     UPDATE ConversationParticipant
-    SET lastReadSequence = GREATEST(lastReadSequence, ${sequence}),
+    SET lastReadSequence = GREATEST(lastReadSequence, ${sequence ?? BigInt(0)}),
         lastReadAt = GREATEST(COALESCE(lastReadAt, ${now}), ${now}), isDeleted = FALSE
     WHERE conversationId = ${conversationId} AND userId = ${userId}
   `

@@ -86,23 +86,75 @@ async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
   // PageDown must settle before independently testing pointer input.
   await settleNativeScroll(pane)
   await pane.evaluate(el=>{el.scrollTop=0})
+  const mode = touch ? 'emulated touch scroll' : 'native wheel scroll'
   if(touch) {
+    // Real taps/scrolls are dispatched in viewport coordinates. An animating
+    // neighboring pane can have a nonempty box while a different surface is
+    // hit at that point. Require a stable, hittable path inside this scroller.
+    const path = await pane.evaluate(el => new Promise<{ x:number; start:number; end:number }>((resolve, reject) => {
+      const deadline = performance.now() + 2_500
+      let previous = ""
+      let stableFrames = 0
+      const ownsPoint = (x: number, y: number) => {
+        let target = document.elementFromPoint(x, y)
+        if (!target || !el.contains(target)) return false
+        for (; target && target !== el; target = target.parentElement) {
+          const css = getComputedStyle(target)
+          if (css.touchAction === "none" || (/(auto|scroll)/.test(css.overflowY) && target.scrollHeight > target.clientHeight)) return false
+        }
+        return target === el
+      }
+      const findFrame = () => {
+        const rect = el.getBoundingClientRect()
+        const left = Math.max(0, rect.left)
+        const right = Math.min(window.innerWidth, rect.right)
+        const top = Math.max(0, rect.top)
+        const bottom = Math.min(window.innerHeight, rect.bottom)
+        let found: { x:number; start:number; end:number } | null = null
+        for (const vertical of [0.75, 0.65, 0.85]) {
+          const start = Math.floor(top + (bottom - top) * vertical)
+          const end = start - 120
+          if (end < top + 8 || start >= bottom - 8) continue
+          for (const horizontal of [0.55, 0.35, 0.75]) {
+            const x = Math.floor(left + (right - left) * horizontal)
+            if (ownsPoint(x, start) && ownsPoint(x, start - 60) && ownsPoint(x, end)) {
+              found = { x, start, end }; break
+            }
+          }
+          if (found) break
+        }
+        const signature = found ? JSON.stringify({ found, left, right, top, bottom }) : ""
+        stableFrames = signature && signature === previous ? stableFrames + 1 : 0
+        previous = signature
+        if (found && stableFrames >= 3) return resolve(found)
+        if (performance.now() >= deadline) return reject(new Error("No stable native touch path in " + el.className))
+        requestAnimationFrame(findFrame)
+      }
+      requestAnimationFrame(findFrame)
+    }))
     const cdp = await page.context().newCDPSession(page)
-    const box = await pane.boundingBox()
-    assert.ok(box)
-    const x = Math.round(box.x+box.width*0.55), y = Math.round(box.y+Math.min(box.height-12,220))
-    for(let i=0;i<9;i++) {
-      await cdp.send('Input.dispatchTouchEvent',{type:i===0?'touchStart':'touchMove',touchPoints:[{id:1,x,y:y-i*15}]})
-      await delay(15)
+    try {
+      for (let i = 0; i <= 8; i++) {
+        const y = Math.round(path.start + (path.end - path.start) * i / 8)
+        await cdp.send('Input.dispatchTouchEvent', { type:i===0?'touchStart':'touchMove', touchPoints:[{id:1,x:path.x,y}] })
+        await delay(20)
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] })
+    } finally {
+      await cdp.detach()
     }
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-    await cdp.detach()
   } else {
     await pane.hover()
     await page.mouse.wheel(0,210)
   }
-  for(let i=0;i<24&&(await scrollValue(pane))<10;i++) await delay(40)
-  assert.ok((await scrollValue(pane))>=10,touch?'emulated touch scroll':'native wheel scroll')
+  const scrollTarget = await pane.elementHandle()
+  try {
+    await page.waitForFunction(el => el instanceof HTMLElement && el.scrollTop >= 10, scrollTarget,
+      { polling:'raf', timeout:3_000 })
+  } finally {
+    await scrollTarget?.dispose()
+  }
+  assert.ok((await scrollValue(pane))>=10,mode)
   await settleNativeScroll(pane)
 }
 

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { markDirectConversationRead } from '@/lib/direct-conversation-read'
+import { directConversationReadMenuEnabled, markDirectConversationRead } from '@/lib/direct-conversation-read'
 import { emitRealtime } from '@/lib/realtime'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 
@@ -18,6 +18,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
   if (limited) return limited
   const { conversationId } = await params
   const body = await request.json().catch(() => null)
+  if (body?.intent === 'menu' && !directConversationReadMenuEnabled())
+    return NextResponse.json({ message: '暂不可用' }, { status: 404, headers: privateHeaders })
   const messageId = typeof body?.messageId === 'string' ? body.messageId.trim() : ''
   if (!messageId || messageId.length > 191) return NextResponse.json({ message: '缺少已读消息位置' }, { status: 400, headers: privateHeaders })
   const result = await markDirectConversationRead(user.id, conversationId, messageId)

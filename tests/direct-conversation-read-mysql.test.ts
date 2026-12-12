@@ -67,7 +67,7 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
       id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'isolated-test-only',
       Profile: { create: { displayName: id } },
     }, select: { id: true } })
-    for (const threadId of [thread, otherThread]) {
+    for (const threadId of [thread, otherThread, thread + '-rollout']) {
       await prisma.$executeRaw`INSERT INTO Conversation (id, createdAt, updatedAt) VALUES (${threadId}, NOW(3), NOW(3))`
       for (const id of [viewerId, peerId]) {
         await prisma.$executeRaw`INSERT INTO ConversationParticipant (id, conversationId, userId, joinedAt) VALUES (${threadId + id}, ${threadId}, ${id}, NOW(3))`
@@ -84,6 +84,43 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
       await prisma.$executeRawUnsafe(ddl) // Exact additive repository DDL; opt-in isolated loopback schema only.
     }
     assert.equal((await prisma.directMessage.findUniqueOrThrow({ where: { id: legacyId } })).sequence, null)
+    // Exercise the real transactional writer allocator and HTTP receipt across
+    // A (legacy writes), B (start sequencing), and rollback to A (continue sequencing).
+    const rollout = thread + '-rollout'
+    const qaActivation = process.env.DIRECT_SEQUENCE_QA_ACTIVATED
+    try {
+      await login(viewerId)
+      const anchor = (messageId: string, menu = false) => read.POST(
+        post('/api/direct-conversations/' + rollout + '/read', { messageId, ...(menu ? { intent: 'menu' } : {}) }),
+        routeCtx(rollout),
+      )
+      delete process.env.DIRECT_SEQUENCE_QA_ACTIVATED
+      const old = await create(rollout, 'phase-a-' + suffix)
+      assert.equal(old.sequence, null)
+      assert.equal((await anchor(old.id, true)).status, 404)
+      assert.equal((await anchor(old.id)).status, 200)
+      process.env.DIRECT_SEQUENCE_QA_ACTIVATED = '1'
+      const captured = await create(rollout, 'phase-b-' + suffix)
+      assert.equal(captured.sequence, BigInt(1))
+      const menuAcknowledged = await anchor(captured.id, true)
+      assert.equal(menuAcknowledged.status, 200)
+      assert.equal((await menuAcknowledged.json()).readSequence, '1')
+      delete process.env.DIRECT_SEQUENCE_QA_ACTIVATED
+      const latest = await create(rollout, 'phase-a-rollback-' + suffix)
+      assert.equal(latest.sequence, BigInt(2))
+      assert.equal(latest.createdAt.getTime(), captured.createdAt.getTime())
+      assert.equal((await anchor(latest.id, true)).status, 404)
+      const staleAnchor = await anchor(captured.id)
+      assert.equal(staleAnchor.status, 200)
+      assert.equal((await staleAnchor.json()).unreadCount, 1)
+      const latestRead = await anchor(latest.id)
+      assert.equal(latestRead.status, 200)
+      assert.equal((await latestRead.json()).readSequence, '2')
+    } finally {
+      if (qaActivation === undefined) delete process.env.DIRECT_SEQUENCE_QA_ACTIVATED
+      else process.env.DIRECT_SEQUENCE_QA_ACTIVATED = qaActivation
+      session = null
+    }
     const first = await create(thread, 'z-first-' + suffix)
     const other = await create(otherThread, 'thread2-' + suffix)
     assert.equal(first.sequence, BigInt(1))

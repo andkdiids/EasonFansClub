@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
+import { directConversationReadMenuEnabled } from '@/lib/direct-conversation-read'
 import { compareActionableConversationOrder } from '@/lib/friend-conversation-order'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { ensureFriendConversation } from '@/lib/friends'
@@ -155,7 +156,7 @@ export async function GET(request: Request) {
       unreadCount: unreadByConversation.get(row.id) || 0,
     }
     }), friendTotal, nextOffset, orderVersion: currentOrder,
-    markConversationReadEnabled: process.env.DIRECT_CONVERSATION_READ_MENU_ENABLED === '1',
+    markConversationReadEnabled: directConversationReadMenuEnabled(),
   }, { headers: privateHeaders })
 }
 
