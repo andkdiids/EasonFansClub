@@ -6,6 +6,7 @@ import { getFriendDisplayName } from '@/lib/friend-display-name'
 import { getForumBoardDisplayName } from '@/lib/boards'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
+import { directPositionAfterClear } from '@/lib/direct-conversation-read'
 import { publicModerationText } from '@/lib/content-moderation'
 import { postContentPlainText, summarizePlainText } from '@/lib/share-metadata'
 import { canonicalShareUrl } from '@/lib/share-card'
@@ -168,8 +169,8 @@ export async function getRecentPostShareFriends(userId: string, limit = 12): Pro
     select: {
       id: true,
       lastMessageAt: true,
-      ConversationParticipant: { where: { isDeleted: false }, select: { userId: true, clearedAt: true } },
-      DirectMessage: { where: { isDeleted: false }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { createdAt: true } },
+      ConversationParticipant: { where: { isDeleted: false }, select: { userId: true, clearedAt: true, clearedSequence: true } },
+      DirectMessage: { where: { isDeleted: false }, orderBy: [{ sequence: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { createdAt: true, sequence: true } },
     },
   })
   const candidateByUser = candidates
@@ -177,7 +178,7 @@ export async function getRecentPostShareFriends(userId: string, limit = 12): Pro
       const participant = conversation.ConversationParticipant.find((item) => item.userId === userId)
       const otherIds = conversation.ConversationParticipant.map((participant) => participant.userId).filter((id) => id !== userId)
       const latestMessage = conversation.DirectMessage[0]
-      if (!participant || otherIds.length !== 1 || !latestMessage || (participant.clearedAt && latestMessage.createdAt <= participant.clearedAt)) return null
+      if (!participant || otherIds.length !== 1 || !latestMessage || !directPositionAfterClear(latestMessage, participant)) return null
       return { conversation, friendId: otherIds[0] }
     })
     .filter((item): item is { conversation: typeof candidates[number]; friendId: string } => Boolean(item))

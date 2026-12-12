@@ -35,7 +35,7 @@ test('好友弹窗一级导航四项平级，通讯录内保留 A-Z 与分组', 
 test('聊天接口只返回有可见私信的会话，不把空会话当聊天', () => {
   assert.match(conversations, /DirectMessage: \{[\s\S]*take: 1/)
   assert.match(conversations, /ConversationParticipant: \{ some: \{ userId: \{ not: user\.id \}, isDeleted: false \} \}/)
-  assert.match(conversations, /if \(!mine \|\| !latest \|\| \(mine\.clearedAt && latest <= mine\.clearedAt\)\) return \[\]/)
+  assert.match(conversations, /if \(!mine \|\| !latest \|\| !directMessageVisibleAfterClear\(latest, mine\)\) return \[\]/)
   assert.match(conversations, /sort\(compareActionableConversationOrder\)[\s\S]*ranked\.slice\(offset, offset \+ pageSize\)/)
   assert.match(conversations, /const visibleIds = page\.map[\s\S]*where: \{ id: \{ in: visibleIds \}/)
 })
@@ -60,9 +60,11 @@ test('聊天删除是当前参与者 clearedAt，不物理删除消息，新消�
   assert.match(dock, /<ConfirmDialog[\s\S]*title="删除聊天？"/)
   assert.match(dock, /fetch\(`\/api\/direct-conversations\/\$\{target\.id\}\/clear`[\s\S]*method: 'POST'/)
   assert.match(dock, /setConversations\(\(current\) => current\.filter\(\(conversation\) => conversation\.id !== target\.id\)\)/)
-  assert.match(clear, /clearedAt, lastReadAt: clearedAt/)
-  assert.doesNotMatch(clear, /directMessage\.(delete|deleteMany)/)
-  assert.match(messages, /createdAt: \{ gt: viewerParticipant\.clearedAt \}/)
+  const receipts = readFileSync('lib/direct-conversation-read.ts', 'utf8')
+  assert.match(clear, /clearDirectConversation\(user\.id, conversationId\)/)
+  assert.match(receipts, /clearedAt, clearedSequence: sequence/)
+  assert.doesNotMatch(clear + receipts, /directMessage\.(delete|deleteMany)/)
+  assert.match(messages, /directVisibleAfterClear\(viewerParticipant\)/)
   assert.match(schema, /model ConversationParticipant[\s\S]*clearedAt\s+DateTime\?/) 
 })
 

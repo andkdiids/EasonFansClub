@@ -433,7 +433,7 @@ async function loadDailyNotificationComments(
 }
 
 async function getDirectMessageUnreadCount(userId: string) {
-  return countActionableDirectMessages(prisma, userId)
+  return countActionableDirectMessages(prisma, userId, true)
 }
 
 export function buildUnreadSummary(personal: UnreadPersonalCounts, systemCount: number, directMessages: number, systemFeedback = 0): UnreadSummary {

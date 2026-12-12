@@ -411,8 +411,9 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
         actorId: originalActor.id, victimId: capturer.id, requestId: randomUUID(), day,
         rolled: 1, amount: 1, result: 'SUCCESS', goldenUntil: now, candidates: [],
       } })
-      const quotaRounds = Array.from({ length: received }, () => ({
-        actorId: sender.id, victimId: originalActor.id, requestId: randomUUID(), day,
+      const quotaActors = await Promise.all(Array.from({ length: received }, () => fixture()))
+      const quotaRounds = quotaActors.map(quotaActor => ({
+        actorId: quotaActor.id, victimId: originalActor.id, requestId: randomUUID(), day,
         rolled: 1, amount: 1, goldenUntil: now, candidates: [],
       }))
       if (quotaRounds.length) await prisma.shunMasterRound.createMany({ data: quotaRounds })
@@ -443,6 +444,8 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
       if (received === 7) {
         assert.equal((await shunTargetFriends(capturer.id)).eligibleIds.includes(originalActor.id), false)
       }
+      // Keep synthetic participants out of the subsequent ordinary target analytics.
+      await prisma.user.updateMany({ where: { id: { in: [originalActor.id, capturer.id] } }, data: { points: 0 } })
     }
 
     const audited = await auditShunRevengeDay(prisma, day, null)
