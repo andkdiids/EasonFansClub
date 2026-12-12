@@ -13,7 +13,7 @@ import { canTrackBadgeView, type BadgeGalleryView, type BadgeView, type Equipped
 import { rememberPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
 
 export type BadgeMuseumEquipmentOwner = { id: string; uid: number }
-type Props = { gallery: BadgeGalleryView; previewOnly?: boolean; equipmentOwner?: BadgeMuseumEquipmentOwner }
+type Props = { gallery: BadgeGalleryView; previewOnly?: boolean; equipmentOwner?: BadgeMuseumEquipmentOwner; publicCollection?: boolean }
 type MuseumView = 'all' | 'obtained'
 
 function availabilityLabel(badge: BadgeView) {
@@ -50,7 +50,7 @@ function isEquipable(badge: BadgeView) {
   return badge.status === 'OBTAINED' && badge.isEnabled && badge.isWearable && !badge.isGrayed
 }
 
-export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = false, equipmentOwner }: Props) {
+export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = false, equipmentOwner, publicCollection = false }: Props) {
   const ownerUid = equipmentOwner?.uid
   const [equippedIds, setEquippedIds] = useState<Set<string> | null>(null)
   const [equipmentError, setEquipmentError] = useState<{ id: string; message: string } | null>(null)
@@ -208,18 +208,18 @@ export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = fal
   return (
     <section className="badge-museum-page">
       <header className="badge-center-heading">
-        <div className="badge-center-heading-stat" aria-label="我的勋章完成度">
-          <span>我的勋章</span>
-          <strong>{gallery.collectibleObtainedCount} <em>/ {gallery.collectibleTotal}</em></strong>
-          <small>完成度 {gallery.completionPercentage}%</small>
+        <div className="badge-center-heading-stat" aria-label={publicCollection ? "公开获勋" : "我的勋章完成度"}>
+          <span>{publicCollection ? "公开获得" : "我的勋章"}</span>
+          <strong>{gallery.collectibleObtainedCount}{publicCollection ? null : <> <em>/ {gallery.collectibleTotal}</em></>}</strong>
+          {publicCollection ? null : <small>完成度 {gallery.completionPercentage}%</small>}
         </div>
       </header>
 
-      <Link href="/angel-gift" className="badge-museum-angel-gift-entry">
+      {!publicCollection ? <Link href="/angel-gift" className="badge-museum-angel-gift-entry">
         <span aria-hidden="true">✦</span>
         <span><strong>天使的礼物</strong><small>去药房执一味不知道名字的药。</small></span>
         <span aria-hidden="true">→</span>
-      </Link>
+      </Link> : null}
 
       <div className="badge-museum-toolbar">
         <label className="badge-museum-search"><span className="sr-only">搜索勋章</span><input value={search} onChange={(event) => updateSearch(event.target.value)} maxLength={80} placeholder="搜索勋章" /></label>

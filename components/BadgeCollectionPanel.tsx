@@ -661,7 +661,7 @@ export function BadgeCollectionPanel({ uid, isSelf, previewOnly = true }: Props)
           <h2 className="mt-1 text-xl font-black text-brand-950">勋章</h2>
           <p className="mt-1 text-xs font-bold text-slate-500">已获得 {collection.publicObtainedCount ?? collection.obtainedCount} / {collection.publicTotal ?? collection.visibleTotal} · 完成度 {collection.completionPercentage ?? 0}%{collection.hiddenTotal ? ` · 隐藏 ${collection.hiddenObtainedCount ?? 0}/${collection.hiddenTotal}` : ''}</p>
         </div>
-        {previewOnly ? <Link href={`/user/${uid}/badges`} className="rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-black text-[var(--primary)]">查看全部勋章</Link> : (
+        {previewOnly ? <Link href={isSelf ? '/badges?view=obtained' : `/user/${uid}/badges?view=exhibition`} className="rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-black text-[var(--primary)]">查看全部勋章</Link> : (
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="勋章筛选">
             {([['all', '全部'], ['obtained', '已获得'], ['equipped', '已佩戴'], ['unequipped', '未佩戴'], ['progress', '进行中'], ['limited', '限定'], ['hidden', '隐藏']] as const).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={filter === value} onClick={() => setFilter(value)} className={`shrink-0 rounded-none border px-3 py-2 text-xs font-black ${filter === value ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)]'}`}>{label}</button>)}
           </div>

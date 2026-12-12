@@ -10,7 +10,7 @@ const entry = `
   import { createRoot } from 'react-dom/client'
   import { BadgeExhibitionHall } from './components/BadgeExhibitionHall'
   const rows = Array.from({ length: 80 }, (_, i) => ({ id: 'b' + i, name: 'Museum ' + i, sortOrder: i, status: i === 1 ? 'UNOBTAINED' : 'OBTAINED', isGrayed: i === 2, isEnabled: true, isWearable: true, isEquipped: false, visibility: 'PUBLIC', imageUrl: null, effectType: 'NONE', rarity: 'COMMON' }))
-  createRoot(document.getElementById('root')).render(<BadgeExhibitionHall equipmentOwner={location.search.includes('foreign') ? undefined : { id: 'fixture-owner', uid: 1696 }} gallery={{ isAuthenticated: true, items: rows, series: [], collectibleTotal: 80, collectibleObtainedCount: 79, completionPercentage: 98 }} />)
+  createRoot(document.getElementById('root')).render(<BadgeExhibitionHall publicCollection={location.search.includes('foreign')} equipmentOwner={location.search.includes('foreign') ? undefined : { id: 'fixture-owner', uid: 1696 }} gallery={{ isAuthenticated: true, items: rows, series: [], collectibleTotal: 80, collectibleObtainedCount: 79, completionPercentage: 98 }} />)
 `
 
 test('museum owner updates an owned badge in place, rejects failure and does not offer foreign/invalid writes', { skip: process.env.BADGE_EQUIP_QA !== '1', timeout: 100_000 }, async () => {
@@ -57,6 +57,8 @@ test('museum owner updates an owned badge in place, rejects failure and does not
       await page.goto('http://post-qa.test/')
       await page.evaluate(() => history.replaceState(null, '', '/?foreign=1'))
       await page.addScriptTag({ content: bundle.js })
+      await page.getByLabel('公开获勋').waitFor()
+      assert.equal(await page.getByRole('link', { name: /天使的礼物/ }).count(), 0)
       await page.getByRole('button', { name: 'Museum 4详情', exact: true }).click()
       assert.equal(await dialog.getByRole('button', { name: '佩戴', exact: true }).count(), 0)
       assert.deepEqual(calls, ['POST:b70', 'POST:b70', 'DELETE:b70'])
