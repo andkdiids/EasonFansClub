@@ -161,3 +161,49 @@ test('badge acquisition history appends a second page and permits only owner equ
     } finally { await browser.close() }
   }
 })
+
+test('museum badge art and name pause offscreen and while the tab is hidden', {
+  skip: process.env.BADGE_EQUIP_QA !== '1', timeout: 90_000,
+}, async () => {
+  const sourcePath = resolve('components/BadgeExhibitionHall.tsx')
+  const source = (await readFile(sourcePath, 'utf8')).replace("import './badgeMuseumHall.css'", '')
+  const motionEntry = entry.replace("imageUrl: null, effectType: 'NONE'", "imageUrl: '/badge-motion-test.svg', effectType: 'SPARKLE'")
+  const bundle = await buildFixtureBundle(motionEntry, new Map([[sourcePath, source]]))
+  const css = (await productionCss()) + (await readFile('components/badgeMuseumHall.css', 'utf8'))
+  for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({ viewport: { width, height: 650 }, reducedMotion: 'no-preference' })
+      await serveShell(context, css + bundle.css + '.badge-museum-compact-grid{grid-template-columns:1fr!important}.badge-museum-item{min-height:80px}')
+      await context.route('http://post-qa.test/badge-motion-test.svg', (route) => route.fulfill({
+        contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle fill="gold" cx="10" cy="10" r="10"/></svg>',
+      }))
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.addScriptTag({ content: bundle.js })
+      const first = page.getByRole('button', { name: 'Museum 0详情', exact: true })
+      const far = page.getByRole('button', { name: 'Museum 74详情', exact: true })
+      await first.scrollIntoViewIfNeeded()
+      await first.locator('.badge-visual[data-badge-motion=play]').waitFor()
+      assert.notEqual(await first.locator('.badge-name-display').evaluate((node) => getComputedStyle(node, '::after').animationName), 'none')
+      assert.equal(await far.locator('.badge-visual').getAttribute('data-badge-motion'), 'pause')
+      const art = first.locator('.badge-visual-sparkles i').first()
+      assert.equal(await art.evaluate((node) => getComputedStyle(node).animationPlayState), 'running')
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      assert.equal(await art.evaluate((node) => getComputedStyle(node).animationPlayState), 'paused')
+      assert.equal(await first.locator('.badge-name-display').evaluate((node) => getComputedStyle(node, '::after').animationPlayState), 'paused')
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, 'hidden')
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await first.locator('.badge-visual[data-badge-motion=play]').waitFor()
+      await far.scrollIntoViewIfNeeded()
+      await far.locator('.badge-visual[data-badge-motion=play]').waitFor()
+      await first.locator('.badge-visual[data-badge-motion=pause]').waitFor()
+      assert.equal(await art.evaluate((node) => getComputedStyle(node).animationPlayState), 'paused')
+    } finally { await browser.close() }
+  }
+})

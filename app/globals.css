@@ -6553,6 +6553,7 @@ body:has(.duel-page) .app-page-content {
 .badge-visual-sparkles i:nth-child(3) { bottom:5%; left:8%; animation-delay:-1.8s; }
 .badge-visual-sparkles i:nth-child(4) { right:22%; bottom:17%; width:max(2px,5%); animation-delay:-2.35s; }
 .badge-name-display { position:relative; display:inline-block; max-width:100%; color:var(--badge-text-base,inherit); }
+.badge-name-display[data-badge-motion='pause'],.badge-name-display[data-badge-motion='pause']::after { animation-play-state:paused; }
 .badge-text-shine,.badge-name-shine { --badge-shine-highlight:var(--badge-text-highlight,#fff7c9); color:var(--badge-text-base,#f3d98b); background-image:linear-gradient(110deg,var(--badge-text-base,#f3d98b) 0%,var(--badge-text-base,#f3d98b) 34%,rgba(255,255,255,.18) 43%,var(--badge-shine-highlight) 50%,rgba(255,255,255,.22) 57%,var(--badge-text-base,#f3d98b) 66%,var(--badge-text-base,#f3d98b) 100%); background-repeat:no-repeat; background-size:250% 100%; background-position:200% 50%; animation:badge-text-shimmer 4s linear infinite; animation-delay:0s; }
 @supports ((-webkit-background-clip:text) or (background-clip:text)) {
   .badge-text-shine,.badge-name-shine { color:transparent; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
