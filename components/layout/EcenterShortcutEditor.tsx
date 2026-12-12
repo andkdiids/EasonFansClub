@@ -202,7 +202,7 @@ export function EcenterShortcutEditorPanel({ initialFeatures, onSaved, onDone, v
 
   const controlLabel = '隐藏'
 
-  return <section className={`ecenter-shortcut-editor ecenter-shortcut-editor-${variant}`} aria-label="编辑 E院中心">
+  return <section className={`ecenter-shortcut-editor ecenter-shortcut-editor-${variant}`} data-scroll-boundary={variant === "sidebar" ? "modal" : undefined} aria-label="编辑 E院中心">
     {variant === 'sidebar' ? <header className="ecenter-editor-modal-header">
       <p>EASON FANS CLUB</p>
       <div>

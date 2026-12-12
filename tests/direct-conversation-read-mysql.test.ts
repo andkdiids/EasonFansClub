@@ -1,3 +1,4 @@
+import { actionableDirectMessagesByConversation } from '../lib/direct-message-unread-policy'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -37,7 +38,7 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
     loader._load = previousLoad
   }
   const { prisma } = await import('../lib/prisma')
-  const { allocateDirectMessageSequence, countUnreadDirectConversations, directPositionReadAt } = await import('../lib/direct-conversation-read')
+  const { allocateDirectMessageSequence, directPositionReadAt } = await import('../lib/direct-conversation-read')
   const suffix = randomUUID().slice(0, 8)
   const viewerId = 'dm-reader-' + suffix, peerId = 'dm-sender-' + suffix, outsiderId = 'dm-outsider-' + suffix
   const thread = 'qa-thread-' + suffix, otherThread = 'qa-other-thread-' + suffix
@@ -93,7 +94,7 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
     await login(viewerId)
     assert.equal((await readFrom(otherThread, first.id)).status, 404)
     assert.equal((await readFrom(thread, legacyId)).status, 200)
-    assert.equal((await countUnreadDirectConversations(viewerId, [thread])).get(thread), 1)
+    assert.equal((await actionableDirectMessagesByConversation(prisma, viewerId, [thread], true)).get(thread), 1)
 
     let producerStarted!: () => void
     let releaseProducer!: () => void
@@ -121,7 +122,7 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
     const data = await result.json()
     assert.equal(data.readSequence, '1')
     assert.equal(data.unreadCount, 1)
-    assert.equal((await countUnreadDirectConversations(viewerId, [otherThread])).get(otherThread), 1)
+    assert.equal((await actionableDirectMessagesByConversation(prisma, viewerId, [otherThread], true)).get(otherThread), 1)
     const forward = await messages.GET(
       new Request(origin + '/api/direct-conversations/' + thread + '/messages?order=commit&after=s%3A1'), routeCtx(thread),
     )
@@ -137,7 +138,7 @@ test('real MySQL and private HTTP: later commit at the same millisecond stays un
     assert.equal((await cleared.json()).clearedSequence, '2')
     const afterClear = await create(thread, 'after-clear-' + suffix)
     assert.equal(afterClear.sequence, BigInt(3))
-    const counts = await countUnreadDirectConversations(viewerId, [thread, otherThread])
+    const counts = await actionableDirectMessagesByConversation(prisma, viewerId, [thread, otherThread], true)
     assert.deepEqual([counts.get(thread), counts.get(otherThread)], [1, 1])
     assert.equal((await readFrom(thread, first.id)).status, 404)
     const stillShared = await prisma.directMessage.count({ where: { conversationId: thread } })
@@ -203,7 +204,7 @@ test('100 real mutual relationships create history but zero DM unread, preserve 
   process.env.DATABASE_URL = database!
   const { prisma } = await import('../lib/prisma')
   const { followUser } = await import('../lib/friends')
-  const { allocateDirectMessageSequence, countUnreadDirectConversations, markDirectConversationRead } = await import('../lib/direct-conversation-read')
+  const { allocateDirectMessageSequence, markDirectConversationRead } = await import('../lib/direct-conversation-read')
   const { getUnreadSummary } = await import('../lib/notifications')
   const suffix = randomUUID().slice(0, 8)
   const readerId = 'zz-unread-reader-' + suffix
@@ -236,7 +237,7 @@ test('100 real mutual relationships create history but zero DM unread, preserve 
       conversationId: chosen.conversationId, senderId: chosen.senderId, type: 'SYSTEM', content: 'legacy fixture differs',
       clientMessageId: `mutual-follow:${chosen.senderId}:${readerId}:legacy-${suffix}`, createdAt: chosen.createdAt,
     } })
-    assert.equal((await countUnreadDirectConversations(readerId, ids)).size, 0)
+    assert.equal((await actionableDirectMessagesByConversation(prisma, readerId, ids, true)).size, 0)
     const before = await getUnreadSummary(readerId)
     assert.equal(before.directMessages, 0)
     assert.equal(before.total, before.notifications)
@@ -255,7 +256,7 @@ test('100 real mutual relationships create history but zero DM unread, preserve 
         content: chosen.content, createdAt: chosen.createdAt,
       } })
     })
-    const perThread = await countUnreadDirectConversations(readerId, ids)
+    const perThread = await actionableDirectMessagesByConversation(prisma, readerId, ids, true)
     assert.deepEqual([...perThread], [[chosen.conversationId, 1]])
     const after = await getUnreadSummary(readerId)
     assert.equal(after.directMessages, 1)

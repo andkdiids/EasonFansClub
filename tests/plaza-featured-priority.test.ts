@@ -61,7 +61,10 @@ test('广场服务端查询移除精选一级排序并保持精选筛选与分�
   assert.doesNotMatch(discovery, /isFeatured:\s*'desc'/)
   assert.doesNotMatch(feed, /isFeatured:\s*'desc'/)
   assert.doesNotMatch(discovery, /row\.isFeatured\s*\?\s*18/)
-  assert.match(discovery, /const pinnedDelta = Number\(right\.isPinned\) - Number\(left\.isPinned\)/)
+  // Recommendation pins are fetched separately, before ranking ordinary posts.
+  assert.match(discovery, /activePinWhere:[\s\S]*\{ isPinned: true \}, \{ activityPinned: true \}/)
+  assert.match(discovery, /where: activePinWhere,\s*orderBy: \[\{ isPinned: 'desc' \}, \{ activityPinned: 'desc' \}, \{ createdAt: 'desc' \}, \{ id: 'desc' \}\]/)
+  assert.match(discovery, /for \(const row of pinRows\)[\s\S]*?selectedRows\.push\(row\)[\s\S]*?selectForPage\(candidates\)/)
   assert.match(discovery, /orderBy: \[\{ isPinned: 'desc' \}, \{ activityPinned: 'desc' \}, \{ likeCount: 'desc' \}/)
   assert.match(discovery, /orderBy: pinAwareOrder[\s\S]*\[\{ isPinned: 'desc' \}, \{ activityPinned: 'desc' \}, \{ createdAt: 'desc' \}, \{ id: 'desc' \}/)
   assert.match(discovery, /typeof cursor\.isPinned === 'boolean'/)

@@ -10,10 +10,17 @@ import type { ForumDiscoveryPost, ForumDiscoveryResponse } from '../lib/forum-di
 const entry = `
   import { createRoot } from 'react-dom/client'
   import { ForumDiscoveryHome } from './components/ForumDiscoveryHome'
+  import { capturePostReturn, finishPostNavigation, notePostReturnPop, restorePostReturnVisit } from './lib/post-return-visit'
   const root = createRoot(document.getElementById('root'))
   const home = () => root.render(<ForumDiscoveryHome viewerScope="viewer:qa-masonry" />)
-  window.__back = home
-  window.__navigate = (href) => root.render(<div data-detail={href} style={{minHeight: 3500}}>详情测试</div>)
+  document.addEventListener('click', capturePostReturn, true)
+  addEventListener('popstate', (event) => {
+    notePostReturnPop(event)
+    home()
+    restorePostReturnVisit()
+  })
+  window.__back = () => history.back()
+  window.__navigate = (href) => { history.pushState(null, '', href); finishPostNavigation(); root.render(<div data-detail={href} style={{minHeight: 3500}}>详情测试</div>); window.scrollTo(0, 0) }
   home()
 `
 const date = '2026-12-04T04:00:00.000Z'
@@ -103,7 +110,7 @@ test('real discovery cards pack independently, preserve covers and keep position
         if (version === 'before') {
           if (width === 1440) assert.ok(initial[1].aboveBottom > 20, 'old desktop stretches the card well below its footer')
         } else {
-          const expectedColumns = width >= 1100 ? 4 : width >= 768 ? 3 : 2
+          const expectedColumns = width >= 1320 ? 5 : width >= 1100 ? 4 : width >= 768 ? 3 : 2
           assert.equal(new Set(initial.map((item) => item.x)).size, expectedColumns)
           assert.ok(initial.every((item) => item.aboveBottom <= 2), 'card bottom follows its footer')
           assert.ok(initial.every((item, i) => i === 0 || item.y >= initial[i - 1].y), 'DOM keyboard order tracks top-to-bottom visual order')

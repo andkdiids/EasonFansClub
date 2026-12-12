@@ -1,7 +1,9 @@
 'use client'
 
 import Link from 'next/link'
+import { observeFreshPublicBadgeEquipment, restoreWarmPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { bindForumPullRefresh, FORUM_PULL_REFRESH_THRESHOLD } from '@/lib/forum-pull-refresh'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ForumDiscoveryCard } from '@/components/ForumDiscoveryCard'
 import { ForumDiscoveryMasonry } from '@/components/ForumDiscoveryMasonry'
@@ -20,6 +22,8 @@ import {
   buildForumDiscoveryTabs,
   appendUniqueDiscoveryPosts,
   FORUM_DISCOVERY_PAGE_SIZE,
+  FORUM_DISCOVERY_SEEN_LIMIT,
+  FORUM_RECOMMENDATION_KEYSET,
   FORUM_FISH_MINIMAL_STORAGE_KEY,
   FORUM_PRESENTATION_MODE_STORAGE_KEY,
   mergeRecentRecommendedPostIds,
@@ -38,6 +42,12 @@ type DiscoveryRequest = {
   controller: AbortController
   promise: Promise<void>
 }
+
+type HeaderTopics = ForumDiscoveryResponse['trendingTopics']
+const EMPTY_HEADER_TOPICS: HeaderTopics = []
+const PUBLIC_HEADER_TOPIC_TTL_MS = 30_000
+// These viewer-independent topics never come from a feed snapshot.
+const publicHeaderTopics = new Map<ForumPresentationMode, { topics: HeaderTopics; savedAt: number }>()
 
 const DISCOVERY_SKELETON_KEYS = ['one', 'two', 'three', 'four', 'five', 'six'] as const
 
@@ -58,7 +68,7 @@ function currentUrlWithoutFishPreview() {
   return `${url.pathname}${url.search}`
 }
 
-export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: Readonly<{ showDesktopRefresh?: boolean; viewerScope: string }>) {
+export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, initialBoards = [] }: Readonly<{ showDesktopRefresh?: boolean; viewerScope: string; initialBoards?: ForumDiscoveryResponse['boards'] }>) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -69,15 +79,25 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const query = searchParams.get('query') || ''
   const activeBoard = boardValue && boardValue !== 'all' ? boardValue : ''
   const requestedSort = searchParams.get('sort')
-  const mode: ForumDiscoveryMode = !boardValue && !query
+  const [presentationPreference, setPresentationPreference] = useState<ForumPresentationMode>('xiaochenshu')
+  const presentationMode: ForumPresentationMode = isDesktop && presentationPreference === 'fish' ? 'fish' : 'xiaochenshu'
+  const friendsActive = requestedSort === 'friends' && presentationMode !== 'fish'
+  const [searchOpen, setSearchOpen] = useState(Boolean(searchParams.get('query')))
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const tabScroll = useRef(new Map<string, number>())
+  const pendingTabScroll = useRef<{ url: string; y: number } | null>(null)
+  const touchStart = useRef<{ x: number; y: number; at: number } | null>(null)
+  const mode: ForumDiscoveryMode = friendsActive ? 'friends' : !boardValue && !query
     ? requestedSort === 'hot' ? 'hot' : requestedSort === 'latest' ? 'latest' : 'recommend'
     : 'latest'
-  const sessionKey = `forum-discovery-session:${pathname}${queryString ? `?${queryString}` : ''}`
+  const sessionKey = `forum-discovery-session:${pathname}${queryString ? `?${queryString}` : ''}${presentationMode === 'fish' && requestedSort === 'friends' ? ':legacy-fish' : ''}`
   const [searchValue, setSearchValue] = useState(query)
   const [posts, setPosts] = useState<ForumDiscoveryPost[]>([])
-  const [boards, setBoards] = useState<ForumDiscoveryResponse['boards']>([])
-  const [trendingTopics, setTrendingTopics] = useState<ForumDiscoveryResponse['trendingTopics']>([])
+  const [boards, setBoards] = useState<ForumDiscoveryResponse['boards']>(initialBoards)
+  const [topicsByPresentation, setTopicsByPresentation] = useState<Partial<Record<ForumPresentationMode, HeaderTopics>>>({})
+  const trendingTopics = topicsByPresentation[presentationMode] ?? EMPTY_HEADER_TOPICS
   const [permissions, setPermissions] = useState<ForumDiscoveryResponse['permissions']>({ canCreatePost: false, canCreateAnnouncement: false })
+  const categoryBarRef = useRef<HTMLElement>(null)
   const [draftCount, setDraftCount] = useState(0)
   const [savedDraftNotice, setSavedDraftNotice] = useState(false)
   const draftReturnScroll = useRef<number | null>(null)
@@ -89,7 +109,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const [error, setError] = useState('')
   const [showBackTop, setShowBackTop] = useState(false)
   const [pullDistance, setPullDistance] = useState(0)
-  const [presentationPreference, setPresentationPreference] = useState<ForumPresentationMode>('xiaochenshu')
   const [minimalMode, setMinimalMode] = useState(false)
   const [fishActivePostId, setFishActivePostId] = useState<string | null>(null)
   const [fishPreviewPostId, setFishPreviewPostId] = useState<string | null>(null)
@@ -104,20 +123,19 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   const recentRecommendedPostIdsRef = useRef<string[]>([])
   const requestSequence = useRef(0)
   const requestRef = useRef<DiscoveryRequest | null>(null)
+  const failedResetRef = useRef(false)
   const refreshingRef = useRef(false)
   const autoLoadBlockedRef = useRef(false)
   const initializedSessionKeyRef = useRef('')
   const memoryGeneration = useRef(-1)
   const sentinelRef = useRef<HTMLDivElement>(null)
-  const touchStartRef = useRef<number | null>(null)
-  const pullDistanceRef = useRef(0)
+  const pullSurfaceRef = useRef<HTMLElement>(null)
   const fishPreviewHistoryRef = useRef(false)
   const initializedFishHashRef = useRef(false)
   const previousDiscoveryQueryStringRef = useRef(queryString)
 
   const activeTab = query ? '' : boardValue || mode
   const createHref = postCreateHref(activeBoard, discoveryReturnTo)
-  const presentationMode: ForumPresentationMode = isDesktop && presentationPreference === 'fish' ? 'fish' : 'xiaochenshu'
 
   const persistSession = useCallback((session: DiscoverySession, expected = memoryGeneration.current) => {
     // Never renew payload freshness just because a visitor clicked a row.
@@ -159,30 +177,29 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     const requestFeedSeed = reset ? null : feedSeedRef.current
     const requestRecentRecommendedPostIds = reset && mode === 'recommend' ? [...recentRecommendedPostIdsRef.current] : []
     const requestKey = `${sessionKey}:${reset ? 'reset' : `more:${requestCursor || 'start'}`}`
-    if (!reset && requestRef.current?.key === requestKey) return requestRef.current.promise
+    if (requestRef.current?.key === requestKey) return requestRef.current.promise
     requestRef.current?.controller.abort()
     if (reset || manual) autoLoadBlockedRef.current = false
 
     if (reset) {
       loadingMoreRef.current = false
-      hasMoreRef.current = true
-      seenPostIdsRef.current = new Set()
-      seenAuthorIdsRef.current = new Set()
-      nextCursorRef.current = null
-      feedSeedRef.current = null
-      setNextCursor(null)
-      setHasMore(true)
       setLoading(true)
       setLoadingMore(false)
     } else {
-      if (!hasMoreRef.current || loadingMoreRef.current) return
+      if (!requestCursor || !hasMoreRef.current || loadingMoreRef.current) return
       loadingMoreRef.current = true
       setLoadingMore(true)
     }
 
+    const requestedAt = Date.now()
     const sequence = ++requestSequence.current
     const expectedMemoryGeneration = forumNavigationMemory.generationFor(viewerScope)
     const controller = new AbortController()
+    let timedOut = false
+    const timeout = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, 12_000)
     setError('')
     const request = (async () => {
       try {
@@ -198,8 +215,10 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
           limit: FORUM_DISCOVERY_PAGE_SIZE,
           cursor: requestCursor,
           feedSeed: requestFeedSeed,
-          seenPostIds: reset ? [] : [...seenPostIdsRef.current],
-          seenAuthorIds: reset ? [] : [...seenAuthorIdsRef.current],
+          includeTopics: false,
+          recommendationPaging: mode === 'recommend' && presentationMode !== 'fish' ? FORUM_RECOMMENDATION_KEYSET : undefined,
+          seenPostIds: !reset && mode === 'recommend' ? [...seenPostIdsRef.current].slice(-FORUM_DISCOVERY_SEEN_LIMIT) : [],
+          seenAuthorIds: !reset && mode === 'recommend' ? [...seenAuthorIdsRef.current].slice(-FORUM_DISCOVERY_SEEN_LIMIT) : [],
           recentRecommendedPostIds: requestRecentRecommendedPostIds,
         }),
         })
@@ -207,12 +226,12 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
         if (!response.ok || !payload || !('posts' in payload)) throw new Error(payload && 'message' in payload ? payload.message : '内容加载失败')
         if (sequence !== requestSequence.current) return
 
+        if (viewerScope.startsWith('viewer:')) observeFreshPublicBadgeEquipment(viewerScope.slice(7), payload.posts.map((post) => post.author.uid), requestedAt)
         const incoming = appendUniqueDiscoveryPosts([], payload.posts, true)
         const currentPosts = postsRef.current
-        const newIncoming = reset
-          ? incoming
-          : incoming.filter((post) => !currentPosts.some((current) => current.id === post.id))
+        const newIncoming = reset ? incoming : incoming.filter((post) => !seenPostIdsRef.current.has(post.id))
         if (!reset && payload.hasMore && (newIncoming.length === 0 || payload.nextCursor === requestCursor)) {
+          failedResetRef.current = false
           autoLoadBlockedRef.current = true
           setError('加载更多没有返回新内容，请重试')
           return
@@ -236,7 +255,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
         hasMoreRef.current = payload.hasMore
         setPosts(merged)
         setBoards(payload.boards)
-        setTrendingTopics(payload.trendingTopics || [])
         setPermissions(payload.permissions)
         setNextCursor(payload.nextCursor)
         setHasMore(payload.hasMore)
@@ -244,7 +262,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
         persistSession({
           posts: merged,
           boards: payload.boards,
-          trendingTopics: payload.trendingTopics || [],
+          trendingTopics: EMPTY_HEADER_TOPICS,
           permissions: payload.permissions,
           hasMore: payload.hasMore,
           nextCursor: payload.nextCursor,
@@ -255,12 +273,14 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
                 savedAt: Date.now(),
         }, expectedMemoryGeneration)
       } catch (reason) {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted && !timedOut) return
         if (sequence === requestSequence.current) {
+          failedResetRef.current = reset
           autoLoadBlockedRef.current = true
-          setError(reason instanceof Error ? reason.message : '内容加载失败')
+          setError(timedOut ? '加载超时，请重试' : reason instanceof Error ? reason.message : '内容加载失败')
         }
       } finally {
+        window.clearTimeout(timeout)
         if (sequence === requestSequence.current) {
           setLoading(false)
           setLoadingMore(false)
@@ -275,12 +295,12 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       if (requestRef.current?.promise === request) requestRef.current = null
     })
     return request
-  }, [boardValue, mode, persistSession, query, sessionKey, viewerScope])
+  }, [boardValue, mode, persistSession, presentationMode, query, sessionKey, viewerScope])
 
   useEffect(() => setSearchValue(query), [query])
 
   useEffect(() => {
-    if (!permissions.canCreatePost) {
+    if (!isDesktop || !permissions.canCreatePost) {
       setDraftCount(0)
       return
     }
@@ -301,7 +321,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     return () => {
       cancelled = true
     }
-  }, [permissions.canCreatePost])
+  }, [isDesktop, permissions.canCreatePost])
 
   useEffect(() => {
     try {
@@ -484,18 +504,25 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     let draftReturn = null
     try { draftReturn = consumeSavedDraftForumReturn(window.sessionStorage, viewerScope, discoveryReturnTo) } catch { /* restricted storage */ }
     if (draftReturn) { setSavedDraftNotice(true); draftReturnScroll.current = draftReturn.y }
+    if (pendingTabScroll.current?.url === discoveryReturnTo) {
+      draftReturnScroll.current = pendingTabScroll.current.y
+      pendingTabScroll.current = null
+    }
     const bookmarked = getPostReturnVisit() ? forumNavigationMemory.get(viewerScope, 'return:' + sessionKey) : undefined
     const stored = bookmarked ?? forumNavigationMemory.get(viewerScope, sessionKey)
     recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
     const canRestoreStoredFeed = stored && (Boolean(getPostReturnVisit()) || Boolean(draftReturn) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
-      setPosts(stored.posts)
+      const restoredPosts = viewerScope.startsWith('viewer:') ? stored.posts.map((post) => {
+        const projection = restoreWarmPublicBadgeEquipment(viewerScope.slice(7), post.author.uid, stored.savedAt)
+        return projection ? { ...post, author: { ...post.author, equippedBadges: projection, equippedBadge: projection[0] || null } } : post
+      }) : stored.posts
+      setPosts(restoredPosts)
       setBoards(stored.boards)
-      setTrendingTopics(stored.trendingTopics)
       setPermissions(stored.permissions)
       setNextCursor(stored.nextCursor)
       setHasMore(stored.hasMore)
-      postsRef.current = stored.posts
+      postsRef.current = restoredPosts
       nextCursorRef.current = stored.nextCursor
       feedSeedRef.current = stored.feedSeed || null
       hasMoreRef.current = stored.hasMore
@@ -508,6 +535,19 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       setLoading(false)
       return cleanupRequest
     }
+    // A cold tab must not briefly pass off another tab's posts as its own.
+    // Same-tab refreshes keep the committed snapshot until the request succeeds.
+    postsRef.current = []
+    setPosts([])
+    setLoadingMore(false)
+    setError('')
+    nextCursorRef.current = null
+    feedSeedRef.current = null
+    seenPostIdsRef.current = new Set()
+    seenAuthorIdsRef.current = new Set()
+    setNextCursor(null)
+    hasMoreRef.current = true
+    setHasMore(true)
     void loadPage(true)
     return cleanupRequest
   }, [discoveryReturnTo, loadPage, mode, sessionKey, viewerScope])
@@ -534,8 +574,8 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     const recover = () => {
       if (requestRef.current) return
       const resume = postsRef.current.length > 0
-      if (resume && !hasMoreRef.current) return
-      void loadPage(!resume, true)
+      if (resume && !failedResetRef.current && !hasMoreRef.current) return
+      void loadPage(!resume || failedResetRef.current, true)
     }
     window.addEventListener('online', recover)
     return () => window.removeEventListener('online', recover)
@@ -543,23 +583,14 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
 
   useEffect(() => {
     const sentinel = sentinelRef.current
-    if (!sentinel) return
-    const observer = new IntersectionObserver((entries) => {
-      const entered = entries.some((entry) => entry.isIntersecting)
-      if (!entered) autoLoadBlockedRef.current = false
-      if (entered) void loadPage(false)
-    }, { rootMargin: '420px 0px' })
+    if (!sentinel || loading || loadingMore || !hasMore || error) return
+    const distance = Math.max(560, Math.min(960, window.innerHeight))
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) void loadPage(false)
+    }, { rootMargin: '0px 0px ' + distance + 'px 0px' })
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [hasMore, loadPage, loadingMore])
-
-  useEffect(() => {
-    if (loading || loadingMore || !hasMore || error || autoLoadBlockedRef.current) return
-    const sentinel = sentinelRef.current
-    if (!sentinel) return
-    const distanceToViewport = sentinel.getBoundingClientRect().top - window.innerHeight
-    if (distanceToViewport <= 420) void loadPage(false)
-  }, [error, hasMore, loading, loadingMore, loadPage, posts.length])
+  }, [error, hasMore, loadPage, loading, loadingMore, posts.length])
 
   useEffect(() => {
     let frame = 0
@@ -583,7 +614,6 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     refreshingRef.current = true
     setIsRefreshing(true)
     setPullDistance(0)
-    pullDistanceRef.current = 0
     try {
       await loadPage(true, true)
       if (scrollToTop) window.scrollTo({ top: 0, behavior: 'auto' })
@@ -613,32 +643,12 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
   }, [boardValue, refresh])
 
   useEffect(() => {
-    const onTouchStart = (event: TouchEvent) => {
-      touchStartRef.current = window.scrollY <= 0 ? event.touches[0]?.clientY ?? null : null
-    }
-    const onTouchMove = (event: TouchEvent) => {
-      if (touchStartRef.current === null || window.scrollY > 0) return
-      const distance = Math.max(0, Math.min(96, (event.touches[0]?.clientY || 0) - touchStartRef.current))
-      pullDistanceRef.current = distance
-      setPullDistance(distance)
-      if (distance > 8) event.preventDefault()
-    }
-    const onTouchEnd = () => {
-      touchStartRef.current = null
-      if (pullDistanceRef.current >= 64) refresh()
-      else {
-        pullDistanceRef.current = 0
-        setPullDistance(0)
-      }
-    }
-    window.addEventListener('touchstart', onTouchStart, { passive: true })
-    window.addEventListener('touchmove', onTouchMove, { passive: false })
-    window.addEventListener('touchend', onTouchEnd, { passive: true })
-    return () => {
-      window.removeEventListener('touchstart', onTouchStart)
-      window.removeEventListener('touchmove', onTouchMove)
-      window.removeEventListener('touchend', onTouchEnd)
-    }
+    const surface = pullSurfaceRef.current
+    if (!surface) return
+    return bindForumPullRefresh(surface, {
+      updateDistance: setPullDistance,
+      refresh: () => void refresh(),
+    })
   }, [refresh])
 
   function updateTab(value: string) {
@@ -647,12 +657,19 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     next.delete('page')
     next.delete('query')
     if (value === 'recommend') next.delete('board')
-    else if (value === 'latest' || value === 'hot') {
+    else if (value === 'latest' || value === 'hot' || value === 'friends') {
       next.delete('board')
       next.set('sort', value)
     }
     else next.set('board', value)
-    router.push(`${pathname}${next.toString() ? `?${next.toString()}` : ''}`, { scroll: true })
+    const url = `${pathname}${next.toString() ? `?${next.toString()}` : ''}`
+    if (url === discoveryReturnTo) return
+    if (presentationMode !== 'fish') {
+      tabScroll.current.set(discoveryReturnTo, window.scrollY)
+      const restore = tabScroll.current.get(url)
+      pendingTabScroll.current = restore === undefined ? null : { url, y: restore }
+    }
+    router.push(url, { scroll: pendingTabScroll.current == null })
   }
 
   function submitSearch(event: React.FormEvent<HTMLFormElement>) {
@@ -689,7 +706,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     forumNavigationMemory.put(viewerScope, memoryGeneration.current, 'return:' + sessionKey, {
       posts,
       boards,
-      trendingTopics,
+      trendingTopics: EMPTY_HEADER_TOPICS,
       permissions,
       hasMore,
       nextCursor,
@@ -702,21 +719,99 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
     }, Date.now(), POST_RETURN_VISIT_MAX_AGE_MS)
   }
 
-  function openPost(postId: string) {
-    rememberFeedOnDeparture()
+  const rememberBeforeOpenRef = useRef(rememberFeedOnDeparture)
+  useLayoutEffect(() => { rememberBeforeOpenRef.current = rememberFeedOnDeparture })
+  const openPost = useCallback((postId: string) => {
+    rememberBeforeOpenRef.current()
     router.push(postDetailHref(postId, discoveryReturnTo), { scroll: false })
+  }, [discoveryReturnTo, router])
+  const discoveryCards = useMemo(() => posts.map((post, index) => (
+    <ForumDiscoveryCard key={post.id} post={post} priority={index < 2} returnTo={discoveryReturnTo} onOpen={openPost} />
+  )), [discoveryReturnTo, openPost, posts])
+
+  const mainTabs = [
+    { value: 'friends', label: '好友' },
+    { value: 'recommend', label: '推荐' },
+    { value: 'latest', label: '最新' },
+  ] as const
+  const tabItems = useMemo(() => buildForumDiscoveryTabs(boards), [boards])
+  const displayedTabs = useMemo(() => presentationMode === 'fish' ? tabItems : tabItems.filter(tab => tab.value !== 'recommend' && tab.value !== 'latest'), [presentationMode, tabItems])
+
+  useEffect(() => {
+    if (searchOpen && !isDesktop) searchInputRef.current?.focus()
+  }, [searchOpen, isDesktop])
+
+  useEffect(() => {
+    if (presentationMode !== 'xiaochenshu') return
+    const bar = categoryBarRef.current
+    const active = bar?.querySelector<HTMLButtonElement>('button[aria-current="page"]')
+    if (!bar || !active) return
+    const bounds = bar.getBoundingClientRect()
+    const selected = active.getBoundingClientRect()
+    if (selected.left < bounds.left) bar.scrollLeft += selected.left - bounds.left
+    else if (selected.right > bounds.right) bar.scrollLeft += selected.right - bounds.right
+  }, [activeTab, presentationMode, displayedTabs])
+
+  function onFeedTouchStart(event: React.TouchEvent<HTMLElement>) {
+    const hit = event.target
+    const point = event.touches[0]
+    if (isDesktop || presentationMode === 'fish' || activeBoard || query || event.touches.length !== 1
+      || !point || point.clientX < 24 || point.clientX > window.innerWidth - 24
+      || !(hit instanceof Element) || !hit.closest('.forum-discovery-masonry')
+      || hit.closest('button, video, audio, input, textarea, select, [contenteditable], [data-gallery]')) {
+      touchStart.current = null
+      return
+    }
+    touchStart.current = { x: point.clientX, y: point.clientY, at: performance.now() }
   }
 
-  const tabItems = useMemo(() => buildForumDiscoveryTabs(boards), [boards])
+  function onFeedTouchEnd(event: React.TouchEvent<HTMLElement>) {
+    const from = touchStart.current
+    touchStart.current = null
+    const point = event.changedTouches[0]
+    if (!from || !point || event.touches.length || performance.now() - from.at > 650) return
+    const dx = point.clientX - from.x, dy = point.clientY - from.y
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.7) return
+    const current = mainTabs.findIndex(tab => tab.value === mode)
+    const next = current < 0 ? undefined : mainTabs[current + (dx < 0 ? 1 : -1)]
+    if (!next) return
+    if (event.cancelable) event.preventDefault()
+    updateTab(next.value)
+  }
   const fishPreviewPost = fishPreviewPostId ? posts.find((post) => post.id === fishPreviewPostId) || null : null
   const fishPreviewIndex = fishPreviewPost ? posts.findIndex((post) => post.id === fishPreviewPost.id) : -1
 
+  useEffect(() => {
+    const cached = publicHeaderTopics.get(presentationMode)
+    if (cached && Date.now() - cached.savedAt <= PUBLIC_HEADER_TOPIC_TTL_MS) {
+      setTopicsByPresentation(previous => ({ ...previous, [presentationMode]: cached.topics }))
+      return
+    }
+    const controller = new AbortController()
+    void fetch('/api/forum/discover/topics' + (presentationMode === 'fish' ? '?view=fish' : ''), { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return
+        const payload = await response.json() as Pick<ForumDiscoveryResponse, 'trendingTopics'>
+        if (controller.signal.aborted || !Array.isArray(payload?.trendingTopics)) return
+        const topics = presentationMode === 'fish' ? payload.trendingTopics : payload.trendingTopics.slice(0, 3)
+        publicHeaderTopics.set(presentationMode, { topics, savedAt: Date.now() })
+        setTopicsByPresentation(previous => ({ ...previous, [presentationMode]: topics }))
+      }).catch(() => { /* The independent public topic request must not interrupt the feed. */ })
+    return () => controller.abort()
+  }, [presentationMode])
+
+  const trendingTopicLinks = (presentationMode === 'fish' ? trendingTopics : trendingTopics.slice(0, 3)).map(topic => (
+    <Link key={topic.id} href={'/topics/' + encodeURIComponent(topic.id)} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>
+  ))
+
   return (
-    <section className="forum-discovery-page" data-forum-discovery data-forum-presentation={presentationMode} data-forum-minimal={minimalMode ? 'true' : 'false'}>
+    <section ref={pullSurfaceRef} className="forum-discovery-page" data-forum-discovery data-forum-presentation={presentationMode} data-forum-minimal={minimalMode ? 'true' : 'false'} onTouchStart={onFeedTouchStart} onTouchEnd={onFeedTouchEnd} onTouchCancel={() => { touchStart.current = null }}>
       {savedDraftNotice ? <div role="status" className="pointer-events-none fixed inset-x-0 top-20 z-50 mx-auto w-fit rounded-full bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-md">草稿已保存</div> : null}
+      {presentationMode === 'fish' ? (
       <div className="forum-discovery-pull-indicator" style={{ height: pullDistance ? `${pullDistance}px` : undefined }} aria-live="polite">
         {pullDistance >= 64 ? '松开刷新' : pullDistance > 8 ? '下拉刷新' : ''}
       </div>
+      ) : null}
       <header className="forum-discovery-header">
         <div className="forum-discovery-content">
           <div className="forum-discovery-header-row">
@@ -752,10 +847,17 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
               {permissions.canCreatePost ? <Link href={createHref} onClick={() => { try { markForumComposerSource(window.sessionStorage, viewerScope, discoveryReturnTo, window.scrollY) } catch { /* tab storage is optional */ } }} className="forum-discovery-publish" aria-label="发布帖子">+</Link> : null}
             </div>
           </div>
-          <form className="forum-discovery-search" onSubmit={submitSearch} role="search">
+          {presentationMode === 'xiaochenshu' ? <nav className="xiaochenshu-primary-tabs" aria-label="内容分区">
+            {mainTabs.map(tab => <button key={tab.value} type="button" aria-current={activeTab === tab.value ? 'page' : undefined} onClick={() => updateTab(tab.value)}>{tab.label}</button>)}
+            <button type="button" className="xiaochenshu-search-toggle" aria-label="搜索帖子" aria-expanded={searchOpen} aria-controls="forum-discovery-search-form" onClick={() => setSearchOpen(value => !value)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4" strokeLinecap="round"/></svg>
+            </button>
+          </nav> : null}
+          <form id="forum-discovery-search-form" className="forum-discovery-search" data-mobile-open={searchOpen} onSubmit={submitSearch} role="search">
             <label htmlFor="forum-discovery-search-input">搜索帖子</label>
             <input
               id="forum-discovery-search-input"
+              ref={searchInputRef}
               value={searchValue}
               onChange={(event) => setSearchValue(event.target.value)}
               placeholder="搜索帖子"
@@ -763,9 +865,12 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
             />
             <button type="submit" aria-label="执行搜索">⌕</button>
           </form>
-          {trendingTopics.length ? <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-black text-slate-500" aria-label="大家正在聊"><span className="text-brand-900">大家正在聊</span>{trendingTopics.map((topic) => <Link key={topic.id} href={`/topics/${encodeURIComponent(topic.id)}`} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>)}</div> : null}
-          <nav className="forum-discovery-tabs" aria-label="广场分区">
-            {tabItems.map((tab) => (
+          {(presentationMode === 'xiaochenshu' || trendingTopics.length > 0) ? <div className="forum-discovery-topics mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-black text-slate-500" aria-label="大家正在聊">
+            <span className="text-brand-900">大家正在聊</span>
+            {presentationMode === 'xiaochenshu' ? <div className="xiaochenshu-topic-strip" data-forum-no-pull>{trendingTopicLinks}</div> : trendingTopicLinks}
+          </div> : null}
+          <nav className="forum-discovery-tabs" id="forum-discovery-extra-tabs" data-forum-no-pull ref={categoryBarRef} aria-label="广场分区">
+            {displayedTabs.map((tab) => (
               <button key={tab.value} type="button" onClick={() => updateTab(tab.value)} aria-current={activeTab === tab.value ? 'page' : undefined}>
                 {tab.label}
               </button>
@@ -776,6 +881,13 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
       </header>
 
       <div className="forum-discovery-content">
+        {presentationMode === 'xiaochenshu' && (isRefreshing || pullDistance > 8) ? (
+          <div className="xiaochenshu-pull-overlay" data-armed={pullDistance >= FORUM_PULL_REFRESH_THRESHOLD} data-refreshing={isRefreshing}
+            style={{ '--forum-pull-shift': Math.round(Math.min(pullDistance, 64) / 3) + 'px' } as React.CSSProperties}
+            role="status" aria-label={isRefreshing ? '正在刷新' : pullDistance >= FORUM_PULL_REFRESH_THRESHOLD ? '松手刷新' : '下拉刷新'}>
+            <span className="xiaochenshu-feed-spinner" aria-hidden="true" />
+          </div>
+        ) : null}
         {error && !posts.length ? (
           <div className="forum-discovery-error" role="alert">
             <p>{error}</p>
@@ -789,11 +901,22 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
             </div>
           ) : (
             <div className="forum-discovery-grid" aria-label="正在加载">
-              {DISCOVERY_SKELETON_KEYS.map((key) => <div key={`skeleton-${key}`} className="forum-discovery-skeleton" />)}
+              {DISCOVERY_SKELETON_KEYS.map((key, index) => (
+                <article key={key} className="xiaochenshu-card-skeleton" data-skeleton-shape={index % 3} aria-hidden="true">
+                  <div className="xiaochenshu-skeleton-cover" />
+                  <div className="xiaochenshu-skeleton-body">
+                    <span className="xiaochenshu-skeleton-title" />
+                    <span className="xiaochenshu-skeleton-title is-short" />
+                    <div className="xiaochenshu-skeleton-meta">
+                      <span className="xiaochenshu-skeleton-avatar" /><span className="xiaochenshu-skeleton-author" /><span className="xiaochenshu-skeleton-like" />
+                    </div>
+                  </div>
+                </article>
+              ))}
             </div>
           )
         ) : null}
-        {!loading && !error && !posts.length ? <p className="forum-discovery-empty">暂时没有可展示的帖子</p> : null}
+        {!loading && !error && !posts.length ? <p className="forum-discovery-empty">{mode === 'friends' ? '暂时没有可展示的好友动态' : '暂时没有可展示的帖子'}</p> : null}
         {posts.length ? (
           presentationMode === 'fish' ? (
             <div className="fish-mode-feed" aria-label="摸鱼模式帖子列表">
@@ -805,12 +928,12 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope }: 
             </div>
           ) : (
             <ForumDiscoveryMasonry>
-              {posts.map((post, index) => <ForumDiscoveryCard key={post.id} post={post} priority={index < 2} returnTo={discoveryReturnTo} onOpen={openPost} />)}
+              {discoveryCards}
             </ForumDiscoveryMasonry>
           )
         ) : null}
-        {error && posts.length ? <div className="forum-discovery-load-error" role="alert"><span>{error}</span><button type="button" onClick={() => void loadPage(false, true)}>重试</button></div> : null}
-        {loadingMore ? <div className="forum-discovery-loading-more" aria-live="polite">正在加载更多</div> : null}
+        {error && posts.length ? <div className="forum-discovery-load-error" role="alert"><span>{error}</span><button type="button" onClick={() => void loadPage(failedResetRef.current, true)}>重试</button></div> : null}
+        {loadingMore ? <div className="forum-discovery-loading-more" role="status" aria-label="正在加载更多">{presentationMode === 'fish' ? '正在加载更多' : <span className="xiaochenshu-feed-spinner" aria-hidden="true" />}</div> : null}
         {!hasMore && posts.length ? <p className="forum-discovery-end">已经看到这里了</p> : null}
         <div ref={sentinelRef} className="forum-discovery-sentinel" aria-hidden="true" />
       </div>

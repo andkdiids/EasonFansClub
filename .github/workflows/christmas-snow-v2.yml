@@ -1,0 +1,32 @@
+name: Christmas snow browser
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/christmas-snow-v2.yml'
+      - 'components/decorations/christmasSnow.ts'
+      - 'components/decorations/DecorationSnow.tsx'
+      - 'tests/christmas-snow-v2.test.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  snow:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      CHRISTMAS_SNOW_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test tests/christmas-snow-v2.test.ts

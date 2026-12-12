@@ -755,3 +755,230 @@ test('私密作品卡：本人可打开并保存，失败保留原状态，访�
     }
   }
 })
+
+test('owner can edit the same post and safely delete from the actual works grid with no collections', { skip: !QA, timeout: 90_000 }, async () => {
+  for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    const browser = await engine.launch()
+    try {
+      const { page, context } = await open(browser, width)
+      await page.addScriptTag({ content: `(() => {
+        const oldFetch = window.fetch
+        let calls = 0
+        Object.assign(window, { fixtureDeleteCallCount: () => calls })
+        window.fetch = async (input, init) => {
+          const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
+          if (path.pathname.endsWith('/posts/bulk-delete')) {
+            calls += 1
+            const ids = (JSON.parse(String(init?.body))).postIds
+            const deletedIds = calls === 1 ? [] : calls === 2 ? ids.filter(id => id === 'p1') : ids
+            return Response.json({ ok: deletedIds.length === ids.length, deletedIds, deleted: deletedIds.length, failed: ids.length - deletedIds.length,
+              message: deletedIds.length ? undefined : '批量删除测试失败' })
+          }
+          if (path.pathname.endsWith('/public-modules') && path.searchParams.get('module') === 'posts') {
+            const response = await oldFetch(input, init)
+            return Response.json({ ...await response.json(), groups: [] }) // deliberately stale: confirmed IDs must stay gone
+          }
+          return oldFetch(input, init)
+        }
+      })()` })
+      await mount(page, { id: 'self-1' }, { isSelf: true })
+      const manage = page.getByRole('button', { name: '管理帖子', exact: true })
+      await manage.waitFor()
+      await page.locator('.profile-v2-cell').first().waitFor()
+      await page.evaluate(() => {
+        for (const key of ['profile-works:test:page1', 'profile-works:test:collection']) {
+          sessionStorage.setItem(key, JSON.stringify({ items: [{id:'p1'}, {id:'p2'}, {id:'p3'}] }))
+        }
+      })
+      assert.equal(await page.locator('.profile-v2-post-actions').count(), 0)
+      assert.equal(await page.getByRole('link', { name: '编辑帖子', exact: true }).count(), 0)
+      const toolbar = page.locator('.profile-v2-post-toolbar')
+      assert.equal(await toolbar.getByRole('button', { name: '新建合集' }).count(), 1)
+      await manage.click()
+      assert.equal(await page.locator('a.profile-v2-cell').count(), 0)
+      const selected = page.locator('.profile-v2-cell-select input')
+      await page.locator('label.profile-v2-cell').first().click({ position: { x: 15, y: 35 } })
+      assert.equal(await selected.nth(0).isChecked(), true)
+      const edit = page.getByRole('link', { name: '编辑帖子', exact: true })
+      const href = new URL((await edit.getAttribute('href'))!, 'https://example.invalid')
+      assert.equal(href.pathname, '/posts/p1/edit')
+      assert.equal(href.searchParams.get('returnTo'), '/user/10086')
+      await selected.nth(1).check()
+      assert.equal(await edit.count(), 0)
+      await page.getByRole('button', { name: '删除选中' }).click()
+      await page.getByRole('button', { name: '取消', exact: true }).click()
+      assert.equal(await page.evaluate(() => (window as unknown as { fixtureDeleteCallCount: () => number }).fixtureDeleteCallCount()), 0)
+      await page.getByRole('button', { name: '删除选中' }).click()
+      await page.getByRole('button', { name: '确认删除' }).click()
+      await page.getByText('批量删除测试失败', { exact: true }).waitFor()
+      assert.equal(await selected.count(), 4)
+      await page.getByRole('button', { name: '确认删除' }).click()
+      await page.getByText('1 篇帖子未删除，请重试', { exact: true }).waitFor()
+      assert.equal(await selected.count(), 3)
+      assert.equal(await selected.nth(0).isChecked(), true)
+      await page.getByRole('button', { name: '删除选中' }).click()
+      await page.getByRole('button', { name: '确认删除' }).click()
+      await page.waitForFunction(() => document.querySelectorAll('.profile-v2-cell-select input').length === 2)
+      assert.equal(await selected.nth(0).isChecked(), false)
+      for (const key of ['profile-works:test:page1', 'profile-works:test:collection']) {
+        const snapshot = await page.evaluate(k => JSON.parse(sessionStorage.getItem(k)!), key)
+        assert.deepEqual(snapshot.items, [{id:'p3'}])
+      }
+      await mkdir(OUT, { recursive: true })
+      await page.screenshot({ path: join(OUT, `profile-delete-management-${width}.png`) })
+      assert.equal(await page.evaluate(() => (window as unknown as { fixtureDeleteCallCount: () => number }).fixtureDeleteCallCount()), 3)
+      await context.close()
+
+      const visitor = await open(browser, width)
+      await mount(visitor.page)
+      assert.equal(await visitor.page.getByRole('button', { name: '管理帖子', exact: true }).count(), 0)
+      assert.equal(await visitor.page.locator('.profile-v2-post-actions').count(), 0)
+      await visitor.context.close()
+    } finally { await browser.close() }
+  }
+})
+
+test('owner toolbar stays beside the works categories at narrow and desktop widths', { skip: !QA, timeout: 120_000 }, async () => {
+  for (const engine of [chromium, webkit]) {
+    const browser = await engine.launch()
+    try {
+      for (const width of [320, 360, 390, 1280]) {
+        const { page, context } = await open(browser, width)
+        try {
+          await page.addScriptTag({ content: `(() => {
+            const original = window.fetch
+            window.fetch = async (input, init) => {
+              const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
+              if (url.pathname.endsWith('/public-modules') && url.searchParams.get('module') === 'posts') {
+                const response = await original(input, init)
+                return Response.json({ ...await response.json(), groups: [] })
+              }
+              return original(input, init)
+            }
+          })()` })
+          await mount(page, { id: 'self-1' }, { isSelf: true })
+          const create = page.getByRole('button', { name: '新建合集', exact: true })
+          await create.waitFor()
+          await page.locator('.profile-v2-cell').first().waitFor()
+          const boxes = await page.evaluate(() => {
+            const tabs = document.querySelector('.profile-v2-subtabs')!.getBoundingClientRect()
+            const buttons = [...document.querySelectorAll('.profile-v2-post-toolbar button')].map(node => {
+              const box = node.getBoundingClientRect()
+              return { x: box.x, right: box.right, y: box.y, width: box.width, height: box.height }
+            })
+            const header = document.querySelector('.profile-v2-works-header')!.getBoundingClientRect()
+            const grid = document.querySelector('.profile-v2-grid') as HTMLElement
+            return {
+              buttons, tabsRight: tabs.right, tabsCenter: tabs.top + tabs.height / 2,
+              overflow: document.documentElement.scrollWidth - innerWidth,
+              gap: grid.getBoundingClientRect().top - header.bottom,
+              columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+            }
+          })
+          assert.equal(boxes.buttons.length, 2)
+          const [first, second] = boxes.buttons
+          assert.equal(first.width, second.width)
+          assert.equal(first.height, second.height)
+          assert.equal(first.y, second.y)
+          assert.ok(first.width >= 34 && first.height >= 34)
+          assert.ok(first.x >= boxes.tabsRight && second.x >= first.right && second.right <= width)
+          assert.ok(Math.abs(first.y + first.height / 2 - boxes.tabsCenter) <= 1)
+          assert.ok(boxes.overflow <= 1 && boxes.gap >= 0 && boxes.gap <= 12, JSON.stringify(boxes))
+          assert.equal(boxes.columns, width < 640 ? 3 : 5)
+          assert.equal(await page.locator('.profile-v2-post-actions, .profile-v2-cell-select').count(), 0)
+          if (width === 320 || width === 1280) {
+            await mkdir(OUT, { recursive: true })
+            await page.locator('.profile-v2-works-header').screenshot({ path: join(OUT, `profile-post-toolbar-${engine.name()}-${width}.png`) })
+          }
+          await create.click()
+          const dialog = page.getByRole('dialog', { name: '新建合集' })
+          await dialog.getByRole('textbox', { name: '合集名称' }).waitFor()
+          await dialog.getByRole('button', {name:'关闭',exact:true}).click()
+          assert.equal(await dialog.count(), 0)
+          await page.getByRole('tab', { name: '沙龙', exact: true }).click()
+          assert.equal(await page.locator('.profile-v2-post-toolbar').count(), 0)
+          await page.getByRole('tab', { name: '贝多芬与我', exact: true }).click()
+          assert.equal(await page.locator('.profile-v2-post-toolbar').count(), 0)
+        } finally { await context.close() }
+      }
+    } finally { await browser.close() }
+  }
+})
+
+
+test('batch actions are bordered, top-sticky and preserve the current grid on Finish', { skip: !QA, timeout: 120_000 }, async () => {
+  for (const [engine, widths] of [[chromium, [320, 360, 390, 430, 1280]], [webkit, [390]]] as const) {
+    const browser = await engine.launch()
+    try {
+      for (const width of widths) {
+        const {page, context} = await open(browser, width)
+        try {
+          await page.addScriptTag({ content: "window.__posts = Array.from({length:36}, (_,i) => ({ ...window.__posts[0], id:'fixture-toolbar-'+i, title:'作品 '+i }))" })
+          await mount(page, { id:'self-1' }, { isSelf:true })
+          const toolbar = page.getByRole('group', { name:'批量操作' })
+          const grid = page.locator('.profile-v2-grid')
+          const select = grid.locator('.profile-v2-cell-select input')
+          const add = toolbar.getByRole('button', { name:'加入合集', exact:true })
+          const remove = toolbar.getByRole('button', { name:'删除选中' })
+          const finish = toolbar.getByRole('button', { name:'完成', exact:true })
+          await grid.locator('.profile-v2-cell').first().waitFor()
+          await page.getByRole('button', { name:'管理帖子' }).click()
+          await toolbar.waitFor()
+          assert.equal(await page.getByRole('button', {name:'退出管理'}).count(),0)
+          assert.equal(await add.isDisabled(), true)
+          assert.equal(await remove.isDisabled(), true)
+          assert.equal(await finish.isEnabled(), true)
+          const measures = await toolbar.locator('button[data-primary],button[data-danger],button:has-text("完成")').evaluateAll(nodes => nodes.map(node => {
+            const rect = node.getBoundingClientRect()
+            return { width:rect.width, height:rect.height, y:rect.y, border:getComputedStyle(node).borderTopWidth }
+          }))
+          assert.equal(measures.length,3)
+          for(const m of measures) {
+            assert.ok(Math.abs(m.width - measures[0].width) < 1 && m.height === measures[0].height && m.y === measures[0].y)
+            assert.equal(m.border,'1px')
+          }
+          assert.equal(await select.first().locator('..').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1,true)
+          await mkdir(OUT,{recursive:true})
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-empty-'+engine.name()+'.png')})
+          await toolbar.getByRole('checkbox',{name:'全选已载入'}).check()
+          await toolbar.getByText('已选 36 篇',{exact:true}).waitFor()
+          await toolbar.getByRole('checkbox',{name:'全选已载入'}).uncheck()
+          await select.first().check()
+          await toolbar.getByText('已选 1 篇',{exact:true}).waitFor()
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-selected-'+engine.name()+'.png')})
+          await add.click()
+          const collection = page.getByRole('dialog',{name:'加入合集'})
+          await collection.getByText('已选 1 篇作品',{exact:true}).waitFor()
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-collection-'+engine.name()+'.png')})
+          await collection.getByRole('button',{name:'取消',exact:true}).click()
+          assert.equal(await select.first().isChecked(),true)
+          await remove.click()
+          const warning = page.getByRole('alertdialog',{name:'删除帖子'}).or(page.getByRole('dialog',{name:'删除帖子'}))
+          await warning.getByText('确定删除这 1 篇帖子？删除后无法恢复。',{exact:true}).waitFor()
+          if (width === 390) await page.screenshot({path:join(OUT,'profile-batch-remove-'+engine.name()+'.png')})
+          await warning.getByRole('button',{name:'取消',exact:true}).click()
+          assert.equal(await select.first().isChecked(),true)
+          await page.evaluate(() => { window.scrollTo(0, Math.min(900,document.documentElement.scrollHeight - innerHeight - 170)) })
+          await page.waitForFunction(() => {
+            const sticky = document.querySelector('[data-profile-batch-toolbar]')!
+            const header = document.querySelector('.profile-v2-works-header')!
+            return scrollY > 500 && Math.abs(sticky.getBoundingClientRect().top - header.getBoundingClientRect().bottom) <= 2
+          })
+          const before = await grid.evaluate(node => node.getBoundingClientRect().top)
+          assert.equal(await toolbar.evaluate(node => getComputedStyle(node).position),'sticky')
+          if (width === 390) {
+            await page.screenshot({path:join(OUT,'profile-batch-sticky-'+engine.name()+'.png')})
+            await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight' })
+            await page.screenshot({path:join(OUT,'profile-batch-dark-'+engine.name()+'.png')})
+          }
+          await finish.click()
+          await toolbar.waitFor({state:'detached'})
+          assert.equal(await select.count(),0)
+          assert.ok(Math.abs((await grid.evaluate(node => node.getBoundingClientRect().top)) - before) <= 2)
+          assert.ok(await page.evaluate(() => scrollY > 300))
+        } finally { await context.close() }
+      }
+    } finally { await browser.close() }
+  }
+})

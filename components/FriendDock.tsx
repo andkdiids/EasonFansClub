@@ -1,4 +1,5 @@
 'use client'
+import { compareActionableConversationOrder } from '@/lib/friend-conversation-order'
 import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import Link from 'next/link'
@@ -24,6 +25,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { FriendGroupDialog, type FriendGroupDialogMode } from '@/components/FriendGroupDialog'
 import { FriendAlphabetIndex } from '@/components/FriendAlphabetIndex'
 import { FriendProfileCard } from '@/components/FriendProfileCard'
+import type { QuickRelation } from '@/lib/quick-relationship'
 import { FriendDockBodyBoundary } from '@/components/FriendDockBodyBoundary'
 import { AddFriendButton } from '@/components/FriendRequestActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -47,7 +49,8 @@ import { compareFriendConversationOrder } from '@/lib/friend-conversation-order'
 import type { UnreadSummary } from '@/lib/notifications'
 import { formatUid } from '@/lib/uid'
 import { UserDisplayName } from '@/components/UserDisplayName'
-import { GrowthPanel, type GrowthOverview } from '@/components/GrowthPanel'
+import { GrowthDockPane, useGrowthDockController, type GrowthOverview } from '@/components/GrowthPanel'
+import { FriendSwipePager } from '@/components/FriendSwipePager'
 import { ACTIVITY_DOCK_WARM_TTL, buildDockListStamp, buildGrowthDockCache, cacheDockQuery, canStartDockValidation, finishDockValidation } from '@/lib/activity-dock-warm'
 import type { PostShareMessageView } from '@/lib/post-share-types'
 import type { MaterialShareMessageView } from '@/lib/material-share-types'
@@ -70,6 +73,7 @@ type FriendListViewMode = 'alphabetical' | 'groups'
 type FriendDockTab = 'chat' | 'contacts'
 type GrowthDockView = 'today' | 'new-life'
 type FriendDockPrimaryTab = FriendDockTab | GrowthDockView
+const PRIMARY_DOCK_TABS: readonly FriendDockPrimaryTab[] = ['chat', 'contacts', 'today', 'new-life']
 type GrowthOverviewSignal = {
   today: { complete: boolean }
   newLife: { completedCount: number; total: number; items: Array<{ completed?: boolean; claimed?: boolean }> }
@@ -99,6 +103,11 @@ type QuoteReceipt = { messageId: string; quote: DirectQuoteView }
 type QuoteWindow = { beginning: string; ending: string }
 type ChatHistoryAnchor = { pane: HTMLDivElement; rowId?: string; offset: number; previousTop: number; previousHeight: number }
 
+
+function conversationRank(row: ConversationSummary) {
+  return { stableId: row.id, latestMessageAt: row.lastMessageAt ? new Date(row.lastMessageAt) : null,
+    fallbackAt: new Date(0), isPinned: Boolean(row.pinnedAt), unreadCount: row.unreadCount || 0 }
+}
 type FriendGroup = {
   id: string
   name: string
@@ -218,6 +227,9 @@ function FriendDockForViewer({
   const [markConversationReadEnabled, setMarkConversationReadEnabled] = useState(false)
   const [readingConversationId, setReadingConversationId] = useState<string | null>(null)
   const pendingReadRef = useRef(new Set<string>())
+  const [nextConversationOffset, setNextConversationOffset] = useState<number | null>(null)
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false)
+  const [conversationPagingError, setConversationPagingError] = useState('')
   const conversationUnreadCount = useMemo(
     () => conversations.reduce((total, conversation) => total + Math.max(0, conversation.unreadCount || 0), 0),
     [conversations],
@@ -270,6 +282,7 @@ function FriendDockForViewer({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [viewport, setViewport] = useState({ height: 0, top: 0 })
   const [isMobileDrawer, setIsMobileDrawer] = useState(false)
+  const [hasCoarsePrimaryPointer, setHasCoarsePrimaryPointer] = useState(false)
   const [cssSupport, setCssSupport] = useState({
     dvh: false,
     svh: false,
@@ -298,8 +311,18 @@ function FriendDockForViewer({
   const chatSessionRef = useRef(0)
   const viewerLiveRef = useRef(true)
   const growthCache = useRef(buildGrowthDockCache<GrowthOverview>())
+  const primaryIndex = PRIMARY_DOCK_TABS.indexOf(growthView ?? activeTab)
+  const [neighborsWarm, setNeighborsWarm] = useState(false)
+  // Only the Contacts neighbor prewarms a read-only snapshot. Normal Today entry makes one authoritative request.
+  const growthController = useGrowthDockController({
+    enabled: open && !chatFriend && Boolean(growthView),
+    prewarm: open && !chatFriend && primaryIndex === 1,
+    cache: growthCache.current,
+    onOverviewChange: setGrowthSignals,
+  })
   const conversationRowsReady = useRef(false)
   const conversationStamp = useRef(buildDockListStamp())
+  const conversationOrderVersion = useRef<string | null>(null)
   const conversationUnreadEpoch = useRef(0)
   const contactsStamp = useRef({ alphabetical: buildDockListStamp(), groups: buildDockListStamp() })
   const contactRows = useRef<Partial<Record<FriendListViewMode, { rows: FriendDockUser[]; page: number }>>>({})
@@ -587,9 +610,10 @@ function FriendDockForViewer({
     }
   }, [])
 
-  const loadConversations = useCallback(async function validateConversations(silent = false, force = true) {
+  const loadConversations = useCallback(async function validateConversations(silent = false, force = true, offset: number | null = null) {
     const stamp = conversationStamp.current
-    if (!canStartDockValidation(stamp, force)) return false
+    if (offset !== null && stamp.inFlight) return false
+    if (!canStartDockValidation(stamp, force || offset !== null)) return false
     const requestId = ++conversationRequestRef.current
     const unreadEpoch = conversationUnreadEpoch.current
     const valid = () => viewerLiveRef.current && requestId === conversationRequestRef.current
@@ -597,24 +621,42 @@ function FriendDockForViewer({
     let ok = false
     if (!quiet) setLoadingConversations(true)
     if (!quiet) setChatListError('')
+    if (offset !== null) setLoadingMoreConversations(true)
+    setConversationPagingError('')
     try {
-      const response = await fetch('/api/direct-conversations',{credentials:'same-origin',cache:'no-store'})
-      const data=await response.json().catch(()=>({}))
-      if(!valid() || unreadEpoch !== conversationUnreadEpoch.current)return false
+      const listUrl = '/api/direct-conversations?badgeDisplay=summary'
+      const version = conversationOrderVersion.current
+      let pageOffset = offset
+      const options = { credentials: 'same-origin', cache: 'no-store' } as const
+      const pageUrl = offset === null ? listUrl : `${listUrl}&offset=${offset}${version ? '&orderVersion=' + encodeURIComponent(version) : ''}`
+      let response = await fetch(pageUrl, options)
+      let data = await response.json().catch(() => ({}))
+      if (!valid() || unreadEpoch !== conversationUnreadEpoch.current) return false
+      if (offset !== null && response.status === 409 && data.code === 'INBOX_ORDER_CHANGED') {
+        // Keep the current rows mounted until the refreshed first page arrives.
+        // Do not retry the changed offset against a new ordering.
+        response = await fetch(listUrl, options)
+        data = await response.json().catch(() => ({}))
+        if (!valid() || unreadEpoch !== conversationUnreadEpoch.current) return false
+        pageOffset = null
+      }
       if(!response.ok){
         if(response.status===401)window.dispatchEvent(new Event('activity-dock:auth-expired'))
-        if(!quiet)setChatListError(data.message||'聊天列表加载失败')
+        if(offset !== null)setConversationPagingError(data.message||'更多会话加载失败，请重试')
+        else if(!quiet)setChatListError(data.message||'聊天列表加载失败')
         return false
       }
-      const incoming=Array.isArray(data.conversations)
+      const incoming: ConversationSummary[] = Array.isArray(data.conversations)
         ? data.conversations.filter((item:unknown):item is ConversationSummary=>{
             if (!item || typeof item!=='object') return false
             const candidate=item as Partial<ConversationSummary>
             return typeof candidate.id==='string' && Boolean(candidate.otherUser) && Boolean(candidate.latestMessage)
           })
         : []
-      setConversations(incoming)
+      conversationOrderVersion.current = typeof data.orderVersion === 'string' ? data.orderVersion : null
       setMarkConversationReadEnabled(data.markConversationReadEnabled === true)
+      setConversations(current => pageOffset === null ? incoming : [...current, ...incoming.filter(row => !current.some(item => item.id === row.id))])
+      setNextConversationOffset(Number.isSafeInteger(data.nextOffset) && data.nextOffset > (pageOffset ?? 0) ? data.nextOffset : null)
       conversationRowsReady.current = true
       setConversationsLoaded(true)
       setChatListError('')
@@ -622,11 +664,12 @@ function FriendDockForViewer({
       ok=true
       return true
     }catch(error){
-      if(valid() && !quiet)setChatListError(error instanceof Error?error.message:'聊天列表加载失败')
+      if (valid() && offset !== null) setConversationPagingError('更多会话加载失败，请重试')
+      else if(valid() && !quiet)setChatListError(error instanceof Error?error.message:'聊天列表加载失败')
       return false
     }finally{
       const queued=finishDockValidation(stamp,ok)
-      if(valid())setLoadingConversations(false)
+      if(valid()){setLoadingConversations(false);setLoadingMoreConversations(false)}
       const current=activeDock.current
       if(queued&&valid()&&current.open&&!current.chatFriend&&!current.growthView&&current.activeTab==='chat') void validateConversations(true)
     }
@@ -906,6 +949,28 @@ function FriendDockForViewer({
     }
     changeFriendDockTab(tab)
   }, [changeFriendDockTab, openGrowthView])
+  useEffect(() => {
+    if (!open) { setNeighborsWarm(false); return }
+    if (chatFriend || neighborsWarm) return
+    const settled = primaryIndex > 1 ? Boolean(growthController.overview || growthController.error) : primaryIndex === 1 ? Boolean(friendListReady || error) : Boolean(conversationsLoaded || chatListError)
+    if (!settled) return
+    let frameTwo = 0
+    let idleTimer = 0
+    const frameOne = requestAnimationFrame(() => { frameTwo = requestAnimationFrame(() => { idleTimer = window.setTimeout(() => setNeighborsWarm(true), 16) }) })
+    return () => { cancelAnimationFrame(frameOne); cancelAnimationFrame(frameTwo); window.clearTimeout(idleTimer) }
+  }, [open, chatFriend, neighborsWarm, primaryIndex, growthController.overview, growthController.error, friendListReady, error, conversationsLoaded, chatListError])
+
+  useEffect(() => {
+    if (!open || chatFriend || !neighborsWarm) return
+    const t = window.setTimeout(() => {
+      if (primaryIndex === 1 && !conversationsLoaded) void loadConversations(false, false)
+      if ((primaryIndex === 0 || primaryIndex === 2) && !friendListReady && !isSearchMode) {
+        void loadFriends(1, false, undefined, false, friendListViewMode === 'alphabetical', false)
+      }
+    }, 120)
+    return () => window.clearTimeout(t)
+  }, [open, chatFriend, neighborsWarm, primaryIndex, conversationsLoaded, friendListReady, isSearchMode, friendListViewMode, loadFriends, loadConversations])
+
 
   useEffect(() => {
     if (!open || !activeConversationMenuId || chatFriend || growthView) return undefined
@@ -1001,10 +1066,18 @@ function FriendDockForViewer({
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 767px)')
-    const update = () => setIsMobileDrawer(media.matches)
+    const primaryTouch = window.matchMedia('(pointer: coarse)')
+    const update = () => {
+      setIsMobileDrawer(media.matches)
+      setHasCoarsePrimaryPointer(primaryTouch.matches)
+    }
     update()
     media.addEventListener?.('change', update)
-    return () => media.removeEventListener?.('change', update)
+    primaryTouch.addEventListener?.('change', update)
+    return () => {
+      media.removeEventListener?.('change', update)
+      primaryTouch.removeEventListener?.('change', update)
+    }
   }, [])
 
   useEffect(() => {
@@ -1089,7 +1162,7 @@ function FriendDockForViewer({
   }, [activeTab, chatFriend, friendListReady, friendListViewMode, growthView, isSearchMode, open, refreshLoadedFriendGroups, refreshingFriendList])
 
   useEffect(() => {
-    if (!open || growthView || chatFriend || activeTab !== 'contacts' || isSearchMode || friendListViewMode !== 'groups' || !friendListReady) return
+    if (!open || chatFriend || primaryIndex > 2 || isSearchMode || friendListViewMode !== 'groups' || !friendListReady) return
     const scopes = [
       { id: UNGROUPED_FRIEND_GROUP_ID, count: ungroupedCount },
       ...friendGroups.map((group) => ({ id: group.id, count: group.count })),
@@ -1103,7 +1176,7 @@ function FriendDockForViewer({
       }
       void loadGroupFriends(scope.id)
     })
-  }, [activeTab, chatFriend, collapsedGroupIds, friendGroups, friendListReady, friendListViewMode, groupFriends, growthView, isSearchMode, loadingGroupIds, loadGroupFriends, open, ungroupedCount])
+  }, [primaryIndex, chatFriend, collapsedGroupIds, friendGroups, friendListReady, friendListViewMode, groupFriends, isSearchMode, loadingGroupIds, loadGroupFriends, open, ungroupedCount])
 
   useEffect(() => {
     if (!open || growthView || chatFriend || activeTab !== 'contacts' || loadingList || loadingGroupIds.size > 0 || refreshingFriendList || !friendListRestorePendingRef.current) return
@@ -1298,7 +1371,7 @@ function FriendDockForViewer({
     frame = window.requestAnimationFrame(() => {
       const panel = panelRef.current
       const body = panel?.querySelector<HTMLElement>('.friend-dock-body')
-      const list = panel?.querySelector<HTMLElement>('.friend-dock-list')
+      const list = panel?.querySelector<HTMLElement>('.friend-swipe-pane:not([inert]) .friend-dock-list, .friend-swipe-pane:not([inert]) .growth-panel, .friend-chat-messages')
       if (!panel || !body) {
         recordFriendDockDiag('body-collapsed', {
           supportsDvh: cssSupport.dvh,
@@ -1330,45 +1403,6 @@ function FriendDockForViewer({
     })
     return () => window.cancelAnimationFrame(frame)
   }, [open, viewport.height, cssSupport.dvh, cssSupport.svh, cssSupport.min, cssSupport.colorMix, cssSupport.visualViewport, activeTab, chatFriend])
-
-  useEffect(() => {
-    // FriendDock is a modal overlay on every viewport. Lock the page while it
-    // is open, but leave the panel's own scroll containers available.
-    if (!open) return
-    const root = document.documentElement
-    const body = document.body
-    const scrollX = window.scrollX
-    const scrollY = window.scrollY
-    const rootOverflow = root.style.overflow
-    const bodyOverflow = body.style.overflow
-    const bodyPosition = body.style.position
-    const bodyTop = body.style.top
-    const bodyLeft = body.style.left
-    const bodyWidth = body.style.width
-    const rootOverscrollBehavior = root.style.overscrollBehavior
-    const bodyOverscrollBehavior = body.style.overscrollBehavior
-
-    root.style.overflow = 'hidden'
-    root.style.overscrollBehavior = 'none'
-    body.style.overflow = 'hidden'
-    body.style.position = 'fixed'
-    body.style.top = `-${scrollY}px`
-    body.style.left = `-${scrollX}px`
-    body.style.width = '100%'
-    body.style.overscrollBehavior = 'none'
-
-    return () => {
-      root.style.overflow = rootOverflow
-      root.style.overscrollBehavior = rootOverscrollBehavior
-      body.style.overflow = bodyOverflow
-      body.style.position = bodyPosition
-      body.style.top = bodyTop
-      body.style.left = bodyLeft
-      body.style.width = bodyWidth
-      body.style.overscrollBehavior = bodyOverscrollBehavior
-      window.scrollTo({ top: scrollY, left: scrollX, behavior: 'auto' })
-    }
-  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -1439,7 +1473,7 @@ function FriendDockForViewer({
       })
       const peerRead = peerLastReadAt ? new Date(peerLastReadAt).getTime() : 0
       return [...byId.values()]
-        .map((message) => message.senderId === currentUserId && (message.sequence
+        .map((message) => message.senderId === currentUserId && peerLastReadAt && (message.sequence
           ? Boolean(peerLastReadSequence && compareDirectSequence(peerLastReadSequence, message.sequence) >= 0)
           : peerRead >= new Date(message.createdAt).getTime())
           ? { ...message, readAt: peerLastReadAt || message.readAt, status: 'READ' as const }
@@ -1508,10 +1542,10 @@ function FriendDockForViewer({
           Object.entries(current).map(([groupId, items]) => [groupId, items.map(updateFriend)]),
         ))
         setConversations((current) => current.map((conversation) => conversation.id === id && conversation.latestMessage?.id === messageId
-          ? { ...conversation, unreadCount: remaining } : conversation))
+          ? { ...conversation, unreadCount: remaining } : conversation).sort((a, b) => compareActionableConversationOrder(conversationRank(a), conversationRank(b))))
       }
       notifyClients('unread')
-      if (menu) void loadConversations(true)
+      if (menu || typeof remaining !== 'number') void loadConversations(true)
     } catch {
       if (menu && viewerLiveRef.current) setChatListError('网络异常，无法标为已读，请重试')
     } finally {
@@ -1923,7 +1957,7 @@ function FriendDockForViewer({
     const chatSession = chatSessionRef.current
     if (focusQuoteAnchor(targetId)) return
     try {
-      const response = await fetch(`/api/direct-conversations/${conversationId}/messages?anchor=${encodeURIComponent(targetId)}`, { cache: 'no-store' })
+      const response = await fetch(`/api/direct-conversations/${conversationId}/messages?order=commit&anchor=${encodeURIComponent(targetId)}`, { cache: 'no-store' })
       const data = await response.json().catch(() => ({}))
       if (chatSession !== chatSessionRef.current || version !== quoteJumpVersion.current || recalledTargets.current.has(targetId)) return
       if (response.status === 404) {
@@ -2112,11 +2146,12 @@ function FriendDockForViewer({
     }
   }
 
-  function updateFriendRelationship(friendId: string, relationshipStatus: RelationshipStatus) {
+  function updateFriendRelationship(friendId: string, relationshipStatus: RelationshipStatus, quickRelation?: QuickRelation) {
     const update = (items: FriendDockUser[]) => items.map((item) => item.id === friendId
       ? {
           ...item,
           relationshipStatus,
+          quickRelation: quickRelation ?? item.quickRelation,
           requestId: relationshipStatus === 'INCOMING_PENDING' ? item.requestId || null : null,
         }
       : item)
@@ -2220,6 +2255,8 @@ function FriendDockForViewer({
         ref={panelRef}
         className={`friend-dock-panel ${chatFriend ? 'is-chat' : 'is-list'}`}
         style={panelStyle}
+        data-scroll-boundary={isMobileDrawer || hasCoarsePrimaryPointer ? "modal" : "panel"}
+        data-freeze-background-document={isMobileDrawer || hasCoarsePrimaryPointer ? "" : undefined}
         aria-label="活跃症"
         onAnimationStart={() => recordFriendDockDiag('animation-start')}
         onAnimationEnd={() => recordFriendDockDiag('animation-end')}
@@ -2230,7 +2267,7 @@ function FriendDockForViewer({
               <button type="button" onClick={leaveChat} aria-label="返回好友列表">←</button>
               <button type="button" className="friend-dock-chat-person" onClick={() => setProfileFriend(chatFriend)}>
                 <SafeAvatar uid={chatFriend.uid} src={profileImageUrl(chatFriend.profile?.avatarUrl || chatFriend.avatarUrl)} name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} className="h-8 w-8 shrink-0 rounded-full" frameOutset={4} />
-                <span className="friend-dock-chat-person-copy"><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
+                <span className="friend-dock-chat-person-copy"><strong><UserDisplayName name={getFriendDisplayName({ nickname: chatFriend.nickname, friendRemark: chatFriend.friendRemark, isFriendContext: true })} uid={chatFriend.uid} badges={chatFriend.equippedBadges} badge={chatFriend.equippedBadge} badgePresentation="summary" compact /></strong><small>{chatFriend.isOnline ? '在线' : chatFriend.levelName}</small></span>
               </button>
             </>
           ) : <strong className="friend-dock-title">活跃症</strong>}
@@ -2591,41 +2628,18 @@ function FriendDockForViewer({
             </div>
           ) : (
             <>
-              <nav className="friend-dock-primary-tabs" role="tablist" aria-label="活跃症栏目">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!growthView && activeTab === 'chat'}
-                  className={!growthView && activeTab === 'chat' ? 'is-active' : undefined}
-                  onClick={() => selectPrimaryTab('chat')}
-                  aria-describedby={directUnreadCount ? 'friend-dock-chat-unread-description' : undefined}
-                ><span className="friend-dock-chat-tab-label">好友{directUnreadCount ? <><span className="friend-dock-chat-tab-dot" data-friend-unread-dot aria-hidden="true" /><span id="friend-dock-chat-unread-description" className="sr-only">有未读私信</span></> : null}</span></button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!growthView && activeTab === 'contacts'}
-                  className={!growthView && activeTab === 'contacts' ? 'is-active' : undefined}
-                  onClick={() => selectPrimaryTab('contacts')}
-                >通讯录</button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={growthView === 'today'}
-                  className={growthView === 'today' ? 'is-active' : undefined}
-                  onClick={() => selectPrimaryTab('today')}
-                >今天只做一件事</button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={growthView === 'new-life'}
-                  className={growthView === 'new-life' ? 'is-active' : undefined}
-                  onClick={() => selectPrimaryTab('new-life')}
-                >新生活</button>
-              </nav>
-              {growthView ? <GrowthPanel view={growthView} cache={growthCache.current} onOverviewChange={setGrowthSignals} /> : activeTab === 'chat' ? (
+              <FriendSwipePager
+                active={primaryIndex}
+                warmReady={neighborsWarm}
+                onSelect={(index) => { const tab = PRIMARY_DOCK_TABS[index]; if (tab) selectPrimaryTab(tab) }}
+                disabled={Boolean(profileFriend || friendGroupDialog || deleteFriendGroupTarget || deleteChatTarget || activeConversationMenuId)}
+                panes={[
+                  { id: 'chat', describedBy: directUnreadCount ? 'friend-dock-chat-unread-description' : undefined, label: <span className="friend-dock-chat-tab-label">好友{directUnreadCount ? <><span className="friend-dock-chat-tab-dot" data-friend-unread-dot aria-hidden="true" /><span id="friend-dock-chat-unread-description" hidden>有未读私信</span></> : null}</span>,
+                    ready: conversationsLoaded || Boolean(chatListError), content: () => (
                 <div className="friend-list-layout friend-chat-list-layout">
                   <div
                     ref={chatListRef}
+                    data-swipe-scroll
                     className="friend-dock-list friend-chat-list"
                     role="region"
                     aria-label="好友会话列表"
@@ -2674,10 +2688,18 @@ function FriendDockForViewer({
                         onCloseActions={() => setActiveConversationMenuId(null)}
                       />
                     )) : null}
+                    {nextConversationOffset !== null ? <div className="flex flex-col items-center gap-2 py-3">
+                      {conversationPagingError ? <p role="alert" className="text-xs">{conversationPagingError}</p> : null}
+                      <button type="button" className="rounded-lg border px-3 py-1 text-sm" disabled={loadingMoreConversations}
+                        onClick={() => void loadConversations(true, false, nextConversationOffset)}>
+                        {loadingMoreConversations ? '正在加载更多…' : '加载更多会话'}
+                      </button>
+                    </div> : null}
                     <div className="friend-dock-list-end" aria-hidden="true" />
                   </div>
                 </div>
-              ) : (
+                  ) },
+                  { id: 'contacts', label: '通讯录', ready: (friendListReady && (friendListViewMode === 'alphabetical' || [UNGROUPED_FRIEND_GROUP_ID, ...friendGroups.map(group => group.id)].every(id => collapsedGroupIds.has(id) || groupFriends[id] !== undefined))) || Boolean(error && !loadingList), content: () => (
             <div className="friend-list-layout">
             <div className="friend-dock-search">
               <input value={query} onChange={(event) => handleFriendSearchChange(event.target.value)} placeholder="搜索好友或其他用户" aria-label="搜索好友或其他用户" />
@@ -2705,6 +2727,7 @@ function FriendDockForViewer({
             <div className="friend-dock-list-region">
             <div
               ref={friendListRef}
+              data-swipe-scroll
               className={`friend-dock-list${showAlphabetIndex ? ' has-alphabet-index' : ''}`}
               role="region"
               aria-label={isSearchMode ? '好友搜索结果' : friendListViewMode === 'groups' ? '好友分组列表' : '通讯录好友列表'}
@@ -2816,19 +2839,25 @@ function FriendDockForViewer({
             ) : null}
             </div>
             </div>
-              )}
+                  ) },
+                  { id: 'today', label: '今天只做一件事', ready: Boolean(growthController.overview || growthController.error), content: () => <GrowthDockPane view="today" cache={growthCache.current} controller={growthController} /> },
+                  { id: 'new-life', label: '新生活', ready: Boolean(growthController.overview || growthController.error), content: () => <GrowthDockPane view="new-life" cache={growthCache.current} controller={growthController} /> },
+                ]}
+              />
             </>
           )}
         </div>
         </FriendDockBodyBoundary>
         {error ? <p className="friend-dock-error">{error}<button type="button" onClick={() => setError('')}>×</button></p> : null}
         {profileFriend ? <FriendProfileCard
+          key={profileFriend.id}
           fromActivityDock
+          viewerId={currentUserId}
           friend={profileFriend}
           onClose={() => setProfileFriend(null)}
           onNavigate={closeDock}
           onMessage={() => void openChat(profileFriend)}
-          onRelationshipChange={(status) => updateFriendRelationship(profileFriend.id, status)}
+          onRelationshipChange={(status, relation) => updateFriendRelationship(profileFriend.id, status, relation)}
         /> : null}
         <ConfirmDialog
           open={Boolean(deleteFriendGroupTarget)}
@@ -2991,7 +3020,7 @@ function ConversationRow({
         <span className="friend-chat-row-avatar avatar-frame-fit-slot"><SafeAvatar src={profileImageUrl(peer.profile?.avatarUrl || peer.avatarUrl)} name={name} uid={peer.uid} className="h-full w-full" frameOutset={4} /></span>
         <span className="friend-chat-row-copy">
           <span className="friend-chat-row-heading">
-            <strong><UserDisplayName name={name} uid={peer.uid} badges={peer.equippedBadges} badge={peer.equippedBadge} compact maxDisplay={1} /></strong>
+            <strong><UserDisplayName name={name} uid={peer.uid} badges={peer.equippedBadges} badge={peer.equippedBadge} badgePresentation="summary" compact /></strong>
           </span>
           <span className="friend-chat-row-preview">
             <span>{preview}</span>
@@ -3177,9 +3206,10 @@ function directCursorAdvances(current: string, next: string) {
 }
 
 function compareMessages(a: Message, b: Message) {
+  const category = (message: Message) => message.id.startsWith('pending:') ? 2 : message.sequence ? 1 : 0
+  const order = category(a) - category(b)
+  if (order) return order
   if (a.sequence && b.sequence) return compareDirectSequence(a.sequence, b.sequence)
-  if (a.sequence && !b.id.startsWith('pending:')) return 1
-  if (b.sequence && !a.id.startsWith('pending:')) return -1
   return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || a.id.localeCompare(b.id)
 }
 

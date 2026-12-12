@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { comboEffectLines, normalizeAttackCodes, resolveShunCombo, SHUN_ATTACK_CODES } from '../lib/shun-combo.ts'
+import { comboEffectLines, normalizeAttackCodes, resolveShunCombo, shunTakeAmounts, SHUN_ATTACK_CODES } from '../lib/shun-combo.ts'
 
 const [TARGET, DOUBLE, SUSPECT] = SHUN_ATTACK_CODES
 
@@ -43,4 +43,14 @@ test('V4.2.4 效果预览只描述规则，不暴露金额或余额', () => {
   assert.ok(lines.some((line) => line.includes('三选一')) && lines.some((line) => line.includes('四选一')))
   assert.ok(!lines.some((line) => /\d+.*挂号费.*(余额|抽中)/.test(line)))
   assert.deepEqual(comboEffectLines([]), [])
+})
+
+test('card settlement gives twice the spendable principal for each draw and balance', () => {
+  for (let roll = 1; roll <= 7; roll++) {
+    for (let balance = 0; balance <= 9; balance++) {
+      const principal = Math.min(roll, balance)
+      assert.deepEqual(shunTakeAmounts(roll, balance, false), { amount: principal, subsidy: 0, total: principal })
+      assert.deepEqual(shunTakeAmounts(roll, balance, true), { amount: principal, subsidy: principal, total: principal * 2 })
+    }
+  }
 })

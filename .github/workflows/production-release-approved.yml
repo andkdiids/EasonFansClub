@@ -530,7 +530,7 @@ jobs:
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS"
           )
           set +e
-          deploy_output="$(cat candidate/scripts/deploy-safety.sh candidate/scripts/deploy-production-git.sh \
+          deploy_output="$(node scripts/assemble-shun-legacy-writer.mjs deploy candidate "$GITHUB_SHA" \
             | timeout --foreground --signal=TERM --kill-after=7m 35m \
               ssh "${ssh_options[@]}" "$remote" bash -s -- \
                 "$APP_DIR" "$APP_PORT" "$DEPLOY_SHA" easonfansclub "$GITHUB_REPOSITORY" "$EXPECTED_PRODUCTION_SHA")"
@@ -587,7 +587,7 @@ jobs:
         run: |
           set -euo pipefail
           remote="${PRODUCTION_SSH_USER}@${PRODUCTION_SSH_HOST}"
-          output="$(cat candidate/scripts/deploy-safety.sh candidate/scripts/rollback-production-git.sh \
+          output="$(node scripts/assemble-shun-legacy-writer.mjs rollback candidate "$GITHUB_SHA" \
             | timeout --foreground --signal=TERM --kill-after=60s 14m \
               ssh -i "$KEY_FILE" -p "$PRODUCTION_SSH_PORT" \
                 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes \

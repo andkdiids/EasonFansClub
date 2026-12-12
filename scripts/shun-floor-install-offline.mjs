@@ -1,0 +1,112 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+
+const SHA = /^[a-f0-9]{40}$/
+const DIGEST = /^[a-f0-9]{64}$/
+const record = '.shun-rollback-floor-v1'
+const header = 'ECFC_SHUN_ESCROW_FLOOR_V1'
+const protocol = 'ECFC_SHUN_ESCROW_HOLD_V1'
+const matrixChecks = ['recovery_b2_to_b1', 'below_floor_denial', 'pending_hold_restart', 'dormant_wallet']
+
+function must(value, reason) { if (!value) throw new Error(reason) }
+function directory(p) { must(fs.lstatSync(p).isDirectory() && fs.realpathSync(p) === p, 'FLOOR_PATH_UNVERIFIED') }
+function read(p, limit = 4096) {
+  const before = fs.lstatSync(p)
+  must(before.isFile() && before.size <= limit, 'FLOOR_PATH_UNVERIFIED')
+  const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  try {
+    const stat = fs.fstatSync(fd)
+    must(stat.isFile() && stat.ino === before.ino && stat.dev === before.dev && stat.size <= limit, 'FLOOR_PATH_UNVERIFIED')
+    return fs.readFileSync(fd)
+  } finally { fs.closeSync(fd) }
+}
+function shaFile(release, expected) {
+  must(read(path.join(release, '.deployed-sha'), 42).toString() === expected + '\n', 'FLOOR_ARTIFACT_UNVERIFIED')
+}
+
+function layout(appDir, review) {
+  directory(appDir)
+  const releaseRoot = path.join(appDir, 'releases')
+  const shared = path.join(appDir, 'shared')
+  directory(releaseRoot)
+  directory(shared)
+  const current = path.join(appDir, 'current')
+  must(fs.lstatSync(current).isSymbolicLink(), 'FLOOR_ARTIFACT_UNVERIFIED')
+  const b2 = fs.realpathSync(current)
+  must(path.dirname(b2) === releaseRoot, 'FLOOR_ARTIFACT_UNVERIFIED')
+  directory(b2)
+  shaFile(b2, review.b2)
+  const target = read(path.join(b2, '.rollback-target')).toString().split('\n')
+  must(target.length === 3 && !target[2] && target[1] === review.b1, 'FLOOR_ROLLBACK_UNVERIFIED')
+  const b1 = target[0]
+  must(path.dirname(b1) === releaseRoot && b1 !== b2, 'FLOOR_ROLLBACK_UNVERIFIED')
+  directory(b1)
+  shaFile(b1, review.b1)
+  return { shared, b1, b2 }
+}
+
+export function certifyShunFloorPlan(review, evidence) {
+  must(review && evidence && [review.protected, review.b1, review.b2].every(s => SHA.test(s ?? '')) &&
+    review.b1 !== review.b2 && DIGEST.test(review.schemaDigest ?? '') && DIGEST.test(review.matrixDigest ?? '') &&
+    /^\d{6,20}$/.test(review.matrixRun ?? ''), 'FLOOR_REVIEW_UNVERIFIED')
+  must(evidence.protected === review.protected && evidence.schemaDigest === review.schemaDigest &&
+    evidence.protocol === protocol && evidence.dark === true &&
+    evidence.b1?.sha === review.b1 && evidence.b2?.sha === review.b2 &&
+    evidence.b1.protocol === protocol && evidence.b2.protocol === protocol &&
+    evidence.b2.runningWeb === true && evidence.b2.runningWorker === true &&
+    evidence.matrix?.digest === review.matrixDigest && evidence.matrix?.run === review.matrixRun &&
+    evidence.matrix.b1 === review.b1 && evidence.matrix.b2 === review.b2 &&
+    matrixChecks.every(name => evidence.matrix.checks?.[name] === 'PASS'), 'FLOOR_EVIDENCE_UNVERIFIED')
+  return Buffer.from([header, review.b1, review.b2, ''].join('\n'))
+}
+
+function lock(appDir, fd) {
+  must(process.platform === 'linux' && fd === 9, 'FLOOR_LOCK_UNVERIFIED')
+  const expected = fs.lstatSync(path.join(appDir, '.deploy.lock'))
+  const actual = fs.fstatSync(fd)
+  must(expected.isFile() && actual.isFile() && expected.ino === actual.ino && expected.dev === actual.dev, 'FLOOR_LOCK_UNVERIFIED')
+  // flock on an inherited, same open description is re-entrant. If the caller
+  // only opened it, acquiring it here still holds it for this process's fd 9.
+  const stdio = Array(10).fill('ignore'); stdio[9] = fd
+  execFileSync('flock', ['-n', '9'], { stdio, timeout: 2000 })
+}
+
+/** Offline component only: no CLI, policy, workflow or production attester.
+ * A later trusted caller must supply source-pinned review and authenticated live
+ * DB/schema/Web/Worker + CI evidence. Never accept those from dispatch inputs.
+ * The initial pair intentionally never appends. Real activation additionally
+ * requires a separately reviewed successor-certification path under this lock;
+ * otherwise any future compatible deployment would still be refused.
+ */
+export function installShunFloorLocked({ appDir, fd, review, attest }) {
+  lock(appDir, fd)
+  const initial = layout(appDir, review)
+  const proof = attest(initial)
+  const data = certifyShunFloorPlan(review, proof)
+  must(proof.b1.releasePath === initial.b1 && proof.b2.releasePath === initial.b2, 'FLOOR_EVIDENCE_UNVERIFIED')
+  const final = layout(appDir, review)
+  must(final.b1 === initial.b1 && final.b2 === initial.b2 && final.shared === initial.shared, 'FLOOR_ARTIFACT_UNVERIFIED')
+  const file = path.join(final.shared, record)
+  const present = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (present) {
+    must(read(file).equals(data), 'FLOOR_ALREADY_DIFFERENT')
+    return 'UNCHANGED'
+  }
+  // Linux link(2), unlike rename, refuses to replace an existing destination.
+  // Make only the exact reviewed pair visible and never unlink the floor.
+  const pending = path.join(final.shared, '.shun-floor-draft-' + randomBytes(16).toString('hex'))
+  const out = fs.openSync(pending, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600)
+  try {
+    fs.writeFileSync(out, data)
+    fs.fsyncSync(out)
+    fs.linkSync(pending, file)
+    const dir = fs.openSync(final.shared, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY)
+    try { fs.fsyncSync(dir) } finally { fs.closeSync(dir) }
+  } finally {
+    fs.closeSync(out)
+    fs.unlinkSync(pending)
+  }
+  return 'INSTALLED'
+}

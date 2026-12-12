@@ -117,7 +117,10 @@ export type BadgeHistoryView = {
   grantReason?: string | null
 }
 
+export type BadgeEquipmentSummary = { obtained: number; equipped: number; unequipped: number; eligibleUnequipped: number }
+
 export type BadgeCollectionView = {
+  equipmentSummary?: BadgeEquipmentSummary
   target: { id: string; uid: number }
   isSelf: boolean
   /** All currently equipped badges, ordered by position. */

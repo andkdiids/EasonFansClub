@@ -82,8 +82,10 @@ test('通知中心全部已读不消费聊天未读游标', () => {
   const client = read('app/notifications/NotificationsClient.tsx')
 
   assert.doesNotMatch(service, /conversationParticipant\.updateMany\([\s\S]*lastReadAt: now/)
-  assert.match(client, /directMessages: unreadSummary\.directMessages/)
-  assert.match(client, /messages: unreadSummary\.messages/)
+  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ \.\.\.getNotificationCategoryFilter\('all', canReview\), createdAt: \{ lt: cutoff \}/)
+  const batchClient = client.slice(client.indexOf('async function markBatchRead('), client.indexOf('async function clearNotifications('))
+  assert.match(batchClient, /refreshUnreadSummary\(\)/)
+  assert.doesNotMatch(batchClient, /updateSummary\(|setNotifications\(|directMessages:|messages:/)
 })
 
 test('反馈与待审核提醒从创建入口开始使用独立类型，并保留幂等写入', () => {

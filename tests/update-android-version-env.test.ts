@@ -825,7 +825,7 @@ test('the production metadata workflow is manual, host-pinned, app-config-only, 
   assert.doesNotMatch(workflow, /code(?:30|31)_backup_object_key|CODE(?:30|31)_BACKUP_OBJECT_KEY/)
   assert.match(workflow, /VERSION_API_BASELINE_CHANGED/)
   assert.match(workflow, /ANDROID_EXPECTED_CURRENT_B64/)
-  assert.match(workflow, /\^\(23\|24\|25\|26\|27\|28\|29\|30\|31\|32\|33\|34\|35\|36\|37\|39\|40\|41\|42\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\)\$/)
+  assert.match(workflow, /\^\(23\|24\|25\|26\|27\|28\|29\|30\|31\|32\|33\|34\|35\|36\|37\|39\|40\|41\|42\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\)\$/)
   assert.ok(workflow.indexOf('Update only Android version variables') < workflow.indexOf('Reload only the web process'))
   assert.match(workflow, /pm2 reload easonfansclub --update-env/)
   assert.match(workflow, /PRODUCTION_SHA_MISMATCH/)
@@ -1974,7 +1974,7 @@ test('Beta40 publishes the pinned build with code52 CAS and the recorded rollbac
   assert.throws(() => restoreAndroidVersionEnv(rollback), /ANDROID_BASELINE_MISMATCH/)
 })
 test('the checked-in beta40 artifact pin passes real metadata validation and protected rollback', (t) => {
-  const pin = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-internal-beta.json'), 'utf8'))
+  const pin = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-beta40-release-pin.json'), 'utf8'))
   const previous = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-beta39-release-pin.json'), 'utf8'))
   assert.equal(pin.versionCode, 53)
   assert.equal(pin.releaseNotes[5], 'Beta.40 内测版本')
@@ -2007,4 +2007,80 @@ test('the checked-in beta40 artifact pin passes real metadata validation and pro
   restoreAndroidVersionEnv({ appDir, expectedProductionSha, backupName: path.basename(published.backupPath), targetVersionCode: 52,
     expectedCurrentMetadata: expected53, expectedCurrentObjectKey, beta39Pin: previous, beta40Pin: pin })
   assert.equal(readFileSync(envPath, 'utf8'), original)
+})
+
+
+test('the checked-in beta41 artifact pin passes real metadata validation and protected rollback', (t) => {
+  const pin = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-internal-beta.json'), 'utf8'))
+  const previous = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-beta40-release-pin.json'), 'utf8'))
+  assert.equal(pin.versionCode, 54)
+  assert.equal(pin.releaseNotes[5], 'Beta.41 内测版本')
+  const current: AndroidReleaseMetadata = {
+    ...metadata, ANDROID_VERSION_NAME: previous.versionName, ANDROID_VERSION_CODE: previous.versionCode,
+    ANDROID_APK_COS_KEY: pin.rollback.objectKey, ANDROID_APK_SHA256: previous.sha256,
+    ANDROID_APK_SIZE: previous.size, ANDROID_RELEASE_NOTES: JSON.stringify(previous.releaseNotes),
+    ANDROID_PUBLISHED_AT: '2026-12-03T03:57:40.000Z',
+  }
+  const desired: AndroidReleaseMetadata = {
+    ...current, ANDROID_VERSION_NAME: pin.versionName, ANDROID_VERSION_CODE: pin.versionCode,
+    ANDROID_APK_COS_KEY: `android/releases/ECFC-${pin.versionName}-internal-code${pin.versionCode}-${pin.mobileCommit}-run123456789-attempt1.apk`,
+    ANDROID_APK_SHA256: pin.sha256, ANDROID_APK_SIZE: pin.size,
+    ANDROID_RELEASE_NOTES: JSON.stringify(pin.releaseNotes), ANDROID_PUBLISHED_AT: '2026-12-08T06:00:00.000Z',
+  }
+  const { ANDROID_APK_COS_KEY: oldKey, ...baseline } = current
+  const { appDir, envPath } = fixture(t, `DATABASE_URL=do-not-print-this\n${encodeEnvMetadata(current)}\n`)
+  const original = readFileSync(envPath, 'utf8')
+  assert.equal(oldKey, pin.rollback.objectKey)
+  const invalidNotes = [...pin.releaseNotes]
+  invalidNotes[5] = `保留其他功能；${pin.releaseNotes[5]}`
+  assert.throws(() => configureAndroidVersionEnv({ appDir, expectedProductionSha, beta41Pin: pin, expectedCurrentMetadata: baseline,
+    metadata: { ...desired, ANDROID_RELEASE_NOTES: JSON.stringify(invalidNotes) } }), /INVALID_RELEASE_NOTES/)
+  assert.equal(readFileSync(envPath, 'utf8'), original)
+  for (const [mutation, error] of [
+    [{ ANDROID_FORCE_UPDATE: true }, /INVALID_FORCE_UPDATE/],
+    [{ ANDROID_MINIMUM_VERSION_CODE: 20 }, /INVALID_MINIMUM_VERSION_CODE/],
+    [{ ANDROID_APK_SHA256: 'A'.repeat(64) }, /INVALID_BETA41_APK_SHA256/],
+    [{ ANDROID_APK_SIZE: desired.ANDROID_APK_SIZE + 1 }, /INVALID_BETA41_APK_SIZE/],
+    [{ ANDROID_APK_COS_KEY: desired.ANDROID_APK_COS_KEY.replace('code54', 'code53') }, /INVALID_APK_OBJECT_KEY/],
+  ] as const) {
+    assert.throws(() => configureAndroidVersionEnv({ appDir, expectedProductionSha, beta41Pin: pin, expectedCurrentMetadata: baseline,
+      metadata: { ...desired, ...mutation } }), error)
+    assert.equal(readFileSync(envPath, 'utf8'), original)
+  }
+  assert.throws(() => configureAndroidVersionEnv({ appDir, expectedProductionSha, beta41Pin: pin,
+    expectedCurrentMetadata: { ...baseline, ANDROID_APK_SHA256: 'B'.repeat(64) }, metadata: desired }), /BETA41_CODE53_CAS_BASELINE_REQUIRED/)
+  const published = configureAndroidVersionEnv({ appDir, expectedProductionSha, beta41Pin: pin, expectedCurrentMetadata: baseline, metadata: desired })
+  const actual = dotenv.parse(readFileSync(envPath, 'utf8'))
+  assert.equal(actual.ANDROID_APK_SHA256, pin.sha256)
+  assert.equal(actual.ANDROID_RELEASE_NOTES, JSON.stringify(pin.releaseNotes))
+  const { ANDROID_APK_COS_KEY: expectedCurrentObjectKey, ...expected53 } = desired
+  restoreAndroidVersionEnv({ appDir, expectedProductionSha, backupName: path.basename(published.backupPath), targetVersionCode: 53,
+    expectedCurrentMetadata: expected53, expectedCurrentObjectKey, beta40Pin: previous, beta41Pin: pin })
+  assert.equal(readFileSync(envPath, 'utf8'), original)
+})
+
+test('code54 rollback restores only verified code53 through the protected release lock', () => {
+  const workflow = readFileSync(path.resolve('.github/workflows/rollback-android-version-to-code53.yml'), 'utf8')
+  const candidate = JSON.parse(readFileSync(path.resolve('scripts/android-internal-beta.json'), 'utf8'))
+  const previous = JSON.parse(readFileSync(path.resolve('scripts/android-beta40-release-pin.json'), 'utf8'))
+  assert.equal(candidate.versionCode, 54)
+  assert.equal(previous.versionCode, 53)
+  assert.deepEqual({ code: candidate.rollback.versionCode, digest: candidate.rollback.sha256, size: candidate.rollback.size },
+    { code: 53, digest: previous.sha256, size: previous.size })
+  assert.ok(workflow.includes(candidate.rollback.objectKey))
+  assert.ok(workflow.includes(previous.sha256))
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/)
+  assert.match(workflow, /environment: Production/)
+  assert.match(workflow, /scripts\/assert-release-main\.mjs/)
+  assert.match(workflow, /versions?\b|Version API/)
+  assert.match(workflow, /BETA41_LIVE_OBJECT_MISMATCH/)
+  assert.match(workflow, /CODE53_ROLLBACK_SOURCE_SHA256_MISMATCH/)
+  assert.match(workflow, /VERSION_API_CHANGED_BEFORE_ROLLBACK/)
+  assert.match(workflow, /flock -n %q env .*ANDROID_RELEASE_OPERATION=rollback-code53/)
+  assert.match(workflow, /beta41Pin:\$pin\[0\],beta40Pin:\$previous\[0\]/)
+  assert.match(workflow, /pm2 reload easonfansclub --update-env/)
+  assert.match(workflow, /PUBLIC_VERSION_API_DOMAIN_MISMATCH/)
+  assert.match(workflow, /PUBLIC_CODE53_OBJECT_MISMATCH/)
+  assert.match(workflow, /PUBLIC_VERSION_API_CODE53_RESTORED=VERIFIED/)
+  assert.doesNotMatch(workflow, /DATABASE_URL|prisma migrate|pm2 (?:reload|restart) all|StrictHostKeyChecking=no/)
 })

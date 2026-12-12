@@ -1,0 +1,40 @@
+name: Xiaochenshu responsive discovery browser
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/xiaochenshu-browser.yml'
+      - 'app/api/forum/discover/route.ts'
+      - 'components/ForumDiscovery*.tsx'
+      - 'lib/forum-discovery*.ts'
+      - 'tests/forum-masonry-browser.test.ts'
+      - 'tests/xiaochenshu-tabs-browser.test.ts'
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      PROFILE_QA: '1'
+      FORUM_MASONRY_QA: '1'
+      FORUM_MASONRY_EVIDENCE: /tmp/ecfc-xcs-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/forum-discovery.test.ts tests/forum-fish-mode.test.ts tests/forum-masonry-browser.test.ts tests/xiaochenshu-tabs-browser.test.ts tests/forum-navigation-cache-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xiaochenshu-browser-fixture
+          path: /tmp/ecfc-xcs-qa
+          if-no-files-found: ignore
+          retention-days: 7

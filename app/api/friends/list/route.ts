@@ -1,13 +1,13 @@
+import { actionableDirectMessagesByConversation, directMessageSequenceOrder, directMessageVisibleAfterClear } from '@/lib/direct-message-unread-policy'
 import { NextResponse } from 'next/server'
 import { activeUserWhere } from '@/lib/friends'
-import { getMutualFriendIds } from '@/lib/relation'
+import { getPairRelations } from '@/lib/relation'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap, normalizeFriendRemark } from '@/lib/friend-remarks'
 import { getUndercoverPresenceForUsers } from '@/lib/undercover-star'
 import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@/lib/growth'
 import { compareFriendConversationOrder } from '@/lib/friend-conversation-order'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
-import { countUnreadDirectConversations, directPositionAfterClear, directReceiptSelect } from '@/lib/direct-conversation-read'
 import { enforceApiRateLimit, requireRequestUser, sanitizeText } from '@/lib/security'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getEquippedBadgesForUsers } from '@/lib/badge-service'
@@ -130,10 +130,10 @@ export async function GET(request: Request) {
       select: {
         id: true,
         lastMessageAt: true,
-        ConversationParticipant: { select: { userId: true, ...directReceiptSelect } },
+        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, clearedSequence: true } },
         DirectMessage: {
           where: { isDeleted: false },
-          orderBy: [{ sequence: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+          orderBy: directMessageSequenceOrder,
           take: 1,
           select: { id: true, content: true, createdAt: true, sequence: true, senderId: true, type: true },
         },
@@ -142,7 +142,7 @@ export async function GET(request: Request) {
   const visibleConversations = conversations.map((conversation) => {
     const participant = conversation.ConversationParticipant.find((item) => item.userId === user.id)
     const latest = conversation.DirectMessage[0]
-    return participant && latest && !directPositionAfterClear(latest, participant)
+    return participant && latest && !directMessageVisibleAfterClear(latest, participant)
       ? { ...conversation, DirectMessage: [] }
       : conversation
   })
@@ -178,19 +178,22 @@ export async function GET(request: Request) {
   const visibleFriendIds = directoryRows.map(({ friend }) => friend.id)
   const visibleConversationIds = directoryRows.flatMap(({ conversation }) => conversation ? [conversation.id] : [])
   const [unreadByConversation, remarkMap, presenceByFriend, equippedBadgesMap] = await Promise.all([
-    countUnreadDirectConversations(user.id, visibleConversationIds),
+    actionableDirectMessagesByConversation(prisma, user.id, visibleConversationIds, true),
     loadFriendRemarkMap(user.id, visibleFriendIds),
     getUndercoverPresenceForUsers(visibleFriendIds),
     getEquippedBadgesForUsers(visibleFriendIds),
   ])
 
   const friends = directoryRows.map(({ friend, conversation }) => {
+    const latest = conversation?.DirectMessage[0]
+    // Keep the legacy preview shape; an internal bigint must never reach JSON.
+    const lastMessage = latest ? { id: latest.id, content: latest.content, createdAt: latest.createdAt, senderId: latest.senderId, type: latest.type } : null
     const growth = calculateGrowthSummary(friend.experience, growthLevels)
     return {
       ...serializePublicUser(friend, growth.level, growth.levelName, remarkMap.get(friend.id) || null, equippedBadgesMap.get(friend.id) || [], true),
       groupId: groupByFriend.get(friend.id) || null,
       conversationId: conversation?.id || null,
-      lastMessage: conversation?.DirectMessage[0] ? { ...conversation.DirectMessage[0], sequence: conversation.DirectMessage[0].sequence?.toString() ?? null } : null,
+      lastMessage,
       // Derive this from the latest visible message instead of the mutable
       // conversation metadata.  This keeps legacy/stale lastMessageAt values
       // and deleted messages from changing the displayed order.
@@ -259,8 +262,8 @@ async function searchUsers(currentUserId: string, q: string) {
     })
     .slice(0, 20)
   const ids = users.map((item) => item.id)
-  const [mutualFriendIdsForSearch, requests, blocks] = ids.length ? await Promise.all([
-    getMutualFriendIds(currentUserId),
+  const [pairRelations, requests] = ids.length ? await Promise.all([
+    getPairRelations(currentUserId, ids),
     prisma.friendRequest.findMany({
       where: {
         status: 'PENDING',
@@ -271,16 +274,8 @@ async function searchUsers(currentUserId: string, q: string) {
       },
       select: { id: true, senderId: true, receiverId: true },
     }),
-    prisma.block.findMany({
-      where: { OR: [
-        { blockerId: currentUserId, blockedId: { in: ids } },
-        { blockedId: currentUserId, blockerId: { in: ids } },
-      ] },
-      select: { blockerId: true, blockedId: true },
-    }),
-  ]) : [[], [], []]
-  const friendIds = new Set(mutualFriendIdsForSearch.filter((id) => ids.includes(id)))
-  const blockedIds = new Set(blocks.flatMap((item) => [item.blockerId, item.blockedId]).filter((id) => id !== currentUserId))
+  ]) : [new Map(), []]
+  const friendIds = new Set(ids.filter(id => pairRelations.get(id) === 'MUTUAL'))
   const [remarkMap, groupMembers, equippedBadgesMap] = await Promise.all([
     loadFriendRemarkMap(currentUserId, friendIds),
     friendIds.size
@@ -296,11 +291,13 @@ async function searchUsers(currentUserId: string, q: string) {
   return NextResponse.json({
     results: users.map((item) => {
       const request = requests.find((row) => row.senderId === item.id || row.receiverId === item.id)
+      const pair = pairRelations.get(item.id)
       const relationshipStatus =
         item.id === currentUserId ? 'SELF'
-          : blockedIds.has(item.id) ? 'BLOCKED'
+          : pair === 'BLOCKED' ? 'BLOCKED'
             : friendIds.has(item.id) ? 'FRIEND'
-              : request?.senderId === currentUserId ? 'OUTGOING_PENDING'
+              : pair === 'FOLLOWING' ? 'FOLLOWED'
+                : request?.senderId === currentUserId ? 'OUTGOING_PENDING'
                 : request ? 'INCOMING_PENDING'
                   : 'NONE'
       const growth = calculateGrowthSummary(item.experience, growthLevels)
@@ -310,6 +307,7 @@ async function searchUsers(currentUserId: string, q: string) {
         ...serializePublicUser(item, growth.level, growth.levelName, remarkMap.get(item.id) || null, equippedBadgesMap.get(item.id) || [], relationshipStatus === 'FRIEND'),
         groupId: groupByFriend.get(item.id) || null,
         relationshipStatus,
+        quickRelation: pair === 'SELF' || pair === 'BLOCKED' ? undefined : pair,
         requestId: relationshipStatus === 'INCOMING_PENDING' ? request?.id : null,
       }
     }),

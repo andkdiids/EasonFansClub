@@ -27,7 +27,7 @@ function parseDate(value?: string) {
   return date
 }
 
-export default async function CheckInPage({ searchParams }: { searchParams: Promise<{ date?: string; sort?: string; page?: string; message?: string; messageId?: string; dailyMessageId?: string; focus?: string; replyId?: string; commentId?: string; reply?: string }> }) {
+export default async function CheckInPage({ searchParams }: { searchParams: Promise<{ date?: string; sort?: string; page?: string; message?: string; messageId?: string; dailyMessageId?: string; focus?: string; replyId?: string; commentId?: string; reply?: string; notificationEntry?: string }> }) {
   const sessionUser = await getCurrentUser()
   if (!sessionUser) redirect('/login')
 
@@ -68,7 +68,7 @@ export default async function CheckInPage({ searchParams }: { searchParams: Prom
     selectedDate = parseDate(formatBeijingDate(notificationTarget.date))
     notificationTargetDate = notificationTarget.date
   }
-  if (notificationTargetDate && notificationMessageId) {
+  if (params.notificationEntry !== '1' && notificationTargetDate && notificationMessageId) {
     const dateKey = formatBeijingDate(notificationTargetDate)
     const markedNotifications = await markPersonalNotificationsForTargetRead({
       userId: sessionUser.id,

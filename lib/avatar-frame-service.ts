@@ -168,8 +168,13 @@ export async function equipAvatarFrame(userId: string, userAvatarFrameId: string
   })
 }
 
-export async function unequipAvatarFrame(userId: string) {
+export async function unequipAvatarFrame(userId: string, expectedId?: string) {
+  if (expectedId !== undefined) {
+    const result = await prisma.user.updateMany({ where: { id: userId, equippedAvatarFrameId: expectedId }, data: { equippedAvatarFrameId: null } })
+    return result.count === 1
+  }
   await prisma.user.update({ where: { id: userId }, data: { equippedAvatarFrameId: null } })
+  return true
 }
 
 /**

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { BadgeDetailDialog } from '@/components/BadgeCollectionPanel'
 import { BadgeMuseumPreview } from '@/components/BadgeMuseumPreview'
@@ -8,9 +8,12 @@ import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
 import './badgeMuseumHall.css'
 import { BadgeImage, BadgeName } from '@/components/UserDisplayName'
 import { orderMuseumBadges } from '@/lib/badge-museum'
-import { canTrackBadgeView, type BadgeGalleryView, type BadgeView } from '@/lib/badge-types'
+import { canTrackBadgeView, type BadgeGalleryView, type BadgeView, type EquippedBadgeView } from '@/lib/badge-types'
 
-type Props = { gallery: BadgeGalleryView; previewOnly?: boolean }
+import { rememberPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
+
+export type BadgeMuseumEquipmentOwner = { id: string; uid: number }
+type Props = { gallery: BadgeGalleryView; previewOnly?: boolean; equipmentOwner?: BadgeMuseumEquipmentOwner; publicCollection?: boolean }
 type MuseumView = 'all' | 'obtained'
 
 function availabilityLabel(badge: BadgeView) {
@@ -31,7 +34,7 @@ function BadgeMuseumItem({ badge, onOpen }: { badge: BadgeView; onOpen: () => vo
       onClick={onOpen}
       aria-label={`${hidden ? '隐藏勋章' : badge.name}详情`}
     >
-      <span className="badge-museum-item-image"><BadgeImage badge={{ ...badge, effectType: 'NONE' }} size="wall" grayscale={!obtained || badge.isGrayed} /></span>
+      <span className="badge-museum-item-image"><BadgeImage badge={badge} size="wall" grayscale={!obtained || badge.isGrayed} /></span>
       <span className="badge-museum-item-name">{hidden ? '???' : <BadgeName badge={badge} />}</span>
       {obtained ? <span className="badge-museum-item-state">{badge.isGrayed ? '暂时失效' : badge.isEquipped ? '佩戴中' : '已获得'}</span> : hidden ? <span className="badge-museum-item-state">隐藏勋章</span> : <span className="badge-museum-item-state">{limited || (badge.progress ? `${badge.progress.current}/${badge.progress.target}` : '未获得')}</span>}
       {limited ? <span className="badge-museum-item-tag">{limited}</span> : null}
@@ -43,7 +46,66 @@ function MuseumEmptyState() {
   return <div className="badge-museum-empty"><span className="badge-museum-empty-mark">✦</span><strong>展览馆正在布置中</strong><span>新的 E 院荣誉藏品即将陈列。</span></div>
 }
 
-export function BadgeExhibitionHall({ gallery, previewOnly = false }: Props) {
+function isEquipable(badge: BadgeView) {
+  return badge.status === 'OBTAINED' && badge.isEnabled && badge.isWearable && !badge.isGrayed
+}
+
+export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = false, equipmentOwner, publicCollection = false }: Props) {
+  const ownerUid = equipmentOwner?.uid
+  const [equippedIds, setEquippedIds] = useState<Set<string> | null>(null)
+  const [equipmentError, setEquipmentError] = useState<{ id: string; message: string } | null>(null)
+  const [equipmentBusy, setEquipmentBusy] = useState(false)
+  const equipmentRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => equipmentRequest.current?.abort(), [])
+  useEffect(() => {
+    if (ownerUid === undefined || previewOnly) return
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ uid: number; equippedBadges?: EquippedBadgeView[] }>).detail
+      if (detail?.uid === ownerUid && Array.isArray(detail.equippedBadges)) {
+        setEquippedIds(new Set(detail.equippedBadges.map((badge) => badge.id)))
+      }
+    }
+    window.addEventListener('eason-badge-updated', onChange)
+    return () => window.removeEventListener('eason-badge-updated', onChange)
+  }, [ownerUid, previewOnly])
+  const gallery = useMemo(() => equippedIds ? {
+    ...initialGallery,
+    items: initialGallery.items.map((badge) => {
+      const isEquipped = equippedIds.has(badge.id)
+      return badge.isEquipped === isEquipped ? badge : { ...badge, isEquipped }
+    }),
+  } : initialGallery, [initialGallery, equippedIds])
+
+  async function changeEquipment(badge: BadgeView, equip: boolean) {
+    if (!equipmentOwner || previewOnly || !initialGallery.isAuthenticated || equipmentRequest.current || !isEquipable(badge)) return
+    const request = new AbortController()
+    equipmentRequest.current = request
+    setEquipmentBusy(true)
+    setEquipmentError(null)
+    try {
+      const response = await fetch('/api/users/me/badge/equip', {
+        method: equip ? 'POST' : 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ badgeId: badge.id }),
+        signal: request.signal,
+      })
+      const data = await response.json().catch(() => null) as { equippedBadges?: EquippedBadgeView[]; publicEquippedBadges?: EquippedBadgeView[] | null; message?: string } | null
+      if (request.signal.aborted) return
+      if (!response.ok || !Array.isArray(data?.equippedBadges)) throw new Error(data?.message || '佩戴状态更新失败')
+      const { equippedBadges, publicEquippedBadges } = data
+      if (Array.isArray(publicEquippedBadges)) rememberPublicBadgeEquipment(equipmentOwner.id, equipmentOwner.uid, publicEquippedBadges)
+      window.dispatchEvent(new CustomEvent('eason-badge-updated', {
+        detail: { uid: equipmentOwner.uid, equippedBadges, publicEquippedBadges, equippedBadge: equippedBadges[0] || null },
+      }))
+    } catch (error) {
+      if (!request.signal.aborted) setEquipmentError({ id: badge.id, message: error instanceof Error ? error.message : '佩戴状态更新失败' })
+    } finally {
+      if (equipmentRequest.current === request) {
+        equipmentRequest.current = null
+        if (!request.signal.aborted) setEquipmentBusy(false)
+      }
+    }
+  }
   const [view, setView] = useState<MuseumView>('all')
   const [requestedSeries, setSeriesFilter] = useState('all')
   const seriesFilter = gallery.series.some((entry) => entry.series.id === requestedSeries) ? requestedSeries : 'all'
@@ -146,18 +208,18 @@ export function BadgeExhibitionHall({ gallery, previewOnly = false }: Props) {
   return (
     <section className="badge-museum-page">
       <header className="badge-center-heading">
-        <div className="badge-center-heading-stat" aria-label="我的勋章完成度">
-          <span>我的勋章</span>
-          <strong>{gallery.collectibleObtainedCount} <em>/ {gallery.collectibleTotal}</em></strong>
-          <small>完成度 {gallery.completionPercentage}%</small>
+        <div className="badge-center-heading-stat" aria-label={publicCollection ? "公开获勋" : "我的勋章完成度"}>
+          <span>{publicCollection ? "公开获得" : "我的勋章"}</span>
+          <strong>{gallery.collectibleObtainedCount}{publicCollection ? null : <> <em>/ {gallery.collectibleTotal}</em></>}</strong>
+          {publicCollection ? null : <small>完成度 {gallery.completionPercentage}%</small>}
         </div>
       </header>
 
-      <Link href="/angel-gift" className="badge-museum-angel-gift-entry">
+      {!publicCollection ? <Link href="/angel-gift" className="badge-museum-angel-gift-entry">
         <span aria-hidden="true">✦</span>
         <span><strong>天使的礼物</strong><small>去药房执一味不知道名字的药。</small></span>
         <span aria-hidden="true">→</span>
-      </Link>
+      </Link> : null}
 
       <div className="badge-museum-toolbar">
         <label className="badge-museum-search"><span className="sr-only">搜索勋章</span><input value={search} onChange={(event) => updateSearch(event.target.value)} maxLength={80} placeholder="搜索勋章" /></label>
@@ -179,7 +241,7 @@ export function BadgeExhibitionHall({ gallery, previewOnly = false }: Props) {
         </section>
       })}</div> : <MuseumEmptyState />}
 
-      {selected ? <BadgeDetailDialog badge={selected} museumPreview={selected.status !== 'HIDDEN' && !selected.isGrayed && selected.imageUrl ? <BadgeMuseumPreview key={selected.id} name={selected.name} imageUrl={selected.imageUrl} maskUrl={getMuseumFoilMask(selected.imageUrl)} /> : undefined} tierItems={selectedTierItems} onClose={closeBadge} canEquip={false} canTrack={gallery.isAuthenticated && canTrackBadgeView(selected)} refreshProgress={gallery.isAuthenticated} onEquip={() => undefined} onUnequip={() => undefined} busy={false} /> : null}
+      {selected ? <BadgeDetailDialog badge={selected} museumPreview={selected.status !== 'HIDDEN' && !selected.isGrayed && selected.imageUrl ? <BadgeMuseumPreview key={selected.id} name={selected.name} imageUrl={selected.imageUrl} maskUrl={getMuseumFoilMask(selected.imageUrl)} /> : undefined} tierItems={selectedTierItems} onClose={closeBadge} canEquip={Boolean(equipmentOwner) && !previewOnly && gallery.isAuthenticated && isEquipable(selected)} canTrack={gallery.isAuthenticated && canTrackBadgeView(selected)} refreshProgress={gallery.isAuthenticated} onEquip={() => void changeEquipment(selected, true)} onUnequip={() => void changeEquipment(selected, false)} busy={equipmentBusy} equipmentError={equipmentError?.id === selected.id ? equipmentError.message : undefined} /> : null}
     </section>
   )
 }

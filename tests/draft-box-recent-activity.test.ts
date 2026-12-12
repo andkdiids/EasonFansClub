@@ -59,18 +59,16 @@ test('草稿箱复用账号级 PostDraft 与现有编辑器/API，不读取前�
   assert.match(draftBox, /继续编辑/u)
 })
 
-test('最近点赞/评论使用真实关系表，评论按帖子聚合且只给本人查询', () => {
+test('最近点赞/评论使用真实关系表，评论按互动记录分页且只给本人查询', () => {
   const service = read('lib/recent-activity.ts')
   const page = read('app/me/history/page.tsx')
-  const surface = read('components/ProfilePageSurface.tsx')
   const experience = read('components/profile/ProfileExperience.tsx')
   const schema = read('prisma/schema.prisma')
 
-  assert.match(service, /prisma\.like\.findMany/u)
-  assert.match(service, /prisma\.like\.count/u)
-  assert.match(service, /prisma\.reply\.groupBy/u)
-  assert.match(service, /by: \['postId'\]/u)
-  assert.match(service, /_max: \{ createdAt: true \}/u)
+  assert.match(service, /db\.like\.findMany/u)
+  assert.match(service, /db\.like\.count/u)
+  assert.match(service, /db\.reply\.findMany/u)
+  assert.match(service, /where: \{ authorId: userId, \.\.\.dateWhere\(range, now\) \}/u)
   assert.match(service, /\.\.\.publicPostWhere/u)
   assert.match(service, /User: \{ status: 'ACTIVE'/u)
   assert.match(service, /Board: \{ isActive: true \}/u)

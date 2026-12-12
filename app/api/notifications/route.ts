@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { listUnifiedNotificationsPage, markAllUnifiedNotificationsRead, markUnifiedNotificationRead, markVisibleNotificationsRead, parseNotificationCategory } from '@/lib/notifications'
+import { listUnifiedNotificationsPage, markAllUnifiedNotificationsRead, markUnifiedNotificationRead, parseNotificationCategory } from '@/lib/notifications'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { prisma } from '@/lib/prisma'
@@ -98,6 +98,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const cutoff = new Date()
   const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
@@ -109,25 +110,10 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json().catch(() => null)
+    // Old open tabs can still send the former automatic entry acknowledgement.
+    // Keep their response shape but never mutate notifications.
     if (body?.mode === 'visible') {
-      // This mode must never fall through to the legacy mark-all contract.
-      if (body.viewerId !== guard.user.id) {
-        return NextResponse.json({ ok: false, code: 'NOTIFICATION_VIEWER_CHANGED' }, { status: 409, headers: privateHeaders })
-      }
-      const visible = body.ids
-      const validItem = (item: unknown): item is { id: string; source: 'personal' | 'system' } => {
-        if (!item || typeof item !== 'object') return false
-        const value = item as { id?: unknown; source?: unknown }
-        return typeof value.id === 'string' && value.id.length > 0 && value.id.length <= 191
-          && (value.source === 'personal' || value.source === 'system')
-      }
-      if (!Array.isArray(visible) || !visible.length || visible.length > NOTIFICATION_PAGE_SIZE || !visible.every(validItem)) {
-        return NextResponse.json({ ok: false, code: 'INVALID_NOTIFICATION_VIEW' }, { status: 400, headers: privateHeaders })
-      }
-      const canReview = await hasAdminPermission(guard.user).catch(() => false)
-      const receipts = await markVisibleNotificationsRead(guard.user.id, visible, canReview)
-      if (receipts.length) emitRealtime(guard.user.id, 'notification')
-      return NextResponse.json({ ok: true, receipts }, { headers: privateHeaders })
+      return NextResponse.json({ ok: true, receipts: [] }, { headers: privateHeaders })
     }
 
     const ids: NotificationReadInput[] = Array.isArray(body?.ids)
@@ -137,12 +123,14 @@ export async function PATCH(request: Request) {
       : []
 
     if (!ids.length) {
-      await markAllUnifiedNotificationsRead(guard.user.id)
+      if (body?.all !== true) return NextResponse.json({ ok: false, code: 'EXPLICIT_READ_INTENT_REQUIRED' }, { status: 400, headers: privateHeaders })
+      await markAllUnifiedNotificationsRead(guard.user.id, cutoff, await hasAdminPermission(guard.user).catch(() => false))
       emitRealtime(guard.user.id, 'notification')
       return NextResponse.json({ ok: true }, { headers: privateHeaders })
     }
 
-    await Promise.all(ids.map((item) => markUnifiedNotificationRead(guard.user.id, item.source || 'personal', item.id)))
+    const canReview = ids.some(item => item.source !== 'system') && await hasAdminPermission(guard.user).catch(() => false)
+    await Promise.all(ids.map((item) => markUnifiedNotificationRead(guard.user.id, item.source || 'personal', item.id, canReview)))
     emitRealtime(guard.user.id, 'notification')
     return NextResponse.json({ ok: true }, { headers: privateHeaders })
   } catch (error) {

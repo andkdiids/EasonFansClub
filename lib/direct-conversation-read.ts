@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { countableDirectMessageSql } from '@/lib/direct-message-unread-policy'
+import { actionableDirectMessagesByConversation } from '@/lib/direct-message-unread-policy'
+export { directMessageVisibleAfterClear as directPositionAfterClear } from '@/lib/direct-message-unread-policy'
 
 export const directReceiptSelect = {
   lastReadAt: true, clearedAt: true, lastReadSequence: true, clearedSequence: true,
@@ -13,12 +14,6 @@ type ReadMarker = {
   clearedSequence: bigint
 }
 type Position = { sequence: bigint | null; createdAt: Date }
-
-export function directPositionAfterClear(message: Position, viewer: Pick<ReadMarker, 'clearedSequence' | 'clearedAt'>) {
-  return message.sequence !== null
-    ? message.sequence > viewer.clearedSequence
-    : !viewer.clearedAt || message.createdAt > viewer.clearedAt
-}
 
 export function directPositionReadAt(message: Position, reader: Pick<ReadMarker, 'lastReadAt' | 'lastReadSequence'> | undefined) {
   if (!reader?.lastReadAt) return null
@@ -88,12 +83,18 @@ export async function markDirectConversationRead(userId: string, conversationId:
     const latestReadSequence = message.sequence !== null && message.sequence > viewer.lastReadSequence
       ? message.sequence : viewer.lastReadSequence
     const updated = latestReadSequence !== viewer.lastReadSequence || !viewer.lastReadAt || readAt > viewer.lastReadAt
-    if (updated) await tx.conversationParticipant.update({ where: key, data: { lastReadAt: readAt, lastReadSequence: latestReadSequence } })
+    if (updated) {
+      const applied = await tx.conversationParticipant.updateMany({
+        where: { conversationId, userId, isDeleted: false },
+        data: { lastReadAt: readAt, lastReadSequence: latestReadSequence },
+      })
+      if (!applied.count) return { ok: false, reason: 'CONVERSATION' } as const
+    }
     return { ok: true, readAt, readSequence: latestReadSequence.toString(), updated } as const
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
   if (!result.ok) return result
   // An independent count failure must not turn an already committed read into a false failure.
-  const counts = await countUnreadDirectConversations(userId, [conversationId]).catch(() => null)
+  const counts = await actionableDirectMessagesByConversation(prisma, userId, [conversationId], true).catch(() => null)
   return { ...result, unreadCount: counts ? counts.get(conversationId) ?? 0 : null }
 }
 
@@ -107,12 +108,15 @@ export async function clearDirectConversation(userId: string, conversationId: st
     const viewer = await tx.conversationParticipant.findUnique({ where: key, select: { ...directReceiptSelect, isDeleted: true } })
     if (!viewer || viewer.isDeleted) return null
     const clearedAt = new Date(Math.max(Date.now(), viewer.clearedAt?.getTime() ?? 0))
-    await tx.conversationParticipant.update({ where: key, data: {
-      clearedAt, clearedSequence: sequence,
-      lastReadAt: viewer.lastReadAt && viewer.lastReadAt > clearedAt ? viewer.lastReadAt : clearedAt,
-      lastReadSequence: viewer.lastReadSequence > sequence ? viewer.lastReadSequence : sequence,
-    } })
-    return { clearedAt, clearedSequence: sequence.toString() }
+    const applied = await tx.conversationParticipant.updateMany({
+      where: { conversationId, userId, isDeleted: false },
+      data: {
+        clearedAt, clearedSequence: sequence,
+        lastReadAt: viewer.lastReadAt && viewer.lastReadAt > clearedAt ? viewer.lastReadAt : clearedAt,
+        lastReadSequence: viewer.lastReadSequence > sequence ? viewer.lastReadSequence : sequence,
+      },
+    })
+    return applied.count ? { clearedAt, clearedSequence: sequence.toString() } : null
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
@@ -121,23 +125,3 @@ export const directClearBoundarySql = Prisma.sql`(
   (dm.sequence IS NOT NULL AND dm.sequence > cp.clearedSequence)
   OR (dm.sequence IS NULL AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt))
 )`
-
-export const directUnreadBoundarySql = Prisma.sql`(
-  (dm.sequence IS NOT NULL AND dm.sequence > cp.lastReadSequence AND dm.sequence > cp.clearedSequence)
-  OR (dm.sequence IS NULL AND (cp.lastReadAt IS NULL OR dm.createdAt > cp.lastReadAt)
-    AND (cp.clearedAt IS NULL OR dm.createdAt > cp.clearedAt))
-)`
-
-export async function countUnreadDirectConversations(userId: string, conversationIds: string[]) {
-  const ids = [...new Set(conversationIds)]
-  if (!ids.length) return new Map<string, number>()
-  const rows = await prisma.$queryRaw<Array<{ conversationId: string; unreadCount: bigint }>>`
-    SELECT dm.conversationId, COUNT(*) AS unreadCount
-    FROM DirectMessage dm
-    JOIN ConversationParticipant cp ON cp.conversationId = dm.conversationId AND cp.userId = ${userId}
-    WHERE cp.isDeleted = FALSE AND dm.senderId <> ${userId} AND dm.isDeleted = FALSE
-      AND dm.conversationId IN (${Prisma.join(ids)}) AND ${countableDirectMessageSql} AND ${directUnreadBoundarySql}
-    GROUP BY dm.conversationId
-  `
-  return new Map(rows.map(({ conversationId, unreadCount }) => [conversationId, Number(unreadCount)]))
-}

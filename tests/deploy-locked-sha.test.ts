@@ -17,6 +17,7 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'ecfc-locked-sha-'))
+  mkdirSync(path.join(root, 'shared'))
   const releases = path.join(root, 'releases')
   for (const name of ['base', 'newer']) mkdirSync(path.join(releases, name), { recursive: true })
   writeFileSync(path.join(releases, 'base/.deployed-sha'), base + '\n')
@@ -35,6 +36,7 @@ APP_DIR=${quote(f.root.replaceAll('\\', '/'))}
 releases_dir="$APP_DIR/releases"
 current_link="$APP_DIR/current"
 EXPECTED_PRODUCTION_SHA=${quote(base)}
+DEPLOY_SHA=${quote(newer)}
 die() { echo "ERROR: $*" >&2; exit 1; }
 test() { if [ "$1" = -L ] && [ "$2" = "$current_link" ]; then return 0; else command test "$@"; fi; }
 readlink() {
@@ -53,11 +55,15 @@ ${afterGuard}
 }
 
 test('locked production SHA gate precedes every production-changing phase and keeps descriptor 9 open', () => {
-  for (const marker of ['prune_worktrees\nrecover_abandoned_releases', 'fetch_exact_deploy_commit || die', 'pnpm_run build', 'pnpm_run prisma migrate deploy', 'atomic_switch "${release_dir}"']) {
+  const ordinaryRecovery = 'if [ "${db_mode}" != shun-column-only ]; then\n  prune_worktrees\n  recover_abandoned_releases\nfi'
+  for (const marker of [ordinaryRecovery, 'fetch_exact_deploy_commit || die', 'pnpm_run build', 'pnpm_run prisma migrate deploy', 'atomic_switch "${release_dir}"']) {
     assert.ok(deploy.indexOf(marker) > gateEnd, marker)
   }
   assert.match(deploy, /\[ "\$#" -lt 6 \] \|\| \[ "\$#" -gt 7 \]/)
   assert.match(deploy, /EXPECTED_PRODUCTION_SHA="\$6"/)
+  const phaseGate = deploy.indexOf('deploy_require_reviewed_shun_live_sha')
+  const execute = deploy.indexOf('deploy_run_shun_column_only')
+  assert.ok(phaseGate > gateEnd && execute > phaseGate, 'schema-only must keep flock/CAS and use the tested old live pin')
   assert.doesNotMatch(deploy.slice(lockStart), /flock -u|exec 9>&-/)
 })
 

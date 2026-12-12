@@ -101,7 +101,6 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
         <Link href="/notifications" role="menuitem">消息中心</Link>
         <Link href="/settings/security" role="menuitem">账号安全</Link>
         <Link href="/settings/privacy" role="menuitem">隐私设置</Link>
-        <Link href="/settings/decoration" role="menuitem">主题装扮</Link>
         {canAccessAdmin ? <Link href="/admin" role="menuitem" className="sidebar-user-admin">后台管理</Link> : null}
         <button type="button" role="menuitem" onClick={logout}>退出登录</button>
       </div> : null}

@@ -69,7 +69,7 @@ test('性别字段贯通资料编辑、公开资料卡和好友资料卡，侧�
   assert.match(read('components/profile/ProfileExperience.tsx'), /data-profile-gender/)
   assert.match(read('components/profile/ProfileExperience.tsx'), /性别 \{profile\.genderLabel\}/)
   assert.match(friendCard, /getGenderDisplay\(friend\)/)
-  assert.match(friendCard, /性别：\{genderDisplay\}/)
+  assert.match(friendCard, /friend-profile-card-personal">\{personal\}/)
   assert.match(selfApi, /refreshProfileCompletion\(guard\.user\.id, now\)/)
   assert.match(read('components/GrowthPanel.tsx'), /window\.addEventListener\('profile-updated'/)
   assert.match(sidebar, /showBadge=\{false\}/)

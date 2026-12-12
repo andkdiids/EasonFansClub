@@ -57,8 +57,8 @@ test('real dock menu marks only its captured conversation, preserves a newer unr
       await page.exposeFunction('__api', async (url: string, method: string, owner: string, body?: string) => {
         const path = new URL(url, 'http://post-qa.test/').pathname
         if (path === '/api/growth') return { data: overview }
-        if (path === '/api/direct-conversations' && method === 'GET') {
-          return { data: { conversations: rows(owner), friendTotal: 2, markConversationReadEnabled: true } }
+        if (path.split('?')[0] === '/api/direct-conversations' && method === 'GET') {
+          return { data: { conversations: rows(owner), friendTotal: 2, nextOffset: null, orderVersion: 'A'.repeat(43), markConversationReadEnabled: true } }
         }
         if (method === 'POST' && path.endsWith('/read')) {
           calls.push({ owner, path, messageId: JSON.parse(body ?? '{}').messageId })

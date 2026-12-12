@@ -1,0 +1,13 @@
+.card { display:flex; min-width:0; flex-direction:column; gap:.375rem; padding:.5rem; color:var(--foreground); background:var(--surface); border:1px solid var(--border); }
+.cover { position:relative; display:grid; min-width:0; aspect-ratio:1; place-items:center; isolation:isolate; overflow:hidden; background:var(--surface-subtle); }
+.art { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.downloads { position:absolute; top:.375rem; right:.375rem; display:inline-flex; max-width:calc(100% - .75rem); align-items:center; gap:.25rem; padding:.2rem .375rem; border-radius:999px; color:white; background:rgb(14 22 36 / .82); font-size:.7rem; font-weight:650; line-height:1; font-variant-numeric:tabular-nums; }
+.downloads svg { width:.875rem; height:.875rem; flex:none; }
+.titleOverlay { position:absolute; inset:auto 0 0; min-width:0; padding:.9rem .45rem .4rem; background:linear-gradient(transparent,rgb(15 23 42 / .80) 55%,rgb(15 23 42 / .94)); }
+.title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; margin:0; color:#fff; font-size:.875rem; font-weight:700; line-height:1.125rem; }
+.authorLine { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:.375rem; font-size:.75rem; line-height:1rem; }
+.author { min-width:0; overflow:hidden; margin:0; text-overflow:ellipsis; white-space:nowrap; }
+.owned { flex:none; }
+.action { display:flex; margin-top:auto; min-height:2.25rem; align-items:center; justify-content:center; padding:.375rem .25rem; border:1px solid var(--border); color:inherit; font-size:.75rem; font-weight:600; text-align:center; }
+.action:hover { background:var(--surface-elevated); }
+.action:focus-visible, .cover:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }

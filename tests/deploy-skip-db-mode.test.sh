@@ -89,4 +89,18 @@ if deploy_skip_db_schema_guard "${fixture_repo}" "${migration_sha}" "${app_sha}"
   exit 1
 fi
 
+schema_sample="$temporary_root/shun-schema.prisma"
+printf 'model User { id Int @id }\nmodel ShunPackReceipt { id Int @id }\n' > "$schema_sample"
+diff_out="$(printf '%s\n' '[*] Changed the `User` table' '[*] Changed the `PrivateCustomerAlias` table' 'mysql://never-log-this' | deploy_report_shun_schema_diff_failure 2 "$schema_sample")"
+grep -Fxq 'SHUN_PACK_SCHEMA_DIFF_EXIT=2' <<< "$diff_out"
+grep -Fxq 'SHUN_PACK_SCHEMA_DIFF_OBJECT=User' <<< "$diff_out"
+grep -Fxq 'SHUN_PACK_SCHEMA_DIFF_HEADINGS=2' <<< "$diff_out"
+! grep -Eq 'PrivateCustomerAlias|never-log-this' <<< "$diff_out"
+error_out="$(printf '%s\n' 'Error: P1011: TLS mysql://never-log-this' | deploy_report_shun_schema_diff_failure 1 "$schema_sample")"
+grep -Fxq 'SHUN_PACK_SCHEMA_DIFF_ERROR=P1011' <<< "$error_out"
+! grep -Fq 'never-log-this' <<< "$error_out"
+timeout_out="$(printf '%s\n' 'arbitrary stderr' | deploy_report_shun_schema_diff_failure 124 "$schema_sample")"
+grep -Fxq 'SHUN_PACK_SCHEMA_DIFF_EXIT=124' <<< "$timeout_out"
+grep -Fxq 'SHUN_PACK_SCHEMA_DIFF_ERROR=UNCLASSIFIED' <<< "$timeout_out"
+
 echo "SERVER_SKIP_DB_MODE_TEST=PASS"

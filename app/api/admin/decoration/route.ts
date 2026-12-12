@@ -32,10 +32,12 @@ export async function PATCH(request: Request) {
       const pack = raw && typeof raw === 'object' && !Array.isArray(raw)
         ? parseDecorationPack({ ...raw, status: 'DRAFT', revision }) : undefined
       if (pack) operation = { action: 'SAVE', pack, revision }
+    } else if (body.action === 'ENABLE_OFFICIAL_CHRISTMAS') {
+      operation = { action: 'ENABLE_OFFICIAL_CHRISTMAS', revision }
     } else if (body.action === 'SET_DEFAULT' && (body.id === null || decorationPackId(body.id))) {
       operation = { action: 'SET_DEFAULT', id: body.id, revision }
     } else if (decorationPackId(body.id) &&
-      (body.action === 'COPY' || body.action === 'PUBLISH' || body.action === 'UNLIST' || body.action === 'DELETE')) {
+      (body.action === 'COPY' || body.action === 'PUBLISH' || body.action === 'UNLIST' || body.action === 'DELETE' || body.action === 'APPLY_CHRISTMAS_ART')) {
       operation = { action: body.action, id: body.id, revision }
     }
   }

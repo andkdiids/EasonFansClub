@@ -83,7 +83,7 @@ test('好友 DTO 同时保留 nickname、friendRemark 和 displayName', () => {
 test('好友资料卡使用统一 friend display helper', () => {
   const card = read('components/FriendProfileCard.tsx')
   assert.match(card, /getFriendDisplayName\(\{ nickname: friend\.nickname, friendRemark: friend\.friendRemark/)
-  assert.match(card, /isFriendContext: status === 'FRIEND'/)
+  assert.match(card, /isFriendContext: relation === 'MUTUAL' && status !== 'BLOCKED'/)
 })
 
 test('好友悬浮面板列表使用统一 friend display helper', () => {
