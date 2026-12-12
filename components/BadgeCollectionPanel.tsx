@@ -24,7 +24,7 @@ function remainingLabel(value: string | null) {
   return `剩余 ${Math.ceil(remainingMs / 86400000)} 天`
 }
 
-export type BadgeDetailDialogProps = { museumPreview?: ReactNode; badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean }
+export type BadgeDetailDialogProps = { museumPreview?: ReactNode; badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean; equipmentError?: string }
 
 async function readBadgeTrackingState(badgeId: string) {
   const response = await fetch('/api/users/me/badge-tasks', { cache: 'no-store' })
@@ -38,7 +38,7 @@ async function readBadgeTrackingState(badgeId: string) {
   }
 }
 
-export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrack = false, refreshProgress = false, onEquip, onUnequip, onShare, busy, museumPreview }: BadgeDetailDialogProps) {
+export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrack = false, refreshProgress = false, onEquip, onUnequip, onShare, busy, museumPreview, equipmentError }: BadgeDetailDialogProps) {
   const [displayBadge, setDisplayBadge] = useState(badge)
   const dialogRef = useRef<HTMLElement>(null)
   const museum = Boolean(museumPreview)
@@ -183,6 +183,7 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
             )}
           </div>
         ) : null}
+        {equipmentError ? <p role="alert" className="mt-2 text-xs font-bold text-rose-600">{equipmentError}</p> : null}
         {onShare ? <button type="button" onClick={onShare} disabled={busy} className="mt-3 min-h-10 rounded-sm border border-amber-200 bg-amber-50 px-4 text-sm font-black text-amber-800">分享勋章</button> : null}
         {canTrackNow ? <>
           <button type="button" onClick={() => void toggleTracking()} disabled={trackingBusy} aria-pressed={tracked} className={`mt-3 min-h-10 rounded-sm border px-4 text-sm font-black ${tracked ? 'border-brand-700 bg-brand-950 text-white' : 'border-sky-200 bg-sky-50 text-brand-700'}`}>{trackingBusy ? '处理中…' : tracked ? '✓ 正在追踪（取消）' : '＋ 追踪此勋章'}</button>

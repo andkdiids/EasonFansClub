@@ -10,13 +10,13 @@ export const metadata: Metadata = {
   description: '在私家E院查看所有荣誉藏品与自己的勋章收藏。',
 }
 
-async function Gallery({ viewerId, scope }: { viewerId: string | null; scope: string }) {
+async function Gallery({ viewerId, viewerUid, scope }: { viewerId: string | null; viewerUid: number | null; scope: string }) {
   const gallery = await getBadgeExhibitionGallery(viewerId)
-  return <BadgeCenterContent scope={scope} cacheKey="all" content={{ kind: 'all', gallery }} />
+  return <BadgeCenterContent scope={scope} cacheKey="all" equipmentOwner={viewerId && viewerUid !== null ? { id: viewerId, uid: viewerUid } : undefined} content={{ kind: 'all', gallery }} />
 }
 
 export default async function BadgeMuseumPage() {
   const viewer = await getCurrentUser()
   const scope = viewer ? 'user:' + viewer.id : 'anonymous'
-  return <Suspense fallback={<BadgeCenterPending scope={scope} cacheKey="all" />}><Gallery viewerId={viewer?.id ?? null} scope={scope} /></Suspense>
+  return <Suspense fallback={<BadgeCenterPending scope={scope} cacheKey="all" />}><Gallery viewerId={viewer?.id ?? null} viewerUid={viewer?.uid ?? null} scope={scope} /></Suspense>
 }

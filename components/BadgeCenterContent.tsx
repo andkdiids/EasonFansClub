@@ -3,13 +3,13 @@
 import Link from 'next/link'
 import { BadgeCenterPlaceholder } from './BadgeCenterPlaceholder'
 import { useEffect, useState } from 'react'
-import { BadgeExhibitionHall } from './BadgeExhibitionHall'
+import { BadgeExhibitionHall, type BadgeMuseumEquipmentOwner } from './BadgeExhibitionHall'
 import { BadgeTaskCenter } from './BadgeTaskCenter'
 import { BadgeYearReview } from './BadgeYearReview'
 import { badgeContentMemory, type BadgeCenterSnapshot } from '@/lib/badge-center-memory'
 
-function Pane({ content, previewOnly = false }: { content: BadgeCenterSnapshot; previewOnly?: boolean }) {
-  if (content.kind === 'all') return <BadgeExhibitionHall gallery={content.gallery} previewOnly={previewOnly} />
+function Pane({ content, previewOnly = false, equipmentOwner }: { content: BadgeCenterSnapshot; previewOnly?: boolean; equipmentOwner?: BadgeMuseumEquipmentOwner }) {
+  if (content.kind === 'all') return <BadgeExhibitionHall key={equipmentOwner?.id ?? 'read-only'} gallery={content.gallery} previewOnly={previewOnly} equipmentOwner={equipmentOwner} />
   if (content.kind === 'tasks') return <BadgeTaskCenter initialTracking={content.result.tracking} initialRecommendations={content.result.recommendations} maxTracking={content.result.maxTracking} />
   const { review, year, isCurrent } = content
   return <section className="badge-center-page space-y-5">
@@ -18,12 +18,12 @@ function Pane({ content, previewOnly = false }: { content: BadgeCenterSnapshot; 
   </section>
 }
 
-export function BadgeCenterContent({ scope, cacheKey, content }: { scope: string; cacheKey: string; content: BadgeCenterSnapshot }) {
+export function BadgeCenterContent({ scope, cacheKey, content, equipmentOwner }: { scope: string; cacheKey: string; content: BadgeCenterSnapshot; equipmentOwner?: BadgeMuseumEquipmentOwner }) {
   useEffect(() => {
     badgeContentMemory.put(scope, badgeContentMemory.open(scope), cacheKey, content)
     window.dispatchEvent(new CustomEvent('ecfc:badge-content-ready', { detail: content.kind }))
   }, [scope, cacheKey, content])
-  return <Pane content={content} />
+  return <Pane content={content} equipmentOwner={equipmentOwner} />
 }
 
 export function BadgeCenterPending({ scope, cacheKey }: { scope: string; cacheKey: string }) {
