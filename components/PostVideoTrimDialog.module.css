@@ -1,0 +1,22 @@
+.layout { display:flex; flex-direction:column; min-height:0; }
+.scroll { padding:4px 16px 12px; overflow:auto; min-height:0; overscroll-behavior:contain; }
+.preview { display:block; width:100%; height:min(30dvh, 14rem); background:#101217; object-fit:contain; border-radius:10px; }
+.play { padding:5px 12px; min-height:36px; margin:8px 0; border:1px solid var(--border); border-radius:8px; }
+.pan { overflow-x:auto; overscroll-behavior-x:contain; touch-action:pan-x pan-y; background:var(--surface-elevated); border-radius:9px; }
+.track { position:relative; margin:0 22px; user-select:none; }
+.thumbnails { position:relative; height:48px; overflow:hidden; display:grid; place-items:center; color:var(--foreground-muted); font-size:12px; }
+.thumbnails img { position:absolute; top:0; width:52px; height:48px; object-fit:cover; transform:translateX(-50%); }
+.shade { position:absolute; top:0; height:48px; background:#05080c70; pointer-events:none; }
+.moveLane,.handleLane { position:relative; height:36px; }
+.moveLane { background:color-mix(in srgb, var(--primary) 12%, transparent); }
+.handleLane::before { content:''; position:absolute; inset-block-start:50%; inset-inline:0; border-top:1px solid var(--border); }
+.move,.handle { position:absolute; touch-action:none; cursor:ew-resize; border-radius:5px; outline-offset:-2px; }
+.move { top:3px; height:30px; min-width:16px; border:2px solid var(--primary); background:color-mix(in srgb, var(--primary) 25%, var(--surface)); cursor:grab; }
+.handle { top:1px; height:34px; width:40px; transform:translateX(-50%); display:grid; place-items:center; }
+.handle::before { content:''; height:24px; width:10px; border-radius:4px; background:var(--primary); }
+.times { display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; margin:10px 0 0; font-size:12px; }
+.times dd { margin:0; font-variant-numeric:tabular-nums; }
+.times dt { color:var(--foreground-muted); }
+.actions { display:flex; justify-content:flex-end; gap:8px; padding:10px 16px; border-top:1px solid var(--border); }
+.actions button { border:1px solid var(--border); border-radius:9px; min-height:42px; padding:0 15px; }
+.actions button:last-child { background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); }

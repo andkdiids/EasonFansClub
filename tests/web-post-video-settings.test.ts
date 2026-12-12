@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { checkFinalOutput } from '../lib/web-post-video-policy'
+import { DEFAULT_VIDEO_POST_SETTINGS, parseVideoPostSettings, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
+
+const envelope = {
+  maxBytes: 1_000, maxCount: 3, maxPixels: 10_000,
+  maxFrameRate: 60, maxConcurrentUploads: 2, maxReservedUploadBytes: 2_000,
+}
+const media = { bytes: 100, durationMs: 1000, width: 100, height: 100, frameRate: 30 }
+
+test('suggested default is 60 seconds, dormant, and does not invent resource defaults', () => {
+  assert.deepEqual(DEFAULT_VIDEO_POST_SETTINGS, { enabled: false, maxDurationSeconds: 60, maxBytes: null, maxCount: null })
+  assert.equal(resolveVideoPostPolicy({ ...DEFAULT_VIDEO_POST_SETTINGS, enabled: true }, null), null)
+  assert.throws(() => checkFinalOutput(media, resolveVideoPostPolicy(DEFAULT_VIDEO_POST_SETTINGS, envelope)!), /disabled/)
+})
+
+test('only 15, 30, 60 seconds or explicit unlimited are accepted; cap measured output', () => {
+  for (const maxDurationSeconds of [15, 30, 60, null] as const) {
+    const settings = parseVideoPostSettings({ ...DEFAULT_VIDEO_POST_SETTINGS, enabled: true, maxDurationSeconds })
+    const policy = resolveVideoPostPolicy(settings, envelope)!
+    const durationMs = maxDurationSeconds === null ? 500_000 : maxDurationSeconds * 1000
+    assert.doesNotThrow(() => checkFinalOutput({ ...media, durationMs }, policy))
+    if (maxDurationSeconds !== null) assert.throws(() => checkFinalOutput({ ...media, durationMs: durationMs + 1 }, policy), /duration_limit/)
+    assert.throws(() => checkFinalOutput({ ...media, bytes: 1001 }, policy), /resource_limit/)
+  }
+})
+
+test('optional admin bytes/count tighten explicitly provisioned worker envelope and never raise it', () => {
+  const enabled = { ...DEFAULT_VIDEO_POST_SETTINGS, enabled: true }
+  const limited = resolveVideoPostPolicy({ ...enabled, maxBytes: 80, maxCount: 1 }, envelope)!
+  assert.equal(limited.maxCount, 1)
+  assert.throws(() => checkFinalOutput(media, limited), /resource_limit/)
+  const capped = resolveVideoPostPolicy({ ...enabled, maxBytes: 9_999, maxCount: 9 }, envelope)!
+  assert.equal(capped.maxBytes, 1_000)
+  assert.equal(capped.maxCount, 3)
+  assert.equal(resolveVideoPostPolicy(enabled, envelope)?.maxBytes, 1_000)
+  assert.throws(() => resolveVideoPostPolicy(enabled, { ...envelope, maxReservedUploadBytes: 999 }), /invalid_policy/)
+})
+
+test('rejects malformed, incomplete, arbitrary-key and worker-option payloads', () => {
+  for (const input of [
+    null, [], {}, { enabled: true },
+    { ...DEFAULT_VIDEO_POST_SETTINGS, maxDurationSeconds: '60' },
+    { ...DEFAULT_VIDEO_POST_SETTINGS, maxDurationSeconds: 0 },
+    { ...DEFAULT_VIDEO_POST_SETTINGS, maxBytes: 0 },
+    { ...DEFAULT_VIDEO_POST_SETTINGS, maxCount: 1.5 },
+    { ...DEFAULT_VIDEO_POST_SETTINGS, enabled: 'true' },
+    { ...DEFAULT_VIDEO_POST_SETTINGS, key: 'media.other' },
+    { ...DEFAULT_VIDEO_POST_SETTINGS, maxFrameRate: 120 },
+  ]) assert.throws(() => parseVideoPostSettings(input), /invalid_settings/)
+})
