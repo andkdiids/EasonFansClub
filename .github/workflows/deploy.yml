@@ -102,7 +102,7 @@ on:
         required: false
         default: ''
       recover_git_source:
-        description: Recover Git transport for a dark Shun deployment only
+        description: Recover exact Git source for a skip-db or dark Shun deployment
         type: boolean
         required: false
         default: false
@@ -379,7 +379,7 @@ jobs:
           LOCKED_SHA: ${{ steps.production_sha_preflight.outputs.production_sha }}
         run: |
           set -euo pipefail
-          [[ "$DEPLOY_DB_MODE" == shun-pack-dark && "$GITHUB_REF" == refs/heads/main ]]
+          [[ ( "$DEPLOY_DB_MODE" == skip-db || "$DEPLOY_DB_MODE" == shun-pack-dark ) && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_SHA" == "$LOCKED_SHA" && "$EXPECTED_SHA" != "$DEPLOY_SHA" ]]
           [[ "$GITHUB_REPOSITORY" == andkdiids/EasonFansClub ]]
@@ -398,7 +398,7 @@ jobs:
             -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
             -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
             "$SERVER_USER@$SERVER_HOST" \
-            "bash -c $receiver_arg -- $EXPECTED_SHA $DEPLOY_SHA $GITHUB_REPOSITORY $digest" < "$bundle"
+            "bash -c $receiver_arg -- $EXPECTED_SHA $DEPLOY_SHA $GITHUB_REPOSITORY $digest $DEPLOY_DB_MODE" < "$bundle"
 
       - name: Deploy exact commit from server Git
         id: deploy
