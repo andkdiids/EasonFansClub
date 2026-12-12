@@ -92,15 +92,11 @@ test('collection mutations are owner-only and guest endpoints omit private names
     const createRequest = (name: string, visibility: 'PUBLIC'|'PRIVATE') => request('/api/profile/post-groups','POST',{name,visibility,description:name+'说明'})
     assert.equal((await create.POST(createRequest(publicName,'PUBLIC'))).status,401)
     await login(a)
-    delete process.env.PROFILE_PRIVATE_COLLECTIONS_ENABLED
-    delete process.env.PROFILE_PRIVATE_COLLECTIONS_READ_FLOOR
+    delete process.env.PROFILE_POST_COLLECTION_WRITE_POLICY
     assert.equal((await create.POST(createRequest(privateName,'PRIVATE'))).status,409)
-    process.env.PROFILE_PRIVATE_COLLECTIONS_ENABLED='1'
+    process.env.PROFILE_POST_COLLECTION_WRITE_POLICY='unsupported-reader'
     assert.equal((await create.POST(createRequest(privateName,'PRIVATE'))).status,409)
-    process.env.PROFILE_PRIVATE_COLLECTIONS_READ_FLOOR='reader-v1'
-    delete process.env.PROFILE_PRIVATE_COLLECTIONS_ENABLED
-    assert.equal((await create.POST(createRequest(privateName,'PRIVATE'))).status,409)
-    process.env.PROFILE_PRIVATE_COLLECTIONS_ENABLED='1'
+    process.env.PROFILE_POST_COLLECTION_WRITE_POLICY='reader-v1'
     const publicResult = await create.POST(createRequest(publicName,'PUBLIC'))
     const privateResult = await create.POST(createRequest(privateName,'PRIVATE'))
     assert.equal(publicResult.status,200)
@@ -138,7 +134,7 @@ test('collection mutations are owner-only and guest endpoints omit private names
     assert.deepEqual((await profilePosts(priv)).items.map((item:{id:string})=>item.id),[privatePost])
     await login(a)
     assert.equal((await update(priv,{ visibility:'PRIVATE' })).status,200)
-    delete process.env.PROFILE_PRIVATE_COLLECTIONS_ENABLED
+    delete process.env.PROFILE_POST_COLLECTION_WRITE_POLICY
     await login(b)
     assert.deepEqual((await profilePosts(priv)).items,[])
     assert.equal((await update(priv,{ name:'拒绝更新' })).status,404)
