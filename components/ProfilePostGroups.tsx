@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ProfileCollectionCreateDialog, ProfileCollectionDialog } from '@/components/ProfileCollectionDialog'
+import collectionStyles from '@/components/ProfileCollectionDialog.module.css'
 import { isProfilePostGroupVisibility, MAX_PROFILE_POST_GROUP_DESCRIPTION_LENGTH, PROFILE_POST_GROUP_UNGROUPED, type ProfilePostGroupView, type ProfilePostGroupVisibility } from '@/lib/profile-post-groups'
 
 type CoverChoice = { id: string; title: string; coverUrl: string | null }
 
 type GroupBarProps = {
   manageOnly?: boolean
+  manageOpen?: boolean
   groups: ProfilePostGroupView[]
   activeGroupId: string
   isSelf: boolean
@@ -20,11 +23,10 @@ async function readError(response: Response, fallback: string) {
   return typeof data.message === 'string' ? data.message : fallback
 }
 
-export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, onChanged, manageOnly = false }: Readonly<GroupBarProps>) {
-  const [manageOpen, setManageOpen] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [newDescription, setNewDescription] = useState('')
-  const [newVisibility, setNewVisibility] = useState<ProfilePostGroupVisibility>('PUBLIC')
+export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, onChanged, manageOnly = false, manageOpen: controlledOpen }: Readonly<GroupBarProps>) {
+  const [localManageOpen, setManageOpen] = useState(false)
+  const manageOpen = controlledOpen ?? localManageOpen
+  const [createOpen, setCreateOpen] = useState(false)
   const [editingDescription, setEditingDescription] = useState('')
   const [editingVisibility, setEditingVisibility] = useState<ProfilePostGroupVisibility>('PUBLIC')
   const [deleteTarget, setDeleteTarget] = useState<ProfilePostGroupView | null>(null)
@@ -32,28 +34,6 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
   const [editingName, setEditingName] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState('')
-
-  async function createGroup() {
-    if (isSubmitting) return
-    setIsSubmitting(true)
-    setError('')
-    try {
-      const response = await fetch('/api/profile/post-groups', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newName, description: newDescription, visibility: newVisibility }),
-      })
-      if (!response.ok) throw new Error(await readError(response, '分组创建失败'))
-      setNewName('')
-      setNewDescription('')
-      setNewVisibility('PUBLIC')
-      onChanged()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '分组创建失败')
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
 
   async function renameGroup(groupId: string) {
     if (isSubmitting) return
@@ -113,7 +93,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
   }
 
   return (
-    <section className={manageOnly ? "min-w-0" : "mb-4 min-w-0 border-b border-[var(--border)] pb-3"} aria-label="个人帖子合集">
+    <section hidden={manageOnly && controlledOpen === false} className={manageOnly ? "min-w-0" : "mb-4 min-w-0 border-b border-[var(--border)] pb-3"} aria-label="个人帖子合集">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {!manageOnly ? <>
         <button type="button" aria-pressed={activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED} onClick={() => onSelect(PROFILE_POST_GROUP_UNGROUPED)} className={`rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === '' || activeGroupId === PROFILE_POST_GROUP_UNGROUPED ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>未分组</button>
@@ -121,16 +101,12 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
           <button key={group.id} type="button" aria-pressed={activeGroupId === group.id} onClick={() => onSelect(group.id)} className={`max-w-full truncate rounded-none border px-3 py-1.5 text-xs font-black ${activeGroupId === group.id ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--surface-subtle)]'}`}>{group.name}</button>
         ))}
         </> : null}
-        {isSelf ? <button type="button" onClick={() => { setManageOpen((value) => !value); setError('') }} className="ml-auto rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--primary)] hover:bg-[var(--surface-subtle)]">{manageOpen ? '收起管理' : manageOnly ? (groups.length ? '管理合集' : '新建合集') : '管理分组'}</button> : null}
+        {isSelf && controlledOpen === undefined ? <button type="button" onClick={() => { if (manageOnly && !groups.length) setCreateOpen(true); else setManageOpen((value) => !value); setError('') }} className="ml-auto rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--primary)] hover:bg-[var(--surface-subtle)]">{manageOpen ? '收起管理' : manageOnly ? (groups.length ? '管理合集' : '新建合集') : '管理分组'}</button> : null}
       </div>
 
       {isSelf && manageOpen ? (
         <div className="mt-3 border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-          <form className="flex min-w-0 flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void createGroup() }}>
-            <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={20} placeholder="新分组名称" aria-label="新分组名称" className="min-h-9 min-w-0 flex-1 border border-[var(--border)] bg-[var(--surface)] px-2 text-sm font-bold text-brand-950 outline-none focus:border-brand-500" />
-            <CollectionMetadataFields description={newDescription} visibility={newVisibility} onDescription={setNewDescription} onVisibility={setNewVisibility} />
-            <button type="submit" disabled={isSubmitting || !newName.trim()} className="min-h-9 bg-brand-950 px-3 text-xs font-black text-white disabled:cursor-not-allowed disabled:opacity-50">新建</button>
-          </form>
+          <button type="button" disabled={isSubmitting} aria-haspopup="dialog" onClick={() => setCreateOpen(true)} className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--primary)]">新建合集</button>
           {groups.length ? (
             <ul className="mt-3 space-y-2">
               {groups.map((group, index) => (
@@ -158,6 +134,7 @@ export function ProfilePostGroupBar({ groups, activeGroupId, isSelf, onSelect, o
           {error ? <p className="mt-3 text-xs font-bold text-red-600" role="alert">{error}</p> : null}
         </div>
       ) : null}
+      {isSelf ? <ProfileCollectionCreateDialog open={createOpen} onClose={() => setCreateOpen(false)} onCreated={() => onChanged()} /> : null}
       <ConfirmDialog open={Boolean(deleteTarget)} title="删除合集"
         description={deleteTarget ? `删除“${deleteTarget.name}”？帖子不会被删除，并会变为未分组。` : undefined}
         confirmLabel="删除合集" loading={isSubmitting} error={error}
@@ -178,6 +155,7 @@ export function ProfilePostCollectionCards({
   uid,
   onSelect,
   onChanged,
+  manageOpen,
 }: Readonly<{
   groups: ProfilePostGroupView[]
   activeGroupId: string
@@ -185,6 +163,7 @@ export function ProfilePostCollectionCards({
   uid: string
   onSelect: (groupId: string) => void
   onChanged: () => void
+  manageOpen?: boolean
 }>) {
   const [coverPickerId, setCoverPickerId] = useState<string | null>(null)
   const [coverChoices, setCoverChoices] = useState<CoverChoice[]>([])
@@ -242,8 +221,8 @@ export function ProfilePostCollectionCards({
 
   if (!groups.length && !isSelf) return null
   return (
-    <section className="profile-collection-cards" aria-label="帖子合集">
-      {isSelf ? <ProfilePostGroupBar {...{ groups, activeGroupId, isSelf, onSelect, onChanged }} manageOnly /> : null}
+    <section className="profile-collection-cards" hidden={!groups.length && manageOpen === false} aria-label="帖子合集">
+      {isSelf ? <ProfilePostGroupBar {...{ groups, activeGroupId, isSelf, onSelect, onChanged }} manageOnly manageOpen={manageOpen} /> : null}
       {groups.length ? <div className="profile-collection-card-row">
         <button
           type="button"
@@ -271,7 +250,7 @@ export function ProfilePostCollectionCards({
           </button>
         ))}
       </div> : null}
-      {isSelf && groups.length ? (
+      {isSelf && groups.length && manageOpen !== false ? (
         <div className="profile-collection-manage">
           <button type="button" onClick={() => {
               if (coverPickerId) { coverRequest.current?.abort(); setCoverPickerId(null); setCoverLoading(false); return }
@@ -307,59 +286,93 @@ export function ProfilePostCollectionCards({
   )
 }
 
-/** 批量整理：跨合集移动 / 移出合集，全部走服务端事务接口。 */
+/** The selected posts stay mounted while membership changes. */
 export function ProfilePostBatchBar({
-  groupId,
-  selectedIds,
-  groups,
-  onDone,
-  onClear,
+  groupId, selectedIds, groups, onDone, onClear, onCreated, onDelete, onExit,
 }: Readonly<{
   groupId: string
   selectedIds: string[]
   groups: ProfilePostGroupView[]
-  onDone: () => void
+  onDone: (result: { mode: 'add'|'remove'; target: string; ids: string[]; moved: number; skipped: number }) => void
   onClear: () => void
+  onCreated: (group: ProfilePostGroupView) => void
+  onDelete: () => void
+  onExit: () => void
 }>) {
   const [targetGroupId, setTargetGroupId] = useState('')
+  const [picking, setPicking] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState('')
   const [error, setError] = useState('')
+  const requestPending = useRef(false)
 
   async function submit(mode: 'add' | 'remove') {
-    if (busy || !selectedIds.length) return
+    if (requestPending.current || !selectedIds.length) return
     const target = mode === 'add' ? targetGroupId : groupId
     if (!target) { setError('请选择目标合集'); return }
+    requestPending.current = true
     setBusy(true)
     setError('')
+    setFeedback('')
+    const ids = [...selectedIds]
     try {
-      const response = await fetch(`/api/profile/post-groups/${encodeURIComponent(target)}/posts`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ postIds: selectedIds, mode }),
+      const response = await fetch('/api/profile/post-groups/' + encodeURIComponent(target) + '/posts', {
+        method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({postIds:ids,mode}),
       })
-      if (!response.ok) throw new Error(await readError(response, '整理失败'))
-      onClear()
-      onDone()
+      if (!response.ok) throw new Error(await readError(response,'合集操作失败'))
+      const result = await response.json() as {moved:number;unchanged?:number;skipped?:number}
+      const skipped = result.skipped ?? 0
+      const unchanged = result.unchanged ?? Math.max(0,ids.length-result.moved-skipped)
+      const action = mode === 'add' ? '已加入' : '已移出'
+      setFeedback(action + result.moved + ' 篇' + (unchanged ? '，' + unchanged + ' 篇无需更改' : '') + (skipped ? '，' + skipped + ' 篇未处理，可重试' : ''))
+      onDone({mode,target,ids,moved:result.moved,skipped})
+      if (!skipped) onClear()
+      setPicking(false)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '整理失败')
+      setError(reason instanceof Error ? reason.message : '合集操作失败')
     } finally {
+      requestPending.current = false
       setBusy(false)
     }
   }
 
-  return (
-    <div className="profile-post-batch-bar" data-no-swipe>
-      <span>已选 {selectedIds.length} 篇</span>
-      <select aria-label="目标合集" value={targetGroupId} onChange={(event) => setTargetGroupId(event.target.value)}>
-        <option value="">选择目标合集</option>
-        {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-      </select>
-      <button type="button" disabled={busy || !selectedIds.length} onClick={() => void submit('add')}>移入所选合集</button>
-      {groupId ? <button type="button" disabled={busy || !selectedIds.length} onClick={() => void submit('remove')}>移出当前合集</button> : null}
-      <button type="button" disabled={busy} onClick={onClear}>取消选择</button>
-      {error ? <span role="alert" className="profile-post-batch-error">{error}</span> : null}
+  return <>
+    <div className={collectionStyles.batchBar} data-no-swipe aria-label="批量操作">
+      <span aria-live="polite">已选 {selectedIds.length} 篇</span>
+      <button type="button" data-primary disabled={busy || !selectedIds.length} onClick={() => { setError(''); setPicking(true) }}>加入合集</button>
+      {groupId ? <button type="button" disabled={busy || !selectedIds.length} onClick={() => void submit('remove')}>从合集移除</button> : null}
+      <button type="button" data-danger aria-label="删除选中" disabled={busy || !selectedIds.length} onClick={onDelete}>删除</button>
+      <button type="button" disabled={busy} onClick={onExit}>完成</button>
+      {feedback && <p role="status" className={collectionStyles.feedback}>{feedback}</p>}
+      {error && !picking && <p role="alert" className={collectionStyles.error}>{error}</p>}
     </div>
-  )
+    <ProfileCollectionDialog open={picking} title="加入合集" busy={busy} onClose={()=>setPicking(false)}>
+      <div className={collectionStyles.scroll}>
+        {groupId && <p className={collectionStyles.feedback}>加入其他合集后，作品会从当前合集移出。</p>}
+        {groups.length ? <div className={collectionStyles.targets} role="group" aria-label="选择目标合集">
+          {groups.map(group => <button key={group.id} type="button" aria-pressed={targetGroupId===group.id} onClick={()=>setTargetGroupId(group.id)} disabled={busy}>
+            <span className={collectionStyles.targetCover} aria-hidden="true">{group.coverUrl ?
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={group.coverUrl} alt="" loading="lazy" /> :
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>}
+            </span>
+            <span className={collectionStyles.targetCopy}><strong>{group.name}</strong>
+              <small>{group.postCount ?? 0} 篇 · {group.visibility==='PRIVATE' ? '仅自己可见' : '公开'}</small>
+            </span>
+            <span className={collectionStyles.targetCheck} aria-hidden="true">{targetGroupId===group.id ? '✓' : ''}</span>
+          </button>)}
+        </div> : <p className={collectionStyles.feedback}>还没有合集，可以先新建一个。</p>}
+        {error && <p role="alert" className={collectionStyles.error}>{error}</p>}
+      </div>
+      <footer className={collectionStyles.actions}>
+        <button type="button" disabled={busy} onClick={()=>setCreateOpen(true)}>新建合集</button>
+        <button type="button" data-primary disabled={busy || !targetGroupId} onClick={()=>void submit('add')}>{busy ? '处理中…' : '确认加入'}</button>
+      </footer>
+    </ProfileCollectionDialog>
+    <ProfileCollectionCreateDialog open={createOpen} onClose={()=>setCreateOpen(false)}
+      onCreated={group=>{ onCreated(group); setTargetGroupId(group.id) }} />
+  </>
 }
 
 export function PersonalPostGroupMenu({

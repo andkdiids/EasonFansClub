@@ -7,7 +7,7 @@ import { requireUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_request: Request, { params }: { params: Promise<{ feedbackId: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ feedbackId: string }> }) {
   const guard = await requireUser()
   if (!guard.user) return guard.response
 
@@ -31,12 +31,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ fee
       data: { isReadByUser: true },
     }),
   ])
-  const notificationUpdate = await safeNotificationWrite(
+  // Notification Center already acknowledged the one clicked notification.
+  // Keep the feedback thread receipts above, but do not acknowledge siblings.
+  const notificationEntry = new URL(request.url).searchParams.get('notificationEntry') === '1'
+  const target = `/feedback/${feedback.id}`
+  const notificationUpdate = notificationEntry ? undefined : await safeNotificationWrite(
     () => prisma.notification.updateMany({
       where: {
         recipientId: guard.user.id,
         readAt: null,
-        link: { startsWith: `/feedback/${feedback.id}` },
+        OR: [{ link: target }, { link: { startsWith: target + '?' } }, { link: { startsWith: target + '#' } }],
       },
       data: { isRead: true, readAt: new Date() },
     }),

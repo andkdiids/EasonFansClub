@@ -75,7 +75,7 @@ test('skip-db 明确不执行部署阶段数据库命令，默认完整迁移顺
   assert.match(deploy, /\.filter\(entry => entry\.name === "instagram-sync-worker"\)/)
   assert.match(deploy, /for worker_pid in \$\{legacy_worker_pm2_pids\}/)
   assert.match(deploy, /kill -0 "\$\{worker_pid\}"/)
-  assert.match(deploy, /assert_instagram_maintenance_drain_live\n  database_migration_started=true\n  pnpm_run prisma migrate deploy\n  pnpm_run exec tsx scripts\/check-instagram-lease-generation-migration\.ts after\n  assert_instagram_maintenance_drain_live/)
+  assert.match(deploy, /assert_instagram_maintenance_drain_live\n([ \t]+)database_migration_started=true\n\1pnpm_run prisma migrate deploy\n\1pnpm_run exec tsx scripts\/check-instagram-lease-generation-migration\.ts after\n\1assert_instagram_maintenance_drain_live/)
   assert.match(deploy, /if \[ "\$\{instagram_maintenance_hold_ready\}" = true \][\s\S]*?safe_previous_release_verified/)
   assert.match(deploy, /database_migration_started=true[\s\S]*?pnpm_run prisma migrate deploy[\s\S]*?database_migration_completed=true/)
   assert.match(deploy, /abandon_instagram_maintenance_drain\(\)/)

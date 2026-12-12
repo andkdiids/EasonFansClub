@@ -44,8 +44,6 @@ export function SystemNotificationDialog({
 
   useEffect(() => {
     restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
     const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus())
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -56,7 +54,6 @@ export function SystemNotificationDialog({
     return () => {
       window.cancelAnimationFrame(frame)
       document.removeEventListener('keydown', handleKeyDown)
-      document.body.style.overflow = previousOverflow
       restoreFocusRef.current?.focus?.()
       restoreFocusRef.current = null
     }

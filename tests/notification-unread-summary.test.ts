@@ -59,7 +59,7 @@ test('all unread sources use the same readAt authority and preserve failures', (
   assert.match(realtimeClient, /if \(!response\.ok\) return/)
 })
 
-test('unread-summary stays read-only and reconciliation is deduplicated off the hot path', () => {
+test('unread-summary and list stay read-only while summary requests are deduplicated', () => {
   const service = read('lib/notifications.ts')
   const summaryStart = service.indexOf('async function loadUnreadSummary')
   const summaryEnd = service.indexOf('export async function getUnreadNotificationCount')
@@ -68,17 +68,14 @@ test('unread-summary stays read-only and reconciliation is deduplicated off the 
 
   assert.doesNotMatch(summary, /reconcileLikeNotifications|reconcileStalePersonalNotifications/)
   assert.match(service, /unreadSummaryInFlight/)
-  assert.match(service, /NOTIFICATION_RECONCILIATION_TTL_MS/)
-  assert.match(service, /notificationReconciliationInFlight/)
-  assert.match(service, /scheduleNotificationReconciliation\(userId, 'list'\)/)
-  assert.match(service, /scheduleNotificationReconciliation\(userId, 'read-all'\)/)
+  assert.doesNotMatch(service, /scheduleNotificationReconciliation/)
 })
 
 test('mark-all-read and clear-all are server-side full-user operations', () => {
   const service = read('lib/notifications.ts')
   const route = read('app/api/notifications/route.ts')
 
-  assert.match(service, /markAllUnifiedNotificationsRead\(userId: string\)/)
+  assert.match(service, /markAllUnifiedNotificationsRead\(userId: string, cutoff = new Date\(\), canReview = false\)/)
   assert.match(service, /readAt: null[\s\S]*data: \{ isRead: true, readAt: now \}/)
   assert.match(route, /const clearAll = body\?\.all === true/)
   assert.match(route, /notification\.deleteMany\(\{[\s\S]*where: \{ recipientId: guard\.user\.id \}/)

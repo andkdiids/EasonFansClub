@@ -2,6 +2,7 @@ import { requireAdminPage } from '@/components/AdminAccess'
 import { ShunAdminTabs } from './ShunAdminTabs'
 import { ShunItemAdmin } from './ShunItemAdmin'
 import { ShunItemGrantAdmin } from './ShunItemGrantAdmin'
+import { ShunPackAdmin } from './ShunPackAdmin'
 import { ShunMasterAdmin } from './ShunMasterAdmin'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 
@@ -13,6 +14,6 @@ export default async function ShunMasterAdminPage() {
   const canGrant = await hasAdminPermission(user, 'user_reward_manage')
   return <>
     <ShunMasterAdmin />
-    <ShunAdminTabs items={<ShunItemAdmin />} grants={canGrant ? <ShunItemGrantAdmin /> : null} />
+    <ShunAdminTabs items={<><ShunItemAdmin /><ShunPackAdmin canInspect={canGrant} /></>} grants={canGrant ? <ShunItemGrantAdmin /> : null} />
   </>
 }

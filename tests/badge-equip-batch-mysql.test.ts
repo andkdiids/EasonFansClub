@@ -89,3 +89,72 @@ test('badge equipment batches use live ownership, stable order, and actual count
     } finally { await db.$disconnect() }
   }
 })
+
+test('acquisition history keyset is stable on same-time rows and never leaks another inventory', { skip: !isolated, timeout: 90000 }, async () => {
+  process.env.DATABASE_URL = url!
+  const db = new PrismaClient({ datasources: { db: { url } } })
+  const { getBadgeAcquisitionPage, parseBadgeHistoryCursor } = await import('../lib/badge-service')
+  const prefix = 'history-qa-' + randomUUID().slice(0, 8)
+  const userId = prefix + '-owner'
+  const other = prefix + '-other'
+  const badgeId = (i: number) => prefix + '-badge-' + String(i).padStart(3, '0')
+  const recordId = (i: number) => prefix + '-record-' + String(i).padStart(3, '0')
+  const time = new Date('2026-01-01T00:00:00.000Z')
+  type Page = Awaited<ReturnType<typeof getBadgeAcquisitionPage>>
+  async function all(viewer: string | null) {
+    const pages: Page[] = []
+    let next: string | null = null
+    do {
+      const decoded = parseBadgeHistoryCursor(next)
+      assert.notEqual(decoded, undefined)
+      const page = await getBadgeAcquisitionPage(userId, viewer, decoded ?? null)
+      assert.ok(page.items.length <= 24)
+      pages.push(page)
+      next = page.nextCursor
+      assert.ok(pages.length <= 3)
+    } while (next)
+    return pages.flatMap((page) => page.items)
+  }
+  try {
+    await db.user.createMany({ data: [userId, other].map((name) => ({
+      id: name, username: name, usernameNormalized: name, nickname: name, passwordHash: 'fixture-only',
+    })) })
+    await db.badge.createMany({ data: Array.from({ length: 57 }, (_, i) => ({
+      id: badgeId(i), name: badgeId(i), slug: badgeId(i), code: badgeId(i),
+      visibility: i === 25 ? 'SECRET' as const : i === 26 ? 'HIDDEN' as const : 'PUBLIC' as const,
+    })) })
+    await db.userBadge.createMany({ data: Array.from({ length: 57 }, (_, i) => ({
+      id: recordId(i), userId: i === 56 ? other : userId, badgeId: badgeId(i),
+      status: i === 27 ? 'REVOKED' as const : 'ACTIVE' as const,
+      isHidden: i === 24, expiresAt: i === 28 ? time : null, obtainedAt: time, awardedAt: time,
+    })) })
+    await db.userEquippedBadge.create({ data: { userId, badgeId: badgeId(30), position: 1 } })
+    assert.equal(parseBadgeHistoryCursor(''), undefined)
+    assert.equal(parseBadgeHistoryCursor('2026-02-30T00:00:00.000Z~record'), undefined)
+    const owned = await all(userId)
+    const sequence = Array.from({ length: 56 }, (_, i) => 55 - i)
+    assert.deepEqual(owned.map((row) => row.recordId), sequence.map(recordId))
+    assert.equal(owned.find((row) => row.recordId === recordId(28))?.status, 'EXPIRED')
+    assert.equal(owned.find((row) => row.recordId === recordId(27))?.badge.isWearable, false)
+    assert.equal(owned.find((row) => row.recordId === recordId(30))?.badge.isEquipped, true)
+    const publicExpected = sequence.filter((i) => ![24, 25, 26, 27, 28].includes(i)).map(recordId)
+    for (const viewer of [null, other]) {
+      const read = await all(viewer)
+      assert.deepEqual(read.map((row) => row.recordId), publicExpected)
+      assert.equal(read.some((row) => row.badge.isEquipped), false)
+    }
+    // The cursor is a position, not validation of the previous row. Hiding
+    // the boundary row after page one must not skip subsequent public rows.
+    const first = await getBadgeAcquisitionPage(userId, other, null)
+    const cursor = parseBadgeHistoryCursor(first.nextCursor)
+    assert.ok(cursor)
+    await db.userBadge.update({ where: { id: first.items.at(-1)!.recordId }, data: { isHidden: true } })
+    const second = await getBadgeAcquisitionPage(userId, other, cursor)
+    assert.deepEqual(second.items.map((row) => row.recordId), publicExpected.slice(24, 48))
+  } finally {
+    try {
+      await db.user.deleteMany({ where: { id: { in: [userId, other] } } })
+      await db.badge.deleteMany({ where: { id: { startsWith: prefix + '-badge-' } } })
+    } finally { await db.$disconnect() }
+  }
+})

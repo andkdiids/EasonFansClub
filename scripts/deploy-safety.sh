@@ -7,11 +7,164 @@ deploy_parse_db_mode_arg() {
   case "$#" in
     0) printf 'full\n' ;;
     1)
-      [ "$1" = "--skip-db" ] || return 2
-      printf 'skip-db\n'
+      case "$1" in
+        --skip-db) printf 'skip-db\n' ;;
+        --shun-column-only) printf 'shun-column-only\n' ;;
+        --shun-pack-dark) printf 'shun-pack-dark\n' ;;
+        *) return 2 ;;
+      esac
       ;;
     *) return 2 ;;
   esac
+}
+
+deploy_require_dark_pack_commit_mode() {
+  local mode="$1" repository="$2" commit="$3" marker entry version
+  marker=scripts/shun-pack-dark.version
+  entry="$(git -C "$repository" ls-tree "$commit" -- "$marker")" || return 1
+  if [ -z "$entry" ]; then
+    [ "$mode" != shun-pack-dark ]
+    return
+  fi
+  [ "$mode" = shun-pack-dark ] && [[ "$entry" == '100644 blob '* ]] || return 1
+  version="$(git -C "$repository" show "$commit:$marker")" || return 1
+  [ "$version" = 'shun-pack-dark-v1' ]
+}
+
+# Never print raw Prisma output: connection errors can contain endpoints and
+# drift summaries can name objects outside the reviewed repository. On failure
+# emit only the exit status, an allowlisted error code and known schema models.
+deploy_report_shun_schema_diff_failure() {
+  local status="$1" schema="$2" line code=''
+  local code_re='^Error:[[:space:]]+(P[0-9]{4})([^a-zA-Z0-9]|$)'
+  printf 'SHUN_PACK_SCHEMA_DIFF_EXIT=%s\n' "$status"
+  if [ "$status" -ne 2 ]; then
+    while IFS= read -r line; do
+      if [[ "$line" =~ $code_re ]]; then
+        case "${BASH_REMATCH[1]}" in
+          P1000|P1001|P1002|P1003|P1010|P1011|P1012|P1013|P1017|P3000|P3005|P3014|P3018|P4001)
+            code="${BASH_REMATCH[1]}"; break ;;
+        esac
+      fi
+    done
+    printf 'SHUN_PACK_SCHEMA_DIFF_ERROR=%s\n' "${code:-UNCLASSIFIED}"
+    return 0
+  fi
+  awk '
+    FNR == NR {
+      if (($1 == "model" || $1 == "enum") && $2 ~ /^[A-Za-z_][A-Za-z0-9_]*$/) known[$2] = 1
+      next
+    }
+    /^\[[+*-]\][[:space:]]/ {
+      count++
+      for (i = 3; i <= NF; i++) {
+        name = $i
+        gsub(/[^A-Za-z0-9_]/, "", name)
+        if (name in known && !seen[name]++ && reported < 24) {
+          printf "SHUN_PACK_SCHEMA_DIFF_OBJECT=%s\n", name
+          reported++
+        }
+      }
+    }
+    END { printf "SHUN_PACK_SCHEMA_DIFF_HEADINGS=%d\n", count }
+  ' "$schema" -
+}
+
+deploy_run_dark_pack_preflight() {
+  local verify_head="$1" inspect="$2" observed
+  "$verify_head" || return 1
+  observed="$("$inspect")" || return 1
+  case "$observed" in
+    SHUN_PACK_DARK=SOLE_REVIEWED_B_PENDING|SHUN_PACK_DARK=ALL_REVIEWED_B_APPLIED) ;;
+    *) return 1 ;;
+  esac
+  "$verify_head" || return 1
+  printf '%s\n' "${observed#SHUN_PACK_DARK=}"
+}
+
+# Only an actual compatible release can be the immediate rollback target of
+# dark B2. This is not a permanent activation or a generic rollback policy.
+deploy_require_dark_pack_compatible_target() {
+  local target="$1" sha
+  [ -f "$target/.deployed-sha" ] && [ ! -L "$target/.deployed-sha" ] || return 1
+  sha="$(cat -- "$target/.deployed-sha")" || return 1
+  cmp -s -- "$target/.deployed-sha" <(printf '%s\n' "$sha") || return 1
+  deploy_verify_dark_pack_servicing "$target" "$sha"
+}
+
+deploy_has_dark_pack_marker() {
+  local target="$1" marker="$1/scripts/shun-pack-dark.version"
+  [ -d "$target" ] && [ ! -L "$target" ] && [ -d "$target/scripts" ] && [ ! -L "$target/scripts" ] &&
+    [ -f "$marker" ] && [ ! -L "$marker" ] &&
+    cmp -s -- "$marker" <(printf 'shun-pack-dark-v1\n')
+}
+
+deploy_verify_dark_pack_servicing() {
+  local target="$1" sha="$2" certificate="$1/.shun-pack-servicing"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && deploy_has_dark_pack_marker "$target" &&
+    [ -f "$certificate" ] && [ ! -L "$certificate" ] &&
+    cmp -s -- "$certificate" <(printf 'shun-pack-servicing-v1 %s\n' "$sha")
+}
+
+# The locked deploy calls this only after verifying the final database state.
+deploy_issue_dark_pack_servicing() (
+  local target="$1" sha="$2" temporary
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && deploy_has_dark_pack_marker "$target" || return 1
+  temporary="$(mktemp "$target/.shun-pack-servicing.XXXXXX")" || return 1
+  trap 'rm -f -- "$temporary"' EXIT
+  printf 'shun-pack-servicing-v1 %s\n' "$sha" > "$temporary" && chmod 0444 -- "$temporary" &&
+    ln -T -- "$temporary" "$target/.shun-pack-servicing" &&
+    deploy_verify_dark_pack_servicing "$target" "$sha"
+)
+
+deploy_require_reviewed_shun_live_sha() {
+  local pin="$1" expected="$2" reviewed
+  [ -f "$pin" ] && [ ! -L "$pin" ] || return 1
+  reviewed="$(cat -- "$pin")" || return 1
+  [[ "$reviewed" =~ ^[0-9a-f]{40}$ && "$reviewed" = "$expected" ]]
+}
+
+deploy_require_shun_column_mode() {
+  local mode="$1" marker="$2"
+  if [ -e "$marker" ] || [ -L "$marker" ]; then
+    [ "$mode" = shun-column-only ] && [ -f "$marker" ] && [ ! -L "$marker" ] &&
+      [ "$(cat -- "$marker")" = 'shun-escrow-column-only-v1' ]
+  else
+    [ "$mode" != shun-column-only ]
+  fi
+}
+
+# Callbacks bind all reads and writes to the same verified release environment.
+# There is no recovery write, retry, or schema fallback in this phase.
+deploy_run_shun_column_only() {
+  local snapshot="$1" protected_head="$2" inspect="$3" migrate="$4" before after phase
+  before="$("$snapshot")" || return 1
+  [ -n "$before" ] || return 1
+  "$protected_head" || return 1
+  phase="$("$inspect")" || return 1
+  case "$phase" in
+    SHUN_ESCROW_COLUMN_PHASE=ALREADY_APPLIED) ;;
+    SHUN_ESCROW_COLUMN_PHASE=SOLE_PENDING)
+      "$protected_head" || return 1
+      if ! "$migrate"; then
+        after="$("$snapshot")" || after=
+        if [ "$after" = "$before" ]; then echo 'SHUN_COLUMN_PREVIOUS_PROCESSES=UNCHANGED'; fi
+        echo 'SHUN_COLUMN_ONLY_RESULT=MIGRATION_OUTCOME_REQUIRES_REVIEW' >&2
+        return 1
+      fi
+      if ! phase="$("$inspect")" || [ "$phase" != SHUN_ESCROW_COLUMN_PHASE=ALREADY_APPLIED ]; then
+        echo 'SHUN_COLUMN_ONLY_RESULT=MIGRATION_OUTCOME_REQUIRES_REVIEW' >&2
+        return 1
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+  if ! after="$("$snapshot")" || [ "$before" != "$after" ]; then
+    echo 'SHUN_COLUMN_ONLY_RESULT=APPLIED_BUT_PROCESS_IDENTITY_UNVERIFIED' >&2
+    return 1
+  fi
+  echo 'SHUN_COLUMN_PREVIOUS_PROCESSES=UNCHANGED'
+  echo 'SHUN_COLUMN_ONLY_RESULT=APPLIED'
 }
 
 deploy_skip_db_schema_guard() {
@@ -269,3 +422,80 @@ deploy_rollback_if_owned() {
   deploy_atomic_switch "$rollback_target" "$current_link" "$releases_dir" || return 1
   "$verifier" "$rollback_target" "$rollback_sha"
 }
+
+# BEGIN SHUN RELEASE FLOOR POLICY
+# This file is a shared compatibility record, not a switch for enabling sales.
+# Its installation/update must use the same exclusive .deploy.lock as every
+# caller below; never remove it while the database can contain post-floor state.
+deploy_shun_release_floor_allows() {
+  local app_dir="$1" mode="$2" sha="${3:-}" root floor size entry
+  local -a rows=() seen=()
+  root="$app_dir/shared"
+  floor="$root/.shun-rollback-floor-v1"
+  [[ "$mode" == legacy || "$mode" == compatible ]] || return 1
+  [[ -d "$root" && ! -L "$root" && -r "$root" && -x "$root" ]] || return 1
+  if [[ ! -e "$floor" && ! -L "$floor" ]]; then return 0; fi
+  # Alternate candidate overrides are never compatible recovery lanes.
+  [[ "$mode" == compatible && "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ -f "$floor" && ! -L "$floor" && -r "$floor" ]] || return 1
+  size="$(wc -c < "$floor")" || return 1
+  [[ "$size" =~ ^[0-9]+$ && "$size" -le 4096 ]] || return 1
+  mapfile -t rows < "$floor" || return 1
+  [[ "${#rows[@]}" -ge 2 && "${#rows[@]}" -le 65 && "${rows[0]}" == ECFC_SHUN_ESCROW_FLOOR_V1 ]] || return 1
+  [[ "$size" -eq $(( ${#rows[0]} + 1 + 41 * (${#rows[@]} - 1) )) ]] || return 1
+  for entry in "${rows[@]:1}"; do
+    [[ "$entry" =~ ^[0-9a-f]{40}$ ]] || return 1
+    if [[ "${#seen[@]}" -gt 0 ]]; then
+      local earlier
+      for earlier in "${seen[@]}"; do [[ "$earlier" != "$entry" ]] || return 1; done
+    fi
+    seen+=("$entry")
+  done
+  for entry in "${seen[@]}"; do [[ "$entry" != "$sha" ]] || return 0; done
+  return 1
+}
+
+# Only the regular deployment path may carry forward an already-installed
+# Shun protocol. A legacy artifact or a non-descendant can never inherit it.
+deploy_shun_normal_successor() {
+  local mode="$1" repo="$2" previous_target="$3" previous_sha="$4" candidate_sha="$5"
+  [[ "$mode" == full || "$mode" == skip-db ]] || return 1
+  [[ "$previous_sha" != "$candidate_sha" ]] || return 1
+  deploy_verify_dark_pack_servicing "$previous_target" "$previous_sha" &&
+    deploy_require_dark_pack_commit_mode shun-pack-dark "$repo" "$candidate_sha" &&
+    git -C "$repo" merge-base --is-ancestor "$previous_sha" "$candidate_sha"
+}
+
+# The same deployment lock covers the previous/current check, this atomic
+# publication, and the subsequent release switch. Keep the current release
+# in the pair so neither an overlapping request nor the immediate rollback
+# loses the existing listing.
+deploy_publish_shun_release_pair() (
+  local app="$1" previous="$2" candidate="$3" previous_sha="$4" candidate_sha="$5"
+  local floor="$app/shared/.shun-rollback-floor-v1" temporary
+  [[ -f "$app/.deploy.lock" && ! -L "$app/.deploy.lock" &&
+     "$app/.deploy.lock" -ef /proc/self/fd/9 ]] && flock -n 9 || return 1
+  [[ "$previous" != "$candidate" && "$previous_sha" != "$candidate_sha" &&
+     "${previous%/*}" == "$app/releases" && "${candidate%/*}" == "$app/releases" &&
+     -L "$app/current" && "$(readlink -f -- "$app/current")" == "$previous" ]] || return 1
+  deploy_shun_release_floor_allows "$app" compatible "$previous_sha" &&
+    deploy_verify_dark_pack_servicing "$previous" "$previous_sha" &&
+    deploy_verify_dark_pack_servicing "$candidate" "$candidate_sha" &&
+    cmp -s -- "$previous/.deployed-sha" <(printf '%s\n' "$previous_sha") &&
+    cmp -s -- "$candidate/.deployed-sha" <(printf '%s\n' "$candidate_sha") &&
+    cmp -s -- "$candidate/.rollback-target" <(printf '%s\n%s\n' "$previous" "$previous_sha") || return 1
+  temporary="$(mktemp "$app/shared/.shun-release-pair.XXXXXX")" || return 1
+  trap 'rm -f -- "$temporary"' EXIT
+  printf 'ECFC_SHUN_ESCROW_FLOOR_V1\n%s\n%s\n' "$previous_sha" "$candidate_sha" > "$temporary" &&
+    chmod 0644 -- "$temporary" &&
+    mv -Tf -- "$temporary" "$floor"
+)
+
+deploy_shun_legacy_gate_locked() {
+  local app_dir="$1" protected="$2" observed
+  [[ "$protected" =~ ^[0-9a-f]{40}$ ]] || return 1
+  observed="$(timeout --kill-after=2s 25s git -C "$app_dir/repo" ls-remote --exit-code origin refs/heads/main 2>/dev/null)" || return 1
+  [[ "$observed" == "$(printf '%s\trefs/heads/main' "$protected")" ]] || return 1
+  deploy_shun_release_floor_allows "$app_dir" legacy
+}
+# END SHUN RELEASE FLOOR POLICY

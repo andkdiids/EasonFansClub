@@ -23,7 +23,7 @@ type StatusPayload = {
 }
 
 type SyncLog = { id: string; provider: string; target: string; datasetId: string | null; runId: string | null; startedAt: string; status: string; foundCount: number; createdCount: number; updatedCount: number; mediaCount: number; durationMs: number | null; errorCode: string | null; errorMessage: string | null }
-type AdminPost = { id: string; externalId: string; authorUsername: string; publishedAt: string; mediaType: string; status: string; media: { id: string; type: string; sortOrder: number }[]; likeCount: number; commentCount: number; viewerLiked: boolean; sourceMode: 'AUTO' | 'MANUAL'; createdAt: string; manualAudit: { operatorId: string; operatorName: string; operatedAt: string } | null }
+type AdminPost = { id: string; externalId: string; authorUsername: string; publishedAt: string; mediaType: string; status: string; media: { id: string; type: string; sortOrder: number; thumbnailUrl?: string|null }[]; likeCount: number; commentCount: number; viewerLiked: boolean; sourceMode: 'AUTO' | 'MANUAL'; createdAt: string; manualAudit: { operatorId: string; operatorName: string; operatedAt: string } | null }
 type AvatarProfile = { account: string; manualAvatarUrl: string | null; autoAvatarUrl: string | null; resolvedAvatarUrl: string | null; source: 'manual' | 'instagram' | 'fallback' }
 
 function formatStatusTime(value: string | null | undefined) {
@@ -37,6 +37,7 @@ export function AnywhereDoorAdminClient() {
   const [avatar, setAvatar] = useState<AvatarProfile | null>(null)
   const [busy, setBusy] = useState(false)
   const [avatarBusy, setAvatarBusy] = useState(false)
+  const [posterBusy, setPosterBusy] = useState<string | null>(null)
   const [manualRecordsVersion, setManualRecordsVersion] = useState(0)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -87,6 +88,27 @@ export function AnywhereDoorAdminClient() {
       return
     }
     await load()
+  }
+
+  async function fillPoster(id: string) {
+    if (posterBusy) return
+    setPosterBusy(id)
+    setError('')
+    setMessage('')
+    try {
+      const response = await fetch('/api/admin/anywhere-door/posts/' + encodeURIComponent(id), {
+        method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'fill-video-poster'}),
+      })
+      const payload = await response.json().catch(()=>null)
+      if(!response.ok) throw new Error(payload?.message || '封面生成失败')
+      if(payload?.kind==='done') setPosts(rows=>rows.map(row=>row.id===id ? {...row,media:row.media.map(media=>media.id===payload.mediaId?{...media,thumbnailUrl:payload.thumbnailUrl}:media)} : row))
+      else await load()
+      setMessage(payload?.kind==='done'?'已生成视频封面':'没有需要补封面的已公开视频')
+    } catch (reason) {
+      setError(reason instanceof Error?reason.message:'封面生成失败')
+    } finally {
+      setPosterBusy(null)
+    }
   }
 
   async function uploadAvatar(file: File | undefined) {
@@ -160,7 +182,7 @@ export function AnywhereDoorAdminClient() {
           <div className="min-w-0 flex-1"><p className="text-sm font-black text-brand-950">当前头像：{avatar?.source === 'manual' ? '管理员手动头像' : avatar?.source === 'instagram' ? 'Instagram 自动头像' : '默认占位头像'}</p><p className="mt-1 break-all text-xs font-bold leading-5 text-slate-500">手动头像会覆盖后续同步得到的 Instagram 头像；恢复自动头像后才会重新使用同步结果。</p><div className="mt-4 flex flex-wrap gap-2"><label className={`inline-flex min-h-10 cursor-pointer items-center rounded-full bg-brand-950 px-4 text-xs font-black text-white ${avatarBusy ? 'pointer-events-none opacity-50' : ''}`}><span>{avatarBusy ? '处理中…' : '上传/更换头像'}</span><input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={avatarBusy} onChange={(event) => { void uploadAvatar(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>{avatar?.manualAvatarUrl ? <button type="button" disabled={avatarBusy} onClick={() => void restoreAutoAvatar()} className="min-h-10 rounded-full border border-sky-200 px-4 text-xs font-black text-brand-700 disabled:opacity-50">恢复自动头像</button> : null}</div><p className="mt-2 text-[11px] font-bold text-slate-400">支持 JPG、PNG、WebP，最大 5MB。</p></div>
         </div>
       </section>
-      <section className="rounded-[28px] border border-sky-100 bg-white/90 p-5 shadow-sm sm:p-7"><h2 className="text-xl font-black text-brand-950">已同步动态</h2><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="border-b border-sky-100 text-xs font-black text-slate-500"><tr><th className="px-3 py-3">发布时间</th><th className="px-3 py-3">来源 / 类型</th><th className="px-3 py-3">媒体</th><th className="px-3 py-3">互动</th><th className="px-3 py-3">状态</th><th className="px-3 py-3">操作</th></tr></thead><tbody>{posts.map((post) => <tr key={post.id} className="border-b border-sky-50"><td className="px-3 py-3 font-bold">{new Date(post.publishedAt).toLocaleString('zh-CN')}</td><td className="px-3 py-3"><div className="font-black">{post.mediaType} · {post.sourceMode === 'MANUAL' ? '手动补录' : '自动同步'}</div>{post.manualAudit ? <div className="mt-1 text-xs font-bold text-slate-500">操作人：{post.manualAudit.operatorName} · {formatStatusTime(post.manualAudit.operatedAt)}</div> : null}</td><td className="px-3 py-3">{post.media.length}</td><td className="px-3 py-3">♥ {post.likeCount} · 评论 {post.commentCount}</td><td className="px-3 py-3 font-black">{post.status}</td><td className="px-3 py-3">{post.status === 'HIDDEN' ? <button type="button" onClick={() => void setPostStatus(post.id, 'READY')} className="text-xs font-black text-emerald-700 hover:underline">恢复</button> : <button type="button" onClick={() => void setPostStatus(post.id, 'HIDDEN')} className="text-xs font-black text-red-600 hover:underline">隐藏</button>}</td></tr>)}</tbody></table>{!posts.length ? <p className="py-8 text-center text-sm font-bold text-slate-400">暂无动态；请先登记同步请求。</p> : null}</div></section>
+      <section className="rounded-[28px] border border-sky-100 bg-white/90 p-5 shadow-sm sm:p-7"><h2 className="text-xl font-black text-brand-950">已同步动态</h2><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="border-b border-sky-100 text-xs font-black text-slate-500"><tr><th className="px-3 py-3">发布时间</th><th className="px-3 py-3">来源 / 类型</th><th className="px-3 py-3">媒体</th><th className="px-3 py-3">互动</th><th className="px-3 py-3">状态</th><th className="px-3 py-3">操作</th></tr></thead><tbody>{posts.map((post) => <tr key={post.id} className="border-b border-sky-50"><td className="px-3 py-3 font-bold">{new Date(post.publishedAt).toLocaleString('zh-CN')}</td><td className="px-3 py-3"><div className="font-black">{post.mediaType} · {post.sourceMode === 'MANUAL' ? '手动补录' : '自动同步'}</div>{post.manualAudit ? <div className="mt-1 text-xs font-bold text-slate-500">操作人：{post.manualAudit.operatorName} · {formatStatusTime(post.manualAudit.operatedAt)}</div> : null}</td><td className="px-3 py-3">{post.media.length}</td><td className="px-3 py-3">♥ {post.likeCount} · 评论 {post.commentCount}</td><td className="px-3 py-3 font-black">{post.status}</td><td className="px-3 py-3">{post.status === 'HIDDEN' ? <button type="button" onClick={() => void setPostStatus(post.id, 'READY')} className="text-xs font-black text-emerald-700 hover:underline">恢复</button> : <button type="button" onClick={() => void setPostStatus(post.id, 'HIDDEN')} className="text-xs font-black text-red-600 hover:underline">隐藏</button>}{post.status==='READY' && post.media.some(media=>media.type==='VIDEO'&&!media.thumbnailUrl) ? <button type="button" disabled={posterBusy!==null} onClick={()=>void fillPoster(post.id)} className="ml-3 text-xs font-bold text-brand-700 hover:underline disabled:opacity-50">{posterBusy===post.id?'生成中…':'补视频封面'}</button> : null}</td></tr>)}</tbody></table>{!posts.length ? <p className="py-8 text-center text-sm font-bold text-slate-400">暂无动态；请先登记同步请求。</p> : null}</div></section>
       <section className="rounded-[28px] border border-sky-100 bg-white/90 p-5 shadow-sm sm:p-7"><h2 className="text-xl font-black text-brand-950">最近同步日志</h2><div className="mt-4 space-y-2">{logs.map((log) => <div key={log.id} className="grid gap-1 rounded-2xl bg-slate-50 p-3 text-xs sm:grid-cols-[1fr_auto_auto] sm:items-center"><div><span className="font-black text-brand-950">{log.status}</span><span className="ml-2 font-bold text-slate-500">{log.provider} · {log.target}</span></div><span className="font-bold text-slate-500">发现 {log.foundCount} · 新增 {log.createdCount} · 媒体 {log.mediaCount}</span><time className="font-bold text-slate-400">{new Date(log.startedAt).toLocaleString('zh-CN')}</time>{log.datasetId ? <p className="text-slate-500">Dataset {log.datasetId}{log.runId ? ` · Run ${log.runId}` : ''}</p> : null}{log.errorCode ? <p className="text-red-600">{log.errorCode}：{log.errorMessage || '无详细信息'}</p> : null}</div>)}{!logs.length ? <p className="py-5 text-sm font-bold text-slate-400">暂无同步记录。</p> : null}</div></section>
     </div>
   )

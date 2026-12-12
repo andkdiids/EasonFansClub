@@ -18,6 +18,7 @@ import { topicActivityPlatformTabs, topicActivityReviewReplyWhere, topicActivity
 import { topicV2SafeRewardSnapshot } from '@/lib/topic-activity-v2-view'
 import { readTopicActivityV2Program } from '@/lib/topic-activity-v2-config'
 import { PostViewCounter } from '@/components/PostViewCounter'
+import { createPostBrowsePermit } from '@/lib/post-browse-permit'
 import { IpRegionLabel } from '@/components/IpRegionLabel'
 import { ForumDiscoveryActionBar } from '@/components/ForumDiscoveryActionBar'
 import { ForumDiscoveryDetailController } from '@/components/ForumDiscoveryDetailController'
@@ -868,7 +869,7 @@ async function loadFocusedReplyChain(postId: string, focusId: string) {
   return chain
 }
 
-export default async function PostDetailPage({ params, searchParams }: Readonly<{ params: Promise<{ postId: string }>; searchParams: Promise<{ focus?: string; commentId?: string; replyId?: string; reply?: string; commentSort?: string; direction?: string; sort?: string; commentPage?: string; topicStatus?: string; topicTab?: string; topicPlatform?: string; formUserId?: string; returnTo?: string }> }>) {
+export default async function PostDetailPage({ params, searchParams }: Readonly<{ params: Promise<{ postId: string }>; searchParams: Promise<{ focus?: string; commentId?: string; replyId?: string; reply?: string; commentSort?: string; direction?: string; sort?: string; commentPage?: string; topicStatus?: string; topicTab?: string; topicPlatform?: string; formUserId?: string; returnTo?: string; notificationEntry?: string }> }>) {
   const { postId } = await params
   const query = await searchParams
   const returnTo = normalizePostReturnTo(query.returnTo)
@@ -1102,7 +1103,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   }
 
   const focusedReplyExists = Boolean(focusId && postReplies.some((reply) => reply.id === focusId))
-  if (user && (!focusId || focusedReplyExists)) {
+  if (user && query.notificationEntry !== '1' && (!focusId || focusedReplyExists)) {
     const notificationReadStartedAt = Date.now()
     const markedNotifications = await markPersonalNotificationsForTargetRead({
       userId: user.id,
@@ -1417,7 +1418,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
             <span className="post-detail-meta-time">{formatDate(post.createdAt)}</span>
             {post.expiresAt && !isPostExpired(post.expiresAt) ? <span className="post-detail-meta-expiry">限时 · {formatPostExpiry(post.expiresAt)}</span> : null}
             {/* Counting still happens; only the top-of-page total is hidden. */}
-            {canInteractWithPost ? <PostViewCounter postId={post.id} initialCount={post.viewCount} showCount={false} /> : null}
+            {canInteractWithPost ? <PostViewCounter postId={post.id} initialCount={post.viewCount} showCount={false} browsePermit={user ? createPostBrowsePermit(user.id, post.id) : undefined} /> : null}
             <IpRegionLabel ipRegion={post.ipRegion} className="post-detail-meta-ip" />
           </div>
           <div className="post-detail-legacy-actions mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-sky-100 pt-5">

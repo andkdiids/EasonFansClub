@@ -8,7 +8,7 @@ import { MySqlAdvisoryLockBusyError } from '@/lib/mysql-advisory-lock'
 import { updateAdminUserContact } from '@/lib/admin-user-contact'
 import { updateAdminUserProfile, type AdminUserProfilePatch } from '@/lib/admin-user-profile'
 import { prisma } from '@/lib/prisma'
-import { adjustRegistrationFeeBalance } from '@/lib/registration-fee'
+import { adjustRegistrationFeeBalance } from '@/lib/admin-registration-fee-balance'
 import { publicImageUrl } from '@/lib/images'
 import { validateLoginAccountValue, validateNicknameValue } from '@/lib/login-account'
 import { checkBannedWords, NICKNAME_BANNED_WORD_MESSAGE, USERNAME_BANNED_WORD_MESSAGE, USERNAME_CONTAINS_BANNED_WORD } from '@/lib/content-moderation'
@@ -50,6 +50,7 @@ function deletionErrorResponse(error: unknown) {
   const message = error instanceof Error ? error.message : ''
   const messages: Record<string, string> = {
     USER_NOT_FOUND: '用户不存在',
+    SHUN_ESCROW_PENDING: '该账号还有未结算的顺大师挑战。请等待结算后再删除，以免丢失挂号费。',
     UID_CONFIRM_MISMATCH: 'UID 确认不匹配',
     ADMIN_NOT_FOUND: '管理员身份无效',
     SELF_DELETE_REQUIRES_CONFIRMATION: '删除自己的账号需要额外确认',
@@ -455,8 +456,11 @@ export async function PATCH(request: Request, context: RouteContext) {
     })
 
     return updated
+  }).catch((error: unknown) => {
+    if (!(error instanceof Error) || error.message !== 'SHUN_ESCROW_PENDING') throw error
+    return NextResponse.json({ code: 'SHUN_ESCROW_PENDING', message: '该用户仍有冻结的挂号费，请在顺大师挑战结算后调整总额。' }, { status: 409 })
   })
-
+  if (user instanceof NextResponse) return user
   return NextResponse.json({ user })
 }
 

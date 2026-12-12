@@ -308,9 +308,10 @@ export function AdminFeedbackPanel({ initialFeedbackId }: { initialFeedbackId?: 
     loadList(1)
   }
 
-  const visibleReplies = detail
-    ? (detail.replies || []).filter((item) => !(item.authorRole === 'USER' && item.content === detail.content && Math.abs(new Date(item.createdAt).getTime() - new Date(detail.createdAt).getTime()) < 10_000))
-    : []
+  const opening = detail?.replies?.[0]
+  const visibleReplies = detail?.replies?.slice(1) ?? []
+  const openingContent = opening?.content ?? detail?.content
+  const openingAttachments = opening?.attachments ?? detail?.attachments
 
   return (
     <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-5 sm:py-8">
@@ -404,11 +405,11 @@ export function AdminFeedbackPanel({ initialFeedbackId }: { initialFeedbackId?: 
                   {detail.contact ? <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-2 text-xs font-black text-amber-700">联系方式：{detail.contact}</p> : null}
                 </div>
 
-                {detail.content ? (
+                {openingContent || openingAttachments?.length ? (
                   <section className="rounded-2xl border border-sky-100 bg-sky-50/40 p-4">
                     <h3 className="text-xs font-black tracking-wide text-brand-700">反馈内容</h3>
-                    <p className="mt-2 whitespace-pre-wrap break-words text-sm font-bold leading-7 text-slate-700">{detail.content}</p>
-                    <AttachmentGrid attachments={detail.attachments} />
+                    {openingContent ? <p className="mt-2 whitespace-pre-wrap break-words text-sm font-bold leading-7 text-slate-700">{openingContent}</p> : null}
+                    <AttachmentGrid attachments={openingAttachments} />
                   </section>
                 ) : null}
 

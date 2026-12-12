@@ -105,7 +105,7 @@ test('the friend pool is a subset of the already eligible targets, never a bypas
   assert.doesNotMatch(friendBlock, /candidateFilter|hasSpendableBalance/, '资格过滤必须只有一处定义')
 })
 
-test('a friendship is the undirected Friendship row and nothing weaker', () => {
+test('a friendship requires both follows, the shared candidate rule, and no block', () => {
   // FRIEND_RELATION_V3: the shun friend pool no longer runs its own inline
   // Friendship query. It resolves friends through the canonical relation
   // layer, which must still mean "undirected mutual relation", never a
@@ -114,8 +114,8 @@ test('a friendship is the undirected Friendship row and nothing weaker', () => {
   assert.doesNotMatch(service, /friendRequest|follow\.findMany/, '仅关注或待处理申请不得算作好友')
 
   const relation = read('lib/relation.ts')
-  assert.match(relation, /getFollowingIds\(userId\)/, '好友判定必须读取关注方向')
-  assert.match(relation, /getFollowerIds\(userId\)/, '好友判定必须读取粉丝方向')
+  assert.match(relation, /getFollowingIds\(userId, db\)/, '好友判定必须读取关注方向')
+  assert.match(relation, /getFollowerIds\(userId, db\)/, '好友判定必须读取粉丝方向')
   assert.match(
     relation,
     /following\.filter\(\(id\) => followerSet\.has\(id\) && !blockedSet\.has\(id\)\)/,
@@ -155,7 +155,7 @@ test('the existing game rules are untouched by the new lottery', () => {
   assert.match(service, /const rolled = weightedIndex\(config\.probabilities\) \+ 1/, '金额仍按七档概率抽取')
   assert.match(service, /const amount = Math\.min\(rolled \* combo\.multiplier, 14, victimBalance\)/, '金额上限仍受账户余额约束')
   assert.match(readFileSync('lib/shun-combo.ts', 'utf8'), /multiplier: set\.has\('DOUBLE_AMOUNT'\) \? 2 : 1/, '碌卡仍为两倍')
-  assert.match(service, /const usesExtra = played\.length >= config\.attempts\s*if \(usesExtra && shunExtraRemaining\(itemDaily\) === 0\) \{\s*throw new ShunError\('LIMIT'/, '基础次数不变，超过后从共享道具池扣减')
+  assert.match(service, /const usesExtra = played\.length \+ exclusiveAttempts\.length \+ defenseAttempts\.length >= config\.attempts\s*if \(usesExtra && shunExtraRemaining\(itemDaily\) === 0\) \{\s*throw new ShunError\('LIMIT'/, '基础次数不变，超过后从共享道具池扣减')
   assert.match(service, /hitsByUser\]\.filter\(\(\[, count\]\) => count >= config\.victimCap\)/, '每日被顺上限不变')
   assert.match(service, /goldenUntil: new Date\(now\.getTime\(\) \+ config\.goldenMinutes \* 60000\)/, '黄金抓捕期不变')
   assert.match(service, /const compensation = correct \? round\.amount - debit : 0/, '补偿规则不变')

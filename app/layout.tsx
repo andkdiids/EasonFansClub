@@ -21,9 +21,11 @@ import { getEcenterFeaturesForUser } from '@/lib/ecenter-features'
 import { buildPageMetadata, SITE_DESCRIPTION, SITE_TITLE } from '@/lib/share-metadata'
 import { WECHAT_SHARE_IMAGE_PATH } from '@/lib/wechat-share-image'
 import './globals.css'
+import './friend-swipe-pager.css'
 import './site-decoration.css'
 import './christmas-v4.css'
 import { DecorationProvider } from '@/components/decorations/DecorationProvider'
+import { OverlayScrollBoundaries } from '@/components/layout/OverlayScrollBoundaries'
 import { DecorationSnow } from '@/components/decorations/DecorationSnow'
 import { readSiteDecorationControls, readSitewideDecoration } from '@/lib/site-decoration-server'
 import './entertainment-theme.css'
@@ -118,6 +120,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <PerformanceAudit />
         <AuthSessionRestore initialUserId={sessionUser?.id || null} />
         <VirtualKeyboardManager />
+        <OverlayScrollBoundaries />
         <PostReturnBoundary viewerScope={sessionUser ? 'viewer:' + sessionUser.id : 'guest'} />
         <NotificationProvider userId={sessionUser?.id || null} initialSummary={unreadSummary}>
           <DecorationProvider key={sessionUser?.id ?? "guest"} viewerId={sessionUser?.id ?? null} initial={decoration} personalPreference={decorationControls} sitewide>

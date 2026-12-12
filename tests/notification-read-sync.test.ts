@@ -10,7 +10,7 @@ test('通知卡片、乐观计数和返回页面使用同一 readAt 已读状态
   assert.match(client, /function isNotificationRead\(item: UnifiedNotification\)/)
   assert.match(client, /isNotificationRead\(item\) \? 'is-read' : 'is-unread'/)
   assert.match(client, /updateSummary\(\(current\) => decrementUnreadSummary\(current, \[item\]\)\)/)
-  assert.match(client, /persistOptimisticRead\(viewerId, itemKey, optimisticReadAt\)/)
+  assert.match(client, /notificationReadMemory\.put[\s\S]*persistOptimisticRead\(viewerId, itemKey, safeReadAt \?\? optimisticReadAt\)/)
   assert.match(client, /notificationStorageKey\(OPTIMISTIC_READ_STORAGE_KEY, viewerId\)/)
   assert.match(client, /notificationStorageKey\(DISMISSED_SYSTEM_STORAGE_KEY, viewerId\)/)
   assert.match(client, /window\.addEventListener\('pageshow', sync\)/)
@@ -20,7 +20,7 @@ test('通知卡片、乐观计数和返回页面使用同一 readAt 已读状态
   assert.match(client, /fetch\(`\/api\/notifications\?\$\{params\.toString\(\)\}`,[\s\S]*cache: 'no-store'/)
   assert.match(client, /mergeServerNotifications\(initialNotifications, initialPagination\)/)
   assert.match(client, /await refreshUnreadSummary\(\)/)
-  assert.match(client, /setNotifications\(previousNotifications\)/)
+  assert.match(client, /matchesItem\(row\) && row\.readAt === optimisticReadAt/)
 })
 
 test('通知列表 API 禁止缓存，返回服务端最新已读字段', () => {

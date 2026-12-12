@@ -11,7 +11,7 @@ import { appendAspirinClinicListRestoreParam } from '@/lib/clinic-scroll-state'
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
-export default async function ClinicRecordPage({ params, searchParams }: { params: Promise<{ recordId: string }>; searchParams: Promise<{ focus?: string; from?: string }> }) {
+export default async function ClinicRecordPage({ params, searchParams }: { params: Promise<{ recordId: string }>; searchParams: Promise<{ focus?: string; from?: string; notificationEntry?: string }> }) {
   const [{ recordId }, query] = await Promise.all([params, searchParams])
   // Do not turn an auth database outage into an anonymous viewer.
   const user = await getCurrentUser()
@@ -20,7 +20,7 @@ export default async function ClinicRecordPage({ params, searchParams }: { param
   const canManageClinic = user ? await hasAdminPermission(user, 'clinic_manage') : false
   const record = await getPublicClinicRecordDetail(recordId, user?.id || null, { canManage: canManageClinic, omitDisplayBadges: true })
   if (!record) notFound()
-  if (user) {
+  if (user && query.notificationEntry !== '1') {
     const marked = await markPersonalNotificationsForTargetRead({ userId: user.id, linkPrefix: `/clinic/${recordId}`, types: ['REPLY'] })
     if (marked > 0) emitRealtime(user.id, 'notification')
   }

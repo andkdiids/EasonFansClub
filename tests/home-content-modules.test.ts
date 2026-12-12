@@ -154,9 +154,10 @@ test('homepage anywhere-door module reads the latest READY source post and rende
   assert.match(panel, /<strong>\{data\.anywhereDoor\.title\}<\/strong>[\s\S]*<HomeAnywhereDoorMediaPreview/)
   assert.match(preview, /media\.type === 'VIDEO'/)
   assert.match(preview, /loading="lazy"/)
-  assert.match(preview, /preload="metadata"/)
+  assert.match(preview, /preload="none"/)
+  assert.doesNotMatch(preview, /<video[^>]*\bsrc=/)
   assert.match(preview, /onError=\{\(\) => setFailed\(true\)\}/)
-  assert.match(preview, /\+\{overflowCount\}/)
+  assert.match(preview, /查看其余 \{overflowCount\} 项媒体/)
   assert.doesNotMatch(preview, /autoPlay/i)
 })
 

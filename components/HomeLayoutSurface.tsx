@@ -480,12 +480,14 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   const renderAnywhereDoorPanel = () => (
       <section className="community-panel home-first-row-panel home-anywhere-door-section" aria-label={homeText.anywhereDoor}>
         <header><h2>{homeText.anywhereDoor}</h2><Link href="/anywhere-door" className="home-module-entry">{homeText.anywhereDoorMore} {'>>'}</Link></header>
-        {data.anywhereDoor ? <Link href={data.anywhereDoor.href} className="home-anywhere-door-item">
-          <span className="home-anywhere-door-account">@{data.anywhereDoor.authorUsername}</span>
-          <strong>{data.anywhereDoor.title}</strong>
-          <HomeAnywhereDoorMediaPreview media={data.anywhereDoor.media} mediaCount={data.anywhereDoor.mediaCount} title={data.anywhereDoor.title} />
+        {data.anywhereDoor ? <article className="home-anywhere-door-item">
+          <Link href={data.anywhereDoor.href} className="grid min-w-0 gap-1">
+            <span className="home-anywhere-door-account">@{data.anywhereDoor.authorUsername}</span>
+            <strong>{data.anywhereDoor.title}</strong>
+          </Link>
+          <HomeAnywhereDoorMediaPreview media={data.anywhereDoor.media} mediaCount={data.anywhereDoor.mediaCount} title={data.anywhereDoor.title} href={data.anywhereDoor.href} />
           <time dateTime={data.anywhereDoor.publishedAt}>{shortDateTime(data.anywhereDoor.publishedAt)}</time>
-        </Link> : <p className="community-empty home-first-row-empty">{homeText.anywhereDoorEmpty}</p>}
+        </article> : <p className="community-empty home-first-row-empty">{homeText.anywhereDoorEmpty}</p>}
       </section>
     )
 

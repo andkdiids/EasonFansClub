@@ -6,6 +6,7 @@ import { hasAdminPermission } from '@/lib/admin-permissions'
 import { isConfiguredForumBoardId, mergeForumBoardSummaries, normalizeForumBoards, withForumBoardDisplayName } from '@/lib/boards'
 import { contentImageSrc, splitContentImages } from '@/lib/content-images'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
+import { getMutualFriendIds } from '@/lib/relation'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { publicImageUrl } from '@/lib/images'
 import { livePhotoIdFromUrl } from '@/lib/live-photo-markers'
@@ -129,6 +130,14 @@ function parseCursor(value: unknown) {
 
 function buildCursor(row: Pick<DiscoveryRow, 'isPinned' | 'activityPinned' | 'createdAt' | 'id'>) {
   return `p|${row.isPinned ? '1' : '0'}|${row.activityPinned ? '1' : '0'}|${row.createdAt.toISOString()}|${row.id}`
+}
+
+function parseFriendCursor(value: unknown) {
+  if (typeof value !== 'string') return null
+  const [prefix, timestamp, id, ...extra] = value.split('|')
+  if (prefix !== 'f' || !timestamp || !id || id.length > 80 || extra.length) return null
+  const date = new Date(timestamp)
+  return Number.isNaN(date.getTime()) ? null : { date, id }
 }
 
 function parseHotCursor(value: unknown): HotCursor | null {
@@ -336,6 +345,7 @@ export async function POST(request: Request) {
   }
   const body = rawBody as Record<string, unknown>
   const requestedMode = parseForumDiscoveryMode(body.mode)
+  if (requestedMode === 'friends' && !user) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 })
   const limit = parseForumDiscoveryLimit(body.limit)
   const rawBoard = body.board
   const rawQuery = body.query
@@ -376,12 +386,14 @@ export async function POST(request: Request) {
   const publicBoards = normalizeForumBoards(boards)
   const publicSelectedBoard = selectedBoard ? withForumBoardDisplayName(selectedBoard) : null
   if (boardValue && boardValue !== 'all' && !selectedBoard) return NextResponse.json({ message: '分区不存在' }, { status: 404 })
-  const mode: ForumDiscoveryMode = !boardValue && !query ? requestedMode : 'latest'
+  const mode: ForumDiscoveryMode = requestedMode === 'friends' || (!boardValue && !query) ? requestedMode : 'latest'
   const feedSeed = mode === 'recommend'
     ? (rawFeedSeed ? parseFeedSeed(rawFeedSeed) : { value: createFeedSeed(), startedAt: new Date() })
     : null
   if (mode === 'recommend' && !feedSeed) return NextResponse.json({ message: 'feedSeed invalid' }, { status: 400 })
   const cursor = mode === 'latest' ? parseCursor(rawCursor) : null
+  const friendCursor = mode === 'friends' ? parseFriendCursor(rawCursor) : null
+  if (mode === 'friends' && rawCursor && !friendCursor) return NextResponse.json({ message: 'cursor invalid' }, { status: 400 })
   const hotCursor = mode === 'hot' ? parseHotCursor(rawCursor) : null
   const recommendationCursor = mode === 'recommend' && feedSeed
     ? parseRecommendationCursor(rawCursor, feedSeed)
@@ -403,7 +415,35 @@ export async function POST(request: Request) {
   let hasMore = false
   let nextCursor: string | null = null
 
-  if (mode === 'recommend') {
+  if (mode === 'friends') {
+    // Resolve friends from the authenticated user's live mutual relationships.
+    // Keep all existing publication, moderation, expiry and board restrictions.
+    const authorIds = currentUserId ? await getMutualFriendIds(currentUserId) : []
+    if (authorIds.length) {
+      const friendWhere: Prisma.PostWhereInput = { AND: [
+        where,
+        { authorId: { in: authorIds } },
+        ...(friendCursor ? [{ OR: [
+          { publishedAt: { lt: friendCursor.date } },
+          { publishedAt: friendCursor.date, id: { lt: friendCursor.id } },
+        ] }] : []),
+      ] }
+      const pageRows = await prisma.post.findMany({
+        where: friendWhere,
+        orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        select: {
+          ...discoverySelect,
+          Like: { where: { userId: interactionUserId }, select: { id: true }, take: 1 },
+          PostFavorite: currentUserId ? { where: { userId: currentUserId }, select: { id: true }, take: 1 } : false,
+        },
+      })
+      hasMore = pageRows.length > limit
+      rows = pageRows.slice(0, limit).map(row => ({ ...row, PostFavorite: row.PostFavorite || [] }))
+      const last = rows.at(-1)
+      nextCursor = last?.publishedAt ? `f|${last.publishedAt.toISOString()}|${last.id}` : null
+    }
+  } else if (mode === 'recommend') {
     const recommendWhere: Prisma.PostWhereInput = {
       AND: [where, { createdAt: { lte: feedSeed!.startedAt } }],
     }

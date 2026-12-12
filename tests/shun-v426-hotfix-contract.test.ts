@@ -13,7 +13,7 @@ const css = () => readFile(join('app', 'shun-master', 'shun.module.css'), 'utf8'
 
 test('百宝箱子页面为互斥状态机，不再使用独立布尔堆叠', async () => {
   const source = await box()
-  assert.match(source, /type BoxView =\n  \| \{ kind: 'list' \}\n  \| \{ kind: 'detail'; code: string \}\n  \| \{ kind: 'confirm'; code: string \}\n  \| \{ kind: 'friends' \}/)
+  assert.match(source, /type BoxView =\n  \| \{ kind: 'list' \}\n  \| \{ kind: 'detail'; code: string \}\n  \| \{ kind: 'confirm'; code: string \}\n  \| \{ kind: 'friends' \}\n  \| \{ kind: 'challenge'; challenge: 'GUESS_AFFECTION' \| 'TRUST' \}/)
   assert.doesNotMatch(source, /useState<(string \| undefined)>\(\)\n  const \[giftConfirm, setGiftConfirm\]/, '不得再保留独立的 giftConfirm 布尔')
   assert.doesNotMatch(source, /const \[detail, setDetail\]/, '不得再保留独立的 detail 字符串状态')
   assert.match(source, /const selecting = view\.kind === 'friends'/)

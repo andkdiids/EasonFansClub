@@ -13,10 +13,11 @@ import { formatUid, parseUidParam } from '@/lib/uid'
 
 export const dynamic = 'force-dynamic'
 
-export default async function ProfileWallPage({ params, searchParams }: { params: Promise<{ uid: string }>; searchParams: Promise<{ focus?: string }> }) {
+export default async function ProfileWallPage({ params, searchParams }: { params: Promise<{ uid: string }>; searchParams: Promise<{ focus?: string; notificationEntry?: string }> }) {
   const { uid } = await params
   const numericUid = parseUidParam(uid)
-  const focusId = (await searchParams).focus?.slice(0, 80)
+  const query = await searchParams
+  const focusId = query.focus?.slice(0, 80)
   if (!numericUid || numericUid <= 0) notFound()
   const [viewer, target] = await Promise.all([
     getCurrentUser(),
@@ -26,7 +27,7 @@ export default async function ProfileWallPage({ params, searchParams }: { params
     }),
   ])
   if (!target) notFound()
-  if (viewer && focusId) {
+  if (viewer && query.notificationEntry !== '1' && focusId) {
     const markedNotifications = await markPersonalNotificationsForTargetRead({
       userId: viewer.id,
       linkPrefix: `/user/${formatUid(target.uid)}/wall?focus=${focusId}`,
