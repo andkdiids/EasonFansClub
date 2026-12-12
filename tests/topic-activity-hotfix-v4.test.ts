@@ -690,6 +690,14 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     'SET SESSION lock_wait_timeout = 5;',
     'ALTER TABLE `User` ADD COLUMN `shunEscrowHeadroom` INT NOT NULL DEFAULT 0, ALGORITHM=INSTANT;',
   ].join('\n'))
+  // Fixed XP Stage A appends only one enum member; both existing ordinals must stay unchanged.
+  const originalRewardKinds = currentMainBlocks.get('TopicActivityRewardKind')!
+  assert.deepEqual(originalRewardKinds, ['POINTS', 'BADGE'])
+  assert.deepEqual(comparableBlocks.get('TopicActivityRewardKind'), [...originalRewardKinds, 'EXPERIENCE'])
+  const fixedXpSql = read('prisma/migrations/20261213150000_add_topic_fixed_experience_kind/migration.sql')
+    .split(/\r?\n/).filter(line => !line.startsWith('--')).join('\n').trim()
+  assert.equal(fixedXpSql, "ALTER TABLE `TopicActivityRewardGrant` MODIFY COLUMN `kind` ENUM('POINTS', 'BADGE', 'EXPERIENCE') NOT NULL;")
+  comparableBlocks.set('TopicActivityRewardKind', originalRewardKinds)
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

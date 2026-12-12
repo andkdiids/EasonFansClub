@@ -35,7 +35,7 @@ test('old reader still works after enum append; new reader reads EXPERIENCE', {
       rewardSnapshot:{type:'EXPERIENCE',experience:7,condition:'ADMIN_REVIEW',requiresReview:true,approvalStatus:'PENDING'},
     }})
     assert.equal((await current.topicActivityRewardGrant.findUniqueOrThrow({where:{id:xpId}})).kind,'EXPERIENCE')
-    await assert.rejects(old.topicActivityRewardGrant.findUniqueOrThrow({where:{id:xpId}}),/EXPERIENCE.*enum|enum.*EXPERIENCE/is)
+    await assert.rejects(old.topicActivityRewardGrant.findUniqueOrThrow({where:{id:xpId}}),/EXPERIENCE[\s\S]*enum|enum[\s\S]*EXPERIENCE/i)
     console.log('Old generated reader accepts expanded table before XP rows and rejects unfamiliar enum; Stage A reader accepts both.')
   } finally {
     await current.activity.deleteMany({where:{id:activityId}})
