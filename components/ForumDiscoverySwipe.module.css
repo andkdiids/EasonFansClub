@@ -1,0 +1,50 @@
+
+.viewport {
+  display: contents;
+}
+
+.viewport[data-forum-swipe-mobile="true"] {
+  display: block;
+  position: relative;
+}
+.liveLane { display: contents; }
+.viewport[data-forum-swipe-mobile="true"] .liveLane { display: block; }
+
+.viewport[data-forum-swipe-moving] {
+  overflow: clip;
+  min-height: 45dvh;
+}
+.viewport[data-forum-swipe-moving] .liveLane {
+  transform: translate3d(var(--forum-swipe-main, 0px), 0, 0);
+}
+.previewLane {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  transform: translate3d(var(--forum-swipe-preview, 100%), 0, 0);
+}
+.viewport[data-forum-swipe-moving="snap"] .liveLane,
+.viewport[data-forum-swipe-moving="snap"] .previewLane {
+  transition: transform var(--forum-swipe-duration, 210ms) cubic-bezier(.18, .72, .24, 1);
+}
+
+.indicator { display: none; }
+.indicator[data-forum-swipe-indicator="true"] {
+  display: block;
+  position: absolute;
+  left: 0;
+  width: 24px;
+  height: 2px;
+  bottom: 0;
+  border-radius: 2px;
+  background: #2563eb;
+  pointer-events: none;
+  transform: translate3d(var(--forum-swipe-line, 0px), 0, 0);
+}
+.indicator[data-forum-swipe-indicator="true"][data-forum-swipe-snap="true"] {
+  transition: transform var(--forum-swipe-duration, 210ms) cubic-bezier(.18, .72, .24, 1);
+}
+.nav[data-forum-swipe-drawing="true"] { position: relative; }
+.nav[data-forum-swipe-drawing="true"] button[aria-current="page"]::after {
+  opacity: 0;
+}
