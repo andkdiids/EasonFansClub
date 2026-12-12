@@ -66,7 +66,26 @@ async function settleNativeScroll(pane: Locator) {
 async function checkNativeScrolling(page: Page, pane: Locator, touch: boolean) {
   await checkHiddenRail(pane)
   await pane.evaluate(el=>{el.scrollTop=0})
-  await pane.focus()
+  if (touch) {
+    // A tab click selects its pane before the track finishes moving. Wait for
+    // its real transition, then focus without scrolling the clipped pager.
+    const target = await pane.elementHandle()
+    try {
+      await page.waitForFunction(el => {
+        const track = el?.closest('.friend-swipe-track')
+        return !track || track.getAnimations().every(animation =>
+          !animation.pending && animation.playState !== 'running')
+      }, target, { polling: 'raf', timeout: 2_500 })
+    } finally {
+      await target?.dispose()
+    }
+    await pane.evaluate(el => {
+      if (!(el instanceof HTMLElement)) throw new Error('Expected an HTML scroll region')
+      el.focus({ preventScroll: true })
+    })
+  } else {
+    await pane.focus()
+  }
   // Commit focus and the new panel's scroll box before sending one native key.
   // WebKit can receive the key before the scrollable region is on a rendered frame.
   await pane.evaluate(async el => {
