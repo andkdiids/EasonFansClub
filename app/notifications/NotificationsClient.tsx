@@ -1227,7 +1227,7 @@ export function NotificationsClient({
                   void markRead(item)
                   actorProfileRequestRef.current?.controller.abort()
                   actorProfileRequestRef.current = null
-                  const needsProfileLoad = !item.actorProfile && !item.actorUnavailable
+                  const needsProfileLoad = !item.actorUnavailable && (!item.actorProfile || (item.actorProfile.relationshipStatus === 'NONE' && !item.actorProfile.quickRelation))
                   setSelectedActor({
                     key: itemKey,
                     item,
@@ -1515,21 +1515,23 @@ export function NotificationsClient({
         />
       ) : null}
       {selectedActor ? <FriendProfileCard
-        key={selectedActor.friend.id}
+        key={`${viewerId}:${selectedActor.friend.id}`}
+        viewerId={viewerId}
         friend={selectedActor.friend}
         unavailableMessage={selectedActor.unavailable ? '该用户已不存在' : undefined}
         loading={selectedActor.loading}
         error={selectedActor.error}
         onRetry={() => void loadNotificationActorProfile(selectedActor.item, selectedActor.key)}
-        showMessage={selectedActor.friend.relationshipStatus === 'FRIEND'}
-        onRelationshipChange={(status) => setSelectedActor((current) => current ? {
-          ...current,
-          friend: {
-            ...current.friend,
-            relationshipStatus: status,
-            requestId: status === 'INCOMING_PENDING' ? current.friend.requestId : null,
-          },
-        } : current)}
+        onRelationshipChange={(status, relation) => {
+          const targetId = selectedActor.friend.id
+          const update = (friend: FriendDockUser): FriendDockUser => ({
+            ...friend, relationshipStatus: status,
+            quickRelation: relation ?? friend.quickRelation,
+            requestId: status === 'INCOMING_PENDING' ? friend.requestId : null,
+          })
+          setSelectedActor(current => current?.friend.id === targetId ? { ...current, friend: update(current.friend) } : current)
+          setNotifications(items => items.map(item => item.actorProfile?.id === targetId ? { ...item, actorProfile: update(item.actorProfile) } : item))
+        }}
         onClose={closeActorProfile}
         onNavigate={closeActorProfile}
         onMessage={() => {

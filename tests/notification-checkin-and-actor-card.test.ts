@@ -74,13 +74,15 @@ test('通知头像打开共享资料卡且不会冒泡触发通知正文跳转',
   assert.match(client, /event\.stopPropagation\(\)/)
   assert.match(client, /setSelectedActor\(\{[\s\S]*?friend: actorCardFriend,[\s\S]*?unavailable: item\.actorUnavailable/)
   assert.match(client, /new CustomEvent\('friend-dock:open', \{ detail: \{ action: 'chat', friend \} \}\)/)
-  assert.match(card, /showMessage && onMessage \? <button[^>]*>发私信<\/button>/)
+  assert.match(card, /MUTUAL: '发私信'/)
+  assert.match(card, /if \(relation === 'MUTUAL'\) onMessage\?\.\(\)/)
 })
 
 test('通知 actor 资料使用批量好友关系和公开字段，不返回账户敏感字段', () => {
   const service = read('lib/notifications.ts')
   assert.match(service, /const \[remarkResult, likeCountResult, actorBadgeResult, friendshipResult, actorRequestResult, growthLevelResult\]/)
-  assert.match(service, /prisma\.friendship\.findMany\([\s\S]*select: \{ userAId: true, userBId: true \}/)
+  assert.match(service, /getPairRelations\(userId, actorIds\)/)
+  assert.match(read('lib/relation.ts'), /friendFollow\.findMany[\s\S]*blocked\.has\(id\)/)
   assert.match(service, /const relationshipStatus = actor\?\.id === userId[\s\S]*OUTGOING_PENDING[\s\S]*INCOMING_PENDING/)
   assert.match(service, /actorProfile: FriendDockUser \| null/)
 
