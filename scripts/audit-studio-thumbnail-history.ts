@@ -1,18 +1,17 @@
 import { PrismaClient } from '@prisma/client'
-import { createStudioCosLegacyCoverInspector } from '../lib/studio/thumbnail-history-cos'
-import { parseStudioThumbnailSampleDate, sampleStudioThumbnailHistory } from '../lib/studio/thumbnail-history-sample'
+import { readStudioAuditCommand } from '../lib/studio/thumbnail-history-maintenance-config'
+import { sampleStudioCoverlessHistory, sampleStudioThumbnailHistory } from '../lib/studio/thumbnail-history-sample'
 
 async function main() {
-  const cutoff = parseStudioThumbnailSampleDate(process.argv.slice(2))
-  const readOnlyUrl = process.env.STUDIO_AUDIT_READ_ONLY_DATABASE_URL
-  if (!readOnlyUrl || readOnlyUrl === process.env.DATABASE_URL) throw new Error('Dedicated read-only connection required')
-  const connection = new URL(readOnlyUrl)
-  if (connection.protocol !== 'mysql:' || !connection.username) throw new Error('Read-only MySQL connection required')
-  connection.searchParams.set('connection_limit', '1')
-  const inspect = createStudioCosLegacyCoverInspector()
-  const db = new PrismaClient({ datasources: { db: { url: connection.href } }, log: [] })
+  const { cutoff, connection, includeLegacy } = readStudioAuditCommand(process.argv.slice(2), process.env)
+  const inspect = includeLegacy
+    ? (await import('../lib/studio/thumbnail-history-cos')).createStudioCosLegacyCoverInspector()
+    : undefined
+  const db = new PrismaClient({ datasources: { db: { url: connection } }, log: [] })
   try {
-    const sample = await sampleStudioThumbnailHistory(db, inspect, cutoff)
+    const sample = inspect
+      ? await sampleStudioThumbnailHistory(db, inspect, cutoff)
+      : { cutoff: cutoff.toISOString(), coverless: await sampleStudioCoverlessHistory(db, cutoff) }
     process.stdout.write(JSON.stringify(sample) + '\n')
   } finally {
     await db.$disconnect()
@@ -20,7 +19,6 @@ async function main() {
 }
 
 void main().catch(() => {
-  // Provider errors can carry signed request URLs, keys and connection details.
   process.stderr.write('STUDIO_THUMBNAIL_SAMPLE_FAILED\n')
   process.exitCode = 1
 })

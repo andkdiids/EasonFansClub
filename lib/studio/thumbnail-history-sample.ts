@@ -2,6 +2,11 @@ import type { PrismaClient } from '@prisma/client'
 import type { createLegacyStudioCoverInspector } from './thumbnail-history-legacy-cover'
 import { inspectLegacyStudioThumbnailPage, inspectMissingStudioThumbnailBatch } from './thumbnail-history-reader'
 
+export async function sampleStudioCoverlessHistory(db: Pick<PrismaClient, 'studioProject'>, cutoff: Date) {
+  const blank = await inspectMissingStudioThumbnailBatch(db, { cutoff, pageSize: 20, maxPages: 2 })
+  return { counts: blank.counts, complete: blank.complete }
+}
+
 /** One bounded census sample. Return aggregate metadata only; no repair or
  * resume cursor is exposed by the command or CI logs. */
 export async function sampleStudioThumbnailHistory(
@@ -9,11 +14,11 @@ export async function sampleStudioThumbnailHistory(
   inspect: ReturnType<typeof createLegacyStudioCoverInspector>,
   cutoff: Date,
 ) {
-  const blank = await inspectMissingStudioThumbnailBatch(db, { cutoff, pageSize: 20, maxPages: 2 })
+  const coverless = await sampleStudioCoverlessHistory(db, cutoff)
   const legacy = await inspectLegacyStudioThumbnailPage(db, inspect, { cutoff, limit: 10 })
   return {
     cutoff: cutoff.toISOString(),
-    coverless: { counts: blank.counts, complete: blank.complete },
+    coverless,
     legacy: { counts: legacy.counts, complete: legacy.next === null },
   }
 }

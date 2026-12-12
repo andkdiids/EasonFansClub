@@ -1,6 +1,7 @@
 import COS from 'cos-nodejs-sdk-v5'
 import { PUBLIC_COS_HOST, getMediaPublicBaseUrl } from '../media-url'
 import { readCosEnv } from '../tencent-cos'
+import { readStudioAuditCosCredentials } from './thumbnail-history-maintenance-config'
 import { createLegacyStudioCoverInspector, type StudioLegacyObjectState } from './thumbnail-history-legacy-cover'
 
 type CosListing = Pick<COS.GetBucketResult, 'Name' | 'Prefix' | 'IsTruncated' | 'Contents' | 'CommonPrefixes'>
@@ -31,12 +32,10 @@ export function createStudioCosLegacyObjectReader(
 export function createStudioCosLegacyCoverInspector() {
   const bucket = readCosEnv('TENCENT_COS_BUCKET', 'COS_BUCKET')
   const region = readCosEnv('TENCENT_COS_REGION', 'COS_REGION')
-  const secretId = readCosEnv('TENCENT_COS_SECRET_ID', 'COS_SECRET_ID')
-  const secretKey = readCosEnv('TENCENT_COS_SECRET_KEY', 'COS_SECRET_KEY')
-  const token = readCosEnv('TENCENT_COS_SESSION_TOKEN', 'COS_SESSION_TOKEN')
-  if (!secretId || !secretKey || bucket + '.cos.' + region + '.myqcloud.com' !== PUBLIC_COS_HOST
+  const { secretId, secretKey, token } = readStudioAuditCosCredentials(process.env)
+  if (bucket + '.cos.' + region + '.myqcloud.com' !== PUBLIC_COS_HOST
     || getMediaPublicBaseUrl() !== 'https://media.ecfc.fans/media') throw new Error('Unverified Studio legacy COS mapping')
-  const client = new COS({ SecretId: secretId, SecretKey: secretKey, Timeout: 5000, ...(token ? { SecurityToken: token } : {}) })
+  const client = new COS({ SecretId: secretId, SecretKey: secretKey, Timeout: 5000, SecurityToken: token })
   return createLegacyStudioCoverInspector(
     [getMediaPublicBaseUrl(), 'https://' + PUBLIC_COS_HOST],
     createStudioCosLegacyObjectReader(bucket, region, request => client.getBucket(request)),
