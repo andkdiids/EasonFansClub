@@ -197,6 +197,13 @@ export function stableRecommendationWeight(feedSeed: string, postId: string) {
  * The list is always a 4:3 box. Tall images are cropped, while images that
  * are materially wider than 4:3 are contained so the original is not cut.
  */
+/** List-only aspect; known dimensions reserve height before the image loads.
+ * Do not use for the post detail or rewrite the original source URL. */
+export function getForumDiscoveryCoverRatio(width?: number | null, height?: number | null) {
+  if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) return 4 / 3
+  return Math.min(16 / 9, Math.max(2 / 3, width / height))
+}
+
 export function getForumDiscoveryCoverFit(width: number | null | undefined, height: number | null | undefined): 'cover' | 'contain' {
   if (!width || !height || width <= 0 || height <= 0) return 'cover'
   return width / height > 1.45 ? 'contain' : 'cover'

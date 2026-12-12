@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   appendUniqueDiscoveryPosts,
   getForumDiscoveryCoverFit,
+  getForumDiscoveryCoverRatio,
   mergeRecentRecommendedPostIds,
   normalizeDiscoveryIds,
   parseForumDiscoveryLimit,
@@ -17,6 +18,12 @@ test('发现流封面按 4:3 规则选择裁切或完整展示', () => {
   assert.equal(getForumDiscoveryCoverFit(4, 3), 'cover')
   assert.equal(getForumDiscoveryCoverFit(1600, 900), 'contain')
   assert.equal(getForumDiscoveryCoverFit(null, null), 'cover')
+  assert.equal(getForumDiscoveryCoverRatio(240, 4800), 2 / 3)
+  assert.equal(getForumDiscoveryCoverRatio(900, 1200), 3 / 4)
+  assert.equal(getForumDiscoveryCoverRatio(600, 600), 1)
+  assert.equal(getForumDiscoveryCoverRatio(1600, 1000), 1.6)
+  assert.equal(getForumDiscoveryCoverRatio(5000, 1000), 16 / 9)
+  assert.equal(getForumDiscoveryCoverRatio(null, null), 4 / 3)
 })
 
 test('推荐流跨批次同时排除已见帖子和已见作者', () => {
@@ -212,7 +219,7 @@ test('recommendation updates stay keyed by post id and interactions do not refre
   assert.doesNotMatch(css, /\.forum-discovery-grid\s*\{\s*column-count:2/)
   assert.match(card, /refreshOnSuccess=\{false\}/)
   assert.doesNotMatch(card, /useState\(post\)/)
-  assert.match(card, /onLoad=\{\(event\) => setFit/)
+  assert.match(card, /onLoad=\{measureCover\}/)
   assert.match(actions, /post\.id === detail\.postId/)
 })
 
