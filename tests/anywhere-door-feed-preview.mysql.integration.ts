@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { verifyAnnualMemoirSnapshotMigration } from './annual-memoir-snapshot.mysql.integration'
 const config=JSON.parse(readFileSync(process.env.ANYWHERE_DOOR_QA_SECRET_FILE || '', 'utf8'))
 if(config.databaseUrl!=='mysql://root@127.0.0.1:33389/ecfc_anywhere_native_qa'||config.baseUrl!=='http://127.0.0.1:32189')throw Error('ISOLATED_QA_ONLY')
 process.env.DATABASE_URL=config.databaseUrl;process.env.JWT_SECRET=config.jwtSecret;process.env.MOBILE_ACCESS_TOKEN_SECRET=config.mobileSecret;process.env.ANYWHERE_DOOR_ENABLED='true'
@@ -60,4 +61,4 @@ async function main(){
   await prisma.socialPostComment.deleteMany({where:{postId:{in:ids},parentId:{not:null}}});await prisma.socialPostComment.deleteMany({where:{postId:{in:ids}}});await prisma.socialPost.deleteMany({where:{id:{in:ids}}});await prisma.mobileAuthSession.deleteMany({where:{userId:{in:userIds}}});await prisma.rateLimitLog.deleteMany({where:{key:{in:userIds.map(id=>'user:'+id)}}});await prisma.profile.deleteMany({where:{userId:{in:userIds}}});await prisma.user.deleteMany({where:{id:{in:userIds}}});await db.$disconnect();await prisma.$disconnect()
  }
 }
-main().catch(e=>{console.error(e instanceof assert.AssertionError?e.message:e.name);process.exitCode=1})
+main().then(verifyAnnualMemoirSnapshotMigration).catch(e=>{console.error(e instanceof assert.AssertionError?e.message:e.name);process.exitCode=1})

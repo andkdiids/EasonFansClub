@@ -302,7 +302,7 @@ export async function submitTopicActivityV2Task(input: { activityId: string; use
     const memoir = await tx.annualMemoirConfig.findUnique({ where: { activityId: activity.id } })
     if (memoir) {
       const snapshot = await tx.annualMemoirSnapshot.findUnique({
-        where: { userId_year: { userId: input.userId, year: memoir.year } }, select: { activityId: true },
+        where: { userId_year_activityId: { userId: input.userId, year: memoir.year, activityId: activity.id } }, select: { activityId: true },
       })
       if (!memoir.enabled || now < memoir.reportOpensAt || now >= memoir.endsAt || snapshot?.activityId !== activity.id) {
         fail('ANNUAL_MEMOIR_SHARE_UNAVAILABLE', '请在活动期间生成年度报告后再提交截图', 403)
