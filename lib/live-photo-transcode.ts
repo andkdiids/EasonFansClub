@@ -104,11 +104,16 @@ async function transcodeAsset(assetId: string, config: LivePhotoConfig) {
 
     await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { stage: 'upload-results' } })
     const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
-    const [coverKey, thumbnailKey, videoKey] = await Promise.all([
+    // The release gate must not drain while a sibling result put is still running.
+    const results = await Promise.allSettled([
       uploadPrivateLivePhotoObject({ key: `${prefix}/cover.webp`, body: cover, contentType: 'image/webp' }),
       uploadPrivateLivePhotoObject({ key: `${prefix}/thumb.webp`, body: thumbnail, contentType: 'image/webp' }),
       uploadPrivateLivePhotoObject({ key: `${prefix}/video.mp4`, body: video, contentType: 'video/mp4' }),
     ])
+    const [coverKey, thumbnailKey, videoKey] = results.map((result) => {
+      if (result.status === 'rejected') throw result.reason
+      return result.value
+    })
 
     await prisma.livePhotoAsset.update({
       where: { id: assetId },
