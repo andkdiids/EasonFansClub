@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useState, type SyntheticEvent } from 'react'
+import { memo, useState, type SyntheticEvent } from 'react'
 import { LikeButton } from '@/components/PostActions'
 import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
 import { getForumDiscoveryCoverFit, getForumDiscoveryCoverRatio, type ForumDiscoveryPost } from '@/lib/forum-discovery'
@@ -91,7 +91,7 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false }: Read
   )
 }
 
-export function ForumDiscoveryCard({ post, priority = false, returnTo = null, onOpen }: Readonly<{
+export const ForumDiscoveryCard = memo(function ForumDiscoveryCard({ post, priority = false, returnTo = null, onOpen }: Readonly<{
   post: ForumDiscoveryPost
   priority?: boolean
   returnTo?: string | null
@@ -137,4 +137,4 @@ export function ForumDiscoveryCard({ post, priority = false, returnTo = null, on
       </div>
     </article>
   )
-}
+})

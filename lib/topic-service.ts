@@ -142,3 +142,50 @@ export async function getTrendingTopics(now = new Date(), limit = TRENDING_TOPIC
     .sort((a, b) => b.score - a.score || b.participantCount - a.participantCount || a.id.localeCompare(b.id))
     .slice(0, limit)
 }
+
+const FORUM_TOPIC_BATCH_SIZE = 500
+
+/** The same public-post rules and 24h window as the existing topic list, ordered for the forum header. */
+export async function getForumHeaderTopics(now = new Date()) {
+  const since = new Date(now.getTime() - TRENDING_WINDOW_MS)
+  let after: { id: string; createdAt: Date } | undefined
+  const aggregates = new Map<string, {
+    id: string; name: string; authors: Set<string>; score: number; postCount: number; isOfficial: boolean
+  }>()
+  for (;;) {
+    const where: Prisma.PostWhereInput = {
+      AND: [
+        buildPublicPostWhere(now),
+        { createdAt: { gte: since, lte: now }, User: { status: 'ACTIVE', isDeleted: false, Profile: { isNot: null } }, PostTopic: { some: {} } },
+        ...(after ? [{ OR: [{ createdAt: { lt: after.createdAt } }, { createdAt: after.createdAt, id: { lt: after.id } }] }] : []),
+      ],
+    }
+    const posts = await prisma.post.findMany({
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: FORUM_TOPIC_BATCH_SIZE,
+      select: {
+        id: true, createdAt: true, authorId: true, likeCount: true, replyCount: true,
+        PostTopic: { select: { Topic: { select: { id: true, name: true, isOfficial: true } } } },
+      },
+    })
+    for (const post of posts) {
+      for (const { Topic: topic } of post.PostTopic) {
+        const entry = aggregates.get(topic.id) ?? {
+          ...topic, authors: new Set<string>(), score: 0, postCount: 0,
+        }
+        entry.postCount++
+        const newAuthor = !entry.authors.has(post.authorId)
+        entry.authors.add(post.authorId)
+        const ageHours = Math.max(0, (now.getTime() - post.createdAt.getTime()) / 3_600_000)
+        entry.score += ((newAuthor ? 1 : 0) + post.replyCount * 0.8 + post.likeCount * 0.25) / (1 + ageHours / 12)
+        aggregates.set(topic.id, entry)
+      }
+    }
+    if (posts.length < FORUM_TOPIC_BATCH_SIZE) break
+    const last = posts[posts.length - 1]
+    after = { id: last.id, createdAt: last.createdAt }
+  }
+  return [...aggregates.values()]
+    .map(({ authors, ...topic }) => ({ ...topic, participantCount: authors.size, coverImage: null }))
+    .sort((a, b) => b.participantCount - a.participantCount || b.score - a.score || a.id.localeCompare(b.id))
+    .slice(0, 3)
+}

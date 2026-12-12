@@ -16,6 +16,8 @@ export function ForumDiscoveryMasonry({ children }: Readonly<{ children: ReactNo
     if (!root || typeof ResizeObserver === 'undefined') return
     let frame = 0
     let lastWidth = -1
+    let lastCardWidth = -1
+    let measured = new WeakMap<HTMLElement, number>()
     const observed = new Set<HTMLElement>()
 
     function layout() {
@@ -34,7 +36,17 @@ export function ForumDiscoveryMasonry({ children }: Readonly<{ children: ReactNo
       if (width <= 0) return
       setVariable(root, '--forum-masonry-width', width + 'px')
       root.dataset.forumMasonry = 'ready'
-      const heights = cards.map((card) => card.getBoundingClientRect().height)
+      if (width !== lastCardWidth) {
+        lastCardWidth = width
+        measured = new WeakMap()
+      }
+      const heights = cards.map(card => {
+        const cached = measured.get(card)
+        if (cached !== undefined) return cached
+        const height = card.getBoundingClientRect().height
+        measured.set(card, height)
+        return height
+      })
       const packed = packForumCards(heights, columns, rowGap)
       cards.forEach((card, i) => {
         const { column, top: offset } = packed.positions[i]
@@ -56,6 +68,12 @@ export function ForumDiscoveryMasonry({ children }: Readonly<{ children: ReactNo
 
     const observer = new ResizeObserver((entries) => {
       if (entries.every(({ target }) => target === root) && root.clientWidth === lastWidth) return
+      for (const { target, borderBoxSize } of entries) {
+        if (target === root || !(target instanceof HTMLElement)) continue
+        const height = borderBoxSize?.[0]?.blockSize
+        if (height === undefined) measured.delete(target)
+        else measured.set(target, height)
+      }
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(layout)
     })

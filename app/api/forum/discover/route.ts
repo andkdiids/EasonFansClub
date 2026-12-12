@@ -87,7 +87,13 @@ function parseRecommendationCursor(value: unknown, seed: DiscoveryFeedSeed): Rec
   return { page, pinOffset }
 }
 
-function recommendationScore(row: DiscoveryRow, seed: DiscoveryFeedSeed) {
+const recommendationCandidateSelect = {
+  id: true, authorId: true, createdAt: true, likeCount: true, replyCount: true,
+  viewCount: true, isRecommended: true, isPinned: true, activityPinned: true,
+} satisfies Prisma.PostSelect
+type RecommendationCandidate = Prisma.PostGetPayload<{ select: typeof recommendationCandidateSelect }>
+
+function recommendationScore(row: RecommendationCandidate, seed: DiscoveryFeedSeed) {
   const ageHours = Math.max(0, (seed.startedAt.getTime() - row.createdAt.getTime()) / (60 * 60 * 1000))
   const freshnessScore = ageHours <= 6
     ? 82
@@ -458,8 +464,8 @@ export async function POST(request: Request) {
     const remainingPostIds = new Set(seenPostIds)
     const remainingAuthorIds = new Set(seenAuthorIds)
     const recentPostIds = new Set(recentRecommendedPostIds)
-    const selectedRows: DiscoveryRow[] = []
-    const candidateRows: DiscoveryRow[] = []
+    const selectedRows: RecommendationCandidate[] = []
+    const candidateRows: RecommendationCandidate[] = []
     const candidateSize = Math.min(DISCOVERY_CANDIDATE_POOL, Math.max(limit * 12, 96))
     const startWindow = recommendationCursor?.page || 0
     const pinOffset = recommendationCursor?.pinOffset || 0
@@ -470,51 +476,39 @@ export async function POST(request: Request) {
         orderBy: [{ isPinned: 'desc' }, { activityPinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         skip: pinOffset,
         take: limit,
-        select: {
-          ...discoverySelect,
-          Like: { where: { userId: interactionUserId }, select: { id: true }, take: 1 },
-          PostFavorite: currentUserId ? { where: { userId: currentUserId }, select: { id: true }, take: 1 } : false,
-        },
+        select: recommendationCandidateSelect,
       }),
       prisma.post.count({ where: activePinWhere }),
     ])
     const nextPinOffset = pinOffset + rawPinRows.length
     const pinRows = rawPinRows.filter((row) => !remainingPostIds.has(row.id))
     const hasMoreActivityPins = rawPinRows.length > 0 && activePinCount > nextPinOffset
-    const selectForPage = (candidates: DiscoveryRow[], allowPreviouslySeenAuthors = false, allowRecentPosts = false) => {
-      const ranked = candidates
-        .filter((row) => !row.isPinned && !row.activityPinned)
-        .filter((row, index, all) => all.findIndex((candidate) => candidate.id === row.id) === index)
-        .sort((left, right) => {
-          const pinnedDelta = Number(right.isPinned) - Number(left.isPinned)
-          if (pinnedDelta !== 0) return pinnedDelta
-          const activityPinnedDelta = Number(right.activityPinned) - Number(left.activityPinned)
-          if (activityPinnedDelta !== 0) return activityPinnedDelta
-          const scoreDelta = recommendationScore(right, feedSeed!) - recommendationScore(left, feedSeed!)
-          if (scoreDelta !== 0) return scoreDelta
-          const dateDelta = right.createdAt.getTime() - left.createdAt.getTime()
-          return dateDelta !== 0 ? dateDelta : right.id.localeCompare(left.id)
-        })
+    const selectForPage = (candidates: RecommendationCandidate[], allowPreviouslySeenAuthors = false, allowRecentPosts = false) => {
+      const ranked = [...new Map(candidates.filter(row => !row.isPinned && !row.activityPinned).map(row => [row.id, row])).values()]
+        .map(row => ({ row, score: recommendationScore(row, feedSeed!) }))
+        .sort((left, right) => right.score - left.score
+          || right.row.createdAt.getTime() - left.row.createdAt.getTime()
+          || right.row.id.localeCompare(left.row.id))
+        .map(item => item.row)
       const selected = selectRecommendationRows(
-        ranked.map((row) => ({ row, id: row.id, author: { id: row.User.id } })),
+        ranked.map((row) => ({ row, id: row.id, author: { id: row.authorId } })),
         remainingPostIds,
-        allowPreviouslySeenAuthors ? new Set(selectedRows.map((row) => row.User.id)) : remainingAuthorIds,
+        allowPreviouslySeenAuthors ? new Set(selectedRows.map((row) => row.authorId)) : remainingAuthorIds,
         limit - selectedRows.length,
         allowRecentPosts ? new Set() : recentPostIds,
       )
       selected.rows.forEach((item) => {
         selectedRows.push(item.row)
         remainingPostIds.add(item.row.id)
-        remainingAuthorIds.add(item.row.User.id)
+        remainingAuthorIds.add(item.row.authorId)
       })
     }
 
     for (const row of pinRows) {
       if (remainingPostIds.has(row.id)) continue
-      const normalizedRow = { ...row, PostFavorite: row.PostFavorite || [] }
-      selectedRows.push(normalizedRow)
+      selectedRows.push(row)
       remainingPostIds.add(row.id)
-      remainingAuthorIds.add(row.User.id)
+      remainingAuthorIds.add(row.authorId)
     }
 
     for (let window = 0; !hasMoreActivityPins && window < DISCOVERY_MAX_RECOMMEND_WINDOWS && selectedRows.length < limit; window += 1) {
@@ -523,15 +517,10 @@ export async function POST(request: Request) {
         orderBy: [{ isPinned: 'desc' }, { activityPinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         skip: (startWindow + window) * candidateSize,
         take: candidateSize,
-        select: {
-          ...discoverySelect,
-          Like: { where: { userId: interactionUserId }, select: { id: true }, take: 1 },
-          PostFavorite: currentUserId ? { where: { userId: currentUserId }, select: { id: true }, take: 1 } : false,
-        },
+        select: recommendationCandidateSelect,
       })
-      const normalizedCandidates = candidates.map((row) => ({ ...row, PostFavorite: row.PostFavorite || [] }))
-      candidateRows.push(...normalizedCandidates)
-      selectForPage(normalizedCandidates)
+      candidateRows.push(...candidates)
+      selectForPage(candidates)
       if (candidates.length < candidateSize) break
     }
 
@@ -543,20 +532,32 @@ export async function POST(request: Request) {
         where: { AND: [recommendWhere, { id: { notIn: [...remainingPostIds] } }] },
         orderBy: [{ isPinned: 'desc' }, { activityPinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         take: limit,
+        select: recommendationCandidateSelect,
+      })
+      selectForPage(fallbackCandidates, true, true)
+    }
+
+    const selectedIds = selectedRows.map(row => row.id)
+    const [hydrated, nextRemaining] = await Promise.all([
+      selectedIds.length ? prisma.post.findMany({
+        where: { AND: [recommendWhere, { id: { in: selectedIds } }] },
         select: {
           ...discoverySelect,
           Like: { where: { userId: interactionUserId }, select: { id: true }, take: 1 },
           PostFavorite: currentUserId ? { where: { userId: currentUserId }, select: { id: true }, take: 1 } : false,
         },
-      })
-      selectForPage(fallbackCandidates.map((row) => ({ ...row, PostFavorite: row.PostFavorite || [] })), true, true)
-    }
-
-    rows = selectedRows
-    const nextRemaining = await prisma.post.count({
-      where: { AND: [recommendWhere, { id: { notIn: [...remainingPostIds] } }] },
+      }) : [],
+      hasMoreActivityPins || !selectedIds.length ? null : prisma.post.findFirst({
+        where: { AND: [recommendWhere, { isPinned: false, activityPinned: false, id: { notIn: [...remainingPostIds] } }] },
+        select: { id: true },
+      }),
+    ])
+    const byId = new Map(hydrated.map(row => [row.id, row]))
+    rows = selectedIds.flatMap(id => {
+      const row = byId.get(id)
+      return row ? [{ ...row, PostFavorite: row.PostFavorite || [] }] : []
     })
-    hasMore = hasMoreActivityPins || rows.length > 0 && nextRemaining > 0
+    hasMore = hasMoreActivityPins || (rows.length > 0 && Boolean(nextRemaining))
     if (hasMore) nextCursor = buildRecommendationCursor(feedSeed!.value, hasMoreActivityPins ? startWindow : startWindow + 1, nextPinOffset)
   } else if (mode === 'hot') {
     const cursorConditions: Prisma.PostWhereInput[] = hotCursor
@@ -624,7 +625,7 @@ export async function POST(request: Request) {
 
   const announcement = selectedBoard?.slug === 'announcements'
   const canCreateAnnouncement = Boolean(user && await hasAdminPermission(user, 'post_manage'))
-  const trendingTopics = await getTrendingTopics()
+  const trendingTopics = body.includeTopics === false ? undefined : await getTrendingTopics()
   return NextResponse.json({
     posts: rows.map((row) => serializePost(row)),
     boards: publicBoards.map((board) => ({ ...board, isAnnouncement: board.slug === 'announcements' })),
@@ -633,7 +634,7 @@ export async function POST(request: Request) {
     feedSeed: feedSeed?.value || null,
     hasMore,
     mode,
-    trendingTopics,
+    ...(trendingTopics === undefined ? {} : { trendingTopics }),
     permissions: {
       canCreatePost: Boolean(user && (!announcement || canCreateAnnouncement)),
       canCreateAnnouncement,

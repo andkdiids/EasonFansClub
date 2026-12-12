@@ -13,9 +13,9 @@ function fixture() {
     updateDistance: distance => changes.push(distance),
     refresh: () => { refreshes++ },
   })
-  function event(target: EventTarget, kind: string, y: number, id = 1) {
-    const touch = { identifier: id, clientY: y }
-    const e = Object.assign(new Event(kind, { cancelable: true }), {
+  function event(target: EventTarget, kind: string, y: number, id = 1, x = 40, cancelable = true) {
+    const touch = { identifier: id, clientY: y, clientX: x }
+    const e = Object.assign(new Event(kind, { cancelable }), {
       touches: /end|cancel/.test(kind) ? [] : [touch],
       changedTouches: [touch],
     })
@@ -45,7 +45,7 @@ test('a pull starting on the forum surface at the top still refreshes once', () 
   assert.equal(f.event(f.section, 'touchmove', 220), true)
   f.event(f.section, 'touchend', 220)
   f.event(f.section, 'touchend', 220)
-  assert.deepEqual(f.changes, [7, 96, 0])
+  assert.deepEqual(f.changes, [96, 0])
   assert.equal(f.refreshes, 1)
 })
 
@@ -81,5 +81,29 @@ test('touchcancel, another touch, existing scroll position and disposal never re
   f.dispose()
   f.event(f.section, 'touchstart', 100)
   assert.equal(f.event(f.section, 'touchmove', 200), false)
+  assert.equal(f.refreshes, 0)
+})
+
+test('an armed top pull refreshes on release even if browser scroll position shifts', () => {
+  const f = fixture()
+  f.event(f.section, 'touchstart', 100)
+  assert.equal(f.event(f.section, 'touchmove', 180), true)
+  assert.ok(f.changes.at(-1)! >= 64)
+  f.view.scrollY = 1
+  f.event(f.section, 'touchend', 180)
+  assert.equal(f.refreshes, 1)
+  assert.equal(f.changes.at(-1), 0)
+})
+
+test('horizontal drags and a browser-owned noncancelable pull do not arm refresh', () => {
+  const f = fixture()
+  f.event(f.section, 'touchstart', 100)
+  assert.equal(f.event(f.section, 'touchmove', 120, 1, 110), false)
+  f.event(f.section, 'touchmove', 190)
+  f.event(f.section, 'touchend', 190)
+  f.event(f.section, 'touchstart', 100)
+  f.event(f.section, 'touchmove', 185, 1, 40, false)
+  f.event(f.section, 'touchend', 185)
+  assert.deepEqual(f.changes, [])
   assert.equal(f.refreshes, 0)
 })
