@@ -387,7 +387,14 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: doubled.id } }), 3)
     const wallets = await prisma.user.findMany({ where: { id: { in: [sender.id, target.id] } }, select: { points: true } })
     assert.equal(wallets.reduce((total, row) => total + row.points, 0), 70)
-    assert.equal(await prisma.pointLog.count({ where: { businessKey: { startsWith: 'shun:' + doubled.id + ':' } } }), 6)
+    const settledLegs = await prisma.pointLog.findMany({
+      where: { businessKey: { startsWith: 'shun:' + doubled.id + ':' } },
+      select: { businessKey: true },
+    })
+    // Preserve the six existing transfer/recovery/revenge legs; the card adds precisely two.
+    const cardPrefix = 'shun:' + doubled.id + ':card-'
+    assert.equal(settledLegs.length, 8)
+    assert.equal(settledLegs.filter(leg => !leg.businessKey?.startsWith(cardPrefix)).length, 6)
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, sender.id)), [])
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, target.id)), [])
 
