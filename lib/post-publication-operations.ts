@@ -19,7 +19,7 @@ export function isPublicationDatabaseBusy(message: string) {
 
 export function readPublicationFailure(lastError: string | null) {
   const raw = lastError || ''
-  const match = /^\[(DATABASE|ACHIEVEMENTS|FRAMES|BADGES|COMPLETE)\] (.*)/s.exec(raw)
+  const match = /^\[(DATABASE|ACHIEVEMENTS|FRAMES|BADGES|COMPLETE)\] ([\s\S]*)/.exec(raw)
   const stage = (match?.[1] || 'UNKNOWN') as PostPublicationStage
   const technical = match?.[2] || raw
   return { stage, technical, friendly: isPublicationDatabaseBusy(technical) ? '数据库繁忙，未能及时开启事务。'
