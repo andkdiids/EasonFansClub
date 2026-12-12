@@ -107,10 +107,14 @@ test('Web source chooser never uploads incomplete originals silently; native mat
       assert.equal(ordinary,1)
 
       processingNext=true
+      // The processing UI can appear during XHR before the server's asset ID
+      // is available. Wait for polling that exact accepted asset before deleting it.
+      const processingPoll=page.waitForRequest(request=>request.method()==='GET' && new URL(request.url()).pathname==='/api/media/live-photo/fixture-live-3')
       await ordinaryPicker.setInputFiles(jpegPayload)
       await pairedPicker.setInputFiles(moviePayload(first))
+      await processingPoll
       await page.getByText('媒体处理中…',{exact:true}).first().waitFor()
-      const cancelSent=page.waitForRequest(request=>request.url().endsWith('/fixture-live-3/cancel'))
+      const cancelSent=page.waitForRequest(request=>request.method()==='POST' && new URL(request.url()).pathname==='/api/media/live-photo/fixture-live-3/cancel')
       await page.getByRole('article').getByRole('button',{name:'删除',exact:true}).click()
       await cancelSent
       await waitFlag('false')
