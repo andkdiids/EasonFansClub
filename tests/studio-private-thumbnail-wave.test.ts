@@ -153,8 +153,9 @@ test('historical audit SELECT pages only approved, active, coverless projects fr
   assert.equal(url.hostname, '127.0.0.1')
   assert.equal(url.port, '3306')
   assert.equal(url.pathname, '/ecfc_studio_thumbnail_qa')
-  const [{ PrismaClient }, { inspectMissingStudioThumbnailBatch, inspectMissingStudioThumbnailPage }] = await Promise.all([
+  const [{ PrismaClient }, { inspectMissingStudioThumbnailBatch, inspectMissingStudioThumbnailPage, inspectLegacyStudioThumbnailPage }, { createLegacyStudioCoverInspector }] = await Promise.all([
     import('@prisma/client'), import('../lib/studio/thumbnail-history-reader'),
+    import('../lib/studio/thumbnail-history-legacy-cover'),
   ])
   const db = new PrismaClient({ datasources: { db: { url: url.href } } })
   const id = 'hist-' + randomUUID()
@@ -188,6 +189,15 @@ test('historical audit SELECT pages only approved, active, coverless projects fr
     assert.equal(resumed.complete, true)
     assert.equal(resumed.counts['missing-original'], 1)
     await assert.rejects(inspectMissingStudioThumbnailBatch(db, { cutoff, maxPages: 21 }), /batch limit/)
+    const mediaBase = 'https://media.example.invalid/public'
+    const key = 'studio/projects/' + id + '/' + id + '-g-generated/' + 'a'.repeat(24) + '.webp'
+    await db.studioProject.create({ data: { ...base, id: id + '-g-generated', thumbnailUrl: mediaBase + '/' + key } })
+    const checkedKeys: string[] = []
+    const inspect = createLegacyStudioCoverInspector([mediaBase], async key => { checkedKeys.push(key); return 'missing' })
+    const legacy = await inspectLegacyStudioThumbnailPage(db, inspect, { cutoff, afterId: id })
+    assert.deepEqual(legacy.counts, { 'confirmed-missing': 1, 'no-cover': 0, present: 0, unverified: 1 })
+    assert.deepEqual(checkedKeys, [key])
+    assert.equal(legacy.next, null)
     await db.user.update({ where: { id }, data: { status: 'BANNED' } })
     const hidden = await inspectMissingStudioThumbnailPage(db, { cutoff, afterId: id })
     assert.equal(Object.values(hidden.counts).reduce((sum, count) => sum + count, 0), 0)

@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
+import type { createLegacyStudioCoverInspector } from './thumbnail-history-legacy-cover'
 import { isStudioThumbnailId } from './thumbnail-core'
 import { summarizeStudioThumbnailHistory } from './thumbnail-history-audit'
 
@@ -54,4 +55,36 @@ export async function inspectMissingStudioThumbnailBatch(
   }
   // The checkpoint stays private; logs and UI may expose only counts, pages and completeness.
   return { counts, complete: false, pages: maxPages, next: cursor ?? null }
+}
+
+
+/** Separate from the coverless census: only metadata and bounded object checks.
+ * Neither the original artwork, a remote URL nor an object body is read here.
+ */
+export async function inspectLegacyStudioThumbnailPage(
+  reader: Pick<PrismaClient, 'studioProject'>,
+  inspect: ReturnType<typeof createLegacyStudioCoverInspector>,
+  { cutoff, afterId, limit = 10 }: { cutoff: Date; afterId?: string; limit?: number },
+) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 25) throw new RangeError('Invalid legacy Studio audit page limit')
+  if (!Number.isFinite(cutoff.getTime()) || (afterId !== undefined && !isStudioThumbnailId(afterId))) {
+    throw new RangeError('Invalid legacy Studio audit pagination')
+  }
+  const rows = await reader.studioProject.findMany({
+    where: {
+      toolSlug: 'beads',
+      visibility: 'PUBLIC',
+      reviewStatus: 'APPROVED',
+      User: { status: 'ACTIVE', isDeleted: false },
+      createdAt: { lte: cutoff },
+      ...(afterId === undefined ? {} : { id: { gt: afterId } }),
+      OR: [{ thumbnailUrl: { not: '' } }, { physicalCoverImage: { not: '' } }],
+    },
+    orderBy: { id: 'asc' },
+    take: limit,
+    select: { id: true, userId: true, thumbnailUrl: true, physicalCoverImage: true },
+  })
+  const counts = { 'no-cover': 0, present: 0, 'confirmed-missing': 0, unverified: 0 }
+  for (const row of rows) counts[await inspect(row)]++
+  return { counts, next: rows.length === limit ? rows.at(-1)!.id : null }
 }
