@@ -3,13 +3,13 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { chromium, webkit } from 'playwright'
-import { buildFixtureBundle, serveShell } from './fixtures/post-detail-harness'
+import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-detail-harness'
 
 const entry = `
   import React from 'react'
   import { createRoot } from 'react-dom/client'
   import { BadgeExhibitionHall } from './components/BadgeExhibitionHall'
-  const rows = Array.from({ length: 80 }, (_, i) => ({ id: 'b' + i, name: 'Museum ' + i, sortOrder: i, status: i === 1 ? 'UNOBTAINED' : 'OBTAINED', isGrayed: i === 2, isEnabled: true, isWearable: true, isEquipped: false, visibility: 'PUBLIC', imageUrl: null, effectType: 'NONE', rarity: 'COMMON' }))
+  const rows = Array.from({ length: 80 }, (_, i) => ({ id: 'b' + i, name: 'Museum ' + i, sortOrder: i, status: i === 1 ? 'NOT_OBTAINED' : 'OBTAINED', isGrayed: i === 2, isEnabled: true, isWearable: true, isEquipped: false, visibility: 'PUBLIC', imageUrl: null, effectType: 'NONE', rarity: 'COMMON' }))
   createRoot(document.getElementById('root')).render(<BadgeExhibitionHall publicCollection={location.search.includes('foreign')} equipmentOwner={location.search.includes('foreign') ? undefined : { id: 'fixture-owner', uid: 1696 }} gallery={{ isAuthenticated: true, items: rows, series: [], collectibleTotal: 80, collectibleObtainedCount: 79, completionPercentage: 98 }} />)
 `
 
@@ -62,6 +62,43 @@ test('museum owner updates an owned badge in place, rejects failure and does not
       await page.getByRole('button', { name: 'Museum 4详情', exact: true }).click()
       assert.equal(await dialog.getByRole('button', { name: '佩戴', exact: true }).count(), 0)
       assert.deepEqual(calls, ['POST:b70', 'POST:b70', 'DELETE:b70'])
+    } finally { await browser.close() }
+  }
+})
+
+const recentEntry = `
+  import React from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { BadgeCollectionPanel } from './components/BadgeCollectionPanel'
+  createRoot(document.getElementById('root')).render(<BadgeCollectionPanel uid="01696" isSelf />)
+`
+test('profile recent acquisitions form two compact columns and display at most six', {
+  skip: process.env.BADGE_EQUIP_QA !== '1', timeout: 90_000,
+}, async () => {
+  const bundle = await buildFixtureBundle(recentEntry)
+  const css = await productionCss()
+  const rows = Array.from({ length: 8 }, (_, i) => ({ id: 'r' + i, name: 'Recent ' + i, status: 'OBTAINED',
+    isWearable: true, isEnabled: true, imageUrl: null, rarity: 'COMMON', effectType: 'NONE', nicknameEffect: 'NONE',
+    obtainedAt: '2026-12-01T00:00:00.000Z', visibility: 'PUBLIC', grantType: 'AUTO' }))
+  for (const [engine, width] of [[chromium, 1280], [webkit, 320]] as const) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({ viewport: { width, height: 750 } })
+      await serveShell(context, css + bundle.css)
+      await context.route('http://post-qa.test/api/users/01696/badges?preview=1', route => route.fulfill({
+        json: { target: { id: 'fixture-owner', uid: 1696 }, isSelf: true, visibleTotal: 8, obtainedCount: 8,
+          equippedBadges: [], items: rows, recent: rows },
+      }))
+      const page = await context.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.addScriptTag({ content: bundle.js })
+      const grid = page.locator('[data-badge-recent-grid]')
+      await grid.waitFor()
+      const cards = grid.getByRole('button')
+      assert.equal(await cards.count(), 6)
+      const a = await cards.nth(0).boundingBox(), b = await cards.nth(1).boundingBox(), c = await cards.nth(2).boundingBox()
+      assert.ok(a && b && c && Math.abs(a.y - b.y) < 2 && b.x > a.x && c.y > a.y)
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
     } finally { await browser.close() }
   }
 })

@@ -574,7 +574,7 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
     const highest = getHighestOwnedTierByGroup(relationVisibleRecords.map((record) => record.Badge), new Set(relationVisibleRecords.map((record) => record.Badge.id)))
     const recordByVisibleBadgeId = new Map(relationVisibleRecords.map((record) => [record.Badge.id, record]))
     const showcase = await buildShowcaseViews(userId, false, recordByVisibleBadgeId)
-    const recent = relationVisibleRecords.slice(0, 5).map((record) => obtainedBadgeView(record, equippedPositions.has(record.Badge.id), undefined, false, equippedPositions.get(record.Badge.id)))
+    const recent = relationVisibleRecords.slice(0, 6).map((record) => obtainedBadgeView(record, equippedPositions.has(record.Badge.id), undefined, false, equippedPositions.get(record.Badge.id)))
     return {
       target: { id: target.id, uid: target.uid },
       isSelf: false,
@@ -612,7 +612,7 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
   const hiddenObtainedCount = records.filter((record) => record.Badge.visibility === 'HIDDEN').length
   const itemByBadgeId = new Map(items.map((item) => [item.id, item]))
   const showcase = await buildShowcaseViews(userId, true, recordByBadgeId)
-  const recent = records.slice(0, 5).flatMap((record) => itemByBadgeId.get(record.Badge.id) ? [itemByBadgeId.get(record.Badge.id)!] : [])
+  const recent = records.slice(0, 6).flatMap((record) => itemByBadgeId.get(record.Badge.id) ? [itemByBadgeId.get(record.Badge.id)!] : [])
   const seriesCompletions = await buildSeriesCompletionViews(allBadges, ownedIds, itemByBadgeId)
 
   return {
@@ -860,7 +860,7 @@ export async function getBadgeProfileSummary(userId: string, viewerId?: string |
     prisma.userBadge.findMany({
       where: { userId, ...currentUserBadgeWhere(now), ...(isSelf ? {} : { isHidden: false }) },
       orderBy: [{ awardedAt: 'desc' }, { grantedAt: 'desc' }, { id: 'desc' }],
-      take: 5,
+      take: 6,
       select: USER_BADGE_SELECT,
     }),
     prisma.userBadgeShowcase.findMany({
