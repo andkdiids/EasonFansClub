@@ -209,3 +209,61 @@ test('historical audit SELECT pages only approved, active, coverless projects fr
     await db.$disconnect()
   }
 })
+
+
+test('history repair CAS preserves newer covers and source, active-owner gate and one attachment in isolated MySQL', {
+  skip: process.env.STUDIO_THUMBNAIL_MYSQL_QA !== '1', timeout: 15000,
+}, async () => {
+  const url = new URL(process.env.DATABASE_URL || '')
+  assert.equal(url.protocol, 'mysql:')
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.equal(url.port, '3306')
+  assert.equal(url.pathname, '/ecfc_studio_thumbnail_qa')
+  assert.ok(![...url.searchParams.keys()].some(key => ['socket', 'host', 'port', 'database'].includes(key.toLowerCase())))
+  const [{ PrismaClient }, { readStudioThumbnailSource, sourceDigest, thumbnailMarker },
+    { attachStudioHistoryDerivativeIfCurrent }] = await Promise.all([
+      import('@prisma/client'), import('../lib/studio/thumbnail-core'), import('../lib/studio/thumbnail-history-repair-store'),
+    ])
+  const db = new PrismaClient({ datasources: { db: { url: url.href } } })
+  const second = new PrismaClient({ datasources: { db: { url: url.href } } })
+  const owner = 'hist-repair-' + randomUUID()
+  const before = new Date('2026-01-01T00:00:00.000Z')
+  const cutoff = new Date('2026-01-02T00:00:00.000Z')
+  const art = (hex: string) => ({ version: 1, tool: 'beads', pattern: { width: 1, height: 1, palette: [{ hex }], cells: [0] } })
+  const original = readStudioThumbnailSource(art('#abc'))
+  assert.ok(original.ok)
+  const marker = thumbnailMarker('b'.repeat(64))
+  const blank = { toolSlug: 'beads', userId: owner, visibility: 'PUBLIC' as const, reviewStatus: 'APPROVED' as const,
+    createdAt: before, updatedAt: before, physicalCoverImage: '', thumbnailUrl: null }
+  const snapshot = (suffix: string) => ({
+    ...blank, id: owner + suffix, marker, cutoff, userActive: true, sourceHash: sourceDigest(original),
+  })
+  try {
+    await db.user.create({ data: { id: owner, username: owner, usernameNormalized: owner, nickname: owner, passwordHash: 'isolation', status: 'ACTIVE' } })
+    await db.studioProject.createMany({ data: ['-good', '-cover-race', '-source-race', '-owner-race'].map(suffix => ({
+      ...blank, id: owner + suffix, title: 'Synthetic repair', data: art('#abc'),
+    })) })
+    await second.studioProject.update({ where: { id: owner + '-cover-race' }, data: { physicalCoverImage: ' ', updatedAt: before } })
+    await second.studioProject.update({ where: { id: owner + '-source-race' }, data: { data: art('#896'), updatedAt: before } })
+    assert.equal(await attachStudioHistoryDerivativeIfCurrent(db, snapshot('-cover-race')), false)
+    assert.equal(await attachStudioHistoryDerivativeIfCurrent(db, snapshot('-source-race')), false)
+    const compared = await Promise.all([
+      attachStudioHistoryDerivativeIfCurrent(db, snapshot('-good')),
+      attachStudioHistoryDerivativeIfCurrent(second, snapshot('-good')),
+    ])
+    assert.deepEqual(compared.sort(), [false, true])
+    const good = await db.studioProject.findUniqueOrThrow({ where: { id: owner + '-good' } })
+    assert.equal(good.thumbnailUrl, marker)
+    assert.equal(good.updatedAt.getTime(), before.getTime())
+    assert.equal(good.physicalCoverImage, '')
+    await second.user.update({ where: { id: owner }, data: { status: 'BANNED' } })
+    assert.equal(await attachStudioHistoryDerivativeIfCurrent(db, snapshot('-owner-race')), false)
+    const unchanged = await db.studioProject.findMany({ where: { id: { in: [owner + '-cover-race', owner + '-source-race', owner + '-owner-race'] } } })
+    assert.equal(unchanged.length, 3)
+    assert.ok(unchanged.every(item => item.thumbnailUrl === null))
+    assert.equal(unchanged.find(item => item.id.endsWith('-cover-race'))?.physicalCoverImage, ' ')
+  } finally {
+    await db.user.deleteMany({ where: { id: owner } })
+    await Promise.all([db.$disconnect(), second.$disconnect()])
+  }
+})
