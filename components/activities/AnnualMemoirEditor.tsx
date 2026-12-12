@@ -1,5 +1,7 @@
 'use client'
 
+import { TopicActivityRewardOperations } from '@/components/activities/TopicActivityRewardOperations'
+
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import type { ActivityView } from '@/lib/activity'
@@ -107,6 +109,7 @@ export function AnnualMemoirEditor({ activity, badges, onSaved }: Props) {
     <h3 className="text-xl font-bold">《葡萄成熟时》年度活动配置</h3>
     {activity ? <Link className="underline" href={'/admin/activities/' + encodeURIComponent(activity.id) + '/annual-memoir-preview'}>打开只读预览</Link> : <p>保存后为关闭、未公开的草稿。</p>}
     {activity && loaded?.shareRewardTiming && <ShareRewardTiming activityId={activity.id} rewardAt={loaded.shareRewardTiming.rewardGrantAt || null} />}
+    {activity && loaded?.shareRewardTiming && <TopicActivityRewardOperations activityId={activity.id} />}
     {message && <p tabIndex={-1} role={message === '年度活动已保存。' ? 'status' : 'alert'}>{message}</p>}
     {(!activity || config) && <fieldset disabled={busy} className="space-y-5" onKeyDown={(event) => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault() }}>
       <div className="grid gap-3 sm:grid-cols-2">

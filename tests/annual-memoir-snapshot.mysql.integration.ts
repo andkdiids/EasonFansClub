@@ -75,7 +75,7 @@ export async function verifyAnnualMemoirSnapshotMigration() {
     assert.deepEqual(await prisma.$queryRaw`SELECT COUNT(*) AS total FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'AnnualMemoirSnapshot'`, [{ total: BigInt(2) }])
     console.log(JSON.stringify({ oldIndexCollision: true, noDuplicateFormal: true, replay: true, newAccount: true, oldSnapshotUnchanged: true, reservationUnchanged: true, coldConcurrentMs: elapsed, replayTwoReadsMs: replayElapsed }))
     const { createDefaultTopicActivityV2Program } = await import('../lib/topic-activity-v2-config')
-    const { reviewTopicActivityV2Submission, dispatchDueTopicActivityV2Rewards, topicV2EntryGrantKey } = await import('../lib/topic-activity-v2')
+    const { reviewTopicActivityV2Submission, dispatchDueTopicActivityV2Rewards, queueTopicActivityV2FailedReward, topicV2EntryGrantKey } = await import('../lib/topic-activity-v2')
     const { annualShareFeeLedgerKey, readAnnualShareRewardAudit } = await import('../lib/annual-memoir-share-reward-audit')
     const { grantTopicActivityPointsInTransaction } = await import('../lib/topic-activity-points')
     const due = new Date('2026-12-22T23:59:00+08:00')
@@ -135,6 +135,17 @@ export async function verifyAnnualMemoirSnapshotMigration() {
     assert.equal(beforeShare.pendingBadges, 1)
     assert.equal(beforeShare.feePaidRows, 1)
     assert.equal(await prisma.topicActivityRewardGrant.count({ where: { activityId: currentActivity, kind: 'BADGE' } }), 1)
+    const willRetry = await prisma.topicActivityRewardGrant.findFirstOrThrow({
+      where: { activityId: currentActivity, kind: 'POINTS', status: 'PENDING' }, select: { id: true },
+    })
+    await prisma.topicActivityRewardGrant.update({ where: { id: willRetry.id }, data: { status: 'FAILED', errorMessage: 'fixture-only simulated failure' } })
+    const retry = { activityId: currentActivity, rewardId: willRetry.id, actorId: newUserId }
+    await assert.rejects(queueTopicActivityV2FailedReward({ ...retry, now: new Date(due.getTime() - 1) }), { code: 'TOPIC_V2_REWARD_NOT_DUE' })
+    assert.equal(await prisma.pointLog.count({ where: { activityId: currentActivity } }), 1)
+    const requests = await Promise.all([queueTopicActivityV2FailedReward({ ...retry, now: due }), queueTopicActivityV2FailedReward({ ...retry, now: due })])
+    assert.equal(requests.filter(result => result.queued).length, 1)
+    assert.equal(await prisma.pointLog.count({ where: { activityId: currentActivity } }), 1)
+    console.log('topic-reward-retry-real-mysql: pre-deadline rejected, two requests queue once, no inline payment')
     await Promise.all([dispatchDueTopicActivityV2Rewards({ now: due, batchSize: 10 }), dispatchDueTopicActivityV2Rewards({ now: due, batchSize: 10 })])
     const afterShare = await readAnnualShareRewardAudit(prisma, currentActivity, badge)
     assert.equal(afterShare.feePaidRows, 2)

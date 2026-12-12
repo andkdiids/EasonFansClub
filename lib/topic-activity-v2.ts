@@ -618,7 +618,9 @@ async function badgeGrantEvidenceStillValid(tx: Prisma.TransactionClient, activi
   return false
 }
 
-async function processTopicActivityV2RewardGrant(rewardId: string, now: Date) {
+const TOPIC_REWARD_FAILURE_COOLDOWN_MS = 120_000
+
+async function processTopicActivityV2RewardGrant(rewardId: string, now: Date, retryBefore: Date) {
   return withTopicV2Transaction(async (tx) => {
     const identity = await tx.topicActivityRewardGrant.findUnique({ where: { id: rewardId }, select: { activityId: true } })
     if (!identity) return 'MISSING' as const
@@ -626,6 +628,7 @@ async function processTopicActivityV2RewardGrant(rewardId: string, now: Date) {
     await lockTopicV2RewardGrant(tx, rewardId)
     const grant = await tx.topicActivityRewardGrant.findUnique({ where: { id: rewardId } })
     if (!grant || grant.status === 'GRANTED' || grant.status === 'CANCELLED') return grant?.status || 'MISSING'
+    if (grant.status === 'FAILED' && grant.updatedAt > retryBefore) return 'DEFERRED' as const
     if (activity.status === 'CANCELLED') {
       await tx.topicActivityRewardGrant.update({ where: { id: rewardId }, data: { status: 'CANCELLED', errorMessage: '活动已取消' } })
       await refreshParticipation(tx, grant.participationId, now)
@@ -681,7 +684,7 @@ async function markTopicActivityV2RewardFailed(rewardId: string, now: Date, erro
       await lockTopicV2RewardGrant(tx, rewardId)
       const row = await tx.topicActivityRewardGrant.findUnique({ where: { id: rewardId } })
       if (!row || row.status === 'GRANTED' || row.status === 'CANCELLED') return
-      await tx.topicActivityRewardGrant.update({ where: { id: rewardId }, data: { status: 'FAILED', errorMessage: message } })
+      await tx.topicActivityRewardGrant.update({ where: { id: rewardId }, data: { status: 'FAILED', errorMessage: message, updatedAt: now } })
       await refreshParticipation(tx, row.participationId, now)
     })
   } catch (markError) {
@@ -734,10 +737,12 @@ async function stage2026MemoirShareBadgeBacklog(now: Date) {
 export async function dispatchDueTopicActivityV2Rewards(input: { now?: Date; batchSize?: number } = {}) {
   const now = input.now || new Date()
   const batchSize = Math.min(Math.max(Math.trunc(input.batchSize || 100), 1), 500)
+  const retryBefore = new Date(now.getTime() - TOPIC_REWARD_FAILURE_COOLDOWN_MS)
   await stage2026MemoirShareBadgeBacklog(now)
   const rows = await prisma.topicActivityRewardGrant.findMany({
     where: {
-      origin: { in: ['PLATFORM', 'FIXED', 'BADGE'] }, status: { in: ['PENDING', 'FAILED'] },
+      origin: { in: ['PLATFORM', 'FIXED', 'BADGE'] },
+      AND: [{ OR: [{ status: 'PENDING' }, { status: 'FAILED', updatedAt: { lte: retryBefore } }] }],
       Activity: { status: { not: 'CANCELLED' }, OR: [
         { rewardGrantMode: 'IMMEDIATE', OR: [
           { annualMemoirConfig: { is: null } },
@@ -756,14 +761,13 @@ export async function dispatchDueTopicActivityV2Rewards(input: { now?: Date; bat
         { origin: 'FIXED', rewardSnapshot: { path: '$.approvalStatus', equals: 'APPROVED' } },
       ],
     },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: batchSize, select: { id: true },
+    orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], take: batchSize, select: { id: true },
   })
   let processed = 0
   let failed = 0
   for (const row of rows) {
     try {
-      await processTopicActivityV2RewardGrant(row.id, now)
-      processed++
+      if ((await processTopicActivityV2RewardGrant(row.id, now, retryBefore)) !== 'DEFERRED') processed++
     } catch (error) {
       failed++
       await markTopicActivityV2RewardFailed(row.id, now, error)
@@ -771,6 +775,32 @@ export async function dispatchDueTopicActivityV2Rewards(input: { now?: Date; bat
     }
   }
   return { processed, failed }
+}
+
+export async function queueTopicActivityV2FailedReward(input: { activityId: string; rewardId: string; actorId: string; now?: Date }) {
+  const now = input.now ?? new Date()
+  return withTopicV2Transaction(async (tx) => {
+    const activity = await lockTopicV2Activity(tx, input.activityId)
+    const located = await tx.topicActivityRewardGrant.findFirst({
+      where: { id: input.rewardId, activityId: activity.id, origin: { in: ['PLATFORM', 'FIXED', 'BADGE'] } }, select: { id: true },
+    })
+    if (!located) fail('TOPIC_V2_REWARD_NOT_FOUND', '找不到该活动奖励', 404)
+    await lockTopicV2RewardGrant(tx, located.id)
+    const reward = await tx.topicActivityRewardGrant.findUnique({ where: { id: located.id } })
+    if (!reward || reward.activityId !== activity.id) fail('TOPIC_V2_REWARD_NOT_FOUND', '找不到该活动奖励', 404)
+    if (activity.status === 'CANCELLED' || !rewardReleaseDue(effectiveMemoirShareRewardTiming(activity, await readMemoirShareConfig(tx, activity.id)), now)) {
+      fail('TOPIC_V2_REWARD_NOT_DUE', '活动尚未到发放时间，或已取消')
+    }
+    if (reward.status !== 'FAILED') return { queued: false, status: reward.status }
+    const updated = await tx.topicActivityRewardGrant.updateMany({
+      where: { id: reward.id, activityId: activity.id, status: 'FAILED' }, data: { status: 'PENDING', updatedAt: now },
+    })
+    if (updated.count !== 1) return { queued: false, status: reward.status }
+    await tx.adminActionLog.create({ data: { adminId: input.actorId, targetUserId: reward.userId, action: 'TOPIC_ACTIVITY_V2_REWARD_RETRY_QUEUED',
+      detail: json({ activityId: activity.id, rewardId: reward.id, previousStatus: 'FAILED' }) } })
+    await refreshParticipation(tx, reward.participationId, now)
+    return { queued: true, status: 'PENDING' as const }
+  })
 }
 
 export async function getTopicActivityV2View(activityId: string, userId?: string | null, isAdmin = false) {

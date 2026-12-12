@@ -289,7 +289,7 @@ function exclusiveShunReady() {
 
 function shunReceiveQuota(tx: Tx, day: string, ids: readonly string[], reservations = true) {
   return readShunDailyReceiveQuota(tx, day, ids, {
-    itemEffects: shunItemsFeatureEnabled(), exclusive: exclusiveShunReady(), reservations,
+    exclusive: exclusiveShunReady(), reservations,
   })
 }
 
@@ -739,12 +739,6 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     const [quotas, sharedQuota] = await Promise.all([receiveQuotas(tx, day, quotaIds), shunReceiveQuota(tx, day, quotaIds)])
     mark('quotas+blocks')
     const hitsByUser = quotas.normal
-    if (shunItemsFeatureEnabled()) {
-      const revenges = await tx.shunItemRoundEffect.findMany({
-        where: revengeReceivedWhere(day), select: { round: { select: { actorId: true } } },
-      })
-      for (const { round } of revenges) hitsByUser.set(round.actorId, (hitsByUser.get(round.actorId) ?? 0) + 1)
-    }
     const baseExcluded = new Set([actorId, ...played.map((round) => round.victimId), ...exclusiveAttempts.map(row => row.targetId), ...defenseAttempts.map(row => row.targetId),
       ...blocks.map((block) => block.blockerId === actorId ? block.blockedId : block.blockerId)])
     const excluded = new Set([...baseExcluded,
@@ -820,13 +814,8 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     if (targeted && quotaNow.targetUsed.has(victim.id)) {
       throw new ShunError('FRIEND_UNAVAILABLE', '这位好友今天暂时不能再顺取啦，换一位好友试试吧。')
     }
-    if (!targeted && shunItemsFeatureEnabled()) {
-      const revengeHits = await tx.shunItemRoundEffect.count({
-        where: revengeReceivedWhere(day, victim.id),
-      })
-      if ((quotaNow.normal.get(victim.id) ?? 0) + revengeHits >= config.victimCap) {
-        throw new ShunError('NO_TARGET', '这位好友今天的普通被顺取次数已用完，今日次数不会扣除。')
-      }
+    if (!targeted && shunItemsFeatureEnabled() && (quotaNow.normal.get(victim.id) ?? 0) >= config.victimCap) {
+      throw new ShunError('NO_TARGET', '这位好友今天的普通被顺取次数已用完，今日次数不会扣除。')
     }
     if (targeted) {
       const [userAId, userBId] = [actorId, victim.id].sort()
@@ -1959,10 +1948,6 @@ export async function retryShunCapture(userId: string, roundId: string) {
   }
 }
 
-function revengeReceivedWhere(day: string, actorId?: string): Prisma.ShunItemRoundEffectWhereInput {
-  return { code: 'REVENGE', entry: { day }, ...(actorId ? { round: { actorId } } : {}) }
-}
-
 export async function settleShunRevenge(userId: string, roundId: string, clock = () => new Date()) {
   if (!shunItemsFeatureEnabled()) throw new ShunError('DISABLED', '顺大师道具暂未开放。', 404)
   const roll = randomInt(100)
@@ -1995,15 +1980,8 @@ export async function settleShunRevenge(userId: string, roundId: string, clock =
       const day = shunDay(clock())
       const pending = await currentShunPending(tx, userId, day)
       if (pending) throw new ShunError('ITEM_PENDING', '请先取消待生效道具。')
-      const [legacyTakes, revenges, combined] = await Promise.all([
-        tx.shunMasterRound.count({ where: { day, victimId: round.actorId } }),
-        tx.shunItemRoundEffect.count({ where: revengeReceivedWhere(day, round.actorId) }),
-        shunReceiveQuota(tx, day, [round.actorId]),
-      ])
-      if (legacyTakes + revenges >= config.victimCap || shunReceiveQuotaUsed(combined, round.actorId) >= SHUN_DAILY_RECEIVE_LIMIT) {
-        throw new ShunError('REVENGE_UNAVAILABLE', '这位玩家已达到每日被顺上限，暂不可反击。')
-      }
-
+      // Revenge is tied to this successful capture, not the regular target picker.
+      // Its transfer and history remain real, but neither seat consumes receive quota.
       const amount = Math.min(rolled, target)
       const { entry } = await postShunItemMovement(tx, {
         userId, code: 'REVENGE', type: 'USED', requestKey: `revenge:${roundId}`, day, configVersion: active.version,
