@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import COS from 'cos-nodejs-sdk-v5'
 import { readCosEnv } from '../tencent-cos'
 import { MAX_THUMBNAIL_BYTES, sha256 } from './thumbnail-core'
+import { classifyStudioRepairVersioning, type StudioRepairVersioning } from './thumbnail-history-repair-preflight'
 import type { StudioRepairStorage } from './thumbnail-history-repair'
 
 const KEY = /^studio-private-thumbnails\/v1\/[A-Za-z0-9_-]{1,191}\/[A-Za-z0-9_-]{1,191}\/([a-f0-9]{64})\.webp$/
@@ -28,7 +29,7 @@ export function createVerifiedStudioRepairStorage(deps: {
 
 /** Existing private app COS identity, no permission grant or fallback. The handler is
  * disabled until an unsigned COS/CDN-denial canary and exact provider policy are proven. */
-export function createStudioRepairCosStorage(): StudioRepairStorage {
+function studioRepairCosClient() {
   const Bucket = readCosEnv('TENCENT_COS_BUCKET', 'COS_BUCKET')
   const Region = readCosEnv('TENCENT_COS_REGION', 'COS_REGION')
   const SecretId = readCosEnv('TENCENT_COS_SECRET_ID', 'COS_SECRET_ID')
@@ -36,13 +37,23 @@ export function createStudioRepairCosStorage(): StudioRepairStorage {
   const SecurityToken = readCosEnv('TENCENT_COS_SESSION_TOKEN', 'COS_SESSION_TOKEN')
   if (!SecretId || !SecretKey || !/^[a-z0-9-]+-\d+$/.test(Bucket) || !/^[a-z0-9-]+$/.test(Region)) throw new Error('Studio COS config unavailable')
   const cos = new COS({ SecretId, SecretKey, ...(SecurityToken ? { SecurityToken } : {}), Timeout: 3000, FollowRedirect: false })
+  return { cos, Bucket, Region }
+}
+
+async function readVersioning(cos: COS, Bucket: string, Region: string): Promise<StudioRepairVersioning> {
+  return classifyStudioRepairVersioning(await cos.getBucketVersioning({ Bucket, Region }))
+}
+
+/** Metadata only: same verified configuration and SDK method as the repair write guard. */
+export async function probeStudioRepairCosVersioning(): Promise<StudioRepairVersioning> {
+  const { cos, Bucket, Region } = studioRepairCosClient()
+  return readVersioning(cos, Bucket, Region)
+}
+
+export function createStudioRepairCosStorage(): StudioRepairStorage {
+  const { cos, Bucket, Region } = studioRepairCosClient()
   return createVerifiedStudioRepairStorage({
-    checkNeverVersioned: async () => {
-      const result = await cos.getBucketVersioning({ Bucket, Region })
-      // Tencent's create-only header is only effective if versioning has never been enabled.
-      return result.statusCode === 200 && Boolean(result.VersioningConfiguration)
-        && Object.keys(result.VersioningConfiguration).length === 0
-    },
+    checkNeverVersioned: async () => await readVersioning(cos, Bucket, Region) === 'never-versioned',
     putPrivateIfAbsent: async (Key, Body) => {
       try {
         const result = await cos.putObject({
