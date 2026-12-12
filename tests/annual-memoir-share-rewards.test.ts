@@ -10,6 +10,7 @@ test('formal annual release is held until the configured Shanghai minute', () =>
 test('an exact administrator schedule takes precedence and unknown time fails closed', () => {
   const scheduled = { rewardGrantMode: 'SCHEDULED', rewardGrantAt: new Date('2026-12-22T20:00:00+08:00') }
   assert.equal(effectiveMemoirShareRewardTiming(scheduled, config), scheduled)
+  assert.equal(memoirShareRewardReleaseDue({ ...scheduled, rewardGrantAt: new Date('2026-12-21T23:59:00+08:00') }, config, new Date('2026-12-22T00:00:00+08:00')), false)
   assert.equal(memoirShareRewardReleaseDue({ ...scheduled, rewardGrantAt: null }, config, new Date('2027-01-01')), false)
   assert.equal(memoirShareRewardReleaseDue(immediate, { ...config, settlementAt: new Date('2026-12-21T23:59:00+08:00') }, new Date('2027-01-01')), false)
 })

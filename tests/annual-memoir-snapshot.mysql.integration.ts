@@ -148,6 +148,13 @@ export async function verifyAnnualMemoirSnapshotMigration() {
     await prisma.annualMemoirSnapshot.deleteMany({ where: { activityId: { in: [oldActivity, currentActivity] } } })
     await prisma.annualMemoirReservation.deleteMany({ where: { activityId: currentActivity } })
     await prisma.annualMemoirConfig.deleteMany({ where: { activityId: currentActivity } })
+    // Clean isolated dependent rows in FK order; Activity cannot cascade past RewardEntry RESTRICT.
+    await prisma.topicActivityReviewLog.deleteMany({ where: { activityId: currentActivity } })
+    await prisma.topicActivityRewardGrant.deleteMany({ where: { activityId: currentActivity } })
+    await prisma.topicActivitySubmission.deleteMany({ where: { activityId: currentActivity } })
+    await prisma.topicActivityRewardEntry.deleteMany({ where: { activityId: currentActivity } })
+    await prisma.topicActivityParticipation.deleteMany({ where: { activityId: currentActivity } })
+    await prisma.pointLog.deleteMany({ where: { activityId: currentActivity } })
     await prisma.activity.deleteMany({ where: { id: { in: [oldActivity, currentActivity] } } })
     await prisma.post.deleteMany({ where: { id: sharePostId } })
     await prisma.board.deleteMany({ where: { id: boardId } })

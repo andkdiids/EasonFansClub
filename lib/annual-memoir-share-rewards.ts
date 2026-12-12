@@ -21,7 +21,11 @@ export function effectiveMemoirShareRewardTiming(activity: TopicRewardReleaseTim
   if (!uses2026MemoirShareRewards(config)) return activity
   // Existing administrator-configured settlement minute is the default;
   // never accidentally fall through to IMMEDIATE for the formal 2026 cohort.
-  if (activity.rewardGrantMode === 'SCHEDULED') return activity
+  if (activity.rewardGrantMode === 'SCHEDULED') {
+    const value = activity.rewardGrantAt
+    const patched = value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : Number.NaN
+    return patched >= december22Start ? activity : { rewardGrantMode: 'SCHEDULED', rewardGrantAt: null }
+  }
   const minute = config.settlementAt.getTime()
   return { rewardGrantMode: 'SCHEDULED', rewardGrantAt: minute >= december22Start && minute < december22End ? config.settlementAt : null }
 }

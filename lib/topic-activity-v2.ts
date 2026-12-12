@@ -745,7 +745,11 @@ export async function dispatchDueTopicActivityV2Rewards(input: { now?: Date; bat
           { annualMemoirConfig: { is: { enabled: true, year: 2026, publishedYear: 2026,
             settlementAt: { gte: new Date(december22Start), lt: new Date(december22End), lte: now } } } },
         ] },
-        { rewardGrantMode: 'SCHEDULED', rewardGrantAt: { lte: now } },
+        { rewardGrantMode: 'SCHEDULED', rewardGrantAt: { lte: now }, OR: [
+          { annualMemoirConfig: { is: null } },
+          { annualMemoirConfig: { isNot: { enabled: true, year: 2026, publishedYear: 2026 } } },
+          { rewardGrantAt: { gte: new Date(december22Start) } },
+        ] },
       ] },
       OR: [
         { origin: { in: ['PLATFORM', 'BADGE'] } },
