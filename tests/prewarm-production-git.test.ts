@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-test('release Git cache recovery imports only the exact protected delta; rejects stale or corrupt input', { skip: process.platform !== 'linux' }, () => {
+for (const mode of ['skip-db', 'shun-pack-dark'] as const) test(mode + ': Git cache recovery imports only the exact protected delta; rejects stale or corrupt input', { skip: process.platform !== 'linux' }, () => {
   const tmp = mkdtempSync(join(tmpdir(), 'ecfc-prewarm-'))
   const src = join(tmp, 'source')
   const app = join(tmp, 'app')
@@ -34,9 +34,14 @@ test('release Git cache recovery imports only the exact protected delta; rejects
     writeFileSync(join(live, '.deployed-sha'), base + '\n')
     writeFileSync(join(app, '.deploy.lock'), '')
     symlinkSync(live, join(app, 'current'))
-    mkdirSync(join(src, 'scripts'))
-    writeFileSync(join(src, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
-    git(src, 'add', 'scripts')
+    if (mode === 'shun-pack-dark') {
+      mkdirSync(join(src, 'scripts'))
+      writeFileSync(join(src, 'scripts', 'shun-pack-dark.version'), 'shun-pack-dark-v1\n')
+      git(src, 'add', 'scripts')
+    } else {
+      writeFileSync(join(src, 'app.txt'), 'ordinary UI update')
+      git(src, 'add', 'app.txt')
+    }
     git(src, 'commit', '-qm', 'target')
     const target = git(src, 'rev-parse', 'HEAD')
     git(src, 'bundle', 'create', bundle, 'HEAD', '^' + base)
@@ -44,8 +49,8 @@ test('release Git cache recovery imports only the exact protected delta; rejects
     const digest = createHash('sha256').update(input).digest('hex')
     const source = readFileSync('scripts/deploy-safety.sh', 'utf8') + '\n' +
       readFileSync('scripts/prewarm-production-git.sh', 'utf8').replace('app_dir=/home/apps/easonfansclub', 'app_dir=$FIXTURE_APP')
-    function receive(expected = base, sha = target, sha256 = digest) {
-      return spawnSync('bash', ['-c', source, '--', expected, sha, 'andkdiids/EasonFansClub', sha256], {
+    function receive(expected = base, sha = target, sha256 = digest, requestedMode: string = mode) {
+      return spawnSync('bash', ['-c', source, '--', expected, sha, 'andkdiids/EasonFansClub', sha256, requestedMode], {
         input, encoding: 'utf8', env: { ...process.env, FIXTURE_APP: app },
       })
     }
@@ -55,6 +60,8 @@ test('release Git cache recovery imports only the exact protected delta; rejects
     writeFileSync(join(live, '.deployed-sha'), base + '\n')
     assert.notEqual(receive(base, 'b'.repeat(40)).status, 0)
     assert.notEqual(spawnSync('git', ['-C', repo, 'cat-file', '-e', target]).status, 0)
+    assert.notEqual(receive(base, target, digest, 'full').status, 0)
+    assert.notEqual(spawnSync('git', ['-C', repo, 'cat-file', '-e', target]).status, 0)
     const result = receive()
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /SERVER_GIT_SOURCE_RECOVERY=VERIFIED/)
@@ -62,6 +69,7 @@ test('release Git cache recovery imports only the exact protected delta; rejects
     assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
     assert.equal(readFileSync(join(live, '.deployed-sha'), 'utf8'), base + '\n')
     assert.equal(receive().status, 0)
+    assert.notEqual(receive(base, target, digest, mode === 'skip-db' ? 'shun-pack-dark' : 'skip-db').status, 0)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

@@ -2,7 +2,8 @@
 # Import the exact reviewed release commit into the Git object cache only.
 # The normal deployment step still takes its own lock and runs every gate.
 set -euo pipefail
-base="$1" target="$2" repository="$3" digest="$4"
+base="$1" target="$2" repository="$3" digest="$4" mode="$5"
+[[ "$mode" == skip-db || "$mode" == shun-pack-dark ]]
 [[ "$base" =~ ^[0-9a-f]{40}$ && "$target" =~ ^[0-9a-f]{40}$ && "$base" != "$target" ]]
 [[ "$repository" == andkdiids/EasonFansClub && "$digest" =~ ^[0-9a-f]{64}$ ]]
 app_dir=/home/apps/easonfansclub
@@ -32,5 +33,5 @@ git -C "$repo" bundle verify "$bundle" >/dev/null
 git -C "$repo" -c fetch.fsckObjects=true bundle unbundle "$bundle" >/dev/null
 [[ "$(git -C "$repo" rev-parse "$target^{commit}")" == "$target" ]]
 git -C "$repo" merge-base --is-ancestor "$base" "$target"
-deploy_require_dark_pack_commit_mode shun-pack-dark "$repo" "$target"
+deploy_require_dark_pack_commit_mode "$mode" "$repo" "$target"
 echo "SERVER_GIT_SOURCE_RECOVERY=VERIFIED"
