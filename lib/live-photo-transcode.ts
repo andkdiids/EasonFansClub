@@ -7,6 +7,7 @@ import sharp from 'sharp'
 import type { LivePhotoConfig } from '@/lib/live-photo-config'
 import { getLivePhotoConfig } from '@/lib/live-photo-config-store'
 import { prisma } from '@/lib/prisma'
+import { withLivePhotoAdmission } from '@/lib/live-photo-admission'
 import { buildTranscodeArgs, getFfmpegExecutable } from '@/lib/live-photo-ffmpeg'
 import { readPrivateLivePhotoObject, uploadPrivateLivePhotoObject } from '@/lib/live-photo-storage'
 
@@ -153,7 +154,10 @@ async function drain() {
       const assetId = queue.shift()
       if (!assetId || running.has(assetId)) continue
       running.add(assetId)
-      void transcodeAsset(assetId, config).finally(() => {
+      // Denied work remains PENDING and is recovered after the maintenance epoch changes.
+      void withLivePhotoAdmission(() => transcodeAsset(assetId, config)).catch(() => {
+        console.warn('[live-photo.transcode]', { code: 'ADMISSION_UNAVAILABLE' })
+      }).finally(() => {
         running.delete(assetId)
         void drain()
       })
