@@ -17,7 +17,7 @@ test('Duel has one formal page route and an entertainment compatibility redirect
 test('entertainment home exposes the Duel entry beside the game library', () => {
   const gameCenter = read('components/games/GameCenter.tsx')
 
-  assert.match(gameCenter, /className="game-duel-entry"/)
+  assert.match(gameCenter, /aria-labelledby="game-duel-entry-title"[\s\S]*id="game-duel-entry-title"/)
   assert.match(gameCenter, /1v1 对决/)
   assert.match(gameCenter, /href="\/games\/guess-song\/duel"/)
   assert.doesNotMatch(gameCenter, /DUEL_ENABLED|NEXT_PUBLIC_.*DUEL/i)
