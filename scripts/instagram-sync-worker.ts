@@ -7,6 +7,7 @@ import { runUnlessDeploymentHeld } from '@/lib/instagram/worker-hold'
 import { InstagramAdmissionUnavailableError } from '@/lib/instagram/maintenance-protocol'
 import { isWebPostVideoProcessorConfigured } from '@/lib/web-post-video-runtime'
 import { processOneWebPostVideo } from '@/lib/web-post-video-runner'
+import { createWebPostVideoLoop, watchWebPostVideoWork } from '@/lib/web-post-video-wake'
 import { fillOneArchivedVideoPoster } from '@/lib/anywhere-door/archived-video-poster-admin'
 
 /**
@@ -56,27 +57,24 @@ function waitOrStop(milliseconds: number) {
   })
 }
 
-let inFlightPostVideo: Promise<void> | null = null
-function startPostVideoWork() {
-  if (stopping || inFlightPostVideo || !isWebPostVideoProcessorConfigured()) return
-  inFlightPostVideo = (async () => {
-    try {
-      const attempt = await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld, processOneWebPostVideo)
-      if (!attempt.held && !['disabled', 'idle'].includes(attempt.result)) {
-        console.info('[web-post-video.worker]', { status: attempt.result })
-      }
-    } catch {
-      console.warn('[web-post-video.worker]', { status: 'unavailable' })
-    } finally {
-      inFlightPostVideo = null
-    }
-  })()
-}
+const postVideoLoop = createWebPostVideoLoop(async () => {
+  if (stopping || !isWebPostVideoProcessorConfigured()) return 'idle'
+  try {
+    const attempt = await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld, processOneWebPostVideo)
+    if (attempt.held || ['disabled', 'idle'].includes(attempt.result)) return 'idle'
+    console.info('[web-post-video.worker]', { status: attempt.result })
+    return 'busy'
+  } catch {
+    console.warn('[web-post-video.worker]', { status: 'unavailable' })
+    return 'idle'
+  }
+})
 
 async function main() {
+  const stopWatch = watchWebPostVideoWork(postVideoLoop.wake)
+  postVideoLoop.wake()
   try {
     while (!stopping) {
-      startPostVideoWork()
       let attempt: { held: true } | { held: false; result: InstagramWorkerResult }
       try {
         attempt = await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld, () => runInstagramSyncWorkerOnce())
@@ -99,7 +97,8 @@ async function main() {
       await waitOrStop(waitMs)
     }
   } finally {
-    await inFlightPostVideo
+    stopWatch()
+    await postVideoLoop.stop()
     await prisma.$disconnect()
   }
 }

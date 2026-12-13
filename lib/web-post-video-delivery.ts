@@ -1,4 +1,5 @@
 import {postVideoAccessScope} from '@/lib/web-post-video-access'
+import {webVideoRenditionMime} from '@/lib/web-post-video-references'
 import {Readable} from 'node:stream'
 import {NextResponse} from 'next/server'
 import {hasAdminPermission} from '@/lib/admin-permissions'
@@ -42,7 +43,8 @@ export async function deliverWebPostVideo(request: Request, assetId: string, kin
 
   const key = kind === 'video' ? asset.videoKey : asset.coverKey
   const storage = getPrivatePostVideoStorage()
-  if (!key || !storage || !key.startsWith('web-post-video/ready/' + assetId + '/')) return notFound()
+  const mime = webVideoRenditionMime(assetId, key, kind)
+  if (!key || !storage || !mime) return notFound()
   const total = asset.outputBytes ?? 0
   const requestRange = kind === 'video' ? request.headers.get('range') : null
   const range = requestRange ? resolveByteRange(requestRange, total) : null
@@ -60,7 +62,7 @@ export async function deliverWebPostVideo(request: Request, assetId: string, kin
       object.destroy()
       return notFound()
     }
-    const headers = new Headers({'Cache-Control': cache, 'Content-Type': kind === 'video' ? 'video/mp4' : 'image/jpeg',
+    const headers = new Headers({'Cache-Control': cache, 'Content-Type': mime,
       'Content-Length': String(bytes), 'X-Content-Type-Options': 'nosniff'})
     if (kind === 'video') headers.set('Accept-Ranges', 'bytes')
     if (contentRange) headers.set('Content-Range', contentRange)

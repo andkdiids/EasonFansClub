@@ -8,7 +8,7 @@ import type { buildVideoPartPermit } from './web-post-video-part-permit'
 import type { ListedVideoPart } from './web-post-video-parts'
 
 const RAW_KEY = /^web-post-video\/raw\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const readyKey = /^web-post-video\/ready\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(?:video\.mp4|cover\.jpg)$/
+const readyKey = /^web-post-video\/ready\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(?:video\.mp4|cover\.(?:jpg|webp))$/
 type SignPart = Parameters<typeof buildVideoPartPermit>[4]
 
 export function makePrivatePostVideoStorage(config: WebVideoCosConfig) {

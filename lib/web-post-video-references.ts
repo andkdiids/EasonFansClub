@@ -22,3 +22,17 @@ export function postVideoSourcesFromCover(url: string) {
   if (!assetPattern.test(id)) return null
   return { id, poster: url, source: prefix + id + '/video' }
 }
+
+const RENDITION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export function webVideoRenditionMime(assetId: string, key: string | null | undefined, kind: 'video' | 'cover') {
+  if (!key || !RENDITION_ID.test(assetId)) return null
+  const prefix = 'web-post-video/ready/' + assetId + '/'
+  if (!key.startsWith(prefix)) return null
+  const [attempt, name, extra] = key.slice(prefix.length).split('/')
+  if (!RENDITION_ID.test(attempt) || extra !== undefined) return null
+  if (kind === 'video') return name === 'video.mp4' ? 'video/mp4' : null
+  if (name === 'cover.jpg') return 'image/jpeg'
+  if (name === 'cover.webp') return 'image/webp'
+  return null
+}
