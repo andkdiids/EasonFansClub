@@ -18,7 +18,7 @@ export async function processOneWebPostVideo() {
     const cleanup = await cleanupOneWebPostVideo(storage)
     if (cleanup !== 'idle') return cleanup
   }
-  const policy = await getActiveWebPostVideoPolicy()
+  const policy = await getActiveWebPostVideoPolicy('worker')
   if (!policy?.enabled) return 'disabled'
   const row = await claimWebPostVideo()
   if (!row?.leaseToken || !row.leaseUntil) return 'idle'

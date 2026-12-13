@@ -20,7 +20,7 @@ export async function GET(request: Request) {
   if (!guard.user) return guard.response
   const key = new URL(request.url).searchParams.get('asset')
   if (key === null) {
-    const policy = await getActiveWebPostVideoPolicy()
+    const policy = await getActiveWebPostVideoPolicy({userId: guard.user.id})
     const storage = policy?.enabled ? getPrivatePostVideoStorage() : null
     return NextResponse.json({enabled: Boolean(storage), maxBytes: policy?.maxBytes ?? null,
       maxDurationSeconds: policy?.maxDurationSeconds ?? null, maxCount: policy?.maxCount ?? null}, {headers})
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     endpoint: ENDPOINT, ip: {limit: 150, windowSeconds: 600}, user: {limit: 90, windowSeconds: 600},
   }, '上传操作过于频繁，请稍后重试')
   if (throttle) return throttle
-  const policy = await getActiveWebPostVideoPolicy()
+  const policy = await getActiveWebPostVideoPolicy({userId: guard.user.id})
   const storage = policy?.enabled ? getPrivatePostVideoStorage() : null
   if (!policy?.enabled || !storage) return fail('暂未开放视频上传', 503)
   const reader = request.body?.getReader()

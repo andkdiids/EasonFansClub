@@ -470,7 +470,7 @@ export async function POST(request: Request) {
     } catch {
       return NextResponse.json({ message: '视频附件无效，请重新选择' }, { status: 400 })
     }
-    const videoPolicy = videoAssetIds.length ? await getActiveWebPostVideoPolicy() : null
+    const videoPolicy = videoAssetIds.length ? await getActiveWebPostVideoPolicy({userId: user.id, privatePost: visibility === 'PRIVATE'}) : null
     if (videoAssetIds.length && !videoPolicy?.enabled) {
       return NextResponse.json({ message: '暂未开放视频发帖' }, { status: 409 })
     }

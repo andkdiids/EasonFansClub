@@ -14,6 +14,22 @@ export const DEFAULT_VIDEO_POST_SETTINGS: VideoPostSettings = Object.freeze({
   maxCount: null,
 })
 
+/** Disabled public setting can admit one explicitly configured internal test account at 15 seconds. */
+export function applyVideoPostPilot(
+  settings: VideoPostSettings,
+  rawPilotUserId: string | undefined,
+  audience: 'worker' | {userId: string; privatePost?: boolean},
+): VideoPostSettings {
+  const pilotUserId = rawPilotUserId?.trim()
+  if (settings.enabled || settings.maxDurationSeconds !== 15 || !pilotUserId || !/^[a-zA-Z0-9_-]{8,80}$/.test(pilotUserId)) {
+    return settings
+  }
+  if (audience === 'worker' || (audience.userId === pilotUserId && audience.privatePost !== false)) {
+    return {...settings, enabled: true}
+  }
+  return settings
+}
+
 const keys = ['enabled', 'maxDurationSeconds', 'maxBytes', 'maxCount'] as const
 const unsetOrPositive = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)

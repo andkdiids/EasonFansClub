@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkFinalOutput } from '../lib/web-post-video-policy'
-import { DEFAULT_VIDEO_POST_SETTINGS, parseVideoPostSettings, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
+import { applyVideoPostPilot, DEFAULT_VIDEO_POST_SETTINGS, parseVideoPostSettings, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
+
+test('a dormant 15-second pilot admits only its authenticated test owner and worker', () => {
+  const account = 'test-account-123'
+  const settings = {...DEFAULT_VIDEO_POST_SETTINGS, maxDurationSeconds: 15} as const
+  for (const unset of [undefined, '', ' ', '*', 'user one']) {
+    assert.equal(applyVideoPostPilot(settings, unset, 'worker').enabled, false)
+    assert.equal(applyVideoPostPilot(settings, unset, {userId: account}).enabled, false)
+  }
+  assert.equal(applyVideoPostPilot(settings, account, {userId: 'different-user'}).enabled, false)
+  assert.equal(applyVideoPostPilot(settings, account, {userId: account, privatePost: false}).enabled, false)
+  assert.equal(applyVideoPostPilot(settings, account, {userId: account, privatePost: true}).enabled, true)
+  assert.equal(applyVideoPostPilot(settings, account, {userId: account}).enabled, true)
+  assert.equal(applyVideoPostPilot(settings, account, 'worker').enabled, true)
+  assert.equal(applyVideoPostPilot(DEFAULT_VIDEO_POST_SETTINGS, account, 'worker').enabled, false)
+  assert.equal(applyVideoPostPilot({...settings, enabled: true, maxDurationSeconds: 30}, account, {userId: 'different-user', privatePost: false}).maxDurationSeconds, 30)
+})
 
 const envelope = {
   maxBytes: 1_000, maxCount: 3, maxPixels: 10_000,
