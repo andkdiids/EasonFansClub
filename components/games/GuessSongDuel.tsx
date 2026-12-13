@@ -1,6 +1,9 @@
 'use client'
 
 import Link from 'next/link'
+import { ConfirmedGameScore } from '@/components/games/ConfirmedGameScore'
+import motion from '@/components/games/GameFeedbackMotion.module.css'
+import { confirmedDuelCredit } from '@/lib/entertainment-motion'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DUEL_HEARTBEAT_INTERVAL_MS, DUEL_MODE_RULES, DUEL_ROOM_POLL_INTERVAL_MS, getDuelModeLabel, type DuelMode } from '@/lib/guess-song-duel-config'
@@ -956,6 +959,7 @@ export function GuessSongDuel({ userId, initialInviteToken }: Readonly<{ userId:
   const myReady = room ? room.host.id === userId ? room.hostReady : room.challengerReady : false
   const canStart = Boolean(room && room.host.id === userId && room.challenger && room.hostReady && room.challengerReady)
   const result = match?.result
+  const myCredit = result ? confirmedDuelCredit(result, userId) : 0
   const resultWinnerName = result?.winnerId ? result.players.find((player) => player.userId === result.winnerId) : null
   const activeModeLabel = getDuelModeLabel(activeMode)
   const questionProgress = currentQuestion?.isOvertime
@@ -1070,9 +1074,9 @@ export function GuessSongDuel({ userId, initialInviteToken }: Readonly<{ userId:
                   const mineWrong = !visibleAnswerFeedback.correct && visibleAnswerFeedback.selectedOptionKey === option.key
                   const isCorrect = visibleAnswerFeedback.correctOptionKey === option.key
                   const label = mineRight ? '我答对了' : mineWrong ? '我的错误选择' : isCorrect ? '正确答案' : ''
-                  return <button key={`${questionInteractionKey}:${option.key}`} type="button" className={[mineRight ? 'is-correct-choice' : '', mineWrong ? 'is-wrong-choice' : '', isCorrect ? 'is-correct-choice' : ''].filter(Boolean).join(' ')} disabled aria-label={`${option.label}${label ? `，${label}` : ''}`}><b>{option.key}</b><span>{option.label}</span>{label ? <small>{label}</small> : null}</button>
+                  return <button key={`${questionInteractionKey}:${option.key}`} type="button" className={[mineRight ? 'is-correct-choice ' + motion.right : '', mineWrong ? 'is-wrong-choice ' + motion.wrong : '', isCorrect ? 'is-correct-choice' : ''].filter(Boolean).join(' ')} disabled aria-label={`${option.label}${label ? `，${label}` : ''}`}><b>{option.key}</b><span>{option.label}</span>{label ? <small>{label}</small> : null}</button>
                 })}</div>
-                <div className="duel-answer-status">{visibleAnswerFeedback.correct ? '✅ 回答正确！' : `❌ 回答错误，正确答案：${visibleAnswerFeedback.correctOptionKey}`}</div>
+                <div className={`duel-answer-status ${visibleAnswerFeedback.correct ? motion.right : motion.wrong}`} data-game-feedback={visibleAnswerFeedback.correct ? 'right' : 'wrong'}>{visibleAnswerFeedback.correct ? '✅ 回答正确！' : `❌ 回答错误，正确答案：${visibleAnswerFeedback.correctOptionKey}`}</div>
               </>
             ) : (
               <>
@@ -1088,7 +1092,7 @@ export function GuessSongDuel({ userId, initialInviteToken }: Readonly<{ userId:
               </>
             )}
              {lastRoundSummary ? <div className="duel-question-result">上一题：{lastRoundSummary}</div> : null}
-             {questionResult ? <div className="duel-question-result"><b>本题答案：{questionResult.correctLabel}</b><span>{activeMode === 'BUZZER' ? questionResult.answers.some((answer) => answer.correct) ? '本题已分出胜负' : '本题无人得分' : `${questionResult.answers.filter((answer) => answer.correct).length} 人答对`}</span></div> : null}
+             {questionResult ? <div key={questionInteractionKey} className={`duel-question-result ${motion.reveal}`}><b>本题答案：{questionResult.correctLabel}</b><span>{activeMode === 'BUZZER' ? questionResult.answers.some((answer) => answer.correct) ? '本题已分出胜负' : '本题无人得分' : `${questionResult.answers.filter((answer) => answer.correct).length} 人答对`}</span></div> : null}
             </div>}
           </div>
           <button type="button" className="duel-exit-link" onClick={() => void leaveRoomOrMatch()} disabled={busy}>退出比赛</button>
@@ -1096,13 +1100,13 @@ export function GuessSongDuel({ userId, initialInviteToken }: Readonly<{ userId:
       ) : null}
 
       {view === 'result' && result ? (
-        <section className="duel-result-screen">
+        <section className={`duel-result-screen ${motion.result}`} data-game-settlement="listen-duel">
           <h1>{result.status === 'INVALID' ? '比赛无效' : result.isDraw ? '平局' : result.winnerId === userId ? '🏆 你赢了' : `${resultWinnerName ? getDuelDisplayName(resultWinnerName) : '对手'}获胜`}</h1>
           <div className="duel-result-score">
             {result.players.map((player) => (
               <div key={player.userId} className={player.userId === result.winnerId ? 'is-winner' : ''}>
                 <span><UserDisplayName name={getDuelDisplayName(player)} uid={player.userId === userId ? me?.uid : opponent?.uid} badges={player.userId === userId ? me?.equippedBadges : opponent?.equippedBadges} badge={player.userId === userId ? me?.equippedBadge : opponent?.equippedBadge} compact /></span>
-                <strong>{result.mode === 'SCORE' ? player.baseCorrectCount : player.correctCount}</strong>
+                <strong><ConfirmedGameScore value={result.mode === 'SCORE' ? player.baseCorrectCount : player.correctCount} reveal /></strong>
                 <small>{result.mode === 'SCORE' ? `基础正确题数 ${player.baseCorrectCount} / ${result.baseTotalQuestions}` : '最终比分'}</small>
               </div>
             ))}
@@ -1110,8 +1114,8 @@ export function GuessSongDuel({ userId, initialInviteToken }: Readonly<{ userId:
           {result.mode === 'BUZZER' ? <p className="duel-final-score">最终比分：{result.players.map((player) => player.correctCount).join(' : ')}</p> : null}
           <p className="duel-result-reason">{result.status === 'INVALID' ? '有效比赛题目不足，双方不计胜场、参与次数和奖励' : result.isDraw ? '加赛仍未分出胜负' : result.finishReason === 'DISCONNECT' ? '对手在重连保护期内未回来' : result.finishReason === 'FORFEIT' ? '对手主动退出比赛' : result.finishReason === 'SCORE_THRESHOLD' ? '率先拿下 16 题' : result.finishReason === 'TIEBREAKER' ? '加赛分出胜负' : '基础题目完成，答对更多的一方获胜'} · 本场用时 {formatDuration(result.startedAt, result.finishedAt)}</p>
           <div className="duel-reward-card">
-            {result.reward.granted && result.reward.amount > 0
-              ? <><b>+{result.reward.amount} 挂号费</b><span>今日对决胜利奖励已发放</span></>
+            {myCredit > 0
+              ? <><b className={motion.reward} data-game-credit>+{myCredit} 挂号费</b><span>今日对决胜利奖励已发放</span></>
               : result.winnerId === userId && result.reward.reason === 'DAILY_LIMIT_REACHED'
                 ? <><b>本局获胜</b><span>今日对决奖励已领取，本局未重复发放挂号费</span></>
                 : result.winnerId === userId && result.reward.reason === 'REWARD_FAILED'

@@ -114,7 +114,7 @@ export function WantListenHome() {
           const stats = summary?.modes[mode]
           const modeDisabled = Boolean(summary && !enabled && !active)
           return (
-            <article key={mode} className={`want-listen-mode-card${modeDisabled ? ' is-disabled' : ''}`}>
+            <article id={`mode-${mode.toLowerCase().replaceAll('_', '-')}`} key={mode} className={`want-listen-mode-card${modeDisabled ? ' is-disabled' : ''}`}>
               <span>模式 0{WANT_LISTEN_MODES.indexOf(mode) + 1}</span>
               <h2>{WANT_LISTEN_MODE_LABELS[mode]}</h2>
               <p>{WANT_LISTEN_MODE_DESCRIPTIONS[mode]}</p>

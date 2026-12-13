@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import motion from '@/components/games/GameFeedbackMotion.module.css'
 import Image from 'next/image'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { UndercoverPrivateState, UndercoverPublicMatchSnapshot, UndercoverRoomMessagePublic, UndercoverRoomState } from '@/lib/undercover-star-protocol'
@@ -667,11 +668,11 @@ function Match({ snapshot, privateState, currentRoundDescriptions, currentSpeake
       <section className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border border-sky-100 bg-white px-5 py-4 shadow-sm">
           <div>
-            <p className="text-xs font-black tracking-[0.16em] text-brand-700">第 {snapshot.round} 轮 · {phaseTitle(snapshot.phase)}</p>
+            <p key={`${snapshot.matchId}:${snapshot.round}:${snapshot.phase}`} className={`text-xs font-black tracking-[0.16em] text-brand-700 ${motion.phase}`} data-game-phase={snapshot.phase}>第 {snapshot.round} 轮 · {phaseTitle(snapshot.phase)}</p>
             <h2 className="mt-1 text-xl font-black text-brand-950">卧底巨星</h2>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
-            <span className="text-sm font-black text-brand-700">{countdown === null ? '—' : `${countdown}s`}</span>
+            <span className={`text-sm font-black text-brand-700 ${countdown !== null && countdown <= 5 ? motion.lastSeconds : ''}`}>{countdown === null ? '—' : `${countdown}s`}</span>
             <button type="button" onClick={() => onShowPrivate(!showPrivate)} className="border border-sky-200 px-3 py-2 text-xs font-black text-brand-700">{showPrivate ? '隐藏我的词' : '查看我的词'}</button>
             {!isFinished ? <button type="button" disabled={busy} onClick={onLeave} className="border border-red-200 px-3 py-2 text-xs font-black text-red-700 disabled:opacity-50">退出本局</button> : null}
           </div>
@@ -679,7 +680,7 @@ function Match({ snapshot, privateState, currentRoundDescriptions, currentSpeake
         {(snapshot.phase === 'ROLE_REVEAL' || showPrivate) && !isFinished ? (
           <section className="mx-auto max-w-md border border-sky-100 bg-white px-5 py-4 text-center shadow-sm sm:px-7">
             <p className="text-xs font-black tracking-[0.16em] text-slate-500">你的词</p>
-            {showPrivate ? <p className="mt-2 text-2xl font-black text-brand-950">{privateState.word}</p> : <p className="mt-2 text-xl font-black text-slate-400">词已隐藏</p>}
+            {showPrivate ? <p className={`mt-2 text-2xl font-black text-brand-950 ${motion.reveal}`}>{privateState.word}</p> : <p className="mt-2 text-xl font-black text-slate-400">词已隐藏</p>}
             <button type="button" disabled={busy || (snapshot.phase === 'ROLE_REVEAL' && privateState.roleConfirmed)} onClick={snapshot.phase === 'ROLE_REVEAL' ? onConfirmRole : () => onShowPrivate(false)} className="mt-8 w-full bg-brand-950 px-5 py-3 text-sm font-black text-white disabled:opacity-50">{snapshot.phase === 'ROLE_REVEAL' ? (privateState.roleConfirmed ? '已确认，等待其他玩家' : '我知道了') : '关闭私密信息'}</button>
           </section>
         ) : null}
@@ -731,7 +732,7 @@ function Match({ snapshot, privateState, currentRoundDescriptions, currentSpeake
                 {voteUiSubmitting ? (
                   <p className="mt-5 bg-sky-50 p-3 text-sm font-black text-brand-700">提交中…</p>
                 ) : voteHasSubmitted ? (
-                  <p className="mt-5 bg-emerald-50 p-3 text-sm font-black text-emerald-700">✓ {submittedAbstained ? '已弃票' : `已投给 ${submittedTargetName}`}，等待其他玩家投票…</p>
+                  <p className={`mt-5 bg-emerald-50 p-3 text-sm font-black text-emerald-700 ${motion.confirmed}`} data-game-feedback="vote-confirmed">✓ {submittedAbstained ? '已弃票' : `已投给 ${submittedTargetName}`}，等待其他玩家投票…</p>
                 ) : privateState.canVote ? (
                   <button type="button" disabled={busy || (!voteTarget && !voteAbstain)} onClick={() => onVoteSubmit(voteTarget, voteAbstain)} className="mt-5 bg-brand-950 px-5 py-3 text-sm font-black text-white disabled:opacity-40">确认提交</button>
                 ) : (
@@ -863,5 +864,5 @@ function Finished({ snapshot, onReturnRoom, onLeaveRoom }: { snapshot: Undercove
   const result = snapshot.finalResult
   if (!result) return null
   const nameById = new Map(snapshot.players.map((player) => [player.playerId, player.name]))
-  return <section className="border border-sky-100 bg-white p-5 shadow-sm sm:p-7"><h2 className=" text-3xl font-black text-brand-950">{result.winner === 'UNDERCOVER' ? '卧底胜利' : '平民胜利'}</h2><p className="mt-2 text-sm font-bold text-slate-500">{result.reason === 'UNDERCOVER_GUESS_CORRECT' ? '卧底猜中了平民词，成功翻盘。' : result.reason === 'UNDERCOVER_SURVIVAL' ? '卧底存活到最后两人。' : result.reason === 'UNDERCOVER_GUESS_TIMEOUT' ? '卧底超时未能猜词。' : result.reason === 'UNDERCOVER_EXIT' ? '卧底主动退出，平民直接获胜。' : '卧底没有猜中平民词。'}</p><div className="mt-6 grid gap-3 sm:grid-cols-2"><div className="border border-sky-100 p-4"><span className="text-xs font-black text-slate-500">平民词</span><strong className="mt-2 block break-words text-xl font-black text-brand-950">{result.civilianWord}</strong></div><div className="border border-red-100 bg-red-50/50 p-4"><span className="text-xs font-black text-red-700">卧底词</span><strong className="mt-2 block break-words text-xl font-black text-red-900">{result.undercoverWord}</strong></div></div><div className="mt-5 space-y-2">{result.players.map((player) => <div key={player.playerId} className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-50 py-3"><span className="text-sm font-black text-brand-950">{nameById.get(player.playerId) || '玩家'}</span><span className={`text-xs font-black ${player.role === 'UNDERCOVER' ? 'text-red-700' : 'text-slate-600'}`}>{roleTitle(player.role)} · {player.isAlive ? '存活到最后' : '已淘汰'} · 获得 {player.totalVotesReceived} 票</span></div>)}</div><div className="mt-6 flex flex-wrap gap-3"><button type="button" onClick={onReturnRoom} className="bg-brand-950 px-5 py-3 text-sm font-black text-white">返回房间</button><button type="button" onClick={onLeaveRoom} className="border border-sky-200 px-5 py-3 text-sm font-black text-brand-700">返回大厅</button></div></section>
+  return <section className={`border border-sky-100 bg-white p-5 shadow-sm sm:p-7 ${motion.result}`} data-game-settlement="undercover"><h2 className=" text-3xl font-black text-brand-950">{result.winner === 'UNDERCOVER' ? '卧底胜利' : '平民胜利'}</h2><p className="mt-2 text-sm font-bold text-slate-500">{result.reason === 'UNDERCOVER_GUESS_CORRECT' ? '卧底猜中了平民词，成功翻盘。' : result.reason === 'UNDERCOVER_SURVIVAL' ? '卧底存活到最后两人。' : result.reason === 'UNDERCOVER_GUESS_TIMEOUT' ? '卧底超时未能猜词。' : result.reason === 'UNDERCOVER_EXIT' ? '卧底主动退出，平民直接获胜。' : '卧底没有猜中平民词。'}</p><div className="mt-6 grid gap-3 sm:grid-cols-2"><div className="border border-sky-100 p-4"><span className="text-xs font-black text-slate-500">平民词</span><strong className="mt-2 block break-words text-xl font-black text-brand-950">{result.civilianWord}</strong></div><div className="border border-red-100 bg-red-50/50 p-4"><span className="text-xs font-black text-red-700">卧底词</span><strong className="mt-2 block break-words text-xl font-black text-red-900">{result.undercoverWord}</strong></div></div><div className="mt-5 space-y-2">{result.players.map((player) => <div key={player.playerId} className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-50 py-3"><span className="text-sm font-black text-brand-950">{nameById.get(player.playerId) || '玩家'}</span><span className={`text-xs font-black ${player.role === 'UNDERCOVER' ? 'text-red-700' : 'text-slate-600'}`}>{roleTitle(player.role)} · {player.isAlive ? '存活到最后' : '已淘汰'} · 获得 {player.totalVotesReceived} 票</span></div>)}</div><div className="mt-6 flex flex-wrap gap-3"><button type="button" onClick={onReturnRoom} className="bg-brand-950 px-5 py-3 text-sm font-black text-white">返回房间</button><button type="button" onClick={onLeaveRoom} className="border border-sky-200 px-5 py-3 text-sm font-black text-brand-700">返回大厅</button></div></section>
 }

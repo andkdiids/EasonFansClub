@@ -1,0 +1,39 @@
+name: Entertainment Sky game interactions
+on:
+  pull_request:
+    paths:
+      - 'app/games/**'
+      - 'app/entertainment/guess-song/**'
+      - 'components/games/**'
+      - 'lib/entertainment-motion.ts'
+      - 'tests/entertainment-*-browser.test.mjs'
+      - '.github/workflows/entertainment-game-browser.yml'
+permissions:
+  contents: read
+jobs:
+  play:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      GAME_CENTER_BROWSER_QA: '1'
+      GAME_CENTER_BROWSER_EVIDENCE: /tmp/ecfc-game-motion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: node --test tests/entertainment-game-feedback-browser.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: entertainment-sky-browser
+          path: /tmp/ecfc-game-motion
+          if-no-files-found: ignore
+          retention-days: 7

@@ -29,7 +29,7 @@ export function GameCard({ game, bestScore }: Readonly<{ game: GameCatalogItem; 
   )
 
   return game.available ? (
-    <Link href={`/games/${game.slug}`} className="game-card">
+    <Link href={`/games/${game.slug}`} prefetch={false} className="game-card">
       {body}
     </Link>
   ) : (

@@ -1,0 +1,13 @@
+.root .board{position:relative;border-color:var(--border);border-radius:12px;background:var(--surface)}
+.root .row{position:relative;border-color:var(--border);color:var(--foreground);font-variant-numeric:tabular-nums}
+.root .head{color:var(--foreground-muted)}
+.root .row > strong:first-child{color:var(--foreground-muted)}
+.root .row[data-podium="1"] > strong:first-child{color:var(--primary);font-weight:950}
+.root .row[data-podium="2"] > strong:first-child,
+.root .row[data-podium="3"] > strong:first-child{color:var(--foreground);font-weight:850}
+.root .viewer{background:var(--es-selected,var(--surface-elevated));box-shadow:inset 3px 0 var(--primary)}
+.viewerBadge{color:var(--primary);font-size:10px;font-weight:850;margin-inline-start:6px;white-space:nowrap}
+.actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:end;gap:6px 10px}
+.refresh{min-height:40px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-elevated);color:var(--foreground);font-size:.75rem;font-weight:750}
+.refresh:hover:not(:disabled){border-color:var(--primary)}
+.refresh:disabled{opacity:.6}

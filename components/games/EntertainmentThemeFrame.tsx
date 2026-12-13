@@ -12,6 +12,7 @@ type Preference = {
   timer?: ReturnType<typeof setTimeout>; listeners: Set<() => void>
 }
 const ThemeContext = createContext<ThemeControls | null>(null)
+const ViewerContext = createContext<string | null>(null)
 const preferenceEndpoint = '/api/profile/entertainment-theme'
 let retained: Preference | undefined
 const footerOwner = new WeakMap<HTMLElement, HTMLElement>()
@@ -121,6 +122,10 @@ export function useEntertainmentTheme() {
   return useContext(ThemeContext)
 }
 
+export function useEntertainmentViewerId() {
+  return useContext(ViewerContext)
+}
+
 export function EntertainmentThemeFrame({ children, viewerId, initialTheme, route }: Readonly<{
   children: ReactNode; viewerId: string | null; initialTheme: EntertainmentTheme; route: 'games' | 'legacy'
 }>) {
@@ -209,10 +214,10 @@ export function EntertainmentThemeFrame({ children, viewerId, initialTheme, rout
   const css = useMemo(() => paletteCss(seed) as CSSProperties, [seed])
 
   if (excluded) return <div className="daily-prescription-route-root">{children}</div>
-  return <ThemeContext.Provider value={viewerId ? controls : null}>
+  return <ViewerContext.Provider value={viewerId}><ThemeContext.Provider value={viewerId ? controls : null}>
     <div ref={node} className={route === 'games' ? 'games-route-root games-center-background games-full-width' : undefined}
       data-entertainment-theme={seed ?? undefined} style={css}>
       {children}
     </div>
-  </ThemeContext.Provider>
+  </ThemeContext.Provider></ViewerContext.Provider>
 }

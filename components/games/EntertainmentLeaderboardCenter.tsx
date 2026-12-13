@@ -1,6 +1,8 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEntertainmentViewerId } from './EntertainmentThemeFrame'
+import styles from './EntertainmentLeaderboardMotion.module.css'
 import { GameRankingRangeTabs } from '@/components/games/GameRankingRangeTabs'
 import { GameLeaderboardAvatar } from '@/components/games/GameLeaderboardAvatar'
 import { UserDisplayName } from '@/components/UserDisplayName'
@@ -71,11 +73,57 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
   const [range, setRange] = useState<GameRankingRangeKey>(defaultRange)
   const [startDate, setStartDate] = useState<string | null>(null)
   const [endDate, setEndDate] = useState<string | null>(null)
-  const [board, setBoard] = useState<Board | null>(null)
+  const [boardResponse, setBoard] = useState<{ key: string; data: Board } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [reloadToken, setReloadToken] = useState(0)
   const selectedGame = useMemo(() => getEntertainmentLeaderboardDefinition(gameKey) || defaultGame, [defaultGame, gameKey])
+  const viewerId = useEntertainmentViewerId()
+  const boardKey = JSON.stringify([gameKey, mode, range, startDate, endDate, todayDate])
+  const board = boardResponse?.key === boardKey ? boardResponse.data : null
+  const boardNode = useRef<HTMLDivElement>(null)
+  const layout = useRef<{ key: string; offsets: Map<string, { top: number; score: number; rank: number }> } | null>(null)
+
+  useLayoutEffect(() => {
+    const node = boardNode.current
+    if (!node || board?.status !== 'ready') return
+    const rows = new Map(board.rows.slice(0, 10).map((row) => [row.user.id, row]))
+    const before = layout.current?.key === boardKey ? layout.current.offsets : null
+    const after = new Map<string, { top: number; score: number; rank: number }>()
+    const moves: Array<{ row: HTMLElement; delta: number; scoreChanged: boolean }> = []
+    node.querySelectorAll<HTMLElement>('[data-board-user]').forEach((element) => {
+      const id = element.dataset.boardUser
+      if (!id) return
+      const row = rows.get(id)
+      if (!row) return
+      const score = row.primaryValue
+      const top = element.offsetTop
+      const old = before?.get(id)
+      after.set(id, { top, score, rank: row.rank })
+      if (old) moves.push({ row: element, delta: old.rank === row.rank ? 0 : old.top - top, scoreChanged: old.score !== score })
+    })
+    layout.current = { key: boardKey, offsets: after }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (document.hidden || reduced.matches || typeof node.animate !== 'function') return
+    const clips: Animation[] = []
+    for (const move of moves) {
+      if (Math.abs(move.delta) > 1) clips.push(move.row.animate(
+        [{ transform: 'translateY(' + move.delta + 'px)' }, { transform: 'translateY(0)' }],
+        { duration: 310, easing: 'cubic-bezier(.25,.7,.3,1)' },
+      ))
+      if (move.scoreChanged) {
+        const score = move.row.querySelector<HTMLElement>('[data-board-score]')
+        if (score) clips.push(score.animate([{ opacity: .55, transform: 'translateY(2px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }))
+      }
+    }
+    if (!clips.length) return
+    const cancel = () => clips.forEach((clip) => clip.cancel())
+    const stopWhenHidden = () => { if (document.hidden || reduced.matches) cancel() }
+    document.addEventListener('visibilitychange', stopWhenHidden)
+    reduced.addEventListener('change', stopWhenHidden)
+    return () => { cancel(); document.removeEventListener('visibilitychange', stopWhenHidden); reduced.removeEventListener('change', stopWhenHidden) }
+  }, [board, boardKey])
+
 
   useEffect(() => {
     const readUrlState = () => {
@@ -106,7 +154,6 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
   useEffect(() => {
     let cancelled = false
     setError('')
-    setBoard(null)
 
     setLoading(true)
     const params = new URLSearchParams({ game: gameKey })
@@ -133,7 +180,7 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
       })
       .then((nextBoard) => {
         if (cancelled) return
-        setBoard(nextBoard)
+        setBoard({ key: boardKey, data: nextBoard })
       })
       .catch((reason: unknown) => {
         if (cancelled || (reason instanceof DOMException && reason.name === 'AbortError')) return
@@ -147,7 +194,7 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
       cancelled = true
       controller.abort()
     }
-  }, [endDate, gameKey, mode, range, reloadToken, selectedGame, startDate, todayDate])
+  }, [boardKey, endDate, gameKey, mode, range, reloadToken, selectedGame, startDate, todayDate])
 
   function chooseGame(nextGameKey: EntertainmentLeaderboardGameKey) {
     const nextGame = getEntertainmentLeaderboardDefinition(nextGameKey)
@@ -185,13 +232,14 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
   )
 
   return (
-    <section className="entertainment-leaderboard-center" aria-labelledby="entertainment-leaderboard-title">
+    <section className={`entertainment-leaderboard-center ${styles.root}`} aria-labelledby="entertainment-leaderboard-title">
       <div className="entertainment-leaderboard-heading">
         <div>
           <p>各游戏高手榜</p>
           <h2 id="entertainment-leaderboard-title">排行榜</h2>
         </div>
-        {board?.rangeLabel ? <span className="entertainment-leaderboard-range">{board.rangeLabel}</span> : null}
+        <div className={styles.actions}>{board?.rangeLabel ? <span className="entertainment-leaderboard-range">{board.rangeLabel}</span> : null}
+          {board?.status === 'ready' ? <button type="button" className={styles.refresh} disabled={loading} onClick={() => setReloadToken((value) => value + 1)}>刷新榜单</button> : null}</div>
       </div>
 
       <div className="entertainment-leaderboard-tabs" role="tablist" aria-label="选择排行榜游戏">
@@ -225,29 +273,33 @@ export function EntertainmentLeaderboardCenter({ todayDate }: Readonly<{ todayDa
           <span>{error}</span>
           <button type="button" onClick={() => setReloadToken((value) => value + 1)}>重试</button>
         </div>
-      ) : loading && !board ? (
+      ) : null}
+      {error && !board ? null : loading && !board ? (
         renderSkeleton()
       ) : board?.status === 'unavailable' ? (
         <p className="entertainment-leaderboard-message" role="status">{board.unavailableReason || '该游戏暂未开放排行榜'}</p>
       ) : board?.status === 'empty' || !board?.rows.length ? (
         <p className="entertainment-leaderboard-message" role="status">暂无排行榜数据</p>
       ) : (
-        <div className={`entertainment-leaderboard-board${loading ? ' is-loading' : ''}`}>
-          <div className="entertainment-leaderboard-row is-head" aria-hidden="true"><span>排名</span><span>用户</span><span>成绩</span><span>辅助数据</span></div>
-          {board.rows.slice(0, 10).map((row) => (
-            <article key={row.user.id} className={`entertainment-leaderboard-row${row.rank <= 3 ? ` is-top-${row.rank}` : ''}`}>
+        <div ref={boardNode} className={`entertainment-leaderboard-board${loading ? ' is-loading' : ''} ${styles.board}`}>
+          <div className={`entertainment-leaderboard-row is-head ${styles.row} ${styles.head}`} aria-hidden="true"><span>排名</span><span>用户</span><span>成绩</span><span>辅助数据</span></div>
+          {board.rows.slice(0, 10).map((row) => {
+            const mine = viewerId === row.user.id
+            return (
+            <article key={row.user.id} data-board-user={row.user.id} data-podium={row.rank <= 3 ? row.rank : undefined} aria-current={mine || undefined}
+              className={`entertainment-leaderboard-row ${styles.row}${mine ? ' ' + styles.viewer : ''}`}>
               <strong>{row.rank}</strong>
               <span className="entertainment-leaderboard-user">
                 <GameLeaderboardAvatar src={row.user.avatarUrl} name={row.user.nickname} uid={row.user.uid} />
                 <span className="entertainment-leaderboard-user-copy">
                   <UserDisplayName name={row.user.nickname} uid={row.user.uid} badges={row.user.equippedBadges} badge={row.user.equippedBadge} compact maxDisplay={4} />
-                  <small>UID {String(row.user.uid).padStart(5, '0')}</small>
+                  <small>UID {String(row.user.uid).padStart(5, '0')}{mine ? <b className={styles.viewerBadge}>你</b> : null}</small>
                 </span>
               </span>
-              <span className="entertainment-leaderboard-primary"><strong>{row.primaryValue}</strong><small>{row.primaryLabel}</small></span>
+              <span className="entertainment-leaderboard-primary"><strong data-board-score>{row.primaryValue}</strong><small>{row.primaryLabel}</small></span>
               <span className="entertainment-leaderboard-secondary">{row.secondary.map((item) => <span key={item.label}>{item.label} {item.value}</span>)}</span>
-            </article>
-          ))}
+            </article>)
+          })}
         </div>
       )}
     </section>

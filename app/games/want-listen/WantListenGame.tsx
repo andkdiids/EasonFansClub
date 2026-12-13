@@ -1,6 +1,9 @@
 'use client'
 
 import Link from 'next/link'
+import { ConfirmedGameScore } from '@/components/games/ConfirmedGameScore'
+import motion from '@/components/games/GameFeedbackMotion.module.css'
+import { confirmedGameCombo } from '@/lib/entertainment-motion'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { isSessionDefinitivelyInvalid } from '@/lib/client-auth'
@@ -295,6 +298,7 @@ export function WantListenGame({ initialSessionId }: Readonly<{ initialSessionId
 
   const question = session.question
   const result = question?.result
+  const combo = confirmedGameCombo(result?.correct === true, session.currentStreak)
   const isSettlement = session.status === 'COMPLETED'
   const isExpired = session.status === 'EXPIRED'
   // 本题是否完成只由服务端返回的 question.result 决定；结果展示、选项锁定、下一题资格共用这一来源。
@@ -302,7 +306,7 @@ export function WantListenGame({ initialSessionId }: Readonly<{ initialSessionId
   const canGoNext = canGoToNextQuestion(session.status, question)
 
   return (
-    <main className={`want-listen-game${session.status === 'IN_PROGRESS' ? ' has-top-controls' : ''}`}>
+    <main className={`want-listen-game ${motion.enter}${session.status === 'IN_PROGRESS' ? ' has-top-controls' : ''}`}>
       {session.status === 'IN_PROGRESS' ? (
         <>
           <button type="button" className="want-listen-game-exit-button" onClick={() => setExitOpen(true)} aria-label="退出游戏">← <span>退出游戏</span></button>
@@ -313,7 +317,7 @@ export function WantListenGame({ initialSessionId }: Readonly<{ initialSessionId
         <div><span>{session.modeLabel}</span><strong>{session.totalQuestions === null ? `无尽 · 第 ${String(session.currentQuestion).padStart(2, '0')} 题` : `${String(session.currentQuestion).padStart(2, '0')} / ${session.totalQuestions}`}</strong></div>
         <div><span>答对</span><strong>{session.correctCount}</strong></div>
         <div><span>连击</span><strong>{session.currentStreak}</strong></div>
-        <div><span>分数</span><strong>{session.score}</strong></div>
+        <div><span>分数</span><strong><ConfirmedGameScore value={session.score} /></strong></div>
       </header>
 
       {error ? <p className="want-listen-error" role="alert">{error}</p> : null}
@@ -321,12 +325,12 @@ export function WantListenGame({ initialSessionId }: Readonly<{ initialSessionId
       {isExpired ? (
         <section className="want-listen-ended"><h1>本局游戏已结束，请重新开始。</h1><Link href="/games/want-listen">返回想听</Link></section>
       ) : isSettlement ? (
-        <section className="want-listen-settlement">
+        <section className={`want-listen-settlement ${motion.result}`} data-game-settlement="want-listen">
           <h1>{WANT_LISTEN_MODE_LABELS[session.mode]}完成</h1>
-          <strong>{session.score}<small> 分</small></strong>
+          <strong><ConfirmedGameScore value={session.score} reveal /><small> 分</small></strong>
           <div><span>答对<strong>{session.correctCount}</strong></span><span>最高连击<strong>{session.maxStreak}</strong></span><span>完成用时<strong>{Math.max(1, Math.round((session.completionTimeMs || 0) / 1000))} 秒</strong></span></div>
-          {result ? <div className={`want-listen-answer-result ${result.correct ? 'is-correct' : 'is-wrong'}`}><b>{result.correct ? '回答正确' : '回答错误'}</b><span>正确答案：{result.correctAnswer}</span>{result.completeContext ? <pre>{result.completeContext}</pre> : null}</div> : null}
-          <nav><Link href="/games/want-listen">返回想听</Link><Link href="/games/want-listen/leaderboard">查看排行榜</Link></nav>
+          {result ? <div className={`want-listen-answer-result ${result.correct ? 'is-correct' : 'is-wrong'} ${result.correct ? motion.right : motion.wrong}`} data-game-feedback={result.correct ? 'right' : 'wrong'}><b>{result.correct ? '回答正确' : '回答错误'}</b><span>正确答案：{result.correctAnswer}</span>{result.completeContext ? <pre>{result.completeContext}</pre> : null}</div> : null}
+          <nav><Link href="/games/want-listen">再玩一次</Link><Link href="/games/want-listen/leaderboard">查看排行榜</Link><Link href="/games">返回娱乐天空</Link></nav>
         </section>
       ) : !question ? (
         // 当前题缺失：先自动向服务端恢复（重建当前题），不强制重新开始
@@ -349,10 +353,10 @@ export function WantListenGame({ initialSessionId }: Readonly<{ initialSessionId
               const selected = result?.selectedOptionKey === option.key
               const correct = result?.correctOptionKey === option.key
               const incorrect = selected && !correct
-              return <button key={option.key} type="button" onClick={() => void answer(option.key)} disabled={Boolean(result) || answering} className={`${selected ? 'is-selected ' : ''}${correct ? 'is-correct ' : ''}${incorrect ? 'is-incorrect' : ''}`}>{option.label}</button>
+              return <button key={option.key} type="button" onClick={() => void answer(option.key)} disabled={Boolean(result) || answering} className={`${selected ? 'is-selected ' : ''}${correct ? 'is-correct ' + motion.right : ''}${incorrect ? 'is-incorrect ' + motion.wrong : ''}`}>{option.label}</button>
             })}
           </div>
-          {result ? <div className={`want-listen-answer-result ${result.correct ? 'is-correct' : 'is-wrong'}`}><b>{result.correct ? '回答正确' : '回答错误'}</b><span>你的答案：{question.options.find((option) => option.key === result.selectedOptionKey)?.label || '—'}</span><span>正确答案：{result.correctAnswer}</span><span>本题得分：{result.awardedScore}</span>{result.completeContext ? <pre>{result.completeContext}</pre> : null}{result.songTitle ? <small>歌曲：{result.songTitle}</small> : null}{canGoNext ? <button type="button" onClick={() => void nextQuestion()} disabled={nexting}>{nexting ? '加载中…' : '下一题 →'}</button> : null}</div> : null}
+          {result ? <div className={`want-listen-answer-result ${result.correct ? 'is-correct' : 'is-wrong'} ${result.correct ? motion.right : motion.wrong}`} data-game-feedback={result.correct ? 'right' : 'wrong'}><b>{result.correct ? '回答正确' : '回答错误'}</b><span>你的答案：{question.options.find((option) => option.key === result.selectedOptionKey)?.label || '—'}</span><span>正确答案：{result.correctAnswer}</span><span>本题得分：{result.awardedScore}</span>{combo ? <small className={motion.combo}>COMBO ×{combo}</small> : null}{result.completeContext ? <pre>{result.completeContext}</pre> : null}{result.songTitle ? <small>歌曲：{result.songTitle}</small> : null}{canGoNext ? <button type="button" onClick={() => void nextQuestion()} disabled={nexting}>{nexting ? '加载中…' : '下一题 →'}</button> : null}</div> : null}
           {!result && session.mode === 'WANT_LISTEN' ? (
             <>
               <p className="want-listen-hint-score-note" style={{ fontSize: '0.75rem', color: '#64748b', margin: '0 0 8px' }}>
