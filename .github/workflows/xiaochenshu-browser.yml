@@ -8,6 +8,14 @@ on:
       - 'lib/forum-discovery*.ts'
       - 'tests/forum-masonry-browser.test.ts'
       - 'tests/xiaochenshu-tabs-browser.test.ts'
+      - 'components/ContentImageUploader.tsx'
+      - 'components/PostCreateForm.tsx'
+      - 'components/PostEditForm.tsx'
+      - 'lib/live-photo-browser.ts'
+      - 'lib/live-photo-probe.ts'
+      - 'tests/live-photo-source-browser.test.ts'
+      - 'tests/live-photo-chooser-legacy-endpoint.test.ts'
+      - 'tests/fixtures/apple-live-photo-media.ts'
 permissions:
   contents: read
 jobs:
@@ -31,6 +39,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm exec tsx --test --test-concurrency=1 tests/forum-discovery.test.ts tests/forum-fish-mode.test.ts tests/forum-masonry-browser.test.ts tests/xiaochenshu-tabs-browser.test.ts tests/forum-navigation-cache-browser.test.ts
+      - name: Composer Live Photo source choice and existing upload contract
+        env:
+          LIVE_PHOTO_QA: '1'
+        run: pnpm exec tsx --test tests/live-photo-source-browser.test.ts tests/live-photo-chooser-legacy-endpoint.test.ts tests/apple-live-photo.test.ts tests/content-image-upload-fix.test.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

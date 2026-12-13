@@ -1,3 +1,4 @@
+import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import type { Prisma } from '@prisma/client'
 import { profileImageUrl, publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
@@ -71,7 +72,7 @@ function publicProjectSummary(row: GalleryRow, liked: boolean, favorited: boolea
     title: row.title,
     description: row.description,
     version: row.version,
-    thumbnailUrl: publicImageUrl(row.thumbnailUrl),
+    thumbnailUrl: studioThumbnailView(row.id, row.thumbnailUrl),
     physicalCoverImage: publicImageUrl(row.physicalCoverImage),
     likeCount: row.likeCount,
     favoriteCount: row.favoriteCount,

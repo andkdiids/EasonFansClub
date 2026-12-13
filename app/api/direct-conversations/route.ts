@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
+import { directConversationReadMenuEnabled } from '@/lib/direct-conversation-read'
 import { compareActionableConversationOrder } from '@/lib/friend-conversation-order'
 import { getFriendDisplayName, getPublicUserDisplayName, loadFriendRemarkMap } from '@/lib/friend-remarks'
 import { ensureFriendConversation } from '@/lib/friends'
@@ -8,7 +9,7 @@ import { calculateGrowthSummary, defaultGrowthLevels, listGrowthLevels } from '@
 import { getEquippedBadgesForUsers, getFirstEquippedBadgeForUsers } from '@/lib/badge-service'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
-import { actionableDirectMessagesByConversation, inspectDirectMessageUnreadCounts } from '@/lib/direct-message-unread-policy'
+import { actionableDirectMessagesByConversation, directMessageSequenceOrder, directMessageVisibleAfterClear, inspectDirectMessageUnreadCounts } from '@/lib/direct-message-unread-policy'
 import { publicModerationText } from '@/lib/content-moderation'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { parsePostShareSnapshot, postSharePreview } from '@/lib/post-share-types'
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams
   if (params.get('inspect') === 'unread-counts') {
     // Same self-auth, rate limit and private cache policy as the inbox.
-    return NextResponse.json({ directMessages: await inspectDirectMessageUnreadCounts(prisma, user.id) }, { headers: privateHeaders })
+    return NextResponse.json({ directMessages: await inspectDirectMessageUnreadCounts(prisma, user.id, true) }, { headers: privateHeaders })
   }
   const rawOffset = params.get('offset')
   const orderVersion = params.get('orderVersion')
@@ -47,19 +48,19 @@ export async function GET(request: Request) {
         { ConversationParticipant: { some: { userId: { not: user.id }, isDeleted: false } } },
       ] },
       select: { id: true, createdAt: true,
-        ConversationParticipant: { where: { userId: user.id }, select: { clearedAt: true, pinnedAt: true } },
-        DirectMessage: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { createdAt: true } },
+        ConversationParticipant: { where: { userId: user.id }, select: { clearedAt: true, clearedSequence: true, pinnedAt: true } },
+        DirectMessage: { orderBy: directMessageSequenceOrder, take: 1, select: { createdAt: true, sequence: true } },
       },
     }),
-    actionableDirectMessagesByConversation(prisma, user.id),
+    actionableDirectMessagesByConversation(prisma, user.id, undefined, true),
     getConnectionCounts(user.id).then(counts => counts.mutual),
     listGrowthLevels().catch(() => [...defaultGrowthLevels]),
   ])
   const ranked = candidates.flatMap(row => {
     const mine = row.ConversationParticipant[0]
-    const latest = row.DirectMessage[0]?.createdAt
-    if (!mine || !latest || (mine.clearedAt && latest <= mine.clearedAt)) return []
-    return [{ stableId: row.id, latestMessageAt: latest, fallbackAt: row.createdAt,
+    const latest = row.DirectMessage[0]
+    if (!mine || !latest || !directMessageVisibleAfterClear(latest, mine)) return []
+    return [{ stableId: row.id, latestMessageAt: latest.createdAt, fallbackAt: row.createdAt,
       isPinned: Boolean(mine.pinnedAt), unreadCount: unreadByConversation.get(row.id) ?? 0 }]
   }).sort(compareActionableConversationOrder)
   // The token is bound to this viewer and the actual ID order, not message
@@ -80,15 +81,15 @@ export async function GET(request: Request) {
       { ConversationParticipant: { some: { userId: { not: user.id }, isDeleted: false } } },
     ] },
       include: {
-        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, pinnedAt: true, isDeleted: true, User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, bio: true, bioModerationStatus: true, experience: true, isOnline: true, lastActiveAt: true, createdAt: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true, bio: true, bioModerationStatus: true } } } } } },
-        DirectMessage: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { id: true, content: true, moderationStatus: true, createdAt: true, senderId: true, type: true, imageUrl: true, stickerId: true, metadata: true, isDeleted: true } },
+        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, clearedSequence: true, pinnedAt: true, isDeleted: true, User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, bio: true, bioModerationStatus: true, experience: true, isOnline: true, lastActiveAt: true, createdAt: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true, bio: true, bioModerationStatus: true } } } } } },
+        DirectMessage: { orderBy: directMessageSequenceOrder, take: 1, select: { id: true, content: true, moderationStatus: true, createdAt: true, sequence: true, senderId: true, type: true, imageUrl: true, stickerId: true, metadata: true, isDeleted: true } },
       },
   }) : []
   const byId = new Map(details.map(row => [row.id, row]))
   const conversations = visibleIds.flatMap(id => {
     const row = byId.get(id), mine = row?.ConversationParticipant.find(item => item.userId === user.id)
-    const latest = row?.DirectMessage[0]?.createdAt
-    return row && mine && latest && (!mine.clearedAt || latest > mine.clearedAt) ? [row] : []
+    const latest = row?.DirectMessage[0]
+    return row && mine && latest && directMessageVisibleAfterClear(latest, mine) ? [row] : []
   })
   const otherUserIds = conversations.flatMap((row) => row.ConversationParticipant
     .filter((participant) => participant.userId !== user.id)
@@ -154,7 +155,9 @@ export async function GET(request: Request) {
       latestMessage,
       unreadCount: unreadByConversation.get(row.id) || 0,
     }
-  }), friendTotal, nextOffset, orderVersion: currentOrder }, { headers: privateHeaders })
+    }), friendTotal, nextOffset, orderVersion: currentOrder,
+    markConversationReadEnabled: directConversationReadMenuEnabled(),
+  }, { headers: privateHeaders })
 }
 
 function getConversationMessagePreview(message: {

@@ -26,6 +26,9 @@ on:
       - 'lib/profile-post-group-views.ts'
       - 'tests/profile-collection-management-browser.test.ts'
       - 'tests/profile-post-delete-mysql.test.ts'
+      - 'tests/studio-private-thumbnail-wave.test.ts'
+      - 'lib/studio/private-thumbnail-store.ts'
+      - 'lib/studio/thumbnail-read-wave.ts'
       - 'app/api/users/me/posts/bulk-delete/route.ts'
       - 'lib/post-deletion.ts'
       - 'app/api/users/me/e-center-preferences/route.ts'
@@ -160,6 +163,16 @@ jobs:
           pnpm exec prisma db push --skip-generate
           pnpm exec tsx --test tests/profile-post-delete-mysql.test.ts
 
+      - name: Verify fresh Studio thumbnail authority on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_studio_thumbnail_qa
+          STUDIO_THUMBNAIL_MYSQL_QA: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -psocial-privacy-qa-only -e 'CREATE DATABASE ecfc_studio_thumbnail_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx --test tests/studio-private-thumbnail-wave.test.ts
       - name: Verify collection management and authorization on synthetic MySQL
         env:
           DATABASE_URL: mysql://root:social-privacy-qa-only@127.0.0.1:3306/ecfc_collection_management_qa

@@ -22,6 +22,7 @@ import { publicImageVariantUrl } from '@/lib/image-variants'
 import { isLivePhotoMarker, livePhotoIdFromMarker, toLivePhotoMarker } from '@/lib/live-photo-markers'
 import {
   LivePhotoClientError,
+  inspectSelectedLiveVideo,
   detectSelectedMedia,
   uploadLivePhotoMedia,
   waitForLivePhotoAsset,
@@ -37,7 +38,7 @@ type PointerDragState = {
   holdUntil?: number
 }
 
-type PendingUploadPhase = ContentImageUploadPhase | 'failed'
+type PendingUploadPhase = ContentImageUploadPhase | 'failed' | 'source-choice'
 
 export type UploadEntry = 'picker' | 'clipboard' | 'editor'
 
@@ -93,8 +94,11 @@ type PendingUpload = {
   previewFailed?: boolean
   /** A native live photo occupies a single media slot, like any other image. */
   kind: 'image' | 'live-photo'
-  pairing?: 'MOTION_PHOTO' | 'APPLE'
+  pairing?: 'MOTION_PHOTO' | 'APPLE' | 'MANUAL'
   pairedVideo?: File
+  originalIdentifier?: string
+  substituteVideo?: File
+  resolvingSource?: boolean
   /** Real upload percentage for the live photo path (0-100). */
   progress?: number
   liveStage?: string
@@ -121,7 +125,7 @@ function createUploadId() {
 }
 
 function isBusyPhase(phase: PendingUploadPhase) {
-  return phase !== 'failed'
+  return phase !== 'failed' && phase !== 'source-choice'
 }
 
 function busyLabel(items: readonly PendingUpload[]) {
@@ -265,6 +269,7 @@ function buildDiagnosticReport(item: PendingUpload, completed = false) {
 export type ContentImageUploadState = Readonly<{
   pendingCount: number
   failedCount: number
+  waitingForLiveSource?: boolean
   blocked: boolean
 }>
 
@@ -303,7 +308,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   const [replacingUrl, setReplacingUrl] = useState<string | null>(null)
   /** Shown only when the photo is objectively a live photo but the browser
    * handed us no clip. Plain photos never trigger it. */
-  const [liveNotice, setLiveNotice] = useState('')
+  const sourceSelectionsRef = useRef(new Map<string,File>())
   /** Diagnostics stay hidden from ordinary users; the flag is only granted by
    * the server, and only asked for after a live photo upload fails. */
   const [canDiagnose, setCanDiagnose] = useState(false)
@@ -331,8 +336,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   function getUploadState(): ContentImageUploadState {
     const pendingCount = pendingUploadsRef.current.filter((item) => isBusyPhase(item.phase)).length
     const failedCount = pendingUploadsRef.current.filter((item) => item.phase === 'failed').length
-    const blocked = pendingCount > 0 || failedCount > 0 || Boolean(editingImageRef.current) || Boolean(replacingUrlRef.current)
-    return { pendingCount, failedCount, blocked }
+    const waitingForLiveSource=pendingUploadsRef.current.some(item=>item.phase==='source-choice')
+    const blocked = pendingCount > 0 || failedCount > 0 || waitingForLiveSource || Boolean(editingImageRef.current) || Boolean(replacingUrlRef.current)
+    return {pendingCount,failedCount,waitingForLiveSource,blocked}
   }
 
   useEffect(() => {
@@ -365,8 +371,10 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
 
   useEffect(() => {
     disposedRef.current = false
+    const sourceSelections=sourceSelectionsRef.current
     return () => {
       disposedRef.current = true
+      sourceSelections.clear()
       uploadControllersRef.current.forEach((controller) => controller.abort())
       uploadControllersRef.current.clear()
       pendingUploadsRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl))
@@ -385,6 +393,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     uploadControllersRef.current.get(id)?.abort()
     uploadControllersRef.current.delete(id)
     const target = pendingUploadsRef.current.find((item) => item.id === id)
+    sourceSelectionsRef.current.delete(id)
     if (target) URL.revokeObjectURL(target.previewUrl)
     const next = pendingUploadsRef.current.filter((item) => item.id !== id)
     pendingUploadsRef.current = next
@@ -478,10 +487,13 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
    * a recompressed copy, so the still keeps its full quality. */
   function uploadAsImage(item: PendingUpload) {
     const current = pendingUploadsRef.current.find((candidate) => candidate.id === item.id)
-    if (!current) return
+    if (!current || (current.phase!=='source-choice'&&current.phase!=='failed') || uploadControllersRef.current.has(item.id)) return
+    sourceSelectionsRef.current.delete(item.id)
     const next: PendingUpload = {
       ...current,
       kind: 'image',
+      substituteVideo: undefined,
+      resolvingSource: false,
       pairedVideo: undefined,
       pairing: undefined,
       phase: 'processing',
@@ -494,17 +506,56 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     void uploadItem(next)
   }
 
+  function resolveLiveSource(id:string,video:File,manualPairing:boolean) {
+    const current=pendingUploadsRef.current.find(item=>item.id===id)
+    if(!current||current.phase!=='source-choice'||uploadControllersRef.current.has(id))return
+    sourceSelectionsRef.current.delete(id)
+    const next:PendingUpload={...current,kind:'live-photo',phase: 'queued',pairedVideo:video,
+      pairing:manualPairing?'MANUAL':'APPLE',substituteVideo:undefined,resolvingSource:false,error:undefined,
+      diagnostic:current.diagnostic?{...current.diagnostic,kind:'live-photo',pairing:manualPairing?'MANUAL':'APPLE'}:undefined}
+    updatePendingUpload(id,next)
+    void uploadItem(next)
+  }
+
+  async function selectLiveSource(id:string,event:ChangeEvent<HTMLInputElement>) {
+    const video=event.currentTarget.files?.[0]
+    event.currentTarget.value=''
+    if(!video||!pendingUploadsRef.current.some(item=>item.id===id&&item.phase==='source-choice'))return
+    sourceSelectionsRef.current.set(id,video)
+    updatePendingUpload(id,{substituteVideo:undefined,resolvingSource:true,error:undefined})
+    try {
+      if(!video.size)throw new Error('所选视频为空，请重新选择。')
+      const inspected=await inspectSelectedLiveVideo(video)
+      if(inspected.videoContainer==='unknown')throw new Error('无法读取所选视频，请选择有效的 MOV 或 MP4 文件。')
+      if(sourceSelectionsRef.current.get(id)!==video||disposedRef.current)return
+      const current=pendingUploadsRef.current.find(item=>item.id===id)
+      if(!current||current.phase!=='source-choice')return
+      if(current.originalIdentifier&&inspected.appleIdentifier===current.originalIdentifier){
+        resolveLiveSource(id,video,false)
+      }else{
+        updatePendingUpload(id,{substituteVideo:video,resolvingSource:false})
+      }
+    }catch(reason){
+      if(sourceSelectionsRef.current.get(id)!==video)return
+      updatePendingUpload(id,{resolvingSource:false,error:reason instanceof Error&&reason.message.startsWith('所选视频')?reason.message:'无法读取所选视频，请重新选择可用的 MOV 或 MP4 文件。'})
+    }
+  }
+
   async function submitLivePhotoAsset(item: PendingUpload, controller: AbortController) {
     const requestId = `${item.id}-r${item.retryCount}`
     const { assetId } = await uploadLivePhotoMedia({
       cover: item.file,
       video: item.pairedVideo,
+      manualPairing: item.pairing==='MANUAL',
       // Retries must create a fresh task: the server dedupes by request key, so
       // reusing it would return the failed asset instead of re-transcoding.
       requestId,
       onProgress: (percent) => updatePendingUpload(item.id, { progress: percent, phase: 'uploading', liveStage: `上传中 ${percent}%` }),
       signal: controller.signal,
     })
+    if(controller.signal.aborted||disposedRef.current||!pendingUploadsRef.current.some(current=>current.id===item.id)){
+      throw new LivePhotoClientError('ABORTED','上传已取消')
+    }
     patchDiagnostic(item.id, { requestId, assetId, assetStatus: 'PENDING' })
     updatePendingUpload(item.id, { phase: 'processing', progress: 100, liveStage: '媒体处理中…' })
     const asset = (await waitForLivePhotoAsset(assetId, {
@@ -571,7 +622,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   async function uploadItem(item: PendingUpload) {
     if (uploadControllersRef.current.has(item.id)) return
     const current = pendingUploadsRef.current.find((candidate) => candidate.id === item.id)
-    if (!current || disposedRef.current) return
+    if (!current || disposedRef.current || current.phase==='source-choice') return
     // A retry reuses its own slot, so it never needs spare capacity.
     if (current.phase === 'failed' && current.retryCount >= CONTENT_IMAGE_MAX_RETRIES) {
       updatePendingUpload(item.id, { error: `重试次数已达上限（${CONTENT_IMAGE_MAX_RETRIES} 次），请删除后重新选择图片` })
@@ -681,7 +732,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     }
   }
 
-  async function addFiles(files: readonly File[], entry: UploadEntry = 'picker') {
+  async function addFiles(files: readonly File[], entry: UploadEntry = 'picker', expectLive=false) {
     const nextFiles = Array.from(files)
     if (!nextFiles.length) return
 
@@ -696,7 +747,6 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     setError('')
     // Classification reads the original bytes. It must happen before the
     // compressor runs, because Canvas/EXIF rewriting drops the embedded clip.
-    setLiveNotice('')
     let detected: Awaited<ReturnType<typeof detectSelectedMedia>>
     try {
       detected = await detectSelectedMedia(nextFiles)
@@ -729,14 +779,16 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const truncated = accepted.length > limited.length
     const newItems = limited.map(({ item }): PendingUpload => {
       const file = item.file
+      const needsSource=item.notifyMissingVideo===true||(expectLive&&item.kind==='image')
       return {
         id: createUploadId(),
         file,
         // Local preview is created before any compression/network work starts.
         previewUrl: URL.createObjectURL(file),
-        phase: 'queued',
+        phase: needsSource ? 'source-choice' : 'queued',
         retryCount: 0,
-        kind: item.kind === 'live-photo' ? 'live-photo' : 'image',
+        kind: item.kind === 'live-photo'||needsSource ? 'live-photo' : 'image',
+        ...(item.appleIdentifier ? { originalIdentifier:item.appleIdentifier } : {}),
         ...(item.pairing ? { pairing: item.pairing } : {}),
         ...(item.pairedVideo ? { pairedVideo: item.pairedVideo } : {}),
         diagnostic: {
@@ -763,15 +815,13 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     setError(truncated || detected.summary.unsupported
       ? `最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`
       : '')
-    if (detected.summary.missingVideoNotice) setLiveNotice(LIVE_PHOTO_MISSING_VIDEO_NOTICE)
-    // Diagnostics are asked for as soon as a file is selected, so a successful
-    // upload that silently stayed static is still inspectable.
+    // Keep structural diagnostics ready for troubleshooting without logging identifiers or file bytes.
     void ensureDiagnosticsPermission()
 
     // Each item owns its own status/error. A failed image never aborts the
     // remaining files, so successful uploads stay visible.
     void (async () => {
-      for (const item of newItems) await uploadItem(item)
+      for (const item of newItems) if(item.phase==='queued') await uploadItem(item)
     })()
   }
 
@@ -817,7 +867,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     })
   }
 
-  function selectFiles(event: ChangeEvent<HTMLInputElement>) {
+  function selectFiles(event: ChangeEvent<HTMLInputElement>, expectLive=false) {
     const files = Array.from(event.target.files || [])
     // Reset immediately so selecting the same photo again is still observable
     // after a failed upload on iOS Safari/Android WebView.
@@ -826,7 +876,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       restoreScrollAnchor()
       return
     }
-    void addFiles(files).finally(restoreScrollAnchor)
+    void addFiles(files,'picker',expectLive).finally(restoreScrollAnchor)
   }
 
   async function pasteFromClipboard() {
@@ -966,6 +1016,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             className="sr-only"
           />
         </label>
+        {composerGallery?<label className="flex cursor-pointer items-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-brand-700">添加实况照片<input type="file" accept={CONTENT_IMAGE_ACCEPT} multiple disabled={!canAddMore||busy} onChange={event=>selectFiles(event,true)} className="sr-only" /></label>:null}
         <button
           type="button"
           disabled={!canAddMore || clipboardReading}
@@ -1007,7 +1058,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
               </div>
               <div className="space-y-1 p-2 text-xs font-bold">
                 <p className={item.phase === 'failed' ? 'text-red-600' : 'text-sky-700'} role="status">
-                  {item.phase === 'failed'
+                  {item.phase === 'source-choice' ? '等待选择实况来源' : item.phase === 'failed'
                     ? item.kind === 'live-photo'
                       ? '实况照片处理失败'
                       : `上传失败（${item.retryCount}/${CONTENT_IMAGE_MAX_RETRIES} 次重试）`
@@ -1018,20 +1069,26 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                     <div className="h-full bg-amber-500 transition-all" style={{ width: `${item.progress}%` }} />
                   </div>
                 ) : null}
-                {item.phase === 'failed' && item.error ? <p className="break-words text-red-600">{item.error}</p> : null}
+                {item.phase === 'source-choice' ? <p>{LIVE_PHOTO_MISSING_VIDEO_NOTICE}</p> : null}
+                {(item.phase === 'failed'||item.phase==='source-choice') && item.error ? <p className="break-words text-red-600">{item.error}</p> : null}
                 <div className="flex flex-wrap gap-2">
+                  {item.phase==='failed'&&item.kind==='live-photo'?<button type="button" className="text-brand-700" onClick={()=>{updatePendingUpload(item.id,{phase:'source-choice',pairedVideo:undefined,substituteVideo:undefined,error:undefined})}}>补选其他动态视频</button>:null}
+                  {item.phase==='source-choice'?<>
+                    <label className="cursor-pointer text-brand-700">补选动态视频<input type="file" accept="video/quicktime,video/mp4,.mov,.mp4" className="sr-only" onChange={event=>void selectLiveSource(item.id,event)} /></label>
+                    {item.substituteVideo?<><p className="basis-full text-slate-600">无法确认是原始配对视频。可以把这段视频作为替代动态，原图不会被覆盖。</p><button type="button" onClick={()=>resolveLiveSource(item.id,item.substituteVideo!,true)} className="text-brand-700">使用这段视频作为替代</button></>:null}
+                  </>:null}
                   {item.kind === 'live-photo' ? null : (
                     <button type="button" onClick={() => setEditingImage({ kind: 'pending', id: item.id, file: item.file })} disabled={isBusyPhase(item.phase)} className="text-brand-700 disabled:opacity-40">编辑</button>
                   )}
                   {item.phase === 'failed' && item.retryable !== false ? <button type="button" disabled={item.retryCount >= CONTENT_IMAGE_MAX_RETRIES} onClick={() => void uploadItem(item)} className="text-brand-700 disabled:cursor-not-allowed disabled:opacity-40">{item.retryCount >= CONTENT_IMAGE_MAX_RETRIES ? '重试次数已达上限' : '重试'}</button> : null}
                   {/* The still image is always valid, so a failed clip can be
                       posted as a plain photo — but only when the user says so. */}
-                  {item.phase === 'failed' && item.kind === 'live-photo' ? <button type="button" onClick={() => uploadAsImage(item)} className="text-amber-700">作为普通图片上传</button> : null}
+                  {(item.phase === 'failed'||item.phase==='source-choice') && item.kind === 'live-photo' ? <button type="button" disabled={item.resolvingSource} onClick={() => uploadAsImage(item)} className="text-amber-700">作为普通图片上传</button> : null}
                   {/* Available for every attempt, not only failures: the silent
                       "uploaded but stayed a still photo" case is the one that
                       needs a verdict. */}
                   {canDiagnose ? <button type="button" onClick={() => void copyDiagnostics(item)} className="text-slate-500">{diagnosticCopied === item.id ? '已复制' : '复制诊断信息'}</button> : null}
-                  <button type="button" onClick={() => removePendingUpload(item.id)} className="text-red-600">删除</button>
+                  <button type="button" onClick={() => removePendingUpload(item.id)} className="text-red-600">{item.phase==='source-choice'?'取消':'删除'}</button>
                 </div>
               </div>
             </article>
@@ -1136,9 +1193,6 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         </div>
       ) : null}
       {error ? <p className="text-sm font-bold text-red-600" role="alert">{error}</p> : null}
-      {liveNotice ? (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900" role="status">{liveNotice}</p>
-      ) : null}
       {busy ? <p className="text-xs font-bold text-slate-500" role="status">图片处理完成后才能发布帖子。</p> : null}
       {canDiagnose ? <button type="button" onClick={() => void copyAllDiagnostics()} className="text-xs font-bold text-slate-500 underline underline-offset-2">{diagnosticCopied === 'all' ? '已复制全部诊断' : '复制全部诊断信息'}</button> : null}
       {pendingUploads.some((item) => item.phase === 'failed') ? <p className="text-xs font-bold text-red-600" role="alert">有图片上传失败，请重试或删除失败图片后再发布。</p> : null}

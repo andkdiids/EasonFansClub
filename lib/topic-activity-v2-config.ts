@@ -1,3 +1,4 @@
+import { USER_REWARD_MAX_AMOUNT } from '@/lib/user-reward-constants'
 /**
  * Versioned configuration for the configurable topic-activity modules.
  *
@@ -54,8 +55,9 @@ export type TopicActivityV2PlatformRewards = {
 
 export type TopicActivityV2FixedReward = {
   enabled: boolean
-  type: 'POINTS'
+  type: 'POINTS' | 'EXPERIENCE'
   points: number
+  experience?: number
   description: string
   condition: TopicActivityV2Condition
   requiresReview: boolean
@@ -618,17 +620,19 @@ function normalizeFixedReward(value: unknown): TopicActivityV2FixedReward | stri
   const enabled = bool(input, 'enabled', false)
   const type = has(input, 'type') ? input.type : 'POINTS'
   const points = integer(input, 'points', 0, 0, MAX_POINTS)
+  const experience = integer(input, 'experience', 0, 0, USER_REWARD_MAX_AMOUNT)
   const description = text(input, 'description', '', MAX_DESCRIPTION_LENGTH)
   const condition = has(input, 'condition') ? input.condition : 'APPROVED_COMMENT'
   const requiresReview = bool(input, 'requiresReview', true)
-  if (enabled === null || type !== 'POINTS' || points === null || description === null || requiresReview === null || !['APPROVED_COMMENT', 'POLL', 'TEST', 'ADMIN_REVIEW'].includes(String(condition))) return 'fixedReward字段格式不正确'
-  if (enabled && points < 1) return '启用固定奖励时积分必须为正整数'
+  if (enabled === null || (type !== 'POINTS' && type !== 'EXPERIENCE') || points === null || experience === null || description === null || requiresReview === null || !['APPROVED_COMMENT', 'POLL', 'TEST', 'ADMIN_REVIEW'].includes(String(condition))) return 'fixedReward字段格式不正确'
+  if (type === 'POINTS' && (experience !== 0 || (enabled && points < 1))) return '固定挂号费配置无效'
+  if (type === 'EXPERIENCE' && (points !== 0 || experience < 1 || requiresReview !== true)) return '固定经验需为正整数并沿用人工审核'
   const startsAt = normalizeDate(input.startsAt, 'fixedReward.startsAt')
   const endsAt = normalizeDate(input.endsAt, 'fixedReward.endsAt')
   if (startsAt === undefined || endsAt === undefined) return 'fixedReward时间格式不正确'
   const rangeError = range(startsAt, endsAt, 'fixedReward')
   if (rangeError) return rangeError
-  return { enabled, type: 'POINTS', points, description, condition: condition as TopicActivityV2Condition, requiresReview, startsAt, endsAt }
+  return { enabled, type, points, ...(type === 'EXPERIENCE' ? { experience } : {}), description, condition: condition as TopicActivityV2Condition, requiresReview, startsAt, endsAt }
 }
 
 function normalizeProgram(value: unknown): TopicActivityV2Normalization {

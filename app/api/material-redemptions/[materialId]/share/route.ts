@@ -4,6 +4,7 @@ import { requireUser, enforceApiRateLimit } from '@/lib/security'
 import { emitRealtimeMany } from '@/lib/realtime'
 import { ensureFriendConversation } from '@/lib/friends'
 import { prisma } from '@/lib/prisma'
+import { advanceDirectSenderRead, allocateDirectMessageSequence } from '@/lib/direct-conversation-read'
 import { recordContentShareTask } from '@/lib/share-task'
 import {
   assertFriendShareTarget,
@@ -185,9 +186,11 @@ async function createMaterialShareMessage(input: {
         return { conversationId: conversation.id, message: existing, duplicate: true, awardedAmount: 0 }
       }
 
+      const sequence = await allocateDirectMessageSequence(tx, conversation.id)
       const message = await tx.directMessage.create({
         data: {
           conversationId: conversation.id,
+          sequence,
           senderId: input.senderId,
           type: MATERIAL_SHARE_MESSAGE_TYPE,
           content,
@@ -203,10 +206,7 @@ async function createMaterialShareMessage(input: {
         },
         data: { lastMessageAt: message.createdAt },
       })
-      await tx.conversationParticipant.updateMany({
-        where: { conversationId: conversation.id, userId: input.senderId },
-        data: { lastReadAt: input.now, isDeleted: false },
-      })
+      await advanceDirectSenderRead(tx, conversation.id, input.senderId, sequence, input.now)
       const task = await recordContentShareTask(tx, input.senderId, input.now)
       return { conversationId: conversation.id, message, duplicate: false, awardedAmount: task.awardedAmount }
     }, { timeout: 20_000, maxWait: 5_000 })

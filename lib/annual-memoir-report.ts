@@ -117,6 +117,8 @@ async function collect(tx: Prisma.TransactionClient, userId: string, start: Date
 export type MemoirReport = Awaited<ReturnType<typeof collect>>
 
 export async function generateMemoir(activityId: string, userId: string) {
+  const saved = await readMemoir(activityId, userId)
+  if (saved) return saved
   const result = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM Activity WHERE id = ${activityId} FOR UPDATE`
     await tx.$queryRaw`SELECT activityId FROM AnnualMemoirConfig WHERE activityId = ${activityId} FOR UPDATE`
@@ -124,8 +126,8 @@ export async function generateMemoir(activityId: string, userId: string) {
       where: { activityId }, include: { activity: true },
     })
     if (!config) return null
-    const existing = await tx.annualMemoirSnapshot.findUnique({ where: { userId_year: { userId, year: config.year } } })
-    if (existing) return existing.activityId === activityId ? existing : null
+    const existing = await tx.annualMemoirSnapshot.findUnique({ where: { userId_year_activityId: { userId, year: config.year, activityId } } })
+    if (existing) return existing
     const now = new Date()
     const configuredAndPublished = config.enabled && config.publishedYear === config.year && config.activity.type === 'TOPIC_ACTIVITY' &&
       config.activity.status === 'PUBLISHED' && !!config.activity.coverUrl &&

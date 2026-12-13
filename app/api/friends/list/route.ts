@@ -1,4 +1,4 @@
-import { actionableDirectMessagesByConversation } from '@/lib/direct-message-unread-policy'
+import { actionableDirectMessagesByConversation, directMessageSequenceOrder, directMessageVisibleAfterClear } from '@/lib/direct-message-unread-policy'
 import { NextResponse } from 'next/server'
 import { activeUserWhere } from '@/lib/friends'
 import { getPairRelations } from '@/lib/relation'
@@ -130,19 +130,19 @@ export async function GET(request: Request) {
       select: {
         id: true,
         lastMessageAt: true,
-        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true } },
+        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, clearedSequence: true } },
         DirectMessage: {
           where: { isDeleted: false },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          orderBy: directMessageSequenceOrder,
           take: 1,
-          select: { id: true, content: true, createdAt: true, senderId: true, type: true },
+          select: { id: true, content: true, createdAt: true, sequence: true, senderId: true, type: true },
         },
       },
     }) : []
   const visibleConversations = conversations.map((conversation) => {
     const participant = conversation.ConversationParticipant.find((item) => item.userId === user.id)
     const latest = conversation.DirectMessage[0]
-    return participant?.clearedAt && latest && latest.createdAt <= participant.clearedAt
+    return participant && latest && !directMessageVisibleAfterClear(latest, participant)
       ? { ...conversation, DirectMessage: [] }
       : conversation
   })
@@ -178,19 +178,22 @@ export async function GET(request: Request) {
   const visibleFriendIds = directoryRows.map(({ friend }) => friend.id)
   const visibleConversationIds = directoryRows.flatMap(({ conversation }) => conversation ? [conversation.id] : [])
   const [unreadByConversation, remarkMap, presenceByFriend, equippedBadgesMap] = await Promise.all([
-    actionableDirectMessagesByConversation(prisma, user.id, visibleConversationIds),
+    actionableDirectMessagesByConversation(prisma, user.id, visibleConversationIds, true),
     loadFriendRemarkMap(user.id, visibleFriendIds),
     getUndercoverPresenceForUsers(visibleFriendIds),
     getEquippedBadgesForUsers(visibleFriendIds),
   ])
 
   const friends = directoryRows.map(({ friend, conversation }) => {
+    const latest = conversation?.DirectMessage[0]
+    // Keep the legacy preview shape; an internal bigint must never reach JSON.
+    const lastMessage = latest ? { id: latest.id, content: latest.content, createdAt: latest.createdAt, senderId: latest.senderId, type: latest.type } : null
     const growth = calculateGrowthSummary(friend.experience, growthLevels)
     return {
       ...serializePublicUser(friend, growth.level, growth.levelName, remarkMap.get(friend.id) || null, equippedBadgesMap.get(friend.id) || [], true),
       groupId: groupByFriend.get(friend.id) || null,
       conversationId: conversation?.id || null,
-      lastMessage: conversation?.DirectMessage[0] || null,
+      lastMessage,
       // Derive this from the latest visible message instead of the mutable
       // conversation metadata.  This keeps legacy/stale lastMessageAt values
       // and deleted messages from changing the displayed order.

@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 
 export const SHUN_DAILY_RECEIVE_LIMIT = 7
 
-type ReceiveQuotaDb = Pick<Prisma.TransactionClient, 'shunMasterRound' | 'shunItemRoundEffect' | 'shunDefenseReceipt' | 'shunExclusiveChallenge'>
+type ReceiveQuotaDb = Pick<Prisma.TransactionClient, 'shunMasterRound' | 'shunDefenseReceipt' | 'shunExclusiveChallenge'>
 type ChallengeHit = { targetId: string; status: string; targetDelta: number | null }
 type CountMap = Map<string, number>
 
@@ -35,30 +35,25 @@ export function shunReceiveQuotaUsed(counts: { actual: ReadonlyMap<string, numbe
 /** Call from the existing settings-lock transaction for admissions. Read in batches
  * and count actual losses separately from seats reserved by unresolved challenges. */
 export async function readShunDailyReceiveQuota(tx: ReceiveQuotaDb, day: string, userIds: readonly string[],
-  options: { itemEffects: boolean; exclusive: boolean; reservations?: boolean }) {
+  options: { exclusive: boolean; reservations?: boolean }) {
   const ids = [...new Set(userIds)]
   if (!ids.length) return { actual: new Map<string, number>(), pending: new Map<string, number>() }
-  const settledAt = shunReceiveDayWindow(day)
-  const [takes, revenges, defenses, challenges] = await Promise.all([
+  const [takes, defenses, challenges] = await Promise.all([
     tx.shunMasterRound.groupBy({ by: ['victimId'], where: { victimId: { in: ids }, day, amount: { gt: 0 } }, _count: { _all: true } }),
-    options.itemEffects ? tx.shunItemRoundEffect.findMany({
-      where: { code: 'REVENGE', entry: { day }, round: { actorId: { in: ids } }, amount: { gt: 0 } },
-      select: { round: { select: { actorId: true } } },
-    }) : [],
     options.exclusive ? tx.shunDefenseReceipt.groupBy({
       by: ['actorId'], where: { actorId: { in: ids }, day, reflected: { gt: 0 } }, _count: { _all: true },
     }) : [],
     options.exclusive ? tx.shunExclusiveChallenge.findMany({
-      where: { targetId: { in: ids }, OR: [
+      where: { day, targetId: { in: ids }, OR: [
         ...(options.reservations === false ? [] : [{ status: 'WAITING' as const }]),
-        { settledAt, status: { in: ['SETTLED', 'TIMED_OUT'] }, targetDelta: { lt: 0 } },
+        { status: { in: ['SETTLED', 'TIMED_OUT'] }, targetDelta: { lt: 0 } },
       ] },
       select: { targetId: true, status: true, targetDelta: true },
     }) : [],
   ])
   const counts = tallyChallengeReceiptSeats(new Set(ids), challenges)
   for (const row of takes) add(counts.actual, row.victimId, row._count._all)
-  for (const { round } of revenges) add(counts.actual, round.actorId)
+  // REVENGE effects are durable history, but are not incoming quota debits.
   for (const row of defenses) add(counts.actual, row.actorId, row._count._all)
   return counts
 }

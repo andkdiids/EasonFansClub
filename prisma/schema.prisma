@@ -98,7 +98,7 @@ model AnnualMemoirSnapshot {
   settledAt DateTime?
   activity Activity @relation(fields: [activityId], references: [id], onDelete: Restrict)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  @@unique([userId, year])
+  @@unique([userId, year, activityId])
   @@index([activityId, settledAt, id])
 }
 
@@ -1317,6 +1317,7 @@ model Conversation {
   createdAt               DateTime                  @default(now())
   updatedAt               DateTime                  @updatedAt
   lastMessageAt           DateTime?
+  lastMessageSequence     BigInt                    @default(0)
   pairKey                 String?                   @unique
   ConversationParticipant ConversationParticipant[]
   DirectMessage           DirectMessage[]
@@ -1327,7 +1328,9 @@ model Conversation {
 model ConversationParticipant {
   id             String       @id @default(cuid())
   lastReadAt     DateTime?
+  lastReadSequence BigInt     @default(0)
   clearedAt      DateTime?
+  clearedSequence BigInt      @default(0)
   pinnedAt       DateTime?
   isDeleted      Boolean      @default(false)
   isMuted        Boolean      @default(false)
@@ -1595,10 +1598,12 @@ model DirectMessage {
   conversationId     String
   senderId           String
   clientMessageId    String?
+  sequence           BigInt?
   Conversation       Conversation            @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   User               User                    @relation(fields: [senderId], references: [id], onDelete: Cascade)
 
   @@unique([senderId, clientMessageId])
+  @@unique([conversationId, sequence])
   @@index([conversationId, createdAt])
 
   @@index([senderId, createdAt])
@@ -6816,6 +6821,7 @@ enum TopicActivityRewardStatus {
 enum TopicActivityRewardKind {
   POINTS
   BADGE
+  EXPERIENCE
 }
 
 enum TopicActivityRewardGrantItemStatus {

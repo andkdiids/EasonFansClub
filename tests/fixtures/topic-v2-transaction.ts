@@ -16,7 +16,7 @@ export function fixture(entries = [rewardEntry('weibo')]) {
   const activity: any = { id: 'activity-one', type: 'TOPIC_ACTIVITY', title: '本地测试活动', status: 'PUBLISHED', startsAt: new Date('2026-10-01T00:00:00Z'), endsAt: new Date('2026-10-31T00:00:00Z'), rewardGrantMode: 'IMMEDIATE', rewardGrantAt: null,
     participationMode: 'COMMENT', formSchema: null, allowImageAttachments: true, activityPostId: 'post-one', topicProgram: program, ActivityPost: { authorId: 'admin-one' } }
   const state: any = { submissions: [], grants: [], participations: [], reviews: [], audits: [], logs: [], votes: [], attempts: [],
-    entries: entries.map((entry) => ({ id: entry.id, activityId: activity.id, platformKey: entry.platformKey, config: structuredClone(entry), enabled: true })), assets: [], forms: [], points: 100, floor: 0 }
+    entries: entries.map((entry) => ({ id: entry.id, activityId: activity.id, platformKey: entry.platformKey, config: structuredClone(entry), enabled: true })), assets: [], forms: [], points: 100, floor: 0, experience: 100, exp: 100, expLogs: [], allowXpReviewer: true }
   const queries: string[] = []
   function comparable(value: any) {
     if (value instanceof Date) return value.getTime()
@@ -32,7 +32,7 @@ export function fixture(entries = [rewardEntry('weibo')]) {
       if (key === 'OR') return value.some((branch: any) => matches(row, branch))
       if (key === 'AND') return value.every((branch: any) => matches(row, branch))
       if (key === 'Activity') return matches(activity, value.is || value)
-      if (['activityId_userId', 'activityId_pollId_userId', 'activityId_userId_requestKey'].includes(key)) return matches(row, value)
+      if (['sourceType_sourceId', 'activityId_userId', 'activityId_pollId_userId', 'activityId_userId_requestKey'].includes(key)) return matches(row, value)
       if (key === 'Comment') return Boolean(row.Comment) && matches(row.Comment, value.is || value)
       if (value && typeof value === 'object' && !(value instanceof Date)) {
         if (Array.isArray(value.path) || typeof value.path === 'string') {
@@ -57,11 +57,21 @@ export function fixture(entries = [rewardEntry('weibo')]) {
   const table = (name: string, defaults: any = {}) => ({
     findMany: async ({ where = {}, take, orderBy }: any = {}) => {
       let rows = state[name].filter((row: any) => matches(row, where))
-      if (orderBy) rows = [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      if (orderBy) rows = [...rows].sort((a, b) => {
+        for (const item of (Array.isArray(orderBy) ? orderBy : [orderBy])) {
+          const [field, direction] = Object.entries(item)[0] ?? []
+          if (!field) continue
+          const left = comparable(a[field]), right = comparable(b[field])
+          const compare = left === right ? 0 : left == null ? -1 : right == null ? 1 : left < right ? -1 : 1
+          if (compare) return direction === 'desc' ? -compare : compare
+        }
+        return String(a.id).localeCompare(String(b.id))
+      })
       return rows.slice(0, take ?? rows.length)
     },
     findFirst: async ({ where = {} }: any = {}) => state[name].find((row: any) => matches(row, where)) || null,
     findUnique: async ({ where }: any) => state[name].find((row: any) => matches(row, where)) || null,
+    findUniqueOrThrow: async ({ where }: any) => { const row=state[name].find((record: any) => matches(record, where)); if (!row) throw new Error('fixture row missing ' + name); return row },
     count: async ({ where = {} }: any = {}) => state[name].filter((row: any) => matches(row, where)).length,
     create: async ({ data }: any) => { const row = { ...structuredClone(defaults), id: name + '-' + state[name].length, ...structuredClone(data) }; state[name].push(row); return row },
     update: async ({ where, data }: any) => { const row = state[name].find((row: any) => matches(row, where)); if (!row) throw new Error('fixture row missing ' + name); Object.assign(row, structuredClone(data)); return row },
@@ -77,12 +87,21 @@ export function fixture(entries = [rewardEntry('weibo')]) {
     $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => { const text = sql.join('?'); queries.push(text); return text.includes('FROM `User`') ? [{ id: 'user-one', points: state.points }] : state.logs.filter((log: any) => log.businessKey === values[0]) },
     activity: { findUnique: async () => activity, findFirst: async () => activity, update: async ({ data }: any) => Object.assign(activity, data) },
     user: { findUnique: async () => ({ id: 'user-one', status: 'ACTIVE', isDeleted: false, Profile: { id: 'profile-one' }, points: state.points }),
-      findFirst: async () => ({ id: 'user-one', nickname: '测试用户' }), update: async ({ data }: any) => { state.points += data.points.increment; return { points: state.points } } },
+      findFirst: async ({ where }: any) => where.id === 'admin-one' ? (state.allowXpReviewer ? { id: 'admin-one' } : null) :
+        ({ id: 'user-one', nickname: '测试用户', experience: state.experience, exp: state.exp }),
+      update: async ({ data }: any) => {
+        if (data.points) state.points += data.points.increment
+        if (data.experience) state.experience += data.experience.increment
+        if (data.exp) state.exp += data.exp.increment
+        return { points: state.points }
+      } },
+    growthLevelConfig: { findMany: async () => [] },
+    experienceLog: table('expLogs'),
     post: { findFirst: async () => ({ id: 'post-one', authorId: 'admin-one' }), update: async ({ data }: any) => { if (data.lastCommentFloor) state.floor++; return { lastCommentFloor: state.floor } } },
     reply: { create: async ({ data }: any) => ({ id: 'reply-' + state.submissions.length, ...data }) },
     topicActivitySubmission: table('submissions', { status: 'PENDING', commentDeletedAt: null }),
     annualMemoirConfig: { findUnique: async () => null },
-    topicActivityParticipation: table('participations'), topicActivityRewardGrant: table('grants', { status: 'PENDING' }),
+    topicActivityParticipation: table('participations'), topicActivityRewardGrant: table('grants', { status: 'PENDING', updatedAt: instant }),
     topicActivityRewardEntry: table('entries'), topicActivityImageAsset: table('assets'), topicActivityFormSubmission: table('forms'),
     topicActivityReviewLog: table('reviews'), adminActionLog: table('audits'), pointLog: table('logs'),
     topicActivityPollVote: table('votes'), topicActivityTestAttempt: table('attempts'), badge: { findUnique: async () => ({ isEnabled: true, isActive: true }) },

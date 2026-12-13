@@ -29,10 +29,10 @@ test('only the target seat may reserve and count toward incoming quota', () => {
 import { readShunDailyReceiveQuota } from '../lib/shun-daily-receive-limit'
 import type { Prisma } from '@prisma/client'
 
-test('ordinary, revenge, defense and target challenge losses share the same total', async () => {
+test('ordinary, defense and target challenge losses share capacity; reversal history does not', async () => {
   const tx = {
     shunMasterRound: { groupBy: async () => [{ victimId:'target',_count:{_all:3} }] },
-    shunItemRoundEffect: { findMany: async () => [{ round:{actorId:'target'} }] },
+    shunItemRoundEffect: { findMany: async () => { assert.fail('Revenge history must not be queried for incoming quota') } },
     shunDefenseReceipt: { groupBy: async () => [{ actorId:'target',_count:{_all:1} }] },
     shunExclusiveChallenge: { findMany: async () => [
       { actorId:'other',targetId:'target',status:'SETTLED',actorDelta:14,targetDelta:-7 },
@@ -40,8 +40,8 @@ test('ordinary, revenge, defense and target challenge losses share the same tota
       { actorId:'another',targetId:'target',status:'SETTLED',actorDelta:7,targetDelta:7 },
     ] },
   } as unknown as Prisma.TransactionClient
-  const result=await readShunDailyReceiveQuota(tx,'2026-12-12',['target'],{itemEffects:true,exclusive:true})
-  assert.equal(shunReceiveQuotaUsed(result,'target'),6)
-  assert.equal(result.actual.get('target'),6)
+  const result=await readShunDailyReceiveQuota(tx,'2026-12-12',['target'],{exclusive:true})
+  assert.equal(shunReceiveQuotaUsed(result,'target'),5)
+  assert.equal(result.actual.get('target'),5)
   assert.equal(result.pending.get('target'),undefined)
 })

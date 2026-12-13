@@ -72,7 +72,7 @@ export async function uploadSiteImage(params: { key: string; body: Buffer; conte
 
 /** Upload an object with an explicit private ACL. Used for form/review images
  * whose visibility is restricted by application-level authorization. */
-export async function uploadPrivateSiteImage(params: { key: string; body: Buffer; contentType?: string }) {
+export async function uploadPrivateSiteImage(params: { key: string; body: Buffer; contentType?: string; timeoutMs?: number }) {
   const config = getConfig()
   const key = params.key.trim().replace(/^\/+/, '')
   if (!key || key.includes('..')) throw new SiteMediaStorageError('图片对象路径无效')
@@ -95,7 +95,7 @@ export async function uploadPrivateSiteImage(params: { key: string; body: Buffer
         ACL: 'private',
       }),
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('COS_UPLOAD_TIMEOUT')), COS_UPLOAD_TIMEOUT_MS)
+        timeout = setTimeout(() => reject(new Error('COS_UPLOAD_TIMEOUT')), params.timeoutMs ?? COS_UPLOAD_TIMEOUT_MS)
       }),
     ])
     return key

@@ -1,3 +1,4 @@
+import { auditShunRevengeDay } from '@/lib/shun-revenge-audit'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
@@ -13,6 +14,16 @@ export async function GET(request: Request) {
   const guard = await requireAdmin('site_config_manage')
   if (!guard.user) return guard.response
   const query = new URL(request.url).searchParams
+  if (query.get('audit') === 'REVENGE') {
+    const day = query.get('day') ?? shunDay(new Date())
+    const after = query.get('after')
+    const date = new Date(day + 'T00:00:00+08:00')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(date.getTime()) ||
+        shunDay(date) !== day || (after && !/^[a-z0-9_-]{1,100}$/i.test(after))) {
+      return json({ message: '查询参数无效。' }, 400)
+    }
+    return json(await auditShunRevengeDay(prisma, day, after))
+  }
   const day = query.get('day') || shunDay(new Date())
   const page = Number(query.get('page') || '1')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(page) || page < 1 || page > 200) return json({ message: '查询参数无效。' }, 400)
