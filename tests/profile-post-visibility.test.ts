@@ -15,6 +15,7 @@ type ProfileWhere = {
   publicationStatus?: string | { in?: string[] }
   publishedAt?: { not: null }
   moderationStatus?: { in?: string[] }
+  WebVideoSubmission?: { is: { state: { in: string[] } } }
   OR?: ProfileWhere[]
 }
 
@@ -38,8 +39,9 @@ test('作者/管理员保留待审核和拒绝状态的私有可见性', () => {
 
   assert.equal(where.isDeleted, false)
   assert.equal(where.authorId, 'user-a')
-  assert.equal(where.OR?.length, 2)
-  const [immediate, scheduled] = where.OR || []
+  assert.equal(where.OR?.length, 3)
+  const [videoHold, immediate, scheduled] = where.OR || []
+  assert.deepEqual(videoHold, {status: 'DRAFT', publicationStatus: 'WAITING_REVIEW', WebVideoSubmission: {is: {state: {in: ['PROCESSING', 'FAILED']}}}})
   assert.equal(immediate.status, 'PUBLISHED')
   assert.deepEqual(immediate.moderationStatus?.in, ['PENDING', 'REJECTED', 'APPROVED', 'VIOLATION'])
   assert.equal(immediate.OR?.some((item) => item.publicationStatus === 'WAITING_REVIEW'), true)

@@ -8,7 +8,6 @@ import { AdminPostActions, DeletePostButton, FavoriteButton, LikeButton } from '
 import { CommentSectionBoundary } from '@/components/CommentSectionBoundary'
 import { RichPostContent, type PostMusicReferenceDisplay } from '@/components/posts/RichPostContent'
 import { PostMediaCarousel } from '@/components/PostMediaCarousel'
-import { PostVideoSubmissionPanel } from '@/components/posts/PostVideoSubmissionPanel'
 import { LikeAvatars } from '@/components/LikeAvatars'
 import { PostRepliesSection } from '@/components/PostRepliesSection'
 import { topicReviewCountsFromGroups, topicVisibleReplyAuthor, type TopicReviewCounts } from '@/lib/topic-review-filter'
@@ -948,6 +947,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
 
   const videoState = postCore.WebVideoSubmission?.state
   if ((viewerIsAuthor || viewerIsAdmin) && (videoState === 'PROCESSING' || videoState === 'FAILED')) {
+    const { PostVideoSubmissionPanel } = await import('@/components/posts/PostVideoSubmissionPanel')
     return <PostVideoSubmissionPanel postId={postId} title={postCore.title} returnTo={returnTo} initialState={videoState} canManage={viewerIsAuthor} />
   }
 
