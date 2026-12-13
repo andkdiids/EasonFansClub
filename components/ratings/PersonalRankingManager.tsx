@@ -4,6 +4,8 @@ import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { MusicCover } from '@/components/music/MusicCover'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { RatingAlbumShelf } from './RatingAlbumShelf'
+import { RatingAlbumQuickView } from './RatingAlbumQuickView'
 import type { PersonalRankingItemView, PersonalRankingKind, PersonalRankingView, PublicCommentView } from '@/lib/personal-ranking'
 
 type OptionItem = {
@@ -21,6 +23,13 @@ type OptionsResult = { items: OptionItem[]; page: number; total: number; hasMore
 type CommentsResult = { items: PublicCommentView[]; page: number; pageSize: number; total: number; hasMore: boolean }
 
 const LIMITS: Record<PersonalRankingKind, number> = { SONG: 27, ALBUM: 10 }
+const PERSONAL_CHART_TTL_MS = 25_000
+const activeChartCache = new Map<string, { rank: PersonalRankingView; time: number }>()
+let cacheViewer: string | null = null
+function storeRanking(viewer: string | null, kind: PersonalRankingKind, rank: PersonalRankingView) {
+  if (!viewer || viewer !== cacheViewer) return
+  activeChartCache.set(kind, { rank, time: Date.now() })
+}
 
 async function responseJson<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}))
@@ -43,7 +52,7 @@ function moveItem(items: PersonalRankingItemView[], itemId: string, targetIndex:
   return next.map((entry, index) => ({ ...entry, position: index + 1 }))
 }
 
-export function PersonalRankingManager({ type, authenticated }: Readonly<{ type: PersonalRankingKind; authenticated: boolean }>) {
+export function PersonalRankingManager({ type, authenticated, viewerKey = null }: Readonly<{ type: PersonalRankingKind; authenticated: boolean; viewerKey?: string | null }>) {
   const limit = LIMITS[type]
   const noun = type === 'SONG' ? '单曲' : '专辑'
   const [items, setItems] = useState<PersonalRankingItemView[]>([])
@@ -73,10 +82,21 @@ export function PersonalRankingManager({ type, authenticated }: Readonly<{ type:
     itemsRef.current = next.items
     desiredOrderRef.current = next.items.map((item) => item.id)
     setItems(next.items)
-  }, [])
+    storeRanking(viewerKey, type, next)
+  }, [type, viewerKey])
 
-  const loadRanking = useCallback(async () => {
+  const loadRanking = useCallback(async (allowRecent = false) => {
     if (!authenticated) return
+    if (cacheViewer !== viewerKey) {
+      activeChartCache.clear()
+      cacheViewer = viewerKey
+    }
+    const cached = viewerKey ? activeChartCache.get(type) : undefined
+    if (allowRecent && cached && Date.now() - cached.time < PERSONAL_CHART_TTL_MS) {
+      applyRanking(cached.rank)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setMessage('')
     try {
@@ -86,11 +106,11 @@ export function PersonalRankingManager({ type, authenticated }: Readonly<{ type:
     } finally {
       setLoading(false)
     }
-  }, [applyRanking, authenticated, type])
+  }, [applyRanking, authenticated, type, viewerKey])
 
   useEffect(() => {
     mountedRef.current = true
-    void loadRanking()
+    void loadRanking(true)
     return () => {
       mountedRef.current = false
       if (orderTimerRef.current) clearTimeout(orderTimerRef.current)
@@ -128,6 +148,7 @@ export function PersonalRankingManager({ type, authenticated }: Readonly<{ type:
         body: JSON.stringify({ type, revision: revisionRef.current, items: sentOrder.map((id, index) => ({ id, position: index + 1 })) }),
       }))
       revisionRef.current = result.revision
+      storeRanking(viewerKey, type, result)
       if (sameOrder(desiredOrderRef.current, sentOrder)) {
         itemsRef.current = result.items
         setItems(result.items)
@@ -144,7 +165,7 @@ export function PersonalRankingManager({ type, authenticated }: Readonly<{ type:
         void flushOrder()
       }
     }
-  }, [loadRanking, type])
+  }, [loadRanking, type, viewerKey])
 
   function queueOrder(next: PersonalRankingItemView[]) {
     if (busy) return
@@ -334,12 +355,20 @@ export function PersonalRankingManager({ type, authenticated }: Readonly<{ type:
       {message ? <p role="status" className="mt-3 text-xs font-bold text-slate-600">{message}</p> : null}
       {loading ? <div className="mt-5 border border-sky-100 bg-white p-8 text-center text-sm font-bold text-slate-500">正在加载个人榜单…</div> : null}
       {!loading && !items.length ? <div className="mt-5 border border-dashed border-sky-200 bg-sky-50/55 p-8 text-center"><p className="font-black text-brand-950">你的 Top {noun}还没有内容</p><p className="mt-2 text-sm font-bold text-slate-500">{type === 'SONG' ? '把真正喜欢的歌放进自己的榜单吧。' : '把真正喜欢的专辑放进自己的榜单吧。'}</p><button type="button" onClick={openPicker} className="mt-5 bg-brand-950 px-5 py-3 text-sm font-black text-white">+ 添加{noun}</button></div> : null}
+      {type === 'ALBUM' && items.length ? <div className="mt-5">
+        <RatingAlbumShelf label="个人专辑唱片架" positionKey={viewerKey ? 'personal:' + viewerKey : undefined} albums={items.map((item, index) => ({
+          id: item.targetId, title: item.title, coverUrl: item.coverUrl, fallbackCoverUrl: item.fallbackCoverUrl,
+          rank: index + 1, subtitle: [item.artist, item.releaseYear, item.languageLabel].filter(Boolean).join(' · '),
+        }))} />
+      </div> : null}
       {items.length ? <div className="mt-5 space-y-3" onDragEnd={() => { draggedIdRef.current = null }}>
-        {items.map((item, index) => <article key={item.id} data-ranking-item={item.id} onDragOver={(event) => dragOver(item.id, event)} className="grid min-w-0 grid-cols-[2.25rem_4.5rem_minmax(0,1fr)_2.75rem] gap-3 border border-sky-100 bg-white p-3 shadow-sm sm:grid-cols-[3rem_5.25rem_minmax(0,1fr)_3rem] sm:gap-4 sm:p-4">
+        {items.map((item, index) => <article key={item.id} data-ranking-item={item.id} onDragOver={(event) => dragOver(item.id, event)} className="grid min-w-0 grid-cols-[1.55rem_2.65rem_minmax(0,1fr)_2.75rem] gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 transition-colors hover:bg-[var(--surface-elevated)] sm:grid-cols-[2.4rem_3.5rem_minmax(0,1fr)_3rem] sm:gap-4 sm:px-4 sm:py-2.5">
           <span className="pt-1 text-center text-lg font-black tabular-nums text-brand-500">{String(index + 1).padStart(2, '0')}</span>
-          <MusicCover src={item.coverUrl} fallbackSrc={item.fallbackCoverUrl} alt={`${item.title}封面`} variant="thumb-sm" className="aspect-square w-full border border-sky-100" sizes="84px" />
+          {type === 'SONG' && item.albumId && item.albumName ? <RatingAlbumQuickView title={item.title} coverUrl={item.coverUrl} fallbackCoverUrl={item.fallbackCoverUrl}
+            album={{ id: item.albumId, title: item.albumName, coverUrl: item.fallbackCoverUrl || item.coverUrl }} />
+          : <MusicCover src={item.coverUrl} fallbackSrc={item.fallbackCoverUrl} alt={`${item.title}封面`} variant="thumb-sm" className="aspect-square w-full rounded-lg border border-[var(--border)]" sizes="56px" />}
           <div className="min-w-0">
-            <h3 className="truncate text-base font-black text-brand-950 sm:text-lg">{item.title}</h3>
+            <h3 className="truncate text-sm font-black text-[var(--foreground)] sm:text-base"><Link prefetch={false} href={'/ratings/' + (type === 'SONG' ? 'songs/' : 'albums/') + encodeURIComponent(item.targetId)} className="hover:underline">{item.title}</Link></h3>
             {item.albumName ? <p className="mt-1 truncate text-sm font-bold text-slate-600">《{item.albumName}》</p> : null}
             <p className="mt-1 truncate text-xs font-bold text-slate-500">{item.releaseYear} · {item.languageLabel}</p>
             {editingId === item.id ? <div className="mt-3"><label className="text-xs font-black text-slate-700" htmlFor={`note-${item.id}`}>我的感想</label><textarea id={`note-${item.id}`} value={noteDraft} maxLength={1000} onChange={(event) => setNoteDraft(event.target.value)} className="mt-1 min-h-24 w-full resize-y border border-sky-200 p-3 text-sm font-bold leading-6 outline-none focus:border-brand-400" placeholder="写下这部作品对你的意义（可选）" /><p className="mt-1 text-right text-[11px] font-bold text-slate-400">{noteDraft.length} / 1000</p><div className="mt-2 flex gap-2"><button type="button" disabled={busy} onClick={() => void saveNote(item.id)} className="bg-brand-950 px-3 py-2 text-xs font-black text-white">保存</button><button type="button" onClick={() => setEditingId(null)} className="border border-sky-100 px-3 py-2 text-xs font-black text-slate-600">取消</button></div></div> : item.note ? <button type="button" onClick={() => { setEditingId(item.id); setNoteDraft(item.note || '') }} className="mt-3 block w-full text-left"><span className="block text-xs font-black text-slate-600">我的感想</span><span className="mt-1 block whitespace-pre-wrap break-words text-sm font-bold leading-6 text-slate-700">{item.note}</span></button> : <button type="button" onClick={() => { setEditingId(item.id); setNoteDraft('') }} className="mt-3 text-xs font-black text-brand-600">+ 写下我的感想</button>}

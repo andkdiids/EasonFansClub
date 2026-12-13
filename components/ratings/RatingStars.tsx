@@ -15,7 +15,7 @@ function StarVisual({ score, index }: Readonly<{ score: number; index: number }>
   return (
     <span className="pointer-events-none absolute inset-0" aria-hidden="true">
       <span className="absolute inset-0 text-slate-300/55 dark:text-slate-600">★</span>
-      <span className="absolute inset-y-0 left-0 overflow-hidden text-amber-400" style={{ width: fill + '%' }}>★</span>
+      <span className="absolute inset-y-0 left-0 overflow-hidden text-amber-400 motion-safe:transition-[width] motion-safe:duration-200" style={{ width: fill + '%' }}>★</span>
     </span>
   )
 }

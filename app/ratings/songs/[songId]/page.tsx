@@ -5,6 +5,7 @@ import { MusicCover } from '@/components/music/MusicCover'
 import { RatingComposer } from '@/components/ratings/RatingComposer'
 import { RatingReviews } from '@/components/ratings/RatingReviews'
 import { RatingStars } from '@/components/ratings/RatingStars'
+import { RatingChartBackLink } from '@/components/ratings/RatingChartMotion'
 import { getCurrentUser } from '@/lib/auth'
 import { getSongRatingDetail } from '@/lib/rating-service'
 import { formatAverageScore, formatRatingCount, parseRatingReviewSort, type RatingReviewSort } from '@/lib/rating-types'
@@ -28,7 +29,7 @@ export default async function RatingSongPage({ params, searchParams }: { params:
   const nextPath = `/ratings/songs/${songId}${sort === 'latest' ? '?sort=latest' : ''}`
   return (
     <PageContainer className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-9">
-      <Link href="/ratings?type=songs" className="text-sm font-black text-brand-700 hover:underline">← 返回单曲榜</Link>
+      <RatingChartBackLink fallback="/ratings?type=songs">← 返回单曲榜</RatingChartBackLink>
 
       <section className="mt-5 grid gap-5 border border-sky-100 bg-white/90 p-5 shadow-sm sm:p-7 md:grid-cols-[180px_minmax(0,1fr)] md:items-center">
         <MusicCover src={detail.song.coverUrl} fallbackSrc={detail.song.fallbackCoverUrl} alt={`${detail.song.title}封面`} variant="large" className="mx-auto aspect-square w-full max-w-[180px] border border-sky-100" sizes="180px" priority />

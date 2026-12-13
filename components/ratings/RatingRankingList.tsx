@@ -8,6 +8,8 @@ import { MusicCover } from '@/components/music/MusicCover'
 import { scrollToSectionTop } from '@/lib/pagination'
 import { formatAverageScore, formatRatingCount, ratingTargetPath, type RatingLanguage, type RatingTarget } from '@/lib/rating-types'
 import { RatingStars } from './RatingStars'
+import { RatingAlbumShelf } from './RatingAlbumShelf'
+import { RatingAlbumQuickView } from './RatingAlbumQuickView'
 import type { RatingListItem } from '@/lib/rating-service'
 
 function hrefFor({ target, language, query, page }: { target: RatingTarget; language: RatingLanguage; query: string; page: number }) {
@@ -53,18 +55,25 @@ export function RatingRankingList({ items, target, language, query, page, pageSi
         <span className="text-xs font-bold text-slate-500">共 {total.toLocaleString('zh-CN')} 项 · 每页 {pageSize}</span>
       </div>
 
-      {items.length ? (
+      {items.length && target === 'album' ? (
+        <RatingAlbumShelf key={language + ':' + query + ':' + page} positionKey={'public:' + language + ':' + query + ':' + page} albums={items.map((item, index) => ({
+          id: item.id, title: item.title, coverUrl: item.coverUrl, fallbackCoverUrl: item.fallbackCoverUrl,
+          rank: (page - 1) * pageSize + index + 1, score: item.averageScore,
+          subtitle: [item.artist, item.releaseYear, item.languageLabel].filter(Boolean).join(' · '),
+        }))} />
+      ) : items.length ? (
         <div className="space-y-3">
           {items.map((item, index) => (
-            <Link
+            <article
               key={item.id}
-              href={ratingTargetPath(item.target, item.id)}
-              className="group grid min-w-0 grid-cols-[2.4rem_4.5rem_minmax(0,1fr)_auto] items-center gap-3 border border-sky-100 bg-white/90 p-3 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md sm:grid-cols-[3.2rem_5.25rem_minmax(0,1fr)_auto] sm:gap-4 sm:p-4"
+              className="group grid min-w-0 grid-cols-[1.75rem_2.6rem_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 transition-colors hover:bg-[var(--surface-elevated)] sm:grid-cols-[3.2rem_5.25rem_minmax(0,1fr)_auto] sm:gap-4 sm:p-4"
             >
               <span className="text-center text-lg font-black tabular-nums text-brand-500 sm:text-xl">{String((page - 1) * pageSize + index + 1).padStart(2, '0')}</span>
-              <MusicCover src={item.coverUrl} fallbackSrc={item.fallbackCoverUrl} alt={`${item.title}封面`} variant="thumb-sm" className="aspect-square w-full border border-sky-100" sizes="84px" />
+              {item.albumId && item.albumName ? <RatingAlbumQuickView title={item.title} coverUrl={item.coverUrl} fallbackCoverUrl={item.fallbackCoverUrl}
+                album={{ id: item.albumId, title: item.albumName, coverUrl: item.fallbackCoverUrl || item.coverUrl }} />
+              : <MusicCover src={item.coverUrl} fallbackSrc={item.fallbackCoverUrl} alt={`${item.title}封面`} variant="thumb-sm" className="aspect-square w-full rounded-lg border border-[var(--border)]" sizes="56px" />}
               <span className="min-w-0">
-                <strong className="block truncate text-base font-black text-brand-950 sm:text-lg">{item.title}</strong>
+                <Link href={ratingTargetPath(item.target, item.id)} prefetch={false} className="block truncate text-sm font-black text-[var(--foreground)] hover:underline sm:text-base">{item.title}</Link>
                 {item.target === 'song' ? <span className="mt-1 block truncate text-sm font-bold text-slate-600">《{item.albumName || '未归档'}》</span> : <span className="mt-1 block truncate text-sm font-bold text-slate-600">{item.artist || '陈奕迅'} · 专辑</span>}
                 <span className="mt-1 block truncate text-xs font-bold text-slate-500">{item.releaseYear} · {item.languageLabel}</span>
                 <span className="mt-2 flex min-w-0 items-center gap-2">
@@ -76,7 +85,7 @@ export function RatingRankingList({ items, target, language, query, page, pageSi
                 <span className="block font-black text-slate-700">{formatRatingCount(item.ratingCount)} 人评分</span>
                 <span className="block">{formatRatingCount(item.reviewCount)} 条评价</span>
               </span>
-            </Link>
+            </article>
           ))}
         </div>
       ) : (
