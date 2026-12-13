@@ -841,11 +841,6 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
 
   useImperativeHandle(ref, () => ({
     addFiles,
-    openPicker() {
-      if (!pickerRef.current || pickerRef.current.disabled) return
-      rememberScrollAnchor()
-      pickerRef.current.click()
-    },
     getUploadState,
     getLocalPreviewAssets: () => pendingUploadsRef.current.map(item => ({
       id: item.id,
@@ -853,6 +848,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       status: item.phase === 'failed' ? 'failed' : 'pending',
       live: item.kind === 'live-photo',
     })),
+    openPicker() {
+      if (!pickerRef.current || pickerRef.current.disabled) return
+      rememberScrollAnchor()
+      pickerRef.current.click()
+    },
   }))
 
   function rememberScrollAnchor() {
@@ -1033,7 +1033,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             accept={onStandaloneVideos ? CONTENT_IMAGE_ACCEPT + ',.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm' : CONTENT_IMAGE_ACCEPT}
             multiple
             disabled={!onStandaloneVideos && (busy || (composerGallery && !canAddMore))}
-            onChange={event => selectFiles(event)}
+            onChange={selectFiles}
             className="sr-only"
           />
         </label>
