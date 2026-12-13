@@ -97,6 +97,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
           key={user.id + ':' + post.id + ':' + post.updatedAt.toISOString()}
           postId={post.id}
           viewerId={user.id}
+          canEditVideoAttachments={isOwner}
           revision={post.updatedAt.toISOString()}
           detailHref={detailHref}
           initialTitle={post.title}

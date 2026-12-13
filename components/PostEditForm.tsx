@@ -21,6 +21,7 @@ export type ExistingTopic = { id: string; name: string }
 export function PostEditForm({
   postId,
   viewerId,
+  canEditVideoAttachments = false,
   revision,
   detailHref,
   initialTitle,
@@ -34,6 +35,7 @@ export function PostEditForm({
 }: Readonly<{
   postId: string
   viewerId: string
+  canEditVideoAttachments?: boolean
   revision: string
   detailHref: string
   initialTitle: string
@@ -103,9 +105,9 @@ export function PostEditForm({
           setRichContent(rich.valid ? rich.value : null)
           setBoardId(data.boardId)
           setVisibility(data.visibility)
-          setMedia((items) => items.map((item) => ({ ...item, removed: data.removedIds.includes(item.id) })))
+          setMedia((items) => items.map((item) => ({ ...item, removed: (canEditVideoAttachments || !postVideoSourcesFromCover(item.url)) && data.removedIds.includes(item.id) })))
           setAddImageUrls(data.addImageUrls)
-          try { setAddVideoAssetIds(parseRequestedWebPostVideoIds(data.addVideoAssetIds)) } catch { /* Unusable local data. */ }
+          try { if (canEditVideoAttachments) setAddVideoAssetIds(parseRequestedWebPostVideoIds(data.addVideoAssetIds)) } catch { /* Unusable local data. */ }
           setTopicNames(data.topicNames)
           setDraftStatus('已恢复本机编辑草稿')
         } else {
@@ -212,7 +214,7 @@ export function PostEditForm({
     setError('')
     try {
       const keepMediaIds = photoMedia.filter((item) => !item.removed).map((item) => item.id)
-      const removeVideoMediaIds = videoMedia.filter(item => item.removed).map(item => item.id)
+      const removeVideoMediaIds = !canEditVideoAttachments ? [] : videoMedia.filter(item => item.removed).map(item => item.id)
       const basePayload = { title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls,
         ...(addVideoAssetIds.length ? { addVideoAssetIds } : {}),
         ...(removeVideoMediaIds.length ? { removeVideoMediaIds } : {}),
@@ -304,20 +306,20 @@ export function PostEditForm({
       <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
       </div>
-      <PostComposerVideos ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
+      {canEditVideoAttachments && <PostComposerVideos ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
         disabled={!draftReady || submitting}
         onReady={id => setAddVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onRemove={id => setAddVideoAssetIds(current => current.filter(existing => existing !== id))}
-        onBusyChange={busy => { videosBusyRef.current = busy; setVideosBusy(busy) }} />
+        onBusyChange={busy => { videosBusyRef.current = busy; setVideosBusy(busy) }} />}
       {videoMedia.map(item => {
         const ref = postVideoSourcesFromCover(item.url)
         if (!ref) return null
         return <div key={item.id} className="flex flex-wrap items-start gap-2">
           {!item.removed && <video controls playsInline preload="none" poster={ref.poster} src={ref.source}
             aria-label="帖子原视频" className="max-h-64 max-w-full rounded-md" />}
-          <button type="button" className="text-sm" onClick={() => toggleRemove(item.id)}>
+          {canEditVideoAttachments && <button type="button" className="text-sm" onClick={() => toggleRemove(item.id)}>
             {item.removed ? '恢复原视频' : '移除原视频'}
-          </button>
+          </button>}
         </div>
       })}
       <section className="space-y-3" id="edit-photos" hidden={!photoOpen && !imagesUploading}>

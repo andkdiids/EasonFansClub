@@ -75,6 +75,29 @@ test('video upload reservation and background lease are atomic in disposable MyS
     assert.equal(await finishWebPostVideo(a.id, recovered.leaseToken, result, future), true)
     assert.equal(await finishWebPostVideo(a.id, recovered.leaseToken, result, future), false)
     assert.equal(await claimWebPostVideo(future), null)
+    const {cleanupOneWebPostVideo} = await import('../lib/web-post-video-cleanup')
+    const deleted: string[] = []
+    const provider = {abort: async (key: string) => { deleted.push('abort:' + key) },
+      deleteRaw: async (key: string) => { deleted.push(key) },
+      deleteRendition: async (key: string) => { deleted.push(key) }}
+    // A failing object-store request keeps the reservation, releases the lease, and backs off.
+    assert.equal(await cleanupOneWebPostVideo({...provider, abort: async () => { throw new Error('provider unavailable') }}, future), 'cleanup-retry')
+    assert.equal(await cleanupOneWebPostVideo(provider, future), 'idle')
+    await assert.rejects(reserveWebPostVideo(other, {requestId: randomUUID(), bytes: 32}, policy), /upload_quota/)
+    const due = new Date(future.getTime() + 31 * 60_000)
+    const outcomes = await Promise.all([cleanupOneWebPostVideo(provider, due), cleanupOneWebPostVideo(provider, due)])
+    assert.deepEqual(outcomes.sort(), ['cleaned', 'idle'])
+    assert.deepEqual(deleted, ['abort:' + cancellable.rawKey, cancellable.rawKey])
+    assert.notEqual((await reserveWebPostVideo(other, {requestId: randomUUID(), bytes: 32}, policy)).id, cancellable.id)
+    // A consumed post's expired asset remains untouched.
+    await prisma.webPostVideoAsset.update({where: {id: a.id}, data: {consumedByPostId: 'fixture-post', expiresAt: new Date(0)}})
+    assert.equal(await cleanupOneWebPostVideo(provider, due), 'idle')
+    await prisma.webPostVideoAsset.update({where: {id: a.id}, data: {consumedByPostId: null, expiresAt: new Date(due.getTime() + 1000)}})
+    // The later expiry models a draft pin and is not eligible.
+    assert.equal(await cleanupOneWebPostVideo(provider, due), 'idle')
+    assert.equal(await cleanupOneWebPostVideo(provider, new Date(due.getTime() + 1000)), 'cleaned')
+    assert.deepEqual(deleted.slice(2), ['abort:' + a.rawKey, a.rawKey, result.videoKey, result.coverKey])
+    assert.equal((await prisma.webPostVideoAsset.findUnique({where: {id: a.id}}))?.state, 'CLEANED')
   } finally {
     await prisma.$disconnect()
   }

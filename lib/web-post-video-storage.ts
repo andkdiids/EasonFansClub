@@ -92,7 +92,16 @@ export function makePrivatePostVideoStorage(config: SiteStorageConfig) {
     },
     async abort(rawKey: string, UploadId: string) {
       return new Promise<void>((resolve, reject) => cos.multipartAbort({...key(rawKey), UploadId}, (error) =>
-        error && error.code !== 'NoSuchUpload' ? reject(error) : resolve()))
+        error && error.code !== 'NoSuchUpload' && error.statusCode !== 404 ? reject(error) : resolve()))
+    },
+    async deleteRaw(rawKey: string) {
+      await new Promise<void>((resolve, reject) => cos.deleteObject(key(rawKey), error =>
+        error && error.statusCode !== 404 ? reject(new Error("video_raw_cleanup_failed")) : resolve()))
+    },
+    async deleteRendition(outputKey: string) {
+      if (!readyKey.test(outputKey)) throw new Error("invalid_video_output_object")
+      await new Promise<void>((resolve, reject) => cos.deleteObject({Bucket: location.bucket, Region: location.region, Key: outputKey}, error =>
+        error && error.statusCode !== 404 ? reject(new Error("video_rendition_cleanup_failed")) : resolve()))
     },
     async listParts(rawKey: string, UploadId: string) {
       const parts: ListedVideoPart[] = []

@@ -3,15 +3,23 @@ import {isAbsolute} from 'node:path'
 import {claimWebPostVideo, finishWebPostVideo, retryWebPostVideo} from './web-post-video-repository'
 import {getActiveWebPostVideoPolicy} from './web-post-video-runtime'
 import {getPrivatePostVideoStorage} from './web-post-video-storage'
+import {cleanupOneWebPostVideo} from './web-post-video-cleanup'
 import {processClaimedPostVideo} from './web-post-video-worker'
+
+let nextCleanupAt = 0
 
 export async function processOneWebPostVideo() {
   const ffprobePath = process.env.WEB_POST_VIDEO_FFPROBE_PATH
   if (!ffprobePath || !isAbsolute(ffprobePath)) return 'disabled'
-  const policy = await getActiveWebPostVideoPolicy()
-  if (!policy?.enabled) return 'disabled'
   const storage = getPrivatePostVideoStorage()
   if (!storage) return 'disabled'
+  if (Date.now() >= nextCleanupAt) {
+    nextCleanupAt = Date.now() + 60_000
+    const cleanup = await cleanupOneWebPostVideo(storage)
+    if (cleanup !== 'idle') return cleanup
+  }
+  const policy = await getActiveWebPostVideoPolicy()
+  if (!policy?.enabled) return 'disabled'
   const row = await claimWebPostVideo()
   if (!row?.leaseToken || !row.leaseUntil) return 'idle'
   const {leaseToken, leaseUntil} = row
