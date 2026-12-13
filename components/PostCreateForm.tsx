@@ -710,6 +710,7 @@ export function PostCreateForm({
     const waiting: { token: string | null; outcome: null | 'publish' | 'editing'; y: number } = { token: null, outcome: null, y: window.scrollY }
     previewHistory.current = waiting
     const payload = currentPayload()
+    payload.videoAssetIds = videosUploaderRef.current?.getReadyVideoIds() ?? []
     const live = editorRef.current?.getLiveContent()
     if (live) { payload.richContent = live.document; payload.content = live.plainText }
     let coverKey = chooseCreateRequestKey()
@@ -995,7 +996,7 @@ export function PostCreateForm({
       </PostComposerHeader>
       {preview ? <PostComposerPreview payload={{ ...preview.payload, imageUrls }} postId={preview.id}
         author={author ?? { nickname: '当前用户' }} localMedia={previewAssets}
-        onClose={() => finishPostPreview('editing')} onPublish={() => finishPostPreview('publish')} /> : null}
+        onClose={() => finishPostPreview('editing')} onPublish={() => finishPostPreview('publish')} publishDisabled={videosBusy} /> : null}
       {showPublishConfirm && draftReady ? <ComposerPublishConfirmation description={publishMode === 'SCHEDULED' ? ('计划发布时间：' + scheduledPublishLocal.replace('T', ' ') + '（北京时间）') : '确认提交这篇帖子。'} onConfirm={() => void submitPost()} onCancel={() => setShowPublishConfirm(false)} /> : null}
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400">
         {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>

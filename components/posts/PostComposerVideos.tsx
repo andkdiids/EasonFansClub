@@ -12,7 +12,7 @@ type Selection = { file: File; source: string; durationMs: number }
 type Transfer = ReturnType<typeof createPostVideoUpload>
 type Item = { key: string; name: string; durationMs?: number; phase: 'reading' | 'trimming' | 'uploading' | 'processing' | 'paused' | 'waiting' | 'failed'; progress: number; message?: string }
 type Job = { key: string; transfer: Transfer; source: Selection; trim: TrimSelection | null; replaces?: string; controller?: AbortController; assetId?: string; durableRegistered?: boolean }
-export type PostComposerVideosHandle = {addFiles: (files: File[]) => void; hasLocalOnlyVideo: () => boolean}
+export type PostComposerVideosHandle = {addFiles: (files: File[]) => void; hasLocalOnlyVideo: () => boolean; getReadyVideoIds: () => string[]}
 const endpoint = '/api/media/post-video/upload'
 const delays = [0, 1500, 3000, 6000, 12000, 20000, 25000, 30000]
 
@@ -286,6 +286,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
 
 
   useImperativeHandle(ref, () => ({
+    getReadyVideoIds: () => ids.filter(id => Boolean(readyMeta[id] || restoredState[id] === 'ready')),
     hasLocalOnlyVideo: () => Boolean(selectionUrl.current || readingController.current || waiting.current.length
       || (job.current && (!job.current.durableRegistered || !job.current.assetId))),
     addFiles(files) {
