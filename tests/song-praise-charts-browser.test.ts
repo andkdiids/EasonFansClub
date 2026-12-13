@@ -88,7 +88,8 @@ test('four charts, CD case, touch seeking and verified rating feedback through r
       await dialog.getByRole('button',{name:'合上唱片盒'}).click()
       await dialog.waitFor({state:'hidden'})
       await page.goto(path+'?type=albums')
-      const stage=page.locator('[data-dragging]')
+      const shelf=page.getByRole('region',{name:'专辑唱片架',exact:true})
+      const stage=shelf.locator('[data-dragging]')
       await stage.locator('[data-front=true]').waitFor()
       assert.equal(albumLoads,1,'scroll or mount must not fetch any album detail')
       assert.ok(await stage.locator('[data-slot]').count()<10,'only nearby albums may use DOM')
@@ -97,7 +98,7 @@ test('four charts, CD case, touch seeking and verified rating feedback through r
         const b=await stage.boundingBox();assert.ok(b)
         const x=b.x+b.width*.28,y=b.y+b.height*.45
         await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x-80,y,{steps:7})
-        await page.locator('[data-dragging=true]').waitFor()
+        await shelf.locator('[data-dragging=true]').waitFor()
         await page.mouse.up()
         await stage.locator('[data-front=true][data-slot="1"]').waitFor()
       }else{
