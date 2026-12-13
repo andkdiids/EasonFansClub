@@ -6,7 +6,7 @@ on:
       - 'app/entertainment/guess-song/**'
       - 'components/games/**'
       - 'lib/entertainment-motion.ts'
-      - 'tests/entertainment-*-browser.test.cjs'
+      - 'tests/entertainment-*-browser.test.mjs'
       - '.github/workflows/entertainment-game-browser.yml'
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: node --test tests/entertainment-game-feedback-browser.test.cjs
+      - run: node --test tests/entertainment-game-feedback-browser.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,13 +1,15 @@
 
-const assert=require('node:assert/strict')
-const fs=require('node:fs')
-const path=require('node:path')
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 const root=process.cwd()
-const {test}=require('node:test')
+import {test} from 'node:test'
 const evidence=path.resolve(process.env.GAME_CENTER_BROWSER_EVIDENCE || 'artifacts/.cache/entertainment-game-motion')
-const pw=require('playwright')
-const {createRequire}=require('node:module')
-const esbuild=createRequire(require.resolve('tsx/package.json'))('esbuild')
+import * as pw from 'playwright'
+import {createRequire} from 'node:module'
+const resolveModule=createRequire(import.meta.url).resolve
+const loadBundler=createRequire(resolveModule('tsx/package.json'))
+const esbuild=loadBundler('esbuild')
 const css=fs.readFileSync(path.join(root,'components/games/GameFeedbackMotion.module.css'),'utf8')
 const manifest=new Map()
 const rootAlias=['tsx','ts','js','jsx']
@@ -77,7 +79,7 @@ async function main() {
   });
   b.onResolve({filter:/\.module\.css$/},()=>({path:'css',namespace:'css'}));
   b.onLoad({filter:/^css$/,namespace:'css'},()=>({contents:'export default new Proxy({}, {get:(_target,key)=>key})'}));
-  b.onResolve({filter:/^(?:react(?:-dom)?|scheduler)(?:\/.*)?$/},args=>({path:require.resolve(args.path,{paths:[args.resolveDir||root,root]})}));
+  b.onResolve({filter:/^(?:react(?:-dom)?|scheduler)(?:\/.*)?$/},args=>({path:resolveModule(args.path,{paths:[args.resolveDir||root,root]})}));
   b.onResolve({filter:/^(?:@\/|\.+\/)/},args=>{
    const file=args.path.startsWith('@/')?path.resolve(root,args.path.slice(2)):path.resolve(args.resolveDir,args.path);
    const found=resolveLocal(file);
