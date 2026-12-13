@@ -1,0 +1,38 @@
+name: Song praise charts browser
+on:
+  pull_request:
+    paths:
+      - 'app/ratings/**'
+      - 'components/ratings/**'
+      - 'lib/personal-ranking.ts'
+      - 'tests/song-praise-charts-browser.test.ts'
+      - '.github/workflows/song-praise-charts-browser.yml'
+permissions:
+  contents: read
+jobs:
+  charts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      RATING_CHART_BROWSER_TESTS: '1'
+      RATING_BROWSER_EVIDENCE: /tmp/ecfc-song-praise
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test tests/song-praise-charts-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: song-praise-charts-browser
+          path: /tmp/ecfc-song-praise
+          if-no-files-found: ignore
+          retention-days: 7

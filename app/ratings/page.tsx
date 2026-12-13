@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { PageContainer } from '@/components/PageContainer'
 import { PersonalRankingManager } from '@/components/ratings/PersonalRankingManager'
 import { RatingRankingList } from '@/components/ratings/RatingRankingList'
+import { RatingChartNavigation, RatingChartViewport } from '@/components/ratings/RatingChartMotion'
 import { getCurrentUser } from '@/lib/auth'
 import { getRatingRanking } from '@/lib/rating-service'
 import { RATING_LANGUAGE_OPTIONS, parseRatingLanguage, parseRatingTarget, type RatingLanguage, type RatingTarget } from '@/lib/rating-types'
@@ -38,6 +39,15 @@ export default async function RatingsPage({ searchParams }: { searchParams: Sear
     getCurrentUser(),
   ])
   if (ranking && ranking.page !== page) redirect(ratingsHref({ target, language, query, page: ranking.page }))
+  const personalHref = (kind: RatingTarget) => '/ratings?view=personal&type=' + (kind === 'album' ? 'albums' : 'songs')
+  const publicHref = (kind: RatingTarget) => ratingsHref({ target: kind, language, query })
+  const primary = [{ label: '公开榜单', href: publicHref(target) }, { label: '个人榜单', href: personalHref(target) }] as const
+  const secondary = [{ label: '单曲榜单', href: view === 'public' ? publicHref('song') : personalHref('song') },
+    { label: '专辑榜单', href: view === 'public' ? publicHref('album') : personalHref('album') }] as const
+  const primaryIndex = view === 'public' ? 0 : 1
+  const secondaryIndex = target === 'song' ? 0 : 1
+  const routes = [publicHref('song'), publicHref('album'), personalHref('song'), personalHref('album')]
+  const routeKey = view + ':' + target + ':' + language + ':' + query + ':' + page
 
   return (
     <PageContainer className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-9">
@@ -51,20 +61,8 @@ export default async function RatingsPage({ searchParams }: { searchParams: Sear
         </div>
       </header>
 
-      <nav className="mt-6 grid grid-cols-2 border border-sky-100 bg-white p-1" aria-label="歌·颂榜单类型切换">
-        <Link href={ratingsHref({ target, language, query })} aria-current={view === 'public' ? 'page' : undefined} className={`px-4 py-3 text-center text-sm font-black transition ${view === 'public' ? 'bg-brand-950 text-white' : 'text-slate-500 hover:bg-sky-50'}`}>公开榜单</Link>
-        <Link href={`/ratings?view=personal&type=${target === 'album' ? 'albums' : 'songs'}`} aria-current={view === 'personal' ? 'page' : undefined} className={`px-4 py-3 text-center text-sm font-black transition ${view === 'personal' ? 'bg-brand-950 text-white' : 'text-slate-500 hover:bg-sky-50'}`}>个人榜单</Link>
-      </nav>
-
-      <div className="mt-7"><h2 className="text-xl font-black text-brand-950">{view === 'public' ? '公开榜单' : '个人榜单'}</h2></div>
-      <nav className="mt-3 grid grid-cols-2 border border-sky-100 bg-white p-1" aria-label={view === 'public' ? '公开榜单对象切换' : '个人榜单对象切换'}>
-        {([['song', view === 'public' ? '单曲' : 'Top 27 单曲'], ['album', view === 'public' ? '专辑' : 'Top 10 专辑']] as const).map(([value, label]) => {
-          const active = target === value
-          const href = view === 'public' ? ratingsHref({ target: value, language, query }) : `/ratings?view=personal&type=${value === 'album' ? 'albums' : 'songs'}`
-          return <Link key={value} href={href} aria-current={active ? 'page' : undefined} className={`min-w-0 px-2 py-3 text-center text-sm font-black transition sm:px-4 ${active ? 'bg-brand-950 text-white' : 'text-slate-500 hover:bg-sky-50'}`}>{label}</Link>
-        })}
-      </nav>
-
+      <RatingChartNavigation primary={primary} secondary={secondary} view={primaryIndex} target={secondaryIndex} />
+      <RatingChartViewport adjacent={routes} index={primaryIndex * 2 + secondaryIndex} routeKey={routeKey}>
       {view === 'public' ? <>
         <div className="mt-4 flex flex-wrap gap-2" aria-label="语言分类">
           {RATING_LANGUAGE_OPTIONS.map((option) => {
@@ -80,7 +78,8 @@ export default async function RatingsPage({ searchParams }: { searchParams: Sear
           <button type="submit" className="shrink-0 bg-brand-950 px-5 py-3 text-sm font-black text-white">搜索</button>
         </form>
         <div className="mt-8">{ranking ? <RatingRankingList items={ranking.items} target={target} language={language} query={query} page={ranking.page} pageSize={ranking.pageSize} total={ranking.total} totalPages={ranking.totalPages} /> : null}</div>
-      </> : <PersonalRankingManager type={target === 'album' ? 'ALBUM' : 'SONG'} authenticated={Boolean(user)} />}
+      </> : <PersonalRankingManager type={target === 'album' ? 'ALBUM' : 'SONG'} authenticated={Boolean(user)} viewerKey={user?.id || null} />}
+      </RatingChartViewport>
     </PageContainer>
   )
 }
