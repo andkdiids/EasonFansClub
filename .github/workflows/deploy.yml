@@ -107,6 +107,11 @@ on:
         required: false
         default: false
 
+      video_runtime_probe:
+        description: Check video worker prerequisites without deploying or writing
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -219,6 +224,8 @@ jobs:
           SERVER_PORT: ${{ secrets.SERVER_PORT }}
           APP_DIR: ${{ env.APP_DIR }}
           DEPLOY_SHA: ${{ github.sha }}
+          VIDEO_PROBE: ${{ inputs.video_runtime_probe && 1 || 0 }}
+          EXPECTED_SHA: ${{ inputs.expected_live_sha }}
         run: |
           set -euo pipefail
 
@@ -232,7 +239,11 @@ jobs:
           (( 10#${SERVER_PORT} >= 1 && 10#${SERVER_PORT} <= 65535 )) || { echo "::error::Production SSH port is invalid."; exit 1; }
 
           remote_host="${SERVER_USER}@${SERVER_HOST}"
-          printf -v remote_command 'APP_DIR=%q DEPLOY_SHA=%q bash -s' "${APP_DIR}" "${DEPLOY_SHA}"
+          if [[ "$VIDEO_PROBE" == 1 && ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Expected production SHA required for the read-only video probe.' >&2
+            exit 1
+          fi
+          printf -v remote_command 'APP_DIR=%q DEPLOY_SHA=%q VIDEO_PROBE=%q EXPECTED_SHA=%q bash -s' "$APP_DIR" "$DEPLOY_SHA" "$VIDEO_PROBE" "$EXPECTED_SHA"
           ssh_options=(
             -p "${SERVER_PORT}"
             -i "${RUNNER_TEMP}/easonfansclub_deploy_key"
@@ -324,6 +335,29 @@ jobs:
             exit 1
           fi
 
+          if [[ "$VIDEO_PROBE" == 1 ]]; then
+            [[ "$(cat "$current_target/.deployed-sha")" == "$EXPECTED_SHA" ]] || { echo "Production changed; no probe ran."; exit 1; }
+            if timeout 5s /usr/bin/ffprobe -version >/dev/null 2>&1 || timeout 5s /usr/local/bin/ffprobe -version >/dev/null 2>&1; then
+              echo "VIDEO_SYSTEM_FFPROBE=available"
+            else
+              echo "VIDEO_SYSTEM_FFPROBE=unavailable"
+            fi
+            cd "$current_target"
+            node - "$APP_DIR/shared/.env" <<'VIDEO_NODE'
+          const { accessSync, constants, readFileSync } = require('node:fs')
+          const { isAbsolute } = require('node:path')
+          const { parse } = require('dotenv')
+          const env = parse(readFileSync(process.argv[2]))
+          const path = env.WEB_POST_VIDEO_FFPROBE_PATH || ''
+          console.log('VIDEO_SHARED_READY=' + (env.WEB_POST_VIDEO_PROCESSOR_READY === '1' ? 'yes' : 'no'))
+          let executable = false
+          if (isAbsolute(path)) { try { accessSync(path, constants.X_OK); executable = true } catch {} }
+          console.log('VIDEO_SHARED_FFPROBE=' + (executable ? 'executable' : 'not-configured'))
+          console.log('VIDEO_SHARED_PILOT=' + (/^[a-zA-Z0-9_-]{8,80}$/.test(env.WEB_POST_VIDEO_PILOT_USER_ID || '') ? 'configured' : 'not-configured'))
+          VIDEO_NODE
+            exit 0
+          fi
+
           echo "Deploy user: $(id -un)"
           echo "Application directory: ${APP_DIR}"
           echo "Current release: ${current_target}"
@@ -343,6 +377,7 @@ jobs:
           REMOTE
 
       - name: Read the production SHA under the deployment lock
+        if: ${{ !inputs.video_runtime_probe }}
         id: production_sha_preflight
         timeout-minutes: 5
         env:
@@ -367,7 +402,7 @@ jobs:
           echo "production_sha=${production_sha}" >> "${GITHUB_OUTPUT}"
 
       - name: Recover exact Git source into the server cache
-        if: github.event_name == 'workflow_dispatch' && inputs.recover_git_source
+        if: github.event_name == 'workflow_dispatch' && inputs.recover_git_source && !inputs.video_runtime_probe
         timeout-minutes: 8
         env:
           SERVER_HOST: ${{ secrets.SERVER_HOST }}
@@ -401,6 +436,7 @@ jobs:
             "bash -c $receiver_arg -- $EXPECTED_SHA $DEPLOY_SHA $GITHUB_REPOSITORY $digest $DEPLOY_DB_MODE" < "$bundle"
 
       - name: Deploy exact commit from server Git
+        if: ${{ !inputs.video_runtime_probe }}
         id: deploy
         timeout-minutes: 45
         env:
@@ -506,7 +542,7 @@ jobs:
 
       - name: Verify public website
         id: public_health
-        if: ${{ success() || (inputs.db_mode == 'shun-column-only' && steps.deploy.outcome == 'failure') }}
+        if: ${{ !inputs.video_runtime_probe && (success() || (inputs.db_mode == 'shun-column-only' && steps.deploy.outcome == 'failure')) }}
         timeout-minutes: 5
         env:
           PRODUCTION_DOMAIN: ${{ env.PRODUCTION_DOMAIN }}
@@ -551,7 +587,7 @@ jobs:
 
       - name: Guarded rollback after deploy or public-health failure
         id: rollback
-        if: ${{ always() && inputs.db_mode != 'shun-column-only' && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.candidate_release != '' && (steps.deploy.outcome != 'success' || steps.public_health.outcome != 'success') }}
+        if: ${{ always() && !inputs.video_runtime_probe && inputs.db_mode != 'shun-column-only' && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.candidate_release != '' && (steps.deploy.outcome != 'success' || steps.public_health.outcome != 'success') }}
         timeout-minutes: 16
         env:
           SERVER_HOST: ${{ secrets.SERVER_HOST }}
@@ -593,7 +629,7 @@ jobs:
           echo "result=${rollback_result}" >> "${GITHUB_OUTPUT}"
 
       - name: Verify public SHA after guarded rollback
-        if: ${{ always() && steps.rollback.outcome == 'success' }}
+        if: ${{ always() && !inputs.video_runtime_probe && steps.rollback.outcome == 'success' }}
         timeout-minutes: 5
         env:
           PRODUCTION_DOMAIN: ${{ env.PRODUCTION_DOMAIN }}
