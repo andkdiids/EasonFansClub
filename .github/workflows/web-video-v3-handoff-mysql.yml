@@ -1,0 +1,47 @@
+name: Web video V3 worker handoff MySQL
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/web-video-v3-handoff-mysql.yml'
+      - 'tests/post-video-v3-worker-handoff.mysql.integration.ts'
+      - 'lib/web-post-video-reconcile.ts'
+      - 'lib/web-post-video-submission*.ts'
+      - 'prisma/schema.prisma'
+
+permissions:
+  contents: read
+
+jobs:
+  web-video-v3-handoff-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_post_video_handoff_qa
+        ports:
+          - '127.0.0.1:33393:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:33393/ecfc_post_video_handoff_qa
+      WEB_POST_VIDEO_HANDOFF_MYSQL_QA: '1'
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec tsx --test tests/post-video-v3-worker-handoff.mysql.integration.ts

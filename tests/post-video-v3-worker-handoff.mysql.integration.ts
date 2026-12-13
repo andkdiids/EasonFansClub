@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {randomUUID} from 'node:crypto'
+import {prisma} from '@/lib/prisma'
+import {buildPublicPostWhere} from '@/lib/post-moderation'
+import {parseVideoPolicy} from '@/lib/web-post-video-policy'
+import {reconcileOneWebVideoSubmission} from '@/lib/web-post-video-reconcile'
+import {reserveSubmittedPostVideos} from '@/lib/web-post-video-submission'
+
+const enabled = process.env.WEB_POST_VIDEO_HANDOFF_MYSQL_QA === '1'
+function assertIsolated() {
+  const url = new URL(process.env.DATABASE_URL || 'invalid')
+  assert.equal(url.protocol, 'mysql:')
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.equal(url.port, '33393')
+  assert.equal(url.pathname, '/ecfc_post_video_handoff_qa')
+}
+const ownerId = 'fixture-handoff-owner'
+const reviewerId = 'fixture-handoff-reviewer'
+const boardId = 'fixture-handoff-board'
+const policy = parseVideoPolicy({enabled: true, maxDurationSeconds: 15, maxBytes: 100_000,
+  maxCount: 3, maxPixels: 2_100_000, maxFrameRate: 30, maxConcurrentUploads: 4, maxReservedUploadBytes: 300_000})
+const start = new Date('2026-12-13T10:00:00.000Z')
+function after(ms: number) { return new Date(start.getTime() + ms) }
+
+test('worker commits real video handoff, keeps invisible states hidden, and replays safely', {skip: !enabled}, async t => {
+  assertIsolated()
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const {path: probe} = require('@ffprobe-installer/ffprobe') as {path: string}
+  process.env.WEB_POST_VIDEO_PROCESSOR_READY = '1'
+  process.env.WEB_POST_VIDEO_FFPROBE_PATH = probe
+  const rows: string[] = []
+  try {
+    await prisma.user.createMany({data: [
+      {id: ownerId, username: ownerId, passwordHash: 'unused-fixture', nickname: '作者'},
+      {id: reviewerId, username: reviewerId, passwordHash: 'unused-fixture', nickname: '审核员', role: 'SUPER_ADMIN'},
+    ]})
+    await prisma.board.create({data: {id: boardId, name: '异步视频测试', slug: boardId}})
+    await prisma.siteSetting.create({data: {key: 'media.webPostVideo', label: '测试设置', valueType: 'JSON',
+      group: 'media', value: JSON.stringify({enabled: true, maxDurationSeconds: 15, maxBytes: null, maxCount: null})}})
+    async function fixture(name: string, requiresReview: boolean, scheduledPublishAt: Date | null = null) {
+      const postId = 'fixture-handoff-post-' + name
+      const assetId = randomUUID()
+      const rendition = 'web-post-video/ready/' + assetId + '/' + randomUUID()
+      rows.push(postId)
+      await prisma.$transaction(async tx => {
+        await tx.post.create({data: {id: postId, authorId: ownerId, boardId, title: name, content: '真实测试夹具',
+          status: 'DRAFT', publicationStatus: 'WAITING_REVIEW', moderationStatus: 'APPROVED', publishedAt: null, scheduledPublishAt}})
+        await tx.webPostVideoAsset.create({data: {id: assetId, requestId: assetId, ownerId, rawKey: 'web-post-video/raw/' + assetId,
+          reservedBytes: 1024, partBytes: 1024, partCount: 1, state: 'QUEUED', expiresAt: after(3_600_000), nextAttemptAt: start}})
+        await reserveSubmittedPostVideos(tx, {ownerId, postId, requested: [assetId], policy, requiresReview, topicNames: [], now: start})
+      })
+      const ready = () => prisma.webPostVideoAsset.update({where: {id: assetId}, data: {state: 'READY',
+        durationMs: 4000, width: 640, height: 360, frameRate: 30, outputBytes: 1000,
+        videoKey: rendition + '/video.mp4', coverKey: rendition + '/cover.webp'}})
+      const getPost = () => prisma.post.findUniqueOrThrow({where: {id: postId}})
+      const intent = () => prisma.webPostVideoSubmission.findUniqueOrThrow({where: {postId}})
+      const publicCount = (when: Date) => prisma.post.count({where: {id: postId, ...buildPublicPostWhere(when)}})
+      const media = () => prisma.postMedia.findMany({where: {postId}})
+      const outbox = () => prisma.postPublicationEvent.findUnique({where: {postId}})
+      const reviews = () => prisma.notification.findMany({where: {recipientId: reviewerId, type: 'REVIEW', key: 'post-review:' + postId}})
+      const history = () => prisma.postModerationHistory.count({where: {postId, action: 'SUBMITTED'}})
+      async function noPublicEffects(at: Date) {
+        assert.equal(await publicCount(at), 0)
+        assert.equal((await media()).length, 0)
+        assert.equal(await outbox(), null)
+        assert.equal((await reviews()).length, 0)
+        assert.equal(await history(), 0)
+      }
+      return {postId, assetId, ready, getPost, intent, publicCount, media, outbox, reviews, history, noPublicEffects}
+    }
+
+    await t.test('still processing, one concurrent reviewer handoff, no public visibility until approval', async () => {
+      const post = await fixture('review', true)
+      assert.equal(await reconcileOneWebVideoSubmission(start), 'waiting')
+      assert.equal((await post.intent()).nextCheckAt.getTime(), after(15_000).getTime())
+      assert.equal((await post.intent()).state, 'PROCESSING')
+      await post.noPublicEffects(start)
+      await post.ready()
+      assert.equal(await reconcileOneWebVideoSubmission(after(14_999)), 'idle')
+      const claims = await Promise.all([reconcileOneWebVideoSubmission(after(15_000)), reconcileOneWebVideoSubmission(after(15_000))])
+      assert.equal(claims.filter(result => result === 'advanced').length, 1)
+      assert.equal(await reconcileOneWebVideoSubmission(after(75_000)), 'idle')
+      assert.equal((await post.intent()).state, 'READY')
+      assert.equal((await post.getPost()).moderationStatus, 'PENDING')
+      assert.equal((await post.getPost()).publishedAt, null)
+      assert.equal(await post.publicCount(after(75_000)), 0)
+      assert.deepEqual((await post.media()).map(row => row.url), ['/api/media/post-video/' + post.assetId + '/cover'])
+      assert.equal((await post.outbox())?.status, 'WAITING')
+      assert.equal((await post.outbox())?.triggerType, 'POST_APPROVED')
+      assert.equal((await post.reviews()).length, 1)
+      assert.equal(await post.history(), 1)
+    })
+
+    await t.test('scheduled ready posts preserve timing and do not publish or awaken outbox early', async () => {
+      const schedule = after(1_800_000)
+      for (const needsReview of [false, true]) {
+        const post = await fixture(needsReview ? 'scheduled-review' : 'scheduled-approved', needsReview, schedule)
+        await post.ready()
+        assert.equal(await reconcileOneWebVideoSubmission(start), 'advanced')
+        const persisted = await post.getPost()
+        assert.equal(persisted.status, 'DRAFT')
+        assert.equal(persisted.publicationStatus, 'SCHEDULED')
+        assert.equal(persisted.scheduledPublishAt?.getTime(), schedule.getTime())
+        assert.equal(persisted.publishedAt, null)
+        assert.equal(persisted.moderationStatus, needsReview ? 'PENDING' : 'APPROVED')
+        assert.equal((await post.outbox())?.status, 'WAITING')
+        assert.equal((await post.reviews()).length, Number(needsReview))
+        assert.equal(await post.publicCount(after(20_000)), 0)
+      }
+    })
+
+    await t.test('terminal failed media remains hidden and only notifies its owner once', async () => {
+      const post = await fixture('failed', true)
+      await prisma.webPostVideoAsset.update({where: {id: post.assetId}, data: {
+        state: 'PROCESSING', attempts: 4, leaseToken: 'crashed-last-worker', leaseUntil: after(-1),
+      }})
+      assert.equal(await reconcileOneWebVideoSubmission(start), 'failed')
+      assert.equal((await post.intent()).state, 'FAILED')
+      assert.equal(await reconcileOneWebVideoSubmission(after(75_000)), 'idle')
+      assert.equal((await post.getPost()).publishedAt, null)
+      await post.noPublicEffects(after(75_000))
+      assert.equal(await prisma.notification.count({where: {recipientId: ownerId, key: 'post-video-failed:' + post.postId}}), 1)
+    })
+
+    await t.test('transaction failure rolls back every ready effect, then a later wake commits once', async () => {
+      const post = await fixture('restart', false)
+      await post.ready()
+      // Deliberately occupy the unique outbox key so a later write fails after covers and Post updates.
+      await prisma.postPublicationEvent.create({data: {postId: post.postId, triggerType: 'POST_CREATED', status: 'WAITING'}})
+      await assert.rejects(reconcileOneWebVideoSubmission(start), {code: 'P2002'})
+      assert.equal((await post.intent()).state, 'PROCESSING')
+      assert.equal((await post.intent()).nextCheckAt.getTime(), after(60_000).getTime())
+      assert.equal((await post.getPost()).publishedAt, null)
+      assert.equal((await post.media()).length, 0)
+      assert.equal(await post.history(), 0)
+      assert.equal((await post.reviews()).length, 0)
+      assert.equal(await post.publicCount(after(59_999)), 0)
+      await prisma.postPublicationEvent.delete({where: {postId: post.postId}})
+      assert.equal(await reconcileOneWebVideoSubmission(after(59_999)), 'idle')
+      assert.equal(await reconcileOneWebVideoSubmission(after(60_000)), 'advanced')
+      assert.equal(await reconcileOneWebVideoSubmission(after(75_000)), 'idle')
+      assert.equal((await post.intent()).state, 'READY')
+      assert.equal(await post.publicCount(after(75_000)), 1)
+      assert.equal((await post.media()).length, 1)
+      assert.equal((await post.outbox())?.status, 'PENDING')
+      assert.equal((await post.outbox())?.triggerType, 'POST_CREATED')
+      assert.equal(await post.history(), 1)
+    })
+  } finally {
+    // A disposable CI schema is the only permitted target.
+    await prisma.post.deleteMany({where: {id: {in: rows}}})
+    await prisma.$disconnect()
+  }
+})
