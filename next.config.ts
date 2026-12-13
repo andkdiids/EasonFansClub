@@ -19,6 +19,7 @@ const nextConfig: NextConfig = {
     '@prisma/client',
     '.prisma/client',
     '@ffmpeg-installer/ffmpeg',
+    '@ffprobe-installer/ffprobe',
     '@ffmpeg-installer/win32-x64',
     '@ffmpeg-installer/linux-x64',
     '@ffmpeg-installer/linux-arm64',

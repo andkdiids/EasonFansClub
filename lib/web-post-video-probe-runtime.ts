@@ -1,6 +1,5 @@
 import { accessSync, constants, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 
 type ProbeEnv = Readonly<Record<string, string | undefined>>
 
@@ -14,8 +13,10 @@ function executable(path: unknown): path is string {
 }
 
 function resolvePackagedProbe(): unknown {
-  const requireFromRelease = createRequire(join(process.cwd(), 'package.json'))
-  return requireFromRelease('@ffprobe-installer/ffprobe')?.path
+  // Use a literal, server-external dependency so Next and plain Node load the same package.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const packaged = require('@ffprobe-installer/ffprobe') as { path?: unknown }
+  return packaged.path
 }
 
 export function resolveWebPostVideoProbe(env: ProbeEnv, bundled: () => unknown = resolvePackagedProbe): string | null {
