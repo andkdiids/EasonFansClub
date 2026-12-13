@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PostVideoTrimDialog } from '@/components/PostVideoTrimDialog'
 import { createPostVideoUpload } from '@/lib/web-post-video-client'
-import { trimLimitMs, type TrimSelection, type VideoDurationLimit } from '@/lib/post-video-trim'
+import { trimLimitMs, trimTimeLabel, type TrimSelection, type VideoDurationLimit } from '@/lib/post-video-trim'
 
 type Policy = { enabled: true; maxBytes: number; maxDurationSeconds: VideoDurationLimit; maxCount: number }
 type Selection = { file: File; source: string; durationMs: number }
@@ -52,6 +52,8 @@ export function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, 
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [item, setItem] = useState<Item | null>(null)
   const [candidate, setCandidate] = useState<Selection | null>(null)
+  const [confirmedTrim, setConfirmedTrim] = useState<TrimSelection | null>(null)
+  const pickForTrim = useRef(false)
   const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -84,6 +86,7 @@ export function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, 
     selectionUrl.current = null
     selection.current = null
     setCandidate(null)
+    setConfirmedTrim(null)
   }
 
   async function run(current: Job) {
@@ -144,7 +147,7 @@ export function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, 
     void run(next)
   }
 
-  async function select(file?: File) {
+  async function select(file?: File, requestTrim = false) {
     if (!file || !policy || ids.length + retainedCount >= policy.maxCount || job.current || selectionUrl.current || disabled) return
     setError('')
     if (!/\.(mp4|mov|webm)$/i.test(file.name)) { setError('请选择 MP4、MOV 或 WebM 视频'); return }
@@ -161,7 +164,7 @@ export function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, 
       const next = { file, source, durationMs }
       selection.current = next
       const limit = trimLimitMs(policy.maxDurationSeconds)
-      if (limit !== null && durationMs > limit) setCandidate(next)
+      if (requestTrim || (limit !== null && durationMs > limit)) setCandidate(next)
       else start(file, null)
     } catch (e) {
       if (controller.signal.aborted) return
@@ -190,12 +193,18 @@ export function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, 
     <input ref={input} type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden onChange={event => {
       const file = event.currentTarget.files?.[0]
       event.currentTarget.value = ''
-      void select(file)
+      void select(file, pickForTrim.current)
     }} />
-    {policy && ids.length + retainedCount < policy.maxCount && <button type="button" className="self-start rounded-md border border-current px-3 py-1.5 text-sm"
-      disabled={disabled || reading || Boolean(item || candidate)} onClick={() => input.current?.click()}>
-      {reading ? '正在读取视频…' : '添加视频'}
-    </button>}
+    {policy && ids.length + retainedCount < policy.maxCount && <div className="flex flex-wrap gap-2">
+      <button type="button" className="rounded-md border border-current px-3 py-1.5 text-sm"
+        disabled={disabled || reading || Boolean(item || candidate || confirmedTrim)} onClick={() => { pickForTrim.current = false; input.current?.click() }}>
+        {reading ? '正在读取视频…' : '添加视频'}
+      </button>
+      <button type="button" className="rounded-md border border-current/40 px-3 py-1.5 text-sm"
+        disabled={disabled || reading || Boolean(item || candidate || confirmedTrim)} onClick={() => { pickForTrim.current = true; input.current?.click() }}>
+        选择并裁剪
+      </button>
+    </div>}
     {error && <p role="status" className="text-sm">{error}</p>}
     {item && <div className="min-w-0 rounded-md border border-current/20 p-2 text-sm">
       <span className="block break-all">{item.name}</span>
@@ -214,8 +223,18 @@ export function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, 
         poster={'/api/media/post-video/' + id + '/cover'} src={'/api/media/post-video/' + id + '/video'} />
       <button type="button" disabled={disabled} className="text-sm" onClick={() => onRemove(id)}>移除视频</button>
     </div>)}
+    {confirmedTrim && !candidate && selection.current && <div className="min-w-0 rounded-md border border-current/20 p-2 text-sm">
+      <span className="block break-all">{selection.current.file.name}</span>
+      <p aria-live="polite">已选片段 {trimTimeLabel(confirmedTrim.startMs)} 至 {trimTimeLabel(confirmedTrim.endMs)}</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" disabled={disabled} onClick={() => { if (selection.current) setCandidate(selection.current) }}>调整片段</button>
+        <button type="button" disabled={disabled} onClick={() => { if (selection.current) start(selection.current.file, confirmedTrim) }}>上传片段</button>
+        <button type="button" disabled={disabled} onClick={() => { releaseSelection(); onBusyChange(false) }}>移除片段</button>
+      </div>
+    </div>}
     {candidate && policy && <PostVideoTrimDialog open preview={candidate} limit={policy.maxDurationSeconds}
-      onCancel={() => { releaseSelection(); onBusyChange(false) }}
-      onConfirm={trim => { if (selection.current) start(selection.current.file, trim) }} />}
+      initialSelection={confirmedTrim ?? undefined}
+      onCancel={() => { if (confirmedTrim) setCandidate(null); else { releaseSelection(); onBusyChange(false) } }}
+      onConfirm={trim => { setConfirmedTrim(trim); setCandidate(null) }} />}
   </div>
 }
