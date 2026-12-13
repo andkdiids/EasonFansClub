@@ -1,8 +1,8 @@
 export type WebVideoCosConfig = {bucket: string; region: string; secretId: string; secretKey: string; token?: string}
 
-const field = (env: NodeJS.ProcessEnv, name: string) => env[name]?.trim() || ''
+const field = (env: Readonly<Record<string, string | undefined>>, name: string) => env[name]?.trim() || ''
 
-export function resolveWebVideoCosConfig(env: NodeJS.ProcessEnv, allowExisting = true): WebVideoCosConfig | null {
+export function resolveWebVideoCosConfig(env: Readonly<Record<string, string | undefined>>, allowExisting = true): WebVideoCosConfig | null {
   const names = ['BUCKET', 'REGION', 'SECRET_ID', 'SECRET_KEY', 'TOKEN'] as const
   const dedicated = names.map(name => field(env, 'WEB_POST_VIDEO_COS_' + name))
   const useDedicated = dedicated.some(Boolean)
