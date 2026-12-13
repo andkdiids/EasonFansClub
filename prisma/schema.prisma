@@ -4208,6 +4208,7 @@ model PostDraft {
   pendingSticker Json?
   topicNames     Json?
   expiryType     PostExpiryType?
+  videoAssetIds  Json?
   publishSettings Json?
   version        Int             @default(1)
   createdAt      DateTime        @default(now())

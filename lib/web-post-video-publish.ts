@@ -1,16 +1,7 @@
 import type {Prisma} from '@prisma/client'
 import {checkSubmission, VideoPolicyError, type Policy} from './web-post-video-policy'
 
-const id = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
-const absoluteCountLimit = 3
-
-export function parseRequestedWebPostVideoIds(raw: unknown): string[] {
-  if (raw === undefined) return []
-  if (!Array.isArray(raw) || raw.length > absoluteCountLimit
-      || !raw.every(value => typeof value === 'string' && id.test(value))
-      || new Set(raw).size !== raw.length) throw new Error('invalid_web_post_video_ids')
-  return raw
-}
+export {parseRequestedWebPostVideoIds} from './web-post-video-references'
 
 /** Must be called inside the transaction that creates the post. Media references
  * never contain COS keys; the inline image row is a static preview for old clients. */

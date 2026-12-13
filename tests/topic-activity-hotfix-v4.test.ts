@@ -234,7 +234,10 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const postDraftFields = currentMainBlocks.get('PostDraft')!
   const newPostDraftFields = comparableBlocks.get('PostDraft')!
   assert.equal(newPostDraftFields.filter(field => field === 'publishSettings Json?').length, 1)
-  assert.deepEqual(newPostDraftFields.filter(field => field !== 'publishSettings Json?'), postDraftFields)
+  assert.equal(newPostDraftFields.filter(field => field === 'videoAssetIds Json?').length, 1)
+  assert.deepEqual(newPostDraftFields.filter(field => field !== 'publishSettings Json?' && field !== 'videoAssetIds Json?'), postDraftFields)
+  assert.equal(read('prisma/migrations/20261213201000_add_post_draft_video_asset_ids/migration.sql').trim(),
+    'ALTER TABLE `PostDraft` ADD COLUMN `videoAssetIds` JSON NULL;')
   const draftSettingsMigration = read('prisma/migrations/20261209050000_add_post_draft_publish_settings/migration.sql')
   assert.equal(draftSettingsMigration.trim(), 'ALTER TABLE `PostDraft` ADD COLUMN `publishSettings` JSON NULL;')
   comparableBlocks.set('PostDraft', postDraftFields)

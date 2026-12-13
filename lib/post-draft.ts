@@ -1,3 +1,4 @@
+import { parseRequestedWebPostVideoIds } from '@/lib/web-post-video-references'
 import { parseContentImageUrls } from '@/lib/content-images'
 import { storedImageUrl } from '@/lib/images'
 import { validateRichPostContent, type RichTextContent } from '@/lib/rich-text'
@@ -42,6 +43,7 @@ export type PostDraftPayload = {
   content: string
   richContent: RichTextContent | null
   imageUrls: string[]
+  videoAssetIds?: string[]
   pendingSticker: PostDraftSticker | null
   topicNames: string[]
   expiryType: PostExpiryType | null
@@ -126,6 +128,10 @@ export function parsePostDraftPayload(
   }
 
   const publishSettings = parseDraftPublishSettings(value.publishSettings)
+  let videoAssetIds: string[] | undefined
+  if (value.videoAssetIds !== undefined && value.videoAssetIds !== null) {
+    try { videoAssetIds = parseRequestedWebPostVideoIds(value.videoAssetIds) } catch { /* Unusable local metadata. */ }
+  }
   const rawImageUrls = value.imageUrls
   const imageUrls = Array.isArray(rawImageUrls)
     ? parseContentImageUrls(rawImageUrls)
@@ -137,6 +143,7 @@ export function parsePostDraftPayload(
     content,
     richContent,
     imageUrls,
+    ...(videoAssetIds ? { videoAssetIds } : {}),
     pendingSticker: normalizeSticker(value.pendingSticker),
     topicNames: normalizeTopicNames(value.topicNames),
     expiryType: parsePostExpiryType(value.expiryType),
@@ -173,6 +180,7 @@ export function serializePostDraftPayload(payload: PostDraftPayload) {
     content: payload.content,
     richContent: payload.richContent,
     imageUrls: [...payload.imageUrls],
+    ...(payload.videoAssetIds ? { videoAssetIds: [...payload.videoAssetIds] } : {}),
     pendingSticker: payload.pendingSticker,
     topicNames: [...payload.topicNames],
     expiryType: payload.expiryType,
@@ -223,13 +231,14 @@ export function hasMeaningfulPostDraftContent(payload: PostDraftPayload) {
     payload.title.trim()
     || payload.content.trim()
     || payload.imageUrls.length
+    || payload.videoAssetIds?.length
     || payload.pendingSticker
     || payload.richContent?.content.some(hasDraftRichContent),
   )
 }
 
 export const POST_DRAFT_FIELDS: readonly (keyof PostDraftPayload)[] = [
-  'boardId', 'title', 'content', 'richContent', 'imageUrls',
+  'boardId', 'title', 'content', 'richContent', 'imageUrls', 'videoAssetIds',
   'pendingSticker', 'topicNames', 'expiryType', 'publishSettings',
 ]
 
@@ -270,6 +279,7 @@ export function mergeRestoredPostDraft(
     content: resolveField('content'),
     richContent: resolveField('richContent'),
     imageUrls: resolveField('imageUrls'),
+    videoAssetIds: resolveField('videoAssetIds'),
     pendingSticker: resolveField('pendingSticker'),
     topicNames: resolveField('topicNames'),
     publishSettings: resolveField('publishSettings'),
