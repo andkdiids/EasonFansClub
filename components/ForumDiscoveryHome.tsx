@@ -5,6 +5,8 @@ import { observeFreshPublicBadgeEquipment, restoreWarmPublicBadgeEquipment } fro
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { bindForumPullRefresh, FORUM_PULL_REFRESH_THRESHOLD } from '@/lib/forum-pull-refresh'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ForumDesktopTrendingSearch } from '@/components/ForumDesktopTrendingSearch'
+import desktopHeaderStyles from '@/components/ForumDesktopDiscoveryHeader.module.css'
 import { ForumDiscoveryCard } from '@/components/ForumDiscoveryCard'
 import { ForumDiscoveryMasonry } from '@/components/ForumDiscoveryMasonry'
 import { isMobileForumTab, MOBILE_FORUM_TABS, type MobileForumTab, useForumDiscoverySwipe } from '@/components/ForumDiscoverySwipe'
@@ -776,14 +778,18 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
     },
   })
 
-  function submitSearch(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  function submitSearchQuery(value: string) {
     const next = new URLSearchParams(queryString)
     next.delete('page')
-    const normalized = searchValue.trim()
+    const normalized = value.trim()
     if (normalized) next.set('query', normalized)
     else next.delete('query')
     router.push(`${pathname}${next.toString() ? `?${next.toString()}` : ''}`, { scroll: true })
+  }
+
+  function submitSearch(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    submitSearchQuery(searchValue)
   }
 
   function updatePresentationMode(next: ForumPresentationMode) {
@@ -878,6 +884,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
     return () => controller.abort()
   }, [presentationMode])
 
+  const desktopTrendingSearch = isDesktop && presentationMode === 'xiaochenshu'
   const trendingTopicLinks = (presentationMode === 'fish' ? trendingTopics : trendingTopics.slice(0, 3)).map(topic => (
     <Link key={topic.id} href={'/topics/' + encodeURIComponent(topic.id)} className="text-brand-700 underline underline-offset-2">#{topic.name}</Link>
   ))
@@ -890,7 +897,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
         {pullDistance >= 64 ? '松开刷新' : pullDistance > 8 ? '下拉刷新' : ''}
       </div>
       ) : null}
-      <header className="forum-discovery-header">
+      <header className={desktopTrendingSearch ? "forum-discovery-header " + desktopHeaderStyles.desktopHeader : "forum-discovery-header"}>
         <div className="forum-discovery-content">
           <div className="forum-discovery-header-row">
             <div className="forum-discovery-title-group">
@@ -932,7 +939,10 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4" strokeLinecap="round"/></svg>
             </button>
           </nav> : null}
-          <form id="forum-discovery-search-form" className="forum-discovery-search" data-mobile-open={searchOpen} onSubmit={submitSearch} role="search">
+          {desktopTrendingSearch ? (
+            <ForumDesktopTrendingSearch topics={trendingTopics} initialQuery={query || ''} onSearch={submitSearchQuery}
+              onTopicSearch={id => router.push('/topics/' + encodeURIComponent(id), {scroll: true})} />
+          ) : <form id="forum-discovery-search-form" className="forum-discovery-search" data-mobile-open={searchOpen} onSubmit={submitSearch} role="search">
             <label htmlFor="forum-discovery-search-input">搜索帖子</label>
             <input
               id="forum-discovery-search-input"
@@ -943,8 +953,8 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
               enterKeyHint="search"
             />
             <button type="submit" aria-label="执行搜索">⌕</button>
-          </form>
-          {(presentationMode === 'xiaochenshu' || trendingTopics.length > 0) ? <div className="forum-discovery-topics mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-black text-slate-500" aria-label="大家正在聊">
+          </form>}
+          {!desktopTrendingSearch && (presentationMode === 'xiaochenshu' || trendingTopics.length > 0) ? <div className="forum-discovery-topics mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-black text-slate-500" aria-label="大家正在聊">
             <span className="text-brand-900">大家正在聊</span>
             {presentationMode === 'xiaochenshu' ? <div className="xiaochenshu-topic-strip" data-forum-no-pull>{trendingTopicLinks}</div> : trendingTopicLinks}
           </div> : null}

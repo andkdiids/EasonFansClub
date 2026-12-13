@@ -1,0 +1,52 @@
+/* Scope all chrome changes to desktop Xiaochenshu. Fish and the mobile swipe header keep their styles. */
+@media (min-width: 768px) {
+  .desktopHeader :global(.forum-discovery-header-row) { min-height: 62px; }
+
+  .desktopHeader :global(.xiaochenshu-primary-tabs) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: min(100%, 490px);
+    gap: 0;
+    margin: 0 auto 4px;
+  }
+
+  .desktopHeader :global(.xiaochenshu-primary-tabs) button[data-forum-primary-tab] {
+    min-height: 46px;
+    font-size: clamp(18px, 1.35vw, 20px);
+    font-weight: 700;
+  }
+
+  .desktopHeader :global(.xiaochenshu-primary-tabs) button[aria-current='page'] {
+    font-weight: 850;
+  }
+
+  .desktopHeader :global(.xiaochenshu-primary-tabs) button[aria-current='page']::after {
+    width: 24px;
+    height: 3px;
+    bottom: 1px;
+  }
+
+  .desktopHeader :global(.forum-discovery-tabs) {
+    align-items: center;
+    gap: clamp(8px, 1.2vw, 18px);
+    margin-top: 8px;
+    padding-block: 3px 5px;
+    scrollbar-width: none;
+  }
+
+  .desktopHeader :global(.forum-discovery-tabs) button {
+    flex: none;
+    min-height: 40px;
+    padding: 0 clamp(10px, 0.9vw, 16px);
+    border-radius: 999px;
+    white-space: nowrap;
+    font-size: clamp(15px, 1.1vw, 16px);
+    font-weight: 650;
+  }
+
+  .desktopHeader :global(.forum-discovery-tabs) button[aria-current='page'] {
+    color: var(--primary);
+    background: var(--navigation-active);
+    font-weight: 800;
+  }
+}

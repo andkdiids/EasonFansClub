@@ -54,9 +54,10 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
   for (const [engine,width] of [[chromium,1440],[chromium,320],[chromium,360],[chromium,375],[chromium,390],[chromium,414],[chromium,430],[webkit,390]] as const) {
     const browser = await engine.launch()
     try {
-      const recordVideo = out && width === 390 && engine === chromium ? { dir: join(out, 'video'), size: { width, height: 810 } } : undefined
+      const recordVideo = out && (width === 390 || width === 1440) && engine === chromium ? { dir: join(out, 'video'), size: { width, height: 810 } } : undefined
       const context = await browser.newContext({viewport:{width,height:810},hasTouch:width<768, isMobile:width<768, recordVideo})
-      await serveShell(context,css+'\n'+bundle.css)
+      const moduleCss = bundle.css.replace(/:global\(([^()]+)\)/g, '$1')
+      await serveShell(context,css+'\n'+moduleCss)
       const page = await context.newPage()
       const modes: string[] = []
       await page.route('**/qa-tall.svg', route => route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="1200"><rect width="180" height="1200" fill="seagreen"/><rect y="555" width="180" height="90" fill="orange"/></svg>' }))
@@ -106,9 +107,35 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
       assert.equal(await category.isVisible(), true)
       assert.equal(await page.locator('.xiaochenshu-filters-toggle').count(), 0)
       assert.equal(await page.locator('.xiaochenshu-topic-strip a').count(), 0)
+      const desktopSearch = page.locator('[data-forum-desktop-search]')
+      if (width >= 768) await desktopSearch.getByPlaceholder('搜索帖子').waitFor()
       releaseInitialTopics()
-      await page.locator('.xiaochenshu-topic-strip a').nth(2).waitFor()
-      assert.equal(await page.locator('.xiaochenshu-topic-strip a').count(), 3)
+      if (width < 768) {
+        await page.locator('.xiaochenshu-topic-strip a').nth(2).waitFor()
+        assert.equal(await page.locator('.xiaochenshu-topic-strip a').count(), 3)
+      } else {
+        await desktopSearch.locator('[data-desktop-topic-current]').waitFor()
+        assert.equal(await page.locator('.forum-discovery-topics').count(), 0)
+        assert.equal(await page.getByRole('search').count(), 1)
+        const box = await desktopSearch.boundingBox()
+        assert.ok(box && box.height >= 44 && box.height <= 48)
+        const primaryBounds = await primary.boundingBox()
+        const recommend = await primary.locator('[data-forum-primary-tab="recommend"]').boundingBox()
+        assert.ok(primaryBounds && recommend)
+        assert.ok(Math.abs(box.x + box.width/2 - recommend.x - recommend.width/2) <= 1)
+        assert.ok(Math.abs(recommend.x + recommend.width/2 - primaryBounds.x - primaryBounds.width/2) <= 1)
+        const font = await primary.locator('[data-forum-primary-tab="recommend"]').evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize))
+        assert.ok(font >= 18 && font <= 20)
+        const lightBackground = await desktopSearch.evaluate(el => getComputedStyle(el).backgroundColor)
+        if (out) await page.screenshot({path:join(out,'xcs-desktop-trending-light.png'),fullPage:true})
+        await page.evaluate(() => document.documentElement.setAttribute('data-theme','midnight'))
+        const darkBackground = await desktopSearch.evaluate(el => getComputedStyle(el).backgroundColor)
+        assert.notEqual(darkBackground, lightBackground, 'the actual site dark palette must reach the search shell')
+        assert.equal(await desktopSearch.getByRole('textbox').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'the global input skin must not cover the rounded left edge')
+        assert.equal((await desktopSearch.boundingBox())?.height, box.height)
+        if (out) await page.screenshot({path:join(out,'xcs-desktop-trending-dark.png'),fullPage:true})
+        await page.evaluate(() => document.documentElement.removeAttribute('data-theme'))
+      }
       if(width < 768) {
         assert.equal(await page.locator('.forum-discovery-header-row').isVisible(), false)
         for (const selector of ['.forum-discovery-tabs']) {
@@ -123,7 +150,7 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
       } else {
         assert.equal(await page.locator('.forum-discovery-header-row').isVisible(), true)
       }
-      const aligned = await page.evaluate(() => {
+      const aligned = width < 768 ? await page.evaluate(() => {
         const primary = document.querySelector('.xiaochenshu-primary-tabs')!
         const [friend, recommend, latest, search] = [...primary.querySelectorAll('button')].map(element => element.getBoundingClientRect())
         const centerOfRecommend = recommend.x + recommend.width / 2
@@ -150,7 +177,7 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
                 && reachable && links.every(link => link.scrollWidth <= link.clientWidth + 1)
             })(),
         }
-      })
+      }) : null
       if (width < 768) assert.deepEqual(aligned, { centered:true, symmetric:true, searchAtEnd:true, sameEdges:true, topicsInside:true })
       const order = await primary.locator('button').evaluateAll(nodes=>nodes.slice(0,3).map(n=>n.textContent))
       assert.deepEqual(order,tabs)
@@ -159,7 +186,8 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
         await tab.click()
         await feed.getByRole('heading',{name:'fixture '+mode}).waitFor()
         assert.equal(await tab.getAttribute('aria-current'),'page')
-        assert.equal(await page.locator('.xiaochenshu-topic-strip a').count(), 3, 'a warm feed snapshot must not overwrite newer independent header topics')
+        if (width < 768) assert.equal(await page.locator('.xiaochenshu-topic-strip a').count(), 3, 'a warm feed snapshot must not overwrite newer independent header topics')
+        else assert.equal(await desktopSearch.locator('[data-desktop-topic-current]').count(), 1)
         if (out) await page.screenshot({path:join(out,'xcs-'+engine.name()+'-'+width+'-'+mode+'.png')})
       }
       assert.deepEqual(modes,['recommend','friends','latest'])
@@ -248,7 +276,22 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
         assert.equal(await primary.count(),0)
         assert.equal(await feed.count(),0)
         assert.deepEqual(modes,['recommend','friends','latest'])
+        assert.equal(await desktopSearch.count(), 0)
+        assert.equal(await page.locator('#forum-discovery-search-form').isVisible(),true)
         if(out) await page.screenshot({path:join(out,'xcs-fish-preserved.png')})
+        await page.getByRole('button',{name:'小臣书',exact:true}).click()
+        const edit = desktopSearch.getByRole('textbox')
+        await edit.fill('关键词#现有语法')
+        await edit.press('Enter')
+        await page.waitForURL(url => url.searchParams.get('query') === '关键词#现有语法')
+        await edit.fill('')
+        await edit.blur()
+        await desktopSearch.hover()
+        const seen = await desktopSearch.locator('[data-desktop-topic-current]').textContent()
+        const matched = topics.find(topic => topic.name === seen)
+        assert.ok(matched)
+        await desktopSearch.getByRole('button').click()
+        await page.waitForURL('**/topics/' + matched.id)
       }
       if (width === 390 && engine === chromium) {
         if (out) {
