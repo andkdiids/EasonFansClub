@@ -78,6 +78,11 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
       // Remove only the measured overhang plus one millisecond; never loosen the final cap.
       await render(intendedDuration - overhang - 1)
       result = await probe(output, bin, true)
+      if (result.measured.durationMs > capMs) {
+        // Time may quantize onto the same final frame. Retry below that boundary.
+        await render(intendedDuration - guardMs)
+        result = await probe(output, bin, true)
+      }
     }
     checkFinalOutput(result.measured, policy)
     const frameAndAudioMarginMs = Math.max(50, Math.ceil(1000 / result.measured.frameRate) + 24)
