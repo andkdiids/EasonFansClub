@@ -3,15 +3,15 @@ import {lstat} from 'node:fs/promises'
 import {get} from 'node:https'
 import type {IncomingMessage} from 'node:http'
 import COS from 'cos-nodejs-sdk-v5'
+import {resolveWebVideoCosConfig, type WebVideoCosConfig} from './web-post-video-cos-config'
 import type { buildVideoPartPermit } from './web-post-video-part-permit'
 import type { ListedVideoPart } from './web-post-video-parts'
 
 const RAW_KEY = /^web-post-video\/raw\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const readyKey = /^web-post-video\/ready\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(?:video\.mp4|cover\.jpg)$/
-type SiteStorageConfig = {bucket: string; region: string; secretId: string; secretKey: string; token?: string}
 type SignPart = Parameters<typeof buildVideoPartPermit>[4]
 
-export function makePrivatePostVideoStorage(config: SiteStorageConfig) {
+export function makePrivatePostVideoStorage(config: WebVideoCosConfig) {
   if (!/^[a-z0-9-]+-\d+$/.test(config.bucket) || !/^[a-z0-9-]+$/.test(config.region)
       || !config.secretId || !config.secretKey) throw new Error('video_storage_unavailable')
   const cos = new COS({SecretId: config.secretId, SecretKey: config.secretKey,
@@ -138,8 +138,7 @@ export function makePrivatePostVideoStorage(config: SiteStorageConfig) {
 }
 
 // Require an explicitly configured private location; never fall back to the public image bucket.
-export function getPrivatePostVideoStorage() {
-  const {WEB_POST_VIDEO_COS_BUCKET, WEB_POST_VIDEO_COS_REGION, WEB_POST_VIDEO_COS_SECRET_ID, WEB_POST_VIDEO_COS_SECRET_KEY, WEB_POST_VIDEO_COS_TOKEN} = process.env
-  if (!WEB_POST_VIDEO_COS_BUCKET || !WEB_POST_VIDEO_COS_REGION || !WEB_POST_VIDEO_COS_SECRET_ID || !WEB_POST_VIDEO_COS_SECRET_KEY) return null
-  return makePrivatePostVideoStorage({bucket: WEB_POST_VIDEO_COS_BUCKET, region: WEB_POST_VIDEO_COS_REGION, secretId: WEB_POST_VIDEO_COS_SECRET_ID, secretKey: WEB_POST_VIDEO_COS_SECRET_KEY, token: WEB_POST_VIDEO_COS_TOKEN})
+export function getPrivatePostVideoStorage({allowExisting = true} = {}) {
+  const config = resolveWebVideoCosConfig(process.env, allowExisting)
+  return config ? makePrivatePostVideoStorage(config) : null
 }

@@ -20,7 +20,7 @@ async function main() {
     || !fixture || !isAbsolute(fixture) || !approvedBucket || extra.length || !ffprobe || !isAbsolute(ffprobe)) {
     throw new Error('isolated_test_configuration_required')
   }
-  const storage = getPrivatePostVideoStorage()
+  const storage = getPrivatePostVideoStorage({allowExisting: false})
   // The operator explicitly selects the provisioned isolated bucket; never fall back to an app bucket.
   if (!storage || approvedBucket !== storage.location.bucket || !/[-](?:qa|test|sandbox)[-]\d+$/.test(approvedBucket)) {
     throw new Error('isolated_test_bucket_required')
