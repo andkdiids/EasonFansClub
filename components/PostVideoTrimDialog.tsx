@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { ProfileCollectionDialog } from './ProfileCollectionDialog'
 import { adjustTrim, initialTrim, trimLimitMs, trimTimeLabel, validateTrim, type TrimAction, type TrimSelection, type VideoDurationLimit } from '../lib/post-video-trim'
+import { sampleLocalVideoTimeline, type VideoTimelineFrame } from '../lib/web-post-video-timeline'
 import styles from './PostVideoTrimDialog.module.css'
 
 type Preview = Readonly<{
@@ -28,7 +29,17 @@ export function PostVideoTrimDialog({ open, onCancel, ...props }: Props) {
 }
 
 function TrimControls({ preview, limit, initialSelection, onCancel, onConfirm }: Omit<Props, 'open'>) {
-  const { source, durationMs, frames } = preview
+  const { source, durationMs, frames: suppliedFrames } = preview
+  const [sampledFrames, setSampledFrames] = useState<VideoTimelineFrame[]>([])
+  const frames = suppliedFrames?.length ? suppliedFrames : sampledFrames
+  useEffect(() => {
+    if (suppliedFrames?.length || !source.startsWith('blob:')) return
+    const controller = new AbortController()
+    void sampleLocalVideoTimeline(source, durationMs, controller.signal).then(items => {
+      if (!controller.signal.aborted) setSampledFrames(items)
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [source, durationMs, suppliedFrames])
   const [selection, setSelection] = useState<TrimSelection>(() => {
     if (initialSelection) {
       try { return validateTrim(durationMs, limit, initialSelection) } catch { /* Settings may have changed. */ }
