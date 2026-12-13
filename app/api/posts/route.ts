@@ -1,6 +1,9 @@
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { composerDraftIdForPost, finalizeComposerDraft, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
+import { getActiveWebPostVideoPolicy } from '@/lib/web-post-video-runtime'
+import { claimPostVideosForNewPost, parseRequestedWebPostVideoIds } from '@/lib/web-post-video-publish'
+import { VideoPolicyError } from '@/lib/web-post-video-policy'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { getConfiguredForumBoardBySelectionId, withForumBoardDisplayName } from '@/lib/boards'
@@ -461,6 +464,16 @@ export async function POST(request: Request) {
       }, { status: 400 })
     }
     const imageUrls = parseContentImageUrls(body.imageUrls)
+    let videoAssetIds: string[]
+    try {
+      videoAssetIds = parseRequestedWebPostVideoIds(body.videoAssetIds)
+    } catch {
+      return NextResponse.json({ message: '视频附件无效，请重新选择' }, { status: 400 })
+    }
+    const videoPolicy = videoAssetIds.length ? await getActiveWebPostVideoPolicy() : null
+    if (videoAssetIds.length && !videoPolicy?.enabled) {
+      return NextResponse.json({ message: '暂未开放视频发帖' }, { status: 409 })
+    }
     const errors: Record<string, string> = {}
     if (!input.boardId) errors.boardId = '\u8bf7\u9009\u62e9\u6709\u6548\u677f\u5757'
     if (input.title.length < 3) errors.title = '\u6807\u9898\u4e0d\u80fd\u5c11\u4e8e 3 \u4e2a\u5b57'
@@ -604,6 +617,10 @@ export async function POST(request: Request) {
         }) })
       }
 
+      if (videoPolicy && videoAssetIds.length) {
+        phase = 'post-transaction.video-create'
+        await claimPostVideosForNewPost(tx, user.id, post.id, videoAssetIds, videoPolicy, imageUrls.length, createdAt)
+      }
       const completedDraft = exactDraft || (freshDraftId ? { id: freshDraftId, version: 1 } : null)
       await finalizeComposerDraft(tx, user.id, completedDraft)
       return { post }
@@ -675,6 +692,9 @@ export async function POST(request: Request) {
   } catch (error) {
     if (isStickerSendUnavailable(error)) return NextResponse.json({ code: 'STICKER_UNAVAILABLE', message: '该表情已不可发送，请刷新表情列表。' }, { status: 409 })
     logPostCreateError(phase, error, user.id, input.boardId)
+    if (error instanceof VideoPolicyError) {
+      return NextResponse.json({ message: '视频尚未处理完成、已使用或不符合当前发布要求，请检查视频附件' }, { status: 409 })
+    }
     if (error instanceof PostCreateBusinessError && error.reason === 'AUTH_SESSION_EXPIRED') {
       return unauthenticatedResponse('登录状态已失效，请重新登录')
     }

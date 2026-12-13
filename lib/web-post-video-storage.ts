@@ -7,6 +7,7 @@ import type { buildVideoPartPermit } from './web-post-video-part-permit'
 import type { ListedVideoPart } from './web-post-video-parts'
 
 const RAW_KEY = /^web-post-video\/raw\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const readyKey = /^web-post-video\/ready\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(?:video\.mp4|cover\.jpg)$/
 type SiteStorageConfig = {bucket: string; region: string; secretId: string; secretKey: string; token?: string}
 type SignPart = Parameters<typeof buildVideoPartPermit>[4]
 
@@ -47,8 +48,29 @@ export function makePrivatePostVideoStorage(config: SiteStorageConfig) {
         request.on('error', () => reject(new Error('video_source_request_failed')))
       })
     },
+    async openRendition(outputKey: string, signal: AbortSignal, range?: string) {
+      if (!readyKey.test(outputKey)) throw new Error('invalid_video_output_object')
+      const url = new URL(await new Promise<string>((resolve, reject) =>
+        cos.getObjectUrl({Bucket: location.bucket, Region: location.region, Key: outputKey,
+          Sign: true, Method: 'GET', Protocol: 'https:', Expires: 45}, (error, data) =>
+          error ? reject(new Error('video_output_sign_failed')) : resolve(data.Url))))
+      if (url.protocol !== 'https:' || url.host !== location.bucket + '.cos.' + location.region + '.myqcloud.com'
+          || url.pathname !== '/' + outputKey || url.username || url.password || url.hash
+          || !url.searchParams.get('q-signature')) throw new Error('video_output_location_mismatch')
+      return new Promise<IncomingMessage>((resolve, reject) => {
+        const request = get(url, {signal, headers: {'accept-encoding': 'identity', ...(range ? {range} : {})}}, response => {
+          if (response.statusCode !== (range ? 206 : 200)
+              || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) {
+            response.destroy()
+            reject(new Error('video_output_read_failed'))
+            return
+          }
+          resolve(response)
+        })
+        request.on('error', () => reject(new Error('video_output_request_failed')))
+      })
+    },
     async writePrivate(outputKey: string, localPath: string, bytes: number, mime: 'video/mp4' | 'image/jpeg') {
-      const readyKey = /^web-post-video\/ready\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(?:video\.mp4|cover\.jpg)$/
       if (!readyKey.test(outputKey) || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 128 * 1024 * 1024
           || (mime === 'video/mp4') !== outputKey.endsWith('/video.mp4')) throw new Error('invalid_video_output_object')
       const file = await lstat(localPath)
