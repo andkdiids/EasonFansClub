@@ -1,3 +1,4 @@
+import {postVideoAccessScope} from '@/lib/web-post-video-access'
 import {Readable} from 'node:stream'
 import {NextResponse} from 'next/server'
 import {hasAdminPermission} from '@/lib/admin-permissions'
@@ -26,14 +27,13 @@ export async function deliverWebPostVideo(request: Request, assetId: string, kin
   } else {
     const post = await prisma.post.findUnique({where: {id: asset.consumedByPostId},
       select: {authorId: true, status: true, isDeleted: true, moderationStatus: true, publicationStatus: true,
-        expiresAt: true, visibility: true}})
-    if (!post || post.isDeleted || post.authorId !== asset.ownerId) return notFound()
-    const published = post.status === 'PUBLISHED' && post.visibility === 'PUBLIC'
-      && post.moderationStatus === 'APPROVED' && post.publicationStatus === 'PUBLISHED'
-      && (!post.expiresAt || post.expiresAt.getTime() > Date.now())
-    const ownerPreview = viewer?.id === post.authorId && ['PENDING', 'APPROVED'].includes(post.moderationStatus)
-    const adminPreview = !published && !ownerPreview && viewer && await hasAdminPermission(viewer, 'post_manage')
-    if (!published && !ownerPreview && !adminPreview) return notFound()
+        expiresAt: true, visibility: true, publishedAt: true,
+        User: {select: {isDeleted: true, status: true, Profile: {select: {userId: true}}}}}})
+    if (!post) return notFound()
+    const scope = postVideoAccessScope(asset.ownerId, post, viewer?.id, Date.now())
+    if (scope === 'DENIED' || (scope === 'ADMIN' && (!viewer || !await hasAdminPermission(viewer, 'post_manage')))) {
+      return notFound()
+    }
   }
 
   const key = kind === 'video' ? asset.videoKey : asset.coverKey

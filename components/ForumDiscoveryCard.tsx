@@ -1,5 +1,7 @@
 'use client'
 
+import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
+
 import Link from 'next/link'
 import { memo, useState, type SyntheticEvent } from 'react'
 import { LikeButton } from '@/components/PostActions'
@@ -84,7 +86,7 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false }: Read
         onLoad={measureCover}
         onError={() => setFailed(true)}
       />
-      {natural && cover.mediaType === 'VIDEO' ? <span className="xiaochenshu-video-marker" aria-label="视频">
+      {((natural && cover.mediaType === 'VIDEO') || postVideoSourcesFromCover(cover.url)) ? <span className="xiaochenshu-video-marker" aria-label="视频">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75 12 8 6 12.25z" fill="currentColor" /></svg>
       </span> : null}
     </div>

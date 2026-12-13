@@ -52,7 +52,7 @@ function PhoneFrame({ children }: { children: ReactNode }) {
   </div>
 }
 
-type PreviewMedia = PostMediaCarouselItem & { mediaType: 'IMAGE' | 'LIVE_PHOTO' }
+type PreviewMedia = PostMediaCarouselItem & { mediaType: 'IMAGE' | 'LIVE_PHOTO' | 'VIDEO' }
 
 function PreviewPost({ payload, id, author, localMedia, view }: {
   payload: PostDraftPayload; id: string; author: ComposerPreviewAuthor;
@@ -64,6 +64,9 @@ function PreviewPost({ payload, id, author, localMedia, view }: {
       mediaType: liveId ? 'LIVE_PHOTO' : 'IMAGE',
       videoUrl: liveId ? '/api/media/live-photo/' + liveId + '/video' : undefined }
   })
+  for (const id of payload.videoAssetIds ?? []) {
+    media.push({ id, url: '/api/media/post-video/' + id + '/cover', mediaType: 'VIDEO' })
+  }
   const pending = localMedia.filter(item => Boolean(item.url))
   const items: PreviewMedia[] = [...media, ...pending.map<PreviewMedia>(item => ({ id: item.id, url: item.url, mediaType: 'IMAGE' }))]
   const inlineMedia = splitContentImages(payload.content).images
