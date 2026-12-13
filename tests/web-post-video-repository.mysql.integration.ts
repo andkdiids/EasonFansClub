@@ -98,6 +98,22 @@ test('video upload reservation and background lease are atomic in disposable MyS
     assert.equal(await cleanupOneWebPostVideo(provider, new Date(due.getTime() + 1000)), 'cleaned')
     assert.deepEqual(deleted.slice(2), ['abort:' + a.rawKey, a.rawKey, result.videoKey, result.coverKey])
     assert.equal((await prisma.webPostVideoAsset.findUnique({where: {id: a.id}}))?.state, 'CLEANED')
+    const publishedId = randomUUID()
+    const published = await prisma.webPostVideoAsset.create({data: {...result, id: publishedId,
+      ownerId: owner, requestId: randomUUID(), state: 'READY', rawKey: 'web-post-video/raw/' + publishedId,
+      videoKey: result.videoKey.replace(a.id, publishedId), coverKey: result.coverKey.replace(a.id, publishedId),
+      uploadId: 'completed-session-id', consumedByPostId: 'fixture-post', reservedBytes: 32, partBytes: 32, partCount: 1,
+      nextAttemptAt: due, expiresAt: due}})
+    assert.equal(await cleanupOneWebPostVideo(provider, due), 'source-cleaned')
+    assert.equal(deleted.at(-1), published.rawKey)
+    const retained = await prisma.webPostVideoAsset.findUnique({where: {id: published.id}})
+    assert.equal(retained?.state, 'READY')
+    assert.equal(retained?.consumedByPostId, 'fixture-post')
+    assert.equal(retained?.videoKey, published.videoKey)
+    assert.equal(retained?.coverKey, published.coverKey)
+    assert.equal(retained?.uploadId, null)
+    assert.equal(await completeOwnedVideoUpload(published.id, owner, null, policy, storage), 'READY')
+    assert.equal(await cleanupOneWebPostVideo(provider, due), 'idle')
   } finally {
     await prisma.$disconnect()
   }
