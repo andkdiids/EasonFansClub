@@ -126,12 +126,14 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
         assert.ok(Math.abs(recommend.x + recommend.width/2 - primaryBounds.x - primaryBounds.width/2) <= 1)
         const font = await primary.locator('[data-forum-primary-tab="recommend"]').evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize))
         assert.ok(font >= 18 && font <= 20)
-        if (out) {
-          await page.screenshot({path:join(out,'xcs-desktop-trending-light.png'),fullPage:true})
-          await page.evaluate(() => document.documentElement.classList.add('dark'))
-          await page.screenshot({path:join(out,'xcs-desktop-trending-dark.png'),fullPage:true})
-          await page.evaluate(() => document.documentElement.classList.remove('dark'))
-        }
+        const lightBackground = await desktopSearch.evaluate(el => getComputedStyle(el).backgroundColor)
+        if (out) await page.screenshot({path:join(out,'xcs-desktop-trending-light.png'),fullPage:true})
+        await page.evaluate(() => document.documentElement.setAttribute('data-theme','midnight'))
+        const darkBackground = await desktopSearch.evaluate(el => getComputedStyle(el).backgroundColor)
+        assert.notEqual(darkBackground, lightBackground, 'the actual site dark palette must reach the search shell')
+        assert.equal((await desktopSearch.boundingBox())?.height, box.height)
+        if (out) await page.screenshot({path:join(out,'xcs-desktop-trending-dark.png'),fullPage:true})
+        await page.evaluate(() => document.documentElement.removeAttribute('data-theme'))
       }
       if(width < 768) {
         assert.equal(await page.locator('.forum-discovery-header-row').isVisible(), false)
