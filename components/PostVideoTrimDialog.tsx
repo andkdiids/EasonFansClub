@@ -25,9 +25,12 @@ type Props = Readonly<{
 export function PostVideoTrimDialog({ open, onCancel, ...props }: Props) {
   useEffect(() => {
     if (!open) return
-    const root = document.documentElement
-    root.classList.add('ecfc-video-trim-open')
-    return () => root.classList.remove('ecfc-video-trim-open')
+    const nodes = [document.documentElement, document.body]
+    const previous = nodes.map(node => node.style.overflow)
+    nodes.forEach(node => { node.style.overflow = 'hidden' })
+    return () => nodes.forEach((node, index) => {
+      if (node.style.overflow === 'hidden') node.style.overflow = previous[index]
+    })
   }, [open])
   return <ProfileCollectionDialog open={open} title="裁剪视频" onClose={onCancel}>
     {open && <TrimControls key={JSON.stringify([props.preview.source, props.preview.durationMs, props.limit])} onCancel={onCancel} {...props} />}
