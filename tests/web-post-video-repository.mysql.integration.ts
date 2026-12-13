@@ -1,0 +1,66 @@
+import assert = require('node:assert/strict')
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+
+const localUrl = 'mysql://root@127.0.0.1:33393/ecfc_post_video_qa'
+if (process.env.DATABASE_URL !== localUrl || process.env.WEB_POST_VIDEO_MYSQL_QA !== '1' || process.env.NODE_ENV !== 'test') {
+  throw new Error('The Web post video database test requires the disposable CI database')
+}
+
+test('video upload reservation and background lease are atomic in disposable MySQL', async () => {
+  const { prisma } = await import('../lib/prisma')
+  const { reserveWebPostVideo, initializeOwnedVideoUpload, completeOwnedVideoUpload, claimWebPostVideo, finishWebPostVideo } =
+    await import('../lib/web-post-video-repository')
+  const policy = {enabled: true, maxDurationSeconds: 15 as const, maxBytes: 1024, maxCount: 1, maxPixels: 2_000_000, maxFrameRate: 60, maxConcurrentUploads: 1, maxReservedUploadBytes: 1024}
+  const owner = 'fixture-video-owner'
+  const other = 'fixture-video-other'
+
+  try {
+    const request = {requestId: randomUUID(), bytes: 960}
+    const [a, b] = await Promise.all([reserveWebPostVideo(owner, request, policy), reserveWebPostVideo(owner, request, policy)])
+    assert.equal(a.id, b.id)
+    await assert.rejects(reserveWebPostVideo(owner, {requestId: randomUUID(), bytes: 64}, policy), /upload_quota/)
+    await assert.rejects(reserveWebPostVideo(owner, {...request, bytes: 960 - 1}, policy), /video_request_conflict/)
+    const isolated = {initializePrivate: async () => 'fixture-provider-session-id', abort: async () => assert.fail('unexpected abort')}
+    await assert.rejects(initializeOwnedVideoUpload(a.id, other, isolated), /video_unavailable/)
+    assert.equal((await initializeOwnedVideoUpload(a.id, owner, isolated)).state, 'UPLOADING')
+    const repeats = await initializeOwnedVideoUpload(a.id, owner, {...isolated, initializePrivate: async () => assert.fail('not idempotent')})
+    assert.equal(repeats.uploadId, 'fixture-provider-session-id')
+    let completes = 0
+    const trim = {startMs: 200, endMs: 2_150}
+    const storage = {
+      listParts: async () => [{partNumber: 1, size: 960, etag: '"0123456789abcdef0123456789abcdef"'}],
+      complete: async () => { completes += 1 },
+      verifiedSize: async () => 960,
+    }
+    await assert.rejects(completeOwnedVideoUpload(a.id, other, trim, policy, storage), /video_unavailable/)
+    await assert.rejects(completeOwnedVideoUpload(a.id, owner, trim, policy, {...storage, listParts: async () => []}), /video_upload_incomplete/)
+    assert.equal(completes, 0)
+    assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage), 'QUEUED')
+    assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage), 'QUEUED')
+    assert.equal(completes, 1)
+    await assert.rejects(completeOwnedVideoUpload(a.id, owner, {...trim, startMs: 300}, policy, storage), /video_request_conflict/)
+    const now = new Date(Date.now() + 5_000)
+    const claims = (await Promise.all([claimWebPostVideo(now), claimWebPostVideo(now)])).filter(v => v !== null)
+    assert.equal(claims.length, 1)
+    const [first] = claims
+    assert.equal(first.attempts, 1)
+    if (!first?.leaseUntil || !first.leaseToken) throw new Error('first lease missing')
+    const stale = {videoKey: 'web-post-video/ready/' + a.id + '/' + first.leaseToken + '/video.mp4',
+      coverKey: 'web-post-video/ready/' + a.id + '/' + first.leaseToken + '/cover.jpg',
+      durationMs: 1950, width: 160, height: 240, frameRate: 25, outputBytes: 500}
+    const future = new Date(first.leaseUntil.getTime() + 10)
+    const recovered = await claimWebPostVideo(future)
+    if (!recovered?.leaseToken) throw new Error('recovered lease missing')
+    assert.notEqual(recovered.leaseToken, first.leaseToken)
+    assert.equal(recovered.attempts, 2)
+    assert.equal(await finishWebPostVideo(a.id, first.leaseToken, stale, future), false)
+    const result = {...stale, videoKey: stale.videoKey.replace(first.leaseToken, recovered.leaseToken),
+      coverKey: stale.coverKey.replace(first.leaseToken, recovered.leaseToken)}
+    assert.equal(await finishWebPostVideo(a.id, recovered.leaseToken, result, future), true)
+    assert.equal(await finishWebPostVideo(a.id, recovered.leaseToken, result, future), false)
+    assert.equal(await claimWebPostVideo(future), null)
+  } finally {
+    await prisma.$disconnect()
+  }
+})

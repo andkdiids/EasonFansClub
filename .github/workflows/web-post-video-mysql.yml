@@ -1,0 +1,54 @@
+name: Web post video lifecycle MySQL
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/web-post-video-mysql.yml'
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/*web_post_video*/**'
+      - 'lib/web-post-video-*.ts'
+      - 'tests/web-post-video-*.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  web-post-video-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_post_video_qa
+        ports:
+          - '127.0.0.1:33393:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:33393/ecfc_post_video_qa
+      WEB_POST_VIDEO_MYSQL_QA: '1'
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - name: Apply added migration and test actual concurrency and replay
+        env:
+          SERVICE: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVICE" =~ ^[0-9a-f]{64}$ ]]
+          docker exec "$SERVICE" mysql -uroot ecfc_post_video_qa -e "CREATE TABLE \`User\` (id VARCHAR(191) PRIMARY KEY) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; INSERT INTO \`User\` VALUES ('fixture-video-owner'), ('fixture-video-other');"
+          docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261213200000_add_web_post_video_assets/migration.sql
+          pnpm exec tsx --test tests/web-post-video-repository.mysql.integration.ts

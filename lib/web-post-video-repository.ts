@@ -1,0 +1,196 @@
+import { randomUUID } from 'node:crypto'
+import { Prisma } from '@prisma/client'
+import { prisma } from '@/lib/prisma'
+import { buildVideoPartPermit } from './web-post-video-part-permit'
+import { createVideoPartPlan, validateVideoStorageParts, type ListedVideoPart } from './web-post-video-parts'
+import { checkUploadReservation, type Policy } from './web-post-video-policy'
+
+const MAX_ATTEMPTS = 4
+const LEASE_MS = 15 * 60_000
+const UPLOAD_WINDOW_MS = 2 * 60 * 60_000
+const RESERVED_STATES = ['INITIALIZING', 'UPLOADING', 'FINALIZING', 'QUEUED', 'PROCESSING', 'CLEANUP']
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const advancing = (d: Date, delta: number) => new Date(d.getTime() + delta)
+
+export async function reserveWebPostVideo(ownerId: string, input: { requestId: string; bytes: number }, policy: Policy, now = new Date()) {
+  if (!policy.enabled || !REQUEST_ID.test(input.requestId) || input.bytes > 2_147_483_647) throw new Error('invalid_video_upload')
+  const requestId = input.requestId.toLowerCase()
+  const plan = createVideoPartPlan(input.bytes, policy.maxBytes)
+  return prisma.$transaction(async tx => {
+    const owner = await tx.$queryRaw<{id: string}[]>(Prisma.sql`SELECT id FROM \`User\` WHERE id = ${ownerId} FOR UPDATE`)
+    if (owner.length !== 1) throw new Error('video_owner_missing')
+    const existing = await tx.webPostVideoAsset.findUnique({where: {ownerId_requestId: {ownerId, requestId}}})
+    if (existing) {
+      if (existing.reservedBytes !== input.bytes) throw new Error('video_request_conflict')
+      return existing
+    }
+    const quota = await tx.webPostVideoAsset.aggregate({
+      where: {ownerId, OR: [{state: {in: RESERVED_STATES}}, {state: 'READY', consumedByPostId: null}]},
+      _count: {_all: true}, _sum: {reservedBytes: true},
+    })
+    checkUploadReservation(input.bytes, quota._count._all, quota._sum.reservedBytes ?? 0, policy)
+    const id = randomUUID()
+    return tx.webPostVideoAsset.create({data: {
+      id, ownerId, requestId, state: 'INITIALIZING', rawKey: 'web-post-video/raw/' + id,
+      reservedBytes: plan.declaredBytes, partBytes: plan.partBytes, partCount: plan.partCount,
+      nextAttemptAt: now, expiresAt: advancing(now, UPLOAD_WINDOW_MS),
+    }})
+  }, {isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted})
+}
+
+export async function claimWebPostVideo(now = new Date()) {
+  const [queued, overdue] = await Promise.all([
+    prisma.webPostVideoAsset.findFirst({where: {state: 'QUEUED', nextAttemptAt: {lte: now}, attempts: {lt: MAX_ATTEMPTS}}, orderBy: [{nextAttemptAt: 'asc'}, {id: 'asc'}], select: {id: true, nextAttemptAt: true}}),
+    prisma.webPostVideoAsset.findFirst({where: {state: 'PROCESSING', leaseUntil: {lte: now}, attempts: {lt: MAX_ATTEMPTS}}, orderBy: [{leaseUntil: 'asc'}, {id: 'asc'}], select: {id: true, leaseUntil: true}}),
+  ])
+  const selected = !queued ? overdue : overdue?.leaseUntil && overdue.leaseUntil < queued.nextAttemptAt ? overdue : queued
+  if (!selected) return null
+  const leaseToken = randomUUID()
+  const result = await prisma.webPostVideoAsset.updateMany({
+    where: {id: selected.id, attempts: {lt: MAX_ATTEMPTS}, OR: [
+      {state: 'QUEUED', nextAttemptAt: {lte: now}},
+      {state: 'PROCESSING', leaseUntil: {lte: now}},
+    ]},
+    data: {state: 'PROCESSING', leaseToken, leaseUntil: advancing(now, LEASE_MS), attempts: {increment: 1}},
+  })
+  if (result.count !== 1) return null
+  return prisma.webPostVideoAsset.findFirst({where: {id: selected.id, state: 'PROCESSING', leaseToken}})
+}
+
+type Finished = { videoKey: string; coverKey: string; durationMs: number; width: number; height: number; frameRate: number; outputBytes: number }
+
+/** Each processing attempt writes fresh immutable keys containing its token. Never overwrite another attempt. */
+export async function finishWebPostVideo(id: string, leaseToken: string, result: Finished, now = new Date()) {
+  const prefix = 'web-post-video/ready/' + id + '/' + leaseToken + '/'
+  if (!REQUEST_ID.test(id) || !REQUEST_ID.test(leaseToken) || result.videoKey !== prefix + 'video.mp4' || result.coverKey !== prefix + 'cover.jpg') throw new Error('invalid_video_output_keys')
+  const {count} = await prisma.webPostVideoAsset.updateMany({
+    where: {id, state: 'PROCESSING', leaseToken, leaseUntil: {gt: now}},
+    data: {...result, state: 'READY', leaseToken: null, leaseUntil: null, failureCode: null},
+  })
+  return count === 1
+}
+
+export async function retryWebPostVideo(id: string, leaseToken: string, attempt: number, now = new Date()) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > MAX_ATTEMPTS) throw new Error('invalid_video_attempt')
+  const retry = attempt < MAX_ATTEMPTS
+  const {count} = await prisma.webPostVideoAsset.updateMany({
+    where: {id, state: 'PROCESSING', attempts: attempt, leaseToken, leaseUntil: {gt: now}},
+    data: {
+      state: retry ? 'QUEUED' : 'CLEANUP', leaseToken: null, leaseUntil: null,
+      nextAttemptAt: retry ? advancing(now, 30_000 * (2 ** (attempt - 1))) : now,
+      failureCode: 'PROCESSING_FAILED',
+    },
+  })
+  return count === 1
+}
+
+/** Worker selects a bounded page before calling this; actual provider cleanup is separate. */
+export async function reapExhaustedWebPostVideo(id: string, now = new Date()) {
+  const {count} = await prisma.webPostVideoAsset.updateMany({
+    where: {id, state: 'PROCESSING', attempts: {gte: MAX_ATTEMPTS}, leaseUntil: {lte: now}},
+    data: {state: 'CLEANUP', nextAttemptAt: now, leaseToken: null, leaseUntil: null, failureCode: 'PROCESSING_FAILED'},
+  })
+  return count === 1
+}
+
+type CompleteStorage = {
+  listParts: (rawKey: string, uploadId: string) => Promise<readonly ListedVideoPart[]>;
+  complete: (rawKey: string, uploadId: string, parts: ReturnType<typeof validateVideoStorageParts>) => Promise<void>;
+  verifiedSize: (rawKey: string) => Promise<number | null>;
+}
+type TrimSelection = { startMs: number; endMs: number } | null
+
+function verifyRequestedCut(trim: TrimSelection, policy: Policy) {
+  if (!trim) return
+  if (!Number.isSafeInteger(trim.startMs) || !Number.isSafeInteger(trim.endMs) || trim.startMs < 0 || trim.endMs <= trim.startMs
+      || trim.endMs > 2_147_483_647 || (policy.maxDurationSeconds !== null && trim.endMs - trim.startMs > policy.maxDurationSeconds * 1_000)) {
+    throw new Error('invalid_video_trim')
+  }
+}
+
+/** CAS freezes the trim and yields one storage completion request; incomplete listings cannot queue processing.
+ * A storage timeout leaves a recoverable finalizing intent, which must be replayed only with the same cut. */
+export async function completeOwnedVideoUpload(id: string, ownerId: string, trim: TrimSelection, policy: Policy, storage: CompleteStorage, now = new Date()) {
+  if (!policy.enabled || !REQUEST_ID.test(id)) throw new Error('video_unavailable')
+  verifyRequestedCut(trim, policy)
+  const original = await prisma.webPostVideoAsset.findFirst({where: {id, ownerId}})
+  if (!original || !original.uploadId || original.reservedBytes > policy.maxBytes) throw new Error('video_unavailable')
+  const fields = {trimStartMs: trim?.startMs ?? null, trimEndMs: trim?.endMs ?? null}
+  if (['FINALIZING', 'QUEUED', 'PROCESSING', 'READY'].includes(original.state)
+      && (original.trimStartMs !== fields.trimStartMs || original.trimEndMs !== fields.trimEndMs)) throw new Error('video_request_conflict')
+  if (['QUEUED', 'PROCESSING', 'READY'].includes(original.state)) return original.state
+  const leaseToken = randomUUID()
+  const isRecovery = original.state === 'FINALIZING'
+  const {count} = await prisma.webPostVideoAsset.updateMany({
+    where: {id, ownerId, uploadId: original.uploadId, ...(isRecovery
+      ? {state: 'FINALIZING', leaseUntil: {lte: now}, ...fields}
+      : {state: 'UPLOADING', expiresAt: {gt: now}})},
+    data: {...fields, state: 'FINALIZING', leaseUntil: advancing(now, 5 * 60_000), leaseToken},
+  })
+  if (count !== 1) throw new Error('video_not_ready_to_complete')
+  const where = {id, ownerId, state: 'FINALIZING', leaseToken}
+  let size = isRecovery ? await storage.verifiedSize(original.rawKey) : null
+  if (size === null) {
+    const listed = await storage.listParts(original.rawKey, original.uploadId)
+    let parts
+    try {
+      parts = validateVideoStorageParts({declaredBytes: original.reservedBytes, partBytes: original.partBytes, partCount: original.partCount}, listed)
+    } catch (error) {
+      await prisma.webPostVideoAsset.updateMany({where, data: {state: 'UPLOADING', leaseToken: null, leaseUntil: null}})
+      throw error
+    }
+    await storage.complete(original.rawKey, original.uploadId, parts)
+    size = await storage.verifiedSize(original.rawKey)
+  }
+  if (size !== original.reservedBytes) throw new Error('video_storage_size_mismatch')
+  const queued = await prisma.webPostVideoAsset.updateMany({
+    where: {...where, leaseUntil: {gt: new Date()}}, data: {state: 'QUEUED', nextAttemptAt: new Date(), leaseToken: null, leaseUntil: null},
+  })
+  if (queued.count !== 1) throw new Error('video_finalize_lease_lost')
+  return 'QUEUED'
+}
+
+type UploadPartSigner = Parameters<typeof buildVideoPartPermit>[4]
+type InitializeStorage = {
+  initializePrivate: (key: string) => Promise<string>;
+  abort: (key: string, uploadId: string) => Promise<void>;
+}
+
+export async function initializeOwnedVideoUpload(id: string, ownerId: string, storage: InitializeStorage, now = new Date()) {
+  if (!REQUEST_ID.test(id)) throw new Error('video_unavailable')
+  const item = await prisma.webPostVideoAsset.findFirst({where: {id, ownerId, expiresAt: {gt: now}}})
+  if (!item) throw new Error('video_unavailable')
+  if (item.state === 'UPLOADING' && item.uploadId) return item
+  const leaseToken = randomUUID()
+  const leasePredicate = {id, ownerId, state: 'INITIALIZING'}
+  const claim = await prisma.webPostVideoAsset.updateMany({
+    where: {...leasePredicate, expiresAt: {gt: now}, OR: [{leaseUntil: null}, {leaseUntil: {lte: now}}]},
+    data: {leaseToken, leaseUntil: advancing(now, 2 * 60_000)},
+  })
+  if (claim.count !== 1) throw new Error('video_initializing')
+  const uploadId = await storage.initializePrivate(item.rawKey)
+  if (!uploadId || uploadId.length > 512) throw new Error('video_upload_id_invalid')
+  const attached = await prisma.webPostVideoAsset.updateMany({
+    where: {...leasePredicate, leaseToken, expiresAt: {gt: new Date()}},
+    data: {state: 'UPLOADING', uploadId, leaseToken: null, leaseUntil: null},
+  })
+  if (attached.count !== 1) {
+    await storage.abort(item.rawKey, uploadId)
+    throw new Error('video_initialization_lease_lost')
+  }
+  return {...item, state: 'UPLOADING', uploadId}
+}
+
+export async function permitOwnedVideoPart(id: string, ownerId: string, number: number, policy: Policy,
+  location: Parameters<typeof buildVideoPartPermit>[0], sign: UploadPartSigner, now = new Date()) {
+  if (!policy.enabled || !REQUEST_ID.test(id)) throw new Error('video_unavailable')
+  const item = await prisma.webPostVideoAsset.findFirst({
+    where: {id, ownerId, state: 'UPLOADING', expiresAt: {gt: now}},
+    select: {rawKey: true, expiresAt: true, uploadId: true, reservedBytes: true, partBytes: true, partCount: true},
+  })
+  if (!item?.uploadId || item.reservedBytes > policy.maxBytes) throw new Error('video_unavailable')
+  return buildVideoPartPermit(location, {
+    state: 'UPLOADING', objectKey: item.rawKey, uploadId: item.uploadId, expiresAtMs: item.expiresAt.getTime(),
+    plan: {declaredBytes: item.reservedBytes, partBytes: item.partBytes, partCount: item.partCount},
+  }, number, now.getTime(), sign)
+}
