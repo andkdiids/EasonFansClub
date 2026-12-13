@@ -1,3 +1,7 @@
+import {createReadStream} from 'node:fs'
+import {lstat} from 'node:fs/promises'
+import {get} from 'node:https'
+import type {IncomingMessage} from 'node:http'
 import COS from 'cos-nodejs-sdk-v5'
 import type { buildVideoPartPermit } from './web-post-video-part-permit'
 import type { ListedVideoPart } from './web-post-video-parts'
@@ -23,6 +27,42 @@ export function makePrivatePostVideoStorage(config: SiteStorageConfig) {
   }
   return {
     location, sign,
+    async openSource(rawKey: string, expectedBytes: number, signal: AbortSignal) {
+      const url = new URL(await new Promise<string>((resolve, reject) =>
+        cos.getObjectUrl({...key(rawKey), Sign: true, Method: 'GET', Protocol: 'https:', Expires: 45}, (error, data) =>
+          error ? reject(new Error('video_source_sign_failed')) : resolve(data.Url))))
+      if (url.protocol !== 'https:' || url.host !== location.bucket + '.cos.' + location.region + '.myqcloud.com'
+          || url.pathname !== '/' + rawKey || url.username || url.password || url.hash
+          || !url.searchParams.get('q-signature')) throw new Error('video_source_location_mismatch')
+      return new Promise<IncomingMessage>((resolve, reject) => {
+        const request = get(url, {signal, headers: {'accept-encoding': 'identity'}}, response => {
+          if (response.statusCode !== 200 || response.headers['content-length'] !== String(expectedBytes)
+              || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) {
+            response.destroy()
+            reject(new Error('video_source_size_or_status_mismatch'))
+            return
+          }
+          resolve(response)
+        })
+        request.on('error', () => reject(new Error('video_source_request_failed')))
+      })
+    },
+    async writePrivate(outputKey: string, localPath: string, bytes: number, mime: 'video/mp4' | 'image/jpeg') {
+      const readyKey = /^web-post-video\/ready\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/(?:video\.mp4|cover\.jpg)$/
+      if (!readyKey.test(outputKey) || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 128 * 1024 * 1024
+          || (mime === 'video/mp4') !== outputKey.endsWith('/video.mp4')) throw new Error('invalid_video_output_object')
+      const file = await lstat(localPath)
+      if (!file.isFile() || file.size !== bytes) throw new Error('invalid_video_output_file')
+      const stream = createReadStream(localPath)
+      try {
+        await new Promise<void>((resolve, reject) => {
+          stream.once('error', () => reject(new Error('video_output_stream_failed')))
+          cos.putObject({Bucket: location.bucket, Region: location.region, Key: outputKey,
+            ACL: 'private', ContentLength: bytes, ContentType: mime, CacheControl: 'private, no-store', Body: stream}, error =>
+            error ? reject(new Error('video_output_store_failed')) : resolve())
+        })
+      } finally {stream.destroy()}
+    },
     async initializePrivate(rawKey: string) {
       return new Promise<string>((resolve, reject) => cos.multipartInit({...key(rawKey), ACL: 'private',
         CacheControl: 'private, no-store', ContentType: 'application/octet-stream'}, (error, data) =>

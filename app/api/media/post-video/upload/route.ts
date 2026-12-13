@@ -3,8 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { cancelOwnedVideoUpload, completeOwnedVideoUpload, initializeOwnedVideoUpload, listResumableVideoParts, permitOwnedVideoParts, reserveWebPostVideo } from '@/lib/web-post-video-repository'
 import { getPrivatePostVideoStorage } from '@/lib/web-post-video-storage'
-import { getVideoPostSettings } from '@/lib/web-post-video-settings-store'
-import { resolveVideoPostPolicy } from '@/lib/web-post-video-settings'
+import { getActiveWebPostVideoPolicy, isWebPostVideoProcessorConfigured } from '@/lib/web-post-video-runtime'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -16,27 +15,17 @@ const fail = (message: string, status: number) => NextResponse.json({message}, {
 const isInteger = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x)
 const publicFields = {id: true, state: true, partBytes: true, partCount: true, expiresAt: true, durationMs: true, width: true, height: true, failureCode: true} as const
 
-async function getPolicy() {
-  // Deployment capacity is owned by the worker, and admin settings can only shrink it.
-  if (process.env.WEB_POST_VIDEO_PROCESSOR_READY !== '1') return null
-  const settings = await getVideoPostSettings()
-  return resolveVideoPostPolicy(settings, {
-    maxBytes: 128 * 1024 * 1024, maxCount: 3, maxPixels: 8_400_000, maxFrameRate: 60,
-    maxConcurrentUploads: 2, maxReservedUploadBytes: 256 * 1024 * 1024,
-  })
-}
-
 export async function GET(request: Request) {
   const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const key = new URL(request.url).searchParams.get('asset')
   if (key === null) {
-    const policy = await getPolicy()
+    const policy = await getActiveWebPostVideoPolicy()
     const storage = policy?.enabled ? getPrivatePostVideoStorage() : null
     return NextResponse.json({enabled: Boolean(storage), maxBytes: policy?.maxBytes ?? null,
       maxDurationSeconds: policy?.maxDurationSeconds ?? null, maxCount: policy?.maxCount ?? null}, {headers})
   }
-  if (process.env.WEB_POST_VIDEO_PROCESSOR_READY !== '1' || !idPattern.test(key)) return fail('找不到该视频', 404)
+  if (!isWebPostVideoProcessorConfigured() || !idPattern.test(key)) return fail('找不到该视频', 404)
   const row = await prisma.webPostVideoAsset.findFirst({where: {id: key, ownerId: guard.user.id}, select: publicFields})
   if (!row) return fail('找不到该视频', 404)
   return NextResponse.json(row, {headers})
@@ -51,7 +40,7 @@ export async function POST(request: Request) {
     endpoint: ENDPOINT, ip: {limit: 150, windowSeconds: 600}, user: {limit: 90, windowSeconds: 600},
   }, '上传操作过于频繁，请稍后重试')
   if (throttle) return throttle
-  const policy = await getPolicy()
+  const policy = await getActiveWebPostVideoPolicy()
   const storage = policy?.enabled ? getPrivatePostVideoStorage() : null
   if (!policy?.enabled || !storage) return fail('暂未开放视频上传', 503)
   const reader = request.body?.getReader()
