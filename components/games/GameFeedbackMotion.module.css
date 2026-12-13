@@ -1,0 +1,20 @@
+.enter{animation:game-enter 280ms cubic-bezier(.2,.75,.28,1) both}
+.result{animation:game-result 380ms cubic-bezier(.2,.75,.28,1) both}
+.right{animation:game-right 310ms ease-out; }
+.wrong{animation:game-wrong 245ms ease-out}
+.confirmed{animation:game-confirm 270ms ease-out}
+.reveal{animation:game-reveal 360ms cubic-bezier(.3,.66,.32,1)}
+.phase{display:inline-block;animation:game-enter 240ms ease-out}
+.reward{display:inline-block;color:var(--es-success,var(--success,#16805b));animation:game-reward 395ms cubic-bezier(.24,.72,.3,1) both}
+.combo{display:inline-flex;align-items:center;max-width:100%;width:max-content;padding:4px 8px;border-radius:6px;line-height:1.3;font-size:.73rem;font-weight:800;font-variant-numeric:tabular-nums;color:var(--es-foreground,var(--foreground));background:var(--es-selected,var(--surface-elevated));animation:game-confirm 250ms ease-out}
+.lastSeconds{color:var(--danger,#b91c1c);font-variant-numeric:tabular-nums}
+.guessSignal{display:block;inline-size:2rem;block-size:2px;margin-block-end:6px;background:currentColor;transform-origin:left;animation:game-signal 270ms ease-out both}
+@keyframes game-enter{from{opacity:.65;transform:translateY(7px)}to{opacity:1;transform:none}}
+@keyframes game-result{from{opacity:.55;transform:translateY(10px) scale(.988)}to{opacity:1;transform:none}}
+@keyframes game-right{from{transform:scale(.985);filter:brightness(1.12)}to{transform:none;filter:none}}
+@keyframes game-wrong{0%,100%{transform:none}28%{transform:translateX(-3px)}65%{transform:translateX(2px)}}
+@keyframes game-confirm{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:none}}
+@keyframes game-reveal{from{opacity:.7;transform:translateY(4px) rotateX(10deg)}to{opacity:1;transform:none}}
+@keyframes game-reward{from{opacity:.6;transform:translateY(7px)}to{opacity:1;transform:none}}
+@keyframes game-signal{from{transform:scaleX(.15);opacity:.35}to{transform:scaleX(1);opacity:1}}
+@media (prefers-reduced-motion:reduce),(update:slow){.enter,.result,.right,.wrong,.confirmed,.reveal,.phase,.reward,.combo,.guessSignal{animation:none}}

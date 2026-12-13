@@ -1,4 +1,7 @@
-export function GuessResultOverlay({ correct, skipped = false, loading = false, title, artist, albumTitle, releaseYear, description, score, onContinue, final }: Readonly<{
+import { confirmedGameCombo } from '@/lib/entertainment-motion'
+import motion from '@/components/games/GameFeedbackMotion.module.css'
+
+export function GuessResultOverlay({ correct, skipped = false, loading = false, title, artist, albumTitle, releaseYear, description, score, streak, onContinue, final }: Readonly<{
   correct: boolean
   skipped?: boolean
   loading?: boolean
@@ -8,17 +11,20 @@ export function GuessResultOverlay({ correct, skipped = false, loading = false, 
   releaseYear?: number | null
   description?: string | null
   score: number
+  streak?: number
   onContinue: () => void
   final: boolean
 }>) {
   const showContinue = !loading && (skipped || !correct)
   const skippedState = skipped || loading
+  const combo = confirmedGameCombo(correct && !skippedState, streak)
   return (
-    <div className={`guess-result-overlay ${correct ? 'is-correct' : skippedState ? 'is-skipped' : 'is-wrong'}${loading ? ' is-loading' : ''}`} role="dialog" aria-modal="true" aria-labelledby="guess-result-title">
-      {correct ? <div className="guess-particles" aria-hidden="true">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</div> : null}
+    <div className={`guess-result-overlay ${correct ? 'is-correct' : skippedState ? 'is-skipped' : 'is-wrong'}${loading ? ' is-loading' : ''} ${correct ? motion.right : skippedState ? motion.confirmed : motion.wrong}`} data-game-feedback={correct ? 'right' : skippedState ? 'neutral' : 'wrong'} role="dialog" aria-modal="true" aria-labelledby="guess-result-title">
+      {correct ? <div className={motion.guessSignal} aria-hidden="true" /> : null}
       <div className="guess-result-content">
         <span>{skippedState ? 'SKIPPED' : correct ? 'CORRECT' : 'NOT QUITE'}</span>
         <strong id="guess-result-title">{skippedState ? '正确答案' : correct ? `回答正确 · +${score} 分` : '回答错误'}</strong>
+        {combo ? <small className={motion.combo}>COMBO ×{combo}</small> : null}
         {loading ? (
           <p className="guess-result-loading" aria-live="polite">正在读取正确答案…</p>
         ) : skipped ? (

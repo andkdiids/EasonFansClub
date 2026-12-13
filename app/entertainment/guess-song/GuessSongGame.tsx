@@ -1,6 +1,8 @@
 'use client'
 
 import Link from 'next/link'
+import { ConfirmedGameScore } from '@/components/games/ConfirmedGameScore'
+import motion from '@/components/games/GameFeedbackMotion.module.css'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CassettePlayer } from '@/components/games/CassettePlayer'
@@ -599,9 +601,9 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
     const accuracy = attempts ? Math.round(session.correctCount / attempts * 100) : 0
     const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000))
     return (
-      <main className="guess-settlement">
+      <main className={`guess-settlement ${motion.result}`}>
         <h1>本次挑战结束</h1>
-        <strong>{session.score}<small>分</small></strong>
+        <strong><ConfirmedGameScore value={session.score} reveal /><small>分</small></strong>
         <div className="guess-settlement-grid">
           <div><span>正确率</span><b>{accuracy}%</b></div>
           <div><span>最高连击</span><b>{session.maxStreak}</b></div>
@@ -669,7 +671,7 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
   <main className="games-page games-center-background games-full-width immersive-game-layout guess-play-page">
       <button type="button" className="game-exit-button" onClick={requestExit} aria-label="结束本局">← <span>结束本局</span></button>
       <button type="button" className="game-pause-button" onClick={requestPause} disabled={pausing || answering || skipPending || Boolean(answerResult)} aria-label="暂停游戏">{pausing ? '保存中…' : '暂停游戏'}</button>
-      <div className={`guess-play-shell ${answerResult?.answerStatus === 'WRONG' ? 'is-wrong' : ''}`}>
+      <div className={`guess-play-shell ${motion.enter} ${answerResult?.answerStatus === 'WRONG' ? 'is-wrong' : ''}`}>
         <GuessHeader
           mode={`${session.modeLabel}模式`}
           position={question.position}
@@ -729,6 +731,7 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
             releaseYear={answerResult?.correctSongReleaseYear}
             description={answerResult?.correctSongDescription}
             score={answerResult?.awardedScore ?? 0}
+            streak={answerResult?.session.currentStreak}
             final={Boolean(answerResult && nextSession?.status === 'COMPLETED')}
             onContinue={continueGame}
           />
