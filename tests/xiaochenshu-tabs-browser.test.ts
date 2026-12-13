@@ -56,7 +56,8 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
     try {
       const recordVideo = out && (width === 390 || width === 1440) && engine === chromium ? { dir: join(out, 'video'), size: { width, height: 810 } } : undefined
       const context = await browser.newContext({viewport:{width,height:810},hasTouch:width<768, isMobile:width<768, recordVideo})
-      await serveShell(context,css+'\n'+bundle.css)
+      const moduleCss = bundle.css.replace(/:global\(([^()]+)\)/g, '$1')
+      await serveShell(context,css+'\n'+moduleCss)
       const page = await context.newPage()
       const modes: string[] = []
       await page.route('**/qa-tall.svg', route => route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="1200"><rect width="180" height="1200" fill="seagreen"/><rect y="555" width="180" height="90" fill="orange"/></svg>' }))
