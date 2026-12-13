@@ -10,7 +10,8 @@ const exec = promisify(execFile)
 
 type Stream = Parameters<typeof canCopyCompatibleVideo>[0]['video'] & { codec_type?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; disposition?: { attached_pic?: number } }
 type Probe = { streams?: Stream[]; format?: { duration?: string; format_name?: string } }
-type WorkerTools = Readonly<{ ffmpeg: string; ffprobe: string; timeoutMs: number; maxThreads: number; maxSourceDurationMs: number; compression?: VideoCompressionSettings }>
+export type VideoProcessingMetric = 'sourceProbe' | 'outputProbe' | 'remux' | 'encode'
+type WorkerTools = Readonly<{ ffmpeg: string; ffprobe: string; timeoutMs: number; maxThreads: number; maxSourceDurationMs: number; compression?: VideoCompressionSettings; onTiming?: (stage: VideoProcessingMetric, milliseconds: number) => void }>
 
 function rate(value: string | undefined) {
   const [n, d] = (value ?? '').split('/').map(Number)
@@ -52,7 +53,11 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
   const inputPath = resolve(input)
   const file = await lstat(inputPath)
   if (!file.isFile() || file.isSymbolicLink() || file.size > policy.maxBytes) throw new Error('invalid_video_source')
-  const source = await probe(inputPath, bin, false)
+  async function timed<T>(stage: VideoProcessingMetric, run: () => Promise<T>) {
+    const started = performance.now()
+    try { return await run() } finally { bin.onTiming?.(stage, performance.now() - started) }
+  }
+  const source = await timed('sourceProbe', () => probe(inputPath, bin, false))
   const trim = checkTrimRange(source.measured, selection?.startMs ?? 0, selection?.endMs ?? source.measured.durationMs, policy)
   const settings = bin.compression ?? DEFAULT_VIDEO_COMPRESSION
   const limits = getCompressionLimits(settings)
@@ -62,11 +67,11 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
     if (settings.enabled && selection === null && canCopyCompatibleVideo(source, limits)) {
       let copied: Awaited<ReturnType<typeof probe>> | null = null
       try {
-        await exec(bin.ffmpeg, ['-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file',
+        await timed('remux', () => exec(bin.ffmpeg, ['-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file',
           '-format_whitelist', 'mov,matroska,webm', '-i', inputPath, '-map', '0:V:0', '-map', '0:a:0?',
           '-map_metadata', '-1', '-map_chapters', '-1', '-c', 'copy', '-movflags', '+faststart', output],
-        {windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024})
-        const verified = await probe(output, bin, true)
+        {windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024}))
+        const verified = await timed('outputProbe', () => probe(output, bin, true))
         checkFinalOutput(verified.measured, policy)
         if (canCopyCompatibleVideo(verified, limits) && Math.abs(verified.measured.durationMs - source.measured.durationMs) <= 50) copied = verified
       } catch {
@@ -75,7 +80,7 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
       if (copied) return await consume(output, copied.measured)
     }
     async function render(durationMs: number) {
-      await exec(bin.ffmpeg, [
+      await timed('encode', () => exec(bin.ffmpeg, [
       '-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
       '-threads', String(bin.maxThreads), '-ss', (trim.startMs / 1000).toFixed(3), '-i', inputPath,
       '-t', (durationMs / 1000).toFixed(3), '-map', '0:V:0', '-map', '0:a:0?',
@@ -84,11 +89,11 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
       '-c:v', 'libx264', '-threads', String(bin.maxThreads), '-preset', 'veryfast', '-crf', settings.enabled ? String(limits.crf) : '20',
       ...(settings.enabled ? ['-maxrate', String(limits.maxBitRate), '-bufsize', String(limits.maxBitRate * 2)] : []),
       '-pix_fmt', 'yuv420p', '-c:a', 'aac', ...(settings.enabled ? ['-b:a', String(limits.audioBitRate)] : []), '-movflags', '+faststart', '-fs', String(policy.maxBytes), output,
-    ], { windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024 })
+    ], { windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024 }))
     }
     const intendedDuration = trim.endMs - trim.startMs
     await render(intendedDuration)
-    let result = await probe(output, bin, true)
+    let result = await timed('outputProbe', () => probe(output, bin, true))
     const capMs = policy.maxDurationSeconds === null ? null : policy.maxDurationSeconds * 1_000
     if (capMs !== null && result.measured.durationMs > capMs) {
       const overhang = result.measured.durationMs - capMs
@@ -97,11 +102,11 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
       // H.264 frames and AAC packets can extend the muxed duration by one packet.
       // Remove only the measured overhang plus one millisecond; never loosen the final cap.
       await render(intendedDuration - overhang - 1)
-      result = await probe(output, bin, true)
+      result = await timed('outputProbe', () => probe(output, bin, true))
       if (result.measured.durationMs > capMs) {
         // Time may quantize onto the same final frame. Retry below that boundary.
         await render(intendedDuration - guardMs)
-        result = await probe(output, bin, true)
+        result = await timed('outputProbe', () => probe(output, bin, true))
       }
     }
     checkFinalOutput(result.measured, policy)

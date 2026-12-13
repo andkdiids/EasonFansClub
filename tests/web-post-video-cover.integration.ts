@@ -39,6 +39,10 @@ test('real trimmed MOV gets a nonblank portrait cover from its final 15-second r
       assert.equal(streams[0].codec_name, 'mjpeg')
       assert.equal(streams[0].height, 640)
       assert.ok(Math.abs(streams[0].width / streams[0].height - 160 / 240) < 0.005)
+      const webp = join(dir, 'cover.webp')
+      assert.equal(await makePostVideoCover(output, measured.durationMs, ffmpeg, webp), frameAt)
+      const webpData = await exec(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_name,width,height', '-of', 'json', webp])
+      assert.deepEqual(JSON.parse(webpData.stdout).streams[0], {...streams[0], codec_name: 'webp'})
     })
   } finally {await rm(dir, {force: true, recursive: true})}
 })

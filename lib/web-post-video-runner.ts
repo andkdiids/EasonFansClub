@@ -4,7 +4,7 @@ import {claimWebPostVideo, finishWebPostVideo, retryWebPostVideo} from './web-po
 import {getActiveWebPostVideoPolicy} from './web-post-video-runtime'
 import {getPrivatePostVideoStorage} from './web-post-video-storage'
 import {cleanupOneWebPostVideo} from './web-post-video-cleanup'
-import {processClaimedPostVideo} from './web-post-video-worker'
+import {processClaimedPostVideo, type VideoWorkerMetric} from './web-post-video-worker'
 import {getVideoPostCompressionSettings} from './web-post-video-settings-store'
 
 let nextCleanupAt = 0
@@ -24,14 +24,22 @@ export async function processOneWebPostVideo() {
   const row = await claimWebPostVideo()
   if (!row?.leaseToken || !row.leaseUntil) return 'idle'
   const {leaseToken, leaseUntil} = row
+  const runnableWaitMs = Math.max(0, Date.now() - row.nextAttemptAt.getTime())
+  const timings: Partial<Record<VideoWorkerMetric, number>> = {}
+  const attempts: Partial<Record<VideoWorkerMetric, number>> = {}
+  let outcome = 'retry'
   try {
     const compression = await getVideoPostCompressionSettings()
     const committed = await processClaimedPostVideo({...row, leaseToken, leaseUntil}, policy,
       {ffmpeg: ffmpeg.path, ffprobe: ffprobePath, timeoutMs: 30_000, maxThreads: 1, maxSourceDurationMs: 600_000, compression},
-      storage, (job, result) => finishWebPostVideo(job.id, job.leaseToken, result, new Date(), compression.original === 'keep'))
-    return committed ? 'processed' : 'lease-lost'
+      storage, (job, result) => finishWebPostVideo(job.id, job.leaseToken, result, new Date(), compression.original === 'keep'),
+      undefined, (stage, elapsed) => { timings[stage] = (timings[stage] ?? 0) + Math.round(elapsed); attempts[stage] = (attempts[stage] ?? 0) + 1 })
+    outcome = committed ? 'processed' : 'lease-lost'
+    return outcome
   } catch {
     await retryWebPostVideo(row.id, leaseToken, row.attempts)
     return 'retry'
+  } finally {
+    console.info('[web-post-video.timing]', {outcome, runnableWaitMs, sourceBytes: row.reservedBytes, durationsMs: timings, attempts})
   }
 }

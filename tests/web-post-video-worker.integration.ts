@@ -38,7 +38,7 @@ test('claimed video stream is byte bounded, and publish follows both outputs', a
       return Readable.from([raw.subarray(0, 1024), raw.subarray(1024)])
     },
     writePrivate: async (key: string, file: string, bytes: number, mime: string) => {
-      assert.equal(key, 'web-post-video/ready/' + id + '/' + leaseToken + '/' + (mime === 'video/mp4' ? 'video.mp4' : 'cover.jpg'))
+      assert.equal(key, 'web-post-video/ready/' + id + '/' + leaseToken + '/' + (mime === 'video/mp4' ? 'video.mp4' : 'cover.webp'))
       const content = await readFile(file)
       assert.equal(content.length, bytes)
       if (mime === 'video/mp4') assert.equal(content.toString('ascii', 4, 8), 'ftyp')
@@ -55,7 +55,7 @@ test('claimed video stream is byte bounded, and publish follows both outputs', a
   }, async () => assert.fail('should not publish an incomplete stream')), /video_source_incomplete/)
   assert.equal(await processClaimedPostVideo(job, policy, bin, storage, async (claimed, output) => {
     assert.equal(claimed.leaseToken, leaseToken)
-    assert.deepEqual(writes, ['video/mp4', 'image/jpeg'])
+    assert.deepEqual(writes, ['video/mp4', 'image/webp'])
     assert.ok(output.durationMs >= 1550 && output.durationMs <= 1650)
     assert.equal(output.width, 160)
     assert.equal(output.height, 240)

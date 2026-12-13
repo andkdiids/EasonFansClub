@@ -62,7 +62,7 @@ type Finished = { videoKey: string; coverKey: string; durationMs: number; width:
 /** Each processing attempt writes fresh immutable keys containing its token. Never overwrite another attempt. */
 export async function finishWebPostVideo(id: string, leaseToken: string, result: Finished, now = new Date(), keepOriginal = false) {
   const prefix = 'web-post-video/ready/' + id + '/' + leaseToken + '/'
-  if (!REQUEST_ID.test(id) || !REQUEST_ID.test(leaseToken) || result.videoKey !== prefix + 'video.mp4' || result.coverKey !== prefix + 'cover.jpg') throw new Error('invalid_video_output_keys')
+  if (!REQUEST_ID.test(id) || !REQUEST_ID.test(leaseToken) || result.videoKey !== prefix + 'video.mp4' || (result.coverKey !== prefix + 'cover.jpg' && result.coverKey !== prefix + 'cover.webp')) throw new Error('invalid_video_output_keys')
   const {count} = await prisma.webPostVideoAsset.updateMany({
     where: {id, state: 'PROCESSING', leaseToken, leaseUntil: {gt: now}},
     data: {...result, state: 'READY', leaseToken: null, leaseUntil: null, failureCode: null,

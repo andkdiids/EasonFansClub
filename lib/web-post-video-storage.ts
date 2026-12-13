@@ -70,9 +70,9 @@ export function makePrivatePostVideoStorage(config: WebVideoCosConfig) {
         request.on('error', () => reject(new Error('video_output_request_failed')))
       })
     },
-    async writePrivate(outputKey: string, localPath: string, bytes: number, mime: 'video/mp4' | 'image/jpeg') {
+    async writePrivate(outputKey: string, localPath: string, bytes: number, mime: 'video/mp4' | 'image/jpeg' | 'image/webp') {
       if (!readyKey.test(outputKey) || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 128 * 1024 * 1024
-          || (mime === 'video/mp4') !== outputKey.endsWith('/video.mp4')) throw new Error('invalid_video_output_object')
+          || !outputKey.endsWith(mime === 'video/mp4' ? '/video.mp4' : mime === 'image/webp' ? '/cover.webp' : '/cover.jpg')) throw new Error('invalid_video_output_object')
       const file = await lstat(localPath)
       if (!file.isFile() || file.size !== bytes) throw new Error('invalid_video_output_file')
       const stream = createReadStream(localPath)
