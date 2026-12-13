@@ -1,5 +1,5 @@
 import ffmpeg from '@ffmpeg-installer/ffmpeg'
-import {isAbsolute} from 'node:path'
+import {getWebPostVideoProbe} from './web-post-video-probe-runtime'
 import {claimWebPostVideo, finishWebPostVideo, retryWebPostVideo} from './web-post-video-repository'
 import {getActiveWebPostVideoPolicy} from './web-post-video-runtime'
 import {getPrivatePostVideoStorage} from './web-post-video-storage'
@@ -9,8 +9,8 @@ import {processClaimedPostVideo} from './web-post-video-worker'
 let nextCleanupAt = 0
 
 export async function processOneWebPostVideo() {
-  const ffprobePath = process.env.WEB_POST_VIDEO_FFPROBE_PATH
-  if (!ffprobePath || !isAbsolute(ffprobePath)) return 'disabled'
+  const ffprobePath = getWebPostVideoProbe()
+  if (!ffprobePath) return 'disabled'
   const storage = getPrivatePostVideoStorage()
   if (!storage) return 'disabled'
   if (Date.now() >= nextCleanupAt) {

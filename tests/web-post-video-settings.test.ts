@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkFinalOutput } from '../lib/web-post-video-policy'
-import { applyVideoPostPilot, DEFAULT_VIDEO_POST_SETTINGS, parseVideoPostSettings, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
+import { applyVideoPostPilot, DEFAULT_VIDEO_POST_SETTINGS, parseAdminVideoPostSettings, parseVideoPostSettings, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
 
 test('a dormant 15-second pilot admits only its authenticated test owner and worker', () => {
   const account = 'test-account-123'
@@ -65,4 +65,21 @@ test('rejects malformed, incomplete, arbitrary-key and worker-option payloads', 
     { ...DEFAULT_VIDEO_POST_SETTINGS, key: 'media.other' },
     { ...DEFAULT_VIDEO_POST_SETTINGS, maxFrameRate: 120 },
   ]) assert.throws(() => parseVideoPostSettings(input), /invalid_settings/)
+})
+
+test('admin pilot only nominates the authenticated account, private posts, and a disabled 15-second rollout', () => {
+  const actor = 'authorized-admin-23'
+  const fresh = {...DEFAULT_VIDEO_POST_SETTINGS, maxDurationSeconds: 15} as const
+  const chosen = parseAdminVideoPostSettings({...fresh, pilotForCurrentAdmin: true}, actor)
+  assert.equal(chosen.pilotUserId, actor)
+  assert.deepEqual(parseVideoPostSettings(JSON.parse(JSON.stringify(chosen))), chosen)
+  assert.equal(applyVideoPostPilot(chosen, undefined, 'worker').enabled, true)
+  assert.equal(resolveVideoPostPolicy(applyVideoPostPilot(chosen, undefined, 'worker'), envelope)?.enabled, true)
+  assert.equal(applyVideoPostPilot(chosen, undefined, {userId: actor, privatePost: true}).enabled, true)
+  assert.equal(applyVideoPostPilot(chosen, undefined, {userId: actor, privatePost: false}).enabled, false)
+  assert.equal(applyVideoPostPilot(chosen, undefined, {userId: 'ordinary-member'}).enabled, false)
+  assert.deepEqual(parseAdminVideoPostSettings({...fresh, pilotForCurrentAdmin: false}, actor), fresh)
+  assert.throws(() => parseAdminVideoPostSettings({...fresh, pilotUserId: 'another-user-23'}, actor), /invalid_settings/)
+  assert.throws(() => parseAdminVideoPostSettings({...fresh, enabled: true, pilotForCurrentAdmin: true}, actor), /invalid_settings/)
+  assert.throws(() => parseAdminVideoPostSettings({...DEFAULT_VIDEO_POST_SETTINGS, pilotForCurrentAdmin: true}, actor), /invalid_settings/)
 })

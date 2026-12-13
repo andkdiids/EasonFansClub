@@ -1,9 +1,9 @@
-import {isAbsolute} from 'node:path'
+import {getWebPostVideoProbe} from './web-post-video-probe-runtime'
 import {getVideoPostSettings} from './web-post-video-settings-store'
 import {applyVideoPostPilot, resolveVideoPostPolicy} from './web-post-video-settings'
 
 export function isWebPostVideoProcessorConfigured() {
-  return process.env.WEB_POST_VIDEO_PROCESSOR_READY === '1' && isAbsolute(process.env.WEB_POST_VIDEO_FFPROBE_PATH || '')
+  return getWebPostVideoProbe() !== null
 }
 
 export async function getActiveWebPostVideoPolicy(audience: Parameters<typeof applyVideoPostPilot>[2]) {

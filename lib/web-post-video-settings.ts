@@ -5,6 +5,7 @@ export type VideoPostSettings = Readonly<{
   maxDurationSeconds: DurationLimitSeconds
   maxBytes: number | null
   maxCount: number | null
+  pilotUserId?: string
 }>
 
 export const DEFAULT_VIDEO_POST_SETTINGS: VideoPostSettings = Object.freeze({
@@ -20,17 +21,18 @@ export function applyVideoPostPilot(
   rawPilotUserId: string | undefined,
   audience: 'worker' | {userId: string; privatePost?: boolean},
 ): VideoPostSettings {
-  const pilotUserId = rawPilotUserId?.trim()
+  const pilotUserId = settings.pilotUserId ?? rawPilotUserId?.trim()
   if (settings.enabled || settings.maxDurationSeconds !== 15 || !pilotUserId || !/^[a-zA-Z0-9_-]{8,80}$/.test(pilotUserId)) {
     return settings
   }
   if (audience === 'worker' || (audience.userId === pilotUserId && audience.privatePost !== false)) {
-    return {...settings, enabled: true}
+    return {enabled: true, maxDurationSeconds: settings.maxDurationSeconds, maxBytes: settings.maxBytes, maxCount: settings.maxCount}
   }
   return settings
 }
 
 const keys = ['enabled', 'maxDurationSeconds', 'maxBytes', 'maxCount'] as const
+const isPilotId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(id)
 const unsetOrPositive = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
 
@@ -38,14 +40,26 @@ const unsetOrPositive = (value: unknown): value is number | null =>
 export function parseVideoPostSettings(input: unknown): VideoPostSettings {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new VideoPolicyError('invalid_settings')
   const raw = input as Record<string, unknown>
-  if (Object.keys(raw).length !== keys.length || !keys.every((key) => Object.prototype.hasOwnProperty.call(raw, key))) {
+  const hasPilot = Object.prototype.hasOwnProperty.call(raw, 'pilotUserId')
+  if (Object.keys(raw).length !== keys.length + Number(hasPilot) || !keys.every((key) => Object.prototype.hasOwnProperty.call(raw, key))) {
     throw new VideoPolicyError('invalid_settings')
   }
   const { enabled, maxDurationSeconds, maxBytes, maxCount } = raw
   if (typeof enabled !== 'boolean'
       || !(maxDurationSeconds === 15 || maxDurationSeconds === 30 || maxDurationSeconds === 60 || maxDurationSeconds === null)
       || !unsetOrPositive(maxBytes) || !unsetOrPositive(maxCount)) throw new VideoPolicyError('invalid_settings')
-  return { enabled, maxDurationSeconds, maxBytes, maxCount }
+  if (hasPilot && (!isPilotId(raw.pilotUserId) || enabled || maxDurationSeconds !== 15)) throw new VideoPolicyError('invalid_settings')
+  return { enabled, maxDurationSeconds, maxBytes, maxCount, ...(hasPilot ? {pilotUserId: raw.pilotUserId as string} : {}) }
+}
+
+/** Only an authenticated settings administrator can nominate their own account; callers cannot supply an ID. */
+export function parseAdminVideoPostSettings(input: unknown, adminId: string): VideoPostSettings {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new VideoPolicyError('invalid_settings')
+  const {pilotForCurrentAdmin, ...fields} = input as Record<string, unknown>
+  if (Object.prototype.hasOwnProperty.call(fields, 'pilotUserId') || (pilotForCurrentAdmin !== undefined && typeof pilotForCurrentAdmin !== 'boolean')) {
+    throw new VideoPolicyError('invalid_settings')
+  }
+  return parseVideoPostSettings(pilotForCurrentAdmin === true ? {...fields, pilotUserId: adminId} : fields)
 }
 
 /** A worker deployment must supply every resource bound. Admin settings can only tighten that envelope. */
