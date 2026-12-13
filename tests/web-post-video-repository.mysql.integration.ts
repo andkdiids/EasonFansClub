@@ -1,4 +1,4 @@
-import assert = require('node:assert/strict')
+import * as assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 
@@ -9,7 +9,7 @@ if (process.env.DATABASE_URL !== localUrl || process.env.WEB_POST_VIDEO_MYSQL_QA
 
 test('video upload reservation and background lease are atomic in disposable MySQL', async () => {
   const { prisma } = await import('../lib/prisma')
-  const { reserveWebPostVideo, initializeOwnedVideoUpload, completeOwnedVideoUpload, claimWebPostVideo, finishWebPostVideo } =
+  const { reserveWebPostVideo, initializeOwnedVideoUpload, completeOwnedVideoUpload, claimWebPostVideo, finishWebPostVideo, listResumableVideoParts, cancelOwnedVideoUpload } =
     await import('../lib/web-post-video-repository')
   const policy = {enabled: true, maxDurationSeconds: 15 as const, maxBytes: 1024, maxCount: 1, maxPixels: 2_000_000, maxFrameRate: 60, maxConcurrentUploads: 1, maxReservedUploadBytes: 1024}
   const owner = 'fixture-video-owner'
@@ -26,6 +26,20 @@ test('video upload reservation and background lease are atomic in disposable MyS
     assert.equal((await initializeOwnedVideoUpload(a.id, owner, isolated)).state, 'UPLOADING')
     const repeats = await initializeOwnedVideoUpload(a.id, owner, {...isolated, initializePrivate: async () => assert.fail('not idempotent')})
     assert.equal(repeats.uploadId, 'fixture-provider-session-id')
+    const resumeFixture = {listParts: async () => [{partNumber: 1, size: 960, etag: 'not-used'}]}
+    assert.deepEqual(await listResumableVideoParts(a.id, owner, policy, resumeFixture), [1])
+    assert.deepEqual(await listResumableVideoParts(a.id, owner, policy, {
+      listParts: async () => [{partNumber: 1, size: 959, etag: 'not-used'}],
+    }), [])
+    await assert.rejects(listResumableVideoParts(a.id, other, policy, {
+      listParts: async () => assert.fail('unauthorized provider lookup'),
+    }), /video_unavailable/)
+    await assert.rejects(cancelOwnedVideoUpload(a.id, other), /video_unavailable/)
+    const cancellable = await reserveWebPostVideo(other, {requestId: randomUUID(), bytes: 32}, policy)
+    await initializeOwnedVideoUpload(cancellable.id, other, isolated)
+    assert.equal(await cancelOwnedVideoUpload(cancellable.id, other), 'CLEANUP')
+    assert.equal(await cancelOwnedVideoUpload(cancellable.id, other), 'CLEANUP')
+    await assert.rejects(listResumableVideoParts(cancellable.id, other, policy, resumeFixture), /video_unavailable/)
     let completes = 0
     const trim = {startMs: 200, endMs: 2_150}
     const storage = {
@@ -39,6 +53,7 @@ test('video upload reservation and background lease are atomic in disposable MyS
     assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage), 'QUEUED')
     assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage), 'QUEUED')
     assert.equal(completes, 1)
+    await assert.rejects(cancelOwnedVideoUpload(a.id, owner), /video_cancel_conflict/)
     await assert.rejects(completeOwnedVideoUpload(a.id, owner, {...trim, startMs: 300}, policy, storage), /video_request_conflict/)
     const now = new Date(Date.now() + 5_000)
     const claims = (await Promise.all([claimWebPostVideo(now), claimWebPostVideo(now)])).filter(v => v !== null)

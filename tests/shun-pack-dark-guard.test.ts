@@ -6,8 +6,21 @@ import { reviewedShunPackMigrations, verifyDarkShunLedger } from '../scripts/che
 
 const column = [{ type: 'int', nullable: 'NO', initialValue: '0', extra: '' }]
 
+// The launch-only preflight intentionally rejects migration history newer than the two scoped migrations.
+async function readHistoricalDarkManifest() {
+  const all = await readColumnPhaseManifest('prisma/migrations')
+  const last = Object.keys(reviewedShunPackMigrations).at(-1)!
+  return new Map([...all].filter(([name]) => name <= last))
+}
+
+test('dark preflight remains fail-closed with a later migration', async () => {
+  const manifest = await readHistoricalDarkManifest()
+  manifest.set('20991231000000_later_fixture', 'a'.repeat(64))
+  assert.throws(() => verifyDarkShunLedger(manifest, [], column), /CANONICAL_UNVERIFIED/)
+})
+
 test('dark gate refuses missing A, extra pending, corrupt checksum, and any B attempt', async () => {
-  const manifest = await readColumnPhaseManifest('prisma/migrations')
+  const manifest = await readHistoricalDarkManifest()
   const b = Object.keys(reviewedShunPackMigrations)
   const baseline = [...manifest].filter(([name]) => !b.includes(name))
     .map(([name, checksum]) => ({ name, checksum, finished: true, rolledBack: false }))
@@ -49,7 +62,7 @@ test('app remained hard off and the explicit guard precedes process stops and DD
 })
 
 test('paired history stays permitted in both dark B states, not unknown or unmatched rows', async () => {
-  const manifest = await readColumnPhaseManifest('prisma/migrations')
+  const manifest = await readHistoricalDarkManifest()
   const b = Object.keys(reviewedShunPackMigrations)
   const { pinnedHistoricalRollbackNames } = await import('../scripts/check-shun-escrow-column-phase')
   const complete = (name: string) => ({ name, checksum: manifest.get(name)!, finished: true, rolledBack: false })

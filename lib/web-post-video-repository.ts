@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { buildVideoPartPermit } from './web-post-video-part-permit'
-import { createVideoPartPlan, validateVideoStorageParts, type ListedVideoPart } from './web-post-video-parts'
+import { createVideoPartPlan, getVideoPartSize, validateVideoStorageParts, type ListedVideoPart } from './web-post-video-parts'
 import { checkUploadReservation, type Policy } from './web-post-video-policy'
 
 const MAX_ATTEMPTS = 4
@@ -181,16 +181,56 @@ export async function initializeOwnedVideoUpload(id: string, ownerId: string, st
   return {...item, state: 'UPLOADING', uploadId}
 }
 
-export async function permitOwnedVideoPart(id: string, ownerId: string, number: number, policy: Policy,
-  location: Parameters<typeof buildVideoPartPermit>[0], sign: UploadPartSigner, now = new Date()) {
+async function findOwnedUploadForResuming(id: string, ownerId: string, policy: Policy, now: Date) {
   if (!policy.enabled || !REQUEST_ID.test(id)) throw new Error('video_unavailable')
   const item = await prisma.webPostVideoAsset.findFirst({
     where: {id, ownerId, state: 'UPLOADING', expiresAt: {gt: now}},
     select: {rawKey: true, expiresAt: true, uploadId: true, reservedBytes: true, partBytes: true, partCount: true},
   })
   if (!item?.uploadId || item.reservedBytes > policy.maxBytes) throw new Error('video_unavailable')
-  return buildVideoPartPermit(location, {
-    state: 'UPLOADING', objectKey: item.rawKey, uploadId: item.uploadId, expiresAtMs: item.expiresAt.getTime(),
+  return {...item, uploadId: item.uploadId}
+}
+
+export async function permitOwnedVideoParts(id: string, ownerId: string, numbers: number[], policy: Policy,
+  location: Parameters<typeof buildVideoPartPermit>[0], sign: UploadPartSigner, now = new Date()) {
+  if (numbers.length < 1 || numbers.length > 4 || new Set(numbers).size !== numbers.length) throw new Error('invalid_video_part_number')
+  const item = await findOwnedUploadForResuming(id, ownerId, policy, now)
+  const upload = {
+    state: 'UPLOADING' as const, objectKey: item.rawKey, uploadId: item.uploadId, expiresAtMs: item.expiresAt.getTime(),
     plan: {declaredBytes: item.reservedBytes, partBytes: item.partBytes, partCount: item.partCount},
-  }, number, now.getTime(), sign)
+  }
+  return Promise.all(numbers.map(async (number) => ({number, ...await buildVideoPartPermit(location, upload, number, now.getTime(), sign)})))
+}
+
+export async function listResumableVideoParts(id: string, ownerId: string, policy: Policy,
+  storage: Pick<CompleteStorage, 'listParts'>, now = new Date()) {
+  const item = await findOwnedUploadForResuming(id, ownerId, policy, now)
+  const plan = {declaredBytes: item.reservedBytes, partBytes: item.partBytes, partCount: item.partCount}
+  const sizes = new Map<number, number>()
+  for (const part of await storage.listParts(item.rawKey, item.uploadId)) {
+    if (!Number.isSafeInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > plan.partCount
+        || sizes.has(part.partNumber)) throw new Error('invalid_video_storage_part')
+    sizes.set(part.partNumber, part.size)
+  }
+  return Array.from(sizes).filter(([number, bytes]) => bytes === getVideoPartSize(plan, number))
+    .map(([number]) => number).sort((a, b) => a - b)
+}
+
+export async function cancelOwnedVideoUpload(id: string, ownerId: string, now = new Date()) {
+  if (!REQUEST_ID.test(id)) throw new Error('video_unavailable')
+  // Never race storage completion or revoke an asset that has entered processing/publication.
+  const {count} = await prisma.webPostVideoAsset.updateMany({
+    where: {id, ownerId, OR: [
+      {state: 'UPLOADING'},
+      {state: 'INITIALIZING', leaseUntil: null},
+    ]},
+    data: {state: 'CLEANUP', failureCode: 'UPLOAD_CANCELLED', nextAttemptAt: now},
+  })
+  if (count) return 'CLEANUP'
+  const existing = await prisma.webPostVideoAsset.findFirst({
+    where: {id, ownerId}, select: {state: true, failureCode: true},
+  })
+  if (!existing) throw new Error('video_unavailable')
+  if (existing.failureCode === 'UPLOAD_CANCELLED') return existing.state
+  throw new Error('video_cancel_conflict')
 }
