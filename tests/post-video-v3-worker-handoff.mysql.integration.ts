@@ -3,6 +3,7 @@ import test from 'node:test'
 import {randomUUID} from 'node:crypto'
 import {prisma} from '@/lib/prisma'
 import {buildPublicPostWhere} from '@/lib/post-moderation'
+import {runScheduledPostPublicationJob} from '@/lib/post-publication'
 import {parseVideoPolicy} from '@/lib/web-post-video-policy'
 import {reconcileOneWebVideoSubmission} from '@/lib/web-post-video-reconcile'
 import {reserveSubmittedPostVideos} from '@/lib/web-post-video-submission'
@@ -146,6 +147,41 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal((await post.outbox())?.status, 'PENDING')
       assert.equal((await post.outbox())?.triggerType, 'POST_CREATED')
       assert.equal(await post.history(), 1)
+    })
+
+    await t.test('due scheduled video runs the publication job and grants its reward only once', async () => {
+      const schedule = after(45_000)
+      const post = await fixture('due-schedule', false, schedule)
+      const rewardCount = () => prisma.pointLog.count({where: {userId: ownerId, sourceEventId: 'post:' + post.postId,
+        growthTaskCode: 'PUBLISH_POST_ACTIVE', points: {gt: 0}}})
+      const noticeCount = () => prisma.notification.count({where: {recipientId: ownerId, key: 'post-published:' + post.postId}})
+      const activityCount = () => prisma.friendActivity.count({where: {actorId: ownerId, type: 'POST', targetUrl: '/posts/' + post.postId}})
+      await runScheduledPostPublicationJob(schedule)
+      await post.noPublicEffects(schedule)
+      assert.equal(await rewardCount(), 0)
+      await post.ready()
+      assert.equal(await reconcileOneWebVideoSubmission(after(45_000)), 'advanced')
+      assert.equal((await post.outbox())?.status, 'WAITING')
+      assert.equal((await runScheduledPostPublicationJob(after(44_999))).postsPublished, 0)
+      assert.equal(await post.publicCount(after(44_999)), 0)
+      assert.equal(await rewardCount(), 0)
+      assert.equal(await noticeCount(), 0)
+
+      const result = await runScheduledPostPublicationJob(schedule)
+      assert.equal(result.postsPublished, 1)
+      assert.equal(result.eventsFailed, 0)
+      assert.equal(await post.publicCount(schedule), 1)
+      assert.equal((await post.getPost()).publishedAt?.getTime(), schedule.getTime())
+      assert.equal((await post.outbox())?.status, 'COMPLETED')
+      assert.equal((await post.media()).length, 1)
+      assert.equal(await rewardCount(), 1)
+      assert.equal(await noticeCount(), 1)
+      assert.equal(await activityCount(), 1)
+      assert.equal((await runScheduledPostPublicationJob(after(45_001))).postsPublished, 0)
+      assert.equal((await post.outbox())?.attempts, 1)
+      assert.equal(await rewardCount(), 1)
+      assert.equal(await noticeCount(), 1)
+      assert.equal(await activityCount(), 1)
     })
   } finally {
     // A disposable CI schema is the only permitted target.
