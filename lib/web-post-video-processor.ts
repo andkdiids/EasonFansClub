@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { checkFinalOutput, checkTrimRange, type Policy } from './web-post-video-policy'
+import { canCopyCompatibleVideo, DEFAULT_VIDEO_COMPRESSION, getCompressionFilter, getCompressionLimits, type VideoCompressionSettings } from './web-post-video-compression'
 
 const exec = promisify(execFile)
 
-type Stream = { codec_type?: string; codec_name?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; disposition?: { attached_pic?: number } }
+type Stream = Parameters<typeof canCopyCompatibleVideo>[0]['video'] & { codec_type?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; disposition?: { attached_pic?: number } }
 type Probe = { streams?: Stream[]; format?: { duration?: string; format_name?: string } }
-type WorkerTools = Readonly<{ ffmpeg: string; ffprobe: string; timeoutMs: number; maxThreads: number; maxSourceDurationMs: number }>
+type WorkerTools = Readonly<{ ffmpeg: string; ffprobe: string; timeoutMs: number; maxThreads: number; maxSourceDurationMs: number; compression?: VideoCompressionSettings }>
 
 function rate(value: string | undefined) {
   const [n, d] = (value ?? '').split('/').map(Number)
@@ -36,7 +37,7 @@ async function probe(path: string, bin: WorkerTools, ceiling: boolean) {
       width: Number(video.width), height: Number(video.height),
       frameRate: Math.max(rate(video.avg_frame_rate), rate(video.r_frame_rate)),
     },
-    video, audio,
+    video, audio, streamCount: (data.streams ?? []).length,
   }
 }
 
@@ -53,17 +54,36 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
   if (!file.isFile() || file.isSymbolicLink() || file.size > policy.maxBytes) throw new Error('invalid_video_source')
   const source = await probe(inputPath, bin, false)
   const trim = checkTrimRange(source.measured, selection?.startMs ?? 0, selection?.endMs ?? source.measured.durationMs, policy)
+  const settings = bin.compression ?? DEFAULT_VIDEO_COMPRESSION
+  const limits = getCompressionLimits(settings)
   const temp = await mkdtemp(join(tmpdir(), 'ecfc-post-video-'))
   try {
     const output = join(temp, 'video.mp4')
+    if (settings.enabled && selection === null && canCopyCompatibleVideo(source, limits)) {
+      let copied: Awaited<ReturnType<typeof probe>> | null = null
+      try {
+        await exec(bin.ffmpeg, ['-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file',
+          '-format_whitelist', 'mov,matroska,webm', '-i', inputPath, '-map', '0:V:0', '-map', '0:a:0?',
+          '-map_metadata', '-1', '-map_chapters', '-1', '-c', 'copy', '-movflags', '+faststart', output],
+        {windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024})
+        const verified = await probe(output, bin, true)
+        checkFinalOutput(verified.measured, policy)
+        if (canCopyCompatibleVideo(verified, limits) && Math.abs(verified.measured.durationMs - source.measured.durationMs) <= 50) copied = verified
+      } catch {
+        // A failed remux may fall back to one encode; never return partial bytes.
+      }
+      if (copied) return await consume(output, copied.measured)
+    }
     async function render(durationMs: number) {
       await exec(bin.ffmpeg, [
       '-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
       '-threads', String(bin.maxThreads), '-ss', (trim.startMs / 1000).toFixed(3), '-i', inputPath,
       '-t', (durationMs / 1000).toFixed(3), '-map', '0:V:0', '-map', '0:a:0?',
-      '-map_metadata', '-1', '-map_chapters', '-1', '-filter_threads', '1', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-      '-c:v', 'libx264', '-threads', String(bin.maxThreads), '-preset', 'veryfast', '-crf', '20',
-      '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', '-fs', String(policy.maxBytes), output,
+      '-map_metadata', '-1', '-map_chapters', '-1', '-filter_threads', '1', '-vf', settings.enabled
+        ? getCompressionFilter(limits, source.measured.frameRate) : 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+      '-c:v', 'libx264', '-threads', String(bin.maxThreads), '-preset', 'veryfast', '-crf', settings.enabled ? String(limits.crf) : '20',
+      ...(settings.enabled ? ['-maxrate', String(limits.maxBitRate), '-bufsize', String(limits.maxBitRate * 2)] : []),
+      '-pix_fmt', 'yuv420p', '-c:a', 'aac', ...(settings.enabled ? ['-b:a', String(limits.audioBitRate)] : []), '-movflags', '+faststart', '-fs', String(policy.maxBytes), output,
     ], { windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024 })
     }
     const intendedDuration = trim.endMs - trim.startMs
@@ -85,6 +105,10 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
       }
     }
     checkFinalOutput(result.measured, policy)
+    if (settings.enabled && (Math.min(result.measured.width, result.measured.height) > limits.maxShort
+        || Math.max(result.measured.width, result.measured.height) > limits.maxLong || result.measured.frameRate > limits.maxFrameRate)) {
+      throw new Error('invalid_video_compression_output')
+    }
     const frameAndAudioMarginMs = Math.max(50, Math.ceil(1000 / result.measured.frameRate) + 24)
     if (result.video.codec_name !== 'h264' || (source.audio && result.audio?.codec_name !== 'aac')
         || Math.abs(result.measured.durationMs - intendedDuration) > frameAndAudioMarginMs) throw new Error('invalid_video_output')

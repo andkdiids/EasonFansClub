@@ -5,6 +5,7 @@ import {getActiveWebPostVideoPolicy} from './web-post-video-runtime'
 import {getPrivatePostVideoStorage} from './web-post-video-storage'
 import {cleanupOneWebPostVideo} from './web-post-video-cleanup'
 import {processClaimedPostVideo} from './web-post-video-worker'
+import {getVideoPostCompressionSettings} from './web-post-video-settings-store'
 
 let nextCleanupAt = 0
 
@@ -24,9 +25,10 @@ export async function processOneWebPostVideo() {
   if (!row?.leaseToken || !row.leaseUntil) return 'idle'
   const {leaseToken, leaseUntil} = row
   try {
+    const compression = await getVideoPostCompressionSettings()
     const committed = await processClaimedPostVideo({...row, leaseToken, leaseUntil}, policy,
-      {ffmpeg: ffmpeg.path, ffprobe: ffprobePath, timeoutMs: 30_000, maxThreads: 1, maxSourceDurationMs: 600_000},
-      storage, (job, result) => finishWebPostVideo(job.id, job.leaseToken, result))
+      {ffmpeg: ffmpeg.path, ffprobe: ffprobePath, timeoutMs: 30_000, maxThreads: 1, maxSourceDurationMs: 600_000, compression},
+      storage, (job, result) => finishWebPostVideo(job.id, job.leaseToken, result, new Date(), compression.original === 'keep'))
     return committed ? 'processed' : 'lease-lost'
   } catch {
     await retryWebPostVideo(row.id, leaseToken, row.attempts)

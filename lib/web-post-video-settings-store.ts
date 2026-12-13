@@ -1,16 +1,25 @@
 import { adminAuditOperations, createAdminActionAudit } from '@/lib/admin-audit'
 import { prisma } from '@/lib/prisma'
+import { DEFAULT_VIDEO_COMPRESSION, parseVideoCompression, type VideoCompressionSettings } from './web-post-video-compression'
 import { DEFAULT_VIDEO_POST_SETTINGS, parseVideoPostSettings, type VideoPostSettings } from '@/lib/web-post-video-settings'
 
 const key = 'media.webPostVideo'
 const label = '视频发布设置'
+const compressionKey = 'media.webPostVideoProcessing'
+
+export async function getVideoPostCompressionSettings(): Promise<VideoCompressionSettings> {
+  const row = await prisma.siteSetting.findUnique({where:{key:compressionKey}, select:{value:true}})
+  if (!row) return DEFAULT_VIDEO_COMPRESSION
+  try {return parseVideoCompression(JSON.parse(row.value))}
+  catch {return {...DEFAULT_VIDEO_COMPRESSION, original: 'keep'}}
+}
 
 export async function getVideoPostSettings(): Promise<VideoPostSettings> {
   const row = await prisma.siteSetting.findUnique({ where: { key }, select: { value: true } })
   return row ? parseVideoPostSettings(JSON.parse(row.value)) : DEFAULT_VIDEO_POST_SETTINGS
 }
 
-export async function saveVideoPostSettings(input: unknown, adminId: string): Promise<VideoPostSettings> {
+export async function saveVideoPostSettings(input: unknown, adminId: string, processing?: VideoCompressionSettings): Promise<VideoPostSettings> {
   const after = parseVideoPostSettings(input)
   const fields = { value: JSON.stringify(after), valueType: 'JSON' as const, group: 'media', label }
   // Serializable keeps the audit's before-image aligned with concurrent administrator updates.
@@ -25,6 +34,10 @@ export async function saveVideoPostSettings(input: unknown, adminId: string): Pr
           catch { previousValueInvalid = true }
         }
         await tx.siteSetting.upsert({ where: { key }, update: fields, create: { key, ...fields } })
+        if (processing) {
+          const field = {value: JSON.stringify(parseVideoCompression(processing)), valueType: 'JSON' as const, group: 'media', label: '视频压缩及原片设置'}
+          await tx.siteSetting.upsert({where:{key:compressionKey},update:field,create:{key:compressionKey,...field}})
+        }
         await createAdminActionAudit(tx, {
           operatorId: adminId,
           action: 'UPDATE_SETTING',
@@ -32,7 +45,7 @@ export async function saveVideoPostSettings(input: unknown, adminId: string): Pr
           targetType: 'WEB_POST_VIDEO_SETTINGS',
           targetId: key,
           targetTitle: label,
-          metadata: { before: before ? { ...before } : null, after: { ...after }, previousValueInvalid },
+          metadata: { before: before ? { ...before } : null, after: { ...after, ...(processing ? {processing} : {}) }, previousValueInvalid },
         })
         return after
       }, { isolationLevel: 'Serializable' })
