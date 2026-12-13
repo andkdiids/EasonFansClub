@@ -29,7 +29,8 @@ test('post detail management menu exposes the existing edit flow in permission o
 test('帖子编辑使用真实 PATCH 路由、白名单字段并保留帖子身份', () => {
   assert.match(route, /export async function PATCH\(request: Request, \{ params \}: Params\)/)
   assert.match(form, /fetch\(`\/api\/posts\/\$\{postId\}`,[\s\S]*method: 'PATCH'/)
-  assert.match(form, /JSON\.stringify\(\{ title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls \}\)/)
+  assert.match(form, /JSON\.stringify\(basePayload\)/)
+  assert.match(form, /const basePayload = \{ title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls/)
   assert.match(form, /notifyForumDiscoveryFeedChanged\(\{ postId, allBoards: true \}\)/)
   assert.match(form, /data\?\.moderationStatus === 'PENDING'/)
   assert.doesNotMatch(editHandler, /body\.(id|authorId|createdAt|updatedAt|likeCount|replyCount|ipRegion|moderationStatus)/)

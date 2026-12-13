@@ -45,8 +45,8 @@ function wait(ms: number, signal: AbortSignal) {
   })
 }
 
-export function PostComposerVideos({ ids, onReady, onRemove, onBusyChange, disabled }: {
-  ids: string[]; onReady: (id: string) => void; onRemove: (id: string) => void;
+export function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, onBusyChange, disabled }: {
+  ids: string[]; retainedCount?: number; onReady: (id: string) => void; onRemove: (id: string) => void;
   onBusyChange: (busy: boolean) => void; disabled: boolean
 }) {
   const [policy, setPolicy] = useState<Policy | null>(null)
@@ -145,7 +145,7 @@ export function PostComposerVideos({ ids, onReady, onRemove, onBusyChange, disab
   }
 
   async function select(file?: File) {
-    if (!file || !policy || ids.length >= policy.maxCount || job.current || selectionUrl.current || disabled) return
+    if (!file || !policy || ids.length + retainedCount >= policy.maxCount || job.current || selectionUrl.current || disabled) return
     setError('')
     if (!/\.(mp4|mov|webm)$/i.test(file.name)) { setError('请选择 MP4、MOV 或 WebM 视频'); return }
     if (!file.size || file.size > policy.maxBytes) { setError('视频大小超过上传限制'); return }
@@ -192,7 +192,7 @@ export function PostComposerVideos({ ids, onReady, onRemove, onBusyChange, disab
       event.currentTarget.value = ''
       void select(file)
     }} />
-    {policy && ids.length < policy.maxCount && <button type="button" className="self-start rounded-md border border-current px-3 py-1.5 text-sm"
+    {policy && ids.length + retainedCount < policy.maxCount && <button type="button" className="self-start rounded-md border border-current px-3 py-1.5 text-sm"
       disabled={disabled || reading || Boolean(item || candidate)} onClick={() => input.current?.click()}>
       {reading ? '正在读取视频…' : '添加视频'}
     </button>}
