@@ -3,7 +3,7 @@
 import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PostComposerVideos } from '@/components/posts/PostComposerVideos'
+import { PostComposerVideos, type PostComposerVideosHandle } from '@/components/posts/PostComposerVideos'
 import { postVideoSourcesFromCover, parseRequestedWebPostVideoIds } from '@/lib/web-post-video-references'
 import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
@@ -49,6 +49,8 @@ export function PostEditForm({
 }>) {
   const router = useRouter()
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
+  const videosUploaderRef = useRef<PostComposerVideosHandle>(null)
+  const [videoPickerEnabled, setVideoPickerEnabled] = useState(false)
   const submitGuard = useRef(false)
   const [title, setTitle] = useState(initialTitle)
   const [content, setContent] = useState(initialContent)
@@ -295,8 +297,8 @@ export function PostEditForm({
 
 
       <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
-        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={() => setPhotoOpen((value) => !value)}>
-          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> 图片{totalImages ? ' ' + totalImages : ''}
+        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={() => { setPhotoOpen(true); imagesUploaderRef.current?.openPicker() }}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> {videoPickerEnabled ? '图片/视频' : '图片'}{totalImages ? ' ' + totalImages : ''}
         </button>
         <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="edit-topics" onClick={() => setTopicOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
@@ -306,7 +308,7 @@ export function PostEditForm({
       <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
       </div>
-      {canEditVideoAttachments && <PostComposerVideos ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
+      {canEditVideoAttachments && <PostComposerVideos ref={videosUploaderRef} onAvailabilityChange={setVideoPickerEnabled} ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
         disabled={!draftReady || submitting}
         onReady={id => setAddVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onRemove={id => setAddVideoAssetIds(current => current.filter(existing => existing !== id))}
@@ -375,6 +377,8 @@ export function PostEditForm({
 
         <ContentImageUploader
           ref={imagesUploaderRef}
+          toolbarPicker
+          onStandaloneVideos={videoPickerEnabled && canEditVideoAttachments ? files => videosUploaderRef.current?.addFiles(files) : undefined}
           value={addImageUrls}
           onChange={setAddImageUrls}
           existingCount={keptCount}

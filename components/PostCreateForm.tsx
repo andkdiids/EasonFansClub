@@ -5,7 +5,7 @@ import { ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList,
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { PostComposerVideos } from '@/components/posts/PostComposerVideos'
+import { PostComposerVideos, type PostComposerVideosHandle } from '@/components/posts/PostComposerVideos'
 import { ContentImageUploader, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
 import { PostComposerPreview, type ComposerPreviewAuthor } from '@/components/posts/PostComposerPreview'
@@ -88,6 +88,8 @@ export function PostCreateForm({
   const router = useRouter()
   const formRef = useRef<HTMLFormElement>(null)
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
+  const videosUploaderRef = useRef<PostComposerVideosHandle>(null)
+  const [videoPickerEnabled, setVideoPickerEnabled] = useState(false)
   const editorRef = useRef<RichTextEditorHandle>(null)
   const editorFallbackArchivedRef = useRef(false)
   const [editorFallbackNotice, setEditorFallbackNotice] = useState('')
@@ -1067,8 +1069,8 @@ export function PostCreateForm({
         {errors.content ? <p className="mt-2 text-sm font-bold text-red-600">{errors.content}</p> : null}
 
       <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
-        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={() => setPhotoOpen((value) => !value)}>
-          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> 图片{imageUrls.length ? ' ' + imageUrls.length : ''}
+        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={() => { setPhotoOpen(true); imagesUploaderRef.current?.openPicker() }}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> {videoPickerEnabled ? '图片/视频' : '图片'}{imageUrls.length ? ' ' + imageUrls.length : ''}
         </button>
         <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="composer-topics" onClick={() => setTopicOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
@@ -1088,9 +1090,9 @@ export function PostCreateForm({
       </div>
       </div>
       <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
-        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
+        <ContentImageUploader ref={imagesUploaderRef} toolbarPicker onStandaloneVideos={videoPickerEnabled ? files => videosUploaderRef.current?.addFiles(files) : undefined} value={imageUrls} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
       </div>
-      <PostComposerVideos ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
+      <PostComposerVideos ref={videosUploaderRef} onAvailabilityChange={setVideoPickerEnabled} ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
         onBusyChange={setPostVideoBusy}
         onReady={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onRemove={id => setVideoAssetIds(current => current.filter(existing => existing !== id))} />

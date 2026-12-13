@@ -20,3 +20,5 @@
 .actions { display:flex; justify-content:flex-end; gap:8px; padding:10px 16px; border-top:1px solid var(--border); }
 .actions button { border:1px solid var(--border); border-radius:9px; min-height:42px; padding:0 15px; }
 .actions button:last-child { background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); }
+
+:global(html.ecfc-video-trim-open) body { overflow: hidden; overscroll-behavior: none; }
