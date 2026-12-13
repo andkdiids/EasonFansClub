@@ -7,6 +7,7 @@ module.exports = {
       args: "run start",
       env: {
         NODE_ENV: "production",
+        WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake",
         PORT: "3000",
         // V4.2 顺大师道具功能开关。持久化到 PM2 启动配置，确保 pm2 reload、
         // resurrect 及服务器重启后仍为 true；仅靠 .env 或临时注入会在标准
@@ -28,7 +29,8 @@ module.exports = {
       // to finish the leased run after SIGTERM before PM2 force-kills it.
       kill_timeout: 6 * 60 * 1000,
       env: {
-        NODE_ENV: "production"
+        NODE_ENV: "production",
+        WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake"
       }
     }
   ]

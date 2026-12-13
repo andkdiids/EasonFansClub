@@ -4,6 +4,7 @@ import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } f
 import { cancelOwnedVideoUpload, completeOwnedVideoUpload, initializeOwnedVideoUpload, listResumableVideoParts, permitOwnedVideoParts, reserveWebPostVideo } from '@/lib/web-post-video-repository'
 import { getPrivatePostVideoStorage } from '@/lib/web-post-video-storage'
 import { getActiveWebPostVideoPolicy, isWebPostVideoProcessorConfigured } from '@/lib/web-post-video-runtime'
+import { signalWebPostVideoWork } from '@/lib/web-post-video-wake'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -87,7 +88,9 @@ export async function POST(request: Request) {
       const trim = isInteger(data.startMs) && isInteger(data.endMs) ? {startMs: data.startMs, endMs: data.endMs}
         : data.startMs === null && data.endMs === null ? null : undefined
       if (trim === undefined) return fail('请选择有效的裁剪片段', 400)
-      return NextResponse.json({state: await completeOwnedVideoUpload(data.asset, owner, trim, policy, storage)}, {headers})
+      const state = await completeOwnedVideoUpload(data.asset, owner, trim, policy, storage)
+      if (state === 'QUEUED') void signalWebPostVideoWork()
+      return NextResponse.json({state}, {headers})
     }
     return fail('上传参数不正确', 400)
   } catch (error) {
