@@ -71,6 +71,7 @@ export type PersonalRankingItemView = {
   title: string
   artist: string
   albumName: string | null
+  albumId?: string | null
   releaseYear: number
   languageLabel: string
   coverUrl: string | null
@@ -149,6 +150,7 @@ function mapRankingItem(row: RankingItemRow, counts: Map<string, number>): Perso
       title: song.title,
       artist: song.artist,
       albumName: song.MusicAlbum.name,
+      albumId: song.MusicAlbum.id,
       releaseYear: song.releaseYear,
       languageLabel: ratingLanguageLabel(song.language || song.MusicAlbum.language),
       ...cover,
