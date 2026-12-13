@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 
 let playing: HTMLVideoElement | null = null
 
-export function PostVideoPlayer({ source, poster, active, reportSize }: {
-  source: string; poster: string; active: boolean; reportSize?: (size: {width: number; height: number}) => void
+export function PostVideoPlayer({ source, poster, active, reportSize, startMuted = false }: {
+  source: string; poster: string; active: boolean; startMuted?: boolean; reportSize?: (size: {width: number; height: number}) => void
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const [failed, setFailed] = useState(false)
@@ -30,7 +30,7 @@ export function PostVideoPlayer({ source, poster, active, reportSize }: {
   }, [active, source])
 
   return <div className="relative grid w-full place-items-center bg-black" data-post-video-player="">
-    <video ref={ref} controls={active} playsInline preload="none" poster={poster} src={active ? source : undefined}
+    <video ref={ref} controls={active} playsInline preload="none" muted={startMuted} autoPlay={active && startMuted} poster={poster} src={active ? source : undefined}
       className="block h-auto max-h-[75dvh] w-full object-contain" aria-label="帖子视频"
       onLoadedMetadata={event => {
         const media = event.currentTarget

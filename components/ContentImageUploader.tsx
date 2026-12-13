@@ -277,6 +277,7 @@ export type ComposerLocalPreviewAsset = Readonly<{ id: string; url: string; stat
 
 export type ContentImageUploaderHandle = {
   addFiles: (files: File[]) => void
+  openPicker: () => void
   getUploadState: () => ContentImageUploadState
   getLocalPreviewAssets: () => ComposerLocalPreviewAsset[]
 }
@@ -287,6 +288,8 @@ type ContentImageUploaderProps = Readonly<{
   existingCount?: number
   showTransferProgress?: boolean
   composerGallery?: boolean
+  toolbarPicker?: boolean
+  onStandaloneVideos?: (files: File[]) => void
   onBusyChange?: (busy: boolean) => void
   onUploadStateChange?: (state: ContentImageUploadState) => void
 }>
@@ -297,6 +300,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   existingCount = 0,
   showTransferProgress = false,
   composerGallery = false,
+  toolbarPicker = false,
+  onStandaloneVideos,
   onBusyChange,
   onUploadStateChange,
 }, ref) {
@@ -315,6 +320,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   const diagnosticsCheckedRef = useRef(false)
   const [diagnosticCopied, setDiagnosticCopied] = useState('')
   const scrollAnchorRef = useRef<number | null>(null)
+  const pickerRef = useRef<HTMLInputElement>(null)
   const valueRef = useRef(value)
   const onChangeRef = useRef(onChange)
   const onBusyChangeRef = useRef(onBusyChange)
@@ -739,7 +745,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     // Every pending card, failed ones included, already holds a media slot.
     const currentCount = existingCount + valueRef.current.length + pendingUploadsRef.current.length
     const remaining = MAX_CONTENT_IMAGES - currentCount
-    if (remaining <= 0) {
+    if (remaining <= 0 && (!onStandaloneVideos || entry !== 'picker' || expectLive)) {
       setError(`最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`)
       return
     }
@@ -759,6 +765,14 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const accepted = detected.items
       .map((item, index) => ({ item, index }))
       .filter((entry) => entry.item.kind === 'image' || entry.item.kind === 'live-photo')
+    const forwardVideo = entry === 'picker' && !expectLive ? onStandaloneVideos : undefined
+    const paired = new Set(detected.items.flatMap(item => item.pairedVideoIndex === undefined ? [] : [item.pairedVideoIndex]))
+    const standalone = forwardVideo ? detected.items.flatMap((item, index) => {
+      const webm = item.kind === 'unsupported' && (/\.webm$/i.test(item.file.name) || item.file.type === 'video/webm')
+      return !paired.has(index) && (item.kind === 'video' || webm) ? [item.file] : []
+    }) : []
+    if (standalone.length) forwardVideo?.(standalone)
+    if (!accepted.length && standalone.length) return
     if (!accepted.length) {
       setError(detected.summary.skippedVideos
         ? '暂不支持直接上传视频，请选择照片或实况照片。'
@@ -812,7 +826,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const nextPending = [...pendingUploadsRef.current, ...newItems]
     pendingUploadsRef.current = nextPending
     setPendingUploads(nextPending)
-    setError(truncated || detected.summary.unsupported
+    setError(truncated || (!standalone.length && detected.summary.unsupported)
       ? `最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`
       : '')
     // Keep structural diagnostics ready for troubleshooting without logging identifiers or file bytes.
@@ -834,6 +848,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       status: item.phase === 'failed' ? 'failed' : 'pending',
       live: item.kind === 'live-photo',
     })),
+    openPicker() {
+      if (!pickerRef.current || pickerRef.current.disabled) return
+      rememberScrollAnchor()
+      pickerRef.current.click()
+    },
   }))
 
   function rememberScrollAnchor() {
@@ -1002,16 +1021,18 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   return (
     <div className="post-content-image-uploader w-full min-w-0 max-w-full space-y-2">
       <div className="flex min-w-0 max-w-full flex-wrap gap-2">
-        <label
+        <label style={toolbarPicker ? {display: "none"} : undefined}
           className="post-content-image-uploader-trigger flex min-w-0 flex-1 basis-52 cursor-pointer box-border items-center rounded-lg border border-sky-100 bg-sky-50 px-4 py-2 text-sm font-black text-brand-700"
           onClick={rememberScrollAnchor}
         >
           {busy ? `${busyLabel(pendingUploads)}（${totalCount}/${MAX_CONTENT_IMAGES}）` : `添加图片（${totalCount}/${MAX_CONTENT_IMAGES}）`}
           <input
+            ref={pickerRef}
             type="file"
-            accept={CONTENT_IMAGE_ACCEPT}
+            aria-label={onStandaloneVideos ? '选择图片或视频' : '选择图片'}
+            accept={onStandaloneVideos ? CONTENT_IMAGE_ACCEPT + ',.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm' : CONTENT_IMAGE_ACCEPT}
             multiple
-            disabled={busy || (composerGallery && !canAddMore)}
+            disabled={!onStandaloneVideos && (busy || (composerGallery && !canAddMore))}
             onChange={selectFiles}
             className="sr-only"
           />
