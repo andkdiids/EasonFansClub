@@ -109,6 +109,7 @@ test('four charts, CD case, touch seeking and verified rating feedback through r
       await stage.locator('[data-front=true]').click()
       await page.getByRole('link',{name:/测试曲目/}).waitFor()
       assert.equal(albumLoads,2)
+      await shelf.evaluate((element) => Promise.all(element.getAnimations({subtree:true}).map((animation) => animation.finished.catch(() => undefined))))
       await page.screenshot({path:join(evidence,name+'-case-open.png')})
       await page.getByRole('button',{name:'合上唱片盒'}).click()
       await stage.locator('[data-front=true][data-extracted=false]').waitFor()
