@@ -90,6 +90,7 @@ type PostCard = {
   likeCount?: number
   replyCount?: number
   publicationStatus?: string
+  videoProcessingStatus?: 'PROCESSING' | 'FAILED'
   userPostGroupId?: string | null
   media: Array<{ id: string; type: string; coverUrl: string }>
 }
@@ -1083,6 +1084,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
           const art = !cover && post.isArtisticTextCover
           const cardClassName = art ? 'profile-v2-cell profile-v2-cell--art' : 'profile-v2-cell'
           const cardBody = <>
+                {post.videoProcessingStatus && <span className="absolute left-2 top-2 z-10 rounded bg-slate-900 px-2 py-1 text-xs text-white">{post.videoProcessingStatus === 'FAILED' ? '视频处理失败' : '视频处理中'}</span>}
                 {cover ? (
                   <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
                 ) : art ? (

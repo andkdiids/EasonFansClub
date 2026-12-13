@@ -4147,6 +4147,7 @@ model Post {
   ConcertShow           ConcertShow?            @relation(fields: [concertShowId], references: [id], onDelete: SetNull)
   TopicActivity         Activity?               @relation("ActivityPost")
   PublicationEvent      PostPublicationEvent?
+  WebVideoSubmission    WebPostVideoSubmission?
 
   @@index([authorId, createdAt])
   @@index([authorId, visibility, isDeleted, createdAt])
@@ -8255,4 +8256,18 @@ model WebPostVideoAsset {
   @@index([state, leaseUntil, id], map: "WebPostVideo_lease_idx")
   @@index([state, expiresAt, id], map: "WebPostVideo_expiry_idx")
   @@index([consumedByPostId], map: "WebPostVideo_post_idx")
+}
+
+model WebPostVideoSubmission {
+  postId         String   @id
+  assetIds       Json
+  topicNames     Json
+  requiresReview Boolean
+  state          String   @default("PROCESSING") @db.VarChar(20)
+  nextCheckAt    DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  Post           Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([state, nextCheckAt, postId], map: "WebPostVideoSubmission_due_idx")
 }

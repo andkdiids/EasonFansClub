@@ -474,6 +474,7 @@ export async function PATCH(request: Request, { params }: Params) {
         stickerId: true,
         moderationStatus: true,
         publicationStatus: true,
+        WebVideoSubmission: { select: { state: true } },
         User: { select: { role: true } },
       },
     })
@@ -483,6 +484,12 @@ export async function PATCH(request: Request, { params }: Params) {
     phase = `${requestKind}-load-permissions`
     const canManagePosts = await hasAdminPermission(guard.user, 'post_manage')
     const isOwner = existing.authorId === guard.user.id
+    if (existing.WebVideoSubmission && ['PROCESSING', 'FAILED'].includes(existing.WebVideoSubmission.state)) {
+      if (!isOwner && !canManagePosts) return NextResponse.json({ message: '帖子不存在' }, { status: 404 })
+      if (body.isDeleted !== true || Object.keys(body).some(key => key !== 'isDeleted')) {
+        return NextResponse.json({ code: 'VIDEO_SUBMISSION_HELD', message: '请在视频处理页面管理这篇帖子。' }, { status: 409 })
+      }
+    }
 
     // 编辑意图：请求体带有标题 / 正文 / 媒体（保留或新增）字段。
     const wantsEdit =

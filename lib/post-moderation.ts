@@ -148,6 +148,7 @@ export function buildProfilePostWhere(authorId: string, includePending = false, 
     isDeleted: false,
     authorId,
     OR: [
+      { status: 'DRAFT', publicationStatus: 'WAITING_REVIEW', WebVideoSubmission: { is: { state: { in: ['PROCESSING', 'FAILED'] } } } },
       {
         status: 'PUBLISHED',
         moderationStatus: { in: ['PENDING', 'REJECTED', ...publicPostModerationStatuses] },

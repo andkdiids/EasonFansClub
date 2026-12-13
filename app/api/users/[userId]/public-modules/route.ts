@@ -120,6 +120,7 @@ export async function GET(request: Request, context: RouteContext) {
           stickerId: true,
           moderationStatus: true,
           publicationStatus: true,
+          WebVideoSubmission: { select: { state: true } },
           scheduledPublishAt: true,
           publishedAt: true,
           rejectionReason: true,
@@ -145,7 +146,7 @@ export async function GET(request: Request, context: RouteContext) {
       [],
     )
     return NextResponse.json({
-      items: posts.map(({ Board, profilePinnedAt, visibility, richContent, stickerId, PostMedia, _count, ...post }) => {
+      items: posts.map(({ Board, profilePinnedAt, visibility, richContent, stickerId, PostMedia, _count, WebVideoSubmission, ...post }) => {
         const media = (PostMedia || []).map((row) => ({
           id: row.id,
           type: row.type,
@@ -159,6 +160,8 @@ export async function GET(request: Request, context: RouteContext) {
           visibility,
           isPrivate: visibility === 'PRIVATE',
           isProfilePinned: Boolean(profilePinnedAt),
+          ...(canViewPendingPosts && WebVideoSubmission && ['PROCESSING', 'FAILED'].includes(WebVideoSubmission.state)
+            ? {videoProcessingStatus: WebVideoSubmission.state} : {}),
           // 作品网格用的封面字段：没有媒体时前端渲染文字封面。
           media,
           mediaCount: _count?.PostMedia ?? media.length,

@@ -100,6 +100,7 @@ function postWhere(status: ReviewStatus | 'ALL', keyword: string): Prisma.PostWh
   return {
     isDeleted: false,
     moderationStatus: status === 'ALL' ? { in: reviewStatuses } : status,
+    NOT: { WebVideoSubmission: { is: { state: { in: ['PROCESSING', 'FAILED'] } } } },
     ...(keyword ? {
       OR: [
         { id: keyword },

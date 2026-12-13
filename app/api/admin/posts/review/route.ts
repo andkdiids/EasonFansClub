@@ -327,6 +327,7 @@ export async function GET(request: Request) {
   const where: Prisma.PostWhereInput = status === 'ALL'
     ? { isDeleted: false, ...keywordFilter }
     : { moderationStatus: status, isDeleted: false, ...keywordFilter }
+  where.NOT = { WebVideoSubmission: { is: { state: { in: ['PROCESSING', 'FAILED'] } } } }
   if (postId) where.id = postId
   if (contentType && Object.values(PostContentType).includes(contentType as PostContentType)) where.contentType = contentType as PostContentType
   try {
@@ -416,11 +417,13 @@ export async function PATCH(request: Request) {
           rejectionReason: true,
           expiryType: true,
           expiresAt: true,
+          WebVideoSubmission: { select: { state: true } },
           Board: { select: { id: true, name: true, slug: true } },
           User: { select: { uid: true, nickname: true, Profile: { select: { displayName: true } } } },
         },
       })
       if (!current) throw new Error('POST_NOT_FOUND')
+      if (current.WebVideoSubmission && ['PROCESSING', 'FAILED'].includes(current.WebVideoSubmission.state)) throw new Error('VIDEO_SUBMISSION_HELD')
       if (body?.expectedStatus === 'APPROVED' && current.moderationStatus !== 'APPROVED') throw new Error('POST_REVIEW_ALREADY_REVIEWED')
       if (current.moderationStatus === status) {
         throw new Error('POST_REVIEW_ALREADY_REVIEWED')
@@ -607,6 +610,9 @@ export async function PATCH(request: Request) {
     }
     if (error instanceof Error && error.message === 'POST_ALREADY_REVIEWED') {
       return NextResponse.json({ code: 'REVIEW_CONFLICT', message: '该内容已被其他管理员处理，请刷新后查看最新状态' }, { status: 409 })
+    }
+    if (error instanceof Error && error.message === 'VIDEO_SUBMISSION_HELD') {
+      return NextResponse.json({ code: 'VIDEO_SUBMISSION_HELD', message: '视频尚未处理完成，不能进入普通审核。' }, { status: 409 })
     }
     if (error instanceof Error && error.message === 'POST_REVIEW_STATUS_UNSUPPORTED') {
       return NextResponse.json({ code: 'REVIEW_NOT_ALLOWED', message: '该帖子当前状态不支持普通审核操作，请刷新后重试' }, { status: 409 })

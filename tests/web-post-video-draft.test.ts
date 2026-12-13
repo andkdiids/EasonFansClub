@@ -22,7 +22,7 @@ test('draft video IDs survive restore; legacy records and explicit clear remain 
   assert.equal(postVideoSourcesFromCover('https://example.com/api/media/post-video/' + id + '/cover'), null)
 })
 
-test('saving a draft only retains new ready video objects scoped to the owner', async () => {
+test('drafts retain only durably received pending or ready video objects scoped to their owner', async () => {
   const calls: unknown[] = []
   const now = new Date('2026-12-13T08:30:00Z')
   let rowCount = 1
@@ -32,8 +32,9 @@ test('saving a draft only retains new ready video objects scoped to the owner', 
   await retainAddedDraftVideos(tx, 'author', [id], [id], now)
   assert.equal(calls.length, 0)
   await retainAddedDraftVideos(tx, 'author', [id, other], [id], now)
-  assert.deepEqual(calls, [{where: {id: {in: [other]}, ownerId: 'author', state: 'READY', consumedByPostId: null,
-    expiresAt: {gt: now}, videoKey: {not: null}, coverKey: {not: null}},
+  assert.deepEqual(calls, [{where: {id: {in: [other]}, ownerId: 'author', consumedByPostId: null,
+    expiresAt: {gt: now}, OR: [{state: 'READY', videoKey: {not: null}, coverKey: {not: null}},
+      {state: {in: ['QUEUED', 'PROCESSING']}, uploadId: {not: null}}]},
     data: {expiresAt: new Date('2026-12-20T08:30:00Z')}}])
   rowCount = 0
   await assert.rejects(retainAddedDraftVideos(tx, 'different-author', [other], [], now), DraftVideoUnavailable)

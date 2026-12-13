@@ -1,3 +1,7 @@
+import {reconcileOneWebVideoSubmission} from './web-post-video-reconcile'
+
+let nextSubmissionScanAt = 0
+
 import ffmpeg from '@ffmpeg-installer/ffmpeg'
 import {getWebPostVideoProbe} from './web-post-video-probe-runtime'
 import {claimWebPostVideo, finishWebPostVideo, retryWebPostVideo} from './web-post-video-repository'
@@ -10,6 +14,12 @@ import {getVideoPostCompressionSettings} from './web-post-video-settings-store'
 let nextCleanupAt = 0
 
 export async function processOneWebPostVideo() {
+  if (Date.now() >= nextSubmissionScanAt) {
+    nextSubmissionScanAt = Date.now() + 1_000
+    await reconcileOneWebVideoSubmission().catch((error: unknown) => {
+      console.error('[web-post-video.handoff]', error instanceof Error ? error.name : 'UnknownError')
+    })
+  }
   const ffprobePath = getWebPostVideoProbe()
   if (!ffprobePath) return 'disabled'
   const storage = getPrivatePostVideoStorage()

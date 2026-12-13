@@ -7,14 +7,15 @@ import { createPostVideoUpload } from '@/lib/web-post-video-client'
 import { detectVideoContainer, parseMp4DurationMs } from '@/lib/live-photo-probe'
 import { trimLimitMs, trimTimeLabel, type TrimSelection, type VideoDurationLimit } from '@/lib/post-video-trim'
 
+export type VideoPublishReadiness = 'READY' | 'TRANSFERRING' | 'BLOCKED'
 type Policy = { enabled: true; maxBytes: number; maxDurationSeconds: VideoDurationLimit; maxCount: number }
 type Selection = { file: File; source: string; durationMs: number }
 type Transfer = ReturnType<typeof createPostVideoUpload>
 type Item = { key: string; name: string; durationMs?: number; phase: 'reading' | 'trimming' | 'uploading' | 'processing' | 'paused' | 'waiting' | 'failed'; progress: number; message?: string }
-type Job = { key: string; transfer: Transfer; source: Selection; trim: TrimSelection | null; replaces?: string; controller?: AbortController; assetId?: string }
-export type PostComposerVideosHandle = { addFiles: (files: File[]) => void }
+type Job = { key: string; transfer: Transfer; source: Selection; trim: TrimSelection | null; replaces?: string; controller?: AbortController; assetId?: string; durableRegistered?: boolean }
+export type PostComposerVideosHandle = {addFiles: (files: File[]) => void; hasLocalOnlyVideo: () => boolean; getReadyVideoIds: () => string[]}
 const endpoint = '/api/media/post-video/upload'
-const delays = [0, 5000, 10000, 20000, 30000, 30000, 30000]
+const delays = [0, 1500, 3000, 6000, 12000, 20000, 25000, 30000]
 
 export async function readPostVideoDuration(source: string, signal: AbortSignal) {
   return new Promise<number>((resolve, reject) => {
@@ -90,18 +91,26 @@ function wait(ms: number, signal: AbortSignal) {
 
 export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   onAvailabilityChange?: (available: boolean) => void;
+  onDurable?: (id: string) => void;
+  onPublishReadinessChange?: (state: VideoPublishReadiness) => void;
+  onPublishIntentInvalidated?: () => void;
+  asyncPublication?: boolean;
   ids: string[]; retainedCount?: number; onReady: (id: string) => void; onRemove: (id: string) => void;
   onBusyChange: (busy: boolean) => void; disabled: boolean
-}>(function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, onBusyChange, onAvailabilityChange, disabled }, ref) {
+}>(function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, onBusyChange, onAvailabilityChange, onDurable, onPublishReadinessChange, onPublishIntentInvalidated, asyncPublication, disabled }, ref) {
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [item, setItem] = useState<Item | null>(null)
   const [candidate, setCandidate] = useState<Selection | null>(null)
   const [confirmedTrim, setConfirmedTrim] = useState<TrimSelection | null>(null)
   const [activeVideo, setActiveVideo] = useState<string | null>(null)
   const [readyMeta, setReadyMeta] = useState<Record<string, {durationMs: number}>>({})
+  const [restoredState, setRestoredState] = useState<Record<string, 'loading' | 'queued' | 'processing' | 'ready' | 'failed'>>({})
+  const [statusRevision, setStatusRevision] = useState(0)
   const originals = useRef(new Map<string, { source: Selection; trim: TrimSelection | null }>())
   const replacing = useRef<string | undefined>(undefined)
   const waiting = useRef<File[]>([])
+  const currentIds = useRef(ids)
+  currentIds.current = ids
   const [error, setError] = useState('')
   const readingController = useRef<AbortController | null>(null)
   const job = useRef<Job | null>(null)
@@ -136,17 +145,42 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   useEffect(() => {
     const controller = new AbortController()
     for (const id of ids) {
-      if (readyMeta[id]) continue
-      void fetch(endpoint + '?asset=' + encodeURIComponent(id), {cache: 'no-store', signal: controller.signal}).then(async response => {
-        if (!response.ok) return
-        const data = await response.json()
-        if (Number.isFinite(data.durationMs) && data.durationMs > 0 && !controller.signal.aborted) {
-          setReadyMeta(meta => id in meta ? meta : {...meta, [id]: {durationMs: data.durationMs}})
+      if (job.current?.assetId === id) continue
+      void (async () => {
+        for (const delay of delays) {
+          await wait(delay, controller.signal)
+          if (document.visibilityState === 'hidden') continue
+          const response = await fetch(endpoint + '?asset=' + encodeURIComponent(id), {cache: 'no-store', signal: controller.signal})
+          if (controller.signal.aborted) return
+          if (response.status === 404) {setRestoredState(v => ({...v, [id]: 'failed'})); return}
+          if (!response.ok) continue
+          const data = await response.json()
+          if (controller.signal.aborted) return
+          if (data.state === 'READY' && Number.isFinite(data.durationMs) && data.durationMs > 0) {
+            setReadyMeta(meta => id in meta ? meta : {...meta, [id]: {durationMs: data.durationMs}})
+            setRestoredState(v => ({...v, [id]: 'ready'}))
+            return
+          }
+          const state = data.state === 'QUEUED' ? 'queued' : data.state === 'PROCESSING' ? 'processing' : data.state === 'FINALIZING' ? 'loading' : 'failed'
+          setRestoredState(v => v[id] === state ? v : {...v, [id]: state})
+          if (state === 'failed') return
         }
-      }).catch(() => {})
+      })().catch(() => {})
     }
     return () => controller.abort()
-  }, [ids, readyMeta])
+  }, [ids, statusRevision])
+
+  useEffect(() => {
+    onBusyChange(Boolean(item || candidate || ids.some(id => !readyMeta[id] && restoredState[id] !== 'ready')))
+  }, [item, candidate, ids, onBusyChange, readyMeta, restoredState])
+
+  useEffect(() => {
+    const states = ids.map(id => readyMeta[id] ? 'ready' : restoredState[id])
+    const blocked = states.includes('failed') || item?.phase === 'failed' || item?.phase === 'paused' || item?.phase === 'waiting'
+    onPublishReadinessChange?.(blocked ? 'BLOCKED'
+      : item || candidate || waiting.current.length || states.some(state => !state || state === 'loading')
+        ? 'TRANSFERRING' : 'READY')
+  }, [ids, item, candidate, readyMeta, restoredState, onPublishReadinessChange])
 
   function releaseSelection(keepSource = false) {
     if (!keepSource && selectionUrl.current) URL.revokeObjectURL(selectionUrl.current)
@@ -170,11 +204,36 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         setItem(value => value?.key === current.key ? { ...value, ...patch } : value)
       }
     }
+    function handOff(state: string): boolean {
+      if (!asyncPublication || current.replaces || !current.assetId || !['QUEUED', 'PROCESSING'].includes(state)) return false
+      const id = current.assetId
+      if (job.current !== current || controller.signal.aborted) return false
+      job.current = null
+      originals.current.set(id, {source: current.source, trim: current.trim})
+      setRestoredState(meta => ({...meta, [id]: state === 'QUEUED' ? 'queued' : 'processing'}))
+      onDurable?.(id)
+      setItem(null)
+      nextFile(currentIds.current.length + Number(!currentIds.current.includes(id)))
+      return true
+    }
     try {
       if (!current.assetId) {
         update({ phase: 'uploading', message: undefined })
-        current.assetId = (await current.transfer.start()).id
+        const started = await current.transfer.start()
+        current.assetId = started.id
+        if (handOff(started.state)) return
+        if (started.state === 'READY' && asyncPublication && !current.replaces && job.current === current && !controller.signal.aborted) {
+          job.current = null
+          originals.current.set(started.id, {source: current.source, trim: current.trim})
+          const durationMs = current.trim ? current.trim.endMs - current.trim.startMs : current.source.durationMs
+          setReadyMeta(meta => ({...meta, [started.id]: {durationMs}}))
+          onReady(started.id)
+          setItem(null)
+          nextFile(currentIds.current.length + Number(!currentIds.current.includes(started.id)))
+          return
+        }
       }
+      if (job.current !== current || controller.signal.aborted) return
       update({ phase: 'processing', progress: 100, message: undefined })
       for (const delay of delays) {
         await wait(delay, controller.signal)
@@ -185,6 +244,11 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         if (!response.ok) throw new Error('暂时无法读取视频状态，请重试')
         const state = await response.json()
         if (job.current !== current || controller.signal.aborted) return
+        if (handOff(state.state)) return
+        if (onDurable && !current.replaces && !current.durableRegistered && ['QUEUED', 'PROCESSING', 'READY'].includes(state.state)) {
+          current.durableRegistered = true
+          onDurable(current.assetId)
+        }
         if (state.state === 'READY') {
           job.current = null
           originals.current.set(current.assetId, {source: current.source, trim: current.trim})
@@ -195,6 +259,9 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
           setItem(null)
           nextFile(ids.length + (current.replaces ? 0 : 1))
           return
+        }
+        if (state.state === 'QUEUED' || state.state === 'PROCESSING') {
+          update({message: state.state === 'QUEUED' ? '等待处理' : '正在后台处理'})
         }
         if (!['QUEUED', 'PROCESSING', 'FINALIZING'].includes(state.state)) {
           update({ phase: 'failed', message: '这个视频未能处理完成，请移除后重新选择' })
@@ -228,8 +295,8 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   async function select(file: File, occupied: number) {
     if (!policy || occupied + retainedCount >= policy.maxCount || job.current || selectionUrl.current) { waiting.current = []; onBusyChange(false); return }
     setError('')
-    if (!/\.(mp4|mov|webm)$/i.test(file.name) && !['video/mp4', 'video/quicktime', 'video/webm'].includes(file.type)) { setError('请选择 MP4、MOV 或 WebM 视频'); nextFile(occupied); return }
-    if (!file.size || file.size > policy.maxBytes) { setError('视频大小超过上传限制'); nextFile(occupied); return }
+    if (!/\.(mp4|mov|webm)$/i.test(file.name) && !['video/mp4', 'video/quicktime', 'video/webm'].includes(file.type)) { onPublishIntentInvalidated?.(); setError('请选择 MP4、MOV 或 WebM 视频'); nextFile(occupied); return }
+    if (!file.size || file.size > policy.maxBytes) { onPublishIntentInvalidated?.(); setError('视频大小超过上传限制'); nextFile(occupied); return }
     const controller = new AbortController()
     const source = URL.createObjectURL(file)
     selectionUrl.current = source
@@ -249,6 +316,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
       if (controller.signal.aborted) return
       releaseSelection()
       setItem(null)
+      onPublishIntentInvalidated?.()
       setError(e instanceof Error ? e.message : '无法读取这个视频')
       nextFile(occupied)
     } finally {
@@ -258,10 +326,13 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
 
 
   useImperativeHandle(ref, () => ({
+    getReadyVideoIds: () => ids.filter(id => Boolean(readyMeta[id] || restoredState[id] === 'ready')),
+    hasLocalOnlyVideo: () => Boolean(selectionUrl.current || readingController.current || waiting.current.length
+      || (job.current && (!job.current.durableRegistered || !job.current.assetId))),
     addFiles(files) {
       if (!policy || disabled) return
       const busy = Boolean(job.current || selectionUrl.current)
-      const insertion = busy && !(replacing.current || job.current?.replaces) ? 1 : 0
+      const insertion = busy && !(replacing.current || job.current?.replaces || job.current?.durableRegistered) ? 1 : 0
       const remaining = Math.max(0, policy.maxCount - ids.length - retainedCount - insertion - waiting.current.length)
       const admitted = files.slice(0, remaining)
       waiting.current.push(...admitted)
@@ -271,6 +342,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   }))
 
   function removeReady(id: string) {
+    onPublishIntentInvalidated?.()
     const original = originals.current.get(id)
     if (original) URL.revokeObjectURL(original.source.source)
     originals.current.delete(id)
@@ -279,10 +351,12 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   }
 
   function removeItem() {
+    onPublishIntentInvalidated?.()
     const current = job.current
     job.current = null
     if (current) {
       current.controller?.abort()
+      if (current.assetId && current.durableRegistered) onRemove(current.assetId)
       if (!current.assetId) {
         void current.transfer.cancel().catch(() => setError('未能立即取消上传，未发布的视频不会出现在帖子中'))
       }
@@ -292,7 +366,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
     replacing.current = undefined
     releaseSelection()
     setItem(null)
-    nextFile(ids.length)
+    nextFile(Math.max(0, ids.length - (current?.durableRegistered ? 1 : 0)))
   }
 
   function retrim(id: string) {
@@ -319,7 +393,14 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         {item.phase === 'paused' ? '重试上传' : '查看处理状态'}
       </button>}
     </VideoCard>}
-    {ids.map(id => {
+    {ids.filter(id => !item || job.current?.assetId !== id).map(id => {
+      if (!readyMeta[id] && restoredState[id] !== 'ready') {
+        const state = restoredState[id]
+        return <VideoCard key={id} title="草稿视频" disabled={disabled} onRemove={() => removeReady(id)}>
+          <p role="status">{state === 'failed' ? '视频未处理完成，请移除后重新选择' : state === 'queued' ? '等待处理' : state === 'processing' ? '正在后台处理' : '正在读取视频状态'}</p>
+          {state !== 'failed' && <button type="button" className="underline" onClick={() => setStatusRevision(v => v + 1)}>查看处理状态</button>}
+        </VideoCard>
+      }
       const base = '/api/media/post-video/' + id
       return <VideoCard key={id} title="待发布视频" duration={readyMeta[id]?.durationMs} disabled={disabled} onRemove={() => removeReady(id)}
         onTrim={policy && originals.current.has(id) ? () => retrim(id) : undefined}>

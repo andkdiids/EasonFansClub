@@ -5,7 +5,7 @@ import { ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList,
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { PostComposerVideos, type PostComposerVideosHandle } from '@/components/posts/PostComposerVideos'
+import { PostComposerVideos, type PostComposerVideosHandle, type VideoPublishReadiness } from '@/components/posts/PostComposerVideos'
 import { ContentImageUploader, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
 import { PostComposerPreview, type ComposerPreviewAuthor } from '@/components/posts/PostComposerPreview'
@@ -136,11 +136,14 @@ export function PostCreateForm({
   const [imagesUploading, setImagesUploading] = useState(false)
   const [videoAssetIds, setVideoAssetIds] = useState<string[]>([])
   const [videosBusy, setVideosBusy] = useState(false)
-  const videosBusyRef = useRef(false)
-  function setPostVideoBusy(value: boolean) {
-    videosBusyRef.current = value
-    setVideosBusy(value)
-  }
+  const setPostVideoBusy = setVideosBusy
+  const [videoPublishReadiness, setVideoPublishReadiness] = useState<VideoPublishReadiness>('READY')
+  const [waitingToSubmit, setWaitingToSubmit] = useState(false)
+  const queuedPublishRef = useRef<string | null>(null)
+  const clearQueuedPublish = useCallback(() => {
+    queuedPublishRef.current = null
+    setWaitingToSubmit(false)
+  }, [])
   const [editorMediaBusy, setEditorMediaBusy] = useState(false)
   const editorMediaBusyRef = useRef(false)
   const previewCreateKeyRef = useRef<string | null>(null)
@@ -619,13 +622,13 @@ export function PostCreateForm({
     try {
       if (exitAfterSave) {
         const deadline = Date.now() + 35_000
-        while ((imagesUploaderRef.current?.getUploadState().pendingCount || editorMediaBusyRef.current) && mountedRef.current && Date.now() < deadline) {
-          setDraftStatus('正在等待图片或实况媒体上传…')
+        while ((imagesUploaderRef.current?.getUploadState().pendingCount || editorMediaBusyRef.current || videosUploaderRef.current?.hasLocalOnlyVideo()) && mountedRef.current && Date.now() < deadline) {
+          setDraftStatus('正在等待媒体上传完成，可在后台继续处理视频…')
           await new Promise<void>(resolve => window.setTimeout(resolve, 160))
         }
         if (!mountedRef.current) return
         const uploadState=imagesUploaderRef.current?.getUploadState()
-        if (uploadState?.blocked || editorMediaBusyRef.current || videosBusyRef.current) {
+        if (uploadState?.blocked || editorMediaBusyRef.current || videosUploaderRef.current?.hasLocalOnlyVideo()) {
           setDraftStatus(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存草稿。':'图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
           return
         }
@@ -710,6 +713,7 @@ export function PostCreateForm({
     const waiting: { token: string | null; outcome: null | 'publish' | 'editing'; y: number } = { token: null, outcome: null, y: window.scrollY }
     previewHistory.current = waiting
     const payload = currentPayload()
+    payload.videoAssetIds = videosUploaderRef.current?.getReadyVideoIds() ?? []
     const live = editorRef.current?.getLiveContent()
     if (live) { payload.richContent = live.document; payload.content = live.plainText }
     let coverKey = chooseCreateRequestKey()
@@ -758,7 +762,7 @@ export function PostCreateForm({
 
   function requestPublish(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || previewHistory.current || !draftReady || draftPublishedRef.current || showPublishConfirm || imagesUploading || editorMediaBusy || videosBusyRef.current) return
+    if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || previewHistory.current || !draftReady || draftPublishedRef.current || showPublishConfirm || imagesUploading || editorMediaBusy || waitingToSubmit) return
     const issues: Record<string,string> = {}
     if (!boardId) issues.boardId = '请选择有效发布板块'
     if (title.trim().length < 3) issues.title = '标题不能少于 3 个字'
@@ -775,11 +779,35 @@ export function PostCreateForm({
     setShowPublishConfirm(true)
   }
 
+  function publishIntentKey() {
+    // Durable video IDs will arrive during transfer; all other confirmed
+    // content/settings must remain unchanged for the automatic submission.
+    return postDraftPayloadKey({...currentPayload(), videoAssetIds: []})
+  }
+
+  useEffect(() => {
+    const intent = queuedPublishRef.current
+    if (!intent) return
+    if (intent !== publishIntentKey() || videoPublishReadiness === 'BLOCKED') {
+      clearQueuedPublish()
+      setErrors({form: videoPublishReadiness === 'BLOCKED'
+        ? '视频上传未完成，重试或移除后请重新提交。' : '帖子内容已修改，请重新确认发布。'})
+    } else if (videoPublishReadiness === 'READY' && !videosUploaderRef.current?.hasLocalOnlyVideo()) {
+      clearQueuedPublish()
+      void submitPost()
+    }
+  })
+
   async function submitPost() {
     setShowPublishConfirm(false)
     if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || !draftReady || draftPublishedRef.current) return
     const uploadState=imagesUploaderRef.current?.getUploadState()
-    if (videosBusyRef.current) { setErrors({ form: '请等待视频处理完成，或移除未完成的视频' }); return }
+    if (videoPublishReadiness === 'BLOCKED') { setErrors({ form: '请重试上传或移除未完成的视频' }); return }
+    if (videoPublishReadiness === 'TRANSFERRING' || videosUploaderRef.current?.hasLocalOnlyVideo()) {
+      if (!queuedPublishRef.current) queuedPublishRef.current = publishIntentKey()
+      setWaitingToSubmit(true)
+      return
+    }
     if (imagesUploading || editorMediaBusy || uploadState?.blocked) {
       setErrors({ form: uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再发布。': '图片仍在处理中，请等待上传完成后再发布。' })
       return
@@ -910,6 +938,7 @@ export function PostCreateForm({
         return
       }
       const postId = typeof data?.post?.id === 'string' ? data.post.id : ''
+      const videoProcessingStatus = data?.videoProcessingStatus ?? data?.post?.videoProcessingStatus
       const isPending = data?.moderationStatus === 'PENDING' || data?.post?.moderationStatus === 'PENDING'
       const isScheduled = data?.publicationStatus === 'SCHEDULED'
       if (!postId) {
@@ -956,7 +985,10 @@ export function PostCreateForm({
       lastServerUpdatedAtRef.current = null
       lastSyncedPayloadKeyRef.current = null
 
-      if (isPending || isScheduled) {
+      if (videoProcessingStatus === 'PROCESSING' || videoProcessingStatus === 'FAILED') {
+        try { sessionStorage.setItem('forum-video-submission:' + userId, videoProcessingStatus) } catch { /* navigation still works */ }
+        router.replace('/forum')
+      } else if (isPending || isScheduled) {
         const submittedParams = new URLSearchParams({
           postId,
           status: typeof data?.moderationStatus === 'string' ? data.moderationStatus : 'PENDING',
@@ -988,14 +1020,15 @@ export function PostCreateForm({
             {isExplicitSaving ? '保存中…' : '保存'}
           </button>
           <button type="button" onClick={() => void openPostPreview()} disabled={!draftReady || isSubmitting || isExplicitSaving || (!hasDraftContent && !imagesUploading)} className="post-composer-header-secondary">预览</button>
-          <button type="submit" disabled={isSubmitting || isExplicitSaving || imagesUploading || editorMediaBusy || videosBusy || !draftReady} className={composerSubmit}>
-            {isSubmitting ? '发布中…' : '发布'}
+          <button type="submit" disabled={isSubmitting || isExplicitSaving || imagesUploading || editorMediaBusy || waitingToSubmit || !draftReady} className={composerSubmit}>
+            {isSubmitting ? '发布中…' : waitingToSubmit ? '上传完成后提交' : '发布'}
           </button>
         </div>
       </PostComposerHeader>
       {preview ? <PostComposerPreview payload={{ ...preview.payload, imageUrls }} postId={preview.id}
         author={author ?? { nickname: '当前用户' }} localMedia={previewAssets}
-        onClose={() => finishPostPreview('editing')} onPublish={() => finishPostPreview('publish')} /> : null}
+        onClose={() => finishPostPreview('editing')} onPublish={() => finishPostPreview('publish')} publishDisabled={videosBusy} /> : null}
+      {waitingToSubmit ? <p role="status" className="px-3 py-2 text-sm">正在上传视频，上传完成后会自动提交。<button type="button" className="ml-2 underline" onClick={clearQueuedPublish}>取消提交</button></p> : null}
       {showPublishConfirm && draftReady ? <ComposerPublishConfirmation description={publishMode === 'SCHEDULED' ? ('计划发布时间：' + scheduledPublishLocal.replace('T', ' ') + '（北京时间）') : '确认提交这篇帖子。'} onConfirm={() => void submitPost()} onCancel={() => setShowPublishConfirm(false)} /> : null}
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400">
         {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>
@@ -1093,7 +1126,10 @@ export function PostCreateForm({
         <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker onStandaloneVideos={videoPickerEnabled ? files => videosUploaderRef.current?.addFiles(files) : undefined} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
       </div>
       <PostComposerVideos ref={videosUploaderRef} onAvailabilityChange={setVideoPickerEnabled} ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
-        onBusyChange={setPostVideoBusy}
+        onBusyChange={setPostVideoBusy} asyncPublication
+        onPublishReadinessChange={setVideoPublishReadiness}
+        onPublishIntentInvalidated={clearQueuedPublish}
+        onDurable={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onReady={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onRemove={id => setVideoAssetIds(current => current.filter(existing => existing !== id))} />
       <div id="composer-topics" hidden={!topicOpen && !errors.topicNames}>
