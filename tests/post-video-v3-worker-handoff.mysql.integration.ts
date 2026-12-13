@@ -195,6 +195,38 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(await noticeCount(), 1)
       assert.equal(await activityCount(), 1)
     })
+
+    await t.test('real admin approval handler refuses unfinished video and publishes ready video once', async () => {
+      const fixtureReviewer = await prisma.user.findUniqueOrThrow({where: {id: reviewerId}})
+      await prisma.profile.create({data: {userId: fixtureReviewer.id, displayName: 'Video reviewer'}})
+      process.env.MOBILE_ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
+      const {getMobileUserById, issueMobileSession} = await import('@/lib/mobile-auth')
+      const {PATCH} = await import('@/app/api/admin/posts/review/route')
+      const reviewer = await getMobileUserById(reviewerId)
+      assert.ok(reviewer)
+      const {accessToken} = await issueMobileSession(reviewer)
+      const post = await fixture('ordinary-approval', true)
+      const origin = 'http://127.0.0.1:3126'
+      const approve = () => PATCH(new Request(origin + '/api/admin/posts/review', {
+        method: 'PATCH', headers: {Origin: origin, Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json'},
+        body: JSON.stringify({postId: post.postId, status: 'APPROVED'}),
+      }))
+      const blocked = await approve()
+      assert.equal(blocked.status, 409)
+      assert.equal((await blocked.json()).code, 'VIDEO_SUBMISSION_HELD')
+      await post.noPublicEffects(new Date())
+      await post.ready()
+      assert.equal(await reconcileOneWebVideoSubmission(start), 'advanced')
+      assert.equal(await post.publicCount(new Date()), 0)
+      const approved = await approve()
+      assert.equal(approved.status, 200, await approved.clone().text())
+      assert.equal((await approved.json()).publishesNow, true)
+      assert.equal(await post.publicCount(new Date()), 1)
+      assert.equal((await post.outbox())?.status, 'COMPLETED')
+      assert.equal((await approve()).status, 409)
+      assert.equal((await post.outbox())?.attempts, 1)
+      assert.equal(await prisma.notification.count({where: {recipientId: ownerId, key: 'post-published:' + post.postId}}), 1)
+    })
   } finally {
     // A disposable CI schema is the only permitted target.
     await prisma.post.deleteMany({where: {id: {in: rows}}})
