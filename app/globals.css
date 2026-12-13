@@ -10898,6 +10898,11 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   width:21px; height:21px; border-radius:50%; color:white; background:#111a; pointer-events:none;
 }
 [data-forum-presentation='xiaochenshu'] .xiaochenshu-video-marker svg { width:13px; height:13px; }
+.forum-discovery-cover > .xiaochenshu-video-duration {
+  position:absolute; inset:auto 6px 6px auto; z-index:1; padding:2px 5px; border-radius:4px;
+  background:rgb(0 0 0 / .72); color:white; font:600 11px/1.2 system-ui; font-variant-numeric:tabular-nums;
+  pointer-events:none;
+}
 
 /* Profile preview: keep actions visible while the profile itself scrolls. */
 .friend-profile-card-layer:has(.friend-profile-card-scroll){overflow:hidden;block-size:100dvh;touch-action:auto}

@@ -1,7 +1,7 @@
 'use client'
 
 import { ForumVideoHoldPreview } from '@/components/posts/ForumVideoHoldPreview'
-import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
+import { formatWebPostVideoDuration, postVideoSourcesFromCover } from '@/lib/web-post-video-references'
 
 import Link from 'next/link'
 import { memo, useState, type SyntheticEvent } from 'react'
@@ -76,6 +76,7 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false, enable
   }
 
   const webVideo = postVideoSourcesFromCover(cover.url)
+  const duration = webVideo ? formatWebPostVideoDuration(cover.durationMs) : null
   const preview = (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -91,6 +92,7 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false, enable
       {((natural && cover.mediaType === 'VIDEO') || webVideo) ? <span className="xiaochenshu-video-marker" aria-label="视频">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75 12 8 6 12.25z" fill="currentColor" /></svg>
       </span> : null}
+      {duration && <span className="xiaochenshu-video-duration" aria-label={'视频时长 ' + duration}>{duration}</span>}
     </>
   )
   return enableHoldPreview && webVideo

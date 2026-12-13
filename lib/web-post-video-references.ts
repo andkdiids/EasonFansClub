@@ -1,3 +1,9 @@
+export function formatWebPostVideoDuration(durationMs: number | null | undefined) {
+  if (typeof durationMs !== 'number' || !Number.isSafeInteger(durationMs) || durationMs <= 0) return null
+  const seconds = Math.ceil(durationMs / 1000)
+  return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0')
+}
+
 const assetPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 
 export function parseRequestedWebPostVideoIds(raw: unknown): string[] {
