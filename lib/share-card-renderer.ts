@@ -354,21 +354,23 @@ export type ShareCardRenderResult = Readonly<{
 }>
 
 /** Generate the canonical 1080px-wide PNG used by the COS cache. */
-export async function renderShareCardPngWithInfo(data: ShareCardData): Promise<ShareCardRenderResult> {
+export async function renderShareCardPngWithInfo(data: ShareCardData, requiredHero?: Buffer): Promise<ShareCardRenderResult> {
   const normalizedData = { ...data, url: canonicalShareUrl(data.url) }
   const [heroResult, avatar, logo] = await Promise.all([
-    loadFirstTrustedImage(normalizedData),
+    requiredHero ? null : loadFirstTrustedImage(normalizedData),
     loadTrustedImage(normalizedData.authorAvatar),
     loadOfficialLogo(),
   ])
-  const hero = heroResult?.buffer || null
+  const hero = requiredHero || heroResult?.buffer || null
   const actualHeroDimensions = hero ? await readableImageDimensions(hero) : null
+  if (requiredHero && !actualHeroDimensions) throw new Error('VIDEO_SHARE_COVER_UNAVAILABLE')
   const layout = calculateShareCardLayout(normalizedData, actualHeroDimensions)
   const qr = await createBrandedQrBuffer(normalizedData.url, SHARE_CARD_QR_SIZE)
 
   const layers: CompositeLayer[] = []
   if (hero) {
     const heroLayer = await fitImage(hero, SHARE_CARD_WIDTH, layout.heroHeight, shareCardHeroFit(normalizedData.type))
+    if (requiredHero && !heroLayer) throw new Error('VIDEO_SHARE_COVER_UNAVAILABLE')
     if (heroLayer) layers.push({ input: heroLayer, left: 0, top: 0 }, { input: Buffer.from(heroShadeSvg(layout.heroHeight)), left: 0, top: 0 })
   }
   layers.push({ input: Buffer.from(contentOverlaySvg(layout.overlayTop, layout.overlayHeight)), left: 0, top: 0 })

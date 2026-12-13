@@ -14,14 +14,16 @@ function notFound() {
   return NextResponse.json({message: '视频不可访问'}, {status: 404, headers: {'Cache-Control': cache}})
 }
 
-export async function deliverWebPostVideo(request: Request, assetId: string, kind: 'video' | 'cover') {
+export async function deliverWebPostVideo(request: Request, assetId: string, kind: 'video' | 'cover',
+  publicShare?: Readonly<{postId: string; coverKey: string}>) {
   if (!id.test(assetId)) return notFound()
   const asset = await prisma.webPostVideoAsset.findFirst({
     where: {id: assetId, state: 'READY'},
     select: {ownerId: true, consumedByPostId: true, expiresAt: true, videoKey: true, coverKey: true, outputBytes: true},
   })
-  if (!asset) return notFound()
-  const viewer = (await resolveRequestAuth(request)).user
+  if (!asset || (publicShare && (kind !== 'cover' || asset.consumedByPostId !== publicShare.postId
+    || asset.coverKey !== publicShare.coverKey))) return notFound()
+  const viewer = publicShare ? null : (await resolveRequestAuth(request)).user
   if (!asset.consumedByPostId) {
     if (!viewer || viewer.id !== asset.ownerId || asset.expiresAt.getTime() <= Date.now()) return notFound()
   } else {
@@ -33,7 +35,7 @@ export async function deliverWebPostVideo(request: Request, assetId: string, kin
       }})
     if (!post?.PostMedia.length) return notFound()
     const scope = postVideoAccessScope(asset.ownerId, post, viewer?.id, Date.now())
-    if (scope === 'DENIED' || (scope === 'ADMIN' && (!viewer || !await hasAdminPermission(viewer, 'post_manage')))) {
+    if ((publicShare && scope !== 'PUBLIC') || scope === 'DENIED' || (scope === 'ADMIN' && (!viewer || !await hasAdminPermission(viewer, 'post_manage')))) {
       return notFound()
     }
   }
