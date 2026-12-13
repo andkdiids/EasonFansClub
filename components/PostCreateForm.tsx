@@ -5,6 +5,7 @@ import { ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList,
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { PostComposerVideos } from '@/components/posts/PostComposerVideos'
 import { ContentImageUploader, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
 import { PostComposerPreview, type ComposerPreviewAuthor } from '@/components/posts/PostComposerPreview'
@@ -131,6 +132,13 @@ export function PostCreateForm({
   const explicitCloudAckRef = useRef<string | null>(null)
   const draftExitedAfterSaveRef = useRef(false)
   const [imagesUploading, setImagesUploading] = useState(false)
+  const [videoAssetIds, setVideoAssetIds] = useState<string[]>([])
+  const [videosBusy, setVideosBusy] = useState(false)
+  const videosBusyRef = useRef(false)
+  function setPostVideoBusy(value: boolean) {
+    videosBusyRef.current = value
+    setVideosBusy(value)
+  }
   const [editorMediaBusy, setEditorMediaBusy] = useState(false)
   const editorMediaBusyRef = useRef(false)
   const previewCreateKeyRef = useRef<string | null>(null)
@@ -226,6 +234,7 @@ export function PostCreateForm({
       content,
       richContent,
       imageUrls: [...imageUrls],
+      videoAssetIds: [...videoAssetIds],
       pendingSticker: pendingSticker
         ? { id: pendingSticker.id, name: pendingSticker.name, url: pendingSticker.url, type: pendingSticker.type }
         : null,
@@ -233,7 +242,7 @@ export function PostCreateForm({
       expiryType: expiryType || null,
       publishSettings: { visibility, mode: publishMode, scheduledLocal: scheduledPublishLocal },
     }
-  }, [boardId, title, content, richContent, imageUrls, pendingSticker, topicNames, expiryType, visibility, publishMode, scheduledPublishLocal])
+  }, [boardId, title, content, richContent, imageUrls, videoAssetIds, pendingSticker, topicNames, expiryType, visibility, publishMode, scheduledPublishLocal])
 
   const persistLocal = useCallback((payload: PostDraftPayload, serverVersion = draftVersionRef.current, key = localStorageKey) => {
     if (draftPublishedRef.current || draftExitedAfterSaveRef.current || !hasMeaningfulPostDraftContent(payload)) return
@@ -254,6 +263,7 @@ export function PostCreateForm({
     setRichContent(payload.richContent)
     setContent(payload.content)
     setImageUrls(payload.imageUrls)
+    setVideoAssetIds(payload.videoAssetIds ?? [])
     setPendingSticker(payload.pendingSticker)
     setTopicNames(payload.topicNames)
     setExpiryType(payload.expiryType || '')
@@ -613,7 +623,7 @@ export function PostCreateForm({
         }
         if (!mountedRef.current) return
         const uploadState=imagesUploaderRef.current?.getUploadState()
-        if (uploadState?.blocked || editorMediaBusyRef.current) {
+        if (uploadState?.blocked || editorMediaBusyRef.current || videosBusyRef.current) {
           setDraftStatus(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存草稿。':'图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
           return
         }
@@ -746,7 +756,7 @@ export function PostCreateForm({
 
   function requestPublish(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || previewHistory.current || !draftReady || draftPublishedRef.current || showPublishConfirm || imagesUploading || editorMediaBusy) return
+    if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || previewHistory.current || !draftReady || draftPublishedRef.current || showPublishConfirm || imagesUploading || editorMediaBusy || videosBusyRef.current) return
     const issues: Record<string,string> = {}
     if (!boardId) issues.boardId = '请选择有效发布板块'
     if (title.trim().length < 3) issues.title = '标题不能少于 3 个字'
@@ -767,6 +777,7 @@ export function PostCreateForm({
     setShowPublishConfirm(false)
     if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || !draftReady || draftPublishedRef.current) return
     const uploadState=imagesUploaderRef.current?.getUploadState()
+    if (videosBusyRef.current) { setErrors({ form: '请等待视频处理完成，或移除未完成的视频' }); return }
     if (imagesUploading || editorMediaBusy || uploadState?.blocked) {
       setErrors({ form: uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再发布。': '图片仍在处理中，请等待上传完成后再发布。' })
       return
@@ -791,8 +802,9 @@ export function PostCreateForm({
           title,
           content,
           richContent,
-          imageUrls,
-          stickerId: pendingSticker?.id || undefined,
+            imageUrls,
+            ...(videoAssetIds.length ? { videoAssetIds } : {}),
+            stickerId: pendingSticker?.id || undefined,
           topicNames,
           expiryType: expiryType || null,
           visibility,
@@ -933,6 +945,7 @@ export function PostCreateForm({
       setScheduledPublishLocal('')
       setVisibility('PUBLIC')
       setImagesUploading(false)
+        setVideoAssetIds([])
       setPickerOpen(false)
       setPhotoOpen(false)
       setTopicOpen(false)
@@ -973,7 +986,7 @@ export function PostCreateForm({
             {isExplicitSaving ? '保存中…' : '保存'}
           </button>
           <button type="button" onClick={() => void openPostPreview()} disabled={!draftReady || isSubmitting || isExplicitSaving || (!hasDraftContent && !imagesUploading)} className="post-composer-header-secondary">预览</button>
-          <button type="submit" disabled={isSubmitting || isExplicitSaving || imagesUploading || editorMediaBusy || !draftReady} className={composerSubmit}>
+          <button type="submit" disabled={isSubmitting || isExplicitSaving || imagesUploading || editorMediaBusy || videosBusy || !draftReady} className={composerSubmit}>
             {isSubmitting ? '发布中…' : '发布'}
           </button>
         </div>
@@ -1077,6 +1090,10 @@ export function PostCreateForm({
       <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
         <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
       </div>
+      <PostComposerVideos ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
+        onBusyChange={setPostVideoBusy}
+        onReady={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
+        onRemove={id => setVideoAssetIds(current => current.filter(existing => existing !== id))} />
       <div id="composer-topics" hidden={!topicOpen && !errors.topicNames}>
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={errors.topicNames} />
       </div>

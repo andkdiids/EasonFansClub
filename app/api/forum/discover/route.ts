@@ -1,3 +1,5 @@
+import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
+import { withWebVideoCoverDurations } from '@/lib/web-post-video-forum'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
@@ -197,16 +199,17 @@ function serializePost(row: DiscoveryRow) {
   const videoWithPoster = row.PostMedia.find(item => item.type === 'VIDEO' && item.thumbnail)
   const inlineMedia = inlineCover ? row.PostMedia.find(item => (item.type === 'IMAGE' || item.type === 'LIVE_PHOTO')
     && (item.url === inlineCover || (publicImageUrl(inlineCover) && publicImageUrl(item.url) === publicImageUrl(inlineCover)))) : undefined
-  const coverMedia = activityCover ? undefined : inlineCover ? inlineMedia : imageMedia || videoWithPoster
+  const webVideoMedia = row.PostMedia.find(item => item.type === 'IMAGE' && postVideoSourcesFromCover(item.url))
+  const coverMedia = activityCover ? undefined : webVideoMedia ?? (inlineCover ? inlineMedia : imageMedia || videoWithPoster)
   const mediaCoverSource = coverMedia && (coverMedia.thumbnail || coverMedia.url)
-  const coverSource = activityCover || (inlineCover ? coverMedia?.thumbnail || inlineCover : mediaCoverSource)
+  const coverSource = activityCover || (webVideoMedia ? webVideoMedia.url : inlineCover ? coverMedia?.thumbnail || inlineCover : mediaCoverSource)
     || historicalStickerUrl(row.sticker) || null
   const liveId = coverMedia?.type === 'LIVE_PHOTO' ? livePhotoIdFromUrl(coverMedia.url) : null
   const cover = coverSource ? {
-    url: publicImageVariantUrl(coverSource, 'card') || coverSource,
+    url: postVideoSourcesFromCover(coverSource) ? coverSource : publicImageVariantUrl(coverSource, 'card') || coverSource,
     width: coverMedia?.width || null,
     height: coverMedia?.height || null,
-    mediaType: coverMedia?.type ?? 'IMAGE',
+    mediaType: postVideoSourcesFromCover(coverSource) ? 'VIDEO' as const : coverMedia?.type ?? 'IMAGE',
     videoUrl: liveId ? '/api/media/live-photo/' + liveId + '/video' : null,
   } : null
   const media = row.PostMedia.map((item) => ({
@@ -231,7 +234,7 @@ function serializePost(row: DiscoveryRow) {
     mediaSummary[`${type}Count`] += 1
   }
   contentImages.forEach((url) => addMediaSummary(isGifUrl(url) ? 'gif' : 'image', url))
-  media.forEach((item) => addMediaSummary(item.type === 'VIDEO' ? 'video' : isGifUrl(item.url) ? 'gif' : 'image', item.url))
+  media.forEach((item) => addMediaSummary(item.type === 'VIDEO' || postVideoSourcesFromCover(item.url) ? 'video' : isGifUrl(item.url) ? 'gif' : 'image', item.url))
   if (sticker) addMediaSummary(sticker.type === 'GIF' || isGifUrl(sticker.url) ? 'gif' : 'image', sticker.url)
   return {
     id: row.id,
@@ -699,8 +702,12 @@ export async function POST(request: Request) {
   const announcement = selectedBoard?.slug === 'announcements'
   const canCreateAnnouncement = Boolean(user && await hasAdminPermission(user, 'post_manage'))
   const trendingTopics = body.includeTopics === false ? undefined : await getTrendingTopics()
+  const posts = await withWebVideoCoverDurations(rows.map(serializePost), ids => prisma.webPostVideoAsset.findMany({
+    where: {id: {in: ids}, state: 'READY'},
+    select: {id: true, consumedByPostId: true, durationMs: true},
+  }))
   return NextResponse.json({
-    posts: rows.map((row) => serializePost(row)),
+    posts,
     boards: publicBoards.map((board) => ({ ...board, isAnnouncement: board.slug === 'announcements' })),
     selectedBoard: publicSelectedBoard ? { ...publicSelectedBoard, isAnnouncement: announcement } : null,
     nextCursor,

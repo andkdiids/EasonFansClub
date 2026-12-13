@@ -3,6 +3,8 @@
 import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { PostComposerVideos } from '@/components/posts/PostComposerVideos'
+import { postVideoSourcesFromCover, parseRequestedWebPostVideoIds } from '@/lib/web-post-video-references'
 import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 import { RichTextEditor } from '@/components/posts/RichTextEditor'
@@ -19,6 +21,7 @@ export type ExistingTopic = { id: string; name: string }
 export function PostEditForm({
   postId,
   viewerId,
+  canEditVideoAttachments = false,
   revision,
   detailHref,
   initialTitle,
@@ -32,6 +35,7 @@ export function PostEditForm({
 }: Readonly<{
   postId: string
   viewerId: string
+  canEditVideoAttachments?: boolean
   revision: string
   detailHref: string
   initialTitle: string
@@ -56,6 +60,9 @@ export function PostEditForm({
   const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>(initialVisibility)
   const [media, setMedia] = useState(initialMedia.map((item) => ({ ...item, removed: false })))
   const [addImageUrls, setAddImageUrls] = useState<string[]>([])
+  const [addVideoAssetIds, setAddVideoAssetIds] = useState<string[]>([])
+  const [videosBusy, setVideosBusy] = useState(false)
+  const videosBusyRef = useRef(false)
   const [topicNames, setTopicNames] = useState(initialTopics.map((topic) => topic.name))
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -71,7 +78,7 @@ export function PostEditForm({
   const payloadKey = JSON.stringify({
     title, content, richContent, boardId, visibility,
     removedIds: media.filter((item) => item.removed).map((item) => item.id),
-    addImageUrls, topicNames,
+    addImageUrls, topicNames, ...(addVideoAssetIds.length ? { addVideoAssetIds } : {}),
   })
   if (initialKey.current === null) initialKey.current = payloadKey
   const snapshot = useRef(payloadKey)
@@ -87,7 +94,7 @@ export function PostEditForm({
         if (savedFor === revision && Number.isFinite(savedAt) && savedAt <= Date.now()
           && savedAt > Date.now() - 7 * 24 * 60 * 60 * 1000
           && data && typeof data.title === 'string' && typeof data.content === 'string'
-          && isStrings(data.removedIds, MAX_CONTENT_IMAGES) && isStrings(data.addImageUrls, MAX_CONTENT_IMAGES)
+          && isStrings(data.removedIds, MAX_CONTENT_IMAGES + 3) && isStrings(data.addImageUrls, MAX_CONTENT_IMAGES)
           && isStrings(data.topicNames, 30) && boards.some((board) => board.id === data.boardId)
           && (data.visibility === 'PUBLIC' || data.visibility === 'PRIVATE')) {
           const rich = validateRichPostContent(data.richContent)
@@ -98,8 +105,9 @@ export function PostEditForm({
           setRichContent(rich.valid ? rich.value : null)
           setBoardId(data.boardId)
           setVisibility(data.visibility)
-          setMedia((items) => items.map((item) => ({ ...item, removed: data.removedIds.includes(item.id) })))
+          setMedia((items) => items.map((item) => ({ ...item, removed: (canEditVideoAttachments || !postVideoSourcesFromCover(item.url)) && data.removedIds.includes(item.id) })))
           setAddImageUrls(data.addImageUrls)
+          try { if (canEditVideoAttachments) setAddVideoAssetIds(parseRequestedWebPostVideoIds(data.addVideoAssetIds)) } catch { /* Unusable local data. */ }
           setTopicNames(data.topicNames)
           setDraftStatus('已恢复本机编辑草稿')
         } else {
@@ -158,7 +166,9 @@ export function PostEditForm({
     }
   }
 
-  const keptCount = media.filter((item) => !item.removed).length
+  const photoMedia = media.filter(item => !postVideoSourcesFromCover(item.url))
+  const videoMedia = media.filter(item => postVideoSourcesFromCover(item.url))
+  const keptCount = photoMedia.filter((item) => !item.removed).length
   const totalImages = keptCount + addImageUrls.length
 
   function toggleRemove(id: string) {
@@ -194,6 +204,7 @@ export function PostEditForm({
     event.preventDefault()
     if (!draftReady || submitGuard.current) return
     const uploadState=imagesUploaderRef.current?.getUploadState()
+    if (videosBusyRef.current) { setError('请等待视频处理完成后再保存'); return }
     if (imagesUploading || uploadState?.blocked) {
       setError(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存修改。':'图片仍在处理中，请等待上传完成后再保存。')
       return
@@ -202,11 +213,15 @@ export function PostEditForm({
     setSubmitting(true)
     setError('')
     try {
-      const keepMediaIds = media.filter((item) => !item.removed).map((item) => item.id)
-      const basePayload = { title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls }
+      const keepMediaIds = photoMedia.filter((item) => !item.removed).map((item) => item.id)
+      const removeVideoMediaIds = !canEditVideoAttachments ? [] : videoMedia.filter(item => item.removed).map(item => item.id)
+      const basePayload = { title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls,
+        ...(addVideoAssetIds.length ? { addVideoAssetIds } : {}),
+        ...(removeVideoMediaIds.length ? { removeVideoMediaIds } : {}),
+      }
       const requestBody = topicNames.length || initialTopics.length
         ? JSON.stringify({ ...basePayload, topicNames })
-        : JSON.stringify({ title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls })
+        : JSON.stringify(basePayload)
       const response = await fetch(`/api/posts/${postId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -245,7 +260,7 @@ export function PostEditForm({
   return (
     <form onSubmit={submit} className={composerPanel}>
       <PostComposerHeader title="编辑帖子" cancelHref={detailHref} onCancel={cancelEdit}>
-        <button type="submit" disabled={!draftReady || submitting || imagesUploading} className={composerSubmit}>
+        <button type="submit" disabled={!draftReady || submitting || imagesUploading || videosBusy} className={composerSubmit}>
           {submitting ? '保存中...' : imagesUploading ? '图片处理中...' : '保存修改'}
         </button>
       </PostComposerHeader>
@@ -291,12 +306,28 @@ export function PostEditForm({
       <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
       </div>
+      {canEditVideoAttachments && <PostComposerVideos ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
+        disabled={!draftReady || submitting}
+        onReady={id => setAddVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
+        onRemove={id => setAddVideoAssetIds(current => current.filter(existing => existing !== id))}
+        onBusyChange={busy => { videosBusyRef.current = busy; setVideosBusy(busy) }} />}
+      {videoMedia.map(item => {
+        const ref = postVideoSourcesFromCover(item.url)
+        if (!ref) return null
+        return <div key={item.id} className="flex flex-wrap items-start gap-2">
+          {!item.removed && <video controls playsInline preload="none" poster={ref.poster} src={ref.source}
+            aria-label="帖子原视频" className="max-h-64 max-w-full rounded-md" />}
+          {canEditVideoAttachments && <button type="button" className="text-sm" onClick={() => toggleRemove(item.id)}>
+            {item.removed ? '恢复原视频' : '移除原视频'}
+          </button>}
+        </div>
+      })}
       <section className="space-y-3" id="edit-photos" hidden={!photoOpen && !imagesUploading}>
         <span className={composerLabel}>图片（{totalImages}/{MAX_CONTENT_IMAGES}）</span>
 
-        {media.length ? (
+        {photoMedia.length ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {media.map((item) => (
+            {photoMedia.map((item) => (
               <div
                 key={item.id}
                 className={`relative overflow-hidden rounded-xl border ${

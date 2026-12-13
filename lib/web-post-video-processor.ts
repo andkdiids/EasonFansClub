@@ -1,0 +1,95 @@
+import { execFile } from 'node:child_process'
+import { lstat, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { checkFinalOutput, checkTrimRange, type Policy } from './web-post-video-policy'
+
+const exec = promisify(execFile)
+
+type Stream = { codec_type?: string; codec_name?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; disposition?: { attached_pic?: number } }
+type Probe = { streams?: Stream[]; format?: { duration?: string; format_name?: string } }
+type WorkerTools = Readonly<{ ffmpeg: string; ffprobe: string; timeoutMs: number; maxThreads: number; maxSourceDurationMs: number }>
+
+function rate(value: string | undefined) {
+  const [n, d] = (value ?? '').split('/').map(Number)
+  return d > 0 ? n / d : 0
+}
+
+async function probe(path: string, bin: WorkerTools, ceiling: boolean) {
+  const file = await lstat(path)
+  if (!file.isFile() || file.isSymbolicLink()) throw new Error('invalid_video_file')
+  const { stdout } = await exec(bin.ffprobe, [
+    '-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm', '-show_format', '-show_streams', '-of', 'json', path,
+  ], { windowsHide: true, timeout: Math.min(bin.timeoutMs, 10_000), maxBuffer: 256 * 1024 })
+  const data: Probe = JSON.parse(stdout)
+  const videos = (data.streams ?? []).filter(s => s.codec_type === 'video' && !s.disposition?.attached_pic)
+  const video = videos[0]
+  const format = data.format?.format_name?.split(',') ?? []
+  if (videos.length !== 1 || !video || !format.some(name => ['mov', 'mp4', 'matroska', 'webm'].includes(name))) throw new Error('unsupported_video')
+  const rawDurationMs = Number(data.format?.duration) * 1_000
+  if (!Number.isFinite(rawDurationMs) || rawDurationMs > bin.maxSourceDurationMs) throw new Error('video_source_duration_limit')
+  const audio = (data.streams ?? []).find(s => s.codec_type === 'audio')
+  return {
+    measured: {
+      durationMs: ceiling ? Math.ceil(rawDurationMs) : Math.floor(rawDurationMs), bytes: file.size,
+      width: Number(video.width), height: Number(video.height),
+      frameRate: Math.max(rate(video.avg_frame_rate), rate(video.r_frame_rate)),
+    },
+    video, audio,
+  }
+}
+
+/** Worker only. Input must be a local file materialized from a worker-owned storage key.
+ * Output is temporary and is removed even on failure; publish inside consume after verification. */
+export async function withProcessedPostVideo<T>(input: string, selection: { startMs: number; endMs: number } | null, policy: Policy, bin: WorkerTools, consume: (output: string, measured: Awaited<ReturnType<typeof probe>>['measured']) => Promise<T>) {
+  if (!policy.enabled) throw new Error('video_disabled')
+  for (const value of [bin.timeoutMs, bin.maxThreads, bin.maxSourceDurationMs]) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error('invalid_worker_limits')
+  }
+  if (bin.maxThreads > 4) throw new Error('invalid_worker_threads')
+  const inputPath = resolve(input)
+  const file = await lstat(inputPath)
+  if (!file.isFile() || file.isSymbolicLink() || file.size > policy.maxBytes) throw new Error('invalid_video_source')
+  const source = await probe(inputPath, bin, false)
+  const trim = checkTrimRange(source.measured, selection?.startMs ?? 0, selection?.endMs ?? source.measured.durationMs, policy)
+  const temp = await mkdtemp(join(tmpdir(), 'ecfc-post-video-'))
+  try {
+    const output = join(temp, 'video.mp4')
+    async function render(durationMs: number) {
+      await exec(bin.ffmpeg, [
+      '-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
+      '-threads', String(bin.maxThreads), '-ss', (trim.startMs / 1000).toFixed(3), '-i', inputPath,
+      '-t', (durationMs / 1000).toFixed(3), '-map', '0:V:0', '-map', '0:a:0?',
+      '-map_metadata', '-1', '-map_chapters', '-1', '-filter_threads', '1', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+      '-c:v', 'libx264', '-threads', String(bin.maxThreads), '-preset', 'veryfast', '-crf', '20',
+      '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', '-fs', String(policy.maxBytes), output,
+    ], { windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024 })
+    }
+    const intendedDuration = trim.endMs - trim.startMs
+    await render(intendedDuration)
+    let result = await probe(output, bin, true)
+    const capMs = policy.maxDurationSeconds === null ? null : policy.maxDurationSeconds * 1_000
+    if (capMs !== null && result.measured.durationMs > capMs) {
+      const overhang = result.measured.durationMs - capMs
+      const guardMs = Math.ceil(1000 / result.measured.frameRate) + 24
+      if (!Number.isFinite(guardMs) || overhang > guardMs || intendedDuration <= guardMs) throw new Error('video_duration_limit')
+      // H.264 frames and AAC packets can extend the muxed duration by one packet.
+      // Remove only the measured overhang plus one millisecond; never loosen the final cap.
+      await render(intendedDuration - overhang - 1)
+      result = await probe(output, bin, true)
+      if (result.measured.durationMs > capMs) {
+        // Time may quantize onto the same final frame. Retry below that boundary.
+        await render(intendedDuration - guardMs)
+        result = await probe(output, bin, true)
+      }
+    }
+    checkFinalOutput(result.measured, policy)
+    const frameAndAudioMarginMs = Math.max(50, Math.ceil(1000 / result.measured.frameRate) + 24)
+    if (result.video.codec_name !== 'h264' || (source.audio && result.audio?.codec_name !== 'aac')
+        || Math.abs(result.measured.durationMs - intendedDuration) > frameAndAudioMarginMs) throw new Error('invalid_video_output')
+    return await consume(output, result.measured)
+  } finally {
+    await rm(temp, { force: true, recursive: true })
+  }
+}

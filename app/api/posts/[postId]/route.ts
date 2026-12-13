@@ -39,6 +39,10 @@ import {
 import { countMusicReferenceNodes, MAX_RICH_TEXT_MUSIC_REFERENCES, validateRichPostContent } from '@/lib/rich-text'
 import { collectPostTopicNames, PostTopicInputError, syncPostTopics } from '@/lib/post-topics'
 import { isPostExpired } from '@/lib/post-lifecycle'
+import { getActiveWebPostVideoPolicy } from '@/lib/web-post-video-runtime'
+import { claimPostVideosForNewPost, parseRequestedWebPostVideoIds } from '@/lib/web-post-video-publish'
+import { parseRemovedVideoMediaIds, planWebPostVideoEdit } from '@/lib/web-post-video-edit'
+import { VideoPolicyError } from '@/lib/web-post-video-policy'
 import { parsePostVisibility } from '@/lib/post-moderation'
 
 type Params = { params: Promise<{ postId: string }> }
@@ -488,6 +492,7 @@ export async function PATCH(request: Request, { params }: Params) {
       typeof body.boardId === 'string' ||
       Array.isArray(body.keepMediaIds) ||
       Array.isArray(body.addImageUrls) ||
+      Object.hasOwn(body, 'addVideoAssetIds') || Object.hasOwn(body, 'removeVideoMediaIds') ||
       Object.prototype.hasOwnProperty.call(body, 'topicNames') ||
       Object.prototype.hasOwnProperty.call(body, 'visibility')
     if (wantsEdit) {
@@ -669,6 +674,9 @@ export async function PATCH(request: Request, { params }: Params) {
 
     return NextResponse.json({ post })
   } catch (error) {
+    if (error instanceof VideoPolicyError || ['unavailable_web_post_video', 'video_edit_unavailable'].includes(error instanceof Error ? error.message : '')) {
+      return NextResponse.json({ message: '视频附件已过期、不可用或超过当前发帖限制，请检查后再保存' }, { status: 409 })
+    }
     return postEditErrorResponse(error, postId, guard.user.id, phase)
   }
 }
@@ -835,6 +843,17 @@ async function handleEditPost(
   if (!hasSticker && rawContent.trim().length < 5) errors.content = '正文至少需要 5 个字符'
 
   // 解析并校验媒体变更。
+  let addVideoAssetIds: string[]
+  let removeVideoMediaIds: string[]
+  try {
+    addVideoAssetIds = parseRequestedWebPostVideoIds(body.addVideoAssetIds)
+    removeVideoMediaIds = parseRemovedVideoMediaIds(body.removeVideoMediaIds)
+  } catch {
+    return NextResponse.json({ message: '视频附件格式无效' }, { status: 400 })
+  }
+  if ((addVideoAssetIds.length || removeVideoMediaIds.length) && !isOwner) {
+    return NextResponse.json({ message: '只有帖子作者可以修改视频附件' }, { status: 403 })
+  }
   const keepMediaIds = Array.isArray(body.keepMediaIds)
     ? body.keepMediaIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
     : null
@@ -847,14 +866,23 @@ async function handleEditPost(
   const currentMedia = await prisma.postMedia.findMany({
     where: { postId, type: { in: ['IMAGE', 'LIVE_PHOTO'] } },
     orderBy: { sortOrder: 'asc' },
-    select: { id: true, sortOrder: true },
+    select: { id: true, sortOrder: true, url: true },
   })
 
+  let videoEdit
+  try { videoEdit = planWebPostVideoEdit(currentMedia, removeVideoMediaIds, addVideoAssetIds) } catch {
+    return NextResponse.json({ message: '视频附件不能同时保留和移除' }, { status: 400 })
+  }
+  const imageRows = currentMedia.filter(media => !videoEdit.videoRows.includes(media.id))
   const keptIds = keepMediaIds
-    ? keepMediaIds.filter((id) => currentMedia.some((media) => media.id === id))
-    : currentMedia.map((media) => media.id)
-  const currentMediaIds = currentMedia.map((media) => media.id)
-  const mediaChanged = addImageUrls.length > 0
+    ? [...new Set(keepMediaIds.filter(id => imageRows.some(media => media.id === id)))]
+    : imageRows.map(media => media.id)
+  const currentMediaIds = imageRows.map(media => media.id)
+  const videoPolicy = videoEdit.additions.length ? await getActiveWebPostVideoPolicy({userId: user.id, privatePost: nextVisibility === 'PRIVATE'}) : null
+  if (videoEdit.additions.length && (!videoPolicy?.enabled || videoEdit.retained + videoEdit.additions.length > videoPolicy.maxCount)) {
+    return NextResponse.json({ message: '暂不能添加这些视频，请检查视频数量或稍后再试' }, { status: 409 })
+  }
+  const mediaChanged = addImageUrls.length > 0 || videoEdit.removedRows.length > 0 || videoEdit.additions.length > 0
     || keptIds.length !== currentMediaIds.length
     || keptIds.some((id, index) => id !== currentMediaIds[index])
   const richContentChanged = JSON.stringify(nextRichContent) !== JSON.stringify(existing.richContent)
@@ -881,7 +909,7 @@ async function handleEditPost(
   const topicNamesChanged = currentTopicNames !== null && JSON.stringify([...currentTopicNames].sort()) !== JSON.stringify(nextTopicKeys)
   const visibilityChanged = nextVisibility !== existing.visibility
   const contentChanged = rawTitle !== existing.title || rawContent !== existing.content || richContentChanged || nextBoardId !== existing.boardId || mediaChanged || topicNamesChanged || visibilityChanged
-  const removedCount = currentMedia.length - keptIds.length
+  const removedIds = imageRows.map(row => row.id).filter(id => !keptIds.includes(id))
   const keptCount = keptIds.length
   if (hasTooManyContentImages(body.addImageUrls) || keptCount + addImageUrls.length > MAX_CONTENT_IMAGES) {
     errors.media = `图片数量不能超过 ${MAX_CONTENT_IMAGES} 张`
@@ -917,6 +945,7 @@ async function handleEditPost(
       select: {
         id: true,
         authorId: true,
+        isDeleted: true,
         boardId: true,
         visibility: true,
         title: true,
@@ -926,13 +955,23 @@ async function handleEditPost(
         User: { select: { uid: true, nickname: true, Profile: { select: { displayName: true } } } },
       },
     })
-    if (!lockedExisting) throw new Error('POST_NOT_FOUND')
+    if (!lockedExisting || lockedExisting.isDeleted) throw new Error('POST_NOT_FOUND')
     // Recheck under the Post lock because a schedule cancellation may have
     // won after the initial read/permission phase.
     if (!canManagePosts && lockedExisting.publicationStatus === 'CANCELLED') {
       throw new Error('POST_SCHEDULE_CANCELLED')
     }
 
+    const changingVideos = addVideoAssetIds.length > 0 || removeVideoMediaIds.length > 0
+    if (changingVideos && lockedExisting.authorId !== user.id) throw new Error('video_edit_unavailable')
+    const lockedMedia = mediaChanged ? await tx.postMedia.findMany({
+      where: { postId, type: { in: ['IMAGE', 'LIVE_PHOTO'] } },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }], select: { id: true, url: true },
+    }) : currentMedia
+    const lockedVideoEdit = planWebPostVideoEdit(lockedMedia, removeVideoMediaIds, addVideoAssetIds)
+    if (lockedVideoEdit.additions.length && (!videoPolicy || lockedVideoEdit.retained + lockedVideoEdit.additions.length > videoPolicy.maxCount)) {
+      throw new Error('video_edit_unavailable')
+    }
     const updatedPost = await tx.post.update({
       where: { id: postId },
       data: {
@@ -974,19 +1013,20 @@ async function handleEditPost(
     }
 
     // 删除被移除的图片（keepMediaIds 显式排除的）。
-    if (removedCount > 0) {
-      await tx.postMedia.deleteMany({
-        where: { postId, id: { notIn: keptIds } },
-      })
+    const deleteIds = [...removedIds, ...lockedVideoEdit.removedRows]
+    if (deleteIds.length) {
+      await tx.postMedia.deleteMany({ where: { postId, id: { in: deleteIds } } })
     }
 
     // 重新规整保留图片的排序，再追加新图片。
-    const currentMediaById = new Map(currentMedia.map((media) => [media.id, media]))
-    const keptMedia = keptIds.flatMap((id) => {
-      const media = currentMediaById.get(id)
-      return media ? [media] : []
+    const lockedMediaById = new Map(lockedMedia.map(media => [media.id, media]))
+    const concurrentlyAddedImageIds = lockedMedia.filter(row => !currentMediaIds.includes(row.id)
+      && !lockedVideoEdit.videoRows.includes(row.id)).map(row => row.id)
+    const keptMedia = [...keptIds, ...concurrentlyAddedImageIds, ...lockedVideoEdit.retainedRows].flatMap(id => {
+      const row = lockedMediaById.get(id)
+      return row ? [row] : []
     })
-    for (let index = 0; index < keptMedia.length; index += 1) {
+    for (let index = 0; mediaChanged && index < keptMedia.length; index += 1) {
       await tx.postMedia.update({
         where: { id: keptMedia[index].id },
         data: { sortOrder: index },
@@ -1015,6 +1055,11 @@ async function handleEditPost(
           }
         }),
       })
+    }
+
+    if (videoPolicy && lockedVideoEdit.additions.length) {
+      await claimPostVideosForNewPost(tx, user.id, postId, lockedVideoEdit.additions, videoPolicy,
+        keptMedia.length + addImageUrls.length)
     }
 
     if (nextTopicNames !== null) {

@@ -234,7 +234,10 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const postDraftFields = currentMainBlocks.get('PostDraft')!
   const newPostDraftFields = comparableBlocks.get('PostDraft')!
   assert.equal(newPostDraftFields.filter(field => field === 'publishSettings Json?').length, 1)
-  assert.deepEqual(newPostDraftFields.filter(field => field !== 'publishSettings Json?'), postDraftFields)
+  assert.equal(newPostDraftFields.filter(field => field === 'videoAssetIds Json?').length, 1)
+  assert.deepEqual(newPostDraftFields.filter(field => field !== 'publishSettings Json?' && field !== 'videoAssetIds Json?'), postDraftFields)
+  assert.equal(read('prisma/migrations/20261213201000_add_post_draft_video_asset_ids/migration.sql').trim(),
+    'ALTER TABLE `PostDraft` ADD COLUMN `videoAssetIds` JSON NULL;')
   const draftSettingsMigration = read('prisma/migrations/20261209050000_add_post_draft_publish_settings/migration.sql')
   assert.equal(draftSettingsMigration.trim(), 'ALTER TABLE `PostDraft` ADD COLUMN `publishSettings` JSON NULL;')
   comparableBlocks.set('PostDraft', postDraftFields)
@@ -698,6 +701,47 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     .split(/\r?\n/).filter(line => !line.startsWith('--')).join('\n').trim()
   assert.equal(fixedXpSql, "ALTER TABLE `TopicActivityRewardGrant` MODIFY COLUMN `kind` ENUM('POINTS', 'BADGE', 'EXPERIENCE') NOT NULL;")
   comparableBlocks.set('TopicActivityRewardKind', originalRewardKinds)
+  // Post video lifecycle adds only this independently owned media model and its CREATE TABLE.
+  assert.deepEqual(comparableBlocks.get('WebPostVideoAsset'), [
+    "id String @id @db.Char(36)",
+    "ownerId String",
+    "requestId String @db.Char(36)",
+    "state String @db.VarChar(20)",
+    "rawKey String @unique",
+    "uploadId String? @db.VarChar(512)",
+    "reservedBytes Int",
+    "partBytes Int",
+    "partCount Int",
+    "trimStartMs Int?",
+    "trimEndMs Int?",
+    "expiresAt DateTime",
+    "nextAttemptAt DateTime",
+    "leaseToken String? @db.Char(36)",
+    "leaseUntil DateTime?",
+    "attempts Int @default(0)",
+    "failureCode String? @db.VarChar(80)",
+    "videoKey String?",
+    "coverKey String?",
+    "durationMs Int?",
+    "width Int?",
+    "height Int?",
+    "frameRate Float?",
+    "outputBytes Int?",
+    "consumedByPostId String?",
+    "createdAt DateTime @default(now())",
+    "updatedAt DateTime @updatedAt",
+    "@@unique([ownerId, requestId], map: \"WebPostVideo_owner_request_key\")",
+    "@@index([ownerId, state], map: \"WebPostVideo_owner_state_idx\")",
+    "@@index([state, nextAttemptAt, id], map: \"WebPostVideo_queue_idx\")",
+    "@@index([state, leaseUntil, id], map: \"WebPostVideo_lease_idx\")",
+    "@@index([state, expiresAt, id], map: \"WebPostVideo_expiry_idx\")",
+    "@@index([consumedByPostId], map: \"WebPostVideo_post_idx\")",
+  ])
+  assert.ok(comparableBlocks.delete('WebPostVideoAsset'))
+  const videoMigration = read('prisma/migrations/20261213200000_add_web_post_video_assets/migration.sql')
+  assert.match(videoMigration, /CREATE TABLE `WebPostVideoAsset`/)
+  assert.equal((videoMigration.match(/;/g) ?? []).length, 1)
+  assert.doesNotMatch(videoMigration, /\b(?:ALTER|DROP|UPDATE|TRUNCATE|DELETE|RENAME)\b/i)
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

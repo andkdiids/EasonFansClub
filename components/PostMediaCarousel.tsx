@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { PostVideoPlayer } from '@/components/posts/PostVideoPlayer'
+import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
 import { ImageViewer } from '@/components/ImageViewer'
 import { LivePhotoAutoplayProvider } from '@/components/live-photo/LivePhotoAutoplayProvider'
 import { publicImageVariantUrl } from '@/lib/image-variants'
@@ -84,8 +86,9 @@ export function PostMediaCarousel({
   const viewerOpenRef = useRef(false)
   const viewerItemIdRef = useRef<string | null>(null)
   const itemsKey = items.map((item) => `${item.id}:${item.url}:${item.videoUrl || ''}:${item.broken ? 'broken' : 'ok'}`).join('|')
+  const activeIsVideo = Boolean(items[currentIndex] && postVideoSourcesFromCover(items[currentIndex].url))
   const viewerGallery = items
-    .filter((item) => !item.broken && !failedImageIds.has(item.id))
+    .filter((item) => !item.broken && !failedImageIds.has(item.id) && !postVideoSourcesFromCover(item.url))
     .map((item, index) => ({
       id: item.id,
       src: item.url,
@@ -197,7 +200,7 @@ export function PostMediaCarousel({
     if (items.length <= 1 || isViewerOpen || !isPageVisible || !isCarouselVisible || isDragging) return clearPageAutoPlayTimeout
     // A clip that is on screen must not be cut off by a slide change; its
     // `ended` handler clears this flag and starts a fresh full interval.
-    if (livePlayingId) return clearPageAutoPlayTimeout
+    if (livePlayingId || activeIsVideo) return clearPageAutoPlayTimeout
     pageAutoPlayTimeoutRef.current = window.setTimeout(() => {
       pageAutoPlayTimeoutRef.current = null
       if (viewerOpenRef.current || document.visibilityState !== 'visible') return
@@ -205,7 +208,7 @@ export function PostMediaCarousel({
       scrollToIndex(nextIndex)
     }, POST_DETAIL_CAROUSEL_INTERVAL_MS)
     return clearPageAutoPlayTimeout
-  }, [clearPageAutoPlayTimeout, currentIndex, isCarouselVisible, isDragging, isPageVisible, isViewerOpen, items.length, itemsKey, livePlayingId, scrollToIndex])
+  }, [activeIsVideo, clearPageAutoPlayTimeout, currentIndex, isCarouselVisible, isDragging, isPageVisible, isViewerOpen, items.length, itemsKey, livePlayingId, scrollToIndex])
 
   const handleViewerIndexChange = useCallback((viewerIndex: number) => {
     viewerItemIdRef.current = viewerGallery[viewerIndex]?.id || null
@@ -232,6 +235,7 @@ export function PostMediaCarousel({
   }, [clearPageAutoPlayTimeout, items])
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if ((event.target as Element).closest('[data-post-video-player]')) return
     if (items.length <= 1 || (event.pointerType === 'mouse' && event.button !== 0)) return
     showControls()
     suppressClickRef.current = false
@@ -369,11 +373,15 @@ export function PostMediaCarousel({
       >
         <div className="post-media-carousel-track">
           {items.map((item, index) => {
+            const postVideo = postVideoSourcesFromCover(item.url)
             const failed = item.broken || failedImageIds.has(item.id)
             const previewSrc = publicImageVariantUrl(item.url, index === currentIndex ? 'large' : 'card') || item.url
             return (
               <div key={item.id} className="post-media-carousel-slide" aria-hidden={isMultiImage && index !== currentIndex}>
-                {failed ? (
+                {postVideo ? (
+                  <PostVideoPlayer source={postVideo.source} poster={postVideo.poster}
+                    active={index === currentIndex && isPageVisible && isCarouselVisible && !isViewerOpen} />
+                ) : failed ? (
                   <MediaFallback position={index + 1} />
                 ) : (
                   <ImageViewer

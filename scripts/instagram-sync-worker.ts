@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma'
 import { isDeploymentDbMaintenanceHeld } from '@/lib/deployment-db-maintenance-hold'
 import { runUnlessDeploymentHeld } from '@/lib/instagram/worker-hold'
 import { InstagramAdmissionUnavailableError } from '@/lib/instagram/maintenance-protocol'
+import { isWebPostVideoProcessorConfigured } from '@/lib/web-post-video-runtime'
+import { processOneWebPostVideo } from '@/lib/web-post-video-runner'
 import { fillOneArchivedVideoPoster } from '@/lib/anywhere-door/archived-video-poster-admin'
 
 /**
@@ -54,9 +56,27 @@ function waitOrStop(milliseconds: number) {
   })
 }
 
+let inFlightPostVideo: Promise<void> | null = null
+function startPostVideoWork() {
+  if (stopping || inFlightPostVideo || !isWebPostVideoProcessorConfigured()) return
+  inFlightPostVideo = (async () => {
+    try {
+      const attempt = await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld, processOneWebPostVideo)
+      if (!attempt.held && !['disabled', 'idle'].includes(attempt.result)) {
+        console.info('[web-post-video.worker]', { status: attempt.result })
+      }
+    } catch {
+      console.warn('[web-post-video.worker]', { status: 'unavailable' })
+    } finally {
+      inFlightPostVideo = null
+    }
+  })()
+}
+
 async function main() {
   try {
     while (!stopping) {
+      startPostVideoWork()
       let attempt: { held: true } | { held: false; result: InstagramWorkerResult }
       try {
         attempt = await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld, () => runInstagramSyncWorkerOnce())
@@ -75,10 +95,11 @@ async function main() {
       if (result.result?.createdCount) nextPosterCheck = 0
       await checkHomepageVideoPoster()
       console.info('[instagram-sync-worker]', { status: result.status, errorCode: result.errorCode || null })
-      const waitMs = result.status === 'SYNC_DISABLED' ? 15 * 60 * 1000 : 60 * 1000
+      const waitMs = result.status === 'SYNC_DISABLED' && !isWebPostVideoProcessorConfigured() ? 15 * 60 * 1000 : 60 * 1000
       await waitOrStop(waitMs)
     }
   } finally {
+    await inFlightPostVideo
     await prisma.$disconnect()
   }
 }

@@ -1,5 +1,8 @@
 'use client'
 
+import { ForumVideoHoldPreview } from '@/components/posts/ForumVideoHoldPreview'
+import { formatWebPostVideoDuration, postVideoSourcesFromCover } from '@/lib/web-post-video-references'
+
 import Link from 'next/link'
 import { memo, useState, type SyntheticEvent } from 'react'
 import { LikeButton } from '@/components/PostActions'
@@ -16,7 +19,7 @@ import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 const legacyCoverRatios = new Map<string, number>()
 const LEGACY_COVER_RATIO_LIMIT = 240
 
-export function DiscoveryCover({ post, priority, onOpen, natural = false }: Readonly<{ post: Pick<ForumDiscoveryPost, 'id' | 'title' | 'publishedAt' | 'cover' | 'isArtisticTextCover'>; priority: boolean; onOpen?: () => void; natural?: boolean }>) {
+export function DiscoveryCover({ post, priority, onOpen, natural = false, enableHoldPreview = false }: Readonly<{ post: Pick<ForumDiscoveryPost, 'id' | 'title' | 'publishedAt' | 'cover' | 'isArtisticTextCover'>; priority: boolean; onOpen?: () => void; natural?: boolean; enableHoldPreview?: boolean }>) {
   const [fit, setFit] = useState<'cover' | 'contain'>(getForumDiscoveryCoverFit(post.cover?.width, post.cover?.height))
   const [failed, setFailed] = useState(false)
   const cover = post.cover
@@ -72,8 +75,10 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false }: Read
     )
   }
 
-  return (
-    <div className="forum-discovery-cover" style={coverStyle}>
+  const webVideo = postVideoSourcesFromCover(cover.url)
+  const duration = webVideo ? formatWebPostVideoDuration(cover.durationMs) : null
+  const preview = (
+    <>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={cover.url}
@@ -84,11 +89,15 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false }: Read
         onLoad={measureCover}
         onError={() => setFailed(true)}
       />
-      {natural && cover.mediaType === 'VIDEO' ? <span className="xiaochenshu-video-marker" aria-label="视频">
+      {((natural && cover.mediaType === 'VIDEO') || webVideo) ? <span className="xiaochenshu-video-marker" aria-label="视频">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75 12 8 6 12.25z" fill="currentColor" /></svg>
       </span> : null}
-    </div>
+      {duration && <span className="xiaochenshu-video-duration" aria-label={'视频时长 ' + duration}>{duration}</span>}
+    </>
   )
+  return enableHoldPreview && webVideo
+    ? <ForumVideoHoldPreview source={webVideo.source} className="forum-discovery-cover" style={coverStyle} fit={coverFit}>{preview}</ForumVideoHoldPreview>
+    : <div className="forum-discovery-cover" style={coverStyle}>{preview}</div>
 }
 
 export const ForumDiscoveryCard = memo(function ForumDiscoveryCard({ post, priority = false, returnTo = null, onOpen }: Readonly<{
@@ -100,7 +109,7 @@ export const ForumDiscoveryCard = memo(function ForumDiscoveryCard({ post, prior
   return (
     <article className="forum-discovery-card" data-post-return-anchor>
       <Link href={postDetailHref(post.id, returnTo)} className="forum-discovery-card-link" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return; event.preventDefault(); onOpen(post.id) }}>
-        <DiscoveryCover post={post} priority={priority} natural onOpen={() => onOpen(post.id)} />
+        <DiscoveryCover post={post} priority={priority} natural enableHoldPreview onOpen={() => onOpen(post.id)} />
         <div className="forum-discovery-card-body">
           <div className="forum-discovery-card-badges" aria-label="帖子标签">
             {post.isPinned ? <span>置顶</span> : null}

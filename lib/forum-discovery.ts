@@ -51,6 +51,7 @@ export type ForumDiscoveryCover = {
   width: number | null
   height: number | null
   mediaType?: 'IMAGE' | 'VIDEO' | 'LIVE_PHOTO'
+  durationMs?: number
   videoUrl?: string | null
 }
 

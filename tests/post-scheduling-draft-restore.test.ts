@@ -156,7 +156,7 @@ test('恢复链路契约：merge + gate + 保留服务端同步键', () => {
   assert.match(form, /actual=\{expiryType\}[^\n]+icon="expiry"/)
   assert.match(form, /<ComposerChoiceList label="限时发布" [^\n]+value=\{pending\}[^\n]+disabled=\{!draftReady\}/)
   assert.match(form, /name="publishMode" value="SCHEDULED"[\s\S]{0,200}disabled=\{!draftReady\}/)
-  assert.match(form, /disabled=\{isSubmitting \|\| isExplicitSaving \|\| imagesUploading \|\| editorMediaBusy \|\| !draftReady\}/)
+  assert.match(form, /disabled=\{isSubmitting \|\| isExplicitSaving \|\| imagesUploading \|\| editorMediaBusy \|\| videosBusy \|\| !draftReady\}/)
   assert.match(form, /disabled=\{!scheduleWindowAvailable \|\| !draftReady\}/)
   assert.match(form, /草稿中保存了限时发布设置/)
 })

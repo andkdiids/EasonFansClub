@@ -2,6 +2,8 @@ import { composerDraftIdForPost, isComposerSubmissionRecorded, lockComposerOwner
 import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
+import { parseRequestedWebPostVideoIds } from '@/lib/web-post-video-references'
+import { DraftVideoUnavailable, retainAddedDraftVideos } from '@/lib/web-post-video-draft'
 import { getConfiguredForumBoardBySelectionId } from '@/lib/boards'
 import type { SessionUser } from '@/lib/auth'
 import { hasTooManyContentImages, MAX_CONTENT_IMAGES, parseContentImageUrls } from '@/lib/content-images'
@@ -34,6 +36,7 @@ type DraftRow = {
   content: string
   richContent: unknown
   imageUrls: unknown
+  videoAssetIds: unknown
   pendingSticker: unknown
   topicNames: unknown
   expiryType: import('@prisma/client').PostExpiryType | null
@@ -61,6 +64,7 @@ function serializeDraft(row: DraftRow): ServerPostDraft {
     content: row.content,
     richContent: row.richContent,
     imageUrls: row.imageUrls,
+    videoAssetIds: row.videoAssetIds,
     pendingSticker: row.pendingSticker,
     topicNames: row.topicNames,
     expiryType: row.expiryType,
@@ -83,6 +87,12 @@ function parseExpectedVersion(body: Record<string, unknown>) {
 function parseDraftInput(body: Record<string, unknown>): DraftInputResult {
   if (body.publishSettings !== undefined && !parseDraftPublishSettings(body.publishSettings)) {
     return { ok: false, message: '草稿发布设置无效', errors: { publishSettings: '请检查可见范围和发布时间' } }
+  }
+  let videoAssetIds: string[] | undefined
+  if (body.videoAssetIds !== undefined) {
+    try { videoAssetIds = parseRequestedWebPostVideoIds(body.videoAssetIds) } catch {
+      return { ok: false, message: '视频附件格式无效', errors: { videoAssetIds: '请重新选择视频' } }
+    }
   }
   const richCandidate = body.richContent
   let richContent: PostDraftPayload['richContent'] = null
@@ -113,6 +123,7 @@ function parseDraftInput(body: Record<string, unknown>): DraftInputResult {
     content: body.content,
     richContent,
     imageUrls: body.imageUrls,
+    videoAssetIds,
     pendingSticker: body.pendingSticker,
     topicNames: body.topicNames,
     expiryType: body.expiryType,
@@ -164,6 +175,7 @@ function draftWriteData(value: PostDraftPayload) {
     content: value.content,
     richContent: value.richContent ? value.richContent as Prisma.InputJsonValue : Prisma.DbNull,
     imageUrls: value.imageUrls as Prisma.InputJsonValue,
+    ...(value.videoAssetIds ? { videoAssetIds: value.videoAssetIds as Prisma.InputJsonValue } : {}),
     pendingSticker: value.pendingSticker ? value.pendingSticker as Prisma.InputJsonValue : Prisma.DbNull,
     topicNames: value.topicNames as Prisma.InputJsonValue,
     expiryType: value.expiryType,
@@ -245,7 +257,11 @@ export async function PUT(request: Request) {
         // Retry after a lost acknowledgement: identical content is not another edit.
         const currentDraft = serializeDraft(current)
         // Old Web/App versions omit publish settings, so keep the persisted privacy and schedule.
-        const proposed = input.value.publishSettings ? input.value : { ...input.value, publishSettings: currentDraft.publishSettings }
+        const proposed = {
+          ...input.value,
+          publishSettings: input.value.publishSettings ?? currentDraft.publishSettings,
+          videoAssetIds: input.value.videoAssetIds ?? currentDraft.videoAssetIds,
+        }
         if (postDraftPayloadKey(currentDraft) === postDraftPayloadKey(proposed)) {
           return { kind: 'saved' as const, draft: current }
         }
@@ -262,6 +278,7 @@ export async function PUT(request: Request) {
             draft: await tx.postDraft.findUnique({ where: { userId: auth.user.id } }),
           }
         }
+        await retainAddedDraftVideos(tx, auth.user.id, input.value.videoAssetIds, currentDraft.videoAssetIds)
         return {
           kind: 'saved' as const,
           draft: await tx.postDraft.findUnique({ where: { userId: auth.user.id } }),
@@ -269,6 +286,7 @@ export async function PUT(request: Request) {
       }
 
       if (expectedVersion !== null && expectedVersion !== 0) return { kind: 'conflict' as const, draft: null }
+      await retainAddedDraftVideos(tx, auth.user.id, input.value.videoAssetIds)
       return {
         kind: 'saved' as const,
         draft: await tx.postDraft.create({
@@ -293,6 +311,9 @@ export async function PUT(request: Request) {
     if (!result.draft) return json({ ok: false, message: '草稿保存失败，请稍后重试' }, 500)
     return json({ ok: true, draft: serializeDraft(result.draft) })
   } catch (error) {
+    if (error instanceof DraftVideoUnavailable) {
+      return json({ ok: false, code: 'DRAFT_VIDEO_UNAVAILABLE', message: '草稿中有视频已失效，请移除后重试' }, 409)
+    }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const latest = await prisma.postDraft.findUnique({ where: { userId: auth.user.id } })
       return json({
