@@ -101,8 +101,9 @@ test('worker entrypoint keeps await inside main and has a fatal catch', () => {
   assert.match(source, /process\.once\('SIGTERM', requestStop\)/)
   assert.match(source, /wakeCurrentWait\?\.\(\)/)
   assert.match(source, /if \(stopping\) return Promise\.resolve\(\)/)
-  assert.match(source, /finally\s*\{\s*await inFlightPostVideo\s+await prisma\.\$disconnect\(\)/)
-  assert.match(source, /if \(stopping \|\| inFlightPostVideo \|\| !isWebPostVideoProcessorConfigured\(\)\) return/)
+  assert.match(source, /finally\s*\{\s*stopWatch\(\)\s*await postVideoLoop\.stop\(\)\s*await prisma\.\$disconnect\(\)/)
+  assert.match(source, /if \(stopping \|\| !isWebPostVideoProcessorConfigured\(\)\) return 'idle'/)
+  assert.match(source, /runUnlessDeploymentHeld\(isDeploymentDbMaintenanceHeld, processOneWebPostVideo\)/)
 })
 
 test('worker entrypoint loads through the tsx runtime with sync disabled', { timeout: 90_000 }, async (t) => {

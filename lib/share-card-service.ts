@@ -1,5 +1,8 @@
 import { legacyStudioShareThumbnail } from '@/lib/studio/thumbnail-view'
 import type { Prisma } from '@prisma/client'
+import { createHash } from 'node:crypto'
+import { deliverWebPostVideo } from '@/lib/web-post-video-delivery'
+import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
 import { getForumBoardDisplayName } from '@/lib/boards'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
@@ -29,6 +32,7 @@ const shareCardIdPattern = /^[a-zA-Z0-9_-]{1,191}$/
 
 const postShareCardSelect = {
   id: true,
+  authorId: true,
   title: true,
   content: true,
   richContent: true,
@@ -172,7 +176,11 @@ function activityShareDate(value: Date | null) {
   return value ? formatBeijingDateTimeDisplay(value) : ''
 }
 
-export async function loadPostShareCardData(postId: string): Promise<ShareCardData | null> {
+type PostShareCardData = ShareCardData & { videoCover?: { id: string; coverKey: string } }
+
+export class ShareCardVideoCoverUnavailableError extends Error {}
+
+export async function loadPostShareCardData(postId: string): Promise<PostShareCardData | null> {
   const post = await prisma.post.findFirst({
     where: {
       id: postId,
@@ -189,17 +197,31 @@ export async function loadPostShareCardData(postId: string): Promise<ShareCardDa
   const plainContent = postContentPlainText(publicContent, publicRichContent, { preserveLineBreaks: true })
   const title = publicModerationText(post.title, post.moderationStatus)
   const safeContent = publicModerationText(plainContent, post.moderationStatus)
-  const image = firstShareCardImageCandidate(post.PostMedia.map(({ url, width, height }) => ({ url, width, height })))
-  const imageCandidates = shareCardImageCandidates(post.PostMedia.map(({ url, width, height }) => ({ url, width, height })))
+  const stills = post.PostMedia.filter(media => !postVideoSourcesFromCover(media.url))
+  const image = firstShareCardImageCandidate(stills)
+  const imageCandidates = shareCardImageCandidates(stills)
+  const attachedCover = post.moderationStatus === 'APPROVED'
+    ? post.PostMedia.find(media => postVideoSourcesFromCover(media.url)) : undefined
+  const attachedRef = attachedCover && postVideoSourcesFromCover(attachedCover.url)
+  let videoCover: PostShareCardData['videoCover']
+  if (attachedRef) {
+    const owned = await prisma.webPostVideoAsset.findFirst({
+      where: {id: attachedRef.id, ownerId: post.authorId, consumedByPostId: post.id, state: 'READY'},
+      select: {coverKey: true},
+    })
+    if (!owned?.coverKey) throw new ShareCardVideoCoverUnavailableError()
+    videoCover = {id: attachedRef.id, coverKey: owned.coverKey}
+  }
   return {
     type: 'post',
     contentId: post.id,
     title: createPostShareTitle(title, safeContent, publicRichContent),
     description: safeContent || createPostShareDescription(safeContent, publicRichContent),
-    image: image?.url || null,
-    imageWidth: image?.width,
-    imageHeight: image?.height,
+    image: videoCover && attachedCover ? attachedCover.url : image?.url || null,
+    imageWidth: videoCover && attachedCover ? attachedCover.width : image?.width,
+    imageHeight: videoCover && attachedCover ? attachedCover.height : image?.height,
     imageCandidates,
+    videoCover,
     url: canonicalShareUrl(`/posts/${post.id}`),
     author: getPublicUserDisplayName(post.User),
     authorAvatar: safeAuthorAvatar(post.User.Profile?.avatarUrl || post.User.avatarUrl),
@@ -388,7 +410,65 @@ const defaultShareCardCache = createShareCardCache({
   upload: ({ objectKey, body, contentType }) => uploadSiteImage({ key: objectKey, body, contentType }),
 })
 
-export async function getOrCreatePublicShareCard(type: ShareCardContentType, contentId: string) {
+const videoCards = new Map<string, {result: ShareCardRenderResult; expires: number}>()
+const videoRenders = new Map<string, Promise<ShareCardRenderResult>>()
+const VIDEO_CARD_MAX_BYTES = 8 * 1024 * 1024
+const VIDEO_CARD_CACHE_LIMIT = 3
+
+function videoCardHash(data: ShareCardData, coverKey: string) {
+  return createHash('sha256').update('guarded-video-card-v1:' + createShareCardContentHash(data)).update(coverKey).digest('hex')
+}
+
+async function renderVideoCard(postId: string, data: PostShareCardData, hash: string) {
+  const cover = data.videoCover
+  if (!cover) throw new ShareCardVideoCoverUnavailableError()
+  const existing = videoCards.get(hash)
+  if (existing && existing.expires > Date.now()) return existing.result
+  const pending = videoRenders.get(hash)
+  if (pending) return pending
+  if (videoRenders.size >= 2) throw new ShareCardVideoCoverUnavailableError()
+  const work = (async () => {
+    try {
+      const url = new URL('/api/media/post-video/' + cover.id + '/cover', SHARE_CARD_CANONICAL_ORIGIN)
+      const response = await deliverWebPostVideo(new Request(url), cover.id, 'cover', {postId, coverKey: cover.coverKey})
+      if (!response.ok) throw new ShareCardVideoCoverUnavailableError()
+      const result = await renderShareCardPngWithInfo(data, Buffer.from(await response.arrayBuffer()))
+      if (result.body.byteLength > VIDEO_CARD_MAX_BYTES) throw new ShareCardVideoCoverUnavailableError()
+      videoCards.delete(hash)
+      if (videoCards.size >= VIDEO_CARD_CACHE_LIMIT) {
+        const oldest = videoCards.keys().next().value
+        if (oldest) videoCards.delete(oldest)
+      }
+      videoCards.set(hash, {result, expires: Date.now() + 5 * 60_000})
+      return result
+    } catch {
+      throw new ShareCardVideoCoverUnavailableError()
+    }
+  })()
+  videoRenders.set(hash, work)
+  try { return await work } finally { videoRenders.delete(hash) }
+}
+
+export async function readPublicPostVideoShareCard(postId: string, hash: string) {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new ShareCardContentNotFoundError('post', postId)
+  const data = await loadPostShareCardData(postId)
+  if (!data?.videoCover || videoCardHash(data, data.videoCover.coverKey) !== hash) {
+    throw new ShareCardContentNotFoundError('post', postId)
+  }
+  return renderVideoCard(postId, data, hash)
+}
+
+export async function getOrCreatePublicShareCard(type: ShareCardContentType, contentId: string): Promise<ShareCardResult> {
+  if (type === 'post') {
+    const data = await loadPostShareCardData(contentId)
+    if (!data) throw new ShareCardContentNotFoundError(type, contentId)
+    if (!data.videoCover) return defaultShareCardCache.getOrCreate(data)
+    const hash = videoCardHash(data, data.videoCover.coverKey)
+    const result = await renderVideoCard(contentId, data, hash)
+    const url = new URL('/api/posts/' + encodeURIComponent(contentId) + '/share-card', SHARE_CARD_CANONICAL_ORIGIN)
+    url.searchParams.set('video-card', hash)
+    return {url: url.toString(), cached: false, hash, width: SHARE_CARD_WIDTH, height: result.height, mimeType: SHARE_CARD_MIME_TYPE}
+  }
   const data = await loadPublicShareCardData(type, contentId)
   if (!data) throw new ShareCardContentNotFoundError(type, contentId)
   return defaultShareCardCache.getOrCreate(data)
