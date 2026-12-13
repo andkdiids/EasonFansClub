@@ -878,7 +878,7 @@ async function handleEditPost(
     ? [...new Set(keepMediaIds.filter(id => imageRows.some(media => media.id === id)))]
     : imageRows.map(media => media.id)
   const currentMediaIds = imageRows.map(media => media.id)
-  const videoPolicy = videoEdit.additions.length ? await getActiveWebPostVideoPolicy({userId: guard.user.id, privatePost: nextVisibility === 'PRIVATE'}) : null
+  const videoPolicy = videoEdit.additions.length ? await getActiveWebPostVideoPolicy({userId: user.id, privatePost: nextVisibility === 'PRIVATE'}) : null
   if (videoEdit.additions.length && (!videoPolicy?.enabled || videoEdit.retained + videoEdit.additions.length > videoPolicy.maxCount)) {
     return NextResponse.json({ message: '暂不能添加这些视频，请检查视频数量或稍后再试' }, { status: 409 })
   }
