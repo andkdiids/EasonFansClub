@@ -16,13 +16,18 @@ type ShareCardApiResponse = Readonly<{
 }>
 
 class ShareCardNotShareableError extends Error {}
+class ShareCardVideoCoverError extends Error {}
 
 async function requestServerShareCard(data: ShareCardData): Promise<GeneratedShareCardImage | null> {
   const endpoint = shareCardApiPath(data)
   if (!endpoint) return null
   const response = await fetch(endpoint, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } })
   if (response.status === 403 || response.status === 404) throw new ShareCardNotShareableError()
-  if (!response.ok) throw new Error(`SHARE_CARD_API_${response.status}`)
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null) as {code?: string} | null
+    if (failure?.code === 'VIDEO_SHARE_COVER_UNAVAILABLE') throw new ShareCardVideoCoverError('视频封面暂不可用，请重试。')
+    throw new Error(`SHARE_CARD_API_${response.status}`)
+  }
   const result = await response.json() as ShareCardApiResponse
   if (typeof result.url !== 'string' || !isTrustedShareCardHttpsUrl(result.url)) throw new Error('SHARE_CARD_API_URL_INVALID')
   if (result.mimeType !== SHARE_CARD_MIME_TYPE || result.width !== SHARE_CARD_WIDTH || typeof result.height !== 'number' || !Number.isSafeInteger(result.height) || result.height <= 0) throw new Error('SHARE_CARD_API_DIMENSIONS_INVALID')
@@ -146,6 +151,11 @@ export function ShareButton({ data, linkTitle, linkText, label = '分享', trigg
           setCardError('此内容暂不能生成公开分享卡片。')
           setCardStatus('error')
           return
+        }
+        if (error instanceof ShareCardVideoCoverError) throw error
+        const values = [data.image, ...(data.imageCandidates || []).map(candidate => candidate.url)]
+        if (data.type === 'post' && values.some(url => url && /(?:^|ecfc\.fans)\/api\/media\/post-video\/[a-f0-9-]{36}\/cover$/.test(url))) {
+          throw new ShareCardVideoCoverError('视频封面暂不可用，请重试。')
         }
         // A temporary API/renderer/COS failure is intentionally handled by the
         // existing local renderer. The server remains the normal path.

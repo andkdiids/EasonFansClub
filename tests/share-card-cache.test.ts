@@ -5,7 +5,7 @@ import sharp from 'sharp'
 import { canonicalShareUrl, SHARE_CARD_HEIGHT, SHARE_CARD_MIME_TYPE, SHARE_CARD_WIDTH, type ShareCardData } from '@/lib/share-card'
 import { createShareCardContentHash, SHARE_CARD_LOGO_SOURCE, SHARE_CARD_LOGO_VERSION, SHARE_CARD_TEMPLATE_VERSION, shareCardHashPayload } from '@/lib/share-card-hash'
 import { calculateShareCardLayout, SHARE_CARD_DESCRIPTION_LINE_HEIGHT, SHARE_CARD_POST_DESCRIPTION_META_GAP, SHARE_CARD_POST_TITLE_MAX_LINES, SHARE_CARD_PORTRAIT_HERO_HEIGHT } from '@/lib/share-card-layout'
-import { createShareCardCache, getOrCreatePublicShareCard, loadActivityShareCardData, loadPostShareCardData, ShareCardContentNotFoundError, shareCardObjectKey, shareCardPublicUrl } from '@/lib/share-card-service'
+import { createShareCardCache, getOrCreatePublicShareCard, loadActivityShareCardData, loadPostShareCardData, ShareCardContentNotFoundError, ShareCardVideoCoverUnavailableError, readPublicPostVideoShareCard, shareCardObjectKey, shareCardPublicUrl } from '@/lib/share-card-service'
 import { isTrustedShareCardImageUrl, renderShareCardPng, renderShareCardPngWithInfo, shareCardRendererConstants } from '@/lib/share-card-renderer'
 import { prisma } from '@/lib/prisma'
 
@@ -436,4 +436,54 @@ test('server image safety accepts project media and rejects private/video target
   assert.equal(isTrustedShareCardImageUrl('https://media.ecfc.fans/media/post.mp4'), false)
   assert.equal(isTrustedShareCardImageUrl('https://127.0.0.1/private.png'), false)
   assert.equal(isTrustedShareCardImageUrl('https://evil.example/post.png'), false)
+})
+
+test('a guarded video cover is rendered without making an anonymous cover or video request', async () => {
+  const cover = await sharp({create: {width: 360, height: 640, channels: 3, background: '#e22c30'}}).jpeg().toBuffer()
+  const original = globalThis.fetch
+  globalThis.fetch = (async () => { throw new Error('unexpected media request') }) as typeof fetch
+  try {
+    const result = await renderShareCardPngWithInfo({...baseData, image: '/api/media/post-video/33445566-1122-4333-9444-554433221100/cover'}, cover)
+    const pixel = await sharp(result.body).extract({left: 540, top: 110, width: 1, height: 1}).removeAlpha().raw().toBuffer()
+    assert.ok(pixel[0] > 140 && pixel[1] < 105 && pixel[2] < 105)
+    await assert.rejects(() => renderShareCardPngWithInfo(baseData, Buffer.from('missing-cover')), /VIDEO_SHARE_COVER_UNAVAILABLE/)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('public video share card checks post membership and cannot retrieve an already-hidden card', async () => {
+  const asset = 'f3964c90-079e-4b6f-8569-8e30af86ebb9'
+  const url = '/api/media/post-video/' + asset + '/cover'
+  const originalPost = prisma.post.findFirst
+  const originalAsset = prisma.webPostVideoAsset.findFirst
+  let publicPost = true
+  let linked = true
+  const queryCalls: unknown[] = []
+  prisma.post.findFirst = (async () => publicPost ? ({
+    id: 'share-video', authorId: 'video-owner', title: '视频分享卡片', content: '正常公开内容', richContent: null,
+    moderationStatus: 'APPROVED', createdAt: new Date('2026-12-13T15:00:00Z'), Board: {name: '吹水', slug: 'chitchat'},
+    PostMedia: [{url: 'https://ecfc.fans/icon.png', width: 88, height: 88}, {url, width: 360, height: 640}],
+    User: {nickname: '测试', nicknameModerationStatus: 'APPROVED', Profile: {}},
+  }) : null) as unknown as typeof prisma.post.findFirst
+  prisma.webPostVideoAsset.findFirst = (async (q: unknown) => {
+    queryCalls.push(q)
+    return linked ? {coverKey: 'web-post-video/ready/' + asset + '/fixture/cover.jpg'} : null
+  }) as unknown as typeof prisma.webPostVideoAsset.findFirst
+  try {
+    const post = await loadPostShareCardData('share-video')
+    assert.equal(post?.image, url)
+    assert.equal(post?.imageWidth, 360)
+    assert.equal(post?.imageHeight, 640)
+    assert.deepEqual(queryCalls[0], {where: {id: asset, ownerId: 'video-owner', consumedByPostId: 'share-video', state: 'READY'}, select: {coverKey: true}})
+    linked = false
+    await assert.rejects(() => loadPostShareCardData('share-video'), ShareCardVideoCoverUnavailableError)
+    publicPost = false
+    const ownerLookups = queryCalls.length
+    await assert.rejects(() => readPublicPostVideoShareCard('share-video', 'a'.repeat(64)), ShareCardContentNotFoundError)
+    assert.equal(queryCalls.length, ownerLookups)
+  } finally {
+    prisma.post.findFirst = originalPost
+    prisma.webPostVideoAsset.findFirst = originalAsset
+  }
 })
