@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ShunMasterLogo } from '@/components/ShunMasterLogo'
 import { entertainmentGameCatalog, gameCategories, type GameCategoryFilter } from '@/lib/game-catalog'
 import { GameHallCarousel } from './GameHallCarousel'
+import hallStyles from './GameHallCarousel.module.css'
 import { EntertainmentThemeSettings } from './EntertainmentThemeSettings'
 import { GameGrid } from './GameGrid'
 import { EntertainmentLeaderboardCenter } from './EntertainmentLeaderboardCenter'
@@ -112,18 +113,20 @@ export function GameCenter({ todayDate, viewerId }: Readonly<{ todayDate: string
         <p>发现更多有趣的互动游戏</p>
       </header>
       <GameHallCarousel initialSlug={initialSlug} weeklyBest={summary?.weeklyBest ?? null} onSelect={setSelected} onEnter={remember} />
-      <section className="game-duel-entry" aria-labelledby="shun-master-entry">
+      <div className={hallStyles.shortcuts}>
+      <section className={hallStyles.shortcut} aria-labelledby="shun-master-entry">
         <div><h2 id="shun-master-entry" className="flex items-center gap-2"><ShunMasterLogo />顺大师</h2>
           <p>顺手一牵，缘分随天。</p></div>
-        <Link href="/shun-master">进入顺大师</Link>
+        <Link href="/shun-master" prefetch={false}>进入顺大师</Link>
       </section>
-      <section className="game-duel-entry" aria-labelledby="game-duel-entry-title">
+      <section className={hallStyles.shortcut} aria-labelledby="game-duel-entry-title">
         <div>
           <h2 id="game-duel-entry-title">1v1 对决</h2>
           <p>与好友实时抢答 30 题</p>
         </div>
-        <Link href="/games/guess-song/duel">进入对决</Link>
+        <Link href="/games/guess-song/duel" prefetch={false}>进入对决</Link>
       </section>
+      </div>
       <ForgetLyricsSection />
       <section className="game-library" aria-labelledby="game-library-title">
         <div className="game-library-heading">
