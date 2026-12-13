@@ -131,6 +131,7 @@ test('Xiaochenshu primary tabs share live cards, warm cache and mobile search; d
         await page.evaluate(() => document.documentElement.setAttribute('data-theme','midnight'))
         const darkBackground = await desktopSearch.evaluate(el => getComputedStyle(el).backgroundColor)
         assert.notEqual(darkBackground, lightBackground, 'the actual site dark palette must reach the search shell')
+        assert.equal(await desktopSearch.getByRole('textbox').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'the global input skin must not cover the rounded left edge')
         assert.equal((await desktopSearch.boundingBox())?.height, box.height)
         if (out) await page.screenshot({path:join(out,'xcs-desktop-trending-dark.png'),fullPage:true})
         await page.evaluate(() => document.documentElement.removeAttribute('data-theme'))

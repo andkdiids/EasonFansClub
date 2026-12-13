@@ -8,13 +8,14 @@
   margin:4px auto 8px;
   border:1px solid var(--border);
   border-radius:999px;
+  overflow:hidden;
   background:var(--surface-elevated);
   color:var(--foreground);
 }
 .search:focus-within { border-color:var(--primary); }
 .field { position:relative; display:flex; flex:1; min-width:0; height:100%; }
 .input,.hint { font:inherit; font-size:14px; line-height:24px; }
-.input {
+.search input.input {
   position:relative;
   width:100%;
   min-width:0;
