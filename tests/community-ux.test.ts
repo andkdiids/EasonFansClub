@@ -46,7 +46,7 @@ test('帖子详情轮播 10 秒、查看器 3 秒，交互只临时延迟且关�
   assert.match(viewer, /goTo\(safeCurrentIndex - 1\)/)
   assert.match(carousel, /gallery=\{viewerGallery\}/)
   assert.match(carousel, /autoPlay=\{viewerGallery\.length > 1\}/)
-  assert.match(carousel, /viewerGallery = items[\s\S]*filter\(\(item\) => !item\.broken && !failedImageIds\.has\(item\.id\)\)/)
+  assert.match(carousel, /viewerGallery = items[\s\S]*filter\(\(item\) => !item\.broken && !failedImageIds\.has\(item\.id\) && !postVideoSourcesFromCover\(item\.url\)\)/)
   assert.match(carousel, /pageAutoPlayTimeoutRef/)
   // 详情页轮播按产品要求统一成 10 秒；大图查看器保持自己的 3 秒节奏。
   assert.match(carousel, /export const POST_DETAIL_CAROUSEL_INTERVAL_MS = 10_000/)

@@ -28,8 +28,10 @@ export async function deliverWebPostVideo(request: Request, assetId: string, kin
     const post = await prisma.post.findUnique({where: {id: asset.consumedByPostId},
       select: {authorId: true, status: true, isDeleted: true, moderationStatus: true, publicationStatus: true,
         expiresAt: true, visibility: true, publishedAt: true,
-        User: {select: {isDeleted: true, status: true, Profile: {select: {userId: true}}}}}})
-    if (!post) return notFound()
+        User: {select: {isDeleted: true, status: true, Profile: {select: {userId: true}}}},
+        PostMedia: {where: {url: '/api/media/post-video/' + assetId + '/cover'}, take: 1, select: {id: true}},
+      }})
+    if (!post?.PostMedia.length) return notFound()
     const scope = postVideoAccessScope(asset.ownerId, post, viewer?.id, Date.now())
     if (scope === 'DENIED' || (scope === 'ADMIN' && (!viewer || !await hasAdminPermission(viewer, 'post_manage')))) {
       return notFound()
