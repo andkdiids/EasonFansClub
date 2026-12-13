@@ -619,13 +619,13 @@ export function PostCreateForm({
     try {
       if (exitAfterSave) {
         const deadline = Date.now() + 35_000
-        while ((imagesUploaderRef.current?.getUploadState().pendingCount || editorMediaBusyRef.current) && mountedRef.current && Date.now() < deadline) {
-          setDraftStatus('正在等待图片或实况媒体上传…')
+        while ((imagesUploaderRef.current?.getUploadState().pendingCount || editorMediaBusyRef.current || videosUploaderRef.current?.hasLocalOnlyVideo()) && mountedRef.current && Date.now() < deadline) {
+          setDraftStatus('正在等待媒体上传完成，可在后台继续处理视频…')
           await new Promise<void>(resolve => window.setTimeout(resolve, 160))
         }
         if (!mountedRef.current) return
         const uploadState=imagesUploaderRef.current?.getUploadState()
-        if (uploadState?.blocked || editorMediaBusyRef.current || videosBusyRef.current) {
+        if (uploadState?.blocked || editorMediaBusyRef.current || videosUploaderRef.current?.hasLocalOnlyVideo()) {
           setDraftStatus(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存草稿。':'图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
           return
         }
@@ -1094,6 +1094,7 @@ export function PostCreateForm({
       </div>
       <PostComposerVideos ref={videosUploaderRef} onAvailabilityChange={setVideoPickerEnabled} ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
         onBusyChange={setPostVideoBusy}
+        onDurable={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onReady={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onRemove={id => setVideoAssetIds(current => current.filter(existing => existing !== id))} />
       <div id="composer-topics" hidden={!topicOpen && !errors.topicNames}>

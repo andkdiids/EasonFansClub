@@ -10,8 +10,13 @@ export async function retainAddedDraftVideos(tx: Prisma.TransactionClient, owner
   const retainedUntil = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1_000)
   const { count } = await tx.webPostVideoAsset.updateMany({
     where: {
-      id: { in: added }, ownerId, state: 'READY', consumedByPostId: null,
-      expiresAt: { gt: now }, videoKey: { not: null }, coverKey: { not: null },
+      id: { in: added }, ownerId, consumedByPostId: null,
+      expiresAt: { gt: now },
+      OR: [
+        {state: 'READY', videoKey: {not: null}, coverKey: {not: null}},
+        // These states are reached only after COS has durably completed and verified the raw object.
+        {state: {in: ['QUEUED', 'PROCESSING']}, uploadId: {not: null}},
+      ],
     },
     data: { expiresAt: retainedUntil },
   })
