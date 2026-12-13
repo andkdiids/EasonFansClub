@@ -32,6 +32,7 @@ test('claimed video stream is byte bounded, and publish follows both outputs', a
   const writes: string[] = []
   const files: string[] = []
   let finished = 0
+  const phases: string[] = []
   const storage = {
     openSource: async (path: string, bytes: number) => {
       assert.equal(path, job.rawKey); assert.equal(bytes, raw.length)
@@ -42,7 +43,10 @@ test('claimed video stream is byte bounded, and publish follows both outputs', a
       const content = await readFile(file)
       assert.equal(content.length, bytes)
       if (mime === 'video/mp4') assert.equal(content.toString('ascii', 4, 8), 'ftyp')
-      else assert.deepEqual([...content.subarray(0, 2)], [255, 216])
+      else {
+        assert.equal(content.toString('ascii', 0, 4), 'RIFF')
+        assert.equal(content.toString('ascii', 8, 12), 'WEBP')
+      }
       files.push(file)
       writes.push(mime)
     },
@@ -61,7 +65,12 @@ test('claimed video stream is byte bounded, and publish follows both outputs', a
     assert.equal(output.height, 240)
     finished++
     return true
+  }, undefined, (phase, milliseconds) => {
+    assert.ok(Number.isFinite(milliseconds) && milliseconds >= 0)
+    phases.push(phase)
   }), true)
   assert.equal(finished, 1)
+  for (const phase of ['sourceRead', 'sourceProbe', 'encode', 'outputProbe', 'cover', 'store', 'commit']) assert.ok(phases.includes(phase), phase)
+  assert.equal(phases.at(-1), 'commit')
   for (const file of files) await assert.rejects(readFile(file), {code: 'ENOENT'})
 })
