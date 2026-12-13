@@ -1,11 +1,14 @@
 import { requireAdminPage } from '@/components/AdminAccess'
 import { parseReviewStatus } from '@/lib/review-center'
 import { ReviewCenter } from './ReviewCenter'
+import { hasAdminPermission } from '@/lib/admin-permissions'
+import { PostVideoSettingsPanel } from './PostVideoSettingsPanel'
 
 export const dynamic = 'force-dynamic'
 
 export default async function AdminReviewCenterPage({ searchParams }: { searchParams: Promise<{ type?: string | string[]; status?: string | string[]; targetId?: string | string[]; sourceId?: string | string[]; reviewId?: string | string[]; focus?: string | string[] }> }) {
-  await requireAdminPage('/admin/review')
+  const admin = await requireAdminPage('/admin/review')
+  const canEditVideoSettings = await hasAdminPermission(admin, 'site_config_manage')
   const params = await searchParams
   const rawType = Array.isArray(params.type) ? params.type[0] : params.type
   const rawStatus = Array.isArray(params.status) ? params.status[0] : params.status
@@ -13,5 +16,8 @@ export default async function AdminReviewCenterPage({ searchParams }: { searchPa
   const rawSourceId = Array.isArray(params.sourceId) ? params.sourceId[0] : params.sourceId
   const rawReviewId = Array.isArray(params.reviewId) ? params.reviewId[0] : params.reviewId
   const rawFocus = Array.isArray(params.focus) ? params.focus[0] : params.focus
-  return <ReviewCenter initialType={rawType || 'ALL'} initialStatus={parseReviewStatus(rawStatus)} initialTargetId={rawTargetId || rawSourceId || rawReviewId || rawFocus || ''} />
+  return <>
+    {canEditVideoSettings && <PostVideoSettingsPanel />}
+    <ReviewCenter initialType={rawType || 'ALL'} initialStatus={parseReviewStatus(rawStatus)} initialTargetId={rawTargetId || rawSourceId || rawReviewId || rawFocus || ''} />
+  </>
 }

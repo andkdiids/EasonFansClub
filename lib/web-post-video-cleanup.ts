@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import type {Prisma} from '@prisma/client'
 import {prisma} from '@/lib/prisma'
+import {webVideoRenditionMime} from './web-post-video-references'
 
 type CleanupStorage = {
   abort(rawKey: string, uploadId: string): Promise<void>
@@ -61,10 +62,8 @@ export async function cleanupOneWebPostVideo(storage: CleanupStorage, now = new 
   if (!row) return 'idle'
   try {
     if (!ID.test(candidate.id) || row.rawKey !== 'web-post-video/raw/' + candidate.id) throw new Error('unexpected_video_raw_key')
-    const prefix = 'web-post-video/ready/' + candidate.id + '/'
-    for (const [key, name] of [[row.videoKey, 'video.mp4'], [row.coverKey, 'cover.jpg']] as const) {
-      if (key && (!key.startsWith(prefix) || !key.endsWith('/' + name)
-        || !ID.test(key.slice(prefix.length, -(name.length + 1))))) throw new Error('unexpected_video_rendition')
+    for (const [key, kind] of [[row.videoKey, 'video'], [row.coverKey, 'cover']] as const) {
+      if (key && !webVideoRenditionMime(candidate.id, key, kind)) throw new Error('unexpected_video_rendition')
     }
     if (row.uploadId) await storage.abort(row.rawKey, row.uploadId)
     await storage.deleteRaw(row.rawKey)
