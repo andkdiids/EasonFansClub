@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import test from 'node:test'
 import {randomUUID} from 'node:crypto'
 import {prisma} from '@/lib/prisma'
@@ -139,7 +141,17 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(await post.publicCount(after(59_999)), 0)
       await prisma.postPublicationEvent.delete({where: {postId: post.postId}})
       assert.equal(await reconcileOneWebVideoSubmission(after(59_999)), 'idle')
-      assert.equal(await reconcileOneWebVideoSubmission(after(60_000)), 'advanced')
+      // Start a fresh process with no inherited worker module state or Prisma pool.
+      const restartScript = [
+        "const { reconcileOneWebVideoSubmission } = require('./lib/web-post-video-reconcile.ts')",
+        "const { prisma } = require('./lib/prisma.ts')",
+        "reconcileOneWebVideoSubmission(new Date(process.argv[1]))" +
+          ".then(result => console.log('RESTART_RESULT=' + result))" +
+          ".catch(error => { console.error(error); process.exitCode = 1 })" +
+          ".finally(() => prisma.$disconnect())",
+      ].join('\n')
+      const child = await promisify(execFile)(process.execPath, ['--import', 'tsx', '-e', restartScript, after(60_000).toISOString()], {timeout: 30_000})
+      assert.match(child.stdout, /^RESTART_RESULT=advanced$/m)
       assert.equal(await reconcileOneWebVideoSubmission(after(75_000)), 'idle')
       assert.equal((await post.intent()).state, 'READY')
       assert.equal(await post.publicCount(after(75_000)), 1)
