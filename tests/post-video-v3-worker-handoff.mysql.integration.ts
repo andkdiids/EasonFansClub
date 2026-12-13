@@ -32,8 +32,8 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
   const rows: string[] = []
   try {
     await prisma.user.createMany({data: [
-      {id: ownerId, username: ownerId, passwordHash: 'unused-fixture', nickname: '作者'},
-      {id: reviewerId, username: reviewerId, passwordHash: 'unused-fixture', nickname: '审核员', role: 'SUPER_ADMIN'},
+      {id: ownerId, username: ownerId, usernameNormalized: ownerId, passwordHash: 'unused-fixture', nickname: '作者'},
+      {id: reviewerId, username: reviewerId, usernameNormalized: reviewerId, passwordHash: 'unused-fixture', nickname: '审核员', role: 'SUPER_ADMIN'},
     ]})
     await prisma.board.create({data: {id: boardId, name: '异步视频测试', slug: boardId}})
     await prisma.siteSetting.create({data: {key: 'media.webPostVideo', label: '测试设置', valueType: 'JSON',
