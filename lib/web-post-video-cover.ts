@@ -52,7 +52,9 @@ export async function makePostVideoCover(videoPath: string, durationMs: number, 
   if (selected === null) throw new Error('video_cover_has_no_content')
   await exec(ffmpeg, [
     ...selection(selected), '-n', '-vf', 'scale=640:640:force_original_aspect_ratio=decrease',
-    '-threads', '1', '-c:v', 'mjpeg', '-q:v', '3', '-update', '1', thumbnailPath,
+    '-threads', '1', ...(thumbnailPath.endsWith('.webp')
+      ? ['-c:v', 'libwebp', '-quality', '78', '-f', 'webp']
+      : ['-c:v', 'mjpeg', '-q:v', '3', '-update', '1']), thumbnailPath,
   ], {timeout: 5_000, windowsHide: true, maxBuffer: 64 * 1024})
   return selected
 }

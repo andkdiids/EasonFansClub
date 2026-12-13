@@ -32,17 +32,21 @@ test('claimed video stream is byte bounded, and publish follows both outputs', a
   const writes: string[] = []
   const files: string[] = []
   let finished = 0
+  const phases: string[] = []
   const storage = {
     openSource: async (path: string, bytes: number) => {
       assert.equal(path, job.rawKey); assert.equal(bytes, raw.length)
       return Readable.from([raw.subarray(0, 1024), raw.subarray(1024)])
     },
     writePrivate: async (key: string, file: string, bytes: number, mime: string) => {
-      assert.equal(key, 'web-post-video/ready/' + id + '/' + leaseToken + '/' + (mime === 'video/mp4' ? 'video.mp4' : 'cover.jpg'))
+      assert.equal(key, 'web-post-video/ready/' + id + '/' + leaseToken + '/' + (mime === 'video/mp4' ? 'video.mp4' : 'cover.webp'))
       const content = await readFile(file)
       assert.equal(content.length, bytes)
       if (mime === 'video/mp4') assert.equal(content.toString('ascii', 4, 8), 'ftyp')
-      else assert.deepEqual([...content.subarray(0, 2)], [255, 216])
+      else {
+        assert.equal(content.toString('ascii', 0, 4), 'RIFF')
+        assert.equal(content.toString('ascii', 8, 12), 'WEBP')
+      }
       files.push(file)
       writes.push(mime)
     },
@@ -55,13 +59,18 @@ test('claimed video stream is byte bounded, and publish follows both outputs', a
   }, async () => assert.fail('should not publish an incomplete stream')), /video_source_incomplete/)
   assert.equal(await processClaimedPostVideo(job, policy, bin, storage, async (claimed, output) => {
     assert.equal(claimed.leaseToken, leaseToken)
-    assert.deepEqual(writes, ['video/mp4', 'image/jpeg'])
+    assert.deepEqual(writes, ['video/mp4', 'image/webp'])
     assert.ok(output.durationMs >= 1550 && output.durationMs <= 1650)
     assert.equal(output.width, 160)
     assert.equal(output.height, 240)
     finished++
     return true
+  }, undefined, (phase, milliseconds) => {
+    assert.ok(Number.isFinite(milliseconds) && milliseconds >= 0)
+    phases.push(phase)
   }), true)
   assert.equal(finished, 1)
+  for (const phase of ['sourceRead', 'sourceProbe', 'encode', 'outputProbe', 'cover', 'store', 'commit']) assert.ok(phases.includes(phase), phase)
+  assert.equal(phases.at(-1), 'commit')
   for (const file of files) await assert.rejects(readFile(file), {code: 'ENOENT'})
 })

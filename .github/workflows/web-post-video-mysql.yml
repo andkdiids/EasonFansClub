@@ -52,3 +52,11 @@ jobs:
           docker exec "$SERVICE" mysql -uroot ecfc_post_video_qa -e "CREATE TABLE \`User\` (id VARCHAR(191) PRIMARY KEY) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; INSERT INTO \`User\` VALUES ('fixture-video-owner'), ('fixture-video-other');"
           docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261213200000_add_web_post_video_assets/migration.sql
           pnpm exec tsx --test tests/web-post-video-repository.mysql.integration.ts
+      - name: Verify real video trims, WebP frames and worker timings
+        run: |
+          set -euo pipefail
+          export FFMPEG_PATH="$(node -p "require('@ffmpeg-installer/ffmpeg').path")"
+          export FFPROBE_PATH="$(node -p "require('@ffprobe-installer/ffprobe').path")"
+          test -x "$FFMPEG_PATH"
+          test -x "$FFPROBE_PATH"
+          pnpm exec tsx --test --test-concurrency=1 tests/web-post-video-processor.integration.ts tests/web-post-video-cover.integration.ts tests/web-post-video-worker.integration.ts
