@@ -25,6 +25,7 @@ jobs:
     env:
       PROFILE_QA: '1'
       FORUM_MASONRY_QA: '1'
+      FORUM_DESKTOP_SEARCH_QA: '1'
       FORUM_MASONRY_EVIDENCE: /tmp/ecfc-xcs-qa
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +39,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: pnpm exec tsx --test --test-concurrency=1 tests/forum-discovery.test.ts tests/forum-fish-mode.test.ts tests/forum-masonry-browser.test.ts tests/xiaochenshu-tabs-browser.test.ts tests/forum-navigation-cache-browser.test.ts
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/forum-discovery.test.ts tests/forum-fish-mode.test.ts tests/forum-masonry-browser.test.ts tests/xiaochenshu-tabs-browser.test.ts tests/forum-navigation-cache-browser.test.ts tests/forum-desktop-trending-search-browser.test.ts
       - name: Composer Live Photo source choice and existing upload contract
         env:
           LIVE_PHOTO_QA: '1'
