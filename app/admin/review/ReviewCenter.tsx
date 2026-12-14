@@ -404,6 +404,8 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
   onReject: () => void
   onDelete: () => void
 }>) {
+  const [playingVideoId, setPlayingVideoId] = useState<string | null>(null)
+  const playingVideo = item.media?.find((media) => media.id === playingVideoId)
   const mediaItems = (item.media || []).filter((media) => Boolean(media.src.trim()))
   if (!mediaItems.length && item.cover?.trim()) {
     mediaItems.push({ id: `${item.sourceType}:${item.sourceId}:cover`, src: item.cover.trim(), alt: `${item.title}图片` })
@@ -444,6 +446,23 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
           {mediaItems.some((media) => media.livePhoto?.hasAudio) ? <span className="bg-amber-100 px-2 py-1">含现场声音</span> : null}
         </p>
       ) : null}
+      {mediaItems.some((media) => media.video) ? <div className="mt-3 flex flex-wrap gap-2">
+        {mediaItems.filter((media) => media.video).map((media, index) => (
+          <button key={media.id} type="button" aria-pressed={playingVideoId === media.id}
+            onClick={() => setPlayingVideoId(playingVideoId === media.id ? null : media.id)}
+            className="rounded border border-sky-200 px-3 py-2 text-xs font-bold text-brand-700">
+            {playingVideoId === media.id ? '关闭视频' : `预览视频 ${index + 1}`}
+            {media.video?.durationMs != null ? ` · ${(media.video.durationMs / 1000).toFixed(1)} 秒` : ''}
+          </button>
+        ))}
+      </div> : null}
+      {playingVideo?.video ? <div className="mt-3">
+        <video key={playingVideo.id} className="max-h-[50vh] max-w-full rounded bg-black" controls playsInline preload="none"
+          poster={playingVideo.previewSrc || playingVideo.src} src={playingVideo.video.videoUrl} aria-label="审核视频" />
+        {item.body && item.body !== item.summary ? <details className="mt-2 whitespace-pre-wrap break-words text-sm">
+          <summary>查看完整正文</summary>{item.body}
+        </details> : null}
+      </div> : null}
       {item.postDetails ? <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-black text-slate-600">
         <span>投稿分区：<span className="text-brand-700">{item.postDetails.boardName}</span></span>
         {item.actions.approve ? <label className="flex items-center gap-1.5">发布分区：

@@ -225,6 +225,19 @@ async function loadTypeItems(type: ReviewSourceType, status: ReviewStatus | 'ALL
         select: { id: true, name: true, slug: true },
       }),
     ])
+
+    // One indexed lookup for this page; never expose storage keys to the reviewer.
+    const videoCoverId = (url: string | null | undefined) =>
+      /^\/api\/media\/post-video\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/cover$/.exec(url || '')?.[1]
+    const videoIds = [...new Set(rows.flatMap((row) =>
+      row.PostMedia.flatMap((media) => { const id = videoCoverId(media.url); return id ? [id] : [] }),
+    ))]
+    const videoRows = videoIds.length ? await prisma.webPostVideoAsset.findMany({
+      where: { id: { in: videoIds }, state: 'READY', videoKey: { not: null },
+        consumedByPostId: { in: rows.map((row) => row.id) } },
+      select: { id: true, ownerId: true, consumedByPostId: true, durationMs: true },
+    }) : []
+    const videoById = new Map(videoRows.map((video) => [video.id, video]))
     const boardOptions = mergeForumBoardOptions(boardRows).map((board) => ({
       id: board.id,
       name: getForumBoardDisplayName(board),
@@ -242,11 +255,17 @@ async function loadTypeItems(type: ReviewSourceType, status: ReviewStatus | 'ALL
         const src = publicImageUrl(media.url)
         if (!src) return []
         const liveId = livePhotoIdFromUrl(media.url)
+        const clipId = videoCoverId(media.url)
+        const clip = clipId ? videoById.get(clipId) : undefined
+        const video = clip && clip.consumedByPostId === row.id && clip.ownerId === row.User.id
+          ? { videoUrl: `/api/media/post-video/${clip.id}/video`, durationMs: clip.durationMs } : undefined
+
         return [{
           id: media.id,
           src,
           previewSrc: publicImageUrl(media.thumbnail) || undefined,
-          alt: `帖子图片 ${index + 1}`,
+          alt: video ? `帖子视频封面 ${index + 1}` : `帖子图片 ${index + 1}`,
+          ...(video ? {video} : {}),
           ...(liveId ? {
             livePhoto: {
               id: liveId,
