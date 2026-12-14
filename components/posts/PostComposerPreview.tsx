@@ -122,9 +122,9 @@ function PreviewPost({ payload, id, author, localMedia, view }: {
   </main>
 }
 
-export function PostComposerPreview({ payload, postId, author, localMedia, onClose, onPublish }: {
+export function PostComposerPreview({ payload, postId, author, localMedia, onClose, onPublish, publishDisabled = false }: {
   payload: PostDraftPayload; postId: string; author: ComposerPreviewAuthor; localMedia: ComposerLocalPreviewAsset[];
-  onClose: () => void; onPublish: () => void;
+  onClose: () => void; onPublish: () => void; publishDisabled?: boolean;
 }) {
   const isDesktop = useIsDesktopMediaQuery()
   const [showPhone, setShowPhone] = useState(false)
@@ -150,7 +150,7 @@ export function PostComposerPreview({ payload, postId, author, localMedia, onClo
       : <div ref={shell} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[var(--background)]">{content}</div>}
     <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-2">
       <button type="button" onClick={onClose} className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold">返回编辑</button>
-      <button type="button" onClick={onPublish} className={composerSubmit}>发布</button>
+      <button type="button" onClick={onPublish} disabled={publishDisabled} className={composerSubmit}>发布</button>
     </div>
   </ComposerModal>
 }

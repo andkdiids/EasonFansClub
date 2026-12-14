@@ -742,6 +742,25 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.match(videoMigration, /CREATE TABLE `WebPostVideoAsset`/)
   assert.equal((videoMigration.match(/;/g) ?? []).length, 1)
   assert.doesNotMatch(videoMigration, /\b(?:ALTER|DROP|UPDATE|TRUNCATE|DELETE|RENAME)\b/i)
+  // V3 permits this exact new intent table and its inverse relation, not changes to existing columns.
+  assert.deepEqual(comparableBlocks.get('WebPostVideoSubmission'), [
+    'postId String @id', 'assetIds Json', 'topicNames Json', 'requiresReview Boolean',
+    'state String @default("PROCESSING") @db.VarChar(20)', 'nextCheckAt DateTime @default(now())',
+    'createdAt DateTime @default(now())', 'updatedAt DateTime @updatedAt',
+    'Post Post @relation(fields: [postId], references: [id], onDelete: Cascade)',
+    '@@index([state, nextCheckAt, postId], map: "WebPostVideoSubmission_due_idx")',
+  ])
+  assert.ok(comparableBlocks.delete('WebPostVideoSubmission'))
+  const postFields = comparableBlocks.get('Post')!
+  const inverse = 'WebVideoSubmission WebPostVideoSubmission?'
+  assert.equal(postFields.filter(field => field === inverse).length, 1)
+  comparableBlocks.set('Post', postFields.filter(field => field !== inverse))
+  const submissionSql = read('prisma/migrations/20261213202500_web_video_submission_intent/migration.sql')
+  const statements = submissionSql.split(';').map(part => part.trim()).filter(Boolean)
+  assert.equal(statements.length, 2)
+  assert.ok(statements[0].startsWith('CREATE TABLE `WebPostVideoSubmission` ('))
+  assert.equal(statements[1], 'ALTER TABLE `WebPostVideoSubmission` ADD CONSTRAINT `WebPostVideoSubmission_postId_fkey` FOREIGN KEY (`postId`) REFERENCES `Post`(`id`) ON DELETE CASCADE ON UPDATE CASCADE')
+  assert.doesNotMatch(statements[0], /\b(?:DROP|TRUNCATE|DELETE|RENAME)\b/i)
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

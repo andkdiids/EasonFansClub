@@ -1,5 +1,7 @@
 'use client'
 
+import { PROFILE_VIDEO_BATCH_SIZE, type ProfileVideoStatus } from '@/lib/profile-video-status'
+
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -90,6 +92,7 @@ type PostCard = {
   likeCount?: number
   replyCount?: number
   publicationStatus?: string
+  videoProcessingStatus?: ProfileVideoStatus
   userPostGroupId?: string | null
   media: Array<{ id: string; type: string; coverUrl: string }>
 }
@@ -688,6 +691,81 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
     return () => window.clearTimeout(timer)
   }, [visibilityStatus])
 
+  const watchedVideoKey = isSelf ? state.items.filter((item) =>
+    item.videoProcessingStatus === 'PROCESSING' || item.videoProcessingStatus === 'WAITING_REVIEW',
+  ).map(({ id }) => id).join(',') : ''
+
+  useEffect(() => {
+    if (!watchedVideoKey) return
+    const ids = watchedVideoKey.split(',')
+    let offset = 0
+    let timer: number | undefined
+    let inFlight: AbortController | undefined
+    let disposed = false
+    const clear = () => {
+      window.clearTimeout(timer)
+      inFlight?.abort()
+      inFlight = undefined
+    }
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer)
+      if (!disposed && document.visibilityState === 'visible') timer = window.setTimeout(() => void update(), delay)
+    }
+    const update = async () => {
+      if (disposed || inFlight || document.visibilityState !== 'visible') return
+      const controller = new AbortController()
+      inFlight = controller
+      const limit = window.setTimeout(() => controller.abort(), 8000)
+      const batch = ids.slice(offset, offset + PROFILE_VIDEO_BATCH_SIZE)
+      offset = offset + PROFILE_VIDEO_BATCH_SIZE < ids.length ? offset + PROFILE_VIDEO_BATCH_SIZE : 0
+      try {
+        const query = new URLSearchParams({module: 'video-status', ids: batch.join(',')})
+        const response = await fetch(`/api/users/${uid}/public-modules?${query}`, {
+          cache: 'no-store', signal: controller.signal,
+        })
+        if (!response.ok) return
+        const data = await response.json() as {items: Array<Pick<PostCard,
+          'id' | 'publicationStatus' | 'publishedAt' | 'media' | 'mediaCount' | 'hasLivePhoto'
+        > & {videoProcessingStatus: ProfileVideoStatus | null}>}
+        if (disposed || controller.signal.aborted) return
+        const snapshots = new Map(data.items.map((item) => [item.id, item]))
+        setState((previous) => {
+          let changed = false
+          const items = previous.items.map((item) => {
+            const snapshot = snapshots.get(item.id)
+            if (!snapshot || (item.videoProcessingStatus !== 'PROCESSING' && item.videoProcessingStatus !== 'WAITING_REVIEW')) return item
+            const status = snapshot.videoProcessingStatus ?? undefined
+            if (status === item.videoProcessingStatus && snapshot.publicationStatus === item.publicationStatus
+              && snapshot.mediaCount === item.mediaCount && snapshot.media[0]?.coverUrl === item.media[0]?.coverUrl) return item
+            changed = true
+            return { ...item, ...snapshot, videoProcessingStatus: status,
+              isArtisticTextCover: snapshot.mediaCount ? false : item.isArtisticTextCover }
+          })
+          return changed ? { ...previous, items } : previous
+        })
+      } catch {
+        // Keep the last real state; retry at the normal cadence.
+      } finally {
+        window.clearTimeout(limit)
+        if (inFlight === controller) {
+          inFlight = undefined
+          schedule(20_000)
+        }
+      }
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') schedule(0)
+      else clear()
+    }
+    schedule(20_000)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      disposed = true
+      clear()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [uid, watchedVideoKey])
+
   const rememberPosition = useCallback(() => {
     if (!isSelf || positionGeneration.current !== currentProfilePositionGeneration() ||
       state.loading || state.failed || loadingMore || !state.pagination) return
@@ -1083,6 +1161,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
           const art = !cover && post.isArtisticTextCover
           const cardClassName = art ? 'profile-v2-cell profile-v2-cell--art' : 'profile-v2-cell'
           const cardBody = <>
+                {post.videoProcessingStatus && <span className="absolute left-2 top-2 z-10 rounded bg-slate-900 px-2 py-1 text-xs text-white">{post.videoProcessingStatus === 'FAILED' ? '视频处理失败' : post.videoProcessingStatus === 'WAITING_REVIEW' ? '待审核' : '视频处理中'}</span>}
                 {cover ? (
                   <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
                 ) : art ? (

@@ -2,7 +2,9 @@ import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pac
 import { composerDraftIdForPost, finalizeComposerDraft, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { getActiveWebPostVideoPolicy } from '@/lib/web-post-video-runtime'
-import { claimPostVideosForNewPost, parseRequestedWebPostVideoIds } from '@/lib/web-post-video-publish'
+import { parseRequestedWebPostVideoIds } from '@/lib/web-post-video-publish'
+import { reserveSubmittedPostVideos } from '@/lib/web-post-video-submission'
+import { describeVideoSubmissionReceipt } from '@/lib/web-post-video-submission-state'
 import { VideoPolicyError } from '@/lib/web-post-video-policy'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -141,12 +143,13 @@ export async function GET(request: Request) {
     if (!id) return NextResponse.json({ code: 'INVALID_SUBMISSION_KEY' }, { status: 400, headers })
     const post = await prisma.post.findFirst({
       where: { id, authorId: auth.user.id },
-      select: { id: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, isDeleted: true },
+      select: { id: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, WebVideoSubmission: { select: { state: true } }, isDeleted: true },
     })
     if (!post) return NextResponse.json({ code: 'SUBMISSION_NOT_FOUND' }, { status: 404, headers })
     if (post.isDeleted) return NextResponse.json({ code: 'POST_SUBMISSION_REMOVED' }, { status: 409, headers })
     return NextResponse.json({
       post: { id: post.id }, moderationStatus: post.moderationStatus,
+      ...describeVideoSubmissionReceipt(post.WebVideoSubmission?.state),
       publicationStatus: post.publicationStatus, scheduledPublishAt: post.scheduledPublishAt?.toISOString() || null,
     }, { headers })
   }
@@ -299,15 +302,17 @@ export async function POST(request: Request) {
     if (!retryPostId) return null
     const post = await prisma.post.findFirst({
       where: { id: retryPostId, authorId },
-      select: { id: true, status: true, visibility: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, isDeleted: true },
+      select: { id: true, status: true, visibility: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, WebVideoSubmission: { select: { state: true } }, publishedAt: true, isDeleted: true },
     })
     if (!post) return null
     if (post.isDeleted) {
       return NextResponse.json({ code: 'POST_SUBMISSION_REMOVED', message: '这次发布已处理，原帖已删除，请勿重复提交。' }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
     }
     const detailUrl = '/posts/' + post.id
+    const { WebVideoSubmission, ...postFields } = post
     return NextResponse.json({
-      post: { ...post, detailUrl }, detailUrl, moderationStatus: post.moderationStatus,
+      post: { ...postFields, detailUrl }, detailUrl, moderationStatus: post.moderationStatus,
+      ...describeVideoSubmissionReceipt(WebVideoSubmission?.state),
       publicationStatus: post.publicationStatus, scheduledPublishAt: post.scheduledPublishAt?.toISOString() || null,
       message: '已确认上次提交结果。',
     }, { headers: { 'Cache-Control': 'private, no-store' } })
@@ -520,6 +525,7 @@ export async function POST(request: Request) {
     const canPublishImmediately = isAdmin
     const moderationStatus = canPublishImmediately ? 'APPROVED' as const : 'PENDING' as const
     const isScheduled = publishMode === 'SCHEDULED'
+    const holdForVideo = !!videoPolicy && videoAssetIds.length > 0
 
     // IP metadata is optional. A provider, proxy header, or parser failure must
     // never prevent the primary post transaction from running.
@@ -573,20 +579,21 @@ export async function POST(request: Request) {
           // Preserve the author's expiryType verbatim. A scheduled post keeps
           // expiresAt NULL until the publication job resolves the deadline at
           // the real publication time; an immediate post resolves it now.
-          ...(canPublishImmediately && !isScheduled
+          ...(!holdForVideo && canPublishImmediately && !isScheduled
             ? resolvePostExpiry(expiryType, createdAt)
             : { expiryType: parsePostExpiryType(expiryType), expiresAt: null }),
-          status: isScheduled ? 'DRAFT' : 'PUBLISHED',
+          status: holdForVideo || isScheduled ? 'DRAFT' : 'PUBLISHED',
           visibility,
-          moderationStatus,
-          publicationStatus: isScheduled ? 'SCHEDULED' : canPublishImmediately ? 'PUBLISHED' : 'WAITING_REVIEW',
+          // APPROVED here is a legacy-compatible hidden hold; no review record or publication event exists yet.
+          moderationStatus: holdForVideo ? 'APPROVED' : moderationStatus,
+          publicationStatus: holdForVideo ? 'WAITING_REVIEW' : isScheduled ? 'SCHEDULED' : canPublishImmediately ? 'PUBLISHED' : 'WAITING_REVIEW',
           scheduledPublishAt: requestedSchedule,
-          publishedAt: canPublishImmediately && !isScheduled ? createdAt : null,
+          publishedAt: !holdForVideo && canPublishImmediately && !isScheduled ? createdAt : null,
           stickerId: rawStickerId || undefined,
         },
         select: { id: true, status: true, visibility: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, isDeleted: true },
       })
-      await tx.postPublicationEvent.create({
+      if (!holdForVideo) await tx.postPublicationEvent.create({
         data: {
           postId: post.id,
           triggerType: canPublishImmediately ? 'POST_CREATED' : 'POST_APPROVED',
@@ -594,7 +601,7 @@ export async function POST(request: Request) {
           availableAt: createdAt,
         },
       })
-      await syncPostTopics(tx, post.id, topicNames, user.id)
+      if (!holdForVideo) await syncPostTopics(tx, post.id, topicNames, user.id)
       if (imageUrls.length) {
         phase = 'post-transaction.media-create'
         const liveAssets = await resolveLivePhotoMedia(imageUrls, user.id, tx)
@@ -619,12 +626,24 @@ export async function POST(request: Request) {
 
       if (videoPolicy && videoAssetIds.length) {
         phase = 'post-transaction.video-create'
-        await claimPostVideosForNewPost(tx, user.id, post.id, videoAssetIds, videoPolicy, imageUrls.length, createdAt)
+        await reserveSubmittedPostVideos(tx, {
+          ownerId: user.id, postId: post.id, requested: videoAssetIds, policy: videoPolicy,
+          topicNames, requiresReview: !canPublishImmediately, now: createdAt,
+        })
       }
       const completedDraft = exactDraft || (freshDraftId ? { id: freshDraftId, version: 1 } : null)
       await finalizeComposerDraft(tx, user.id, completedDraft)
       return { post }
     })
+
+    if (holdForVideo) {
+      const detailUrl = '/posts/' + result.post.id
+      return NextResponse.json({
+        post: { id: result.post.id, detailUrl }, detailUrl, publicationStatus: result.post.publicationStatus,
+        ...describeVideoSubmissionReceipt('PROCESSING'),
+        message: '帖子已提交，视频将在后台自动处理，处理完成后进入审核。',
+      }, { status: 201, headers: { 'Cache-Control': 'private, no-store' } })
+    }
 
     // The post and its media are the primary transaction. Audit history,
     // notifications, counters, activity, rewards/achievements and IP profile

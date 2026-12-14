@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile as rawExec } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
+import { mkdtemp, readFile, rm, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -96,4 +98,260 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
       } finally { await browser.close() }
     }
   } finally { await rm(temp,{recursive:true,force:true}) }
+})
+
+test('durable upload returns to forum before video processing completes', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 80_000,
+}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'ecfc-v3-publish-'))
+  try {
+    const file = join(temp, 'clip.mp4')
+    await execFile(ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t','4',
+      '-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',file], {timeout:10_000})
+    const clip = await readFile(file)
+    const bundle = await buildFixtureBundle(fixture)
+    for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+      const browser = await engine.launch()
+      try {
+        const origin = 'http://localhost:19473'
+        const cos = 'https://fixture-1234567890.cos.ap-test.myqcloud.com/clip'
+        const context = await browser.newContext({viewport:{width, height:740}})
+        await context.addInitScript(() => {
+          const nativeSend = XMLHttpRequest.prototype.send
+          XMLHttpRequest.prototype.send = function(body) {
+            if (body instanceof Blob) {
+              ;(window as Window & {videoUploadHash?: Promise<string>}).videoUploadHash = body.arrayBuffer()
+                .then(bytes => crypto.subtle.digest('SHA-256', bytes))
+                .then(digest => Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''))
+            }
+            return nativeSend.call(this, body)
+          }
+        })
+        await context.route(origin + '/posts/new', route => route.fulfill({contentType:'text/html',
+          body:'<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + bundle.css + '</style><div id="root"></div>'}))
+        await context.route('**/api/posts/draft', route => route.fulfill({json:{draft:null}}))
+        let uploaded = false
+        let posts = 0
+        let receiptReleased = false
+        let finishUpload!: () => void
+        let finishPost!: () => void
+        const durable = new Promise<void>(resolve => { finishUpload = resolve })
+        const receipt = new Promise<void>(resolve => { finishPost = resolve })
+        await context.route(cos, route => {
+          const headers = {'access-control-allow-origin':origin, 'access-control-allow-methods':'OPTIONS, PUT',
+            'access-control-allow-headers':route.request().headers()['access-control-request-headers'] || '*'}
+          if (route.request().method() === 'OPTIONS') return route.fulfill({status:204, headers})
+          assert.equal(route.request().method(), 'PUT')
+          // WebKit's intercepted channel may omit the Blob body even though the browser sent it.
+          const intercepted = route.request().postDataBuffer()
+          if (intercepted) assert.equal(createHash('sha256').update(intercepted).digest('hex'), createHash('sha256').update(clip).digest('hex'))
+          uploaded = true
+          return route.fulfill({status:200, headers})
+        })
+        await context.route('**/api/media/post-video/upload**', async route => {
+          if (route.request().method() === 'GET') return route.fulfill({json:route.request().url().includes('?asset=')
+            ? {id:assetId,state:'QUEUED'} : {enabled:true,maxBytes:2_000_000,maxCount:3,maxDurationSeconds:15}})
+          const body = route.request().postDataJSON()
+          if (body.action === 'reserve') return route.fulfill({json:{id:assetId,state:'UPLOADING',partBytes:clip.length,partCount:1}})
+          if (body.action === 'parts') return route.fulfill({json:{parts:[{number:1,method:'PUT',url:cos,bytes:clip.length}]}})
+          assert.equal(body.action, 'complete')
+          assert.equal(uploaded, true)
+          await durable
+          return route.fulfill({json:{state:'QUEUED'}})
+        })
+        await context.route('**/api/posts', async route => {
+          assert.equal(route.request().method(), 'POST')
+          assert.equal(uploaded, true)
+          assert.deepEqual(route.request().postDataJSON().videoAssetIds,[assetId])
+          assert.ok(route.request().headers()['x-post-create-key'])
+          posts++
+          await receipt
+          receiptReleased = true
+          return route.fulfill({status:202,json:{post:{id:'qa-video-post'},videoProcessingStatus:'PROCESSING'}})
+        })
+        const page = await context.newPage()
+        await page.goto(origin + '/posts/new')
+        await page.addScriptTag({content:bundle.js})
+        await page.getByPlaceholder('请输入帖子标题').fill('异步发布真实视频')
+        await page.locator('[contenteditable="true"]').first().fill('视频提交后无需等待转码。')
+        const chosen = page.waitForEvent('filechooser')
+        await page.getByRole('button',{name:'图片/视频',exact:true}).click()
+        const completing = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/media/post-video/upload')
+          && req.postDataJSON().action === 'complete')
+        await (await chosen).setFiles({name:'sample.mp4',mimeType:'video/mp4',buffer:clip})
+        await completing
+        const digest = await page.evaluate(() => (window as Window & {videoUploadHash?:Promise<string>}).videoUploadHash)
+        assert.equal(digest, createHash('sha256').update(clip).digest('hex'))
+        await page.getByRole('button',{name:'发布',exact:true}).click()
+        await page.getByRole('button',{name:'确认发布',exact:true}).click()
+        assert.equal(posts, 0)
+        assert.equal(new URL(page.url()).pathname,'/posts/new')
+        const initialSubmit = page.waitForRequest(req => req.method() === 'POST' && req.url() === origin + '/api/posts')
+        finishUpload()
+        await initialSubmit
+        assert.equal(new URL(page.url()).pathname,'/posts/new')
+        assert.equal(receiptReleased,false)
+        finishPost()
+        await page.waitForURL(origin + '/forum')
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('forum-video-submission:test-user')),'PROCESSING')
+        assert.equal(posts,1)
+        await context.close()
+      } finally { await browser.close() }
+    }
+  } finally { await rm(temp,{recursive:true,force:true}) }
+})
+
+test('review center keeps the MP4 unloaded until requested and plays the real protected-preview fixture', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 90_000,
+}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'ecfc-review-video-'))
+  const file = join(temp, 'review.mp4')
+  try {
+    await execFile(ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t','4',
+      '-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',file], {timeout:10_000})
+    const clip = await readFile(file)
+    const bundle = await buildFixtureBundle([
+      "import { createRoot } from 'react-dom/client'",
+      "import { ReviewCenter } from './app/admin/review/ReviewCenter'",
+      "createRoot(document.getElementById('root')).render(<ReviewCenter initialType='post' />)",
+    ].join('\n'))
+    const mediaPath = '/api/media/post-video/' + assetId
+    const cover = mediaPath + '/cover'
+    const video = mediaPath + '/video'
+    let requests = 0
+    const server = createServer((req, res) => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      if (path === '/admin/review') {
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'})
+        return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div>')
+      }
+      if (path === '/api/admin/review') {
+        res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'})
+        return res.end(JSON.stringify({items:[{
+          id:'r1',sourceType:'POST',sourceId:'p1',title:'待审视频夹具',status:'PENDING',publicationStatus:'WAITING_REVIEW',
+          author:{name:'测试作者',uid:123},actions:{approve:true,reject:true}, summary:'内容摘要',body:'完整正文示例',
+          media:[{id:'m1',src:cover,alt:'视频封面',video:{videoUrl:video,durationMs:4000}}],
+        }],page:1,hasMore:false,total:1}))
+      }
+      if (path === cover) {
+        res.writeHead(200, {'Content-Type':'image/svg+xml'})
+        return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#1267a9"/></svg>')
+      }
+      if (path === video) {
+        requests++
+        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '')
+        const start = range ? Number(range[1]) : 0
+        const end = range?.[2] ? Math.min(Number(range[2]),clip.length-1) : clip.length-1
+        if (start > end) {res.writeHead(416,{'Content-Range':'bytes */'+clip.length});return res.end()}
+        const body = clip.subarray(start,end+1)
+        const headers: Record<string,string|number> = {'Content-Type':'video/mp4','Accept-Ranges':'bytes',
+          'Content-Length':body.length,'Cache-Control':'no-store'}
+        if (range) headers['Content-Range'] = 'bytes '+start+'-'+end+'/'+clip.length
+        res.writeHead(range ? 206 : 200, headers)
+        return res.end(req.method==='HEAD' ? undefined : body)
+      }
+      res.writeHead(404)
+      return res.end()
+    })
+    await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+    try {
+      const address = server.address()
+      assert.ok(address && typeof address!=='string')
+      const root = 'http://127.0.0.1:'+address.port
+      for (const [engine, width] of [[chromium,1280],[webkit,390]] as const) {
+        const browser = await engine.launch()
+        try {
+          const page = await browser.newPage({viewport:{width,height:740}})
+          page.setDefaultTimeout(12_000)
+          const before = requests
+          await page.goto(root+'/admin/review')
+          await page.addScriptTag({content:bundle.js})
+          const open = page.getByRole('button',{name:/预览视频 1 · 4\.0 秒/})
+          await open.waitFor()
+          assert.equal(await page.locator('video').count(),0)
+          assert.equal(requests,before)
+          await open.click()
+          const player = page.locator('video[aria-label="审核视频"]')
+          await player.waitFor()
+          assert.equal(await player.getAttribute('poster'),cover)
+          assert.equal(await player.getAttribute('preload'),'none')
+          await player.evaluate(async element => {
+            if (!(element instanceof HTMLVideoElement)) throw new Error("Expected the native video player")
+            element.muted = true
+            await element.play()
+          })
+          await page.waitForFunction(() => {
+            const node = document.querySelector<HTMLVideoElement>('video[aria-label="审核视频"]')
+            return Boolean(node && node.videoWidth===160 && node.currentTime>0.1 && Math.abs(node.duration-4)<0.15)
+          })
+          assert.ok(requests>before)
+          await player.evaluate(element=>{if (!(element instanceof HTMLVideoElement)) throw new Error("Expected the native video player");element.pause();element.currentTime=2})
+          await page.waitForFunction(() => {
+            const node = document.querySelector<HTMLVideoElement>('video[aria-label="审核视频"]')
+            return Boolean(node && !node.seeking && Math.abs(node.currentTime-2)<0.15)
+          })
+          await page.getByRole('button',{name:/关闭视频/}).click()
+          await player.waitFor({state:'detached'})
+        } finally { await browser.close() }
+      }
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()))
+    }
+  } finally { await unlink(file).catch(()=>{}); await rmdir(temp) }
+})
+
+test('held video editor preserves text on stale save and sends only allowed fields', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 80_000,
+}, async () => {
+  const revision = '2026-12-14T04:00:00.000Z'
+  const bundle = await buildFixtureBundle([
+    "import { createRoot } from 'react-dom/client'",
+    "import { PostVideoSubmissionPanel } from './components/posts/PostVideoSubmissionPanel'",
+    "const owner = !location.search.includes('reader')",
+    "createRoot(document.getElementById('root')).render(<PostVideoSubmissionPanel postId='qa-held' title='测试标题' initialState='PROCESSING' canManage={owner} editInitial={owner ? {revision:'2026-12-14T04:00:00.000Z', content:'原来的测试正文', richContent:null} : null} />)",
+  ].join('\n'))
+  for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({viewport: {width, height: 844}})
+      const writes: Record<string, unknown>[] = []
+      await context.route('http://localhost:19473/posts/qa-held*', route => route.fulfill({contentType: 'text/html',
+        body: '<!doctype html><meta charset="utf-8"><div id="root"></div>'}))
+      await context.route('**/api/posts/qa-held/video-submission', route =>
+        route.fulfill({json: {state: 'PROCESSING', assets: []}}))
+      await context.route('**/api/posts/qa-held', route => {
+        assert.equal(route.request().method(), 'PATCH')
+        writes.push(route.request().postDataJSON())
+        return writes.length === 1 ? route.fulfill({status: 409, json: {message: '帖子已变化，请先复制未保存的内容，再刷新重试。'}})
+          : route.fulfill({json: {message: '已保存帖子内容。'}})
+      })
+      const page = await context.newPage()
+      await page.goto('http://localhost:19473/posts/qa-held?reader')
+      await page.addScriptTag({content: bundle.js})
+      await page.getByRole('heading', {name: '测试标题'}).waitFor()
+      assert.equal(await page.getByRole('button', {name: '编辑帖子内容'}).count(), 0)
+      await page.goto('http://localhost:19473/posts/qa-held')
+      await page.addScriptTag({content: bundle.js})
+      await page.getByRole('button', {name: '编辑帖子内容'}).click()
+      const input = page.getByRole('textbox', {name: '标题'})
+      await input.fill('刚修改的标题')
+      const rich = page.locator('[contenteditable="true"]')
+      await rich.fill('刚修改的测试正文')
+      await page.getByRole('button', {name: '保存', exact: true}).click()
+      await page.getByRole('alert').getByText('帖子已变化，请先复制未保存的内容，再刷新重试。').waitFor()
+      assert.equal(await input.inputValue(), '刚修改的标题')
+      assert.equal(await rich.innerText(), '刚修改的测试正文')
+      assert.deepEqual(Object.keys(writes[0]).sort(), ['content', 'revision', 'richContent', 'title', 'videoHeldEdit'])
+      assert.equal(writes[0].videoHeldEdit, true)
+      assert.equal(writes[0].revision, revision)
+      assert.equal(writes[0].title, '刚修改的标题')
+      assert.equal(writes[0].content, '刚修改的测试正文')
+      assert.ok(writes[0].richContent)
+      await page.getByRole('button', {name: '保存', exact: true}).click()
+      await page.getByRole('button', {name: '编辑帖子内容'}).waitFor()
+      assert.equal(writes.length, 2)
+      assert.deepEqual(writes[0], writes[1])
+    } finally { await browser.close() }
+  }
 })

@@ -982,3 +982,56 @@ test('batch actions are bordered, top-sticky and preserve the current grid on Fi
     } finally { await browser.close() }
   }
 })
+
+test('own profile updates pending video and cover in place, suspends while hidden, and stops after approval', {
+  skip: !QA, timeout: 90_000,
+}, async () => {
+  for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    const browser = await engine.launch()
+    try {
+      const {page, context} = await open(browser, width)
+      await page.clock.install()
+      await page.evaluate(`(() => {
+        window.__posts.unshift({id:'video-1', title:'正在处理的视频', content:'保留正文', createdAt:'2026-12-13T10:00:00Z',
+          isProfilePinned:false, mediaCount:0, hasLivePhoto:false, media:[], publicationStatus:'WAITING_REVIEW',
+          videoProcessingStatus:'PROCESSING', visibility:'PUBLIC'})
+        window.__videoStatusCalls = []
+        window.__mockVisibility = 'visible'
+        Object.defineProperty(document, 'visibilityState', {configurable:true, get:()=>window.__mockVisibility})
+        const original = window.fetch
+        window.fetch = (input, init) => {
+          const url = new URL(typeof input === 'string' ? input : input.url, location.href)
+          if (url.searchParams.get('module') !== 'video-status') return original(input, init)
+          window.__videoStatusCalls.push(url.searchParams.get('ids'))
+          const pending = window.__videoStatusCalls.length === 1
+          return Promise.resolve(new Response(JSON.stringify({items:[{id:'video-1',
+            videoProcessingStatus: pending ? 'WAITING_REVIEW' : null,
+            publicationStatus: pending ? 'WAITING_REVIEW' : 'PUBLISHED', publishedAt: pending ? null : '2026-12-13T10:05:00Z',
+            media:[{id:'cover',type:'IMAGE',coverUrl:'/img/video/cover.webp'}], mediaCount:1, hasLivePhoto:false}]}),
+            {headers:{'Content-Type':'application/json'}}))
+        }
+      })()`)
+      await mount(page, {id: 'self-1'}, { isSelf: true, viewerId: 'self-1' })
+      const label = (name: string) => page.getByText(name, {exact: true})
+      await label('视频处理中').waitFor()
+      const card = page.locator('.profile-v2-cell').filter({hasText:'视频处理中'})
+      await card.evaluate((node) => node.setAttribute('data-test-live-card', 'kept'))
+      const workRequests = () => page.evaluate(`window.__profileQueries.filter(url => url.includes('module=posts')).length`)
+      const before = await workRequests()
+      await page.evaluate(`window.__mockVisibility='hidden'; document.dispatchEvent(new Event('visibilitychange'))`)
+      await page.clock.fastForward(60_000)
+      assert.deepEqual(await page.evaluate('window.__videoStatusCalls'), [])
+      await page.evaluate(`window.__mockVisibility='visible'; document.dispatchEvent(new Event('visibilitychange'))`)
+      await page.clock.runFor(100)
+      await label('待审核').waitFor()
+      await page.locator('[data-test-live-card=kept] img[src="/img/video/cover.webp"]').waitFor()
+      await page.clock.fastForward(20_100)
+      await label('待审核').waitFor({state:'hidden'})
+      await page.clock.fastForward(60_000)
+      assert.deepEqual(await page.evaluate('window.__videoStatusCalls'), ['video-1','video-1'])
+      assert.equal(await workRequests(), before)
+      assert.equal(await page.locator('[data-test-live-card=kept]').count(), 1)
+      await context.close()
+    } finally { await browser.close() }
+  }
+})

@@ -115,6 +115,24 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
   const categoryBarRef = useRef<HTMLElement>(null)
   const [draftCount, setDraftCount] = useState(0)
   const [savedDraftNotice, setSavedDraftNotice] = useState(false)
+  const [videoSubmissionNotice, setVideoSubmissionNotice] = useState<'PROCESSING' | 'FAILED' | null>(null)
+  useEffect(() => {
+    if (!viewerScope.startsWith('viewer:')) return
+    const key = 'forum-video-submission:' + viewerScope.slice(7)
+    try {
+      const storage = window.sessionStorage
+      const status = storage.getItem(key)
+      if (status === 'PROCESSING' || status === 'FAILED') {
+        storage.removeItem(key)
+        setVideoSubmissionNotice(status)
+      }
+    } catch { /* optional storage */ }
+  }, [viewerScope])
+  useEffect(() => {
+    if (!videoSubmissionNotice) return
+    const timer = window.setTimeout(() => setVideoSubmissionNotice(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [videoSubmissionNotice])
   const draftReturnScroll = useRef<number | null>(null)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(true)
@@ -891,7 +909,8 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
 
   return (
     <section ref={pullSurfaceRef} className="forum-discovery-page" data-forum-discovery data-forum-presentation={presentationMode} data-forum-minimal={minimalMode ? 'true' : 'false'}>
-      {savedDraftNotice ? <div role="status" className="pointer-events-none fixed inset-x-0 top-20 z-50 mx-auto w-fit rounded-full bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-md">草稿已保存</div> : null}
+      {videoSubmissionNotice ? <div role="status" className="pointer-events-none fixed inset-x-3 top-20 z-50 mx-auto w-fit max-w-[calc(100%-1.5rem)] rounded-2xl bg-slate-900 px-4 py-2 text-center text-sm font-medium text-white shadow-md">{videoSubmissionNotice === 'FAILED' ? '视频处理失败，请前往个人主页重试。' : '帖子已提交，视频将在后台自动处理，处理完成后进入审核。'}</div> : null}
+      {!videoSubmissionNotice && savedDraftNotice ? <div role="status" className="pointer-events-none fixed inset-x-0 top-20 z-50 mx-auto w-fit rounded-full bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-md">草稿已保存</div> : null}
       {presentationMode === 'fish' ? (
       <div className="forum-discovery-pull-indicator" style={{ height: pullDistance ? `${pullDistance}px` : undefined }} aria-live="polite">
         {pullDistance >= 64 ? '松开刷新' : pullDistance > 8 ? '下拉刷新' : ''}

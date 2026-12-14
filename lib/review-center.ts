@@ -96,6 +96,7 @@ export type ReviewMedia = {
   src: string
   previewSrc?: string
   alt: string
+  video?: { videoUrl: string; durationMs: number | null }
   livePhoto?: { id: string; videoUrl: string; durationMs?: number | null; hasAudio?: boolean }
 }
 

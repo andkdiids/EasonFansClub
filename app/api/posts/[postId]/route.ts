@@ -44,6 +44,7 @@ import { claimPostVideosForNewPost, parseRequestedWebPostVideoIds } from '@/lib/
 import { parseRemovedVideoMediaIds, planWebPostVideoEdit } from '@/lib/web-post-video-edit'
 import { VideoPolicyError } from '@/lib/web-post-video-policy'
 import { parsePostVisibility } from '@/lib/post-moderation'
+import { saveHeldVideoPostText } from '@/lib/web-post-video-held-edit'
 
 type Params = { params: Promise<{ postId: string }> }
 
@@ -474,6 +475,7 @@ export async function PATCH(request: Request, { params }: Params) {
         stickerId: true,
         moderationStatus: true,
         publicationStatus: true,
+        WebVideoSubmission: { select: { state: true } },
         User: { select: { role: true } },
       },
     })
@@ -483,6 +485,21 @@ export async function PATCH(request: Request, { params }: Params) {
     phase = `${requestKind}-load-permissions`
     const canManagePosts = await hasAdminPermission(guard.user, 'post_manage')
     const isOwner = existing.authorId === guard.user.id
+    const isHeldVideo = Boolean(existing.WebVideoSubmission && ['PROCESSING', 'FAILED'].includes(existing.WebVideoSubmission.state))
+    if (body.videoHeldEdit === true && !isOwner) return NextResponse.json({message: '帖子不存在'}, {status: 404})
+    if (body.videoHeldEdit === true && !isHeldVideo) {
+      return NextResponse.json({code: 'VIDEO_EDIT_STALE', message: '帖子已变化，请先复制未保存的内容，再刷新重试。'}, {status: 409})
+    }
+    if (isHeldVideo) {
+      if (!isOwner && !canManagePosts) return NextResponse.json({ message: '帖子不存在' }, { status: 404 })
+      if (isOwner && body.videoHeldEdit === true) {
+        return await handleEditPost(request, {postId, existing, user: guard.user, canManagePosts, isOwner, body,
+          setPhase: (nextPhase) => { phase = nextPhase }})
+      }
+      if (body.isDeleted !== true || Object.keys(body).some(key => key !== 'isDeleted')) {
+        return NextResponse.json({ code: 'VIDEO_SUBMISSION_HELD', message: '请在视频处理页面管理这篇帖子。' }, { status: 409 })
+      }
+    }
 
     // 编辑意图：请求体带有标题 / 正文 / 媒体（保留或新增）字段。
     const wantsEdit =
@@ -796,6 +813,27 @@ async function handleEditPost(
       return NextResponse.json({ message: '富文本引用暂时无法验证，请稍后重试' }, { status: 503 })
     }
   }
+  if (body.videoHeldEdit === true) {
+    const revision = typeof body.revision === 'string' ? new Date(body.revision) : null
+    if (!isOwner || !revision || !Number.isFinite(revision.getTime())
+      || typeof body.title !== 'string' || typeof body.content !== 'string' || !hasRichContentField
+      || Object.keys(body).some(key => !['videoHeldEdit', 'revision', 'title', 'content', 'richContent'].includes(key))) {
+      return NextResponse.json({message: '编辑参数无效'}, {status: 400})
+    }
+    if (rawTitle.length < 3 || (!existing.stickerId && rawContent.trim().length < 5)) {
+      return NextResponse.json({message: '标题至少 3 个字符，正文至少 5 个字符。'}, {status: 400})
+    }
+    const forbidden = await checkPostForbiddenWords({title: rawTitle, content: rawContent}, user)
+    if (forbidden.blocked) return NextResponse.json({
+      message: formatPostForbiddenWordMessage(forbidden.matches, forbidden.hasMore),
+    }, {status: 400})
+    const saved = await saveHeldVideoPostText({postId, ownerId: user.id, revision, title: rawTitle,
+      content: rawContent, summary: createSummary(rawContent), richContent: nextRichContent})
+    if (saved === 'topics') return NextResponse.json({message: '请检查正文话题，每篇帖子最多添加 5 个。'}, {status: 400})
+    if (saved !== 'saved') return NextResponse.json({code: 'VIDEO_EDIT_STALE', message: '帖子已变化，请先复制未保存的内容，再刷新重试。'}, {status: 409})
+    return NextResponse.json({message: '已保存帖子内容。'}, {headers: {'Cache-Control': 'private, no-store'}})
+  }
+
   const hasSticker = Boolean(existing.stickerId)
   const boardSelectionId = typeof body.boardId === 'string' ? sanitizeText(body.boardId, 80) : existing.boardId
 

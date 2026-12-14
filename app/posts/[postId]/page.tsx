@@ -240,6 +240,7 @@ function ModerationRejectedFallback({ postId, canEdit, rejectionReason, returnTo
 }
 
 const postCoreSelect = {
+  updatedAt: true,
   id: true,
   title: true,
   content: true,
@@ -265,6 +266,7 @@ const postCoreSelect = {
   expiryType: true,
   expiresAt: true,
   rejectionReason: true,
+  WebVideoSubmission: { select: { state: true } },
   stickerId: true,
   TopicActivity: { select: {
     id: true,
@@ -942,6 +944,15 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   }
   if (moderationAccess === 'REJECTED') {
     return <ModerationRejectedFallback postId={postId} canEdit={viewerIsAuthor} rejectionReason={viewerIsAuthor || viewerIsAdmin ? postCore.rejectionReason : null} returnTo={returnTo} />
+  }
+
+  const videoState = postCore.WebVideoSubmission?.state
+  if ((viewerIsAuthor || viewerIsAdmin) && (videoState === 'PROCESSING' || videoState === 'FAILED')) {
+    const { PostVideoSubmissionPanel } = await import('@/components/posts/PostVideoSubmissionPanel')
+    const editInitial = viewerIsAuthor ? {revision: postCore.updatedAt.toISOString(), content: publicContentImageMarkers(postCore.content),
+      richContent: postCore.richContent} : null
+    return <PostVideoSubmissionPanel key={postCore.updatedAt.toISOString()} postId={postId} title={postCore.title}
+      returnTo={returnTo} initialState={videoState} canManage={viewerIsAuthor} editInitial={editInitial} />
   }
 
   const support = await loadPostSupport(postCore, user?.id)

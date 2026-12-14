@@ -1,6 +1,31 @@
 import { getVideoPartSize, type VideoPartPlan } from './web-post-video-parts'
 
 const endpoint = '/api/media/post-video/upload'
+type StatusBody = {state?: string; durationMs?: number}
+
+/** Bound an editor status read, including its body, without cancelling or repeating the upload. */
+export async function readPostVideoStatus(assetId: string, signal: AbortSignal, timeoutMs = 8000) {
+  const request = new AbortController()
+  const abort = () => request.abort(signal.reason)
+  if (signal.aborted) throw signal.reason
+  signal.addEventListener('abort', abort, {once: true})
+  const timeout = setTimeout(() => request.abort(new Error('读取视频状态超时，请重试')), timeoutMs)
+  try {
+    const response = await fetch(endpoint + '?asset=' + encodeURIComponent(assetId), {
+      cache: 'no-store', signal: request.signal,
+    })
+    const data = response.ok ? await response.json() as StatusBody : null
+    if (request.signal.aborted) throw request.signal.reason
+    return {status: response.status, data}
+  } catch (error) {
+    if (request.signal.aborted) throw request.signal.reason
+    throw error
+  } finally {
+    clearTimeout(timeout)
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 type Trim = Readonly<{startMs: number; endMs: number}> | null
 type Progress = (sentBytes: number, totalBytes: number) => void
 type PartPermit = {number: number; url: string; bytes: number; method: 'PUT'}
