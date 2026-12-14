@@ -300,3 +300,58 @@ test('review center keeps the MP4 unloaded until requested and plays the real pr
     }
   } finally { await unlink(file).catch(()=>{}); await rmdir(temp) }
 })
+
+test('held video editor preserves text on stale save and sends only allowed fields', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 80_000,
+}, async () => {
+  const revision = '2026-12-14T04:00:00.000Z'
+  const bundle = await buildFixtureBundle([
+    "import { createRoot } from 'react-dom/client'",
+    "import { PostVideoSubmissionPanel } from './components/posts/PostVideoSubmissionPanel'",
+    "const owner = !location.search.includes('reader')",
+    "createRoot(document.getElementById('root')).render(<PostVideoSubmissionPanel postId='qa-held' title='测试标题' initialState='PROCESSING' canManage={owner} editInitial={owner ? {revision:'2026-12-14T04:00:00.000Z', content:'原来的测试正文', richContent:null} : null} />)",
+  ].join('\n'))
+  for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    const browser = await engine.launch()
+    try {
+      const context = await browser.newContext({viewport: {width, height: 844}})
+      const writes: Record<string, unknown>[] = []
+      await context.route('http://localhost:19473/posts/qa-held*', route => route.fulfill({contentType: 'text/html',
+        body: '<!doctype html><meta charset="utf-8"><div id="root"></div>'}))
+      await context.route('**/api/posts/qa-held/video-submission', route =>
+        route.fulfill({json: {state: 'PROCESSING', assets: []}}))
+      await context.route('**/api/posts/qa-held', route => {
+        assert.equal(route.request().method(), 'PATCH')
+        writes.push(route.request().postDataJSON())
+        return writes.length === 1 ? route.fulfill({status: 409, json: {message: '帖子已变化，请先复制未保存的内容，再刷新重试。'}})
+          : route.fulfill({json: {message: '已保存帖子内容。'}})
+      })
+      const page = await context.newPage()
+      await page.goto('http://localhost:19473/posts/qa-held?reader')
+      await page.addScriptTag({content: bundle.js})
+      await page.getByRole('heading', {name: '测试标题'}).waitFor()
+      assert.equal(await page.getByRole('button', {name: '编辑帖子内容'}).count(), 0)
+      await page.goto('http://localhost:19473/posts/qa-held')
+      await page.addScriptTag({content: bundle.js})
+      await page.getByRole('button', {name: '编辑帖子内容'}).click()
+      const input = page.getByRole('textbox', {name: '标题'})
+      await input.fill('刚修改的标题')
+      const rich = page.locator('[contenteditable="true"]')
+      await rich.fill('刚修改的测试正文')
+      await page.getByRole('button', {name: '保存', exact: true}).click()
+      await page.getByRole('alert').getByText('帖子已变化，请先复制未保存的内容，再刷新重试。').waitFor()
+      assert.equal(await input.inputValue(), '刚修改的标题')
+      assert.equal(await rich.innerText(), '刚修改的测试正文')
+      assert.deepEqual(Object.keys(writes[0]).sort(), ['content', 'revision', 'richContent', 'title', 'videoHeldEdit'])
+      assert.equal(writes[0].videoHeldEdit, true)
+      assert.equal(writes[0].revision, revision)
+      assert.equal(writes[0].title, '刚修改的标题')
+      assert.equal(writes[0].content, '刚修改的测试正文')
+      assert.ok(writes[0].richContent)
+      await page.getByRole('button', {name: '保存', exact: true}).click()
+      await page.getByRole('button', {name: '编辑帖子内容'}).waitFor()
+      assert.equal(writes.length, 2)
+      assert.deepEqual(writes[0], writes[1])
+    } finally { await browser.close() }
+  }
+})
