@@ -3,7 +3,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { PostVideoPlayer } from '@/components/posts/PostVideoPlayer'
 import { PostVideoTrimDialog } from '@/components/PostVideoTrimDialog'
-import { createPostVideoUpload } from '@/lib/web-post-video-client'
+import { createPostVideoUpload, readPostVideoStatus } from '@/lib/web-post-video-client'
 import { detectVideoContainer, parseMp4DurationMs } from '@/lib/live-photo-probe'
 import { trimLimitMs, trimTimeLabel, type TrimSelection, type VideoDurationLimit } from '@/lib/post-video-trim'
 
@@ -150,14 +150,14 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         for (const delay of delays) {
           await wait(delay, controller.signal)
           if (document.visibilityState === 'hidden') continue
-          const response = await fetch(endpoint + '?asset=' + encodeURIComponent(id), {cache: 'no-store', signal: controller.signal})
+          const result = await readPostVideoStatus(id, controller.signal).catch(() => null)
           if (controller.signal.aborted) return
-          if (response.status === 404) {setRestoredState(v => ({...v, [id]: 'failed'})); return}
-          if (!response.ok) continue
-          const data = await response.json()
-          if (controller.signal.aborted) return
-          if (data.state === 'READY' && Number.isFinite(data.durationMs) && data.durationMs > 0) {
-            setReadyMeta(meta => id in meta ? meta : {...meta, [id]: {durationMs: data.durationMs}})
+          if (result?.status === 404) {setRestoredState(v => ({...v, [id]: 'failed'})); return}
+          const data = result?.data
+          if (!data) continue
+          const durationMs = data.durationMs
+          if (data.state === 'READY' && typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0) {
+            setReadyMeta(meta => id in meta ? meta : {...meta, [id]: {durationMs}})
             setRestoredState(v => ({...v, [id]: 'ready'}))
             return
           }
@@ -238,11 +238,9 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
       for (const delay of delays) {
         await wait(delay, controller.signal)
         if (document.visibilityState === 'hidden') continue
-        const response = await fetch(endpoint + '?asset=' + encodeURIComponent(current.assetId), {
-          cache: 'no-store', signal: controller.signal,
-        })
-        if (!response.ok) throw new Error('暂时无法读取视频状态，请重试')
-        const state = await response.json()
+        if (!current.assetId) throw new Error('暂时无法读取视频状态，请重试')
+        const {data: state} = await readPostVideoStatus(current.assetId, controller.signal)
+        if (!state || typeof state.state !== 'string') throw new Error('暂时无法读取视频状态，请重试')
         if (job.current !== current || controller.signal.aborted) return
         if (handOff(state.state)) return
         if (onDurable && !current.replaces && !current.durableRegistered && ['QUEUED', 'PROCESSING', 'READY'].includes(state.state)) {
