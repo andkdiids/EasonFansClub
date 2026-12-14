@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
+import {mkdtemp, readFile, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {Readable} from 'node:stream'
 import {promisify} from 'node:util'
 import test from 'node:test'
 import {randomUUID} from 'node:crypto'
@@ -8,6 +12,8 @@ import {buildPublicPostWhere} from '@/lib/post-moderation'
 import {runScheduledPostPublicationJob} from '@/lib/post-publication'
 import {parseVideoPolicy} from '@/lib/web-post-video-policy'
 import {reconcileOneWebVideoSubmission} from '@/lib/web-post-video-reconcile'
+import {claimWebPostVideo, finishWebPostVideo} from '@/lib/web-post-video-repository'
+import {processClaimedPostVideo} from '@/lib/web-post-video-worker'
 import {reserveSubmittedPostVideos} from '@/lib/web-post-video-submission'
 
 const enabled = process.env.WEB_POST_VIDEO_HANDOFF_MYSQL_QA === '1'
@@ -196,7 +202,7 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(await activityCount(), 1)
     })
 
-    await t.test('real owner profile status is private, and admin approval only publishes ready video once', async () => {
+    await t.test('real worker trims video and writes cover before private review and exactly-once approval', async () => {
       const fixtureReviewer = await prisma.user.findUniqueOrThrow({where: {id: reviewerId}})
       await prisma.profile.create({data: {userId: fixtureReviewer.id, displayName: 'Video reviewer'}})
       process.env.MOBILE_ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
@@ -249,13 +255,63 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
         (await listAdminVideoReviewJobs(tab, undefined, start)).items.find(entry=>entry.postId===post.postId)
       assert.equal((await findJob('active'))?.stage, '等待视频处理')
       assert.equal(await findJob('pending'), undefined)
-      await prisma.webPostVideoAsset.update({where:{id:post.assetId},data:{state:'PROCESSING',leaseUntil:after(30_000)}})
-      assert.equal((await findJob('active'))?.stage, '视频处理中')
-      const blocked = await approve()
-      assert.equal(blocked.status, 409)
-      assert.equal((await blocked.json()).code, 'VIDEO_SUBMISSION_HELD')
-      await post.noPublicEffects(new Date())
-      await post.ready()
+      const ffmpeg = (await import('@ffmpeg-installer/ffmpeg')).default.path
+      const dir = await mkdtemp(join(tmpdir(), 'ecfc-v3-worker-handoff-'))
+      try {
+        const source = join(dir, 'raw.mov')
+        await promisify(execFile)(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i',
+          'testsrc2=duration=5:size=160x90:rate=25', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', source],
+        {timeout: 15_000})
+        const raw = await readFile(source)
+        assert.ok(raw.length > 0 && raw.length < policy.maxBytes)
+        await prisma.webPostVideoAsset.update({where: {id: post.assetId}, data: {
+          reservedBytes: raw.length, trimStartMs: 1000, trimEndMs: 5000,
+        }})
+        const claimed = await claimWebPostVideo(start)
+        assert.equal(claimed?.id, post.assetId)
+        assert.ok(claimed?.leaseUntil && claimed.leaseToken)
+        assert.equal((await findJob('active'))?.stage, '视频处理中')
+        const blocked = await approve()
+        assert.equal(blocked.status, 409)
+        assert.equal((await blocked.json()).code, 'VIDEO_SUBMISSION_HELD')
+        await post.noPublicEffects(new Date())
+
+        const objects = new Map<string, Buffer>()
+        const stages: string[] = []
+        const ok = await processClaimedPostVideo(
+          {...claimed, leaseUntil: claimed.leaseUntil, leaseToken: claimed.leaseToken}, policy,
+          {ffmpeg, ffprobe: probe, timeoutMs: 30_000, maxThreads: 1, maxSourceDurationMs: 60_000},
+          {
+            openSource: async (key, bytes) => {
+              assert.equal(key, 'web-post-video/raw/' + post.assetId)
+              assert.equal(bytes, raw.byteLength)
+              return Readable.from([raw])
+            },
+            writePrivate: async (key, file, bytes) => {
+              assert.ok(!objects.has(key))
+              const data = await readFile(file)
+              assert.equal(data.byteLength, bytes)
+              objects.set(key, data)
+            },
+          },
+          async (job, output) => {
+            assert.equal(objects.get(output.videoKey)?.toString('ascii', 4, 8), 'ftyp')
+            assert.equal(objects.get(output.coverKey)?.toString('ascii', 8, 12), 'WEBP')
+            return finishWebPostVideo(job.id, job.leaseToken, output, start)
+          }, () => start.getTime(), stage => {stages.push(stage)},
+        )
+        assert.equal(ok, true)
+        assert.equal(objects.size, 2)
+        assert.equal(stages.filter(stage => stage === 'encode').length, 1)
+        assert.equal(stages.at(-1), 'commit')
+        const persisted = await prisma.webPostVideoAsset.findUniqueOrThrow({where: {id: post.assetId}})
+        assert.equal(persisted.state, 'READY')
+        assert.equal(persisted.durationMs, 4000)
+        assert.equal(persisted.width, 160)
+        assert.equal(persisted.height, 90)
+      } finally {
+        await rm(dir, {recursive: true, force: true})
+      }
       assert.equal(await reconcileOneWebVideoSubmission(start), 'advanced')
       assert.equal(await post.publicCount(new Date()), 0)
 
