@@ -243,6 +243,14 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       const hidden = await reviewCenter(accessToken)
       assert.equal(hidden.status, 200, await hidden.clone().text())
       assert.ok(!(await hidden.json()).items.some((entry: {sourceId: string}) => entry.sourceId === post.postId))
+
+      const {listAdminVideoReviewJobs} = await import('@/lib/web-post-video-admin-queue')
+      const findJob = async (tab: Parameters<typeof listAdminVideoReviewJobs>[0]) =>
+        (await listAdminVideoReviewJobs(tab, undefined, start)).items.find(entry=>entry.postId===post.postId)
+      assert.equal((await findJob('active'))?.stage, '等待视频处理')
+      assert.equal(await findJob('pending'), undefined)
+      await prisma.webPostVideoAsset.update({where:{id:post.assetId},data:{state:'PROCESSING',leaseUntil:after(30_000)}})
+      assert.equal((await findJob('active'))?.stage, '视频处理中')
       const blocked = await approve()
       assert.equal(blocked.status, 409)
       assert.equal((await blocked.json()).code, 'VIDEO_SUBMISSION_HELD')
@@ -258,6 +266,8 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(card.mediaCount, 1)
       assert.equal(card.media[0].coverUrl, '/api/media/post-video/' + post.assetId + '/cover')
 
+      assert.equal(await findJob('active'), undefined)
+      assert.equal((await findJob('pending'))?.status, 'PENDING')
       const queue = await reviewCenter(accessToken)
       assert.equal(queue.status, 200, await queue.clone().text())
       const item = (await queue.json()).items.find((entry: {sourceId: string}) => entry.sourceId === post.postId)
@@ -272,6 +282,8 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(approved.status, 200, await approved.clone().text())
       assert.equal((await approved.json()).publishesNow, true)
 
+      assert.equal(await findJob('pending'), undefined)
+      assert.equal((await findJob('reviewed'))?.status, 'APPROVED')
       const done = await profileStatus(ownerToken)
       assert.equal(done.status, 200)
       const [publishedCard] = (await done.json()).items
