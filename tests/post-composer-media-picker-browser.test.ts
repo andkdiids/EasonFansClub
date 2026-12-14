@@ -97,3 +97,89 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
     }
   } finally { await rm(temp,{recursive:true,force:true}) }
 })
+
+test('durable upload returns to forum before video processing completes', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 80_000,
+}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'ecfc-v3-publish-'))
+  try {
+    const file = join(temp, 'clip.mp4')
+    await execFile(ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t','4',
+      '-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',file], {timeout:10_000})
+    const clip = await readFile(file)
+    const bundle = await buildFixtureBundle(fixture)
+    for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+      const browser = await engine.launch()
+      try {
+        const origin = 'http://localhost:19473'
+        const cos = 'https://fixture-1234567890.cos.ap-test.myqcloud.com/clip'
+        const context = await browser.newContext({viewport:{width, height:740}})
+        await context.route(origin + '/posts/new', route => route.fulfill({contentType:'text/html',
+          body:'<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + bundle.css + '</style><div id="root"></div>'}))
+        await context.route('**/api/posts/draft', route => route.fulfill({json:{draft:null}}))
+        let uploaded = false
+        let posts = 0
+        let receiptReleased = false
+        let finishUpload!: () => void
+        let finishPost!: () => void
+        const durable = new Promise<void>(resolve => { finishUpload = resolve })
+        const receipt = new Promise<void>(resolve => { finishPost = resolve })
+        await context.route(cos, route => {
+          const headers = {'access-control-allow-origin':origin, 'access-control-allow-methods':'OPTIONS, PUT',
+            'access-control-allow-headers':route.request().headers()['access-control-request-headers'] || '*'}
+          if (route.request().method() === 'OPTIONS') return route.fulfill({status:204, headers})
+          assert.equal(route.request().method(), 'PUT')
+          assert.deepEqual(route.request().postDataBuffer(), clip)
+          uploaded = true
+          return route.fulfill({status:200, headers})
+        })
+        await context.route('**/api/media/post-video/upload**', async route => {
+          if (route.request().method() === 'GET') return route.fulfill({json:route.request().url().includes('?asset=')
+            ? {id:assetId,state:'QUEUED'} : {enabled:true,maxBytes:2_000_000,maxCount:3,maxDurationSeconds:15}})
+          const body = route.request().postDataJSON()
+          if (body.action === 'reserve') return route.fulfill({json:{id:assetId,state:'UPLOADING',partBytes:clip.length,partCount:1}})
+          if (body.action === 'parts') return route.fulfill({json:{parts:[{number:1,method:'PUT',url:cos,bytes:clip.length}]}})
+          assert.equal(body.action, 'complete')
+          assert.equal(uploaded, true)
+          await durable
+          return route.fulfill({json:{state:'QUEUED'}})
+        })
+        await context.route('**/api/posts', async route => {
+          assert.equal(route.request().method(), 'POST')
+          assert.equal(uploaded, true)
+          assert.deepEqual(route.request().postDataJSON().videoAssetIds,[assetId])
+          assert.ok(route.request().headers()['x-post-create-key'])
+          posts++
+          await receipt
+          receiptReleased = true
+          return route.fulfill({status:202,json:{post:{id:'qa-video-post'},videoProcessingStatus:'PROCESSING'}})
+        })
+        const page = await context.newPage()
+        await page.goto(origin + '/posts/new')
+        await page.addScriptTag({content:bundle.js})
+        await page.getByPlaceholder('请输入帖子标题').fill('异步发布真实视频')
+        await page.locator('[contenteditable="true"]').first().fill('视频提交后无需等待转码。')
+        const chosen = page.waitForEvent('filechooser')
+        await page.getByRole('button',{name:'图片/视频',exact:true}).click()
+        const completing = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/media/post-video/upload')
+          && req.postDataJSON().action === 'complete')
+        await (await chosen).setFiles({name:'sample.mp4',mimeType:'video/mp4',buffer:clip})
+        await completing
+        await page.getByRole('button',{name:'发布',exact:true}).click()
+        await page.getByRole('button',{name:'确认发布',exact:true}).click()
+        assert.equal(posts, 0)
+        assert.equal(new URL(page.url()).pathname,'/posts/new')
+        const initialSubmit = page.waitForRequest(req => req.method() === 'POST' && req.url() === origin + '/api/posts')
+        finishUpload()
+        await initialSubmit
+        assert.equal(new URL(page.url()).pathname,'/posts/new')
+        assert.equal(receiptReleased,false)
+        finishPost()
+        await page.waitForURL(origin + '/forum')
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('forum-video-submission:test-user')),'PROCESSING')
+        assert.equal(posts,1)
+        await context.close()
+      } finally { await browser.close() }
+    }
+  } finally { await rm(temp,{recursive:true,force:true}) }
+})
