@@ -388,6 +388,7 @@ jobs:
 
       - name: Verify Shun Master Session and Bearer against the real HTTP server
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_shun_qa?connection_limit=8
           JWT_SECRET: isolated-shun-ci-session-secret-not-for-production
           MOBILE_ACCESS_TOKEN_SECRET: isolated-shun-ci-mobile-secret-not-for-production
@@ -395,6 +396,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The ordinary admin review endpoint shares the video-submission filter.
+          video_submission_migration=prisma/migrations/20261213202500_web_video_submission_intent/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$video_submission_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$video_submission_migration"
+          fi
           pnpm exec next dev --hostname 127.0.0.1 --port 3126 > "$RUNNER_TEMP/shun-http.log" 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true; tail -80 "$RUNNER_TEMP/shun-http.log"' EXIT
@@ -467,7 +473,7 @@ jobs:
           if [ -f scripts/shun-pack-dark.version ]; then
             mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'SET GLOBAL log_bin_trust_function_creators=1'
           fi
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261209090000_add_direct_conversation_read_sequence 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge 20261212175000_scope_annual_memoir_snapshots_to_activity 20261213150000_add_topic_fixed_experience_kind 20261213200000_add_web_post_video_assets 20261213201000_add_post_draft_video_asset_ids; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261209090000_add_direct_conversation_read_sequence 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge 20261212175000_scope_annual_memoir_snapshots_to_activity 20261213150000_add_topic_fixed_experience_kind 20261213200000_add_web_post_video_assets 20261213201000_add_post_draft_video_asset_ids 20261213202500_web_video_submission_intent; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)
