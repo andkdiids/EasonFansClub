@@ -196,7 +196,7 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(await activityCount(), 1)
     })
 
-    await t.test('real admin approval handler refuses unfinished video and publishes ready video once', async () => {
+    await t.test('real owner profile status is private, and admin approval only publishes ready video once', async () => {
       const fixtureReviewer = await prisma.user.findUniqueOrThrow({where: {id: reviewerId}})
       await prisma.profile.create({data: {userId: fixtureReviewer.id, displayName: 'Video reviewer'}})
       process.env.MOBILE_ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
@@ -211,6 +211,29 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
         method: 'PATCH', headers: {Origin: origin, Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json'},
         body: JSON.stringify({postId: post.postId, status: 'APPROVED'}),
       }))
+
+      // Exercise the real profile handler and its database/auth path, not a mocked snapshot.
+      const fixtureOwner = await prisma.user.findUniqueOrThrow({where: {id: ownerId}})
+      await prisma.profile.create({data: {userId: fixtureOwner.id, displayName: 'Video owner'}})
+      const owner = await getMobileUserById(ownerId)
+      assert.ok(owner)
+      const ownerToken = (await issueMobileSession(owner)).accessToken
+      const {GET: getProfileModule} = await import('@/app/api/users/[userId]/public-modules/route')
+      const profileStatus = (token: string, ids = post.postId, userId = String(fixtureOwner.uid)) =>
+        getProfileModule(new Request(origin + '/api/users/' + userId + '/public-modules?' +
+          new URLSearchParams({module: 'video-status', ids}), {headers: {Authorization: 'Bearer ' + token}}),
+        {params: Promise.resolve({userId})})
+      const denied = await profileStatus(accessToken)
+      assert.equal(denied.status, 404)
+      assert.match(denied.headers.get('cache-control') ?? '', /private.*no-store/)
+      assert.equal((await profileStatus(ownerToken, new Array(21).fill(post.postId).join(','))).status, 400)
+      const first = await profileStatus(ownerToken, post.postId + ',unknown-post')
+      assert.equal(first.status, 200, await first.clone().text())
+      assert.match(first.headers.get('cache-control') ?? '', /private.*no-store/)
+      assert.deepEqual((await first.json()).items, [{
+        id: post.postId, publicationStatus: 'WAITING_REVIEW', publishedAt: null,
+        videoProcessingStatus: 'PROCESSING', media: [], mediaCount: 0, hasLivePhoto: false,
+      }])
       const blocked = await approve()
       assert.equal(blocked.status, 409)
       assert.equal((await blocked.json()).code, 'VIDEO_SUBMISSION_HELD')
@@ -218,9 +241,24 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       await post.ready()
       assert.equal(await reconcileOneWebVideoSubmission(start), 'advanced')
       assert.equal(await post.publicCount(new Date()), 0)
+
+      const pending = await profileStatus(ownerToken)
+      assert.equal(pending.status, 200, await pending.clone().text())
+      const [card] = (await pending.json()).items
+      assert.equal(card.videoProcessingStatus, 'WAITING_REVIEW')
+      assert.equal(card.mediaCount, 1)
+      assert.equal(card.media[0].coverUrl, '/api/media/post-video/' + post.assetId + '/cover')
       const approved = await approve()
       assert.equal(approved.status, 200, await approved.clone().text())
       assert.equal((await approved.json()).publishesNow, true)
+
+      const done = await profileStatus(ownerToken)
+      assert.equal(done.status, 200)
+      const [publishedCard] = (await done.json()).items
+      assert.equal(publishedCard.videoProcessingStatus, null)
+      assert.ok(publishedCard.publishedAt)
+      assert.equal(publishedCard.publicationStatus, 'PUBLISHED')
+
       assert.equal(await post.publicCount(new Date()), 1)
       assert.equal((await post.outbox())?.status, 'COMPLETED')
       assert.equal((await approve()).status, 409)
