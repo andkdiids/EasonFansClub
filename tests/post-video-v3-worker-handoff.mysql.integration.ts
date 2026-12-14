@@ -11,7 +11,7 @@ import {prisma} from '@/lib/prisma'
 import {buildPublicPostWhere} from '@/lib/post-moderation'
 import {runScheduledPostPublicationJob} from '@/lib/post-publication'
 import {parseVideoPolicy} from '@/lib/web-post-video-policy'
-import {reconcileOneWebVideoSubmission} from '@/lib/web-post-video-reconcile'
+import {expediteReadyWebVideoSubmission, reconcileOneWebVideoSubmission} from '@/lib/web-post-video-reconcile'
 import {claimWebPostVideo, finishWebPostVideo} from '@/lib/web-post-video-repository'
 import {processClaimedPostVideo} from '@/lib/web-post-video-worker'
 import {reserveSubmittedPostVideos} from '@/lib/web-post-video-submission'
@@ -212,6 +212,9 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.ok(reviewer)
       const {accessToken} = await issueMobileSession(reviewer)
       const post = await fixture('ordinary-approval', true)
+      assert.equal(await reconcileOneWebVideoSubmission(start), 'waiting')
+      assert.equal((await post.intent()).nextCheckAt.getTime(), after(15_000).getTime())
+      assert.equal(await expediteReadyWebVideoSubmission(post.assetId, start), false)
       const origin = 'http://127.0.0.1:3126'
       const approve = () => PATCH(new Request(origin + '/api/admin/posts/review', {
         method: 'PATCH', headers: {Origin: origin, Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json'},
@@ -312,7 +315,11 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       } finally {
         await rm(dir, {recursive: true, force: true})
       }
+      assert.equal(await reconcileOneWebVideoSubmission(start), 'idle')
+      assert.equal(await expediteReadyWebVideoSubmission(post.assetId, start), true)
+      assert.equal(await expediteReadyWebVideoSubmission(post.assetId, start), false)
       assert.equal(await reconcileOneWebVideoSubmission(start), 'advanced')
+      assert.equal(await expediteReadyWebVideoSubmission(post.assetId, start), false)
       assert.equal(await post.publicCount(new Date()), 0)
 
       const pending = await profileStatus(ownerToken)

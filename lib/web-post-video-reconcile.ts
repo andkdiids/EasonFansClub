@@ -11,6 +11,19 @@ import {planMediaReadyPost, resolveSubmittedVideos} from './web-post-video-submi
 
 const recheckMs = 15_000
 
+/** Ready renditions need not wait out the last polling delay. A missed signal is
+ * harmless: the existing indexed scan remains the durable fallback. */
+export async function expediteReadyWebVideoSubmission(assetId: string, now = new Date()) {
+  const ready = await prisma.webPostVideoAsset.findUnique({where: {id: assetId},
+    select: {state: true, consumedByPostId: true}})
+  if (ready?.state !== 'READY' || !ready.consumedByPostId) return false
+  const {count} = await prisma.webPostVideoSubmission.updateMany({
+    where: {postId: ready.consumedByPostId, state: 'PROCESSING', nextCheckAt: {gt: now}},
+    data: {nextCheckAt: now},
+  })
+  return count === 1
+}
+
 /** One due job per wake. The Post and notification/outbox effects commit with the state transition. */
 export async function reconcileOneWebVideoSubmission(now = new Date()) {
   const due = {state: 'PROCESSING', nextCheckAt: {lte: now}}
