@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile as rawExec } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -114,6 +115,17 @@ test('durable upload returns to forum before video processing completes', {
         const origin = 'http://localhost:19473'
         const cos = 'https://fixture-1234567890.cos.ap-test.myqcloud.com/clip'
         const context = await browser.newContext({viewport:{width, height:740}})
+        await context.addInitScript(() => {
+          const nativeSend = XMLHttpRequest.prototype.send
+          XMLHttpRequest.prototype.send = function(body) {
+            if (body instanceof Blob) {
+              ;(window as Window & {videoUploadHash?: Promise<string>}).videoUploadHash = body.arrayBuffer()
+                .then(bytes => crypto.subtle.digest('SHA-256', bytes))
+                .then(digest => Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''))
+            }
+            return nativeSend.call(this, body)
+          }
+        })
         await context.route(origin + '/posts/new', route => route.fulfill({contentType:'text/html',
           body:'<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + bundle.css + '</style><div id="root"></div>'}))
         await context.route('**/api/posts/draft', route => route.fulfill({json:{draft:null}}))
@@ -129,7 +141,9 @@ test('durable upload returns to forum before video processing completes', {
             'access-control-allow-headers':route.request().headers()['access-control-request-headers'] || '*'}
           if (route.request().method() === 'OPTIONS') return route.fulfill({status:204, headers})
           assert.equal(route.request().method(), 'PUT')
-          assert.deepEqual(route.request().postDataBuffer(), clip)
+          // WebKit's intercepted channel may omit the Blob body even though the browser sent it.
+          const intercepted = route.request().postDataBuffer()
+          if (intercepted) assert.equal(createHash('sha256').update(intercepted).digest('hex'), createHash('sha256').update(clip).digest('hex'))
           uploaded = true
           return route.fulfill({status:200, headers})
         })
@@ -165,6 +179,8 @@ test('durable upload returns to forum before video processing completes', {
           && req.postDataJSON().action === 'complete')
         await (await chosen).setFiles({name:'sample.mp4',mimeType:'video/mp4',buffer:clip})
         await completing
+        const digest = await page.evaluate(() => (window as Window & {videoUploadHash?:Promise<string>}).videoUploadHash)
+        assert.equal(digest, createHash('sha256').update(clip).digest('hex'))
         await page.getByRole('button',{name:'发布',exact:true}).click()
         await page.getByRole('button',{name:'确认发布',exact:true}).click()
         assert.equal(posts, 0)
