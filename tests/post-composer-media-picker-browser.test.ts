@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile as rawExec } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { mkdtemp, readFile, rm, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -198,4 +199,104 @@ test('durable upload returns to forum before video processing completes', {
       } finally { await browser.close() }
     }
   } finally { await rm(temp,{recursive:true,force:true}) }
+})
+
+test('review center keeps the MP4 unloaded until requested and plays the real protected-preview fixture', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 90_000,
+}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'ecfc-review-video-'))
+  const file = join(temp, 'review.mp4')
+  try {
+    await execFile(ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t','4',
+      '-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',file], {timeout:10_000})
+    const clip = await readFile(file)
+    const bundle = await buildFixtureBundle([
+      "import { createRoot } from 'react-dom/client'",
+      "import { ReviewCenter } from './app/admin/review/ReviewCenter'",
+      "createRoot(document.getElementById('root')).render(<ReviewCenter initialType='post' />)",
+    ].join('\n'))
+    const mediaPath = '/api/media/post-video/' + assetId
+    const cover = mediaPath + '/cover'
+    const video = mediaPath + '/video'
+    let requests = 0
+    const server = createServer((req, res) => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      if (path === '/admin/review') {
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'})
+        return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div>')
+      }
+      if (path === '/api/admin/review') {
+        res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'})
+        return res.end(JSON.stringify({items:[{
+          id:'r1',sourceType:'POST',sourceId:'p1',title:'待审视频夹具',status:'PENDING',publicationStatus:'WAITING_REVIEW',
+          author:{name:'测试作者',uid:123},actions:{approve:true,reject:true}, summary:'内容摘要',body:'完整正文示例',
+          media:[{id:'m1',src:cover,alt:'视频封面',video:{videoUrl:video,durationMs:4000}}],
+        }],page:1,hasMore:false,total:1}))
+      }
+      if (path === cover) {
+        res.writeHead(200, {'Content-Type':'image/svg+xml'})
+        return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#1267a9"/></svg>')
+      }
+      if (path === video) {
+        requests++
+        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '')
+        const start = range ? Number(range[1]) : 0
+        const end = range?.[2] ? Math.min(Number(range[2]),clip.length-1) : clip.length-1
+        if (start > end) {res.writeHead(416,{'Content-Range':'bytes */'+clip.length});return res.end()}
+        const body = clip.subarray(start,end+1)
+        const headers: Record<string,string|number> = {'Content-Type':'video/mp4','Accept-Ranges':'bytes',
+          'Content-Length':body.length,'Cache-Control':'no-store'}
+        if (range) headers['Content-Range'] = 'bytes '+start+'-'+end+'/'+clip.length
+        res.writeHead(range ? 206 : 200, headers)
+        return res.end(req.method==='HEAD' ? undefined : body)
+      }
+      res.writeHead(404)
+      return res.end()
+    })
+    await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+    try {
+      const address = server.address()
+      assert.ok(address && typeof address!=='string')
+      const root = 'http://127.0.0.1:'+address.port
+      for (const [engine, width] of [[chromium,1280],[webkit,390]] as const) {
+        const browser = await engine.launch()
+        try {
+          const page = await browser.newPage({viewport:{width,height:740}})
+          page.setDefaultTimeout(12_000)
+          const before = requests
+          await page.goto(root+'/admin/review')
+          await page.addScriptTag({content:bundle.js})
+          const open = page.getByRole('button',{name:/预览视频 1 · 4\.0 秒/})
+          await open.waitFor()
+          assert.equal(await page.locator('video').count(),0)
+          assert.equal(requests,before)
+          await open.click()
+          const player = page.locator('video[aria-label="审核视频"]')
+          await player.waitFor()
+          assert.equal(await player.getAttribute('poster'),cover)
+          assert.equal(await player.getAttribute('preload'),'none')
+          await player.evaluate(async element => {
+            if (!(element instanceof HTMLVideoElement)) throw new Error("Expected the native video player")
+            element.muted = true
+            await element.play()
+          })
+          await page.waitForFunction(() => {
+            const node = document.querySelector<HTMLVideoElement>('video[aria-label="审核视频"]')
+            return Boolean(node && node.videoWidth===160 && node.currentTime>0.1 && Math.abs(node.duration-4)<0.15)
+          })
+          assert.ok(requests>before)
+          await player.evaluate(element=>{if (!(element instanceof HTMLVideoElement)) throw new Error("Expected the native video player");element.pause();element.currentTime=2})
+          await page.waitForFunction(() => {
+            const node = document.querySelector<HTMLVideoElement>('video[aria-label="审核视频"]')
+            return Boolean(node && !node.seeking && Math.abs(node.currentTime-2)<0.15)
+          })
+          await page.getByRole('button',{name:/关闭视频/}).click()
+          await player.waitFor({state:'detached'})
+        } finally { await browser.close() }
+      }
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()))
+    }
+  } finally { await unlink(file).catch(()=>{}); await rmdir(temp) }
 })
