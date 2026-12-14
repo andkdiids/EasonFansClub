@@ -14,6 +14,7 @@ import {parseVideoPolicy} from '@/lib/web-post-video-policy'
 import {expediteReadyWebVideoSubmission, reconcileOneWebVideoSubmission} from '@/lib/web-post-video-reconcile'
 import {claimWebPostVideo, finishWebPostVideo} from '@/lib/web-post-video-repository'
 import {processClaimedPostVideo} from '@/lib/web-post-video-worker'
+import {saveHeldVideoPostText} from '@/lib/web-post-video-held-edit'
 import {reserveSubmittedPostVideos} from '@/lib/web-post-video-submission'
 
 const enabled = process.env.WEB_POST_VIDEO_HANDOFF_MYSQL_QA === '1'
@@ -215,6 +216,16 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(await reconcileOneWebVideoSubmission(start), 'waiting')
       assert.equal((await post.intent()).nextCheckAt.getTime(), after(15_000).getTime())
       assert.equal(await expediteReadyWebVideoSubmission(post.assetId, start), false)
+      const revision = (await post.getPost()).updatedAt
+      const edit = {postId: post.postId, ownerId, revision, title: '已编辑的视频标题', content: '已编辑的视频正文',
+        summary: '已编辑的视频正文', richContent: null}
+      assert.equal(await saveHeldVideoPostText({...edit, ownerId: reviewerId}), 'stale')
+      assert.equal(await saveHeldVideoPostText({...edit, revision: after(1)}), 'stale')
+      assert.equal(await saveHeldVideoPostText(edit), 'saved')
+      assert.equal((await post.getPost()).title, edit.title)
+      assert.equal((await post.intent()).state, 'PROCESSING')
+      assert.deepEqual((await post.intent()).assetIds, [post.assetId])
+      await post.noPublicEffects(new Date())
       const origin = 'http://127.0.0.1:3126'
       const approve = () => PATCH(new Request(origin + '/api/admin/posts/review', {
         method: 'PATCH', headers: {Origin: origin, Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json'},
@@ -335,7 +346,8 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(queue.status, 200, await queue.clone().text())
       const item = (await queue.json()).items.find((entry: {sourceId: string}) => entry.sourceId === post.postId)
       assert.ok(item)
-      assert.equal(item.body, '真实测试夹具')
+      assert.equal(item.body, edit.content)
+      assert.equal(await saveHeldVideoPostText({...edit, revision: (await post.getPost()).updatedAt}), 'stale')
       assert.deepEqual(item.media[0].video, {
         videoUrl: '/api/media/post-video/' + post.assetId + '/video', durationMs: 4000,
       })
