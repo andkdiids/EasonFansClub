@@ -25,6 +25,16 @@ import { activeUserBadgeWhere } from '@/lib/badge-validity'
 
 import { resolveProfilePostScope, PROFILE_POST_PRIVATE_HEADERS } from '@/lib/profile-post-access'
 
+import { parseProfileVideoIds, profileVideoStatus } from '@/lib/profile-video-status'
+
+function profilePostCardMedia(row: { id: string; type: string; url: string; thumbnail: string | null }) {
+  return {
+    id: row.id,
+    type: row.type,
+    coverUrl: publicImageVariantUrl(row.thumbnail || row.url, 'card') || toPublicMediaUrl(row.url) || row.url,
+  }
+}
+
 type RouteContext = { params: Promise<{ userId: string }> }
 
 async function findPublicUserId(uidParam: string) {
@@ -51,6 +61,42 @@ export async function GET(request: Request, context: RouteContext) {
   const target = await safeDb('userModules.findUser', findPublicUserId(userId), null)
 
   if (!target) return NextResponse.json({ message: '用户不存在' }, { status: 404 })
+
+  if (moduleKey === 'video-status') {
+    const headers = PROFILE_POST_PRIVATE_HEADERS
+    if (!viewer || viewer.id !== target.id) {
+      return NextResponse.json({ message: '模块不存在' }, { status: 404, headers })
+    }
+    const ids = parseProfileVideoIds(searchParams.get('ids'))
+    if (!ids) return NextResponse.json({ message: '作品编号无效' }, { status: 400, headers })
+    const rows = await safeDb('userModules.videoStatus', prisma.post.findMany({
+      where: {
+        AND: [
+          buildProfilePostWhere(target.id, true, now),
+          { id: { in: ids }, WebVideoSubmission: { isNot: null } },
+        ],
+      },
+      select: {
+        id: true, publicationStatus: true, moderationStatus: true, publishedAt: true,
+        WebVideoSubmission: { select: { state: true } },
+        PostMedia: {
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+          take: 4,
+          select: { id: true, type: true, url: true, thumbnail: true },
+        },
+        _count: { select: { PostMedia: true } },
+      },
+    }), null)
+    if (!rows) return NextResponse.json({ message: '暂时无法更新作品状态' }, { status: 503, headers })
+    const items = rows.map(({id, publicationStatus, moderationStatus, publishedAt, WebVideoSubmission, PostMedia, _count}) => ({
+      id, publicationStatus, publishedAt,
+      videoProcessingStatus: profileVideoStatus(WebVideoSubmission?.state, publicationStatus, moderationStatus) ?? null,
+      media: PostMedia.map(profilePostCardMedia),
+      mediaCount: _count.PostMedia,
+      hasLivePhoto: PostMedia.some((row) => row.type === 'LIVE_PHOTO'),
+    }))
+    return NextResponse.json({ items }, { headers })
+  }
 
   if (!(PUBLIC_PROFILE_MODULE_KEYS as readonly string[]).includes(moduleKey)) return NextResponse.json({ message: '模块不存在' }, { status: 404 })
   const visibility = await getProfileVisibility(target.id, viewer?.id)
@@ -147,11 +193,7 @@ export async function GET(request: Request, context: RouteContext) {
     )
     return NextResponse.json({
       items: posts.map(({ Board, profilePinnedAt, visibility, richContent, stickerId, PostMedia, _count, WebVideoSubmission, ...post }) => {
-        const media = (PostMedia || []).map((row) => ({
-          id: row.id,
-          type: row.type,
-          coverUrl: publicImageVariantUrl(row.thumbnail || row.url, 'card') || toPublicMediaUrl(row.url) || row.url,
-        }))
+        const media = (PostMedia || []).map(profilePostCardMedia)
         return {
           ...post,
           title: publicModerationText(post.title, post.moderationStatus),
@@ -160,8 +202,9 @@ export async function GET(request: Request, context: RouteContext) {
           visibility,
           isPrivate: visibility === 'PRIVATE',
           isProfilePinned: Boolean(profilePinnedAt),
-          ...(canViewPendingPosts && WebVideoSubmission && ['PROCESSING', 'FAILED'].includes(WebVideoSubmission.state)
-            ? {videoProcessingStatus: WebVideoSubmission.state} : {}),
+          ...(canViewPendingPosts ? {
+            videoProcessingStatus: profileVideoStatus(WebVideoSubmission?.state, post.publicationStatus, post.moderationStatus),
+          } : {}),
           // 作品网格用的封面字段：没有媒体时前端渲染文字封面。
           media,
           mediaCount: _count?.PostMedia ?? media.length,
