@@ -234,6 +234,15 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
         id: post.postId, publicationStatus: 'WAITING_REVIEW', publishedAt: null,
         videoProcessingStatus: 'PROCESSING', media: [], mediaCount: 0, hasLivePhoto: false,
       }])
+
+      const {GET: getReviewCenter} = await import('@/app/api/admin/review/route')
+      const reviewCenter = (token: string) => getReviewCenter(new Request(origin + '/api/admin/review?' +
+        new URLSearchParams({type: 'post', status: 'pending', targetId: post.postId}),
+        {headers: {Authorization: 'Bearer ' + token}}))
+      assert.equal((await reviewCenter(ownerToken)).status, 403)
+      const hidden = await reviewCenter(accessToken)
+      assert.equal(hidden.status, 200, await hidden.clone().text())
+      assert.ok(!(await hidden.json()).items.some((entry: {sourceId: string}) => entry.sourceId === post.postId))
       const blocked = await approve()
       assert.equal(blocked.status, 409)
       assert.equal((await blocked.json()).code, 'VIDEO_SUBMISSION_HELD')
@@ -248,6 +257,17 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(card.videoProcessingStatus, 'WAITING_REVIEW')
       assert.equal(card.mediaCount, 1)
       assert.equal(card.media[0].coverUrl, '/api/media/post-video/' + post.assetId + '/cover')
+
+      const queue = await reviewCenter(accessToken)
+      assert.equal(queue.status, 200, await queue.clone().text())
+      const item = (await queue.json()).items.find((entry: {sourceId: string}) => entry.sourceId === post.postId)
+      assert.ok(item)
+      assert.equal(item.body, '真实测试夹具')
+      assert.deepEqual(item.media[0].video, {
+        videoUrl: '/api/media/post-video/' + post.assetId + '/video', durationMs: 4000,
+      })
+      assert.equal(item.media[0].src, '/api/media/post-video/' + post.assetId + '/cover')
+      assert.doesNotMatch(JSON.stringify(item.media), /web-post-video\/(?:raw|ready)\//)
       const approved = await approve()
       assert.equal(approved.status, 200, await approved.clone().text())
       assert.equal((await approved.json()).publishesNow, true)
