@@ -175,7 +175,7 @@ export function AvatarFrameEffects({ host, config, scene, mode, paused, imageUrl
       }
       const mask = masked ? `url(${JSON.stringify(imageUrl)})` : undefined
       return <span key={`${effect.type}-${i}`} className={`avatar-frame-effect-layer avatar-frame-effect-layer-${effect.layer.toLowerCase()}`} style={style}>
-        <span className={masked ? 'avatar-effect-mask' : 'avatar-effect-plane'} style={masked ? {maskImage: mask, WebkitMaskImage: mask} : undefined}>
+        <span className={masked ? 'avatar-effect-mask' : 'avatar-effect-plane'} style={masked ? {maskImage: mask, WebkitMaskImage: mask} : effect.type==='BREATHING_GLOW' ? {scale:effect.size} : undefined}>
           {Array.from({length: count}, (_, j) => particle(effect, j, count, seed + i * 97, size, reduced))}
         </span>
       </span>

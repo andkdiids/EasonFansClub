@@ -12,7 +12,6 @@ const scenes = [['个人主页',160,'profile'],['顶部导航',40,'header'],['�
 const controls = [
  ['speed','速度',.2,4,.1],['duration','时长 (秒)',.4,20,.1],['interval','循环间隔',.1,10,.1],
  ['opacity','透明度',.05,1,.05],['glow','光强',0,2,.1],['glowRadius','光晕范围',0,24,1],
- ['offsetX','水平偏移',-50,50,1],['offsetY','垂直偏移',-50,50,1],
  ['count','数量',1,24,1],['spawnRate','生成频率',.1,8,.1],['size','尺寸',.2,2,.1],
  ['sizeMin','最小尺寸',.2,2,.1],['sizeMax','最大尺寸',.2,2.5,.1],
  ['distance','移动距离',.1,2,.1],['rotation','旋转速度',-720,720,5],
@@ -31,6 +30,8 @@ export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
 }) {
  const [dark,setDark]=useState(true)
  const [paused,setPaused]=useState(false)
+ const [sceneIndex,setSceneIndex]=useState(0)
+ const [mobileSceneName,mobileSceneSize,mobileScene]=scenes[sceneIndex]
  const [selected,setSelected]=useState(0)
  const [error,setError]=useState('')
  const [uploading,setUploading]=useState(false)
@@ -65,9 +66,18 @@ export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
     </select>
    </div>
    <div className="grid min-w-0 gap-3 md:grid-cols-2">
-    <div className="space-y-2 self-start md:sticky md:top-2">
-     <div className="flex gap-2"><button type="button" onClick={()=>setPaused(!paused)}>{paused?'继续播放':'暂停预览'}</button><button type="button" onClick={()=>setDark(!dark)}>{dark?'浅色背景':'深色背景'}</button></div>
-     <div className={'flex flex-wrap items-center justify-center gap-5 rounded-xl p-4 '+(dark?'bg-slate-950 text-white':'bg-slate-50 text-slate-800')}>
+    <div data-testid="avatar-fx-preview" className="sticky top-0 z-10 space-y-1.5 self-start bg-white pb-1.5 dark:bg-slate-900 md:top-2">
+     <div className="flex flex-wrap items-center gap-1.5">
+      <select className="min-w-0 md:hidden" aria-label="预览场景" value={sceneIndex} onChange={e=>setSceneIndex(Number(e.target.value))}>
+       {scenes.map(([name],i)=><option key={name} value={i}>{name}</option>)}
+      </select>
+      <button type="button" onClick={()=>setPaused(!paused)}>{paused?'继续播放':'暂停预览'}</button>
+      <button type="button" onClick={()=>setDark(!dark)}>{dark?'浅色背景':'深色背景'}</button>
+     </div>
+     <div className={'grid min-h-16 place-items-center rounded-xl p-1.5 md:hidden '+(dark?'bg-slate-950 text-white':'bg-slate-50 text-slate-800')}>
+      {form.imageUrl?<AvatarFramePreview frameImageUrl={form.imageUrl} frameName={form.name||mobileSceneName} placement={form} avatarUrl={avatarUrl} size={Math.min(mobileSceneSize,68)/.625} paused={paused} scene={mobileScene} effectsMode="full"/>:'请先上传头像框'}
+     </div>
+     <div className={'hidden flex-wrap items-center justify-center gap-5 rounded-xl p-4 md:flex '+(dark?'bg-slate-950 text-white':'bg-slate-50 text-slate-800')}>
       {form.imageUrl?scenes.map(([name,size,scene])=><div key={name} className={'grid min-w-0 justify-items-center gap-3 '+(size===160?'w-full':'')}>
        <AvatarFramePreview frameImageUrl={form.imageUrl} frameName={form.name||name} placement={form} avatarUrl={avatarUrl} size={size/.625} paused={paused} scene={scene} effectsMode="full"/>
        {name} · {size}px</div>):'请先上传头像框'}
@@ -85,6 +95,23 @@ export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
       <button type="button" onClick={()=>change(items.filter((_,j)=>i!==j),0)}>移除</button>
      </div>)}
      {layer&&<>
+      <div className="space-y-2 rounded-xl border border-slate-200 p-2 dark:border-slate-700">
+       <div className="flex flex-wrap items-center justify-between gap-1">
+        <p className="font-bold">{labels[layer.type]}位置</p>
+        <button type="button" onClick={()=>update({offsetX:0,offsetY:0})}>位置归中</button>
+       </div>
+       <div className="grid grid-cols-2 gap-2">
+        <label className="min-w-0">水平偏移 · {layer.offsetX}%
+         <input className="block w-full scroll-mt-48" aria-label="水平偏移" type="range" min={-50} max={50} step={1} value={layer.offsetX} onChange={e=>update({offsetX:Number(e.target.value)})}/>
+        </label>
+        <label className="min-w-0">垂直偏移 · {layer.offsetY}%
+         <input className="block w-full scroll-mt-48" aria-label="垂直偏移" type="range" min={-50} max={50} step={1} value={layer.offsetY} onChange={e=>update({offsetY:Number(e.target.value)})}/>
+        </label>
+        {layer.type==='BREATHING_GLOW'&&<label className="col-span-2 min-w-0">光圈直径 · {Math.round((layer.size??1)*100)}%
+         <input className="block w-full scroll-mt-48" aria-label="光圈直径" type="range" min={20} max={200} step={1} value={Math.round((layer.size??1)*100)} onChange={e=>update({size:Number(e.target.value)/100})}/>
+        </label>}
+       </div>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
        <label>主色 <input type="color" value={layer.color} onChange={e=>update({color:e.target.value})}/></label>
        <label>辅色 <input type="color" value={layer.secondaryColor} onChange={e=>update({secondaryColor:e.target.value})}/></label>

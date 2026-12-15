@@ -19,6 +19,7 @@ export function AdminAvatarFrameCanvas({ imageUrl, avatarUrl, frameName, placeme
   const drag = useRef<{ pointer: number; x: number; y: number; geometry: AdminFrameGeometry; diameter: number; moved: boolean } | null>(null)
   const [width, setWidth] = useState(256)
   const [zoom, setZoom] = useState(1)
+  const [touchAdjust, setTouchAdjust] = useState(false)
   const [testAvatar, setTestAvatar] = useState<string | null>(null)
   const [avatarError, setAvatarError] = useState('')
   const previewAvatar = testAvatar ?? avatarUrl
@@ -35,20 +36,12 @@ export function AdminAvatarFrameCanvas({ imageUrl, avatarUrl, frameName, placeme
     if (!node) return
     const observer = new ResizeObserver(entries => setWidth(entries[0]?.contentRect.width || 256))
     observer.observe(node)
-    const resizeFrame = (event: WheelEvent) => {
-      if (!imageUrl || document.activeElement !== node || event.ctrlKey || event.metaKey) return
-      event.preventDefault()
-      onChange({ scale: g.scale * (event.deltaY > 0 ? 0.96 : 1.04) })
-    }
-    node.addEventListener('wheel', resizeFrame, { passive: false })
-    return () => {
-      observer.disconnect()
-      node.removeEventListener('wheel', resizeFrame)
-    }
-  }, [imageUrl, g.scale, onChange])
+    return () => observer.disconnect()
+  }, [])
 
   function start(event: PointerEvent<HTMLDivElement>) {
     if (!imageUrl || event.button !== 0 || !event.isPrimary) return
+    if (event.pointerType === 'touch' && !touchAdjust) return
     event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
     drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, geometry: g, diameter, moved: false }
@@ -66,8 +59,14 @@ export function AdminAvatarFrameCanvas({ imageUrl, avatarUrl, frameName, placeme
   }
 
   return <div className="min-w-0 space-y-2">
-    <div ref={stage} tabIndex={0} aria-label="头像框定位画布，方向键微调，聚焦后滚轮缩放头像框"
-      className="relative grid aspect-square w-full touch-none place-items-center overflow-hidden rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#eef2f7_0%_25%,#ffffff_0%_50%)] bg-[length:16px_16px] outline-blue-500 dark:border-slate-700 dark:bg-[repeating-conic-gradient(#1e293b_0%_25%,#0f172a_0%_50%)]"
+    {imageUrl && <button type="button" aria-pressed={touchAdjust}
+      className="min-h-9 rounded-lg border border-slate-200 px-3 text-xs font-bold text-blue-700 dark:border-slate-700 dark:text-blue-300"
+      onClick={() => setTouchAdjust(value => !value)}>
+      {touchAdjust ? '完成触屏定位，恢复滚动' : '开启触屏拖动定位'}
+    </button>}
+    <div ref={stage} tabIndex={0} aria-label="头像框定位画布，方向键微调"
+      style={{ touchAction: touchAdjust ? 'none' : 'pan-y' }}
+      className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#eef2f7_0%_25%,#ffffff_0%_50%)] bg-[length:16px_16px] outline-blue-500 dark:border-slate-700 dark:bg-[repeating-conic-gradient(#1e293b_0%_25%,#0f172a_0%_50%)]"
       onPointerDown={start} onPointerMove={move} onLostPointerCapture={() => { drag.current = null }}
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
