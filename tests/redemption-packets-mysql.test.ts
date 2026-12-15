@@ -37,7 +37,7 @@ test('real MySQL serializes packet claims, budgets, and same-key replays', {skip
  const operator=await user()
  const people=await Promise.all(Array.from({length:14},()=>user()))
  const password='新年A-'+randomUUID()
- const packet=await svc.createPacket(operator.id,{name:'QA',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:8,publish:true,reward:{type:'RANDOM_POINTS',budget:54,min:3,max:11}})
+ const packet=await svc.createPacket(operator.id,{name:'QA',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:8,publish:true,showClaims:true,reward:{type:'RANDOM_POINTS',budget:54,min:3,max:11}})
  packets.push(packet.id)
  assert.equal((await svc.lookupPacket(people[0].id,'  '+password+'  ')).remaining,8)
  await assert.rejects(svc.lookupPacket(people[0].id,password.replace('A','a')),/口令/)
@@ -45,6 +45,14 @@ test('real MySQL serializes packet claims, budgets, and same-key replays', {skip
  const results=await Promise.allSettled(attempts.map(a=>svc.claimPacket(a.u.id,password,a.key)))
  const success=results.flatMap((r,i)=>r.status==='fulfilled'?[{...r.value,...attempts[i]}]:[])
  assert.equal(success.length,8)
+ assert.equal(success.filter(row=>row.packetStatus==='SOLD_OUT').length,1)
+ const details=await svc.readPacketClaimDetails(people[0].id,password,null)
+ assert.equal(details.status,'SOLD_OUT')
+ assert.equal(details.records.length,8)
+ assert.ok(details.records.every(row=>typeof row.nickname==='string' && !('userId' in row) && !('requestKey' in row)))
+ assert.equal(details.luckyWinner?.pointsAmount,Math.max(...success.map(row=>row.pointsAmount)))
+ assert.equal(details.luckySlot,Math.min(...details.records.filter(row=>row.pointsAmount===details.luckyWinner?.pointsAmount).map(row=>row.slot)))
+ assert.equal((await svc.readPacketClaimDetails(people[0].id,password,4)).records.length,3)
  assert.equal(success.reduce((sum,r)=>sum+r.pointsAmount,0),54)
  assert.ok(success.every(r=>r.pointsAmount>=3&&r.pointsAmount<=11))
  assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,0)
@@ -63,11 +71,16 @@ test('real MySQL preserves private ACL, configurable per-user cap and unspent bu
  const packet=await svc.createPacket(operator.id,{name:'QA private',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:5,perUser:2,publish:true,publicClaim:false,eligibleUids:[allowed.uid],allowEarlyEnd:true,reward:{type:'POINTS',points:7}})
  packets.push(packet.id)
  await assert.rejects(svc.lookupPacket(denied.id,password),/资格/)
+ await assert.rejects(svc.readPacketClaimDetails(denied.id,password,null),/资格/)
  await assert.rejects(svc.claimPacket(denied.id,password,randomUUID()),/资格/)
  const decisions=await Promise.allSettled(Array.from({length:4},()=>svc.claimPacket(allowed.id,password,randomUUID())))
  assert.equal(decisions.filter(d=>d.status==='fulfilled').length,2)
  await svc.transitionPacket(operator.id,packet.id,'END')
  const row=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+ const hidden=await svc.readPacketClaimDetails(allowed.id,password,null)
+ assert.equal(hidden.showClaims,false)
+ assert.deepEqual(hidden.records,[])
+ assert.equal(hidden.luckyWinner,null)
  assert.equal(row.remainingBudget,21)
  assert.equal(row.claimedSlots,2)
  assert.equal((await svc.packetHistory(allowed.id)).length,2)
@@ -151,4 +164,92 @@ test('packet avatar frame preserves configured snapshot; Shun bundle records eve
   await client.shunItemDefinition.deleteMany({where:{version:config.version}})
   await client.shunItemConfigVersion.delete({where:{version:config.version}})
  }
+})
+
+test('mixed badge packet crowns its actual badge slot and converts a duplicate to exactly 74, without touching ordinary draws', {skip:!url}, async()=>{
+ const operator=await user()
+ for(const alreadyOwned of [false,true]){
+  const winner=await user(), other=await user(), third=await user()
+  const key='packet-mixed-badge-'+randomUUID()
+  const badge=await client.badge.create({data:{name:key,code:key,slug:key,isActive:true,isEnabled:true}})
+  try{
+   if(alreadyOwned){
+    const {grantBadgeWithTransaction}=await import('../lib/badge-service')
+    await client.$transaction(tx=>grantBadgeWithTransaction(tx,{userId:winner.id,badgeId:badge.id,sourceType:'REDEMPTION_CODE',grantKey:key,availabilityMode:'ADMIN_MANUAL'}))
+   }
+   const password='QA-mixed-'+randomUUID()
+   const packet=await svc.createPacket(operator.id,{name:'QA mixed',password,startsAt:new Date(Date.now()-10000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:3,publish:true,showClaims:true,reward:{type:'MIXED_BADGE',badgeId:badge.id,budget:18,min:8,max:10}})
+   packets.push(packet.id)
+   const stored=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+   const generated=stored.fixedReward as {type:string;badgeSlot:number;min:number;max:number;badge:{type:'BADGE';badgeId:string;badgeName:string;badgeIconUrl:string|null;pointsAmount:number}}
+   assert.ok(generated.badgeSlot>=1&&generated.badgeSlot<=3)
+   // Force both ends only in the isolated fixture, so before/after budgets always run.
+   const slot=alreadyOwned?3:1
+   await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:{...generated,badgeSlot:slot}}})
+   assert.equal(stored.minimumPoints,0,'older binaries must not treat mixed as points-only')
+   assert.equal(stored.totalBudget,92)
+   assert.ok(!('fixedReward' in await svc.lookupPacket(winner.id,password)))
+   assert.equal((await svc.readPacketClaimDetails(winner.id,password,null)).luckyWinner,null)
+   const claimKey=randomUUID()
+   const members=[other,third]
+   members.splice(slot-1,0,winner)
+   let winnerReceipt=''
+   for(const member of members){
+    if(member.id!==winner.id){const r=await svc.claimPacket(member.id,password,randomUUID());assert.ok(r.pointsAmount>=8&&r.pointsAmount<=10);continue}
+    const replay=await Promise.all([svc.claimPacket(winner.id,password,claimKey),svc.claimPacket(winner.id,password,claimKey)])
+    winnerReceipt=replay[0].id
+    assert.equal(winnerReceipt,replay[1].id)
+    assert.equal(replay[0].pointsAmount,alreadyOwned?74:0)
+    const view=await svc.readPacketClaimDetails(winner.id,password,null)
+    assert.equal(view.luckySlot,slot)
+    assert.equal(view.luckyWinner?.nickname,(await client.user.findUniqueOrThrow({where:{id:winner.id}})).nickname)
+    assert.ok(view.luckyWinner && 'badgeConverted' in view.luckyWinner && view.luckyWinner.badgeConverted===alreadyOwned)
+   }
+   assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,alreadyOwned?0:74)
+   assert.equal(await client.userBadge.count({where:{badgeId:badge.id,userId:winner.id}}),1)
+   assert.equal(await client.pointLog.count({where:{userId:winner.id,businessKey:'redemption:packet-'+winnerReceipt}}),alreadyOwned?1:0)
+   assert.equal((await client.user.findUniqueOrThrow({where:{id:winner.id}})).points,alreadyOwned?74:0)
+   const result=await svc.readPacketClaimDetails(other.id,password,null)
+   assert.equal(result.luckySlot,slot,'badge recipient ranks above points winners')
+   assert.equal(result.records.filter(row=>'badgeName' in row).length,1)
+   const ranked=await svc.readPacketClaimDetails(other.id,password,null,null)
+   assert.equal(ranked.records[1].slot,slot)
+   assert.equal(ranked.records[1].badgeName,badge.name)
+   assert.equal(ranked.records[1].badgeConverted,alreadyOwned)
+  }finally{
+   await client.badge.delete({where:{id:badge.id}})
+  }
+ }
+})
+
+test('personalized claim list pins self and lucky winner, then unblocked mutual friends, without duplicate pages', {skip:!url}, async()=>{
+ const operator=await user()
+ const people=await Promise.all(Array.from({length:24},()=>user()))
+ const password='QA-personal-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'QA personal',password,startsAt:new Date(Date.now()-10000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:24,publish:true,showClaims:true,reward:{type:'RANDOM_POINTS',budget:96,min:2,max:6}})
+ packets.push(packet.id)
+ await Promise.all(people.map(person=>svc.claimPacket(person.id,password,randomUUID())))
+ const data=await client.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:[{pointsAmount:'desc'},{slot:'asc'}]})
+ const [winner,viewer,friend,blocked]=data
+ await client.friendFollow.createMany({data:[{followerId:viewer.userId,followedId:friend.userId},{followerId:friend.userId,followedId:viewer.userId},{followerId:viewer.userId,followedId:blocked.userId},{followerId:blocked.userId,followedId:viewer.userId}]})
+ await client.block.create({data:{blockerId:blocked.userId,blockedId:viewer.userId}})
+ const first=await svc.readPacketClaimDetails(viewer.userId,password,null,null)
+ assert.equal(first.records.length,20)
+ assert.deepEqual(first.records.slice(0,3).map(x=>x.slot),[viewer.slot,winner.slot,friend.slot])
+ assert.equal(first.records[0].isSelf,true)
+ assert.equal(first.records[2].isFriend,true)
+ assert.equal(first.luckySlot,winner.slot)
+ assert.ok(first.nextCursor)
+ assert.ok(first.records.every(r=>!('userId' in r) && !('priorityKey' in r)))
+ await assert.rejects(svc.readPacketClaimDetails(friend.userId,password,null,first.nextCursor),/重新打开/)
+ await assert.rejects(svc.readPacketClaimDetails(viewer.userId,password,null,first.nextCursor+'1'),/重新打开/)
+ const second=await svc.readPacketClaimDetails(viewer.userId,password,null,first.nextCursor)
+ const all=[...first.records,...second.records]
+ assert.equal(second.records.length,4)
+ assert.equal(new Set(all.map(x=>x.slot)).size,24)
+ assert.equal(all.find(x=>x.slot===blocked.slot)?.isFriend,false)
+ const same=await svc.readPacketClaimDetails(winner.userId,password,null,null)
+ assert.equal(same.records[0].slot,winner.slot)
+ assert.equal(same.records.filter(x=>x.slot===winner.slot).length,1)
+ assert.equal(same.records[0].isSelf,true)
 })

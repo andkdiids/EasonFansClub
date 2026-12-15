@@ -27,6 +27,7 @@ function isImmersiveRoute(pathname: string) {
 export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecenterFeatures }: Readonly<{ children: ReactNode; user: SessionShellUser | null; growth: AppShellGrowth; logoUrl: string | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[] }>) {
   const pathname = usePathname()
   const isPostComposerRoute = /^\/posts\/(?:new|[^/]+\/edit)\/?$/.test(pathname)
+  const isPacketExperience = /^\/material-redemptions\/redeem\/packet\/?$/.test(pathname)
   const isMusicRoute = pathname === '/music' || pathname.startsWith('/music/')
   const isImmersiveGameRoute = /^\/games\/[^/]+\/play(?:\/|$)/.test(pathname) || pathname === '/games/guess-song/duel' || pathname.startsWith('/games/guess-song/duel/')
   const isEntertainmentRoute = isImmersiveRoute(pathname)
@@ -39,7 +40,7 @@ export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecen
     setSidebarState({ pathname, collapsed: isEntertainmentRoute })
   }, [isEntertainmentRoute, pathname])
 
-  if (!user || isImmersiveGameRoute || shelllessPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return children
+  if (!user || isPacketExperience || isImmersiveGameRoute || shelllessPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return children
 
   return <div
     className="app-shell"
