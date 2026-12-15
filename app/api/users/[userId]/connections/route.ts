@@ -1,3 +1,4 @@
+import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getProfileConnectionCounts, loadProfileConnections } from '@/lib/profile-connections'
@@ -33,15 +34,17 @@ export async function GET(request: Request, context: RouteContext) {
 
   const { searchParams } = new URL(request.url)
   const kind = searchParams.get('tab') === 'followers' ? 'followers' : 'following'
-  const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1)
+  const page = Math.max(1, Math.min(100_000, Number.parseInt(searchParams.get('page') || '1', 10) || 1))
+  const keyword = searchParams.get('q')?.trim().slice(0, 64)
+  const compact = searchParams.get('format') === 'compact' || Boolean(keyword)
   const [counts, list] = await Promise.all([
     getProfileConnectionCounts(target.id),
-    loadProfileConnections(target.id, kind, page, auth.user?.id),
+    keyword ? loadProfileConnections(target.id, kind, page, auth.user?.id, keyword) : loadProfileConnections(target.id, kind, page, auth.user?.id),
   ])
 
   return NextResponse.json({
     kind,
-    users: list.users,
+    users: compact ? list.users.map(user => ({ id: user.id, uid: user.uid, name: getPublicUserDisplayName(user), avatarUrl: user.avatarUrl, relation: user.relation })) : list.users,
     total: list.total,
     page: list.page,
     totalPages: list.totalPages,
