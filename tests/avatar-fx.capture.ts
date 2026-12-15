@@ -19,7 +19,7 @@ async function run(){
  const [effects,set]=useState(config('COIN_RISE','METAL_SWEEP'))
  const mode=location.hash.slice(1)
  window.pref=pref
- if(mode==='admin')return <div style={{padding:16,background:'white'}}><FrameEffectsEditor form={{...base,effects}} avatarUrl={face} frames={[]} onChange={set}/></div>
+ if(mode==='admin')return <div data-testid="frame-dialog-scroll" style={{position:"fixed",inset:0,overflowY:"auto",padding:16,background:'white'}}><FrameEffectsEditor form={{...base,effects}} avatarUrl={face} frames={[]} onChange={set}/></div>
  const many=mode==='many',all=mode==='all'
  const list=all?types:many?Array(400).fill('COIN_RISE'):['COIN_RISE']
  const size=all?100:many?36:200
@@ -32,7 +32,7 @@ async function run(){
  const css=await productionCss()
  const browser=await chromium.launch()
  try{
- for(const mode of ['admin','all','coin','combo','many']){
+ for(const mode of process.env.AVATAR_FX_EDITOR_ONLY ? ['admin'] : ['admin','all','coin','combo','many']){
  const record=['all','coin','combo'].includes(mode)
  const viewport={width:1080,height:880}
  const ctx=await browser.newContext({viewport,...(record?{recordVideo:{dir:root,size:viewport}}:{})})
@@ -46,7 +46,7 @@ async function run(){
  await p.goto('http://post-qa.test/#'+mode)
  await p.addScriptTag({content:'window.__name = fn => fn;'})
  await p.addScriptTag({content:code.js})
- await p.waitForSelector('.avatar-frame-layer',{timeout:6000})
+ await p.waitForSelector('.avatar-frame-layer:visible',{timeout:6000})
  await p.waitForTimeout(650)
  const stats=await p.evaluate(async()=>{
  const times:number[]=[]
@@ -78,7 +78,32 @@ async function run(){
  await p.getByText('暂停预览').click()
  await p.getByText('继续播放').click()
  await p.getByText('冬日',{exact:true}).click()
- await p.setViewportSize({width:360,height:800})
+ await p.setViewportSize({width:360,height:640})
+ const preview=p.getByTestId('avatar-fx-preview')
+ const scene=preview.getByLabel('预览场景')
+ await scene.selectOption('1')
+ await preview.locator('.avatar-frame-effects[data-scene="header"]:visible').waitFor()
+ await scene.selectOption('0')
+ await p.getByRole('button',{name:'呼吸光效',exact:true}).click()
+ const scroll=p.getByTestId('frame-dialog-scroll')
+ assert.ok(await scroll.evaluate(el=>el.scrollHeight>el.clientHeight))
+ await scroll.evaluate(el=>{el.scrollTop=220})
+ const box=await preview.boundingBox()
+ assert.ok(box&&box.y>=0&&box.y<32&&box.height<195,'mobile preview remains pinned and compact')
+ const x=p.getByRole('slider',{name:'水平偏移'})
+ const y=p.getByRole('slider',{name:'垂直偏移'})
+ const size=p.getByRole('slider',{name:'光圈直径'})
+ await x.focus();await x.press('ArrowRight')
+ await y.focus();await y.press('ArrowDown')
+ await size.focus();await size.press('ArrowDown')
+ const halo=preview.locator('.avatar-frame-effects[data-scene="profile"]:visible .avatar-effect-breathing-glow')
+ assert.deepEqual(await halo.evaluate(el=>({
+   offset:getComputedStyle(el.parentElement!).translate,
+   scale:getComputedStyle(el.parentElement!).scale,
+ })),{offset:'1% -1%',scale:'0.99'})
+ await p.getByRole('button',{name:'位置归中'}).click()
+ assert.equal(await halo.evaluate(el=>getComputedStyle(el.parentElement!).translate),'0% 0%')
+ await p.screenshot({path:root+'/mobile-editor.png'})
  await p.screenshot({path:root+'/mobile.png',fullPage:true})
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  }
