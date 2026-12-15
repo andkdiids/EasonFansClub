@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../lib/prisma'
-import { executePharmacyDraws, getPharmacyHistoryPage } from '../lib/pharmacy'
+import { executePharmacyDraws, getPharmacyHistoryPage, savePharmacyPrizeProbabilities, updatePharmacyPrize, validatePharmacyPrizePool, chooseWeightedPharmacyPrize } from '../lib/pharmacy'
 
 test('Isolated MySQL: replay and concurrent requests cannot double charge or award', {
   skip:process.env.ANGEL_GIFT_MYSQL_QA !== '1', timeout:120000,
@@ -61,5 +61,29 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     const duplicate=await prisma.pharmacyDuplicateInventory.findFirstOrThrow({where:{campaignId:badgeRound.id,userId:user.id}})
     assert.equal(duplicate.quantity,1)
     assert.equal((await prisma.user.findUniqueOrThrow({where:{id:user.id}})).points,116)
+
+    const poolRound=await round({title:'exact decimal probabilities'})
+    const extra=await prisma.pharmacyPrize.create({data:{campaignId:poolRound.id,type:'POINTS',weight:20,rewardAmount:5}})
+    const original=await prisma.pharmacyPrize.findMany({where:{campaignId:poolRound.id}})
+    const rows=original.map((prize)=>({id:prize.id,weight:prize.weight,enabled:prize.enabled,probability:prize.id===extra.id?'12.5':'87.5'}))
+    const save=(requested:unknown)=>savePharmacyPrizeProbabilities({operatorId:user.id,campaignId:poolRound.id,rows:requested})
+    await assert.rejects(save(rows.map((row)=>({...row,probability:'40'}))),{code:'INVALID_PROBABILITY_TOTAL'})
+    const attempts=await Promise.allSettled([save(rows),save(rows)])
+    assert.equal(attempts.filter((attempt)=>attempt.status==='fulfilled').length,1)
+    const rejection=attempts.find((attempt)=>attempt.status==='rejected')
+    assert.equal(rejection?.reason?.code,'PRIZE_POOL_CHANGED')
+    const pool=await validatePharmacyPrizePool(poolRound.id)
+    assert.equal(pool.totalWeight,1000000)
+    assert.equal(pool.prizes.find((p)=>p.id===extra.id)?.weight,125000)
+    const order=[...pool.prizes].sort((a,b)=>a.id===extra.id?-1:b.id===extra.id?1:0)
+    assert.equal(chooseWeightedPharmacyPrize(order,124999).id,extra.id)
+    assert.notEqual(chooseWeightedPharmacyPrize(order,125000).id,extra.id)
+    await updatePharmacyPrize({operatorId:user.id,prizeId:extra.id,data:{metadataOnly:true,type:'POINTS',name:'renamed',weight:1,enabled:false,rewardAmount:6}})
+    assert.equal((await prisma.pharmacyPrize.findUniqueOrThrow({where:{id:extra.id}})).weight,125000)
+    const current=pool.prizes.map((prize)=>({id:prize.id,weight:prize.weight,enabled:prize.enabled,probability:prize.id===extra.id?'0':'100'}))
+    await save(current)
+    const remaining=await validatePharmacyPrizePool(poolRound.id)
+    assert.equal(remaining.prizes.length,1)
+    assert.notEqual(remaining.prizes[0].id,extra.id)
   }finally{await prisma.$disconnect()}
 })
