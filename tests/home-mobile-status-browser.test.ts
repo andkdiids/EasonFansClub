@@ -77,7 +77,7 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
         assert.ok(card.y + card.height - value.y - value.height >= 15)
       }
       const corners = await page.locator('.community-content :is(.home-mobile-status-overview,.community-panel,.community-announcement)').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).borderTopLeftRadius))
-      assert.deepEqual([...new Set(corners)], ['14px'])
+      assert.deepEqual([...new Set(corners)], ['0px'])
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
       for (const item of await cell.all()) {
         const overflow = await item.evaluate(el => el.scrollWidth > el.clientWidth + 1)
@@ -140,6 +140,8 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
     const [first, third] = await Promise.all([cell.nth(0).boundingBox(), cell.nth(2).boundingBox()])
     assert.ok(first && third && third.y > first.y && Math.abs(third.x - first.x) < 1)
     assert.equal(await cell.nth(0).locator('.home-status-icon').isVisible(), false)
+    const desktopCorners = await page.locator('.community-content :is(.home-mobile-status-overview,.community-panel,.community-announcement)').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).borderTopLeftRadius))
+    assert.deepEqual([...new Set(desktopCorners)], ['0px'])
     assert.match(await cell.nth(3).innerText(), /已领取.*查看处方/)
     assert.match(await cell.nth(3).innerText(), /\+74\s*挂号费/)
     await context.close()

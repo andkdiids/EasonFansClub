@@ -422,7 +422,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   const renderTodayPanel = () => {
     const events = data.todayEvents
     const renderTodayEventCard = (event: TodayEvent, onAnimationEnd?: () => void) => (
-      <Link key={event.id} href={event.href || '/today'} onAnimationEnd={onAnimationEnd} className="home-today-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface-subtle)', color: 'var(--foreground)', textDecoration: 'none' }}>
+      <Link key={event.id} href={event.href || '/today'} onAnimationEnd={onAnimationEnd} className="home-today-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '12px 14px', border: '1px solid var(--border)', background: 'var(--surface-subtle)', color: 'var(--foreground)', textDecoration: 'none' }}>
         <div className="home-today-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <time className="text-[11px] font-bold whitespace-nowrap text-sky-700" style={{ display: 'block', whiteSpace: 'nowrap' }}>{formatTodayDate(event.year, event.month, event.day)}</time>
           <b className="text-[11px] font-bold whitespace-nowrap text-slate-500" style={{ display: 'block', whiteSpace: 'nowrap' }}>{homeText.distance} {yearsFromToday(event.date)} {homeText.years}</b>
