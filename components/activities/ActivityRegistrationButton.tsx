@@ -85,6 +85,13 @@ export function ActivityRegistrationButton({ activity, isAuthenticated, initialR
   const isRegistered = registration?.status === 'ACTIVE'
   const isCancelled = registration?.status === 'CANCELLED'
   const isActivityCancelled = activity.status === 'CANCELLED'
+  const canOpenTicket = Boolean(isAuthenticated && isRegistered && !isActivityCancelled && activity.verificationMode === 'QR' && registration?.verificationToken)
+  useEffect(() => {
+    const dialog = ticketDialog.current
+    if (!canOpenTicket || !dialog || dialog.open || window.location.hash !== '#activity-ticket-' + activity.id) return
+    dialog.showModal()
+    setTicketOpen(true)
+  }, [activity.id, canOpenTicket])
   useEffect(() => {
     if (!isActivityCancelled) return
     setCanRegister(false)
@@ -243,7 +250,7 @@ export function ActivityRegistrationButton({ activity, isAuthenticated, initialR
       {isRegistered ? <div className="mt-4 grid gap-3 border-t border-[var(--border)] pt-4 text-sm font-bold text-[var(--foreground-muted)] sm:grid-cols-2">{registration.paidRegistrationFee>0 ? <p>已支付：<span className="font-semibold">{feeLabel(registration.paidRegistrationFee)}</span></p> : null}{registration.linkedMaterialRedemption ? <p>活动物料：<span className="font-black text-[var(--foreground)]">{registration.linkedMaterialRedemption.title} ×1</span><br /><span className="text-xs">{linkedMaterialStatusLabel(registration.linkedMaterialRedemption.status)} · {registration.linkedMaterialRedemption.redeemCode}</span></p> : null}</div> : null}
       {isActivityCancelled ? isRegistered && registration?.verifiedAt ? <p className="mt-4 border-t-[color-mix(in_srgb,var(--danger)_40%,var(--border))] pt-4 text-sm font-bold text-[var(--danger)]">本活动已取消；您的报名已核销，核销记录与已发生的物料历史保留，本次不退款。</p> : isCancelled ? <p className="mt-4 border-t-[color-mix(in_srgb,var(--danger)_40%,var(--border))] pt-4 text-sm font-bold text-[var(--danger)]">本活动已取消；报名已取消，{registration?.paidRegistrationFee ? `${registration.paidRegistrationFee} 挂号费已按本次实际支付金额退回` : '本次免费报名无需退款'}。</p> : <p className="mt-4 border-t-[color-mix(in_srgb,var(--danger)_40%,var(--border))] pt-4 text-sm font-bold text-[var(--danger)]">本活动已取消，无法继续报名、核销或兑奖。</p> : isCancelled ? <p className="mt-4 border-t-[color-mix(in_srgb,var(--warning)_40%,var(--border))] pt-4 text-sm font-bold text-[var(--warning)]">报名已取消，{registration?.paidRegistrationFee ? `${registration.paidRegistrationFee} 挂号费已退回` : '本次免费报名已取消'}。根据活动规则，你已取消过本活动，无法再次报名。</p> : null}
       {isRegistered && answerSummary.length ? <div className="mt-4 space-y-2 border-t border-[var(--border)] pt-4">{answerSummary.map(({ question, value }) => <div key={question.id} className="text-sm"><span className="font-black text-[var(--foreground-muted)]">{question.title}</span><p className="mt-1 whitespace-pre-wrap break-words font-bold text-[var(--foreground)]">{Array.isArray(value) ? value.join('、') : value}</p></div>)}</div> : null}
-      {isRegistered && !isActivityCancelled && activity.verificationMode === 'QR' && registration?.verificationToken ? <>
+      {canOpenTicket && registration?.verificationToken ? <>
         <button type="button" onClick={() => { setTicketOpen(true); ticketDialog.current?.showModal() }} id={`activity-ticket-${activity.id}`} className={buttonClass+' mt-3'}>查看电子票券</button>
         <dialog ref={ticketDialog} onClose={()=>setTicketOpen(false)} onClick={event=>{if(event.target===event.currentTarget)event.currentTarget.close()}}
           className="activity-benefit-dialog m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-sm overflow-auto rounded-2xl bg-[var(--surface-elevated)] p-0 text-[var(--foreground)] backdrop:bg-slate-950/55" aria-label="电子票券">
