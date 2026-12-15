@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
+const AUTO_ROTATE_MS = 5_000
+
 /** Rotates already loaded cards, without refreshing the homepage or interrupting media. */
-export function HomeSpotlightCarousel<T extends { id: string }>({ label, slides, render, intervalMs }: {
+export function HomeSpotlightCarousel<T extends { id: string }>({ label, slides, render }: {
   label: string
   slides: readonly T[]
   render: (item: T) => ReactNode
-  intervalMs: number
 }) {
   const [active, setActive] = useState(0)
   const [paused, setPaused] = useState(false)
@@ -28,11 +29,12 @@ export function HomeSpotlightCarousel<T extends { id: string }>({ label, slides,
       clear()
       if (!canRotate()) return
       timer = window.setInterval(() => {
-        const playingVideo = Array.from(node.querySelectorAll('video:not([hidden])')).some(video => video instanceof HTMLVideoElement && !video.paused && !video.ended)
+        const playingVideo = Array.from(node.querySelectorAll('video:not([hidden])')).some(video => video instanceof HTMLVideoElement && !video.ended && (!video.paused || video.seeking))
         if (!canRotate() || (node.matches(':hover') && window.matchMedia('(hover: hover)').matches) ||
           node.querySelector(':focus-visible, dialog[open]') || playingVideo) return
-        setActive(current => (current + 1) % slides.length)
-      }, intervalMs)
+        const randomOffset = 1 + Math.floor(Math.random() * (slides.length - 1))
+        setActive(current => (current + randomOffset) % slides.length)
+      }, AUTO_ROTATE_MS)
     }
     const observer = 'IntersectionObserver' in window ? new IntersectionObserver(([entry]) => {
       onscreen = Boolean(entry?.isIntersecting)
@@ -48,7 +50,7 @@ export function HomeSpotlightCarousel<T extends { id: string }>({ label, slides,
       document.removeEventListener('visibilitychange', sync)
       reduced.removeEventListener('change', sync)
     }
-  }, [intervalMs, paused, slides.length])
+  }, [paused, slides.length])
   if (!slides[index]) return null
   return <div ref={root} className="home-spotlight-carousel" role="group" aria-label={label + '轮播'}>
     <div className="home-spotlight-slide" key={slides[index].id} data-active-slide={slides[index].id}>{render(slides[index])}</div>

@@ -51,6 +51,10 @@ export function productionCss(): Promise<string> {
         // 个人主页 V2 / 双向关注（ConfirmDialog 等 Tailwind 工具类必须参与编译，
         // 否则弹窗在夹具里退化成流内元素，点击层级会随字体度量漂移）。
         'components/profile/ProfileExperience.tsx',
+        'components/HomeHero.tsx',
+        'components/HomeLayoutSurface.tsx',
+        'components/HomeAnywhereDoorMediaPreview.tsx',
+        'components/HomeSpotlightCarousel.tsx',
         'components/ProfilePageSurface.tsx',
         'components/ProfileWall.tsx',
         'components/PublicUserModules.tsx',

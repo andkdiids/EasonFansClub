@@ -484,11 +484,10 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
     const posts = data.anywhereDoorItems?.length ? data.anywhereDoorItems : (data.anywhereDoor ? [data.anywhereDoor] : [])
     return <section className="community-panel home-first-row-panel home-anywhere-door-section" aria-label={homeText.anywhereDoor}>
       <header><h2>{homeText.anywhereDoor}</h2><Link href="/anywhere-door" className="home-module-entry">{homeText.anywhereDoorMore} {'>>'}</Link></header>
-      {posts.length ? <HomeSpotlightCarousel label={homeText.anywhereDoor} slides={posts} intervalMs={6000} render={post => {
-        const cover = post.media.find(item => item.thumbnailUrl || item.type === 'IMAGE') || post.media[0]
+      {posts.length ? <HomeSpotlightCarousel label={homeText.anywhereDoor} slides={posts} render={post => {
         return <article className="home-anywhere-door-item home-spotlight-story">
           <Link href={post.href} className="home-spotlight-copy"><strong>{post.title}</strong><small>@{post.authorUsername}</small></Link>
-          {cover ? <div className="home-spotlight-media"><HomeAnywhereDoorMediaPreview media={device === 'mobile' ? [cover] : post.media} mediaCount={post.mediaCount} title={post.title} href={post.href} /></div> : null}
+          {post.media.length ? <div className="home-spotlight-media"><HomeAnywhereDoorMediaPreview media={post.media} mediaCount={post.mediaCount} title={post.title} href={post.href} /></div> : null}
           <time className="home-spotlight-date" dateTime={post.publishedAt}>{shortDateTime(post.publishedAt)}</time>
         </article>
       }} /> : <p className="community-empty home-first-row-empty">{homeText.anywhereDoorEmpty}</p>}
@@ -498,7 +497,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   const renderSalonPanel = () => (
     <section className="community-panel home-first-row-panel home-salon-panel" aria-label={homeText.salon}>
       <header><h2>{homeText.salon}</h2><Link href="/salon" className="home-module-entry">{homeText.salonMore} {'>>'}</Link></header>
-      {data.salonPosts.length ? <HomeSpotlightCarousel label={homeText.salon} slides={data.salonPosts} intervalMs={7400} render={post => {
+      {data.salonPosts.length ? <HomeSpotlightCarousel label={homeText.salon} slides={data.salonPosts} render={post => {
         const categoryLabel = salonCategoryLabel(post.category) || '沙龙作品'
         const title = getSalonPostDisplayTitle({ title: post.title, content: null })
         return <div className="home-salon-content"><Link href={'/salon/' + post.id} className="home-salon-item home-spotlight-story">
@@ -538,7 +537,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         </> : null}
         {failed ? <p className="community-error">{homeText.loadError}</p> : null}
 
-        <div className="home-first-row home-discovery-preview" aria-label="首页第一行">
+        <div className="home-first-row" aria-label="首页第一行">
         <section className="community-stats home-checkin-stats home-first-row-data home-mobile-status-overview" aria-label="E院数据与挂号状态">
           <div className="stat-members"><span className="home-status-icon" aria-hidden="true"><UiIcon name="friends" /></span><span>{homeText.members}</span><strong>{data.siteStats ? fmt(data.siteStats.memberCount) : '—'}</strong></div>
           <Link href="/checkin" className={`stat-registration ${checkinStateClass}`}>
