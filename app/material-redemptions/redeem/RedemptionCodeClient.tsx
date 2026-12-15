@@ -143,7 +143,7 @@ export function RedemptionCodeClient() {
         <div><Link className={styles.backLink} href="/material-redemptions">← 物料列表</Link><h1>兑换码兑换</h1>
         <p className="mt-2 max-w-2xl text-sm font-bold leading-6 text-slate-600">输入兑换码，领取属于你的勋章与挂号费。</p></div>
         <div className="mt-3 flex flex-wrap gap-2 sm:mt-5">
-          <Link href="/material-redemptions" className="inline-flex min-h-10 items-center border border-brand-700 px-3 text-sm font-black text-brand-700 sm:min-h-11 sm:px-4">返回礼物页</Link>
+
           <Link href="/material-redemptions/me" className="inline-flex min-h-10 items-center border border-slate-200 px-3 text-sm font-bold text-slate-500 sm:min-h-11 sm:px-4">我的兑换</Link>
         </div>
       </header>
