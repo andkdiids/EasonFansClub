@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { activityDateRangeLabel, activityStatusLabel, activityTypeLabels, type ActivityView } from '@/lib/activity'
+import { getActivityRegistrationState } from '@/lib/activity-registration-shared'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 
 const statusClasses = {
@@ -22,6 +23,8 @@ export function ActivityCard({ activity, href = `/activities/${activity.id}`, pa
 }>) {
   const cover = publicImageVariantUrl(activity.coverUrl || activity.bannerUrl, 'card')
   const isTopicActivity = activity.type === 'TOPIC_ACTIVITY'
+  const registration = !isTopicActivity && ['UPCOMING', 'ONGOING'].includes(activity.displayStatus) ? getActivityRegistrationState(activity, activity.signupCount) : null
+  const registrationLabel = registration ? ({ AVAILABLE: '报名中', NOT_STARTED: '即将开放报名', CLOSED: '报名已截止', FULL: '名额已满', ENDED: null, CANCELLED: null })[registration.state] : null
   const participationLabel = participation?.status === 'APPROVED' ? '已通过' : participation?.status === 'PENDING' ? '待审核' : participation?.status === 'REJECTED' ? '未通过' : null
   const rewardLabel = participation?.rewardStatus === 'GRANTED' ? '奖励已发放' : participation?.rewardStatus === 'PENDING' ? '奖励待发放' : null
   return (
@@ -43,7 +46,7 @@ export function ActivityCard({ activity, href = `/activities/${activity.id}`, pa
             {participationLabel ? <p>{participationLabel}{rewardLabel ? ` · ${rewardLabel}` : ''}</p> : null}
           </> : <p>{activity.signupLimit !== null && activity.signupLimit > 0 ? `报名：${activity.signupCount}/${activity.signupLimit}` : `报名：${activity.signupCount}人`}</p>}
         </div>
-        <span className="mt-2 block text-right text-xs font-bold text-[var(--primary)]">查看 →</span>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs font-semibold">{registrationLabel ? <span className={registration?.canRegister ? "text-[var(--success)]" : "text-[var(--foreground-muted)]"}>{registrationLabel}</span> : null}<span className="ml-auto text-[var(--primary)]">{registration?.canRegister ? "查看报名 →" : "查看 →"}</span></div>
       </div>
     </Link>
   )

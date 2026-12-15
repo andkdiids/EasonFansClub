@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { ImageViewer } from '@/components/ImageViewer'
 import { ActivityShareButton } from '@/components/activities/ActivityShareButton'
 import { ActivityBenefits } from '@/components/activities/ActivityBenefits'
 import type { ActivityBenefit } from '@/lib/activity-benefits'
@@ -46,7 +47,8 @@ export function ActivityDetailView({ activity, preview = false, isAuthenticated 
   lotteries?: ActivityLotteryPublicView[]
   benefits?: ActivityBenefit[]
 }>) {
-  const cover = publicImageVariantUrl(activity.bannerUrl || activity.coverUrl, 'large')
+  const originalCover = activity.bannerUrl || activity.coverUrl
+  const cover = publicImageVariantUrl(originalCover, 'large')
   const isTopicActivity = activity.type === 'TOPIC_ACTIVITY'
   const onlineUrl = activity.onlineUrl ? normalizeActionUrl(activity.onlineUrl) : null
   const shareTime = activity.startsAt ? `${activityDateLabel(activity.startsAt)}${activity.endsAt ? ` — ${activityDateLabel(activity.endsAt)}` : ''}` : ''
@@ -84,7 +86,7 @@ export function ActivityDetailView({ activity, preview = false, isAuthenticated 
       <div className={layoutClass}>
         <div className={contentClass}>
           <div className={`${posterClass} activity-detail-poster`}>
-            {cover ? <div className="mt-3 flex items-center justify-center overflow-hidden bg-[var(--surface-subtle)] p-2 sm:rounded-xl"><img src={cover} alt={`${activity.title}活动海报`} className="max-h-[50dvh] w-full object-contain sm:max-h-[34rem]" loading={preview ? 'lazy' : 'eager'} /></div> : null}
+            {cover ? <div className="mt-3 flex items-center justify-center overflow-hidden bg-[var(--surface-subtle)] p-2 sm:rounded-xl"><ImageViewer src={originalCover || cover} previewSrc={cover} originalUrl={originalCover} buttonClassName="w-full rounded-lg" alt={`${activity.title}活动海报`} imageClassName="max-h-[50dvh] w-full object-contain sm:max-h-[34rem]" loading={preview ? 'lazy' : 'eager'} /></div> : null}
           </div>
           <div className={`${primaryClass} activity-detail-main`}>
           <div className="flex flex-wrap items-center gap-2"><ActivityStatusBadge activity={activity} /><span className="text-xs font-black text-[var(--foreground-muted)]">{activityTypeLabels[activity.type]}</span></div>
