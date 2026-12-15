@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { after, before, test } from 'node:test'
+import { PrismaClient } from '@prisma/client'
+
+const url=process.env.REDEMPTION_QA_DATABASE_URL
+if(url){
+ const parsed=new URL(url)
+ assert.ok(['127.0.0.1','localhost'].includes(parsed.hostname) && /(?:^|_)qa$/.test(parsed.pathname),'Refusing non-isolated MySQL')
+ process.env.DATABASE_URL=url
+ process.env.REDEMPTION_PACKET_SECRET='packet-ci-secret-not-for-serving'
+}
+const client=new PrismaClient(url?{datasources:{db:{url}}}:undefined)
+let svc:typeof import('../lib/redemption-packets')
+const users:string[]=[]
+const packets:string[]=[]
+async function user(){
+ const key='packet-qa-'+randomUUID()
+ const u=await client.user.create({data:{username:key,usernameNormalized:key,nickname:key,passwordHash:'qa-only',points:0,status:'ACTIVE'},select:{id:true,uid:true}})
+ users.push(u.id)
+ return u
+}
+before(async()=>{if(url)svc=await import('../lib/redemption-packets')})
+after(async()=>{
+ if(url){
+  await client.redemptionPacketFailure.deleteMany({where:{packetId:{in:packets}}})
+  await client.redemptionPacketClaim.deleteMany({where:{packetId:{in:packets}}})
+  await client.redemptionPacketEligibleUser.deleteMany({where:{packetId:{in:packets}}})
+  await client.redemptionPacket.deleteMany({where:{id:{in:packets}}})
+  await client.pointLog.deleteMany({where:{userId:{in:users}}})
+  await client.user.deleteMany({where:{id:{in:users}}})
+ }
+ await client.$disconnect()
+})
+
+test('real MySQL serializes packet claims, budgets, and same-key replays', {skip:!url}, async()=>{
+ const operator=await user()
+ const people=await Promise.all(Array.from({length:14},()=>user()))
+ const password='新年A-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'QA',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:8,publish:true,reward:{type:'RANDOM_POINTS',budget:54,min:3,max:11}})
+ packets.push(packet.id)
+ assert.equal((await svc.lookupPacket(people[0].id,'  '+password+'  ')).remaining,8)
+ await assert.rejects(svc.lookupPacket(people[0].id,password.replace('A','a')),/口令/)
+ const attempts=people.map(u=>({u,key:randomUUID()}))
+ const results=await Promise.allSettled(attempts.map(a=>svc.claimPacket(a.u.id,password,a.key)))
+ const success=results.flatMap((r,i)=>r.status==='fulfilled'?[{...r.value,...attempts[i]}]:[])
+ assert.equal(success.length,8)
+ assert.equal(success.reduce((sum,r)=>sum+r.pointsAmount,0),54)
+ assert.ok(success.every(r=>r.pointsAmount>=3&&r.pointsAmount<=11))
+ assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,0)
+ const winner=success[0]
+ const repeated=await Promise.all(Array.from({length:3},()=>svc.claimPacket(winner.u.id,password,winner.key)))
+ assert.ok(repeated.every(r=>r.id===winner.id&&r.pointsAmount===winner.pointsAmount))
+ const logs=await client.pointLog.findMany({where:{userId:{in:people.map(u=>u.id)}},select:{points:true,businessKey:true}})
+ assert.equal(logs.length,8)
+ assert.equal(logs.reduce((sum,l)=>sum+l.points,0),54)
+ assert.ok(logs.every(l=>l.businessKey?.startsWith('redemption:packet-')))
+})
+
+test('real MySQL preserves private ACL, configurable per-user cap and unspent budget', {skip:!url}, async()=>{
+ const operator=await user(), allowed=await user(), denied=await user()
+ const password='限量-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'QA private',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:5,perUser:2,publish:true,publicClaim:false,eligibleUids:[allowed.uid],allowEarlyEnd:true,reward:{type:'POINTS',points:7}})
+ packets.push(packet.id)
+ await assert.rejects(svc.lookupPacket(denied.id,password),/资格/)
+ await assert.rejects(svc.claimPacket(denied.id,password,randomUUID()),/资格/)
+ const decisions=await Promise.allSettled(Array.from({length:4},()=>svc.claimPacket(allowed.id,password,randomUUID())))
+ assert.equal(decisions.filter(d=>d.status==='fulfilled').length,2)
+ await svc.transitionPacket(operator.id,packet.id,'END')
+ const row=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+ assert.equal(row.remainingBudget,21)
+ assert.equal(row.claimedSlots,2)
+ assert.equal((await svc.packetHistory(allowed.id)).length,2)
+ assert.equal((await client.user.findUniqueOrThrow({where:{id:allowed.id}})).points,14)
+ await client.user.update({where:{id:allowed.id},data:{nickname:'=1+1'}})
+ const csv=await new Response(await svc.exportPacketRecords(operator.id,packet.id)).text()
+ assert.ok(csv.includes('领取时间（UTC）'))
+ assert.equal(csv.trim().split('\r\n').length,3)
+ assert.ok(csv.includes(String.fromCharCode(34,39) + '=1+1' + String.fromCharCode(34)), 'export escapes formula-looking names')
+})
+
+
+test('disabled fixed reward cannot consume slots, failure counts dedupe, recovery restores same key', {skip:!url},async()=>{
+ const operator=await user(), claimant=await user()
+ const password='复核-'+randomUUID(), key=randomUUID()
+ const badge=await client.badge.create({data:{name:'QA packet badge',slug:'packet-'+randomUUID(),code:'PACKET_'+randomUUID(),description:'isolated'}})
+ try {
+  const packet=await svc.createPacket(operator.id,{name:'actual badge & points',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:1,publish:true,showClaims:true,reward:{type:'BADGE_AND_POINTS',badgeId:badge.id,points:5}})
+  packets.push(packet.id)
+  await client.badge.update({where:{id:badge.id},data:{isEnabled:false}})
+  await assert.rejects(svc.claimPacket(claimant.id,password,key))
+  await assert.rejects(svc.claimPacket(claimant.id,password,key))
+  const before=await svc.adminPacketRecords(packet.id)
+  assert.equal(before.failedCount,1)
+  assert.equal(before.count,0)
+  assert.equal(before.packet.remainingBudget,5)
+  assert.equal((await client.user.findUniqueOrThrow({where:{id:claimant.id}})).points,0)
+  await client.badge.update({where:{id:badge.id},data:{isEnabled:true}})
+  const result=await svc.claimPacket(claimant.id,password,key)
+  assert.equal(result.pointsAmount,5)
+  assert.equal((await svc.adminPacketRecords(packet.id)).failedCount,0)
+  assert.equal((await svc.lookupPacket(claimant.id,password)).recentClaims.length,1)
+  assert.ok(await client.userBadge.findFirst({where:{userId:claimant.id,badgeId:badge.id}}))
+ }finally{
+  await client.userBadgeSource.deleteMany({where:{userId:claimant.id,badgeId:badge.id}})
+  await client.userBadge.deleteMany({where:{userId:claimant.id,badgeId:badge.id}})
+  await client.badge.delete({where:{id:badge.id}})
+ }
+})
+
+
+test('packet avatar frame preserves configured snapshot; Shun bundle records every inventory entry', {skip:!url}, async()=>{
+ const operator=await user(), claimant=await user()
+ const password='头像-'+randomUUID()
+ const frame=await client.avatarFrame.create({data:{name:'QA packet frame',imageUrl:'/qa-frame.png',defaultValidityType:'DAYS',defaultValidityDays:7,
+   officialOffer:{rotation:'ALL',mode:'REDEMPTION_CODE',visible:false,enabled:true,eligibility:{},claims:{},conditions:[]}}})
+ const base={startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:1,publish:true}
+ try{
+  const packet=await svc.createPacket(operator.id,{...base,name:'QA frame',password,reward:{type:'AVATAR_FRAME',frameId:frame.id}})
+  packets.push(packet.id)
+  await client.avatarFrame.update({where:{id:frame.id},data:{defaultValidityDays:30}})
+  const receipt=await svc.claimPacket(claimant.id,password,randomUUID())
+  const holding=await client.userAvatarFrame.findFirstOrThrow({where:{userId:claimant.id,avatarFrameId:frame.id}})
+  assert.equal(holding.sourceType,'REDEMPTION_CODE')
+  assert.equal(holding.expiresAt?.getTime(),holding.grantedAt.getTime()+7*86400000)
+  assert.ok(JSON.stringify((await svc.adminPacketRecords(packet.id)).rows[0].journal).includes(receipt.id))
+ }finally{
+  await client.userAvatarFrame.deleteMany({where:{userId:claimant.id,avatarFrameId:frame.id}})
+  await client.avatarFrame.delete({where:{id:frame.id}})
+ }
+ const config=await client.shunItemConfigVersion.create({data:{enabled:true,createdBy:operator.id,rules:{},definitions:{create:{
+   code:'EXTRA_ATTEMPT',name:'QA shun',description:'fixture',icon:'icon',rarity:'NORMAL',enabled:true,weight:1,
+ }}}})
+ try{
+  process.env.SHUN_ITEMS_ENABLED='true'
+  const secret='道具-'+randomUUID()
+  await assert.rejects(svc.createPacket(operator.id,{...base,name:'blocked exclusive',password:secret,reward:{type:'SHUN_ITEM',code:'GUESS_AFFECTION',quantity:1}}))
+  const packet=await svc.createPacket(operator.id,{...base,name:'QA shun bundle',password:secret,reward:{type:'SHUN_ITEM',code:'EXTRA_ATTEMPT',quantity:2}})
+  packets.push(packet.id)
+  const key=randomUUID()
+  const [one,two]=await Promise.all([svc.claimPacket(claimant.id,secret,key),svc.claimPacket(claimant.id,secret,key)])
+  assert.equal(one.id,two.id)
+  assert.equal((await client.shunItemInventory.findUniqueOrThrow({where:{userId_code:{userId:claimant.id,code:'EXTRA_ATTEMPT'}}})).available,2)
+  const entries=await client.shunItemEntry.findMany({where:{userId:claimant.id,configVersion:config.version}})
+  assert.equal(entries.length,2)
+  const summary=(await svc.adminPacketRecords(packet.id)).rows[0].journal as {shunEntryIds:string[]}
+  assert.deepEqual(summary.shunEntryIds.slice().sort(),entries.map(e=>e.id).sort())
+ }finally{
+  await client.shunItemEntry.deleteMany({where:{userId:claimant.id,configVersion:config.version}})
+  await client.shunItemInventory.deleteMany({where:{userId:claimant.id}})
+  await client.shunItemDefinition.deleteMany({where:{version:config.version}})
+  await client.shunItemConfigVersion.delete({where:{version:config.version}})
+ }
+})
