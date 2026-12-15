@@ -8288,6 +8288,7 @@ model RedemptionPacket {
   totalSlots     Int
   perUser        Int      @default(1)
   claimedSlots   Int      @default(0)
+  claimedUsers   Int      @default(0)
   totalBudget    Int      @default(0)
   remainingBudget Int     @default(0)
   minimumPoints  Int      @default(0)
@@ -8301,6 +8302,7 @@ model RedemptionPacket {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   claims         RedemptionPacketClaim[]
+  failures       RedemptionPacketFailure[]
   eligibility    RedemptionPacketEligibleUser[]
 
   @@index([status, startsAt, endsAt])
@@ -8332,4 +8334,16 @@ model RedemptionPacketClaim {
   @@unique([packetId, userId, claimNumber], map: "RedemptionPacketClaim_user_number_key")
   @@unique([packetId, userId, requestKey], map: "RedemptionPacketClaim_user_request_key")
   @@index([userId, createdAt])
+}
+
+
+model RedemptionPacketFailure {
+  packetId   String
+  packet     RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Restrict)
+  userId     String
+  requestKey String   @db.VarChar(64)
+  code       String   @db.VarChar(64)
+  createdAt  DateTime @default(now())
+
+  @@id([packetId, userId, requestKey])
 }

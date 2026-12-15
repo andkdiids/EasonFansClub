@@ -1,6 +1,6 @@
 'use client'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-type Row={id:string;name:string;status:string;totalSlots:number;claimedSlots:number;remainingBudget:number;totalBudget:number;allowEarlyEnd:boolean}
+type Row={id:string;name:string;status:string;totalSlots:number;claimedSlots:number;failedCount:number;remainingBudget:number;totalBudget:number;allowEarlyEnd:boolean}
 type RecordRow={id:string;uid:number|null;nickname:string|null;createdAt:string;pointsAmount:number;status:string;reward:unknown;journal:unknown}
 const endpoint='/api/admin/redemption-codes/packets'
 const outcomes:Record<string,string>={DRAFT:'草稿',ACTIVE:'已发布',SCHEDULED:'待开启',SOLD_OUT:'已抢完',ENDED:'已结束',CANCELLED:'已取消'}
@@ -73,13 +73,13 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
   </form>
   {message?<p role="status">{message}</p>:null}
   <div className="space-y-2">{rows.map(r=><section key={r.id} className="space-y-2 rounded-lg border p-3">
-   <p className="font-bold">{r.name} · {outcomes[r.status]||r.status}</p><p>已领 {r.claimedSlots} / {r.totalSlots} · 剩余 {r.totalSlots-r.claimedSlots} · 已到账 {r.totalBudget-r.remainingBudget} / {r.totalBudget} 挂号费</p>
+   <p className="font-bold">{r.name} · {outcomes[r.status]||r.status}</p><p>已成功 {r.claimedSlots} / {r.totalSlots} · 发放失败 {r.failedCount} · 剩余 {r.totalSlots-r.claimedSlots} · 已到账 {r.totalBudget-r.remainingBudget} / {r.totalBudget} 挂号费</p>
    <div className="flex flex-wrap gap-2">
     <button type="button" className={button} onClick={()=>void details(r.id,0)}>查看领取明细</button>
     <a className={button+' inline-flex items-center'} href={endpoint+'?export='+encodeURIComponent(r.id)}>导出</a>
     {r.status==='DRAFT'?<button type="button" className={button} onClick={()=>void change(r.id,'PUBLISH')}>发布</button>:null}
-    {r.status==='ACTIVE'&&r.allowEarlyEnd?<button type="button" className={button} onClick={()=>void change(r.id,'END')}>提前结束</button>:null}
-    {r.claimedSlots===0&&['DRAFT','ACTIVE'].includes(r.status)?<button type="button" className={button} onClick={()=>void change(r.id,'CANCEL')}>取消红包</button>:null}
+    {['ACTIVE','SCHEDULED','SOLD_OUT'].includes(r.status)&&r.allowEarlyEnd?<button type="button" className={button} onClick={()=>void change(r.id,'END')}>提前结束</button>:null}
+    {r.claimedSlots===0&&['DRAFT','ACTIVE','SCHEDULED'].includes(r.status)?<button type="button" className={button} onClick={()=>void change(r.id,'CANCEL')}>取消红包</button>:null}
    </div>
   </section>)}</div>
   {selected?<section aria-label="领取明细"><h3 className="font-bold">领取明细 · {count} 份成功</h3>

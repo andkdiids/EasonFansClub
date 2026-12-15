@@ -13,6 +13,7 @@ CREATE TABLE `RedemptionPacket` (
   `totalSlots` INTEGER NOT NULL,
   `perUser` INTEGER NOT NULL DEFAULT 1,
   `claimedSlots` INTEGER NOT NULL DEFAULT 0,
+  `claimedUsers` INTEGER NOT NULL DEFAULT 0,
   `totalBudget` INTEGER NOT NULL DEFAULT 0,
   `remainingBudget` INTEGER NOT NULL DEFAULT 0,
   `minimumPoints` INTEGER NOT NULL DEFAULT 0,
@@ -55,4 +56,16 @@ CREATE TABLE `RedemptionPacketClaim` (
   INDEX `RedemptionPacketClaim_userId_createdAt_idx` (`userId`, `createdAt`),
   PRIMARY KEY (`id`),
   CONSTRAINT `RedemptionPacketClaim_packetId_fkey` FOREIGN KEY (`packetId`) REFERENCES `RedemptionPacket`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+
+
+CREATE TABLE `RedemptionPacketFailure` (
+  `packetId` VARCHAR(191) NOT NULL,
+  `userId` VARCHAR(191) NOT NULL,
+  `requestKey` VARCHAR(64) NOT NULL,
+  `code` VARCHAR(64) NOT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`packetId`, `userId`, `requestKey`),
+  CONSTRAINT `RedemptionPacketFailure_packetId_fkey` FOREIGN KEY (`packetId`) REFERENCES `RedemptionPacket`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

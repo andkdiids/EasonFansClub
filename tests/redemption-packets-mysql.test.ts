@@ -23,6 +23,7 @@ async function user(){
 before(async()=>{if(url)svc=await import('../lib/redemption-packets')})
 after(async()=>{
  if(url){
+  await client.redemptionPacketFailure.deleteMany({where:{packetId:{in:packets}}})
   await client.redemptionPacketClaim.deleteMany({where:{packetId:{in:packets}}})
   await client.redemptionPacketEligibleUser.deleteMany({where:{packetId:{in:packets}}})
   await client.redemptionPacket.deleteMany({where:{id:{in:packets}}})
@@ -71,4 +72,33 @@ test('real MySQL preserves private ACL, configurable per-user cap and unspent bu
  assert.equal(row.claimedSlots,2)
  assert.equal((await svc.packetHistory(allowed.id)).length,2)
  assert.equal((await client.user.findUniqueOrThrow({where:{id:allowed.id}})).points,14)
+})
+
+
+test('disabled fixed reward cannot consume slots, failure counts dedupe, recovery restores same key', {skip:!url},async()=>{
+ const operator=await user(), claimant=await user()
+ const password='复核-'+randomUUID(), key=randomUUID()
+ const badge=await client.badge.create({data:{name:'QA packet badge',slug:'packet-'+randomUUID(),code:'PACKET_'+randomUUID(),description:'isolated'}})
+ try {
+  const packet=await svc.createPacket(operator.id,{name:'actual badge & points',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:1,publish:true,showClaims:true,reward:{type:'BADGE_AND_POINTS',badgeId:badge.id,points:5}})
+  packets.push(packet.id)
+  await client.badge.update({where:{id:badge.id},data:{isEnabled:false}})
+  await assert.rejects(svc.claimPacket(claimant.id,password,key))
+  await assert.rejects(svc.claimPacket(claimant.id,password,key))
+  const before=await svc.adminPacketRecords(packet.id)
+  assert.equal(before.failedCount,1)
+  assert.equal(before.count,0)
+  assert.equal(before.packet.remainingBudget,5)
+  assert.equal((await client.user.findUniqueOrThrow({where:{id:claimant.id}})).points,0)
+  await client.badge.update({where:{id:badge.id},data:{isEnabled:true}})
+  const result=await svc.claimPacket(claimant.id,password,key)
+  assert.equal(result.pointsAmount,5)
+  assert.equal((await svc.adminPacketRecords(packet.id)).failedCount,0)
+  assert.equal((await svc.lookupPacket(claimant.id,password)).recentClaims.length,1)
+  assert.ok(await client.userBadge.findFirst({where:{userId:claimant.id,badgeId:badge.id}}))
+ }finally{
+  await client.userBadgeSource.deleteMany({where:{userId:claimant.id,badgeId:badge.id}})
+  await client.userBadge.deleteMany({where:{userId:claimant.id,badgeId:badge.id}})
+  await client.badge.delete({where:{id:badge.id}})
+ }
 })

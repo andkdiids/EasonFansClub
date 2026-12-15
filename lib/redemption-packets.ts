@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { Prisma, type RedemptionPacket } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { getMediaPublicBaseUrl } from '@/lib/media-url'
 import { createAdminActionAudit } from '@/lib/admin-audit'
 import { notifyRedemptionSuccess } from '@/lib/redemption-notifications'
 import { grantRedemptionReward, resolveAvatarFrameSnapshot, resolveBadgeSnapshot, validateRedemptionReward, RedemptionCenterError } from '@/lib/redemption-center'
@@ -98,7 +99,7 @@ function present(packet: RedemptionPacket, now = new Date()) {
     id: packet.id, name: packet.name, description: packet.description, coverUrl: packet.coverUrl, theme: packet.theme,
     blessing: packet.blessing, status: packetState(packet, now), startsAt: packet.startsAt, endsAt: packet.endsAt,
     remaining: packet.showRemaining ? packet.totalSlots - packet.claimedSlots : null,
-    showClaims: packet.showClaims, perUser: packet.perUser,
+    showClaims: packet.showClaims, perUser: packet.perUser, recipients: packet.claimedUsers,
   }
 }
 
@@ -111,8 +112,8 @@ export async function createPacket(operatorId: string, raw: unknown) {
   if (!Number.isSafeInteger(totalBudget) || totalBudget > 2147483647 || (isRandom && !packetBudgetValid(reward.budget, rest.totalSlots, reward.min, reward.max))) throw err('红包总预算超出配置范围')
   if (!rest.publicClaim && !eligibleUids.length) throw err('非公开红包须指定可领取的 UID')
   if (rest.coverUrl) {
-    const url = new URL(rest.coverUrl)
-    if (url.username || url.password) throw err('红包封面地址无效')
+    const expected = getMediaPublicBaseUrl() + '/redemption-packets/'
+    if (!rest.coverUrl.startsWith(expected) || !/^[a-f0-9-]{36}\.webp$/i.test(rest.coverUrl.slice(expected.length))) throw err('请先上传红包封面')
   }
   const digest = passwordDigest(password)
   const fixed = await fixedReward(reward)
@@ -145,11 +146,11 @@ export async function lookupPacket(userId: string, password: string) {
   const packet = await prisma.redemptionPacket.findUnique({ where: { digest: passwordDigest(password.trim()) } })
   if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
-  const [mine, people] = await Promise.all([
+  const [mine, recentClaims] = await Promise.all([
     prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true } }),
-    prisma.redemptionPacketClaim.groupBy({ by: ['userId'], where: { packetId: packet.id } }),
+    packet.showClaims ? prisma.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:{slot:'desc'},take:10,select:{slot:true,createdAt:true,pointsAmount:true}}) : [],
   ])
-  return { ...present(packet), mine, recipients: people.length }
+  return { ...present(packet), mine, recentClaims }
 }
 
 function snapshotPoints(amount: number): RedemptionRewardSnapshot {
@@ -160,6 +161,7 @@ export async function claimPacket(userId: string, password: string, requestKey: 
   if (!password.trim() || password.length > 200 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) throw err('领取请求无效')
   const digest = passwordDigest(password.trim())
   for (let tries = 0; ; tries++) {
+    let attemptedPacketId: string | undefined
     try {
       return await prisma.$transaction(async tx => {
         const ids = await tx.$queryRaw<{id:string}[]>`SELECT id FROM RedemptionPacket WHERE digest=${digest} FOR UPDATE`
@@ -168,7 +170,7 @@ export async function claimPacket(userId: string, password: string, requestKey: 
         if (packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
         await requirePacketEligibility(tx,packet,userId)
         const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
-        if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt }
+        if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, recipients: packet.claimedUsers }
         await lockShunItemUsers(tx, [userId])
         const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
         if (!user || user.isDeleted || user.status !== 'ACTIVE') throw err('当前账号不可领取红包',403)
@@ -177,6 +179,7 @@ export async function claimPacket(userId: string, password: string, requestKey: 
         if (state !== 'ACTIVE') throw err(({SCHEDULED:'红包还没开始',SOLD_OUT:'红包已经抢完',ENDED:'红包已经结束',CANCELLED:'红包已取消',DRAFT:'红包尚未发布'})[state],409)
         const used = await tx.redemptionPacketClaim.count({ where: { packetId: packet.id, userId } })
         if (used >= packet.perUser) throw err('已达到这个红包的领取次数',409)
+        attemptedPacketId = packet.id
         const id = randomUUID()
         const raw = packet.fixedReward
         const shun = raw && typeof raw === 'object' && !Array.isArray(raw) && raw.type === 'SHUN_ITEM' ? parseRewardConfig(raw) : null
@@ -210,14 +213,26 @@ export async function claimPacket(userId: string, password: string, requestKey: 
             newBadgeNames:result.newBadgeNames, alreadyOwnedBadgeNames:result.alreadyOwnedBadgeNames, pointsAmount,
             avatarFrame:chosen.avatarFrame?{name:chosen.avatarFrame.name,alreadyOwned:result.frameAlreadyOwned}:undefined })
         }
+        await tx.redemptionPacketFailure.deleteMany({where:{packetId:packet.id,userId,requestKey}})
         const created = await tx.redemptionPacketClaim.create({ data: {
           id, packetId:packet.id,userId,slot:packet.claimedSlots+1,claimNumber:used+1,requestKey,rewardSnapshot:actual,journal,pointsAmount,createdAt:now,
         } })
-        await tx.redemptionPacket.update({ where:{id:packet.id},data:{claimedSlots:{increment:1},remainingBudget:{decrement:pointsAmount}} })
-        return { reward: created.rewardSnapshot, status: created.status, id: created.id, pointsAmount, createdAt: created.createdAt }
+        const updated = await tx.redemptionPacket.update({ where:{id:packet.id},data:{claimedSlots:{increment:1},claimedUsers:{increment:used===0?1:0},remainingBudget:{decrement:pointsAmount}} })
+        return { reward: created.rewardSnapshot, status: created.status, id: created.id, pointsAmount, createdAt: created.createdAt, remaining: present(updated,now).remaining, recipients: updated.claimedUsers }
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034' && tries < 2) continue
+      if (attemptedPacketId) {
+        const packetId=attemptedPacketId
+        await prisma.$transaction(async tx=>{
+          await tx.$queryRaw`SELECT id FROM RedemptionPacket WHERE id=${packetId} FOR UPDATE`
+          const granted = await tx.redemptionPacketClaim.findUnique({where:{packetId_userId_requestKey:{packetId,userId,requestKey}},select:{id:true}})
+          if (!granted) await tx.redemptionPacketFailure.upsert({
+            where:{packetId_userId_requestKey:{packetId,userId,requestKey}},
+            create:{packetId,userId,requestKey,code:'GRANT_FAILED'},update:{},
+          })
+        },{isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted}).catch(error=>console.error('[redemption-packet.failure-record]', error))
+      }
       throw e
     }
   }
@@ -236,19 +251,21 @@ const adminSelect = {
 } satisfies Prisma.RedemptionPacketSelect
 
 export async function adminPackets() {
-  return prisma.redemptionPacket.findMany({ select:adminSelect,take:100,orderBy:{createdAt:'desc'} })
+  const rows=await prisma.redemptionPacket.findMany({ select:{...adminSelect,_count:{select:{failures:true}}},take:100,orderBy:{createdAt:'desc'} })
+  return rows.map(({_count,...row})=>({...row,status:packetState(row,new Date()),failedCount:_count.failures}))
 }
 
 export async function adminPacketRecords(id: string, offset=0, take=30) {
-  const [packet, count, rows] = await Promise.all([
+  const [packet, count, rows, failedCount] = await Promise.all([
     prisma.redemptionPacket.findUnique({ where:{id},select:adminSelect }),
     prisma.redemptionPacketClaim.count({ where:{packetId:id} }),
     prisma.redemptionPacketClaim.findMany({ where:{packetId:id}, orderBy:{slot:'desc'},skip:offset,take }),
+    prisma.redemptionPacketFailure.count({where:{packetId:id}}),
   ])
   if (!packet) throw err('红包不存在',404)
   const users = await prisma.user.findMany({where:{id:{in:rows.map(r=>r.userId)}}, select:{id:true,uid:true,nickname:true}})
   const byId=new Map(users.map(u=>[u.id,u]))
-  return {packet:{...packet,status:packetState(packet,new Date())},count,rows:rows.map(r=>({
+  return {packet:{...packet,status:packetState(packet,new Date())},count,failedCount,rows:rows.map(r=>({
     id:r.id,slot:r.slot,uid:byId.get(r.userId)?.uid??null, nickname:byId.get(r.userId)?.nickname??null,
     createdAt:r.createdAt,pointsAmount:r.pointsAmount,reward:r.rewardSnapshot,journal:r.journal,status:r.status,
   }))}
@@ -278,19 +295,21 @@ function csvCell(value:unknown) {
 }
 
 export async function exportPacketRecords(operatorId:string,id:string){
-  const packet = await prisma.redemptionPacket.findUnique({where:{id},select:{name:true}})
+  const packet = await prisma.redemptionPacket.findUnique({where:{id},select:{name:true,claimedSlots:true}})
   if(!packet) throw err('红包不存在',404)
   await prisma.$transaction(tx=>createAdminActionAudit(tx,{operatorId,action:'UPDATE_SETTING',operationType:'REDEMPTION_CODE_EXPORT',targetType:'REDEMPTION_PACKET',targetId:id,targetTitle:packet.name,metadata:{format:'CSV'}}))
-  let offset=0
+  let lastSlot=0
   const encoder=new TextEncoder()
   return new ReadableStream<Uint8Array>({
     async pull(controller){
-      if(offset===0)controller.enqueue(encoder.encode('\uFEFF份数,UID,昵称,领取时间（UTC）,实际挂号费,状态,实际奖励,关联流水\r\n'))
-      const {rows}=await adminPacketRecords(id,offset,1000)
+      if(lastSlot===0)controller.enqueue(encoder.encode('\uFEFF份数,UID,昵称,领取时间（UTC）,实际挂号费,状态,实际奖励,关联流水\r\n'))
+      const rows=await prisma.redemptionPacketClaim.findMany({where:{packetId:id,slot:{gt:lastSlot,lte:packet.claimedSlots}},orderBy:{slot:'asc'},take:1000})
       if(!rows.length){controller.close();return}
-      const table=rows.map(r=>[r.slot,r.uid,r.nickname,r.createdAt.toISOString(),r.pointsAmount,r.status,JSON.stringify(r.reward),JSON.stringify(r.journal)].map(csvCell).join(',')).join('\r\n')
+      const users=await prisma.user.findMany({where:{id:{in:rows.map(r=>r.userId)}},select:{id:true,uid:true,nickname:true}})
+      const people=new Map(users.map(u=>[u.id,u]))
+      const table=rows.map(r=>[r.slot,people.get(r.userId)?.uid,people.get(r.userId)?.nickname,r.createdAt.toISOString(),r.pointsAmount,r.status,JSON.stringify(r.rewardSnapshot),JSON.stringify(r.journal)].map(csvCell).join(',')).join('\r\n')
       controller.enqueue(encoder.encode(table+'\r\n'))
-      offset+=rows.length
+      lastSlot=rows.at(-1)!.slot
       if(rows.length<1000)controller.close()
     },
   })
