@@ -10,6 +10,8 @@ on:
       - 'lib/redemption-center.ts'
       - 'lib/redemption-notifications.ts'
       - 'lib/redemption-reward.ts'
+      - 'lib/redemption-packet*.ts'
+      - 'tests/redemption-packet*.ts'
       - 'app/api/admin/redemption-codes/notifications/**'
       - 'scripts/backfill-redemption-notifications.ts'
       - 'lib/xlsx-lite.ts'
@@ -90,6 +92,10 @@ jobs:
             < prisma/migrations/20261203100000_add_redemption_campaign_archived/migration.sql
           mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa \
             < prisma/migrations/20261206153500_redemption_avatar_frame_reward/migration.sql
+          # Isolated QA only: replace exactly the four new tables so the actual SQL is exercised.
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e 'DROP TABLE RedemptionPacketClaim, RedemptionPacketFailure, RedemptionPacketEligibleUser, RedemptionPacket;'
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa < prisma/migrations/20261216003000_add_redemption_packets/migration.sql
+          test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='RedemptionPacketClaim' AND non_unique=0")" = "4"
           # Legacy emoji defaults make a whole-database diff noisy, so assert the
           # reviewed migration shape directly.
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('RedemptionCampaign','RedemptionCode','RedemptionRecord')")" = "3"
@@ -104,7 +110,7 @@ jobs:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
           REDEMPTION_QA_DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
-        run: pnpm exec tsx --test tests/redemption-center-mysql.test.ts
+        run: pnpm exec tsx --test tests/redemption-center-mysql.test.ts tests/redemption-packets-mysql.test.ts
 
       - name: Verify build-time contract and xlsx export
         env:

@@ -1,0 +1,54 @@
+import { NextResponse } from 'next/server'
+import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
+import { requireAdmin, rejectInvalidRequestOrigin } from '@/lib/security'
+import { adminPackets, adminPacketRecords, createPacket, transitionPacket, exportPacketRecords, packetUsesShun } from '@/lib/redemption-packets'
+
+export const dynamic = 'force-dynamic'
+const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:redemptionNoStoreHeaders})
+export async function GET(request: Request) {
+ const guard=await requireAdmin('redemption_code_manage')
+ if(!guard.user)return guard.response
+ const url=new URL(request.url)
+ const id=url.searchParams.get('id')
+ try {
+  const exportId=url.searchParams.get('export')
+  if(exportId){
+   const stream=await exportPacketRecords(guard.user.id,exportId)
+   return new Response(stream,{headers:{...redemptionNoStoreHeaders,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="packet-records.csv"'}})
+  }
+  if (!id) return reply({packets:await adminPackets()})
+  const page=Math.max(0,Math.min(100000,Math.trunc(Number(url.searchParams.get('page')))||0))
+  return reply(await adminPacketRecords(id,page*30))
+ } catch(e){return redemptionErrorResponse(e,'admin.redemption-packet.list')}
+}
+export async function POST(request:Request){
+ const invalid=rejectInvalidRequestOrigin(request)
+ if(invalid)return invalid
+ const guard=await requireAdmin('redemption_code_manage')
+ if(!guard.user)return guard.response
+ try{
+  const body=await request.json().catch(()=>null)
+  if(body?.reward?.type==='SHUN_ITEM'){
+   const assetGuard=await requireAdmin('user_reward_manage')
+   if(!assetGuard.user)return assetGuard.response
+  }
+  return reply({packet:await createPacket(guard.user.id,body)},201)
+ }
+ catch(e){return redemptionErrorResponse(e,'admin.redemption-packet.create')}
+}
+export async function PATCH(request:Request){
+ const invalid=rejectInvalidRequestOrigin(request)
+ if(invalid)return invalid
+ const guard=await requireAdmin('redemption_code_manage')
+ if(!guard.user)return guard.response
+ const body=await request.json().catch(()=>null)
+ if(typeof body?.id!=='string'||(!['PUBLISH','END','CANCEL'].includes(body?.action)))return reply({message:'操作不正确'},400)
+ try{
+  if(body.action==='PUBLISH'&&await packetUsesShun(body.id)){
+   const assetGuard=await requireAdmin('user_reward_manage')
+   if(!assetGuard.user)return assetGuard.response
+  }
+  return reply({packet:await transitionPacket(guard.user.id,body.id,body.action)})
+ }
+ catch(e){return redemptionErrorResponse(e,'admin.redemption-packet.transition')}
+}

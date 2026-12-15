@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { chromium,webkit } from 'playwright'
+import { buildFixtureBundle,productionCss,serveShell } from './fixtures/post-detail-harness'
+
+async function run(){
+ const code=await buildFixtureBundle(`
+  import {createRoot} from 'react-dom/client'
+  import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'
+  import PacketAdmin from './app/admin/redemption-codes/PacketAdmin'
+  createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[]}/>:<PacketClient/>)
+ `)
+ const dir='artifacts/redemption-packet'
+ await mkdir(dir,{recursive:true})
+ const css=await productionCss()
+ for(const engine of [chromium,webkit]){
+  const browser=await engine.launch()
+  try{
+   for(const width of [390,1280]){
+    const context=await browser.newContext({viewport:{width,height:800},reducedMotion:width===1280?'reduce':'no-preference',...(engine===chromium&&width===390?{recordVideo:{dir,size:{width,height:800}}}:{})})
+    try{
+     await serveShell(context,css+code.css)
+     let claimCount=0
+     let adminCreated=false
+     await context.route('**/api/redemption-codes/packets',async route=>{
+       if(route.request().method()==='GET'){await route.fulfill({json:{records:[]}});return}
+       const b=route.request().postDataJSON()
+       if(b.password!=='新年快乐'){await route.fulfill({status:404,json:{message:'口令不正确'}});return}
+       if(b.action==='LOOKUP'){await route.fulfill({json:{id:'fx',name:'新年红包',theme:'WINE',status:'ACTIVE',startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:4,recipients:0,perUser:1,mine:[],recentClaims:[]}});return}
+       assert.ok(b.requestKey);claimCount++
+       await route.fulfill({json:{id:'receipt',status:'GRANTED',pointsAmount:27,reward:{type:'POINTS'},createdAt:'2027-01-01T01:00:00Z'}})
+     })
+     await context.route('**/api/admin/redemption-codes/packets',async route=>{
+       if(route.request().method()==='GET'){await route.fulfill({json:{packets:[]}});return}
+       const b=route.request().postDataJSON()
+       assert.equal(b.startsAt,'2027-01-01T00:00:00+08:00')
+       assert.equal(b.reward.type,'RANDOM_POINTS');assert.equal(b.reward.budget,27)
+       adminCreated=true
+       await route.fulfill({status:201,json:{packet:{id:'fx'}}})
+     })
+     const page=await context.newPage()
+     async function mount(hash:string){await page.goto('http://post-qa.test/'+hash);await page.addScriptTag({content:'window.__name = fn => fn'});await page.addScriptTag({content:code.js})}
+     await mount('')
+     await page.getByLabel('红包口令').fill('wrong')
+     await page.getByRole('button',{name:'开启红包'}).click()
+     await page.getByRole('alert').getByText('口令不正确').waitFor()
+     await page.getByLabel('红包口令').fill('新年快乐')
+     await page.getByRole('button',{name:'开启红包'}).click()
+     await page.getByRole('button',{name:'拆开红包'}).waitFor()
+     assert.equal(claimCount,0)
+     await page.getByRole('button',{name:'拆开红包'}).click()
+     await page.getByText('27 挂号费',{exact:true}).waitFor()
+     assert.equal(claimCount,1)
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+     if(engine===chromium)await page.screenshot({path:dir+'/packet-'+width+'.png',animations:'disabled'})
+     if(width===1280){
+      await mount('#admin')
+      await page.getByLabel('红包名称').fill('后台配置测试')
+      await page.getByLabel('红包口令').fill('隔离输入')
+      await page.getByLabel('开启时间（北京时间）').fill('2027-01-01T00:00')
+      await page.getByLabel('结束时间（北京时间）').fill('2027-01-02T00:00')
+      await page.getByLabel('红包总份数').fill('5')
+      await page.getByLabel('奖励类型').selectOption('RANDOM_POINTS')
+      await page.getByLabel('总预算').fill('27')
+      await page.getByLabel('每份最低额').fill('3')
+      await page.getByLabel('每份最高额').fill('8')
+      if(engine===chromium)await page.screenshot({path:dir+'/admin.png',fullPage:true})
+      await page.getByRole('button',{name:'保存红包'}).click()
+      await page.getByRole('status').getByText('红包已保存').waitFor()
+      assert.equal(adminCreated,true)
+     }
+     console.log(engine.name(),width,'packet UI verified')
+    }finally{await context.close()}
+   }
+  }finally{await browser.close()}
+ }
+}
+void run().catch(e=>{ console.error(e);process.exitCode=1 })

@@ -1540,6 +1540,7 @@ const SHUN_DROP_SOURCE_LABELS: Record<string, string> = {
  */
 export function shunItemSourceLabel(type: string, requestKey: string): string | null {
   const parts = requestKey.split(':')
+  if (type === 'ADMIN_GRANT' && parts[0] === 'packet') return '口令红包'
   if (type === 'COMMUNITY_DROP') return parts[1] ? SHUN_DROP_SOURCE_LABELS[parts[1]] ?? null : null
   if (type === 'WEEKLY_REWARD') return parts[1] ? `连续 ${parts[1]} 天` : null
   return null
@@ -1599,7 +1600,7 @@ export async function shunItemHistory(userId: string, filter: ShunItemHistoryFil
     people.set(id, await shunPerson(prisma, id))
   }
   // 管理员发放：从 requestKey（grant:taskId:code:unit）取出任务，带出用户可见原因。
-  const grantTaskIds = [...new Set(page.filter((row) => row.type === 'ADMIN_GRANT')
+  const grantTaskIds = [...new Set(page.filter((row) => row.type === 'ADMIN_GRANT' && row.requestKey.startsWith('grant:'))
     .map((row) => row.requestKey.split(':')[1]).filter(Boolean))]
   const grantTasks = grantTaskIds.length ? await prisma.shunItemGrantTask.findMany({
     where: { id: { in: grantTaskIds } }, select: { id: true, reason: true },
