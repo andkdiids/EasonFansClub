@@ -7960,6 +7960,7 @@ model AvatarFrame {
   defaultValidityType AvatarFrameValidityType @default(PERMANENT)
   defaultValidityDays Int?
   officialOffer       Json?
+  effects             Json?
   defaultExpiresAt    DateTime?
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt
@@ -8272,6 +8273,80 @@ model WebPostVideoSubmission {
   Post           Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
 
   @@index([state, nextCheckAt, postId], map: "WebPostVideoSubmission_due_idx")
+}
+
+model RedemptionPacket {
+  id             String   @id @default(cuid())
+  digest         String   @unique @db.Char(64)
+  name           String   @db.VarChar(120)
+  description    String?  @db.Text
+  coverUrl       String?  @db.VarChar(500)
+  theme          String   @db.VarChar(32)
+  blessing       String?  @db.VarChar(120)
+  status         String   @default("DRAFT") @db.VarChar(16)
+  startsAt       DateTime
+  endsAt         DateTime
+  totalSlots     Int
+  perUser        Int      @default(1)
+  claimedSlots   Int      @default(0)
+  claimedUsers   Int      @default(0)
+  totalBudget    Int      @default(0)
+  remainingBudget Int     @default(0)
+  minimumPoints  Int      @default(0)
+  maximumPoints  Int      @default(0)
+  fixedReward    Json?
+  publicClaim    Boolean  @default(true)
+  showClaims     Boolean  @default(false)
+  showRemaining  Boolean  @default(true)
+  allowEarlyEnd  Boolean  @default(false)
+  createdById    String   @db.VarChar(191)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  claims         RedemptionPacketClaim[]
+  failures       RedemptionPacketFailure[]
+  eligibility    RedemptionPacketEligibleUser[]
+
+  @@index([status, startsAt, endsAt])
+}
+
+model RedemptionPacketEligibleUser {
+  packetId String
+  packet   RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Restrict)
+  userId   String
+
+  @@id([packetId, userId])
+}
+
+model RedemptionPacketClaim {
+  id              String   @id @default(cuid())
+  packetId        String
+  packet          RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Restrict)
+  userId          String
+  slot            Int
+  claimNumber     Int
+  requestKey      String   @db.VarChar(64)
+  rewardSnapshot  Json
+  journal         Json
+  pointsAmount    Int      @default(0)
+  status          String   @default("GRANTED") @db.VarChar(16)
+  createdAt       DateTime @default(now())
+
+  @@unique([packetId, slot])
+  @@unique([packetId, userId, claimNumber], map: "RedemptionPacketClaim_user_number_key")
+  @@unique([packetId, userId, requestKey], map: "RedemptionPacketClaim_user_request_key")
+  @@index([userId, createdAt])
+}
+
+
+model RedemptionPacketFailure {
+  packetId   String
+  packet     RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Restrict)
+  userId     String
+  requestKey String   @db.VarChar(64)
+  code       String   @db.VarChar(64)
+  createdAt  DateTime @default(now())
+
+  @@id([packetId, userId, requestKey])
 }
 
 enum BadgeSerialEditionKind {

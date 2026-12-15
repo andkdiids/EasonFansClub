@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-export function ActivityViewCounter({ activityId, initialCount }: Readonly<{ activityId: string; initialCount: number }>) {
+export function ActivityViewCounter({ activityId, initialCount, track = true }: Readonly<{ activityId: string; initialCount: number; track?: boolean }>) {
   const [count, setCount] = useState(initialCount)
   const requested = useRef(false)
 
   useEffect(() => {
-    if (requested.current) return
+    if (!track || requested.current) return
     requested.current = true
     fetch(`/api/activities/${encodeURIComponent(activityId)}/view`, { method: 'POST', credentials: 'same-origin' })
       .then(async (response) => {
@@ -18,7 +18,7 @@ export function ActivityViewCounter({ activityId, initialCount }: Readonly<{ act
         if (typeof result?.viewCount === 'number') setCount(result.viewCount)
       })
       .catch(() => null)
-  }, [activityId])
+  }, [activityId, track])
 
   return <span>浏览 {count}</span>
 }

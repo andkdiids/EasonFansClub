@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { createPharmacyPrize, createPharmacyPrizes, PharmacyError } from '@/lib/pharmacy'
+import { createPharmacyPrize, createPharmacyPrizes, PharmacyError, savePharmacyPrizeProbabilities } from '@/lib/pharmacy'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -27,5 +27,22 @@ export async function POST(request: Request, context: { params: Promise<{ campai
     if (error instanceof PharmacyError) return NextResponse.json({ ok: false, code: error.code, message: error.message }, { status: error.status })
     console.error('[admin.angel-gift.prize.post]', error)
     return NextResponse.json({ ok: false, code: 'SERVER_ERROR', message: '奖品暂时无法保存，请稍后重试' }, { status: 500 })
+  }
+}
+
+export async function PATCH(request: Request, context: { params: Promise<{ campaignId: string }> }) {
+  const originError = rejectInvalidRequestOrigin(request)
+  if (originError) return originError
+  const guard = await requireAdmin('angel_gift_manage')
+  if (!guard.user) return guard.response
+  const { campaignId } = await context.params
+  const body = objectBody(await request.json().catch(() => null))
+  try {
+    const prizes = await savePharmacyPrizeProbabilities({ operatorId: guard.user.id, campaignId, rows: body?.rows })
+    return NextResponse.json({ ok: true, prizes }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch (error) {
+    if (error instanceof PharmacyError) return NextResponse.json({ ok: false, code: error.code, message: error.message }, { status: error.status })
+    console.error('[admin.angel-gift.prize-probability.patch]', error)
+    return NextResponse.json({ ok: false, code: 'SERVER_ERROR', message: '奖池概率暂时无法保存，请稍后重试' }, { status: 500 })
   }
 }

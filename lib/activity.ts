@@ -270,6 +270,23 @@ export function serializeActivity(activity: {
   }
 }
 
+/** Format a local UTC+8 range without repeating the date on the same day. */
+export function activityDateRangeLabel(start: string, end?: string | null, includeYear = false) {
+  const first = new Date(start)
+  const last = end ? new Date(end) : null
+  if (!Number.isFinite(first.getTime())) return ''
+  const zone = 'Asia/Shanghai'
+  const dayKey = (value: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year:'numeric', month:'2-digit', day:'2-digit' }).format(value)
+  const year = (value: Date) => new Intl.DateTimeFormat('en', { timeZone: zone,year:'numeric' }).format(value)
+  const crossYear = Boolean(last && Number.isFinite(last.getTime()) && year(first)!==year(last))
+  const day = new Intl.DateTimeFormat('zh-CN', {timeZone:zone,month:'long',day:'numeric',...(includeYear||crossYear?{year:'numeric'}:{})})
+  const clock = new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  const beginning = day.format(first)+' '+clock.format(first)
+  if (!last || !Number.isFinite(last.getTime())) return beginning
+  return beginning+'–'+(dayKey(first)===dayKey(last)?'':day.format(last)+' ')+clock.format(last)
+}
+
+
 export function activityDateLabel(value: string | null) {
   return value ? formatBeijingDateTimeDisplay(value) : ''
 }

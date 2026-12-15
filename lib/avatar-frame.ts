@@ -5,6 +5,8 @@
  * 所有时间判断都由调用方传入服务端时间（now），浏览器只负责展示。
  */
 
+import type { AvatarFrameEffectsConfig } from '@/lib/avatar-frame-effects'
+
 export const AVATAR_FRAME_STATUSES = ['ACTIVE', 'DISABLED'] as const
 export type AvatarFrameStatus = (typeof AVATAR_FRAME_STATUSES)[number]
 
@@ -40,6 +42,8 @@ export type AvatarFramePublicInfo = AvatarFramePlacement & Readonly<{
   frameId: string
   name: string
   imageUrl: string
+  /** Optional template-bound animation settings. Absent means legacy static rendering. */
+  effects?: AvatarFrameEffectsConfig | null
 }>
 
 /**

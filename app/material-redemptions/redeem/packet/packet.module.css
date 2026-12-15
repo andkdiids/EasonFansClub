@@ -1,0 +1,12 @@
+.screen{width:min(100% - 1.5rem,45rem);margin:1.5rem auto;padding:clamp(1rem,4vw,2.5rem);text-align:center;background:var(--surface);color:var(--foreground);border:1px solid var(--border);border-radius:1.25rem}
+.form{display:grid;gap:.75rem;max-width:24rem;margin:1rem auto;text-align:left}.form input{min-height:44px;padding:.65rem;border:1px solid var(--border-strong);border-radius:.7rem;background:var(--surface);color:var(--foreground)}
+.button{min-height:44px;padding:.5rem 1rem;border-radius:.75rem;background:#861a25;color:#fff1d1;font-weight:800;border:1px solid #a64143}.button:disabled{opacity:.6}
+.envelope{position:relative;isolation:isolate;overflow:hidden;display:grid;align-content:center;justify-items:center;gap:.7rem;width:min(100%,23rem);min-height:17rem;margin:1rem auto;border:1px solid #d9aa70;border-radius:1rem;background:#781623;color:#fff0cc;padding:1.4rem;box-shadow:0 .65rem 1.75rem #21091240}
+.envelope[data-theme=CHAMPAGNE]{background:#5e3d29}.envelope[data-theme=WINE]{background:#541b35}
+.flap{position:absolute;z-index:-1;inset:0 0 auto;height:46%;border-radius:0 0 52% 52%;border-bottom:1px solid #d9aa70;background:#a9403b;transform-origin:top center;transition:transform .5s ease}
+.envelope[data-phase=OPEN] .flap,.envelope[data-phase=RECEIVED] .flap{transform:rotateX(106deg) translateY(-32%)}
+.spark{position:absolute;z-index:-1;inset:3rem;pointer-events:none;background:radial-gradient(circle at 8% 15%,#eac583 0 2px,transparent 3px),radial-gradient(circle at 86% 35%,#eac583 0 2px,transparent 3px),radial-gradient(circle at 45% 83%,#eac583 0 2px,transparent 3px),radial-gradient(circle at center,#f7b35058,transparent 65%);opacity:0}.envelope[data-phase=RECEIVED] .spark{animation:burst .7s ease-out both}
+.result{font-size:clamp(1.35rem,5vw,2.1rem);font-weight:900;animation:reveal .46s ease-out both}
+.cover{width:6rem;height:6rem;border-radius:.65rem;object-fit:contain}.line{font-size:.875rem;color:var(--foreground-muted);white-space:pre-wrap}
+@keyframes burst{from{opacity:0;transform:scale(.45)}50%{opacity:1}to{opacity:.56;transform:scale(1.5)}}@keyframes reveal{from{opacity:0;transform:translateY(.8rem) scale(.94)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.flap,.result,.spark{animation:none!important;transition:none!important}.envelope[data-phase=RECEIVED] .spark{opacity:.55}}

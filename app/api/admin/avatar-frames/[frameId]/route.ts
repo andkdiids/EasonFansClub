@@ -1,3 +1,4 @@
+import { parseTemplateEffects } from '@/lib/avatar-frame-effects-server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin, sanitizeText } from '@/lib/security'
@@ -15,7 +16,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
   const guard = await requireAdmin('avatar_frame_manage')
   if (!guard.user) return guard.response
   const { frameId } = await params
-  if (await prisma.frameMarketProduct.findUnique({where:{avatarFrameId:frameId},select:{id:true}})) return NextResponse.json({code:'MARKET_FRAME_WORKFLOW_REQUIRED',message:'商城作品请在投稿审核及跳蚤市场管理中处理，不能直接替换已审核素材或删除交易关联定义'},{status:409})
   if (!idPattern.test(frameId)) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
 
   const current = await prisma.avatarFrame.findUnique({ where: { id: frameId }, select: { id: true, imageUrl: true, storageKey: true } })
@@ -24,7 +24,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
   const body = await request.json().catch(() => null)
   if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ message: '参数无效' }, { status: 400 })
   const input = body as Record<string, unknown>
-  const data: Record<string, unknown> = {}
+  const effects = parseTemplateEffects(input.effects)
+  if (effects === null) return NextResponse.json({ message: '动态特效配置或粒子素材无效' }, { status: 400 })
+  if ((!effects || Object.keys(input).some(k => k !== 'effects')) && await prisma.frameMarketProduct.findUnique({where:{avatarFrameId:frameId},select:{id:true}})) return NextResponse.json({code:'MARKET_FRAME_WORKFLOW_REQUIRED',message:'商城作品仅可调整特效'},{status:409})
+  const data: Record<string, unknown> = effects ? { effects } : {}
 
   if (Object.prototype.hasOwnProperty.call(input, 'name')) {
     const name = sanitizeText(input.name, 80)

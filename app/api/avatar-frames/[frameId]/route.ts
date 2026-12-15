@@ -1,3 +1,4 @@
+import { normalizeAvatarFrameEffects } from '@/lib/avatar-frame-effects'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { publicImageUrl } from '@/lib/images'
@@ -15,7 +16,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ fra
   if (!idPattern.test(frameId)) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
   const frame = await prisma.avatarFrame.findFirst({
     where: { id: frameId, status: 'ACTIVE' },
-    select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true },
+    select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, effects: true },
   })
   if (!frame) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
   return NextResponse.json({
@@ -27,7 +28,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ fra
       avatarScale: frame.avatarScale,
       avatarOffsetX: frame.avatarOffsetX,
       avatarOffsetY: frame.avatarOffsetY,
-      frameScale: frame.frameScale,
+      frameScale: frame.frameScale, effects: normalizeAvatarFrameEffects(frame.effects),
     },
   }, { headers: { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' } })
 }

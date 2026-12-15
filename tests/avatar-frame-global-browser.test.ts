@@ -8,7 +8,7 @@ import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-d
 
 const face = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#3346a5"/><circle cx="40" cy="36" r="22" fill="#e5adc0"/></svg>'
 const art = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><path fill="#fe02d0" d="M49 1h22v20H49zM1 49h24v22H1zM95 49h24v22H95zM49 99h22v20H49z"/><ellipse fill="none" stroke="#4ee26a" stroke-width="4" cx="60" cy="60" rx="48" ry="48"/></svg>'
-const base = { frameId: 'same-art', name: 'QA asymmetrical', imageUrl: '/qa-frame.svg', avatarScale: .9, frameScale: 1, avatarOffsetX: 1, avatarOffsetY: -2 }
+const base = { ...(process.env.AVATAR_FX_QA === '1' ? { effects: {enabled:true,effects:[{type:'COIN_RISE'},{type:'STAR_TWINKLE'}]} } : {}), frameId: 'same-art', name: 'QA asymmetrical', imageUrl: '/qa-frame.svg', avatarScale: .9, frameScale: 1, avatarOffsetX: 1, avatarOffsetY: -2 }
 const oversize = { ...base, frameId: 'extreme', avatarScale: .3, frameScale: 2, avatarOffsetX: -35, avatarOffsetY: 40 }
 const records = {
   7201: base, 7202: base, 7203: oversize, 7204: base, 7205: oversize,
@@ -139,6 +139,15 @@ test('post and shared frame canvases keep the face fixed and show irregular art 
       const profile = await page.locator('.profile-v2-avatar .avatar-frame-layer').evaluate(el => ({ frame: el.getBoundingClientRect().width, face: el.previousElementSibling!.getBoundingClientRect().width }))
       assert.ok(Math.abs(profile.frame - profile.face / .9) < 1, JSON.stringify(profile))
       await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLImageElement>('.avatar-frame-layer img')).every(img => img.complete && img.naturalWidth))
+      if (process.env.AVATAR_FX_QA === '1') {
+        await page.locator('.profile-v2-avatar .avatar-effect-coin-rise').first().waitFor()
+        await page.locator('.app-topbar-avatar .avatar-effect-coin-rise').first().waitFor()
+        assert.equal(await page.locator('.app-topbar-avatar .avatar-frame-effects').getAttribute('data-scene'),'header')
+        await page.emulateMedia({ reducedMotion:'reduce' })
+        await page.waitForFunction(()=>!document.querySelector('.profile-v2-avatar .avatar-frame-effects')?.getAnimations({subtree:true}).length)
+        await page.emulateMedia({ reducedMotion:'no-preference' })
+        await page.waitForFunction(()=>document.querySelector('.profile-v2-avatar .avatar-frame-effects')!.getAnimations({subtree:true}).length > 0)
+      }
       if (evidence) await page.locator('main').screenshot({ path: join(evidence, 'nav-preview-profile-' + width + '.png') })
       await c.close()
     } finally { await browser.close() }

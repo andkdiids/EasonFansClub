@@ -109,7 +109,7 @@ function parseText(value: unknown, label: string, max: number, required: boolean
   return text
 }
 
-async function resolveBadgeSnapshot(badgeId: string) {
+export async function resolveBadgeSnapshot(badgeId: string) {
   const badge = await prisma.badge.findFirst({
     where: { id: badgeId, isActive: true, isEnabled: true },
     select: { id: true, name: true, iconUrl: true },
@@ -118,7 +118,7 @@ async function resolveBadgeSnapshot(badgeId: string) {
   return { id: badge.id, name: badge.name, iconUrl: badge.iconUrl }
 }
 
-async function resolveAvatarFrameSnapshot(id: string, db: Prisma.TransactionClient = prisma) {
+export async function resolveAvatarFrameSnapshot(id: string, db: Prisma.TransactionClient = prisma) {
   const frame = await db.avatarFrame.findUnique({
     where: { id },
     select: { id: true, name: true, imageUrl: true, status: true, officialOffer: true,
@@ -561,6 +561,110 @@ function campaignAvailability(campaign: { status: RedemptionCampaignStatus; star
   if (now.getTime() > campaign.endsAt.getTime()) throw new RedemptionCenterError('CAMPAIGN_ENDED', '活动已结束')
 }
 
+export async function validateRedemptionReward(tx: Prisma.TransactionClient, userId: string, snapshot: RedemptionRewardSnapshot, now: Date) {
+  if (snapshot.type === 'BADGE' || snapshot.type === 'BADGE_AND_POINTS') {
+    if (!snapshot.badgeId) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
+    const badge = await tx.badge.findFirst({
+      where: { id: snapshot.badgeId, isActive: true, isEnabled: true },
+      select: { id: true },
+    })
+    if (!badge) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
+  }
+
+  const avatarFrame = snapshot.avatarFrame
+  if (avatarFrame) {
+    await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
+    await tx.$queryRaw`SELECT id FROM AvatarFrame WHERE id = ${avatarFrame.id} FOR UPDATE`
+    const configured = await resolveAvatarFrameSnapshot(avatarFrame.id, tx)
+    const expiresAt = resolveAvatarFrameExpiry({
+      validityType: avatarFrame.validity, validityDays: avatarFrame.days,
+      expiresAt: avatarFrame.endsAt ? new Date(avatarFrame.endsAt) : null, from: now,
+    })
+    if (!user || user.isDeleted || user.status !== 'ACTIVE' || !configured ||
+        !frameOfferIsClaimable(configured.offer, now) ||
+        (avatarFrame.validity !== 'PERMANENT' && (!expiresAt || expiresAt <= now))) {
+      throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '官方头像框暂不可领取')
+    }
+  }
+
+}
+
+export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId: string, snapshot: RedemptionRewardSnapshot, grantId: string, campaignName: string, now: Date) {
+  const avatarFrame = snapshot.avatarFrame
+  let frameAlreadyOwned = false
+  if (avatarFrame) {
+    const held = await tx.userAvatarFrame.findFirst({
+      where: { userId, avatarFrameId: avatarFrame.id, status: 'ACTIVE', OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      select: { id: true },
+    })
+    if (held) frameAlreadyOwned = true
+    else {
+      const grant = await grantAvatarFrameWithDb(tx, {
+        userId, avatarFrameId: avatarFrame.id, sourceType: 'REDEMPTION_CODE', sourceId: grantId,
+        idempotencyScope: 'official-avatar-frame:v1',
+        validityType: avatarFrame.validity, validityDays: avatarFrame.days,
+        expiresAt: avatarFrame.endsAt ? new Date(avatarFrame.endsAt) : null, grantedAt: now,
+      })
+      if (!grant.created) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '该头像框不能再次领取')
+      await tx.userAvatarFrame.update({ where: { id: grant.recordId }, data: { notifiedAt: now } })
+    }
+  }
+
+  let badgeGranted = false
+  let badgeAlreadyOwned = false
+  const newBadgeNames: string[] = []
+  const alreadyOwnedBadgeNames: string[] = []
+  if (snapshot.type !== 'POINTS' && snapshot.badgeId) {
+    try {
+      const grant = await grantBadgeWithTransaction(tx, {
+        userId,
+        badgeId: snapshot.badgeId,
+        sourceType: 'REDEMPTION_CODE',
+        sourceId: grantId,
+        grantReason: `兑换码奖品：${campaignName}`,
+        grantKey: `redemption:${grantId}`,
+        availabilityMode: 'ADMIN_MANUAL',
+      })
+      if (grant.skipped && !grant.alreadyOwned) {
+        throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
+      }
+      badgeGranted = true
+      badgeAlreadyOwned = Boolean(grant.alreadyOwned)
+      if (snapshot.badgeName) {
+        if (badgeAlreadyOwned) alreadyOwnedBadgeNames.push(snapshot.badgeName)
+        else newBadgeNames.push(snapshot.badgeName)
+      }
+      const derivedIds = (grant.derivedGrants || []).map((item) => item.badgeId)
+      if (derivedIds.length) {
+        const derivedBadges = await tx.badge.findMany({ where: { id: { in: derivedIds } }, select: { name: true } })
+        for (const badge of derivedBadges) newBadgeNames.push(badge.name)
+      }
+    } catch (error) {
+      if (error instanceof RedemptionCenterError) throw error
+      if (error instanceof BadgeServiceError) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
+      throw error
+    }
+  }
+
+  let pointsAwarded = 0
+  let pointsBusinessKey: string | null = null
+  if (snapshot.type !== 'BADGE' && snapshot.pointsAmount > 0) {
+    pointsBusinessKey = `redemption:${grantId}`
+    const award = await awardRegistrationFee(tx, {
+      userId,
+      requestedAmount: snapshot.pointsAmount,
+      action: 'USER_REWARD',
+      reason: `兑换码奖品：${campaignName}`,
+      businessKey: pointsBusinessKey,
+      now,
+    })
+    pointsAwarded = award.awardedAmount
+  }
+
+  return { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey }
+}
+
 export async function redeemCode(userId: string, rawCode: string) {
   const code = normalizeRedemptionCode(rawCode)
   if (!isValidRedemptionCode(code)) throw new RedemptionCenterError('INVALID_CODE_FORMAT', '兑换码格式不正确')
@@ -587,31 +691,8 @@ export async function redeemCode(userId: string, rawCode: string) {
 
         const snapshot = parseRewardSnapshot(record.rewardSnapshot)
         if (!snapshot) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
-        if (snapshot.type === 'BADGE' || snapshot.type === 'BADGE_AND_POINTS') {
-          if (!snapshot.badgeId) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
-          const badge = await tx.badge.findFirst({
-            where: { id: snapshot.badgeId, isActive: true, isEnabled: true },
-            select: { id: true },
-          })
-          if (!badge) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
-        }
-
+        await validateRedemptionReward(tx, userId, snapshot, now)
         const avatarFrame = snapshot.avatarFrame
-        if (avatarFrame) {
-          await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`
-          const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
-          await tx.$queryRaw`SELECT id FROM AvatarFrame WHERE id = ${avatarFrame.id} FOR UPDATE`
-          const configured = await resolveAvatarFrameSnapshot(avatarFrame.id, tx)
-          const expiresAt = resolveAvatarFrameExpiry({
-            validityType: avatarFrame.validity, validityDays: avatarFrame.days,
-            expiresAt: avatarFrame.endsAt ? new Date(avatarFrame.endsAt) : null, from: now,
-          })
-          if (!user || user.isDeleted || user.status !== 'ACTIVE' || !configured ||
-              !frameOfferIsClaimable(configured.offer, now) ||
-              (avatarFrame.validity !== 'PERMANENT' && (!expiresAt || expiresAt <= now))) {
-            throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '官方头像框暂不可领取')
-          }
-        }
 
         const claimed = await tx.redemptionCode.updateMany({
           where: { id: record.id, status: 'UNUSED' },
@@ -632,75 +713,7 @@ export async function redeemCode(userId: string, rawCode: string) {
           },
         })
 
-        let frameAlreadyOwned = false
-        if (avatarFrame) {
-          const held = await tx.userAvatarFrame.findFirst({
-            where: { userId, avatarFrameId: avatarFrame.id, status: 'ACTIVE', OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-            select: { id: true },
-          })
-          if (held) frameAlreadyOwned = true
-          else {
-            const grant = await grantAvatarFrameWithDb(tx, {
-              userId, avatarFrameId: avatarFrame.id, sourceType: 'REDEMPTION_CODE', sourceId: redemption.id,
-              idempotencyScope: 'official-avatar-frame:v1',
-              validityType: avatarFrame.validity, validityDays: avatarFrame.days,
-              expiresAt: avatarFrame.endsAt ? new Date(avatarFrame.endsAt) : null, grantedAt: now,
-            })
-            if (!grant.created) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '该头像框不能再次领取')
-            await tx.userAvatarFrame.update({ where: { id: grant.recordId }, data: { notifiedAt: now } })
-          }
-        }
-
-        let badgeGranted = false
-        let badgeAlreadyOwned = false
-        const newBadgeNames: string[] = []
-        const alreadyOwnedBadgeNames: string[] = []
-        if (snapshot.type !== 'POINTS' && snapshot.badgeId) {
-          try {
-            const grant = await grantBadgeWithTransaction(tx, {
-              userId,
-              badgeId: snapshot.badgeId,
-              sourceType: 'REDEMPTION_CODE',
-              sourceId: redemption.id,
-              grantReason: `兑换码奖品：${record.campaign.name}`,
-              grantKey: `redemption:${redemption.id}`,
-              availabilityMode: 'ADMIN_MANUAL',
-            })
-            if (grant.skipped && !grant.alreadyOwned) {
-              throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
-            }
-            badgeGranted = true
-            badgeAlreadyOwned = Boolean(grant.alreadyOwned)
-            if (snapshot.badgeName) {
-              if (badgeAlreadyOwned) alreadyOwnedBadgeNames.push(snapshot.badgeName)
-              else newBadgeNames.push(snapshot.badgeName)
-            }
-            const derivedIds = (grant.derivedGrants || []).map((item) => item.badgeId)
-            if (derivedIds.length) {
-              const derivedBadges = await tx.badge.findMany({ where: { id: { in: derivedIds } }, select: { name: true } })
-              for (const badge of derivedBadges) newBadgeNames.push(badge.name)
-            }
-          } catch (error) {
-            if (error instanceof RedemptionCenterError) throw error
-            if (error instanceof BadgeServiceError) throw new RedemptionCenterError('PRIZE_UNAVAILABLE', '奖品暂不可领取')
-            throw error
-          }
-        }
-
-        let pointsAwarded = 0
-        let pointsBusinessKey: string | null = null
-        if (snapshot.type !== 'BADGE' && snapshot.pointsAmount > 0) {
-          pointsBusinessKey = `redemption:${redemption.id}`
-          const award = await awardRegistrationFee(tx, {
-            userId,
-            requestedAmount: snapshot.pointsAmount,
-            action: 'USER_REWARD',
-            reason: `兑换码奖品：${record.campaign.name}`,
-            businessKey: pointsBusinessKey,
-            now,
-          })
-          pointsAwarded = award.awardedAmount
-        }
+        const { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey } = await grantRedemptionReward(tx, userId, snapshot, redemption.id, record.campaign.name, now)
 
         const completed = await tx.redemptionRecord.update({
           where: { id: redemption.id },

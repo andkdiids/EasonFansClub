@@ -144,6 +144,23 @@ test('头像框：真实 schema 约束与发放/佩戴/过期/活动奖励语义
     assert.equal(Object.prototype.hasOwnProperty.call(ownerEntry, 'grantReason'), false, '公开信息不含发放记录字段')
     assert.equal(Object.prototype.hasOwnProperty.call(ownerEntry, 'notifiedAt'), false, '公开信息不含内部字段')
 
+    // Editing template effects must neither re-grant nor replace the equipped record.
+    assert.equal(ownerEntry.effects, undefined)
+    const effectSpec = { enabled: true, effects: [{ type: 'COIN_RISE', layer: 'BACK', count: 5 }, { type: 'METAL_SWEEP' }] }
+    await prisma.avatarFrame.update({ where: { id: frame.id }, data: { effects: effectSpec } })
+    const synced = (await service.getEquippedAvatarFramesByUids([ownerUid]))[String(ownerUid)]
+    assert.equal(synced.effects?.enabled,true)
+    assert.deepEqual(synced.effects?.effects.map(item=>item.type), ['COIN_RISE','METAL_SWEEP'])
+    assert.equal(synced.effects?.effects[0].layer, 'BACK')
+    assert.equal(synced.effects?.effects[0].count, 5)
+    const { effects: displayed, ...originalFields } = synced
+    assert.ok(displayed)
+    assert.deepEqual(originalFields, ownerEntry)
+    assert.equal((await prisma.user.findUniqueOrThrow({where:{id:ownerId}})).equippedAvatarFrameId, ownRecord.id)
+    assert.equal(await prisma.userAvatarFrame.count({where:{userId:ownerId,avatarFrameId:frame.id}}),1)
+    await prisma.avatarFrame.update({where:{id:frame.id},data:{effects:{...effectSpec,enabled:false}}})
+    assert.equal((await service.getEquippedAvatarFramesByUids([ownerUid]))[String(ownerUid)].effects?.enabled,false)
+
     // ---------- 5) 过期：不可佩戴、自动清理、记录保留 ----------
     await prisma.userAvatarFrame.update({ where: { id: ownRecord.id }, data: { expiresAt: new Date(Date.now() - 60_000) } })
     const expiredEquip = await service.equipAvatarFrame(ownerId, ownRecord.id)

@@ -30,5 +30,5 @@ export function UserAvatar({ user, className = 'h-full w-full', textClassName = 
     return () => window.removeEventListener('profile-avatar-updated', updateAvatar)
   }, [])
 
-  return <SafeAvatar src={avatarUrl} name={displayName} uid={user.uid} className={className} textClassName={textClassName} frameOutset={frameOutset} />
+  return <SafeAvatar src={avatarUrl} name={displayName} uid={user.uid} className={className} textClassName={textClassName} frameOutset={frameOutset} scene="header" />
 }

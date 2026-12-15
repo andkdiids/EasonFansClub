@@ -1,6 +1,8 @@
 'use client'
 
 import { useCallback, useRef, useState, type SetStateAction } from 'react'
+import { FrameEffectsEditor } from './FrameEffectsEditor'
+import { DEFAULT_AVATAR_FRAME_EFFECTS, type AvatarFrameEffectsConfig } from '@/lib/avatar-frame-effects'
 import { AdminAvatarFrameCanvas } from './AdminAvatarFrameCanvas'
 import { OfficialFrameOfferEditor, officialFrameModeChoices } from './OfficialFrameOfferEditor'
 import type { OfficialFrameOffer } from '@/lib/official-frame-offer'
@@ -14,6 +16,7 @@ import {
 } from '@/lib/avatar-frame'
 
 export type AdminAvatarFrame = AvatarFramePlacement & {
+  effects?: AvatarFrameEffectsConfig
   id: string
   name: string
   description: string | null
@@ -46,6 +49,7 @@ type GrantRow = {
 }
 
 type FormState = {
+  effects: AvatarFrameEffectsConfig
   id: string | null
   name: string
   description: string
@@ -68,6 +72,7 @@ function geometrySnapshot({ avatarScale, avatarOffsetX, avatarOffsetY, frameScal
 }
 
 const EMPTY_FORM: FormState = {
+  effects: DEFAULT_AVATAR_FRAME_EFFECTS,
   id: null,
   name: '',
   description: '',
@@ -90,6 +95,7 @@ function toForm(frame: AdminAvatarFrame): FormState {
     name: frame.name,
     description: frame.description || '',
     imageUrl: frame.imageUrl,
+    effects: frame.effects ?? DEFAULT_AVATAR_FRAME_EFFECTS,
     storageKey: frame.storageKey || '',
     avatarScale: frame.avatarScale,
     avatarOffsetX: frame.avatarOffsetX,
@@ -117,6 +123,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
 }) {
   const [frames, setFrames] = useState(initialFrames)
   const [offerFrame, setOfferFrame] = useState<{ frameId: string; name: string } | null>(null)
+  const [particleBusy, setParticleBusy] = useState(false)
   const [editor, setEditor] = useState<EditorDraft>({ form: null, undo: [], redo: [] })
   const { form } = editor
   const activeRequest = useRef(false)
@@ -204,7 +211,8 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
     setError('')
     try {
       const original = form.id ? frames.find(frame => frame.id === form.id) : undefined
-      const payload = {
+      const payload = original?.source === 'CREATOR' ? { effects: form.effects } : {
+        ...(form.effects !== original?.effects ? { effects: form.effects } : {}),
         name: form.name,
         description: form.description,
         ...((!original || original.imageUrl !== form.imageUrl || (original.storageKey || '') !== form.storageKey)
@@ -397,15 +405,16 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
       ) : null}
 
       {form ? (
-        <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-950/60 p-4" role="presentation">
+        <div className="fixed inset-0 z-[70] overflow-y-auto overscroll-y-contain bg-slate-950/60 p-4" data-avatar-frame-editor-scroll role="presentation">
           <section role="dialog" aria-modal="true" aria-label="头像框配置" className="mx-auto w-full max-w-6xl rounded-2xl bg-white p-4 sm:p-5 dark:bg-slate-900" data-avatar-frame-editor="true">
             <header className="flex items-center justify-between">
               <h2 className="text-base font-black">{form.id ? '编辑头像框' : '新建头像框'}</h2>
-              <button type="button" disabled={busy} onClick={() => openEditor(null)} aria-label="关闭" className="text-xl leading-none text-slate-400">×</button>
+              <button type="button" disabled={busy || particleBusy} onClick={() => openEditor(null)} aria-label="关闭" className="text-xl leading-none text-slate-400">×</button>
             </header>
 
             <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(260px,1fr)_minmax(0,1.2fr)]">
-              <div className="space-y-2">
+              <FrameEffectsEditor onUpload={setParticleBusy} key={form.id} frames={frames} form={form} avatarUrl={avatarUrl} onChange={effects=>setForm(current=>current?{...current,effects}:null)}/>
+              <div hidden={frames.some(f=>f.id===form.id && f.source==="CREATOR")} className="space-y-2">
                 <AdminAvatarFrameCanvas imageUrl={form.imageUrl} avatarUrl={avatarUrl} frameName={form.name || '预览'} placement={form} onChange={setGeometry} onHistory={navigateGeometry} />
                 <input ref={fileRef} type="file" accept="image/png" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} />
                 <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-black disabled:opacity-50 dark:border-slate-700">
@@ -415,6 +424,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
               </div>
 
               <div className="space-y-3">
+                <div className="space-y-3" hidden={frames.some(f=>f.id===form.id && f.source==="CREATOR")}>
                 <label className="block text-xs font-black text-slate-600 dark:text-slate-300">名称
                   <input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} maxLength={80} className="mt-1 min-h-10 w-full rounded-xl border border-sky-100 px-3 dark:border-slate-600 dark:bg-slate-950" />
                 </label>
@@ -489,9 +499,10 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
                   </label>
                 </div>
 
+                </div>
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" disabled={busy} onClick={() => openEditor(null)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">取消</button>
-                  <button type="button" onClick={() => void save()} disabled={busy || !form.imageUrl || !form.name.trim()} data-avatar-frame-save="true" className="rounded-xl bg-brand-950 px-4 py-2 text-xs font-black text-white disabled:opacity-50 dark:bg-sky-400 dark:text-slate-900">
+                  <button type="button" disabled={busy || particleBusy} onClick={() => openEditor(null)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold dark:border-slate-700">取消</button>
+                  <button type="button" onClick={() => void save()} disabled={busy || particleBusy || !form.imageUrl || !form.name.trim()} data-avatar-frame-save="true" className="rounded-xl bg-brand-950 px-4 py-2 text-xs font-black text-white disabled:opacity-50 dark:bg-sky-400 dark:text-slate-900">
                     {busy ? '保存中…' : '保存头像框'}
                   </button>
                 </div>

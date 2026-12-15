@@ -126,9 +126,9 @@ test('活动封面、详情排版和数据库增量迁移覆盖移动端验收�
   const list = read('components/activities/ActivitiesListClient.tsx')
   const detail = read('components/activities/ActivityDetailView.tsx')
   const migration = read('prisma/migrations/20260828160000_add_activity_registration_workflow/migration.sql')
-  assert.match(card, /w-\[112px\].*sm:w-\[156px\]/)
-  assert.match(card, /object-contain/)
-  assert.doesNotMatch(card, /object-cover/)
+  assert.match(card, /aspect-\[3\/4\]/)
+  assert.match(card, /object-cover/)
+  assert.doesNotMatch(card, /object-fill/)
   assert.match(list, /grid-cols-2/)
   assert.match(detail, /object-contain/)
   assert.match(migration, /CREATE TABLE `ActivityRegistrationQuestion`/)
@@ -136,7 +136,7 @@ test('活动封面、详情排版和数据库增量迁移覆盖移动端验收�
   assert.match(migration, /CREATE TABLE `ActivityReward`/)
 })
 
-test('活动详情桌面端使用三栏约束，已核销二维码保留但明确置灰', () => {
+test('活动详情桌面端使用双栏约束，已核销二维码保留但明确置灰', () => {
   const page = read('app/activities/[activityId]/page.tsx')
   const detail = read('components/activities/ActivityDetailView.tsx')
   const registration = read('components/activities/ActivityRegistrationButton.tsx')
@@ -144,12 +144,10 @@ test('活动详情桌面端使用三栏约束，已核销二维码保留但明�
 
   assert.match(page, /max-w-\[1440px\]/)
   assert.match(page, /maxWidth: '1440px'/)
-  assert.match(detail, /items-start/)
-  assert.match(detail, /lg:grid-cols-\[340px_minmax\(0,1fr\)_320px\]/)
-  assert.match(detail, /xl:grid-cols-\[380px_minmax\(0,1fr\)_340px\]/)
-  assert.match(detail, /lg:contents/)
-  assert.match(detail, /lg:max-w-\[360px\]/)
-  assert.match(detail, /self-start h-auto/)
+  const css = read('app/globals.css')
+  assert.match(detail, /activity-detail-layout/)
+  assert.match(css, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, \.84fr\)/)
+  assert.match(css, /\.activity-detail-overview/)
   assert.match(detail, /object-contain/)
   assert.match(registration, /verifiedAt=\{registration\.verifiedAt\}/)
   assert.match(qr, /Boolean\(verifiedAt\)/)

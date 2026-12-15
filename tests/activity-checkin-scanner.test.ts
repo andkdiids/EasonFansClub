@@ -8,12 +8,10 @@ const read = (file: string) => readFileSync(join(root, file), 'utf8')
 
 test('活动中心只向拥有活动权限的管理员渲染前台核销入口', () => {
   const page = read('app/activities/page.tsx')
-  const list = read('components/activities/ActivitiesListClient.tsx')
 
   assert.match(page, /hasAdminPermission\(user, 'activity_manage'\)/)
   assert.match(page, /canCheckIn/)
-  assert.match(list, /canCheckIn \?/) 
-  assert.match(list, /href="\/activities\/checkin"/)
+  assert.match(page, /\{canCheckIn \? <Link href="\/activities\/checkin"/)
 })
 
 test('前台核销页和查询 API 都在读取报名详情前执行服务端权限校验', () => {

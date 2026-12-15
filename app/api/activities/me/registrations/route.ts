@@ -40,5 +40,28 @@ export async function GET(request: Request) {
     activity: serializeActivityRow(row.Activity),
     registration: serializeActivityRegistration(row),
   }))
+  if (params.get('view') === 'history') {
+    const paidCancelled = rows.filter(row => row.status === 'CANCELLED' && row.paidRegistrationFee > 0).map(row => row.id)
+    const refunds = paidCancelled.length ? await prisma.pointLog.findMany({
+      where: {
+        userId: guard.user.id,
+        action: 'ACTIVITY_REGISTRATION_REFUND',
+        points: { gt: 0 },
+        businessKey: { in: paidCancelled.map(id => 'activity-registration-refund:' + id) },
+      },
+      select: { activityRegistrationId: true, points: true },
+    }) : []
+    const refundByRegistration = new Map(refunds.map(item => [item.activityRegistrationId, item.points]))
+    const history = registrations.map(({ activity, registration }) => {
+      const { verificationToken, ...summary } = registration
+      return {
+        activity,
+        registration: { ...summary, answers: [] },
+        ticketAvailable: summary.status === 'ACTIVE' && activity.displayStatus !== 'CANCELLED' && activity.verificationMode === 'QR' && Boolean(verificationToken),
+        refundedAmount: refundByRegistration.get(summary.id) ?? null,
+      }
+    })
+    return NextResponse.json({ registrations: history, page, pageSize, total, hasMore: skip + rows.length < total }, { headers: privateHeaders })
+  }
   return NextResponse.json({ registrations, page, pageSize, total, hasMore: skip + rows.length < total }, { headers: privateHeaders })
 }

@@ -496,3 +496,48 @@ test('任我顺从顺一手进入：空搜索不提交，选定好友后连点�
     await browser.close()
   }
 })
+
+test('任我顺好友弹窗保留可用高度：小正数、负偏移、键盘、原生与降级', { skip: !QA, timeout: 180000 }, async () => {
+  for (const engine of ['chromium', 'webkit'] as const) {
+    const browser = await launch(engine)
+    try {
+      for (const mode of ['box', 'legacy', 'combo'] as const) {
+        const { page, context } = await open(browser, { engine, width: 390, height: 844, legacyDialog: mode === 'legacy' })
+        try {
+          const popup = mode === 'combo' ? page.locator('[aria-labelledby="shun-pick-title"]') : boxDialog(page)
+          if (mode === 'combo') {
+            await page.getByRole('button', { name: '顺一手', exact: true }).click()
+            await popup.getByRole('button', { name: '使用道具', exact: true }).click()
+            await popup.getByRole('button', { name: /任我顺/ }).click()
+          } else {
+            await page.getByRole('button', { name: /百宝箱/ }).first().click()
+            await popup.getByRole('button', { name: '任我顺 详情' }).click()
+          }
+          await popup.getByRole('button', { name: '选择好友', exact: true }).click()
+          await popup.getByRole('button', { name: /好友1 UID/ }).first().waitFor()
+          const search = popup.getByRole('textbox', { name: '搜索好友' })
+          await search.focus()
+          for (const [height, offsetTop] of [[420, 0], [160, 0], [200, 0], [240, 0], [420, -160], [420, 700], [844, 0]]) {
+            const accepted = await page.evaluate(([height, offsetTop]) => {
+              const vv = window.visualViewport!
+              Object.defineProperties(vv, { height: { configurable: true, value: height }, offsetTop: { configurable: true, value: offsetTop } })
+              vv.dispatchEvent(new Event('resize'))
+              return document.getElementById('shun-master-v5')!.style.getPropertyValue('--shun-safe-height')
+            }, [height, offsetTop])
+            assert.equal(accepted, height === 844 ? '844px' : '420px', engine + '/' + mode + '/' + height + '/' + offsetTop)
+            const visible = await popup.evaluate(node => {
+              const panel = node.querySelector('.pickCard') ?? node
+              const box = panel.getBoundingClientRect()
+              const list = panel.querySelector('.friendGrid,.friendList')!.getBoundingClientRect()
+              const close = panel.querySelector('button[aria-label^="关闭"]')!.getBoundingClientRect()
+              return { height: box.height, list: Math.min(list.bottom,box.bottom,innerHeight)-Math.max(list.top,box.top,0), close: close.top >= 0 && close.bottom <= innerHeight }
+            })
+            assert.ok(visible.height >= 190 && visible.list >= 58 && visible.close, JSON.stringify({engine,mode,sampleHeight:height,offsetTop,...visible}))
+          }
+          await popup.getByRole('button',{name:mode==='combo'?'关闭':'关闭百宝箱',exact:true}).click()
+          assert.equal((await qa(page)).attempts,0)
+        } finally { await context.close() }
+      }
+    } finally { await browser.close() }
+  }
+})

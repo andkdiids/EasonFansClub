@@ -1,3 +1,4 @@
+import { normalizeAvatarFrameEffects } from '@/lib/avatar-frame-effects'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getStorePacks } from '@/lib/sticker-center'
@@ -7,7 +8,7 @@ import { publicImageUrl } from '@/lib/images'
 
 const publicFrameSelect={
  id:true,projectId:true,listed:true,violationDisabled:true,saleCount:true,renewalCount:true,listedAt:true,avatarFrameId:true,
- AvatarFrame:{select:{id:true,name:true,description:true,imageUrl:true,status:true,avatarScale:true,avatarOffsetX:true,avatarOffsetY:true,frameScale:true}},
+ AvatarFrame:{select:{id:true,name:true,description:true,imageUrl:true,status:true,avatarScale:true,avatarOffsetX:true,avatarOffsetY:true,frameScale:true,effects:true}},
  Creator:{select:{uid:true,nickname:true,username:true,status:true,isDeleted:true,usernameModerationStatus:true,nicknameModerationStatus:true,nicknameViolationDisplay:true,Profile:{select:{displayName:true,displayNameModerationStatus:true}}}},
  ActiveSubmission:{select:{status:true}},
 } satisfies Prisma.FrameMarketProductSelect
@@ -28,7 +29,7 @@ export async function getPublicFrameProducts(ids:string[],viewerId:string,now=ne
   const expiry=primary?.expiresAt?.getTime()??0,expiring=!permanent&&active.length>0&&expiry-now.getTime()<=(rule?.renewalHours??72)*3600000
   const available=Boolean(p.listed&&!p.violationDisabled&&p.AvatarFrame.status==='ACTIVE'&&rule?.enabled&&p.Creator.status==='ACTIVE'&&!p.Creator.isDeleted)
   const state=permanent?'PERMANENT':active.length?(expiring?'EXPIRING':'OWNED'):rows.length?'EXPIRED':'UNOWNED'
-  return {kind:'AVATAR_FRAME' as const,id:p.id,name:p.AvatarFrame.name,description:p.AvatarFrame.description,frame:p.violationDisabled||p.AvatarFrame.status!=='ACTIVE'?null:{frameId:p.avatarFrameId,name:p.AvatarFrame.name,imageUrl:publicImageUrl(p.AvatarFrame.imageUrl)||p.AvatarFrame.imageUrl,avatarScale:p.AvatarFrame.avatarScale,avatarOffsetX:p.AvatarFrame.avatarOffsetX,avatarOffsetY:p.AvatarFrame.avatarOffsetY,frameScale:p.AvatarFrame.frameScale},creator:{uid:p.Creator.uid,nickname:getPublicUserDisplayName(p.Creator)},saleCount:p.saleCount,renewalCount:p.renewalCount,listedAt:p.listedAt.toISOString(),listed:p.listed,available,ruleVersion:rule?.version??0,prices:{30:rule?.price30??74,60:rule?.price60??127},ownership:{state,equipped:active.some(r=>r.id===user?.equippedAvatarFrameId),equippedRecordId:active.find(r=>r.id===user?.equippedAvatarFrameId)?.id??null,recordId:primary?.id??null,expiresAt:primary?.expiresAt?.toISOString()??null,canPurchase:available&&!permanent&&!marketRevoked&&(!active.length||expiring),renewal:active.length>0&&!permanent}}
+  return {kind:'AVATAR_FRAME' as const,id:p.id,name:p.AvatarFrame.name,description:p.AvatarFrame.description,frame:p.violationDisabled||p.AvatarFrame.status!=='ACTIVE'?null:{frameId:p.avatarFrameId,name:p.AvatarFrame.name,imageUrl:publicImageUrl(p.AvatarFrame.imageUrl)||p.AvatarFrame.imageUrl,avatarScale:p.AvatarFrame.avatarScale,avatarOffsetX:p.AvatarFrame.avatarOffsetX,avatarOffsetY:p.AvatarFrame.avatarOffsetY,frameScale:p.AvatarFrame.frameScale,effects:normalizeAvatarFrameEffects(p.AvatarFrame.effects)},creator:{uid:p.Creator.uid,nickname:getPublicUserDisplayName(p.Creator)},saleCount:p.saleCount,renewalCount:p.renewalCount,listedAt:p.listedAt.toISOString(),listed:p.listed,available,ruleVersion:rule?.version??0,prices:{30:rule?.price30??74,60:rule?.price60??127},ownership:{state,equipped:active.some(r=>r.id===user?.equippedAvatarFrameId),equippedRecordId:active.find(r=>r.id===user?.equippedAvatarFrameId)?.id??null,recordId:primary?.id??null,expiresAt:primary?.expiresAt?.toISOString()??null,canPurchase:available&&!permanent&&!marketRevoked&&(!active.length||expiring),renewal:active.length>0&&!permanent}}
  })
 }
 export type PublicFrameProduct=Awaited<ReturnType<typeof getPublicFrameProducts>>[number]
