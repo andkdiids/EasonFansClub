@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import styles from '../material-studio.module.css'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { rewardText, type Reward } from './redemption-code-labels'
 
 type RedeemResult = {
@@ -22,6 +22,10 @@ function normalize(value: string) {
 }
 
 export function RedemptionCodeClient() {
+  // Existing notification records can still contain the old inline-history anchor.
+  useEffect(() => {
+    if (window.location.hash === '#history') window.location.replace('/material-redemptions/me?tab=codes#history')
+  }, [])
   const [code, setCode] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -137,7 +141,7 @@ export function RedemptionCodeClient() {
 
       {confirming ? (
         <div className={styles.dialogBackdrop} role="dialog" aria-modal="true" aria-labelledby="redeem-confirm-title" onClick={() => { if (!submitting) setConfirming(false) }}>
-          <div className="w-full max-w-sm rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xl sm:p-5" onClick={(event) => event.stopPropagation()}>
+          <div className={styles.dialog} onClick={(event) => event.stopPropagation()}>
             <h2 id="redeem-confirm-title" className="text-lg font-black text-[var(--foreground)]">确认兑换</h2>
             <p className="mt-2 text-sm font-bold leading-6 text-[var(--foreground-muted)]">兑换码 <span className="font-mono text-[var(--foreground)]">{normalized}</span> 兑换后立即发放奖品，且不可撤销。</p>
             <p className="mt-1 text-xs font-bold text-[var(--foreground-muted)]">每个活动每位用户仅能成功兑换一次。</p>

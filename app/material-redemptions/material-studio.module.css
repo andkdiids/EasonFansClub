@@ -104,3 +104,40 @@
   .info h2 { font-size:.84rem; }
   .footer { padding-inline-start:8px; }
 }
+
+/* Rounded, shared shell for redemption and personal redemption history. */
+.codePage,.ordersHub { --redeem-radius:14px; max-width:780px; display:grid; align-content:start; gap:14px; }
+.redeemHeader { display:grid; gap:clamp(15px,3.5vw,26px); min-width:0; }
+.redeemHeader h1 { margin:0; font-weight:780; font-size:clamp(1.5rem,5vw,2.15rem); line-height:1.16; letter-spacing:-.025em; }
+.redeemTop { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.redeemTop .backLink { display:inline-flex; align-items:center; white-space:nowrap; min-height:44px; font-weight:660; }
+.redeemActions { display:flex; align-items:center; justify-content:flex-end; gap:clamp(4px,1.4vw,10px); min-width:0; margin-inline-start:auto; }
+.redeemActions > a { display:inline-flex; align-items:center; justify-content:center; gap:3px; min-height:44px; box-sizing:border-box; padding:0 clamp(6px,2.4vw,12px); border:1px solid var(--border); border-radius:10px; color:var(--foreground); background:var(--surface-elevated); text-decoration:none; font-size:clamp(.72rem,2.9vw,.86rem); font-weight:710; white-space:nowrap; }
+.redeemActions > a:last-child { color:var(--primary); background:color-mix(in srgb,var(--primary) 8%,var(--surface-elevated)); border-color:color-mix(in srgb,var(--primary) 25%,var(--border)); }
+.redeemActions > a:hover,.redeemTop .backLink:hover { color:var(--primary); border-color:var(--primary); }
+.redeemActions > a:focus-visible,.redeemTop .backLink:focus-visible,.historyTabs > a:focus-visible,.redeemSubmit:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+.codePage .codePanel,.codePage .success,.ordersHub .orderRow,.ordersHub .state,.codeRecords { border-radius:var(--redeem-radius); }
+.codePage .codePanel { padding:clamp(16px,4vw,26px); }
+.codePage .success { margin-top:0; padding:clamp(14px,4vw,22px); }
+.codeInput { box-sizing:border-box; width:100%; min-width:0; min-height:46px; padding:9px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--foreground); font-family:ui-monospace,monospace; font-weight:650; }
+.codeInput:focus { outline:2px solid color-mix(in srgb,var(--primary) 55%,transparent); outline-offset:1px; }
+.redeemSubmit { min-height:46px; flex:none; padding:0 20px; border:1px solid transparent; border-radius:10px; background:var(--primary); color:var(--primary-foreground,var(--background)); font-size:.88rem; font-weight:750; cursor:pointer; }
+.redeemSubmit:disabled { opacity:.46; cursor:not-allowed; }
+.codePage .dialog { border-radius:var(--redeem-radius); }
+.codePage .dialog button,.codePage .secondary,.ordersHub .secondary { border-radius:10px; }
+.codePage .success > .secondary { margin:12px 8px 0 0; }
+.historyTabs { display:flex; gap:16px; min-width:0; border-bottom:1px solid var(--border); }
+.historyTabs > a { display:grid; min-height:44px; place-items:center; padding:0 8px; border-bottom:2px solid transparent; color:var(--foreground-muted); text-decoration:none; font-size:.88rem; white-space:nowrap; }
+.historyTabs > a[aria-current="page"] { border-bottom-color:var(--primary); color:var(--primary); font-weight:750; }
+.ordersHub .filters { margin-block:0; }
+.ordersHub .orderStatus { border-radius:8px; }
+.codeRecords { padding:clamp(12px,4vw,20px); background:var(--surface-elevated); border:1px solid var(--border); min-width:0; }
+.codeRecords > header,.codeRecordList li > div { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.codeRecords > header h2 { margin:0; font-size:1rem; font-weight:730; }
+.codeRecords > .state { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0 0; }
+.codeRecordList { display:grid; list-style:none; padding:0; margin:8px 0 0; }
+.codeRecordList > li { min-width:0; padding:12px 0; overflow-wrap:anywhere; }
+.codeRecordList > li + li { border-top:1px solid var(--border); }
+.codeRecordList li strong { min-width:0; font-size:.9rem; font-weight:720; }
+.codeRecordList p { margin:5px 0 0; color:var(--foreground-muted); font-size:.76rem; }
+.recordStatus { flex:none; padding:4px 7px; border-radius:8px; border:1px solid var(--border); font-size:.71rem; color:var(--foreground-muted); }
