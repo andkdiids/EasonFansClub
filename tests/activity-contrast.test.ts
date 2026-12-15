@@ -15,8 +15,9 @@ test('活动公共页面的中性文字使用主题 token，不把浅色文字�
   const lottery = read('components/activities/ActivityLotteryPanel.tsx')
   const entry = read('components/activities/ActivityLotteryEntry.tsx')
 
-  assert.match(page, /bg-\[var\(--surface\)\] text-\[var\(--foreground\)\]/)
-  assert.match(page, /hasBanner \? '[^']*text-white\/80' : 'text-\[var\(--foreground-muted\)\]'/)
+  assert.match(page, /canCheckIn[^\n]+text-\[var\(--foreground\)\]/)
+  assert.match(page, /bg-slate-950 text-white/)
+  assert.match(page, /aria-hidden="true"[^\n]+from-slate-950\/90/)
   assert.match(list, /text-\[var\(--foreground\)\]/)
   assert.match(list, /text-\[var\(--foreground-muted\)\]/)
   assert.doesNotMatch(list, /text-brand-950|text-slate-[45]00/)
@@ -27,7 +28,7 @@ test('活动公共页面的中性文字使用主题 token，不把浅色文字�
 
   assert.match(detail, /text-\[var\(--foreground\)\]/)
   assert.match(detail, /text-\[var\(--foreground-muted\)\]/)
-  assert.match(detail, /bg-\[color-mix\(in_srgb,var\(--success\)_12%,var\(--surface\)\)\]/)
+  assert.match(detail, /<ActivityStatusBadge activity=\{activity\}/)
   assert.doesNotMatch(detail, /text-emerald-950|text-white/)
 
   assert.match(registration, /text-\[var\(--foreground\)\]/)
@@ -54,7 +55,7 @@ test('活动状态 badge 和操作按钮继续保留语义色及主题 token', (
   assert.match(card, /ONGOING: '[^']*bg-\[color-mix\(in_srgb,var\(--success\)_12%,var\(--surface\)\)\][^']*text-\[var\(--success\)\]/)
   assert.match(card, /ENDED: '[^']*bg-\[var\(--surface-subtle\)\][^']*text-\[var\(--foreground-muted\)\]/)
   assert.match(card, /CANCELLED: '[^']*bg-\[color-mix\(in_srgb,var\(--danger\)_12%,var\(--surface\)\)\][^']*text-\[var\(--danger\)\]/)
-  assert.match(detail, /bg-\[color-mix\(in_srgb,var\(--success\)_12%,var\(--surface\)\)\]/)
+  assert.match(detail, /<ActivityStatusBadge activity=\{activity\}/)
   assert.match(registration, /text-\[var\(--primary-foreground\)\]/)
   assert.match(lottery, /bg-\[var\(--surface-subtle\)\]/)
 })

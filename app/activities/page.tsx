@@ -1,9 +1,6 @@
 import { prisma } from '@/lib/prisma'
-import { HeroBackground } from '@/components/HeroBackground'
-import { getSiteAppearance } from '@/lib/site-config'
 import { ActivitiesListClient } from '@/components/activities/ActivitiesListClient'
-import { activitySelect, serializeActivityRow } from '@/lib/activity-data'
-import { sortActivities } from '@/lib/activity'
+import { readActivityDiscovery } from '@/lib/activity-discovery'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { getCurrentUser } from '@/lib/auth'
 import { getPublicConcertEvent } from '@/lib/concert-events'
@@ -27,12 +24,10 @@ function concertBackgroundImage(value: unknown) {
 }
 
 export default async function ActivitiesPage() {
-  const [publishedActivities, config, user] = await Promise.all([
-    prisma.activity.findMany({ where: { status: 'PUBLISHED', ...visibleMemoirActivities(new Date(), true) }, orderBy: { createdAt: 'desc' }, take: 100, select: activitySelect }),
-    getSiteAppearance(),
+  const [discovery, user] = await Promise.all([
+    readActivityDiscovery({ status: 'ONGOING' }),
     getCurrentUser(),
   ])
-  const activities = sortActivities(publishedActivities.map((activity) => serializeActivityRow(activity))).slice(0, 100)
   const canCheckIn = user ? await hasAdminPermission(user, 'activity_manage').catch(() => false) : false
   const featuredConcert = await prisma.concertEvent.findFirst({ where: { activityCenterVisible: true, status: { in: ['UPCOMING', 'REGISTRATION', 'WAITING_DRAW', 'SHOWING'] } }, orderBy: { updatedAt: 'desc' }, select: { slug: true } }).catch(() => null)
   const concert = featuredConcert ? await getPublicConcertEvent(featuredConcert.slug, user?.id).catch(() => null) : null
@@ -41,21 +36,21 @@ export default async function ActivitiesPage() {
   const lastConcertShow = concert?.shows[concert.shows.length - 1]
   const concertTimelineState = concert ? getConcertTimelineState(concert.timeline, new Date(concert.serverNow), concert.timezone, concert.status) : null
   // ActivityCard renders each detail link as href={`/activities/${item.id}`}.
-  const banner = config.heroVisuals.activities
-  const hasBanner = banner.enabled && Boolean(banner.mediaUrl || banner.imageUrl || banner.posterUrl || config.images.activityCoverUrl)
 
   return (
     <>
-      <main className="site-page-main flat-page mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-5">
-        <section className={`relative isolate overflow-hidden border ${hasBanner ? 'border-slate-800 bg-[#071523] text-white' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]'}`}>
-          <HeroBackground visual={banner} fallbackImageUrl={config.images.activityCoverUrl} priority />
-          {hasBanner ? <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/35 to-black/10" /> : null}
-          <div className="relative z-10 p-4 sm:px-6 sm:py-5"><h1 className="text-2xl font-black">活动中心</h1><p className={`mt-2 max-w-2xl text-sm leading-6 ${hasBanner ? 'text-white/80' : 'text-[var(--foreground-muted)]'}`}>演唱会、线下聚会、线上活动和粉丝福利。</p></div>
-        </section>
-        {concert ? <section className="relative isolate overflow-hidden border border-slate-800 bg-slate-950 text-white shadow-lg">
+      <main className="site-page-main flat-page mx-auto max-w-7xl space-y-3 px-4 py-3 sm:px-5">
+        <header className="flex min-h-11 items-center justify-between gap-3">
+          <h1 className="text-xl font-bold tracking-tight sm:text-2xl">活动中心</h1>
+          {canCheckIn ? <Link href="/activities/checkin" aria-label="扫码核销" title="扫码核销" className="grid size-10 place-items-center rounded-full border border-[var(--border)] text-[var(--foreground)] transition hover:text-[var(--primary)]">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="size-5"><path strokeLinecap="round" strokeLinejoin="round" d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4M3 12h18" /></svg>
+          </Link> : null}
+        </header>
+
+        {concert ? <Link href={`/concerts/${concert.slug}`} className="group relative isolate block overflow-hidden rounded-2xl bg-slate-950 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)]">
           {concertBackgroundUrl ? <Image src={concertBackgroundUrl} alt="" fill sizes="(max-width: 640px) 100vw, 1280px" className="object-cover" unoptimized /> : null}
           <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/75 to-slate-950/55" />
-          <div className="relative z-10 flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-6">
+          <div className="relative z-10 flex items-center justify-between gap-3 px-4 py-3 sm:px-5 sm:py-4">
             <div>
               <p className="text-[10px] font-black uppercase tracking-[.22em] text-white/70">限时演唱会专题</p>
               <h2 className="mt-1 text-xl font-black sm:text-2xl">{concert.title}</h2>
@@ -64,12 +59,11 @@ export default async function ActivitiesPage() {
               {concertTimelineState ? <div className="mt-2"><ConcertCountdown target={concertTimelineState.target} label={concertTimelineState.countdownLabel || '最近活动节点'} serverNow={concert.serverNow} /></div> : null}
               <p className="mt-1 text-xs text-white/75">{concert.totalWantToGo} 人想看 · {concert.totalHasTicket} 人有票</p>
             </div>
-            <Link href={`/concerts/${concert.slug}`} className="inline-flex min-h-11 shrink-0 items-center justify-center border border-white/50 px-4 text-sm font-black text-white hover:bg-white/10">进入专题 →</Link>
+            <span className="shrink-0 text-xs font-semibold text-white/85 transition group-hover:translate-x-0.5">进入专题 →</span>
           </div>
-        </section> : null}
-        <ActivitiesListClient initialActivities={activities} canCheckIn={canCheckIn} isAuthenticated={Boolean(user)} />
+        </Link> : null}
+        <ActivitiesListClient initialDiscovery={discovery} isAuthenticated={Boolean(user)} />
       </main>
     </>
   )
 }
-import { visibleMemoirActivities } from '@/lib/annual-memoir-entry'
