@@ -72,7 +72,7 @@ export function ActivityDetailView({ activity, preview = false, isAuthenticated 
     ],
   }
   const hasStandardLottery = !preview && !isTopicActivity && lotteries.length > 0
-    && (activity.status !== 'CANCELLED' || lotteries.some(lottery => lottery.status === 'DRAWN'))
+    && (activity.status !== 'CANCELLED' || lotteries.some((lottery) => lottery.status === 'DRAWN'))
   const hasDescription = Boolean(activity.description?.trim())
   return (
     <article className={preview ? "overflow-hidden rounded-2xl bg-[var(--surface-elevated)] text-[var(--foreground)]" : "activity-detail-editorial text-[var(--foreground)]"}>

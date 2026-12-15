@@ -8602,6 +8602,8 @@ body:has(.duel-page) .app-page-content {
 .activity-detail-editorial { max-width: 71rem; margin-inline: auto; }
 .activity-detail-layout { display: grid; gap: 1rem; min-width: 0; overflow-wrap: anywhere; }
 .activity-detail-layout > .activity-detail-sections { display: contents; }
+.activity-detail-layout > [data-activity-extra] { grid-column: 1 / -1; }
+.activity-detail-sections > [data-activity-extra] { grid-column: 1 / -1; }
 .activity-detail-overview {
   display: grid;
   grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr) minmax(16rem, .82fr);
