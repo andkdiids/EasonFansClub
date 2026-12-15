@@ -8598,50 +8598,40 @@ body:has(.duel-page) .app-page-content {
   }
 }
 
-/* Poster-led activity detail; the signup group stays beside the cover on desktop. */
+/* Compact masthead with separate content columns: the poster never spans content rows. */
 .activity-detail-editorial { max-width: 71rem; margin-inline: auto; }
-.activity-detail-layout {
+.activity-detail-layout { display: grid; gap: 1rem; min-width: 0; overflow-wrap: anywhere; }
+.activity-detail-layout > .activity-detail-sections { display: contents; }
+.activity-detail-overview {
   display: grid;
-  min-width: 0;
+  grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr) minmax(16rem, .82fr);
   align-items: start;
-  overflow-wrap: anywhere;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  grid-template-areas: "poster main" "poster aside" "lower benefits" "lower lottery";
-  column-gap: clamp(1.75rem, 5vw, 4.5rem);
-  row-gap: 1.25rem;
+  gap: 1.25rem;
 }
-.activity-detail-layout[data-has-cover="false"] {
-  grid-template-areas: "main aside" "lower benefits" "lower lottery";
-}
-.activity-detail-layout[data-has-cover="false"] .activity-detail-poster { display: none; }
-.activity-detail-poster { grid-area: poster; min-width: 0; }
-.activity-detail-cover {
-  overflow: hidden;
-  border-radius: 1.25rem;
-  background: var(--surface-subtle);
-}
-.activity-detail-cover-image { max-height: min(64dvh, 34rem); }
-.activity-detail-main { grid-area: main; min-width: 0; padding-block: .5rem 0; }
-.activity-detail-title { margin-top: .65rem; font-size: clamp(1.75rem, 4.4vw, 3.25rem); line-height: 1.12; letter-spacing: -.035em; }
-.activity-detail-facts {
-  display: grid;
-  gap: .25rem;
-  margin-top: 1.1rem;
-  padding-block: .8rem;
-  border-block: 1px solid var(--border);
-}
-.activity-detail-aside { grid-area: aside; min-width: 0; }
-.activity-detail-benefits { grid-area: benefits; min-width: 0; }
-.activity-detail-lower { grid-area: lower; min-width: 0; }
-.activity-detail-story { padding-block: 1rem; }
-.activity-detail-lottery { grid-area: lottery; min-width: 0; }
-.activity-detail-layout > [data-activity-extra] { grid-column: 1 / -1; }
+.activity-detail-overview[data-has-cover="false"] { grid-template-columns: minmax(0, 1fr) minmax(16rem, .82fr); }
+.activity-detail-overview[data-has-cover="false"] .activity-detail-poster { display: none; }
+.activity-detail-poster, .activity-detail-main, .activity-detail-aside { min-width: 0; }
+.activity-detail-cover { overflow: hidden; border-radius: .875rem; background: var(--surface-subtle); }
+.activity-detail-cover-image { max-height: min(30dvh, 14rem); }
+.activity-detail-title { margin-top: .45rem; font-size: clamp(1.5rem, 3.2vw, 2.55rem); line-height: 1.15; letter-spacing: -.025em; }
+.activity-detail-facts { display: grid; gap: .15rem; margin-top: .55rem; padding-block: .45rem; border-block: 1px solid var(--border); }
+.activity-detail-jumps { display: flex; flex-wrap: wrap; gap: .75rem; }
+.activity-detail-jumps a { display: inline-flex; min-height: 2.5rem; align-items: center; padding-inline: .8rem; border: 1px solid var(--border); border-radius: .5rem; color: var(--primary); font-size: .875rem; font-weight: 700; }
+.activity-detail-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .84fr); gap: 1.25rem; align-items: start; }
+.activity-detail-content[data-has-rail="false"], .activity-detail-content[data-has-story="false"] { grid-template-columns: minmax(0, 1fr); }
+.activity-detail-content[data-has-story="false"] .activity-detail-lower { display: none; }
+.activity-detail-content[data-has-story="false"][data-has-rail="false"] { display: none; }
+.activity-detail-story { border-top: 1px solid var(--border); padding-block: .65rem; }
+.activity-detail-story h2, .activity-detail-lottery { scroll-margin-top: 6rem; }
+.activity-detail-lottery > section { margin-top: 0; }
+.activity-detail-rail { display: grid; gap: 1rem; min-width: 0; }
+.activity-detail-content[data-has-rail="false"] .activity-detail-rail { display: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .activity-detail-layout > .contents > :is(.activity-detail-poster,.activity-detail-main,.activity-detail-aside) {
+  .activity-detail-layout .activity-detail-overview > :is(.activity-detail-poster,.activity-detail-main,.activity-detail-aside) {
     animation: activity-editorial-enter .28s cubic-bezier(.2,.72,.24,1) both;
   }
-  .activity-detail-layout > .contents > .activity-detail-main { animation-delay: .035s; }
-  .activity-detail-layout > .contents > .activity-detail-aside { animation-delay: .055s; }
+  .activity-detail-layout .activity-detail-overview > .activity-detail-main { animation-delay: .035s; }
+  .activity-detail-layout .activity-detail-overview > .activity-detail-aside { animation-delay: .055s; }
   @keyframes activity-editorial-enter { from { opacity: .6; translate: 0 6px; } to { opacity: 1; translate: none; } }
 }
 
@@ -8802,12 +8792,14 @@ html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overfl
   }
 }
 @media (max-width: 1023px) {
-  .activity-detail-layout { display: block; }
-  .activity-detail-layout :is(.activity-detail-poster,.activity-detail-main,.activity-detail-aside,.activity-detail-benefits,.activity-detail-lower,.activity-detail-lottery) { margin-block-end: 1.2rem; }
-  .activity-detail-cover-image { max-height: min(31dvh, 23rem); }
-  .activity-detail-main { padding-block: 0; }
-  .activity-detail-facts { margin-top: .75rem; padding-block: .5rem; }
-  .activity-detail-story { border-top: 1px solid var(--border); }
+  .activity-detail-overview { grid-template-columns: minmax(5rem, 7rem) minmax(0, 1fr); column-gap: .85rem; row-gap: .75rem; }
+  .activity-detail-overview[data-has-cover="false"] { grid-template-columns: minmax(0, 1fr); }
+  .activity-detail-aside { grid-column: 1 / -1; }
+  .activity-detail-cover-image { max-height: min(22dvh, 9rem); }
+  .activity-detail-content { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+  .activity-detail-rail { display: contents; }
+  .activity-detail-benefits { order: -1; }
+  .activity-detail-facts { font-size: .8125rem; }
 }
 
 @media (max-width: 767px) {
