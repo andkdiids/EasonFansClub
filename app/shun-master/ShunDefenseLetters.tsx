@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import styles from './shun.module.css'
 
-type Letter = { id: string; reflected: number; createdAt: string }
+type Letter = { id: string; reflected: number; createdAt: string; opponentNickname?: string | null }
 
 export function ShunDefenseLetters() {
   const [letters, setLetters] = useState<Letter[]>()
@@ -41,6 +41,7 @@ export function ShunDefenseLetters() {
       {letters.map(letter => <li key={letter.id}><details>
         <summary>结果来信 · 对不起，谢谢</summary>
         <p>{letter.reflected > 0 ? '本次顺取失败，你反被顺走了 ' + letter.reflected + ' 挂号费。' : '本次顺取失败，没有扣除挂号费。'}</p>
+        {letter.opponentNickname && <p>对方：{letter.opponentNickname}</p>}
         <time dateTime={letter.createdAt}>{new Date(letter.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</time>
       </details></li>)}
     </ol>}
