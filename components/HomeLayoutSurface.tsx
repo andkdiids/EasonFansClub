@@ -422,7 +422,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   const renderTodayPanel = () => {
     const events = data.todayEvents
     const renderTodayEventCard = (event: TodayEvent, onAnimationEnd?: () => void) => (
-      <Link key={event.id} href={event.href || '/today'} onAnimationEnd={onAnimationEnd} className="home-today-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface-subtle)', color: 'var(--foreground)', textDecoration: 'none' }}>
+      <Link key={event.id} href={event.href || '/today'} onAnimationEnd={onAnimationEnd} className="home-today-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '12px 14px', border: '1px solid var(--border)', background: 'var(--surface-subtle)', color: 'var(--foreground)', textDecoration: 'none' }}>
         <div className="home-today-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <time className="text-[11px] font-bold whitespace-nowrap text-sky-700" style={{ display: 'block', whiteSpace: 'nowrap' }}>{formatTodayDate(event.year, event.month, event.day)}</time>
           <b className="text-[11px] font-bold whitespace-nowrap text-slate-500" style={{ display: 'block', whiteSpace: 'nowrap' }}>{homeText.distance} {yearsFromToday(event.date)} {homeText.years}</b>
@@ -549,19 +549,18 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
               <div className="stat-total stat-registration-total" data-status-complete aria-label="今日挂号人数">
                 <span>{homeText.todayCheckins}</span>
                 <strong>{fmt(checkinDisplay.todayCheckInCount)}</strong>
-                <small className="home-status-completed">已挂号</small>
               </div>
             ) : checkinDisplay.status === 'not-checked-in' ? (
               <div className="stat-checkin stat-registration-cta">
                 <span>{homeText.todayCheckins}</span>
-                <strong>{homeText.notCheckedIn}</strong>
-                <small>{homeText.goCheckin} →</small>
+                <strong><span className="home-status-desktop-only">{homeText.notCheckedIn}</span><span className="home-status-mobile-only">{homeText.goCheckin}</span></strong>
+                <small className="home-status-desktop-only">{homeText.goCheckin} →</small>
               </div>
             ) : (
               <div className="stat-total stat-registration-total">
                 <span>{homeText.todayCheckins}</span>
                 <strong>—</strong>
-                <small>{homeText.loadingStats}</small>
+                <small className="home-status-desktop-only">{homeText.loadingStats}</small>
               </div>
             )}
           </Link>
@@ -570,11 +569,11 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
             <span className="home-status-icon" aria-hidden="true"><UiIcon name="log" /></span>
             <span>{homeText.dailyPrescription}</span>
             {dailyPrescription.status === 'claimed' ? <>
-              <strong className="home-status-reward">+{fmt(dailyPrescription.points)} <span>{homeText.prescriptionFee}</span></strong>
-              <small><span className="home-status-desktop-claim">{homeText.prescriptionClaimed} / </span>{homeText.prescriptionView} →</small>
+              <strong className="home-status-reward">+{fmt(dailyPrescription.points)} <span className="home-status-desktop-only">{homeText.prescriptionFee}</span></strong>
+              <small className="home-status-desktop-only">{homeText.prescriptionClaimed} / {homeText.prescriptionView} →</small>
             </> : <>
               <strong>{homeText.prescriptionPending}</strong>
-              <small>{homeText.goPrescription} →</small>
+              <small className="home-status-desktop-only">{homeText.goPrescription} →</small>
             </>}
           </Link>
         </section>
