@@ -5,7 +5,7 @@ import { visibleMemoirActivities } from '@/lib/annual-memoir-entry'
 import { getActivityRegistrationState } from '@/lib/activity-registration-shared'
 import { prisma } from '@/lib/prisma'
 
-export type ActivityDiscoveryStatus = 'ALL' | 'ONGOING' | 'UPCOMING' | 'ENDED'
+export type ActivityDiscoveryStatus = 'ALL' | 'ONGOING' | 'UPCOMING' | 'ENDED' | 'DRAFT' | 'CANCELLED'
 export type ActivityDiscoveryPage = { activities: ActivityView[]; page: number; pageSize: number; total: number; pageCount: number }
 export const ACTIVITY_DISCOVERY_PAGE_SIZE = 24
 const emptyOr = (value: Prisma.ActivityWhereInput, empty: Prisma.ActivityWhereInput): Prisma.ActivityWhereInput => ({ OR: [value, empty] })
@@ -47,12 +47,10 @@ export function discoveryWindow(sizes: readonly number[], offset: number, limit:
   })
 }
 
-export async function readActivityDiscovery(input: { status: ActivityDiscoveryStatus; type?: string; query?: string; page?: number; pageSize?: number }, now = new Date(), db = prisma): Promise<ActivityDiscoveryPage> {
-  const page = Math.min(1_000_000, Math.max(1, Math.trunc(Number(input.page)||1)))
-  const pageSize = Math.min(50, Math.max(1, Math.trunc(Number(input.pageSize)||ACTIVITY_DISCOVERY_PAGE_SIZE)))
+export function publicActivityDiscoveryWhere(input: { type?: string; query?: string }, now: Date): Prisma.ActivityWhereInput {
   const query = input.query?.trim().slice(0,160).replace(/[\\%_]/g, value => '\\'+value)
   const type = input.type as ActivityTypeValue | undefined
-  const base: Prisma.ActivityWhereInput = {
+  return {
     status:'PUBLISHED',
     AND: [
       visibleMemoirActivities(now,true),
@@ -60,7 +58,14 @@ export async function readActivityDiscovery(input: { status: ActivityDiscoverySt
       ...(query ? [{OR:[{title:{contains:query}},{subtitle:{contains:query}},{description:{contains:query}},{locationName:{contains:query}},{organizer:{contains:query}}]}] : []),
     ],
   }
+}
+
+export async function readActivityDiscovery(input: { status: ActivityDiscoveryStatus; type?: string; query?: string; page?: number; pageSize?: number }, now = new Date(), db = prisma): Promise<ActivityDiscoveryPage> {
+  const page = Math.min(1_000_000, Math.max(1, Math.trunc(Number(input.page)||1)))
+  const pageSize = Math.min(50, Math.max(1, Math.trunc(Number(input.pageSize)||ACTIVITY_DISCOVERY_PAGE_SIZE)))
   const groups = activityDiscoveryGroups(input.status,now)
+  if (!groups.length) return { activities: [], page, pageSize, total: 0, pageCount: 1 }
+  const base = publicActivityDiscoveryWhere(input,now)
   return db.$transaction(async tx => {
     const predicates = groups.map(group => ({AND:[base,group.where]} as Prisma.ActivityWhereInput))
     const sizes = await Promise.all(predicates.map(where => tx.activity.count({where})))

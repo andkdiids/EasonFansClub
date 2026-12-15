@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { activityDiscoveryGroups, discoveryWindow, orderLiveActivities } from '../lib/activity-discovery'
+import { activityDiscoveryGroups, discoveryWindow, orderLiveActivities, publicActivityDiscoveryWhere } from '../lib/activity-discovery'
 import { getActivityDisplayStatus } from '../lib/activity'
 import { getActivityRegistrationState } from '../lib/activity-registration-shared'
 
 const now = new Date('2026-12-15T04:00:00Z')
+
+test('public discovery excludes draft, cancelled and invisible memoirs before pagination',()=>{
+  const where=publicActivityDiscoveryWhere({query:'%_'},now)
+  assert.equal(where.status,'PUBLISHED')
+  const [visibility,search]=where.AND as import('@prisma/client').Prisma.ActivityWhereInput[]
+  assert.deepEqual(visibility.OR?.[0],{annualMemoirConfig:{is:null}})
+  assert.deepEqual(visibility.OR?.[1]?.annualMemoirConfig,{is:{enabled:true,publishedYear:{not:null},previewAt:{lte:now},reservationPoints:{gte:0},annualBadgeId:{not:null},showInActivityCenter:true}})
+  assert.deepEqual(search.OR?.[2],{description:{contains:'\\%\\_'}})
+  assert.deepEqual(activityDiscoveryGroups('DRAFT',now),[])
+  assert.deepEqual(activityDiscoveryGroups('CANCELLED',now),[])
+})
 
 test('discovery unions upcoming into default view without changing true lifecycle',()=>{
   assert.deepEqual(activityDiscoveryGroups('ONGOING',now).map(g=>g.state),['ONGOING','UPCOMING'])

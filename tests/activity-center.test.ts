@@ -70,7 +70,8 @@ test('活动公开详情保留已取消活动，草稿不会泄露', () => {
   const publicList = read('app/api/activities/route.ts')
   const publicPage = read('app/activities/[activityId]/page.tsx')
   assert.match(publicDetail, /status: \{ in: \['PUBLISHED', 'CANCELLED'\] \}/)
-  assert.match(publicList, /const publicDatabaseStatuses: ActivityStatusValue\[\] = \['PUBLISHED'\]/)
+  assert.match(publicList, /readActivityDiscovery\(/)
+  assert.match(read('lib/activity-discovery.ts'), /publicActivityDiscoveryWhere[\s\S]*status:\s*'PUBLISHED'/)
   assert.match(publicDetail, /status: 404/)
   assert.match(publicPage, /where: \{ id: activityId, status: 'PUBLISHED' \}/)
   assert.match(publicPage, /status: 'CANCELLED'/)
@@ -78,7 +79,7 @@ test('活动公开详情保留已取消活动，草稿不会泄露', () => {
 
 test('活动中心列表卡片只展示核心信息，完整说明仍保留在详情页且搜索不受影响', () => {
   const card = read('components/activities/ActivityCard.tsx')
-  const list = read('components/activities/ActivitiesListClient.tsx')
+  const discovery = read('lib/activity-discovery.ts')
   const publicList = read('app/api/activities/route.ts')
   const detail = read('components/activities/ActivityDetailView.tsx')
 
@@ -86,14 +87,14 @@ test('活动中心列表卡片只展示核心信息，完整说明仍保留在�
   assert.match(card, /activityTypeLabels\[activity\.type\]/)
   assert.match(card, /activity\.isFeatured \? .*精选/)
   assert.match(card, /activity\.title/)
-  assert.match(card, /activityDateLabel\(activity\.startsAt\)/)
+  assert.match(card, /activityDateRangeLabel\(activity\.startsAt, activity\.endsAt\)/)
   assert.match(card, /activity\.locationName/)
   assert.match(card, /activity\.signupCount/)
   assert.match(card, /activity\.subtitle/)
   assert.match(card, /line-clamp-1/)
   assert.doesNotMatch(card, /activity\.description|richContent|summary|活动详情|活动流程|地铁指引|阵容|歌单/)
-  assert.match(list, /activity\.description/)
-  assert.match(publicList, /activity\.description/)
+  assert.match(publicList, /query: params.get\(\x27q\x27\)/)
+  assert.match(discovery, /description:\{contains:query\}/)
   assert.match(detail, /activity\.description \|\| '暂无活动说明。'/)
 })
 
