@@ -72,6 +72,11 @@ test('real MySQL preserves private ACL, configurable per-user cap and unspent bu
  assert.equal(row.claimedSlots,2)
  assert.equal((await svc.packetHistory(allowed.id)).length,2)
  assert.equal((await client.user.findUniqueOrThrow({where:{id:allowed.id}})).points,14)
+ await client.user.update({where:{id:allowed.id},data:{nickname:'=1+1'}})
+ const csv=await new Response(await svc.exportPacketRecords(operator.id,packet.id)).text()
+ assert.ok(csv.includes('领取时间（UTC）'))
+ assert.equal(csv.trim().split('\r\n').length,3)
+ assert.ok(csv.includes(String.fromCharCode(34,39) + '=1+1' + String.fromCharCode(34)), 'export escapes formula-looking names')
 })
 
 
@@ -100,5 +105,50 @@ test('disabled fixed reward cannot consume slots, failure counts dedupe, recover
   await client.userBadgeSource.deleteMany({where:{userId:claimant.id,badgeId:badge.id}})
   await client.userBadge.deleteMany({where:{userId:claimant.id,badgeId:badge.id}})
   await client.badge.delete({where:{id:badge.id}})
+ }
+})
+
+
+test('packet avatar frame preserves configured snapshot; Shun bundle records every inventory entry', {skip:!url}, async()=>{
+ const operator=await user(), claimant=await user()
+ const password='头像-'+randomUUID()
+ const frame=await client.avatarFrame.create({data:{name:'QA packet frame',imageUrl:'/qa-frame.png',defaultValidityType:'DAYS',defaultValidityDays:7,
+   officialOffer:{rotation:'ALL',mode:'REDEMPTION_CODE',visible:false,enabled:true,eligibility:{},claims:{},conditions:[]}}})
+ const base={startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:1,publish:true}
+ try{
+  const packet=await svc.createPacket(operator.id,{...base,name:'QA frame',password,reward:{type:'AVATAR_FRAME',frameId:frame.id}})
+  packets.push(packet.id)
+  await client.avatarFrame.update({where:{id:frame.id},data:{defaultValidityDays:30}})
+  const receipt=await svc.claimPacket(claimant.id,password,randomUUID())
+  const holding=await client.userAvatarFrame.findFirstOrThrow({where:{userId:claimant.id,avatarFrameId:frame.id}})
+  assert.equal(holding.sourceType,'REDEMPTION_CODE')
+  assert.equal(holding.expiresAt?.getTime(),holding.grantedAt.getTime()+7*86400000)
+  assert.ok(JSON.stringify((await svc.adminPacketRecords(packet.id)).rows[0].journal).includes(receipt.id))
+ }finally{
+  await client.userAvatarFrame.deleteMany({where:{userId:claimant.id,avatarFrameId:frame.id}})
+  await client.avatarFrame.delete({where:{id:frame.id}})
+ }
+ const config=await client.shunItemConfigVersion.create({data:{enabled:true,createdBy:operator.id,rules:{},definitions:{create:{
+   code:'EXTRA_ATTEMPT',name:'QA shun',description:'fixture',icon:'icon',rarity:'NORMAL',enabled:true,weight:1,
+ }}}})
+ try{
+  process.env.SHUN_ITEMS_ENABLED='true'
+  const secret='道具-'+randomUUID()
+  await assert.rejects(svc.createPacket(operator.id,{...base,name:'blocked exclusive',password:secret,reward:{type:'SHUN_ITEM',code:'GUESS_AFFECTION',quantity:1}}))
+  const packet=await svc.createPacket(operator.id,{...base,name:'QA shun bundle',password:secret,reward:{type:'SHUN_ITEM',code:'EXTRA_ATTEMPT',quantity:2}})
+  packets.push(packet.id)
+  const key=randomUUID()
+  const [one,two]=await Promise.all([svc.claimPacket(claimant.id,secret,key),svc.claimPacket(claimant.id,secret,key)])
+  assert.equal(one.id,two.id)
+  assert.equal((await client.shunItemInventory.findUniqueOrThrow({where:{userId_code:{userId:claimant.id,code:'EXTRA_ATTEMPT'}}})).available,2)
+  const entries=await client.shunItemEntry.findMany({where:{userId:claimant.id,configVersion:config.version}})
+  assert.equal(entries.length,2)
+  const summary=(await svc.adminPacketRecords(packet.id)).rows[0].journal as {shunEntryIds:string[]}
+  assert.deepEqual(summary.shunEntryIds.slice().sort(),entries.map(e=>e.id).sort())
+ }finally{
+  await client.shunItemEntry.deleteMany({where:{userId:claimant.id,configVersion:config.version}})
+  await client.shunItemInventory.deleteMany({where:{userId:claimant.id}})
+  await client.shunItemDefinition.deleteMany({where:{version:config.version}})
+  await client.shunItemConfigVersion.delete({where:{version:config.version}})
  }
 })

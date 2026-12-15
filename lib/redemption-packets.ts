@@ -6,6 +6,8 @@ import { createAdminActionAudit } from '@/lib/admin-audit'
 import { notifyRedemptionSuccess } from '@/lib/redemption-notifications'
 import { grantRedemptionReward, resolveAvatarFrameSnapshot, resolveBadgeSnapshot, validateRedemptionReward, RedemptionCenterError } from '@/lib/redemption-center'
 import { isFreeShunItemCode } from '@/lib/shun-item-rules'
+import { shunItemsFeatureEnabled } from '@/lib/shun-item-config'
+import { shunDay } from '@/lib/shun-master-rules'
 import { lockShunItemUsers, postShunItemMovement } from '@/lib/shun-item-inventory'
 import { parseRewardSnapshot, type RedemptionRewardSnapshot } from '@/lib/redemption-reward'
 import { packetBudgetValid, packetDraw, packetState } from '@/lib/redemption-packet-domain'
@@ -71,10 +73,23 @@ function passwordDigest(password: string) {
   return createHmac('sha256', secret).update('redemption-packet:v1\0').update(password).digest('hex')
 }
 
+async function enabledShunVersion(tx: Prisma.TransactionClient, code: string) {
+  if (!shunItemsFeatureEnabled() || !isFreeShunItemCode(code)) throw err('顺大师道具暂不可发放',409)
+  const latest = await tx.shunItemConfigVersion.findFirst({orderBy:{version:'desc'},select:{version:true,enabled:true,definitions:{where:{code},select:{enabled:true}}}})
+  if (!latest?.enabled || !latest.definitions[0]?.enabled) throw err('该道具暂不可发放',409)
+  return latest.version
+}
+
+export async function packetUsesShun(id:string){
+  const reward=(await prisma.redemptionPacket.findUnique({where:{id},select:{fixedReward:true}}))?.fixedReward
+  return Boolean(reward && typeof reward==='object' && !Array.isArray(reward) && reward.type==='SHUN_ITEM')
+}
+
 async function fixedReward(config: RewardConfig) {
   if (config.type === 'RANDOM_POINTS') return null
   if (config.type === 'SHUN_ITEM') {
     if (!isFreeShunItemCode(config.code)) throw err('该道具不支持直接发放')
+    await enabledShunVersion(prisma, config.code)
     return config
   }
   const snapshot: RedemptionRewardSnapshot = { type: config.type, badgeId: null, badgeName: null, badgeIconUrl: null, pointsAmount: 'points' in config ? config.points : 0 }
@@ -187,8 +202,8 @@ export async function claimPacket(userId: string, password: string, requestKey: 
         let actual: Prisma.InputJsonValue
         let pointsAmount = 0
         if (shun?.type === 'SHUN_ITEM' && isFreeShunItemCode(shun.code)) {
-          const day = new Intl.DateTimeFormat('sv-SE', { timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit' }).format(now)
-          const { version:configVersion } = await tx.shunItemConfigVersion.findFirstOrThrow({ select: { version:true }, orderBy: { version:'desc' } })
+          const day = shunDay(now)
+          const configVersion = await enabledShunVersion(tx,shun.code)
           const itemLedgerIds: string[] = []
           for (let n=1;n<=shun.quantity;n++) {
             const { entry } = await postShunItemMovement(tx, { userId, code:shun.code,type:'ADMIN_GRANT',day,configVersion,requestKey:'packet:'+id+':'+n })
