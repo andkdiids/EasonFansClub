@@ -11185,26 +11185,32 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 }
 
 /* Only the compact mobile home overview; desktop keeps its existing data grid. */
-.home-mobile-status-overview .home-status-icon,.home-mobile-status-overview .home-status-completed { display:none; }
-.home-mobile-status-overview .home-status-reward span,.home-mobile-status-overview .home-status-desktop-claim { font-size:inherit; color:inherit; }
+.home-mobile-status-overview .home-status-icon,.home-mobile-status-overview .home-status-mobile-only { display:none; }
+.home-mobile-status-overview strong > span { font-size:inherit; color:inherit; }
 @media (max-width: 767px) {
+  .community-home > .community-content { --home-mobile-module-radius:14px; }
+  .community-home > .community-content .community-panel,
+  .community-home > .community-content .community-announcement { border-radius:var(--home-mobile-module-radius); }
+  .community-home > .community-content .home-first-row > .home-primary-columns > .home-first-row-panel { border:1px solid var(--border); }
+  .home-mobile-status-overview .home-status-desktop-only { display:none; }
+  .home-mobile-status-overview .home-status-mobile-only { display:inline; }
   .community-content:has(> .home-first-row:first-child > .home-mobile-status-overview) { padding-top:12px; }
   .home-first-row:has(> .home-mobile-status-overview) { grid-template-rows:auto; gap:12px; }
   .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview {
     display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) !important; grid-template-rows:1fr;
-    width:100%; height:108px; min-height:108px; max-height:108px; overflow:visible; margin:0;
-    border:1px solid var(--border); border-radius:14px; background:var(--surface);
+    width:100%; height:84px; min-height:84px; max-height:84px; overflow:visible; margin:0;
+    border:1px solid var(--border); border-radius:var(--home-mobile-module-radius); background:var(--surface);
   }
   .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview > :is(div,a) {
-    position:relative; display:flex; flex-direction:column; gap:0; align-items:center; justify-content:flex-start;
-    min-width:0; min-height:0; height:100%; padding:11px 2px 6px; border:0; text-align:center; text-decoration:none;
+    position:relative; display:flex; flex-direction:column; gap:0; align-items:center; justify-content:center;
+    min-width:0; min-height:0; height:100%; padding:6px 2px; border:0; text-align:center; text-decoration:none;
     color:var(--foreground); background:transparent;
   }
   .home-mobile-status-overview > :not(:first-child)::before {
     position:absolute; inset-block:13px; inset-inline-start:0; width:1px; background:var(--border); content:"";
   }
   .community-stats.home-mobile-status-overview > a:focus-visible { outline:2px solid var(--primary); outline-offset:-3px; border-radius:11px; }
-  .home-mobile-status-overview .home-status-icon { display:grid; place-items:center; flex:none; width:21px; height:21px; margin:0 auto 7px; color:var(--primary); }
+  .home-mobile-status-overview .home-status-icon { display:grid; place-items:center; flex:none; width:21px; height:21px; margin:0 auto 5px; color:var(--primary); }
   .home-mobile-status-overview .home-status-icon svg { display:block; width:17px; height:17px; }
   .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview > .stat-registration > :is(.stat-checkin,.stat-total) {
     align-items:center; justify-content:flex-start; margin:0; padding:0; width:100%;
@@ -11218,20 +11224,11 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
     display:block; max-width:100%; margin:4px 0 0; font-size:clamp(13px,3.75vw,17px); line-height:1.15; font-weight:800;
     font-variant-numeric:tabular-nums; white-space:nowrap; overflow-wrap:normal; color:var(--foreground);
   }
-  .home-mobile-status-overview > a small,
-  .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview .stat-total > small.home-status-completed {
-    display:block; margin:5px 0 0; font-size:clamp(8px,2.36vw,10px); line-height:1.25; color:var(--foreground-muted); white-space:nowrap;
-  }
-  .home-mobile-status-overview .home-status-desktop-claim { display:none; }
-  .home-mobile-status-overview .home-status-reward span { font-size:8px; font-weight:650; color:var(--foreground-muted); }
   .home-mobile-status-overview .stat-registration:has([data-status-complete]) .home-status-icon,
   .home-mobile-status-overview [data-status-complete] > strong { animation:home-status-confirmed 260ms ease-out both; }
-  .home-mobile-status-overview .stat-prescription[data-status-complete] > small { animation:home-status-appear 220ms ease-out both; }
 }
 @keyframes home-status-confirmed { from { opacity:.45; transform:translateY(2px) scale(.95); } 54% { opacity:1; transform:scale(1.045); } to { opacity:1; transform:none; } }
-@keyframes home-status-appear { from { opacity:0; transform:translateY(2px); } to { opacity:1; transform:none; } }
 @media (prefers-reduced-motion: reduce) {
   .home-mobile-status-overview .stat-registration:has([data-status-complete]) .home-status-icon,
-  .home-mobile-status-overview [data-status-complete] > strong,
-  .home-mobile-status-overview .stat-prescription[data-status-complete] > small { animation:none; }
+  .home-mobile-status-overview [data-status-complete] > strong { animation:none; }
 }

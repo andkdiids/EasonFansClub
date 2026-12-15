@@ -50,21 +50,25 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
     await page.goto('http://post-qa.test/')
     await page.addScriptTag({ content: bundle.js })
     const section = page.getByRole('region', { name: 'E院数据与挂号状态' })
-    await section.getByText('未挂号', { exact: true }).waitFor()
+    await section.getByText('去挂号', { exact: true }).filter({ visible: true }).waitFor()
     await section.getByText('待领取', { exact: true }).waitFor()
     const cell = section.locator(':scope > :is(div,a)')
     assert.equal(await cell.count(), 4)
     assert.equal(await cell.nth(1).getAttribute('href'), '/checkin')
     assert.equal(await cell.nth(3).getAttribute('href'), '/games/daily-prescription')
+    assert.equal((await cell.nth(1).innerText()).trim().split(/\s+/).join(' '), '今日挂号 去挂号')
+    assert.equal((await cell.nth(3).innerText()).trim().split(/\s+/).join(' '), '每日处方 待领取')
     if (out) await page.screenshot({ path: join(out, 'home-status-before.png') })
     for (const width of [320, 360, 375, 390, 414, 430]) {
       await page.setViewportSize({ width, height: 900 })
       const boxes = await Promise.all((await cell.all()).map(item => item.boundingBox()))
       assert.ok(boxes.every(box => box && Math.abs(box.y - boxes[0]!.y) < 1 && Math.abs(box.width - boxes[0]!.width) < 1))
       const card = (await section.boundingBox())!
-      assert.ok(card.height >= 100 && card.height <= 115)
+      assert.equal(card.height, 84)
       const door = (await page.getByRole('region', { name: '随意门' }).boundingBox())!
       assert.ok(Math.abs(door.x - card.x) < 1 && Math.abs(door.width - card.width) < 1)
+      const corners = await page.locator('.community-content :is(.home-mobile-status-overview,.community-panel,.community-announcement)').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).borderTopLeftRadius))
+      assert.deepEqual([...new Set(corners)], ['14px'])
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
       for (const item of await cell.all()) {
         const overflow = await item.evaluate(el => el.scrollWidth > el.clientWidth + 1)
@@ -78,14 +82,30 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
     checked = true
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('checkin:completed')))
     await section.getByText('4,273', { exact: true }).waitFor()
-    await section.getByText('已挂号', { exact: true }).waitFor()
+    assert.equal((await cell.nth(1).innerText()).trim().split(/\s+/).join(' '), '今日挂号 4,273')
     assert.equal(homeReads, initialHomeReads + 1)
     assert.equal((await section.boundingBox())!.height, before.height)
     if (out) await page.waitForTimeout(600)
     reward = 74
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('user:points-updated')))
-    await section.getByText('查看处方 →', { exact: false }).first().waitFor()
-    assert.match(await cell.nth(3).innerText(), /\+74\s*挂号费/)
+    await page.waitForFunction(() => document.querySelector<HTMLElement>('.home-mobile-status-overview .stat-prescription strong')?.innerText.trim() === '+74')
+    assert.equal((await cell.nth(3).innerText()).trim().split(/\s+/).join(' '), '每日处方 +74')
+    assert.equal(await cell.nth(1).getAttribute('href'), '/checkin')
+    assert.equal(await cell.nth(3).getAttribute('href'), '/games/daily-prescription')
+    await page.evaluate(() => {
+      const overview = document.querySelector('.home-mobile-status-overview')!
+      const destinations: string[] = []
+      overview.addEventListener('click', event => {
+        const link = (event.target as Element | null)?.closest('a')
+        if (!link) return
+        event.preventDefault()
+        destinations.push(link.getAttribute('href') ?? '')
+        overview.setAttribute('data-tested-links', destinations.join(','))
+      })
+    })
+    await cell.nth(1).click({ position: { x: 8, y: 8 } })
+    await cell.nth(3).click({ position: { x: 8, y: 8 } })
+    assert.equal(await section.getAttribute('data-tested-links'), '/checkin,/games/daily-prescription')
     assert.equal((await section.boundingBox())!.height, before.height)
     assert.equal(homeReads, initialHomeReads + 2)
     assert.equal(writes, 0)
@@ -111,7 +131,8 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
     const [first, third] = await Promise.all([cell.nth(0).boundingBox(), cell.nth(2).boundingBox()])
     assert.ok(first && third && third.y > first.y && Math.abs(third.x - first.x) < 1)
     assert.equal(await cell.nth(0).locator('.home-status-icon').isVisible(), false)
-    assert.match(await cell.nth(3).innerText(), /已领取/)
+    assert.match(await cell.nth(3).innerText(), /已领取.*查看处方/)
+    assert.match(await cell.nth(3).innerText(), /\+74\s*挂号费/)
     await context.close()
     if (out) await page.video()?.saveAs(join(out, 'home-status-transition.webm'))
   } finally {
