@@ -1035,3 +1035,87 @@ test('own profile updates pending video and cover in place, suspends while hidde
     } finally { await browser.close() }
   }
 })
+
+test('本人主页菜单：普通选项同色，红色退出登录，失败可重试且不影响访客', async () => {
+  const browser = await launchChromium()
+  try {
+    const { page, context } = await open(browser, 390)
+    await mount(page, { id: 'self-1' }, { isSelf: true, viewerId: 'self-1' })
+    await page.evaluate(() => {
+      const host = document.querySelector('.app-page-content')
+      host?.parentElement?.insertBefore(document.createElement('main'), host)?.append(host)
+    })
+    const trigger = page.getByRole('button', { name: '更多操作', exact: true })
+    const menu = page.getByRole('dialog', { name: '更多操作', exact: true })
+    const logout = menu.getByRole('button', { name: '退出登录', exact: true })
+    await trigger.click()
+    await logout.waitFor()
+    assert.equal(await menu.getByRole('button', { name: '取消', exact: true }).count(), 0)
+    const labels = ['分享主页', '查看公开主页', '编辑资料', '最近足迹', '我的表情包', '我的现场', '隐私设置']
+    for (const theme of ['default', 'midnight']) {
+      await page.evaluate(themeName => { document.documentElement.dataset.theme = themeName }, theme)
+      await page.waitForFunction(() => {
+        const root = document.querySelector('.profile-v2-menu')!
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--danger)'
+        root.append(probe)
+        const matched = getComputedStyle(probe).color === getComputedStyle(root.querySelector('.is-logout')!).color
+        probe.remove()
+        return matched
+      })
+      const computed = await menu.evaluate((overlay, ordinary) => {
+        const root = overlay.querySelector('.profile-v2-menu')!
+        const normal = Array.from(root.querySelectorAll('a,button')).filter(item => ordinary.includes(item.textContent?.trim() ?? ''))
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--danger)'
+        root.append(probe)
+        const danger = getComputedStyle(probe).color
+        probe.remove()
+        return { colors: normal.map(item => getComputedStyle(item).color), danger, logout: getComputedStyle(root.querySelector('.is-logout')!).color }
+      }, labels)
+      assert.equal(computed.colors.length, 7)
+      assert.equal(new Set(computed.colors).size, 1)
+      assert.equal(computed.logout, computed.danger)
+      assert.notEqual(computed.logout, computed.colors[0])
+    }
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+    await trigger.click()
+
+    await page.evaluate(() => {
+      const state = window as unknown as { __logoutCalls: number; __logoutResult: number }
+      const original = window.fetch
+      state.__logoutCalls = 0
+      state.__logoutResult = 500
+      window.fetch = async (input, init) => {
+        if (input !== '/api/auth/logout') return original(input, init)
+        if (init?.method !== 'POST') return new Response(null, { status: 405 })
+        state.__logoutCalls++
+        sessionStorage.setItem('profile-test-logout-count', String(state.__logoutCalls))
+        return new Response(null, { status: state.__logoutResult })
+      }
+    })
+    await logout.click()
+    await menu.getByRole('alert').getByText('退出登录失败，请重试。').waitFor()
+    assert.equal(page.url(), 'http://post-qa.test/')
+    await page.evaluate(() => {
+      ;(window as unknown as { __logoutResult: number }).__logoutResult = 204
+    })
+    await context.route('http://post-qa.test/login', route => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<h1>登录</h1>' }))
+    await Promise.all([page.waitForURL('**/login'), logout.click()])
+    await page.getByRole('heading', { name: '登录' }).waitFor()
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('profile-test-logout-count')), '2')
+    await context.close()
+
+    const visitor = await open(browser, 390)
+    await mount(visitor.page)
+    await visitor.page.getByRole('button', { name: '更多操作', exact: true }).click()
+    const visitorMenu = visitor.page.getByRole('dialog', { name: '更多操作', exact: true })
+    assert.equal(await visitorMenu.getByRole('button', { name: '退出登录', exact: true }).count(), 0)
+    await visitorMenu.getByRole('button', { name: '取消', exact: true }).click()
+    await visitorMenu.waitFor({ state: 'hidden' })
+    await visitor.context.close()
+  } finally {
+    await browser.close()
+  }
+})

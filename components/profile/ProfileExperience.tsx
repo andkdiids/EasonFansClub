@@ -1,6 +1,7 @@
 'use client'
 
 import { PROFILE_VIDEO_BATCH_SIZE, type ProfileVideoStatus } from '@/lib/profile-video-status'
+import { clearNavigationCache } from '@/lib/clear-navigation-cache'
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
@@ -601,6 +602,7 @@ export function ProfileExperience({
         <MoreMenu
           isSelf={isSelf}
           uid={formatUid(profile.uid)}
+          userId={profile.id}
           onClose={() => setMoreOpen(false)}
         />
       ) : null}
@@ -631,12 +633,41 @@ function AvatarActionSheet({ isSelf, canChangeAvatar, onClose, onEdit, onChangeA
   )
 }
 
-function MoreMenu({ isSelf, uid, onClose }: {
+function MoreMenu({ isSelf, uid, userId, onClose }: {
   isSelf: boolean
   uid: string
+  userId: string
   onClose: () => void
 }) {
   const [copied, setCopied] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutFailed, setLogoutFailed] = useState(false)
+  const logoutPending = useRef(false)
+  async function logout() {
+    if (!isSelf || logoutPending.current) return
+    logoutPending.current = true
+    setLoggingOut(true)
+    setLogoutFailed(false)
+    try {
+      const response = await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' })
+      if (!response.ok) throw new Error('Logout request failed')
+    } catch {
+      logoutPending.current = false
+      setLoggingOut(false)
+      setLogoutFailed(true)
+      return
+    }
+    // The session is already cleared. A browser cache or sync failure must not block leaving.
+    try { await clearNavigationCache() } catch { /* Best effort. */ }
+    try {
+      if ('BroadcastChannel' in window) {
+        const channel = new BroadcastChannel('eason-private-sync:' + userId)
+        channel.postMessage({ type: 'logout', userId })
+        channel.close()
+      }
+    } catch { /* Best effort. */ }
+    window.location.replace('/login')
+  }
   const share = async () => {
     const url = `${window.location.origin}/user/${uid}`
     try {
@@ -657,7 +688,14 @@ function MoreMenu({ isSelf, uid, onClose }: {
         {isSelf ? <Link href="/profile/stickers" onClick={onClose}>我的表情包</Link> : null}
         {isSelf ? <Link href="/music/live/me" onClick={onClose}>我的现场</Link> : null}
         {isSelf ? <Link href="/settings/privacy" onClick={onClose}>隐私设置</Link> : null}
-        <button type="button" className="is-cancel" onClick={onClose}>取消</button>
+        {isSelf ? (
+          <>
+            <button type="button" className="is-logout" disabled={loggingOut} onClick={() => { void logout() }}>
+              {loggingOut ? "退出中…" : "退出登录"}
+            </button>
+            {logoutFailed ? <p className="profile-v2-logout-error" role="alert">退出登录失败，请重试。</p> : null}
+          </>
+        ) : <button type="button" className="is-cancel" onClick={onClose}>取消</button>}
       </div>
     </div>
   )
