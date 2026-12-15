@@ -3,7 +3,10 @@
 import { useEffect, useState } from 'react'
 
 type Draft={enabled:boolean;kind:'TIMED'|'LIMITED';totalText:string;digitsText:string;method:'SEQUENTIAL'|'RANDOM'|'MANUAL';reservedText:string}
-type ConfigResponse={edition:null|{enabled:boolean;kind:Draft['kind'];total:number|null;digits:number;method:Draft['method']};counts:{owners:number;unnumbered:number;issued:number;reserved:number[]};remaining:number|null}
+type ConfigResponse={edition:null|{enabled:boolean;kind:Draft['kind'];total:number|null;digits:number;method:Draft['method'];updatedAt:string};counts:{owners:number;unnumbered:number;issued:number;reserved:number[]};remaining:number|null}
+type RecordView={serial:number;nickname:string|null;uid:number|null;assignedMethod:string|null;assignedAt:string|null;firstObtainedAt:string|null;held:boolean}
+const methodLabel:Record<string,string>={SEQUENTIAL:'顺序',RANDOM:'随机',MANUAL:'指定'}
+const timeText=(stamp:string|null)=>stamp ? new Date(stamp).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '—'
 const initial:Draft={enabled:false,kind:'TIMED',totalText:'',digitsText:'5',method:'SEQUENTIAL',reservedText:''}
 
 export function BadgeSerialConfig({badgeId}:{badgeId?:string|null}){
@@ -13,6 +16,11 @@ export function BadgeSerialConfig({badgeId}:{badgeId?:string|null}){
   const [message,setMessage]=useState('')
   const [saving,setSaving]=useState(false)
   const [revision,reload]=useState(0)
+  const [uid,setUid]=useState('')
+  const [serial,setSerial]=useState('')
+  const [query,setQuery]=useState('')
+  const [records,setRecords]=useState<RecordView[]|null>(null)
+  const [next,setNext]=useState<number|null>(null)
   const endpoint=badgeId ? '/api/admin/badges/'+encodeURIComponent(badgeId)+'/serial-edition' : null
   useEffect(()=>{
     if(!open || !endpoint) return
@@ -47,6 +55,45 @@ export function BadgeSerialConfig({badgeId}:{badgeId?:string|null}){
     }catch(error){setMessage(error instanceof Error?error.message:'保存失败')}
     finally{setSaving(false)}
   }
+  const manage=async(action:'BACKFILL'|'ASSIGN_HISTORICAL'|'EXPORT')=>{
+    if(!endpoint||!snapshot?.edition||saving)return
+    const prompt=action==='BACKFILL'?'按已保存的发行方式，为历史持有人补编号？只写编号，不重新发勋章或通知。':action==='ASSIGN_HISTORICAL'?'确认给 UID '+uid+' 的已有勋章分配编号 '+serial+'？编号分配后不能改。':null
+    if(prompt && !window.confirm(prompt))return
+    setSaving(true);setMessage('')
+    try{
+      let count=0, more=false, revision=snapshot.edition.updatedAt
+      for(let batch=0;batch<(action==='BACKFILL'?10:1);batch++){
+        const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,confirmed:true,revision,uid:Number(uid),serial:Number(serial)})})
+        if(!response.ok){const data=await response.json().catch(()=>null);throw new Error(data?.message||'操作失败')}
+        if(action==='EXPORT'){
+          const objectUrl=URL.createObjectURL(await response.blob()); const link=document.createElement('a')
+          link.href=objectUrl; link.download='勋章收藏编号.csv'; link.click(); setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)
+          setMessage('已导出发行记录');return
+        }
+        const result=await response.json()
+        if(action==='ASSIGN_HISTORICAL'){setMessage(result.alreadyAssigned?'已保留原编号':'指定编号已绑定');break}
+        count+=result.assigned;more=result.hasMore;revision=result.revision
+        setMessage('已补发 '+count+' 个编号，未重新发放勋章')
+        if(!more)break
+      }
+      if(action==='BACKFILL'&&more)setMessage('已补发 '+count+' 个编号；仍有待补记录，可继续下一轮')
+      setRecords(null);reload(value=>value+1)
+    }catch(error){setMessage(error instanceof Error?error.message:'操作失败');reload(value=>value+1)}
+    finally{setSaving(false)}
+  }
+
+  const loadRecords=async(after=0)=>{
+    if(!endpoint||saving)return
+    setSaving(true);setMessage('')
+    try{
+      const params=new URLSearchParams({view:'records',after:String(after),q:query.trim()})
+      const response=await fetch(endpoint+'?'+params,{cache:'no-store'})
+      if(!response.ok)throw new Error('读取发行记录失败')
+      const body=await response.json() as {records:RecordView[];nextAfter:number|null}
+      setRecords(previous=>after>0?[...(previous??[]),...body.records]:body.records);setNext(body.nextAfter)
+    }catch(error){setMessage(error instanceof Error?error.message:'读取失败')}
+    finally{setSaving(false)}
+  }
   const fixed=Boolean(snapshot?.counts.issued)
   const size=Math.min(12,Math.max(1,Number(draft.digitsText)||1))
   const number=String(1).padStart(draft.kind==='LIMITED'?Math.max(size,draft.totalText.length):size,'0')
@@ -68,6 +115,32 @@ export function BadgeSerialConfig({badgeId}:{badgeId?:string|null}){
         <p>历史获得 {snapshot.counts.owners} 人 · 已编号 {snapshot.counts.issued} · 待编号 {snapshot.counts.unnumbered} · 已预留 {snapshot.counts.reserved.length}{snapshot.remaining!==null?' · 剩余可分配 '+snapshot.remaining:' '}</p>
       </div>
       <button className="admin-badge-list-button" type="button" disabled={saving} onClick={()=>void save()}>{saving?'保存中…':'保存收藏编号'}</button>
+      {snapshot.edition ? <div className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-700">
+        <div className="space-y-2">
+          <h3 className="font-bold">历史编号补发</h3>
+          <p className="text-xs">按记录中的原获得时间排序，同一时间按记录 ID 排序。不改获得时间、奖励、通知或佩戴状态。管理员指定模式需逐个填写。</p>
+          <button type="button" className="admin-badge-list-button" disabled={saving||!snapshot.edition.enabled||snapshot.edition.method==='MANUAL'||!snapshot.counts.unnumbered} onClick={()=>void manage('BACKFILL')}>开始分批补发</button>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label className="text-sm">已有勋章的用户 UID<input className="admin-badge-input" value={uid} inputMode="numeric" onChange={e=>setUid(e.target.value)}/></label>
+            <label className="text-sm">指定收藏编号<input className="admin-badge-input" value={serial} inputMode="numeric" onChange={e=>setSerial(e.target.value)}/></label>
+            <button type="button" className="admin-badge-list-button self-end" disabled={saving||!snapshot.edition.enabled||!/^\d{1,5}$/.test(uid)||!/^\d{1,12}$/.test(serial)} onClick={()=>void manage('ASSIGN_HISTORICAL')}>指定编号补发</button>
+          </div>
+        </div>
+        <div className="space-y-2">
+          <h3 className="font-bold">编号发行记录</h3>
+          <div className="flex flex-wrap gap-2">
+            <input className="admin-badge-input max-w-xs" aria-label="搜索发行记录" placeholder="UID、昵称或收藏编号" value={query} onChange={e=>{setQuery(e.target.value);setRecords(null);setNext(null)}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void loadRecords()}}}/>
+            <button type="button" className="admin-badge-list-button" disabled={saving} onClick={()=>void loadRecords()}>查看记录</button>
+            <button type="button" className="admin-badge-list-button" disabled={saving} onClick={()=>void manage('EXPORT')}>导出 CSV</button>
+          </div>
+          {records?.length ? <ul className="divide-y divide-slate-200 text-sm dark:divide-slate-700">{records.map(row=><li key={row.serial} className="grid gap-1 py-2 sm:grid-cols-3">
+            <strong className="tabular-nums">{String(row.serial).padStart(Math.max(snapshot.edition!.digits,String(snapshot.edition!.total??'').length),'0')} · {row.held?'持有中':'目前未持有'}</strong>
+            <span>{row.nickname||'用户已不可见'}{row.uid!==null?' · UID '+String(row.uid).padStart(5,'0'):''}</span>
+            <span className="text-xs">获得 {timeText(row.firstObtainedAt)}<br/>编号 {timeText(row.assignedAt)} · {methodLabel[row.assignedMethod??'']||'—'}</span>
+          </li>)}</ul> : records ? <p className="text-xs">暂无符合条件的编号记录。</p> : null}
+          {next!==null ? <button type="button" className="admin-badge-list-button" disabled={saving} onClick={()=>void loadRecords(next)}>加载更多</button> : null}
+        </div>
+      </div> : null}
       {message ? <p role="status" className="text-sm">{message}</p> : null}
     </> : null}
   </section>

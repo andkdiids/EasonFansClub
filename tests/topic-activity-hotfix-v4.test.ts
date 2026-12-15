@@ -778,6 +778,23 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
   const packetSql = read('prisma/migrations/20261216003000_add_redemption_packets/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(packetSql).digest('hex'), '51fc1edc72818ff2605b222b29ec8cf70ca3f321e8572b3220b871a54db95bce')
+  // Only the exact additive badge collection models, inverse relations and SQL are allowed.
+  for (const [name, digest] of [
+    ['BadgeSerialEditionKind', '55614ef6b565666f1e4d9d930fab796146ef6230da5d1da155d8dd0c90463c06'],
+    ['BadgeSerialAllocationMethod', 'c83070f4d4d1bafc3d430cfdf68d37b06f149138238f09bea9650ac3a86758e1'],
+    ['BadgeSerialEdition', 'fe20d54cd5fb297a2981d8e81ead8914dabe2772cbcf059d0409966817205bb7'],
+    ['BadgeSerialSlot', '8b4de7688b84c3b0881b906cf63245fc96d4946b7a255b5c43291e4132efcca7'],
+  ]) {
+    assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get(name) ?? null)).digest('hex'), digest, name)
+    assert.ok(comparableBlocks.delete(name))
+  }
+  for (const [name, relation] of [['Badge', 'serialEdition BadgeSerialEdition?'], ['UserBadge', 'serialSlot BadgeSerialSlot?']]) {
+    const fields = comparableBlocks.get(name)!
+    assert.equal(fields.filter(field => field === relation).length, 1)
+    comparableBlocks.set(name, fields.filter(field => field !== relation))
+  }
+  const serialSql = read('prisma/migrations/20261216031000_add_badge_serial_editions/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(serialSql).digest('hex'), '823f82dc4c489da83da13c38eb1fb1923cb24e563a7f85ec22329cb0b52d5843')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
