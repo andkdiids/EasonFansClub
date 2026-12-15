@@ -10,7 +10,7 @@ async function run(){
   import PacketAdmin from './app/admin/redemption-codes/PacketAdmin'
   createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[{id:'badge-fixture',name:'新春勋章'}]}/>:<PacketClient/>)
  `)
- const dir='artifacts/redemption-packet-v4'
+ const dir='artifacts/redemption-packet-v5'
  await mkdir(dir,{recursive:true})
  const css=await productionCss()
  for(const engine of [chromium,webkit]){
@@ -68,10 +68,11 @@ async function run(){
      await card.evaluate(el=>el.setAttribute('data-test-card-instance','original'))
      assert.equal(await page.getByText('已抢光',{exact:true}).count(),0)
      await page.getByRole('button',{name:'查看详情',exact:true}).click()
-     await page.locator('.envelope').getByRole('region',{name:'领取详情'}).getByText(/测试院友 · 27 挂号费/).waitFor()
+     await page.locator('.withdrawnCard').getByRole('region',{name:'领取详情'}).getByText(/测试院友 · 27 挂号费/).waitFor()
      assert.equal(await page.getByRole('dialog').count(),0)
      assert.equal(await card.getAttribute('data-test-card-instance'),'original')
      assert.equal(await page.locator('.receiptFace').count(),0)
+     await page.waitForFunction(()=>{ const item=document.querySelector('.withdrawnCard'); if(!item) return false; const rect=item.getBoundingClientRect(); return Math.abs(rect.top+rect.height/2-innerHeight/2)<=3 })
      assert.equal(await page.locator('.lucky svg').count(),1)
      await page.screenshot({path:dir+'/detail-'+engine.name()+'-'+width+'.png',animations:'disabled'})
      await page.getByRole('button',{name:'返回红包'}).click()

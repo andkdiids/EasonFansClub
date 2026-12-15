@@ -29,15 +29,12 @@
 .stage {
   --card-length: clamp(198px, 34svh, 266px);
   --pocket-mouth: clamp(40px, 7svh, 58px);
+  --packet-length: clamp(302px, 49svh, 408px);
   width: min(100%, 306px);
   position: relative;
   display: grid;
   justify-items: center;
-  padding: clamp(100px, 19svh, 152px) 0 60px;
-}
-
-@media (max-height: 620px) {
-  .stage { padding-top: max(100px, calc(var(--card-length) - var(--pocket-mouth) + 12px)); }
+  padding: clamp(45px, 8svh, 64px) 0;
 }
 
 /* A slow wash of reflected warm light; no geometric grid or strobing points. */
@@ -77,7 +74,7 @@
   position: relative;
   box-sizing: border-box;
   width: 100%;
-  min-height: clamp(302px, 49svh, 408px);
+  min-height: var(--packet-length);
   padding: calc(var(--hinge) + 14px) 24px 44px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -154,6 +151,11 @@
   transform: scaleY(.62);
   transform-origin: top;
   transition: opacity .16s ease-out .08s, transform .30s ease-out .08s;
+}
+.envelope[data-open=true] {
+  transform: translateY(62px) scale(.95);
+  opacity: .40;
+  transition: transform .42s .39s ease-out, opacity .42s .39s ease-out;
 }
 .envelope[data-open=true] .flap { transform: rotateX(174deg); }
 .envelope[data-open=true] .lining { opacity: 1; transform: none; }
@@ -252,19 +254,15 @@
 .error { padding: 4px 8px; color: #fff5e6; background: #68192a; border-radius: 8px; font-size: .84rem; }
 
 /*
- * The top and side room allow the paper and its shadow to emerge.
- * Clipping at the bottom is the pocket's front lip: nothing moves through the bag face.
+ * The paper settles at the stage center. The card animation reveals it from the
+ * mouth while the open, text-free envelope recedes behind it.
  */
 .cardExit {
   position: absolute;
   z-index: 2;
-  inset: auto 4px calc(100% - var(--pocket-mouth));
-  height: calc(var(--card-length) + 20px);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: end;
-  padding: 0 7px;
-  overflow: hidden;
+  inset: 50% 11px auto;
+  height: var(--card-length);
+  transform: translateY(-50%);
   pointer-events: none;
 }
 .withdrawnCard {
@@ -277,11 +275,11 @@
   overflow-wrap: anywhere;
   pointer-events: auto;
   border: 1px solid #f4ebdc;
-  border-radius: 8px 8px 0 0;
+  border-radius: 10px;
   color: #4b2630;
   background: linear-gradient(161deg, #fff9ef, #f1e6d4);
   box-shadow: 0 4px 12px #24071085;
-  animation: withdrawCard .50s .21s cubic-bezier(.19,.65,.26,1) both;
+  animation: withdrawCard .58s .19s cubic-bezier(.22,.64,.32,1) both;
 }
 /* A narrow line of folded paper covers the exposed card's lower edge. */
 .envelope[data-open=true]::after {
@@ -378,9 +376,13 @@
   to { transform: translate(15px, 9px) rotate(-20deg); opacity: .85; }
 }
 @keyframes withdrawCard {
-  from { opacity: 0; transform: translateY(100%) scale(.96); }
-  26% { opacity: 1; }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0 round 10px);
+    transform: translateY(calc((var(--card-length) - var(--packet-length)) / 2 + var(--pocket-mouth))) scale(.96);
+  }
+  58% { opacity: 1; clip-path: inset(0 round 10px); transform: translateY(-29px); }
+  to { opacity: 1; clip-path: none; transform: none; }
 }
 @keyframes glints {
   from { opacity: 0; transform: translateY(4px); }
@@ -390,7 +392,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .fireworks::before, .fireworks::after, .open, .flap, .lining, .withdrawnCard,
-  .envelope[data-pressing=true], .envelope[data-open=true] .lining,
+  .envelope[data-pressing=true], .envelope[data-open=true], .envelope[data-open=true] .lining,
   .envelope[data-open=true] .confetti {
     animation: none;
     transition: none;

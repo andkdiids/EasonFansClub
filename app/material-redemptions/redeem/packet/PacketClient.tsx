@@ -122,7 +122,7 @@ export default function PacketClient() {
   const cardVisible = Boolean(outcome || detailsOpen)
   return <main className={styles.screen}>
     <h1 className={styles.srOnly}>口令红包</h1>
-    <div className={styles.stage}>
+    <div className={styles.stage} data-card-visible={cardVisible}>
       <div className={styles.fireworks} aria-hidden="true" />
       <section className={styles.envelope} data-theme={packet?.theme ?? 'RED'} data-open={cardVisible} data-pressing={busy && !outcome} data-details={detailsOpen}
         aria-label={packet?.name || '新年红包'}>
@@ -144,7 +144,9 @@ export default function PacketClient() {
           {packet && !canClaim ? <div className={styles.actions}>
             <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
           </div> : null}
-        </div> : <div className={styles.cardExit}>
+        </div> : null}
+      </section>
+      {cardVisible ? <div className={styles.cardExit}>
           <div className={styles.withdrawnCard}>
             {!detailsOpen && outcome ? <div className={styles.receiptFace}>
               <p className={styles.receiptKicker}>红包已领取</p>
@@ -174,8 +176,7 @@ export default function PacketClient() {
       {!!history?.length ? <details className={styles.mine}><summary>我的红包记录</summary><ul>{history.map(row => <li key={row.id}>{row.packet?.name} · {rewardText(row)}</li>)}</ul></details> : null}
             </section>}
           </div>
-        </div>}
-      </section>
+        </div> : null}
       {packet && !detailsOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
     </div>
   </main>
