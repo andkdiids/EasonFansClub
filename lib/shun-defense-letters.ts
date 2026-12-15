@@ -1,3 +1,4 @@
+import { shunOpponentNicknames } from './shun-settled-opponent'
 import { prisma } from '@/lib/prisma'
 import { canServiceExistingShunPack } from './shun-pack-service-attestation'
 
@@ -16,9 +17,11 @@ export async function listShunDefenseLetters(actorId: string, cursor?: string) {
       { createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } },
     ] } : {}) },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: pageSize + 1,
-    select: { id: true, reflected: true, createdAt: true },
+    select: { id: true, targetId: true, reflected: true, createdAt: true },
   })
-  const letters = rows.slice(0, pageSize)
+  const page = rows.slice(0, pageSize)
+  const people = await shunOpponentNicknames(prisma, page.map(row => row.targetId))
+  const letters = page.map(({ targetId, ...row }) => ({ ...row, opponentNickname: people.get(targetId) ?? null }))
   return { letters, nextCursor: rows.length > pageSize ? letters.at(-1)!.id : null }
 }
 
@@ -26,9 +29,12 @@ export async function readShunDefenseLetter(userId: string, id: string) {
   if (!canServiceExistingShunPack() || !validCursor.test(id)) return null
   const row = await prisma.shunDefenseReceipt.findFirst({
     where: { id, OR: [{ actorId: userId }, { targetId: userId }] },
-    select: { id: true, actorId: true, reflected: true, createdAt: true },
+    select: { id: true, actorId: true, targetId: true, reflected: true, createdAt: true },
   })
   if (!row) return null
-  const { actorId, ...letter } = row
-  return { ...letter, seat: actorId === userId ? 'actor' : 'target' }
+  const { actorId, targetId, ...letter } = row
+  const seat = actorId === userId ? 'actor' : 'target'
+  const opponentId = seat === 'actor' ? targetId : actorId
+  const people = await shunOpponentNicknames(prisma, [opponentId])
+  return { ...letter, seat, opponentNickname: people.get(opponentId) ?? null }
 }

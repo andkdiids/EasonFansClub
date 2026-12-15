@@ -185,6 +185,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const start = await Promise.all([1, 2, 3].map(() => tx(db => openShunExclusiveChallenge(db, action, started, admission))))
     assert.equal(new Set(start.map(row => row.id)).size, 1)
     assert.equal('peerChoice' in start[0], false)
+    assert.equal('opponentNickname' in start[0], false)
     const waitingHistory = await listMyShunChallenges(challenger)
     assert.ok(waitingHistory)
     assert.deepEqual(Object.keys(waitingHistory.challenges[0]).sort(), [
@@ -196,6 +197,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.deepEqual((await listMyShunChallenges(outsider))?.challenges, [])
     const challengeId = start[0].id
     await assert.rejects(tx(db => getShunExclusiveChallenge(db, outsider, challengeId)), { code: 'NOT_FOUND' })
+    const nickname = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id }, select: { nickname: true } })).nickname
     const spendable = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).points
     assert.equal(await spendable(challenger), 18)
     assert.equal(await spendable(challengeTarget), 13)
@@ -295,6 +297,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(timeout.status, 'TIMED_OUT')
     assert.equal(timeout.ownDelta, 14)
     assert.equal(timeout.peerChoice, null)
+    assert.equal(timeout.opponentNickname, await nickname(challengeTarget))
+    assert.equal((await tx(db => getShunExclusiveChallenge(db, challengeTarget, startedGuess.id))).opponentNickname, await nickname(challenger))
+    assert.equal((await tx(db => getShunExclusiveChallenge(db, challenger, challengeId))).opponentNickname, await nickname(challengeTarget))
+    assert.equal((await tx(db => getShunExclusiveChallenge(db, challengeTarget, challengeId))).opponentNickname, await nickname(challenger))
     assert.equal(await prisma.notification.count({ where: { link: '/shun-master?challenge=' + startedGuess.id } }), 3)
     assert.equal(await spendable(challenger), 46)
     assert.equal(await spendable(challengeTarget), 6)
@@ -322,13 +328,15 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.ok(targetLetter)
     assert.equal(targetLetter.seat, 'target')
     assert.equal(targetLetter.reflected, 1)
+    assert.equal(targetLetter.opponentNickname, await nickname(challenger))
+    assert.equal((await readShunDefenseLetter(challenger, defended[0].id))?.opponentNickname, await nickname(challengeTarget))
     assert.equal((await readShunDefenseLetter(challenger, defended[0].id))?.seat, 'actor')
-    assert.deepEqual(Object.keys(targetLetter).sort(), ['createdAt', 'id', 'reflected', 'seat'])
+    assert.deepEqual(Object.keys(targetLetter).sort(), ['createdAt', 'id', 'opponentNickname', 'reflected', 'seat'])
     assert.equal(await readShunDefenseLetter(outsider, defended[0].id), null)
     const letterPage = await listShunDefenseLetters(challenger)
     assert.ok(letterPage)
     assert.deepEqual(letterPage.letters.map(({ id, reflected }) => [id, reflected]), [[defended[0].id, 1]])
-    assert.deepEqual(Object.keys(letterPage.letters[0]).sort(), ['createdAt', 'id', 'reflected'])
+    assert.deepEqual(Object.keys(letterPage.letters[0]).sort(), ['createdAt', 'id', 'opponentNickname', 'reflected'])
     assert.equal(await listShunDefenseLetters(outsider, defended[0].id), null)
     assert.equal(await listShunDefenseLetters(challengeTarget, defended[0].id), null)
     assert.deepEqual((await listShunDefenseLetters(outsider))?.letters, [])
@@ -352,6 +360,7 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.deepEqual(participantHistory?.challenges.map(row => [row.status, row.seat, row.ownDelta]), [
       ['TIMED_OUT', 'target', -7], ['SETTLED', 'target', -7],
     ])
+    assert.deepEqual(participantHistory?.challenges.map(row => row.opponentNickname), [await nickname(challenger), await nickname(challenger)])
     assert.ok(!audit?.challenges.some(row => 'actorChoice' in row || 'targetChoice' in row))
     assert.deepEqual(await tx(db => clearSettledShunAccountData(db, challengeTarget)), { challenges: 2, defenses: 1 })
     assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId } }), 4, 'account purge must not remove peer escrow audit evidence')

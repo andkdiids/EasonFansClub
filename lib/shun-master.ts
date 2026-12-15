@@ -1,3 +1,4 @@
+import { shunOpponentNicknames } from './shun-settled-opponent'
 import { isShunPackRuntimeReady } from '@/lib/shun-pack-runtime'
 import { canServiceExistingShunPack } from '@/lib/shun-pack-service-attestation'
 import { Prisma } from '@prisma/client'
@@ -15,7 +16,7 @@ import { buildShunCaptureSnapshot, completeShunCaptureSlots, hasShunCaptureSnaps
 import { pickDecoys, type DecoyCandidate } from './shun-decoys'
 import { triggerBadgeEvaluation } from './badge-rule-engine'
 import { shunClosedMessage, shunOpenHoursState } from './shun-open-hours'
-import { defaultShunItemRules, shunItemsFeatureEnabled, validateShunItemDraft } from './shun-item-config'
+import { shunItemsFeatureEnabled, validateShunItemDraft } from './shun-item-config'
 import { drawShunItem, isFreeShunItemCode, SHUN_GIFT_WEIGHTS, SHUN_ITEM_CATALOG } from './shun-item-rules'
 import { lockShunItemUsers, postShunItemMovement, ShunItemInventoryError } from './shun-item-inventory'
 import { normalizeAttackCodes, resolveShunCombo, shunTakeAmounts, SHUN_ATTACK_CODES, type ShunAttackCode, type ShunCombo } from './shun-combo'
@@ -633,8 +634,9 @@ export type ShunAttemptOptions = { friendId?: string; items?: readonly ShunAttac
  * empty one) means "use exactly this combination" and never falls back to a
  * stale pending selection.
  */
-function presentShunDefense(row: { id: string; reflected: number; createdAt: Date }) {
-  return { outcome: 'DEFENDED' as const, id: row.id, reflected: row.reflected, createdAt: row.createdAt }
+async function presentShunDefense(tx: Tx, row: { id: string; targetId: string; reflected: number; createdAt: Date }) {
+  const people = await shunOpponentNicknames(tx, [row.targetId])
+  return { outcome: 'DEFENDED' as const, id: row.id, reflected: row.reflected, createdAt: row.createdAt, opponentNickname: people.get(row.targetId) ?? null }
 }
 
 export async function shunAttempt(actorId: string, requestId: string, clock: () => Date = () => new Date(), optionsOrFriend?: string | ShunAttemptOptions) {
@@ -697,7 +699,7 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
           || (requestedCodes && JSON.stringify([...requestedCodes].sort()) !== JSON.stringify(priorCodes))) {
           throw new ShunError('REQUEST_CONFLICT', '同一请求不能更改原有对象或道具。')
         }
-        return presentShunDefense(priorDefense)
+        return presentShunDefense(tx, priorDefense)
       }
     }
     if (targetFriendId && !shunItemsFeatureEnabled()) throw new ShunError('FRIEND_UNAVAILABLE', '暂不可顺取。')
@@ -888,7 +890,7 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
         if (usesExtra) await moveShunExtraAttempts(tx, actorId, day, 0, 1)
         await notify(tx, receipt.id, victim.id, '对不起，谢谢',
           '道具已自动生效：免除本次损失，并反顺 ' + reflected + ' 挂号费。', 'defense-target', '/shun-master?defense=' + receipt.id)
-        return presentShunDefense(receipt)
+        return presentShunDefense(tx, receipt)
       }
     }
     const { amount, subsidy, total } = shunTakeAmounts(rolled, victimBalance, combo.doubleAmount)
@@ -1439,13 +1441,7 @@ export async function applyShunExtraAttempt(userId: string, requestId: string, c
       const account = await tx.user.findFirst({ where: { id: userId, ...transactionAccount }, select: { id: true } })
       if (!account) throw new ShunError('ACCOUNT', '当前账号无法参与顺大师。', 403)
       const day = shunDay(clock())
-      // Preserve this item's existing daily activation limit. Immediate
-      // revenge grants count in the common pool but not against this item limit.
-      const activations = await tx.shunItemEntry.count({ where: { userId, day, type: 'USED', code: 'EXTRA_ATTEMPT' } })
-      const limit = (validateShunItemDraft(active)?.rules ?? defaultShunItemRules).extraAttempts
-      if (activations >= limit) {
-        throw new ShunError('LIMIT', '今天已达到顺手牵羊使用上限。')
-      }
+      // Inventory is the only per-user activation limit; each item grants one chance today.
       await postShunItemMovement(tx, { userId, code: 'EXTRA_ATTEMPT', type: 'USED', requestKey, day, configVersion: active.version })
       await moveShunExtraAttempts(tx, userId, day, 1, 0)
       return { applied: true, day }
@@ -1979,8 +1975,6 @@ export async function settleShunRevenge(userId: string, roundId: string, clock =
       const eligibility = await tx.user.count({ where: { ...transactionAccount, id: { in: [round.actorId, userId] } } })
       if (eligibility !== 2) throw new ShunError('REVENGE_UNAVAILABLE', '暂不可反击。')
       const day = shunDay(clock())
-      const pending = await currentShunPending(tx, userId, day)
-      if (pending) throw new ShunError('ITEM_PENDING', '请先取消待生效道具。')
       // Revenge is tied to this successful capture, not the regular target picker.
       // Its transfer and history remain real, but neither seat consumes receive quota.
       const amount = Math.min(rolled, target)
@@ -1989,9 +1983,7 @@ export async function settleShunRevenge(userId: string, roundId: string, clock =
       })
       await ledger(tx, `${roundId}:revenge`, userId, receiver, amount, 'take')
       await ledger(tx, `${roundId}:revenge`, round.actorId, target, -amount, 'take')
-      // Revenge grants and spends its extra chance in this one transaction;
-      // it never mints a second, reusable chance for an already settled transfer.
-      await moveShunExtraAttempts(tx, userId, day, 1, 1)
+      // A capture retaliation consumes only inventory, never an attempt counter.
       await tx.shunItemRoundEffect.create({ data: { roundId, code: 'REVENGE', entryId: entry.id, amount } })
       const person = await shunPerson(tx, userId)
       await notify(tx, roundId, round.actorId, '最佳损友', `「${person?.nickname ?? 'EF'}」反击，顺走了 ${amount} 挂号费。`,

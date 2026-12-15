@@ -1,10 +1,10 @@
 import { SHUN_COMMUNITY_DROP_RULES, SHUN_GIFT_WEIGHTS, SHUN_ITEM_CATALOG, type ShunItemCode } from './shun-item-rules'
 
 const descriptions: Record<ShunItemCode, string> = {
-  EXTRA_ATTEMPT: '增加一次今天的主动顺取机会。',
+  EXTRA_ATTEMPT: '每使用一枚增加一次今天的主动顺取机会，使用次数只受库存限制。',
   FRIEND_GIFT: '随机送给一位通讯录好友一份礼物，你也将收到一份随机回礼。',
   EXTRA_SUSPECT: '下一次成功顺取的抓捕名单增加一位候选人，可与其他攻击类道具叠加使用。',
-  REVENGE: '抓捕成功后，对真实顺取者反击一次。',
+  REVENGE: '抓捕成功后，对真实顺取者反击一次，仅消耗道具，不扣顺取次数。',
   TARGET_FRIEND: '指定一位通讯录好友进行顺取，可突破好友每日普通被顺取上限。每位好友每日最多被任我顺顺取一次。',
   DOUBLE_AMOUNT: '本次顺取收益翻倍（最多14挂号费），额外收益由系统补贴，被顺取的病友不会因此增加损失。',
   RETRY_CAPTURE: '重试一次失败的抓捕，原额追回。',

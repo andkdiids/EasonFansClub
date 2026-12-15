@@ -1,3 +1,4 @@
+import { settledShunOpponentId, shunOpponentNicknames } from './shun-settled-opponent'
 import { Prisma } from '@prisma/client'
 import { getShanghaiDateKey } from '@/lib/checkin'
 import { prisma } from '@/lib/prisma'
@@ -49,11 +50,12 @@ export async function shunOutgoingWebDay(userId: string, dateKey?: string, focus
     challengesEnabled ? prisma.shunExclusiveChallenge.findMany({
       where: { ...owner, createdAt: span }, take: 20,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, kind: true, status: true, actorChoice: true, expiresAt: true, createdAt: true },
+      select: { id: true, kind: true, status: true, actorChoice: true, targetId: true, expiresAt: true, createdAt: true },
     }) : [],
   ])
   const data = await readShunRecordPage(userId, 'out', [...rounds.map(asRound), ...effects.map(asEffect)].sort(order), focused && asRound(focused))
-  return { ...data, outgoingChallenges: outgoing.map(({ actorChoice, ...row }) => ({ ...row, answered: actorChoice !== null })), day, today, previousDate: day === today ? null : (previous ? getShanghaiDateKey(previous.createdAt) : today),
+  const people = await shunOpponentNicknames(prisma, outgoing.map(row => settledShunOpponentId({ ...row, actorId: userId }, userId)))
+  return { ...data, outgoingChallenges: outgoing.map(({ actorChoice, targetId, ...row }) => ({ ...row, answered: actorChoice !== null, opponentNickname: people.get(settledShunOpponentId({ ...row, actorId: userId, targetId }, userId) ?? '') })), day, today, previousDate: day === today ? null : (previous ? getShanghaiDateKey(previous.createdAt) : today),
     nextDate: next ? getShanghaiDateKey(next.createdAt) : null }
 }
 
@@ -70,7 +72,7 @@ export async function shunIncomingWebPage(userId: string, filter: ShunInvestigat
     canServiceExistingShunPack() ? prisma.shunExclusiveChallenge.findMany({
       where: { targetId: userId }, take: 20,
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, kind: true, status: true, targetChoice: true, expiresAt: true, createdAt: true },
+      select: { id: true, kind: true, status: true, targetChoice: true, actorId: true, expiresAt: true, createdAt: true },
     }) : [],
   ])
   const total = investigated ? completed + reversals : uninvestigated
@@ -116,5 +118,6 @@ export async function shunIncomingWebPage(userId: string, filter: ShunInvestigat
   const rows = keys.flatMap(k => { const row = rowMap.get(Number(k.reversal) ? 'revenge-' + k.id : k.id); return row ? [row] : [] })
   const availability = new Map(normal.map(k => [k.id, !investigated && Number(k.actionable) === 1]))
   const data = await readShunRecordPage(userId, 'in', rows, focused && asRound(focused), availability)
-  return { ...data, incomingChallenges: incoming.map(({ targetChoice, ...row }) => ({ ...row, answered: targetChoice !== null })), page, maxPage, total, counts: { uninvestigated, investigated: completed + reversals } }
+  const people = await shunOpponentNicknames(prisma, incoming.map(row => settledShunOpponentId({ ...row, targetId: userId }, userId)))
+  return { ...data, incomingChallenges: incoming.map(({ targetChoice, actorId, ...row }) => ({ ...row, answered: targetChoice !== null, opponentNickname: people.get(settledShunOpponentId({ ...row, actorId, targetId: userId }, userId) ?? '') })), page, maxPage, total, counts: { uninvestigated, investigated: completed + reversals } }
 }

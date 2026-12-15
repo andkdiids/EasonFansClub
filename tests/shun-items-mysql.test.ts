@@ -242,21 +242,22 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     const sundayResult = await applyShunExtraAttempt(boundaryUser.id, midnightKey, () => sunday)
     const [midnightReplay, ...midnightAttempts] = await Promise.allSettled([
       applyShunExtraAttempt(boundaryUser.id, midnightKey, () => mondayBoundary),
-      ...Array.from({ length: 3 }, () => applyShunExtraAttempt(boundaryUser.id, randomUUID(), () => mondayBoundary)),
+      ...Array.from({ length: 6 }, () => applyShunExtraAttempt(boundaryUser.id, randomUUID(), () => mondayBoundary)),
     ])
     assert.deepEqual(midnightReplay, { status: 'fulfilled', value: sundayResult })
-    assert.equal(midnightAttempts.filter(({ status }) => status === 'fulfilled').length, 2)
+    assert.equal(midnightAttempts.filter(({ status }) => status === 'fulfilled').length, 5)
+    assert.equal(midnightAttempts.filter(result => result.status === 'rejected' && result.reason?.code === 'ITEM_STOCK').length, 1)
     const boundaryDays = await prisma.shunItemDaily.findMany({
       where: { userId: boundaryUser.id }, orderBy: { day: 'asc' },
       select: { day: true, extraAttemptsGranted: true, extraAttemptsUsed: true },
     })
     assert.deepEqual(boundaryDays, [
       { day: '2026-11-29', extraAttemptsGranted: 1, extraAttemptsUsed: 0 },
-      { day: '2026-11-30', extraAttemptsGranted: 2, extraAttemptsUsed: 0 },
+      { day: '2026-11-30', extraAttemptsGranted: 5, extraAttemptsUsed: 0 },
     ])
     assert.equal(await prisma.shunItemInventory.findUniqueOrThrow({
       where: { userId_code: { userId: boundaryUser.id, code: 'EXTRA_ATTEMPT' } },
-    }).then(({ available }) => available), 3)
+    }).then(({ available }) => available), 0)
     assert.equal(await prisma.pointLog.count({ where: { userId: boundaryUser.id } }), 0)
     console.log('PASS EXTRA-MIDNIGHT-WEEK', JSON.stringify(boundaryDays))
 
@@ -372,9 +373,8 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(await prisma.shunItemRoundEffect.count({ where: { roundId: doubled.id, code: 'REVENGE' } }), 0)
     const revenge = await Promise.all([settleShunRevenge(target.id, doubled.id), settleShunRevenge(target.id, doubled.id)])
     assert.deepEqual(revenge[0], revenge[1])
-    const pool = await prisma.shunItemDaily.findUniqueOrThrow({ where: { userId_day: { userId: target.id, day } } })
-    assert.equal(pool.extraAttemptsGranted, (poolBefore?.extraAttemptsGranted ?? 0) + 1)
-    assert.equal(pool.extraAttemptsUsed, (poolBefore?.extraAttemptsUsed ?? 0) + 1)
+    const pool = await prisma.shunItemDaily.findUnique({ where: { userId_day: { userId: target.id, day } } })
+    assert.deepEqual(pool, poolBefore, 'revenge must not touch either extra attempt counter')
     assert.equal((await shunStatus(target.id)).remaining, actorStatusBefore.remaining)
     assert.equal((await shunStatus(sender.id)).received, victimStatusBefore.received)
     assert.equal((await shunStatus(target.id)).received, actorStatusBefore.received)

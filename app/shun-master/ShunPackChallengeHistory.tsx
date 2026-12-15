@@ -7,7 +7,7 @@ import styles from './shun.module.css'
 type ChallengeEntry = {
   id: string; kind: 'GUESS_AFFECTION' | 'TRUST'; seat: 'actor' | 'target'
   status: 'WAITING' | 'SETTLED' | 'TIMED_OUT' | 'CANCELLED'
-  ownDelta: number | null; createdAt: string; expiresAt: string; settledAt: string | null; attemptRefunded: boolean
+  ownDelta: number | null; opponentNickname?: string; createdAt: string; expiresAt: string; settledAt: string | null; attemptRefunded: boolean
 }
 const statuses = { WAITING: '等待选择', SETTLED: '已结算', TIMED_OUT: '超时结算', CANCELLED: '挑战取消' }
 const stamp = (date: string) => new Date(date).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
@@ -53,6 +53,7 @@ export function ShunPackChallengeHistory({ onOpen }: { onOpen?: (id: string) => 
       {row.status === 'WAITING' && serverNow !== null && <p>
         {Date.parse(row.expiresAt) > serverNow ? '剩余时间：' + formatShunTimeLeft(row.expiresAt, serverNow) : '已到截止时间，正在等待结算。'}
       </p>}
+      {row.opponentNickname && <p>对方：{row.opponentNickname}</p>}
       {row.settledAt && <p>{statuses[row.status]}：{stamp(row.settledAt)}
         {row.ownDelta !== null ? ' · 挂号费 ' + (row.ownDelta > 0 ? '+' : '') + row.ownDelta : ''}
         {row.attemptRefunded && row.seat === 'actor' ? ' · 道具已退回' : ''}</p>}

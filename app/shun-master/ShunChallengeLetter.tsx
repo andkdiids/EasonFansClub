@@ -11,7 +11,7 @@ type Choice = 'ROCK' | 'PAPER' | 'SCISSORS' | 'KEEP' | 'SPLIT'
 type Challenge = {
   id: string; kind: 'GUESS_AFFECTION' | 'TRUST'; round: number; expiresAt: string
   status: 'WAITING' | 'SETTLED' | 'TIMED_OUT' | 'CANCELLED'
-  viewerChoice: Choice | null; peerChoice?: Choice | null; ownDelta: number | null
+  viewerChoice: Choice | null; peerChoice?: Choice | null; ownDelta: number | null; opponentNickname?: string
 }
 const label: Record<Choice, string> = { ROCK: '石头', PAPER: '布', SCISSORS: '剪刀', KEEP: '独吞', SPLIT: '平分' }
 
@@ -125,6 +125,7 @@ export function ShunChallengeLetter({ id, onClose, onResult }: { id: string; onC
       </>}
       {record && record.status !== 'WAITING' && <>
         <p>{record.status === 'TIMED_OUT' ? '挑战已超时结算。' : record.status === 'CANCELLED' ? '挑战结束，道具已退回。' : '挑战已结算。'}</p>
+        {record.opponentNickname && <p>对方：{record.opponentNickname}</p>}
         <p>你的选择：{record.viewerChoice ? label[record.viewerChoice] : '未选择'} · 对方：{record.peerChoice ? label[record.peerChoice] : '未选择'}</p>
         <p>挂号费变化：{(record.ownDelta ?? 0) > 0 ? '+' : ''}{record.ownDelta ?? 0}</p>
       </>}
