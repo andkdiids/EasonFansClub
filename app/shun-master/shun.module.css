@@ -533,7 +533,7 @@
 .itemHeaderClose,.friendClose,.friendBack{box-sizing:border-box;display:grid;place-items:center;
   width:44px;height:44px;min-height:44px;padding:0;border:1px solid #9b795266;border-radius:8px;
   background:transparent;color:inherit;font-size:1.35rem;line-height:1;cursor:pointer}
-.friendView{box-sizing:border-box;display:flex;flex:1 1 auto;flex-direction:column;min-height:0;overflow:auto;overscroll-behavior:contain}
+.friendView{box-sizing:border-box;display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:auto;overscroll-behavior:contain}
 .itemBox[data-view=friends][open]{height:min(34rem,85vh);height:min(34rem,85dvh)}
 .itemBox[data-view=friends][open] .friendGrid{min-height:60px}
 .friendHeader{flex:none;display:flex;align-items:center;gap:8px;padding:10px clamp(12px,3vw,18px) 6px}

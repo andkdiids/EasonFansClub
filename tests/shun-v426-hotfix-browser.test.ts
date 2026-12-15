@@ -532,7 +532,7 @@ test('任我顺好友弹窗保留可用高度：小正数、负偏移、键盘�
               const close = panel.querySelector('button[aria-label^="关闭"]')!.getBoundingClientRect()
               return { height: box.height, list: Math.min(list.bottom,box.bottom,innerHeight)-Math.max(list.top,box.top,0), close: close.top >= 0 && close.bottom <= innerHeight }
             })
-            assert.ok(visible.height >= 190 && visible.list >= 58 && visible.close, JSON.stringify({engine,mode,height,offsetTop,...visible}))
+            assert.ok(visible.height >= 190 && visible.list >= 58 && visible.close, JSON.stringify({engine,mode,sampleHeight:height,offsetTop,...visible}))
           }
           await popup.getByRole('button',{name:mode==='combo'?'关闭':'关闭百宝箱',exact:true}).click()
           assert.equal((await qa(page)).attempts,0)
