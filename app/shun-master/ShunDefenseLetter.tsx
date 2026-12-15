@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { closeDialogSafely, openDialogSafely } from '@/lib/utils/dialog'
 import styles from './shun.module.css'
 
-type DefenseLetter = { id: string; seat: 'actor' | 'target'; reflected: number; createdAt: string }
+type DefenseLetter = { id: string; seat: 'actor' | 'target'; reflected: number; createdAt: string; opponentNickname?: string | null }
 
 export function ShunDefenseLetter({ id, onClose }: { id: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -39,6 +39,7 @@ export function ShunDefenseLetter({ id, onClose }: { id: string; onClose: () => 
         <><p>{letter.seat === 'target'
           ? '「对不起，谢谢」已自动生效，你免除了本次损失，并反顺了对方 ' + letter.reflected + ' 挂号费。'
           : '对不起，谢谢！本次顺取失败，你反被顺走了 ' + letter.reflected + ' 挂号费。'}</p>
+        {letter.opponentNickname && <p>对方：{letter.opponentNickname}</p>}
         <time dateTime={letter.createdAt}>{new Date(letter.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</time></>}
     </div>
   </dialog>
