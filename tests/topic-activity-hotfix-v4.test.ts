@@ -765,6 +765,19 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(statements[0].startsWith('CREATE TABLE `WebPostVideoSubmission` ('))
   assert.equal(statements[1], 'ALTER TABLE `WebPostVideoSubmission` ADD CONSTRAINT `WebPostVideoSubmission_postId_fkey` FOREIGN KEY (`postId`) REFERENCES `Post`(`id`) ON DELETE CASCADE ON UPDATE CASCADE')
   assert.doesNotMatch(statements[0], /\b(?:DROP|TRUNCATE|DELETE|RENAME)\b/i)
+  // Only the four exact additive password-packet tables and their exact SQL
+  // are exempted from the historical schema comparison. Legacy tables stay guarded.
+  for (const [name, digest] of [
+    ['RedemptionPacket', 'd06d59607036879a124df837954ba02786967bb36d621ea76c7c53b6224e1b1d'],
+    ['RedemptionPacketEligibleUser', '5ae27cb85031570f134e43445a8a34accb43a04ff62b44d6754f4bd0cb6d246b'],
+    ['RedemptionPacketClaim', 'e6539964a86e5c43d4fa842d98a350efebe5a959824517baf3bcd5473c99716f'],
+    ['RedemptionPacketFailure', '92d6e30ef22b33770f0a0ef46ac3547b22c335229367acda4f255c1ca4a53590'],
+  ]) {
+    assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get(name) ?? null)).digest('hex'), digest, name)
+    assert.ok(comparableBlocks.delete(name), 'additive packet model registered: ' + name)
+  }
+  const packetSql = read('prisma/migrations/20261216003000_add_redemption_packets/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(packetSql).digest('hex'), '51fc1edc72818ff2605b222b29ec8cf70ca3f321e8572b3220b871a54db95bce')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

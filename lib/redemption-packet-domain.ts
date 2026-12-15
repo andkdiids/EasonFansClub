@@ -6,7 +6,7 @@ export function packetBudgetValid(total: number, slots: number, min: number, max
     && min * slots <= total && total <= max * slots
 }
 
-export function packetDraw(total: number, slots: number, min: number, max: number, draw = randomInt) {
+export function packetDraw(total: number, slots: number, min: number, max: number, draw: (min: number, max: number) => number = randomInt) {
   if (!packetBudgetValid(total, slots, min, max)) throw new RangeError('INVALID_PACKET_BUDGET')
   const lower = Math.max(min, total - (slots - 1) * max)
   const upper = Math.min(max, total - (slots - 1) * min)
