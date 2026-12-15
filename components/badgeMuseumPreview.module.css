@@ -29,9 +29,9 @@
 /* Add a footer only to numbered editions, preserving the artwork band and existing unnumbered geometry. */
 .stage[data-serial-edition="true"]{aspect-ratio:5/7.7}
 .stage[data-serial-edition="true"] .cardTitle{top:9%}
-.stage[data-serial-edition="true"] .cardCaption{top:74.55%;bottom:14.55%}
+.stage[data-serial-edition="true"] .cardCaption{top:73.8%;bottom:18.5%}
 .stage[data-serial-edition="true"] :is(.artArea,.shadow){top:15.27%}
-.serialEdition{position:absolute;left:9%;right:9%;top:86.5%;bottom:3%;z-index:2;display:grid;align-content:center;justify-items:center;text-align:center;gap:.1em;color:#f2e2c7;text-shadow:0 1px 1px #17121d;line-height:1.12;pointer-events:none}
+.serialEdition{position:absolute;left:11%;right:11%;top:81.7%;bottom:12%;z-index:2;display:grid;align-content:center;justify-items:center;text-align:center;gap:.1em;color:#f2e2c7;text-shadow:0 1px 1px #17121d;line-height:1.12;pointer-events:none}
 .serialEditionLabel{font:600 clamp(7px,4cqi,10px)/1.1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.16em}
 .serialEditionNumber{font:650 clamp(10px,6.7cqi,18px)/1.12 ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;position:relative;isolation:isolate}
 .serialEditionNumber::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at var(--fallback-x,50%) var(--fallback-y,50%),#ffffff38,transparent 54%);opacity:var(--fallback-opacity,0);pointer-events:none}

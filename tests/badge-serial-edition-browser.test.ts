@@ -12,7 +12,7 @@ const entry = [
   "const text = " + JSON.stringify(expected) + "[new URL(location.href).searchParams.get('mode')]",
   "createRoot(document.getElementById('root')).render(<main style={{display:'grid',justifyItems:'center',padding:16}}><BadgeMuseumPreview name='收藏测试' imageUrl='/qa-medal.svg' serialEdition={text ? {text} : undefined}/></main>)",
 ].join('\n')
-const dir = 'artifacts/badge-serial-v1'
+const dir = process.env.BADGE_SERIAL_ARTIFACT_DIR || 'artifacts/badge-serial-v1'
 test('flashcard footer stays within the original art, follows tilt, and is absent for ordinary cards', {
   skip:process.env.BADGE_SERIAL_BROWSER_QA!=='1', timeout:90_000,
 }, async () => {
@@ -43,6 +43,8 @@ test('flashcard footer stays within the original art, follows tilt, and is absen
         const title=await stage.locator('.cardCaption').boundingBox(), box=await footer.boundingBox()
         assert.ok(title && box && box.y>=title.y+title.height-1 && box.y+box.height<rect.y+rect.height)
         assert.ok(Math.abs(box.x+box.width/2-rect.x-rect.width/2)<1.5)
+        const ink=await footer.locator('.serialEditionNumber').boundingBox()
+        assert.ok(ink && ink.y+ink.height<rect.y+rect.height*.905, 'number must retain clear space above the engraved bottom line, ratio=' + (ink ? (ink.y+ink.height-rect.y)/rect.height : 'n/a'))
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
         if(save)await stage.screenshot({path:dir+'/'+mode+'-'+theme+'-'+width+'.png'})
         if(mode==='limited'){
