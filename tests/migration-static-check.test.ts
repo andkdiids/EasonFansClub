@@ -26,6 +26,11 @@ test('SQL comments are removed without false-positive PostgreSQL findings', () =
   assert.deepEqual(inspectMigrationSql('future', source).findings, [])
 })
 
+test('quoted MySQL serial column is not confused with PostgreSQL SERIAL type', () => {
+  assert.deepEqual(inspectMigrationSql('future', 'CREATE TABLE \x60BadgeSerial\x60 (\x60serial\x60 INTEGER UNSIGNED NOT NULL, PRIMARY KEY (\x60serial\x60));').findings, [])
+  assert.ok(inspectMigrationSql('future', 'CREATE TABLE Wrong (id SERIAL);').findings.some(finding => finding.code === 'PG_SERIAL'))
+})
+
 test('future MySQL migrations reject PostgreSQL SQL and double-quoted identifiers', () => {
   const findings = inspectMigrationSql('future', 'CREATE TABLE "Table" ("column" JSONB);').findings
   assert.ok(findings.some((finding) => finding.code === 'PG_JSONB'))
