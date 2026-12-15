@@ -10,7 +10,7 @@ async function run(){
   import PacketAdmin from './app/admin/redemption-codes/PacketAdmin'
   createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[{id:'badge-fixture',name:'新春勋章'}]}/>:<PacketClient/>)
  `)
- const dir='artifacts/redemption-packet-v5'
+ const dir='artifacts/redemption-packet-v6'
  await mkdir(dir,{recursive:true})
  const css=await productionCss()
  for(const engine of [chromium,webkit]){
@@ -22,15 +22,19 @@ async function run(){
      await serveShell(context,css+code.css)
      let claimCount=0
      let soldOutForOther=false
+     let failedKey:string|undefined
+     let lookups=0
      let adminCreated=false
      await context.route('**/api/redemption-codes/packets',async route=>{
        if(route.request().method()==='GET'){await route.fulfill({json:{records:[]}});return}
        const b=route.request().postDataJSON()
        if(b.password!=='新年快乐'){await route.fulfill({status:404,json:{message:'口令不正确'}});return}
-       if(b.action==='DETAILS'){await route.fulfill({json:{name:'新年红包',status:'SOLD_OUT',showClaims:true,startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:0,recipients:1,records:[{slot:1,nickname:'测试院友',createdAt:'2027-01-01T08:00:00Z',pointsAmount:27}],luckySlot:1,luckyWinner:{nickname:'测试院友',pointsAmount:27},nextBefore:null}});return}
-        if(b.action==='LOOKUP'){await route.fulfill({json:{id:'fx',name:'新年红包',theme:'WINE',blessing:'愿所有好事都发生',status:soldOutForOther?'SOLD_OUT':'ACTIVE',startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:4,recipients:0,perUser:1,mine:[],recentClaims:[]}});return}
+       if(b.action==='DETAILS'){await route.fulfill({json:{name:'新年红包',status:'SOLD_OUT',showClaims:true,startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:0,recipients:1,records:[{slot:1,nickname:'测试院友',createdAt:'2027-01-01T08:00:00Z',pointsAmount:27,isSelf:true}],luckySlot:1,luckyWinner:{nickname:'测试院友',pointsAmount:27},nextBefore:null,nextCursor:null}});return}
+        if(b.action==='LOOKUP'){lookups++;await route.fulfill({json:{id:'fx',name:'新年红包',theme:'WINE',blessing:'愿所有好事都发生',status:soldOutForOther?'SOLD_OUT':'ACTIVE',startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:4,recipients:0,perUser:1,mine:[],recentClaims:[]}});return}
        assert.ok(b.requestKey);claimCount++
        await new Promise(resolve=>setTimeout(resolve,500))
+       if(width===390&&claimCount===1){failedKey=b.requestKey;await route.fulfill({status:503,contentType:'text/html',body:'<html>gateway unavailable</html>'});return}
+       if(failedKey)assert.equal(b.requestKey,failedKey)
        await route.fulfill({json:{id:'receipt',status:'GRANTED',packetStatus:'SOLD_OUT',remaining:0,pointsAmount:27,reward:{type:'POINTS'},createdAt:'2027-01-01T01:00:00Z'}})
      })
      await context.route('**/api/admin/redemption-codes/packets',async route=>{
@@ -57,6 +61,7 @@ async function run(){
      assert.equal(claimCount,0)
      await page.getByRole('button',{name:'开',exact:true}).click()
      if(width!==1280)await page.waitForFunction(()=>document.querySelector('.envelope')?.getAttribute('data-pressing')==='true' && getComputedStyle(document.querySelector('.envelope')!).animationName.includes('paperWiggle'))
+     if(width===390){await page.getByRole('alert').getByText('活动火爆，请稍后再试',{exact:true}).waitFor();assert.equal(await page.locator('.withdrawnCard').count(),0);await page.getByRole('button',{name:'开',exact:true}).click()}
      await page.getByText('27 挂号费',{exact:true}).waitFor()
      await page.waitForFunction(({ reduced })=>{const card=document.querySelector('.withdrawnCard');return Boolean(card && (reduced ? getComputedStyle(card).animationName==='none' : getComputedStyle(card).animationName.includes('withdrawCard')))}, { reduced:width===1280 })
      await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.lining')!).opacity)===1)
@@ -68,16 +73,18 @@ async function run(){
      await card.evaluate(el=>el.setAttribute('data-test-card-instance','original'))
      assert.equal(await page.getByText('已抢光',{exact:true}).count(),0)
      await page.getByRole('button',{name:'查看详情',exact:true}).click()
-     await page.locator('.withdrawnCard').getByRole('region',{name:'领取详情'}).getByText(/测试院友 · 27 挂号费/).waitFor()
+     await page.locator('.withdrawnCard').getByRole('region',{name:'领取详情'}).getByText('测试院友（我）',{exact:true}).waitFor()
      assert.equal(await page.getByRole('dialog').count(),0)
      assert.equal(await card.getAttribute('data-test-card-instance'),'original')
      assert.equal(await page.locator('.receiptFace').count(),0)
      await page.waitForFunction(()=>{ const item=document.querySelector('.withdrawnCard'); if(!item) return false; const rect=item.getBoundingClientRect(); return Math.abs(rect.top+rect.height/2-innerHeight/2)<=3 })
-     assert.equal(await page.locator('.lucky svg').count(),1)
+     assert.equal(await page.locator('.claims svg').count(),1)
+     assert.equal(await page.locator('.lucky').count(),0,'self-winner must not be repeated in a separate banner')
+     assert.equal(lookups,1,'busy responses must not trigger a follow-up lookup storm')
      await page.screenshot({path:dir+'/detail-'+engine.name()+'-'+width+'.png',animations:'disabled'})
      await page.getByRole('button',{name:'返回红包'}).click()
      assert.equal(await card.getAttribute('data-test-card-instance'),'original')
-     assert.equal(claimCount,1)
+     assert.equal(claimCount,width===390?2:1)
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
      if(engine===chromium)await page.screenshot({path:dir+'/packet-'+width+'.png',animations:'disabled'})
      soldOutForOther=true

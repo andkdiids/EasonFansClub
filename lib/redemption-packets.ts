@@ -1,4 +1,4 @@
-import { createHmac, randomInt, randomUUID } from 'node:crypto'
+import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Prisma, type RedemptionPacket } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
@@ -11,6 +11,7 @@ import { shunItemsFeatureEnabled } from '@/lib/shun-item-config'
 import { shunDay } from '@/lib/shun-master-rules'
 import { lockShunItemUsers, postShunItemMovement } from '@/lib/shun-item-inventory'
 import { parseRewardSnapshot, type RedemptionRewardSnapshot } from '@/lib/redemption-reward'
+import { redemptionPacketAdmission } from '@/lib/redemption-packet-admission'
 import { packetBudgetValid, packetDraw, packetState } from '@/lib/redemption-packet-domain'
 
 const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
@@ -193,42 +194,101 @@ export async function lookupPacket(userId: string, password: string) {
   return { ...present(packet), mine, recentClaims }
 }
 
+type DetailCursor = { ceiling:number; self:number; winner:number; priority:number; slot:number }
+type PacketClaimRow = {slot:number; userId:string; pointsAmount:number; createdAt:Date; rewardSnapshot:Prisma.JsonValue; priorityKey?:number|bigint}
+const claimListPick = {slot:true,userId:true,pointsAmount:true,createdAt:true,rewardSnapshot:true} as const
+function detailCursorStamp(packet: RedemptionPacket, viewer: string, value: string) {
+  return createHmac('sha256',packet.digest).update('packet-detail:v1:'+packet.id+':'+viewer+':'+value).digest('hex')
+}
+function readDetailCursor(packet: RedemptionPacket, viewer:string, cursor: string):DetailCursor {
+  const match = /^([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\.[0-3]\.[0-9]{1,6})\.([a-f0-9]{64})$/.exec(cursor)
+  if(!match || !timingSafeEqual(Buffer.from(match[2],'hex'),Buffer.from(detailCursorStamp(packet,viewer,match[1]),'hex')))throw err('领取列表已更新，请重新打开详情')
+  const [ceiling,self,winner,priority,slot]=match[1].split('.').map(Number)
+  if(ceiling>packet.claimedSlots || self>ceiling || winner>ceiling || slot<1 || slot>ceiling)throw err('领取列表已更新，请重新打开详情')
+  return {ceiling,self,winner,priority,slot}
+}
+async function packetDetailWinner(packet:RedemptionPacket,status:string,ceiling:number) {
+  const where = { packetId:packet.id,status:'GRANTED',slot:{lte:ceiling} }
+  const badgePrize=mixedPrize(packet.fixedReward)
+  if (badgePrize) return badgePrize.slot<=ceiling ? prisma.redemptionPacketClaim.findFirst({where:{...where,slot:badgePrize.slot},select:claimListPick}) : null
+  if (packet.fixedReward!==null || (status!=='SOLD_OUT'&&status!=='ENDED'))return null
+  return prisma.redemptionPacketClaim.findFirst({where:{...where,pointsAmount:{gt:0}},orderBy:[{pointsAmount:'desc'},{slot:'asc'}],select:claimListPick})
+}
+async function rankedPacketPage(packet:RedemptionPacket,viewer:string,context:DetailCursor):Promise<PacketClaimRow[]> {
+  // Match the site's mutual-follow + active + not-blocked rule without loading everyone into memory.
+  return prisma.$queryRaw<PacketClaimRow[]>(Prisma.sql
+    `SELECT ranked.slot,ranked.userId,ranked.pointsAmount,ranked.createdAt,ranked.rewardSnapshot,ranked.priorityKey
+      FROM (SELECT c.slot,c.userId,c.pointsAmount,c.createdAt,c.rewardSnapshot,
+        CASE WHEN c.slot = ${context.self} THEN 0 WHEN c.slot = ${context.winner} THEN 1
+          WHEN u.id IS NOT NULL
+            AND EXISTS(SELECT 1 FROM FriendFollow f WHERE f.followerId=${viewer} AND f.followedId=c.userId)
+            AND EXISTS(SELECT 1 FROM FriendFollow f WHERE f.followerId=c.userId AND f.followedId=${viewer})
+            AND NOT EXISTS(SELECT 1 FROM Block b WHERE b.blockerId=${viewer} AND b.blockedId=c.userId)
+            AND NOT EXISTS(SELECT 1 FROM Block b WHERE b.blockerId=c.userId AND b.blockedId=${viewer}) THEN 2
+          ELSE 3 END AS priorityKey
+        FROM RedemptionPacketClaim c LEFT JOIN \`User\` u ON u.id=c.userId AND u.status='ACTIVE' AND u.isDeleted=false
+        WHERE c.packetId=${packet.id} AND c.status='GRANTED' AND c.slot<=${context.ceiling}) ranked
+      WHERE ranked.priorityKey>${context.priority} OR (ranked.priorityKey=${context.priority} AND ranked.slot<${context.slot})
+      ORDER BY ranked.priorityKey ASC, ranked.slot DESC LIMIT 21`)
+}
+
 // Password and eligibility are re-checked even for a sold-out packet.
-export async function readPacketClaimDetails(userId: string, password: string, before: number | null) {
-  if (!password.trim() || password.length > 200 || (before !== null && (!Number.isSafeInteger(before) || before <= 0 || before > 100_001))) throw err('红包详情请求无效')
+export async function readPacketClaimDetails(userId: string, password: string, before: number | null, personalCursor?: string | null) {
+  if (!password.trim() || password.length > 200 || (before !== null && (!Number.isSafeInteger(before) || before <= 0 || before > 100_001))) throw err('领取详情参数无效')
   const packet = await prisma.redemptionPacket.findUnique({ where: { digest: passwordDigest(password.trim()) } })
-  if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布', 404)
+  if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
-  const base = { ...present(packet), records: [], nextBefore: null, luckySlot: null, luckyWinner: null }
+  const base = { ...present(packet), records: [], nextBefore: null, nextCursor: null, luckySlot: null, luckyWinner: null }
   if (!packet.showClaims) return base
   const where = { packetId: packet.id, status: 'GRANTED' }
-  const badgePrize = mixedPrize(packet.fixedReward)
-  const showWinner = before === null && packet.fixedReward === null && (base.status === 'SOLD_OUT' || base.status === 'ENDED')
-  const [rows, winner] = await Promise.all([
-    prisma.redemptionPacketClaim.findMany({ where: { ...where, ...(before === null ? {} : { slot: { lt: before } }) },
-      orderBy: { slot: 'desc' }, take: 21, select: { slot: true, userId: true, pointsAmount: true, createdAt: true, rewardSnapshot: true } }),
-    before === null && badgePrize ? prisma.redemptionPacketClaim.findFirst({where:{...where,slot:badgePrize.slot},select:{slot:true,userId:true,pointsAmount:true,rewardSnapshot:true}})
-      : showWinner ? prisma.redemptionPacketClaim.findFirst({ where: { ...where, pointsAmount: { gt: 0 } },
-        orderBy: [{ pointsAmount: 'desc' }, { slot: 'asc' }], select: { slot: true, userId: true, pointsAmount: true, rewardSnapshot:true } }) : null,
-  ])
-  const page = rows.slice(0, 20)
-  const ids = [...new Set([...page.map(row => row.userId), ...(winner ? [winner.userId] : [])])]
-  const people = ids.length ? await prisma.user.findMany({
-    where: { id: { in: ids }, status: 'ACTIVE', isDeleted: false },
-    select: { id: true, nickname: true, nicknameModerationStatus: true, nicknameViolationDisplay: true },
+  const personalized=personalCursor!==undefined
+  let rank=personalCursor ? readDetailCursor(packet,userId,personalCursor) : null
+  const winner=personalCursor && rank ? (rank.winner ? await prisma.redemptionPacketClaim.findUnique({where:{packetId_slot:{packetId:packet.id,slot:rank.winner}},select:claimListPick}) : null)
+    : before===null ? await packetDetailWinner(packet,base.status,packet.claimedSlots) : null
+  let rows:PacketClaimRow[]
+  if(personalized){
+    if(!rank){
+      const own=winner?.userId===userId ? winner : await prisma.redemptionPacketClaim.findFirst({where:{...where,userId,slot:{lte:packet.claimedSlots}},orderBy:{slot:'desc'},select:{slot:true}})
+      rank={ceiling:packet.claimedSlots,self:own?.slot??0,winner:winner?.slot??0,priority:0,slot:packet.claimedSlots+1}
+    }
+    rows=await rankedPacketPage(packet,userId,rank)
+  } else {
+    rows=await prisma.redemptionPacketClaim.findMany({where:{...where,...(before===null?{}:{slot:{lt:before}})},orderBy:{slot:'desc'},take:21,select:claimListPick})
+  }
+  const page=rows.slice(0,20)
+  const last=page.at(-1)
+  let nextCursor:string|null=null
+  if(rows.length>20 && rank && last){
+    const key=[rank.ceiling,rank.self,rank.winner,Number(last.priorityKey),last.slot].join('.')
+    nextCursor=key+'.'+detailCursorStamp(packet,userId,key)
+  }
+  const ids=[...new Set([...page.map(row=>row.userId),...(winner?[winner.userId]:[])])]
+  const people=ids.length ? await prisma.user.findMany({
+    where:{id:{in:ids},status:'ACTIVE',isDeleted:false},select:{id:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true},
   }) : []
-  const names = new Map(people.map(person => [person.id, getPublicUserDisplayName(person)]))
-  return { ...base, records: page.map(({ userId: claimant, rewardSnapshot, ...row }) => ({ ...row, ...claimBadgeLabel(rewardSnapshot), nickname: names.get(claimant) || '一位院友' })),
-    nextBefore: rows.length > 20 ? page.at(-1)!.slot : null, luckySlot: winner?.slot ?? null, luckyWinner: winner ? { nickname: names.get(winner.userId) || '一位院友', pointsAmount: winner.pointsAmount, ...claimBadgeLabel(winner.rewardSnapshot) } : null }
+  const names=new Map(people.map(person=>[person.id,getPublicUserDisplayName(person)]))
+  return {...base,records:page.map(({userId:claimant,rewardSnapshot,priorityKey,...row})=>({
+      ...row,...claimBadgeLabel(rewardSnapshot),nickname:names.get(claimant)||'一位院友',
+      ...(personalized?{isSelf:claimant===userId,isFriend:Number(priorityKey)===2}:{}),
+    })),
+    nextBefore:!personalized&&rows.length>20&&last ? last.slot : null,nextCursor,luckySlot:winner?.slot??null,
+    luckyWinner:winner ? {nickname:names.get(winner.userId)||'一位院友',pointsAmount:winner.pointsAmount,...claimBadgeLabel(winner.rewardSnapshot)} : null}
 }
 
 function snapshotPoints(amount: number): RedemptionRewardSnapshot {
   return { type: 'POINTS', pointsAmount: amount, badgeId: null, badgeName: null, badgeIconUrl: null }
 }
 
-export async function claimPacket(userId: string, password: string, requestKey: string) {
+export async function claimPacket(userId: string, password: string, requestKey: string, confirmRate?: () => Promise<void>) {
   if (!password.trim() || password.length > 200 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) throw err('领取请求无效')
   const digest = passwordDigest(password.trim())
+  return redemptionPacketAdmission.run(digest, async()=>{
+    await confirmRate?.()
+    return settlePacketClaim(userId,digest,requestKey)
+  })
+}
+
+async function settlePacketClaim(userId:string,digest:string,requestKey:string) {
   for (let tries = 0; ; tries++) {
     let attemptedPacketId: string | undefined
     try {

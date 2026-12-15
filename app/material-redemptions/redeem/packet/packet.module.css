@@ -399,3 +399,5 @@
   }
   .confetti { display: none; }
 }
+
+.queueStatus { color: #f1d5c4; font-size: .82rem; }
