@@ -10,13 +10,13 @@ async function run(){
   import PacketAdmin from './app/admin/redemption-codes/PacketAdmin'
   createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[]}/>:<PacketClient/>)
  `)
- const dir='artifacts/redemption-packet'
+ const dir='artifacts/redemption-packet-v2'
  await mkdir(dir,{recursive:true})
  const css=await productionCss()
  for(const engine of [chromium,webkit]){
   const browser=await engine.launch()
   try{
-   for(const width of [390,1280]){
+   for(const width of [320,390,1280]){
     const context=await browser.newContext({viewport:{width,height:800},reducedMotion:width===1280?'reduce':'no-preference',...(engine===chromium&&width===390?{recordVideo:{dir,size:{width,height:800}}}:{})})
     try{
      await serveShell(context,css+code.css)
@@ -26,15 +26,16 @@ async function run(){
        if(route.request().method()==='GET'){await route.fulfill({json:{records:[]}});return}
        const b=route.request().postDataJSON()
        if(b.password!=='新年快乐'){await route.fulfill({status:404,json:{message:'口令不正确'}});return}
-       if(b.action==='LOOKUP'){await route.fulfill({json:{id:'fx',name:'新年红包',theme:'WINE',status:'ACTIVE',startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:4,recipients:0,perUser:1,mine:[],recentClaims:[]}});return}
+       if(b.action==='DETAILS'){await route.fulfill({json:{name:'新年红包',status:'SOLD_OUT',showClaims:true,startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:0,recipients:1,records:[{slot:1,nickname:'测试院友',createdAt:'2027-01-01T08:00:00Z',pointsAmount:27}],luckySlot:1,luckyWinner:{nickname:'测试院友',pointsAmount:27},nextBefore:null}});return}
+        if(b.action==='LOOKUP'){await route.fulfill({json:{id:'fx',name:'新年红包',theme:'WINE',blessing:'愿所有好事都发生',status:'ACTIVE',startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:4,recipients:0,perUser:1,mine:[],recentClaims:[]}});return}
        assert.ok(b.requestKey);claimCount++
-       await route.fulfill({json:{id:'receipt',status:'GRANTED',pointsAmount:27,reward:{type:'POINTS'},createdAt:'2027-01-01T01:00:00Z'}})
+       await route.fulfill({json:{id:'receipt',status:'GRANTED',packetStatus:'SOLD_OUT',remaining:0,pointsAmount:27,reward:{type:'POINTS'},createdAt:'2027-01-01T01:00:00Z'}})
      })
      await context.route('**/api/admin/redemption-codes/packets',async route=>{
        if(route.request().method()==='GET'){await route.fulfill({json:{packets:[]}});return}
        const b=route.request().postDataJSON()
        assert.equal(b.startsAt,'2027-01-01T00:00:00+08:00')
-       assert.equal(b.reward.type,'RANDOM_POINTS');assert.equal(b.reward.budget,27)
+       assert.equal(b.reward.type,'RANDOM_POINTS');assert.equal(b.reward.budget,27);assert.equal(b.blessing,'愿所有好事都发生')
        adminCreated=true
        await route.fulfill({status:201,json:{packet:{id:'fx'}}})
      })
@@ -42,14 +43,23 @@ async function run(){
      async function mount(hash:string){await page.goto('http://post-qa.test/'+hash);await page.addScriptTag({content:'window.__name = fn => fn'});await page.addScriptTag({content:code.js})}
      await mount('')
      await page.getByLabel('红包口令').fill('wrong')
-     await page.getByRole('button',{name:'开启红包'}).click()
+     await page.getByRole('button',{name:'开',exact:true}).click()
      await page.getByRole('alert').getByText('口令不正确').waitFor()
      await page.getByLabel('红包口令').fill('新年快乐')
-     await page.getByRole('button',{name:'开启红包'}).click()
-     await page.getByRole('button',{name:'拆开红包'}).waitFor()
+     await page.getByRole('button',{name:'开',exact:true}).click()
+     await page.getByText('愿所有好事都发生',{exact:true}).waitFor()
+     assert.equal(await page.getByText('进行中',{exact:true}).count(),0)
+     assert.equal(await page.getByText('新年限定',{exact:true}).count(),0)
+     assert.equal(await page.getByRole('button',{name:'开',exact:true}).count(),1)
+     if(engine===chromium)await page.screenshot({path:dir+'/sealed-'+width+'.png',animations:'disabled'})
      assert.equal(claimCount,0)
-     await page.getByRole('button',{name:'拆开红包'}).click()
+     await page.getByRole('button',{name:'开',exact:true}).click()
      await page.getByText('27 挂号费',{exact:true}).waitFor()
+     await page.getByText('已抢光',{exact:true}).waitFor()
+     await page.getByRole('button',{name:'查看详情',exact:true}).click()
+     await page.getByText('手气王 · 测试院友 · 27 挂号费',{exact:true}).waitFor()
+     await page.screenshot({path:dir+'/detail-'+engine.name()+'-'+width+'.png'})
+     await page.getByRole('button',{name:'关闭详情'}).click()
      assert.equal(claimCount,1)
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
      if(engine===chromium)await page.screenshot({path:dir+'/packet-'+width+'.png',animations:'disabled'})
@@ -57,6 +67,7 @@ async function run(){
       await mount('#admin')
       await page.getByLabel('红包名称').fill('后台配置测试')
       await page.getByLabel('红包口令').fill('隔离输入')
+      await page.getByLabel('红包祝福语').fill('愿所有好事都发生')
       await page.getByLabel('开启时间（北京时间）').fill('2027-01-01T00:00')
       await page.getByLabel('结束时间（北京时间）').fill('2027-01-02T00:00')
       await page.getByLabel('红包总份数').fill('5')

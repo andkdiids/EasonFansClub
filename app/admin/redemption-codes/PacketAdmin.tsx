@@ -56,7 +56,7 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    <label>结束时间（北京时间）<input className={input} name="end" type="datetime-local" required/></label>
    <label>红包总份数<input className={input} name="total" type="number" min={1} max={100000} required/></label>
    <label>每人领取上限<input className={input} name="perUser" type="number" min={1} max={100} required defaultValue={1}/></label>
-   <label>红包祝福<input className={input} name="blessing" maxLength={120}/></label>
+   <label>红包祝福语<input className={input} name="blessing" maxLength={120} placeholder="例如：新年快乐，好运相随"/></label>
    <label>背景主题<select className={input} name="theme"><option value="VERMILION">朱红</option><option value="WINE">暗红</option><option value="CHAMPAGNE">香槟金</option></select></label>
    <label>封面上传<input className={input} aria-label="封面上传" type="file" accept="image/png,image/jpeg,image/webp,image/avif" onChange={e=>void upload(e.target.files?.[0])}/></label>
    {cover?<p className="self-center">封面已上传 <button className={button} type="button" onClick={()=>setCover('')}>移除</button></p>:null}
@@ -68,7 +68,7 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    {type==='AVATAR_FRAME'?<label>指定头像框<select name="frameId" className={input} required><option value="">请选择</option>{frames.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>:null}
    {type==='SHUN_ITEM'?<><label>道具<select name="code" className={input}>{Object.entries(items).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label><label>数量<input name="quantity" type="number" min={1} max={20} defaultValue={1} required className={input}/></label></>:null}
    <label className="sm:col-span-2">指定领取 UID（逗号或空格分隔）<input className={input} name="uids"/></label>
-   <div className="flex flex-wrap gap-4 sm:col-span-2">{[['publicClaim','公开领取',true],['showClaims','显示领取记录',false],['showRemaining','显示剩余数量',true],['allowEarlyEnd','允许提前结束',false],['publish','保存并发布',false]].map(([id,label,value])=><label key={String(id)}><input name={String(id)} type="checkbox" defaultChecked={Boolean(value)}/> {label}</label>)}</div>
+   <div className="flex flex-wrap gap-4 sm:col-span-2">{[['publicClaim','公开领取',true],['showClaims','显示领取昵称、金额及手气王',false],['showRemaining','显示剩余数量',true],['allowEarlyEnd','允许提前结束',false],['publish','保存并发布',false]].map(([id,label,value])=><label key={String(id)}><input name={String(id)} type="checkbox" defaultChecked={Boolean(value)}/> {label}</label>)}</div>
    <button className={button} disabled={busy} type="submit">{busy?'正在处理…':'保存红包'}</button>
   </form>
   {message?<p role="status">{message}</p>:null}

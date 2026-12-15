@@ -168,6 +168,33 @@ export async function lookupPacket(userId: string, password: string) {
   return { ...present(packet), mine, recentClaims }
 }
 
+// Password and eligibility are re-checked even for a sold-out packet.
+export async function readPacketClaimDetails(userId: string, password: string, before: number | null) {
+  if (!password.trim() || password.length > 200 || (before !== null && (!Number.isSafeInteger(before) || before <= 0 || before > 100_001))) throw err('红包详情请求无效')
+  const packet = await prisma.redemptionPacket.findUnique({ where: { digest: passwordDigest(password.trim()) } })
+  if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布', 404)
+  await requirePacketEligibility(prisma, packet, userId)
+  const base = { ...present(packet), records: [], nextBefore: null, luckySlot: null, luckyWinner: null }
+  if (!packet.showClaims) return base
+  const where = { packetId: packet.id, status: 'GRANTED' }
+  const showWinner = before === null && packet.fixedReward === null && (base.status === 'SOLD_OUT' || base.status === 'ENDED')
+  const [rows, winner] = await Promise.all([
+    prisma.redemptionPacketClaim.findMany({ where: { ...where, ...(before === null ? {} : { slot: { lt: before } }) },
+      orderBy: { slot: 'desc' }, take: 21, select: { slot: true, userId: true, pointsAmount: true, createdAt: true } }),
+    showWinner ? prisma.redemptionPacketClaim.findFirst({ where: { ...where, pointsAmount: { gt: 0 } },
+      orderBy: [{ pointsAmount: 'desc' }, { slot: 'asc' }], select: { slot: true, userId: true, pointsAmount: true } }) : null,
+  ])
+  const page = rows.slice(0, 20)
+  const ids = [...new Set([...page.map(row => row.userId), ...(winner ? [winner.userId] : [])])]
+  const people = ids.length ? await prisma.user.findMany({
+    where: { id: { in: ids }, status: 'ACTIVE', isDeleted: false },
+    select: { id: true, nickname: true },
+  }) : []
+  const names = new Map(people.map(({ id, nickname }) => [id, nickname]))
+  return { ...base, records: page.map(({ userId: claimant, ...row }) => ({ ...row, nickname: names.get(claimant) || '一位院友' })),
+    nextBefore: rows.length > 20 ? page.at(-1)!.slot : null, luckySlot: winner?.slot ?? null, luckyWinner: winner ? { nickname: names.get(winner.userId) || '一位院友', pointsAmount: winner.pointsAmount } : null }
+}
+
 function snapshotPoints(amount: number): RedemptionRewardSnapshot {
   return { type: 'POINTS', pointsAmount: amount, badgeId: null, badgeName: null, badgeIconUrl: null }
 }
@@ -185,7 +212,7 @@ export async function claimPacket(userId: string, password: string, requestKey: 
         if (packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
         await requirePacketEligibility(tx,packet,userId)
         const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
-        if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, recipients: packet.claimedUsers }
+        if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, packetStatus: present(packet).status, recipients: packet.claimedUsers }
         await lockShunItemUsers(tx, [userId])
         const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
         if (!user || user.isDeleted || user.status !== 'ACTIVE') throw err('当前账号不可领取红包',403)
@@ -233,7 +260,7 @@ export async function claimPacket(userId: string, password: string, requestKey: 
           id, packetId:packet.id,userId,slot:packet.claimedSlots+1,claimNumber:used+1,requestKey,rewardSnapshot:actual,journal,pointsAmount,createdAt:now,
         } })
         const updated = await tx.redemptionPacket.update({ where:{id:packet.id},data:{claimedSlots:{increment:1},claimedUsers:{increment:used===0?1:0},remainingBudget:{decrement:pointsAmount}} })
-        return { reward: created.rewardSnapshot, status: created.status, id: created.id, pointsAmount, createdAt: created.createdAt, remaining: present(updated,now).remaining, recipients: updated.claimedUsers }
+        return { reward: created.rewardSnapshot, status: created.status, id: created.id, pointsAmount, createdAt: created.createdAt, remaining: present(updated,now).remaining, packetStatus: present(updated,now).status, recipients: updated.claimedUsers }
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034' && tries < 2) continue
