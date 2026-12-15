@@ -1,3 +1,4 @@
+import { parseTemplateEffects } from '@/lib/avatar-frame-effects-server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin, sanitizeText } from '@/lib/security'
@@ -81,6 +82,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: error instanceof Error ? error.message : '有效期配置无效' }, { status: 400 })
   }
 
+  const effects = parseTemplateEffects(input.effects)
+  if (effects === null) return NextResponse.json({ message: '动态特效配置或粒子素材无效' }, { status: 400 })
   const placement = normalizeAvatarFramePlacement({
     avatarScale: parseNumber(input.avatarScale, AVATAR_FRAME_LIMITS.avatarScale.min, AVATAR_FRAME_LIMITS.avatarScale.max, 1),
     avatarOffsetX: parseNumber(input.avatarOffsetX, AVATAR_FRAME_LIMITS.avatarOffset.min, AVATAR_FRAME_LIMITS.avatarOffset.max, 0),
@@ -95,6 +98,7 @@ export async function POST(request: Request) {
       imageUrl,
       storageKey,
       ...placement,
+      ...(effects ? { effects } : {}),
       status: input.status === 'DISABLED' ? 'DISABLED' : 'ACTIVE',
       sortOrder: Number.isSafeInteger(Number(input.sortOrder)) ? Number(input.sortOrder) : 0,
       defaultValidityType: validity.type,

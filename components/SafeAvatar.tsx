@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { profileImageUrl } from '@/lib/images'
 import { publicImageVariantUrl, type ImageVariant } from '@/lib/image-variants'
+import type { AvatarFrameEffectScene } from '@/lib/avatar-frame-effects'
 import type { AvatarFramePublicInfo } from '@/lib/avatar-frame'
 import { AvatarFrameLayer, useAvatarFrame } from '@/components/avatar/AvatarFrameLayer'
 
@@ -16,6 +17,7 @@ export function SafeAvatar({
   frame,
   showFrame = true,
   frameOutset,
+  scene,
 }: {
   src?: string | null
   name: string
@@ -29,6 +31,7 @@ export function SafeAvatar({
   showFrame?: boolean
   /** Compact surfaces can reserve this many pixels outside each avatar edge for frame art only. */
   frameOutset?: number
+  scene?: AvatarFrameEffectScene
 }) {
   const [failed, setFailed] = useState(false)
   const originalUrl = profileImageUrl(src)
@@ -68,6 +71,7 @@ export function SafeAvatar({
       {avatar}
       {(frameOutset === undefined || size > 0) ? <AvatarFrameLayer
         frame={activeFrame} size={size}
+        scene={scene ?? (frame || size >= 80 ? 'profile' : 'list')}
         maxCanvasSize={frameOutset !== undefined ? size + frameOutset * 2 : undefined}
       /> : null}
     </span>

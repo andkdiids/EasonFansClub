@@ -3,17 +3,21 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { fitAvatarFrameLayerForAvatar, resolveAvatarFrameForAvatar, type AvatarFramePublicInfo } from '@/lib/avatar-frame'
 import { getCachedAvatarFrame, subscribeAvatarFrameCache } from '@/lib/avatar-frame-client'
+import { AvatarFrameEffects } from '@/components/avatar/AvatarFrameEffects'
+import type { AvatarFrameEffectScene, AvatarFrameEffectsMode } from '@/lib/avatar-frame-effects'
 
 /**
  * 头像框装饰层：绝对定位覆盖在头像上方，只负责绘制，
  * 不参与任何点击/跳转，也不修改原始头像数据。
  */
-export function AvatarFrameLayer({ frame, size, centeredIn = size, maxCanvasSize }: Readonly<{ frame: AvatarFramePublicInfo; size: number; centeredIn?: number; maxCanvasSize?: number }>) {
+export function AvatarFrameLayer({ frame, size, centeredIn = size, maxCanvasSize, scene = 'profile', effectsMode, paused = false }: Readonly<{ frame: AvatarFramePublicInfo; size: number; centeredIn?: number; maxCanvasSize?: number; scene?: AvatarFrameEffectScene; effectsMode?: AvatarFrameEffectsMode; paused?: boolean }>) {
+  const host = useRef<HTMLSpanElement>(null)
   const box = maxCanvasSize === undefined
     ? resolveAvatarFrameForAvatar(size, frame)
     : fitAvatarFrameLayerForAvatar(size, maxCanvasSize, frame)
   return (
     <span
+      ref={host}
       className="avatar-frame-layer"
       data-avatar-frame-layer={frame.frameId}
       aria-hidden="true"
@@ -24,6 +28,10 @@ export function AvatarFrameLayer({ frame, size, centeredIn = size, maxCanvasSize
         height: box.frameSize,
       }}
     >
+      {frame.effects?.enabled && frame.effects.effects.some(effect => effect.enabled !== false) && (
+        <AvatarFrameEffects host={host} config={frame.effects} scene={scene} mode={effectsMode}
+          paused={paused} imageUrl={frame.imageUrl} size={box.frameSize} />
+      )}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={frame.imageUrl} alt="" draggable={false} loading="lazy" decoding="async" />
     </span>
