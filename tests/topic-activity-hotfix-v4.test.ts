@@ -557,6 +557,8 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     assert.ok(marketMigration.includes('CREATE TABLE `'+model+'`'),'formal market DDL exists: '+model)
   }
   assert.doesNotMatch(marketMigration,/\b(?:DROP|RENAME|TRUNCATE|DELETE\s+FROM)\b/i)
+  assert.equal(read('prisma/migrations/20261215193000_add_avatar_frame_effects/migration.sql').trim(),
+    'ALTER TABLE `AvatarFrame` ADD COLUMN `effects` JSON NULL;')
   const avatarFrameBlocks: Array<[string, string[]]> = [
     ['AvatarFrame', [
       "id String @id @default(cuid())",
@@ -573,6 +575,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
       "defaultValidityType AvatarFrameValidityType @default(PERMANENT)",
       "defaultValidityDays Int?",
       "officialOffer Json?",
+      "effects Json?",
       "defaultExpiresAt DateTime?",
       "createdAt DateTime @default(now())",
       "updatedAt DateTime @updatedAt",
