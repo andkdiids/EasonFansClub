@@ -646,6 +646,12 @@ export async function middleware(request: NextRequest) {
     return withNoStoreHeaders(NextResponse.next())
   }
 
+  // Activity discovery returns only published, visible entries and has no viewer fields.
+  // Keep write routes and individual authenticated registration payloads unchanged.
+  if ((request.method === 'GET' || request.method === 'HEAD') && pathname === '/api/activities') {
+    return withNoStoreHeaders(NextResponse.next())
+  }
+
   if (isPublicPath(pathname)) {
     const response = NextResponse.next()
     return isImmutablePublicPath(pathname)

@@ -5,10 +5,11 @@ import Link from 'next/link'
 import { activityDateLabel } from '@/lib/activity'
 import type { ActivityLotteryPublicView } from '@/lib/activity-lottery'
 
-function prizeTypeLabel(prize: ActivityLotteryPublicView['prizes'][number]) {
-  if (prize.prizeType !== 'VIRTUAL') return '实物奖品'
-  if (prize.virtualPrizeType === 'BADGE') return `虚拟·勋章${prize.badge?.name ? ` · ${prize.badge.name}` : ''}`
-  return `虚拟·挂号费${prize.registrationFeeAmount ? ` · ${prize.registrationFeeAmount}` : ''}`
+function prizeDescription(prize: ActivityLotteryPublicView['prizes'][number]) {
+  if (prize.prizeType === 'VIRTUAL' && prize.virtualPrizeType === 'REGISTRATION_FEE' && prize.registrationFeeAmount != null) {
+    return { title: `${prize.registrationFeeAmount} 挂号费`, name: ['挂号费奖励','挂号费'].includes(prize.name.trim()) ? null : prize.name }
+  }
+  return { title: prize.badge?.name || prize.name, name: prize.badge?.name && prize.badge.name!==prize.name ? prize.name : null }
 }
 
 function winnerStatusLabel(winner: NonNullable<ActivityLotteryPublicView['winner']>) {
@@ -42,11 +43,8 @@ export function ActivityLotteryPanel({ lotteries, isRegistered, embedded = false
   return (
     <section aria-label="活动抽奖" className={shellClass}>
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <p className="text-xs font-black tracking-[0.18em] text-[var(--primary)]">活动抽奖</p>
-          <h3 className="mt-1 text-lg font-black text-[var(--foreground)] sm:text-xl">报名后自动获得抽奖资格</h3>
-        </div>
-        <span className="rounded-full bg-[var(--surface)] px-3 py-1 text-xs font-black text-[var(--primary)]">{isRegistered ? '已自动参与' : '报名活动后自动参与'}</span>
+        <h3 className="text-lg font-bold">活动抽奖</h3>
+        <span className="rounded-full bg-[var(--surface)] px-3 py-1 text-xs font-black text-[var(--primary)]">{isRegistered ? '已参与' : '报名后自动参与'}</span>
       </div>
       <div className="mt-4 space-y-3">
         {lotteries.map((lottery) => (
@@ -58,16 +56,27 @@ export function ActivityLotteryPanel({ lotteries, isRegistered, embedded = false
               </div>
               <p className="shrink-0 text-xs font-bold text-[var(--foreground-muted)]">{lottery.status === 'DRAWN' ? `已开奖${lottery.drawnAt ? ` · ${activityDateLabel(lottery.drawnAt)}` : ''}` : lottery.status === 'RESULTS_UNAVAILABLE' ? '开奖记录暂不可用' : `尚未开奖${lottery.drawAt ? ` · 计划 ${activityDateLabel(lottery.drawAt)}` : ''}`}</p>
             </div>
-            <ul className="mt-3 space-y-2 border-t border-[var(--border)] pt-3">
-              {lottery.prizes.map((prize) => (
-                <li key={prize.id} className="flex min-w-0 items-center gap-3">
-                  <div className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--navigation-active)]">
-                    {(prize.imageUrl || prize.badge?.imageUrl) ? <img src={prize.imageUrl || prize.badge?.imageUrl || ''} alt="" className="size-full object-cover" /> : null}
+            <ul className="mt-3 space-y-3 border-t border-[var(--border)] pt-3">
+              {lottery.prizes.map(prize=>{
+                const text=prizeDescription(prize)
+                const image=prize.badge?.imageUrl || prize.imageUrl
+                return <li key={prize.id} className="flex min-w-0 items-center gap-3">
+                  <div className="grid size-11 shrink-0 place-items-center rounded-lg bg-[var(--surface-subtle)]">
+                    {image ? <img src={image} alt="" className="size-full object-contain" loading="lazy" /> :
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-6 text-[var(--primary)]" aria-hidden="true">
+                        {prize.virtualPrizeType==='REGISTRATION_FEE' ? <><circle cx="12" cy="12" r="8"/><path d="M9 12h6m-3-3v6"/></> : <path d="M4 9h16v4H4zm2 4v7h12v-7m-6-4v11m0-11C3 9 5 3 8 5c2 1 4 4 4 4zm0 0c9 0 7-6 4-4-2 1-4 4-4 4z"/>}
+                      </svg>}
                   </div>
-                  <span className="min-w-0 break-words font-bold text-[var(--foreground)]">{prize.tierName || '中奖奖项'} · {prize.name} · {prizeTypeLabel(prize)} ×{prize.quantity}</span>
+                  <div className="min-w-0 flex-1 break-words">
+                    <p className="text-xs font-semibold text-[var(--primary)]">{prize.tierName || '中奖奖项'}</p>
+                    <p className="text-sm font-bold">{text.title}</p>
+                    {text.name ? <p className="text-xs text-[var(--foreground-muted)]">{text.name}</p> : null}
+                  </div>
+                  <p className="shrink-0 text-xs tabular-nums text-[var(--foreground-muted)]">共{prize.quantity}份</p>
                 </li>
-              ))}
+              })}
             </ul>
+
             {lottery.status === 'RESULTS_UNAVAILABLE' ? <p role="status" className="mt-3 text-xs font-bold text-[var(--foreground-muted)]">该批次存在已开奖标记，但中奖记录不完整，暂不公开，管理员可在完整开奖记录中核查。</p> : null}
             {lottery.status === 'DRAWN' ? (
               <section className="mt-4 border-t border-[var(--border)] pt-3" aria-label="中奖名单">

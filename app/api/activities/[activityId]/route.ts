@@ -3,6 +3,7 @@ import { activitySelect, serializeActivityRow } from '@/lib/activity-data'
 import { getActivityRegistrationState } from '@/lib/activity-registration'
 import { activityRegistrationSelect, getActivityRegistrationQuestions, serializeActivityRegistration } from '@/lib/activity-registration'
 import { prisma } from '@/lib/prisma'
+import { readActivityBenefits } from '@/lib/activity-benefits'
 import { getPublicActivityLotteries } from '@/lib/activity-lottery'
 import { resolveRequestAuth } from '@/lib/security'
 import { hasAdminPermission } from '@/lib/admin-permissions'
@@ -20,7 +21,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
   if (!activityIdPattern.test(activityId)) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
   const activity = await prisma.activity.findFirst({
     where: { id: activityId, status: { in: ['PUBLISHED', 'CANCELLED'] } },
-    select: activitySelect,
+    select: { ...activitySelect, annualMemoirConfig: { select: { activityId: true } } },
   })
   if (!activity) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
 
@@ -47,7 +48,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
     if (row.status === 'REJECTED') topicCounts.rejected += row._count._all
   }
   const availability = getActivityRegistrationState(view, view.signupCount)
-  const lotteries = await getPublicActivityLotteries(activityId, viewer?.id)
+  const [lotteries, benefits] = await Promise.all([
+    getPublicActivityLotteries(activityId, viewer?.id),
+    activity.annualMemoirConfig ? [] : readActivityBenefits(activity, viewer?.id, registration, resolveTopicSubmissionStatus(topicCounts)),
+  ])
   const activityCancelled = view.status === 'CANCELLED'
   // Activity cancellation stops new actions, but it must not hide the user's
   // preserved registration history (especially a completed check-in).
@@ -65,6 +69,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
     registrationState: availability.state,
     canRegister: availability.canRegister && Boolean(viewer) && !activityCancelled && !isRegistered && !isCancelled && activityMaterialAvailable,
     lotteries,
+    benefits,
     topicParticipation: view.type === 'TOPIC_ACTIVITY' ? {
       status: resolveTopicSubmissionStatus(topicCounts),
       submissionCount: topicCounts.total,

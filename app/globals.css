@@ -8594,43 +8594,64 @@ body:has(.duel-page) .app-page-content {
   }
 }
 
-/* Activity detail keeps the poster and registration rail stable on desktop,
- * while restoring the intended reading order on smaller screens. */
+/* Activity detail: match the reading order on mobile and keep a narrow action rail on desktop. */
 .activity-detail-layout {
   display: grid;
   min-width: 0;
   align-items: start;
   overflow-wrap: anywhere;
-  grid-template-columns: 340px minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem);
   grid-template-areas:
-    "poster main aside"
-    "poster lower aside";
+    "poster aside"
+    "main aside"
+    "lower lottery";
 }
-
 .activity-detail-poster { grid-area: poster; min-width: 0; }
 .activity-detail-main { grid-area: main; min-width: 0; }
 .activity-detail-aside { grid-area: aside; min-width: 0; }
 .activity-detail-lower { grid-area: lower; min-width: 0; }
-
-@media (min-width: 1280px) {
-  .activity-detail-layout {
-    grid-template-columns: 380px minmax(0, 1fr) 340px;
+.activity-detail-lottery { grid-area: lottery; min-width: 0; }
+.activity-detail-layout > [data-activity-extra] { grid-column: 1 / -1; }
+html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overflow: hidden; }
+.activity-benefit-dialog[open],.activity-registration-overlay { overscroll-behavior: contain; }
+@media (prefers-reduced-motion: no-preference) {
+  .activity-benefit-dialog[open] { animation: activity-reward-preview-in .23s ease-out both; }
+  @keyframes activity-reward-preview-in {
+    from { opacity: 0; transform: scale(.94); }
+    to { opacity: 1; transform: scale(1); }
+  }
+}
+@media (max-width: 1023px) {
+  .activity-detail-layout { display: flex; flex-direction: column; }
+  .activity-detail-layout :is(.activity-detail-poster,.activity-detail-main,.activity-detail-aside,.activity-detail-lower,.activity-detail-lottery) {
+    width: 100%;
   }
 }
 
-@media (max-width: 1023px) {
-  .activity-detail-layout {
+@media (max-width: 767px) {
+  .activity-sticky-registration {
+    position: fixed;
+    z-index: 42;
+    inset: auto 0 var(--mobile-bottom-nav-total) 0;
     display: flex;
-    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem;
+    padding: .5rem max(3.65rem, env(safe-area-inset-right)) .5rem max(1rem, env(safe-area-inset-left));
+    border-top: 1px solid var(--border);
+    background: var(--surface-elevated);
   }
+  body:has(.friend-dock[data-friend-dock-open='true']) .activity-sticky-registration { display: none; }
+  main:has(.activity-sticky-registration) { padding-bottom: calc(var(--mobile-bottom-nav-total) + 4.5rem); }
+}
 
-  .activity-detail-poster,
-  .activity-detail-main,
-  .activity-detail-aside,
-  .activity-detail-lower {
-    width: 100%;
-    min-width: 0;
-  }
+.activity-type-filter { position: relative; }
+.activity-type-options { position: absolute; z-index: 40; top: calc(100% + .5rem); right: 0; width: min(20rem, calc(100vw - 2rem)); }
+@media (max-width: 767px) {
+  .activity-type-options { position: fixed; z-index: 90; inset: auto .75rem calc(var(--mobile-bottom-nav-total) + .5rem); width: auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activity-type-filter[open] .activity-type-options { animation: activity-reward-preview-in .18s ease-out both; }
 }
 
 /* Reply controls shared by the clinic composer. */
