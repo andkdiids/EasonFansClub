@@ -389,7 +389,7 @@ export function ShunItemBox({ box, open, initialItemCode, onClose, busy, errorMe
   }
   return <>
     {open && fallbackBackdrop && <button type="button" tabIndex={-1} aria-hidden="true" className={styles.itemBoxFallbackBackdrop} onClick={onClose} />}
-    <dialog ref={dialog} className={styles.itemBox} aria-labelledby="shun-item-title"
+    <dialog ref={dialog} className={styles.itemBox} data-view={selecting ? 'friends' : undefined} aria-labelledby="shun-item-title"
       onPointerDown={event => { outsidePress.current = event.target === event.currentTarget && isOutside(event.currentTarget, event.clientX, event.clientY) }}
       onPointerCancel={() => { outsidePress.current = false }}
       onClick={event => {
