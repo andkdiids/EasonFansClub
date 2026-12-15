@@ -209,15 +209,19 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(senderGiftStock.available, 2)
     assert.equal(await prisma.shunItemInventory.count({ where: { userId: { in: [blocked.id, unrelated.id] } } }), 0)
 
+    const initialExtra = await prisma.shunItemInventory.findUniqueOrThrow({ where: { userId_code: { userId: sender.id, code: 'EXTRA_ATTEMPT' } } })
+    const beforeExtra = await shunStatus(sender.id)
     const extraRequest = randomUUID()
     const applied = await Promise.all(Array.from({ length: 3 }, () =>
       applyShunExtraAttempt(sender.id, extraRequest, () => now)))
     assert.deepEqual(applied, Array.from({ length: 3 }, () => ({ applied: true, day })))
-    const more = await Promise.allSettled(Array.from({ length: 3 }, () =>
+    const more = await Promise.allSettled(Array.from({ length: initialExtra.available }, () =>
       applyShunExtraAttempt(sender.id, randomUUID(), () => now)))
-    assert.equal(more.filter((result) => result.status === 'fulfilled').length, 1)
-    assert.equal((await shunStatus(sender.id)).remaining, 9)
-    assert.equal(await prisma.shunItemEntry.count({ where: { userId: sender.id, type: 'USED' } }), 2)
+    assert.equal(more.filter((result) => result.status === 'fulfilled').length, initialExtra.available - 1)
+    assert.equal(more.filter(result => result.status === 'rejected' && result.reason?.code === 'ITEM_STOCK').length, 1)
+    assert.equal((await shunStatus(sender.id)).remaining, beforeExtra.remaining + initialExtra.available)
+    assert.equal(await prisma.shunItemEntry.count({ where: { userId: sender.id, type: 'USED', code: 'EXTRA_ATTEMPT' } }), initialExtra.available)
+    assert.equal(await prisma.shunItemInventory.findUniqueOrThrow({ where: { userId_code: { userId: sender.id, code: 'EXTRA_ATTEMPT' } } }).then(row => row.available), 0)
 
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, receiver.id)), [])
     assert.deepEqual(await shunTransaction((tx) => reconcileShunItemInventory(tx, sender.id)), [])
