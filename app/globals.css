@@ -8616,6 +8616,9 @@ html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overfl
 .activity-benefit-dialog[open],.activity-registration-overlay { overscroll-behavior: contain; }
 @media (prefers-reduced-motion: no-preference) {
   .activity-benefit-dialog[open] { animation: activity-reward-preview-in .23s ease-out both; }
+  .activity-registration-panel { animation: activity-reward-preview-in .23s ease-out both; }
+  .activity-check-in { stroke-dasharray: 1; animation: activity-check-in-draw .3s ease-out both; }
+  @keyframes activity-check-in-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
   @keyframes activity-reward-preview-in {
     from { opacity: 0; transform: scale(.94); }
     to { opacity: 1; transform: scale(1); }
