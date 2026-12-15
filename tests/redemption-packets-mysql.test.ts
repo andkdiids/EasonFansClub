@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { after, before, test } from 'node:test'
+import { PrismaClient } from '@prisma/client'
+
+const url=process.env.REDEMPTION_QA_DATABASE_URL
+if(url){
+ const parsed=new URL(url)
+ assert.ok(['127.0.0.1','localhost'].includes(parsed.hostname) && /(?:^|_)qa$/.test(parsed.pathname),'Refusing non-isolated MySQL')
+ process.env.DATABASE_URL=url
+ process.env.REDEMPTION_PACKET_SECRET='packet-ci-secret-not-for-serving'
+}
+const client=new PrismaClient(url?{datasources:{db:{url}}}:undefined)
+let svc:typeof import('../lib/redemption-packets')
+const users:string[]=[]
+const packets:string[]=[]
+async function user(){
+ const key='packet-qa-'+randomUUID()
+ const u=await client.user.create({data:{username:key,usernameNormalized:key,nickname:key,passwordHash:'qa-only',points:0,status:'ACTIVE'},select:{id:true,uid:true}})
+ users.push(u.id)
+ return u
+}
+before(async()=>{if(url)svc=await import('../lib/redemption-packets')})
+after(async()=>{
+ if(url){
+  await client.redemptionPacketClaim.deleteMany({where:{packetId:{in:packets}}})
+  await client.redemptionPacketEligibleUser.deleteMany({where:{packetId:{in:packets}}})
+  await client.redemptionPacket.deleteMany({where:{id:{in:packets}}})
+  await client.pointLog.deleteMany({where:{userId:{in:users}}})
+  await client.user.deleteMany({where:{id:{in:users}}})
+ }
+ await client.$disconnect()
+})
+
+test('real MySQL serializes packet claims, budgets, and same-key replays', {skip:!url}, async()=>{
+ const operator=await user()
+ const people=await Promise.all(Array.from({length:14},()=>user()))
+ const password='新年A-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'QA',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:8,publish:true,reward:{type:'RANDOM_POINTS',budget:54,min:3,max:11}})
+ packets.push(packet.id)
+ assert.equal((await svc.lookupPacket(people[0].id,'  '+password+'  ')).remaining,8)
+ await assert.rejects(svc.lookupPacket(people[0].id,password.replace('A','a')),/口令/)
+ const attempts=people.map(u=>({u,key:randomUUID()}))
+ const results=await Promise.allSettled(attempts.map(a=>svc.claimPacket(a.u.id,password,a.key)))
+ const success=results.flatMap((r,i)=>r.status==='fulfilled'?[{...r.value,...attempts[i]}]:[])
+ assert.equal(success.length,8)
+ assert.equal(success.reduce((sum,r)=>sum+r.pointsAmount,0),54)
+ assert.ok(success.every(r=>r.pointsAmount>=3&&r.pointsAmount<=11))
+ assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,0)
+ const winner=success[0]
+ const repeated=await Promise.all(Array.from({length:3},()=>svc.claimPacket(winner.u.id,password,winner.key)))
+ assert.ok(repeated.every(r=>r.id===winner.id&&r.pointsAmount===winner.pointsAmount))
+ const logs=await client.pointLog.findMany({where:{userId:{in:people.map(u=>u.id)}},select:{points:true,businessKey:true}})
+ assert.equal(logs.length,8)
+ assert.equal(logs.reduce((sum,l)=>sum+l.points,0),54)
+ assert.ok(logs.every(l=>l.businessKey?.startsWith('redemption:packet-')))
+})
+
+test('real MySQL preserves private ACL, configurable per-user cap and unspent budget', {skip:!url}, async()=>{
+ const operator=await user(), allowed=await user(), denied=await user()
+ const password='限量-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'QA private',password,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:5,perUser:2,publish:true,publicClaim:false,eligibleUids:[allowed.uid],allowEarlyEnd:true,reward:{type:'POINTS',points:7}})
+ packets.push(packet.id)
+ await assert.rejects(svc.lookupPacket(denied.id,password),/资格/)
+ await assert.rejects(svc.claimPacket(denied.id,password,randomUUID()),/资格/)
+ const decisions=await Promise.allSettled(Array.from({length:4},()=>svc.claimPacket(allowed.id,password,randomUUID())))
+ assert.equal(decisions.filter(d=>d.status==='fulfilled').length,2)
+ await svc.transitionPacket(operator.id,packet.id,'END')
+ const row=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+ assert.equal(row.remainingBudget,21)
+ assert.equal(row.claimedSlots,2)
+ assert.equal((await svc.packetHistory(allowed.id)).length,2)
+ assert.equal((await client.user.findUniqueOrThrow({where:{id:allowed.id}})).points,14)
+})

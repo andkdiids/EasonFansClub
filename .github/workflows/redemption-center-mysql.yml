@@ -104,7 +104,7 @@ jobs:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
           REDEMPTION_QA_DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
-        run: pnpm exec tsx --test tests/redemption-center-mysql.test.ts
+        run: pnpm exec tsx --test tests/redemption-center-mysql.test.ts tests/redemption-packets-mysql.test.ts
 
       - name: Verify build-time contract and xlsx export
         env:

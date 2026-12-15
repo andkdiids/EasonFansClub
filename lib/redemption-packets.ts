@@ -1,0 +1,297 @@
+import { createHmac, randomUUID } from 'node:crypto'
+import { Prisma, type RedemptionPacket } from '@prisma/client'
+import { prisma } from '@/lib/prisma'
+import { createAdminActionAudit } from '@/lib/admin-audit'
+import { notifyRedemptionSuccess } from '@/lib/redemption-notifications'
+import { grantRedemptionReward, resolveAvatarFrameSnapshot, resolveBadgeSnapshot, validateRedemptionReward, RedemptionCenterError } from '@/lib/redemption-center'
+import { isFreeShunItemCode } from '@/lib/shun-item-rules'
+import { lockShunItemUsers, postShunItemMovement } from '@/lib/shun-item-inventory'
+import { parseRewardSnapshot, type RedemptionRewardSnapshot } from '@/lib/redemption-reward'
+import { packetBudgetValid, packetDraw, packetState } from '@/lib/redemption-packet-domain'
+
+const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
+type RewardConfig =
+  | { type:'POINTS'; points:number }
+  | { type:'BADGE'; badgeId:string }
+  | { type:'BADGE_AND_POINTS'; badgeId:string; points:number }
+  | { type:'AVATAR_FRAME'; frameId:string }
+  | { type:'SHUN_ITEM'; code:string; quantity:number }
+  | { type:'RANDOM_POINTS'; budget:number; min:number; max:number }
+
+function validInt(x:unknown, max:number): x is number { return typeof x==='number'&&Number.isInteger(x)&&x>0&&x<=max }
+function digits(value:unknown,max:number){if(!validInt(value,max))throw err('请检查红包数量或奖励金额');return value}
+function string(value:unknown,max:number,required=false){
+  if(value==null&&!required)return ''
+  if(typeof value!=='string'||value.length>max||(!value.trim()&&required))throw err('请检查红包配置')
+  return value.trim()
+}
+function object(value:unknown):Record<string,unknown>{if(!value||typeof value!=='object'||Array.isArray(value))throw err('请检查红包配置');return value as Record<string,unknown>}
+function parseRewardConfig(raw:unknown):RewardConfig {
+  const v=object(raw), type=v.type
+  if(type==='POINTS')return {type,points:digits(v.points,2147483647)}
+  if(type==='BADGE')return {type,badgeId:string(v.badgeId,191,true)}
+  if(type==='BADGE_AND_POINTS')return {type,badgeId:string(v.badgeId,191,true),points:digits(v.points,2147483647)}
+  if(type==='AVATAR_FRAME')return {type,frameId:string(v.frameId,191,true)}
+  if(type==='SHUN_ITEM')return {type,code:string(v.code,40,true),quantity:digits(v.quantity,20)}
+  if(type==='RANDOM_POINTS')return {type,budget:digits(v.budget,2147483647),min:digits(v.min,2147483647),max:digits(v.max,2147483647)}
+  throw err('请选择有效奖励')
+}
+function parsePacket(raw:unknown){
+  const v=object(raw)
+  const readBool=(key:string,fallback:boolean)=>{
+    const value=v[key]
+    if(value===undefined)return fallback
+    if(typeof value!=='boolean')throw err('请检查红包开关')
+    return value
+  }
+  const date=(key:string)=>{
+    const value=string(v[key],50,true)
+    if(!/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(value)||!Number.isFinite(Date.parse(value)))throw err('时间必须包含时区')
+    return value
+  }
+  const theme=string(v.theme,32)||'VERMILION'
+  if(!['VERMILION','WINE','CHAMPAGNE'].includes(theme))throw err('请选择有效主题')
+  const coverUrl=string(v.coverUrl,500)
+  if(coverUrl && !coverUrl.startsWith('https://'))throw err('封面必须为 HTTPS 图片')
+  const ids=v.eligibleUids??[]
+  if(!Array.isArray(ids)||ids.length>5000)throw err('请检查领取名单')
+  const eligibleUids=ids.map(i=>digits(i,2147483647))
+  return {
+    name:string(v.name,120,true),password:string(v.password,100,true),description:string(v.description,3000),blessing:string(v.blessing,120),coverUrl,theme,
+    startsAt:date('startsAt'),endsAt:date('endsAt'),totalSlots:digits(v.totalSlots,100000),perUser:digits(v.perUser??1,100),
+    publicClaim:readBool('publicClaim',true),showClaims:readBool('showClaims',false),showRemaining:readBool('showRemaining',true),allowEarlyEnd:readBool('allowEarlyEnd',false),
+    publish:readBool('publish',false),eligibleUids,reward:parseRewardConfig(v.reward),
+  }
+}
+
+function passwordDigest(password: string) {
+  const secret = process.env.REDEMPTION_PACKET_SECRET || process.env.AUTH_SECRET || process.env.JWT_SECRET
+  if (!secret || secret.length < 16) throw err('红包服务暂不可用',503)
+  return createHmac('sha256', secret).update('redemption-packet:v1\0').update(password).digest('hex')
+}
+
+async function fixedReward(config: RewardConfig) {
+  if (config.type === 'RANDOM_POINTS') return null
+  if (config.type === 'SHUN_ITEM') {
+    if (!isFreeShunItemCode(config.code)) throw err('该道具不支持直接发放')
+    return config
+  }
+  const snapshot: RedemptionRewardSnapshot = { type: config.type, badgeId: null, badgeName: null, badgeIconUrl: null, pointsAmount: 'points' in config ? config.points : 0 }
+  if ('badgeId' in config) {
+    const badge = await resolveBadgeSnapshot(config.badgeId)
+    snapshot.badgeId = badge.id
+    snapshot.badgeName = badge.name
+    snapshot.badgeIconUrl = badge.iconUrl
+  }
+  if (config.type === 'AVATAR_FRAME') {
+    const resolved = await resolveAvatarFrameSnapshot(config.frameId)
+    if (!resolved) throw err('请选择可用于兑换的官方头像框')
+    const { frame } = resolved
+    snapshot.avatarFrame = { id: frame.id, name: frame.name, imageUrl: frame.imageUrl, validity: frame.defaultValidityType, days: frame.defaultValidityDays, endsAt: frame.defaultExpiresAt?.toISOString() ?? null }
+    if (!parseRewardSnapshot(snapshot as unknown as Prisma.JsonValue)) throw err('头像框有效期不正确')
+  }
+  return snapshot
+}
+
+function present(packet: RedemptionPacket, now = new Date()) {
+  return {
+    id: packet.id, name: packet.name, description: packet.description, coverUrl: packet.coverUrl, theme: packet.theme,
+    blessing: packet.blessing, status: packetState(packet, now), startsAt: packet.startsAt, endsAt: packet.endsAt,
+    remaining: packet.showRemaining ? packet.totalSlots - packet.claimedSlots : null,
+    showClaims: packet.showClaims, perUser: packet.perUser,
+  }
+}
+
+export async function createPacket(operatorId: string, raw: unknown) {
+  const { reward, eligibleUids, password, publish, ...rest } = parsePacket(raw)
+  const startsAt = new Date(rest.startsAt), endsAt = new Date(rest.endsAt)
+  if (endsAt <= startsAt || (publish && endsAt <= new Date()) || rest.perUser > rest.totalSlots) throw err('请检查时间和领取数量')
+  const isRandom = reward.type === 'RANDOM_POINTS'
+  const totalBudget = isRandom ? reward.budget : ('points' in reward ? reward.points * rest.totalSlots : 0)
+  if (!Number.isSafeInteger(totalBudget) || totalBudget > 2147483647 || (isRandom && !packetBudgetValid(reward.budget, rest.totalSlots, reward.min, reward.max))) throw err('红包总预算超出配置范围')
+  if (!rest.publicClaim && !eligibleUids.length) throw err('非公开红包须指定可领取的 UID')
+  if (rest.coverUrl) {
+    const url = new URL(rest.coverUrl)
+    if (url.username || url.password) throw err('红包封面地址无效')
+  }
+  const digest = passwordDigest(password)
+  const fixed = await fixedReward(reward)
+  return prisma.$transaction(async tx => {
+    const uids = [...new Set(eligibleUids)]
+    const users = await tx.user.findMany({ where: { uid: { in: uids }, isDeleted: false, status: 'ACTIVE' }, select: { id: true } })
+    if (users.length !== uids.length) throw err('部分指定 UID 无效')
+    const packet = await tx.redemptionPacket.create({ data: {
+      ...rest, digest, startsAt, endsAt, createdById: operatorId, status: publish ? 'ACTIVE' : 'DRAFT',
+      totalBudget, remainingBudget: totalBudget, minimumPoints: isRandom ? reward.min : 0, maximumPoints: isRandom ? reward.max : 0,
+      fixedReward: fixed ? fixed as Prisma.InputJsonValue : Prisma.DbNull,
+    } })
+    if (users.length) await tx.redemptionPacketEligibleUser.createMany({ data: users.map(({ id }) => ({ packetId: packet.id, userId: id })) })
+    await createAdminActionAudit(tx, {operatorId,action:'CREATE_ACTIVITY',operationType:'REDEMPTION_CAMPAIGN_CREATE',targetType:'REDEMPTION_PACKET',targetId:packet.id,targetTitle:packet.name,metadata:{rewardType:reward.type,totalBudget,totalSlots:packet.totalSlots}})
+    return present(packet)
+  }).catch(error => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw err('口令已使用',409)
+    throw error
+  })
+}
+
+async function requirePacketEligibility(tx: Prisma.TransactionClient, packet: RedemptionPacket, userId: string) {
+  if (!packet.publicClaim && !await tx.redemptionPacketEligibleUser.findUnique({ where: { packetId_userId: { packetId: packet.id, userId } } })) {
+    throw err('口令不正确或你没有领取资格',404)
+  }
+}
+
+export async function lookupPacket(userId: string, password: string) {
+  if (!password.trim() || password.length > 200) throw err('请输入红包口令')
+  const packet = await prisma.redemptionPacket.findUnique({ where: { digest: passwordDigest(password.trim()) } })
+  if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
+  await requirePacketEligibility(prisma, packet, userId)
+  const [mine, people] = await Promise.all([
+    prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true } }),
+    prisma.redemptionPacketClaim.groupBy({ by: ['userId'], where: { packetId: packet.id } }),
+  ])
+  return { ...present(packet), mine, recipients: people.length }
+}
+
+function snapshotPoints(amount: number): RedemptionRewardSnapshot {
+  return { type: 'POINTS', pointsAmount: amount, badgeId: null, badgeName: null, badgeIconUrl: null }
+}
+
+export async function claimPacket(userId: string, password: string, requestKey: string) {
+  if (!password.trim() || password.length > 200 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) throw err('领取请求无效')
+  const digest = passwordDigest(password.trim())
+  for (let tries = 0; ; tries++) {
+    try {
+      return await prisma.$transaction(async tx => {
+        const ids = await tx.$queryRaw<{id:string}[]>`SELECT id FROM RedemptionPacket WHERE digest=${digest} FOR UPDATE`
+        if (!ids[0]) throw err('口令不正确或红包尚未发布',404)
+        const packet = await tx.redemptionPacket.findUniqueOrThrow({ where: { id: ids[0].id } })
+        if (packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
+        await requirePacketEligibility(tx,packet,userId)
+        const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
+        if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt }
+        await lockShunItemUsers(tx, [userId])
+        const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
+        if (!user || user.isDeleted || user.status !== 'ACTIVE') throw err('当前账号不可领取红包',403)
+        const now = new Date()
+        const state = packetState(packet, now)
+        if (state !== 'ACTIVE') throw err(({SCHEDULED:'红包还没开始',SOLD_OUT:'红包已经抢完',ENDED:'红包已经结束',CANCELLED:'红包已取消',DRAFT:'红包尚未发布'})[state],409)
+        const used = await tx.redemptionPacketClaim.count({ where: { packetId: packet.id, userId } })
+        if (used >= packet.perUser) throw err('已达到这个红包的领取次数',409)
+        const id = randomUUID()
+        const raw = packet.fixedReward
+        const shun = raw && typeof raw === 'object' && !Array.isArray(raw) && raw.type === 'SHUN_ITEM' ? parseRewardConfig(raw) : null
+        const journal: Record<string, Prisma.InputJsonValue | null> = {}
+        let actual: Prisma.InputJsonValue
+        let pointsAmount = 0
+        if (shun?.type === 'SHUN_ITEM' && isFreeShunItemCode(shun.code)) {
+          const day = new Intl.DateTimeFormat('sv-SE', { timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit' }).format(now)
+          const { version:configVersion } = await tx.shunItemConfigVersion.findFirstOrThrow({ select: { version:true }, orderBy: { version:'desc' } })
+          const itemLedgerIds: string[] = []
+          for (let n=1;n<=shun.quantity;n++) {
+            const { entry } = await postShunItemMovement(tx, { userId, code:shun.code,type:'ADMIN_GRANT',day,configVersion,requestKey:'packet:'+id+':'+n })
+            itemLedgerIds.push(entry.id)
+          }
+          actual=shun
+          journal.shunEntryIds=itemLedgerIds
+        } else {
+          const chosen = packet.minimumPoints > 0
+            ? snapshotPoints(packetDraw(packet.remainingBudget, packet.totalSlots-packet.claimedSlots, packet.minimumPoints, packet.maximumPoints))
+            : parseRewardSnapshot(raw)
+          if (!chosen) throw err('红包奖励当前无法领取',409)
+          await validateRedemptionReward(tx, userId, chosen, now)
+          const result = await grantRedemptionReward(tx, userId, chosen, 'packet-'+id, packet.name, now)
+          pointsAmount=result.pointsAwarded
+          if (chosen.pointsAmount !== pointsAmount) throw new Error('PACKET_POINTS_MISMATCH')
+          journal.pointsBusinessKey=result.pointsBusinessKey
+          journal.badgeGrantKey=chosen.badgeId && !result.badgeAlreadyOwned ? 'redemption:packet-'+id : null
+          journal.avatarFrameGrantSourceId=chosen.avatarFrame && !result.frameAlreadyOwned ? 'packet-'+id : null
+          actual={...chosen, badgeAlreadyOwned:result.badgeAlreadyOwned, frameAlreadyOwned:result.frameAlreadyOwned}
+          await notifyRedemptionSuccess(tx, { recordId:'packet-'+id, userId, campaignName:packet.name,
+            newBadgeNames:result.newBadgeNames, alreadyOwnedBadgeNames:result.alreadyOwnedBadgeNames, pointsAmount,
+            avatarFrame:chosen.avatarFrame?{name:chosen.avatarFrame.name,alreadyOwned:result.frameAlreadyOwned}:undefined })
+        }
+        const created = await tx.redemptionPacketClaim.create({ data: {
+          id, packetId:packet.id,userId,slot:packet.claimedSlots+1,claimNumber:used+1,requestKey,rewardSnapshot:actual,journal,pointsAmount,createdAt:now,
+        } })
+        await tx.redemptionPacket.update({ where:{id:packet.id},data:{claimedSlots:{increment:1},remainingBudget:{decrement:pointsAmount}} })
+        return { reward: created.rewardSnapshot, status: created.status, id: created.id, pointsAmount, createdAt: created.createdAt }
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034' && tries < 2) continue
+      throw e
+    }
+  }
+}
+
+
+export async function packetHistory(userId: string) {
+  return prisma.redemptionPacketClaim.findMany({ where: { userId }, take:50, orderBy: {createdAt:'desc'}, select: {
+    id:true, pointsAmount:true,status:true,rewardSnapshot:true,createdAt:true,packet:{select:{name:true}},
+  } })
+}
+
+const adminSelect = {
+  id:true,name:true,status:true,startsAt:true,endsAt:true,totalSlots:true,claimedSlots:true,totalBudget:true,remainingBudget:true,
+  allowEarlyEnd:true,publicClaim:true,showClaims:true,showRemaining:true,
+} satisfies Prisma.RedemptionPacketSelect
+
+export async function adminPackets() {
+  return prisma.redemptionPacket.findMany({ select:adminSelect,take:100,orderBy:{createdAt:'desc'} })
+}
+
+export async function adminPacketRecords(id: string, offset=0, take=30) {
+  const [packet, count, rows] = await Promise.all([
+    prisma.redemptionPacket.findUnique({ where:{id},select:adminSelect }),
+    prisma.redemptionPacketClaim.count({ where:{packetId:id} }),
+    prisma.redemptionPacketClaim.findMany({ where:{packetId:id}, orderBy:{slot:'desc'},skip:offset,take }),
+  ])
+  if (!packet) throw err('红包不存在',404)
+  const users = await prisma.user.findMany({where:{id:{in:rows.map(r=>r.userId)}}, select:{id:true,uid:true,nickname:true}})
+  const byId=new Map(users.map(u=>[u.id,u]))
+  return {packet:{...packet,status:packetState(packet,new Date())},count,rows:rows.map(r=>({
+    id:r.id,slot:r.slot,uid:byId.get(r.userId)?.uid??null, nickname:byId.get(r.userId)?.nickname??null,
+    createdAt:r.createdAt,pointsAmount:r.pointsAmount,reward:r.rewardSnapshot,journal:r.journal,status:r.status,
+  }))}
+}
+
+export async function transitionPacket(operatorId:string,id:string,action:'PUBLISH'|'END'|'CANCEL') {
+  return prisma.$transaction(async tx=>{
+    const ids = await tx.$queryRaw<{id:string}[]>`SELECT id FROM RedemptionPacket WHERE id=${id} FOR UPDATE`
+    if (!ids[0]) throw err('红包不存在',404)
+    const packet=await tx.redemptionPacket.findUniqueOrThrow({where:{id}})
+    const now=new Date()
+    if (action==='PUBLISH' && (packet.status!=='DRAFT' || packet.endsAt<=now)) throw err('只有未过期的草稿可以发布',409)
+    if (action==='END' && (!packet.allowEarlyEnd || packet.status!=='ACTIVE' || packet.endsAt<=now)) throw err('此红包不能提前结束',409)
+    if (action==='CANCEL' && (packet.status==='CANCELLED' || packet.status==='ENDED' || packet.endsAt<=now || packet.claimedSlots > 0)) throw err('已有领取记录或已结束，请使用提前结束（如允许）',409)
+    const status=action==='PUBLISH'?'ACTIVE':action==='END'?'ENDED':'CANCELLED'
+    const updated=await tx.redemptionPacket.update({where:{id}, data:{status}})
+    await createAdminActionAudit(tx, {operatorId,action:'UPDATE_SETTING',operationType:'REDEMPTION_CAMPAIGN_UPDATE',targetType:'REDEMPTION_PACKET',targetId:id,targetTitle:packet.name,metadata:{packetAction:action,status}})
+    return present(updated,now)
+  })
+}
+
+
+function csvCell(value:unknown) {
+  const raw=value==null?'':String(value)
+  const safe=/^[\s\uFEFF]*[=+@-]/u.test(raw)?"'"+raw:raw
+  return '"'+safe.replaceAll('"','""')+'"'
+}
+
+export async function exportPacketRecords(operatorId:string,id:string){
+  const packet = await prisma.redemptionPacket.findUnique({where:{id},select:{name:true}})
+  if(!packet) throw err('红包不存在',404)
+  await prisma.$transaction(tx=>createAdminActionAudit(tx,{operatorId,action:'UPDATE_SETTING',operationType:'REDEMPTION_CODE_EXPORT',targetType:'REDEMPTION_PACKET',targetId:id,targetTitle:packet.name,metadata:{format:'CSV'}}))
+  let offset=0
+  const encoder=new TextEncoder()
+  return new ReadableStream<Uint8Array>({
+    async pull(controller){
+      if(offset===0)controller.enqueue(encoder.encode('\uFEFF份数,UID,昵称,领取时间（UTC）,实际挂号费,状态,实际奖励,关联流水\r\n'))
+      const {rows}=await adminPacketRecords(id,offset,1000)
+      if(!rows.length){controller.close();return}
+      const table=rows.map(r=>[r.slot,r.uid,r.nickname,r.createdAt.toISOString(),r.pointsAmount,r.status,JSON.stringify(r.reward),JSON.stringify(r.journal)].map(csvCell).join(',')).join('\r\n')
+      controller.enqueue(encoder.encode(table+'\r\n'))
+      offset+=rows.length
+      if(rows.length<1000)controller.close()
+    },
+  })
+}
