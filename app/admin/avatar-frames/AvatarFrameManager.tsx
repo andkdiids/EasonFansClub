@@ -405,7 +405,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
       ) : null}
 
       {form ? (
-        <div className="fixed inset-0 z-[70] overflow-y-auto bg-slate-950/60 p-4" role="presentation">
+        <div className="fixed inset-0 z-[70] overflow-y-auto overscroll-y-contain bg-slate-950/60 p-4" data-avatar-frame-editor-scroll role="presentation">
           <section role="dialog" aria-modal="true" aria-label="头像框配置" className="mx-auto w-full max-w-6xl rounded-2xl bg-white p-4 sm:p-5 dark:bg-slate-900" data-avatar-frame-editor="true">
             <header className="flex items-center justify-between">
               <h2 className="text-base font-black">{form.id ? '编辑头像框' : '新建头像框'}</h2>
