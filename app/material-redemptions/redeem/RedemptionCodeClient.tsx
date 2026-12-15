@@ -2,16 +2,8 @@
 
 import Link from 'next/link'
 import styles from '../material-studio.module.css'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-
-type Reward = {
-  type: 'BADGE' | 'POINTS' | 'BADGE_AND_POINTS' | 'AVATAR_FRAME'
-  badgeId: string | null
-  avatarFrame?: { name: string; imageUrl: string }
-  badgeName: string | null
-  badgeIconUrl: string | null
-  pointsAmount: number
-}
+import { useMemo, useRef, useState } from 'react'
+import { rewardText, type Reward } from './redemption-code-labels'
 
 type RedeemResult = {
   code: string
@@ -23,45 +15,10 @@ type RedeemResult = {
   messages: string[]
 }
 
-type HistoryItem = {
-  id: string
-  campaignName: string
-  code: string
-  status: 'PENDING' | 'GRANTED' | 'FAILED'
-  reward: Reward | null
-  pointsAmount: number
-  badgeGranted: boolean
-  createdAt: string
-  completedAt: string | null
-}
-
 const CODE_PATTERN = /^ECFC-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/
 
 function normalize(value: string) {
   return value.trim().toUpperCase()
-}
-
-function formatTime(value: string | null) {
-  if (!value) return ''
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(new Date(value))
-}
-
-function rewardText(reward: Reward | null) {
-  if (!reward) return '奖品'
-  if (reward.avatarFrame) return '头像框「' + reward.avatarFrame.name + '」'
-  const parts: string[] = []
-  if (reward.type !== 'POINTS' && reward.badgeName) parts.push(`勋章「${reward.badgeName}」`)
-  if (reward.type !== 'BADGE' && reward.pointsAmount > 0) parts.push(`${reward.pointsAmount} 挂号费`)
-  return parts.join(' + ') || '奖品'
-}
-
-function statusLabel(status: HistoryItem['status']) {
-  if (status === 'GRANTED') return '已发放'
-  if (status === 'FAILED') return '发放失败'
-  return '发放中'
 }
 
 export function RedemptionCodeClient() {
@@ -70,28 +27,10 @@ export function RedemptionCodeClient() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<RedeemResult | null>(null)
-  const [history, setHistory] = useState<HistoryItem[]>([])
-  const [historyLoading, setHistoryLoading] = useState(true)
-  const [historyError, setHistoryError] = useState('')
   const submitLock = useRef(false)
 
   const normalized = useMemo(() => normalize(code), [code])
   const formatValid = CODE_PATTERN.test(normalized)
-
-  const loadHistory = useCallback(async () => {
-    setHistoryLoading(true)
-    setHistoryError('')
-    try {
-      const response = await fetch('/api/redemption-codes/me', { cache: 'no-store' })
-      const data = await response.json().catch(() => null) as { records?: HistoryItem[] } | null
-      if (!response.ok) throw new Error('兑换记录暂时未加载')
-      setHistory(data?.records || [])
-    } catch { setHistoryError('兑换记录暂时未加载') } finally {
-      setHistoryLoading(false)
-    }
-  }, [])
-
-  useEffect(() => { void loadHistory() }, [loadHistory])
 
   function requestConfirm() {
     setError('')
@@ -127,7 +66,6 @@ export function RedemptionCodeClient() {
       setResult(data)
       setConfirming(false)
       setCode('')
-      void loadHistory()
     } catch {
       setError('网络异常，请稍后重试')
       setConfirming(false)
@@ -139,13 +77,15 @@ export function RedemptionCodeClient() {
 
   return (
     <main className={'site-page-main ' + styles.page + ' ' + styles.narrow + ' ' + styles.codePage}>
-      <header className={styles.header}>
-        <div><Link className={styles.backLink} href="/material-redemptions">← 物料列表</Link><h1>兑换码兑换</h1>
-        <p className="mt-2 max-w-2xl text-sm font-bold leading-6 text-slate-600">输入兑换码，领取属于你的勋章与挂号费。</p></div>
-        <div className="mt-3 flex flex-wrap gap-2 sm:mt-5">
-
-          <Link href="/material-redemptions/me" className="inline-flex min-h-10 items-center border border-slate-200 px-3 text-sm font-bold text-slate-500 sm:min-h-11 sm:px-4">我的兑换</Link>
-        </div>
+      <header className={styles.redeemHeader}>
+        <nav className={styles.redeemTop} aria-label="兑换入口">
+          <Link className={styles.backLink} href="/material-redemptions">← 物料列表</Link>
+          <div className={styles.redeemActions}>
+            <Link href="/material-redemptions/me?tab=codes">我的兑换</Link>
+            <Link href="/material-redemptions/redeem/packet">口令红包 <span aria-hidden="true">›</span></Link>
+          </div>
+        </nav>
+        <h1>兑换码兑换</h1>
       </header>
 
       <section className={styles.codePanel}>
@@ -161,12 +101,12 @@ export function RedemptionCodeClient() {
             autoComplete="off"
             spellCheck={false}
             maxLength={40}
-            className="min-h-11 min-w-0 flex-1 rounded-sm border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-base font-bold tracking-[0.08em] text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+            className={styles.codeInput}
           />
           <button
             type="button"
             onClick={requestConfirm}
-            className="inline-flex min-h-11 items-center justify-center rounded-sm bg-brand-950 px-5 text-sm font-black text-white disabled:opacity-50"
+            className={styles.redeemSubmit}
             disabled={!code.trim()}
           >
             兑换
@@ -190,33 +130,10 @@ export function RedemptionCodeClient() {
               {result.messages.map((message) => <p key={message} className="mt-1 text-sm font-bold text-emerald-800">{message}</p>)}
             </div>
           </div>
-          <button type="button" onClick={() => setResult(null)} className="mt-4 inline-flex min-h-10 items-center border border-emerald-700 px-4 text-sm font-black text-emerald-800">继续兑换</button>
+          <button type="button" onClick={() => setResult(null)} className={styles.secondary}>继续兑换</button><Link href="/material-redemptions/me?tab=codes" className={styles.secondary}>查看兑换记录</Link>
         </section>
       ) : null}
 
-      <section id="history" className="scroll-mt-24 border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg font-black text-[var(--foreground)]">兑换记录</h2>
-          <button type="button" onClick={() => { setHistoryLoading(true); void loadHistory() }} className="text-xs font-black text-[var(--primary)]">刷新</button>
-        </div>
-        {historyError ? <p className={styles.state} role="alert">{historyError} <button type="button" className={styles.secondary} onClick={() => void loadHistory()}>重试</button></p> : null}
-          {historyLoading ? <p className="mt-4 text-sm font-bold text-[var(--foreground-muted)]">正在加载…</p> : null}
-        {!historyLoading && !history.length ? <p className="mt-4 text-sm font-bold text-[var(--foreground-muted)]">还没有兑换记录。</p> : null}
-        {history.length ? (
-          <ul className="mt-3 grid list-none gap-2 p-0">
-            {history.map((item) => (
-              <li key={item.id} className="border border-[var(--border)] bg-[var(--background)] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="min-w-0 truncate text-sm font-black text-[var(--foreground)]">{item.campaignName}</p>
-                  <span className="rounded-sm border border-[var(--border)] px-2 py-0.5 text-xs font-black text-[var(--foreground-muted)]">{statusLabel(item.status)}</span>
-                </div>
-                <p className="mt-1 text-xs font-bold text-[var(--foreground-muted)]">{rewardText(item.reward)} · {formatTime(item.createdAt)}</p>
-                <p className="mt-1 font-mono text-xs font-bold text-[var(--foreground-muted)]">{item.code}</p>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </section>
 
       {confirming ? (
         <div className={styles.dialogBackdrop} role="dialog" aria-modal="true" aria-labelledby="redeem-confirm-title" onClick={() => { if (!submitting) setConfirming(false) }}>
