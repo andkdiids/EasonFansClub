@@ -43,6 +43,8 @@ export function productionCss(): Promise<string> {
         'app/posts/[postId]/page.tsx',
         'components/PostMediaCarousel.tsx',
         'components/ImageViewer.tsx',
+        'components/activities/ActivityDetailView.tsx',
+        'components/activities/ActivityLotteryPanel.tsx',
         'components/live-photo/LivePhotoSurface.tsx',
         'components/UserDisplayName.tsx',
         'components/ForumDiscoveryDetailTopbar.tsx',
