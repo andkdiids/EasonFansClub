@@ -74,6 +74,7 @@ export type EquippedBadgeView = {
 }
 
 export type BadgeView = Omit<EquippedBadgeView, 'rarity' | 'obtainedAt'> & {
+  serialEdition?: { kind: 'LIMITED' | 'TIMED'; total: number | null; text: string }
   rarity: BadgeRarity
   description: string | null
   acquisitionDescription: string | null

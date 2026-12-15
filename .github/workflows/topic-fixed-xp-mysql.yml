@@ -73,4 +73,6 @@ jobs:
           set -euo pipefail
           export TOPIC_FIXED_XP_OLD_CLIENT="$PWD/.topic-fixed-xp-ci/old-client"
           pnpm exec tsx --test tests/topic-activity-fixed-xp-reader.mysql.test.ts
+          # The reader above still proves the exact prior/Stage A boundary. The current reward writer requires the later additive badge table.
+          pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261216031000_add_badge_serial_editions/migration.sql
           pnpm exec tsx --test tests/topic-activity-fixed-xp-mysql.test.ts

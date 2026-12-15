@@ -114,6 +114,10 @@ export async function POST(request: Request, context: RouteContext) {
     const grantReason = sanitizeText(body.grantReason, 500) || null
     const operationId = sanitizeText(body.operationId, 191) || request.headers.get('idempotency-key')?.trim().slice(0, 191) || randomUUID()
     if (limited && !grantReason) return NextResponse.json({ message: '限定勋章手动补发必须填写补发原因' }, { status: 400 })
+    const specifiedSerial = body.specifiedSerial == null || body.specifiedSerial === '' ? undefined : Number(body.specifiedSerial)
+    if (specifiedSerial !== undefined && (!Number.isSafeInteger(specifiedSerial) || specifiedSerial < 1 || specifiedSerial > 0xffffffff)) {
+      return NextResponse.json({message:'指定编号无效'}, {status:400})
+    }
     const result = await grantBadge({
       userId: target.id,
       badgeId,
@@ -122,8 +126,16 @@ export async function POST(request: Request, context: RouteContext) {
       sourceId: sanitizeText(body.sourceId, 191) || null,
       grantKey: `admin:${operationId}`,
       grantReason,
-      ...(limited ? { availabilityMode: 'ADMIN_MANUAL' as const } : {}),
+      ...(limited || specifiedSerial !== undefined ? { availabilityMode: 'ADMIN_MANUAL' as const } : {}),
+      specifiedSerial,
     })
+    if (result.skipReason?.startsWith('SERIAL_')) {
+      const message = result.skipReason === 'SERIAL_EDITION_SOLD_OUT' ? '该勋章剩余发行名额不足'
+        : result.skipReason === 'SERIAL_MANUAL_REQUIRED' ? '此勋章需要指定收藏编号'
+        : result.skipReason === 'SERIAL_ALREADY_OWNED' ? '该用户已持有勋章，请使用历史编号补发'
+        : '指定编号已使用、超出范围，或勋章未启用收藏编号'
+      return NextResponse.json({message}, {status:409})
+    }
     if (!result.created && !result.sourceAttached) return NextResponse.json({ ...result, message: '该用户已经拥有此勋章' }, { status: 409 })
     invalidateCurrentUserCache(target.id)
     revalidatePath(`/user/${formatUid(target.uid)}`)

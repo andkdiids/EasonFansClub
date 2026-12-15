@@ -1,9 +1,12 @@
+import { bindBadgeSerialGrant, lockBadgeSerialEdition, planBadgeSerialGrant } from '@/lib/badge-serial-service'
 import { prescriptionAmountMetricKey } from '@/lib/badge-prescription-amount'
 import { Prisma } from '@prisma/client'
 import { createHash } from 'node:crypto'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
 import { orderedAdminUserResults, rankAdminUsers } from '@/lib/admin-user-search-server'
+import type { BadgeSerialEdition } from '@prisma/client'
+import { formatBadgeCollectionNumber } from './badge-serial-policy'
 import type { BadgeCollectionView, BadgeGalleryView, BadgeHistoryView, BadgeShowcaseItemView, BadgeView, EquippedBadgeView } from '@/lib/badge-types'
 import { calculateBadgeRuleProgress, canExposeLiveBadgeProgress, getBadgeAvailability, getBadgeOwnershipStats, getUserBadgeRuleProgress, type BadgeOwnershipStats } from '@/lib/badge-phase2'
 import { getUserBadgeMetric } from '@/lib/badge-metrics'
@@ -110,6 +113,22 @@ const USER_BADGE_SELECT = {
   Badge: { select: BADGE_COLLECTION_SELECT },
 } as const
 type DbUserBadge = Prisma.UserBadgeGetPayload<{ select: typeof USER_BADGE_SELECT }>
+const BADGE_SERIAL_DISPLAY_SELECT = { enabled: true, kind: true, total: true, digits: true } as const
+const BADGE_SERIAL_BADGE_SELECT = { ...BADGE_COLLECTION_SELECT, serialEdition: { select: BADGE_SERIAL_DISPLAY_SELECT } } as const
+const BADGE_SERIAL_OWNERSHIP_SELECT = { ...USER_BADGE_SELECT, serialSlot: { select: { serial: true } } } as const
+const BADGE_PROFILE_SERIAL_SELECT = { ...BADGE_SERIAL_OWNERSHIP_SELECT, Badge: { select: BADGE_SERIAL_BADGE_SELECT } } as const
+function badgeSerialView(edition: Pick<BadgeSerialEdition, 'enabled'|'kind'|'total'|'digits'> | null, serial?: number) {
+  if (!edition?.enabled) return undefined
+  const total = edition.kind === 'LIMITED' ? edition.total : null
+  if (edition.kind === 'LIMITED' && total === null) return undefined
+  return {
+    kind: edition.kind, total,
+    text: serial === undefined
+      ? total === null ? '尚未收藏' : '尚未收藏 · 限量 ' + total + ' 枚'
+      : formatBadgeCollectionNumber(serial, edition.digits, total),
+  }
+}
+
 const USER_EQUIPPED_BADGE_SELECT = {
   id: true,
   userId: true,
@@ -137,6 +156,8 @@ export type GrantBadgeInput = {
   sourceId?: string | null
   grantReason?: string | null
   actorId?: string | null
+  /** Only the permissioned manual grant route can specify a collection number. */
+  specifiedSerial?: number
   obtainedAt?: Date
   /**
    * The default mode is the live eligibility path. Historical and admin
@@ -303,7 +324,7 @@ function equippedBadgeView(row: DbUserEquippedBadge, ownership: DbEquippedOwners
   }
 }
 
-function obtainedBadgeView(record: DbUserBadge, isEquipped: boolean, ownershipStats?: BadgeOwnershipStats | null, isHighestTier = false, position?: number): BadgeView {
+function obtainedBadgeView(record: DbUserBadge & { serialSlot?: { serial: number } | null; Badge: DbCollectionBadge & { serialEdition?: Pick<BadgeSerialEdition, 'enabled'|'kind'|'total'|'digits'> | null } }, isEquipped: boolean, ownershipStats?: BadgeOwnershipStats | null, isHighestTier = false, position?: number): BadgeView {
   const badge = publicBadge(record.Badge)
   const isGrayed = record.status === 'GRAYED'
   // Keep the public source wording stable: 于「天使的礼物」执药获得.
@@ -328,6 +349,7 @@ function obtainedBadgeView(record: DbUserBadge, isEquipped: boolean, ownershipSt
     ...(isEquipped && typeof position === 'number' ? { position } : {}),
     isHighestTier,
     ownershipStats: ownershipStats || null,
+    ...(record.Badge.serialEdition?.enabled ? { serialEdition: badgeSerialView(record.Badge.serialEdition, record.serialSlot?.serial) } : {}),
   }
 }
 
@@ -539,7 +561,7 @@ export async function getBadgeAcquisitionPage(userId: string, viewerId: string |
     },
     orderBy: [{ obtainedAt: 'desc' }, { id: 'desc' }],
     take: BADGE_HISTORY_PAGE_SIZE + 1,
-    select: USER_BADGE_SELECT,
+    select: BADGE_PROFILE_SERIAL_SELECT,
   })
   const page = records.slice(0, BADGE_HISTORY_PAGE_SIZE)
   const visible = page.filter((record) => {
@@ -579,11 +601,11 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
     prisma.userBadge.findMany({
       where: { userId, ...currentUserBadgeWhere(now), ...(isSelf ? {} : { isHidden: false }) },
       orderBy: [{ awardedAt: 'desc' }, { grantedAt: 'desc' }, { id: 'desc' }],
-      select: USER_BADGE_SELECT,
+      select: BADGE_PROFILE_SERIAL_SELECT,
     }),
     isSelf
-      ? prisma.userBadge.findMany({ where: { userId, ...currentUserBadgeWhere(now) }, orderBy: [{ awardedAt: 'desc' }, { id: 'desc' }], select: USER_BADGE_SELECT })
-      : Promise.resolve([] as DbUserBadge[]),
+      ? prisma.userBadge.findMany({ where: { userId, ...currentUserBadgeWhere(now) }, orderBy: [{ awardedAt: 'desc' }, { id: 'desc' }], select: BADGE_PROFILE_SERIAL_SELECT })
+      : Promise.resolve([] as Prisma.UserBadgeGetPayload<{ select: typeof BADGE_PROFILE_SERIAL_SELECT }>[]),
     isSelf
       ? prisma.badge.findMany({
           // Previously owned badges are only retained in the owner's catalog
@@ -592,9 +614,9 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
           // placeholder after it has left current ownership.
           where: { OR: [{ isEnabled: true, isActive: true }, { UserBadge: { some: { userId, ...currentUserBadgeWhere(now) } } }] },
           orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-          select: BADGE_COLLECTION_SELECT,
+          select: BADGE_SERIAL_BADGE_SELECT,
         })
-      : Promise.resolve([] as DbCollectionBadge[]),
+      : Promise.resolve([] as Prisma.BadgeGetPayload<{ select: typeof BADGE_SERIAL_BADGE_SELECT }>[]),
   ])
 
   const allBadges = rawAllBadges
@@ -647,7 +669,7 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
     if (badge.visibility === 'SECRET') return []
     return [badge.visibility === 'HIDDEN'
       ? hiddenBadgeView(badge)
-      : { ...publicBadge(badge), status: 'NOT_OBTAINED' as const, obtainedAt: null, isEquipped: false, progress: null, ownershipStats: ownershipStats.get(badge.id) || null }]
+      : { ...publicBadge(badge), status: 'NOT_OBTAINED' as const, obtainedAt: null, isEquipped: false, progress: null, ownershipStats: ownershipStats.get(badge.id) || null, serialEdition: badgeSerialView(badge.serialEdition) }]
   })
 
   await addProgressToUnownedBadges(userId, allBadges, items)
@@ -689,11 +711,11 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
  */
 export async function getBadgeDetailForUser(userId: string, badgeId: string, viewerId = userId, isAdmin = false): Promise<BadgeView | null> {
   const [badge, record, equippedBadges] = await Promise.all([
-    prisma.badge.findUnique({ where: { id: badgeId }, select: BADGE_COLLECTION_SELECT }),
+    prisma.badge.findUnique({ where: { id: badgeId }, select: BADGE_SERIAL_BADGE_SELECT }),
     prisma.userBadge.findFirst({
       where: { userId, badgeId, ...currentUserBadgeWhere() },
       orderBy: [{ awardedAt: 'desc' }, { id: 'desc' }],
-      select: USER_BADGE_SELECT,
+      select: BADGE_SERIAL_OWNERSHIP_SELECT,
     }),
     getEquippedBadgesForUser(userId, viewerId),
   ])
@@ -716,6 +738,7 @@ export async function getBadgeDetailForUser(userId: string, badgeId: string, vie
   if (record) {
     if (!decision.canSeeMetadata) return null
     const detail = obtainedBadgeView(record, equippedPosition !== undefined, ownershipStats, false, equippedPosition)
+    detail.serialEdition = badgeSerialView(badge.serialEdition,record.serialSlot?.serial)
     // Ownership does not make the live progress stale: sustained badges still
     // expose today's server-derived clinic progress in their detail view.
     if (canExposeLiveBadgeProgress(badge)) {
@@ -727,6 +750,7 @@ export async function getBadgeDetailForUser(userId: string, badgeId: string, vie
 
   const detail: BadgeView = {
     ...publicBadge(badge),
+      serialEdition: badgeSerialView(badge.serialEdition),
     status: 'NOT_OBTAINED',
     obtainedAt: null,
     isEquipped: false,
@@ -752,15 +776,15 @@ export async function getBadgeExhibitionGallery(viewerId?: string | null): Promi
         ? { OR: [{ isEnabled: true, isActive: true }, { UserBadge: { some: { userId: viewerId, ...currentUserBadgeWhere() } } }] }
         : { isEnabled: true, isActive: true },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      select: BADGE_COLLECTION_SELECT,
+      select: BADGE_SERIAL_BADGE_SELECT,
     }),
     viewerId
       ? prisma.userBadge.findMany({
           where: { userId: viewerId, ...currentUserBadgeWhere() },
           orderBy: [{ awardedAt: 'desc' }, { grantedAt: 'desc' }, { id: 'desc' }],
-          select: USER_BADGE_SELECT,
+          select: BADGE_SERIAL_OWNERSHIP_SELECT,
         })
-      : Promise.resolve([] as DbUserBadge[]),
+      : Promise.resolve([] as Array<Prisma.UserBadgeGetPayload<{select:typeof BADGE_SERIAL_OWNERSHIP_SELECT}>>),
     viewerId ? getEquippedBadgesForUser(viewerId, viewerId) : Promise.resolve([] as EquippedBadgeView[]),
   ])
 
@@ -793,18 +817,19 @@ export async function getBadgeExhibitionGallery(viewerId?: string | null): Promi
     if (!decision.canSeeExistence || !decision.canSeeMetadata && decision.renderMode === 'HIDDEN') return []
     if (owned) {
       if (!decision.canSeeMetadata) return []
-      return [obtainedBadgeView(
+      return [{...obtainedBadgeView(
         owned,
         equippedIds.has(badge.id),
         ownershipStats.get(badge.id) || null,
         Boolean(badge.tierGroupCode && badge.tierLevel && highest.get(badge.tierGroupCode) === badge.tierLevel),
         equippedPositions.get(badge.id),
-      )]
+      ), serialEdition: badgeSerialView(badge.serialEdition, owned.serialSlot?.serial)}]
     }
     if (decision.renderMode === 'PLACEHOLDER') return hiddenBadgePlaceholder(badge)
     if (!decision.canSeeMetadata) return []
     return [{
       ...publicBadge(badge),
+      serialEdition: badgeSerialView(badge.serialEdition),
       status: 'NOT_OBTAINED' as const,
       obtainedAt: null,
       isEquipped: false,
@@ -1439,6 +1464,9 @@ async function grantBadgeInTransaction(tx: Prisma.TransactionClient, input: Gran
 
   const isAutomaticZodiacGrant = sourceType === 'AUTO_RULE' && badge.BadgeRule?.ruleType === 'BIRTHDAY_ZODIAC'
   const availabilityMode = input.availabilityMode || 'CURRENT'
+  if (input.specifiedSerial !== undefined && (availabilityMode !== 'ADMIN_MANUAL' || !input.actorId)) {
+    throw new BadgeServiceError('BADGE_NOT_AVAILABLE', '只能由管理员指定收藏编号')
+  }
   const availability = getBadgeAvailability(badge)
   const historicalWindowValid = isValidHistoricalWindow(input.historicalWindow)
   const historicalBackfill = availabilityMode === 'HISTORICAL_WINDOW'
@@ -1496,6 +1524,7 @@ async function grantBadgeInTransaction(tx: Prisma.TransactionClient, input: Gran
     }
   }
 
+  const serialEdition = await lockBadgeSerialEdition(tx, input.badgeId)
   await expireStaleUserBadgeRows(tx, input, now)
   if (isAutomaticZodiacGrant) {
     const history = await tx.userBadge.findMany({
@@ -1542,6 +1571,7 @@ async function grantBadgeInTransaction(tx: Prisma.TransactionClient, input: Gran
   const expiresAt = calculateBadgeExpiresAt(awardedAt, badge.validityType, badge.validityDays)
   const awardedIsActive = !expiresAt || expiresAt > now
   if (active) {
+    if (input.specifiedSerial !== undefined) return skippedGrantResult(input, badge.name, active.id, 'SERIAL_ALREADY_OWNED')
     if (input.rejectIfAlreadyOwned) throw new BadgeServiceError('BADGE_ALREADY_OWNED', '该用户已拥有此勋章')
     // UserBadge is the aggregate visible ownership row. Keep each earning
     // source independently so a later derived-rule revoke cannot remove a
@@ -1579,6 +1609,9 @@ async function grantBadgeInTransaction(tx: Prisma.TransactionClient, input: Gran
     return { ...operationResult(input, badge.name, active.id), sourceAttached: true }
   }
 
+  const serialPlan = await planBadgeSerialGrant(tx, { badgeId: input.badgeId, userId: input.userId, obtainedAt: awardedAt, specifiedSerial: input.specifiedSerial }, serialEdition)
+  if (serialPlan.type === 'deny') return skippedGrantResult(input, badge.name, regrantRecordId ?? '', serialPlan.reason)
+
   if (regrantRecordId) {
     const status = awardedIsActive ? 'ACTIVE' : 'EXPIRED'
     const record = await tx.userBadge.update({
@@ -1602,6 +1635,7 @@ async function grantBadgeInTransaction(tx: Prisma.TransactionClient, input: Gran
       },
       select: { id: true },
     })
+    await bindBadgeSerialGrant(tx, serialPlan, record.id)
     await upsertBadgeAcquisitionSource(tx, {
       userId: input.userId,
       badgeId: input.badgeId,
@@ -1650,6 +1684,8 @@ async function grantBadgeInTransaction(tx: Prisma.TransactionClient, input: Gran
     select: { id: true },
   })
 
+  await bindBadgeSerialGrant(tx, serialPlan, record.id)
+
   await upsertBadgeAcquisitionSource(tx, {
     userId: input.userId,
     badgeId: input.badgeId,
@@ -1670,7 +1706,7 @@ async function grantBadgeInTransaction(tx: Prisma.TransactionClient, input: Gran
     action: 'BADGE_GRANT',
     targetUserId: input.userId,
     badgeId: input.badgeId,
-    detail: { badgeName: badge.name, awardedAt: awardedAt.toISOString(), expiresAt: expiresAt?.toISOString() || null, sourceType, sourceId, grantKey, grantReason },
+    detail: { badgeName: badge.name, awardedAt: awardedAt.toISOString(), expiresAt: expiresAt?.toISOString() || null, sourceType, sourceId, grantKey, grantReason, ...(input.specifiedSerial === undefined ? {} : { specifiedSerial: input.specifiedSerial }) },
   })
   return { created: true, recordId: record.id, userId: input.userId, badgeId: input.badgeId, badgeName: badge.name }
 }
