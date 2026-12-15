@@ -930,6 +930,7 @@ model BadgeSeries {
 }
 
 model Badge {
+  serialEdition BadgeSerialEdition?
   id                                String                       @id @default(cuid())
   name                              String                       @unique
   slug                              String                       @unique
@@ -5551,6 +5552,7 @@ model UserAlbumCollection {
 }
 
 model UserBadge {
+  serialSlot BadgeSerialSlot?
   id              String            @id @default(cuid())
   isHidden        Boolean           @default(false)
   displayOrder    Int               @default(0)
@@ -8273,7 +8275,6 @@ model WebPostVideoSubmission {
   @@index([state, nextCheckAt, postId], map: "WebPostVideoSubmission_due_idx")
 }
 
-
 model RedemptionPacket {
   id             String   @id @default(cuid())
   digest         String   @unique @db.Char(64)
@@ -8346,4 +8347,47 @@ model RedemptionPacketFailure {
   createdAt  DateTime @default(now())
 
   @@id([packetId, userId, requestKey])
+}
+
+enum BadgeSerialEditionKind {
+  TIMED
+  LIMITED
+}
+
+enum BadgeSerialAllocationMethod {
+  SEQUENTIAL
+  RANDOM
+  MANUAL
+}
+
+model BadgeSerialEdition {
+  badgeId       String                      @id
+  enabled       Boolean                     @default(false)
+  kind          BadgeSerialEditionKind
+  total         Int?                        @db.UnsignedInt
+  digits        Int                         @db.UnsignedTinyInt
+  method        BadgeSerialAllocationMethod
+  randomCeiling Int                         @default(0) @db.UnsignedInt
+  createdAt     DateTime                    @default(now())
+  updatedAt     DateTime                    @updatedAt
+  badge         Badge                       @relation(fields: [badgeId], references: [id], onDelete: Restrict)
+  slots         BadgeSerialSlot[]
+}
+
+model BadgeSerialSlot {
+  badgeId            String
+  serial             Int                           @db.UnsignedInt
+  // Null ownerKey identifies a reserved number. No user FK: an issued number survives account removal.
+  ownerKey           String?                       @db.Char(64)
+  currentUserBadgeId String?                       @unique
+  assignedMethod     BadgeSerialAllocationMethod?
+  firstObtainedAt    DateTime?
+  reservedAt         DateTime?
+  assignedAt         DateTime?
+  edition            BadgeSerialEdition            @relation(fields: [badgeId], references: [badgeId], onDelete: Restrict)
+  currentUserBadge   UserBadge?                    @relation(fields: [currentUserBadgeId], references: [id], onDelete: SetNull)
+
+  @@id([badgeId, serial])
+  @@unique([badgeId, ownerKey])
+  @@index([badgeId, assignedAt, serial])
 }

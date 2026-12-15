@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
 import styles from './badgeMuseumPreview.module.css'
 
-type Props = { name: string; imageUrl: string; maskUrl?: string }
+type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string } }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -21,7 +21,7 @@ function prepareImage(src: string) {
   })
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -230,7 +230,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
   return <figure className={styles.preview}>
     <div ref={stage} role="group" tabIndex={0}
       aria-label={`${name}浮雕收藏卡，拖动、倾斜手机或使用方向键旋转`}
-      className={styles.stage} onClick={()=>void requestSensorOnce()} onPointerMove={move}
+      className={styles.stage} data-serial-edition={serialEdition ? 'true' : undefined} onClick={()=>void requestSensorOnce()} onPointerMove={move}
       onPointerDown={event=>{
         if(!event.isPrimary||event.button!==0)return
         event.currentTarget.setPointerCapture(event.pointerId)
@@ -256,6 +256,10 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl }: Props) {
           <div className={styles.cardCaption} aria-hidden="true"><strong>{name}</strong></div>
           <canvas ref={cardCanvas} className={styles.cardFoil} aria-hidden="true" hidden={!ready.card} />
           {!ready.card ? <div className={styles.cardFallback} aria-hidden="true" /> : null}
+          {serialEdition ? <div className={styles.serialEdition}>
+            <span className={styles.serialEditionLabel}>LIMITED EDITION</span>
+            <strong className={styles.serialEditionNumber}>{serialEdition.text}</strong>
+          </div> : null}
         </div>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {!imageFailed ? <img src={imageUrl} alt="" className={styles.shadow} aria-hidden="true" draggable={false} /> : null}
