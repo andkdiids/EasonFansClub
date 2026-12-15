@@ -66,7 +66,9 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
       const card = (await section.boundingBox())!
       assert.equal(card.height, 98)
       const door = (await page.getByRole('region', { name: '随意门' }).boundingBox())!
-      assert.ok(Math.abs(door.x - card.x) < 1 && Math.abs(door.width - card.width) < 1)
+      const salon = (await page.getByRole('region', { name: '沙龙' }).boundingBox())!
+      assert.ok(Math.abs(door.x - card.x) < 1 && Math.abs(salon.x + salon.width - card.x - card.width) < 1)
+      assert.ok(Math.abs(door.y - salon.y) < 1 && Math.abs(door.width - salon.width) < 1)
       const hero = (await page.locator('.community-content').boundingBox())!
       assert.ok(Math.abs(card.y - hero.y - 12) < 1)
       assert.ok(Math.abs(door.y - card.y - card.height - 12) < 1)
@@ -146,6 +148,72 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
     assert.match(await cell.nth(3).innerText(), /\+74\s*挂号费/)
     await context.close()
     if (out) await page.video()?.saveAs(join(out, 'home-status-transition.webm'))
+  } finally {
+    await browser.close()
+  }
+})
+
+test('随意门和沙龙同排并自动轮播，不重复拉取首页或自动播放视频', { skip: !enabled }, async () => {
+  const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch())
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 830 }, hasTouch: true, deviceScaleFactor: 1 })
+    const [base, bundle] = await Promise.all([productionCss(), buildFixtureBundle(entry)])
+    await serveShell(context, base + '\n' + bundle.css)
+    let reads = 0
+    let videoRequests = 0
+    const cover = (hue: number) => 'data:image/svg+xml,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="320" viewBox="0 0 420 320"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="hsl(' + hue + ',38%,70%)"/><stop offset="1" stop-color="hsl(' + hue + ',35%,25%)"/></linearGradient></defs><path fill="url(#s)" d="M0 0h420v320H0z"/><circle cx="294" cy="99" r="42" fill="#f8dfb6"/><path d="M0 251l137-141 72 88 56-36 155 108v50H0z" fill="#212c3d" opacity=".65"/><path d="M0 282l116-59 70 23 42-11 192 46v39H0z" fill="#111d2a"/></svg>',
+    )
+    const door = ['巡演路上的一张照片', '彩排的一段随手拍', '今天的日落'].map((title, i) => {
+      return { id: 'door-' + i, href: '/anywhere-door/door-' + i, title, authorUsername: 'eason', publishedAt: '2026-12-15T08:00:00Z', mediaCount: 1,
+        media: [{ id:'media-' + i, type: i===1 ? 'VIDEO' : 'IMAGE', url: i===1 ? '/spotlight-check-video.mp4' : cover(205 + i * 25), thumbnailUrl: cover(205 + i * 25), width:420,height:320,durationMs:null,sortOrder:0 }],
+      }
+    })
+    const salon = ['演唱会海报收藏', '冬日色彩', '值得收藏的一张封面'].map((title,i) => ({
+      id:'salon-' + i, category: 'CONCERT', title, approvedAt:'2026-12-15T09:00:00Z', thumbnailUrl:cover(12 + i * 36),
+    }))
+    await context.route('http://post-qa.test/api/**', route => {
+      if (new URL(route.request().url()).pathname !== '/api/home') return route.fulfill({ json:{} })
+      reads++
+      return route.fulfill({ json:{ activities:[], albums:[], stats:null, dailyMusic:null, siteStats:{memberCount:127456,todayBirthdays:18}, checkedInToday:false, todayCheckInCount:0, todayEvents:[], dailyPrescriptionReward:null, anywhereDoor:door[0], anywhereDoorItems:door, salonPosts:salon } })
+    })
+    await context.route('**/spotlight-check-video.mp4', route => { videoRequests++; return route.fulfill({ status:404, body:'' }) })
+    const page = await context.newPage()
+    await page.goto('http://post-qa.test/')
+    await page.addScriptTag({ content: bundle.js })
+    const d = page.getByRole('group', { name:'随意门轮播', exact:true })
+    const s = page.getByRole('group', { name:'沙龙轮播', exact:true })
+    await d.locator('[data-active-slide="door-0"]').waitFor()
+    await s.locator('[data-active-slide="salon-0"]').waitFor()
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height:830 })
+      const [a,b] = await Promise.all([d.boundingBox(),s.boundingBox()])
+      assert.ok(a && b && Math.abs(a.y-b.y)<2 && a.x+a.width < b.x)
+      const [doorCover,salonCover] = await Promise.all([d.locator('.home-spotlight-media').boundingBox(), s.locator('.home-spotlight-media').boundingBox()])
+      assert.ok(doorCover && salonCover && doorCover.width > 100 && Math.abs(doorCover.width - salonCover.width) < 2 && Math.abs(doorCover.y - salonCover.y) < 2)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+    }
+    await page.setViewportSize({ width:390,height:830 })
+    const out = process.env.HOME_DISCOVERY_QA_OUTPUT
+    if (out) {
+      await mkdir(out,{recursive:true})
+      await Promise.all([d.locator('img').first().evaluate(async img => { await (img as HTMLImageElement).decode() }).catch(() => {}), s.locator('img').first().evaluate(async img => { await (img as HTMLImageElement).decode() }).catch(() => {})])
+      await page.screenshot({ path:join(out,'discovery-first.png') })
+    }
+    const initialReads = reads
+    await d.locator('[data-active-slide="door-1"]').waitFor({timeout:9000})
+    await s.locator('[data-active-slide="salon-1"]').waitFor({timeout:9000})
+    assert.equal(await d.locator('a[href="/anywhere-door/door-1"]').count(), 1)
+    assert.equal(await s.locator('a[href="/salon/salon-1"]').count(), 1)
+    assert.equal(videoRequests, 0)
+    assert.equal(reads, initialReads)
+    if (out) await page.screenshot({ path:join(out,'discovery-next.png') })
+    await page.emulateMedia({ reducedMotion:'reduce' })
+    await s.getByRole('button',{name:'沙龙第3项',exact:true}).click()
+    await s.locator('[data-active-slide="salon-2"]').waitFor()
+    assert.equal(await s.locator('.home-spotlight-slide').evaluate(el=>getComputedStyle(el).animationName),'none')
+    await d.getByRole('button',{name:'暂停随意门自动轮播'}).click()
+    await d.getByRole('button',{name:'继续随意门自动轮播'}).waitFor()
   } finally {
     await browser.close()
   }

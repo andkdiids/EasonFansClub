@@ -11232,3 +11232,44 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   .home-mobile-status-overview .stat-registration:has([data-status-complete]) .home-status-icon,
   .home-mobile-status-overview [data-status-complete] > strong { animation:none; }
 }
+
+/* Preview: the two rotating discovery modules share a row on phones. */
+.home-spotlight-carousel,.home-spotlight-slide { min-width:0; }
+.home-spotlight-carousel { display:flex; flex-direction:column; flex:1 1 auto; justify-content:space-between; }
+.home-spotlight-slide { animation:home-spotlight-in 200ms ease-out both; }
+.home-spotlight-indicators { display:flex; align-items:center; justify-content:center; gap:1px; margin-top:4px; }
+.home-spotlight-indicators > button { display:grid; place-items:center; width:27px; height:30px; padding:0; background:transparent; color:var(--foreground-muted); }
+.home-spotlight-indicators > button > span { width:5px; height:5px; border-radius:50%; background:var(--foreground-muted); opacity:.45; }
+.home-spotlight-indicators > button[aria-pressed="true"] > span { width:10px; border-radius:1px; background:var(--primary); opacity:1; }
+.home-spotlight-indicators > button:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
+.home-spotlight-indicators > button.home-spotlight-pause { font-size:10px; margin-inline-start:4px; }
+.home-spotlight-copy { min-width:0; display:grid; gap:2px; }
+.home-spotlight-copy small { color:var(--foreground-muted); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:.68rem; }
+.home-spotlight-media { min-width:0; }
+.home-spotlight-slide .home-salon-content { display:block; min-width:0; min-height:0; padding:0; margin:0; }
+@keyframes home-spotlight-in { from { opacity:.45; transform:translateY(2px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce) { .home-spotlight-slide { animation:none; } }
+@media(max-width:767px) {
+  .home-first-row.home-discovery-preview { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto auto auto; gap:12px 8px; }
+  .home-first-row.home-discovery-preview > .home-first-row-data { grid-area:1 / 1 / auto / 3; }
+  .home-discovery-preview > .home-primary-columns > .home-anywhere-door-section { grid-area:2 / 1; }
+  .home-discovery-preview > .home-primary-columns > .home-salon-panel { grid-area:2 / 2; }
+  .home-discovery-preview > .home-primary-columns > .home-today-panel { grid-area:3 / 1 / auto / 3; }
+  .home-first-row.home-discovery-preview > .home-primary-columns > :is(.home-anywhere-door-section,.home-salon-panel) { min-height:214px; padding-inline:9px; }
+  .home-discovery-preview :is(.home-anywhere-door-section,.home-salon-panel) > header { gap:4px; flex-basis:38px; min-height:38px; height:38px; }
+  .home-discovery-preview :is(.home-anywhere-door-section,.home-salon-panel) > header > h2 { white-space:nowrap; font-size:13px; }
+  .home-discovery-preview :is(.home-anywhere-door-section,.home-salon-panel) > header .home-module-entry { padding-inline:4px; font-size:9px; white-space:nowrap; }
+  .home-discovery-preview .home-salon-content > .home-salon-item { width:100%; }
+  .home-discovery-preview .home-spotlight-story { display:flex; flex-direction:column; align-items:stretch; gap:5px; min-width:0; padding:0; margin:7px 0 0; border:0; background:none; }
+  .home-discovery-preview .home-spotlight-story > .home-spotlight-media { order:-1; display:block; width:100%; height:auto; aspect-ratio:4 / 3; margin:0; border-radius:0; }
+  .home-discovery-preview .home-spotlight-media > [aria-label^="动态媒体预览"] { width:100%; height:100%; }
+  .home-discovery-preview .home-spotlight-media > [aria-label^="动态媒体预览"] > div { width:100%; height:100%; aspect-ratio:auto; border-radius:0; }
+  .home-discovery-preview .home-spotlight-media > [aria-label^="动态媒体预览"] button:not([aria-haspopup]) > img,
+  .home-discovery-preview .home-spotlight-media > [aria-label^="动态媒体预览"] button[aria-haspopup] { width:100%; height:100%; }
+  .home-discovery-preview .home-spotlight-media > [aria-label^="动态媒体预览"] button[aria-haspopup] > img,
+  .home-discovery-preview .home-salon-thumb > img { width:100%; height:100%; object-fit:cover; }
+  .home-discovery-preview .home-spotlight-date,.home-discovery-preview .home-spotlight-media > a { display:none; }
+  .home-discovery-preview .home-spotlight-copy { padding:0; }
+  .home-discovery-preview .home-spotlight-copy > strong { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; min-height:2.5em; max-height:2.5em; font-size:12px; line-height:1.25; white-space:normal; overflow-wrap:anywhere; }
+  .home-discovery-preview .home-spotlight-indicators { margin-top:2px; }
+}

@@ -41,7 +41,7 @@ const homeDataCacheTtlMs = Number(process.env.HOME_DATA_CACHE_TTL_MS || 30000)
 const homeDataCache = new Map<string, { expiresAt: number; promise: Promise<unknown> }>()
 
 export function invalidateHomeAnywhereDoorCache() {
-  homeDataCache.delete('home.anywhereDoor.latest:v2')
+  homeDataCache.delete('home.anywhereDoor.carousel:v1')
 }
 
 export function invalidateHomeDataCache() {
@@ -309,10 +309,11 @@ export function createHomeAnywhereDoorTitle(caption: string | null | undefined) 
   return summarizePlainText(firstLine, 100) || `@${ANYWHERE_DOOR_TARGET} 最新更新`
 }
 
-export async function getHomeAnywhereDoorLatest(): Promise<HomeAnywhereDoorPost | null> {
-  return cachedHomeData('home.anywhereDoor.latest:v2', () => safeDb(
-    'SocialPost.findFirst home.anywhereDoor.latest',
-    prisma.socialPost.findFirst({
+export async function getHomeAnywhereDoorItems(): Promise<HomeAnywhereDoorPost[]> {
+  return cachedHomeData('home.anywhereDoor.carousel:v1', () => safeDb(
+    'SocialPost.findMany home.anywhereDoor.carousel',
+    prisma.socialPost.findMany({
+      take: 3,
       where: { status: 'READY', authorUsername: ANYWHERE_DOOR_TARGET },
       orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
       select: {
@@ -328,10 +329,9 @@ export async function getHomeAnywhereDoorLatest(): Promise<HomeAnywhereDoorPost 
         _count: { select: { media: true } },
       },
     }),
-    null,
+    [],
     5000,
-  ).then((post) => {
-    if (!post) return null
+  ).then(posts => posts.map(post => {
     const media = post.media.flatMap((item) => {
       const url = safePublicMediaUrl(item.storageUrl)
       if (!url) return []
@@ -355,7 +355,7 @@ export async function getHomeAnywhereDoorLatest(): Promise<HomeAnywhereDoorPost 
       media,
       mediaCount: post._count.media,
     }
-  }))
+  })))
 }
 
 export type HomeSalonPost = Readonly<{
