@@ -1,13 +1,12 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
-import { closeDialogSafely, openDialogSafely } from '@/lib/utils/dialog'
 import styles from './packet.module.css'
 
-type Reward = { pointsAmount?: number; badgeName?: string; badgeAlreadyOwned?: boolean; frameAlreadyOwned?: boolean; code?: string; quantity?: number; avatarFrame?: { name: string } }
+type Reward = { pointsAmount?: number; badgeName?: string; badgeAlreadyOwned?: boolean; badgeConverted?: boolean; frameAlreadyOwned?: boolean; code?: string; quantity?: number; avatarFrame?: { name: string } }
 type Receipt = { id: string; reward?: Reward; rewardSnapshot?: Reward; pointsAmount: number; createdAt: string; packet?: { name: string } }
 type Packet = { id: string; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string; remaining: number | null; recipients: number; perUser: number; mine: Receipt[] }
-type Claim = { slot: number; nickname: string; createdAt: string; pointsAmount: number }
-type Details = Omit<Packet, 'mine'> & { showClaims: boolean; records: Claim[]; nextBefore: number | null; luckySlot: number | null; luckyWinner: { nickname: string; pointsAmount: number } | null }
+type Claim = { slot: number; nickname: string; createdAt: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean }
+type Details = Omit<Packet, 'mine'> & { showClaims: boolean; records: Claim[]; nextBefore: number | null; luckySlot: number | null; luckyWinner: { nickname: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean } | null }
 const endpoint = '/api/redemption-codes/packets'
 const closedStatus: Record<string, string> = { SCHEDULED: '尚未开始', SOLD_OUT: '已抢光', ENDED: '已结束', CANCELLED: '已取消' }
 const shun: Record<string, string> = { EXTRA_ATTEMPT: '顺手牵羊', FRIEND_GIFT: '天使的礼物', EXTRA_SUSPECT: '十面埋伏', REVENGE: '最佳损友', TARGET_FRIEND: '任我顺', DOUBLE_AMOUNT: '碌卡', RETRY_CAPTURE: '时光倒流' }
@@ -20,9 +19,17 @@ function newRequestKey() {
 }
 function rewardText(r: Receipt) {
   const w = r.reward || r.rewardSnapshot || {}
+  if (w.badgeConverted && w.badgeName) return r.pointsAmount + ' 挂号费（已拥有「' + w.badgeName + '」）'
   return [r.pointsAmount > 0 ? r.pointsAmount + ' 挂号费' : null, w.badgeName ? (w.badgeAlreadyOwned ? '已拥有：' : '') + w.badgeName : null,
     w.avatarFrame ? (w.frameAlreadyOwned ? '已拥有：' : '') + w.avatarFrame.name : null,
     w.code ? (shun[w.code] || w.code) + ' ×' + w.quantity : null].filter(Boolean).join(' · ') || '领取成功'
+}
+function Crown() {
+  return <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="currentColor"><path d="m2 4 3.2 2.4L8 2.6l2.8 3.8L14 4l-1.3 7.4H3.3L2 4Zm1.8 8.7h8.4v1.2H3.8v-1.2Z"/></svg>
+}
+function claimLabel(row: Pick<Claim, 'pointsAmount' | 'badgeName' | 'badgeConverted'>) {
+  if (row.badgeConverted && row.badgeName) return row.pointsAmount + ' 挂号费（勋章折算）'
+  return row.badgeName || (row.pointsAmount > 0 ? row.pointsAmount + ' 挂号费' : '已领取奖品')
 }
 const fmt = (v: string) => new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' }).format(new Date(v))
 async function post(body: Record<string, unknown>) {
@@ -43,15 +50,14 @@ export default function PacketClient() {
   const [details, setDetails] = useState<Details | null>(null)
   const [detailsBusy, setDetailsBusy] = useState(false)
   const [detailsError, setDetailsError] = useState('')
-  const dialog = useRef<HTMLDialogElement>(null)
+  const detailHeading = useRef<HTMLHeadingElement>(null)
+  const detailTrigger = useRef<HTMLButtonElement>(null)
   const pending = useRef(false)
   const detailsPending = useRef(false)
   const unsent = useRef(new Map<string, string>())
 
   useEffect(() => {
-    const element = dialog.current
-    if (detailsOpen && element) openDialogSafely(element)
-    return () => closeDialogSafely(element)
+    if (detailsOpen) detailHeading.current?.focus({ preventScroll: true })
   }, [detailsOpen])
 
   async function loadDetails(before: number | null = null) {
@@ -71,6 +77,11 @@ export default function PacketClient() {
     if (packet && !details) void loadDetails()
     if (history === null) void fetch(endpoint, { cache: 'no-store' })
       .then(async response => { if (response.ok) setHistory((await response.json()).records || []) }).catch(() => {})
+  }
+
+  function closeDetails() {
+    setDetailsOpen(false)
+    requestAnimationFrame(() => detailTrigger.current?.focus({ preventScroll: true }))
   }
 
   async function send(action: 'LOOKUP' | 'CLAIM') {
@@ -112,17 +123,17 @@ export default function PacketClient() {
     <h1 className={styles.srOnly}>口令红包</h1>
     <div className={styles.stage}>
       <div className={styles.fireworks} aria-hidden="true" />
-      <section className={styles.envelope} data-theme={packet?.theme ?? 'RED'} data-open={!!outcome}
+      <section className={styles.envelope} data-theme={packet?.theme ?? 'RED'} data-open={Boolean(outcome || detailsOpen)} data-pressing={busy && !outcome} data-details={detailsOpen}
         aria-label={packet?.name || '新年红包'}>
-        <div className={styles.pocket} aria-hidden="true"/><div className={styles.flap} aria-hidden="true"/>
+        <div className={styles.pocket} aria-hidden="true"/><div className={styles.lining} aria-hidden="true"/><div className={styles.flap} aria-hidden="true"><span /><span /></div>
         <div className={styles.foil} aria-hidden="true"/><div className={styles.confetti} aria-hidden="true"/>
-        <div className={styles.contents}>
+        {!detailsOpen ? <div className={styles.contents}>
           {packet?.coverUrl
             // eslint-disable-next-line @next/next/no-img-element
             ? <img className={styles.cover} src={packet.coverUrl} width={72} height={72} alt="" referrerPolicy="no-referrer" />
             : <div className={styles.fortune} aria-hidden="true">福</div>}
           {packet ? <p className={styles.blessing}>{packet.blessing || '新年快乐，好运相随'}</p> : null}
-          {outcome ? <div role="status" className={styles.result}><span>{rewardText(outcome)}</span>{packet?.status === 'SOLD_OUT' && <small className={styles.soldOut}>已抢光</small>}</div>
+          {outcome ? <div role="status" className={styles.result}><span>{rewardText(outcome)}</span></div>
             : packet && !canClaim ? <p className={styles.result}>{closedStatus[packet.status] ?? '已领取'}</p> : null}
           {!packet ? <form className={styles.form} onSubmit={event => { event.preventDefault(); void send('LOOKUP') }}>
             <label className={styles.srOnly} htmlFor="packet-password">红包口令</label>
@@ -131,31 +142,30 @@ export default function PacketClient() {
           </form> : !outcome && canClaim ? <button type="button" className={styles.open} onClick={() => void send('CLAIM')} disabled={busy}>{busy ? '…' : '开'}</button> : null}
           {error ? <p className={styles.error} role="alert">{error}</p> : null}
           {packet && (!canClaim || outcome) ? <div className={styles.actions}>
-            <button type="button" className={styles.detailsButton} onClick={showDetails}>查看详情</button>
+            <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-controls="packet-details" aria-expanded={detailsOpen} onClick={showDetails}>查看详情</button>
             {outcome && canClaim ? <button type="button" className={styles.openAgain} onClick={() => setReceipt(null)}>再开一个</button> : null}
           </div> : null}
-        </div>
-      </section>
-      {packet && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
-    </div>
-    {detailsOpen ? <dialog ref={dialog} className={styles.dialog} aria-labelledby="packet-details-title" onCancel={(event) => { event.preventDefault(); setDetailsOpen(false) }}>
-      <div className={styles.dialogHead}><h2 id="packet-details-title">领取详情</h2><button type="button" aria-label="关闭详情" onClick={() => setDetailsOpen(false)}>×</button></div>
+        </div> : <section id="packet-details" className={styles.note} aria-labelledby="packet-details-title">
+      <div className={styles.noteHead}><button type="button" onClick={closeDetails} aria-label="返回红包">‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
       {detailsError ? <p role="alert">{detailsError} <button type="button" onClick={() => void loadDetails(details?.nextBefore ?? null)}>重试</button></p> : null}
       {details ? <>
         <p className={styles.meta}>{details.name} · 已领取 {details.recipients} 人{details.remaining === null ? '' : ' · 剩余 ' + details.remaining + ' 份'}</p>
         <p className={styles.meta}>{fmt(details.startsAt)} 至 {fmt(details.endsAt)}</p>
         {details.description ? <p>{details.description}</p> : null}
-        {details.luckyWinner ? <p className={styles.lucky}>手气王 · {details.luckyWinner.nickname} · {details.luckyWinner.pointsAmount} 挂号费</p> : null}
+        {details.luckyWinner ? <p className={styles.lucky}><span><Crown />手气王</span><span>{details.luckyWinner.nickname} · {claimLabel(details.luckyWinner)}</span></p> : null}
         {!details.showClaims ? <p>此红包未公开领取名单。</p> : <ol className={styles.claims}>
           {details.records.map(row => <li key={row.slot}>
             <span><b>{row.nickname}</b><time>{fmt(row.createdAt)}</time></span>
-            <span><b>{row.pointsAmount > 0 ? row.pointsAmount + ' 挂号费' : '已领取奖品'}</b>{details.luckySlot === row.slot ? <small>手气王</small> : null}</span>
+            <span><b>{claimLabel(row)}</b>{details.luckySlot === row.slot ? <small><Crown />手气王</small> : null}</span>
           </li>)}
         </ol>}
         {details.nextBefore !== null ? <button type="button" disabled={detailsBusy} onClick={() => void loadDetails(details.nextBefore)}>加载更多</button> : null}
       </> : null}
       {detailsBusy ? <p role="status">正在读取…</p> : null}
       {!!history?.length ? <details className={styles.mine}><summary>我的红包记录</summary><ul>{history.map(row => <li key={row.id}>{row.packet?.name} · {rewardText(row)}</li>)}</ul></details> : null}
-    </dialog> : null}
+    </section>}
+      </section>
+      {packet && !detailsOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
+    </div>
   </main>
 }

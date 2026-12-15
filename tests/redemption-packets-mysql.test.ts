@@ -165,3 +165,55 @@ test('packet avatar frame preserves configured snapshot; Shun bundle records eve
   await client.shunItemConfigVersion.delete({where:{version:config.version}})
  }
 })
+
+test('mixed badge packet crowns its actual badge slot and converts a duplicate to exactly 74, without touching ordinary draws', {skip:!url}, async()=>{
+ const operator=await user()
+ for(const alreadyOwned of [false,true]){
+  const winner=await user(), other=await user(), third=await user()
+  const key='packet-mixed-badge-'+randomUUID()
+  const badge=await client.badge.create({data:{name:key,code:key,slug:key,isActive:true,isEnabled:true}})
+  try{
+   if(alreadyOwned){
+    const {grantBadgeWithTransaction}=await import('../lib/badge-service')
+    await client.$transaction(tx=>grantBadgeWithTransaction(tx,{userId:winner.id,badgeId:badge.id,sourceType:'REDEMPTION_CODE',grantKey:key,availabilityMode:'ADMIN_MANUAL'}))
+   }
+   const password='QA-mixed-'+randomUUID()
+   const packet=await svc.createPacket(operator.id,{name:'QA mixed',password,startsAt:new Date(Date.now()-10000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:3,publish:true,showClaims:true,reward:{type:'MIXED_BADGE',badgeId:badge.id,budget:18,min:8,max:10}})
+   packets.push(packet.id)
+   const stored=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+   const generated=stored.fixedReward as {type:string;badgeSlot:number;min:number;max:number;badge:{type:'BADGE';badgeId:string;badgeName:string;badgeIconUrl:string|null;pointsAmount:number}}
+   assert.ok(generated.badgeSlot>=1&&generated.badgeSlot<=3)
+   // Force both ends only in the isolated fixture, so before/after budgets always run.
+   const slot=alreadyOwned?3:1
+   await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:{...generated,badgeSlot:slot}}})
+   assert.equal(stored.minimumPoints,0,'older binaries must not treat mixed as points-only')
+   assert.equal(stored.totalBudget,92)
+   assert.ok(!('fixedReward' in await svc.lookupPacket(winner.id,password)))
+   assert.equal((await svc.readPacketClaimDetails(winner.id,password,null)).luckyWinner,null)
+   const claimKey=randomUUID()
+   const members=[other,third]
+   members.splice(slot-1,0,winner)
+   let winnerReceipt=''
+   for(const member of members){
+    if(member.id!==winner.id){const r=await svc.claimPacket(member.id,password,randomUUID());assert.ok(r.pointsAmount>=8&&r.pointsAmount<=10);continue}
+    const replay=await Promise.all([svc.claimPacket(winner.id,password,claimKey),svc.claimPacket(winner.id,password,claimKey)])
+    winnerReceipt=replay[0].id
+    assert.equal(winnerReceipt,replay[1].id)
+    assert.equal(replay[0].pointsAmount,alreadyOwned?74:0)
+    const view=await svc.readPacketClaimDetails(winner.id,password,null)
+    assert.equal(view.luckySlot,slot)
+    assert.equal(view.luckyWinner?.nickname,(await client.user.findUniqueOrThrow({where:{id:winner.id}})).nickname)
+    assert.ok(view.luckyWinner && 'badgeConverted' in view.luckyWinner && view.luckyWinner.badgeConverted===alreadyOwned)
+   }
+   assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,alreadyOwned?0:74)
+   assert.equal(await client.userBadge.count({where:{badgeId:badge.id,userId:winner.id}}),1)
+   assert.equal(await client.pointLog.count({where:{userId:winner.id,businessKey:'redemption:packet-'+winnerReceipt}}),alreadyOwned?1:0)
+   assert.equal((await client.user.findUniqueOrThrow({where:{id:winner.id}})).points,alreadyOwned?74:0)
+   const result=await svc.readPacketClaimDetails(other.id,password,null)
+   assert.equal(result.luckySlot,slot,'badge recipient ranks above points winners')
+   assert.equal(result.records.filter(row=>'badgeName' in row).length,1)
+  }finally{
+   await client.badge.delete({where:{id:badge.id}})
+  }
+ }
+})

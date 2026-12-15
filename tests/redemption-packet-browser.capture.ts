@@ -8,9 +8,9 @@ async function run(){
   import {createRoot} from 'react-dom/client'
   import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'
   import PacketAdmin from './app/admin/redemption-codes/PacketAdmin'
-  createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[]}/>:<PacketClient/>)
+  createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[{id:'badge-fixture',name:'新春勋章'}]}/>:<PacketClient/>)
  `)
- const dir='artifacts/redemption-packet-v2'
+ const dir='artifacts/redemption-packet-v3'
  await mkdir(dir,{recursive:true})
  const css=await productionCss()
  for(const engine of [chromium,webkit]){
@@ -21,21 +21,23 @@ async function run(){
     try{
      await serveShell(context,css+code.css)
      let claimCount=0
+     let soldOutForOther=false
      let adminCreated=false
      await context.route('**/api/redemption-codes/packets',async route=>{
        if(route.request().method()==='GET'){await route.fulfill({json:{records:[]}});return}
        const b=route.request().postDataJSON()
        if(b.password!=='新年快乐'){await route.fulfill({status:404,json:{message:'口令不正确'}});return}
        if(b.action==='DETAILS'){await route.fulfill({json:{name:'新年红包',status:'SOLD_OUT',showClaims:true,startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:0,recipients:1,records:[{slot:1,nickname:'测试院友',createdAt:'2027-01-01T08:00:00Z',pointsAmount:27}],luckySlot:1,luckyWinner:{nickname:'测试院友',pointsAmount:27},nextBefore:null}});return}
-        if(b.action==='LOOKUP'){await route.fulfill({json:{id:'fx',name:'新年红包',theme:'WINE',blessing:'愿所有好事都发生',status:'ACTIVE',startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:4,recipients:0,perUser:1,mine:[],recentClaims:[]}});return}
+        if(b.action==='LOOKUP'){await route.fulfill({json:{id:'fx',name:'新年红包',theme:'WINE',blessing:'愿所有好事都发生',status:soldOutForOther?'SOLD_OUT':'ACTIVE',startsAt:'2026-12-31T16:00:00Z',endsAt:'2027-01-02T16:00:00Z',remaining:4,recipients:0,perUser:1,mine:[],recentClaims:[]}});return}
        assert.ok(b.requestKey);claimCount++
+       await new Promise(resolve=>setTimeout(resolve,500))
        await route.fulfill({json:{id:'receipt',status:'GRANTED',packetStatus:'SOLD_OUT',remaining:0,pointsAmount:27,reward:{type:'POINTS'},createdAt:'2027-01-01T01:00:00Z'}})
      })
      await context.route('**/api/admin/redemption-codes/packets',async route=>{
        if(route.request().method()==='GET'){await route.fulfill({json:{packets:[]}});return}
        const b=route.request().postDataJSON()
        assert.equal(b.startsAt,'2027-01-01T00:00:00+08:00')
-       assert.equal(b.reward.type,'RANDOM_POINTS');assert.equal(b.reward.budget,27);assert.equal(b.blessing,'愿所有好事都发生')
+       assert.equal(b.reward.type,'MIXED_BADGE');assert.equal(b.reward.badgeId,'badge-fixture');assert.equal(b.reward.budget,27);assert.equal(b.blessing,'愿所有好事都发生')
        adminCreated=true
        await route.fulfill({status:201,json:{packet:{id:'fx'}}})
      })
@@ -54,15 +56,27 @@ async function run(){
      if(engine===chromium)await page.screenshot({path:dir+'/sealed-'+width+'.png',animations:'disabled'})
      assert.equal(claimCount,0)
      await page.getByRole('button',{name:'开',exact:true}).click()
+     if(width!==1280)await page.waitForFunction(()=>document.querySelector('.envelope')?.getAttribute('data-pressing')==='true' && getComputedStyle(document.querySelector('.envelope')!).animationName.includes('paperWiggle'))
      await page.getByText('27 挂号费',{exact:true}).waitFor()
-     await page.getByText('已抢光',{exact:true}).waitFor()
+     await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.lining')!).opacity)===1)
+     assert.equal(await page.locator('.flap span').count(),2)
+     assert.equal(await page.getByText('已抢光',{exact:true}).count(),0)
      await page.getByRole('button',{name:'查看详情',exact:true}).click()
-     await page.getByText('手气王 · 测试院友 · 27 挂号费',{exact:true}).waitFor()
-     await page.screenshot({path:dir+'/detail-'+engine.name()+'-'+width+'.png'})
-     await page.getByRole('button',{name:'关闭详情'}).click()
+     await page.locator('.envelope').getByRole('region',{name:'领取详情'}).getByText(/测试院友 · 27 挂号费/).waitFor()
+     assert.equal(await page.getByRole('dialog').count(),0)
+     assert.equal(await page.locator('.lucky svg').count(),1)
+     await page.screenshot({path:dir+'/detail-'+engine.name()+'-'+width+'.png',animations:'disabled'})
+     await page.getByRole('button',{name:'返回红包'}).click()
      assert.equal(claimCount,1)
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
      if(engine===chromium)await page.screenshot({path:dir+'/packet-'+width+'.png',animations:'disabled'})
+     soldOutForOther=true
+     await mount('')
+     await page.getByLabel('红包口令').fill('新年快乐')
+     await page.getByRole('button',{name:'开',exact:true}).click()
+     await page.getByText('已抢光',{exact:true}).waitFor()
+     await page.getByRole('button',{name:'查看详情'}).waitFor()
+     if(engine===chromium)await page.screenshot({path:dir+'/sold-out-'+width+'.png',animations:'disabled'})
      if(width===1280){
       await mount('#admin')
       await page.getByLabel('红包名称').fill('后台配置测试')
@@ -71,8 +85,10 @@ async function run(){
       await page.getByLabel('开启时间（北京时间）').fill('2027-01-01T00:00')
       await page.getByLabel('结束时间（北京时间）').fill('2027-01-02T00:00')
       await page.getByLabel('红包总份数').fill('5')
-      await page.getByLabel('奖励类型').selectOption('RANDOM_POINTS')
-      await page.getByLabel('总预算').fill('27')
+      await page.getByLabel('奖励类型').selectOption('MIXED_BADGE')
+      await page.getByLabel('普通红包预算').fill('27')
+      await page.getByLabel('指定勋章').selectOption('badge-fixture')
+      await page.getByText(/这 74 另行预留/).waitFor()
       await page.getByLabel('每份最低额').fill('3')
       await page.getByLabel('每份最高额').fill('8')
       if(engine===chromium)await page.screenshot({path:dir+'/admin.png',fullPage:true})
