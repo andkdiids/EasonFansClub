@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TouchEvent 
 import { createNavigationMemory } from '@/lib/navigation-memory'
 import { getPostReturnVisit, POST_RETURN_VISIT_MAX_AGE_MS } from '@/lib/post-return-visit'
 import { HomeHero } from '@/components/HomeHero'
+import { UiIcon } from '@/components/UiIcon'
 import { HomeUpdateModal } from '@/components/HomeUpdateModal'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { HomeAnywhereDoorMediaPreview } from '@/components/HomeAnywhereDoorMediaPreview'
@@ -540,13 +541,15 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         {failed ? <p className="community-error">{homeText.loadError}</p> : null}
 
         <div className="home-first-row" aria-label="首页第一行">
-        <section className="community-stats home-checkin-stats home-first-row-data" aria-label="E院数据与挂号状态">
-          <div className="stat-members"><span>{homeText.members}</span><strong>{data.siteStats ? fmt(data.siteStats.memberCount) : '—'}</strong></div>
+        <section className="community-stats home-checkin-stats home-first-row-data home-mobile-status-overview" aria-label="E院数据与挂号状态">
+          <div className="stat-members"><span className="home-status-icon" aria-hidden="true"><UiIcon name="friends" /></span><span>{homeText.members}</span><strong>{data.siteStats ? fmt(data.siteStats.memberCount) : '—'}</strong></div>
           <Link href="/checkin" className={`stat-registration ${checkinStateClass}`}>
+            <span className="home-status-icon" aria-hidden="true"><UiIcon name={checkinDisplay.status === "checked-in" ? "check" : "calendar"} /></span>
             {checkinDisplay.status === 'checked-in' ? (
-              <div className="stat-total stat-registration-total" aria-label="今日挂号人数">
+              <div className="stat-total stat-registration-total" data-status-complete aria-label="今日挂号人数">
                 <span>{homeText.todayCheckins}</span>
                 <strong>{fmt(checkinDisplay.todayCheckInCount)}</strong>
+                <small className="home-status-completed">已挂号</small>
               </div>
             ) : checkinDisplay.status === 'not-checked-in' ? (
               <div className="stat-checkin stat-registration-cta">
@@ -562,12 +565,13 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
               </div>
             )}
           </Link>
-          <div className="stat-birthdays"><span>{homeText.birthdays}</span><strong>{data.siteStats ? fmt(data.siteStats.todayBirthdays) : '—'}</strong></div>
-          <Link href="/games/daily-prescription" className="stat-prescription">
+          <div className="stat-birthdays"><span className="home-status-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="M4 13h16v6H4zm2 0v-3h12v3M3 21h18M8 10V7m4 3V7m4 3V7M8 4h.01M12 3h.01M16 4h.01M4 15c2 0 2 1 4 1s2-1 4-1 2 1 4 1 2-1 4-1"/></svg></span><span>{homeText.birthdays}</span><strong>{data.siteStats ? fmt(data.siteStats.todayBirthdays) : '—'}</strong></div>
+          <Link href="/games/daily-prescription" className="stat-prescription" data-status-complete={dailyPrescription.status === "claimed" || undefined}>
+            <span className="home-status-icon" aria-hidden="true"><UiIcon name="log" /></span>
             <span>{homeText.dailyPrescription}</span>
             {dailyPrescription.status === 'claimed' ? <>
-              <strong>+{fmt(dailyPrescription.points)} {homeText.prescriptionFee}</strong>
-              <small>{homeText.prescriptionClaimed} / {homeText.prescriptionView} →</small>
+              <strong className="home-status-reward">+{fmt(dailyPrescription.points)} <span>{homeText.prescriptionFee}</span></strong>
+              <small><span className="home-status-desktop-claim">{homeText.prescriptionClaimed} / </span>{homeText.prescriptionView} →</small>
             </> : <>
               <strong>{homeText.prescriptionPending}</strong>
               <small>{homeText.goPrescription} →</small>
