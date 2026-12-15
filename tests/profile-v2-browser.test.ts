@@ -350,7 +350,9 @@ test('右上角更多菜单：本人显示隐私设置，他人不显示（移�
       const labels = (await menu.locator('a, button').allTextContents()).map((text) => text.trim())
       assert.ok(labels.includes('隐私设置'), `${width}px 本人菜单包含隐私设置`)
       assert.equal(await menu.locator('a[href="/settings/privacy"]').count(), 1, `${width}px 隐私设置指向现有设置页`)
-      assert.ok(labels.indexOf('隐私设置') < labels.indexOf('取消'), `${width}px 隐私设置在取消之前`)
+      assert.equal(labels.at(-1), '退出登录')
+      assert.ok(labels.includes('隐私设置'))
+      assert.ok(!labels.includes('取消'))
       await page.keyboard.press('Escape')
       await page.waitForTimeout(120)
 
