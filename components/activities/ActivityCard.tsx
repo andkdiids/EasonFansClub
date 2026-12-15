@@ -12,7 +12,7 @@ const statusClasses = {
 } as const
 
 export function ActivityStatusBadge({ activity }: Readonly<{ activity: Pick<ActivityView, 'displayStatus'> }>) {
-  return <span className={`inline-flex shrink-0 items-center rounded-sm border px-2 py-0.5 text-xs font-bold ${statusClasses[activity.displayStatus]}`}>{activityStatusLabel(activity.displayStatus)}</span>
+  return <span className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusClasses[activity.displayStatus]}`}>{activityStatusLabel(activity.displayStatus)}</span>
 }
 
 export function ActivityCard({ activity, href = `/activities/${activity.id}`, participation, onNavigate }: Readonly<{
@@ -33,25 +33,25 @@ export function ActivityCard({ activity, href = `/activities/${activity.id}`, pa
   const participationLabel = participation?.status === 'APPROVED' ? '已通过' : participation?.status === 'PENDING' ? '待审核' : participation?.status === 'REJECTED' ? '未通过' : null
   const rewardLabel = participation?.rewardStatus === 'GRANTED' ? '奖励已发放' : participation?.rewardStatus === 'PENDING' ? '奖励待发放' : null
   return (
-    <Link href={href} onNavigate={onNavigate} className="group flex min-w-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)]">
-      <div className="relative aspect-[3/4] w-24 shrink-0 self-start overflow-hidden bg-[var(--surface-subtle)] sm:w-32">
+    <Link href={href} onNavigate={onNavigate} className="activity-discovery-card group flex min-w-0 gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)] sm:gap-4 sm:p-3">
+      <div className="relative aspect-[3/4] w-[clamp(4.75rem,23vw,7.75rem)] shrink-0 self-start overflow-hidden rounded-xl bg-[var(--surface-subtle)]">
         {cover ? <>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={cover} alt={`${activity.title}活动封面`} className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
         </> : <div className="absolute inset-0 flex items-center justify-center text-3xl font-black text-[var(--foreground-muted)]">E</div>}
       </div>
-      <div className="min-w-0 flex-1 p-3 sm:p-4">
+      <div className="flex min-w-0 flex-1 flex-col py-0.5 pr-1 sm:py-1">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5"><ActivityStatusBadge activity={activity} /><span className="truncate text-[11px] font-black text-[var(--foreground-muted)]">{activityTypeLabels[activity.type]}</span>{activity.isFeatured ? <span className="text-[11px] font-black text-[var(--warning)]">精选</span> : null}{activity.pinToPlaza && activity.displayStatus !== 'ENDED' && activity.displayStatus !== 'CANCELLED' ? <span className="text-[11px] font-black text-[var(--primary)]">广场置顶</span> : null}</div>
-        <h2 className="mt-2 line-clamp-2 break-words text-base font-black text-[var(--foreground)] sm:text-lg">{activity.title}</h2>
+        <h2 className="mt-1.5 break-words text-[15px] font-extrabold leading-tight text-[var(--foreground)] sm:text-lg">{activity.title}</h2>
         {activity.subtitle ? <p className="mt-1 line-clamp-1 text-xs text-[var(--foreground-muted)]">{activity.subtitle}</p> : null}
-        <div className="mt-2 space-y-1 text-[11px] leading-5 text-[var(--foreground-muted)] sm:text-xs">
+        <div className="mt-1.5 space-y-0.5 text-xs leading-[1.4] text-[var(--foreground-muted)]">
           {activity.startsAt ? <p className='break-words'>{activityDateRangeLabel(activity.startsAt, activity.endsAt)}</p> : null}
           {activity.locationName ? <p className="break-words">地点：{activity.locationName}</p> : null}
           {isTopicActivity ? <>
             {participationLabel ? <p>{participationLabel}{rewardLabel ? ` · ${rewardLabel}` : ''}</p> : null}
           </> : <p>{activity.signupLimit !== null && activity.signupLimit > 0 ? `报名：${activity.signupCount}/${activity.signupLimit}` : `报名：${activity.signupCount}人`}</p>}
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs font-semibold">{registrationLabel ? <span className={isOpen ? "text-[var(--success)]" : "text-[var(--foreground-muted)]"}>{registrationLabel}</span> : null}<span className="ml-auto text-[var(--primary)]">{isOpen ? "查看报名 →" : "查看 →"}</span></div>
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pt-2 text-xs font-semibold">{registrationLabel ? <span className={isOpen ? "text-[var(--success)]" : "text-[var(--foreground-muted)]"}>{registrationLabel}</span> : null}<span className="ml-auto text-[var(--primary)]">{isOpen ? "查看报名 →" : "查看 →"}</span></div>
       </div>
     </Link>
   )

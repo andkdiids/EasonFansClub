@@ -60,9 +60,22 @@ export function ActivityRegistrationButton({ activity, isAuthenticated, initialR
   useEffect(()=>setInteractive(true),[])
   useEffect(()=>{
     if(!inlineAction.current || typeof IntersectionObserver === 'undefined') return
-    const observer=new IntersectionObserver(([entry])=>setActionVisible(Boolean(entry?.isIntersecting || (entry?.boundingClientRect.top ?? 0)>0)),{threshold:0.1})
-    observer.observe(inlineAction.current)
-    return ()=>observer.disconnect()
+    const action=inlineAction.current
+    const nav=document.querySelector('.app-mobile-nav')
+    let observer: IntersectionObserver | undefined
+    const connect=()=>{
+      observer?.disconnect()
+      const inset=nav?.getBoundingClientRect().height ?? 0
+      observer=new IntersectionObserver(([entry])=>setActionVisible(Boolean(entry && entry.intersectionRatio>=.98)),{
+        rootMargin: '0px 0px -'+Math.ceil(inset)+'px 0px', threshold:[0,.98,1],
+      })
+      observer.observe(action)
+    }
+    connect()
+    const resize=typeof ResizeObserver==='undefined'||!nav?null:new ResizeObserver(connect)
+    if(nav)resize?.observe(nav)
+    window.addEventListener('resize',connect)
+    return ()=>{observer?.disconnect();resize?.disconnect();window.removeEventListener('resize',connect)}
   },[])
   const [ticketOpen,setTicketOpen] = useState(false)
   const initialAvailability = getActivityRegistrationState(activity, initialRegistrationCount)
@@ -265,9 +278,9 @@ export function ActivityRegistrationButton({ activity, isAuthenticated, initialR
         <div><h2 id={`activity-registration-${activity.id}`} className="text-lg font-black text-[var(--foreground)]">活动报名</h2><p className="mt-1 text-sm font-bold text-[var(--foreground-muted)]">{registrationText}</p></div>
         {isRegistered && registration?.verifiedAt ? <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-black text-[var(--success)]">{registration.checkInSource === 'AUTO_AFTER_ACTIVITY_END' ? '活动结束自动核销' : '已核销'}</span> : isCancelled ? <span className="rounded-full bg-slate-500/15 px-3 py-1 text-xs font-black text-[var(--foreground-muted)]">已取消报名</span> : isActivityCancelled ? <span className="rounded-full bg-rose-500/15 px-3 py-1 text-xs font-black text-[var(--danger)]">活动取消</span> : null}
       </div>
-      {!isActivityCancelled && !isRegistered && !isCancelled ? <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-4 text-sm font-bold text-[var(--foreground-muted)]"><span>报名费用</span><strong className="text-[var(--foreground)]">{feeLabel(activity.registrationFee)}</strong></div> : null}
       {!isRegistered && !isCancelled && canRegister && activity.linkedMaterial ? <p className="mt-2 text-xs font-bold leading-5 text-[var(--foreground-muted)]">报名即代表兑换本活动物料 ×1</p> : null}
       <div ref={inlineAction} className="mt-3 flex flex-wrap items-center gap-3">
+        {!isActivityCancelled && !isRegistered && !isCancelled ? <div className="mr-auto flex flex-wrap items-baseline gap-x-2 text-sm text-[var(--foreground-muted)]"><span>报名费用</span><strong className="text-[var(--foreground)]">{feeLabel(activity.registrationFee)}</strong></div> : null}
         {!isAuthenticated ? (
           !isActivityCancelled && !isCancelled && !activityMaterialUnavailable && registrationState === 'AVAILABLE' ? <Link href={loginHref} className={buttonClass}>登录后报名</Link> : <button type="button" disabled className={buttonClass}>{currentLabel}</button>
         ) : (
