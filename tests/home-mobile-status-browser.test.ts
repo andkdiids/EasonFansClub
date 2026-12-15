@@ -64,9 +64,18 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
       const boxes = await Promise.all((await cell.all()).map(item => item.boundingBox()))
       assert.ok(boxes.every(box => box && Math.abs(box.y - boxes[0]!.y) < 1 && Math.abs(box.width - boxes[0]!.width) < 1))
       const card = (await section.boundingBox())!
-      assert.equal(card.height, 84)
+      assert.equal(card.height, 98)
       const door = (await page.getByRole('region', { name: '随意门' }).boundingBox())!
       assert.ok(Math.abs(door.x - card.x) < 1 && Math.abs(door.width - card.width) < 1)
+      const hero = (await page.locator('.community-content').boundingBox())!
+      assert.ok(Math.abs(card.y - hero.y - 12) < 1)
+      assert.ok(Math.abs(door.y - card.y - card.height - 12) < 1)
+      for (const item of await cell.all()) {
+        const icon = (await item.locator(".home-status-icon svg").boundingBox())!
+        const value = (await item.locator("strong").boundingBox())!
+        assert.ok(icon.y - card.y >= 15)
+        assert.ok(card.y + card.height - value.y - value.height >= 15)
+      }
       const corners = await page.locator('.community-content :is(.home-mobile-status-overview,.community-panel,.community-announcement)').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).borderTopLeftRadius))
       assert.deepEqual([...new Set(corners)], ['14px'])
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
