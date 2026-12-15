@@ -114,7 +114,7 @@ export function ActivitiesListClient({ initialDiscovery, isAuthenticated = false
       <div className="flex items-center gap-2">
         <label className="relative min-w-0 flex-1">
           <span className="sr-only">搜索活动</span>
-          <input type="search" value={query} onChange={event=>{setQuery(event.target.value);setPage(1);setReload(0)}} placeholder="搜索活动" className="min-h-10 w-full rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)]" />
+          <input type="search" disabled={!ready} value={query} onChange={event=>{setQuery(event.target.value);setPage(1);setReload(0)}} placeholder="搜索活动" className="min-h-10 w-full rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)]" />
         </label>
         <details ref={filterPanel} className="activity-type-filter shrink-0">
           <summary aria-label="筛选活动类型" title="筛选活动类型" onClick={()=>setDraftType(type)} className="grid size-10 cursor-pointer list-none place-items-center rounded-full border border-[var(--border)] text-[var(--foreground)] [&::-webkit-details-marker]:hidden">
@@ -124,17 +124,17 @@ export function ActivitiesListClient({ initialDiscovery, isAuthenticated = false
           <div className="activity-type-options rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 shadow-lg" aria-label="活动类型">
             <p className="mb-2 text-sm font-semibold">活动类型</p>
             <div className="grid max-h-[45dvh] grid-cols-2 gap-2 overflow-auto text-sm">
-              {(['ALL',...activityTypeValues] as const).map(option=><button key={option} type="button" aria-pressed={draftType===option} onClick={()=>setDraftType(option)} className={'min-h-9 rounded-lg border px-2 text-left '+(draftType===option?'border-[var(--primary)] text-[var(--primary)]':'border-[var(--border)]')}>{option==='ALL'?'全部类型':activityTypeLabels[option]}</button>)}
+              {(['ALL',...activityTypeValues] as const).map(option=><button key={option} type="button" disabled={!ready} aria-pressed={draftType===option} onClick={()=>setDraftType(option)} className={'min-h-9 rounded-lg border px-2 text-left '+(draftType===option?'border-[var(--primary)] text-[var(--primary)]':'border-[var(--border)]')}>{option==='ALL'?'全部类型':activityTypeLabels[option]}</button>)}
             </div>
             <div className="mt-3 flex justify-end gap-2 text-sm">
-              <button type="button" className="min-h-9 px-2" onClick={()=>setDraftType('ALL')}>重置</button>
-              <button type="button" className="min-h-9 rounded-full bg-[var(--primary)] px-4 text-[var(--primary-foreground)]" onClick={()=>{setType(draftType);setPage(1);setReload(0);if(filterPanel.current)filterPanel.current.open=false}}>确认</button>
+              <button type="button" disabled={!ready} className="min-h-9 px-2" onClick={()=>setDraftType('ALL')}>重置</button>
+              <button type="button" disabled={!ready} className="min-h-9 rounded-full bg-[var(--primary)] px-4 text-[var(--primary-foreground)]" onClick={()=>{setType(draftType);setPage(1);setReload(0);if(filterPanel.current)filterPanel.current.open=false}}>确认</button>
             </div>
           </div>
         </details>
       </div>
 
-      <div role="group" aria-label="活动状态" className="mt-3 flex gap-1 sm:gap-2">{(['ALL', 'ONGOING', 'UPCOMING', 'ENDED'] as const).map((item) => <button key={item} type="button" aria-pressed={status === item} onClick={() => { setStatus(item); setPage(1); setReload(0) }} className={`min-h-9 flex-1 whitespace-nowrap rounded-full border px-1 text-xs font-semibold sm:flex-none sm:px-3 ${status === item ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-[var(--border)] text-[var(--foreground-muted)]'}`}>{item === 'ALL' ? '全部活动' : activityDisplayStatusLabels[item]}</button>)}</div>
+      <div role="group" aria-label="活动状态" className="mt-3 flex gap-1 sm:gap-2">{(['ALL', 'ONGOING', 'UPCOMING', 'ENDED'] as const).map((item) => <button key={item} type="button" disabled={!ready} aria-pressed={status === item} onClick={() => { setStatus(item); setPage(1); setReload(0) }} className={`min-h-9 flex-1 whitespace-nowrap rounded-full border px-1 text-xs font-semibold sm:flex-none sm:px-3 ${status === item ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-[var(--border)] text-[var(--foreground-muted)]'}`}>{item === 'ALL' ? '全部活动' : activityDisplayStatusLabels[item]}</button>)}</div>
       <div className="mt-4 flex items-center justify-between gap-3 text-sm font-bold text-[var(--foreground-muted)]">
         <span>共 {discovery.total} 个活动</span>
         {query || status !== 'ONGOING' || type !== 'ALL' ? <button type="button" onClick={() => { setQuery(''); setStatus('ONGOING'); setType('ALL'); setPage(1); setReload(0) }} className="font-black text-[var(--primary)] underline underline-offset-4">清除筛选</button> : null}
