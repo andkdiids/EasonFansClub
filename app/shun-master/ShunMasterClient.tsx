@@ -1053,9 +1053,9 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       // never renders as a backdrop with only the dialog border.
       if (
         document.visibilityState === 'hidden' ||
-        !Number.isFinite(height) || height < 160 ||
+        !Number.isFinite(height) || height < Math.min(280, layoutHeight * .55) ||
         !Number.isFinite(offsetTop) || !Number.isFinite(layoutHeight) ||
-        offsetTop > layoutHeight - 160
+        offsetTop < 0 || offsetTop + height > layoutHeight + 16 || offsetTop > layoutHeight - Math.min(280, layoutHeight * .55)
       ) return
       page.style.setProperty('--shun-safe-height', height + 'px')
       page.style.setProperty('--shun-keyboard-gap', Math.max(0, layoutHeight - height - offsetTop) + 'px')

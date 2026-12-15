@@ -533,7 +533,9 @@
 .itemHeaderClose,.friendClose,.friendBack{box-sizing:border-box;display:grid;place-items:center;
   width:44px;height:44px;min-height:44px;padding:0;border:1px solid #9b795266;border-radius:8px;
   background:transparent;color:inherit;font-size:1.35rem;line-height:1;cursor:pointer}
-.friendView{box-sizing:border-box;display:flex;flex-direction:column;min-height:0;height:100%;max-height:inherit;overflow:hidden}
+.friendView{box-sizing:border-box;display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:auto;overscroll-behavior:contain}
+.itemBox[data-view=friends][open]{height:min(34rem,85vh);height:min(34rem,85dvh)}
+.itemBox[data-view=friends][open] .friendGrid{min-height:60px}
 .friendHeader{flex:none;display:flex;align-items:center;gap:8px;padding:10px clamp(12px,3vw,18px) 6px}
 .friendHeader h2{flex:1 1 auto;margin:0;text-align:center;font-size:1.05rem;font-weight:700}
 .friendSearchRow{flex:none;position:relative;padding:0 clamp(12px,3vw,18px) 8px}
@@ -726,6 +728,16 @@
  }
  .pageV5.pageV3 .itemBox[open] { width:min(560px,calc(100% - 28px)); }
  .pageV5.pageV3 .modal[data-dialog-fallback='true'] .modalBody { border:1px solid #9b7952; border-radius:13px; }
+}
+
+/* The picker has a definite block size; WKWebView cannot resolve it through a percentage-sized child. */
+@media (max-width:767px) {
+  .pageV5.pageV3 .itemBox[data-view=friends][open],
+  .pageV5 .pickCard[data-mode=friends] {
+    --shun-friend-box-height: clamp(min(220px,70vh), calc(var(--shun-safe-height,82vh) - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)), 544px);
+    max-height: var(--shun-friend-box-height);
+  }
+  .pageV5.pageV3 .itemBox[data-view=friends][open] { height: var(--shun-friend-box-height); }
 }
 
 .itemBoxFallbackBackdrop { position:fixed; inset:0; z-index:119; display:block; width:100%; height:100%; border:0; padding:0; background:#16120cb3; }
