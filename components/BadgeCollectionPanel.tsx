@@ -1,6 +1,8 @@
 'use client'
 
 import Link from 'next/link'
+import { BadgeMuseumPreview } from '@/components/BadgeMuseumPreview'
+import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BadgeImage, BadgeName } from '@/components/UserDisplayName'
 import { rememberPublicBadgeEquipment } from '@/lib/public-badge-equipment-memory'
@@ -41,7 +43,7 @@ async function readBadgeTrackingState(badgeId: string) {
 export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrack = false, refreshProgress = false, onEquip, onUnequip, onShare, busy, museumPreview, equipmentError }: BadgeDetailDialogProps) {
   const [displayBadge, setDisplayBadge] = useState(badge)
   const dialogRef = useRef<HTMLElement>(null)
-  const museum = Boolean(museumPreview)
+  const museum = Boolean(museumPreview || (displayBadge.serialEdition && displayBadge.status !== 'HIDDEN' && !displayBadge.isGrayed && displayBadge.imageUrl))
   const closeRef = useRef(onClose)
   useEffect(() => { closeRef.current = onClose }, [onClose])
   useEffect(() => {
@@ -160,7 +162,9 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
     <div className="badge-detail-backdrop" role="presentation" onMouseDown={onClose}>
       <section ref={dialogRef} className={museum ? "badge-detail-dialog badge-museum-immersive" : "badge-detail-dialog max-w-md"} role="dialog" aria-modal="true" aria-label={`${displayBadge.name}勋章详情`} onMouseDown={(event) => event.stopPropagation()}>
         <button type="button" className="badge-detail-close" onClick={onClose} aria-label="关闭勋章详情">×</button>
-        {museumPreview ?? <BadgeImage badge={displayBadge} size="detail" grayscale={displayBadge.isGrayed} />}
+        {museumPreview ?? (museum && displayBadge.serialEdition && displayBadge.imageUrl
+          ? <BadgeMuseumPreview name={displayBadge.name} imageUrl={displayBadge.imageUrl} maskUrl={getMuseumFoilMask(displayBadge.imageUrl)} serialEdition={displayBadge.serialEdition} />
+          : <BadgeImage badge={displayBadge} size="detail" grayscale={displayBadge.isGrayed} />)}
         {!museum ? <h3><BadgeName badge={displayBadge} /></h3> : meaning}
         <p className="badge-detail-rarity">{BADGE_RARITY_LABELS[displayBadge.rarity]} · {displayBadge.series?.name || '未分类'}{!museum || displayBadge.status !== 'OBTAINED' || displayBadge.isGrayed ? <> · {displayBadge.status === 'OBTAINED' ? (displayBadge.isGrayed ? '暂时失效' : '已获得') : displayBadge.status === 'HIDDEN' ? '隐藏勋章' : '尚未获得'}</> : null}</p>
         {displayBadge.tierGroupCode && displayBadge.tierLevel ? <p className="badge-detail-rarity">{displayBadge.tierGroupCode} · 第 {displayBadge.tierLevel} 级{displayBadge.isHighestTier ? ' · 当前最高等级' : ''}</p> : null}

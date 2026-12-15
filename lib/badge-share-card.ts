@@ -9,6 +9,7 @@ import { prisma } from '@/lib/prisma'
 import { formatUid } from '@/lib/uid'
 import { activeUserBadgeWhere } from '@/lib/badge-validity'
 import { resolveBadgeVisibility } from '@/lib/badge-visibility'
+import { formatBadgeCollectionNumber } from '@/lib/badge-serial-policy'
 
 const CARD_WIDTH = 900
 const CARD_HEIGHT = 1200
@@ -107,6 +108,7 @@ export async function generateBadgeShareCard(userId: string, badgeId: string) {
     select: {
       isHidden: true,
       obtainedAt: true,
+      serialSlot: { select: { serial: true } },
       Badge: {
         select: {
           id: true,
@@ -115,6 +117,7 @@ export async function generateBadgeShareCard(userId: string, badgeId: string) {
           iconUrl: true,
           visibility: true,
           rarity: true,
+          serialEdition: { select: { enabled: true, digits: true, kind: true, total: true } },
           availableFrom: true,
           availableUntil: true,
           Series: { select: { name: true } },
@@ -166,7 +169,11 @@ export async function generateBadgeShareCard(userId: string, badgeId: string) {
     ${imageMarkup}
     <line x1="220" y1="955" x2="680" y2="955" stroke="#c58b3a" stroke-width="2" opacity="0.55"/>
   </svg>`
+  const edition = record.Badge.serialEdition
+  const serial = edition?.enabled && record.serialSlot && (edition.kind === 'TIMED' || edition.total !== null)
+    ? formatBadgeCollectionNumber(record.serialSlot.serial, edition.digits, edition.kind === 'LIMITED' ? edition.total : null) : null
   const textLayerInputs: ShareTextLayerInput[] = [
+    ...(serial ? [{ text: 'LIMITED EDITION · ' + serial, top: 520, width: 520, fontSize: 21, color: '#74562d', weight: 700 }] : []),
     { text: '私家E院 · EasonFansClub', top: 72, width: 760, fontSize: 30, color: '#0f5f78', weight: 800 },
     ...wrapText(badgeName, 15, 2).map((line, index) => ({ text: line, top: 560 + index * 60, width: 760, fontSize: 46, color: '#173d4d', weight: 800 })),
     ...wrapText(subtitle, 24, 2).map((line, index) => ({ text: line, top: 690 + index * 36, width: 760, fontSize: 24, color: '#0f5f78', weight: 700 })),

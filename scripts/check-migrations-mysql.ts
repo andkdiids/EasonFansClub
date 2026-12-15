@@ -51,7 +51,7 @@ const POSTGRES_PATTERNS: Pattern[] = [
   { code: 'PG_CURRENT_SCHEMA', message: 'PostgreSQL current_schema() detected', regex: /\bcurrent_schema\s*\(/gi },
   { code: 'PG_RAISE_EXCEPTION', message: 'PostgreSQL RAISE EXCEPTION detected', regex: /\bRAISE\s+EXCEPTION\b/gi },
   { code: 'PG_TYPE_CATALOG', message: 'PostgreSQL pg_type catalog detected', regex: /\bpg_type\b/gi },
-  { code: 'PG_SERIAL', message: 'PostgreSQL SERIAL type detected', regex: /\bSERIAL\b/gi },
+  { code: 'PG_SERIAL', message: 'PostgreSQL SERIAL type detected', regex: /(?<![\x60\w$])SERIAL(?![\x60\w$])/gi },
   { code: 'PG_UUID_OSSP', message: 'PostgreSQL uuid-ossp extension detected', regex: /\buuid-ossp\b/gi },
   { code: 'PG_GEN_RANDOM_UUID', message: 'PostgreSQL gen_random_uuid() detected', regex: /\bgen_random_uuid\s*\(/gi },
   {

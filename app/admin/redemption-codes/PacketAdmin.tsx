@@ -4,7 +4,7 @@ type Row={id:string;name:string;status:string;totalSlots:number;claimedSlots:num
 type RecordRow={id:string;uid:number|null;nickname:string|null;createdAt:string;pointsAmount:number;status:string;reward:unknown;journal:unknown}
 const endpoint='/api/admin/redemption-codes/packets'
 const outcomes:Record<string,string>={DRAFT:'草稿',ACTIVE:'已发布',SCHEDULED:'待开启',SOLD_OUT:'已抢完',ENDED:'已结束',CANCELLED:'已取消'}
-const fields={POINTS:'固定挂号费',RANDOM_POINTS:'随机挂号费',BADGE:'勋章',BADGE_AND_POINTS:'勋章和挂号费',AVATAR_FRAME:'头像框',SHUN_ITEM:'顺大师道具'}
+const fields={POINTS:'固定挂号费',RANDOM_POINTS:'随机挂号费',BADGE:'勋章',BADGE_AND_POINTS:'每份都有勋章和挂号费',MIXED_BADGE:'混合红包（随机勋章 + 挂号费）',AVATAR_FRAME:'头像框',SHUN_ITEM:'顺大师道具'}
 const items={EXTRA_ATTEMPT:'顺手牵羊',FRIEND_GIFT:'天使的礼物',EXTRA_SUSPECT:'十面埋伏',REVENGE:'最佳损友',TARGET_FRIEND:'任我顺',DOUBLE_AMOUNT:'碌卡',RETRY_CAPTURE:'时光倒流'}
 const input='block w-full min-h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[var(--foreground)]'
 const button='min-h-10 rounded-lg border border-[var(--border)] px-3 font-semibold'
@@ -56,19 +56,20 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    <label>结束时间（北京时间）<input className={input} name="end" type="datetime-local" required/></label>
    <label>红包总份数<input className={input} name="total" type="number" min={1} max={100000} required/></label>
    <label>每人领取上限<input className={input} name="perUser" type="number" min={1} max={100} required defaultValue={1}/></label>
-   <label>红包祝福<input className={input} name="blessing" maxLength={120}/></label>
+   <label>红包祝福语<input className={input} name="blessing" maxLength={120} placeholder="例如：新年快乐，好运相随"/></label>
    <label>背景主题<select className={input} name="theme"><option value="VERMILION">朱红</option><option value="WINE">暗红</option><option value="CHAMPAGNE">香槟金</option></select></label>
    <label>封面上传<input className={input} aria-label="封面上传" type="file" accept="image/png,image/jpeg,image/webp,image/avif" onChange={e=>void upload(e.target.files?.[0])}/></label>
    {cover?<p className="self-center">封面已上传 <button className={button} type="button" onClick={()=>setCover('')}>移除</button></p>:null}
    <label className="sm:col-span-2">活动说明<textarea className={input} name="description" maxLength={3000}/></label>
    <label>奖励类型<select className={input} value={type} onChange={e=>setType(e.target.value)}>{Object.entries(fields).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
    {type==='POINTS'||type==='BADGE_AND_POINTS'?<label>每份挂号费<input name="points" className={input} type="number" min={1} required/></label>:null}
-   {type==='RANDOM_POINTS'?<><label>总预算<input name="budget" className={input} type="number" min={1} required/></label><label>每份最低额<input name="min" className={input} type="number" min={1} required/></label><label>每份最高额<input name="max" className={input} type="number" min={1} required/></label></>:null}
-   {type==='BADGE'||type==='BADGE_AND_POINTS'?<label>指定勋章<select name="badgeId" className={input} required><option value="">请选择</option>{badges.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>:null}
+   {type==='RANDOM_POINTS'||type==='MIXED_BADGE'?<><label>{type==='MIXED_BADGE'?'普通红包预算':'总预算'}<input name="budget" className={input} type="number" min={1} required/></label><label>每份最低额<input name="min" className={input} type="number" min={1} required/></label><label>每份最高额<input name="max" className={input} type="number" min={1} required/></label></>:null}
+   {type==='MIXED_BADGE'?<p className="text-xs text-slate-500">随机一份为勋章奖，其余发随机挂号费。中奖人已拥有同款勋章时改发 74 挂号费；这 74 另行预留。请至少设置两份。</p>:null}
+   {type==='BADGE'||type==='BADGE_AND_POINTS'||type==='MIXED_BADGE'?<label>指定勋章<select name="badgeId" className={input} required><option value="">请选择</option>{badges.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>:null}
    {type==='AVATAR_FRAME'?<label>指定头像框<select name="frameId" className={input} required><option value="">请选择</option>{frames.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>:null}
    {type==='SHUN_ITEM'?<><label>道具<select name="code" className={input}>{Object.entries(items).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label><label>数量<input name="quantity" type="number" min={1} max={20} defaultValue={1} required className={input}/></label></>:null}
    <label className="sm:col-span-2">指定领取 UID（逗号或空格分隔）<input className={input} name="uids"/></label>
-   <div className="flex flex-wrap gap-4 sm:col-span-2">{[['publicClaim','公开领取',true],['showClaims','显示领取记录',false],['showRemaining','显示剩余数量',true],['allowEarlyEnd','允许提前结束',false],['publish','保存并发布',false]].map(([id,label,value])=><label key={String(id)}><input name={String(id)} type="checkbox" defaultChecked={Boolean(value)}/> {label}</label>)}</div>
+   <div className="flex flex-wrap gap-4 sm:col-span-2">{[['publicClaim','公开领取',true],['showClaims','显示领取昵称、金额及手气王',false],['showRemaining','显示剩余数量',true],['allowEarlyEnd','允许提前结束',false],['publish','保存并发布',false]].map(([id,label,value])=><label key={String(id)}><input name={String(id)} type="checkbox" defaultChecked={Boolean(value)}/> {label}</label>)}</div>
    <button className={button} disabled={busy} type="submit">{busy?'正在处理…':'保存红包'}</button>
   </form>
   {message?<p role="status">{message}</p>:null}

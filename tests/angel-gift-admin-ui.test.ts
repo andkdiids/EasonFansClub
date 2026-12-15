@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { calculateAngelGiftPrizePreview, parseAngelGiftPositiveInteger } from '@/lib/angel-gift-admin-preview'
+import { ANGEL_GIFT_PROBABILITY_TOTAL, angelGiftProbabilityText, parseAngelGiftProbability } from '@/lib/angel-gift-probability'
 import { resolveBadgeAcquisitionDescription } from '@/lib/badge-acquisition'
 
 const root = process.cwd()
@@ -73,51 +73,23 @@ test('POINTS 表单支持任意多条自定义金额', () => {
   assert.match(angelGiftManager, /同一主题可以添加任意多条不同金额的 POINTS Prize/)
 })
 
-test('每个 Prize 都有独立草稿 weight、enabled 和操作列', () => {
-  assert.match(angelGiftManager, /prizeDrafts\[prize\.id\]/)
-  assert.match(angelGiftManager, /updatePrizeDraft\(prize\.id, \{ weight:/)
-  assert.match(angelGiftManager, /updatePrizeDraft\(prize\.id, \{ enabled:/)
-  for (const heading of ['奖品', '类型', '内容', '权重', '概率', '状态', '操作']) assert.match(angelGiftManager, new RegExp(heading))
+test('后台奖品信息只展示一次，移动端无需横向滑动或逐项保存', () => {
+  assert.match(angelGiftManager, /aria-label="奖品列表"/)
+  assert.match(angelGiftManager, /配置概率（%）/)
+  assert.match(angelGiftManager, /inputMode="decimal"/)
+  assert.match(angelGiftManager, /统一保存概率/)
+  assert.doesNotMatch(angelGiftManager, /min-w-\[760px\]|统一初始权重/)
+  assert.match(angelGiftManager, /totalUnits === ANGEL_GIFT_PROBABILITY_TOTAL/)
 })
 
-test('实时概率预览按当前 enabled 权重计算，不使用服务端开奖结果', () => {
-  const initial = calculateAngelGiftPrizePreview([
-    { id: 'a', weight: '5', enabled: true },
-    { id: 'b', weight: '15', enabled: true },
-    { id: 'c', weight: '80', enabled: true },
-  ])
-  assert.equal(initial.totalWeight, 100)
-  assert.deepEqual(initial.rows.map((row) => row.probability), [5, 15, 80])
-
-  const changed = calculateAngelGiftPrizePreview([
-    { id: 'a', weight: '10', enabled: true },
-    { id: 'b', weight: '15', enabled: true },
-    { id: 'c', weight: '80', enabled: true },
-  ])
-  assert.ok(Math.abs(changed.rows[0].probability - 9.5238095238) < 0.000001)
-  assert.ok(Math.abs(changed.rows[1].probability - 14.2857142857) < 0.000001)
-  assert.ok(Math.abs(changed.rows[2].probability - 76.1904761904) < 0.000001)
-  assert.match(angelGiftManager, /calculateAngelGiftPrizePreview\(previewInputs\)/)
-  assert.match(angelGiftManager, /真正开奖仍由服务器 calculatePharmacyProbability \/ chooseWeightedPharmacyPrize 决定/)
-})
-
-test('disabled Prize 不计入前端概率预览且不会产生非有限数字', () => {
-  const preview = calculateAngelGiftPrizePreview([
-    { id: 'enabled', weight: '5', enabled: true },
-    { id: 'disabled', weight: '95', enabled: false },
-  ])
-  assert.equal(preview.totalWeight, 5)
-  assert.equal(preview.rows[0].probability, 100)
-  assert.equal(preview.rows[1].probability, 0)
-  assert.ok(preview.rows.every((row) => Number.isFinite(row.probability)))
-})
-
-test('非法 weight 立即判定为无效并阻止提交', () => {
-  for (const value of ['', '0', '-1', '1.5', 'NaN', Number.NaN]) assert.equal(parseAngelGiftPositiveInteger(value), null)
-  assert.equal(parseAngelGiftPositiveInteger('1'), 1)
-  assert.match(angelGiftManager, /权重必须是正整数/)
-  assert.match(angelGiftManager, /disabled=\{busy \|\| !selectedBadgeIds\.length \|\| !currentPrizeFormValid\}/)
-  assert.match(angelGiftManager, /不存在有效启用奖品|没有有效启用奖品/)
+test('直接保存小数百分比，精确验证 100%，而不是归一化输入', () => {
+  assert.deepEqual(['12.5', '37.125', '50.375'].map(parseAngelGiftProbability), [125000, 371250, 503750])
+  assert.equal(['12.5', '37.125', '50.375'].reduce((sum, value) => sum + (parseAngelGiftProbability(value) ?? 0), 0), ANGEL_GIFT_PROBABILITY_TOTAL)
+  assert.equal(parseAngelGiftProbability('0'), 0)
+  assert.equal(parseAngelGiftProbability('100.0000'), ANGEL_GIFT_PROBABILITY_TOTAL)
+  assert.deepEqual(['', '-1', '100.0001', '0.00001', 'abc', '1e2', 12].map(parseAngelGiftProbability), Array(7).fill(null))
+  assert.equal(angelGiftProbabilityText(1000000), '100')
+  assert.equal(angelGiftProbabilityText(125000), '12.5')
 })
 
 test('不同 Theme 的 Prize 查询严格使用 campaignId 隔离', () => {
@@ -150,5 +122,6 @@ test('服务器仍控制实际开奖概率和加权选择', () => {
   assert.match(pharmacy, /function calculatePharmacyProbability|export function calculatePharmacyProbability/)
   assert.match(pharmacy, /function chooseWeightedPharmacyPrize|export function chooseWeightedPharmacyPrize/)
   assert.match(pharmacy, /randomInt\(pool\.totalWeight\)/)
-  assert.match(angelGiftManager, /真正开奖仍由服务器/)
+  assert.match(pharmacy, /savePharmacyPrizeProbabilities/)
+  assert.match(pharmacy, /total !== ANGEL_GIFT_PROBABILITY_TOTAL/)
 })
