@@ -1,11 +1,14 @@
 'use client'
 
 import Link from 'next/link'
+import { useSyncExternalStore } from 'react'
+import { readAvatarFrameEffectsPreference, subscribeAvatarFrameEffectsPreference, writeAvatarFrameEffectsPreference, type AvatarFrameEffectsMode } from '@/lib/avatar-frame-effects'
 import { defaultDecorationPreference, decorationDensities, type DecorationControls } from '@/lib/site-decoration'
 import { useDecoration } from './DecorationProvider'
 
 export function DecorationSettings() {
   const context = useDecoration()
+  const effects = useSyncExternalStore(subscribeAvatarFrameEffectsPreference, readAvatarFrameEffectsPreference, () => 'full')
   const pref = context?.snapshot.preference ?? defaultDecorationPreference
   const controls: DecorationControls = { snow: pref.snow, lights: pref.lights, nav: pref.nav, density: pref.density }
   const change = (next: Partial<DecorationControls>) => context?.change({ mode: pref.mode === 'CLASSIC' ? 'CLASSIC' : 'AUTO', ...controls, ...next })
@@ -18,6 +21,13 @@ export function DecorationSettings() {
       <button type="button" aria-pressed={pref.mode === 'CLASSIC'} onClick={()=>context.change({mode:'CLASSIC',...controls})}>恢复经典默认</button>
     </div>
     <section className="sd-user-controls"><h2>视觉与动效</h2>
+      <label>头像框动效（本设备）
+        <select value={effects} onChange={event => writeAvatarFrameEffectsPreference(event.target.value as AvatarFrameEffectsMode)}>
+          <option value="full">完整</option>
+          <option value="reduced">精简</option>
+          <option value="off">关闭</option>
+        </select>
+      </label>
       <label>飘雪<input type="checkbox" checked={pref.snow} onChange={(event)=>change({snow:event.target.checked})} /></label>
       <label>灯串动画<input type="checkbox" checked={pref.lights} onChange={(event)=>change({lights:event.target.checked})} /></label>
       <label>导航栏装饰<input type="checkbox" checked={pref.nav} onChange={(event)=>change({nav:event.target.checked})} /></label>

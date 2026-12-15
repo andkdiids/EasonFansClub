@@ -8640,6 +8640,151 @@ body:has(.duel-page) .app-page-content {
   .activity-detail-layout > .contents > .activity-detail-aside { animation-delay: .055s; }
   @keyframes activity-editorial-enter { from { opacity: .6; translate: 0 6px; } to { opacity: 1; translate: none; } }
 }
+
+/* The frame owns the stacking context. Keep this wrapper transparent to stacking
+   so negative layers sit behind the original, untransformed artwork. */
+.avatar-frame-effects { display:contents; pointer-events:none }
+.avatar-frame-layer:has(.avatar-frame-effects) { overflow:clip; overflow-clip-margin:10px }
+.avatar-frame-effects *, .avatar-frame-effects *::after { pointer-events:none }
+.avatar-frame-effect-layer, .avatar-effect-mask, .avatar-effect-plane, .avatar-effect-field {
+  position:absolute; inset:0; display:block; overflow:visible
+}
+.avatar-frame-effects[data-mode=full] .avatar-effect-art {
+  filter:drop-shadow(0 0 var(--fx-glow) color-mix(in srgb,var(--fx-primary) var(--fx-strength),transparent))
+}
+.avatar-frame-effect-layer-back { z-index:-1 }
+.avatar-frame-effect-layer-front { z-index:1 }
+.avatar-effect-plane { translate:var(--fx-ox) var(--fx-oy) }
+.avatar-effect-mask {
+  mask-size:contain; mask-position:center; mask-repeat:no-repeat; mask-mode:alpha;
+  -webkit-mask-size:contain; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat;
+  overflow:hidden
+}
+.avatar-effect-mask > .avatar-effect-field { translate:var(--fx-ox) var(--fx-oy) }
+.avatar-effect-particle, .avatar-effect-field, .avatar-effect-coin-rise .avatar-effect-art::after {
+  animation-duration:var(--fx-time); animation-delay:var(--fx-delay);
+  animation-iteration-count:infinite; animation-timing-function:linear; animation-fill-mode:both
+}
+.avatar-effect-particle {
+  position:absolute; display:grid; place-items:center; left:var(--fx-x); top:var(--fx-y);
+  translate:-50% -50%; width:var(--fx-size); height:var(--fx-size); font-size:var(--fx-size);
+  line-height:1; color:var(--fx-primary); text-shadow:0 0 .16em var(--fx-secondary)
+}
+.avatar-effect-particle > .avatar-effect-art, .avatar-effect-particle > img {
+  display:grid; place-items:center; width:100%; height:100%; object-fit:contain; position:relative
+}
+.avatar-frame-effects[data-paused=true] *, .avatar-frame-effects[data-paused=true] *::after { animation-play-state:paused!important }
+.avatar-frame-effects[data-mode=reduced] .avatar-effect-coin-rise .avatar-effect-art::after { display:none }
+.avatar-frame-effects[data-mode=full] .avatar-effect-field {
+  filter:drop-shadow(0 0 var(--fx-glow) color-mix(in srgb,var(--fx-primary) var(--fx-strength),transparent))
+}
+.avatar-effect-coin-rise { animation-name:fx-coin }
+.avatar-effect-coin-rise .avatar-effect-art {
+  border-radius:50%; overflow:hidden; background:radial-gradient(circle at 30% 20%,var(--fx-secondary),var(--fx-primary) 55%,#a9690b);
+  box-shadow:inset 0 0 0 .09em #ffea96,inset 0 0 0 .17em #aa640c80,.09em .04em .02em #8b5007;
+  font:bold calc(var(--fx-size) * .65)/1 Arial,sans-serif; color:#874905; text-shadow:0 .06em #fff7ce
+}
+.avatar-effect-coin-rise .avatar-effect-art::after {
+  content:""; position:absolute; inset:0; background:linear-gradient(115deg,transparent 30%,#fffefa 49%,transparent 63%);
+  animation-name:fx-glint; animation-duration:calc(var(--fx-time) / 4)
+}
+@keyframes fx-glint { from{transform:translateX(-100%)} to{transform:translateX(100%)} }
+@keyframes fx-coin {
+  0% { opacity:0; transform:perspective(100px) scale(.5) rotateY(0deg) rotate(0deg) }
+  13% { opacity:1 }
+  43% { opacity:1; transform:perspective(100px) translate(var(--fx-drift),calc(-.45 * var(--fx-travel))) scale(1) rotateY(315deg) rotate(calc(.45 * var(--fx-spin))) }
+  90%,100% { opacity:0; transform:perspective(100px) translate(calc(-.45 * var(--fx-drift)),calc(-1 * var(--fx-travel))) scale(.28) rotateY(720deg) rotate(var(--fx-spin)) }
+}
+.avatar-effect-star-twinkle { animation-name:fx-star }
+@keyframes fx-star {
+  0%,100% { opacity:.05; transform:scale(.35) rotate(0deg) }
+  32% { opacity:1; transform:translateY(calc(-.035 * var(--fx-travel))) scale(1.35) rotate(calc(25deg + var(--fx-spin))) }
+  60% { opacity:.25; transform:scale(.6) }
+  72% { opacity:.85 }
+}
+.avatar-effect-diamond-shine { animation-name:fx-diamond }
+.avatar-effect-diamond-shine .avatar-effect-art {
+  clip-path:polygon(24% 8%,76% 8%,100% 36%,50% 100%,0 36%);
+  background:conic-gradient(from 20deg,#fff,var(--fx-primary),#fff,var(--fx-secondary),var(--fx-primary),#fff)
+}
+@keyframes fx-diamond {
+  0%,52%,100% { opacity:.2; transform:scale(.65) }
+  74% { opacity:1; transform:translateY(calc(-.04 * var(--fx-travel))) scale(1.28) rotateY(180deg) rotate(var(--fx-spin)) }
+}
+.avatar-effect-light-orbit, .avatar-effect-aurora-flow { animation-name:fx-turn }
+.avatar-effect-light-orbit {
+  background:conic-gradient(transparent,transparent calc(360deg - var(--fx-length)),var(--fx-primary) calc(360deg - var(--fx-width)),var(--fx-secondary) 359deg,transparent);
+}
+.avatar-effect-aurora-flow {
+  background:conic-gradient(transparent,var(--fx-primary),var(--fx-secondary),transparent 45%,var(--fx-primary),transparent 90%);
+  filter:blur(2px)
+}
+@keyframes fx-turn { to { transform:rotate(var(--fx-turn)) } }
+.avatar-effect-metal-sweep {
+  background:linear-gradient(115deg,transparent 35%,var(--fx-primary) 43%,var(--fx-secondary) 47%,white 49%,transparent 52%,var(--fx-secondary) 55%,transparent 61%);
+  animation-name:fx-sweep
+}
+@keyframes fx-sweep { 0%,15% { transform:translateX(-95%) } 78%,100% { transform:translateX(95%) } }
+.avatar-effect-breathing-glow, .avatar-effect-energy-pulse, .avatar-effect-water-ripple {
+  border-radius:50%; border:1px solid var(--fx-primary);
+  box-shadow:0 0 var(--fx-glow) var(--fx-secondary),inset 0 0 var(--fx-glow) var(--fx-primary)
+}
+.avatar-effect-breathing-glow { animation-name:fx-breathe; animation-timing-function:ease-in-out }
+@keyframes fx-breathe { 0%,100%{opacity:.12;transform:scale(.91)} 50%{opacity:1;transform:scale(1.02)} }
+.avatar-effect-energy-pulse { animation-name:fx-pulse; border-width:2px }
+@keyframes fx-pulse { 0%,70%,100%{opacity:0;transform:scale(.87)} 78%{opacity:1} 99%{opacity:0;transform:scale(1.12)} }
+.avatar-effect-water-ripple { animation-name:fx-ripple; outline:1px solid var(--fx-secondary); outline-offset:3px }
+@keyframes fx-ripple { 0%{opacity:0;transform:scale(.78)} 25%{opacity:.88} 100%{opacity:0;transform:scale(1.16)} }
+.avatar-effect-snowfall { animation-name:fx-snow }
+@keyframes fx-snow {
+  0%,100%{opacity:0} 20%,72%{opacity:1}
+  45%{transform:translate(var(--fx-drift),calc(.45 * var(--fx-travel))) rotate(80deg)}
+  100%{transform:translate(0,var(--fx-travel)) rotate(calc(180deg + var(--fx-spin)))}
+}
+.avatar-effect-petal-fall { animation-name:fx-petal }
+.avatar-effect-petal-fall .avatar-effect-art { border-radius:90% 10% 80% 18%; background:linear-gradient(45deg,var(--fx-primary),var(--fx-secondary)) }
+@keyframes fx-petal {
+  0%,100%{opacity:0} 13%,78%{opacity:1}
+  60%{transform:translate(var(--fx-drift),calc(.6 * var(--fx-travel))) rotate(145deg) rotateX(145deg)}
+  100%{transform:translate(0,var(--fx-travel)) rotate(calc(290deg + var(--fx-spin))) rotateX(300deg)}
+}
+.avatar-effect-floating-notes { animation-name:fx-notes }
+@keyframes fx-notes {
+  0%,100%{opacity:0} 25%,68%{opacity:1}
+  40%{transform:translate(var(--fx-drift),calc(-.4 * var(--fx-travel))) rotate(24deg)}
+  100%{transform:translate(0,calc(-1 * var(--fx-travel))) rotate(calc(-26deg + var(--fx-spin)))}
+}
+.avatar-effect-rising-hearts { animation-name:fx-heart }
+@keyframes fx-heart {
+  0%{opacity:0;transform:scale(.4)} 20%,60%{opacity:1}
+  100%{opacity:0;transform:translate(var(--fx-drift),calc(-1 * var(--fx-travel))) scale(1.35) rotate(var(--fx-spin))}
+}
+.avatar-effect-firefly-glow { animation-name:fx-firefly }
+.avatar-effect-firefly-glow .avatar-effect-art {
+  border-radius:50%; background:radial-gradient(var(--fx-secondary),var(--fx-primary) 23%,transparent 70%)
+}
+@keyframes fx-firefly {
+  0%,100%{opacity:.15;transform:scale(.5)}
+  45%{opacity:1;transform:translate(var(--fx-drift),calc(-.14 * var(--fx-travel))) rotate(var(--fx-spin))}
+  72%{opacity:.65;transform:translateY(calc(.07 * var(--fx-travel)))}
+}
+.avatar-effect-flame-orbit { left:50%; top:50%; animation-name:fx-flame }
+.avatar-effect-flame-orbit .avatar-effect-art {
+  border-radius:80% 0 80% 65%; rotate:45deg; background:radial-gradient(at 55% 75%,var(--fx-secondary),var(--fx-primary) 60%,transparent)
+}
+@keyframes fx-flame {
+  from{transform:rotate(var(--fx-angle)) translateX(var(--fx-orbit)) rotate(0deg)}
+  to{transform:rotate(calc(var(--fx-angle) + var(--fx-turn))) translateX(var(--fx-orbit)) rotate(var(--fx-spin))}
+}
+.avatar-effect-ribbon-fall { animation-name:fx-ribbon }
+.avatar-effect-ribbon-fall .avatar-effect-art { width:40%; background:linear-gradient(var(--fx-primary),var(--fx-secondary),var(--fx-primary)) }
+@keyframes fx-ribbon {
+  0%,100%{opacity:0} 12%,79%{opacity:1}
+  100%{transform:translate(var(--fx-drift),var(--fx-travel)) rotate(calc(300deg + var(--fx-spin))) rotateX(630deg)}
+}
+@media (prefers-reduced-motion:reduce) {
+  .avatar-frame-effects { display:none }
+}
 html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overflow: hidden; }
 .activity-benefit-dialog[open],.activity-registration-overlay { overscroll-behavior: contain; }
 @media (prefers-reduced-motion: no-preference) {

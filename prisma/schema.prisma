@@ -7958,6 +7958,7 @@ model AvatarFrame {
   defaultValidityType AvatarFrameValidityType @default(PERMANENT)
   defaultValidityDays Int?
   officialOffer       Json?
+  effects             Json?
   defaultExpiresAt    DateTime?
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt

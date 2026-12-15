@@ -1,3 +1,4 @@
+import { normalizeAvatarFrameEffects } from '@/lib/avatar-frame-effects'
 import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { createHash } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
@@ -152,7 +153,7 @@ export async function equipAvatarFrame(userId: string, userAvatarFrameId: string
     await tx.$queryRaw<Array<{ id: string }>>`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${userId} FOR UPDATE`
     const record = await tx.userAvatarFrame.findFirst({
       where: { id: userAvatarFrameId, userId },
-      select: { id: true, status: true, expiresAt: true, avatarFrameId: true, AvatarFrame: { select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true } } },
+      select: { id: true, status: true, expiresAt: true, avatarFrameId: true, AvatarFrame: { select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, effects: true } } },
     })
     if (!record) return { ok: false, code: 'NOT_OWNED', message: '你没有这个头像框' }
     const status = resolveUserAvatarFrameStatus(record, now)
@@ -217,7 +218,7 @@ export type AvatarFrameCollectionItem = {
   name: string
   description: string | null
   imageUrl: string
-  placement: { avatarScale: number; avatarOffsetX: number; avatarOffsetY: number; frameScale: number }
+  placement: { effects?: ReturnType<typeof normalizeAvatarFrameEffects>; avatarScale: number; avatarOffsetX: number; avatarOffsetY: number; frameScale: number }
   recordId: string | null
   status: 'ACTIVE' | 'EXPIRED' | 'REVOKED'
   equipped: boolean
@@ -242,7 +243,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
       sourceLabel: true,
       avatarFrameId: true,
       AvatarFrame: {
-        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, status: true,MarketProduct:{select:{id:true,listed:true,violationDisabled:true,Creator:{select:{uid:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true,status:true,isDeleted:true}}}} },
+        select: { id: true, name: true, description: true, imageUrl: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, effects: true, status: true,MarketProduct:{select:{id:true,listed:true,violationDisabled:true,Creator:{select:{uid:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true,status:true,isDeleted:true}}}} },
       },
     },
   })
@@ -275,7 +276,7 @@ export async function getAvatarFrameCollection(userId: string, now = new Date())
         avatarScale: frame.avatarScale,
         avatarOffsetX: frame.avatarOffsetX,
         avatarOffsetY: frame.avatarOffsetY,
-        frameScale: frame.frameScale,
+        frameScale: frame.frameScale, ...(frame.effects ? { effects: normalizeAvatarFrameEffects(frame.effects) } : {}),
       },
       recordId: primary.id,
       status,
@@ -307,7 +308,7 @@ export async function getUserEquippedAvatarFrame(userId: string, now = new Date(
       EquippedAvatarFrame: {
         select: {
           id: true, status: true, expiresAt: true,
-          AvatarFrame: { select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true } },
+          AvatarFrame: { select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, effects: true } },
         },
       },
     },
@@ -327,6 +328,7 @@ export function toPublicInfo(frame: {
   avatarOffsetX: number
   avatarOffsetY: number
   frameScale: number
+  effects?: unknown
 }): AvatarFramePublicInfo {
   return {
     frameId: frame.id,
@@ -335,7 +337,7 @@ export function toPublicInfo(frame: {
     avatarScale: frame.avatarScale,
     avatarOffsetX: frame.avatarOffsetX,
     avatarOffsetY: frame.avatarOffsetY,
-    frameScale: frame.frameScale,
+    frameScale: frame.frameScale, ...(frame.effects ? { effects: normalizeAvatarFrameEffects(frame.effects) } : {}),
   }
 }
 
@@ -353,7 +355,7 @@ export async function getEquippedAvatarFramesByUids(uids: number[], now = new Da
       EquippedAvatarFrame: {
         select: {
           id: true, status: true, expiresAt: true,
-          AvatarFrame: { select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true } },
+          AvatarFrame: { select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true, effects: true } },
         },
       },
     },

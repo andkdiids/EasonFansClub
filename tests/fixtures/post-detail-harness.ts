@@ -37,6 +37,8 @@ export function productionCss(): Promise<string> {
       '-i', 'app/globals.css',
       '-o', out,
       '--content', [
+        'app/admin/avatar-frames/FrameEffectsEditor.tsx',
+        'app/admin/avatar-frames/AvatarFrameManager.tsx',
         // 帖子详情
         'app/posts/[postId]/page.tsx',
         'components/PostMediaCarousel.tsx',

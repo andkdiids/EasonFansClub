@@ -1,3 +1,4 @@
+import { normalizeAvatarFrameEffects } from '@/lib/avatar-frame-effects'
 import type { Prisma } from '@prisma/client'
 import { publicImageUrl } from '@/lib/images'
 import { officialFrameOfferSchema } from '@/lib/official-frame-offer'
@@ -11,7 +12,7 @@ export const avatarFrameAdminSelect = {
   avatarScale: true,
   avatarOffsetX: true,
   avatarOffsetY: true,
-  frameScale: true,
+  frameScale: true, effects: true,
   status: true,
   sortOrder: true,
   defaultValidityType: true,
@@ -32,6 +33,7 @@ export function serializeAdminAvatarFrame(frame: AvatarFrameAdminRow, stats?: Av
   const parsed = officialFrameOfferSchema.safeParse(officialOffer)
   return {
     ...base,
+    effects: normalizeAvatarFrameEffects(frame.effects),
     source: MarketProduct ? 'CREATOR' as const : 'OFFICIAL' as const,
     distribution: parsed.success ? { mode: parsed.data.mode, visible: parsed.data.visible, enabled: parsed.data.enabled } : null,
     creatorMarketStatus: !MarketProduct ? null : MarketProduct.violationDisabled ? 'BLOCKED' as const : MarketProduct.listed && frame.status === 'ACTIVE' ? 'LISTED' as const : 'UNLISTED' as const,

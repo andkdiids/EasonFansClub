@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { validateAvatarFramePng, AvatarFrameImageError } from '@/lib/avatar-frame-image-validation'
@@ -39,7 +40,9 @@ export async function POST(request: Request) {
   const {width,height}=dimensions
 
   // 透明覆盖层：保留原始像素与 Alpha，仅做通道校验后原样上传。
-  const key = `avatar-frames/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.png`
+  const particle = formData.get('purpose') === 'particle'
+  if (particle && (width > 512 || file.size > 524288 || (await sharp(buffer).stats()).isOpaque)) return NextResponse.json({message:'粒子需为含透明像素的 128–512px PNG，不超过 512KB'},{status:422})
+  const key = `${particle ? 'avatar-frame-particles' : 'avatar-frames'}/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.png`
   let url: string
   try {
     url = await uploadToCos({ key, body: buffer, contentType: 'image/png' })

@@ -86,7 +86,7 @@ export function PostList({
               {post.author.uid !== undefined && !isArchivedAuthor ? (
                 <Link href={`/user/${formatUid(post.author.uid)}`} onClick={(event) => event.stopPropagation()} className="flex items-center gap-2 text-brand-950">
                   <span className="avatar-frame-fit-slot shrink-0 grid h-7 w-7 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
-                    <SafeAvatar src={authorAvatar} name={authorName} uid={post.author.uid} frameOutset={4} />
+                    <SafeAvatar src={authorAvatar} name={authorName} uid={post.author.uid} frameOutset={4} scene="feed" />
                   </span>
                   <span><UserDisplayName name={authorName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} compact /> · UID {formatUid(post.author.uid)} · Lv.{post.author.level}</span>
                 </Link>

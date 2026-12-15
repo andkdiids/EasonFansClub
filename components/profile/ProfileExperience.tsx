@@ -400,7 +400,7 @@ export function ProfileExperience({
             aria-label={isSelf ? '头像操作' : '查看头像'}
             aria-haspopup={isSelf ? 'menu' : 'dialog'}
           >
-            <SafeAvatar src={publicAvatar} name={profile.displayName} uid={profile.uid} className="profile-v2-avatar-image" />
+            <SafeAvatar src={publicAvatar} name={profile.displayName} uid={profile.uid} className="profile-v2-avatar-image" scene="profile" />
           </button>
 
           <div className="profile-v2-name-row">
