@@ -88,7 +88,7 @@ test('homepage uses the fixed surface and is excluded from page-layout editing',
   assert.match(surface, /<HomeHero/)
   assert.match(surface, /className="community-announcement"/)
   assert.match(surface, /className="home-first-row"/)
-  assert.match(surface, /className="community-stats home-checkin-stats home-first-row-data"/)
+  assert.match(surface, /className="community-stats home-checkin-stats home-first-row-data home-mobile-status-overview"/)
   assert.match(surface, /className="home-primary-columns home-first-row-panels"/)
   assert.match(surface, /renderTodayPanel\(\)/)
   assert.match(surface, /renderAnywhereDoorPanel\(\)/)
@@ -120,13 +120,13 @@ test('entertainment home card uses every registry board in THIS_WEEK without loa
   assert.doesNotMatch(surface, /homeText\.hotConcerts|data\.concerts|home-concerts-section/)
 })
 
-test('mobile home layout uses a compact hero, two-by-two stats, and bottom safe space', () => {
+test('mobile home layout uses a compact hero, four single-row stats, and bottom safe space', () => {
   const css = read('app/globals.css')
   const surface = read('components/HomeLayoutSurface.tsx')
   assert.match(css, /\.community-hero \{ height:clamp\(220px,64vw,260px\); \}/)
   assert.match(css, /\.community-stats\.home-checkin-stats \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\) !important; \}/)
   assert.match(css, /padding-bottom:calc\(var\(--mobile-bottom-nav-total\) \+ var\(--mobile-page-bottom-gap\)\)/)
-  assert.match(css, /\.community-stats\.home-checkin-stats\.home-first-row-data \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important;/)
+  assert.ok(css.includes("grid-template-columns:repeat(4,minmax(0,1fr)) !important;"))
   assert.match(css, /\.home-primary-columns \{\s*grid-template-columns: repeat\(3,minmax\(0,1fr\)\);\s*gap:18px;\s*height:330px;/)
   assert.match(css, /\.home-primary-columns > \.community-panel \{ height:100%; \}/)
   assert.match(css, /\.home-primary-columns \{ display:flex; flex-direction:column; gap:20px; \}/)
