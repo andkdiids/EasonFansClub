@@ -1,3 +1,4 @@
+import { ANGEL_GIFT_PROBABILITY_TOTAL, parseAngelGiftProbability } from '@/lib/angel-gift-probability'
 import { randomInt, randomUUID } from 'node:crypto'
 import { Prisma, type PharmacyCampaignStatus, type PharmacyDrawResultType, type PharmacyPrizeType } from '@prisma/client'
 import { createAdminActionAudit, adminAuditOperations } from '@/lib/admin-audit'
@@ -26,6 +27,9 @@ export const PHARMACY_HISTORY_PAGE_SIZE = 10
 export const PHARMACY_MAX_WEIGHT = 1_000_000_000
 
 export type PharmacyErrorCode =
+  | 'INVALID_PROBABILITY'
+  | 'INVALID_PROBABILITY_TOTAL'
+  | 'PRIZE_POOL_CHANGED'
   | 'CAMPAIGN_NOT_FOUND'
   | 'CAMPAIGN_NOT_ACTIVE'
   | 'CAMPAIGN_DRAFT'
@@ -1359,14 +1363,57 @@ export async function createPharmacyPrizes(input: { operatorId: string; campaign
   })
 }
 
+export async function savePharmacyPrizeProbabilities(input: { operatorId: string; campaignId: string; rows: unknown }) {
+  if (!Array.isArray(input.rows) || !input.rows.length) throw new PharmacyError('INVALID_PROBABILITY', '请提交完整奖池')
+  const requested = new Map<string, { units: number; weight: number; enabled: boolean }>()
+  let total = 0
+  for (const row of input.rows) {
+    const units = parseAngelGiftProbability(row?.probability)
+    if (typeof row?.id !== 'string' || requested.has(row.id) || units === null || !Number.isSafeInteger(row.weight) || typeof row.enabled !== 'boolean') {
+      throw new PharmacyError('INVALID_PROBABILITY', '概率须为 0–100 的数字，最多四位小数')
+    }
+    requested.set(row.id, { units, weight: row.weight, enabled: row.enabled })
+    total += units
+  }
+  if (total !== ANGEL_GIFT_PROBABILITY_TOTAL) throw new PharmacyError('INVALID_PROBABILITY_TOTAL', '奖池概率合计必须为 100%')
+
+  return prisma.$transaction(async (tx) => {
+    // Serialize with draws, prize edits, and other probability saves.
+    await lockCampaign(tx, input.campaignId)
+    const campaign = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId }, select: { id: true, title: true } })
+    if (!campaign) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
+    const current = await tx.pharmacyPrize.findMany({ where: { campaignId: campaign.id }, select: { id: true, weight: true, enabled: true } })
+    if (current.length !== requested.size || current.some((row) => {
+      const next = requested.get(row.id)
+      return !next || next.weight !== row.weight || next.enabled !== row.enabled
+    })) throw new PharmacyError('PRIZE_POOL_CHANGED', '奖池已被修改，请重新打开主题后再编辑', 409)
+
+    const changed = current.filter((row) => {
+      const units = requested.get(row.id)!.units
+      return row.weight !== units || row.enabled !== (units > 0)
+    })
+    for (const row of changed) {
+      const weight = requested.get(row.id)!.units
+      await tx.pharmacyPrize.update({ where: { id: row.id }, data: { weight, enabled: weight > 0 } })
+    }
+    await getEnabledPrizePool(tx, campaign.id)
+    if (changed.length) await createAdminActionAudit(tx, {
+      operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_PRIZE_UPDATE,
+      targetType: 'PHARMACY_CAMPAIGN', targetId: campaign.id, targetTitle: campaign.title,
+      metadata: { probabilityScale: ANGEL_GIFT_PROBABILITY_TOTAL, changes: changed.map((row) => ({ id: row.id, previousWeight: row.weight, previouslyEnabled: row.enabled, units: requested.get(row.id)!.units })) },
+    })
+    return current.map((row) => ({ id: row.id, weight: requested.get(row.id)!.units, enabled: requested.get(row.id)!.units > 0 }))
+  })
+}
+
 export async function updatePharmacyPrize(input: { operatorId: string; prizeId: string; data: Record<string, unknown> }) {
-  const data = normalizePrizeInput(input.data)
   return prisma.$transaction(async (tx) => {
     const target = await tx.pharmacyPrize.findUnique({ where: { id: input.prizeId }, select: { id: true, campaignId: true } })
     if (!target) throw new PharmacyError('INVALID_PRIZE', '奖品不存在', 404)
     await lockCampaign(tx, target.campaignId)
     const current = await tx.pharmacyPrize.findUnique({ where: { id: input.prizeId }, include: { Campaign: true } })
     if (!current) throw new PharmacyError('INVALID_PRIZE', '奖品不存在', 404)
+    const data = normalizePrizeInput(input.data.metadataOnly === true ? { ...input.data, weight: current.weight, enabled: current.enabled } : input.data)
     await assertPrizeBadgesAndUniqueness(tx, current.campaignId, [data], current.id)
     const updated = await tx.pharmacyPrize.update({ where: { id: current.id }, data })
     if (current.Campaign.status === 'ACTIVE' || current.Campaign.status === 'SCHEDULED') await getEnabledPrizePool(tx, current.campaignId)
