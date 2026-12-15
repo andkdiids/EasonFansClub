@@ -10,7 +10,7 @@ async function run(){
   import PacketAdmin from './app/admin/redemption-codes/PacketAdmin'
   createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[{id:'badge-fixture',name:'新春勋章'}]}/>:<PacketClient/>)
  `)
- const dir='artifacts/redemption-packet-v3'
+ const dir='artifacts/redemption-packet-v4'
  await mkdir(dir,{recursive:true})
  const css=await productionCss()
  for(const engine of [chromium,webkit]){
@@ -58,15 +58,24 @@ async function run(){
      await page.getByRole('button',{name:'开',exact:true}).click()
      if(width!==1280)await page.waitForFunction(()=>document.querySelector('.envelope')?.getAttribute('data-pressing')==='true' && getComputedStyle(document.querySelector('.envelope')!).animationName.includes('paperWiggle'))
      await page.getByText('27 挂号费',{exact:true}).waitFor()
+     await page.waitForFunction(({ reduced })=>{const card=document.querySelector('.withdrawnCard');return Boolean(card && (reduced ? getComputedStyle(card).animationName==='none' : getComputedStyle(card).animationName.includes('withdrawCard')))}, { reduced:width===1280 })
      await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.lining')!).opacity)===1)
      assert.equal(await page.locator('.flap span').count(),2)
+     assert.equal(await page.locator('.flap span').last().evaluate(el=>getComputedStyle(el).backgroundImage.includes('repeating-linear-gradient')),false)
+     assert.equal(await page.locator('.envelope .contents').count(),0,'no repeated information remains on the envelope behind the card')
+     const card=page.locator('.withdrawnCard')
+     assert.equal(await card.count(),1)
+     await card.evaluate(el=>el.setAttribute('data-test-card-instance','original'))
      assert.equal(await page.getByText('已抢光',{exact:true}).count(),0)
      await page.getByRole('button',{name:'查看详情',exact:true}).click()
      await page.locator('.envelope').getByRole('region',{name:'领取详情'}).getByText(/测试院友 · 27 挂号费/).waitFor()
      assert.equal(await page.getByRole('dialog').count(),0)
+     assert.equal(await card.getAttribute('data-test-card-instance'),'original')
+     assert.equal(await page.locator('.receiptFace').count(),0)
      assert.equal(await page.locator('.lucky svg').count(),1)
      await page.screenshot({path:dir+'/detail-'+engine.name()+'-'+width+'.png',animations:'disabled'})
      await page.getByRole('button',{name:'返回红包'}).click()
+     assert.equal(await card.getAttribute('data-test-card-instance'),'original')
      assert.equal(claimCount,1)
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
      if(engine===chromium)await page.screenshot({path:dir+'/packet-'+width+'.png',animations:'disabled'})

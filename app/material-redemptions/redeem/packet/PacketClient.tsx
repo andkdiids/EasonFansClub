@@ -119,33 +119,42 @@ export default function PacketClient() {
 
   const canClaim = !!packet && packet.status === 'ACTIVE' && packet.mine.length < packet.perUser
   const outcome = receipt || (!canClaim && packet?.mine[0])
+  const cardVisible = Boolean(outcome || detailsOpen)
   return <main className={styles.screen}>
     <h1 className={styles.srOnly}>口令红包</h1>
     <div className={styles.stage}>
       <div className={styles.fireworks} aria-hidden="true" />
-      <section className={styles.envelope} data-theme={packet?.theme ?? 'RED'} data-open={Boolean(outcome || detailsOpen)} data-pressing={busy && !outcome} data-details={detailsOpen}
+      <section className={styles.envelope} data-theme={packet?.theme ?? 'RED'} data-open={cardVisible} data-pressing={busy && !outcome} data-details={detailsOpen}
         aria-label={packet?.name || '新年红包'}>
         <div className={styles.pocket} aria-hidden="true"/><div className={styles.lining} aria-hidden="true"/><div className={styles.flap} aria-hidden="true"><span /><span /></div>
         <div className={styles.foil} aria-hidden="true"/><div className={styles.confetti} aria-hidden="true"/>
-        {!detailsOpen ? <div className={styles.contents}>
+        {!cardVisible ? <div className={styles.contents}>
           {packet?.coverUrl
             // eslint-disable-next-line @next/next/no-img-element
             ? <img className={styles.cover} src={packet.coverUrl} width={72} height={72} alt="" referrerPolicy="no-referrer" />
-            : <div className={styles.fortune} aria-hidden="true">福</div>}
+            : <div className={styles.fortune} aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.2"><path d="M12 2.5c2.3 5.6 4.1 7.4 9.5 9.5-5.4 2.1-7.2 3.9-9.5 9.5-2.3-5.6-4.1-7.4-9.5-9.5 5.4-2.1 7.2-3.9 9.5-9.5Z"/><circle cx="12" cy="12" r="1.8"/></svg></div>}
           {packet ? <p className={styles.blessing}>{packet.blessing || '新年快乐，好运相随'}</p> : null}
-          {outcome ? <div role="status" className={styles.result}><span>{rewardText(outcome)}</span></div>
-            : packet && !canClaim ? <p className={styles.result}>{closedStatus[packet.status] ?? '已领取'}</p> : null}
+          {packet && !canClaim ? <p className={styles.result}>{closedStatus[packet.status] ?? '已领取'}</p> : null}
           {!packet ? <form className={styles.form} onSubmit={event => { event.preventDefault(); void send('LOOKUP') }}>
             <label className={styles.srOnly} htmlFor="packet-password">红包口令</label>
             <input id="packet-password" placeholder="输入口令" value={password} maxLength={100} required onChange={event => setPassword(event.target.value)} autoComplete="off"/>
             <button className={styles.open} disabled={busy}>{busy ? '…' : '开'}</button>
-          </form> : !outcome && canClaim ? <button type="button" className={styles.open} onClick={() => void send('CLAIM')} disabled={busy}>{busy ? '…' : '开'}</button> : null}
+          </form> : canClaim ? <button type="button" className={styles.open} onClick={() => void send('CLAIM')} disabled={busy}>{busy ? '…' : '开'}</button> : null}
           {error ? <p className={styles.error} role="alert">{error}</p> : null}
-          {packet && (!canClaim || outcome) ? <div className={styles.actions}>
-            <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-controls="packet-details" aria-expanded={detailsOpen} onClick={showDetails}>查看详情</button>
-            {outcome && canClaim ? <button type="button" className={styles.openAgain} onClick={() => setReceipt(null)}>再开一个</button> : null}
+          {packet && !canClaim ? <div className={styles.actions}>
+            <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
           </div> : null}
-        </div> : <section id="packet-details" className={styles.note} aria-labelledby="packet-details-title">
+        </div> : <div className={styles.cardExit}>
+          <div className={styles.withdrawnCard}>
+            {!detailsOpen && outcome ? <div className={styles.receiptFace}>
+              <p className={styles.receiptKicker}>红包已领取</p>
+              <div role="status" className={styles.result}>{rewardText(outcome)}</div>
+              {error ? <p className={styles.error} role="alert">{error}</p> : null}
+              <div className={styles.actions}>
+                <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
+                {canClaim ? <button type="button" className={styles.openAgain} onClick={() => setReceipt(null)}>再开一个</button> : null}
+              </div>
+            </div> : <section id="packet-details" className={styles.note} aria-labelledby="packet-details-title">
       <div className={styles.noteHead}><button type="button" onClick={closeDetails} aria-label="返回红包">‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
       {detailsError ? <p role="alert">{detailsError} <button type="button" onClick={() => void loadDetails(details?.nextBefore ?? null)}>重试</button></p> : null}
       {details ? <>
@@ -163,7 +172,9 @@ export default function PacketClient() {
       </> : null}
       {detailsBusy ? <p role="status">正在读取…</p> : null}
       {!!history?.length ? <details className={styles.mine}><summary>我的红包记录</summary><ul>{history.map(row => <li key={row.id}>{row.packet?.name} · {rewardText(row)}</li>)}</ul></details> : null}
-    </section>}
+            </section>}
+          </div>
+        </div>}
       </section>
       {packet && !detailsOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
     </div>
