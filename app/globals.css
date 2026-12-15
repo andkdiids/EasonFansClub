@@ -11183,3 +11183,8 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
     .activity-discovery-card:hover { translate: 0 -2px; border-color: color-mix(in srgb, var(--primary) 30%, var(--border)); }
   }
 }
+
+/* Keep the collapsed friend dock below relationship row actions on mobile. */
+@media (max-width: 767px) {
+  body:has([data-relationship-list]) .friend-dock:not([data-friend-dock-open='true']) { bottom:calc(var(--mobile-bottom-nav-total,60px) + 4px); }
+}

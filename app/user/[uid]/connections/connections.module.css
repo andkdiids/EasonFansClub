@@ -42,7 +42,6 @@
 @media(hover:hover){.row:hover{background:var(--surface-subtle)}}
 @media(max-width:767px){
   .deck{height:calc(100dvh - var(--mobile-bottom-nav-total,60px) - 231px);min-height:140px}
-  :global(body:has([data-relationship-list]) .friend-dock:not([data-friend-dock-open='true'])){bottom:calc(var(--mobile-bottom-nav-total,60px) + 4px)}
 }
 @media(prefers-reduced-motion:reduce){.track,.indicator,.spin{transition:none;animation:none}}
 
