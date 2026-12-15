@@ -11,7 +11,6 @@ import { prisma } from '@/lib/prisma'
 import { getPublicConcertEvent } from '@/lib/concert-events'
 import { loadWelcomeOptionalData } from '@/lib/welcome-optional-data'
 import { RecordingSessionsSpotlight } from '@/components/concerts/RecordingSessionsSpotlight'
-import { AnnualMemoirEntry } from '@/components/activities/AnnualMemoirEntry'
 import { readMemoirEntry } from '@/lib/annual-memoir-entry'
 
 export const dynamic = 'force-dynamic'
@@ -56,12 +55,11 @@ export default async function WelcomePage() {
           <p className="hero-script">C’mon in~</p>
           <Link href="/community" className="hero-primary-button" aria-label="进入社区首页">进入社区 <span aria-hidden>›</span></Link>
         </div>
-        {memoir && (memoir.config.activity.isFeatured || memoir.hasSnapshot) && (memoir.state.visible || memoir.hasSnapshot) && <>
+        {memoir && (memoir.config.activity.isFeatured || memoir.hasSnapshot) && (memoir.state.visible || memoir.hasSnapshot) && (
           <Link href={'/activities/' + encodeURIComponent(memoir.config.activityId)} className="welcome-memoir-link">
             <span>{memoir.config.year} 年度报告 · {memoir.config.activity.title}</span><span aria-hidden>›</span>
           </Link>
-          <div className="welcome-memoir-feature"><AnnualMemoirEntry entry={memoir} /></div>
-        </>}
+        )}
         {featuredEvent ? <div className="mt-4 w-full max-w-xl"><RecordingSessionsSpotlight event={featuredEvent} /></div> : <Link href="/activities" className="mt-4 text-sm font-bold text-white/80 underline underline-offset-4">查看活动中心</Link>}
       </section>
     </main>

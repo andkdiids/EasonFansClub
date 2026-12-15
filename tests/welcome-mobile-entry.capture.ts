@@ -44,8 +44,11 @@ async function run() {
           await enter.waitFor()
           const box = await enter.boundingBox()
           assert.ok(box && box.y >= 0 && box.y + box.height <= viewport.height, 'community entry must be in the initial viewport')
-          assert.equal(await page.getByText('Tall annual report').isVisible(), width > 768)
-          if (width <= 768) assert.equal(await page.getByRole('link',{ name:/年度报告.*葡萄成熟时/ }).getAttribute('href'), '/activities/grapes%20fixture')
+          assert.equal(await page.getByText('Tall annual report').count(), 0)
+          const report = page.getByRole('link',{ name:/年度报告.*葡萄成熟时/ })
+          assert.equal(await report.getAttribute('href'), '/activities/grapes%20fixture')
+          const reportBox = await report.boundingBox()
+          assert.ok(reportBox && reportBox.height >= 44 && reportBox.height <= 52, 'annual report entry should remain one compact row')
           await Promise.all([page.waitForURL('**/community'), enter.click()])
           console.log(engine.name(), viewport, 'community link worked')
         } finally { await context.close() }
