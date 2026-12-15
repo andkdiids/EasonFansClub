@@ -1,3 +1,4 @@
+import { settledShunOpponentId, shunOpponentNicknames } from './shun-settled-opponent'
 import type { Prisma, ShunExclusiveChallenge } from '@prisma/client'
 import { applyChallengeChoice, challengeChoicesForViewer, challengeHold, escrowRelease,
   effectiveShunChallengeDeadline, isShunChallengeChoice, resolveChallenge, shunChallengeDeadline, type ChallengeKind, type ChallengeState } from './shun-challenge-state'
@@ -63,19 +64,21 @@ function challengeState(row: ShunExclusiveChallenge): ChallengeState {
   return { kind, round, expiresAt, actorChoice, targetChoice }
 }
 
-function asViewer(row: ShunExclusiveChallenge, viewerId: string) {
+async function asViewer(tx: Tx, row: ShunExclusiveChallenge, viewerId: string) {
   const seat = viewerId === row.actorId ? 'actor' : viewerId === row.targetId ? 'target' : null
   if (!seat) throw new ShunExclusiveError('NOT_FOUND')
   const ownDelta = seat === 'actor' ? row.actorDelta : row.targetDelta
   const state = challengeState(row)
+  const opponentId = settledShunOpponentId(row, viewerId)
+  const opponentNickname = opponentId ? (await shunOpponentNicknames(tx, [opponentId])).get(opponentId) : undefined
   return { id: row.id, kind: row.kind, status: row.status, round: row.round, expiresAt: row.status === 'WAITING' ? effectiveShunChallengeDeadline(row.createdAt, row.expiresAt) : row.expiresAt, seat,
-    ownDelta, ...challengeChoicesForViewer(state, seat, row.status !== 'WAITING') }
+    ownDelta, ...(opponentNickname ? { opponentNickname } : {}), ...challengeChoicesForViewer(state, seat, row.status !== 'WAITING') }
 }
 
 export async function getShunExclusiveChallenge(tx: Tx, viewerId: string, id: string) {
   const row = await tx.shunExclusiveChallenge.findFirst({ where: { id, OR: [{ actorId: viewerId }, { targetId: viewerId }] } })
   if (!row) throw new ShunExclusiveError('NOT_FOUND')
-  return asViewer(row, viewerId)
+  return asViewer(tx, row, viewerId)
 }
 
 type OpenChallenge = { actorId: string; targetId: string; kind: ChallengeKind; choice: unknown; requestKey: string }
@@ -95,7 +98,7 @@ export async function openShunExclusiveChallenge(tx: Tx, input: OpenChallenge, n
   const prior = await tx.shunExclusiveChallenge.findUnique({ where: { actorId_requestKey: { actorId, requestKey } } })
   if (prior) {
     if (prior.targetId !== targetId || prior.initialChoice !== choice || prior.kind !== kind) throw new ShunExclusiveError('CONFLICT')
-    return asViewer(prior, actorId)
+    return asViewer(tx, prior, actorId)
   }
   const day = shunDay(now)
   const { usedExtra, configVersion } = await admit(day)
@@ -123,7 +126,7 @@ export async function openShunExclusiveChallenge(tx: Tx, input: OpenChallenge, n
     await recordEscrowMovement(tx, row.id, id, movement, now)
   }
   await sendChallengeLetter(tx, row, targetId, 'INCOMING')
-  return asViewer(row, actorId)
+  return asViewer(tx, row, actorId)
 }
 
 type MutableAction = { viewerId: string; choice: unknown; round: number; receivedAt?: Date } | null
@@ -139,7 +142,7 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   await lockShunItemUsers(tx, [first.actorId, first.targetId])
   let row = await tx.shunExclusiveChallenge.findUniqueOrThrow({ where: { id } })
   const viewerId = action?.viewerId ?? row.actorId
-  if (row.status !== 'WAITING') return asViewer(row, viewerId)
+  if (row.status !== 'WAITING') return asViewer(tx, row, viewerId)
   const expiresAt = effectiveShunChallengeDeadline(row.createdAt, row.expiresAt)
   if (expiresAt.getTime() !== row.expiresAt.getTime()) {
     row = await tx.shunExclusiveChallenge.update({ where: { id }, data: { expiresAt, retryAvailableAt: expiresAt } })
@@ -149,11 +152,11 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   if (action) {
     // A complete request received before the deadline remains timely while it waits for the write lock.
     // Late requests are read-only; only the deadline worker may adjudicate the timeout.
-    if (actionAt >= expiresAt) return asViewer(row, viewerId)
+    if (actionAt >= expiresAt) return asViewer(tx, row, viewerId)
     const choice = applyChallengeChoice(state, row.actorId === viewerId ? 'actor' : 'target', action.choice, action.round, actionAt)
-    if (choice.replayed) return asViewer(row, viewerId)
+    if (choice.replayed) return asViewer(tx, row, viewerId)
     state = choice.state
-  } else if (now < expiresAt) return asViewer(row, viewerId)
+  } else if (now < expiresAt) return asViewer(tx, row, viewerId)
   let resolution = resolveChallenge(state, action ? actionAt : now)
   const choices = { actorChoice: state.actorChoice, targetChoice: state.targetChoice }
   if (resolution.status === 'WAITING' || resolution.status === 'RESELECT') {
@@ -163,7 +166,7 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
       await sendChallengeLetter(tx, updated, row.actorId, 'RESELECT')
       await sendChallengeLetter(tx, updated, row.targetId, 'RESELECT')
     }
-    return asViewer(updated, viewerId)
+    return asViewer(tx, updated, viewerId)
   }
 
   // Admissions already reserve the target seat. Fail closed for old or inconsistent rows.
@@ -214,5 +217,5 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
     if (recipientId === action?.viewerId && resolution.status !== 'TIMED_OUT') continue
     await sendChallengeLetter(tx, updated, recipientId, 'RESULT')
   }
-  return asViewer(updated, viewerId)
+  return asViewer(tx, updated, viewerId)
 }

@@ -49,7 +49,7 @@ type Status = { enabled: boolean; optedOut: boolean; balance: number; heldBalanc
   openHours?: OpenHours
   serverNow: string }
 type Filter = 'uninvestigated' | 'investigated'
-type IncomingChallenge = { id: string; kind: 'GUESS_AFFECTION' | 'TRUST'; status: 'WAITING' | 'SETTLED' | 'TIMED_OUT' | 'CANCELLED'; answered: boolean; expiresAt: string; createdAt: string }
+type IncomingChallenge = { id: string; kind: 'GUESS_AFFECTION' | 'TRUST'; status: 'WAITING' | 'SETTLED' | 'TIMED_OUT' | 'CANCELLED'; answered: boolean; expiresAt: string; createdAt: string; opponentNickname?: string }
 type Records = { incomingChallenges?: IncomingChallenge[]; outgoingChallenges?: IncomingChallenge[]; records: Round[]; focused: Round | null; day?: string; today?: string; previousDate?: string | null; nextDate?: string | null; page?: number; maxPage?: number; counts?: Record<Filter, number> }
 type Capture = { mode: number; golden?: boolean; candidates: Person[]; serverNow: string; goldenUntil: string }
 type Side = 'in' | 'out'
@@ -746,7 +746,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
 
         if (raw && typeof raw === 'object' && 'outcome' in raw && raw.outcome === 'DEFENDED'
           && 'reflected' in raw && typeof raw.reflected === 'number') {
-          setNotice('对不起，谢谢！本次未顺取成功，反被顺走 ' + raw.reflected + ' 挂号费。')
+          setNotice('对不起，谢谢！本次未顺取成功，反被顺走 ' + raw.reflected + ' 挂号费。' + ('opponentNickname' in raw && typeof raw.opponentNickname === 'string' ? ' 对方：' + raw.opponentNickname : ''))
           void loadStatus()
           void loadItems()
           return
@@ -1333,6 +1333,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
             <div className={styles.transactionTop}>
               <div className={styles.transactionIdentity}>
                 <strong>{row.kind === 'TRUST' ? '信任挑战' : '猜情寻挑战'}</strong>
+                {row.opponentNickname && <span>对方：{row.opponentNickname}</span>}
                 <time dateTime={row.createdAt}>{formatRecordTime(row.createdAt)}</time>
               </div>
               <span>{row.status === 'WAITING' ? (remaining(row.expiresAt) === 0 ? '等待超时结算' : row.answered ? '等待对方选择' : '待选择')
