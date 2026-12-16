@@ -51,3 +51,18 @@ Capacity decisions require repeated runs with realistic fixture sizes, process
 CPU/RSS/loop delay and MySQL wait metrics, and a production-sized isolated
 topology. If timing, ledger, or error gates fail, leave routing disabled; there
 is no automatic activation or production rollback step in this workflow.
+
+Before each hosted arm, loopback readiness proves the Nginx listener is alive,
+then unauthenticated direct and proxied notifications must return 401. The same
+seeded user must receive an integer unread count both directly and via Nginx.
+Diagnostics preserve real HTTP status and distinguish connection errors,
+redirects, non-JSON, malformed JSON and failed body reads without logging
+credentials or response bodies. Forum uses the normal signed browser cookie
+because the production middleware does not allow bearer-only forum feed GETs.
+The local hosted-config smoke substitutes a guard-preserving synthetic
+upstream; it cannot establish real Next/MySQL authentication.
+
+The first hosted run (job 153687735477) built the Linux application and passed
+Nginx syntax, then failed notification preflight before the first burst. Its
+original harness collapsed several HTTP/transport faults into status zero;
+the exact root cause is not established. No hosted rerun is implied here.

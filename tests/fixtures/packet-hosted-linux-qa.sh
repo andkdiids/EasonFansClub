@@ -30,6 +30,13 @@ nginx='nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468
 mounts=(--mount "type=bind,source=$PWD/deploy/nginx,target=/qa,readonly" --mount "type=bind,source=$PWD/tests/fixtures/packet-edge-nginx-hosted-qa.conf,target=/qa-test/nginx.conf,readonly")
 docker run --rm --network host "${mounts[@]}" --entrypoint nginx "$nginx" -t -c /qa-test/nginx.conf
 docker run --rm -d --name "$edge" --network host --cpus 1 --memory 128m "${mounts[@]}" --entrypoint nginx "$nginx" -c /qa-test/nginx.conf -g 'daemon off;'
+for edge_port in 8080 8081; do
+  if ! await_http "http://127.0.0.1:$edge_port/__packet_qa_edge_ready" 204; then
+    docker inspect --format 'edge_status={{.State.Status}} edge_exit={{.State.ExitCode}}' "$edge" || true
+    docker logs --tail 12 "$edge" || true
+    exit 1
+  fi
+done
 export REDEMPTION_PACKET_DB_ISOLATION=0 REDEMPTION_PACKET_HTTP_RUNTIME=0 PACKET_HTTP_ISOLATED_BUILD=0
 export NODE_ENV=production TRUSTED_CLIENT_IP_SOURCE=nginx
 result=0
@@ -48,8 +55,15 @@ for mode in baseline split; do
   DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
   main_pid=$!
   if ! await_http http://127.0.0.1:3000/api/notifications/unread-count 401; then tail -n 16 "$dir/main.log"; exit 1; fi
+  if ! await_http "http://127.0.0.1:$port/api/notifications/unread-count" 401; then
+    docker logs --tail 12 "$edge" || true
+    exit 1
+  fi
   echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
-  PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || result=1
+  PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || {
+    result=1
+    docker logs --tail 18 "$edge" | grep '^edge_port=' || true
+  }
   echo "::endgroup::"
   kill "$main_pid" 2>/dev/null || true
   wait "$main_pid" 2>/dev/null || true

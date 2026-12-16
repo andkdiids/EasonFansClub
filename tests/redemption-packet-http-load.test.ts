@@ -6,6 +6,7 @@ import { createServer, request as sendHttp } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
+import { qaJsonResponse } from './fixtures/packet-qa-json-response.mjs'
 
 const qa = process.env.PACKET_LOAD_QA_DATABASE_URL
 test('packet HTTP burst with a concurrent authenticated notifications probe', { skip: !qa, timeout: 600_000 }, async t => {
@@ -193,6 +194,12 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       probePost = post.id
     }
     const people = await Promise.all(fixtures.map(async u => ({ ...u, token: await createMobileAccessToken(u.id, u.sid) })))
+    const qaBrowserCookies = realEdge ? await Promise.all(people.slice(1, 11).map(async user => {
+      const { authCookieName, createSessionToken } = await import('../lib/auth')
+      const { uid } = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { uid: true } })
+      const jwt = await createSessionToken({ id: user.id, uid, username: user.name, nickname: user.name, role: 'USER' })
+      return authCookieName + '=' + jwt
+    })) : []
     const realProbeDriver = realEdge ? spawn(process.execPath, ['tests/fixtures/packet-load-independent-probes.mjs'], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }) : null
     if (realProbeDriver) {
       t.after(() => { realProbeDriver.kill() })
@@ -200,29 +207,18 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       assert.equal(ready, 'ready')
     }
     type RequestBody = { password: string; requestKey: string; action: 'CLAIM' }
-    async function request(user: (typeof people)[number], body?: RequestBody) {
-      const start = performance.now()
-      try {
-        const response = await fetch((body && (!edge || split) ? packetBase : base) + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
-          method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(body ? 30_000 : 2_000),
-          headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1), ...(realEdge ? { 'X-QA-Client-IP': ip(user.i + 1) } : {}) },
-          body: body ? JSON.stringify(body) : undefined,
-        })
-        assert.equal(response.headers.has('location'), false)
-        assert.match(response.headers.get('content-type') || '', /^application\/json/)
-        const json = await response.json()
-        return { ms: performance.now() - start, status: response.status, retry: response.headers.get('retry-after'), admission: response.headers.get('x-qa-admission'), json }
-      } catch (error) {
-        const cause = error instanceof Error ? error.cause : undefined
-        const code = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : error instanceof Error ? error.name : 'Unknown'
-        return { ms: performance.now() - start, status: 0, retry: null, admission: null, json: { code } }
-      }
+    function request(user: (typeof people)[number], body?: RequestBody, overrideBase?: string) {
+      return qaJsonResponse(() => fetch((overrideBase ?? (body && (!edge || split) ? packetBase : base)) + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
+        method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(body ? 30_000 : 2_000),
+        headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1), ...(realEdge ? { 'X-QA-Client-IP': ip(user.i + 1) } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      }))
     }
     type ProbeRow = { kind?: string; startedAt: number; status: number; ms: number; json: { code?: string; count?: number }; valid?: boolean }
     async function probe(start = performance.now(), at = Date.now()): Promise<ProbeRow[]> {
       if (realProbeDriver) {
         const received = once(realProbeDriver, 'message', { signal: AbortSignal.timeout(10_000) })
-        realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), at, board: probeBoard?.slug, post: probePost })
+        realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), cookies: qaBrowserCookies, at, board: probeBoard?.slug, post: probePost })
         const [message] = await received
         assert.ok(Array.isArray(message.rows), String(message.failure || 'Invalid probe response'))
         return message.rows
@@ -241,7 +237,19 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       return { p95: percentile(.95), p99: percentile(.99), outcomes }
     }
     const probeValid = (r: ProbeRow) => r.status === 200 && (realEdge ? r.valid === true : typeof r.json.count === 'number')
-    assert.equal((await request(people[1])).status, 200, 'real notification auth must succeed before the benchmark')
+    if (realEdge) {
+      const direct = await request(people[1], undefined, 'http://127.0.0.1:3000')
+      const proxy = await request(people[1])
+      function describe(result: typeof direct) {
+        return { status: result.status, issue: result.issue, code: String(result.json.code || '').slice(0, 40), ms: result.ms, validCount: Number.isInteger(result.json.count) }
+      }
+      console.log(JSON.stringify({ phase: 'seeded-auth-preflight', realEdge, direct: describe(direct), proxy: describe(proxy) }))
+      assert.ok(direct.status === 200 && !direct.issue && Number.isInteger(direct.json.count), 'seeded notification authentication must succeed directly on real Next')
+      assert.ok(proxy.status === 200 && !proxy.issue && Number.isInteger(proxy.json.count), 'same seeded authentication must succeed through real Nginx')
+    } else {
+      const direct = await request(people[1])
+      assert.ok(direct.status === 200 && !direct.issue && Number.isInteger(direct.json.count), 'real notification auth must succeed before the benchmark')
+    }
     const latencyGates: boolean[] = []
     for (const size of sizes) {
       await Promise.all(people.slice(1, 11).map(user => request(user)))
@@ -310,7 +318,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       assert.ok(mixed.every(probeValid), 'notification probes must remain valid')
       if (edge) assert.equal(edgeAccounted, size, 'not all offered requests reached the QA edge')
       for (const r of outcomes) {
-        if (r.status === 200) assert.ok(typeof r.json.id === 'string' && r.json.pointsAmount >= 3 && r.json.pointsAmount <= 11)
+        if (r.status === 200) assert.ok(typeof r.json.id === 'string' && typeof r.json.pointsAmount === 'number' && r.json.pointsAmount >= 3 && r.json.pointsAmount <= 11)
         else assert.ok(r.status === 503 && r.json.code === 'PACKET_BUSY' && r.retry === '3', JSON.stringify(r))
       }
     }

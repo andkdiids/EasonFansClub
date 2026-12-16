@@ -6,7 +6,14 @@ function send(res, value, status = 200, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers })
   res.end(JSON.stringify(value))
 }
-createServer((req, res) => send(res, { service: 'main-fixture', path: req.url, counters })).listen(3000, '127.0.0.1')
+createServer((req, res) => {
+  if (process.env.PACKET_EDGE_REQUIRE_SYNTHETIC_AUTH === '1' && req.url === '/api/notifications/unread-count') {
+    if (req.headers.authorization !== 'Bearer qa-synthetic-notification') { send(res, { code: 'UNAUTHENTICATED' }, 401); return }
+    send(res, { count: 3, edgeIP: req.headers['x-ecfc-client-ip'] || null })
+    return
+  }
+  send(res, { service: 'main-fixture', path: req.url, counters })
+}).listen(3000, '127.0.0.1')
 createServer(async (req, res) => {
   if (new URL(req.url, 'http://127.0.0.1').pathname !== route) { send(res, {}, 404); return }
   const chunks = []
