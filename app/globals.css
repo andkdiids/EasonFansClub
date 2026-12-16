@@ -11255,3 +11255,8 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   .home-first-row .home-spotlight-slide .home-salon-thumb { display:block; width:100%; height:auto; max-height:210px; aspect-ratio:16 / 9; border-radius:0; }
   .home-first-row .home-spotlight-slide .home-salon-thumb > img { width:100%; height:100%; object-fit:cover; }
 }
+
+/* Keep the collapsed friend dock below relationship row actions on mobile. */
+@media (max-width: 767px) {
+  body:has([data-relationship-list]) .friend-dock:not([data-friend-dock-open='true']) { bottom:calc(var(--mobile-bottom-nav-total,60px) + 4px); }
+}

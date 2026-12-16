@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client'
+import { PUBLIC_USER_FALLBACK_NAME, VIOLATION_USER_TEXT } from '@/lib/public-user-name'
 import { prisma } from '@/lib/prisma'
 import { getConnectionCounts } from '@/lib/relation'
 
@@ -56,27 +58,61 @@ export type ProfileConnectionRow = ProfileConnectionUser & { relation: Connectio
  * 关注/粉丝列表：附带「当前登录用户与每一行的真实关系」，
  * 供列表渲染 关注/已关注/回关/互相关注 状态（仅展示，不发请求）。
  */
+
+type EdgeMatch = { id: string }
+function relationSearchFilter(ownerId: string, kind: 'following' | 'followers', keyword: string) {
+  const followed = kind === 'following'
+  const join = followed ? Prisma.sql`f.followedId` : Prisma.sql`f.followerId`
+  const owner = followed ? Prisma.sql`f.followerId` : Prisma.sql`f.followedId`
+  const numeric = /^(?:uid\s*)?[0-9]{1,12}$/i.test(keyword) ? keyword.replace(/^uid\s*/i, '') : null
+  const uidFilter = numeric ? Prisma.sql`
+    OR u.uid = ${Number(numeric)}
+    OR INSTR(CAST(u.uid AS CHAR), ${numeric}) > 0
+    OR INSTR(LPAD(CAST(u.uid AS CHAR), 5, '0'), ${numeric}) > 0
+  ` : Prisma.empty
+  return Prisma.sql`
+    FROM FriendFollow f
+    INNER JOIN \`User\` u ON u.id = ${join}
+    INNER JOIN Profile p ON p.userId = u.id
+    WHERE ${owner} = ${ownerId} AND u.status = 'ACTIVE' AND u.isDeleted = FALSE AND u.uid > 0
+      AND (INSTR(LOWER(CASE WHEN u.nicknameModerationStatus = 'VIOLATION'
+        THEN COALESCE(NULLIF(TRIM(u.nicknameViolationDisplay), ''), ${VIOLATION_USER_TEXT})
+        ELSE COALESCE(NULLIF(TRIM(u.nickname), ''), ${PUBLIC_USER_FALLBACK_NAME}) END), LOWER(${keyword})) > 0 ${uidFilter})
+  `
+}
+
+export function normalizeConnectionSearch(value: string | null | undefined) {
+  return (value ?? '').trim().slice(0, 64)
+}
+
 export async function loadProfileConnections(
   userId: string,
   kind: 'following' | 'followers',
   page: number,
   viewerId?: string | null,
+  search?: string,
 ): Promise<{ users: ProfileConnectionRow[]; total: number; page: number; totalPages: number }> {
   const safePage = Math.max(1, Math.trunc(page) || 1)
   const where = kind === 'following'
     ? { followerId: userId, User_FriendFollow_followedIdToUser: activeUserWhere }
     : { followedId: userId, User_FriendFollow_followerIdToUser: activeUserWhere }
-  const [rows, total] = await Promise.all([
-    prisma.friendFollow.findMany({
-      where,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      skip: (safePage - 1) * PROFILE_CONNECTION_PAGE_SIZE,
-      take: PROFILE_CONNECTION_PAGE_SIZE,
-      select: {
-        User_FriendFollow_followerIdToUser: { select: connectionUserSelect },
-        User_FriendFollow_followedIdToUser: { select: connectionUserSelect },
-      },
-    }),
+  const keyword = normalizeConnectionSearch(search)
+  const select = {
+    User_FriendFollow_followerIdToUser: { select: connectionUserSelect },
+    User_FriendFollow_followedIdToUser: { select: connectionUserSelect },
+  } as const
+  const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
+  const offset = (safePage - 1) * PROFILE_CONNECTION_PAGE_SIZE
+  const filter = keyword ? relationSearchFilter(userId, kind, keyword) : null
+  const matches = filter ? await Promise.all([
+    prisma.$queryRaw<EdgeMatch[]>`SELECT f.id ${filter} ORDER BY f.createdAt DESC, f.id DESC LIMIT ${PROFILE_CONNECTION_PAGE_SIZE} OFFSET ${offset}`,
+    prisma.$queryRaw<{ total: bigint }[]>`SELECT COUNT(*) AS total ${filter}`,
+  ]) : null
+  const [rows, total] = matches ? [
+    matches[0].length ? await prisma.friendFollow.findMany({ where: { ...where, id: { in: matches[0].map(row => row.id) } }, orderBy, select }) : [],
+    Number(matches[1][0]?.total ?? 0),
+  ] : await Promise.all([
+    prisma.friendFollow.findMany({ where, orderBy, skip: offset, take: PROFILE_CONNECTION_PAGE_SIZE, select }),
     prisma.friendFollow.count({ where }),
   ])
   const users: ProfileConnectionRow[] = rows.map((row) => {
