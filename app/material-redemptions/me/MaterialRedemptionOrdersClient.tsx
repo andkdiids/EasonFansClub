@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import styles from '../material-studio.module.css'
+import { RedemptionCodeHistory } from './RedemptionCodeHistory'
 
 type Order = {
   id: string
@@ -22,7 +23,7 @@ type Order = {
 
 const tabs = [{ key: '', label: '全部' }, { key: 'SUCCESS', label: '待核销' }, { key: 'REDEEMED', label: '已核销' }, { key: 'EXPIRED', label: '已过期' }, { key: 'REFUNDED', label: '已退款' }]
 
-export function MaterialRedemptionOrdersClient() {
+export function MaterialRedemptionOrdersClient({view='materials'}:{view?:'materials'|'codes'}) {
   const [status, setStatus] = useState('')
   const [orders, setOrders] = useState<Order[]>([])
   const [loading, setLoading] = useState(true)
@@ -30,6 +31,7 @@ export function MaterialRedemptionOrdersClient() {
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
+    if(view!=='materials')return
     const controller = new AbortController()
     setError('')
     setLoading(true)
@@ -42,11 +44,16 @@ export function MaterialRedemptionOrdersClient() {
       .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '订单加载失败') })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [status, retry])
+  }, [status, retry, view])
 
   return (
-    <main className={'site-page-main ' + styles.page + ' ' + styles.narrow}>
-      <header className={styles.header}><div><Link href="/material-redemptions" className={styles.backLink}>← 物料列表</Link><h1>我的兑换</h1><p>收藏物料与核销凭证</p></div><Link href="/material-redemptions/redeem" className={styles.secondary}>兑换码兑换</Link></header>
+    <main className={'site-page-main ' + styles.page + ' ' + styles.narrow + ' ' + styles.ordersHub}>
+      <header className={styles.redeemHeader}>
+        <nav className={styles.redeemTop} aria-label="兑换入口"><Link href="/material-redemptions" className={styles.backLink}>← 物料列表</Link><div className={styles.redeemActions}><Link href="/material-redemptions/redeem">兑换码兑换</Link></div></nav>
+        <h1>我的兑换</h1>
+      </header>
+      <nav className={styles.historyTabs} aria-label="兑换记录类型"><Link href="/material-redemptions/me" aria-current={view==='materials'?'page':undefined}>物料兑换</Link><Link href="/material-redemptions/me?tab=codes" aria-current={view==='codes'?'page':undefined}>兑换码记录</Link></nav>
+      {view==='codes' ? <RedemptionCodeHistory /> : <>
       <nav className={styles.filters} aria-label="兑换订单状态">{tabs.map(tab => <button key={tab.key} type="button" aria-pressed={status===tab.key} onClick={()=>setStatus(tab.key)}>{tab.label}</button>)}</nav>
       {loading ? <p className={styles.state} role="status">正在加载兑换记录…</p> : null}
       {error ? <section className={styles.state} role="alert"><p>{error}</p><button className={styles.secondary} onClick={()=>setRetry(n=>n+1)}>重新加载</button></section> : null}
@@ -64,6 +71,7 @@ export function MaterialRedemptionOrdersClient() {
           <div className={styles.orderAction}><span className={styles.orderStatus} data-status={order.status}>{order.statusLabel}</span><span>{order.status === 'SUCCESS' ? '看核销凭证' : '看记录'} ↗</span></div>
         </Link>)}
       </section> : null}
+      </>}
     </main>
   )
 }
