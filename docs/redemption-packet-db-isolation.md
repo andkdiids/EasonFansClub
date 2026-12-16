@@ -65,3 +65,12 @@ response gate even if every granted claim reconciles; no larger wave can be
 reported as passing solely because MySQL arithmetic is correct. A comparable
 production-like benchmark still needs separate load generators, the real edge
 and main service, genuine mixed endpoint traffic and repeated matched runs.
+
+For separate event loops, also set `PACKET_LOAD_QA_SPLIT=1`. The load driver,
+mock admission edge, notification route adapter and actual Next packet listener
+then run in four OS processes. All children stay on loopback and use only the
+disposable DB. Response markers distinguish edge rejection from forwarded
+responses. `PACKET_LOAD_QA_SIZES=50,100,50,100` repeats the same offered waves in
+one run. This removes shared event-loop contention but not the shared host,
+Windows loopback transport, or MySQL host effects. It still tests only one
+main-service read route alongside packet claims.

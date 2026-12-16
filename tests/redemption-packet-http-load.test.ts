@@ -24,6 +24,8 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   const standalone = process.env.PACKET_LOAD_QA_STANDALONE === '1'
   const edge = process.env.PACKET_LOAD_QA_EDGE === '1'
   assert.ok(!edge || standalone, 'QA edge requires a standalone packet process')
+  const split = process.env.PACKET_LOAD_QA_SPLIT === '1'
+  assert.ok(!split || edge, 'Split QA requires the standalone runtime and QA edge')
   const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
   assert.ok(sizes.every(n => [50, 100, 300, 500, 1200, 2000].includes(n)))
 
@@ -43,7 +45,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const target = new URL(req.url || '/', 'http://127.0.0.1')
       // QA-only edge: reject before reading/forwarding a new claim once the
       // private upstream is full. No automatic retries and no product config.
-      if (edge && req.method === 'POST' && target.pathname === '/api/redemption-codes/packets') {
+      if (edge && !split && req.method === 'POST' && target.pathname === '/api/redemption-codes/packets') {
         if (edgeActive >= 10) {
           edgeRejected++
           req.resume()
@@ -109,7 +111,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen({ port: 0, host: '127.0.0.1', backlog: 2048 }, resolve) })
     const address = server.address()
     assert.ok(address && typeof address !== 'string')
-    const base = `http://127.0.0.1:${address.port}`
+    let base = `http://127.0.0.1:${address.port}`
     let packetBase = base
     if (standalone) {
       const reservation = createServer()
@@ -147,6 +149,27 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         await sleep(300)
       }
     }
+    if (split) {
+      async function spawnAdapter(role: 'edge' | 'notifications') {
+        const child = spawn(process.execPath, ['--import', 'tsx', 'tests/fixtures/packet-load-http-child.ts'], {
+          env: { ...process.env, PACKET_LOAD_QA_CHILD: role, PACKET_LOAD_QA_UPSTREAM: packetBase },
+          stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+        })
+        t.after(async () => {
+          if (child.exitCode === null && child.signalCode === null) {
+            const exited = once(child, 'exit')
+            child.kill()
+            await exited
+          }
+        })
+        const [message] = await once(child, 'message', { signal: AbortSignal.timeout(30_000) })
+        assert.ok(message && Number.isSafeInteger(message.port))
+        return 'http://127.0.0.1:' + message.port
+      }
+      const [separateEdge, separateNotifications] = await Promise.all([spawnAdapter('edge'), spawnAdapter('notifications')])
+      packetBase = separateEdge
+      base = separateNotifications
+    }
     const expiry = new Date(Date.now() + 30 * 60_000)
     const run = 'packet-load-' + randomUUID()
     const fixtures = Array.from({ length: Math.max(...sizes) + 11 }, (_, i) => ({ id: randomUUID(), sid: randomUUID(), name: `${run}-${i}`, i }))
@@ -159,7 +182,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     async function request(user: (typeof people)[number], body?: RequestBody) {
       const start = performance.now()
       try {
-        const response = await fetch((body && !edge ? packetBase : base) + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
+        const response = await fetch((body && (!edge || split) ? packetBase : base) + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
           method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(body ? 30_000 : 2_000),
           headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1) },
           body: body ? JSON.stringify(body) : undefined,
@@ -167,11 +190,11 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         assert.equal(response.headers.has('location'), false)
         assert.match(response.headers.get('content-type') || '', /^application\/json/)
         const json = await response.json()
-        return { ms: performance.now() - start, status: response.status, retry: response.headers.get('retry-after'), json }
+        return { ms: performance.now() - start, status: response.status, retry: response.headers.get('retry-after'), admission: response.headers.get('x-qa-admission'), json }
       } catch (error) {
         const cause = error instanceof Error ? error.cause : undefined
         const code = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : error instanceof Error ? error.name : 'Unknown'
-        return { ms: performance.now() - start, status: 0, retry: null, json: { code } }
+        return { ms: performance.now() - start, status: 0, retry: null, admission: null, json: { code } }
       }
     }
     async function probe(start = performance.now()) {
@@ -208,11 +231,14 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         burstElapsed = Math.round(performance.now() - burstStart)
         return rows
       }), probe(burstStart)])
+      if (split) {
+        edgeForwarded = outcomes.filter(row => row.admission === 'forwarded').length
+        edgeRejected = outcomes.filter(row => row.admission === 'rejected').length
+      }
       const edgeAccounted = edgeForwarded + edgeRejected
       const overlap = mixed.filter(r => r.startedAt < burstElapsed)
       const succeeded = outcomes.filter(r => r.status === 200)
-      console.log(JSON.stringify({ mode: edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded, edgeRejected, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
-      assert.ok(mixed.every(r => r.status === 200 && typeof r.json.count === 'number'), 'notification probes must remain valid')
+      console.log(JSON.stringify({ mode: split ? 'qa-split-edge-packet-next' : edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded, edgeRejected, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
       assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')
       const winner = outcomes.findIndex(r => r.status === 200)
       const replay = await request(wave[winner].user, wave[winner].data)
@@ -241,6 +267,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       assert.equal(snapshot.claimedSlots, claims.length)
       assert.equal(snapshot.remainingBudget + claims.reduce((sum, row) => sum + row.pointsAmount, 0), budget)
       console.log(JSON.stringify({ size, reconciledClaims: claims.length, reconciledLedgerEntries: logs.length, replayStable: true, budgetConserved: true }))
+      assert.ok(mixed.every(r => r.status === 200 && typeof r.json.count === 'number'), 'notification probes must remain valid')
       if (edge) assert.equal(edgeAccounted, size, 'not all offered requests reached the QA edge')
       for (const r of outcomes) {
         if (r.status === 200) assert.ok(typeof r.json.id === 'string' && r.json.pointsAmount >= 3 && r.json.pointsAmount <= 11)
