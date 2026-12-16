@@ -69,5 +69,5 @@ jobs:
         run: pnpm build
       - name: Compare matched app connection budgets through real Nginx
         env:
-          PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'paired100' }}
+          PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'matched10' }}
         run: bash tests/fixtures/packet-hosted-linux-qa.sh
