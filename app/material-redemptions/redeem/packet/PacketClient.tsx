@@ -176,7 +176,8 @@ export default function PacketClient() {
   const canClaim = !!packet && packet.status === 'ACTIVE' && packet.mine.length < packet.perUser
   const outcome = receipt || (!canClaim && packet?.mine[0])
   const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
-  const currentTheme = (historyReceiptId ? details?.theme : packet?.theme) ?? 'VERMILION'
+  // History details are part of the same overlay, not a different packet scene.
+  const currentTheme = packet?.theme ?? 'VERMILION'
   return <main className={styles.screen} data-theme={currentTheme}>
     <h1 className={styles.srOnly}>口令红包</h1>
     {!historyOpen ? <button type="button" ref={historyTrigger} className={styles.historyLink} onClick={() => void showHistory()}>领取记录</button> : null}
