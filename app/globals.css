@@ -10421,9 +10421,12 @@ body:has(.profile-v2) .app-page-content { padding-top:0; }
 .profile-v2-menu{width:200px;max-width:calc(100vw - 16px);border:1px solid var(--border);border-radius:10px;padding:6px}
 .profile-v2-sheet-title{margin:0;padding:6px 12px;color:var(--foreground-muted);font-size:12px;font-weight:800}
 .profile-v2-sheet button,.profile-v2-menu button,.profile-v2-menu a{display:flex;min-height:44px;align-items:center;justify-content:center;border:0;border-radius:8px;padding:0 12px;color:var(--foreground);background:transparent;font-size:14px;font-weight:800;text-decoration:none;cursor:pointer}
-.profile-v2-menu button,.profile-v2-menu a{justify-content:flex-start}
+.profile-v2-menu > :is(button,a){justify-content:flex-start;color:var(--foreground)!important}
 .profile-v2-sheet button:hover,.profile-v2-menu button:hover,.profile-v2-menu a:hover{background:var(--surface-subtle)}
-.profile-v2-sheet button.is-cancel,.profile-v2-menu button.is-cancel{margin-top:6px;color:var(--danger)}
+.profile-v2-sheet button.is-cancel{margin-top:6px;color:var(--danger)}
+.profile-v2-menu > button:is(.is-logout,.is-cancel){margin-top:6px;color:var(--danger)!important}
+.profile-v2-menu > button.is-logout:disabled{cursor:wait}
+.profile-v2-logout-error{margin:0;padding:4px 12px;color:var(--danger);font-size:12px;line-height:1.5}
 .profile-v2-preview{position:fixed;z-index:calc(var(--layer-dialog) + 3);inset:0;display:grid;place-items:center;padding:24px;background:rgba(3,8,14,.86)}
 .profile-v2-preview img{max-width:min(78vw,420px);max-height:78vh;border-radius:50%;object-fit:cover;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .profile-v2-preview button{position:absolute;top:calc(env(safe-area-inset-top) + 12px);right:12px;display:grid;width:38px;height:38px;place-items:center;border:1px solid rgba(255,255,255,.3);border-radius:50%;color:#fff;background:rgba(3,8,14,.5);font-size:20px;cursor:pointer}
