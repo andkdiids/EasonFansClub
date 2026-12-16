@@ -35,9 +35,13 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   const split = process.env.PACKET_LOAD_QA_SPLIT === '1'
   assert.ok(!realEdge || !standalone && !edge && !split)
   assert.ok(!split || edge, 'Split QA requires the standalone runtime and QA edge')
-  const dense = Boolean(realEdge && process.env.PACKET_LOAD_QA_PROFILE === 'paired100')
+  const profile = process.env.PACKET_LOAD_QA_PROFILE
+  const matched = realEdge !== 0 && profile === 'matched10'
+  const dense = realEdge !== 0 && (matched || profile === 'paired100')
+  const workload = matched ? 'matched10-requires-all-commits' : 'equal-offered-not-matched-commits'
   const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
-  assert.ok(sizes.every(n => [50, 100, 300, 500, 1200, 2000].includes(n)))
+  assert.ok(sizes.every(n => matched ? n === 10 : [50, 100, 300, 500, 1200, 2000].includes(n)))
+  if (matched) assert.equal(sizes.length, 12, 'matched10 requires the predeclared series')
 
   const [{ POST }, { GET }, { createMobileAccessToken }, { createPacket }, { prisma }] = await Promise.all([
     import('../app/api/redemption-codes/packets/route'),
@@ -254,6 +258,9 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     const latencyGates: boolean[] = []
     const pairs = new Map<string, { mixed: ProbeRow[]; idle: ProbeRow[]; waves: number }>()
     let waveIndex = 0
+    const claimResults: Awaited<ReturnType<typeof request>>[] = []
+    const dispatchLags: number[] = []
+    let completedWaveMilliseconds = 0
     for (const size of sizes) {
       const idleAfter = dense && waveIndex++ % 2 === 1
       await Promise.all(people.slice(1, 11).map(user => request(user)))
@@ -272,7 +279,10 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const burstStart = performance.now() + Math.max(0, at - Date.now())
       let burstElapsed = 0
       let firstDispatchedAt = Infinity, lastReturnedAt = -Infinity
-      const [outcomes, mixed] = await Promise.all([sleep(Math.max(0, at - Date.now())).then(() => Promise.all(wave.map(async a => {
+      const [outcomes, mixed] = await Promise.all([sleep(Math.max(0, at - Date.now())).then(() => Promise.all(wave.map(async (a, i) => {
+        const scheduledAt = at + (matched ? i * 40 : 0)
+        if (matched) await sleep(Math.max(0, scheduledAt - Date.now()))
+        if (matched) dispatchLags.push(Math.max(0, Date.now() - scheduledAt))
         firstDispatchedAt = Math.min(firstDispatchedAt, Date.now() - at)
         const row = await request(a.user, a.data, undefined, true)
         lastReturnedAt = Math.max(lastReturnedAt, Date.now() - at)
@@ -292,6 +302,10 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         ? r.startedAt >= firstDispatchedAt && r.startedAt < lastReturnedAt
         : r.startedAt < burstElapsed)
       const succeeded = outcomes.filter(r => r.status === 200)
+      if (matched) {
+        claimResults.push(...outcomes)
+        completedWaveMilliseconds += lastReturnedAt - firstDispatchedAt
+      }
       if (realEdge) for (const kind of ['notifications', 'forum']) {
         const samples = overlap.filter(r => r.kind === kind)
         const control = baseline.filter(r => r.kind === kind).slice(0, samples.length)
@@ -315,7 +329,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         latencyGates.push(observed.p95 <= matched.p95 * 1.2)
         console.log(JSON.stringify({ realEdge, size, kind, samples: samples.length, matched, observed, within20Percent: latencyGates.at(-1) }))
       }
-      console.log(JSON.stringify({ mode: realEdge ? (realEdge === 8080 ? 'real-nginx-split' : 'real-nginx-shared') : split ? 'qa-split-edge-packet-next' : edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded: realEdge ? null : edgeForwarded, edgeRejected: realEdge ? null : edgeRejected, edgeAttribution: realEdge ? 'see-nginx-summary' : 'qa-adapter', workload: 'equal-offered-not-matched-commits', offered: size, committed: succeeded.length, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: !dense && overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
+      console.log(JSON.stringify({ mode: realEdge ? (realEdge === 8080 ? 'real-nginx-split' : 'real-nginx-shared') : split ? 'qa-split-edge-packet-next' : edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded: realEdge ? null : edgeForwarded, edgeRejected: realEdge ? null : edgeRejected, edgeAttribution: realEdge ? 'see-nginx-summary' : 'qa-adapter', workload, offered: size, committed: succeeded.length, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: !dense && overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
       assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')
       const winner = outcomes.findIndex(r => r.status === 200)
       const replay = await request(wave[winner].user, wave[winner].data)
@@ -344,6 +358,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       assert.equal(snapshot.claimedSlots, claims.length)
       assert.equal(snapshot.remainingBudget + claims.reduce((sum, row) => sum + row.pointsAmount, 0), budget)
       console.log(JSON.stringify({ size, reconciledClaims: claims.length, reconciledLedgerEntries: logs.length, replayStable: true, budgetConserved: true }))
+      if (matched) assert.equal(succeeded.length, size, 'matched-work comparison invalid: unequal committed workload')
       assert.ok(mixed.every(probeValid), 'notification probes must remain valid')
       if (edge) assert.equal(edgeAccounted, size, 'not all offered requests reached the QA edge')
       for (const r of outcomes) {
@@ -351,15 +366,27 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         else assert.ok(r.status === 503 && r.json.code === 'PACKET_BUSY' && r.retry === '3', JSON.stringify(r))
       }
     }
+    if (matched) {
+      const orderedLag = [...dispatchLags].sort((a, b) => a - b)
+      const dispatchLagP95Ms = orderedLag[Math.ceil(orderedLag.length * 0.95) - 1]
+      assert.equal(claimResults.length, 120)
+      console.log(JSON.stringify({
+        phase: 'matched-settlement-summary', realEdge, workload, waves: sizes.length,
+        offered: claimResults.length, committed: claimResults.filter(r => r.status === 200).length,
+        claimRoundTrips: stats(claimResults), dispatchLagP95Ms, offeredGapMs: 40,
+        totalBurstWallMs: completedWaveMilliseconds,
+      }))
+      assert.ok(dispatchLagP95Ms <= 20, 'INCONCLUSIVE: load-generator lag exceeded half the fixed inter-arrival gap')
+    }
     if (dense) {
       let inconclusive = false
-      assert.equal(pairs.size, 2, 'paired100 must report both route strata')
+      assert.equal(pairs.size, 2, 'paired profile must report both route strata')
       for (const [stratum, group] of pairs) {
         const enough = group.mixed.length >= 100 && group.waves >= 8
         const idle = group.idle.length ? stats(group.idle) : null
         const mixed = group.mixed.length ? stats(group.mixed) : null
         const within20Percent = enough && idle && mixed ? mixed.p95 <= idle.p95 * 1.2 : null
-        console.log(JSON.stringify({ phase: 'paired-overlap', realEdge, stratum, pairs: group.mixed.length, waves: group.waves, idle, mixed, within20Percent, verdict: !enough ? 'inconclusive' : within20Percent ? 'within-threshold' : 'breach' }))
+        console.log(JSON.stringify({ phase: 'paired-overlap', realEdge, workload, stratum, pairs: group.mixed.length, waves: group.waves, idle, mixed, within20Percent, verdict: !enough ? 'inconclusive' : within20Percent ? 'within-threshold' : 'breach' }))
         inconclusive ||= !enough
         if (within20Percent !== null) latencyGates.push(within20Percent)
       }

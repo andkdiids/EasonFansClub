@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       load_profile:
-        description: "paired 100 only, or opt in to historical profiles"
+        description: "paired100 overload, matched10 useful work, or historical profiles"
         type: choice
         default: paired100
-        options: [paired100, representative, extended]
+        options: [paired100, matched10, representative, extended]
 permissions:
   contents: read
 concurrency:

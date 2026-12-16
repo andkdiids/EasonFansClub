@@ -61,6 +61,9 @@ for mode in baseline split; do
   fi
   if [[ "$PACKET_LOAD_QA_PROFILE" == paired100 ]]; then
     sizes=100,100,100,100,100,100,100,100,100,100,100,100
+  elif [[ "$PACKET_LOAD_QA_PROFILE" == matched10 ]]; then
+    # Same fixed offered schedule on both topologies; each wave must settle all ten.
+    sizes=10,10,10,10,10,10,10,10,10,10,10,10
   fi
   echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
   PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || {

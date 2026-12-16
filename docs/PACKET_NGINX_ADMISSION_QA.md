@@ -92,3 +92,25 @@ limit status and upstream status (not guessing from identical response JSON).
 It includes only synthetic wave calls, not replay attempts; other responses
 are not assigned to a failure origin. CPU, measured pool occupancy, row-lock
 timings, and broader mixed workloads are not in this pilot.
+
+## Matched useful-work pilot (choose matched10 explicitly)
+
+Run the separate hosted profile with 12 waves, each of 10 fresh claims spaced
+40 ms apart on the same schedule in both topologies. A wave is only valid if
+all ten independently committed claims reconcile against balances, ledger rows
+and inventory, so both arms must settle exactly 120 with zero claim errors.
+Replays are checked but excluded from offered and committed metrics. The
+profile reports claim round-trip P50/P95/P99, outcomes, client dispatch lag,
+and summed wave wall time. An over-20 ms dispatcher P95 makes the fixed-rate
+comparison inconclusive. Independent core probes reuse the paired100 overlap
+gate and report both routes. This is comparable completed work under the same
+offered schedule, not a 100-user burst test or a claim of equal measured
+throughput. The separate paired100 overload profile remains the default.
+
+Topologies are serialized: both use the same web port, with a different
+connection budget, and concurrent runs would invalidate resource isolation.
+Each wave alternates whether its route control samples run before or after
+the burst. For a release comparison, repeat the experiment with reversed
+topology order on matched hardware before treating small effects as causal.
+Process CPU/RSS and MySQL wait observations are still not collected by this
+profile; do not infer them from latency.
