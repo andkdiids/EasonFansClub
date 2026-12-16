@@ -36,7 +36,7 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
   const rewardType=String(form.get('rewardType')??'')
   setPreview(null);setPreviewError('')
   if(!['RANDOM_POINTS','MIXED_BADGE'].includes(rewardType)){setPreviewInput(null);return}
-  setPreviewInput({type:rewardType,totalSlots:Number(form.get('total')),budget:Number(form.get('budget')),min:Number(form.get('min')),max:Number(form.get('max')),allocationMode:String(form.get('allocationMode')||'VARIED')})
+  setPreviewInput({type:rewardType,totalSlots:Number(form.get('total')),budget:Number(form.get('budget')),min:Number(form.get('min')),max:Number(form.get('max')),allocationMode:String(form.get('allocationMode')||'UNIFORM')})
  }
  useEffect(()=>{
   if(!previewInput||[previewInput.totalSlots,previewInput.budget,previewInput.min,previewInput.max].some(value=>value<=0))return
@@ -149,9 +149,9 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    <label>奖励类型<select className={input} name="rewardType" value={type} onChange={e=>setType(e.target.value)}>{Object.entries(fields).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
    {type==='POINTS'||type==='BADGE_AND_POINTS'?<label>每份挂号费<input name="points" className={input} type="number" min={1} required/></label>:null}
    {type==='RANDOM_POINTS'||type==='MIXED_BADGE'?<><label>{type==='MIXED_BADGE'?'普通红包预算':'总预算'}<input name="budget" className={input} type="number" min={1} required/></label><label>每份最低额<input name="min" className={input} type="number" min={1} required/></label><label>每份最高额<input name="max" className={input} type="number" min={1} required/></label>
-   <label>随机分配模式<select name="allocationMode" className={input} defaultValue="VARIED"><option value="VARIED">拼手气随机</option><option value="UNIFORM">区间均匀随机</option></select></label>
+   <label>随机分配模式<select name="allocationMode" className={input} defaultValue="UNIFORM"><option value="UNIFORM">拼手气（区间等概率）</option><option value="VARIED">分散随机（非等概率）</option></select></label>
    <div className={ui.distribution} aria-live="polite"><strong>金额分布预览</strong>
-    <p>拼手气保留大、中、小额的随机分布。区间均匀要求单份抽取前每个整数等概率，且平均值在区间正中。</p>
+    <p>拼手气下，区间内每个整数的抽中机会相同；每份随机，不按平均值发放。选择分散随机时，各金额概率不同。</p>
     {previewInput&&previewInput.totalSlots>0&&previewInput.budget>0?<p>{previewInput.budget.toLocaleString()} 挂号费 · {Math.max(0,previewInput.totalSlots-(type==='MIXED_BADGE'?1:0))} 份金额红包{previewInput.min>0&&previewInput.max>0?' · '+previewInput.min+'–'+previewInput.max+' / 份':''}</p>:null}
     {previewError?<p role="alert">{previewError}</p>:null}
     {preview?<><p>平均每份 {preview.mean.toLocaleString('zh-CN',{maximumFractionDigits:2})} 挂号费</p>{preview.possible&&(preview.possible.min!==preview.min||preview.possible.max!==preview.max)?<p>按当前总额，单份实际可能范围为 {preview.possible.min}–{preview.possible.max}。</p>:null}{(preview.forcedEdge??0)*2>=preview.slots?<p>当前预算决定至少 {preview.forcedEdge} 份等于最低或最高金额；若想让金额更分散，建议调整总额或区间。</p>:null}{preview.sampleSlots>0?<><div className={ui.chart} aria-label="模拟金额分布">{preview.buckets.map(bucket=><div key={bucket.lower} title={bucket.lower+'–'+bucket.upper+'：'+bucket.count+' 份'}><i style={{height:(100*bucket.count/Math.max(1,...preview.buckets.map(x=>x.count)))+'%'}}/><span>{bucket.lower===bucket.upper?bucket.lower:bucket.lower+'–'+bucket.upper}</span></div>)}</div><small>独立模拟 {preview.sampleSlots} 份，仅供参考；不是实际发放池。</small></>:<small>配置通过。当前参数无法用较小样本准确模拟。</small>}</>:null}

@@ -37,6 +37,9 @@ export async function POST(request:Request){
    const assetGuard=await requireAdmin('user_reward_manage')
    if(!assetGuard.user)return assetGuard.response
   }
+  if ((body?.reward?.type==='RANDOM_POINTS' || body?.reward?.type==='MIXED_BADGE') && body.reward.allocationMode==null) {
+   body.reward.allocationMode='UNIFORM'
+  }
   return reply({packet:await createPacket(guard.user.id,body)},201)
  }
  catch(e){return redemptionErrorResponse(e,'admin.redemption-packet.create')}

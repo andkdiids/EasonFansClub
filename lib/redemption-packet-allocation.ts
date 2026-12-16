@@ -7,7 +7,12 @@ export function validatePacketAllocation(total: number, slots: number, min: numb
   if (![total, slots, min, max].every(Number.isSafeInteger) || slots < 1 || slots > 100_000 || min < 1 || min > max || max > 2_147_483_647 || total > 2_147_483_647) return '请检查红包总额、份数和金额范围，所有数值应为有效整数。'
   if (mode !== 'UNIFORM' && mode !== 'VARIED') return '请选择有效的随机分配模式。'
   if (total < min * slots || total > max * slots) return '总额必须介于最低金额×份数和最高金额×份数之间。'
-  if (mode === 'UNIFORM' && ((slots === 1 && min !== max) || 2 * total !== (min + max) * slots)) return '区间均匀随机要求每份平均金额等于最低与最高金额的中点；请调整总额、份数或金额范围，单份红包请使用固定金额。'
+  if (mode === 'UNIFORM' && slots === 1 && min !== max) return '区间均匀的拼手气至少需要两份；单份请使用固定金额。'
+  if (mode === 'UNIFORM' && 2 * total !== (min + max) * slots) {
+    const required = (min + max) * slots / 2
+    if (Number.isInteger(required) && required <= 2_147_483_647) return '区间均匀的拼手气在当前份数和区间下，总额应为 ' + required + '；若要保留总额，请调整份数或区间。'
+    return '区间均匀的拼手气需要整数总额且不超出上限，请调整份数或区间。'
+  }
   return null
 }
 

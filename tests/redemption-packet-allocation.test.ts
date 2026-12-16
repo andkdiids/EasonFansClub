@@ -38,3 +38,11 @@ test('every mathematically feasible integer has a route into a varied pool',()=>
     assert.equal(pool.length,100)
   }
 })
+
+
+test('equal-probability mode does not award the average to every recipient',()=>{
+  let calls=0
+  const distinct=generate(128,4,1,63,'UNIFORM',(_low,hi)=>[7,21][calls++]??hi-1)
+  assert.deepEqual(distinct,[7,57,21,43])
+  assert.equal(distinct.reduce((sum,x)=>sum+x,0),128)
+})
