@@ -127,6 +127,27 @@ They exclude child PIDs; observed children are explicitly flagged. A 1 second
 cadence can miss short memory spikes. The measured window includes test
 fixture setup/teardown, independent core probes and ledger reconciliation,
 not application startup or exclusively requests. Failed/missing counters are
-unsupported, not reported as zero. MySQL process CPU, pool occupancy and row
-lock deltas remain unsupported in this run; no DB diagnostics are enabled.
+unsupported, not reported as zero. MySQL process CPU and per-client pool occupancy are not measured by the Node sampler.
 Default runs do not start the sampler; no latency or correctness gates change.
+
+### Optional matched10 diagnostic repeat
+
+Explicitly dispatch this QA draft with load_profile=matched10,
+arm_order=split-first, and optionally resource_sampling=true and
+mysql_sampling=true. Do not use the ordinary QA label for this diagnostic:
+that uses the original fallback profile/order and no optional collectors.
+This is a second diagnostic repeat after the shared-first matched
+comparison, not a new baseline, threshold calibration, or release gate
+waiver. The arm order changes only process/routing startup order; use the
+same paired schedule, synthetic participants, and accounting gates.
+
+MySQL sampling uses two observer connections per arm to the exact
+acknowledged loopback disposable fixture, never production. Global deltas
+are per isolated database service, not attributed to an endpoint or PID.
+They include observer connections and fixture setup/reconciliation/cleanup;
+no sampling query runs during timed probes. Threads connected/running and
+current lock waits are endpoint gauges, not peak pool occupancy. Completed
+InnoDB row-lock wait count and wait milliseconds are separate cumulative
+deltas. Missing, malformed, decreasing counters or detected server reset
+yield null, not a claim of zero contention. No SQL text, DSN, or account
+identifiers are emitted.

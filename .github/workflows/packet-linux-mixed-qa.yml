@@ -14,6 +14,15 @@ on:
         description: "Opt in to isolated Linux Node process metrics (never production)"
         type: boolean
         default: false
+      mysql_sampling:
+        description: "Opt in to aggregate counters from disposable MySQL only"
+        type: boolean
+        default: false
+      arm_order:
+        description: "Reverse arm order for a diagnostic repeat without changing thresholds"
+        type: choice
+        default: shared-first
+        options: [shared-first, split-first]
 permissions:
   contents: read
 concurrency:
@@ -75,4 +84,6 @@ jobs:
         env:
           PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'matched10' }}
           PACKET_LOAD_QA_RESOURCES: ${{ inputs.resource_sampling && '1' || '0' }}
+          PACKET_LOAD_QA_MYSQL_STATUS: ${{ inputs.mysql_sampling && '1' || '0' }}
+          PACKET_LOAD_QA_ARM_ORDER: ${{ inputs.arm_order || 'shared-first' }}
         run: bash tests/fixtures/packet-hosted-linux-qa.sh

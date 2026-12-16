@@ -3,6 +3,11 @@ set -euo pipefail
 [[ "${PACKET_LOAD_QA_ACK:-}" == disposable-local-database ]] || exit 78
 [[ "${PACKET_LOAD_QA_DATABASE_URL:-}" =~ ^mysql://root:packet-hosted-disposable@127\.0\.0\.1:3306/redemption_packet_load_qa$ ]] || exit 78
 [[ "${MOBILE_ACCESS_TOKEN_SECRET:-}" == qa-hosted-* && "${REDEMPTION_PACKET_SECRET:-}" == qa-hosted-* && "${JWT_SECRET:-}" == qa-hosted-* ]] || exit 78
+case "${PACKET_LOAD_QA_ARM_ORDER:-shared-first}" in
+  shared-first) arms=(baseline split) ;;
+  split-first) arms=(split baseline) ;;
+  *) exit 78 ;;
+esac
 dir="$(mktemp -d)"
 edge="ecfc-packet-hosted-qa-$$"
 main_pid=
@@ -49,7 +54,14 @@ done
 export REDEMPTION_PACKET_DB_ISOLATION=0 REDEMPTION_PACKET_HTTP_RUNTIME=0 PACKET_HTTP_ISOLATED_BUILD=0
 export NODE_ENV=production TRUSTED_CLIENT_IP_SOURCE=nginx
 result=0
-for mode in baseline split; do
+if [[ "${PACKET_LOAD_QA_ARM_ORDER:-shared-first}" == split-first ]]; then
+  echo "Isolated QA diagnostic repeat: split-first order, unchanged traffic schedule and gates"
+fi
+capture_mysql_status() {
+  # Exit safely on a missing binary, denied status metrics, or timeout.
+  timeout 8s node tests/fixtures/packet-qa-mysql-sample.mjs snapshot >"$1" 2>/dev/null || printf '{}\n' >"$1"
+}
+for mode in "${arms[@]}"; do
   port=8081
   web_cap=12
   sizes=50,100,50,100
@@ -75,6 +87,9 @@ for mode in baseline split; do
     sizes=10,10,10,10,10,10,10,10,10,10,10,10
   fi
   echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
+  if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 ]]; then
+    capture_mysql_status "$dir/mysql-$mode.before"
+  fi
   if [[ "${PACKET_LOAD_QA_RESOURCES:-0}" == 1 ]]; then
     ready="$dir/resources-$mode.ready"
     ticks="$(getconf CLK_TCK 2>/dev/null || true)"
@@ -97,6 +112,10 @@ for mode in baseline split; do
     docker logs --tail 18 "$edge" | grep '^edge_port=' || true
   }
   stop_resource_sample
+  if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 ]]; then
+    capture_mysql_status "$dir/mysql-$mode.after"
+    node tests/fixtures/packet-qa-mysql-sample.mjs report "$mode" "$dir/mysql-$mode.before" "$dir/mysql-$mode.after"
+  fi
   # $limit_conn_status=REJECTED with no upstream = Nginx rejected.
   # An upstream 503 alone is not evidence of a limit_conn rejection.
   docker logs "$edge" 2>&1 | awk -v port="$port" '
@@ -111,5 +130,10 @@ for mode in baseline split; do
   kill "$main_pid" 2>/dev/null || true
   wait "$main_pid" 2>/dev/null || true
   main_pid=
+  if [[ -n "$packet_pid" ]]; then
+    kill "$packet_pid" 2>/dev/null || true
+    wait "$packet_pid" 2>/dev/null || true
+    packet_pid=
+  fi
 done
 exit "$result"
