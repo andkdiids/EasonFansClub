@@ -4,7 +4,7 @@
 set -euo pipefail
 fail() { printf "SERVER_GIT_SOURCE_RECOVERY=FAILED:%s\n" "$1" >&2; exit 1; }
 base="$1" target="$2" repository="$3" digest="$4" mode="$5"
-[[ "$mode" == skip-db || "$mode" == shun-pack-dark ]]
+[[ "$mode" == full || "$mode" == skip-db || "$mode" == shun-pack-dark ]]
 [[ "$base" =~ ^[0-9a-f]{40}$ && "$target" =~ ^[0-9a-f]{40}$ && "$base" != "$target" ]]
 [[ "$repository" == andkdiids/EasonFansClub && "$digest" =~ ^[0-9a-f]{64}$ ]]
 app_dir=/home/apps/easonfansclub

@@ -102,7 +102,7 @@ on:
         required: false
         default: ''
       recover_git_source:
-        description: Recover exact Git source for a skip-db or dark Shun deployment
+        description: Recover exact Git source before the selected protected deployment mode
         type: boolean
         required: false
         default: false
@@ -414,7 +414,7 @@ jobs:
           LOCKED_SHA: ${{ steps.production_sha_preflight.outputs.production_sha }}
         run: |
           set -euo pipefail
-          [[ ( "$DEPLOY_DB_MODE" == skip-db || "$DEPLOY_DB_MODE" == shun-pack-dark ) && "$GITHUB_REF" == refs/heads/main ]]
+          [[ ( "$DEPLOY_DB_MODE" == full || "$DEPLOY_DB_MODE" == skip-db || "$DEPLOY_DB_MODE" == shun-pack-dark ) && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_SHA" == "$LOCKED_SHA" && "$EXPECTED_SHA" != "$DEPLOY_SHA" ]]
           [[ "$GITHUB_REPOSITORY" == andkdiids/EasonFansClub ]]
