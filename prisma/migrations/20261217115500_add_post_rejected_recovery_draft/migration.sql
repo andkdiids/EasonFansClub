@@ -5,6 +5,7 @@ CREATE TABLE `PostRejectedRecoveryDraft` (
     `postId` VARCHAR(191) NOT NULL,
     `rejectedAt` DATETIME(3) NOT NULL,
     `noticeCommittedAt` DATETIME(3) NOT NULL,
+    `postUpdatedAt` DATETIME(3) NOT NULL,
     `titleOverride` VARCHAR(120) NULL,
     `contentOverride` LONGTEXT NULL,
     `version` INTEGER NOT NULL,

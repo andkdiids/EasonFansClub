@@ -4379,6 +4379,7 @@ model PostRejectedRecoveryDraft {
   postId            String                 @id
   rejectedAt        DateTime
   noticeCommittedAt DateTime
+  postUpdatedAt     DateTime
   titleOverride     String?                @db.VarChar(120)
   contentOverride   String?                @db.LongText
   version           Int

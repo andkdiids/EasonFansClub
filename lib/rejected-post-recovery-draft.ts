@@ -7,6 +7,7 @@ type RecoveryScope = {
   postId: string
   /** Must come from the authenticated owner, never the request body. */
   authorId: string
+  expectedPostUpdatedAt: Date
   expectedRejectedAt: Date
   expectedNoticeCommittedAt: Date
 }
@@ -19,6 +20,7 @@ type RecoveryEdit = RecoveryScope & {
 type RecoveryDraft = {
   rejectedAt: Date
   noticeCommittedAt: Date
+  postUpdatedAt: Date
   titleOverride: string | null
   contentOverride: string | null
   version: number
@@ -34,6 +36,7 @@ function enabled() {
 
 function validScope(scope: RecoveryScope) {
   return Boolean(scope.postId && scope.authorId) &&
+    scope.expectedPostUpdatedAt instanceof Date && Number.isFinite(scope.expectedPostUpdatedAt.getTime()) &&
     scope.expectedRejectedAt instanceof Date && Number.isFinite(scope.expectedRejectedAt.getTime()) &&
     scope.expectedNoticeCommittedAt instanceof Date && Number.isFinite(scope.expectedNoticeCommittedAt.getTime())
 }
@@ -49,13 +52,14 @@ function normalizeText(value: string) {
 export async function getRejectedPostRecoveryDraft(db: RecoveryDb, scope: RecoveryScope): Promise<RecoveryDraft | null> {
   if (!enabled() || !validScope(scope)) return null
   const [draft] = await db.$queryRaw<RecoveryDraft[]>`
-    SELECT d.rejectedAt, d.noticeCommittedAt, d.titleOverride, d.contentOverride, d.version, d.savedAt
+    SELECT d.rejectedAt, d.noticeCommittedAt, d.postUpdatedAt, d.titleOverride, d.contentOverride, d.version, d.savedAt
     FROM PostRejectedRecoveryDraft d
     JOIN PostRejectionRetention r ON r.postId = d.postId AND r.rejectedAt = d.rejectedAt
       AND r.noticeCommittedAt = d.noticeCommittedAt
     JOIN \`Post\` p ON p.id = r.postId AND p.reviewedAt = r.rejectedAt
     WHERE p.id = ${scope.postId} AND p.authorId = ${scope.authorId}
       AND p.isDeleted = 0 AND p.moderationStatus = 'REJECTED'
+      AND p.updatedAt = ${scope.expectedPostUpdatedAt} AND d.postUpdatedAt = p.updatedAt
       AND r.nextEligibleAt IS NULL
       AND (d.contentOverride IS NULL OR p.richContent IS NULL OR JSON_TYPE(p.richContent) = 'NULL')
       AND d.rejectedAt = ${scope.expectedRejectedAt} AND d.noticeCommittedAt = ${scope.expectedNoticeCommittedAt}
@@ -78,14 +82,15 @@ export async function saveRejectedPostRecoveryDraft(db: RecoveryDb, edit: Recove
     // and the future cleanup recheck. Lock ordering is Post -> retention -> draft.
     const [post] = await tx.$queryRaw<Array<{
       title: string; content: string; hasRichContent: number | bigint | boolean;
-      moderationStatus: string; reviewedAt: Date | null; isDeleted: number | bigint | boolean;
+      moderationStatus: string; reviewedAt: Date | null; updatedAt: Date; isDeleted: number | bigint | boolean;
     }>>`
-      SELECT title, content, moderationStatus, reviewedAt, isDeleted,
+      SELECT title, content, moderationStatus, reviewedAt, updatedAt, isDeleted,
         (richContent IS NOT NULL AND JSON_TYPE(richContent) <> 'NULL') AS hasRichContent
       FROM \`Post\` WHERE id = ${edit.postId} AND authorId = ${edit.authorId} FOR UPDATE
     `
     if (!post || post.isDeleted || post.moderationStatus !== 'REJECTED' ||
         !sameDate(post.reviewedAt, edit.expectedRejectedAt)) return { status: 'unavailable' }
+    if (!sameDate(post.updatedAt, edit.expectedPostUpdatedAt)) return { status: 'conflict' }
     const [retention] = await tx.$queryRaw<Array<{
       rejectedAt: Date; recoverableUntil: Date; nextEligibleAt: Date | null;
       editLeaseUntil: Date | null; noticeCommittedAt: Date | null;
@@ -97,11 +102,13 @@ export async function saveRejectedPostRecoveryDraft(db: RecoveryDb, edit: Recove
         !sameDate(retention.noticeCommittedAt, edit.expectedNoticeCommittedAt)) return { status: 'unavailable' }
 
     const [stored] = await tx.$queryRaw<RecoveryDraft[]>`
-      SELECT rejectedAt, noticeCommittedAt, titleOverride, contentOverride, version, savedAt
+      SELECT rejectedAt, noticeCommittedAt, postUpdatedAt, titleOverride, contentOverride, version, savedAt
       FROM PostRejectedRecoveryDraft WHERE postId = ${edit.postId} FOR UPDATE
     `
     const current = stored && sameDate(stored.rejectedAt, edit.expectedRejectedAt) &&
       sameDate(stored.noticeCommittedAt, edit.expectedNoticeCommittedAt) ? stored : null
+    // A concurrent editor changed the source post; do not silently rebase the saved override.
+    if (current && !sameDate(current.postUpdatedAt, post.updatedAt)) return { status: 'conflict' }
     if ((retention.nextEligibleAt === null) !== Boolean(current)) return { status: 'unavailable' }
 
     const now = new Date()
@@ -126,6 +133,7 @@ export async function saveRejectedPostRecoveryDraft(db: RecoveryDb, edit: Recove
     const draft = {
       rejectedAt: retention.rejectedAt,
       noticeCommittedAt: edit.expectedNoticeCommittedAt,
+      postUpdatedAt: post.updatedAt,
       titleOverride, contentOverride,
       version: (current?.version ?? 0) + 1,
       savedAt: now,
@@ -133,15 +141,15 @@ export async function saveRejectedPostRecoveryDraft(db: RecoveryDb, edit: Recove
     if (stored) {
       await tx.$executeRaw`
         UPDATE PostRejectedRecoveryDraft
-        SET rejectedAt = ${draft.rejectedAt}, noticeCommittedAt = ${draft.noticeCommittedAt},
+        SET rejectedAt = ${draft.rejectedAt}, noticeCommittedAt = ${draft.noticeCommittedAt}, postUpdatedAt = ${draft.postUpdatedAt},
             titleOverride = ${titleOverride}, contentOverride = ${contentOverride},
             version = ${draft.version}, savedAt = ${now}
         WHERE postId = ${edit.postId}
       `
     } else {
       await tx.$executeRaw`
-        INSERT INTO PostRejectedRecoveryDraft (postId, rejectedAt, noticeCommittedAt, titleOverride, contentOverride, version, savedAt)
-        VALUES (${edit.postId}, ${draft.rejectedAt}, ${draft.noticeCommittedAt}, ${titleOverride}, ${contentOverride}, ${draft.version}, ${now})
+        INSERT INTO PostRejectedRecoveryDraft (postId, rejectedAt, noticeCommittedAt, postUpdatedAt, titleOverride, contentOverride, version, savedAt)
+        VALUES (${edit.postId}, ${draft.rejectedAt}, ${draft.noticeCommittedAt}, ${draft.postUpdatedAt}, ${titleOverride}, ${contentOverride}, ${draft.version}, ${now})
       `
     }
     if (!current) {

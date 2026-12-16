@@ -21,7 +21,8 @@ test('rejected recovery saves privately, cancels its exact cycle, and serializes
   const rejectedAt = new Date(now.getTime() - 3_000)
   const noticedAt = new Date(now.getTime() - 2_000)
   const deadline = new Date(rejectedAt.getTime() + 24 * 60 * 60_000)
-  const owner = { postId: 'post', authorId: 'owner', expectedRejectedAt: rejectedAt, expectedNoticeCommittedAt: noticedAt }
+  const sourceUpdatedAt = new Date(now.getTime() - 2_500)
+  const owner = { postId: 'post', authorId: 'owner', expectedPostUpdatedAt: sourceUpdatedAt, expectedRejectedAt: rejectedAt, expectedNoticeCommittedAt: noticedAt }
   const edit = { ...owner, expectedVersion: null, title: 'edited' }
   const postSnapshot = () => db.$queryRaw`SELECT * FROM \`Post\` WHERE id = 'post'`
   const recoveryCount = async () => Number((await db.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*) AS count FROM PostRejectedRecoveryDraft`)[0].count)
@@ -33,7 +34,7 @@ test('rejected recovery saves privately, cancels its exact cycle, and serializes
     await db.$executeRaw`CREATE TABLE \`Post\` (
       id VARCHAR(191) PRIMARY KEY, authorId VARCHAR(191) NOT NULL,
       title VARCHAR(191) NOT NULL, content TEXT NOT NULL, richContent JSON NULL,
-      moderationStatus VARCHAR(32) NOT NULL, reviewedAt DATETIME(3), isDeleted BOOLEAN NOT NULL DEFAULT false
+      moderationStatus VARCHAR(32) NOT NULL, reviewedAt DATETIME(3), updatedAt DATETIME(3) NOT NULL, isDeleted BOOLEAN NOT NULL DEFAULT false
     ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
     await db.$executeRaw`CREATE TABLE PostDraft (
       userId VARCHAR(191) PRIMARY KEY, content TEXT NOT NULL, version INT NOT NULL
@@ -46,14 +47,14 @@ test('rejected recovery saves privately, cancels its exact cycle, and serializes
     }
     await db.$executeRaw`INSERT INTO PostDraft (userId, content, version) VALUES ('owner', 'normal draft', 7)`
     const normalDraft = await db.$queryRaw`SELECT * FROM PostDraft`
-    for (const id of ['post', 'rich', 'expired', 'no-notice', 'raced', 'rollback']) {
+    for (const id of ['post', 'rich', 'expired', 'no-notice', 'raced', 'rollback', 'source-changed']) {
       const rich = id === 'rich' ? '{"type":"doc"}' : null
       const rowRejectedAt = id === 'expired' ? new Date(rejectedAt.getTime() - 25 * 60 * 60_000) : rejectedAt
       const rowNoticedAt = id === 'expired' ? new Date(rowRejectedAt.getTime() + 1_000) : id === 'no-notice' ? null : noticedAt
       const rowDeadline = new Date(rowRejectedAt.getTime() + 24 * 60 * 60_000)
       await db.$executeRaw`INSERT INTO \`Post\`
-        (id, authorId, title, content, richContent, moderationStatus, reviewedAt)
-        VALUES (${id}, 'owner', 'original', 'body', ${rich}, 'REJECTED', ${rowRejectedAt})`
+        (id, authorId, title, content, richContent, moderationStatus, reviewedAt, updatedAt)
+        VALUES (${id}, 'owner', 'original', 'body', ${rich}, 'REJECTED', ${rowRejectedAt}, ${sourceUpdatedAt})`
       await db.$executeRaw`INSERT INTO PostRejectionRetention
         (postId, rejectedAt, recoverableUntil, nextEligibleAt, noticeCommittedAt)
         VALUES (${id}, ${rowRejectedAt}, ${rowDeadline}, ${rowDeadline}, ${rowNoticedAt})`
@@ -74,6 +75,7 @@ test('rejected recovery saves privately, cancels its exact cycle, and serializes
       expectedRejectedAt: new Date(rejectedAt.getTime() - 25 * 60 * 60_000),
       expectedNoticeCommittedAt: new Date(rejectedAt.getTime() - 25 * 60 * 60_000 + 1_000),
     }), { status: 'expired' })
+    assert.deepEqual(await saveRejectedPostRecoveryDraft(db, { ...edit, expectedPostUpdatedAt: now }), { status: 'conflict' })
     assert.equal(await recoveryCount(), 0)
     assert.equal((await queueDate('post'))?.getTime(), deadline.getTime())
 
@@ -96,6 +98,13 @@ test('rejected recovery saves privately, cancels its exact cycle, and serializes
     assert.equal(overwrite.draft.titleOverride, 'edited')
     assert.equal(overwrite.draft.contentOverride, 'updated plaintext')
     assert.equal((await saveRejectedPostRecoveryDraft(db, { ...edit, postId: 'rich' })).status, 'saved')
+
+    const changed = { ...edit, postId: 'source-changed' }
+    assert.equal((await saveRejectedPostRecoveryDraft(db, changed)).status, 'saved')
+    await db.$executeRaw`UPDATE \`Post\` SET updatedAt = ${now}, title = 'other editor' WHERE id = 'source-changed'`
+    assert.equal(await getRejectedPostRecoveryDraft(db, changed), null)
+    assert.equal(await getRejectedPostRecoveryDraft(db, { ...changed, expectedPostUpdatedAt: now }), null)
+    assert.deepEqual(await saveRejectedPostRecoveryDraft(db, { ...changed, expectedPostUpdatedAt: now, expectedVersion: 1 }), { status: 'conflict' })
 
     // A committed approval holds the same Post lock and wins over a queued save.
     let locked!: () => void
