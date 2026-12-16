@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { test } from 'node:test'
+import { PrismaClient } from '@prisma/client'
+
+const qa = process.env.PACKET_LOAD_QA_DATABASE_URL
+test('packet HTTP burst with a concurrent authenticated notifications probe', { skip: !qa, timeout: 600_000 }, async () => {
+  const url = new URL(qa!)
+  assert.equal(url.protocol, 'mysql:')
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.equal(url.pathname, '/redemption_packet_load_qa')
+  assert.equal(url.search, '', 'Use a plain disposable database URL without overrides')
+  assert.equal(process.env.PACKET_LOAD_QA_ACK, 'disposable-local-database')
+  url.searchParams.set('connection_limit', '4')
+  url.searchParams.set('pool_timeout', '2')
+  process.env.DATABASE_URL = url.toString()
+  process.env.MOBILE_ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
+  process.env.REDEMPTION_PACKET_SECRET = randomUUID() + randomUUID()
+  process.env.TRUSTED_CLIENT_IP_SOURCE = 'nginx'
+  const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
+  assert.ok(sizes.every(n => [50, 100, 300, 500, 1200, 2000].includes(n)))
+
+  const [{ POST }, { GET }, { createMobileAccessToken }, { createPacket }, { prisma }] = await Promise.all([
+    import('../app/api/redemption-codes/packets/route'),
+    import('../app/api/notifications/unread-count/route'),
+    import('../lib/mobile-auth'),
+    import('../lib/redemption-packets'),
+    import('../lib/prisma'),
+  ])
+  const db = new PrismaClient()
+  const users: string[] = [], packets: string[] = []
+  const ip = (i: number) => `11.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`
+  const server = createServer(async (req, res) => {
+    try {
+      const target = new URL(req.url || '/', 'http://127.0.0.1')
+      const headers = new Headers()
+      for (const [name, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(name, value)
+      const body = []
+      for await (const chunk of req) body.push(chunk as Buffer)
+      const request = new Request(target, { method: req.method, headers, body: body.length ? Buffer.concat(body) : undefined })
+      const response = req.method === 'POST' && target.pathname === '/api/redemption-codes/packets' ? await POST(request)
+        : req.method === 'GET' && target.pathname === '/api/notifications/unread-count' ? await GET(request)
+          : new Response(null, { status: 404 })
+      res.writeHead(response.status, Object.fromEntries(response.headers))
+      res.end(Buffer.from(await response.arrayBuffer()))
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'application/json' })
+      res.end('{"code":"QA_ADAPTER_ERROR"}')
+    }
+  })
+  await db.$connect()
+  try {
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
+    const address = server.address()
+    assert.ok(address && typeof address !== 'string')
+    const base = `http://127.0.0.1:${address.port}`
+    const expiry = new Date(Date.now() + 30 * 60_000)
+    const run = 'packet-load-' + randomUUID()
+    const fixtures = Array.from({ length: Math.max(...sizes) + 11 }, (_, i) => ({ id: randomUUID(), sid: randomUUID(), name: `${run}-${i}`, i }))
+    users.push(...fixtures.map(u => u.id))
+    await db.user.createMany({ data: fixtures.map(u => ({ id: u.id, username: u.name, usernameNormalized: u.name, nickname: u.name, passwordHash: 'synthetic-only', points: 0, status: 'ACTIVE' })) })
+    await db.mobileAuthSession.createMany({ data: fixtures.map(u => ({ id: u.sid, userId: u.id, refreshTokenHash: randomUUID(), expiresAt: expiry })) })
+    const people = await Promise.all(fixtures.map(async u => ({ ...u, token: await createMobileAccessToken(u.id, u.sid) })))
+    type RequestBody = { password: string; requestKey: string; action: 'CLAIM' }
+    async function request(user: (typeof people)[number], body?: RequestBody) {
+      const start = performance.now()
+      try {
+        const response = await fetch(base + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
+          method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(body ? 30_000 : 2_000),
+          headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1) },
+          body: body ? JSON.stringify(body) : undefined,
+        })
+        assert.equal(response.headers.has('location'), false)
+        assert.match(response.headers.get('content-type') || '', /^application\/json/)
+        const json = await response.json()
+        return { ms: performance.now() - start, status: response.status, retry: response.headers.get('retry-after'), json }
+      } catch (error) {
+        return { ms: performance.now() - start, status: 0, retry: null, json: { code: error instanceof Error ? error.name : 'Unknown' } }
+      }
+    }
+    async function probe() {
+      const start = performance.now()
+      return Promise.all(Array.from({ length: 60 }, async (_, i) => {
+        await sleep(Math.max(0, 100 * i - (performance.now() - start)))
+        return request(people[1 + i % 10])
+      }))
+    }
+    function stats(rows: { ms: number; status: number; json: { code?: string } }[]) {
+      const durations = rows.map(row => row.ms).sort((a,b) => a-b)
+      const percentile = (p: number) => Math.round(durations[Math.ceil(durations.length*p)-1] * 10)/10
+      const outcomes: Record<string, number> = {}
+      for (const row of rows) { const key = row.status + (row.json.code ? ':' + row.json.code : ''); outcomes[key] = (outcomes[key] || 0) + 1 }
+      return { p95: percentile(.95), p99: percentile(.99), outcomes }
+    }
+    assert.equal((await request(people[1])).status, 200, 'real notification auth must succeed before the benchmark')
+    for (const size of sizes) {
+      await Promise.all(people.slice(1, 11).map(user => request(user)))
+      const baseline = await probe()
+      assert.ok(baseline.every(r => r.status === 200 && typeof r.json.count === 'number'))
+      const password = 'qa-' + randomUUID()
+      const budget = size * 7
+      const packet = await createPacket(people[0].id, { name: run, password, expiryMode: 'UNTIL_SOLD_OUT', totalSlots: size, publish: true, reward: { type: 'RANDOM_POINTS', budget, min: 3, max: 11, allocationMode: 'VARIED' } })
+      packets.push(packet.id)
+      const usersForWave = people.slice(11, size + 11)
+      const before = new Map((await db.user.findMany({ where: { id: { in: usersForWave.map(u => u.id) } }, select: { id: true, points: true } })).map(u => [u.id, u.points]))
+      const wave = usersForWave.map(user => ({ user, data: { password, requestKey: randomUUID(), action: 'CLAIM' as const } }))
+      const [outcomes, mixed] = await Promise.all([Promise.all(wave.map(a => request(a.user, a.data))), probe()])
+      const succeeded = outcomes.filter(r => r.status === 200)
+      console.log(JSON.stringify({ mode: process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, baseline: stats(baseline), notificationsDuringBurst: stats(mixed), claims: stats(outcomes) }))
+      assert.ok(mixed.every(r => r.status === 200 && typeof r.json.count === 'number'), 'notification probes must remain valid')
+      assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')
+      for (const r of outcomes) {
+        if (r.status === 200) assert.ok(typeof r.json.id === 'string' && r.json.pointsAmount >= 3 && r.json.pointsAmount <= 11)
+        else assert.ok(r.status === 503 && r.json.code === 'PACKET_BUSY' && r.retry === '3', JSON.stringify(r))
+      }
+      const winner = outcomes.findIndex(r => r.status === 200)
+      const replay = await request(wave[winner].user, wave[winner].data)
+      assert.equal(replay.status, 200)
+      assert.equal(replay.json.id, outcomes[winner].json.id)
+      assert.equal(replay.json.pointsAmount, outcomes[winner].json.pointsAmount)
+      const claims = await db.redemptionPacketClaim.findMany({ where: { packetId: packet.id } })
+      const claimedUsers = new Set(claims.map(row => row.userId))
+      assert.equal(claimedUsers.size, claims.length)
+      assert.equal(new Set(claims.map(row => row.slot)).size, claims.length)
+      assert.equal(claims.length, succeeded.length)
+      const journalKey = (value: unknown) => value && typeof value === 'object' && 'pointsBusinessKey' in value && typeof value.pointsBusinessKey === 'string' ? value.pointsBusinessKey : null
+      const logs = await db.pointLog.findMany({ where: { businessKey: { in: claims.map(row => journalKey(row.journal)).filter((key): key is string => key !== null) } } })
+      assert.equal(logs.length, claims.length)
+      const amounts = new Map(logs.map(log => [log.businessKey, log]))
+      for (const claim of claims) {
+        const log = amounts.get(journalKey(claim.journal))
+        assert.equal(log?.userId, claim.userId)
+        assert.equal(log?.points, claim.pointsAmount)
+      }
+      const grants = new Map(claims.map(row => [row.userId, row.pointsAmount]))
+      const after = await db.user.findMany({ where: { id: { in: [...before.keys()] } }, select: { id: true, points: true } })
+      assert.equal(after.length, before.size)
+      for (const user of after) assert.equal(user.points - before.get(user.id)!, grants.get(user.id) ?? 0)
+      const snapshot = await db.redemptionPacket.findUniqueOrThrow({ where: { id: packet.id } })
+      assert.equal(snapshot.claimedSlots, claims.length)
+      assert.equal(snapshot.remainingBudget + claims.reduce((sum, row) => sum + row.pointsAmount, 0), budget)
+    }
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    if (packets.length) await db.redemptionPacketFailure.deleteMany({ where: { packetId: { in: packets } } })
+    if (packets.length) await db.redemptionPacketClaim.deleteMany({ where: { packetId: { in: packets } } })
+    if (packets.length) await db.redemptionPacketCode.deleteMany({ where: { packetId: { in: packets } } })
+    if (packets.length) await db.redemptionPacket.deleteMany({ where: { id: { in: packets } } })
+    await db.pointLog.deleteMany({ where: { userId: { in: users } } })
+    await db.user.deleteMany({ where: { id: { in: users } } })
+    await db.$disconnect()
+    await prisma.$disconnect()
+  }
+})
