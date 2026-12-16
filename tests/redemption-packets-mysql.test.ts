@@ -386,7 +386,7 @@ test('P0 new varied mode remains exact under a simultaneous wave', {skip:!url}, 
 test('reuses terminal passwords atomically without switching stale claims or old history', {skip:!url}, async()=>{
  const operator=await user(), recipient=await user()
  const password='QA reuse '+randomUUID()
- const cfg={name:'first packet',password,totalSlots:4,publish:true,reward:{type:'POINTS',points:11}}
+ const cfg={name:'first packet',password,expiryMode:'UNTIL_SOLD_OUT',allowEarlyEnd:true,totalSlots:4,publish:true,reward:{type:'POINTS',points:11}}
  const original=await svc.createPacket(operator.id,cfg); packets.push(original.id)
  await assert.rejects(svc.createPacket(operator.id,cfg),/未结束/)
  const oldKey=randomUUID()
