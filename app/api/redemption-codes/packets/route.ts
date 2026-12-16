@@ -1,4 +1,4 @@
-import { runWithRedemptionPacketDatabase } from '@/lib/prisma'
+import { runWithRedemptionPacketDatabase } from '@/lib/redemption-packet-db-context'
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
