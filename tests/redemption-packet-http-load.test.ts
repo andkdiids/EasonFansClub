@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -6,7 +8,7 @@ import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
 
 const qa = process.env.PACKET_LOAD_QA_DATABASE_URL
-test('packet HTTP burst with a concurrent authenticated notifications probe', { skip: !qa, timeout: 600_000 }, async () => {
+test('packet HTTP burst with a concurrent authenticated notifications probe', { skip: !qa, timeout: 600_000 }, async t => {
   const url = new URL(qa!)
   assert.equal(url.protocol, 'mysql:')
   assert.equal(url.hostname, '127.0.0.1')
@@ -19,6 +21,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   process.env.MOBILE_ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
   process.env.REDEMPTION_PACKET_SECRET = randomUUID() + randomUUID()
   process.env.TRUSTED_CLIENT_IP_SOURCE = 'nginx'
+  const standalone = process.env.PACKET_LOAD_QA_STANDALONE === '1'
   const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
   assert.ok(sizes.every(n => [50, 100, 300, 500, 1200, 2000].includes(n)))
 
@@ -56,6 +59,42 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     const address = server.address()
     assert.ok(address && typeof address !== 'string')
     const base = `http://127.0.0.1:${address.port}`
+    let packetBase = base
+    if (standalone) {
+      const reservation = createServer()
+      await new Promise<void>((resolve, reject) => {
+        reservation.once('error', reject)
+        reservation.listen(0, '127.0.0.1', resolve)
+      })
+      const packetAddress = reservation.address()
+      assert.ok(packetAddress && typeof packetAddress !== 'string')
+      await new Promise<void>(resolve => reservation.close(() => resolve()))
+      packetBase = 'http://127.0.0.1:' + packetAddress.port
+      const packetChild = spawn(process.execPath, ['scripts/packet-http.mjs'], {
+        env: {
+          ...process.env, PACKET_HTTP_PORT: String(packetAddress.port), PACKET_HTTP_ISOLATED_BUILD: '1',
+          JWT_SECRET: randomUUID() + randomUUID(), NEXT_TELEMETRY_DISABLED: '1',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let log = ''
+      function appendLog(data: Buffer) { log = (log + String(data)).slice(-8192) }
+      packetChild.stdout.on('data', appendLog)
+      packetChild.stderr.on('data', appendLog)
+      t.after(async () => {
+        if (packetChild.exitCode === null && packetChild.signalCode === null) {
+          const exit = once(packetChild, 'exit')
+          packetChild.kill()
+          await exit
+        }
+      })
+      for (let i = 0; ; i++) {
+        assert.ok(packetChild.exitCode === null && i < 120, 'standalone readiness failed: ' + log)
+        const health = await fetch(packetBase + '/healthz', { signal: AbortSignal.timeout(300), redirect: 'manual' }).catch(() => null)
+        if (health?.ok && (await health.json()).service === 'redemption-packet-http') break
+        await sleep(300)
+      }
+    }
     const expiry = new Date(Date.now() + 30 * 60_000)
     const run = 'packet-load-' + randomUUID()
     const fixtures = Array.from({ length: Math.max(...sizes) + 11 }, (_, i) => ({ id: randomUUID(), sid: randomUUID(), name: `${run}-${i}`, i }))
@@ -68,7 +107,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     async function request(user: (typeof people)[number], body?: RequestBody) {
       const start = performance.now()
       try {
-        const response = await fetch(base + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
+        const response = await fetch((body ? packetBase : base) + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
           method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(body ? 30_000 : 2_000),
           headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1) },
           body: body ? JSON.stringify(body) : undefined,
@@ -78,14 +117,16 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         const json = await response.json()
         return { ms: performance.now() - start, status: response.status, retry: response.headers.get('retry-after'), json }
       } catch (error) {
-        return { ms: performance.now() - start, status: 0, retry: null, json: { code: error instanceof Error ? error.name : 'Unknown' } }
+        const cause = error instanceof Error ? error.cause : undefined
+        const code = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : error instanceof Error ? error.name : 'Unknown'
+        return { ms: performance.now() - start, status: 0, retry: null, json: { code } }
       }
     }
-    async function probe() {
-      const start = performance.now()
+    async function probe(start = performance.now()) {
       return Promise.all(Array.from({ length: 60 }, async (_, i) => {
         await sleep(Math.max(0, 100 * i - (performance.now() - start)))
-        return request(people[1 + i % 10])
+        const startedAt = performance.now() - start
+        return { startedAt, ...await request(people[1 + i % 10]) }
       }))
     }
     function stats(rows: { ms: number; status: number; json: { code?: string } }[]) {
@@ -107,15 +148,17 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const usersForWave = people.slice(11, size + 11)
       const before = new Map((await db.user.findMany({ where: { id: { in: usersForWave.map(u => u.id) } }, select: { id: true, points: true } })).map(u => [u.id, u.points]))
       const wave = usersForWave.map(user => ({ user, data: { password, requestKey: randomUUID(), action: 'CLAIM' as const } }))
-      const [outcomes, mixed] = await Promise.all([Promise.all(wave.map(a => request(a.user, a.data))), probe()])
+      const burstStart = performance.now()
+      let burstElapsed = 0
+      const [outcomes, mixed] = await Promise.all([Promise.all(wave.map(a => request(a.user, a.data))).then(rows => {
+        burstElapsed = Math.round(performance.now() - burstStart)
+        return rows
+      }), probe(burstStart)])
+      const overlap = mixed.filter(r => r.startedAt < burstElapsed)
       const succeeded = outcomes.filter(r => r.status === 200)
-      console.log(JSON.stringify({ mode: process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, baseline: stats(baseline), notificationsDuringBurst: stats(mixed), claims: stats(outcomes) }))
+      console.log(JSON.stringify({ mode: standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: overlap.length ? { samples: overlap.length, ...stats(overlap) } : null, claims: stats(outcomes) }))
       assert.ok(mixed.every(r => r.status === 200 && typeof r.json.count === 'number'), 'notification probes must remain valid')
       assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')
-      for (const r of outcomes) {
-        if (r.status === 200) assert.ok(typeof r.json.id === 'string' && r.json.pointsAmount >= 3 && r.json.pointsAmount <= 11)
-        else assert.ok(r.status === 503 && r.json.code === 'PACKET_BUSY' && r.retry === '3', JSON.stringify(r))
-      }
       const winner = outcomes.findIndex(r => r.status === 200)
       const replay = await request(wave[winner].user, wave[winner].data)
       assert.equal(replay.status, 200)
@@ -142,6 +185,11 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const snapshot = await db.redemptionPacket.findUniqueOrThrow({ where: { id: packet.id } })
       assert.equal(snapshot.claimedSlots, claims.length)
       assert.equal(snapshot.remainingBudget + claims.reduce((sum, row) => sum + row.pointsAmount, 0), budget)
+      console.log(JSON.stringify({ size, reconciledClaims: claims.length, reconciledLedgerEntries: logs.length, replayStable: true, budgetConserved: true }))
+      for (const r of outcomes) {
+        if (r.status === 200) assert.ok(typeof r.json.id === 'string' && r.json.pointsAmount >= 3 && r.json.pointsAmount <= 11)
+        else assert.ok(r.status === 503 && r.json.code === 'PACKET_BUSY' && r.retry === '3', JSON.stringify(r))
+      }
     }
   } finally {
     server.closeAllConnections()

@@ -41,3 +41,12 @@ per-user/per-slot uniqueness, HTTP reply ↔ receipt reconciliation, same-key
 replay, single ledger entry and exact account delta per claimant, and packet
 budget conservation. This only probes one non-packet endpoint and is not a
 main-site capacity or production release gate by itself.
+
+To route claims to the production Next build in a separate local process while
+leaving notification probes in the loopback adapter, first build the isolated
+packet target as documented above, then run with `PACKET_LOAD_QA_STANDALONE=1`.
+Use the same disposable database and never forward to a non-loopback origin.
+Report both notification full-window percentiles and the smaller set physically
+overlapping the claim burst. Compare successful grants, controlled busy
+responses, connection failures, and total burst elapsed time separately: a
+listener admitting fewer claims is not equivalent throughput.
