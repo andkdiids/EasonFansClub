@@ -146,6 +146,15 @@ function present(packet: RedemptionPacket, now = new Date()) {
   }
 }
 
+function packetDistribution(total: number, slots: number, min: number, max: number) {
+  let remaining = total
+  return createShuffledPacketAmounts(total,slots,min,max).map(amount => {
+    const entry = [remaining,amount]
+    remaining -= amount
+    return entry
+  })
+}
+
 export async function createPacket(operatorId: string, raw: unknown) {
   const { reward, eligibleUids, password, publish, startsAt: start, endsAt: end, ...rest } = parsePacket(raw)
   const startsAt = start ? new Date(start) : new Date(), endsAt = end ? new Date(end) : new Date(packetNoExpiryTimestamp)
@@ -162,7 +171,7 @@ export async function createPacket(operatorId: string, raw: unknown) {
   const digest = passwordDigest(password)
   const fixed = await fixedReward(reward, rest.totalSlots)
   const amounts = reward.type === 'RANDOM_POINTS' || reward.type === 'MIXED_BADGE'
-    ? createShuffledPacketAmounts(reward.budget, rest.totalSlots - mixedSlots, reward.min, reward.max) : null
+    ? packetDistribution(reward.budget, rest.totalSlots - mixedSlots, reward.min, reward.max) : null
   const savedReward = amounts ? { ...(fixed ?? { type:'RANDOM_POINTS' }), distributionVersion: 1 } : fixed
   return prisma.$transaction(async tx => {
     const uids = [...new Set(eligibleUids)]
@@ -371,13 +380,25 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string) 
           const low = mixed?.min ?? packet.minimumPoints, high = mixed?.max ?? packet.maximumPoints
           let planned: number | null = null
           if (!assignedBadge && low > 0 && raw && typeof raw==='object' && !Array.isArray(raw) && raw.distributionVersion === 1) {
-            const index = slot - 1 - (mixed && mixed.slot < slot ? 1 : 0)
-            const jsonPath = '$[' + index + ']'
-            const values = await tx.$queryRaw<{ amount: bigint | null }[]>`
-              SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(amounts, ${jsonPath})) AS UNSIGNED) AS amount
+            const ordinal = slot - 1 - (mixed && mixed.slot < slot ? 1 : 0)
+            const start = (typeof raw.distributionStart === 'number' && Number.isSafeInteger(raw.distributionStart)) ? raw.distributionStart : 0
+            if (start < 0 || start > ordinal) throw new Error('PACKET_DISTRIBUTION_MISMATCH')
+            const jsonPath = '$[' + (ordinal - start) + ']'
+            const entries = await tx.$queryRaw<{ amount: bigint | null; beforeAmount: bigint | null }[]>`
+              SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(amounts, CONCAT(${jsonPath}, '[1]'))) AS UNSIGNED) AS amount,
+                CAST(JSON_UNQUOTE(JSON_EXTRACT(amounts, CONCAT(${jsonPath}, '[0]'))) AS UNSIGNED) AS beforeAmount
               FROM RedemptionPacketDistribution WHERE packetId = ${packet.id}`
-            const rawAmount = values[0]?.amount
-            planned = rawAmount == null ? null : Number(rawAmount)
+            const entry = entries[0]
+            if (entry?.amount == null || entry.beforeAmount == null) throw new Error('PACKET_DISTRIBUTION_MISMATCH')
+            planned = Number(entry.amount)
+            if (Number(entry.beforeAmount) !== pointsBudget) {
+              // Older Web can consume a slot between rollout and rollback using the
+              // original bounded draw. Keep actual grants; privately reshuffle only what remains.
+              const revised = packetDistribution(pointsBudget,pointsSlots,low,high)
+              await tx.redemptionPacketDistribution.update({where:{packetId:packet.id},data:{amounts:revised}})
+              await tx.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:{...raw,distributionStart:ordinal} as Prisma.InputJsonValue}})
+              planned = revised[0][1]
+            }
             if (planned === null || !Number.isSafeInteger(planned) || planned < low || planned > high ||
                 (pointsSlots === 1 ? pointsBudget !== planned : !packetBudgetValid(pointsBudget - planned, pointsSlots - 1, low, high))) {
               throw new Error('PACKET_DISTRIBUTION_MISMATCH')
