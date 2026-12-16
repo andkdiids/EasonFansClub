@@ -1,10 +1,12 @@
 'use client'
 import ui from "./PacketAdmin.module.css"
-import { useRef, useCallback, useEffect, useState, type FormEvent } from 'react'
-type Row={id:string;name:string;blessing:string|null;description:string|null;theme:string;status:string;totalSlots:number;claimedSlots:number;failedCount:number;remainingBudget:number;totalBudget:number;allowEarlyEnd:boolean}
+import { useRef, useCallback, useEffect, useState, type FormEvent, type ChangeEvent } from 'react'
+type Row={id:string;name:string;blessing:string|null;description:string|null;theme:string;status:string;totalSlots:number;claimedSlots:number;failedCount:number;remainingBudget:number;totalBudget:number;allowEarlyEnd:boolean;canEnd?:boolean;remainingSlots?:number;grantedBudget?:number}
 type RecordRow={id:string;uid:number|null;nickname:string|null;createdAt:string;pointsAmount:number;status:string;reward:unknown;journal:unknown}
+type PreviewInput={type:string;totalSlots:number;budget:number;min:number;max:number;allocationMode:string}
+type Preview={total:number;slots:number;min:number;max:number;mean:number;mode:string;sampleSlots:number;possible?:{min:number;max:number};forcedEdge?:number;buckets:Array<{lower:number;upper:number;count:number}>}
 const endpoint='/api/admin/redemption-codes/packets'
-const outcomes:Record<string,string>={DRAFT:'草稿',ACTIVE:'已发布',SCHEDULED:'待开启',SOLD_OUT:'已抢完',ENDED:'已结束',CANCELLED:'已取消'}
+const outcomes:Record<string,string>={DRAFT:'草稿',ACTIVE:'已发布',SCHEDULED:'待开启',SOLD_OUT:'已抢完',ENDED:'已结束',ENDED_EARLY:'已提前结束',CANCELLED:'已取消'}
 const fields={POINTS:'固定挂号费',RANDOM_POINTS:'随机挂号费',BADGE:'勋章',BADGE_AND_POINTS:'每份都有勋章和挂号费',MIXED_BADGE:'混合红包（随机勋章 + 挂号费）',AVATAR_FRAME:'头像框',SHUN_ITEM:'顺大师道具'}
 const items={EXTRA_ATTEMPT:'顺手牵羊',FRIEND_GIFT:'天使的礼物',EXTRA_SUSPECT:'十面埋伏',REVENGE:'最佳损友',TARGET_FRIEND:'任我顺',DOUBLE_AMOUNT:'碌卡',RETRY_CAPTURE:'时光倒流'}
 function recordReward(row: RecordRow) {
@@ -24,7 +26,39 @@ const button='min-h-10 rounded-lg border border-[var(--border)] px-3 font-semibo
 export default function PacketAdmin({frames,badges}:{frames:{id:string;name:string}[];badges:{id:string;name:string}[]}){
  const [type,setType]=useState('POINTS'),[cover,setCover]=useState(''),[rows,setRows]=useState<Row[]>([]),[busy,setBusy]=useState(false)
  const [creating,setCreating]=useState<boolean|null>(null)
+ const [previewInput,setPreviewInput]=useState<PreviewInput|null>(null)
+ const [preview,setPreview]=useState<Preview|null>(null)
+ const [previewError,setPreviewError]=useState('')
+ function changePreview(event:ChangeEvent<HTMLFormElement>){
+  const name=event.target.getAttribute('name')??''
+  if(!['rewardType','allocationMode','total','budget','min','max'].includes(name))return
+  const form=new FormData(event.currentTarget)
+  const rewardType=String(form.get('rewardType')??'')
+  setPreview(null);setPreviewError('')
+  if(!['RANDOM_POINTS','MIXED_BADGE'].includes(rewardType)){setPreviewInput(null);return}
+  setPreviewInput({type:rewardType,totalSlots:Number(form.get('total')),budget:Number(form.get('budget')),min:Number(form.get('min')),max:Number(form.get('max')),allocationMode:String(form.get('allocationMode')||'UNIFORM')})
+ }
+ useEffect(()=>{
+  if(!previewInput||[previewInput.totalSlots,previewInput.budget,previewInput.min,previewInput.max].some(value=>value<=0))return
+  const controller=new AbortController()
+  const timer=setTimeout(()=>{
+   void fetch(endpoint+'?preview=1',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify(previewInput)}).then(async response=>{
+    const data=await response.json()
+    if(controller.signal.aborted)return
+    if(!response.ok){setPreviewError(data.message||'暂时无法生成分布预览');return}
+    setPreview(data)
+   }).catch(()=>{if(!controller.signal.aborted)setPreviewError('暂时无法生成分布预览')})
+  },550)
+  return ()=>{clearTimeout(timer);controller.abort()}
+ },[previewInput])
  const latest=useRef(0)
+ const endingDialog=useRef<HTMLDialogElement>(null)
+ const [ending,setEnding]=useState<Row|null>(null)
+ useEffect(()=>{
+  const dialog=endingDialog.current
+  if(ending&&!dialog?.open)dialog?.showModal()
+  if(!ending&&dialog?.open)dialog.close()
+ },[ending])
  const [editing,setEditing]=useState<string|null>(null)
  const [message,setMessage]=useState(''),[records,setRecords]=useState<RecordRow[]>([]),[selected,setSelected]=useState(''),[page,setPage]=useState(0),[count,setCount]=useState(0)
  const refresh=useCallback(async()=>{try{const r=await fetch(endpoint,{cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.message||'读取红包失败');setRows(j.packets)}catch(e){setMessage(e instanceof Error?e.message:'读取失败')}},[])
@@ -33,17 +67,17 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
   e.preventDefault();if(busy)return
   const form=e.currentTarget,f=new FormData(form)
   const str=(k:string)=>String(f.get(k)||''),num=(k:string)=>Number(f.get(k)),on=(k:string)=>f.has(k)
-  const reward={type,points:num('points'),badgeId:str('badgeId'),frameId:str('frameId'),code:str('code'),quantity:num('quantity'),budget:num('budget'),min:num('min'),max:num('max')}
+  const reward={type,points:num('points'),badgeId:str('badgeId'),frameId:str('frameId'),code:str('code'),quantity:num('quantity'),budget:num('budget'),min:num('min'),max:num('max'),...(['RANDOM_POINTS','MIXED_BADGE'].includes(type)?{allocationMode:str('allocationMode')}: {})}
   const eligibleUids=str('uids').split(/[\s,，]+/).filter(Boolean).map(Number)
   setBusy(true);setMessage('')
   try{
    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
     name:str('name'),password:str('password'),description:str('description'),blessing:str('blessing'),theme:str('theme'),coverUrl:cover,
     expiryMode:'UNTIL_SOLD_OUT',totalSlots:num('total'),perUser:num('perUser'),
-    publicClaim:on('publicClaim'),showClaims:on('showClaims'),showRemaining:on('showRemaining'),allowEarlyEnd:on('allowEarlyEnd'),publish:on('publish'),eligibleUids,reward,
+    publicClaim:on('publicClaim'),showClaims:on('showClaims'),showRemaining:on('showRemaining'),allowEarlyEnd:true,publish:on('publish'),eligibleUids,reward,
    })})
    const data=await response.json();if(!response.ok)throw Error(data.message||'保存失败')
-   setCreating(false);form.reset();setCover('');setType('POINTS');setMessage('红包已保存');await refresh()
+   setCreating(false);form.reset();setCover('');setType('POINTS');setPreviewInput(null);setPreview(null);setPreviewError('');setMessage('红包已保存');await refresh()
   }catch(e){setMessage(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}
  }
  async function upload(file:File|undefined){
@@ -53,10 +87,19 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
   catch(e){setMessage(e instanceof Error?e.message:'上传失败')}finally{setBusy(false)}
  }
  async function change(id:string,action:string){
-  if(busy||!window.confirm(action==='PUBLISH'?'确认发布此红包？':'确认停止红包领取？已到账奖励不会撤回。'))return
+  if(busy||!window.confirm(action==='PUBLISH'?'确认发布此红包？':'确认取消此红包？'))return
   setBusy(true)
   try{const r=await fetch(endpoint,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const j=await r.json();if(!r.ok)throw Error(j.message||'操作失败');setMessage('状态已更新');await refresh()}
   catch(e){setMessage(e instanceof Error?e.message:'操作失败')}finally{setBusy(false)}
+ }
+ async function confirmEnd(){
+  if(!ending||busy)return
+  setBusy(true);setMessage('')
+  try{
+   const r=await fetch(endpoint,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ending.id,action:'END',confirmed:true})})
+   const j=await r.json();if(!r.ok)throw Error(j.message||'提前结束失败')
+   setEnding(null);setMessage('红包已提前结束');await refresh()
+  }catch(e){setEnding(null);setMessage(e instanceof Error?e.message:'操作失败');await refresh()}finally{setBusy(false)}
  }
  async function saveAppearance(event:FormEvent<HTMLFormElement>, id:string){
   event.preventDefault(); if(busy) return
@@ -81,8 +124,13 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    <h2>口令红包</h2>
    <button type="button" className={ui.primary} aria-expanded={showCreate} onClick={()=>setCreating(!showCreate)}>{showCreate?'收起表单':'＋ 新建红包'}</button>
   </header>
+  <dialog ref={endingDialog} className={ui.endDialog} aria-labelledby="packet-end-title" onCancel={event=>{event.preventDefault();if(!busy)setEnding(null)}}>
+   {ending?<><h3 id="packet-end-title">提前结束红包</h3><p>确定提前结束该红包？结束后用户将无法继续领取，已领取的奖励不受影响。</p>
+   <dl><div><dt>已领取份数</dt><dd>{ending.claimedSlots}</dd></div><div><dt>剩余份数</dt><dd>{ending.remainingSlots??Math.max(0,ending.totalSlots-ending.claimedSlots)}</dd></div><div><dt>已发放挂号费</dt><dd>{ending.grantedBudget??ending.totalBudget-ending.remainingBudget}</dd></div><div><dt>剩余挂号费</dt><dd>{ending.remainingBudget}</dd></div></dl>
+   <div className={ui.endActions}><button type="button" autoFocus className={button} disabled={busy} onClick={()=>setEnding(null)}>取消</button><button type="button" className={ui.danger} disabled={busy} onClick={()=>void confirmEnd()}>{busy?'正在结束…':'确认提前结束'}</button></div></>:null}
+  </dialog>
   {message?<p role="status" className={ui.operationNote}>{message}</p>:null}
-  <form hidden={!showCreate} className={ui.create} onFocus={()=>setCreating(true)} onSubmit={save}>
+  <form hidden={!showCreate} className={ui.create} onFocus={()=>setCreating(true)} onChange={changePreview} onSubmit={save}>
    <fieldset><legend>红包信息</legend>
    <div className={ui.grid}>
    <label>红包名称<input className={input} name="name" required maxLength={120}/></label>
@@ -98,9 +146,16 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    <div className={ui.grid}>
    <label>红包总份数<input className={input} name="total" type="number" min={1} max={100000} required/></label>
    <label>每人领取上限<input className={input} name="perUser" type="number" min={1} max={100} required defaultValue={1}/></label>
-   <label>奖励类型<select className={input} value={type} onChange={e=>setType(e.target.value)}>{Object.entries(fields).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+   <label>奖励类型<select className={input} name="rewardType" value={type} onChange={e=>setType(e.target.value)}>{Object.entries(fields).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
    {type==='POINTS'||type==='BADGE_AND_POINTS'?<label>每份挂号费<input name="points" className={input} type="number" min={1} required/></label>:null}
-   {type==='RANDOM_POINTS'||type==='MIXED_BADGE'?<><label>{type==='MIXED_BADGE'?'普通红包预算':'总预算'}<input name="budget" className={input} type="number" min={1} required/></label><label>每份最低额<input name="min" className={input} type="number" min={1} required/></label><label>每份最高额<input name="max" className={input} type="number" min={1} required/></label></>:null}
+   {type==='RANDOM_POINTS'||type==='MIXED_BADGE'?<><label>{type==='MIXED_BADGE'?'普通红包预算':'总预算'}<input name="budget" className={input} type="number" min={1} required/></label><label>每份最低额<input name="min" className={input} type="number" min={1} required/></label><label>每份最高额<input name="max" className={input} type="number" min={1} required/></label>
+   <label>随机分配模式<select name="allocationMode" className={input} defaultValue="UNIFORM"><option value="UNIFORM">拼手气（区间等概率）</option><option value="VARIED">分散随机（非等概率）</option></select></label>
+   <div className={ui.distribution} aria-live="polite"><strong>金额分布预览</strong>
+    <p>拼手气下，区间内每个整数的抽中机会相同；每份随机，不按平均值发放。选择分散随机时，各金额概率不同。</p>
+    {previewInput&&previewInput.totalSlots>0&&previewInput.budget>0?<p>{previewInput.budget.toLocaleString()} 挂号费 · {Math.max(0,previewInput.totalSlots-(type==='MIXED_BADGE'?1:0))} 份金额红包{previewInput.min>0&&previewInput.max>0?' · '+previewInput.min+'–'+previewInput.max+' / 份':''}</p>:null}
+    {previewError?<p role="alert">{previewError}</p>:null}
+    {preview?<><p>平均每份 {preview.mean.toLocaleString('zh-CN',{maximumFractionDigits:2})} 挂号费</p>{preview.possible&&(preview.possible.min!==preview.min||preview.possible.max!==preview.max)?<p>按当前总额，单份实际可能范围为 {preview.possible.min}–{preview.possible.max}。</p>:null}{(preview.forcedEdge??0)*2>=preview.slots?<p>当前预算决定至少 {preview.forcedEdge} 份等于最低或最高金额；若想让金额更分散，建议调整总额或区间。</p>:null}{preview.sampleSlots>0?<><div className={ui.chart} aria-label="模拟金额分布">{preview.buckets.map(bucket=><div key={bucket.lower} title={bucket.lower+'–'+bucket.upper+'：'+bucket.count+' 份'}><i style={{height:(100*bucket.count/Math.max(1,...preview.buckets.map(x=>x.count)))+'%'}}/><span>{bucket.lower===bucket.upper?bucket.lower:bucket.lower+'–'+bucket.upper}</span></div>)}</div><small>独立模拟 {preview.sampleSlots} 份，仅供参考；不是实际发放池。</small></>:<small>配置通过。当前参数无法用较小样本准确模拟。</small>}</>:null}
+   </div></>:null}
    {type==='MIXED_BADGE'?<p className="text-xs text-slate-500">随机一份为勋章奖，其余发随机挂号费。中奖人已拥有同款勋章时改发 74 挂号费；这 74 另行预留。请至少设置两份。</p>:null}
    {type==='BADGE'||type==='BADGE_AND_POINTS'||type==='MIXED_BADGE'?<label>指定勋章<select name="badgeId" className={input} required><option value="">请选择</option>{badges.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>:null}
    {type==='AVATAR_FRAME'?<label>指定头像框<select name="frameId" className={input} required><option value="">请选择</option>{frames.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>:null}
@@ -109,7 +164,7 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    <fieldset><legend>领取与发布</legend>
    <div className={ui.grid}>
    <label className={ui.full}>指定领取 UID（逗号或空格分隔）<input className={input} name="uids"/></label>
-   <div className={ui.options}>{[['publicClaim','公开领取',true],['showClaims','显示领取昵称、金额及手气王',false],['showRemaining','显示剩余数量',true],['allowEarlyEnd','允许提前结束',false],['publish','保存并发布',false]].map(([id,label,value])=><label key={String(id)}><input name={String(id)} type="checkbox" defaultChecked={Boolean(value)}/> {label}</label>)}</div>
+   <div className={ui.options}>{[['publicClaim','公开领取',true],['showClaims','显示领取昵称、金额及手气王',false],['showRemaining','显示剩余数量',true],['publish','保存并发布',false]].map(([id,label,value])=><label key={String(id)}><input name={String(id)} type="checkbox" defaultChecked={Boolean(value)}/> {label}</label>)}</div>
    </div></fieldset>
    <button className={ui.primary} disabled={busy} type="submit">{busy?'正在处理…':'保存红包'}</button>
   </form>
@@ -131,7 +186,7 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
     <button type="button" className={button} aria-expanded={selected===r.id} onClick={()=>{if(selected===r.id){latest.current++;setSelected("")}else void details(r.id,0)}}>查看领取明细</button>
     <a className={button+' inline-flex items-center'} href={endpoint+'?export='+encodeURIComponent(r.id)}>导出</a>
     {r.status==='DRAFT'?<button type="button" className={button} disabled={busy} onClick={()=>void change(r.id,'PUBLISH')}>发布</button>:null}
-    {['ACTIVE','SCHEDULED','SOLD_OUT'].includes(r.status)&&r.allowEarlyEnd?<button type="button" className={button} disabled={busy} onClick={()=>void change(r.id,'END')}>提前结束</button>:null}
+    {r.canEnd?<button type="button" className={button} disabled={busy} onClick={()=>setEnding(r)}>提前结束</button>:null}
     {r.claimedSlots===0&&['DRAFT','ACTIVE','SCHEDULED'].includes(r.status)?<button type="button" className={button} disabled={busy} onClick={()=>void change(r.id,'CANCEL')}>取消红包</button>:null}
    </div>
    {editing===r.id?<form aria-label="编辑红包" className={ui.grid} onSubmit={event=>void saveAppearance(event,r.id)}>

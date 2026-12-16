@@ -82,3 +82,15 @@
   .root :is(button,a) { transition:none }
   .root :is(button,a):active { transform:none }
 }
+
+.endDialog{margin:auto;width:min(calc(100% - 2rem),26rem);padding:1.25rem;border:1px solid var(--border);border-radius:1rem;background:var(--surface);color:var(--foreground)}
+.endDialog::backdrop{background:rgb(0 0 0 / .55)}
+.endDialog h3{font-size:1.125rem;font-weight:700}
+.endDialog p{margin-top:.625rem;line-height:1.5}
+.endDialog dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin:1rem 0}
+.endDialog dl div{border:1px solid var(--border);padding:.5rem .65rem;border-radius:.5rem}
+.endDialog dd{font-weight:700;font-variant-numeric:tabular-nums}
+.endActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.5rem}
+.danger{min-height:2.5rem;border-radius:.5rem;padding:0 .75rem;background:#a52a40;color:#fff;font-weight:650}
+
+.distribution{grid-column:1/-1;border:1px solid var(--border);border-radius:.75rem;padding:.8rem;display:grid;gap:.35rem;font-size:.875rem}.distribution p{margin:0;line-height:1.45}.distribution small{opacity:.75}.distribution [role=alert]{color:var(--foreground);font-weight:650}.chart{display:grid;grid-template-columns:repeat(auto-fit,minmax(2.8rem,1fr));gap:.4rem;margin:.4rem 0}.chart div{display:grid;grid-template-rows:2.25rem auto;justify-items:center;text-align:center;font-size:.64rem;overflow-wrap:anywhere}.chart i{width:70%;align-self:end;background:var(--accent,#4471b7);border-radius:.2rem .2rem 0 0}.chart span{opacity:.8;padding-top:.15rem}

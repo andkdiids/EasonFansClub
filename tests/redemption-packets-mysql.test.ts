@@ -305,3 +305,79 @@ test('rolling back to the older draw then upgrading reshuffles only the still-fu
  assert.equal(ledger.length,3)
  assert.equal(ledger.reduce((sum,log)=>sum+log.points,0),12)
 })
+
+test('P0 early end serializes against claims and keeps previously granted amounts and budget', {skip:!url}, async()=>{
+ const operator=await user()
+ const [first,racer,late]=await Promise.all([user(),user(),user()])
+ const password='early-end-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'early end QA',password,expiryMode:'UNTIL_SOLD_OUT',totalSlots:5,publish:true,reward:{type:'POINTS',points:8}})
+ packets.push(packet.id)
+ const requestKey=randomUUID()
+ const receipt=await svc.claimPacket(first.id,password,requestKey)
+ assert.equal(receipt.pointsAmount,8)
+ const operations=await Promise.allSettled([svc.claimPacket(racer.id,password,randomUUID()),svc.transitionPacket(operator.id,packet.id,'END')])
+ const closing=operations[1]
+ assert.ok(closing.status==='fulfilled',String(closing.status==='rejected'?closing.reason:''))
+ const ended=closing.value
+ assert.equal(ended.status,'ENDED_EARLY')
+ assert.equal(ended.canEnd,false)
+ assert.equal(ended.grantedBudget,operations[0].status==='fulfilled'?16:8)
+ assert.equal(ended.remainingBudget+ended.grantedBudget,40)
+ assert.equal((await svc.transitionPacket(operator.id,packet.id,'END')).status,'ENDED_EARLY')
+ await assert.rejects(svc.claimPacket(late.id,password,randomUUID()),/红包已经结束/)
+ assert.equal((await svc.lookupPacket(late.id,password)).status,'ENDED')
+ assert.equal((await svc.claimPacket(first.id,password,requestKey)).id,receipt.id)
+ assert.equal((await client.user.findUniqueOrThrow({where:{id:first.id}})).points,8)
+ assert.equal((await client.user.findUniqueOrThrow({where:{id:late.id}})).points,0)
+ const details=await svc.adminPacketRecords(packet.id)
+ assert.equal(details.count,ended.claimedSlots)
+ assert.equal(details.rows.reduce((sum,claim)=>sum+claim.pointsAmount,0),ended.grantedBudget)
+ assert.equal(details.packet.remainingSlots,5-ended.claimedSlots)
+})
+
+test('P0 previews do not reveal actual pools and both randomized modes persist exact budgets', {skip:!url}, async()=>{
+ const operator=await user()
+ const base={type:'RANDOM_POINTS',min:1,max:63}
+ assert.throws(()=>svc.previewPacketAllocation({...base,allocationMode:'UNIFORM',totalSlots:1_000,budget:38_462}),/区间均匀/)
+ for(const [allocationMode,totalSlots,budget] of [['UNIFORM',13,416],['VARIED',31,392]] as const){
+  const fields={...base,allocationMode,budget}
+  const sample=svc.previewPacketAllocation({...fields,totalSlots})
+  assert.equal(sample.sampleSlots,totalSlots)
+  assert.equal(sample.buckets.reduce((count,bucket)=>count+bucket.count,0),totalSlots)
+  assert.ok(!('amounts' in sample) && !('order' in sample))
+  const password='allocation-'+randomUUID()
+  const packet=await svc.createPacket(operator.id,{name:'allocation QA',password,expiryMode:'UNTIL_SOLD_OUT',totalSlots,publish:true,reward:fields})
+  packets.push(packet.id)
+  const saved=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id},include:{distribution:true}})
+  const amounts=saved.distribution?.amounts as number[][]
+  assert.equal(amounts.length,totalSlots)
+  let remaining=budget
+  for(const [before,amount] of amounts){
+   assert.equal(before,remaining)
+   assert.ok(Number.isInteger(amount)&&amount>=1&&amount<=63)
+   remaining-=amount
+  }
+  assert.equal(remaining,0)
+  assert.equal((saved.fixedReward as {allocationMode:string}).allocationMode,allocationMode)
+  const publicData=await svc.lookupPacket(operator.id,password)
+  assert.ok(!('distribution' in publicData) && !('allocationMode' in publicData) && !('amounts' in publicData))
+ }
+})
+
+test('P0 new varied mode remains exact under a simultaneous wave', {skip:!url}, async()=>{
+ const operator=await user()
+ const people=await Promise.all(Array.from({length:24},()=>user()))
+ const password='varied-wave-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'varied wave QA',password,expiryMode:'UNTIL_SOLD_OUT',totalSlots:12,publish:true,reward:{type:'RANDOM_POINTS',allocationMode:'VARIED',budget:250,min:1,max:63}})
+ packets.push(packet.id)
+ const keys=people.map(()=>randomUUID())
+ const outcomes=await Promise.allSettled(people.map((person,index)=>svc.claimPacket(person.id,password,keys[index])))
+ const winners=outcomes.flatMap((row,index)=>row.status==='fulfilled'?[{index,value:row.value}]:[])
+ assert.equal(winners.length,12)
+ assert.equal(outcomes.filter(row=>row.status==='rejected' && /抢完/.test(String(row.reason))).length,12)
+ assert.equal(winners.reduce((sum,row)=>sum+row.value.pointsAmount,0),250)
+ const replay=await svc.claimPacket(people[winners[0].index].id,password,keys[winners[0].index])
+ assert.equal(replay.id,winners[0].value.id)
+ assert.equal(await client.redemptionPacketClaim.count({where:{packetId:packet.id}}),12)
+ assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,0)
+})
