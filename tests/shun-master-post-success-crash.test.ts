@@ -56,8 +56,8 @@ function installSessionStorage(): void {
 
 // ---------------------------------------------------------------- 根因证据
 
-test('「页面暂时无法加载」由 app/error.tsx 全局错误边界渲染并记录 digest', () => {
-  assert.match(errorBoundary, /页面暂时无法加载/)
+test('app/error.tsx 使用页内重试并记录 digest', () => {
+  assert.match(errorBoundary, /<InlineRouteRecovery retry={reset}/)
   assert.match(errorBoundary, /\[root-error-boundary\]/)
   assert.match(errorBoundary, /digest: error\.digest/)
   assert.match(errorBoundary, /stack: error\.stack/)
