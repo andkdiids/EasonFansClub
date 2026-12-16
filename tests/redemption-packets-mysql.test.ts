@@ -338,7 +338,7 @@ test('P0 early end serializes against claims and keeps previously granted amount
 test('P0 previews do not reveal actual pools and both randomized modes persist exact budgets', {skip:!url}, async()=>{
  const operator=await user()
  const base={type:'RANDOM_POINTS',min:1,max:63}
- assert.throws(()=>svc.previewPacketAllocation({...base,allocationMode:'UNIFORM',totalSlots:1_000,budget:38_462}),/区间均匀/)
+ assert.throws(()=>svc.previewPacketAllocation({...base,allocationMode:'UNIFORM',totalSlots:1_000,budget:38_462}),/区间等概率/)
  for(const [allocationMode,totalSlots,budget] of [['UNIFORM',13,416],['VARIED',31,392]] as const){
   const fields={...base,allocationMode,budget}
   const sample=svc.previewPacketAllocation({...fields,totalSlots})

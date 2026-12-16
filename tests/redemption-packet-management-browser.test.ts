@@ -18,6 +18,8 @@ test('P0 packet admin confirmation and distribution preview', { skip: process.en
       let ended = false
       let writes = 0
       let sentPreview = false
+      const creationRequests: unknown[] = []
+      let previewCount = 0
       const base = {blessing:null,description:null,theme:'VERMILION',failedCount:0,totalSlots:5,claimedSlots:2,remainingBudget:35,totalBudget:45,remainingSlots:3,grantedBudget:10}
       await context.route('**/api/admin/redemption-codes/packets*',async route=>{
         if(route.request().method()==='PATCH'){
@@ -27,6 +29,7 @@ test('P0 packet admin confirmation and distribution preview', { skip: process.en
           await route.fulfill({json:{packet:{id:'live',status:'ENDED_EARLY'}}}); return
         }
         if(route.request().url().endsWith('?preview=1')){
+          previewCount++
           const data = route.request().postDataJSON()
           assert.ok(!('password' in data))
           if(data.allocationMode==='UNIFORM' && data.budget!==320){
@@ -35,6 +38,10 @@ test('P0 packet admin confirmation and distribution preview', { skip: process.en
           sentPreview = data.allocationMode==='UNIFORM'
           await route.fulfill({json:{total:data.budget,slots:data.totalSlots,min:1,max:63,mean:data.budget/data.totalSlots,mode:data.allocationMode,sampleSlots:10,buckets:[{lower:1,upper:31,count:5},{lower:32,upper:63,count:5}]}})
           return
+        }
+        if(route.request().method()==='POST'){
+          creationRequests.push(route.request().postDataJSON())
+          await route.fulfill({json:{packet:{id:'new'}}});return
         }
         await route.fulfill({json:{packets:[{...base,id:'live',name:'可提前结束',status:ended?'ENDED_EARLY':'ACTIVE',canEnd:!ended},{...base,id:'old',name:'已抢光示例',status:'SOLD_OUT',canEnd:false}]}})
       })
@@ -60,8 +67,26 @@ test('P0 packet admin confirmation and distribution preview', { skip: process.en
       assert.equal(await page.getByRole('link',{name:'导出'}).count(),2)
       await page.getByRole('button',{name:/新建红包/}).click()
       await page.locator('select[name=rewardType]').selectOption('RANDOM_POINTS')
-      assert.equal(await page.locator('select[name=allocationMode]').inputValue(),'UNIFORM')
-      await page.locator('select[name=allocationMode]').getByText('拼手气（区间等概率）',{exact:true}).waitFor({state:'attached'})
+      const allocation = page.locator('select[name=allocationMode]')
+      assert.equal(await allocation.inputValue(),'VARIED')
+      assert.deepEqual(await allocation.locator('option').allTextContents(),['拼手气','区间等概率'])
+      await page.locator('input[name=total]').fill('1200')
+      await page.locator('input[name=budget]').fill('38000')
+      await page.locator('input[name=min]').fill('7')
+      await page.locator('input[name=max]').fill('270')
+      assert.equal(await page.getByText('区间等概率要求', {exact:false}).isVisible(),false)
+      await page.locator('input[name=name]').fill('测试拼手气')
+      await page.locator('input[name=password]').fill('合成测试口令')
+      await page.getByRole('button',{name:'保存红包',exact:true}).click()
+      await page.getByText('红包已保存',{exact:true}).waitFor()
+      assert.equal(previewCount,0)
+      assert.equal(creationRequests.length,1)
+      const created = creationRequests[0] as {totalSlots:number;reward:{budget:number;min:number;max:number;allocationMode:string}}
+      assert.deepEqual([created.totalSlots,created.reward.budget,created.reward.min,created.reward.max,created.reward.allocationMode],[1200,38000,7,270,'VARIED'])
+      await page.getByRole('button',{name:/新建红包/}).click()
+      await page.locator('select[name=rewardType]').selectOption('RANDOM_POINTS')
+      await allocation.selectOption('UNIFORM')
+      await page.getByText('金额分布预览（选看）',{exact:true}).click()
       await page.locator('input[name=total]').fill('10')
       await page.locator('input[name=budget]').fill('321')
       await page.locator('input[name=min]').fill('1')
