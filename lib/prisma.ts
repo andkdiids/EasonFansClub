@@ -1,4 +1,5 @@
 import { PrismaClient, type Prisma } from '@prisma/client'
+import { boundedRedemptionPacketDatabaseUrl, withRedemptionPacketDb, withRedemptionPacketDbRouting } from './redemption-packet-db-context'
 
 const prismaLog: Prisma.PrismaClientOptions['log'] =
   process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error']
@@ -37,8 +38,19 @@ const createPrismaClient = () => {
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: ReturnType<typeof createPrismaClient>
+  redemptionPacketPrisma?: PrismaClient
 }
 
-export const prisma = globalForPrisma.prisma ?? createPrismaClient()
+const defaultPrisma = globalForPrisma.prisma ??= createPrismaClient()
+export const prisma = withRedemptionPacketDbRouting(defaultPrisma)
 
-globalForPrisma.prisma = prisma
+export function runWithRedemptionPacketDatabase<T>(work: () => T): T {
+  if (process.env.REDEMPTION_PACKET_DB_ISOLATION !== '1') return work()
+  const url = databaseUrlForPrismaClient()
+  if (!url) throw new Error('Packet database is not configured')
+  const client = globalForPrisma.redemptionPacketPrisma ??= new PrismaClient({
+    log: prismaLog,
+    datasources: { db: { url: boundedRedemptionPacketDatabaseUrl(url) } },
+  })
+  return withRedemptionPacketDb(client, work)
+}

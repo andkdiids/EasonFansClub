@@ -1,3 +1,4 @@
+import { runWithRedemptionPacketDatabase } from '@/lib/prisma'
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
@@ -18,7 +19,7 @@ function handleError(error:unknown,scope:string) {
   const response=redemptionErrorResponse(error,scope)
   return response.status>=500 ? busy() : response
 }
-export async function GET(request: Request) {
+async function readPacketRequest(request: Request) {
   try {
     return await packetReadAdmission.run(randomUUID(),async()=>{
       const guard=await requireRequestUser(request)
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
     })
   } catch(error){return handleError(error,'redemption-packet.history')}
 }
-export async function POST(request: Request) {
+async function writePacketRequest(request: Request) {
   const invalid=rejectInvalidRequestOrigin(request)
   if(invalid) return invalid
   try {
@@ -67,4 +68,14 @@ export async function POST(request: Request) {
         })
     return NextResponse.json(data,{headers:redemptionNoStoreHeaders})
   } catch(error) {return handleError(error,'redemption-packet.request')}
+}
+
+export async function GET(request: Request) {
+  try { return await runWithRedemptionPacketDatabase(() => readPacketRequest(request)) }
+  catch (error) { return handleError(error, 'redemption-packet.database') }
+}
+
+export async function POST(request: Request) {
+  try { return await runWithRedemptionPacketDatabase(() => writePacketRequest(request)) }
+  catch (error) { return handleError(error, 'redemption-packet.database') }
 }

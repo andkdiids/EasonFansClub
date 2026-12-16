@@ -1,0 +1,5 @@
+# Packet database connection bulkhead (first stage)
+
+`REDEMPTION_PACKET_DB_ISOLATION=1` opts the public packet API into its own lazy Prisma client: at most four connections per Web process, and two seconds maximum Prisma pool wait. Authentication, existing SQL rate-limit operations, packet queries and ledger transactions inherit the scoped client. The database URL, TLS options, database and financial transaction remain unchanged. Off by default; an enabled but invalid connection configuration fails only the packet API and does not fall back to the main pool.
+
+Budget four additional DB connections for **each** Web replica. This is not CPU/process, shared MySQL lock, Redis or multi-replica admission isolation. The packet route has existing per-process admission caps; initial page rendering, middleware, the site layout, and admin endpoints are outside this context. Do not label this a full P0 deployment or a production capacity result. Run controlled mixed traffic with this mode off/on and verify outcome accounting and unrelated route latency before rollout. Disable the option to revert without schema changes.
