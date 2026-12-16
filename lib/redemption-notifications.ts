@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { parseRewardSnapshot } from '@/lib/redemption-reward'
 
 export const REDEMPTION_NOTIFICATION_TITLE = '还有什么可以送给你'
-export const REDEMPTION_NOTIFICATION_LINK = '/material-redemptions/redeem#history'
+export const REDEMPTION_NOTIFICATION_LINK = '/material-redemptions/me?tab=codes#history'
 export const REDEMPTION_NOTIFICATION_KEY_PREFIX = 'redemption-success:'
 
 export function redemptionNotificationKey(recordId: string) {

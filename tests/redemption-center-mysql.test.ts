@@ -134,7 +134,7 @@ test('同一兑换码并发：仅一个用户成功，账务与勋章只发放�
     where: { recipientId: { in: [userA.id, userB.id] }, key: { startsWith: 'redemption-success:' } },
   })
   assert.equal(notice.isRead, false)
-  assert.equal(notice.link, '/material-redemptions/redeem#history')
+  assert.equal(notice.link, '/material-redemptions/me?tab=codes#history')
 })
 
 test('同一用户不同兑换码并发：仅一次成功，唯一键保护生效', { skip }, async () => {

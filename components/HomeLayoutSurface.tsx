@@ -7,9 +7,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TouchEvent 
 import { createNavigationMemory } from '@/lib/navigation-memory'
 import { getPostReturnVisit, POST_RETURN_VISIT_MAX_AGE_MS } from '@/lib/post-return-visit'
 import { HomeHero } from '@/components/HomeHero'
+import { UiIcon } from '@/components/UiIcon'
 import { HomeUpdateModal } from '@/components/HomeUpdateModal'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { HomeAnywhereDoorMediaPreview } from '@/components/HomeAnywhereDoorMediaPreview'
+import { HomeSpotlightCarousel } from '@/components/HomeSpotlightCarousel'
 import { useMusicPlayer, type MusicPreviewTrack } from '@/components/music/MusicPlayerProvider'
 import { EasMusicLikeButton } from '@/components/music/EasMusicLikeButton'
 import type { HomeAnywhereDoorPost, HomeEntertainmentRanking, HomeEntertainmentRankingMode } from '@/lib/home-data'
@@ -94,7 +96,7 @@ type TodayEvent = { id: string; date: string; year: number; month: number; day: 
 type EntertainmentRanking = Omit<HomeEntertainmentRanking, 'status'> & { status: HomeEntertainmentRanking['status'] | 'loading' }
 type HomeActivity = { id: string; title: string; coverUrl: string | null; bannerUrl: string | null; locationName: string | null; startsAt: string | null; endsAt: string | null; registrationStartAt: string | null; registrationEndAt: string | null; signupLimit: number | null; signupCount: number; statusLabel: HomeActivityStatusLabel }
 type HomeSalonPost = { id: string; category: string; title: string | null; approvedAt: string; thumbnailUrl: string | null }
-type Payload = { activities: HomeActivity[]; anywhereDoor: HomeAnywhereDoorPost | null; salonPosts: HomeSalonPost[]; albums: Album[]; stats: Stats | null; dailyMusic: DailyMusic | null; siteStats: SiteStats | null; checkedInToday: boolean; todayCheckInCount: number; todayEvents: TodayEvent[]; dailyPrescriptionReward: number | null; entertainmentRanking: EntertainmentRanking | null }
+type Payload = { activities: HomeActivity[]; anywhereDoor: HomeAnywhereDoorPost | null; anywhereDoorItems: HomeAnywhereDoorPost[]; salonPosts: HomeSalonPost[]; albums: Album[]; stats: Stats | null; dailyMusic: DailyMusic | null; siteStats: SiteStats | null; checkedInToday: boolean; todayCheckInCount: number; todayEvents: TodayEvent[]; dailyPrescriptionReward: number | null; entertainmentRanking: EntertainmentRanking | null }
 
 const loadingEntertainmentRanking: EntertainmentRanking = {
   status: 'loading',
@@ -199,7 +201,7 @@ const homeReturnMemory = createNavigationMemory<Payload>({ ttlMs: POST_RETURN_VI
 
 export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredConcert, viewerScope }: { siteConfig: SiteAppearanceConfig; slides: SiteHeroSlide[]; announcement: HomeUpdate | null; featuredConcert?: HomepageFeaturedConcert | null; viewerScope: string }) {
   const device = useDevice()
-  const [data, setData] = useState<Payload>({ activities: [], anywhereDoor: null, salonPosts: [], albums: [], stats: null, dailyMusic: null, siteStats: null, checkedInToday: false, todayCheckInCount: 0, todayEvents: [], dailyPrescriptionReward: null, entertainmentRanking: loadingEntertainmentRanking })
+  const [data, setData] = useState<Payload>({ activities: [], anywhereDoor: null, anywhereDoorItems: [], salonPosts: [], albums: [], stats: null, dailyMusic: null, siteStats: null, checkedInToday: false, todayCheckInCount: 0, todayEvents: [], dailyPrescriptionReward: null, entertainmentRanking: loadingEntertainmentRanking })
   const [failed, setFailed] = useState(false)
   const [isUpdateOpen, setIsUpdateOpen] = useState(false)
   const [todayEventIndex, setTodayEventIndex] = useState(0)
@@ -252,6 +254,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
             ...nextData,
             activities: nextData.activities || [],
             anywhereDoor: nextData.anywhereDoor || null,
+            anywhereDoorItems: Array.isArray(nextData.anywhereDoorItems) ? nextData.anywhereDoorItems.slice(0, 3) : (nextData.anywhereDoor ? [nextData.anywhereDoor] : []),
             salonPosts: nextData.salonPosts || [],
             checkedInToday: typeof nextData.checkedInToday === 'boolean' ? nextData.checkedInToday : Boolean(nextData.stats?.checkIns?.length),
             todayCheckInCount: typeof nextData.todayCheckInCount === 'number' ? nextData.todayCheckInCount : nextData.siteStats?.todayCheckIns ?? 0,
@@ -421,7 +424,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
   const renderTodayPanel = () => {
     const events = data.todayEvents
     const renderTodayEventCard = (event: TodayEvent, onAnimationEnd?: () => void) => (
-      <Link key={event.id} href={event.href || '/today'} onAnimationEnd={onAnimationEnd} className="home-today-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface-subtle)', color: 'var(--foreground)', textDecoration: 'none' }}>
+      <Link key={event.id} href={event.href || '/today'} onAnimationEnd={onAnimationEnd} className="home-today-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '12px 14px', border: '1px solid var(--border)', background: 'var(--surface-subtle)', color: 'var(--foreground)', textDecoration: 'none' }}>
         <div className="home-today-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <time className="text-[11px] font-bold whitespace-nowrap text-sky-700" style={{ display: 'block', whiteSpace: 'nowrap' }}>{formatTodayDate(event.year, event.month, event.day)}</time>
           <b className="text-[11px] font-bold whitespace-nowrap text-slate-500" style={{ display: 'block', whiteSpace: 'nowrap' }}>{homeText.distance} {yearsFromToday(event.date)} {homeText.years}</b>
@@ -477,41 +480,36 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
     </section>
   )
 
-  const renderAnywhereDoorPanel = () => (
-      <section className="community-panel home-first-row-panel home-anywhere-door-section" aria-label={homeText.anywhereDoor}>
-        <header><h2>{homeText.anywhereDoor}</h2><Link href="/anywhere-door" className="home-module-entry">{homeText.anywhereDoorMore} {'>>'}</Link></header>
-        {data.anywhereDoor ? <article className="home-anywhere-door-item">
-          <Link href={data.anywhereDoor.href} className="grid min-w-0 gap-1">
-            <span className="home-anywhere-door-account">@{data.anywhereDoor.authorUsername}</span>
-            <strong>{data.anywhereDoor.title}</strong>
-          </Link>
-          <HomeAnywhereDoorMediaPreview media={data.anywhereDoor.media} mediaCount={data.anywhereDoor.mediaCount} title={data.anywhereDoor.title} href={data.anywhereDoor.href} />
-          <time dateTime={data.anywhereDoor.publishedAt}>{shortDateTime(data.anywhereDoor.publishedAt)}</time>
-        </article> : <p className="community-empty home-first-row-empty">{homeText.anywhereDoorEmpty}</p>}
-      </section>
-    )
+  const renderAnywhereDoorPanel = () => {
+    const posts = data.anywhereDoorItems?.length ? data.anywhereDoorItems : (data.anywhereDoor ? [data.anywhereDoor] : [])
+    return <section className="community-panel home-first-row-panel home-anywhere-door-section" aria-label={homeText.anywhereDoor}>
+      <header><h2>{homeText.anywhereDoor}</h2><Link href="/anywhere-door" className="home-module-entry">{homeText.anywhereDoorMore} {'>>'}</Link></header>
+      {posts.length ? <HomeSpotlightCarousel label={homeText.anywhereDoor} slides={posts} render={post => {
+        return <article className="home-anywhere-door-item home-spotlight-story">
+          <Link href={post.href} className="home-spotlight-copy"><strong>{post.title}</strong><small>@{post.authorUsername}</small></Link>
+          {post.media.length ? <div className="home-spotlight-media"><HomeAnywhereDoorMediaPreview media={post.media} mediaCount={post.mediaCount} title={post.title} href={post.href} /></div> : null}
+          <time className="home-spotlight-date" dateTime={post.publishedAt}>{shortDateTime(post.publishedAt)}</time>
+        </article>
+      }} /> : <p className="community-empty home-first-row-empty">{homeText.anywhereDoorEmpty}</p>}
+    </section>
+  }
 
   const renderSalonPanel = () => (
     <section className="community-panel home-first-row-panel home-salon-panel" aria-label={homeText.salon}>
       <header><h2>{homeText.salon}</h2><Link href="/salon" className="home-module-entry">{homeText.salonMore} {'>>'}</Link></header>
-      {data.salonPosts.length ? <div className="home-salon-content">
-        {data.salonPosts.map((post, index) => {
-          const categoryLabel = salonCategoryLabel(post.category) || '沙龙作品'
-          const title = getSalonPostDisplayTitle({ title: post.title, content: null })
-          return <Link key={post.id} href={`/salon/${post.id}`} className="home-salon-item">
-            <span className="home-salon-thumb">
-              {post.thumbnailUrl ? <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={post.thumbnailUrl} alt={title} loading={index === 0 ? 'eager' : 'lazy'} decoding="async" />
-              </> : '沙龙'}
-            </span>
-            <span className="home-salon-copy"><strong>{title}</strong><small>{categoryLabel} · {shortDateTime(post.approvedAt)}</small></span>
-          </Link>
-        })}
-      </div> : <p className="community-empty home-first-row-empty">{homeText.salonEmpty}</p>}
+      {data.salonPosts.length ? <HomeSpotlightCarousel label={homeText.salon} slides={data.salonPosts} render={post => {
+        const categoryLabel = salonCategoryLabel(post.category) || '沙龙作品'
+        const title = getSalonPostDisplayTitle({ title: post.title, content: null })
+        return <div className="home-salon-content"><Link href={'/salon/' + post.id} className="home-salon-item home-spotlight-story">
+          {post.thumbnailUrl ? <span className="home-salon-thumb home-spotlight-media">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={post.thumbnailUrl} alt={title} loading="lazy" decoding="async" />
+          </span> : null}
+          <span className="home-salon-copy home-spotlight-copy"><strong>{title}</strong><small>{categoryLabel}</small></span>
+        </Link></div>
+      }} /> : <p className="community-empty home-first-row-empty">{homeText.salonEmpty}</p>}
     </section>
   )
-
   return (
     <div className="community-home sd-anchor"><DecorationSlot name="home" />
       <HomeHero
@@ -540,37 +538,39 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         {failed ? <p className="community-error">{homeText.loadError}</p> : null}
 
         <div className="home-first-row" aria-label="首页第一行">
-        <section className="community-stats home-checkin-stats home-first-row-data" aria-label="E院数据与挂号状态">
-          <div className="stat-members"><span>{homeText.members}</span><strong>{data.siteStats ? fmt(data.siteStats.memberCount) : '—'}</strong></div>
+        <section className="community-stats home-checkin-stats home-first-row-data home-mobile-status-overview" aria-label="E院数据与挂号状态">
+          <div className="stat-members"><span className="home-status-icon" aria-hidden="true"><UiIcon name="friends" /></span><span>{homeText.members}</span><strong>{data.siteStats ? fmt(data.siteStats.memberCount) : '—'}</strong></div>
           <Link href="/checkin" className={`stat-registration ${checkinStateClass}`}>
+            <span className="home-status-icon" aria-hidden="true"><UiIcon name={checkinDisplay.status === "checked-in" ? "check" : "calendar"} /></span>
             {checkinDisplay.status === 'checked-in' ? (
-              <div className="stat-total stat-registration-total" aria-label="今日挂号人数">
+              <div className="stat-total stat-registration-total" data-status-complete aria-label="今日挂号人数">
                 <span>{homeText.todayCheckins}</span>
                 <strong>{fmt(checkinDisplay.todayCheckInCount)}</strong>
               </div>
             ) : checkinDisplay.status === 'not-checked-in' ? (
               <div className="stat-checkin stat-registration-cta">
                 <span>{homeText.todayCheckins}</span>
-                <strong>{homeText.notCheckedIn}</strong>
-                <small>{homeText.goCheckin} →</small>
+                <strong><span className="home-status-desktop-only">{homeText.notCheckedIn}</span><span className="home-status-mobile-only">{homeText.goCheckin}</span></strong>
+                <small className="home-status-desktop-only">{homeText.goCheckin} →</small>
               </div>
             ) : (
               <div className="stat-total stat-registration-total">
                 <span>{homeText.todayCheckins}</span>
                 <strong>—</strong>
-                <small>{homeText.loadingStats}</small>
+                <small className="home-status-desktop-only">{homeText.loadingStats}</small>
               </div>
             )}
           </Link>
-          <div className="stat-birthdays"><span>{homeText.birthdays}</span><strong>{data.siteStats ? fmt(data.siteStats.todayBirthdays) : '—'}</strong></div>
-          <Link href="/games/daily-prescription" className="stat-prescription">
+          <div className="stat-birthdays"><span className="home-status-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="M4 13h16v6H4zm2 0v-3h12v3M3 21h18M8 10V7m4 3V7m4 3V7M8 4h.01M12 3h.01M16 4h.01M4 15c2 0 2 1 4 1s2-1 4-1 2 1 4 1 2-1 4-1"/></svg></span><span>{homeText.birthdays}</span><strong>{data.siteStats ? fmt(data.siteStats.todayBirthdays) : '—'}</strong></div>
+          <Link href="/games/daily-prescription" className="stat-prescription" data-status-complete={dailyPrescription.status === "claimed" || undefined}>
+            <span className="home-status-icon" aria-hidden="true"><UiIcon name="log" /></span>
             <span>{homeText.dailyPrescription}</span>
             {dailyPrescription.status === 'claimed' ? <>
-              <strong>+{fmt(dailyPrescription.points)} {homeText.prescriptionFee}</strong>
-              <small>{homeText.prescriptionClaimed} / {homeText.prescriptionView} →</small>
+              <strong className="home-status-reward">+{fmt(dailyPrescription.points)} <span className="home-status-desktop-only">{homeText.prescriptionFee}</span></strong>
+              <small className="home-status-desktop-only">{homeText.prescriptionClaimed} / {homeText.prescriptionView} →</small>
             </> : <>
               <strong>{homeText.prescriptionPending}</strong>
-              <small>{homeText.goPrescription} →</small>
+              <small className="home-status-desktop-only">{homeText.goPrescription} →</small>
             </>}
           </Link>
         </section>
