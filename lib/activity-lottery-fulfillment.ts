@@ -1,3 +1,4 @@
+import {rewardNoticeLink} from '@/lib/reward-notice-link'
 import { Prisma } from '@prisma/client'
 import { grantBadgeWithTransaction } from '@/lib/badge-service'
 import { awardRegistrationFee } from '@/lib/registration-fee'
@@ -124,6 +125,7 @@ async function fulfillInTransaction(
 
   await tx.lotteryEntry.update({ where: { id: winner.id }, data: { fulfillmentStatus: 'PENDING', fulfillmentError: null }, select: { id: true } })
 
+  let pointLogId:string|null=null
   let badgeGrants: Array<{ badgeId: string; recordId: string }> | undefined
   if (prize.virtualPrizeType === 'BADGE') {
     if (!prize.badgeId) throw new Error('虚拟勋章奖品缺少勋章配置')
@@ -142,7 +144,7 @@ async function fulfillInTransaction(
   } else {
     const amount = prize.registrationFeeAmount
     if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) throw new Error('虚拟挂号费奖品金额无效')
-    await awardRegistrationFee(tx, {
+    const award=await awardRegistrationFee(tx, {
       userId: winner.userId,
       requestedAmount: amount,
       action: 'ACTIVITY_LOTTERY_PRIZE',
@@ -152,6 +154,7 @@ async function fulfillInTransaction(
       activityId: winner.Lottery.activityId || undefined,
       activityRegistrationId: winner.registrationId || undefined,
     })
+    pointLogId=award.pointLogId
   }
 
   await safeNotificationWrite(
@@ -164,7 +167,7 @@ async function fulfillInTransaction(
         content: prize.virtualPrizeType === 'BADGE'
           ? `恭喜你在「${winner.Lottery.title}」抽奖中获得「${prize.name}」，勋章已自动发放至你的账号。`
           : `恭喜你在「${winner.Lottery.title}」抽奖中获得 ${prize.registrationFeeAmount} 挂号费，奖励已自动到账。`,
-        link: winner.Lottery.activityId ? `/activities/${winner.Lottery.activityId}` : '/activities',
+        link: pointLogId ? rewardNoticeLink(pointLogId) : winner.Lottery.activityId ? `/activities/${winner.Lottery.activityId}` : '/activities',
         key: `activity-lottery-prize:${winner.id}`,
       }],
       skipDuplicates: true,

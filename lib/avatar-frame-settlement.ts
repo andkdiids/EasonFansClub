@@ -1,3 +1,4 @@
+import {rewardNoticeLink} from '@/lib/reward-notice-link'
 import { type PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { awardRegistrationFee } from '@/lib/registration-fee'
@@ -40,7 +41,7 @@ export async function settleFrameCreator(creatorId:string,weekStart:Date,options
       const settled=await tx.frameRevenueSettlement.update({where:{id:run.id},data:{status:'COMPLETED',effectiveExchangeCount:count,effectiveUnits:effective,carryBefore:account.carryUnits,paidPoints:Number(amount.payable),carryAfter:amount.carry,pointLogId,completedAt:now,lastError:null,attempts:{increment:1}}})
       if(amount.payable>BigInt(0)){
         const key=`avatar-frame-settlement:${run.id}`
-        await upsertNotificationWithDb(tx,{where:{recipientId_key:{recipientId:creatorId,key}},create:{recipientId:creatorId,type:'SYSTEM',key,title:'跳蚤市场 · 创作收益到账',content:`上一周有效兑换${count}次，有效收益${formatUnits(effective)}挂号费，本次到账${amount.payable}挂号费，剩余小数结余${formatUnits(amount.carry)}挂号费。`,link:'/studio/revenue'},update:{}},{operation:'avatar-frame.weekly-settlement'})
+        await upsertNotificationWithDb(tx,{where:{recipientId_key:{recipientId:creatorId,key}},create:{recipientId:creatorId,type:'SYSTEM',key,title:'跳蚤市场 · 创作收益到账',content:`上一周有效兑换${count}次，有效收益${formatUnits(effective)}挂号费，本次到账${amount.payable}挂号费，剩余小数结余${formatUnits(amount.carry)}挂号费。`,link:rewardNoticeLink(pointLogId)},update:{}},{operation:'avatar-frame.weekly-settlement'})
       }
       return {run:settled,duplicate:false}
     },{timeout:30000,maxWait:15000}))

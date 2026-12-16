@@ -16,6 +16,7 @@
  *    is the first-launch historical protection.
  */
 
+import {rewardNoticeLink} from '@/lib/reward-notice-link'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { awardRegistrationFee } from '@/lib/registration-fee'
@@ -257,7 +258,7 @@ async function payOne(
         type: 'SYSTEM',
         title: meta.title,
         content: meta.content(capDecision.actualAmount),
-        link: '/leaderboard',
+        link: rewardNoticeLink(posted.pointLogId),
         key: rewardNotificationKey(businessKey),
         isRead: false,
       },

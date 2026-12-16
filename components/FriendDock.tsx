@@ -216,6 +216,10 @@ function FriendDockForViewer({
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(new Set())
   const [friendListViewMode, setFriendListViewMode] = useState<FriendListViewMode>('alphabetical')
   const [activeTab, setActiveTab] = useState<FriendDockTab>('chat')
+  const [feeEntry,setFeeEntry] = useState<{recordId:string|null;token:number}|null>(null)
+  const feeOrigin = useRef<HTMLElement|null>(null)
+  const feeSeq = useRef(0)
+  const clearFeeEntry=useCallback(()=>setFeeEntry(null),[])
   const [growthView, setGrowthView] = useState<GrowthDockView | null>(null)
   const [, setGrowthSignals] = useState<GrowthOverviewSignal | null>(null)
   const [activeAlphabetLetter, setActiveAlphabetLetter] = useState<FriendDirectoryLetter | null>(null)
@@ -433,6 +437,7 @@ function FriendDockForViewer({
   }, [resetQuoteState])
 
   const closeDock = useCallback(() => {
+    setFeeEntry(null)
     recordFriendDockDiag('close')
     window.clearTimeout(backdropCloseTimerRef.current)
     clearFriendListReturnState()
@@ -445,10 +450,18 @@ function FriendDockForViewer({
     setDeleteFriendGroupTarget(null)
     setDeleteChatTarget(null)
     resetChat()
-    window.requestAnimationFrame(() => toggleRef.current?.focus())
+    const origin=feeOrigin.current
+    feeOrigin.current=null
+    window.requestAnimationFrame(() => {
+      // A fast keyboard user may already have focused the next notification.
+      if(document.activeElement!==document.body && document.activeElement!==null) return
+      const next=origin?.isConnected ? origin : toggleRef.current
+      next?.focus({preventScroll:true})
+    })
   }, [clearFriendListReturnState, resetChat])
 
   const openFriendList = useCallback((defaultView: GrowthDockView | null = 'today', tab: FriendDockTab = 'chat') => {
+    setFeeEntry(null)
     recordFriendDockDiag('open')
     clearFriendListReturnState()
     resetChat()
@@ -1229,6 +1242,7 @@ function FriendDockForViewer({
 
   useEffect(() => {
     clearFriendListReturnState()
+    setFeeEntry(null)
     setOpen(false)
     setGrowthView(null)
     setProfileFriend(null)
@@ -1237,7 +1251,15 @@ function FriendDockForViewer({
 
   useEffect(() => {
     const openDock = (event: Event) => {
-      const detail = (event as CustomEvent<{ action?: string; friend?: FriendDockUser }>).detail
+      const detail = (event as CustomEvent<{ action?: string; friend?: FriendDockUser; recordId?:string|null }>).detail
+      if (detail?.action === 'fee-history') {
+        if (!currentUserId) return
+        event.preventDefault()
+        feeOrigin.current=document.activeElement instanceof HTMLElement ? document.activeElement : null
+        openFriendList('today')
+        setFeeEntry({recordId:detail.recordId || null,token:++feeSeq.current})
+        return
+      }
       if (detail?.action === 'chat' && detail.friend) {
         openFriendList(null)
         void openChatRef.current(detail.friend)
@@ -2840,7 +2862,7 @@ function FriendDockForViewer({
             </div>
             </div>
                   ) },
-                  { id: 'today', label: '今天只做一件事', ready: Boolean(growthController.overview || growthController.error), content: () => <GrowthDockPane view="today" cache={growthCache.current} controller={growthController} /> },
+                  { id: 'today', label: '今天只做一件事', ready: Boolean(growthController.overview || growthController.error), content: () => <GrowthDockPane view="today" cache={growthCache.current} controller={growthController} feeEntry={open && growthView==='today' ? feeEntry : null} clearFeeEntry={clearFeeEntry} /> },
                   { id: 'new-life', label: '新生活', ready: Boolean(growthController.overview || growthController.error), content: () => <GrowthDockPane view="new-life" cache={growthCache.current} controller={growthController} /> },
                 ]}
               />

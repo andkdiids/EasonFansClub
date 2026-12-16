@@ -502,7 +502,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
           journal.avatarFrameGrantSourceId=chosen.avatarFrame && !result.frameAlreadyOwned ? 'packet-'+id : null
           actual={...chosen, type:converted?'POINTS':chosen.type, pointsAmount, badgeAlreadyOwned:result.badgeAlreadyOwned, frameAlreadyOwned:result.frameAlreadyOwned,
             ...(assignedBadge ? { mixedBadgePrize:true, badgeConverted:converted } : {})}
-          await notifyRedemptionSuccess(tx, { recordId:'packet-'+id, userId, campaignName:packet.name,
+          await notifyRedemptionSuccess(tx, { recordId:'packet-'+id, pointLogId:payout.pointLogId, userId, campaignName:packet.name,
             newBadgeNames:result.newBadgeNames, alreadyOwnedBadgeNames:result.alreadyOwnedBadgeNames, pointsAmount,
             avatarFrame:chosen.avatarFrame?{name:chosen.avatarFrame.name,alreadyOwned:result.frameAlreadyOwned}:undefined })
         }
