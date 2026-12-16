@@ -378,6 +378,7 @@ export function PostEditForm({
         <ContentImageUploader
           ref={imagesUploaderRef}
           toolbarPicker
+          postMediaPicker
           onStandaloneVideos={videoPickerEnabled && canEditVideoAttachments ? files => videosUploaderRef.current?.addFiles(files) : undefined}
           value={addImageUrls}
           onChange={setAddImageUrls}
