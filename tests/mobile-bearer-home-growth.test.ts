@@ -22,7 +22,7 @@ test('Home supports the shared optional Cookie/Bearer resolver without changing 
     'getHomeDailyPrescriptionReward',
     'getHomeSiteStats',
     'getHomeTodayEvents',
-    'getHomeAnywhereDoorLatest',
+    'getHomeAnywhereDoorItems',
   ]) assert.match(route, new RegExp(field), field)
   assert.doesNotMatch(route, /issueEntertainmentDailyDraw|recordEntertainmentGameCompletion|PointLog|claimGrowthTask/)
 
