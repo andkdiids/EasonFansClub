@@ -1,6 +1,6 @@
 'use client'
 
-import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
+import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
 
 import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 
@@ -1101,6 +1101,7 @@ export function PostCreateForm({
           </div>
         </ComposerDraftConflict>
       ) : null}
+      <MobilePostMediaStage items={workflowItems} workflow={workflow} />
       {workflow.mobile ? <MobilePostMediaStrip
         items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
         disabled={!draftReady || isSubmitting || isExplicitSaving}

@@ -1,6 +1,6 @@
 'use client'
 
-import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
+import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
 
 import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 import { toLivePhotoMarker } from '@/lib/live-photo-markers'
@@ -306,6 +306,7 @@ export function PostEditForm({
       {draftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
+      <MobilePostMediaStage items={workflowItems} workflow={workflow} />
       {workflow.mobile ? <MobilePostMediaStrip
         items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
         disabled={!draftReady || submitting}

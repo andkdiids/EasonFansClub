@@ -11294,6 +11294,15 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   }
   .workflow-action-bar button[type="submit"], .workflow-action-bar button:only-child { min-inline-size: 7rem; }
   .post-composer[data-composer-workflow] .workflow-step-intro { display: grid; justify-items: start; gap: .5rem; padding: .75rem 1rem 0; }
+  .post-composer[data-composer-workflow] .workflow-media-stage { display: grid; gap: .3rem; padding: .5rem .75rem 0; min-width: 0; }
+  .workflow-media-stage-picture { position: relative; display: grid; place-items: center; min-width: 0; height: clamp(10rem, 48dvh, 25rem); overflow: hidden; background: var(--surface-subtle); border-radius: .625rem; touch-action: pan-y pinch-zoom; }
+  .workflow-media-stage-picture > img { width: 100%; height: 100%; object-fit: contain; user-select: none; }
+  .workflow-media-stage-picture > div { height: 100%; min-height: 0; }
+  .workflow-media-stage-picture video { height: 100%; max-height: 100%; }
+  .workflow-media-stage-play { position: absolute; padding: .6rem .85rem; border-radius: .5rem; background: rgba(0, 0, 0, .74); color: white; font-size: .85rem; }
+  .workflow-media-stage-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: center; min-width: 0; font-size: .8rem; }
+  .workflow-media-stage-actions button { min-width: 2.25rem; min-height: 2.25rem; color: var(--primary); }
+  .workflow-media-stage-actions button:disabled { opacity: .35; }
   .post-composer[data-composer-workflow] .workflow-media-strip {
     align-items: flex-start;
     display: flex; gap: .375rem; overflow-x: auto; scrollbar-width: none; padding: .15rem;

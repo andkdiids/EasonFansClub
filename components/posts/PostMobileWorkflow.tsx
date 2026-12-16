@@ -3,6 +3,8 @@ import Link from 'next/link'
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
 import { livePhotoIdFromMarker } from '@/lib/live-photo-markers'
 import { publicImageVariantUrl } from '@/lib/image-variants'
+import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
+import { PostVideoPlayer } from './PostVideoPlayer'
 import { composerSubmit, composerTool } from './PostComposerHeader'
 
 type Step = 'select' | 'media' | 'compose'
@@ -24,7 +26,7 @@ export function useMobilePostWorkflow(initial: Step, enabled: boolean) {
   const [step, setStep] = useState<Step>(initial)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef(false)
-  const focusKey = useRef<string | null>(null)
+  const [selectedMediaKey, setSelectedMediaKey] = useState<string | null>(null)
   function go(next: Step) {
     if (next === step) return
     pendingFocus.current = true
@@ -33,17 +35,6 @@ export function useMobilePostWorkflow(initial: Step, enabled: boolean) {
   useEffect(() => {
     if (!mobile || !pendingFocus.current) return
     pendingFocus.current = false
-    if (step === 'media' && focusKey.current) {
-      const key = focusKey.current
-      focusKey.current = null
-      const form = headingRef.current?.closest('form')
-      const target = Array.from(form?.querySelectorAll<HTMLElement>('[data-workflow-media-key]') || [])
-        .find(item => item.dataset.workflowMediaKey === key)
-      if (target) {
-        focusMediaElement(target)
-        return
-      }
-    }
     window.scrollTo(0, 0)
     headingRef.current?.focus({ preventScroll: true })
   }, [mobile, step])
@@ -52,13 +43,16 @@ export function useMobilePostWorkflow(initial: Step, enabled: boolean) {
     target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
   function openMedia(key: string) {
-    if (step !== 'media') { focusKey.current = key; go('media'); return }
+    setSelectedMediaKey(key)
+    if (step !== 'media') go('media')
+  }
+  function focusMediaControls(key: string) {
     const form = headingRef.current?.closest('form')
     const target = Array.from(form?.querySelectorAll<HTMLElement>('[data-workflow-media-key]') || [])
       .find(item => item.dataset.workflowMediaKey === key)
     if (target) focusMediaElement(target)
   }
-  return { mobile, step, go, headingRef, openMedia }
+  return { mobile, step, go, headingRef, openMedia, selectedMediaKey, focusMediaControls }
 }
 
 export function MobilePostWorkflowHeader({ workflow, edit, hasMedia, disabled, cancelHref, onCancel, onPick, pickLabel, composeAction }: {
@@ -101,6 +95,57 @@ type StripItem = {
   remove?: () => void
   moveEarlier?: () => void
   moveLater?: () => void
+}
+
+export function MobilePostMediaStage({ items, workflow }: { items: StripItem[]; workflow: ReturnType<typeof useMobilePostWorkflow> }) {
+  if (!workflow.mobile || workflow.step !== 'media' || !items.length) return null
+  const index = Math.max(0, items.findIndex(item => item.key === workflow.selectedMediaKey))
+  const current = items[index]
+  return <PostMediaPreview key={current.key} item={current} index={index} total={items.length}
+    onStep={delta => { const next = items[index + delta]; if (next) workflow.openMedia(next.key) }}
+    onTools={() => workflow.focusMediaControls(current.key)} />
+}
+
+function PostMediaPreview({ item, index, total, onStep, onTools }: {
+  item: StripItem; index: number; total: number; onStep: (delta: -1 | 1) => void; onTools: () => void
+}) {
+  const [playing, setPlaying] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const swipeOrigin = useRef<{ pointer: number; x: number; y: number } | null>(null)
+  const live = livePhotoIdFromMarker(item.url)
+  const video = postVideoSourcesFromCover(item.url)
+  const clip = live ? { poster: '/api/media/live-photo/' + live + '/cover', source: '/api/media/live-photo/' + live + '/video' } : video
+  const poster = clip?.poster || item.url
+  return <section className="workflow-mobile workflow-media-stage" aria-label="所选媒体预览">
+    <div className="workflow-media-stage-picture" data-media-kind={live ? 'live' : video ? 'video' : 'photo'}
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0 || playing || (event.target instanceof Element && event.target.closest('button'))) return
+        swipeOrigin.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY }
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+      }}
+      onPointerUp={event => {
+        const origin = swipeOrigin.current
+        swipeOrigin.current = null
+        if (!origin || origin.pointer !== event.pointerId) return
+        const dx = event.clientX - origin.x
+        if (Math.abs(dx) >= 48 && Math.abs(dx) >= Math.abs(event.clientY - origin.y) * 1.4) onStep(dx > 0 ? -1 : 1)
+      }}
+      onPointerCancel={() => { swipeOrigin.current = null }}>
+      {clip && playing ? <PostVideoPlayer source={clip.source} poster={clip.poster} active startMuted /> : failed ?
+        <p role="status" className="text-sm">媒体暂不可预览</p> : <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={poster} alt={'第 ' + (index + 1) + ' 项媒体预览'} draggable={false} onError={() => setFailed(true)} />
+          {clip ? <button type="button" className="workflow-media-stage-play" onClick={() => setPlaying(true)}>{live ? '播放实况' : '播放视频'}</button> : null}
+        </>}
+    </div>
+    <div className="workflow-media-stage-actions">
+      <button type="button" onClick={() => onStep(-1)} disabled={index === 0} aria-label="上一项媒体">‹</button>
+      <span aria-live="polite">{index + 1} / {total}</span>
+      {playing ? <button type="button" onClick={() => setPlaying(false)}>停止预览</button> : null}
+      <button type="button" onClick={onTools}>定位编辑</button>
+      <button type="button" onClick={() => onStep(1)} disabled={index === total - 1} aria-label="下一项媒体">›</button>
+    </div>
+  </section>
 }
 
 export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, onStatus, onAdd }: {
