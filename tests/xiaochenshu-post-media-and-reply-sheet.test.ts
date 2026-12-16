@@ -47,7 +47,7 @@ test('广场分区入口从共享目录补齐缺失的吟游诗人，并保留�
   ])
   assert.match(read('app/api/forum/feed/route.ts'), /mergeForumBoardSummaries/)
   assert.match(read('app/api/forum/discover/route.ts'), /mergeForumBoardSummaries/)
-  assert.match(read('app/posts/new/page.tsx'), /PostCreateForm boards=\{normalizeForumBoards\(boards\)\}/)
+  assert.match(read('app/posts/new/page.tsx'), /<PostCreateForm\b[^>]*\bboards\s*=\s*\{\s*normalizeForumBoards\(boards\)\s*\}/)
   assert.match(read('app/posts/[postId]/edit/page.tsx'), /boards=\{normalizeForumBoards\(boards\)\}/)
 })
 
