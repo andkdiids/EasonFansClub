@@ -34,9 +34,9 @@ function claimLabel(row: Pick<Claim, 'pointsAmount' | 'badgeName' | 'badgeConver
 const fmt = (v: string) => new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' }).format(new Date(v))
 const busyMessage='活动火爆，请稍后再试'
 class PacketBusyError extends Error { constructor(){super(busyMessage);this.name='PacketBusyError'} }
-async function post(body: Record<string, unknown>) {
+async function post(body: Record<string, unknown>, signal?: AbortSignal) {
   let result:Response
-  try {result=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+  try {result=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})}
   catch {throw new PacketBusyError()}
   if(result.status===429||result.status>=500)throw new PacketBusyError()
   const data=await result.json().catch(()=>null)
@@ -67,6 +67,8 @@ export default function PacketClient() {
   const detailTrigger = useRef<HTMLButtonElement>(null)
   const pending = useRef(false)
   const detailsPending = useRef(false)
+  const detailsRequest = useRef<AbortController | null>(null)
+  const pointerBeganInCard = useRef(false)
   const detailsGeneration = useRef(0)
   const unsent = useRef(new Map<string, string>())
 
@@ -79,21 +81,29 @@ export default function PacketClient() {
   async function loadDetails(page: string | number | null = null, olderReceipt = historyReceiptId) {
     if (detailsPending.current) return
     const generation = ++detailsGeneration.current
+    const request = new AbortController()
+    detailsRequest.current = request
     detailsPending.current = true; setDetailsBusy(true); setDetailsError('')
     try {
       const next: Details = olderReceipt
-        ? await fetch(endpoint + '?' + new URLSearchParams({ receiptId: olderReceipt, ...(typeof page === 'string' ? { cursor: page } : {}) }), { cache: 'no-store' }).then(async response => {
+        ? await fetch(endpoint + '?' + new URLSearchParams({ receiptId: olderReceipt, ...(typeof page === 'string' ? { cursor: page } : {}) }), { cache: 'no-store', signal: request.signal }).then(async response => {
           const result = await response.json()
           if (!response.ok) throw new Error(result.message || '领取详情暂不可用')
           return result
         })
-        : await post(typeof page==='number' ? {action:'DETAILS',password,packetId:packet?.id,before:page} : {action:'DETAILS',password,packetId:packet?.id,order:'PERSONAL',cursor:page})
+        : await post(typeof page==='number' ? {action:'DETAILS',password,packetId:packet?.id,before:page} : {action:'DETAILS',password,packetId:packet?.id,order:'PERSONAL',cursor:page}, request.signal)
       if (generation !== detailsGeneration.current) return
       setDetails(previous => page !== null && previous ? { ...next, luckySlot: next.luckySlot ?? previous.luckySlot, luckyWinner: next.luckyWinner ?? previous.luckyWinner, records: [...previous.records, ...next.records.filter(row=>!previous.records.some(item=>item.slot===row.slot))] } : next)
       if (!olderReceipt) setPacket(previous => previous ? { ...previous, status: next.status, recipients: next.recipients, remaining: next.remaining } : null)
     } catch (caught) {
       if (generation === detailsGeneration.current) setDetailsError(caught instanceof Error ? caught.message : '领取详情暂不可用')
-    } finally { detailsPending.current = false; setDetailsBusy(false) }
+    } finally {
+      if (generation === detailsGeneration.current) {
+        detailsRequest.current = null
+        detailsPending.current = false
+        setDetailsBusy(false)
+      }
+    }
   }
 
   function showDetails() {
@@ -128,6 +138,10 @@ export default function PacketClient() {
 
   function closeDetails() {
     detailsGeneration.current++
+    detailsRequest.current?.abort()
+    detailsRequest.current = null
+    detailsPending.current = false
+    setDetailsBusy(false)
     setDetailsOpen(false)
     if (historyReceiptId) {
       setDetails(null)
@@ -178,9 +192,23 @@ export default function PacketClient() {
   const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
   // History details are part of the same overlay, not a different packet scene.
   const currentTheme = packet?.theme ?? 'VERMILION'
-  return <main className={styles.screen} data-theme={currentTheme}>
+  return <main className={styles.screen} data-theme={currentTheme}
+    onPointerDownCapture={event => {
+      pointerBeganInCard.current = event.target instanceof Element && Boolean(event.target.closest('[data-packet-card]'))
+    }}
+    onClick={event => {
+      if (detailsOpen && (!event.detail || !pointerBeganInCard.current) && event.target instanceof Element && !event.target.closest('[data-packet-card],[data-packet-nav]')) closeDetails()
+    }}>
     <h1 className={styles.srOnly}>口令红包</h1>
-    {!historyOpen ? <button type="button" ref={historyTrigger} className={styles.historyLink} onClick={() => void showHistory()}>领取记录</button> : null}
+    <button type="button" aria-label="返回上一页" className={styles.pageBack} data-packet-nav onClick={() => {
+      // A fresh tab may count about:blank as history. A real referrer or
+      // a client-side route change distinguishes in-site navigation.
+      const documentEntry = window.performance.getEntriesByType('navigation')[0]
+      const arrivedViaClientRoute = documentEntry && new URL(documentEntry.name).pathname !== window.location.pathname
+      if (window.history.length > 1 && (document.referrer || arrivedViaClientRoute)) window.history.back()
+      else window.location.assign('/material-redemptions/redeem')
+    }}><svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg></button>
+    {!historyOpen ? <button type="button" ref={historyTrigger} className={styles.historyLink} data-packet-nav onClick={() => void showHistory()}>领取记录</button> : null}
     <div className={styles.stage} data-card-visible={cardVisible}>
       <div className={styles.fireworks} aria-hidden="true" />
       <section className={styles.envelope} data-theme={currentTheme} data-open={cardVisible} data-pressing={busy && !outcome} data-details={detailsOpen}
@@ -207,7 +235,7 @@ export default function PacketClient() {
         </div> : null}
       </section>
       {cardVisible ? <div className={styles.cardExit}>
-          <div className={styles.withdrawnCard}>
+          <div className={styles.withdrawnCard} data-packet-card>
             {historyOpen && !detailsOpen ? <section className={styles.note} aria-labelledby="packet-history-title">
               <div className={styles.noteHead}><button type="button" aria-label="返回红包" onClick={() => { setHistoryOpen(false); requestAnimationFrame(() => historyTrigger.current?.focus({ preventScroll: true })) }}>‹</button><h2 id="packet-history-title" ref={historyHeading} tabIndex={-1}>领取记录</h2></div>
               {historyBusy ? <p role="status">正在读取…</p> : historyError ? <p role="alert">{historyError} <button type="button" onClick={() => void showHistory()}>重试</button></p> : history?.length ? <ul className={styles.historyList}>{history.map(row => <li key={row.id}><button type="button" onClick={() => reopenReceipt(row.id)}><span><b>{row.packet?.name || '口令红包'}</b><time dateTime={row.createdAt}>{fmt(row.createdAt)}</time></span><span>{rewardText(row)} <span aria-hidden="true">›</span></span></button></li>)}</ul> : <p className={styles.meta}>还没有领取记录。</p>}
