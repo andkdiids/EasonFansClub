@@ -114,3 +114,19 @@ the burst. For a release comparison, repeat the experiment with reversed
 topology order on matched hardware before treating small effects as causal.
 Process CPU/RSS and MySQL wait observations are still not collected by this
 profile; do not infer them from latency.
+
+### Optional Linux resource sampling
+
+Enable resource_sampling when manually dispatching isolated QA. The sampler
+reads only the two shell-started service processes after readiness, validates
+their executable as Node and checks PID start time throughout. For shared mode
+there is no dedicated packet process. Reports show cumulative CPU delta across
+all threads of each direct Node PID, sampled point-in-time RSS, maximum
+sampled RSS during the arm, and process-lifetime high-water marks at both ends.
+They exclude child PIDs; observed children are explicitly flagged. A 1 second
+cadence can miss short memory spikes. The measured window includes test
+fixture setup/teardown, independent core probes and ledger reconciliation,
+not application startup or exclusively requests. Failed/missing counters are
+unsupported, not reported as zero. MySQL process CPU, pool occupancy and row
+lock deltas remain unsupported in this run; no DB diagnostics are enabled.
+Default runs do not start the sampler; no latency or correctness gates change.

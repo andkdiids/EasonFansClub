@@ -7,7 +7,16 @@ dir="$(mktemp -d)"
 edge="ecfc-packet-hosted-qa-$$"
 main_pid=
 packet_pid=
+resource_pid=
+stop_resource_sample() {
+  if [[ -n "$resource_pid" ]]; then
+    kill -TERM "$resource_pid" 2>/dev/null || true
+    wait "$resource_pid" 2>/dev/null || true
+    resource_pid=
+  fi
+}
 cleanup() {
+  stop_resource_sample
   if [[ -n "$main_pid" ]]; then kill "$main_pid" 2>/dev/null || true; fi
   if [[ -n "$packet_pid" ]]; then kill "$packet_pid" 2>/dev/null || true; fi
   docker stop -t 2 "$edge" >/dev/null 2>&1 || true
@@ -66,10 +75,28 @@ for mode in baseline split; do
     sizes=10,10,10,10,10,10,10,10,10,10,10,10
   fi
   echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
+  if [[ "${PACKET_LOAD_QA_RESOURCES:-0}" == 1 ]]; then
+    ready="$dir/resources-$mode.ready"
+    ticks="$(getconf CLK_TCK 2>/dev/null || true)"
+    node tests/fixtures/packet-qa-resource-sample.mjs "$mode" "$main_pid" "${packet_pid:-0}" "$ticks" "$ready" &
+    resource_pid=$!
+    # A missing sampler never changes the benchmark verdict.
+    for ((i=0; i<40; i++)); do
+      [[ -f "$ready" ]] && break
+      kill -0 "$resource_pid" 2>/dev/null || break
+      sleep 0.05
+    done
+    if [[ ! -f "$ready" ]]; then
+      stop_resource_sample
+      printf '{"phase":"qa-resource-arm","mode":"%s","status":"unsupported-sampler-start"}\n' "$mode"
+    fi
+  fi
   PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || {
     result=1
+    stop_resource_sample
     docker logs --tail 18 "$edge" | grep '^edge_port=' || true
   }
+  stop_resource_sample
   # $limit_conn_status=REJECTED with no upstream = Nginx rejected.
   # An upstream 503 alone is not evidence of a limit_conn rejection.
   docker logs "$edge" 2>&1 | awk -v port="$port" '

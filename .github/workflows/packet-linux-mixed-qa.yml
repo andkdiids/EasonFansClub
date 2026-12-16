@@ -10,6 +10,10 @@ on:
         type: choice
         default: paired100
         options: [paired100, matched10, representative, extended]
+      resource_sampling:
+        description: "Opt in to isolated Linux Node process metrics (never production)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -70,4 +74,5 @@ jobs:
       - name: Compare matched app connection budgets through real Nginx
         env:
           PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'matched10' }}
+          PACKET_LOAD_QA_RESOURCES: ${{ inputs.resource_sampling && '1' || '0' }}
         run: bash tests/fixtures/packet-hosted-linux-qa.sh
