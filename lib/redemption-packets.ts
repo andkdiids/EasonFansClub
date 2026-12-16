@@ -12,7 +12,8 @@ import { shunDay } from '@/lib/shun-master-rules'
 import { lockShunItemUsers, postShunItemMovement } from '@/lib/shun-item-inventory'
 import { parseRewardSnapshot, type RedemptionRewardSnapshot } from '@/lib/redemption-reward'
 import { redemptionPacketAdmission } from '@/lib/redemption-packet-admission'
-import { createShuffledPacketAmounts, packetBudgetValid, packetDraw, packetNoExpiryTimestamp, packetState } from '@/lib/redemption-packet-domain'
+import { feasiblePacketAmountRange, generatePacketAllocation, validatePacketAllocation, type PacketAllocationMode } from '@/lib/redemption-packet-allocation'
+import { canEndPacketEarly, createShuffledPacketAmounts, packetBudgetValid, packetDraw, packetNoExpiryTimestamp, packetState } from '@/lib/redemption-packet-domain'
 
 const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
 type RewardConfig =
@@ -21,8 +22,8 @@ type RewardConfig =
   | { type:'BADGE_AND_POINTS'; badgeId:string; points:number }
   | { type:'AVATAR_FRAME'; frameId:string }
   | { type:'SHUN_ITEM'; code:string; quantity:number }
-  | { type:'RANDOM_POINTS'; budget:number; min:number; max:number }
-  | { type:'MIXED_BADGE'; badgeId:string; budget:number; min:number; max:number }
+  | { type:'RANDOM_POINTS'; budget:number; min:number; max:number; allocationMode:PacketAllocationMode | null }
+  | { type:'MIXED_BADGE'; badgeId:string; budget:number; min:number; max:number; allocationMode:PacketAllocationMode | null }
 
 function validInt(x:unknown, max:number): x is number { return typeof x==='number'&&Number.isInteger(x)&&x>0&&x<=max }
 function digits(value:unknown,max:number){if(!validInt(value,max))throw err('请检查红包数量或奖励金额');return value}
@@ -41,7 +42,9 @@ function parseRewardConfig(raw:unknown):RewardConfig {
   if(type==='SHUN_ITEM')return {type,code:string(v.code,40,true),quantity:digits(v.quantity,20)}
   if(type==='RANDOM_POINTS'||type==='MIXED_BADGE') {
     const budget=digits(v.budget,2147483647), min=digits(v.min,2147483647), max=digits(v.max,2147483647)
-    return type==='RANDOM_POINTS' ? {type,budget,min,max} : {type,budget,min,max,badgeId:string(v.badgeId,191,true)}
+    const allocationMode = v.allocationMode ?? null
+    if (allocationMode !== null && allocationMode !== 'UNIFORM' && allocationMode !== 'VARIED') throw err('请选择有效的随机分配模式')
+    return type==='RANDOM_POINTS' ? {type,budget,min,max,allocationMode} : {type,budget,min,max,allocationMode,badgeId:string(v.badgeId,191,true)}
   }
   throw err('请选择有效奖励')
 }
@@ -146,13 +149,40 @@ function present(packet: RedemptionPacket, now = new Date()) {
   }
 }
 
-function packetDistribution(total: number, slots: number, min: number, max: number) {
+function packetDistribution(total: number, slots: number, min: number, max: number, mode: PacketAllocationMode | null = null) {
+  const amounts = mode ? generatePacketAllocation(total,slots,min,max,mode) : createShuffledPacketAmounts(total,slots,min,max)
+  if (amounts.length !== slots || amounts.some(amount => !Number.isSafeInteger(amount) || amount < min || amount > max)) throw new Error('INVALID_PACKET_DISTRIBUTION')
   let remaining = total
-  return createShuffledPacketAmounts(total,slots,min,max).map(amount => {
+  const entries = amounts.map(amount => {
     const entry = [remaining,amount]
     remaining -= amount
     return entry
   })
+  if (remaining !== 0) throw new Error('INVALID_PACKET_DISTRIBUTION_TOTAL')
+  return entries
+}
+
+export function previewPacketAllocation(raw: unknown) {
+  const input = object(raw)
+  const total = digits(input.budget,2147483647), totalSlots = digits(input.totalSlots,100000)
+  const min = digits(input.min,2147483647), max = digits(input.max,2147483647)
+  const mode = input.allocationMode
+  if (mode !== 'UNIFORM' && mode !== 'VARIED') throw err('请选择有效的随机分配模式')
+  const mixed = input.type === 'MIXED_BADGE'
+  const slots = totalSlots - (mixed ? 1 : 0)
+  const invalid = validatePacketAllocation(total,slots,min,max,mode)
+  if (invalid) throw err(invalid)
+  if (mixed && total + BADGE_DUPLICATE_POINTS > 2147483647) throw err('加上勋章折算预留后超出红包总额上限')
+  const sampleSlots = Math.min(1_024,slots)
+  const sampleTotal = sampleSlots === slots ? total : mode==='UNIFORM' ? (min+max)*sampleSlots/2 : Math.round(total*sampleSlots/slots)
+  const sampleInvalid = validatePacketAllocation(sampleTotal,sampleSlots,min,max,mode)
+  const sample = sampleInvalid ? [] : generatePacketAllocation(sampleTotal,sampleSlots,min,max,mode)
+  const width = Math.ceil((max-min+1)/10)
+  const buckets = Array.from({length:Math.ceil((max-min+1)/width)},(_, index)=>({lower:min+width*index, upper:Math.min(max,min+width*(index+1)-1),count:0}))
+  for(const amount of sample) buckets[Math.floor((amount-min)/width)].count++
+  const possible = feasiblePacketAmountRange(total,slots,min,max)
+  const forcedEdge = Math.max(0,slots-(total-min*slots),slots-(max*slots-total))
+  return {total,slots,min,max,mean:total/slots,mode,sampleSlots:sample.length,buckets,possible,forcedEdge}
 }
 
 export async function createPacket(operatorId: string, raw: unknown) {
@@ -163,6 +193,10 @@ export async function createPacket(operatorId: string, raw: unknown) {
   const mixedSlots = reward.type === 'MIXED_BADGE' ? 1 : 0
   const totalBudget = isRandom ? reward.budget + mixedSlots * BADGE_DUPLICATE_POINTS : ('points' in reward ? reward.points * rest.totalSlots : 0)
   if (!Number.isSafeInteger(totalBudget) || totalBudget > 2147483647 || (isRandom && !packetBudgetValid(reward.budget, rest.totalSlots-mixedSlots, reward.min, reward.max))) throw err('红包总预算超出配置范围')
+  if (isRandom && reward.allocationMode) {
+    const invalid = validatePacketAllocation(reward.budget,rest.totalSlots-mixedSlots,reward.min,reward.max,reward.allocationMode)
+    if (invalid) throw err(invalid)
+  }
   if (!rest.publicClaim && !eligibleUids.length) throw err('非公开红包须指定可领取的 UID')
   if (rest.coverUrl) {
     const expected = getMediaPublicBaseUrl() + '/redemption-packets/'
@@ -171,8 +205,8 @@ export async function createPacket(operatorId: string, raw: unknown) {
   const digest = passwordDigest(password)
   const fixed = await fixedReward(reward, rest.totalSlots)
   const amounts = reward.type === 'RANDOM_POINTS' || reward.type === 'MIXED_BADGE'
-    ? packetDistribution(reward.budget, rest.totalSlots - mixedSlots, reward.min, reward.max) : null
-  const savedReward = amounts ? { ...(fixed ?? { type:'RANDOM_POINTS' }), distributionVersion: 1 } : fixed
+    ? packetDistribution(reward.budget, rest.totalSlots - mixedSlots, reward.min, reward.max,reward.allocationMode) : null
+  const savedReward = amounts ? { ...(fixed ?? { type:'RANDOM_POINTS' }), distributionVersion: 1, ...(isRandom && reward.allocationMode ? { allocationMode: reward.allocationMode } : {}) } : fixed
   return prisma.$transaction(async tx => {
     const uids = [...new Set(eligibleUids)]
     const users = await tx.user.findMany({ where: { uid: { in: uids }, isDeleted: false, status: 'ACTIVE' }, select: { id: true } })
@@ -394,7 +428,9 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string) 
             if (Number(entry.beforeAmount) !== pointsBudget) {
               // Older Web can consume a slot between rollout and rollback using the
               // original bounded draw. Keep actual grants; privately reshuffle only what remains.
-              const revised = packetDistribution(pointsBudget,pointsSlots,low,high)
+              const mode = raw.allocationMode==='UNIFORM' || raw.allocationMode==='VARIED' ? raw.allocationMode : null
+              if (mode && validatePacketAllocation(pointsBudget,pointsSlots,low,high,mode)) throw err('剩余预算已无法按原随机模式分配，请联系管理员',409)
+              const revised = packetDistribution(pointsBudget,pointsSlots,low,high,mode)
               await tx.redemptionPacketDistribution.update({where:{packetId:packet.id},data:{amounts:revised}})
               await tx.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:{...raw,distributionStart:ordinal} as Prisma.InputJsonValue}})
               planned = revised[0][1]
@@ -462,7 +498,17 @@ const adminSelect = {
 
 export async function adminPackets() {
   const rows=await prisma.redemptionPacket.findMany({ select:{...adminSelect,_count:{select:{failures:true}}},take:100,orderBy:{createdAt:'desc'} })
-  return rows.map(({_count,...row})=>({...row,status:packetState(row,new Date()),failedCount:_count.failures}))
+  const now = new Date()
+  return rows.map(({_count,...row})=>({...presentAdminPacket(row,now),failedCount:_count.failures}))
+}
+
+function presentAdminPacket(row: Prisma.RedemptionPacketGetPayload<{select: typeof adminSelect}>, now: Date) {
+  return {
+    ...row, status:row.status === 'ENDED' ? 'ENDED_EARLY' : packetState(row,now),
+    canEnd:canEndPacketEarly(row,now),
+    remainingSlots:Math.max(0,row.totalSlots-row.claimedSlots),
+    grantedBudget:row.totalBudget-row.remainingBudget,
+  }
 }
 
 export async function adminPacketRecords(id: string, offset=0, take=30) {
@@ -475,7 +521,7 @@ export async function adminPacketRecords(id: string, offset=0, take=30) {
   if (!packet) throw err('红包不存在',404)
   const users = await prisma.user.findMany({where:{id:{in:rows.map(r=>r.userId)}}, select:{id:true,uid:true,nickname:true}})
   const byId=new Map(users.map(u=>[u.id,u]))
-  return {packet:{...packet,status:packetState(packet,new Date())},count,failedCount,rows:rows.map(r=>({
+  return {packet:presentAdminPacket(packet,new Date()),count,failedCount,rows:rows.map(r=>({
     id:r.id,slot:r.slot,uid:byId.get(r.userId)?.uid??null, nickname:byId.get(r.userId)?.nickname??null,
     createdAt:r.createdAt,pointsAmount:r.pointsAmount,reward:r.rewardSnapshot,journal:r.journal,status:r.status,
   }))}
@@ -501,12 +547,15 @@ export async function transitionPacket(operatorId:string,id:string,action:'PUBLI
     const packet=await tx.redemptionPacket.findUniqueOrThrow({where:{id}})
     const now=new Date()
     if (action==='PUBLISH' && (packet.status!=='DRAFT' || packet.endsAt<=now)) throw err('只有未过期的草稿可以发布',409)
-    if (action==='END' && (!packet.allowEarlyEnd || packet.status!=='ACTIVE' || packet.endsAt<=now)) throw err('此红包不能提前结束',409)
+    if (action==='END' && packet.status==='ENDED') return presentAdminPacket(packet,now)
+    if (action==='END' && !canEndPacketEarly(packet,now)) throw err('只有已发布且未结束、未领完的红包可以提前结束',409)
     if (action==='CANCEL' && (packet.status==='CANCELLED' || packet.status==='ENDED' || packet.endsAt<=now || packet.claimedSlots > 0)) throw err('已有领取记录或已结束，请使用提前结束（如允许）',409)
     const status=action==='PUBLISH'?'ACTIVE':action==='END'?'ENDED':'CANCELLED'
     const updated=await tx.redemptionPacket.update({where:{id}, data:{status}})
     await createAdminActionAudit(tx, {operatorId,action:'UPDATE_SETTING',operationType:'REDEMPTION_CAMPAIGN_UPDATE',targetType:'REDEMPTION_PACKET',targetId:id,targetTitle:packet.name,metadata:{packetAction:action,status}})
-    return present(updated,now)
+    // This budget is not debited from a wallet at creation. Keep the unspent
+    // amount as an audit snapshot; the terminal status blocks all new grants.
+    return presentAdminPacket(updated,now)
   })
 }
 

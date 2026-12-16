@@ -35,6 +35,11 @@ export function createShuffledPacketAmounts(total: number, slots: number, min: n
 
 export const packetNoExpiryTimestamp = Date.UTC(9999, 11, 31, 0, 0, 0)
 
+export function canEndPacketEarly(packet: Parameters<typeof packetState>[0], now: Date) {
+  const state = packetState(packet, now)
+  return packet.status === 'ACTIVE' && (state === 'ACTIVE' || state === 'SCHEDULED')
+}
+
 export function packetState(packet: { status: string; startsAt: Date; endsAt: Date; claimedSlots: number; totalSlots: number }, now: Date) {
   if (packet.status === 'DRAFT') return 'DRAFT'
   if (packet.status === 'CANCELLED') return 'CANCELLED'

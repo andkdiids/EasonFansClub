@@ -8,7 +8,7 @@ type Packet = { id: string; name: string; description?: string; coverUrl?: strin
 type Claim = { slot: number; nickname: string; isSelf?: boolean; isFriend?: boolean; createdAt: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean }
 type Details = Omit<Packet, 'mine'> & { showClaims: boolean; records: Claim[]; nextBefore: number | null; nextCursor?: string | null; luckySlot: number | null; luckyWinner: { nickname: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean } | null }
 const endpoint = '/api/redemption-codes/packets'
-const closedStatus: Record<string, string> = { SCHEDULED: '尚未开始', SOLD_OUT: '已抢光', ENDED: '已结束', CANCELLED: '已取消' }
+const closedStatus: Record<string, string> = { SCHEDULED: '尚未开始', SOLD_OUT: '已抢光', ENDED: '红包已结束', CANCELLED: '已取消' }
 const shun: Record<string, string> = { EXTRA_ATTEMPT: '顺手牵羊', FRIEND_GIFT: '天使的礼物', EXTRA_SUSPECT: '十面埋伏', REVENGE: '最佳损友', TARGET_FRIEND: '任我顺', DOUBLE_AMOUNT: '碌卡', RETRY_CAPTURE: '时光倒流' }
 function newRequestKey() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()

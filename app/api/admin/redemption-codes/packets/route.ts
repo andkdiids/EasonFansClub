@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
-import { requireAdmin, rejectInvalidRequestOrigin } from '@/lib/security'
-import { adminPackets, adminPacketRecords, createPacket, editPacketPresentation, transitionPacket, exportPacketRecords, packetUsesShun } from '@/lib/redemption-packets'
+import { consumeRateLimit, requireAdmin, rejectInvalidRequestOrigin } from '@/lib/security'
+import { adminPackets, adminPacketRecords, createPacket, editPacketPresentation, transitionPacket, exportPacketRecords, packetUsesShun, previewPacketAllocation } from '@/lib/redemption-packets'
 
 export const dynamic = 'force-dynamic'
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:redemptionNoStoreHeaders})
@@ -28,6 +28,11 @@ export async function POST(request:Request){
  if(!guard.user)return guard.response
  try{
   const body=await request.json().catch(()=>null)
+  if(new URL(request.url).searchParams.get('preview')==='1'){
+   const budget=await consumeRateLimit(guard.user.id,'red-packet-distribution-preview',20,30)
+   if(budget.limited)return reply({message:'预览过于频繁，请稍后再试'},429)
+   return reply(previewPacketAllocation(body))
+  }
   if(body?.reward?.type==='SHUN_ITEM'){
    const assetGuard=await requireAdmin('user_reward_manage')
    if(!assetGuard.user)return assetGuard.response
@@ -44,6 +49,7 @@ export async function PATCH(request:Request){
  const body=await request.json().catch(()=>null)
  if(typeof body?.id!=='string'||(!['PUBLISH','END','CANCEL','EDIT_PRESENTATION'].includes(body?.action)))return reply({message:'操作不正确'},400)
  try{
+  if(body.action==='END' && body.confirmed!==true)return reply({message:'请确认提前结束红包'},400)
   if(body.action==='EDIT_PRESENTATION')return reply({packet:await editPacketPresentation(guard.user.id,body.id,body.presentation)})
   if(body.action==='PUBLISH'&&await packetUsesShun(body.id)){
    const assetGuard=await requireAdmin('user_reward_manage')
