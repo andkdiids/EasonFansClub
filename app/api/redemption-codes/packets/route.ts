@@ -56,11 +56,14 @@ export async function POST(request: Request) {
     if(body.action==='DETAILS'&&body.order==='PERSONAL'&&body.cursor!=null&&(typeof body.cursor!=='string'||body.cursor.length>128)){
       return NextResponse.json({message:'领取详情参数无效'},{status:400,headers:redemptionNoStoreHeaders})
     }
-    const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate)
+    if (body.packetId !== undefined && (typeof body.packetId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.packetId))) {
+      return NextResponse.json({message:'红包编号无效'},{status:400,headers:redemptionNoStoreHeaders})
+    }
+    const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId)
       : await packetReadAdmission.run(randomUUID(),async()=>{
           await confirmRate()
           if(body.action==='LOOKUP')return lookupPacket(userId,body.password)
-          return readPacketClaimDetails(userId,body.password,body.before??null,body.order==='PERSONAL'?(body.cursor??null):undefined)
+          return readPacketClaimDetails(userId,body.password,body.before??null,body.order==='PERSONAL'?(body.cursor??null):undefined,body.packetId)
         })
     return NextResponse.json(data,{headers:redemptionNoStoreHeaders})
   } catch(error) {return handleError(error,'redemption-packet.request')}

@@ -87,7 +87,7 @@ export default function PacketClient() {
           if (!response.ok) throw new Error(result.message || '领取详情暂不可用')
           return result
         })
-        : await post(typeof page==='number' ? {action:'DETAILS',password,before:page} : {action:'DETAILS',password,order:'PERSONAL',cursor:page})
+        : await post(typeof page==='number' ? {action:'DETAILS',password,packetId:packet?.id,before:page} : {action:'DETAILS',password,packetId:packet?.id,order:'PERSONAL',cursor:page})
       if (generation !== detailsGeneration.current) return
       setDetails(previous => page !== null && previous ? { ...next, luckySlot: next.luckySlot ?? previous.luckySlot, luckyWinner: next.luckyWinner ?? previous.luckyWinner, records: [...previous.records, ...next.records.filter(row=>!previous.records.some(item=>item.slot===row.slot))] } : next)
       if (!olderReceipt) setPacket(previous => previous ? { ...previous, status: next.status, recipients: next.recipients, remaining: next.remaining } : null)
@@ -154,7 +154,7 @@ export default function PacketClient() {
       requestKey ??= newRequestKey()
       unsent.current.set(key, requestKey)
       try { sessionStorage.setItem(key, requestKey) } catch {}
-      const data = await post({ action: 'CLAIM', password, requestKey })
+      const data = await post({ action: 'CLAIM', password, requestKey, packetId: currentPacket.id })
       unsent.current.delete(key)
       try { sessionStorage.removeItem(key) } catch {}
       const found = currentPacket

@@ -1,4 +1,4 @@
-import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Prisma, type RedemptionPacket } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
@@ -185,6 +185,34 @@ export function previewPacketAllocation(raw: unknown) {
   return {total,slots,min,max,mean:total/slots,mode,sampleSlots:sample.length,buckets,possible,forcedEdge}
 }
 
+// The first generation remains the stable lock anchor and holds the public
+// digest on rollback. Reused generations use a private, non-hex digest.
+async function lockPacketCode(tx: Prisma.TransactionClient, digest: string) {
+  const [anchor] = await tx.$queryRaw<{id:string}[]>`SELECT id FROM RedemptionPacket WHERE digest=${digest} FOR UPDATE`
+  if (!anchor) return null
+  // The anchor already serializes mapping writes. Avoid taking a range lock
+  // on an unused mapping key, which could block unrelated packet creation.
+  const current = await tx.redemptionPacketCode.findUnique({ where: { digest }, select: { packetId: true } })
+  if (!current) return { packet: await tx.redemptionPacket.findUniqueOrThrow({ where: { id: anchor.id } }), reused: false }
+  // A direct END may lock the current generation without the anchor. A
+  // locking read sees its committed state even after the mapping snapshot.
+  const [packet] = await tx.$queryRaw<RedemptionPacket[]>`SELECT * FROM RedemptionPacket WHERE id=${current.packetId} FOR UPDATE`
+  if (!packet) throw err('当前红包不存在',404)
+  return { packet, reused: true }
+}
+
+async function packetForPublicCode(digest: string) {
+  const current = await prisma.redemptionPacketCode.findUnique({ where: { digest }, select: { packet: true } })
+  return current ? { packet: current.packet, reused: true }
+    : { packet: await prisma.redemptionPacket.findUnique({ where: { digest } }), reused: false }
+}
+
+function assertCurrentPacket(expectedPacketId: string | undefined, packetId: string, reused: boolean) {
+  if ((expectedPacketId !== undefined && expectedPacketId !== packetId) || (reused && !expectedPacketId)) {
+    throw err('口令已换成新红包，请重新打开。原红包可在领取记录中查看。', 409)
+  }
+}
+
 export async function createPacket(operatorId: string, raw: unknown) {
   const { reward, eligibleUids, password, publish, startsAt: start, endsAt: end, ...rest } = parsePacket(raw)
   const startsAt = start ? new Date(start) : new Date(), endsAt = end ? new Date(end) : new Date(packetNoExpiryTimestamp)
@@ -207,21 +235,38 @@ export async function createPacket(operatorId: string, raw: unknown) {
   const amounts = reward.type === 'RANDOM_POINTS' || reward.type === 'MIXED_BADGE'
     ? packetDistribution(reward.budget, rest.totalSlots - mixedSlots, reward.min, reward.max,reward.allocationMode) : null
   const savedReward = amounts ? { ...(fixed ?? { type:'RANDOM_POINTS' }), distributionVersion: 1, ...(isRandom && reward.allocationMode ? { allocationMode: reward.allocationMode } : {}) } : fixed
+  // No gap lock on first-ever creation: a competing insert is still rejected
+  // by the existing unique digest. All actual reuse is anchored and serialized.
+  const existingCode = await prisma.redemptionPacket.findUnique({ where: { digest }, select: { id: true } })
   return prisma.$transaction(async tx => {
+    const activeCode = existingCode ? await lockPacketCode(tx, digest) : null
+    if (existingCode && !activeCode) throw err('口令状态已变化，请重试',409)
+    if (activeCode) {
+      if (!['ENDED','SOLD_OUT','CANCELLED'].includes(packetState(activeCode.packet, new Date()))) {
+        throw err('口令正在被未结束的红包使用',409)
+      }
+    }
     const uids = [...new Set(eligibleUids)]
     const users = await tx.user.findMany({ where: { uid: { in: uids }, isDeleted: false, status: 'ACTIVE' }, select: { id: true } })
     if (users.length !== uids.length) throw err('部分指定 UID 无效')
     const packet = await tx.redemptionPacket.create({ data: {
-      ...rest, digest, startsAt, endsAt, createdById: operatorId, status: publish ? 'ACTIVE' : 'DRAFT',
+      ...rest, digest: activeCode ? 'g' + randomBytes(32).toString('hex').slice(0,63) : digest, startsAt, endsAt, createdById: operatorId, status: publish ? 'ACTIVE' : 'DRAFT',
       totalBudget, remainingBudget: totalBudget, minimumPoints: reward.type==='RANDOM_POINTS' ? reward.min : 0, maximumPoints: reward.type==='RANDOM_POINTS' ? reward.max : 0,
       fixedReward: savedReward ? savedReward as Prisma.InputJsonValue : Prisma.DbNull,
       ...(amounts ? { distribution: { create: { amounts } } } : {}),
     } })
+    if (activeCode) {
+      await tx.redemptionPacketCode.upsert({
+        where: { digest },
+        create: { digest, packetId: packet.id },
+        update: { packetId: packet.id },
+      })
+    }
     if (users.length) await tx.redemptionPacketEligibleUser.createMany({ data: users.map(({ id }) => ({ packetId: packet.id, userId: id })) })
     await createAdminActionAudit(tx, {operatorId,action:'CREATE_ACTIVITY',operationType:'REDEMPTION_CAMPAIGN_CREATE',targetType:'REDEMPTION_PACKET',targetId:packet.id,targetTitle:packet.name,metadata:{rewardType:reward.type,totalBudget,totalSlots:packet.totalSlots}})
     return present(packet)
   }).catch(error => {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw err('口令已使用',409)
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw err('口令正在被使用，请刷新后重试',409)
     throw error
   })
 }
@@ -234,7 +279,7 @@ async function requirePacketEligibility(tx: Prisma.TransactionClient, packet: Re
 
 export async function lookupPacket(userId: string, password: string) {
   if (!password.trim() || password.length > 200) throw err('请输入红包口令')
-  const packet = await prisma.redemptionPacket.findUnique({ where: { digest: passwordDigest(password.trim()) } })
+  const { packet } = await packetForPublicCode(passwordDigest(password.trim()))
   if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
   const [mine, recentClaims] = await Promise.all([
@@ -285,10 +330,11 @@ async function rankedPacketPage(packet:RedemptionPacket,viewer:string,context:De
 }
 
 // Password and eligibility are re-checked even for a sold-out packet.
-export async function readPacketClaimDetails(userId: string, password: string, before: number | null, personalCursor?: string | null) {
+export async function readPacketClaimDetails(userId: string, password: string, before: number | null, personalCursor?: string | null, expectedPacketId?: string) {
   if (!password.trim() || password.length > 200 || (before !== null && (!Number.isSafeInteger(before) || before <= 0 || before > 100_001))) throw err('领取详情参数无效')
-  const packet = await prisma.redemptionPacket.findUnique({ where: { digest: passwordDigest(password.trim()) } })
+  const { packet, reused } = await packetForPublicCode(passwordDigest(password.trim()))
   if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包未发布',404)
+  assertCurrentPacket(expectedPacketId, packet.id, reused)
   await requirePacketEligibility(prisma, packet, userId)
   return packetClaimDetailsFor(packet, userId, before, personalCursor)
 }
@@ -350,23 +396,24 @@ function snapshotPoints(amount: number): RedemptionRewardSnapshot {
   return { type: 'POINTS', pointsAmount: amount, badgeId: null, badgeName: null, badgeIconUrl: null }
 }
 
-export async function claimPacket(userId: string, password: string, requestKey: string, confirmRate?: () => Promise<void>) {
+export async function claimPacket(userId: string, password: string, requestKey: string, confirmRate?: () => Promise<void>, expectedPacketId?: string) {
   if (!password.trim() || password.length > 200 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) throw err('领取请求无效')
   const digest = passwordDigest(password.trim())
   return redemptionPacketAdmission.run(digest, async()=>{
     await confirmRate?.()
-    return settlePacketClaim(userId,digest,requestKey)
+    return settlePacketClaim(userId,digest,requestKey,expectedPacketId)
   })
 }
 
-async function settlePacketClaim(userId:string,digest:string,requestKey:string) {
+async function settlePacketClaim(userId:string,digest:string,requestKey:string,expectedPacketId?:string) {
   for (let tries = 0; ; tries++) {
     let attemptedPacketId: string | undefined
     try {
       return await prisma.$transaction(async tx => {
-        const ids = await tx.$queryRaw<{id:string}[]>`SELECT id FROM RedemptionPacket WHERE digest=${digest} FOR UPDATE`
-        if (!ids[0]) throw err('口令不正确或红包尚未发布',404)
-        const packet = await tx.redemptionPacket.findUniqueOrThrow({ where: { id: ids[0].id } })
+        const code = await lockPacketCode(tx, digest)
+        if (!code) throw err('口令不正确或红包尚未发布',404)
+        const { packet } = code
+        assertCurrentPacket(expectedPacketId, packet.id, code.reused)
         if (packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
         await requirePacketEligibility(tx,packet,userId)
         const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
