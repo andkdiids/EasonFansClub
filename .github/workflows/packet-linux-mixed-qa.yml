@@ -83,7 +83,7 @@ jobs:
       - name: Compare matched app connection budgets through real Nginx
         env:
           PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'matched10' }}
-          PACKET_LOAD_QA_RESOURCES: ${{ inputs.resource_sampling && '1' || '0' }}
-          PACKET_LOAD_QA_MYSQL_STATUS: ${{ inputs.mysql_sampling && '1' || '0' }}
-          PACKET_LOAD_QA_ARM_ORDER: ${{ inputs.arm_order || 'shared-first' }}
+          PACKET_LOAD_QA_RESOURCES: ${{ (github.event_name == 'pull_request' || inputs.resource_sampling) && '1' || '0' }}
+          PACKET_LOAD_QA_MYSQL_STATUS: ${{ (github.event_name == 'pull_request' || inputs.mysql_sampling) && '1' || '0' }}
+          PACKET_LOAD_QA_ARM_ORDER: ${{ inputs.arm_order || 'split-first' }}
         run: bash tests/fixtures/packet-hosted-linux-qa.sh
