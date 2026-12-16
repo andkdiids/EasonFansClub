@@ -427,3 +427,9 @@
 }
 
 .queueStatus { color: #f1d5c4; font-size: .82rem; }
+
+.pageBack { position:absolute; top:max(12px, env(safe-area-inset-top)); left:max(14px, env(safe-area-inset-left)); z-index:3; min-width:44px; min-height:44px; display:grid; place-items:center; color:#f9dfca; opacity:.8; transition:opacity .18s ease, transform .18s ease; }
+.pageBack:hover,.pageBack:focus-visible { opacity:1; }
+.pageBack:focus-visible { outline:1px solid currentColor; outline-offset:-3px; border-radius:5px; }
+.pageBack:active { transform:scale(.96); }
+@media (prefers-reduced-motion: reduce) { .pageBack { transition:none; } }

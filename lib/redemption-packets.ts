@@ -149,8 +149,8 @@ function present(packet: RedemptionPacket, now = new Date()) {
   }
 }
 
-function packetDistribution(total: number, slots: number, min: number, max: number, mode: PacketAllocationMode | null = null) {
-  const amounts = mode ? generatePacketAllocation(total,slots,min,max,mode) : createShuffledPacketAmounts(total,slots,min,max)
+function packetDistribution(total: number, slots: number, min: number, max: number, mode: PacketAllocationMode | null = null, legacyVaried = false) {
+  const amounts = mode ? generatePacketAllocation(total,slots,min,max,mode,undefined,legacyVaried) : createShuffledPacketAmounts(total,slots,min,max)
   if (amounts.length !== slots || amounts.some(amount => !Number.isSafeInteger(amount) || amount < min || amount > max)) throw new Error('INVALID_PACKET_DISTRIBUTION')
   let remaining = total
   const entries = amounts.map(amount => {
@@ -234,7 +234,7 @@ export async function createPacket(operatorId: string, raw: unknown) {
   const fixed = await fixedReward(reward, rest.totalSlots)
   const amounts = reward.type === 'RANDOM_POINTS' || reward.type === 'MIXED_BADGE'
     ? packetDistribution(reward.budget, rest.totalSlots - mixedSlots, reward.min, reward.max,reward.allocationMode) : null
-  const savedReward = amounts ? { ...(fixed ?? { type:'RANDOM_POINTS' }), distributionVersion: 1, ...(isRandom && reward.allocationMode ? { allocationMode: reward.allocationMode } : {}) } : fixed
+  const savedReward = amounts ? { ...(fixed ?? { type:'RANDOM_POINTS' }), distributionVersion: 1, ...(isRandom && reward.allocationMode ? { allocationMode: reward.allocationMode, ...(reward.allocationMode === 'VARIED' ? { variedSamplerVersion: 2 } : {}) } : {}) } : fixed
   // No gap lock on first-ever creation: a competing insert is still rejected
   // by the existing unique digest. All actual reuse is anchored and serialized.
   const existingCode = await prisma.redemptionPacket.findUnique({ where: { digest }, select: { id: true } })
@@ -477,7 +477,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
               // original bounded draw. Keep actual grants; privately reshuffle only what remains.
               const mode = raw.allocationMode==='UNIFORM' || raw.allocationMode==='VARIED' ? raw.allocationMode : null
               if (mode && validatePacketAllocation(pointsBudget,pointsSlots,low,high,mode)) throw err('剩余预算已无法按原随机模式分配，请联系管理员',409)
-              const revised = packetDistribution(pointsBudget,pointsSlots,low,high,mode)
+              const revised = packetDistribution(pointsBudget,pointsSlots,low,high,mode,raw.variedSamplerVersion !== 2)
               await tx.redemptionPacketDistribution.update({where:{packetId:packet.id},data:{amounts:revised}})
               await tx.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:{...raw,distributionStart:ordinal} as Prisma.InputJsonValue}})
               planned = revised[0][1]
