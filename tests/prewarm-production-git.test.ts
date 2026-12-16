@@ -61,7 +61,7 @@ for (const mode of ['skip-db', 'full', 'shun-pack-dark', 'compatible-successor',
     const digest = createHash('sha256').update(input).digest('hex')
     const source = readFileSync('scripts/deploy-safety.sh', 'utf8') + '\n' +
       readFileSync('scripts/prewarm-production-git.sh', 'utf8').replace('app_dir=/home/apps/easonfansclub', 'app_dir=$FIXTURE_APP')
-    function receive(expected = base, sha = target, sha256 = digest, dbMode = requestedMode) {
+    function receive(expected = base, sha = target, sha256 = digest, dbMode: string = requestedMode) {
       return spawnSync('bash', ['-c', source, '--', expected, sha, 'andkdiids/EasonFansClub', sha256, dbMode], {
         input, encoding: 'utf8', env: { ...process.env, FIXTURE_APP: app },
       })
