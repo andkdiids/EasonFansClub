@@ -8305,8 +8305,15 @@ model RedemptionPacket {
   claims         RedemptionPacketClaim[]
   failures       RedemptionPacketFailure[]
   eligibility    RedemptionPacketEligibleUser[]
+  distribution   RedemptionPacketDistribution?
 
   @@index([status, startsAt, endsAt])
+}
+
+model RedemptionPacketDistribution {
+  packetId String           @id
+  packet   RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Cascade)
+  amounts  Json
 }
 
 model RedemptionPacketEligibleUser {

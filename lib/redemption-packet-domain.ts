@@ -13,6 +13,28 @@ export function packetDraw(total: number, slots: number, min: number, max: numbe
   return draw(lower, upper + 1)
 }
 
+// Build the budget-constrained amounts, then use an independent uniform
+// permutation so the distribution of a share does not depend on arrival order.
+export function createShuffledPacketAmounts(total: number, slots: number, min: number, max: number, draw: (min: number, max: number) => number = randomInt) {
+  if (!packetBudgetValid(total, slots, min, max)) throw new RangeError('INVALID_PACKET_BUDGET')
+  const amounts: number[] = []
+  let remaining = total
+  for (let left = slots; left > 0; left--) {
+    const amount = packetDraw(remaining, left, min, max, draw)
+    amounts.push(amount)
+    remaining -= amount
+  }
+  for (let i = amounts.length - 1; i > 0; i--) {
+    const j = draw(0, i + 1)
+    const last = amounts[i]
+    amounts[i] = amounts[j]
+    amounts[j] = last
+  }
+  return amounts
+}
+
+export const packetNoExpiryTimestamp = Date.UTC(9999, 11, 31, 0, 0, 0)
+
 export function packetState(packet: { status: string; startsAt: Date; endsAt: Date; claimedSlots: number; totalSlots: number }, now: Date) {
   if (packet.status === 'DRAFT') return 'DRAFT'
   if (packet.status === 'CANCELLED') return 'CANCELLED'

@@ -12,7 +12,7 @@ import { shunDay } from '@/lib/shun-master-rules'
 import { lockShunItemUsers, postShunItemMovement } from '@/lib/shun-item-inventory'
 import { parseRewardSnapshot, type RedemptionRewardSnapshot } from '@/lib/redemption-reward'
 import { redemptionPacketAdmission } from '@/lib/redemption-packet-admission'
-import { packetBudgetValid, packetDraw, packetState } from '@/lib/redemption-packet-domain'
+import { createShuffledPacketAmounts, packetBudgetValid, packetDraw, packetNoExpiryTimestamp, packetState } from '@/lib/redemption-packet-domain'
 
 const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
 type RewardConfig =
@@ -58,6 +58,8 @@ function parsePacket(raw:unknown){
     if(!/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(value)||!Number.isFinite(Date.parse(value)))throw err('时间必须包含时区')
     return value
   }
+  if (v.expiryMode !== undefined && v.expiryMode !== 'UNTIL_SOLD_OUT') throw err('请检查领取有效期')
+  const untimed = v.expiryMode === 'UNTIL_SOLD_OUT'
   const theme=string(v.theme,32)||'VERMILION'
   if(!['VERMILION','WINE','CHAMPAGNE'].includes(theme))throw err('请选择有效主题')
   const coverUrl=string(v.coverUrl,500)
@@ -67,7 +69,7 @@ function parsePacket(raw:unknown){
   const eligibleUids=ids.map(i=>digits(i,2147483647))
   return {
     name:string(v.name,120,true),password:string(v.password,100,true),description:string(v.description,3000),blessing:string(v.blessing,120),coverUrl,theme,
-    startsAt:date('startsAt'),endsAt:date('endsAt'),totalSlots:digits(v.totalSlots,100000),perUser:digits(v.perUser??1,100),
+    startsAt:untimed ? null : date('startsAt'),endsAt:untimed ? null : date('endsAt'),totalSlots:digits(v.totalSlots,100000),perUser:digits(v.perUser??1,100),
     publicClaim:readBool('publicClaim',true),showClaims:readBool('showClaims',false),showRemaining:readBool('showRemaining',true),allowEarlyEnd:readBool('allowEarlyEnd',false),
     publish:readBool('publish',false),eligibleUids,reward:parseRewardConfig(v.reward),
   }
@@ -137,15 +139,16 @@ async function fixedReward(config: RewardConfig, slots: number) {
 function present(packet: RedemptionPacket, now = new Date()) {
   return {
     id: packet.id, name: packet.name, description: packet.description, coverUrl: packet.coverUrl, theme: packet.theme,
-    blessing: packet.blessing, status: packetState(packet, now), startsAt: packet.startsAt, endsAt: packet.endsAt,
+    blessing: packet.blessing, status: packetState(packet, now), startsAt: packet.startsAt,
+    endsAt: packet.endsAt.getTime() === packetNoExpiryTimestamp ? null : packet.endsAt,
     remaining: packet.showRemaining ? packet.totalSlots - packet.claimedSlots : null,
     showClaims: packet.showClaims, perUser: packet.perUser, recipients: packet.claimedUsers,
   }
 }
 
 export async function createPacket(operatorId: string, raw: unknown) {
-  const { reward, eligibleUids, password, publish, ...rest } = parsePacket(raw)
-  const startsAt = new Date(rest.startsAt), endsAt = new Date(rest.endsAt)
+  const { reward, eligibleUids, password, publish, startsAt: start, endsAt: end, ...rest } = parsePacket(raw)
+  const startsAt = start ? new Date(start) : new Date(), endsAt = end ? new Date(end) : new Date(packetNoExpiryTimestamp)
   if (endsAt <= startsAt || (publish && endsAt <= new Date()) || rest.perUser > rest.totalSlots) throw err('请检查时间和领取数量')
   const isRandom = reward.type === 'RANDOM_POINTS' || reward.type === 'MIXED_BADGE'
   const mixedSlots = reward.type === 'MIXED_BADGE' ? 1 : 0
@@ -158,6 +161,9 @@ export async function createPacket(operatorId: string, raw: unknown) {
   }
   const digest = passwordDigest(password)
   const fixed = await fixedReward(reward, rest.totalSlots)
+  const amounts = reward.type === 'RANDOM_POINTS' || reward.type === 'MIXED_BADGE'
+    ? createShuffledPacketAmounts(reward.budget, rest.totalSlots - mixedSlots, reward.min, reward.max) : null
+  const savedReward = amounts ? { ...(fixed ?? { type:'RANDOM_POINTS' }), distributionVersion: 1 } : fixed
   return prisma.$transaction(async tx => {
     const uids = [...new Set(eligibleUids)]
     const users = await tx.user.findMany({ where: { uid: { in: uids }, isDeleted: false, status: 'ACTIVE' }, select: { id: true } })
@@ -165,7 +171,8 @@ export async function createPacket(operatorId: string, raw: unknown) {
     const packet = await tx.redemptionPacket.create({ data: {
       ...rest, digest, startsAt, endsAt, createdById: operatorId, status: publish ? 'ACTIVE' : 'DRAFT',
       totalBudget, remainingBudget: totalBudget, minimumPoints: reward.type==='RANDOM_POINTS' ? reward.min : 0, maximumPoints: reward.type==='RANDOM_POINTS' ? reward.max : 0,
-      fixedReward: fixed ? fixed as Prisma.InputJsonValue : Prisma.DbNull,
+      fixedReward: savedReward ? savedReward as Prisma.InputJsonValue : Prisma.DbNull,
+      ...(amounts ? { distribution: { create: { amounts } } } : {}),
     } })
     if (users.length) await tx.redemptionPacketEligibleUser.createMany({ data: users.map(({ id }) => ({ packetId: packet.id, userId: id })) })
     await createAdminActionAudit(tx, {operatorId,action:'CREATE_ACTIVITY',operationType:'REDEMPTION_CAMPAIGN_CREATE',targetType:'REDEMPTION_PACKET',targetId:packet.id,targetTitle:packet.name,metadata:{rewardType:reward.type,totalBudget,totalSlots:packet.totalSlots}})
@@ -211,7 +218,9 @@ async function packetDetailWinner(packet:RedemptionPacket,status:string,ceiling:
   const where = { packetId:packet.id,status:'GRANTED',slot:{lte:ceiling} }
   const badgePrize=mixedPrize(packet.fixedReward)
   if (badgePrize) return badgePrize.slot<=ceiling ? prisma.redemptionPacketClaim.findFirst({where:{...where,slot:badgePrize.slot},select:claimListPick}) : null
-  if (packet.fixedReward!==null || (status!=='SOLD_OUT'&&status!=='ENDED'))return null
+  const reward = packet.fixedReward
+  const pointsDraw = reward === null || (typeof reward === 'object' && !Array.isArray(reward) && reward.type === 'RANDOM_POINTS')
+  if (!pointsDraw || (status!=='SOLD_OUT'&&status!=='ENDED'))return null
   return prisma.redemptionPacketClaim.findFirst({where:{...where,pointsAmount:{gt:0}},orderBy:[{pointsAmount:'desc'},{slot:'asc'}],select:claimListPick})
 }
 async function rankedPacketPage(packet:RedemptionPacket,viewer:string,context:DetailCursor):Promise<PacketClaimRow[]> {
@@ -238,6 +247,25 @@ export async function readPacketClaimDetails(userId: string, password: string, b
   const packet = await prisma.redemptionPacket.findUnique({ where: { digest: passwordDigest(password.trim()) } })
   if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
+  return packetClaimDetailsFor(packet, userId, before, personalCursor)
+}
+
+export async function readOwnedPacketClaimDetails(userId: string, receiptId: string, cursor: string | null) {
+  const owned = await prisma.redemptionPacketClaim.findFirst({
+    where: { id: receiptId, userId, status: 'GRANTED' },
+    select: { packet: true },
+  })
+  if (!owned) throw err('领取记录不存在', 404)
+  if (!owned.packet.publicClaim) {
+    const allowed = await prisma.redemptionPacketEligibleUser.findUnique({
+      where: { packetId_userId: { packetId: owned.packet.id, userId } }, select: { userId: true },
+    })
+    if (!allowed) return { ...present(owned.packet), showClaims: false, records: [], nextBefore: null, nextCursor: null, luckySlot: null, luckyWinner: null }
+  }
+  return packetClaimDetailsFor(owned.packet, userId, null, cursor)
+}
+
+async function packetClaimDetailsFor(packet: RedemptionPacket, userId: string, before: number | null, personalCursor?: string | null) {
   const base = { ...present(packet), records: [], nextBefore: null, nextCursor: null, luckySlot: null, luckyWinner: null }
   if (!packet.showClaims) return base
   const where = { packetId: packet.id, status: 'GRANTED' }
@@ -341,8 +369,22 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string) 
             }
           }
           const low = mixed?.min ?? packet.minimumPoints, high = mixed?.max ?? packet.maximumPoints
+          let planned: number | null = null
+          if (!assignedBadge && low > 0 && raw && typeof raw==='object' && !Array.isArray(raw) && raw.distributionVersion === 1) {
+            const index = slot - 1 - (mixed && mixed.slot < slot ? 1 : 0)
+            const jsonPath = '$[' + index + ']'
+            const values = await tx.$queryRaw<{ amount: bigint | null }[]>`
+              SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(amounts, ${jsonPath})) AS UNSIGNED) AS amount
+              FROM RedemptionPacketDistribution WHERE packetId = ${packet.id}`
+            const rawAmount = values[0]?.amount
+            planned = rawAmount == null ? null : Number(rawAmount)
+            if (planned === null || !Number.isSafeInteger(planned) || planned < low || planned > high ||
+                (pointsSlots === 1 ? pointsBudget !== planned : !packetBudgetValid(pointsBudget - planned, pointsSlots - 1, low, high))) {
+              throw new Error('PACKET_DISTRIBUTION_MISMATCH')
+            }
+          }
           const chosen = assignedBadge ?? (low > 0
-            ? snapshotPoints(packetDraw(pointsBudget, pointsSlots, low, high))
+            ? snapshotPoints(planned ?? packetDraw(pointsBudget, pointsSlots, low, high))
             : parseRewardSnapshot(raw))
           if (!chosen) throw err('红包奖励当前无法领取',409)
           await validateRedemptionReward(tx, userId, chosen, now)
@@ -393,7 +435,7 @@ export async function packetHistory(userId: string) {
 }
 
 const adminSelect = {
-  id:true,name:true,status:true,startsAt:true,endsAt:true,totalSlots:true,claimedSlots:true,totalBudget:true,remainingBudget:true,
+  id:true,name:true,blessing:true,description:true,theme:true,status:true,startsAt:true,endsAt:true,totalSlots:true,claimedSlots:true,totalBudget:true,remainingBudget:true,
   allowEarlyEnd:true,publicClaim:true,showClaims:true,showRemaining:true,
 } satisfies Prisma.RedemptionPacketSelect
 
@@ -416,6 +458,19 @@ export async function adminPacketRecords(id: string, offset=0, take=30) {
     id:r.id,slot:r.slot,uid:byId.get(r.userId)?.uid??null, nickname:byId.get(r.userId)?.nickname??null,
     createdAt:r.createdAt,pointsAmount:r.pointsAmount,reward:r.rewardSnapshot,journal:r.journal,status:r.status,
   }))}
+}
+
+export async function editPacketPresentation(operatorId: string, id: string, input: unknown) {
+  const v = object(input)
+  const data = { name: string(v.name,120,true), blessing: string(v.blessing,120), description: string(v.description,3000), theme: string(v.theme,32,true) }
+  if (!['VERMILION','WINE','CHAMPAGNE'].includes(data.theme)) throw err('请选择有效主题')
+  return prisma.$transaction(async tx => {
+    const ids = await tx.$queryRaw<{id:string}[]>`SELECT id FROM RedemptionPacket WHERE id=${id} FOR UPDATE`
+    if (!ids[0]) throw err('红包不存在',404)
+    const row = await tx.redemptionPacket.update({ where:{ id }, data })
+    await createAdminActionAudit(tx, { operatorId, action:'UPDATE_SETTING', operationType:'REDEMPTION_CAMPAIGN_UPDATE', targetType:'REDEMPTION_PACKET', targetId:id, targetTitle:row.name, metadata:{ packetAction:'EDIT_PRESENTATION', fields:Object.keys(data) } })
+    return present(row)
+  })
 }
 
 export async function transitionPacket(operatorId:string,id:string,action:'PUBLISH'|'END'|'CANCEL') {

@@ -655,7 +655,7 @@ export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId
       userId,
       requestedAmount: snapshot.pointsAmount,
       action: 'USER_REWARD',
-      reason: `兑换码奖品：${campaignName}`,
+      reason: /^packet-[a-f0-9-]{36}$/i.test(grantId) ? `口令红包：${campaignName}` : `兑换码奖品：${campaignName}`,
       businessKey: pointsBusinessKey,
       now,
     })

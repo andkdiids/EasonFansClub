@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
 import { requireAdmin, rejectInvalidRequestOrigin } from '@/lib/security'
-import { adminPackets, adminPacketRecords, createPacket, transitionPacket, exportPacketRecords, packetUsesShun } from '@/lib/redemption-packets'
+import { adminPackets, adminPacketRecords, createPacket, editPacketPresentation, transitionPacket, exportPacketRecords, packetUsesShun } from '@/lib/redemption-packets'
 
 export const dynamic = 'force-dynamic'
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:redemptionNoStoreHeaders})
@@ -42,8 +42,9 @@ export async function PATCH(request:Request){
  const guard=await requireAdmin('redemption_code_manage')
  if(!guard.user)return guard.response
  const body=await request.json().catch(()=>null)
- if(typeof body?.id!=='string'||(!['PUBLISH','END','CANCEL'].includes(body?.action)))return reply({message:'操作不正确'},400)
+ if(typeof body?.id!=='string'||(!['PUBLISH','END','CANCEL','EDIT_PRESENTATION'].includes(body?.action)))return reply({message:'操作不正确'},400)
  try{
+  if(body.action==='EDIT_PRESENTATION')return reply({packet:await editPacketPresentation(guard.user.id,body.id,body.presentation)})
   if(body.action==='PUBLISH'&&await packetUsesShun(body.id)){
    const assetGuard=await requireAdmin('user_reward_manage')
    if(!assetGuard.user)return assetGuard.response

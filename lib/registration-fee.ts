@@ -428,12 +428,14 @@ function getRegistrationFeeRelatedId(record: RegistrationFeeRecord) {
 export function serializeRegistrationFeeRecord(record: RegistrationFeeRecord) {
   const displayDateTime = formatBeijingDateTimeMinute(record.createdAt)
   const shun = getShunLedgerDisplay(record)
+  const isPacket = record.action === 'USER_REWARD' && record.points > 0 && /^redemption:packet-[a-f0-9-]{36}$/i.test(record.businessKey ?? '')
+  const description = isPacket ? (record.reason ?? '').replace(/^兑换码奖品[：:]\s*/u, '口令红包：') || '口令红包' : record.reason
   return {
     id: record.id,
     amount: record.points,
     sourceType: record.action,
     sourceLabel: shun?.label ?? getRegistrationFeeSourceLabel(record.action),
-    description: shun?.description ?? record.reason,
+    description: shun?.description ?? description,
     relatedId: getRegistrationFeeRelatedId(record),
     activityRegistrationId: record.activityRegistrationId,
     createdAt: record.createdAt.toISOString(),
