@@ -4,7 +4,7 @@ import styles from './packet.module.css'
 
 type Reward = { pointsAmount?: number; badgeName?: string; badgeAlreadyOwned?: boolean; badgeConverted?: boolean; frameAlreadyOwned?: boolean; code?: string; quantity?: number; avatarFrame?: { name: string } }
 type Receipt = { id: string; reward?: Reward; rewardSnapshot?: Reward; pointsAmount: number; createdAt: string; packet?: { name: string } }
-type Packet = { id: string; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string; remaining: number | null; recipients: number; perUser: number; mine: Receipt[] }
+type Packet = { id: string; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string | null; remaining: number | null; recipients: number; perUser: number; mine: Receipt[] }
 type Claim = { slot: number; nickname: string; isSelf?: boolean; isFriend?: boolean; createdAt: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean }
 type Details = Omit<Packet, 'mine'> & { showClaims: boolean; records: Claim[]; nextBefore: number | null; nextCursor?: string | null; luckySlot: number | null; luckyWinner: { nickname: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean } | null }
 const endpoint = '/api/redemption-codes/packets'
@@ -52,6 +52,13 @@ export default function PacketClient() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [history, setHistory] = useState<Receipt[] | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyReceiptId, setHistoryReceiptId] = useState<string | null>(null)
+  const [historyError, setHistoryError] = useState('')
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const historyPending = useRef(false)
+  const historyTrigger = useRef<HTMLButtonElement>(null)
+  const historyHeading = useRef<HTMLHeadingElement>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [details, setDetails] = useState<Details | null>(null)
   const [detailsBusy, setDetailsBusy] = useState(false)
@@ -60,60 +67,103 @@ export default function PacketClient() {
   const detailTrigger = useRef<HTMLButtonElement>(null)
   const pending = useRef(false)
   const detailsPending = useRef(false)
+  const detailsGeneration = useRef(0)
   const unsent = useRef(new Map<string, string>())
 
   useEffect(() => {
     if (detailsOpen) detailHeading.current?.focus({ preventScroll: true })
   }, [detailsOpen])
 
-  async function loadDetails(page: string | number | null = null) {
+  useEffect(() => { if (historyOpen && !detailsOpen) historyHeading.current?.focus({ preventScroll: true }) }, [historyOpen, detailsOpen])
+
+  async function loadDetails(page: string | number | null = null, olderReceipt = historyReceiptId) {
     if (detailsPending.current) return
+    const generation = ++detailsGeneration.current
     detailsPending.current = true; setDetailsBusy(true); setDetailsError('')
     try {
-      const next: Details = await post(typeof page==='number' ? {action:'DETAILS',password,before:page} : {action:'DETAILS',password,order:'PERSONAL',cursor:page})
+      const next: Details = olderReceipt
+        ? await fetch(endpoint + '?' + new URLSearchParams({ receiptId: olderReceipt, ...(typeof page === 'string' ? { cursor: page } : {}) }), { cache: 'no-store' }).then(async response => {
+          const result = await response.json()
+          if (!response.ok) throw new Error(result.message || '领取详情暂不可用')
+          return result
+        })
+        : await post(typeof page==='number' ? {action:'DETAILS',password,before:page} : {action:'DETAILS',password,order:'PERSONAL',cursor:page})
+      if (generation !== detailsGeneration.current) return
       setDetails(previous => page !== null && previous ? { ...next, luckySlot: next.luckySlot ?? previous.luckySlot, luckyWinner: next.luckyWinner ?? previous.luckyWinner, records: [...previous.records, ...next.records.filter(row=>!previous.records.some(item=>item.slot===row.slot))] } : next)
-      setPacket(previous => previous ? { ...previous, status: next.status, recipients: next.recipients, remaining: next.remaining } : null)
+      if (!olderReceipt) setPacket(previous => previous ? { ...previous, status: next.status, recipients: next.recipients, remaining: next.remaining } : null)
     } catch (caught) {
-      setDetailsError(caught instanceof Error ? caught.message : '领取详情暂不可用')
+      if (generation === detailsGeneration.current) setDetailsError(caught instanceof Error ? caught.message : '领取详情暂不可用')
     } finally { detailsPending.current = false; setDetailsBusy(false) }
   }
 
   function showDetails() {
     setDetailsOpen(true)
-    if (packet && !details) void loadDetails()
-    if (history === null) void fetch(endpoint, { cache: 'no-store' })
-      .then(async response => { if (response.ok) setHistory((await response.json()).records || []) }).catch(() => {})
+    setHistoryReceiptId(null)
+    if (packet && !details) void loadDetails(null, null)
+  }
+
+  async function showHistory() {
+    if (detailsOpen && !historyOpen) closeDetails()
+    setHistoryOpen(true)
+    if (history || historyPending.current) return
+    historyPending.current = true
+    setHistoryBusy(true)
+    setHistoryError('')
+    try {
+      const response = await fetch(endpoint, { cache: 'no-store' })
+      if (!response.ok) throw new Error('暂时无法读取领取记录')
+      setHistory((await response.json()).records || [])
+    } catch {
+      setHistoryError('暂时无法读取领取记录')
+    } finally { historyPending.current = false; setHistoryBusy(false) }
+  }
+
+  function reopenReceipt(id: string) {
+    if (detailsPending.current) return
+    setHistoryReceiptId(id)
+    setDetails(null)
+    setDetailsOpen(true)
+    void loadDetails(null, id)
   }
 
   function closeDetails() {
+    detailsGeneration.current++
     setDetailsOpen(false)
+    if (historyReceiptId) {
+      setDetails(null)
+      setHistoryReceiptId(null)
+      return
+    }
     requestAnimationFrame(() => detailTrigger.current?.focus({ preventScroll: true }))
   }
 
-  async function send(action: 'LOOKUP' | 'CLAIM') {
+  async function openPacket() {
     if (pending.current) return
-    const key = packet ? 'redemption:packet:' + packet.id : null
-    let requestKey: string | undefined
-    if (action === 'CLAIM' && key) {
-      requestKey = unsent.current.get(key)
+    pending.current = true
+    setBusy(true); setError('')
+    let currentPacket = packet
+    try {
+      if (!currentPacket) {
+        currentPacket = await post({ action: 'LOOKUP', password }) as Packet
+        setPacket(currentPacket); setReceipt(null); setDetails(null)
+      }
+      if (currentPacket.status !== 'ACTIVE' || currentPacket.mine.length >= currentPacket.perUser) return
+      const key = 'redemption:packet:' + currentPacket.id
+      let requestKey = unsent.current.get(key)
       if (!requestKey) try { requestKey = sessionStorage.getItem(key) || undefined } catch {}
       requestKey ??= newRequestKey()
       unsent.current.set(key, requestKey)
       try { sessionStorage.setItem(key, requestKey) } catch {}
-    }
-    pending.current = true; setBusy(true); setError('')
-    try {
-      const data = await post({ action, password, requestKey })
-      if (action === 'LOOKUP') { setPacket(data); setReceipt(null); setDetails(null) }
-      else {
-        if (key) { unsent.current.delete(key); try { sessionStorage.removeItem(key) } catch {} }
-        setPacket(previous => previous ? { ...previous, status: data.packetStatus ?? (data.remaining === 0 ? 'SOLD_OUT' : previous.status), remaining: data.remaining ?? previous.remaining, recipients: data.recipients ?? previous.recipients,
-          mine: [data, ...previous.mine.filter(item => item.id !== data.id)] } : null)
-        setReceipt(data); setDetails(null); setHistory(null)
-      }
+      const data = await post({ action: 'CLAIM', password, requestKey })
+      unsent.current.delete(key)
+      try { sessionStorage.removeItem(key) } catch {}
+      const found = currentPacket
+      setPacket({ ...found, status: data.packetStatus ?? (data.remaining === 0 ? 'SOLD_OUT' : found.status), remaining: data.remaining ?? found.remaining, recipients: data.recipients ?? found.recipients,
+        mine: [data, ...found.mine.filter(item => item.id !== data.id)] })
+      setReceipt(data); setDetails(null); setHistory(null)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : busyMessage)
-      if (action === 'CLAIM' && !(caught instanceof PacketBusyError)) {
+      if (currentPacket && !(caught instanceof PacketBusyError)) {
         try {
           const next: Packet = await post({ action: 'LOOKUP', password })
           setPacket(next)
@@ -125,12 +175,14 @@ export default function PacketClient() {
 
   const canClaim = !!packet && packet.status === 'ACTIVE' && packet.mine.length < packet.perUser
   const outcome = receipt || (!canClaim && packet?.mine[0])
-  const cardVisible = Boolean(outcome || detailsOpen)
-  return <main className={styles.screen}>
+  const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
+  const currentTheme = (historyReceiptId ? details?.theme : packet?.theme) ?? 'VERMILION'
+  return <main className={styles.screen} data-theme={currentTheme}>
     <h1 className={styles.srOnly}>口令红包</h1>
+    {!historyOpen ? <button type="button" ref={historyTrigger} className={styles.historyLink} onClick={() => void showHistory()}>领取记录</button> : null}
     <div className={styles.stage} data-card-visible={cardVisible}>
       <div className={styles.fireworks} aria-hidden="true" />
-      <section className={styles.envelope} data-theme={packet?.theme ?? 'RED'} data-open={cardVisible} data-pressing={busy && !outcome} data-details={detailsOpen}
+      <section className={styles.envelope} data-theme={currentTheme} data-open={cardVisible} data-pressing={busy && !outcome} data-details={detailsOpen}
         aria-label={packet?.name || '新年红包'}>
         <div className={styles.pocket} aria-hidden="true"/><div className={styles.lining} aria-hidden="true"/><div className={styles.flap} aria-hidden="true"><span /><span /></div>
         <div className={styles.foil} aria-hidden="true"/><div className={styles.confetti} aria-hidden="true"/>
@@ -141,11 +193,11 @@ export default function PacketClient() {
             : <div className={styles.fortune} aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.2"><path d="M12 2.5c2.3 5.6 4.1 7.4 9.5 9.5-5.4 2.1-7.2 3.9-9.5 9.5-2.3-5.6-4.1-7.4-9.5-9.5 5.4-2.1 7.2-3.9 9.5-9.5Z"/><circle cx="12" cy="12" r="1.8"/></svg></div>}
           {packet ? <p className={styles.blessing}>{packet.blessing || '新年快乐，好运相随'}</p> : null}
           {packet && !canClaim ? <p className={styles.result}>{closedStatus[packet.status] ?? '已领取'}</p> : null}
-          {!packet ? <form className={styles.form} onSubmit={event => { event.preventDefault(); void send('LOOKUP') }}>
+          {!packet ? <form className={styles.form} onSubmit={event => { event.preventDefault(); void openPacket() }}>
             <label className={styles.srOnly} htmlFor="packet-password">红包口令</label>
             <input id="packet-password" placeholder="输入口令" value={password} maxLength={100} required onChange={event => setPassword(event.target.value)} autoComplete="off"/>
             <button className={styles.open} disabled={busy}>{busy ? '…' : '开'}</button>
-          </form> : canClaim ? <button type="button" className={styles.open} onClick={() => void send('CLAIM')} disabled={busy}>{busy ? '…' : '开'}</button> : null}
+          </form> : canClaim ? <button type="button" className={styles.open} onClick={() => void openPacket()} disabled={busy}>{busy ? '…' : '开'}</button> : null}
           {packet && canClaim && busy ? <span className={styles.queueStatus} role="status">排队中，请勿重复点击</span> : null}
           {error ? <p className={styles.error} role="alert">{error}</p> : null}
           {packet && !canClaim ? <div className={styles.actions}>
@@ -155,8 +207,12 @@ export default function PacketClient() {
       </section>
       {cardVisible ? <div className={styles.cardExit}>
           <div className={styles.withdrawnCard}>
-            {!detailsOpen && outcome ? <div className={styles.receiptFace}>
+            {historyOpen && !detailsOpen ? <section className={styles.note} aria-labelledby="packet-history-title">
+              <div className={styles.noteHead}><button type="button" aria-label="返回红包" onClick={() => { setHistoryOpen(false); requestAnimationFrame(() => historyTrigger.current?.focus({ preventScroll: true })) }}>‹</button><h2 id="packet-history-title" ref={historyHeading} tabIndex={-1}>领取记录</h2></div>
+              {historyBusy ? <p role="status">正在读取…</p> : historyError ? <p role="alert">{historyError} <button type="button" onClick={() => void showHistory()}>重试</button></p> : history?.length ? <ul className={styles.historyList}>{history.map(row => <li key={row.id}><button type="button" onClick={() => reopenReceipt(row.id)}><span><b>{row.packet?.name || '口令红包'}</b><time dateTime={row.createdAt}>{fmt(row.createdAt)}</time></span><span>{rewardText(row)} <span aria-hidden="true">›</span></span></button></li>)}</ul> : <p className={styles.meta}>还没有领取记录。</p>}
+            </section> : !detailsOpen && outcome ? <div className={styles.receiptFace}>
               <p className={styles.receiptKicker}>红包已领取</p>
+              {packet?.blessing ? <p className={styles.paperBlessing}>{packet.blessing}</p> : null}
               <div role="status" className={styles.result}>{rewardText(outcome)}</div>
               {error ? <p className={styles.error} role="alert">{error}</p> : null}
               <div className={styles.actions}>
@@ -164,11 +220,12 @@ export default function PacketClient() {
                 {canClaim ? <button type="button" className={styles.openAgain} onClick={() => setReceipt(null)}>再开一个</button> : null}
               </div>
             </div> : <section id="packet-details" className={styles.note} aria-labelledby="packet-details-title">
-      <div className={styles.noteHead}><button type="button" onClick={closeDetails} aria-label="返回红包">‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
+      <div className={styles.noteHead}><button type="button" onClick={closeDetails} aria-label={historyReceiptId ? '返回领取记录' : '返回红包'}>‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
       {detailsError ? <p role="alert">{detailsError} <button type="button" onClick={() => void loadDetails(details?.nextCursor ?? details?.nextBefore ?? null)}>重试</button></p> : null}
       {details ? <>
         <p className={styles.meta}>{details.name} · 已领取 {details.recipients} 人{details.remaining === null ? '' : ' · 剩余 ' + details.remaining + ' 份'}</p>
-        <p className={styles.meta}>{fmt(details.startsAt)} 至 {fmt(details.endsAt)}</p>
+        {details.endsAt ? <p className={styles.meta}>{fmt(details.startsAt)} 至 {fmt(details.endsAt)}</p> : null}
+        {details.blessing ? <p className={styles.paperBlessing}>{details.blessing}</p> : null}
         {details.description ? <p>{details.description}</p> : null}
         {details.luckyWinner && !details.records.some(row=>row.slot===details.luckySlot) && details.nextCursor===undefined ? <p className={styles.lucky}><span><Crown />手气王</span><span>{details.luckyWinner.nickname} · {claimLabel(details.luckyWinner)}</span></p> : null}
         {!details.showClaims ? <p>此红包未公开领取名单。</p> : <ol className={styles.claims}>
@@ -180,11 +237,10 @@ export default function PacketClient() {
         {(details.nextCursor ?? details.nextBefore) != null ? <button type="button" disabled={detailsBusy} onClick={() => void loadDetails(details.nextCursor ?? details.nextBefore)}>加载更多</button> : null}
       </> : null}
       {detailsBusy ? <p role="status">正在读取…</p> : null}
-      {!!history?.length ? <details className={styles.mine}><summary>我的红包记录</summary><ul>{history.map(row => <li key={row.id}>{row.packet?.name} · {rewardText(row)}</li>)}</ul></details> : null}
             </section>}
           </div>
         </div> : null}
-      {packet && !detailsOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
+      {packet && !detailsOpen && !historyOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
     </div>
   </main>
 }

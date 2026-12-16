@@ -765,6 +765,19 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(statements[0].startsWith('CREATE TABLE `WebPostVideoSubmission` ('))
   assert.equal(statements[1], 'ALTER TABLE `WebPostVideoSubmission` ADD CONSTRAINT `WebPostVideoSubmission_postId_fkey` FOREIGN KEY (`postId`) REFERENCES `Post`(`id`) ON DELETE CASCADE ON UPDATE CASCADE')
   assert.doesNotMatch(statements[0], /\b(?:DROP|TRUNCATE|DELETE|RENAME)\b/i)
+  // The distribution relation is inverse-only; keep all existing packet columns hashed.
+  const packetFields = comparableBlocks.get('RedemptionPacket')!
+  const packetInverse = 'distribution RedemptionPacketDistribution?'
+  assert.equal(packetFields.filter(field => field === packetInverse).length, 1)
+  comparableBlocks.set('RedemptionPacket', packetFields.filter(field => field !== packetInverse))
+  assert.deepEqual(comparableBlocks.get('RedemptionPacketDistribution'), [
+    'packetId String @id',
+    'packet RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Cascade)',
+    'amounts Json',
+  ])
+  assert.ok(comparableBlocks.delete('RedemptionPacketDistribution'))
+  const packetDistributionSql = read('prisma/migrations/20261216160000_add_redemption_packet_distribution/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(packetDistributionSql).digest('hex'), 'f5b664c6204c301c63fa7ad114a775eb4ed39a519b1ce182e09e0673ca0f39d8')
   // Only the four exact additive password-packet tables and their exact SQL
   // are exempted from the historical schema comparison. Legacy tables stay guarded.
   for (const [name, digest] of [

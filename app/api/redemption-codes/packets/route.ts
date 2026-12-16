@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
 import { RedemptionPacketAdmission, RedemptionPacketAdmissionBusyError } from '@/lib/redemption-packet-admission'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
-import { claimPacket, lookupPacket, packetHistory, readPacketClaimDetails } from '@/lib/redemption-packets'
+import { claimPacket, lookupPacket, packetHistory, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
 
 export const dynamic = 'force-dynamic'
 const packetReadAdmission = new RedemptionPacketAdmission({maxConcurrent:6,maxQueued:192,maxQueuedPerPacket:1,waitMs:4_000})
@@ -23,6 +23,17 @@ export async function GET(request: Request) {
     return await packetReadAdmission.run(randomUUID(),async()=>{
       const guard=await requireRequestUser(request)
       if(!guard.user) return guard.response
+      const params = new URL(request.url).searchParams
+      const receiptId = params.get('receiptId')
+      if (receiptId !== null) {
+        const cursor = params.get('cursor')
+        if (!/^[a-z0-9-]{10,64}$/i.test(receiptId) || (cursor !== null && cursor.length > 128)) {
+          return NextResponse.json({ message:'领取详情参数无效' },{status:400,headers:redemptionNoStoreHeaders})
+        }
+        const limited = await enforceApiRateLimit(request,guard.user.id,{endpoint:'redemption-packet-history-details',ip:{limit:90,windowSeconds:60},user:{limit:30,windowSeconds:60}},busyMessage)
+        if (limited) return limited
+        return NextResponse.json(await readOwnedPacketClaimDetails(guard.user.id,receiptId,cursor),{headers:redemptionNoStoreHeaders})
+      }
       return NextResponse.json({records:await packetHistory(guard.user.id)},{headers:redemptionNoStoreHeaders})
     })
   } catch(error){return handleError(error,'redemption-packet.history')}

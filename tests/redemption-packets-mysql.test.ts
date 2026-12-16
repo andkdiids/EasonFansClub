@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
-import { PrismaClient } from '@prisma/client'
+import { Prisma, PrismaClient } from '@prisma/client'
 
 const url=process.env.REDEMPTION_QA_DATABASE_URL
 if(url){
@@ -57,12 +57,16 @@ test('real MySQL serializes packet claims, budgets, and same-key replays', {skip
  assert.ok(success.every(r=>r.pointsAmount>=3&&r.pointsAmount<=11))
  assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,0)
  const winner=success[0]
+ const ownDetails=await svc.readOwnedPacketClaimDetails(winner.u.id,winner.id,null)
+ assert.equal(ownDetails.name,'QA')
+ assert.equal(ownDetails.records[0].isSelf,true)
+ await assert.rejects(svc.readOwnedPacketClaimDetails(people.find(p=>p.id!==winner.u.id)!.id,winner.id,null),/领取记录不存在/)
  const repeated=await Promise.all(Array.from({length:3},()=>svc.claimPacket(winner.u.id,password,winner.key)))
  assert.ok(repeated.every(r=>r.id===winner.id&&r.pointsAmount===winner.pointsAmount))
- const logs=await client.pointLog.findMany({where:{userId:{in:people.map(u=>u.id)}},select:{points:true,businessKey:true}})
+ const logs=await client.pointLog.findMany({where:{userId:{in:people.map(u=>u.id)}},select:{points:true,businessKey:true,reason:true}})
  assert.equal(logs.length,8)
  assert.equal(logs.reduce((sum,l)=>sum+l.points,0),54)
- assert.ok(logs.every(l=>l.businessKey?.startsWith('redemption:packet-')))
+ assert.ok(logs.every(l=>l.businessKey?.startsWith('redemption:packet-') && l.reason === '口令红包：QA'))
 })
 
 test('real MySQL preserves private ACL, configurable per-user cap and unspent budget', {skip:!url}, async()=>{
@@ -228,7 +232,9 @@ test('personalized claim list pins self and lucky winner, then unblocked mutual 
  const password='QA-personal-'+randomUUID()
  const packet=await svc.createPacket(operator.id,{name:'QA personal',password,startsAt:new Date(Date.now()-10000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),totalSlots:24,publish:true,showClaims:true,reward:{type:'RANDOM_POINTS',budget:96,min:2,max:6}})
  packets.push(packet.id)
- await Promise.all(people.map(person=>svc.claimPacket(person.id,password,randomUUID())))
+ const rounds=await Promise.allSettled(people.map(person=>svc.claimPacket(person.id,password,randomUUID())))
+ const failures=rounds.flatMap(result=>result.status==='rejected'?[result.reason]:[])
+ assert.deepEqual(failures,[], 'all queued claims must settle before isolated cleanup')
  const data=await client.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:[{pointsAmount:'desc'},{slot:'asc'}]})
  const [winner,viewer,friend,blocked]=data
  await client.friendFollow.createMany({data:[{followerId:viewer.userId,followedId:friend.userId},{followerId:friend.userId,followedId:viewer.userId},{followerId:viewer.userId,followedId:blocked.userId},{followerId:blocked.userId,followedId:viewer.userId}]})
@@ -252,4 +258,50 @@ test('personalized claim list pins self and lucky winner, then unblocked mutual 
  assert.equal(same.records[0].slot,winner.slot)
  assert.equal(same.records.filter(x=>x.slot===winner.slot).length,1)
  assert.equal(same.records[0].isSelf,true)
+})
+
+test('new no-expiry mode and presentation edits preserve the original financial snapshot', {skip:!url}, async()=>{
+ const operator=await user(), viewer=await user()
+ const password='presentation-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'原祝福',password,expiryMode:'UNTIL_SOLD_OUT',totalSlots:2,publish:true,blessing:'旧祝福',reward:{type:'RANDOM_POINTS',budget:18,min:8,max:10}})
+ packets.push(packet.id)
+ assert.equal(packet.endsAt,null)
+ const first=await svc.claimPacket(viewer.id,password,randomUUID())
+ await svc.editPacketPresentation(operator.id,packet.id,{name:'新红包',blessing:'新祝福',description:'说明',theme:'CHAMPAGNE',totalSlots:999,reward:{type:'POINTS',points:999},password:'not-applied'})
+ const row=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+ const detail=await svc.readOwnedPacketClaimDetails(viewer.id,first.id,null)
+ assert.equal(detail.blessing,'新祝福')
+ assert.equal(detail.theme,'CHAMPAGNE')
+ assert.equal(detail.endsAt,null)
+ assert.equal(row.totalSlots,2)
+ assert.equal(row.totalBudget,18)
+ assert.equal(row.claimedSlots,1)
+ assert.equal(row.remainingBudget,18-first.pointsAmount)
+ await assert.rejects(svc.lookupPacket(viewer.id,'not-applied'),/口令/)
+})
+
+test('rolling back to the older draw then upgrading reshuffles only the still-funded shares', {skip:!url}, async()=>{
+ const operator=await user(), first=await user(), second=await user(), third=await user()
+ const password='rollback-'+randomUUID()
+ const packet=await svc.createPacket(operator.id,{name:'QA rollback',password,expiryMode:'UNTIL_SOLD_OUT',totalSlots:3,publish:true,reward:{type:'RANDOM_POINTS',budget:12,min:1,max:10}})
+ packets.push(packet.id)
+ // Exercise the actual rollback-compatible draw of the older path, without
+ // replacing its success records, balances, or historical ledger entries.
+ await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:Prisma.DbNull}})
+ const firstKey=randomUUID()
+ const firstGrant=await svc.claimPacket(first.id,password,firstKey)
+ const otherFirst=firstGrant.pointsAmount===1?2:1
+ const otherThird=11-otherFirst
+ await client.redemptionPacketDistribution.update({where:{packetId:packet.id},data:{amounts:[[12,otherFirst],[12-otherFirst,1],[11-otherFirst,otherThird]]}})
+ await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:{type:'RANDOM_POINTS',distributionVersion:1}}})
+ const [two,three]=await Promise.all([svc.claimPacket(second.id,password,randomUUID()),svc.claimPacket(third.id,password,randomUUID())])
+ const row=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+ assert.equal(row.remainingBudget,0)
+ assert.equal(row.claimedSlots,3)
+ assert.equal((row.fixedReward as {distributionStart?:number}).distributionStart,1)
+ assert.equal(two.pointsAmount+three.pointsAmount+firstGrant.pointsAmount,12)
+ assert.deepEqual((await svc.claimPacket(first.id,password,firstKey)).pointsAmount,firstGrant.pointsAmount)
+ const ledger=await client.pointLog.findMany({where:{userId:{in:[first.id,second.id,third.id]},businessKey:{startsWith:'redemption:packet-'}}})
+ assert.equal(ledger.length,3)
+ assert.equal(ledger.reduce((sum,log)=>sum+log.points,0),12)
 })
