@@ -4374,7 +4374,7 @@ model PostRejectionRetention {
   @@index([nextEligibleAt, postId], map: "PostRejectionRetention_due_idx")
 }
 
-/// Private, per-post text overrides. Independent of the user's normal PostDraft.
+/// Private, per-post recovery snapshot (legacy overrides remain nullable). Independent of normal PostDraft.
 model PostRejectedRecoveryDraft {
   postId            String                 @id
   rejectedAt        DateTime
@@ -4382,6 +4382,7 @@ model PostRejectedRecoveryDraft {
   postUpdatedAt     DateTime
   titleOverride     String?                @db.VarChar(120)
   contentOverride   String?                @db.LongText
+  snapshot          Json?
   version           Int
   savedAt           DateTime
   Retention         PostRejectionRetention @relation(fields: [postId], references: [postId], onDelete: Cascade)
