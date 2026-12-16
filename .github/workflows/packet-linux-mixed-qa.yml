@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       load_profile:
-        description: "repeat 50/100 or extend split-mode-only after baseline"
+        description: "paired 100 only, or opt in to historical profiles"
         type: choice
-        default: representative
-        options: [representative, extended]
+        default: paired100
+        options: [paired100, representative, extended]
 permissions:
   contents: read
 concurrency:
@@ -69,5 +69,5 @@ jobs:
         run: pnpm build
       - name: Compare matched app connection budgets through real Nginx
         env:
-          PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'representative' }}
+          PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'paired100' }}
         run: bash tests/fixtures/packet-hosted-linux-qa.sh

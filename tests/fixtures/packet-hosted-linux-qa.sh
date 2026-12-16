@@ -59,11 +59,24 @@ for mode in baseline split; do
     docker logs --tail 12 "$edge" || true
     exit 1
   fi
+  if [[ "$PACKET_LOAD_QA_PROFILE" == paired100 ]]; then
+    sizes=100,100,100,100,100,100,100,100,100,100,100,100
+  fi
   echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
   PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || {
     result=1
     docker logs --tail 18 "$edge" | grep '^edge_port=' || true
   }
+  # $limit_conn_status=REJECTED with no upstream = Nginx rejected.
+  # An upstream 503 alone is not evidence of a limit_conn rejection.
+  docker logs "$edge" 2>&1 | awk -v port="$port" '
+    $1 == "edge_port=" port && $4 == "qa_wave=1" {
+      if ($5 == "limit_conn=REJECTED" && $3 == "upstream_status=-" && $2 == "status=503") edge++
+      else if ($3 == "upstream_status=503" && $2 == "status=503") runtime++
+      else if ($3 == "upstream_status=200" && $2 == "status=200") forwarded++
+      else other++
+    }
+    END { printf "packet_edge_attribution mode_port=%s edge_limit_503=%d runtime_503=%d upstream_200=%d other=%d\n", port, edge, runtime, forwarded, other }'
   echo "::endgroup::"
   kill "$main_pid" 2>/dev/null || true
   wait "$main_pid" 2>/dev/null || true

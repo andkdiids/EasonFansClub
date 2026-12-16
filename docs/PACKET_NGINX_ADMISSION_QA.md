@@ -66,3 +66,29 @@ The first hosted run (job 153687735477) built the Linux application and passed
 Nginx syntax, then failed notification preflight before the first burst. Its
 original harness collapsed several HTTP/transport faults into status zero;
 the exact root cause is not established. No hosted rerun is implied here.
+
+## Paired 100-client measurement
+
+The opt-in hosted workflow defaults to paired100. This profile skips the
+previously exercised 50-client tiers and uses twelve fresh 100-claim packets
+per topology. Run shared and split on one runner using the same total pool
+budget. The independent probe driver schedules a fixed 2.4-second launch
+window with forum and notifications alternating every 20 ms. Compare only
+probes dispatched while the claim burst was in flight, pairing control probes
+by route and scheduled slot. Alternate idle-before/idle-after by wave to
+reduce ordering bias. This is deliberately a front-of-burst window, not full
+drain latency; claim timings still cover the whole burst. Require at least 100
+pairs across at least eight waves per route, or mark the split gate
+inconclusive. The matched idle +20% P95 gate and seeded auth / ledger
+assertions remain in force. These are pilot empirical point estimates, not
+confidence bounds or a production capacity limit.
+
+This is an equal-offered comparison. Read the submitted and committed counts
+independently; 100 offers with 10 grants are not equivalent to 100 grants.
+A separate equal-success efficiency experiment is still needed and must
+have equal committed workload as well as comparable rate and scope. The Nginx
+fixture prints edge limit-generated 503 and upstream 503 separately, using the
+limit status and upstream status (not guessing from identical response JSON).
+It includes only synthetic wave calls, not replay attempts; other responses
+are not assigned to a failure origin. CPU, measured pool occupancy, row-lock
+timings, and broader mixed workloads are not in this pilot.
