@@ -278,6 +278,8 @@ export type ComposerLocalPreviewAsset = Readonly<{ id: string; url: string; stat
 export type ContentImageUploaderHandle = {
   addFiles: (files: File[]) => void
   openPicker: () => void
+  removeUploadedMedia: (url: string) => void
+  moveUploadedMedia: (url: string, delta: -1 | 1) => void
   getUploadState: () => ContentImageUploadState
   getLocalPreviewAssets: () => ComposerLocalPreviewAsset[]
 }
@@ -866,6 +868,16 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
 
   useImperativeHandle(ref, () => ({
     addFiles,
+    removeUploadedMedia: removeUploadedUrl,
+    moveUploadedMedia(url, delta) {
+      const next = [...valueRef.current]
+      const index = next.indexOf(url)
+      if (index < 0 || index + delta < 0 || index + delta >= next.length) return
+      const [item] = next.splice(index, 1)
+      next.splice(index + delta, 0, item)
+      valueRef.current = next
+      onChangeRef.current(next)
+    },
     getUploadState,
     getLocalPreviewAssets: () => pendingUploadsRef.current.map(item => ({
       id: item.id,
@@ -1153,6 +1165,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             const local = localUploadedFilesRef.current.get(url)
             return <div
               key={url}
+              data-workflow-media-key={postMediaPicker ? 'photo:' + url : undefined}
+              tabIndex={postMediaPicker ? -1 : undefined}
               ref={(element) => {
                 if (element) itemRefs.current.set(url, element)
                 else itemRefs.current.delete(url)

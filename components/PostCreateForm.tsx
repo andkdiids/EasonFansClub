@@ -1019,8 +1019,13 @@ export function PostCreateForm({
 
   const hasDraftContent = hasMeaningfulPostDraftContent(currentPayload())
 
-  const workflowUrls = [...imageUrls, ...videoAssetIds.map(id => '/api/media/post-video/' + id + '/cover')]
-  const hasWorkflowMedia = workflowUrls.length > 0 || workflowHasPendingImages || videosBusy
+  const workflowItems = [
+    ...imageUrls.map((url, index) => ({ key:'photo:' + url, url, remove:() => imagesUploaderRef.current?.removeUploadedMedia(url),
+      moveEarlier:index > 0 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, -1) : undefined,
+      moveLater:index < imageUrls.length - 1 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, 1) : undefined })),
+    ...videoAssetIds.map(id => ({ key:'video:' + id, url:'/api/media/post-video/' + id + '/cover' })),
+  ]
+  const hasWorkflowMedia = workflowItems.length > 0 || workflowHasPendingImages || videosBusy
   function pickWorkflowMedia() {
     setPhotoOpen(true)
     imagesUploaderRef.current?.openPicker()
@@ -1096,7 +1101,11 @@ export function PostCreateForm({
           </div>
         </ComposerDraftConflict>
       ) : null}
-      {workflow.mobile ? <MobilePostMediaStrip urls={workflowUrls} showUploading={workflowHasPendingImages || videosBusy} onMedia={() => workflow.go('media')} /> : null}
+      {workflow.mobile ? <MobilePostMediaStrip
+        items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
+        disabled={!draftReady || isSubmitting || isExplicitSaving}
+        onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
+        onAdd={workflow.step === 'compose' ? pickMediaFromToolbar : undefined} /> : null}
       <div className="workflow-compose-content space-y-5" data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>

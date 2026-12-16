@@ -268,8 +268,14 @@ export function PostEditForm({
   }
 
 
-  const workflowUrls = [...media.filter(item => !item.removed).map(item => item.livePhotoId ? toLivePhotoMarker(item.livePhotoId) : item.url), ...addImageUrls, ...addVideoAssetIds.map(id => '/api/media/post-video/' + id + '/cover')]
-  const hasWorkflowMedia = workflowUrls.length > 0 || workflowHasPendingImages || videosBusy
+  const workflowItems = [
+    ...media.filter(item => !item.removed).map(item => ({ key:'existing:' + item.id, url:item.livePhotoId ? toLivePhotoMarker(item.livePhotoId) : item.url, remove:postVideoSourcesFromCover(item.url) ? undefined : () => toggleRemove(item.id) })),
+    ...addImageUrls.map((url, index) => ({ key:'photo:' + url, url, remove:() => imagesUploaderRef.current?.removeUploadedMedia(url),
+      moveEarlier:index > 0 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, -1) : undefined,
+      moveLater:index < addImageUrls.length - 1 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, 1) : undefined })),
+    ...addVideoAssetIds.map(id => ({ key:'video:' + id, url:'/api/media/post-video/' + id + '/cover' })),
+  ]
+  const hasWorkflowMedia = workflowItems.length > 0 || workflowHasPendingImages || videosBusy
   function pickWorkflowMedia() {
     setPhotoOpen(true)
     imagesUploaderRef.current?.openPicker()
@@ -300,7 +306,11 @@ export function PostEditForm({
       {draftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
-      {workflow.mobile ? <MobilePostMediaStrip urls={workflowUrls} showUploading={workflowHasPendingImages || videosBusy} onMedia={() => workflow.go('media')} /> : null}
+      {workflow.mobile ? <MobilePostMediaStrip
+        items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
+        disabled={!draftReady || submitting}
+        onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
+        onAdd={workflow.step === 'compose' ? pickMediaFromToolbar : undefined} /> : null}
       <div className="workflow-compose-content space-y-5" data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>
@@ -350,7 +360,7 @@ export function PostEditForm({
       {videoMedia.map(item => {
         const ref = postVideoSourcesFromCover(item.url)
         if (!ref) return null
-        return <div key={item.id} className="flex flex-wrap items-start gap-2">
+        return <div key={item.id} data-workflow-media-key={'existing:' + item.id} tabIndex={-1} className="flex flex-wrap items-start gap-2">
           {!item.removed && <video controls playsInline preload="none" poster={ref.poster} src={ref.source}
             aria-label="帖子原视频" className="max-h-64 max-w-full rounded-md" />}
           {canEditVideoAttachments && <button type="button" className="text-sm" onClick={() => toggleRemove(item.id)}>
@@ -366,6 +376,8 @@ export function PostEditForm({
             {photoMedia.map((item) => (
               <div
                 key={item.id}
+                data-workflow-media-key={'existing:' + item.id}
+                tabIndex={-1}
                 className={`relative overflow-hidden rounded-xl border ${
                   item.removed ? 'border-red-200 opacity-50' : 'border-sky-100'
                 }`}

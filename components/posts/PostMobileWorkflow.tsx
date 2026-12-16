@@ -24,6 +24,7 @@ export function useMobilePostWorkflow(initial: Step, enabled: boolean) {
   const [step, setStep] = useState<Step>(initial)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef(false)
+  const focusKey = useRef<string | null>(null)
   function go(next: Step) {
     if (next === step) return
     pendingFocus.current = true
@@ -32,10 +33,32 @@ export function useMobilePostWorkflow(initial: Step, enabled: boolean) {
   useEffect(() => {
     if (!mobile || !pendingFocus.current) return
     pendingFocus.current = false
+    if (step === 'media' && focusKey.current) {
+      const key = focusKey.current
+      focusKey.current = null
+      const form = headingRef.current?.closest('form')
+      const target = Array.from(form?.querySelectorAll<HTMLElement>('[data-workflow-media-key]') || [])
+        .find(item => item.dataset.workflowMediaKey === key)
+      if (target) {
+        focusMediaElement(target)
+        return
+      }
+    }
     window.scrollTo(0, 0)
     headingRef.current?.focus({ preventScroll: true })
   }, [mobile, step])
-  return { mobile, step, go, headingRef }
+  function focusMediaElement(target: HTMLElement) {
+    target.focus({ preventScroll: true })
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  function openMedia(key: string) {
+    if (step !== 'media') { focusKey.current = key; go('media'); return }
+    const form = headingRef.current?.closest('form')
+    const target = Array.from(form?.querySelectorAll<HTMLElement>('[data-workflow-media-key]') || [])
+      .find(item => item.dataset.workflowMediaKey === key)
+    if (target) focusMediaElement(target)
+  }
+  return { mobile, step, go, headingRef, openMedia }
 }
 
 export function MobilePostWorkflowHeader({ workflow, edit, hasMedia, disabled, cancelHref, onCancel, onPick, pickLabel, composeAction }: {
@@ -72,22 +95,43 @@ export function MobilePostWorkflowHeader({ workflow, edit, hasMedia, disabled, c
   </>
 }
 
-export function MobilePostMediaStrip({ urls, showUploading, onMedia }: {
-  urls: string[]; showUploading: boolean; onMedia: () => void
+type StripItem = {
+  key: string
+  url: string
+  remove?: () => void
+  moveEarlier?: () => void
+  moveLater?: () => void
+}
+
+export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, onStatus, onAdd }: {
+  items: StripItem[]
+  showUploading: boolean
+  disabled: boolean
+  onMedia: (key: string) => void
+  onStatus: () => void
+  onAdd?: () => void
 }) {
-  if (!urls.length && !showUploading) return null
-  return <div className="workflow-mobile workflow-compose-content workflow-media-strip" aria-label="已选择媒体">
-    {urls.map((url, index) => {
+  if (!items.length && !showUploading) return null
+  return <div className="workflow-mobile workflow-media-strip" aria-label="已选择媒体">
+    {items.map(({ key, url, remove, moveEarlier, moveLater }, index) => {
       const live = livePhotoIdFromMarker(url)
       const video = url.startsWith('/api/media/post-video/')
       const poster = live ? '/api/media/live-photo/' + live + '/cover' : video ? url : publicImageVariantUrl(url, 'thumb-sm') || url
-      return <button type="button" key={url + ':' + index} onClick={onMedia} aria-label={'编辑第 ' + (index + 1) + ' 项媒体'}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img alt="" src={poster} loading="lazy" />
-        {live || video ? <span aria-hidden="true">{live ? '实况' : '视频'}</span> : null}
-      </button>
+      return <div key={key} className="workflow-media-tile">
+        <button type="button" className="workflow-media-thumb" disabled={disabled} onClick={() => onMedia(key)} aria-label={'编辑第 ' + (index + 1) + ' 项媒体'}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img alt="" src={poster} loading="lazy" onError={event => { event.currentTarget.style.visibility = 'hidden' }} />
+          {live || video ? <span aria-hidden="true">{live ? '实况' : '视频'}</span> : null}
+        </button>
+        {remove || moveEarlier || moveLater ? <div className="workflow-media-tile-actions">
+          {moveEarlier ? <button type="button" disabled={disabled} onClick={moveEarlier} aria-label={'前移第 ' + (index + 1) + ' 项媒体'}>‹</button> : null}
+          {moveLater ? <button type="button" disabled={disabled} onClick={moveLater} aria-label={'后移第 ' + (index + 1) + ' 项媒体'}>›</button> : null}
+          {remove ? <button type="button" disabled={disabled} onClick={remove} aria-label={'移除第 ' + (index + 1) + ' 项媒体'}>×</button> : null}
+        </div> : null}
+      </div>
     })}
-    {showUploading ? <button type="button" onClick={onMedia}>查看媒体状态</button> : null}
+    {showUploading ? <button type="button" onClick={onStatus} className={composerTool}>查看媒体状态</button> : null}
+    {onAdd ? <button type="button" onClick={onAdd} className={composerTool} disabled={disabled}>＋添加媒体</button> : null}
   </div>
 }
 

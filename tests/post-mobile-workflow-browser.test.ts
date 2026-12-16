@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium, webkit } from 'playwright'
 import sharp from 'sharp'
+import { first, jpeg, movie } from './fixtures/apple-live-photo-media'
 import { buildFixtureBundle, productionCss } from './fixtures/post-detail-harness'
 
 const fixture = [
@@ -19,6 +20,8 @@ test('the actual Web form implements mobile steps without remounting or losing m
   const bundle=await buildFixtureBundle(fixture), css=await productionCss()
   const original=await sharp({create:{width:64,height:48,channels:3,background:'#7e845a'}}).jpeg().toBuffer()
   const origin='http://localhost:19473'
+  const liveId='f60d70fc-46b2-4a43-a609-cf0b347601ea'
+  const knownStill=Buffer.concat([original.subarray(0,2),jpeg(first).subarray(2,-2),original.subarray(2)])
   for(const [engine,width] of [[chromium,390],[webkit,375],[chromium,1280]] as const){
     const browser=await engine.launch()
     try{
@@ -27,7 +30,7 @@ test('the actual Web form implements mobile steps without remounting or losing m
         body:'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>'+css+'\n'+bundle.css+'</style><div id="root"></div>'}))
       await shell('/posts/new')
       await shell('/posts/qa-edit/edit')
-      let uploads=0, submissions=0
+      let uploads=0, submissions=0, liveUploads=0
       let finishUpload!: () => void
       const uploadGate = new Promise<void>(resolve => { finishUpload = resolve })
       await context.route('**/api/posts/draft',route=>{
@@ -37,6 +40,9 @@ test('the actual Web form implements mobile steps without remounting or losing m
       await context.route('**/api/posts',route=>{submissions++;return route.fulfill({status:500})})
       await context.route('**/api/uploads/content-image',async route=>{uploads++;await uploadGate;return route.fulfill({json:{url:'/uploaded-1.jpg'}})})
       await context.route('**/*.jpg',route=>route.fulfill({contentType:'image/jpeg',body:original}))
+      await context.route('**/api/media/live-photo',route=>{liveUploads++;return route.fulfill({status:202,json:{asset:{id:liveId,status:'PROCESSING'}}})})
+      await context.route('**/api/media/live-photo/'+liveId,route=>route.fulfill({json:{asset:{id:liveId,status:'READY'}}}))
+      await context.route('**/api/media/live-photo/'+liveId+'/cover',route=>route.fulfill({contentType:'image/jpeg',body:original}))
       await context.route('**/api/media/post-video/upload**',route=>route.fulfill({json:{enabled:true,maxBytes:2_000_000,maxCount:3,maxDurationSeconds:15}}))
       const page=await context.newPage()
       page.setDefaultTimeout(12_000)
@@ -78,10 +84,30 @@ test('the actual Web form implements mobile steps without remounting or losing m
       finishUpload()
       assert.equal(await title.inputValue(),'带回原来的标题')
       assert.equal(await editor.innerText(),'保留这段正文，并选择一张照片。')
+      const addFromCompose = page.waitForEvent('filechooser')
+      await page.getByRole('button',{name:'＋添加媒体',exact:true}).click()
+      await (await addFromCompose).setFiles([
+        {name:'native-live.jpg',mimeType:'image/jpeg',buffer:knownStill},
+        {name:'paired.mov',mimeType:'video/quicktime',buffer:movie(first,false)},
+      ])
+      await page.getByAltText('已上传实况照片，点击 LIVE 可预览').waitFor()
+      await next(/^下一步$/).click()
+      await next(/^下一步$/).click()
+      const orderedDraft = page.waitForResponse(response => {
+        if (!response.ok() || !response.url().endsWith('/api/posts/draft') || response.request().method() !== 'PUT') return false
+        const urls = response.request().postDataJSON().imageUrls
+        return Array.isArray(urls) && urls[0] === '[[live-photo:' + liveId + ']]'
+      })
+      await page.getByRole('button',{name:'前移第 2 项媒体'}).click()
+      await orderedDraft
+      assert.equal(liveUploads,1)
       const editTile=page.getByRole('button',{name:'编辑第 1 项媒体'})
       await editTile.click()
       await page.getByAltText('已上传内容，拖拽可调整顺序').waitFor()
       await page.getByRole('heading',{name:'编辑媒体',exact:true}).waitFor()
+      await page.waitForFunction(id=>document.activeElement?.getAttribute('data-workflow-media-key')==='photo:[[live-photo:' + id + ']]',liveId)
+      await page.getByRole('button',{name:'移除第 1 项媒体'}).click()
+      await page.getByAltText('已上传实况照片，点击 LIVE 可预览').waitFor({state:'detached'})
       await page.getByRole('button',{name:'返回上一步'}).click()
       await page.getByRole('link',{name:'关闭',exact:true}).click()
       await page.getByRole('dialog',{name:'离开发布器？'}).getByRole('button',{name:'继续编辑'}).click()

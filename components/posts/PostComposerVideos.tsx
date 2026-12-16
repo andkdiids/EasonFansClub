@@ -394,13 +394,13 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
     {ids.filter(id => !item || job.current?.assetId !== id).map(id => {
       if (!readyMeta[id] && restoredState[id] !== 'ready') {
         const state = restoredState[id]
-        return <VideoCard key={id} title="草稿视频" disabled={disabled} onRemove={() => removeReady(id)}>
+        return <VideoCard key={id} focusKey={'video:' + id} title="草稿视频" disabled={disabled} onRemove={() => removeReady(id)}>
           <p role="status">{state === 'failed' ? '视频未处理完成，请移除后重新选择' : state === 'queued' ? '等待处理' : state === 'processing' ? '正在后台处理' : '正在读取视频状态'}</p>
           {state !== 'failed' && <button type="button" className="underline" onClick={() => setStatusRevision(v => v + 1)}>查看处理状态</button>}
         </VideoCard>
       }
       const base = '/api/media/post-video/' + id
-      return <VideoCard key={id} title="待发布视频" duration={readyMeta[id]?.durationMs} disabled={disabled} onRemove={() => removeReady(id)}
+      return <VideoCard key={id} focusKey={'video:' + id} title="待发布视频" duration={readyMeta[id]?.durationMs} disabled={disabled} onRemove={() => removeReady(id)}
         onTrim={policy && originals.current.has(id) ? () => retrim(id) : undefined}>
         {activeVideo === id ? <PostVideoPlayer key={id} source={base + '/video'} poster={base + '/cover'} active startMuted />
           : <button type="button" onClick={() => setActiveVideo(id)} aria-label="播放视频" className="relative grid h-full w-full place-items-center bg-black">
@@ -417,10 +417,11 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   </div>
 })
 
-function VideoCard({title, duration, disabled, onRemove, onTrim, children}: {
+function VideoCard({title, duration, disabled, onRemove, onTrim, focusKey, children}: {
+  focusKey?: string
   title: string; duration?: number; disabled: boolean; onRemove: () => void; onTrim?: () => void; children: React.ReactNode
 }) {
-  return <figure aria-label={title} className="relative isolate grid h-[clamp(8rem,42vw,17rem)] w-full min-w-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]">
+  return <figure aria-label={title} data-workflow-media-key={focusKey} tabIndex={focusKey ? -1 : undefined} className="relative isolate grid h-[clamp(8rem,42vw,17rem)] w-full min-w-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]">
     <div className="grid min-h-0 min-w-0 place-items-center overflow-hidden text-sm [&>div]:h-full [&_video]:max-h-full">
       <div className="grid min-h-0 w-full min-w-0 place-items-center gap-1 text-center [&>div]:h-full">{children}</div>
     </div>
