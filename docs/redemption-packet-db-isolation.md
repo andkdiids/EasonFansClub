@@ -50,3 +50,18 @@ Report both notification full-window percentiles and the smaller set physically
 overlapping the claim burst. Compare successful grants, controlled busy
 responses, connection failures, and total burst elapsed time separately: a
 listener admitting fewer claims is not equivalent throughput.
+
+An optional `PACKET_LOAD_QA_EDGE=1` (with standalone mode enabled) tests
+a synthetic loopback admission layer, forwarding at most 10 concurrent packet
+requests and returning local JSON 503 + Retry-After without retrying any
+forwarded POST. It is not production proxy code. The notification adapter, QA
+edge, and load generator share a host and event loop; overlap latency reflects
+harness contention as well as the tested paths. The actual packet Next listener
+has a separate PID, and its cap is not increased for this test.
+
+The tests record requests offered, received/forwarded, locally rejected, and
+all HTTP/transport outcomes. An unreceived request or response reset fails the
+response gate even if every granted claim reconciles; no larger wave can be
+reported as passing solely because MySQL arithmetic is correct. A comparable
+production-like benchmark still needs separate load generators, the real edge
+and main service, genuine mixed endpoint traffic and repeated matched runs.
