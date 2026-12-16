@@ -26,15 +26,26 @@ export function rejectedPostNextEligibleAt(
 }
 
 export function canPurgeRejectedPost(
-  post: { moderationStatus: string; rejectionCycle: string | null; savedRecoveryDraft: boolean; recoverableUntil: Date | null; editLeaseUntil: Date | null },
+  post: { moderationStatus: string; rejectionCycle: string | null; savedRecoveryDraft: boolean; recoverableUntil: Date | null; editLeaseUntil: Date | null; noticeCommittedAt: Date | null },
   expectedCycle: string,
   now: Date,
 ) {
   const nowMs = now.getTime()
   const end = post.recoverableUntil?.getTime()
   const lease = post.editLeaseUntil?.getTime()
+  const noticed = post.noticeCommittedAt?.getTime()
   return post.moderationStatus === 'REJECTED' &&
     Boolean(expectedCycle) && post.rejectionCycle === expectedCycle && !post.savedRecoveryDraft &&
     Number.isFinite(nowMs) && end !== undefined && Number.isFinite(end) && nowMs >= end &&
+    noticed !== undefined && Number.isFinite(noticed) && noticed < end &&
     (lease === undefined || (Number.isFinite(lease) && nowMs >= lease))
+}
+
+const rejectionDeadlineFormatter = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+
+export function rejectedPostNoticeSuffix(deadline: Date) {
+  return `\n请在24小时内重新编辑您的帖子，逾期未处理的帖子将自动删除，且无法恢复。\n有效期截止：${rejectionDeadlineFormatter.format(deadline)}（北京时间）。`
 }

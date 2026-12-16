@@ -16,6 +16,7 @@ import { createNotification } from '@/lib/notification-write'
 import { HOME_FEATURED_POSTS_CACHE_TAG } from '@/lib/home-data'
 import { reverseGrowthRewardForEvent } from '@/lib/growth-tasks/service'
 import { resolvePostExpiry } from '@/lib/post-lifecycle'
+import { rejectedPostDeadline, rejectedPostNoticeSuffix } from '@/lib/rejected-post-retention'
 import { formatScheduledPostTime, shouldPublishPostOnApproval } from '@/lib/post-scheduling'
 import { processPostPublicationEventForPost } from '@/lib/post-publication'
 
@@ -221,6 +222,8 @@ async function writeReviewNotification(input: {
     logReviewError('notification-read', input.postId, input.action, error)
   }
 
+  const rejectedDeadline = input.status === 'REJECTED' && process.env.POST_REJECTION_RETENTION_ENABLED === 'true'
+    ? rejectedPostDeadline({ kind: 'current', reviewedAt: input.reviewedAt }) : null
   const approvedContent = input.status === 'APPROVED'
     ? input.waitingForSchedule
       ? `你的帖子《${input.title}》已通过审核，等待定时发布。计划发布时间：${formatScheduledPostTime(input.scheduledPublishAt || '')}（北京时间）。`
@@ -239,10 +242,17 @@ async function writeReviewNotification(input: {
         type: 'ADMIN',
         key: input.notificationKey || `post-review-result:${input.postId}:${input.status}:${input.reviewedAt.getTime()}`,
         title: input.status === 'APPROVED' ? '你的帖子已通过审核' : '帖子未通过审核',
-        content: approvedContent,
+        content: approvedContent + (rejectedDeadline ? rejectedPostNoticeSuffix(rejectedDeadline) : ''),
         link: `/posts/${input.postId}`,
       },
     })
+    if (rejectedDeadline) {
+      // Only a notification that actually committed can qualify its own cycle for expiration.
+      await prisma.postRejectionRetention.updateMany({
+        where: { postId: input.postId, rejectedAt: input.reviewedAt, noticeCommittedAt: null },
+        data: { noticeCommittedAt: new Date() },
+      })
+    }
     return true
   } catch (error) {
     // Notification failure must not undo a committed moderation decision.
@@ -492,6 +502,20 @@ export async function PATCH(request: Request) {
           data: { status: 'CANCELLED', completedAt: reviewedAt, lockedAt: null, lockToken: null },
         })
       }
+      if (process.env.POST_REJECTION_RETENTION_ENABLED === 'true') {
+        const deadline = status === 'REJECTED' ? rejectedPostDeadline({ kind: 'current', reviewedAt }) : null
+        if (deadline) {
+          const cycle = { rejectedAt: reviewedAt, recoverableUntil: deadline, nextEligibleAt: deadline }
+          await tx.postRejectionRetention.upsert({
+            where: { postId },
+            create: { postId, ...cycle },
+            update: { ...cycle, noticeCommittedAt: null, editLeaseUntil: null },
+          })
+        } else {
+          await tx.postRejectionRetention.deleteMany({ where: { postId } })
+        }
+      }
+
       const updated = await tx.post.findUniqueOrThrow({
         where: { id: postId },
         select: { id: true, status: true, isDeleted: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, reviewedAt: true, rejectionReason: true, boardId: true },

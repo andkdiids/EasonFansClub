@@ -4149,6 +4149,7 @@ model Post {
   TopicActivity         Activity?               @relation("ActivityPost")
   PublicationEvent      PostPublicationEvent?
   WebVideoSubmission    WebPostVideoSubmission?
+  RejectionRetention    PostRejectionRetention?
 
   @@index([authorId, createdAt])
   @@index([authorId, visibility, isDeleted, createdAt])
@@ -4358,6 +4359,19 @@ model ClinicReport {
 
 /// Immutable history for every post moderation cycle. Snapshot fields keep
 /// the record useful even when the post or actor account is later removed.
+/// The current rejected-post edit window, written only by a committed review.
+model PostRejectionRetention {
+  postId            String    @id
+  rejectedAt        DateTime
+  recoverableUntil  DateTime
+  nextEligibleAt    DateTime
+  editLeaseUntil    DateTime?
+  noticeCommittedAt DateTime?
+  Post              Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([nextEligibleAt, postId], map: "PostRejectionRetention_due_idx")
+}
+
 model PostModerationHistory {
   id              String               @id @default(cuid())
   postId          String?
