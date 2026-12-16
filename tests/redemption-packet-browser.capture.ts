@@ -10,13 +10,14 @@ async function run(){
   import PacketAdmin from './app/admin/redemption-codes/PacketAdmin'
   createRoot(document.querySelector('#root')).render(location.hash==='#admin'?<PacketAdmin frames={[]} badges={[{id:'badge-fixture',name:'新春勋章'}]}/>:<PacketClient/>)
  `)
- const dir='artifacts/redemption-packet-v6'
+ const themeOnly = process.env.PACKET_HISTORY_THEME_ONLY === '1'
+ const dir=themeOnly?'artifacts/redemption-packet-history-theme':'artifacts/redemption-packet-v6'
  await mkdir(dir,{recursive:true})
  const css=await productionCss()
  for(const engine of [chromium,webkit]){
   const browser=await engine.launch()
   try{
-   for(const width of [320,390,1280]){
+   for(const width of themeOnly?[390]:[320,390,1280]){
     const context=await browser.newContext({viewport:{width,height:800},reducedMotion:width===1280?'reduce':'no-preference',...(engine===chromium&&width===390?{recordVideo:{dir,size:{width,height:800}}}:{})})
     try{
      await serveShell(context,css+code.css)
@@ -66,10 +67,14 @@ async function run(){
      async function mount(hash:string){await page.goto('http://post-qa.test/'+hash);await page.addScriptTag({content:'window.__name = fn => fn'});await page.addScriptTag({content:code.js})}
      await mount('')
      await page.getByRole('button',{name:'领取记录',exact:true}).click()
+     const backdrop = await page.locator('main').evaluate(el=>getComputedStyle(el).backgroundImage)
+     assert.equal(await page.locator('main').getAttribute('data-theme'),'VERMILION')
      await page.getByRole('button',{name:/昨日红包/}).click()
      await page.getByText('历史院友（我）',{exact:true}).waitFor()
      await page.getByText('祝你一路顺风',{exact:true}).waitFor()
-     assert.equal(await page.locator('main').getAttribute('data-theme'),'CHAMPAGNE')
+     assert.equal(await page.locator('main').getAttribute('data-theme'),'VERMILION','history details keep the list backdrop even for a champagne packet')
+     assert.equal(await page.locator('main').evaluate(el=>getComputedStyle(el).backgroundImage),backdrop)
+     assert.equal(await page.locator('.envelope').getAttribute('data-theme'),'VERMILION')
      assert.equal(await page.locator('.note').evaluate(el=>getComputedStyle(el).scrollbarWidth),'none')
      await page.getByRole('button',{name:'返回领取记录'}).click()
      await page.getByRole('button',{name:'返回红包'}).click()
@@ -83,6 +88,10 @@ async function run(){
      assert.equal(await page.getByText('进行中',{exact:true}).count(),0)
      assert.equal(await page.getByText('新年限定',{exact:true}).count(),0)
      assert.equal(await page.locator('main').getAttribute('data-theme'),'CHAMPAGNE')
+     if(themeOnly) {
+      console.info(engine.name()+' '+width+' history retains backdrop and direct packet keeps its own theme')
+      continue
+     }
      if(width!==1280)await page.waitForFunction(()=>document.querySelector('.envelope')?.getAttribute('data-pressing')==='true' && getComputedStyle(document.querySelector('.envelope')!).animationName.includes('paperWiggle'))
      if(width===390){await page.getByRole('alert').getByText('活动火爆，请稍后再试',{exact:true}).waitFor();assert.equal(await page.locator('.withdrawnCard').count(),0);await page.getByRole('button',{name:'开',exact:true}).click()}
      await page.getByText('27 挂号费',{exact:true}).waitFor()
