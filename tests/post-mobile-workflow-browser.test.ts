@@ -112,7 +112,7 @@ test('the actual Web form implements mobile steps without remounting or losing m
       await stage.getByRole('button',{name:'播放实况'}).click()
       const player=stage.locator('video')
       await player.waitFor()
-      assert.equal(await player.evaluate(node=>node.muted),true)
+      assert.equal(await player.evaluate(node=>node instanceof HTMLVideoElement && node.muted),true)
       await stage.getByRole('button',{name:'下一项媒体',exact:true}).click()
       await stage.locator('[data-media-kind="photo"]').waitFor()
       assert.equal(await stage.locator('video').count(),0,'switching selection removes the player')
