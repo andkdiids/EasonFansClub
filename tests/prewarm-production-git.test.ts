@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-for (const mode of ['skip-db', 'shun-pack-dark', 'compatible-successor'] as const) test(mode + ': Git cache recovery imports only the exact protected delta; rejects stale or corrupt input', { skip: process.platform !== 'linux' }, () => {
-  const acceptsSuccessor = mode === 'compatible-successor'
-  const requestedMode: string = acceptsSuccessor ? 'skip-db' : mode
+for (const mode of ['skip-db', 'full', 'shun-pack-dark', 'compatible-successor', 'compatible-successor-full'] as const) test(mode + ': Git cache recovery imports only the exact protected delta; rejects stale or corrupt input', { skip: process.platform !== 'linux' }, () => {
+  const acceptsSuccessor = mode === 'compatible-successor' || mode === 'compatible-successor-full'
+  const requestedMode = mode === 'compatible-successor-full' ? 'full' : mode === 'compatible-successor' ? 'skip-db' : mode
   const tmp = mkdtempSync(join(tmpdir(), 'ecfc-prewarm-'))
   const src = join(tmp, 'source')
   const app = join(tmp, 'app')
@@ -61,7 +61,7 @@ for (const mode of ['skip-db', 'shun-pack-dark', 'compatible-successor'] as cons
     const digest = createHash('sha256').update(input).digest('hex')
     const source = readFileSync('scripts/deploy-safety.sh', 'utf8') + '\n' +
       readFileSync('scripts/prewarm-production-git.sh', 'utf8').replace('app_dir=/home/apps/easonfansclub', 'app_dir=$FIXTURE_APP')
-    function receive(expected = base, sha = target, sha256 = digest, dbMode = requestedMode) {
+    function receive(expected = base, sha = target, sha256 = digest, dbMode: string = requestedMode) {
       return spawnSync('bash', ['-c', source, '--', expected, sha, 'andkdiids/EasonFansClub', sha256, dbMode], {
         input, encoding: 'utf8', env: { ...process.env, FIXTURE_APP: app },
       })
@@ -76,7 +76,7 @@ for (const mode of ['skip-db', 'shun-pack-dark', 'compatible-successor'] as cons
     writeFileSync(join(live, '.deployed-sha'), base + '\n')
     assert.notEqual(receive(base, 'b'.repeat(40)).status, 0)
     assert.notEqual(spawnSync('git', ['-C', repo, 'cat-file', '-e', target]).status, 0)
-    assert.notEqual(receive(base, target, digest, 'full').status, 0)
+    assert.notEqual(receive(base, target, digest, 'shun-column-only').status, 0)
     assert.notEqual(spawnSync('git', ['-C', repo, 'cat-file', '-e', target]).status, 0)
     if (acceptsSuccessor) {
       const certificate = join(live, '.shun-pack-servicing')
@@ -94,7 +94,7 @@ for (const mode of ['skip-db', 'shun-pack-dark', 'compatible-successor'] as cons
     assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
     assert.equal(readFileSync(join(live, '.deployed-sha'), 'utf8'), base + '\n')
     assert.equal(receive().status, 0)
-    assert.notEqual(receive(base, target, digest, requestedMode === 'skip-db' ? 'shun-pack-dark' : 'skip-db').status, 0)
+    assert.notEqual(receive(base, target, digest, mode === 'shun-pack-dark' ? 'full' : 'shun-pack-dark').status, 0)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

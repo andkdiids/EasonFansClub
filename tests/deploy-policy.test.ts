@@ -129,3 +129,24 @@ test('all bounded pnpm commands use the installed shared store and static migrat
   const migrate = script.indexOf('  pnpm_run prisma migrate deploy', stop)
   assert.ok(check > script.indexOf('pnpm_run build') && stop > check && migrate > stop)
 })
+
+test('opt-in full deploy can recover the exact source without bypassing release or migration guards', () => {
+  const workflow = read('.github/workflows/deploy.yml')
+  const source = read('scripts/prewarm-production-git.sh')
+  const start = workflow.indexOf('      - name: Recover exact Git source into the server cache')
+  const finish = workflow.indexOf('      - name: Deploy exact commit from server Git', start)
+  assert.ok(start >= 0 && finish > start)
+  const recovery = workflow.slice(start, finish)
+  for (const proof of [
+    'github.event_name == \'workflow_dispatch\' && inputs.recover_git_source',
+    '"$DEPLOY_DB_MODE" == full', '"$EXPECTED_SHA" == "$LOCKED_SHA"',
+    '"$(git rev-parse HEAD)" == "$DEPLOY_SHA"', 'git merge-base --is-ancestor',
+    'git bundle create', 'StrictHostKeyChecking=yes',
+  ]) assert.ok(recovery.includes(proof), proof)
+  for (const proof of [
+    '"$mode" == full', 'BUNDLE_DIGEST', 'BUNDLE_HEAD', 'DEPLOY_LOCK_BUSY',
+    'deploy_require_expected_production_sha', 'TARGET_ANCESTRY', 'TARGET_FLOOR', 'TARGET_MODE',
+  ]) assert.ok(source.includes(proof), proof)
+  assert.doesNotMatch(source, /prisma migrate|pm2 (?:reload|restart)|atomic_switch|git update-ref/)
+  assert.ok(workflow.slice(finish).includes("inputs.db_mode || 'full'"))
+})
