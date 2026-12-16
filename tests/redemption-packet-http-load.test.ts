@@ -188,7 +188,8 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     if (realEdge) base = packetBase = 'http://127.0.0.1:' + realEdge
     const expiry = new Date(Date.now() + 30 * 60_000)
     const run = 'packet-load-' + randomUUID()
-    const fixtures = Array.from({ length: Math.max(...sizes) + 11 }, (_, i) => ({ id: randomUUID(), sid: randomUUID(), name: `${run}-${i}`, i }))
+    const claimantCount = matched ? sizes.reduce((total, size) => total + size, 0) : Math.max(...sizes)
+    const fixtures = Array.from({ length: claimantCount + 11 }, (_, i) => ({ id: randomUUID(), sid: randomUUID(), name: `${run}-${i}`, i }))
     users.push(...fixtures.map(u => u.id))
     await db.user.createMany({ data: fixtures.map(u => ({ id: u.id, username: u.name, usernameNormalized: u.name, nickname: u.name, passwordHash: 'synthetic-only', points: 0, status: 'ACTIVE' })) })
     await db.profile.createMany({ data: fixtures.map(u => ({ userId: u.id, displayName: u.name })) })
@@ -270,7 +271,10 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const budget = size * 7
       const packet = await createPacket(people[0].id, { name: run, password, expiryMode: 'UNTIL_SOLD_OUT', totalSlots: size, publish: true, reward: { type: 'RANDOM_POINTS', budget, min: 3, max: 11, allocationMode: 'VARIED' } })
       packets.push(packet.id)
-      const usersForWave = people.slice(11, size + 11)
+      // Avoid the real per-user/IP rate cap without altering the matched load schedule.
+      const claimantOffset = 11 + (matched ? (waveIndex - 1) * size : 0)
+      const usersForWave = people.slice(claimantOffset, claimantOffset + size)
+      assert.equal(usersForWave.length, size)
       const before = new Map((await db.user.findMany({ where: { id: { in: usersForWave.map(u => u.id) } }, select: { id: true, points: true } })).map(u => [u.id, u.points]))
       const wave = usersForWave.map(user => ({ user, data: { password, requestKey: randomUUID(), action: 'CLAIM' as const } }))
       edgeForwarded = 0
@@ -333,7 +337,11 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')
       const winner = outcomes.findIndex(r => r.status === 200)
       const replay = await request(wave[winner].user, wave[winner].data)
-      assert.equal(replay.status, 200)
+      assert.equal(replay.status, 200, 'unexpected replay response: ' + JSON.stringify({
+        wave: dense ? waveIndex : null, status: replay.status,
+        code: typeof replay.json.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(replay.json.code) ? replay.json.code : null,
+        retryAfterSeconds: typeof replay.retry === 'string' && /^[0-9]{1,4}$/.test(replay.retry) ? Number(replay.retry) : null,
+      }))
       assert.equal(replay.json.id, outcomes[winner].json.id)
       assert.equal(replay.json.pointsAmount, outcomes[winner].json.pointsAmount)
       const claims = await db.redemptionPacketClaim.findMany({ where: { packetId: packet.id } })
