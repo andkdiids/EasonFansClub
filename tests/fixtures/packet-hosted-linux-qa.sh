@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${PACKET_LOAD_QA_ACK:-}" == disposable-local-database ]] || exit 78
+[[ "${PACKET_LOAD_QA_DATABASE_URL:-}" =~ ^mysql://root:packet-hosted-disposable@127\.0\.0\.1:3306/redemption_packet_load_qa$ ]] || exit 78
+[[ "${MOBILE_ACCESS_TOKEN_SECRET:-}" == qa-hosted-* && "${REDEMPTION_PACKET_SECRET:-}" == qa-hosted-* && "${JWT_SECRET:-}" == qa-hosted-* ]] || exit 78
+dir="$(mktemp -d)"
+edge="ecfc-packet-hosted-qa-$$"
+main_pid=
+packet_pid=
+cleanup() {
+  if [[ -n "$main_pid" ]]; then kill "$main_pid" 2>/dev/null || true; fi
+  if [[ -n "$packet_pid" ]]; then kill "$packet_pid" 2>/dev/null || true; fi
+  docker stop -t 2 "$edge" >/dev/null 2>&1 || true
+  rm -r -- "$dir"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+await_http() {
+  local url="$1" expected="$2"
+  for ((i=0; i<40; i++)); do
+    local status
+    status="$(curl --silent --output /dev/null --max-time 1 --write-out '%{http_code}' "$url" || true)"
+    [[ "$status" == "$expected" ]] && return 0
+    sleep 0.5
+  done
+  return 1
+}
+nginx='nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce'
+mounts=(--mount "type=bind,source=$PWD/deploy/nginx,target=/qa,readonly" --mount "type=bind,source=$PWD/tests/fixtures/packet-edge-nginx-hosted-qa.conf,target=/qa-test/nginx.conf,readonly")
+docker run --rm --network host "${mounts[@]}" --entrypoint nginx "$nginx" -t -c /qa-test/nginx.conf
+docker run --rm -d --name "$edge" --network host --cpus 1 --memory 128m "${mounts[@]}" --entrypoint nginx "$nginx" -c /qa-test/nginx.conf -g 'daemon off;'
+export REDEMPTION_PACKET_DB_ISOLATION=0 REDEMPTION_PACKET_HTTP_RUNTIME=0 PACKET_HTTP_ISOLATED_BUILD=0
+export NODE_ENV=production TRUSTED_CLIENT_IP_SOURCE=nginx
+result=0
+for mode in baseline split; do
+  port=8081
+  web_cap=12
+  sizes=50,100,50,100
+  if [[ "$mode" == split ]]; then
+    port=8080
+    web_cap=8
+    if [[ "${PACKET_LOAD_QA_PROFILE:-representative}" == extended ]]; then sizes+=,300,500,1200,2000; fi
+    DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=4&pool_timeout=2" node scripts/packet-http.mjs >"$dir/packet.log" 2>&1 &
+    packet_pid=$!
+    if ! await_http http://127.0.0.1:3012/healthz 200; then tail -n 16 "$dir/packet.log"; exit 1; fi
+  fi
+  DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
+  main_pid=$!
+  if ! await_http http://127.0.0.1:3000/api/notifications/unread-count 401; then tail -n 16 "$dir/main.log"; exit 1; fi
+  echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
+  PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || result=1
+  echo "::endgroup::"
+  kill "$main_pid" 2>/dev/null || true
+  wait "$main_pid" 2>/dev/null || true
+  main_pid=
+done
+exit "$result"

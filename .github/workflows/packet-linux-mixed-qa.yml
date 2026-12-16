@@ -1,0 +1,73 @@
+name: Packet Linux mixed QA (explicit opt-in)
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      load_profile:
+        description: "repeat 50/100 or extend split-mode-only after baseline"
+        type: choice
+        default: representative
+        options: [representative, extended]
+permissions:
+  contents: read
+concurrency:
+  group: packet-linux-mixed-qa
+  cancel-in-progress: false
+jobs:
+  disposable:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'qa:packet-linux-mixed' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'qa/packet-linux-'))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    services:
+      mysql:
+        image: mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: packet-hosted-disposable
+          MYSQL_DATABASE: redemption_packet_load_qa
+        ports:
+          - 127.0.0.1:3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+          --cpus=1 --memory=1024m
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      PACKET_LOAD_QA_ACK: disposable-local-database
+      PACKET_LOAD_QA_DATABASE_URL: mysql://root:packet-hosted-disposable@127.0.0.1:3306/redemption_packet_load_qa
+      DATABASE_URL: mysql://root:packet-hosted-disposable@127.0.0.1:3306/redemption_packet_load_qa
+      JWT_SECRET: qa-hosted-isolated-jwt-fixture-not-production
+      MOBILE_ACCESS_TOKEN_SECRET: qa-hosted-isolated-mobile-fixture-not-production
+      REDEMPTION_PACKET_SECRET: qa-hosted-isolated-packet-fixture-not-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install frozen dependencies and reset disposable schema
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+      - name: Build real Next production artifact
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm build
+      - name: Compare matched app connection budgets through real Nginx
+        env:
+          PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'representative' }}
+        run: bash tests/fixtures/packet-hosted-linux-qa.sh

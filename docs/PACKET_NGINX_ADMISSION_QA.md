@@ -11,3 +11,43 @@ References: [Nginx connection limiting](https://nginx.org/en/docs/http/ngx_http_
 Run `tests/fixtures/packet-edge-nginx-upstreams.mjs` inside a disposable Node container, publishing only loopback host ports for guest 8080 and 8081. Start the pinned Nginx container sharing that fixture container's network namespace. Mount `deploy/nginx` read-only at `/qa` and `tests/fixtures/packet-edge-nginx-qa.conf` at `/qa-test/nginx.conf`; use the nginx entrypoint with `-t -c /qa-test/nginx.conf` first, then with `-c /qa-test/nginx.conf -g 'daemon off;'`. Set `PACKET_EDGE_NGINX_QA_PORT` and `PACKET_EDGE_NGINX_QA_DISABLED_PORT` to the two chosen host loopback ports and run `node --test tests/packet-edge-nginx.smoke.mjs`. Stop only these dedicated fixtures when done.
 
 These tests exercise real Linux Nginx with simulated main/packet upstreams. They are not real Next/MySQL, browser or production evidence. Next gate: use the same Nginx with both real apps in independently capped Linux processes, fixed-total pool budget (for example web 12 versus web 8 plus packet 4), disposable shared MySQL, independent traffic drivers and balanced read-only main probes. Validate transport, per-route p95/p99, wallet and replay, and measured host/DB attribution before activating any route.
+
+## Hosted full-app experiment (manual and default off)
+
+The separate `.github/workflows/packet-linux-mixed-qa.yml` is off by default.
+The least-invasive launch is an explicitly approved same-repo draft PR from
+a `qa/packet-linux-*` branch, then apply the `qa:packet-linux-mixed` label
+to start the representative profile on the exact PR head. No production merge
+is required. Forks, ordinary PRs and pushes cannot start it. Where a manual
+dispatch is available, `load_profile=representative` (default) or `extended`
+can be selected. The workflow never participates in release or changes active routes. It takes no
+production secrets. The disposable service binds MySQL only on localhost, and
+the runner refuses other database names, credentials or network origins.
+
+Run through actual pinned Linux Nginx at 8081 with the app pool capped at 12,
+then restart only the test main app with the pool capped at 8 and route 8080 via
+an independent packet Next process with the remaining 4. Schema setup and
+ledger validation use separately scoped fixture connections outside the burst.
+A second driver process issues real authenticated notification unread requests
+and public forum feed GETs against the corresponding main path. The fixture does
+not forge any public client addresses; only this runner's loopback Nginx trusts
+its synthetic source header, so rate-limit buckets remain independent. Use an
+additional shared-NAT experiment separately if needed.
+
+Both candidates run repeated 50/100 bursts. Extended adds 300/500/1200/2000 to
+the split candidate only; don't compare those tiers as matched shared-pool A/B.
+No automatic retries. A transport loss or missing wallet entry fails the gate,
+even when there are controlled busy responses. No-equivalence caveat: if the
+split edge rejects requests before queueing them, identical offered load does
+not mean identical admitted work. Compare both. Main P95 is compared to
+per-route matched overlap samples; the split run fails on any increase beyond
+20%. The hosted job has a finite 35-minute limit and fixed per-request deadlines.
+
+This verifies real Next route and middleware execution, not a running production
+PM2 worker stack. Forum requires the actual seeded synthetic post, not a realistic large
+board/population. Same-runner CPU competition and network topology
+remain, and main/packet do not yet have independently assigned physical cores.
+Capacity decisions require repeated runs with realistic fixture sizes, process
+CPU/RSS/loop delay and MySQL wait metrics, and a production-sized isolated
+topology. If timing, ledger, or error gates fail, leave routing disabled; there
+is no automatic activation or production rollback step in this workflow.

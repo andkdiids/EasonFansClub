@@ -18,13 +18,21 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   url.searchParams.set('connection_limit', '4')
   url.searchParams.set('pool_timeout', '2')
   process.env.DATABASE_URL = url.toString()
-  process.env.MOBILE_ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
-  process.env.REDEMPTION_PACKET_SECRET = randomUUID() + randomUUID()
+  const realEdge = Number(process.env.PACKET_LOAD_QA_REAL_EDGE_PORT || 0)
+  if (realEdge) {
+    assert.ok([8080, 8081].includes(realEdge))
+    assert.ok(process.env.MOBILE_ACCESS_TOKEN_SECRET?.startsWith('qa-hosted-'))
+    assert.ok(process.env.REDEMPTION_PACKET_SECRET?.startsWith('qa-hosted-'))
+  } else {
+    process.env.MOBILE_ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
+    process.env.REDEMPTION_PACKET_SECRET = randomUUID() + randomUUID()
+  }
   process.env.TRUSTED_CLIENT_IP_SOURCE = 'nginx'
   const standalone = process.env.PACKET_LOAD_QA_STANDALONE === '1'
   const edge = process.env.PACKET_LOAD_QA_EDGE === '1'
   assert.ok(!edge || standalone, 'QA edge requires a standalone packet process')
   const split = process.env.PACKET_LOAD_QA_SPLIT === '1'
+  assert.ok(!realEdge || !standalone && !edge && !split)
   assert.ok(!split || edge, 'Split QA requires the standalone runtime and QA edge')
   const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
   assert.ok(sizes.every(n => [50, 100, 300, 500, 1200, 2000].includes(n)))
@@ -39,6 +47,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   const db = new PrismaClient()
   const users: string[] = [], packets: string[] = []
   const ip = (i: number) => `11.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`
+  let probeBoard: { id: string; slug: string } | undefined, probePost: string | undefined
   let packetUpstream: string | undefined, edgeActive = 0, edgeForwarded = 0, edgeRejected = 0
   const server = createServer(async (req, res) => {
     try {
@@ -170,6 +179,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       packetBase = separateEdge
       base = separateNotifications
     }
+    if (realEdge) base = packetBase = 'http://127.0.0.1:' + realEdge
     const expiry = new Date(Date.now() + 30 * 60_000)
     const run = 'packet-load-' + randomUUID()
     const fixtures = Array.from({ length: Math.max(...sizes) + 11 }, (_, i) => ({ id: randomUUID(), sid: randomUUID(), name: `${run}-${i}`, i }))
@@ -177,14 +187,25 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     await db.user.createMany({ data: fixtures.map(u => ({ id: u.id, username: u.name, usernameNormalized: u.name, nickname: u.name, passwordHash: 'synthetic-only', points: 0, status: 'ACTIVE' })) })
     await db.profile.createMany({ data: fixtures.map(u => ({ userId: u.id, displayName: u.name })) })
     await db.mobileAuthSession.createMany({ data: fixtures.map(u => ({ id: u.sid, userId: u.id, refreshTokenHash: randomUUID(), expiresAt: expiry })) })
+    if (realEdge) {
+      probeBoard = await db.board.create({ data: { name: run, slug: run, postCount: 1 }, select: { id: true, slug: true } })
+      const post = await db.post.create({ data: { authorId: users[0], boardId: probeBoard.id, title: run, content: 'Synthetic load fixture' }, select: { id: true } })
+      probePost = post.id
+    }
     const people = await Promise.all(fixtures.map(async u => ({ ...u, token: await createMobileAccessToken(u.id, u.sid) })))
+    const realProbeDriver = realEdge ? spawn(process.execPath, ['tests/fixtures/packet-load-independent-probes.mjs'], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }) : null
+    if (realProbeDriver) {
+      t.after(() => { realProbeDriver.kill() })
+      const [ready] = await once(realProbeDriver, 'message', { signal: AbortSignal.timeout(10_000) })
+      assert.equal(ready, 'ready')
+    }
     type RequestBody = { password: string; requestKey: string; action: 'CLAIM' }
     async function request(user: (typeof people)[number], body?: RequestBody) {
       const start = performance.now()
       try {
         const response = await fetch((body && (!edge || split) ? packetBase : base) + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
           method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(body ? 30_000 : 2_000),
-          headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1) },
+          headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1), ...(realEdge ? { 'X-QA-Client-IP': ip(user.i + 1) } : {}) },
           body: body ? JSON.stringify(body) : undefined,
         })
         assert.equal(response.headers.has('location'), false)
@@ -197,7 +218,15 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         return { ms: performance.now() - start, status: 0, retry: null, admission: null, json: { code } }
       }
     }
-    async function probe(start = performance.now()) {
+    type ProbeRow = { kind?: string; startedAt: number; status: number; ms: number; json: { code?: string; count?: number }; valid?: boolean }
+    async function probe(start = performance.now(), at = Date.now()): Promise<ProbeRow[]> {
+      if (realProbeDriver) {
+        const received = once(realProbeDriver, 'message', { signal: AbortSignal.timeout(10_000) })
+        realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), at, board: probeBoard?.slug, post: probePost })
+        const [message] = await received
+        assert.ok(Array.isArray(message.rows), String(message.failure || 'Invalid probe response'))
+        return message.rows
+      }
       return Promise.all(Array.from({ length: 60 }, async (_, i) => {
         await sleep(Math.max(0, 100 * i - (performance.now() - start)))
         const startedAt = performance.now() - start
@@ -211,11 +240,13 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       for (const row of rows) { const key = row.status + (row.json.code ? ':' + row.json.code : ''); outcomes[key] = (outcomes[key] || 0) + 1 }
       return { p95: percentile(.95), p99: percentile(.99), outcomes }
     }
+    const probeValid = (r: ProbeRow) => r.status === 200 && (realEdge ? r.valid === true : typeof r.json.count === 'number')
     assert.equal((await request(people[1])).status, 200, 'real notification auth must succeed before the benchmark')
+    const latencyGates: boolean[] = []
     for (const size of sizes) {
       await Promise.all(people.slice(1, 11).map(user => request(user)))
       const baseline = await probe()
-      assert.ok(baseline.every(r => r.status === 200 && typeof r.json.count === 'number'))
+      assert.ok(baseline.every(probeValid))
       const password = 'qa-' + randomUUID()
       const budget = size * 7
       const packet = await createPacket(people[0].id, { name: run, password, expiryMode: 'UNTIL_SOLD_OUT', totalSlots: size, publish: true, reward: { type: 'RANDOM_POINTS', budget, min: 3, max: 11, allocationMode: 'VARIED' } })
@@ -225,12 +256,13 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const wave = usersForWave.map(user => ({ user, data: { password, requestKey: randomUUID(), action: 'CLAIM' as const } }))
       edgeForwarded = 0
       edgeRejected = 0
-      const burstStart = performance.now()
+      const at = Date.now() + (realEdge ? 150 : 0)
+      const burstStart = performance.now() + Math.max(0, at - Date.now())
       let burstElapsed = 0
-      const [outcomes, mixed] = await Promise.all([Promise.all(wave.map(a => request(a.user, a.data))).then(rows => {
+      const [outcomes, mixed] = await Promise.all([sleep(Math.max(0, at - Date.now())).then(() => Promise.all(wave.map(a => request(a.user, a.data)))).then(rows => {
         burstElapsed = Math.round(performance.now() - burstStart)
         return rows
-      }), probe(burstStart)])
+      }), probe(burstStart, at)])
       if (split) {
         edgeForwarded = outcomes.filter(row => row.admission === 'forwarded').length
         edgeRejected = outcomes.filter(row => row.admission === 'rejected').length
@@ -238,7 +270,15 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const edgeAccounted = edgeForwarded + edgeRejected
       const overlap = mixed.filter(r => r.startedAt < burstElapsed)
       const succeeded = outcomes.filter(r => r.status === 200)
-      console.log(JSON.stringify({ mode: split ? 'qa-split-edge-packet-next' : edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded, edgeRejected, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
+      if (realEdge) for (const kind of ['notifications', 'forum']) {
+        const samples = overlap.filter(r => r.kind === kind)
+        const control = baseline.filter(r => r.kind === kind).slice(0, samples.length)
+        assert.ok(samples.length > 0, 'No overlapping samples for ' + kind)
+        const observed = stats(samples), matched = stats(control)
+        latencyGates.push(observed.p95 <= matched.p95 * 1.2)
+        console.log(JSON.stringify({ realEdge, size, kind, samples: samples.length, matched, observed, within20Percent: latencyGates.at(-1) }))
+      }
+      console.log(JSON.stringify({ mode: realEdge ? (realEdge === 8080 ? 'real-nginx-split' : 'real-nginx-shared') : split ? 'qa-split-edge-packet-next' : edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded, edgeRejected, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
       assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')
       const winner = outcomes.findIndex(r => r.status === 200)
       const replay = await request(wave[winner].user, wave[winner].data)
@@ -267,13 +307,14 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       assert.equal(snapshot.claimedSlots, claims.length)
       assert.equal(snapshot.remainingBudget + claims.reduce((sum, row) => sum + row.pointsAmount, 0), budget)
       console.log(JSON.stringify({ size, reconciledClaims: claims.length, reconciledLedgerEntries: logs.length, replayStable: true, budgetConserved: true }))
-      assert.ok(mixed.every(r => r.status === 200 && typeof r.json.count === 'number'), 'notification probes must remain valid')
+      assert.ok(mixed.every(probeValid), 'notification probes must remain valid')
       if (edge) assert.equal(edgeAccounted, size, 'not all offered requests reached the QA edge')
       for (const r of outcomes) {
         if (r.status === 200) assert.ok(typeof r.json.id === 'string' && r.json.pointsAmount >= 3 && r.json.pointsAmount <= 11)
         else assert.ok(r.status === 503 && r.json.code === 'PACKET_BUSY' && r.retry === '3', JSON.stringify(r))
       }
     }
+    if (realEdge === 8080) assert.ok(latencyGates.every(Boolean), 'At least one main route exceeded the matched overlap p95 +20% gate')
   } finally {
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
@@ -281,6 +322,8 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     if (packets.length) await db.redemptionPacketClaim.deleteMany({ where: { packetId: { in: packets } } })
     if (packets.length) await db.redemptionPacketCode.deleteMany({ where: { packetId: { in: packets } } })
     if (packets.length) await db.redemptionPacket.deleteMany({ where: { id: { in: packets } } })
+    if (probePost) await db.post.delete({ where: { id: probePost } })
+    if (probeBoard) await db.board.delete({ where: { id: probeBoard.id } })
     await db.pointLog.deleteMany({ where: { userId: { in: users } } })
     await db.user.deleteMany({ where: { id: { in: users } } })
     await db.$disconnect()
