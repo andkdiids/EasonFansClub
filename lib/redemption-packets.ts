@@ -15,6 +15,8 @@ import { redemptionPacketAdmission } from '@/lib/redemption-packet-admission'
 import { feasiblePacketAmountRange, generatePacketAllocation, validatePacketAllocation, type PacketAllocationMode } from '@/lib/redemption-packet-allocation'
 import { canEndPacketEarly, createShuffledPacketAmounts, packetBudgetValid, packetDraw, packetNoExpiryTimestamp, packetState } from '@/lib/redemption-packet-domain'
 
+import { authoritativePacketReceipt, packetRequestKeyPattern, verifyPacketClaim } from '@/lib/redemption-packet-receipt'
+
 const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
 type RewardConfig =
   | { type:'POINTS'; points:number }
@@ -286,7 +288,7 @@ export async function lookupPacket(userId: string, password: string) {
     prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId, status: 'GRANTED' }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true } }),
     packet.showClaims ? prisma.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:{slot:'desc'},take:10,select:{slot:true,createdAt:true,pointsAmount:true}}) : [],
   ])
-  return { ...present(packet), mine, recentClaims }
+  return { ...present(packet), mine, recentClaims, ...(packetDurableAttemptsEnabled() ? { attemptProtocol:1 } : {}) }
 }
 
 type DetailCursor = { ceiling:number; self:number; winner:number; priority:number; slot:number }
@@ -396,6 +398,69 @@ function snapshotPoints(amount: number): RedemptionRewardSnapshot {
   return { type: 'POINTS', pointsAmount: amount, badgeId: null, badgeName: null, badgeIconUrl: null }
 }
 
+export const packetDurableAttemptsEnabled = () => process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS === '1'
+
+export async function packetAttemptStatus(userId: string, packetId: string) {
+  const attempt = await prisma.redemptionPacketAttempt.findUnique({
+    where:{packetId_userId:{packetId,userId}}, select:{requestKey:true},
+  })
+  if (!attempt) return {state:'NONE' as const,packetId}
+  const proof = await authoritativePacketReceipt(userId,{packetId,requestKey:attempt.requestKey})
+  return proof.state === 'CONFIRMED' ? proof : {state:'PENDING' as const,packetId,requestKey:attempt.requestKey}
+}
+
+// Preparation commits only the identity and retry budget. Slot selection,
+// amount calculation, and reward/receipt writes remain one ledger transaction.
+async function prepareDurablePacketAttempt(userId: string, digest: string, packetId: string, proposedKey: string, previousReceiptId?: string) {
+  return prisma.$transaction(async tx => {
+    const code = await lockPacketCode(tx,digest)
+    if (!code) throw err('口令不正确或红包尚未发布',404)
+    const { packet } = code
+    assertCurrentPacket(packetId,packet.id,code.reused)
+    if (packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
+    await requirePacketEligibility(tx,packet,userId)
+    const identity={packetId:packet.id,userId}, where={packetId_userId:identity}
+    const [active, proposedReceipt] = await Promise.all([
+      tx.redemptionPacketAttempt.findUnique({where}),
+      tx.redemptionPacketClaim.findUnique({where:{packetId_userId_requestKey:{...identity,requestKey:proposedKey}}}),
+    ])
+    if (proposedReceipt) return {requestKey:proposedKey,replay:true}
+    const checked = active ? await tx.redemptionPacketClaim.findUnique({
+      where:{packetId_userId_requestKey:{...identity,requestKey:active.requestKey}},
+    }) : await tx.redemptionPacketClaim.findFirst({where:identity,orderBy:{claimNumber:'desc'}})
+    const rotating = Boolean(previousReceiptId && checked?.id === previousReceiptId)
+    if (checked && !rotating) return {requestKey:checked.requestKey,replay:true}
+    // A stale explicit-next may join an already-started attempt, never create
+    // a fresh one. Initial opening cannot rotate a completed attempt.
+    if (previousReceiptId && !rotating && !active) throw err('上次领取结果已更新，请重新打开红包',409)
+    if (rotating && checked && !await verifyPacketClaim(checked,tx)) throw err('上次领取结果尚未确认',409)
+    const now = new Date()
+    if (packetState(packet,now) !== 'ACTIVE') throw err('红包目前无法领取',409)
+    const used = await tx.redemptionPacketClaim.count({where:identity})
+    if (used >= packet.perUser) throw err('已达到这个红包的领取次数',409)
+    const requestKey = !active || rotating ? proposedKey : active.requestKey
+    const newWindow = !active || rotating || now.getTime()-active.windowStartedAt.getTime() >= 30_000
+    const attemptCount = newWindow ? 1 : active.attemptCount + 1
+    if (attemptCount > 5) throw err('领取仍在确认，请稍后使用同一请求重试',429)
+    const data={requestKey,attemptCount,windowStartedAt:newWindow ? now : active.windowStartedAt}
+    await tx.redemptionPacketAttempt.upsert({where,create:{...identity,...data},update:data})
+    return {requestKey,replay:false}
+  },{isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted})
+}
+
+export async function claimPacketDurably(userId:string,password:string,proposedKey:string,packetId:string,previousReceiptId?:string,confirmRate?:()=>Promise<void>) {
+  if (!packetDurableAttemptsEnabled() || !password.trim() || password.length > 200 || !packetRequestKeyPattern.test(proposedKey)) throw err('领取请求无效')
+  const digest=passwordDigest(password.trim())
+  return redemptionPacketAdmission.run(digest,async()=>{
+    await confirmRate?.()
+    const {requestKey,replay}=await prepareDurablePacketAttempt(userId,digest,packetId,proposedKey,previousReceiptId)
+    const presentation = replay ? null : await settlePacketClaim(userId,digest,requestKey,packetId)
+    const proof=await authoritativePacketReceipt(userId,{packetId,requestKey})
+    return proof.state === 'CONFIRMED' ? {...presentation,...proof,intentKey:proposedKey}
+      : {state:'PENDING' as const,packetId,requestKey,intentKey:proposedKey}
+  })
+}
+
 export async function claimPacket(userId: string, password: string, requestKey: string, confirmRate?: () => Promise<void>, expectedPacketId?: string) {
   if (!password.trim() || password.length > 200 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) throw err('领取请求无效')
   const digest = passwordDigest(password.trim())
@@ -418,6 +483,10 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         await requirePacketEligibility(tx,packet,userId)
         const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
         if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, packetStatus: present(packet).status, recipients: packet.claimedUsers }
+        if (packetDurableAttemptsEnabled()) {
+          const active = await tx.redemptionPacketAttempt.findUnique({where:{packetId_userId:{packetId:packet.id,userId}},select:{requestKey:true}})
+          if (active && active.requestKey !== requestKey) throw err('该红包已有领取请求，请从红包页面继续确认',409)
+        }
         await lockShunItemUsers(tx, [userId])
         const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
         if (!user || user.isDeleted || user.status !== 'ACTIVE') throw err('当前账号不可领取红包',403)

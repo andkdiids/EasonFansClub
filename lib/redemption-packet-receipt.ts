@@ -17,7 +17,7 @@ export function matchesPointProof(claim: Pick<ProofClaim, 'userId' | 'pointsAmou
     Number.isSafeInteger(claim.pointsAmount) && claim.pointsAmount > 0 &&
     log.points === claim.pointsAmount && log.after - log.before === log.points)
 }
-async function verifyClaim(claim: ProofClaim) {
+export async function verifyPacketClaim(claim: ProofClaim, db: Prisma.TransactionClient = prisma) {
   const { id, userId, status, pointsAmount, rewardSnapshot, createdAt } = claim
   if (status !== 'GRANTED' || !Number.isSafeInteger(pointsAmount) || pointsAmount < 0) return false
   const reward = packetObject(rewardSnapshot), journal = packetObject(claim.journal)
@@ -27,7 +27,7 @@ async function verifyClaim(claim: ProofClaim) {
     if (pointsAmount !== 0 || !Number.isSafeInteger(reward.quantity) || typeof reward.code !== 'string' ||
         !Array.isArray(ids) || ids.length < 1 || ids.length > 100 || ids.length !== reward.quantity ||
         ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) return false
-    const rows = await prisma.shunItemEntry.findMany({ where: { id: {in: ids}, userId, type: 'ADMIN_GRANT' },
+    const rows = await db.shunItemEntry.findMany({ where: { id: {in: ids}, userId, type: 'ADMIN_GRANT' },
       select: { code: true, requestKey: true, availableDelta: true, pendingDelta: true } })
     return rows.length === ids.length && rows.every(row => row.code === reward.code && row.availableDelta === 1 &&
       row.pendingDelta === 0 && row.requestKey.startsWith('packet:' + id + ':'))
@@ -36,18 +36,18 @@ async function verifyClaim(claim: ProofClaim) {
   if (pointsAmount > 0) {
     const key = 'redemption:' + sourceId
     if (journal.pointsBusinessKey != null && journal.pointsBusinessKey !== key) return false
-    if (!matchesPointProof(claim, await prisma.pointLog.findUnique({ where: { businessKey: key },
+    if (!matchesPointProof(claim, await db.pointLog.findUnique({ where: { businessKey: key },
       select: { userId: true, action: true, points: true, before: true, after: true } }))) return false
   }
   if (reward.type === 'POINTS') return pointsAmount > 0
   if (reward.type === 'BADGE' || reward.type === 'BADGE_AND_POINTS') {
     if (typeof reward.badgeId !== 'string' || (reward.type === 'BADGE' ? pointsAmount !== 0 : pointsAmount <= 0)) return false
     if (reward.badgeAlreadyOwned === true) {
-      return Boolean(await prisma.userBadge.findFirst({where:{userId,badgeId:reward.badgeId,grantedAt:{lte:createdAt}},select:{id:true}}))
+      return Boolean(await db.userBadge.findFirst({where:{userId,badgeId:reward.badgeId,grantedAt:{lte:createdAt}},select:{id:true}}))
     }
     // Match the badge service's existing acquisition identity, not only present possession.
     const sourceKey = createHash('sha256').update('badge-source:' + userId + ':' + reward.badgeId + ':REDEMPTION_CODE:' + sourceId).digest('hex')
-    const source = await prisma.userBadgeSource.findUnique({where:{sourceKey},select:{userId:true,badgeId:true,sourceType:true,sourceId:true}})
+    const source = await db.userBadgeSource.findUnique({where:{sourceKey},select:{userId:true,badgeId:true,sourceType:true,sourceId:true}})
     return Boolean(source && source.userId === userId && source.badgeId === reward.badgeId &&
       source.sourceType === 'REDEMPTION_CODE' && source.sourceId === sourceId)
   }
@@ -55,10 +55,10 @@ async function verifyClaim(claim: ProofClaim) {
     const frame = packetObject(reward.avatarFrame)
     if (pointsAmount !== 0 || typeof frame.id !== 'string') return false
     if (reward.frameAlreadyOwned === true) {
-      return Boolean(await prisma.userAvatarFrame.findFirst({where:{userId,avatarFrameId:frame.id,grantedAt:{lte:createdAt}},select:{id:true}}))
+      return Boolean(await db.userAvatarFrame.findFirst({where:{userId,avatarFrameId:frame.id,grantedAt:{lte:createdAt}},select:{id:true}}))
     }
     const grantKey = avatarFrameGrantKey({userId,avatarFrameId:frame.id,scope:'official-avatar-frame:v1'})
-    const row = await prisma.userAvatarFrame.findUnique({where:{grantKey},select:{userId:true,avatarFrameId:true,sourceId:true,sourceType:true}})
+    const row = await db.userAvatarFrame.findUnique({where:{grantKey},select:{userId:true,avatarFrameId:true,sourceId:true,sourceType:true}})
     return Boolean(row && row.userId === userId && row.avatarFrameId === frame.id &&
       row.sourceId === sourceId && row.sourceType === 'REDEMPTION_CODE')
   }
@@ -70,7 +70,7 @@ async function verifyClaim(claim: ProofClaim) {
 export async function authoritativePacketReceipt(userId: string, identity: { packetId: string; requestKey: string } | { id: string }) {
   const where = 'id' in identity ? {id:identity.id,userId} : {packetId:identity.packetId,userId,requestKey:identity.requestKey}
   const row = await prisma.redemptionPacketClaim.findFirst({ where })
-  if (!row || !await verifyClaim(row)) return { state: 'UNKNOWN' as const }
+  if (!row || !await verifyPacketClaim(row)) return { state: 'UNKNOWN' as const }
   return {
     state: 'CONFIRMED' as const, status: row.status, id: row.id, packetId: row.packetId,
     ...('requestKey' in identity ? { requestKey: identity.requestKey } : {}), pointsAmount: row.pointsAmount,

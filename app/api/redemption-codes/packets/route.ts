@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
 import { RedemptionPacketAdmission, RedemptionPacketAdmissionBusyError } from '@/lib/redemption-packet-admission'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
-import { claimPacket, lookupPacket, packetHistory, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
+import { claimPacket, claimPacketDurably, lookupPacket, packetAttemptStatus, packetDurableAttemptsEnabled, packetHistory, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
 
 import { authoritativePacketReceipt, packetRequestKeyPattern, packetViewerScope } from '@/lib/redemption-packet-receipt'
 
@@ -27,6 +27,13 @@ async function readPacketRequest(request: Request) {
       const guard=await requireRequestUser(request)
       if(!guard.user) return guard.response
       const params = new URL(request.url).searchParams
+      const attemptPacketId=params.get('attemptPacketId')
+      if (attemptPacketId !== null) {
+        if (!packetDurableAttemptsEnabled() || params.get('viewerScope') !== packetViewerScope(guard.user.id) || !/^[a-z0-9-]{10,64}$/i.test(attemptPacketId)) {
+          return NextResponse.json({state:'UNKNOWN'},{status:404,headers:redemptionNoStoreHeaders})
+        }
+        return NextResponse.json(await packetAttemptStatus(guard.user.id,attemptPacketId),{headers:redemptionNoStoreHeaders})
+      }
       const packetId = params.get('packetId'), requestKey = params.get('requestKey'), proofId = params.get('proofId')
       if (packetId !== null || requestKey !== null || proofId !== null) {
         if (proofId !== null ? packetId !== null || requestKey !== null || !/^[a-z0-9-]{10,64}$/i.test(proofId)
@@ -72,6 +79,14 @@ async function writePacketRequest(request: Request) {
     }
     if (body.packetId !== undefined && (typeof body.packetId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.packetId))) {
       return NextResponse.json({message:'红包编号无效'},{status:400,headers:redemptionNoStoreHeaders})
+    }
+    if (body.action === 'CLAIM' && body.receiptProtocol === 2) {
+      if (!packetDurableAttemptsEnabled()) return NextResponse.json({state:'UNKNOWN'},{status:503,headers:redemptionNoStoreHeaders})
+      if (body.viewerScope !== packetViewerScope(userId) || !body.packetId ||
+          (body.previousReceiptId !== undefined && (typeof body.previousReceiptId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.previousReceiptId)))) {
+        return NextResponse.json({state:'UNKNOWN'},{status:409,headers:redemptionNoStoreHeaders})
+      }
+      return NextResponse.json(await claimPacketDurably(userId,body.password,body.requestKey,body.packetId,body.previousReceiptId,confirmRate),{headers:redemptionNoStoreHeaders})
     }
     const verifiedWeb = body.action === 'CLAIM' && body.receiptProtocol === 1
     if (verifiedWeb && (body.viewerScope !== packetViewerScope(userId) || !body.packetId)) {

@@ -18,7 +18,7 @@ function isConfirmedReceipt(value: unknown, packetId: string, identity: { reques
     (data.recipients === undefined || typeof data.recipients === 'number' && Number.isSafeInteger(data.recipients) && data.recipients >= 0) &&
     (data.packetStatus === undefined || typeof data.packetStatus === 'string' && ['ACTIVE','SCHEDULED','SOLD_OUT','ENDED','CANCELLED'].includes(data.packetStatus))
 }
-type Packet = { id: string; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string | null; remaining: number | null; recipients: number; perUser: number; mine: Receipt[] }
+type Packet = { id: string; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string | null; remaining: number | null; recipients: number; perUser: number; mine: Receipt[]; attemptProtocol?: 1 }
 type Claim = { slot: number; nickname: string; isSelf?: boolean; isFriend?: boolean; createdAt: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean }
 type Details = Omit<Packet, 'mine'> & { showClaims: boolean; records: Claim[]; nextBefore: number | null; nextCursor?: string | null; luckySlot: number | null; luckyWinner: { nickname: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean } | null }
 const endpoint = '/api/redemption-codes/packets'
@@ -93,6 +93,7 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
   const layerOpen = detailsOpen || historyOpen
   const detailsGeneration = useRef(0)
   const unsent = useRef(new Map<string, string>())
+  const nextReceipt = useRef<string | null>(null)
 
   useEffect(() => {
     if (detailsOpen) detailHeading.current?.focus({ preventScroll: true })
@@ -230,6 +231,21 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
     } finally { clearTimeout(timer) }
   }
 
+  async function checkDurableReceipt(packetId: string, previousReceiptId?: string) {
+    const params = new URLSearchParams({attemptPacketId:packetId,viewerScope})
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    try {
+      const response = await fetch(endpoint+'?'+params,{cache:'no-store',signal:controller.signal})
+      if (!response.ok) throw new PacketBusyError()
+      const data=await response.json()
+      if (data?.packetId !== packetId) throw new PacketBusyError()
+      if (data.state === 'PENDING' || data.state === 'NONE') return null
+      if (typeof data.requestKey !== 'string' || !isConfirmedReceipt(data,packetId,{requestKey:data.requestKey})) throw new PacketBusyError()
+      return previousReceiptId === data.id ? null : data
+    } finally { clearTimeout(timer) }
+  }
+
   async function openPacket() {
     if (pending.current) return
     pending.current = true
@@ -244,6 +260,11 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
       }
       const found = currentPacket
       const key = 'redemption:packet:v1:' + viewerScope + ':' + found.id
+      const nextKey = key + ':next'
+      const durable = found.attemptProtocol === 1
+      let previousReceiptId = nextReceipt.current ?? undefined
+      if (durable && !previousReceiptId) try { previousReceiptId = localStorage.getItem(nextKey) ?? undefined } catch {}
+      if (durable && !previousReceiptId) try { previousReceiptId = sessionStorage.getItem(nextKey) ?? undefined } catch {}
       let requestKey = unsent.current.get(key)
       if (!requestKey) try { requestKey = localStorage.getItem(key) || undefined } catch {}
       if (!requestKey) try { requestKey = sessionStorage.getItem(key) || undefined } catch {}
@@ -253,14 +274,19 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
           unsent.current.delete(key)
           try { if (localStorage.getItem(key) === requestKey) localStorage.removeItem(key) } catch {}
           try { if (sessionStorage.getItem(key) === requestKey) sessionStorage.removeItem(key) } catch {}
+          if (durable) {
+            nextReceipt.current = null
+            try { if (localStorage.getItem(nextKey) === previousReceiptId) localStorage.removeItem(nextKey) } catch {}
+            try { if (sessionStorage.getItem(nextKey) === previousReceiptId) sessionStorage.removeItem(nextKey) } catch {}
+          }
         }
         setPacket({ ...found, status: data.packetStatus ?? (data.remaining === 0 ? 'SOLD_OUT' : found.status), remaining: data.remaining ?? found.remaining,
           recipients: data.recipients ?? found.recipients, mine: [data, ...found.mine.filter(item => item.id !== data.id)] })
         setReceipt(data); setDetails(null); setHistory(null)
       }
-      if (requestKey) {
+      if (durable || requestKey) {
         setChecking(true)
-        const existing = await checkReceipt(found, { requestKey })
+        const existing = durable ? await checkDurableReceipt(found.id,previousReceiptId) : await checkReceipt(found, { requestKey:requestKey! })
         if (existing) { show(existing,true); return }
         // This is an explicit repeat click. An unknown read never authorizes a
         // different key; the first POST might still be committing.
@@ -281,15 +307,22 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
       let stored = false
       try { localStorage.setItem(key, requestKey); stored = true } catch {}
       try { sessionStorage.setItem(key, requestKey); stored = true } catch {}
-      if (!stored) {
+      if (durable && previousReceiptId) {
+        try { localStorage.setItem(nextKey,previousReceiptId) } catch {}
+        try { sessionStorage.setItem(nextKey,previousReceiptId) } catch {}
+      }
+      if (!stored && !durable) {
         setError('当前浏览器无法保存领取进度，请允许网页存储后重试。')
         return
       }
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 11000)
       try {
-        const data: unknown = await post({ action:'CLAIM',password,requestKey,packetId:found.id,receiptProtocol:1,viewerScope }, controller.signal)
-        if (isConfirmedReceipt(data,found.id,{requestKey})) {
+        const data: unknown = await post({ action:'CLAIM',password,requestKey,packetId:found.id,
+          receiptProtocol:durable ? 2 : 1,viewerScope,...(durable && previousReceiptId ? {previousReceiptId} : {}) }, controller.signal)
+        const result = data as {intentKey?: unknown; requestKey?: unknown} | null
+        const replyKey = durable && result?.intentKey === requestKey && typeof result.requestKey === 'string' ? result.requestKey : requestKey
+        if (isConfirmedReceipt(data,found.id,{requestKey:replyKey}) && (!durable || (result?.intentKey === requestKey && data.id !== previousReceiptId))) {
           show(data,true)
           return
         }
@@ -299,7 +332,7 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
       } finally { clearTimeout(timer) }
       setChecking(true)
       try {
-        const recovered = await checkReceipt(found,{requestKey})
+        const recovered = durable ? await checkDurableReceipt(found.id,previousReceiptId) : await checkReceipt(found,{requestKey})
         if (recovered) { setError(''); show(recovered,true) }
       } catch { /* Keep the original request key and neutral status for the next click. */ }
     } catch (caught) {
@@ -384,7 +417,7 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
               {error ? <p className={styles.error} role="alert">{error}</p> : null}
               <div className={styles.actions}>
                 <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
-                {canClaim ? <button type="button" className={styles.openAgain} onClick={() => setReceipt(null)}>再开一个</button> : null}
+                {canClaim ? <button type="button" className={styles.openAgain} onClick={() => { if(packet?.attemptProtocol === 1) nextReceipt.current = outcome.id; setReceipt(null) }}>再开一个</button> : null}
               </div>
             </div> : <section id="packet-details" className={styles.note} role="dialog" aria-modal="true" aria-labelledby="packet-details-title">
       <div className={styles.noteHead}><button type="button" onClick={dismissLayer} aria-label={historyReceiptId ? '返回领取记录' : '返回红包'}>‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
@@ -407,7 +440,7 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
             </section>}
           </div>
         </div> : null}
-      {packet && !detailsOpen && !historyOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
+      {packet && !detailsOpen && !historyOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { nextReceipt.current = null; setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
     </div>
   </main>
 }

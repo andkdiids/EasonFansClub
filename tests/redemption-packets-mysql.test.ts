@@ -69,6 +69,39 @@ test('authoritative packet receipt proves one owned committed point credit and s
  } finally { await client.redemptionPacketClaim.update({where:{id:claimed.id},data:{status:'GRANTED'}}) }
 })
 
+test('durable attempt retry budget and late legacy fencing preserve the same identity', {skip:!url},async()=>{
+ const owner=await user(), observer=await user(), password='durable-budget-'+randomUUID(), requestKey=randomUUID()
+ const old=process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS
+ process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS='1'
+ try {
+  const packet=await svc.createPacket(owner.id,{name:'QA attempt budget',password,totalSlots:5,perUser:2,publish:true,expiryMode:'UNTIL_SOLD_OUT',reward:{type:'POINTS',points:11}})
+  packets.push(packet.id)
+  const stored=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+  const where={packetId_userId:{packetId:packet.id,userId:owner.id}}
+  await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:Prisma.JsonNull}})
+  for (let i=0;i<5;i++) {
+   await assert.rejects(svc.claimPacketDurably(owner.id,password,i===0?requestKey:randomUUID(),packet.id),{status:409})
+  }
+  await assert.rejects(svc.claimPacketDurably(owner.id,password,randomUUID(),packet.id),{status:429})
+  await assert.rejects(svc.claimPacket(owner.id,password,randomUUID(),undefined,packet.id),{status:409})
+  assert.deepEqual(await svc.packetAttemptStatus(observer.id,packet.id),{state:'NONE',packetId:packet.id})
+  assert.deepEqual(await svc.packetAttemptStatus(owner.id,packet.id),{state:'PENDING',packetId:packet.id,requestKey})
+  assert.equal(await client.redemptionPacketClaim.count({where:{packetId:packet.id}}),0)
+  assert.equal(await client.pointLog.count({where:{userId:owner.id}}),0)
+  await client.redemptionPacketAttempt.update({where,data:{windowStartedAt:new Date(Date.now()-31_000)}})
+  await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:stored.fixedReward as Prisma.InputJsonValue}})
+  const result=await svc.claimPacketDurably(owner.id,password,randomUUID(),packet.id)
+  assert.equal(result.state,'CONFIRMED')
+  assert.equal(result.requestKey,requestKey)
+  const done=await client.redemptionPacketAttempt.findUniqueOrThrow({where})
+  assert.equal(done.attemptCount,1)
+  assert.equal(await client.pointLog.count({where:{userId:owner.id,points:11}}),1)
+ } finally {
+  if(old===undefined) delete process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS
+  else process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS=old
+ }
+})
+
 test('real MySQL serializes packet claims, budgets, and same-key replays', {skip:!url}, async()=>{
  const operator=await user()
  const people=await Promise.all(Array.from({length:14},()=>user()))
