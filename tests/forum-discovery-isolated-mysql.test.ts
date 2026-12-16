@@ -28,7 +28,12 @@ test('isolated MySQL: forum discovery preserves eligibility and keyset order', {
   globalPrisma.prisma = prisma
   let queryCount = 0
   let queryDurationMs = 0
-  prisma.$on('query', event => { queryCount += 1; queryDurationMs += event.duration })
+  let pinSqlTrace: string[] | null = null
+  prisma.$on('query', event => {
+    queryCount += 1
+    queryDurationMs += event.duration
+    pinSqlTrace?.push(event.query)
+  })
   const { POST } = await import('../app/api/forum/discover/route')
   const variant = process.env.FORUM_DISCOVERY_LOAD_VARIANT
   const referenceTimeMs = loadEnabled ? Number(process.env.FORUM_DISCOVERY_LOAD_REFERENCE_MS) : Date.now()
@@ -197,6 +202,56 @@ test('isolated MySQL: forum discovery preserves eligibility and keyset order', {
     assert.equal(rollingPostIds.values().next().value, pinnedId, 'ordinary pins still precede recommendation')
     assert.deepEqual([...rollingPostIds].sort(), [pinnedId, ...featured.map(post => post.id)].sort(),
       'entire 621-post stream across multiple windows, including a one-author window, remains visible without omissions')
+    // Exercise the legacy cursor as well as the keyset traversal above. These
+    // test fixtures do not change the actual board, visibility or sort rules.
+    await prisma.post.update({ where: { id: pinnedId }, data: { isPinned: false } })
+    const extraPinIds = featured.slice(0, 13).map(post => post.id)
+    const extraPinSet = new Set(extraPinIds)
+    const resultPins = (result: typeof first) => result.body.posts.filter(post => extraPinSet.has(post.id)).map(post => post.id)
+    const legacyRequest = (offset: number, seenPostIds: string[] = []) => ({
+      mode: 'recommend', feedSeed: seed, limit: 12, includeTopics: false,
+      cursor: 'r|' + seed + '|0|' + offset,
+      seenPostIds,
+    })
+
+    const noPins = await call(legacyRequest(0))
+    assert.equal(noPins.status, 200)
+    assert.equal(noPins.body.nextCursor, 'r|' + seed + '|1|0')
+
+    const activatePins = (pinIds: string[]) => prisma.post.updateMany({
+      where: { id: { in: pinIds } },
+      data: { isPinned: true },
+    })
+    await activatePins(extraPinIds.slice(0, 12))
+    const full = await call(legacyRequest(0))
+    assert.equal(full.status, 200)
+    assert.deepEqual(resultPins(full), extraPinIds.slice(0, 12))
+    assert.equal(full.body.nextCursor, 'r|' + seed + '|1|12')
+
+    // An activity pin gets the original secondary ordering and is the extra
+    // lookahead row. An already seen pin still consumes one offset slot.
+    await prisma.post.update({ where: { id: extraPinIds[12] }, data: { activityPinned: true } })
+    pinSqlTrace = []
+    const seenPage = await call(legacyRequest(0, [extraPinIds[0]]))
+    const pinQueries = pinSqlTrace
+    pinSqlTrace = null
+    assert.equal(seenPage.status, 200)
+    assert.deepEqual(resultPins(seenPage), extraPinIds.slice(1, 12))
+    assert.equal(seenPage.body.nextCursor, 'r|' + seed + '|0|12')
+    assert.equal(pinQueries.filter(sql =>
+      /\bOR\s+[^\s]*\x60activityPinned\x60\s*=\s*\?/i.test(sql) && /\bFROM\s+\S*\x60Post\x60(?:\s|$)/i.test(sql),
+    ).length, 1, 'one SQL query for the active-pinned window')
+    assert.ok(!pinQueries.some(sql => /\bCOUNT\s*\([\s\S]*\bFROM\s+\S*\x60Post\x60(?:\s|$)/i.test(sql)),
+      'the route did not issue a separate Post COUNT')
+    const lastPin = await call(legacyRequest(12, extraPinIds.slice(0, 12)))
+    assert.equal(lastPin.status, 200)
+    assert.equal(lastPin.body.posts[0].id, extraPinIds[12])
+    assert.equal(lastPin.body.nextCursor, 'r|' + seed + '|1|13')
+    const exhaustedPins = await call(legacyRequest(99, extraPinIds))
+    assert.equal(exhaustedPins.status, 200)
+    assert.deepEqual(resultPins(exhaustedPins), [])
+    assert.equal(exhaustedPins.body.nextCursor, 'r|' + seed + '|1|99')
+
     const summarize = ({ ms, queries, bytes }: typeof first) => ({ ms, queries, bytes })
     console.log(JSON.stringify({ directHandler: true, syntheticRows: featured.length + 4,
       latest: summarize(latest), latestNext: summarize(latestNext), recommend: summarize(first), recommendNext: summarize(next) }))
