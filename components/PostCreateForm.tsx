@@ -1101,12 +1101,12 @@ export function PostCreateForm({
           </div>
         </ComposerDraftConflict>
       ) : null}
-      <MobilePostMediaStage items={workflowItems} workflow={workflow} />
-      {workflow.mobile ? <MobilePostMediaStrip
+      <MobilePostMediaStage items={workflowItems} workflow={workflow} disabled={!draftReady || isSubmitting || isExplicitSaving} />
+      {workflow.mobile && workflow.step === 'compose' ? <MobilePostMediaStrip
         items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
         disabled={!draftReady || isSubmitting || isExplicitSaving}
         onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
-        onAdd={workflow.step === 'compose' ? pickMediaFromToolbar : undefined} /> : null}
+        onAdd={pickMediaFromToolbar} /> : null}
       <div className="workflow-compose-content space-y-5" data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>
@@ -1156,7 +1156,7 @@ export function PostCreateForm({
         {errors.content ? <p className="mt-2 text-sm font-bold text-red-600">{errors.content}</p> : null}
 
       <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
-        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={pickMediaFromToolbar}>
+        <button type="button" className={composerTool} hidden={workflow.mobile && hasWorkflowMedia} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={pickMediaFromToolbar}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> {videoPickerEnabled ? '图片/视频' : '图片'}{imageUrls.length ? ' ' + imageUrls.length : ''}
         </button>
         <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="composer-topics" onClick={() => setTopicOpen((value) => !value)}>
@@ -1197,7 +1197,9 @@ export function PostCreateForm({
       {!topicOpen && topicNames.length ? <p className="flex min-w-0 flex-wrap gap-2 text-sm text-sky-700 dark:text-sky-400">{topicNames.map((name) => <span key={name} className="[overflow-wrap:anywhere]">#{name}</span>)}</p> : null}
       </div>
       </div>
-      <PostComposerSettings>
+      <PostComposerSettings groupTiming={workflow.mobile}
+        timingLabel={[expiryType && POST_EXPIRY_OPTIONS.find(option => option.value === expiryType)?.label,
+          publishMode === 'SCHEDULED' && (scheduledPublishLocal.replace('T', ' ') || '定时发布')].filter(Boolean).join(' · ')}>
       <PostComposerValueSetting actual={boardId} onApply={setBoardId} title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'} forceOpen={Boolean(errors.boardId)}>
       {(pending, propose) => (
       <div className="min-w-0">

@@ -306,12 +306,12 @@ export function PostEditForm({
       {draftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
-      <MobilePostMediaStage items={workflowItems} workflow={workflow} />
-      {workflow.mobile ? <MobilePostMediaStrip
+      <MobilePostMediaStage items={workflowItems} workflow={workflow} disabled={!draftReady || submitting} />
+      {workflow.mobile && workflow.step === 'compose' ? <MobilePostMediaStrip
         items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
         disabled={!draftReady || submitting}
         onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
-        onAdd={workflow.step === 'compose' ? pickMediaFromToolbar : undefined} /> : null}
+        onAdd={pickMediaFromToolbar} /> : null}
       <div className="workflow-compose-content space-y-5" data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>
@@ -339,7 +339,7 @@ export function PostEditForm({
 
 
       <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
-        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={pickMediaFromToolbar}>
+        <button type="button" className={composerTool} hidden={workflow.mobile && hasWorkflowMedia} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={pickMediaFromToolbar}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> {videoPickerEnabled ? '图片/视频' : '图片'}{totalImages ? ' ' + totalImages : ''}
         </button>
         <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="edit-topics" onClick={() => setTopicOpen((value) => !value)}>

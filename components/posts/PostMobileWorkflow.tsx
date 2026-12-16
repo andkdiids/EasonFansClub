@@ -72,20 +72,34 @@ export function MobilePostWorkflowHeader({ workflow, edit, hasMedia, disabled, c
     step === 'compose' && !edit ? (hasMedia ? 'media' : 'select') : null
   return <>
     <header className="workflow-mobile workflow-mobile-header">
-      {back ? <button type="button" onClick={() => go(back)} className={composerTool} aria-label="返回上一步">‹ 返回</button> :
-        <Link href={cancelHref} onClick={onCancel} className={composerTool}>关闭</Link>}
+      {back ? <button type="button" onClick={() => go(back)} className={composerTool} aria-label="返回上一步">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 5-7 7 7 7" /></svg>
+      </button> : <Link href={cancelHref} onClick={onCancel} className={composerTool} aria-label="关闭">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m5 5 14 14M5 19 19 5" /></svg>
+      </Link>}
       <h1 ref={headingRef} tabIndex={-1} className="text-base font-bold">
         {step === 'select' ? '选择媒体' : step === 'media' ? '编辑媒体' : edit ? '编辑帖子' : '发布帖子'}
       </h1>
       <div className="justify-self-end">
-        {step === 'select' && !edit ? <Link href="/drafts" className={composerTool}>草稿箱</Link> : step === 'compose' ? composeAction : null}
+        {step === 'select' && !edit ? <Link href="/drafts" className={composerTool}>草稿箱</Link>
+          : step === 'compose' ? composeAction : step === 'media' || hasMedia ?
+            <button type="button" className={composerTool} onClick={onPick} disabled={disabled} aria-label={pickLabel}>添加</button> : null}
       </div>
     </header>
-    {step !== 'compose' ? <section className="workflow-mobile workflow-step-intro">
-      <p className="text-xs">{step === 'select' ? '1 / 3' : '2 / 3'}</p>
-      {step === 'select' && !hasMedia ? <p className="text-sm">从设备选择媒体，也可以直接写纯文字。</p> : null}
-      <button type="button" onClick={onPick} className={composerSubmit} disabled={disabled}>{pickLabel}</button>
-    </section> : null}
+    {step === 'select' && !hasMedia ? <section className="workflow-mobile workflow-picker">
+      <button type="button" onClick={onPick} className="workflow-pick-device" disabled={disabled}>
+        <svg width="104" height="88" viewBox="0 0 104 88" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="12" y="15" width="64" height="52" rx="9" transform="rotate(-12 44 41)" fill="currentColor" fillOpacity=".13" strokeOpacity=".3" />
+          <rect x="26" y="23" width="64" height="52" rx="9" fill="var(--surface-elevated)" />
+          <path d="m27 61 17-16 17 17 8-8 18 16" /><circle cx="70" cy="38" r="5" />
+          <circle cx="85" cy="66" r="14" fill="currentColor" /><path d="M79 66h12m-6-6v12" stroke="var(--surface-elevated)" />
+        </svg>
+        <span className={composerSubmit}>{pickLabel}</span>
+      </button>
+      <p>只发文字？直接点下一步</p>
+    </section> : step === 'select' && !edit ? <div className="workflow-mobile workflow-more">
+      <button type="button" className={composerTool} onClick={onPick} disabled={disabled} aria-label={pickLabel}>＋ 继续添加</button>
+    </div> : null}
   </>
 }
 
@@ -97,17 +111,17 @@ type StripItem = {
   moveLater?: () => void
 }
 
-export function MobilePostMediaStage({ items, workflow }: { items: StripItem[]; workflow: ReturnType<typeof useMobilePostWorkflow> }) {
+export function MobilePostMediaStage({ items, workflow, disabled }: { items: StripItem[]; disabled: boolean; workflow: ReturnType<typeof useMobilePostWorkflow> }) {
   if (!workflow.mobile || workflow.step !== 'media' || !items.length) return null
   const index = Math.max(0, items.findIndex(item => item.key === workflow.selectedMediaKey))
   const current = items[index]
-  return <PostMediaPreview key={current.key} item={current} index={index} total={items.length}
+  return <PostMediaPreview key={current.key} item={current} index={index} total={items.length} disabled={disabled}
     onStep={delta => { const next = items[index + delta]; if (next) workflow.openMedia(next.key) }}
     onTools={() => workflow.focusMediaControls(current.key)} />
 }
 
-function PostMediaPreview({ item, index, total, onStep, onTools }: {
-  item: StripItem; index: number; total: number; onStep: (delta: -1 | 1) => void; onTools: () => void
+function PostMediaPreview({ item, index, total, disabled, onStep, onTools }: {
+  item: StripItem; index: number; total: number; disabled: boolean; onStep: (delta: -1 | 1) => void; onTools: () => void
 }) {
   const [playing, setPlaying] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -142,7 +156,8 @@ function PostMediaPreview({ item, index, total, onStep, onTools }: {
       <button type="button" onClick={() => onStep(-1)} disabled={index === 0} aria-label="上一项媒体">‹</button>
       <span aria-live="polite">{index + 1} / {total}</span>
       {playing ? <button type="button" onClick={() => setPlaying(false)}>停止预览</button> : null}
-      <button type="button" onClick={onTools}>定位编辑</button>
+      <button type="button" className="workflow-locate" onClick={onTools}>定位编辑</button>
+      {item.remove ? <button type="button" disabled={disabled} onClick={item.remove} aria-label={'移除第 ' + (index + 1) + ' 项媒体'}>移除</button> : null}
       <button type="button" onClick={() => onStep(1)} disabled={index === total - 1} aria-label="下一项媒体">›</button>
     </div>
   </section>
@@ -171,12 +186,14 @@ export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, 
         {remove || moveEarlier || moveLater ? <div className="workflow-media-tile-actions">
           {moveEarlier ? <button type="button" disabled={disabled} onClick={moveEarlier} aria-label={'前移第 ' + (index + 1) + ' 项媒体'}>‹</button> : null}
           {moveLater ? <button type="button" disabled={disabled} onClick={moveLater} aria-label={'后移第 ' + (index + 1) + ' 项媒体'}>›</button> : null}
-          {remove ? <button type="button" disabled={disabled} onClick={remove} aria-label={'移除第 ' + (index + 1) + ' 项媒体'}>×</button> : null}
+          {remove ? <button type="button" className="workflow-media-remove" disabled={disabled} onClick={remove} aria-label={'移除第 ' + (index + 1) + ' 项媒体'}>×</button> : null}
         </div> : null}
       </div>
     })}
     {showUploading ? <button type="button" onClick={onStatus} className={composerTool}>查看媒体状态</button> : null}
-    {onAdd ? <button type="button" onClick={onAdd} className={composerTool} disabled={disabled}>＋添加媒体</button> : null}
+    {onAdd ? <button type="button" onClick={onAdd} className="workflow-add-tile" aria-label="＋添加媒体" disabled={disabled}>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M5 12h14M12 5v14" /></svg>
+    </button> : null}
   </div>
 }
 
