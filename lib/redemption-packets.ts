@@ -283,7 +283,7 @@ export async function lookupPacket(userId: string, password: string) {
   if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
   const [mine, recentClaims] = await Promise.all([
-    prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true } }),
+    prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId, status: 'GRANTED' }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true } }),
     packet.showClaims ? prisma.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:{slot:'desc'},take:10,select:{slot:true,createdAt:true,pointsAmount:true}}) : [],
   ])
   return { ...present(packet), mine, recentClaims }
@@ -533,7 +533,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
 
 
 export async function packetHistory(userId: string) {
-  return prisma.redemptionPacketClaim.findMany({ where: { userId }, take:50, orderBy: {createdAt:'desc'}, select: {
+  return prisma.redemptionPacketClaim.findMany({ where: { userId, status: 'GRANTED' }, take:50, orderBy: {createdAt:'desc'}, select: {
     id:true, pointsAmount:true,status:true,rewardSnapshot:true,createdAt:true,packet:{select:{name:true}},
   } })
 }

@@ -3,7 +3,21 @@ import { useEffect, useRef, useState } from 'react'
 import styles from './packet.module.css'
 
 type Reward = { pointsAmount?: number; badgeName?: string; badgeAlreadyOwned?: boolean; badgeConverted?: boolean; frameAlreadyOwned?: boolean; code?: string; quantity?: number; avatarFrame?: { name: string } }
-type Receipt = { id: string; reward?: Reward; rewardSnapshot?: Reward; pointsAmount: number; createdAt: string; packet?: { name: string } }
+type Receipt = { id: string; reward?: Reward; rewardSnapshot?: Reward; pointsAmount: number; createdAt: string; packet?: { name: string }; packetStatus?: string; remaining?: number | null; recipients?: number }
+const unconfirmedMessage = '领取结果暂未确认，请点击开再次核对。'
+function isConfirmedReceipt(value: unknown, packetId: string, identity: { requestKey: string } | { id: string }): value is Receipt {
+  if (!value || typeof value !== 'object') return false
+  const data = value as Record<string, unknown>
+  return data.state === 'CONFIRMED' && data.status === 'GRANTED' && data.packetId === packetId &&
+    ('id' in identity ? data.id === identity.id : data.requestKey === identity.requestKey) &&
+    typeof data.id === 'string' && /^[a-z0-9-]{10,64}$/i.test(data.id) &&
+    typeof data.createdAt === 'string' && Number.isFinite(Date.parse(data.createdAt)) &&
+    typeof data.pointsAmount === 'number' && Number.isSafeInteger(data.pointsAmount) && data.pointsAmount >= 0 &&
+    Boolean(data.reward && typeof data.reward === 'object' && !Array.isArray(data.reward)) &&
+    (data.remaining === undefined || data.remaining === null || typeof data.remaining === 'number' && Number.isSafeInteger(data.remaining) && data.remaining >= 0) &&
+    (data.recipients === undefined || typeof data.recipients === 'number' && Number.isSafeInteger(data.recipients) && data.recipients >= 0) &&
+    (data.packetStatus === undefined || typeof data.packetStatus === 'string' && ['ACTIVE','SCHEDULED','SOLD_OUT','ENDED','CANCELLED'].includes(data.packetStatus))
+}
 type Packet = { id: string; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string | null; remaining: number | null; recipients: number; perUser: number; mine: Receipt[] }
 type Claim = { slot: number; nickname: string; isSelf?: boolean; isFriend?: boolean; createdAt: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean }
 type Details = Omit<Packet, 'mine'> & { showClaims: boolean; records: Claim[]; nextBefore: number | null; nextCursor?: string | null; luckySlot: number | null; luckyWinner: { nickname: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean } | null }
@@ -45,11 +59,12 @@ async function post(body: Record<string, unknown>, signal?: AbortSignal) {
   return data
 }
 
-export default function PacketClient() {
+export default function PacketClient({ viewerScope = '' }: { viewerScope?: string }) {
   const [password, setPassword] = useState('')
   const [packet, setPacket] = useState<Packet | null>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [busy, setBusy] = useState(false)
+  const [checking, setChecking] = useState(false)
   const [error, setError] = useState('')
   const [history, setHistory] = useState<Receipt[] | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -151,44 +166,99 @@ export default function PacketClient() {
     requestAnimationFrame(() => detailTrigger.current?.focus({ preventScroll: true }))
   }
 
+  async function checkReceipt(currentPacket: Packet, identity: { requestKey: string } | { id: string }) {
+    const params = new URLSearchParams('id' in identity ? { proofId: identity.id } : { packetId: currentPacket.id, requestKey: identity.requestKey })
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    try {
+      const response = await fetch(endpoint + '?' + params, {cache:'no-store',signal:controller.signal})
+      if (!response.ok) throw new PacketBusyError()
+      const data: unknown = await response.json()
+      if (isConfirmedReceipt(data, currentPacket.id, identity)) return data
+      if (data && typeof data === 'object' && 'state' in data && data.state === 'UNKNOWN') return null
+      throw new PacketBusyError()
+    } finally { clearTimeout(timer) }
+  }
+
   async function openPacket() {
     if (pending.current) return
     pending.current = true
-    setBusy(true); setError('')
+    setBusy(true); setChecking(false); setError('')
     let currentPacket = packet
     try {
       if (!currentPacket) {
         currentPacket = await post({ action: 'LOOKUP', password }) as Packet
+        if (typeof currentPacket.id !== 'string' || typeof currentPacket.status !== 'string' ||
+            !Number.isSafeInteger(currentPacket.perUser) || !Array.isArray(currentPacket.mine)) throw new PacketBusyError()
         setPacket(currentPacket); setReceipt(null); setDetails(null)
       }
-      if (currentPacket.status !== 'ACTIVE' || currentPacket.mine.length >= currentPacket.perUser) return
-      const key = 'redemption:packet:' + currentPacket.id
+      const found = currentPacket
+      const key = 'redemption:packet:v1:' + viewerScope + ':' + found.id
       let requestKey = unsent.current.get(key)
+      if (!requestKey) try { requestKey = localStorage.getItem(key) || undefined } catch {}
       if (!requestKey) try { requestKey = sessionStorage.getItem(key) || undefined } catch {}
+      if (requestKey && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) requestKey = undefined
+      const show = (data: Receipt, clearPending = false) => {
+        if (clearPending) {
+          unsent.current.delete(key)
+          try { if (localStorage.getItem(key) === requestKey) localStorage.removeItem(key) } catch {}
+          try { if (sessionStorage.getItem(key) === requestKey) sessionStorage.removeItem(key) } catch {}
+        }
+        setPacket({ ...found, status: data.packetStatus ?? (data.remaining === 0 ? 'SOLD_OUT' : found.status), remaining: data.remaining ?? found.remaining,
+          recipients: data.recipients ?? found.recipients, mine: [data, ...found.mine.filter(item => item.id !== data.id)] })
+        setReceipt(data); setDetails(null); setHistory(null)
+      }
+      if (requestKey) {
+        setChecking(true)
+        const existing = await checkReceipt(found, { requestKey })
+        if (existing) { show(existing,true); return }
+        // This is an explicit repeat click. An unknown read never authorizes a
+        // different key; the first POST might still be committing.
+      }
+      if (found.status !== 'ACTIVE' || found.mine.length >= found.perUser) {
+        if (requestKey) { setError(unconfirmedMessage); return }
+        const previous = found.mine[0]
+        if (previous && typeof previous.id === 'string') {
+          setChecking(true)
+          const verified = await checkReceipt(found, { id:previous.id })
+          if (verified) show(verified)
+          else setError(unconfirmedMessage)
+        }
+        return
+      }
       requestKey ??= newRequestKey()
       unsent.current.set(key, requestKey)
-      try { sessionStorage.setItem(key, requestKey) } catch {}
-      const data = await post({ action: 'CLAIM', password, requestKey, packetId: currentPacket.id })
-      unsent.current.delete(key)
-      try { sessionStorage.removeItem(key) } catch {}
-      const found = currentPacket
-      setPacket({ ...found, status: data.packetStatus ?? (data.remaining === 0 ? 'SOLD_OUT' : found.status), remaining: data.remaining ?? found.remaining, recipients: data.recipients ?? found.recipients,
-        mine: [data, ...found.mine.filter(item => item.id !== data.id)] })
-      setReceipt(data); setDetails(null); setHistory(null)
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : busyMessage)
-      if (currentPacket && !(caught instanceof PacketBusyError)) {
-        try {
-          const next: Packet = await post({ action: 'LOOKUP', password })
-          setPacket(next)
-          if (next.status === 'SOLD_OUT') setError('')
-        } catch {}
+      let stored = false
+      try { localStorage.setItem(key, requestKey); stored = true } catch {}
+      try { sessionStorage.setItem(key, requestKey); stored = true } catch {}
+      if (!stored) {
+        setError('当前浏览器无法保存领取进度，请允许网页存储后重试。')
+        return
       }
-    } finally { pending.current = false; setBusy(false) }
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 11000)
+      try {
+        const data: unknown = await post({ action:'CLAIM',password,requestKey,packetId:found.id,receiptProtocol:1,viewerScope }, controller.signal)
+        if (isConfirmedReceipt(data,found.id,{requestKey})) {
+          show(data,true)
+          return
+        }
+        setError(unconfirmedMessage)
+      } catch (caught) {
+        setError(caught instanceof Error && !(caught instanceof PacketBusyError) ? caught.message : unconfirmedMessage)
+      } finally { clearTimeout(timer) }
+      setChecking(true)
+      try {
+        const recovered = await checkReceipt(found,{requestKey})
+        if (recovered) { setError(''); show(recovered,true) }
+      } catch { /* Keep the original request key and neutral status for the next click. */ }
+    } catch (caught) {
+      setError(caught instanceof Error && !(caught instanceof PacketBusyError) ? caught.message : currentPacket ? unconfirmedMessage : busyMessage)
+    } finally { pending.current = false; setChecking(false); setBusy(false) }
   }
 
   const canClaim = !!packet && packet.status === 'ACTIVE' && packet.mine.length < packet.perUser
-  const outcome = receipt || (!canClaim && packet?.mine[0])
+  const outcome = receipt
   const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
   // History details are part of the same overlay, not a different packet scene.
   const currentTheme = packet?.theme ?? 'VERMILION'
@@ -221,13 +291,14 @@ export default function PacketClient() {
             ? <img className={styles.cover} src={packet.coverUrl} width={72} height={72} alt="" referrerPolicy="no-referrer" />
             : <div className={styles.fortune} aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.2"><path d="M12 2.5c2.3 5.6 4.1 7.4 9.5 9.5-5.4 2.1-7.2 3.9-9.5 9.5-2.3-5.6-4.1-7.4-9.5-9.5 5.4-2.1 7.2-3.9 9.5-9.5Z"/><circle cx="12" cy="12" r="1.8"/></svg></div>}
           {packet ? <p className={styles.blessing}>{packet.blessing || '新年快乐，好运相随'}</p> : null}
-          {packet && !canClaim ? <p className={styles.result}>{closedStatus[packet.status] ?? '已领取'}</p> : null}
+          {packet && !canClaim ? <p className={styles.result}>{closedStatus[packet.status] ?? '领取结果待确认'}</p> : null}
           {!packet ? <form className={styles.form} onSubmit={event => { event.preventDefault(); void openPacket() }}>
             <label className={styles.srOnly} htmlFor="packet-password">红包口令</label>
             <input id="packet-password" placeholder="输入口令" value={password} maxLength={100} required onChange={event => setPassword(event.target.value)} autoComplete="off"/>
             <button className={styles.open} disabled={busy}>{busy ? '…' : '开'}</button>
           </form> : canClaim ? <button type="button" className={styles.open} onClick={() => void openPacket()} disabled={busy}>{busy ? '…' : '开'}</button> : null}
-          {packet && canClaim && busy ? <span className={styles.queueStatus} role="status">排队中，请勿重复点击</span> : null}
+          {checking ? <span className={styles.queueStatus} role="status">正在确认领取结果…</span> : packet && canClaim && busy ? <span className={styles.queueStatus} role="status">排队中，请勿重复点击</span> : null}
+          {packet && !canClaim && error === unconfirmedMessage ? <button type="button" disabled={busy} onClick={() => void openPacket()}>核对领取结果</button> : null}
           {error ? <p className={styles.error} role="alert">{error}</p> : null}
           {packet && !canClaim ? <div className={styles.actions}>
             <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
@@ -238,7 +309,7 @@ export default function PacketClient() {
           <div className={styles.withdrawnCard} data-packet-card>
             {historyOpen && !detailsOpen ? <section className={styles.note} aria-labelledby="packet-history-title">
               <div className={styles.noteHead}><button type="button" aria-label="返回红包" onClick={() => { setHistoryOpen(false); requestAnimationFrame(() => historyTrigger.current?.focus({ preventScroll: true })) }}>‹</button><h2 id="packet-history-title" ref={historyHeading} tabIndex={-1}>领取记录</h2></div>
-              {historyBusy ? <p role="status">正在读取…</p> : historyError ? <p role="alert">{historyError} <button type="button" onClick={() => void showHistory()}>重试</button></p> : history?.length ? <ul className={styles.historyList}>{history.map(row => <li key={row.id}><button type="button" onClick={() => reopenReceipt(row.id)}><span><b>{row.packet?.name || '口令红包'}</b><time dateTime={row.createdAt}>{fmt(row.createdAt)}</time></span><span>{rewardText(row)} <span aria-hidden="true">›</span></span></button></li>)}</ul> : <p className={styles.meta}>还没有领取记录。</p>}
+              {historyBusy ? <p role="status">正在读取…</p> : historyError ? <p role="alert">{historyError} <button type="button" onClick={() => void showHistory()}>重试</button></p> : history?.length ? <ul className={styles.historyList}>{history.map(row => <li key={row.id}><button type="button" onClick={() => reopenReceipt(row.id)}><span><b>{row.packet?.name || '口令红包'}</b><time dateTime={row.createdAt}>{fmt(row.createdAt)}</time></span><span>查看详情 <span aria-hidden="true">›</span></span></button></li>)}</ul> : <p className={styles.meta}>还没有领取记录。</p>}
             </section> : !detailsOpen && outcome ? <div className={styles.receiptFace}>
               <p className={styles.receiptKicker}>红包已领取</p>
               {packet?.blessing ? <p className={styles.paperBlessing}>{packet.blessing}</p> : null}

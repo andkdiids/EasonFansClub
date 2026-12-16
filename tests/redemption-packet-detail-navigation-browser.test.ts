@@ -26,7 +26,7 @@ test('packet background closes only details and top-left returns to previous pag
           return
         }
         const body=request.postDataJSON()
-        if(body.action==='CLAIM'){claims++;await route.fulfill({json:receipt})}
+        if(body.action==='CLAIM'){claims++;await route.fulfill({json:{...receipt,state:'CONFIRMED',status:'GRANTED',packetId:packet.id,requestKey:body.requestKey,reward:{pointsAmount:74}}})}
         else if(body.action==='DETAILS'){detailFetches++;assert.equal(body.packetId,packet.id);await route.fulfill({json:details})}
         else await route.fulfill({json:packet})
       })

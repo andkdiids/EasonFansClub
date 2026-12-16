@@ -6,6 +6,8 @@ import { RedemptionPacketAdmission, RedemptionPacketAdmissionBusyError } from '@
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { claimPacket, lookupPacket, packetHistory, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
 
+import { authoritativePacketReceipt, packetRequestKeyPattern, packetViewerScope } from '@/lib/redemption-packet-receipt'
+
 export const dynamic = 'force-dynamic'
 const packetReadAdmission = new RedemptionPacketAdmission({maxConcurrent:6,maxQueued:192,maxQueuedPerPacket:1,waitMs:4_000})
 const busyMessage='活动火爆，请稍后再试'
@@ -25,6 +27,17 @@ async function readPacketRequest(request: Request) {
       const guard=await requireRequestUser(request)
       if(!guard.user) return guard.response
       const params = new URL(request.url).searchParams
+      const packetId = params.get('packetId'), requestKey = params.get('requestKey'), proofId = params.get('proofId')
+      if (packetId !== null || requestKey !== null || proofId !== null) {
+        if (proofId !== null ? packetId !== null || requestKey !== null || !/^[a-z0-9-]{10,64}$/i.test(proofId)
+          : !packetId || !/^[a-z0-9-]{10,64}$/i.test(packetId) || !requestKey || !packetRequestKeyPattern.test(requestKey)) {
+          return NextResponse.json({state:'UNKNOWN'},{status:400,headers:redemptionNoStoreHeaders})
+        }
+        const limited = await enforceApiRateLimit(request,guard.user.id,{endpoint:'redemption-packet-receipt-check',ip:{limit:90,windowSeconds:60},user:{limit:30,windowSeconds:60}},busyMessage)
+        if (limited) return limited
+        const result = await authoritativePacketReceipt(guard.user.id, proofId !== null ? {id:proofId} : {packetId:packetId!,requestKey:requestKey!})
+        return NextResponse.json(result,{headers:redemptionNoStoreHeaders})
+      }
       const receiptId = params.get('receiptId')
       if (receiptId !== null) {
         const cursor = params.get('cursor')
@@ -60,12 +73,20 @@ async function writePacketRequest(request: Request) {
     if (body.packetId !== undefined && (typeof body.packetId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.packetId))) {
       return NextResponse.json({message:'红包编号无效'},{status:400,headers:redemptionNoStoreHeaders})
     }
+    const verifiedWeb = body.action === 'CLAIM' && body.receiptProtocol === 1
+    if (verifiedWeb && (body.viewerScope !== packetViewerScope(userId) || !body.packetId)) {
+      return NextResponse.json({message:'登录账号已变更，请重新进入红包页面'},{status:409,headers:redemptionNoStoreHeaders})
+    }
     const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId)
       : await packetReadAdmission.run(randomUUID(),async()=>{
           await confirmRate()
           if(body.action==='LOOKUP')return lookupPacket(userId,body.password)
           return readPacketClaimDetails(userId,body.password,body.before??null,body.order==='PERSONAL'?(body.cursor??null):undefined,body.packetId)
         })
+    if (verifiedWeb) {
+      const proof = await authoritativePacketReceipt(userId,{packetId:body.packetId,requestKey:body.requestKey})
+      return NextResponse.json(proof.state === 'CONFIRMED' ? {...data,...proof} : proof,{headers:redemptionNoStoreHeaders})
+    }
     return NextResponse.json(data,{headers:redemptionNoStoreHeaders})
   } catch(error) {return handleError(error,'redemption-packet.request')}
 }
