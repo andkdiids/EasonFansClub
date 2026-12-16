@@ -74,6 +74,8 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
   const historyPending = useRef(false)
   const historyTrigger = useRef<HTMLButtonElement>(null)
   const historyHeading = useRef<HTMLHeadingElement>(null)
+  const historyNote = useRef<HTMLElement>(null)
+  const historyScroll = useRef(0)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [details, setDetails] = useState<Details | null>(null)
   const [detailsBusy, setDetailsBusy] = useState(false)
@@ -83,7 +85,12 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
   const pending = useRef(false)
   const detailsPending = useRef(false)
   const detailsRequest = useRef<AbortController | null>(null)
-  const pointerBeganInCard = useRef(false)
+  const [closingLayer, setClosingLayer] = useState(false)
+  const closingLayerPending = useRef(false)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const backdropPress = useRef<{ id: number; x: number; y: number } | null>(null)
+  const backdropReleased = useRef(false)
+  const layerOpen = detailsOpen || historyOpen
   const detailsGeneration = useRef(0)
   const unsent = useRef(new Map<string, string>())
 
@@ -91,7 +98,49 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
     if (detailsOpen) detailHeading.current?.focus({ preventScroll: true })
   }, [detailsOpen])
 
-  useEffect(() => { if (historyOpen && !detailsOpen) historyHeading.current?.focus({ preventScroll: true }) }, [historyOpen, detailsOpen])
+  useEffect(() => {
+    if (historyOpen && !detailsOpen) {
+      if (historyNote.current) historyNote.current.scrollTop = historyScroll.current
+      historyHeading.current?.focus({ preventScroll: true })
+    }
+  }, [historyOpen, detailsOpen])
+
+  useEffect(() => {
+    if (!layerOpen) return
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.repeat || event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      dismissLayer()
+    }
+    document.addEventListener('keydown', onEscape, true)
+    return () => document.removeEventListener('keydown', onEscape, true)
+  })
+
+  useEffect(() => () => {
+    if (closeTimer.current !== null) clearTimeout(closeTimer.current)
+  }, [])
+
+  function dismissLayer() {
+    if (!layerOpen || closingLayerPending.current) return
+    closingLayerPending.current = true
+    const finish = () => {
+      if (detailsOpen) closeDetails()
+      else {
+        if (historyNote.current) historyScroll.current = historyNote.current.scrollTop
+        setHistoryOpen(false)
+        requestAnimationFrame(() => historyTrigger.current?.focus({ preventScroll: true }))
+      }
+      setClosingLayer(false)
+      closingLayerPending.current = false
+      closeTimer.current = null
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish()
+    else {
+      setClosingLayer(true)
+      closeTimer.current = setTimeout(finish, 180)
+    }
+  }
 
   async function loadDetails(page: string | number | null = null, olderReceipt = historyReceiptId) {
     if (detailsPending.current) return
@@ -145,6 +194,7 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
 
   function reopenReceipt(id: string) {
     if (detailsPending.current) return
+    if (historyNote.current) historyScroll.current = historyNote.current.scrollTop
     setHistoryReceiptId(id)
     setDetails(null)
     setDetailsOpen(true)
@@ -262,15 +312,32 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
   const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
   // History details are part of the same overlay, not a different packet scene.
   const currentTheme = packet?.theme ?? 'VERMILION'
-  return <main className={styles.screen} data-theme={currentTheme}
-    onPointerDownCapture={event => {
-      pointerBeganInCard.current = event.target instanceof Element && Boolean(event.target.closest('[data-packet-card]'))
-    }}
-    onClick={event => {
-      if (detailsOpen && (!event.detail || !pointerBeganInCard.current) && event.target instanceof Element && !event.target.closest('[data-packet-card],[data-packet-nav]')) closeDetails()
-    }}>
+  return <main className={styles.screen} data-theme={currentTheme}>
+    {layerOpen ? <button type="button" tabIndex={-1} aria-hidden="true" className={styles.layerBackdrop}
+      onPointerDown={event => {
+        backdropReleased.current = false
+        backdropPress.current = event.isPrimary && event.button === 0 ? {id:event.pointerId,x:event.clientX,y:event.clientY} : null
+      }}
+      onPointerMove={event => {
+        const press = backdropPress.current
+        if (press && Math.hypot(press.x-event.clientX,press.y-event.clientY) > 8) backdropPress.current = null
+      }}
+      onPointerCancel={() => { backdropPress.current = null; backdropReleased.current = false }}
+      onPointerLeave={() => { backdropPress.current = null }}
+      onPointerUp={event => {
+        const press = backdropPress.current
+        backdropReleased.current = Boolean(press && press.id === event.pointerId &&
+          Math.hypot(press.x-event.clientX,press.y-event.clientY) <= 8)
+        backdropPress.current = null
+      }}
+      onClick={event => {
+        event.stopPropagation()
+        if (backdropReleased.current && event.detail !== 0) dismissLayer()
+        backdropReleased.current = false
+      }}
+    /> : null}
     <h1 className={styles.srOnly}>口令红包</h1>
-    <button type="button" aria-label="返回上一页" className={styles.pageBack} data-packet-nav onClick={() => {
+    <button type="button" aria-label="返回上一页" className={styles.pageBack} data-packet-nav disabled={layerOpen} onClick={() => {
       // A fresh tab may count about:blank as history. A real referrer or
       // a client-side route change distinguishes in-site navigation.
       const documentEntry = window.performance.getEntriesByType('navigation')[0]
@@ -278,7 +345,7 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
       if (window.history.length > 1 && (document.referrer || arrivedViaClientRoute)) window.history.back()
       else window.location.assign('/material-redemptions/redeem')
     }}><svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg></button>
-    {!historyOpen ? <button type="button" ref={historyTrigger} className={styles.historyLink} data-packet-nav onClick={() => void showHistory()}>领取记录</button> : null}
+    {!historyOpen ? <button type="button" ref={historyTrigger} className={styles.historyLink} data-packet-nav disabled={layerOpen} onClick={() => void showHistory()}>领取记录</button> : null}
     <div className={styles.stage} data-card-visible={cardVisible}>
       <div className={styles.fireworks} aria-hidden="true" />
       <section className={styles.envelope} data-theme={currentTheme} data-open={cardVisible} data-pressing={busy && !outcome} data-details={detailsOpen}
@@ -305,10 +372,10 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
           </div> : null}
         </div> : null}
       </section>
-      {cardVisible ? <div className={styles.cardExit}>
+      {cardVisible ? <div className={styles.cardExit} data-modal={layerOpen} data-closing={closingLayer} inert={closingLayer}>
           <div className={styles.withdrawnCard} data-packet-card>
-            {historyOpen && !detailsOpen ? <section className={styles.note} aria-labelledby="packet-history-title">
-              <div className={styles.noteHead}><button type="button" aria-label="返回红包" onClick={() => { setHistoryOpen(false); requestAnimationFrame(() => historyTrigger.current?.focus({ preventScroll: true })) }}>‹</button><h2 id="packet-history-title" ref={historyHeading} tabIndex={-1}>领取记录</h2></div>
+            {historyOpen && !detailsOpen ? <section className={styles.note} ref={historyNote} role="dialog" aria-modal="true" aria-labelledby="packet-history-title">
+              <div className={styles.noteHead}><button type="button" aria-label="返回红包" onClick={dismissLayer}>‹</button><h2 id="packet-history-title" ref={historyHeading} tabIndex={-1}>领取记录</h2></div>
               {historyBusy ? <p role="status">正在读取…</p> : historyError ? <p role="alert">{historyError} <button type="button" onClick={() => void showHistory()}>重试</button></p> : history?.length ? <ul className={styles.historyList}>{history.map(row => <li key={row.id}><button type="button" onClick={() => reopenReceipt(row.id)}><span><b>{row.packet?.name || '口令红包'}</b><time dateTime={row.createdAt}>{fmt(row.createdAt)}</time></span><span>查看详情 <span aria-hidden="true">›</span></span></button></li>)}</ul> : <p className={styles.meta}>还没有领取记录。</p>}
             </section> : !detailsOpen && outcome ? <div className={styles.receiptFace}>
               <p className={styles.receiptKicker}>红包已领取</p>
@@ -319,8 +386,8 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
                 <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
                 {canClaim ? <button type="button" className={styles.openAgain} onClick={() => setReceipt(null)}>再开一个</button> : null}
               </div>
-            </div> : <section id="packet-details" className={styles.note} aria-labelledby="packet-details-title">
-      <div className={styles.noteHead}><button type="button" onClick={closeDetails} aria-label={historyReceiptId ? '返回领取记录' : '返回红包'}>‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
+            </div> : <section id="packet-details" className={styles.note} role="dialog" aria-modal="true" aria-labelledby="packet-details-title">
+      <div className={styles.noteHead}><button type="button" onClick={dismissLayer} aria-label={historyReceiptId ? '返回领取记录' : '返回红包'}>‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
       {detailsError ? <p role="alert">{detailsError} <button type="button" onClick={() => void loadDetails(details?.nextCursor ?? details?.nextBefore ?? null)}>重试</button></p> : null}
       {details ? <>
         <p className={styles.meta}>{details.name} · 已领取 {details.recipients} 人{details.remaining === null ? '' : ' · 剩余 ' + details.remaining + ' 份'}</p>
