@@ -49,3 +49,22 @@ const rejectionDeadlineFormatter = new Intl.DateTimeFormat('zh-CN', {
 export function rejectedPostNoticeSuffix(deadline: Date) {
   return `\n请在24小时内重新编辑您的帖子，逾期未处理的帖子将自动删除，且无法恢复。\n有效期截止：${rejectionDeadlineFormatter.format(deadline)}（北京时间）。`
 }
+
+export function rejectedPostOwnerDeadlinePreview(
+  cycle: { moderationStatus: string; reviewedAt: Date | null; isOwner: boolean },
+  retention: { rejectedAt: Date; recoverableUntil: Date; noticeCommittedAt: Date | null } | null,
+  now: Date,
+) {
+  if (!cycle.isOwner || cycle.moderationStatus !== 'REJECTED' || !retention || !cycle.reviewedAt) return null
+  const rejected = retention.rejectedAt.getTime()
+  const end = retention.recoverableUntil.getTime()
+  const noticed = retention.noticeCommittedAt?.getTime()
+  const nowMs = now.getTime()
+  if (rejected !== cycle.reviewedAt.getTime() || noticed === undefined ||
+      ![rejected, end, noticed, nowMs].every(Number.isFinite) || noticed < rejected || noticed >= end || nowMs < noticed) return null
+  return {
+    expiresAt: retention.recoverableUntil.toISOString(),
+    deadlineBeijing: rejectionDeadlineFormatter.format(retention.recoverableUntil),
+    remainingMinutes: Math.max(0, Math.ceil((end - nowMs) / 60_000)),
+  }
+}

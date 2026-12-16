@@ -10,6 +10,7 @@ import { isSupabaseStorageUrl, publicImageUrl } from '@/lib/images'
 import { toLivePhotoMarker } from '@/lib/live-photo-markers'
 import { normalizePostReturnTo, postDetailHref, postEditHref } from '@/lib/post-navigation'
 import { prisma } from '@/lib/prisma'
+import { rejectedPostOwnerDeadlinePreview } from '@/lib/rejected-post-retention'
 import { findPublicPostReferences, findPublicUserMentions, hydrateRichTextReferences } from '@/lib/rich-text-references'
 import { validateRichPostContent } from '@/lib/rich-text'
 
@@ -32,6 +33,9 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
       richContent: true,
       authorId: true,
       updatedAt: true,
+      moderationStatus: true,
+      reviewedAt: true,
+      rejectionReason: true,
       boardId: true,
       visibility: true,
       Board: { select: { id: true, name: true, slug: true } },
@@ -66,6 +70,20 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     )
   }
 
+  const showOwnerRejection = process.env.POST_REJECTION_RETENTION_ENABLED === 'true' &&
+    isOwner && post.moderationStatus === 'REJECTED' && post.reviewedAt !== null
+  const retention = showOwnerRejection ? await prisma.postRejectionRetention.findFirst({
+    where: {
+      postId: post.id,
+      Post: { authorId: user.id, moderationStatus: 'REJECTED', reviewedAt: post.reviewedAt, isDeleted: false },
+    },
+    select: { rejectedAt: true, recoverableUntil: true, noticeCommittedAt: true },
+  }) : null
+  const rejectionWindow = rejectedPostOwnerDeadlinePreview({ ...post, isOwner }, retention, new Date())
+  const remainingMinutes = rejectionWindow?.remainingMinutes ?? 0
+  const remainingHours = Math.floor(remainingMinutes / 60)
+  const remainingText = (remainingHours ? remainingHours + '小时' : '') + (remainingMinutes % 60 ? remainingMinutes % 60 + '分钟' : '')
+
   const initialMedia: ExistingMedia[] = post.PostMedia.map((media) => ({
     id: media.id,
     url: media.type === 'LIVE_PHOTO' && media.livePhotoId
@@ -93,6 +111,11 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
   return (
     <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
       <div>
+        {rejectionWindow ? <aside aria-label="重新编辑期限" className="mb-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200">
+          <p>{remainingMinutes > 0 ? '请在剩余' + remainingText + '内完成编辑。' : '本次重新编辑期限已到。'}{' '}
+          截止时间：<time dateTime={rejectionWindow.expiresAt}>{rejectionWindow.deadlineBeijing}（北京时间）</time></p>
+          {post.rejectionReason ? <p className="whitespace-pre-wrap">未通过原因：{post.rejectionReason}</p> : null}
+        </aside> : null}
         <PostEditForm
           key={user.id + ':' + post.id + ':' + post.updatedAt.toISOString()}
           postId={post.id}

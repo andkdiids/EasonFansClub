@@ -5,6 +5,7 @@ import {
   rejectedPostDeadline,
   rejectedPostNextEligibleAt,
   rejectedPostNoticeSuffix,
+  rejectedPostOwnerDeadlinePreview,
   REJECTED_POST_GRACE_MS,
   REJECTED_POST_MAX_EDIT_PROTECTION_MS,
 } from '../lib/rejected-post-retention'
@@ -51,4 +52,21 @@ test('notice includes exact Beijing cutoff and permanent deletion warning', () =
   const notice = rejectedPostNoticeSuffix(until)
   assert.match(notice, /2026\/12\/17 19:00:00/)
   assert.match(notice, /\u65e0\u6cd5\u6062\u590d/)
+})
+
+test('edit deadline is owner-only and pinned to the exact noticed rejection cycle', () => {
+  const cycle = { moderationStatus: 'REJECTED', reviewedAt, isOwner: true }
+  const row = { rejectedAt: reviewedAt, recoverableUntil: until, noticeCommittedAt: reviewedAt }
+  assert.deepEqual(rejectedPostOwnerDeadlinePreview(cycle, row, reviewedAt), {
+    expiresAt: until.toISOString(), deadlineBeijing: '2026/12/17 19:00:00', remainingMinutes: 1440,
+  })
+  const secondRead = new Date(until.getTime() - 50_000)
+  assert.equal(rejectedPostOwnerDeadlinePreview(cycle, row, secondRead)?.remainingMinutes, 1)
+  assert.equal(rejectedPostOwnerDeadlinePreview(cycle, row, until)?.remainingMinutes, 0)
+  assert.equal(rejectedPostOwnerDeadlinePreview(cycle, row, until)?.expiresAt, until.toISOString())
+  assert.equal(rejectedPostOwnerDeadlinePreview({ ...cycle, isOwner: false }, row, reviewedAt), null)
+  assert.equal(rejectedPostOwnerDeadlinePreview({ ...cycle, moderationStatus: 'PENDING' }, row, reviewedAt), null)
+  assert.equal(rejectedPostOwnerDeadlinePreview({ ...cycle, reviewedAt: new Date(reviewedAt.getTime() + 1) }, row, reviewedAt), null)
+  assert.equal(rejectedPostOwnerDeadlinePreview(cycle, { ...row, noticeCommittedAt: null }, reviewedAt), null)
+  assert.equal(rejectedPostOwnerDeadlinePreview(cycle, { ...row, noticeCommittedAt: until }, reviewedAt), null)
 })
