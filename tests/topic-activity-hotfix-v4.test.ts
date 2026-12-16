@@ -767,9 +767,9 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.doesNotMatch(statements[0], /\b(?:DROP|TRUNCATE|DELETE|RENAME)\b/i)
   // The distribution relation is inverse-only; keep all existing packet columns hashed.
   const packetFields = comparableBlocks.get('RedemptionPacket')!
-  const packetInverse = 'distribution RedemptionPacketDistribution?'
-  assert.equal(packetFields.filter(field => field === packetInverse).length, 1)
-  comparableBlocks.set('RedemptionPacket', packetFields.filter(field => field !== packetInverse))
+  const packetInverses = ['distribution RedemptionPacketDistribution?', 'reusedCode RedemptionPacketCode?']
+  for (const inverse of packetInverses) assert.equal(packetFields.filter(field => field === inverse).length, 1)
+  comparableBlocks.set('RedemptionPacket', packetFields.filter(field => !packetInverses.includes(field)))
   assert.deepEqual(comparableBlocks.get('RedemptionPacketDistribution'), [
     'packetId String @id',
     'packet RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Cascade)',
@@ -778,7 +778,15 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('RedemptionPacketDistribution'))
   const packetDistributionSql = read('prisma/migrations/20261216160000_add_redemption_packet_distribution/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(packetDistributionSql).digest('hex'), 'f5b664c6204c301c63fa7ad114a775eb4ed39a519b1ce182e09e0673ca0f39d8')
-  // Only the four exact additive password-packet tables and their exact SQL
+  assert.deepEqual(comparableBlocks.get('RedemptionPacketCode'), [
+    'digest String @id @db.Char(64)',
+    'packetId String @unique',
+    'packet RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Restrict)',
+  ])
+  assert.ok(comparableBlocks.delete('RedemptionPacketCode'))
+  const reusableCodeSql = read('prisma/migrations/20261216211600_add_reusable_redemption_packet_codes/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(reusableCodeSql).digest('hex'), '0bb1644f355b2fdb066799eb988822aaf3ef0fe2c6091af96c401997009b2130')
+  // Only the four exact original password-packet tables and their exact SQL
   // are exempted from the historical schema comparison. Legacy tables stay guarded.
   for (const [name, digest] of [
     ['RedemptionPacket', 'd06d59607036879a124df837954ba02786967bb36d621ea76c7c53b6224e1b1d'],

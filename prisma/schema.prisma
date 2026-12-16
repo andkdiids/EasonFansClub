@@ -8306,8 +8306,17 @@ model RedemptionPacket {
   failures       RedemptionPacketFailure[]
   eligibility    RedemptionPacketEligibleUser[]
   distribution   RedemptionPacketDistribution?
+  reusedCode     RedemptionPacketCode?
 
   @@index([status, startsAt, endsAt])
+}
+
+/// Points a reused public code to its newest packet. The original digest stays on
+/// the first generation, which remains terminal for older application versions.
+model RedemptionPacketCode {
+  digest   String           @id @db.Char(64)
+  packetId String           @unique
+  packet   RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Restrict)
 }
 
 model RedemptionPacketDistribution {
