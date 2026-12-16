@@ -4,6 +4,8 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { chromium, webkit } from 'playwright'
+import { resolve } from 'node:path'
+import { buildFixtureBundle } from './fixtures/post-detail-harness'
 import { parseAngelGiftProbability } from '@/lib/angel-gift-probability'
 
 const here = createRequire(join(process.cwd(), 'package.json'))
@@ -24,13 +26,10 @@ const fixture = {
 test('admin prize pool: mobile widths, decimal totals and one atomic-save request', {
   skip: process.env.ANGEL_GIFT_ADMIN_BROWSER_QA !== '1', timeout: 120_000,
 }, async () => {
-  const esbuild = createRequire(here.resolve('tsx/package.json'))('esbuild')
-  const bundle = await esbuild.build({
-    stdin: { contents: "import React from 'react'; import {createRoot} from 'react-dom/client'; import {AngelGiftAdminManager} from './app/admin/angel-gift/AngelGiftAdminManager'; createRoot(document.getElementById('root')).render(<AngelGiftAdminManager initialCampaigns={" + JSON.stringify([fixture]) + "}/>);", resolveDir: process.cwd(), loader: 'tsx' },
-    write: false, bundle: true, platform: 'browser', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
-    alias: { '@': process.cwd(), 'next/image': './tests/fixtures/memoir-browser-image.tsx' },
-    banner: { js: 'var process = { env: {} };' },
-  })
+  const manager=resolve('app/admin/angel-gift/AngelGiftAdminManager.tsx')
+  const source=(await readFile(manager,'utf8')).replace("from 'next/image'","from '@/tests/fixtures/memoir-browser-image'")
+  const entry="import React from 'react'; import {createRoot} from 'react-dom/client'; import {AngelGiftAdminManager} from './app/admin/angel-gift/AngelGiftAdminManager'; createRoot(document.getElementById('root')).render(<AngelGiftAdminManager initialCampaigns={" + JSON.stringify([fixture]) + "}/>);"
+  const bundle=await buildFixtureBundle(entry,new Map([[manager,source]]))
   const postcss = here('postcss')
   const tailwind = here('tailwindcss')
   const css = (await postcss([tailwind({ ...here('./tailwind.config.ts').default, content: ['./app/admin/angel-gift/AngelGiftAdminManager.tsx'] })])
@@ -38,17 +37,17 @@ test('admin prize pool: mobile widths, decimal totals and one atomic-save reques
   const out = process.env.ANGEL_GIFT_ADMIN_QA_OUTPUT
   if (out) await mkdir(out, { recursive: true })
 
-  for (const [engine, widths] of [[chromium, [320, 390, 1280]], [webkit, [390]]] as const) {
+  for (const [engine, widths] of [[chromium, [320, 390, 1280]], [webkit, [320, 390]]] as const) {
     const browser = await engine.launch()
     try {
       for (const width of widths) {
-        const page = await browser.newPage({ viewport: { width, height: 820 }, isMobile: width < 500 })
+        const page = await browser.newPage({ viewport: { width, height: 820 }, isMobile: width < 500, colorScheme: engine===webkit?'dark':'light' })
         const requests: string[][] = []
         await page.route('http://localhost:56328/**', async (route) => {
           const url = new URL(route.request().url())
-          if (url.pathname === '/admin/angel-gift') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"><main class="mx-auto max-w-7xl px-4 py-6"><div id="root"></div></main><script defer src="/fixture.js"></script>' })
-          if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: bundle.outputFiles[0].text })
-          if (url.pathname === '/fixture.css') return route.fulfill({ contentType: 'text/css', body: css })
+          if (url.pathname === '/admin/angel-gift') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: (engine===webkit?'<html class="dark" data-theme="dark">':'<html data-theme="light">') + '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"><main class="page"><div id="root"></div></main><script defer src="/fixture.js"></script>' })
+          if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: bundle.js })
+          if (url.pathname === '/fixture.css') return route.fulfill({ contentType: 'text/css', body: css + bundle.css })
           if (url.pathname.endsWith('/fixture')) return route.fulfill({ json: { ok: true, campaign: fixture } })
           if (url.pathname.endsWith('/badges')) return route.fulfill({ json: { ok: true, badges: [] } })
           if (url.pathname.endsWith('/prizes') && route.request().method() === 'PATCH') {
@@ -70,6 +69,19 @@ test('admin prize pool: mobile widths, decimal totals and one atomic-save reques
         assert.ok(bounds.every((b) => b.left >= 0 && b.right <= width), JSON.stringify({ width, bounds }))
         const list = page.locator('[aria-label="奖品列表"]')
         assert.equal(await list.evaluate(el => el.scrollWidth), await list.evaluate(el => el.clientWidth))
+        const row=list.locator('article').first()
+        const edit=row.getByRole('button',{name:/编辑资料/})
+        const [inputBox,iconBox]=await Promise.all([fields.first().boundingBox(),edit.boundingBox()])
+        assert.ok(inputBox && iconBox && iconBox.x>=inputBox.x+inputBox.width && Math.abs(inputBox.y+inputBox.height/2-iconBox.y-iconBox.height/2)<3)
+        assert.ok(iconBox.width>=40 && iconBox.height>=40)
+        assert.equal((await edit.textContent())?.trim(),'')
+        await edit.click()
+        const editor=page.locator('form').filter({has:page.getByRole('heading',{name:'编辑勋章奖品'})})
+        await editor.waitFor()
+        await editor.getByRole('button',{name:'关闭',exact:true}).click()
+        assert.equal(await page.getByRole('navigation',{name:'管理区导航'}).getByRole('link').count(),3)
+        if(engine===webkit)assert.equal(await fields.first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(36, 43, 55)')
+        if(out)await list.screenshot({path:join(out,'layout-'+engine.name()+'-'+width+'.png')})
         const save = page.getByRole('button', { name: '统一保存概率' })
         assert.ok(await save.isDisabled())
         await fields.nth(0).fill('12.5')
