@@ -40,7 +40,7 @@ await_http() {
   done
   return 1
 }
-nginx='nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce'
+nginx='mirror.gcr.io/library/nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce'
 mounts=(--mount "type=bind,source=$PWD/deploy/nginx,target=/qa,readonly" --mount "type=bind,source=$PWD/tests/fixtures/packet-edge-nginx-hosted-qa.conf,target=/qa-test/nginx.conf,readonly")
 docker run --rm --network host "${mounts[@]}" --entrypoint nginx "$nginx" -t -c /qa-test/nginx.conf
 docker run --rm -d --name "$edge" --network host --cpus 1 --memory 128m "${mounts[@]}" --entrypoint nginx "$nginx" -c /qa-test/nginx.conf -g 'daemon off;'

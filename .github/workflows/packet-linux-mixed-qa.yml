@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 35
     services:
       mysql:
-        image: mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: packet-hosted-disposable
           MYSQL_DATABASE: redemption_packet_load_qa
