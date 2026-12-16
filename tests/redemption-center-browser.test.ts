@@ -12,9 +12,16 @@ const entry = [
   "import { createRoot } from 'react-dom/client'",
   "import { RedemptionCodeClient } from './app/material-redemptions/redeem/RedemptionCodeClient'",
   "import { MaterialRedemptionOrdersClient } from './app/material-redemptions/me/MaterialRedemptionOrdersClient'",
+  "import { MaterialRedemptionsClient } from './app/material-redemptions/MaterialRedemptionsClient'",
+  "import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'",
+  "import { MobileNavigation } from './components/layout/MobileNavigation'",
+  "import { filterEcenterFeaturesForUser, mergeEcenterFeatureSettings } from './lib/ecenter-features'",
+  "const features=filterEcenterFeaturesForUser(mergeEcenterFeatureSettings(),false)",
   "const orders = location.pathname === '/material-redemptions/me'",
+  "const root = document.getElementById('root')",
   "const view = new URL(location.href).searchParams.get('tab') === 'codes' ? 'codes' : 'materials'",
-  "createRoot(document.getElementById('root')).render(orders ? createElement(MaterialRedemptionOrdersClient, { view }) : createElement(RedemptionCodeClient))",
+  "const component=location.pathname==='/community' ? createElement('div',{className:'app-shell'},createElement(MobileNavigation,{unreadCount:0,canAccessAdmin:false,ecenterFeatures:features})) : location.pathname==='/material-redemptions' ? createElement(MaterialRedemptionsClient) : location.pathname==='/material-redemptions/redeem/packet' ? createElement(PacketClient) : orders ? createElement(MaterialRedemptionOrdersClient,{view}) : createElement(RedemptionCodeClient)",
+  "createRoot(root).render(component)",
 ].join('\n')
 
 test('兑换页右侧口令红包与我的兑换，记录按分类加载并保留原物料凭证', { skip: !QA }, async () => {
@@ -27,6 +34,7 @@ test('兑换页右侧口令红包与我的兑换，记录按分类加载并保�
       let codeHistoryFailed = false
       await context.route(BASE + '/**', async route => {
         const { pathname, search } = new URL(route.request().url())
+        if (pathname === '/api/material-redemptions') return route.fulfill({json:{materials:[]}})
         if (pathname === '/api/redemption-codes/me') {
           reads.push(pathname)
           if (!codeHistoryFailed) {
@@ -44,8 +52,24 @@ test('兑换页右侧口令红包与我的兑换，记录按分类加载并保�
       })
       await context.addInitScript({ content: "window.addEventListener('DOMContentLoaded',()=>{"+bundle.js+"});" })
       const page = await context.newPage()
+      if (width < 768) {
+        await page.goto(BASE+'/community')
+        await page.getByRole('button',{name:'E院中心',exact:true}).click()
+        const direct=page.getByRole('navigation',{name:'E院中心功能'}).getByRole('button',{name:'口令红包',exact:true})
+        await direct.waitFor()
+        assert.equal(await direct.count(),1)
+        await direct.click()
+        await page.waitForURL(BASE+'/material-redemptions/redeem/packet')
+        await page.getByPlaceholder('输入口令').waitFor()
+      }
+      await page.goto(BASE+'/material-redemptions')
+      await page.getByRole('navigation',{name:'物料兑换快捷入口'}).getByRole('link',{name:'兑换码兑换'}).waitFor()
+      assert.equal(await page.getByRole('heading',{name:'还有什么可以送给你',exact:true}).count(),0)
+      assert.equal(await page.getByRole('heading',{name:'物料兑换',exact:true}).evaluate(el=>getComputedStyle(el).position),'absolute')
       await page.goto(BASE+'/material-redemptions/redeem')
-      await page.getByRole('heading', { name: '兑换码兑换' }).waitFor()
+      await page.getByLabel('兑换码',{exact:true}).waitFor()
+      assert.equal(await page.getByRole('heading',{name:'兑换码兑换',exact:true}).count(),0)
+      assert.equal(await page.getByRole('heading',{name:'兑换码',exact:true}).evaluate(el=>getComputedStyle(el).position),'absolute')
       const packet = page.getByRole('link', { name: '口令红包', exact: true })
       const my = page.getByRole('link', { name: '我的兑换', exact: true })
       assert.equal(await packet.getAttribute('href'), '/material-redemptions/redeem/packet')

@@ -342,3 +342,20 @@ test('保存 payload 和接口完整传递用户顺序与隐藏状态', () => {
   assert.match(route, /hidden: preference\.hidden/)
   assert.match(route, /userCenterShortcutPreference\.createMany/)
 })
+
+test('口令红包是 E院中心独立入口，保留现有排序和隐藏偏好', () => {
+  const features = mergeEcenterFeatureSettings([])
+  const customized = [{itemKey:'MATERIAL_REDEMPTIONS',sortOrder:2,hidden:true},{itemKey:'ENTERTAINMENT',sortOrder:0,hidden:false}]
+  const visible = getVisibleEcenterFeatures(filterEcenterFeaturesForUser(features,false),customized)
+  const packet = visible.find(item=>item.featureKey==='PASSWORD_PACKET')
+  assert.equal(packet?.label,'口令红包')
+  assert.equal(packet?.href,'/material-redemptions/redeem/packet')
+  assert.equal(packet?.icon,'packet')
+  assert.equal(packet?.showInDesktopSidebar,false)
+  assert.equal(packet?.requiresAdmin,false)
+  assert.equal(visible[0]?.featureKey,'ENTERTAINMENT')
+  assert.equal(visible.some(item=>item.featureKey==='MATERIAL_REDEMPTIONS'),false)
+  assert.equal(visible.filter(item=>item.href==='/material-redemptions/redeem/packet').length,1)
+  const suppressed = mergeEcenterFeatureSettings([{featureKey:'PASSWORD_PACKET',sortOrder:42,isEnabled:false}])
+  assert.equal(filterEcenterFeaturesForUser(suppressed,false).some(item=>item.featureKey==='PASSWORD_PACKET'),false)
+})

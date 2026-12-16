@@ -5,7 +5,7 @@ import { RedemptionCodeClient } from './RedemptionCodeClient'
 export const dynamic = 'force-dynamic'
 
 export const metadata = {
-  title: '兑换码 · 还有什么可以送给你',
+  title: '兑换码',
 }
 
 export default async function RedemptionCodePage() {
