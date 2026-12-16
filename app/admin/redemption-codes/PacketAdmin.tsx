@@ -29,17 +29,18 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
  const [previewInput,setPreviewInput]=useState<PreviewInput|null>(null)
  const [preview,setPreview]=useState<Preview|null>(null)
  const [previewError,setPreviewError]=useState('')
+ const [previewOpen,setPreviewOpen]=useState(false)
  function changePreview(event:ChangeEvent<HTMLFormElement>){
   const name=event.target.getAttribute('name')??''
   if(!['rewardType','allocationMode','total','budget','min','max'].includes(name))return
   const form=new FormData(event.currentTarget)
   const rewardType=String(form.get('rewardType')??'')
   setPreview(null);setPreviewError('')
-  if(!['RANDOM_POINTS','MIXED_BADGE'].includes(rewardType)){setPreviewInput(null);return}
-  setPreviewInput({type:rewardType,totalSlots:Number(form.get('total')),budget:Number(form.get('budget')),min:Number(form.get('min')),max:Number(form.get('max')),allocationMode:String(form.get('allocationMode')||'UNIFORM')})
+  if(!['RANDOM_POINTS','MIXED_BADGE'].includes(rewardType)){setPreviewInput(null);setPreviewOpen(false);return}
+  setPreviewInput({type:rewardType,totalSlots:Number(form.get('total')),budget:Number(form.get('budget')),min:Number(form.get('min')),max:Number(form.get('max')),allocationMode:String(form.get('allocationMode')||'VARIED')})
  }
  useEffect(()=>{
-  if(!previewInput||[previewInput.totalSlots,previewInput.budget,previewInput.min,previewInput.max].some(value=>value<=0))return
+  if(!previewOpen||!previewInput||[previewInput.totalSlots,previewInput.budget,previewInput.min,previewInput.max].some(value=>value<=0))return
   const controller=new AbortController()
   const timer=setTimeout(()=>{
    void fetch(endpoint+'?preview=1',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify(previewInput)}).then(async response=>{
@@ -50,7 +51,7 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    }).catch(()=>{if(!controller.signal.aborted)setPreviewError('暂时无法生成分布预览')})
   },550)
   return ()=>{clearTimeout(timer);controller.abort()}
- },[previewInput])
+ },[previewInput,previewOpen])
  const latest=useRef(0)
  const endingDialog=useRef<HTMLDialogElement>(null)
  const [ending,setEnding]=useState<Row|null>(null)
@@ -77,7 +78,7 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
     publicClaim:on('publicClaim'),showClaims:on('showClaims'),showRemaining:on('showRemaining'),allowEarlyEnd:true,publish:on('publish'),eligibleUids,reward,
    })})
    const data=await response.json();if(!response.ok)throw Error(data.message||'保存失败')
-   setCreating(false);form.reset();setCover('');setType('POINTS');setPreviewInput(null);setPreview(null);setPreviewError('');setMessage('红包已保存');await refresh()
+   setCreating(false);form.reset();setCover('');setType('POINTS');setPreviewInput(null);setPreview(null);setPreviewError('');setPreviewOpen(false);setMessage('红包已保存');await refresh()
   }catch(e){setMessage(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}
  }
  async function upload(file:File|undefined){
@@ -149,13 +150,14 @@ export default function PacketAdmin({frames,badges}:{frames:{id:string;name:stri
    <label>奖励类型<select className={input} name="rewardType" value={type} onChange={e=>setType(e.target.value)}>{Object.entries(fields).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
    {type==='POINTS'||type==='BADGE_AND_POINTS'?<label>每份挂号费<input name="points" className={input} type="number" min={1} required/></label>:null}
    {type==='RANDOM_POINTS'||type==='MIXED_BADGE'?<><label>{type==='MIXED_BADGE'?'普通红包预算':'总预算'}<input name="budget" className={input} type="number" min={1} required/></label><label>每份最低额<input name="min" className={input} type="number" min={1} required/></label><label>每份最高额<input name="max" className={input} type="number" min={1} required/></label>
-   <label>随机分配模式<select name="allocationMode" className={input} defaultValue="UNIFORM"><option value="UNIFORM">拼手气（区间等概率）</option><option value="VARIED">分散随机（非等概率）</option></select></label>
-   <div className={ui.distribution} aria-live="polite"><strong>金额分布预览</strong>
-    <p>拼手气下，区间内每个整数的抽中机会相同；每份随机，不按平均值发放。选择分散随机时，各金额概率不同。</p>
+   <label>分配方式<select name="allocationMode" className={input} defaultValue="VARIED"><option value="VARIED">拼手气</option><option value="UNIFORM">区间等概率</option></select></label>
+   <p className="text-sm opacity-70">拼手气：按你填写的总额随机拆分，领完正好发完。</p>
+   <details className={ui.distribution} open={previewOpen} onToggle={event=>setPreviewOpen(event.currentTarget.open)}><summary className="cursor-pointer font-semibold">金额分布预览（选看）</summary><div className="mt-2" aria-live="polite">
+    <p>区间等概率要求区间内每个整数的抽中机会相同，份数和区间确定后，总额也随之确定。</p>
     {previewInput&&previewInput.totalSlots>0&&previewInput.budget>0?<p>{previewInput.budget.toLocaleString()} 挂号费 · {Math.max(0,previewInput.totalSlots-(type==='MIXED_BADGE'?1:0))} 份金额红包{previewInput.min>0&&previewInput.max>0?' · '+previewInput.min+'–'+previewInput.max+' / 份':''}</p>:null}
     {previewError?<p role="alert">{previewError}</p>:null}
     {preview?<><p>平均每份 {preview.mean.toLocaleString('zh-CN',{maximumFractionDigits:2})} 挂号费</p>{preview.possible&&(preview.possible.min!==preview.min||preview.possible.max!==preview.max)?<p>按当前总额，单份实际可能范围为 {preview.possible.min}–{preview.possible.max}。</p>:null}{(preview.forcedEdge??0)*2>=preview.slots?<p>当前预算决定至少 {preview.forcedEdge} 份等于最低或最高金额；若想让金额更分散，建议调整总额或区间。</p>:null}{preview.sampleSlots>0?<><div className={ui.chart} aria-label="模拟金额分布">{preview.buckets.map(bucket=><div key={bucket.lower} title={bucket.lower+'–'+bucket.upper+'：'+bucket.count+' 份'}><i style={{height:(100*bucket.count/Math.max(1,...preview.buckets.map(x=>x.count)))+'%'}}/><span>{bucket.lower===bucket.upper?bucket.lower:bucket.lower+'–'+bucket.upper}</span></div>)}</div><small>独立模拟 {preview.sampleSlots} 份，仅供参考；不是实际发放池。</small></>:<small>配置通过。当前参数无法用较小样本准确模拟。</small>}</>:null}
-   </div></>:null}
+   </div></details></>:null}
    {type==='MIXED_BADGE'?<p className="text-xs text-slate-500">随机一份为勋章奖，其余发随机挂号费。中奖人已拥有同款勋章时改发 74 挂号费；这 74 另行预留。请至少设置两份。</p>:null}
    {type==='BADGE'||type==='BADGE_AND_POINTS'||type==='MIXED_BADGE'?<label>指定勋章<select name="badgeId" className={input} required><option value="">请选择</option>{badges.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>:null}
    {type==='AVATAR_FRAME'?<label>指定头像框<select name="frameId" className={input} required><option value="">请选择</option>{frames.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>:null}
