@@ -250,12 +250,14 @@ export async function deleteLivePhotoAsset(assetId: string, userId: string, isAd
   if (references || await draftReferencesAsset(assetId, asset.ownerId)) {
     throw new LivePhotoServiceError('STILL_REFERENCED', '媒体已被帖子或草稿引用，不能删除', 409)
   }
-  await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'deleted' } })
+  // Capture the worker's last committed keys at the tombstone, not at the earlier owner read.
+  const tombstone = await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'deleted' } })
   await prisma.livePhotoAsset.delete({ where: { id: assetId } })
   const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
   await deleteLivePhotoObjects([
     asset.sourceCoverKey, asset.sourceVideoKey,
     `${prefix}/cover.webp`, `${prefix}/thumb.webp`, `${prefix}/video.mp4`,
+    tombstone.coverKey, tombstone.thumbnailKey, tombstone.videoKey,
   ])
   return { id: assetId }
 }

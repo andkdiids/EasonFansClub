@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { isAdminRole, requireRequestUser } from '@/lib/security'
-import { deleteLivePhotoAsset, getOwnedAsset, LivePhotoServiceError } from '@/lib/live-photo-service'
+import { getOwnedAsset, LivePhotoServiceError } from '@/lib/live-photo-service'
 import { deleteLivePhotoObjects } from '@/lib/live-photo-storage'
 import { prisma } from '@/lib/prisma'
 
@@ -17,8 +17,16 @@ export async function POST(request: Request, context: RouteContext) {
   if (!assetIdPattern.test(assetId)) return NextResponse.json({ code: 'INVALID_REQUEST', message: '媒体标识无效' }, { status: 400 })
   try {
     const asset = await getOwnedAsset(assetId, guard.user.id, isAdminRole(guard.user.role))
-    if (asset.status === 'READY') return NextResponse.json(await deleteLivePhotoAsset(assetId, guard.user.id, isAdminRole(guard.user.role)))
-    await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'cancelled' } })
+    if (asset.status === 'READY') return NextResponse.json({ code: 'ALREADY_READY' }, { status: 409 })
+    const { count } = await prisma.livePhotoAsset.updateMany({
+      where: { id: assetId, ownerId: asset.ownerId, status: { in: ['PENDING', 'PROCESSING', 'FAILED'] } },
+      data: { status: 'CANCELLED', stage: 'cancelled' },
+    })
+    if (!count) {
+      const current = await getOwnedAsset(assetId, guard.user.id, isAdminRole(guard.user.role))
+      if (current.status === 'READY') return NextResponse.json({ code: 'ALREADY_READY' }, { status: 409 })
+      if (current.status !== 'CANCELLED') return NextResponse.json({ code: 'CANCEL_RETRY' }, { status: 409 })
+    }
     const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
     await deleteLivePhotoObjects([
       asset.sourceCoverKey, asset.sourceVideoKey,

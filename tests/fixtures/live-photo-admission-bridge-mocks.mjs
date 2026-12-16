@@ -19,3 +19,4 @@ export const buildTranscodeArgs=()=>{ throw new Error('Not expected in admission
 export const readPrivateLivePhotoObject=()=>{ throw new Error('Not expected in admission proof') }
 export const uploadPrivateLivePhotoObject=()=>{ throw new Error('Not expected in admission proof') }
 export default function sharp() { throw new Error('Not expected in admission proof') }
+export const deleteLivePhotoObjects=()=>{ throw new Error('Not expected in admission proof') }

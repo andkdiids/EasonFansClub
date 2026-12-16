@@ -99,6 +99,7 @@ type PendingUpload = {
   originalIdentifier?: string
   substituteVideo?: File
   resolvingSource?: boolean
+  attemptAssetId?: string
   /** Real upload percentage for the live photo path (0-100). */
   progress?: number
   liveStage?: string
@@ -400,10 +401,18 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     uploadControllersRef.current.delete(id)
     const target = pendingUploadsRef.current.find((item) => item.id === id)
     sourceSelectionsRef.current.delete(id)
-    if (target) URL.revokeObjectURL(target.previewUrl)
+    if (target) {
+      URL.revokeObjectURL(target.previewUrl)
+      if (target.attemptAssetId) void cancelUnattachedLivePhoto(target.attemptAssetId)
+    }
     const next = pendingUploadsRef.current.filter((item) => item.id !== id)
     pendingUploadsRef.current = next
     setPendingUploads(next)
+  }
+
+  async function cancelUnattachedLivePhoto(assetId:string) {
+    // Only an asset ID issued to this unfinished uploader attempt is ever sent.
+    await fetch('/api/media/live-photo/'+encodeURIComponent(assetId)+'/cancel',{method:'POST'}).catch(()=>undefined)
   }
 
   function completePendingUpload(item: PendingUpload, url: string) {
@@ -495,9 +504,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const current = pendingUploadsRef.current.find((candidate) => candidate.id === item.id)
     if (!current || (current.phase!=='source-choice'&&current.phase!=='failed') || uploadControllersRef.current.has(item.id)) return
     sourceSelectionsRef.current.delete(item.id)
+    if(current.attemptAssetId) void cancelUnattachedLivePhoto(current.attemptAssetId)
     const next: PendingUpload = {
       ...current,
       kind: 'image',
+      attemptAssetId: undefined,
       substituteVideo: undefined,
       resolvingSource: false,
       pairedVideo: undefined,
@@ -560,8 +571,10 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       signal: controller.signal,
     })
     if(controller.signal.aborted||disposedRef.current||!pendingUploadsRef.current.some(current=>current.id===item.id)){
+      void cancelUnattachedLivePhoto(assetId)
       throw new LivePhotoClientError('ABORTED','上传已取消')
     }
+    updatePendingUpload(item.id,{attemptAssetId:assetId})
     patchDiagnostic(item.id, { requestId, assetId, assetStatus: 'PENDING' })
     updatePendingUpload(item.id, { phase: 'processing', progress: 100, liveStage: '媒体处理中…' })
     const asset = (await waitForLivePhotoAsset(assetId, {
@@ -635,7 +648,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       return
     }
     const retryCount = current.phase === 'failed' ? current.retryCount + 1 : current.retryCount
-    const runItem = { ...current, phase: 'processing' as const, error: undefined, errorCode: undefined, retryCount, progress: undefined, liveStage: undefined }
+    if(current.phase==='failed'&&current.attemptAssetId) void cancelUnattachedLivePhoto(current.attemptAssetId)
+    const runItem = { ...current, phase: 'processing' as const, error: undefined, errorCode: undefined, attemptAssetId:undefined, retryCount, progress: undefined, liveStage: undefined }
     updatePendingUpload(item.id, runItem)
     const controller = new AbortController()
     uploadControllersRef.current.set(item.id, controller)
@@ -1093,7 +1107,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                 {item.phase === 'source-choice' ? <p>{LIVE_PHOTO_MISSING_VIDEO_NOTICE}</p> : null}
                 {(item.phase === 'failed'||item.phase==='source-choice') && item.error ? <p className="break-words text-red-600">{item.error}</p> : null}
                 <div className="flex flex-wrap gap-2">
-                  {item.phase==='failed'&&item.kind==='live-photo'?<button type="button" className="text-brand-700" onClick={()=>{updatePendingUpload(item.id,{phase:'source-choice',pairedVideo:undefined,substituteVideo:undefined,error:undefined})}}>补选其他动态视频</button>:null}
+                  {item.phase==='failed'&&item.kind==='live-photo'?<button type="button" className="text-brand-700" onClick={()=>{if(item.attemptAssetId)void cancelUnattachedLivePhoto(item.attemptAssetId);updatePendingUpload(item.id,{phase:'source-choice',attemptAssetId:undefined,pairedVideo:undefined,substituteVideo:undefined,error:undefined})}}>补选其他动态视频</button>:null}
                   {item.phase==='source-choice'?<>
                     <label className="cursor-pointer text-brand-700">补选动态视频<input type="file" accept="video/quicktime,video/mp4,.mov,.mp4" className="sr-only" onChange={event=>void selectLiveSource(item.id,event)} /></label>
                     {item.substituteVideo?<><p className="basis-full text-slate-600">无法确认是原始配对视频。可以把这段视频作为替代动态，原图不会被覆盖。</p><button type="button" onClick={()=>resolveLiveSource(item.id,item.substituteVideo!,true)} className="text-brand-700">使用这段视频作为替代</button></>:null}

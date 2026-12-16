@@ -20,7 +20,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>)
 const moviePayload=(id:string)=>({name:'clip.mov',mimeType:'video/quicktime',buffer:movie(id,false)})
 const pngPayload={name:'photo.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCJ8AAAAASUVORK5CYII=','base64')}
 
-test('Web source chooser keeps incomplete originals pending and native match, substitute, reject, and client cancel distinct',{
+test('Web source chooser never uploads incomplete originals silently; native match, substitute, reject, and cancel remain distinct',{
   skip:process.env.LIVE_PHOTO_QA!=='1',timeout:120_000,
 },async()=>{
   const bundle=await buildFixtureBundle(fixture),css=await productionCss()
@@ -114,9 +114,11 @@ test('Web source chooser keeps incomplete originals pending and native match, su
       await pairedPicker.setInputFiles(moviePayload(first))
       await processingPoll
       await page.getByText('媒体处理中…',{exact:true}).first().waitFor()
+      const cancelSent=page.waitForRequest(request=>request.method()==='POST' && new URL(request.url()).pathname==='/api/media/live-photo/fixture-live-3/cancel')
       await page.getByRole('article').getByRole('button',{name:'删除',exact:true}).click()
+      await cancelSent
       await waitFlag('false')
-      assert.deepEqual(cancel,[], 'selector-only release must not call the legacy server cancel endpoint')
+      assert.deepEqual(cancel,['fixture-live-3'])
       assert.doesNotMatch(await page.locator('#media').innerText(),/fixture-live-3/)
       await context.close()
     }finally{await browser.close()}
