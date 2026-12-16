@@ -4364,12 +4364,26 @@ model PostRejectionRetention {
   postId            String    @id
   rejectedAt        DateTime
   recoverableUntil  DateTime
-  nextEligibleAt    DateTime
+  nextEligibleAt    DateTime?
   editLeaseUntil    DateTime?
   noticeCommittedAt DateTime?
   Post              Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
 
+  RecoveryDraft      PostRejectedRecoveryDraft?
+
   @@index([nextEligibleAt, postId], map: "PostRejectionRetention_due_idx")
+}
+
+/// Private, per-post text overrides. Independent of the user's normal PostDraft.
+model PostRejectedRecoveryDraft {
+  postId            String                 @id
+  rejectedAt        DateTime
+  noticeCommittedAt DateTime
+  titleOverride     String?                @db.VarChar(120)
+  contentOverride   String?                @db.LongText
+  version           Int
+  savedAt           DateTime
+  Retention         PostRejectionRetention @relation(fields: [postId], references: [postId], onDelete: Cascade)
 }
 
 model PostModerationHistory {
