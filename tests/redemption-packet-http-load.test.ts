@@ -61,6 +61,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     const fixtures = Array.from({ length: Math.max(...sizes) + 11 }, (_, i) => ({ id: randomUUID(), sid: randomUUID(), name: `${run}-${i}`, i }))
     users.push(...fixtures.map(u => u.id))
     await db.user.createMany({ data: fixtures.map(u => ({ id: u.id, username: u.name, usernameNormalized: u.name, nickname: u.name, passwordHash: 'synthetic-only', points: 0, status: 'ACTIVE' })) })
+    await db.profile.createMany({ data: fixtures.map(u => ({ userId: u.id, displayName: u.name })) })
     await db.mobileAuthSession.createMany({ data: fixtures.map(u => ({ id: u.sid, userId: u.id, refreshTokenHash: randomUUID(), expiresAt: expiry })) })
     const people = await Promise.all(fixtures.map(async u => ({ ...u, token: await createMobileAccessToken(u.id, u.sid) })))
     type RequestBody = { password: string; requestKey: string; action: 'CLAIM' }
