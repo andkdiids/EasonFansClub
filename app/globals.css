@@ -11260,3 +11260,49 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 @media (max-width: 767px) {
   body:has([data-relationship-list]) .friend-dock:not([data-friend-dock-open='true']) { bottom:calc(var(--mobile-bottom-nav-total,60px) + 4px); }
 }
+
+/* Mobile steps share the mounted editor and upload queues. Desktop retains its layout. */
+.workflow-mobile { display: none; }
+.workflow-desktop-header { display: contents; }
+@media (max-width: 767px) {
+  .post-composer[data-composer-workflow] { padding-block-end: calc(5rem + env(safe-area-inset-bottom, 0px)); border-radius: 0; }
+  .post-composer[data-composer-workflow] :is(.workflow-desktop-header, .workflow-existing-drafts-link) { display: none; }
+  .post-composer[data-composer-workflow] .workflow-mobile-header {
+    position: sticky;
+    inset-block-start: env(safe-area-inset-top, 0px);
+    z-index: 4;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: .35rem max(.75rem, env(safe-area-inset-right, 0px)) .35rem max(.75rem, env(safe-area-inset-left, 0px));
+    background: var(--surface-elevated);
+    border-block-end: 1px solid var(--border);
+  }
+  .workflow-mobile-header > :first-child { justify-self: start; }
+  .workflow-mobile-header h1:focus { outline: none; }
+  .post-composer[data-composer-workflow] .workflow-action-bar {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: var(--workflow-keyboard-inset, 0px);
+    z-index: 5;
+    display: flex;
+    gap: .5rem;
+    justify-content: flex-end;
+    padding: .5rem max(1rem, env(safe-area-inset-right, 0px)) max(.5rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+    border-block-start: 1px solid var(--border);
+    background: var(--surface-elevated);
+  }
+  .workflow-action-bar button[type="submit"], .workflow-action-bar button:only-child { min-inline-size: 7rem; }
+  .post-composer[data-composer-workflow] .workflow-step-intro { display: grid; justify-items: start; gap: .5rem; padding: .75rem 1rem 0; }
+  .post-composer[data-composer-workflow="compose"] .workflow-media-strip {
+    display: flex; gap: .375rem; overflow-x: auto; scrollbar-width: none; padding: .15rem;
+  }
+  .workflow-media-strip button { position: relative; flex: 0 0 auto; min-inline-size: 3.25rem; min-block-size: 3.25rem; padding: .125rem; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: .375rem; overflow: hidden; }
+  .workflow-media-strip img { width: 3.25rem; height: 3.25rem; object-fit: cover; }
+  .workflow-media-strip span { position: absolute; inset: auto .1rem .1rem; color: #fff; background: #202124; font-size: .625rem; }
+  .post-composer[data-composer-workflow="compose"] .workflow-media-content,
+  .post-composer[data-composer-workflow]:not([data-composer-workflow="compose"]) :is(.workflow-compose-content, .post-composer-workspace > section, .post-composer-footer) { display: none; }
+  .post-composer[data-composer-workflow="compose"] .workflow-compose-content > label:first-child > input { border: 0; padding-inline: 0; font-size: 1.25rem; }
+  .post-composer[data-composer-workflow="compose"] .post-composer-writing .rich-text-editor-surface { min-height: 5rem; }
+  .post-composer[data-composer-workflow="compose"] [data-format-tools-open="false"] .rich-text-toolbar { display: none; }
+}

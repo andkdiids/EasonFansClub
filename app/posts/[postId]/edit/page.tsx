@@ -94,6 +94,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
       <div>
         <PostEditForm
+          mobileWorkflow
           key={user.id + ':' + post.id + ':' + post.updatedAt.toISOString()}
           postId={post.id}
           viewerId={user.id}

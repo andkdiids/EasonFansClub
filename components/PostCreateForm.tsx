@@ -1,6 +1,8 @@
 'use client'
 
-import { ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
+
+import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -84,12 +86,17 @@ export function PostCreateForm({
   localCopyId,
   cloudDraftId,
   release,
-}: Readonly<{ userId: string; author?: ComposerPreviewAuthor; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string; cloudDraftId?: string; release?: string }>) {
+  mobileWorkflow = false,
+}: Readonly<{ userId: string; author?: ComposerPreviewAuthor; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string; cloudDraftId?: string; release?: string; mobileWorkflow?: boolean }>) {
   const router = useRouter()
+  const workflow = useMobilePostWorkflow(localCopyId || cloudDraftId ? 'compose' : 'select', mobileWorkflow)
   const formRef = useRef<HTMLFormElement>(null)
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const videosUploaderRef = useRef<PostComposerVideosHandle>(null)
   const [videoPickerEnabled, setVideoPickerEnabled] = useState(false)
+  const [workflowHasPendingImages, setWorkflowHasPendingImages] = useState(false)
+  const [formatToolsOpen, setFormatToolsOpen] = useState(false)
+  const [workflowExitOpen, setWorkflowExitOpen] = useState(false)
   const editorRef = useRef<RichTextEditorHandle>(null)
   const editorFallbackArchivedRef = useRef(false)
   const [editorFallbackNotice, setEditorFallbackNotice] = useState('')
@@ -1012,8 +1019,31 @@ export function PostCreateForm({
 
   const hasDraftContent = hasMeaningfulPostDraftContent(currentPayload())
 
+  const workflowUrls = [...imageUrls, ...videoAssetIds.map(id => '/api/media/post-video/' + id + '/cover')]
+  const hasWorkflowMedia = workflowUrls.length > 0 || workflowHasPendingImages || videosBusy
+  function pickWorkflowMedia() {
+    setPhotoOpen(true)
+    imagesUploaderRef.current?.openPicker()
+  }
+  function pickMediaFromToolbar() {
+    if (workflow.mobile) workflow.go('select')
+    pickWorkflowMedia()
+  }
+  function nextWorkflowStep() {
+    const picked = hasWorkflowMedia || Boolean(imagesUploaderRef.current?.getUploadState().blocked || videosUploaderRef.current?.hasLocalOnlyVideo())
+    workflow.go(workflow.step === 'select' && picked ? 'media' : 'compose')
+  }
+
+  function cancelMobilePublisher(event: React.MouseEvent<HTMLAnchorElement>) {
+    if (isSubmitting || isExplicitSaving || waitingToSubmit) { event.preventDefault(); return }
+    if (!hasDraftContent && !hasWorkflowMedia && !editorMediaBusy && !imagesUploaderRef.current?.getUploadState().blocked) return
+    event.preventDefault()
+    setWorkflowExitOpen(true)
+  }
+
   return (
-    <form ref={formRef} noValidate onSubmit={requestPublish} className={composerPanel} data-composer-ready={draftReady}>
+    <form ref={formRef} noValidate onSubmit={requestPublish} className={composerPanel} data-composer-workflow={mobileWorkflow ? workflow.step : undefined} data-composer-ready={draftReady}>
+      <div className="workflow-desktop-header">
       <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'} onCancel={event => { if (explicitSaveRef.current) event.preventDefault() }}>
         <div className="post-composer-header-actions ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
           <button type="button" onClick={() => void saveDraftNow(true)} disabled={!draftReady || isSubmitting || isExplicitSaving || !hasDraftContent} className="post-composer-header-secondary">
@@ -1025,6 +1055,18 @@ export function PostCreateForm({
           </button>
         </div>
       </PostComposerHeader>
+      </div>
+      <MobilePostWorkflowHeader workflow={workflow} hasMedia={hasWorkflowMedia} disabled={!draftReady || isSubmitting || isExplicitSaving}
+        cancelHref={returnTo || '/forum'} onCancel={cancelMobilePublisher} onPick={pickWorkflowMedia}
+        pickLabel={videoPickerEnabled ? '选择图片/视频' : '选择图片'} composeAction={<button type="button" onClick={() => void saveDraftNow(true)} disabled={!draftReady || isSubmitting || isExplicitSaving || !hasDraftContent} className="post-composer-header-secondary">存草稿</button>} />
+      {workflowExitOpen ? <ComposerModal title="离开发布器？" onClose={() => setWorkflowExitOpen(false)}>
+        <p className="text-sm">保存后可以从草稿箱继续；尚未上传的媒体不会出现在草稿里。</p>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+          <button type="button" className={composerTool} onClick={() => setWorkflowExitOpen(false)}>继续编辑</button>
+          <Link href={returnTo || '/forum'} className={composerTool}>直接离开</Link>
+          <button type="button" className={composerSubmit} disabled={!hasDraftContent} onClick={() => { setWorkflowExitOpen(false); void saveDraftNow(true) }}>保存草稿并离开</button>
+        </div>
+      </ComposerModal> : null}
       {preview ? <PostComposerPreview payload={{ ...preview.payload, imageUrls }} postId={preview.id}
         author={author ?? { nickname: '当前用户' }} localMedia={previewAssets}
         onClose={() => finishPostPreview('editing')} onPublish={() => finishPostPreview('publish')} publishDisabled={videosBusy} /> : null}
@@ -1034,7 +1076,7 @@ export function PostCreateForm({
         {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>
           : <span role="status" className="min-w-0 break-words">{hasDraftContent ? draftStatus : ''}{draftDeleted ? '；需手动保存为新草稿。' : ''}</span>}
         {draftReadIssue && draftReady ? <button type="button" className="shrink-0 underline" onClick={() => { if (hasDraftContent) void saveDraftNow(); else setDraftRestoreAttempt((attempt) => attempt + 1) }}>重试同步</button> : null}
-        <Link href="/drafts" className="shrink-0 py-1 font-semibold text-brand-700 hover:underline dark:text-sky-300">云端草稿箱</Link>
+        <Link href="/drafts" className="workflow-existing-drafts-link shrink-0 py-1 font-semibold text-brand-700 hover:underline dark:text-sky-300">云端草稿箱</Link>
       </div>
       <div className={composerSection + ' post-composer-workspace'}>
       <div className="post-composer-main min-w-0 space-y-5">
@@ -1054,6 +1096,8 @@ export function PostCreateForm({
           </div>
         </ComposerDraftConflict>
       ) : null}
+      {workflow.mobile ? <MobilePostMediaStrip urls={workflowUrls} showUploading={workflowHasPendingImages || videosBusy} onMedia={() => workflow.go('media')} /> : null}
+      <div className="workflow-compose-content space-y-5" data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>
         <input value={title} onChange={(event) => setTitle(event.target.value)} className={composerTitle} placeholder="请输入帖子标题" />
@@ -1102,7 +1146,7 @@ export function PostCreateForm({
         {errors.content ? <p className="mt-2 text-sm font-bold text-red-600">{errors.content}</p> : null}
 
       <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
-        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={() => { setPhotoOpen(true); imagesUploaderRef.current?.openPicker() }}>
+        <button type="button" className={composerTool} aria-expanded={photoOpen} aria-controls="composer-photos" onClick={pickMediaFromToolbar}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> {videoPickerEnabled ? '图片/视频' : '图片'}{imageUrls.length ? ' ' + imageUrls.length : ''}
         </button>
         <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="composer-topics" onClick={() => setTopicOpen((value) => !value)}>
@@ -1120,10 +1164,13 @@ export function PostCreateForm({
           }}
           onSelectEmoji={(emoji) => editorRef.current?.insertText(emoji)}
         />
+        {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onClick={() => setFormatToolsOpen(current => !current)}>文字格式</button> : null}
       </div>
       </div>
+      </div>
+      <div className="workflow-media-content">
       <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
-        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onStandaloneVideos={videoPickerEnabled ? files => videosUploaderRef.current?.addFiles(files) : undefined} onChange={setImageUrls} onBusyChange={setImagesUploading} showTransferProgress composerGallery />
+        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onStandaloneVideos={videoPickerEnabled ? files => videosUploaderRef.current?.addFiles(files) : undefined} onChange={setImageUrls} onBusyChange={setImagesUploading} onUploadStateChange={state => setWorkflowHasPendingImages(state.pendingCount > 0 || state.failedCount > 0)} showTransferProgress composerGallery />
       </div>
       <PostComposerVideos ref={videosUploaderRef} onAvailabilityChange={setVideoPickerEnabled} ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
         onBusyChange={setPostVideoBusy} asyncPublication
@@ -1132,10 +1179,13 @@ export function PostCreateForm({
         onDurable={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onReady={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onRemove={id => setVideoAssetIds(current => current.filter(existing => existing !== id))} />
+      </div>
+      <div className="workflow-compose-content">
       <div id="composer-topics" hidden={!topicOpen && !errors.topicNames}>
         <PostTopicPicker value={topicNames} onChange={setTopicNames} error={errors.topicNames} />
       </div>
       {!topicOpen && topicNames.length ? <p className="flex min-w-0 flex-wrap gap-2 text-sm text-sky-700 dark:text-sky-400">{topicNames.map((name) => <span key={name} className="[overflow-wrap:anywhere]">#{name}</span>)}</p> : null}
+      </div>
       </div>
       <PostComposerSettings>
       <PostComposerValueSetting actual={boardId} onApply={setBoardId} title="发布板块" icon="board" value={boards.find((board) => board.id === boardId)?.name || '请选择'} forceOpen={Boolean(errors.boardId)}>
@@ -1224,6 +1274,10 @@ export function PostCreateForm({
         </div>
       ) : null}
       </div>
+      <MobilePostActionBar workflow={workflow} hasMedia={hasWorkflowMedia} onNext={nextWorkflowStep} disabled={!draftReady || isSubmitting || isExplicitSaving}>
+        <button type="button" onClick={() => void openPostPreview()} disabled={!draftReady || isSubmitting || isExplicitSaving || (!hasDraftContent && !imagesUploading)} className="post-composer-header-secondary">预览</button>
+        <button type="submit" disabled={isSubmitting || isExplicitSaving || imagesUploading || editorMediaBusy || waitingToSubmit || !draftReady} className={composerSubmit}>{isSubmitting ? '发布中…' : waitingToSubmit ? '上传后提交' : '发布'}</button>
+      </MobilePostActionBar>
     </form>
   )
 }
