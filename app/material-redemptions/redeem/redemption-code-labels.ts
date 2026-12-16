@@ -41,4 +41,3 @@ export function statusLabel(status: HistoryItem['status']) {
   if (status === 'FAILED') return '发放失败'
   return '发放中'
 }
-

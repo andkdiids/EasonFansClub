@@ -25,9 +25,14 @@ async function main(){
   for(let i=1;i<5;i++)await prisma.socialPostComment.create({data:{id:ids[2]+'-reply-'+i,postId:ids[2],authorId:userIds[1],parentId:ids[2]+'-c0',content:'隔离回复分页'+i,createdAt:new Date(Date.UTC(2026,11,1,1,0,i))}})
   await prisma.socialPostComment.update({where:{id:ids[2]+'-reply'},data:{createdAt:new Date(Date.UTC(2026,11,1,1,0,0))}})
   const raw=(await getPublicSocialPostFeed({limit:50,viewerId:userIds[0]})).items.filter(p=>ids.includes(p.id))
-  queries.length=0;await addFeedCommentPreviews(raw.slice(0,1),userIds[0],db);const oneQueries=queries.length
+  assert.equal(raw.length, ids.length)
+  // Prisma skips comment-author/count lookups for an empty post. Compare a populated post
+  // with the full batch regardless of the feed order or the order of the database rows.
+  const populated=raw.find(post=>post.id===ids[2])
+  assert.ok(populated, 'query-count comparison must use the populated fixture')
+  queries.length=0;await addFeedCommentPreviews([populated],userIds[0],db);const oneQueries=queries.length
   queries.length=0;const result=await addFeedCommentPreviews(raw,userIds[0],db);const threeQueries=queries.length
-  assert.equal(threeQueries,oneQueries);assert.ok(threeQueries<=5);pass('real MySQL query count stays constant for one versus three posts')
+  assert.equal(threeQueries,oneQueries,'query count must stay constant with populated roots');assert.ok(threeQueries<=5);pass('real MySQL query count stays constant for one versus three posts')
   const find=(id:string)=>result.find(p=>p.id===id)! as typeof result[number]&{commentsPreview:{id:string;canDelete:boolean;replyCount:number}[];commentsPreviewNextCursor:string|null}
   assert.equal(find(ids[0]).commentsPreview.length,0);assert.equal(find(ids[1]).commentsPreview.length,2);assert.equal(find(ids[2]).commentsPreview.length,3)
   assert.deepEqual(find(ids[2]).commentsPreview.map(c=>c.id),[0,1,2].map(i=>ids[2]+'-c'+i));assert.ok(find(ids[2]).commentsPreview.every(c=>c.canDelete));assert.equal(find(ids[2]).commentsPreview[0].replyCount,5);pass('zero/two/three roots, Web order, soft-delete exclusion and root reply counts')

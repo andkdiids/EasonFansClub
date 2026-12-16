@@ -208,16 +208,6 @@ export function HomeHero({
       </>}
       {carouselSlides.length > 1 ? (
         <div className="absolute bottom-5 right-5 z-10 flex items-center gap-2 sm:bottom-8 sm:right-8" aria-label="首页主视觉轮播控件">
-          <div className="flex items-center gap-1.5" aria-label="选择主视觉">
-            {carouselSlides.map((slide, slideIndex) => <button
-              key={slide.type === 'concert' ? 'recording-sessions' : `site-${slideIndex}`}
-              type="button"
-              aria-label={`转到第 ${slideIndex + 1} 张主视觉${slide.type === 'concert' ? '：Recording Sessions' : ''}`}
-              aria-current={slideIndex === index ? 'true' : 'false'}
-              onClick={() => setIndex(slideIndex)}
-              className="homepage-hero-indicator"
-            />)}
-          </div>
           <button type="button" aria-label="上一张主视觉" onClick={previous} className="hero-icon-button">{String.fromCharCode(0x2039)}</button>
           <button type="button" aria-label="下一张主视觉" onClick={next} className="hero-icon-button">{String.fromCharCode(0x203a)}</button>
         </div>

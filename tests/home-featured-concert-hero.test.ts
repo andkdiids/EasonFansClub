@@ -97,7 +97,7 @@ test('轮播索引支持上一张、下一张、循环和空数据', () => {
   assert.equal(getHomepageHeroSwipeDirection(20), null)
 })
 
-test('Recording Sessions 复用原 Hero 轮播、自动切换、按钮和分页指示器', () => {
+test('Recording Sessions 复用原 Hero 轮播、自动切换、和左右箭头，不再显示圆点', () => {
   const hero = read('components/HomeHero.tsx')
   const surface = read('components/HomeLayoutSurface.tsx')
   assert.match(hero, /createHomepageHeroCarouselSlides\(visibleSlides, featuredConcert\)/)
@@ -109,12 +109,13 @@ test('Recording Sessions 复用原 Hero 轮播、自动切换、按钮和分页�
   assert.match(hero, /演出日期/)
   assert.match(hero, /进入专题/)
   assert.match(hero, /aria-roledescription="carousel"/)
-  assert.match(hero, /aria-current=\{slideIndex === index \? 'true' : 'false'\}/)
   assert.match(hero, /getAdjacentHomepageHeroIndex\(current, carouselSlides\.length, 1\)/)
   assert.match(hero, /getHomepageHeroSwipeDirection\(event\.clientX - startX\)/)
   assert.match(hero, /swipedRef\.current = true/)
   assert.match(hero, /event\.preventDefault\(\)/)
-  assert.match(hero, /onClick=\{\(\) => setIndex\(slideIndex\)\}/)
+  assert.doesNotMatch(hero, /homepage-hero-indicator|选择主视觉/)
+  assert.match(hero, /aria-label="下一张主视觉"/)
+  assert.match(hero, /aria-label="上一张主视觉"/)
   assert.match(hero, /\[carouselSlides\.length, index, isFocused, isHovered, isPageVisible, isPointerDragging\]/)
   assert.match(hero, /activeSiteSlide\?\.href \|\| '#community-content'/)
   assert.match(hero, /onError=\{\(\) => setFailedConcertImageUrl\(activeConcert\.backgroundImageUrl\)\}/)
@@ -129,7 +130,7 @@ test('专题 slide 与原轮播共用固定高度，CTA 和移动端背景样式
   assert.match(css, /\.community-concert-hero-image \{ object-position:center; \}/)
   assert.match(css, /\.community-concert-hero-cta \{ min-height:42px;/)
   assert.match(css, /\.community-concert-hero-title \{ max-width:100%;/)
-  assert.match(css, /\.homepage-hero-indicator\[aria-current="true"\]/)
+  assert.match(css, /\.hero-icon-button/)
 })
 
 test('活动中心继续使用独立展示开关，不随首页 Hero 状态改动', () => {

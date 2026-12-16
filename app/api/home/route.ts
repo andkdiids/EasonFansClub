@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server'
 import {
   getHomeActivities,
   getHomeAlbums,
-  getHomeAnywhereDoorLatest,
+  getHomeAnywhereDoorItems,
   getHomeDailyMusicRecommendation,
   getHomeDailyPrescriptionReward,
   getHomeSalonPosts,
@@ -28,22 +28,23 @@ export async function GET(request: Request) {
     const user = auth.user
     const existingAnonymousId = cookieStore.get(DAILY_MUSIC_ANONYMOUS_COOKIE)?.value
     const anonymousId = user ? undefined : existingAnonymousId || randomUUID()
-    const [activities, albums, stats, dailyMusic, siteStats, todayEvents, anywhereDoor, dailyPrescriptionReward, salonPosts] = await Promise.all([
+    const [activities, albums, stats, dailyMusic, siteStats, todayEvents, anywhereDoorItems, dailyPrescriptionReward, salonPosts] = await Promise.all([
       getHomeActivities(),
       getHomeAlbums(user?.id),
       getHomeUserStats(user?.id),
       getHomeDailyMusicRecommendation(user?.id, anonymousId),
       getHomeSiteStats(),
       getHomeTodayEvents(),
-      getHomeAnywhereDoorLatest(),
+      getHomeAnywhereDoorItems(),
       getHomeDailyPrescriptionReward(user?.id),
       getHomeSalonPosts(),
     ])
 
+    const anywhereDoor = anywhereDoorItems[0] ?? null
     const growth = stats ? await getGrowthSummary(stats.experience) : null
     const checkedInToday = Boolean(stats?.checkIns.length)
     const todayCheckInCount = siteStats?.todayCheckIns ?? 0
-    const response = NextResponse.json({ messages: [], activities, albums, stats: stats && growth ? { ...stats, ...growth } : stats, checkedInToday, todayCheckInCount, dailyMusic, siteStats, todayEvents, anywhereDoor, dailyPrescriptionReward, salonPosts, entertainmentRanking: null }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } })
+    const response = NextResponse.json({ messages: [], activities, albums, stats: stats && growth ? { ...stats, ...growth } : stats, checkedInToday, todayCheckInCount, dailyMusic, siteStats, todayEvents, anywhereDoor, dailyPrescriptionReward, salonPosts, anywhereDoorItems, entertainmentRanking: null }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } })
     if (!user && anonymousId && !existingAnonymousId) {
       response.cookies.set(DAILY_MUSIC_ANONYMOUS_COOKIE, anonymousId, {
         httpOnly: true,
@@ -60,7 +61,7 @@ export async function GET(request: Request) {
         { model: 'Activity', query: 'findMany', feature: 'home.activities' },
         { model: 'MusicAlbum', query: 'findMany', feature: 'home.albums' },
         { model: 'User', query: 'findUnique', feature: 'home.stats' },
-        { model: 'SocialPost', query: 'findFirst', feature: 'home.anywhereDoor' },
+        { model: 'SocialPost', query: 'findMany', feature: 'home.anywhereDoor' },
         { model: 'SalonPost', query: 'findMany', feature: 'home.salon' },
       ],
     }, error)
