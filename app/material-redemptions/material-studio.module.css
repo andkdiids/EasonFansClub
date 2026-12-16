@@ -2,6 +2,7 @@
 .page { box-sizing:border-box; width:100%; min-width:0; max-width:1736px; margin:0 auto; padding:clamp(14px,2.5vw,34px) clamp(12px,2vw,26px) calc(32px + var(--mobile-bottom-nav-total,0px) + env(safe-area-inset-bottom,0px)); color:var(--foreground); }
 .catalog { container:materialCatalog / inline-size; }
 .header { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:12px 24px; margin-bottom:18px; }
+.catalog .header { align-items:center; }
 .header h1 { margin:6px 0 3px; font-size:clamp(1.45rem,3vw,2.25rem); line-height:1.16; font-weight:750; letter-spacing:-.025em; overflow-wrap:anywhere; }
 .header p,.backLink,.time,.stock,.summary { color:var(--foreground-muted); }
 .header p { margin:0; font-size:.8rem; }

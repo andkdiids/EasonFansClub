@@ -72,7 +72,7 @@ export function MaterialRedemptionsClient() {
   return (
     <main className={`site-page-main ${styles.page} ${styles.catalog}`}>
       <header className={styles.header}>
-        <div><Link href="/" className={styles.backLink}>← 返回首页</Link><h1>还有什么可以送给你</h1><p>私家E院官方物料 · 兑换与收藏</p></div>
+        <div><Link href="/" className={styles.backLink}>← 返回首页</Link><h1 className={styles.screenReader}>物料兑换</h1><p>私家E院官方物料 · 兑换与收藏</p></div>
         <nav aria-label="物料兑换快捷入口" className={styles.quickActions}>
           <Link href="/material-redemptions/redeem" className={styles.primary}>兑换码兑换</Link>
           <Link href="/material-redemptions/me" className={styles.secondary}>我的兑换</Link>

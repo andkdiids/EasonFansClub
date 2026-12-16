@@ -89,7 +89,7 @@ export function RedemptionCodeClient() {
             <Link href="/material-redemptions/redeem/packet">口令红包 <span aria-hidden="true">›</span></Link>
           </div>
         </nav>
-        <h1>兑换码兑换</h1>
+        <h1 className={styles.screenReader}>兑换码</h1>
       </header>
 
       <section className={styles.codePanel}>
