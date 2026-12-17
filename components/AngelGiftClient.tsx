@@ -739,10 +739,9 @@ export function AngelGiftClient({ initialData }: Props) {
     if (continueDrawing) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.angel-gift-draw-option:not(:disabled)')?.focus())
   }
 
-  const upcomingPreview = upcomingCampaign && upcomingCampaign.id !== campaign?.id ? <section className="angel-gift-theme-card angel-gift-upcoming-card" aria-labelledby="angel-gift-upcoming-title">
-    {upcomingCampaign.visualUrl ? <Image className="angel-gift-theme-visual" src={upcomingCampaign.visualUrl} alt={`${upcomingCampaign.title}主题视觉`} width={112} height={76} unoptimized /> : null}
-    <div><h2 id="angel-gift-upcoming-title">{upcomingCampaign.title}</h2>{upcomingCampaign.description ? <p className="angel-gift-theme-description">{upcomingCampaign.description}</p> : null}</div>
-    <div className="angel-gift-status"><span>待开始</span><small>开始于 {formatDate(upcomingCampaign.startsAt, true)}</small></div>
+  const upcomingPreview = upcomingCampaign && upcomingCampaign.id !== campaign?.id ? <section className="angel-gift-upcoming-card" aria-labelledby="angel-gift-upcoming-title">
+    <h2 id="angel-gift-upcoming-title">{upcomingCampaign.title}</h2>
+    <time dateTime={upcomingCampaign.startsAt ?? undefined}>{formatDate(upcomingCampaign.startsAt, true)} 开启</time>
   </section> : null
 
   return (
@@ -767,12 +766,11 @@ export function AngelGiftClient({ initialData }: Props) {
               aria-label={`${option.title}，${statusLabels[option.status] || option.status}，${availabilityLabels[option.availability] || '参与状态未知'}${selected ? '，当前主题' : '，切换主题'}`}
             >
               <span className="angel-gift-campaign-card-content">
-                <span className="angel-gift-campaign-card-topline"><span className="angel-gift-campaign-status"><span aria-hidden="true" />{statusLabels[option.status] || option.status}</span>{selected ? null : <span className="angel-gift-campaign-enter">切换主题</span>}</span>
+                <span className="angel-gift-campaign-card-topline"><span className="angel-gift-campaign-status"><span aria-hidden="true" />{statusLabels[option.status] || option.status}</span><span className="angel-gift-campaign-card-meta">{selected ? null : <span className="angel-gift-campaign-enter">切换主题</span>}{option.endsAt ? <time className={styles.campaignDate} dateTime={option.endsAt}>至 {formatDate(option.endsAt, true)}</time> : null}</span></span>
                 <span className="angel-gift-campaign-card-main">
                   <span className="angel-gift-campaign-card-copy">
                     <strong className="angel-gift-campaign-title">{option.title}</strong>
                     {option.description ? <span className="angel-gift-campaign-description">{option.description}</span> : null}
-                    {option.endsAt ? <time className={styles.campaignDate} dateTime={option.endsAt}>至 {formatDate(option.endsAt, true)}</time> : null}
                   </span>
                   {option.visualUrl ? <Image src={option.visualUrl} alt="" aria-hidden="true" width={68} height={68} className="angel-gift-campaign-card-image" unoptimized /> : null}
                 </span>

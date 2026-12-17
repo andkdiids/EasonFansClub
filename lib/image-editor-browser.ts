@@ -53,6 +53,7 @@ export type RenderedImageEditorCanvas = {
 
 export type RenderImageEditorOptions = Readonly<{
   showCropOverlay?: boolean
+  cropHandleSize?: number
 }>
 
 function numberInRange(value: number, min: number, max: number) {
@@ -395,7 +396,7 @@ function drawSelection(context: CanvasRenderingContext2D, annotation: ImageEdito
   context.restore()
 }
 
-function drawCropOverlay(context: CanvasRenderingContext2D, crop: ImageEditorRect | null, fullRect: ImageEditorRect, scale: number, offset: ImageEditorPoint) {
+function drawCropOverlay(context: CanvasRenderingContext2D, crop: ImageEditorRect | null, fullRect: ImageEditorRect, scale: number, offset: ImageEditorPoint, handleSize = 10) {
   if (!crop) {
     context.save()
     context.strokeStyle = 'rgba(255,255,255,.85)'
@@ -419,7 +420,7 @@ function drawCropOverlay(context: CanvasRenderingContext2D, crop: ImageEditorRec
   context.strokeRect(x, y, width, height)
   context.fillStyle = '#fff'
   for (const handle of [[x, y], [x + width, y], [x, y + height], [x + width, y + height]]) {
-    context.fillRect(handle[0] - 5, handle[1] - 5, 10, 10)
+    context.fillRect(handle[0] - handleSize/2, handle[1] - handleSize/2, handleSize, handleSize)
   }
   context.restore()
 }
@@ -471,7 +472,7 @@ export function renderImageEditorState(
     const selected = state.annotations.find((annotation) => annotation.id === selectedId)
     if (selected) drawSelection(context, selected, scale, offset)
   }
-  if (showCropOverlay) drawCropOverlay(context, state.crop, fullRect, scale, offset)
+  if (showCropOverlay) drawCropOverlay(context, state.crop, fullRect, scale, offset, options.cropHandleSize)
   return {
     canvas,
     width: canvas.width,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
+import Module from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -187,6 +188,47 @@ test('real MySQL avatar market financial transactions and recovery',async t=>{
     const after=await getAvatarFrameCollection(fresh.id,at)
     assert.equal(after.items.find(row=>row.frameId===item.avatarFrameId)?.market?.canRenew,false)
     assert.equal(after.items.length,1)
+  })
+  await scenario('admin delist and placement edit preserve held entitlement, receipt and approved original', async () => {
+    const owner = await user('replacement-owner', 0), holder = await user('replacement-holder'), shopper = await user('replacement-shopper')
+    const item = await product('admin-replacement-' + suffix, owner)
+    const first = await purchaseFrame({ buyerId: holder.id, productId: item.id, durationDays: 30, requestKey: randomUUID() }, { db, clock: () => now })
+    const before = await db.frameSubmission.findUniqueOrThrow({ where: { id: item.activeSubmissionId }, include: { FinalAsset: true } })
+    const previousReceipt = await db.frameMarketExchange.findUniqueOrThrow({ where: { id: first.exchange.id } })
+    const previousRight = await db.userAvatarFrame.findUniqueOrThrow({ where: { id: first.exchange.ownershipId } })
+    const loader = Module as unknown as { _load: (name: string, ...rest: unknown[]) => unknown }
+    const previous = loader._load
+    let permitted = false
+    loader._load = function (name, ...rest) {
+      if (name === '@/lib/prisma') return { prisma: db }
+      if (name === '@/lib/security') return { rejectInvalidRequestOrigin: () => null, requireAdmin: async (permission: string) => {
+        assert.equal(permission, 'avatar_frame_manage')
+        return permitted ? { user: { id: buyer.id } } : { response: new Response(null, { status: 403 }) }
+      } }
+      if (name === '@/lib/tencent-cos') return { getCosUrl: (key: string) => 'https://example.invalid/' + key,
+        deleteFromCos: () => assert.fail('published and submitted history must not be removed') }
+      return previous.call(this, name, ...rest)
+    }
+    const { PATCH, DELETE } = await import('../app/api/admin/avatar-frames/[frameId]/route').finally(() => { loader._load = previous })
+    const params = { params: Promise.resolve({ frameId: item.avatarFrameId }) }
+    const send = (method: 'PATCH' | 'DELETE', data: object) => (method === 'PATCH' ? PATCH : DELETE)(
+      new Request('https://example.invalid/admin', { method, body: JSON.stringify(data) }), params)
+    assert.equal((await send('PATCH', { marketListed: false })).status, 403)
+    permitted = true
+    assert.equal((await send('PATCH', { marketListed: false })).status, 200)
+    const staleCheckout = { buyerId: shopper.id, productId: item.id, durationDays: 30 as const, requestKey: randomUUID() }
+    await assert.rejects(purchaseFrame(staleCheckout, { db, clock: () => now }), /PRODUCT_UNAVAILABLE/)
+    const storageKey = 'avatar-frames/2026-12/' + randomUUID() + '.png'
+    assert.equal((await send('PATCH', { storageKey, imageUrl: 'https://example.invalid/' + storageKey })).status, 409)
+    assert.equal((await send('PATCH', { frameScale: 1.2 })).status, 200)
+    assert.equal((await send('DELETE', { confirm: true })).status, 409)
+    assert.deepEqual(await db.frameSubmission.findUniqueOrThrow({ where: { id: item.activeSubmissionId }, include: { FinalAsset: true } }), before)
+    assert.deepEqual(await db.frameMarketExchange.findUniqueOrThrow({ where: { id: first.exchange.id } }), previousReceipt)
+    assert.deepEqual(await db.userAvatarFrame.findUniqueOrThrow({ where: { id: previousRight.id } }), previousRight)
+    assert.equal((await db.user.findUniqueOrThrow({ where: { id: shopper.id } })).points, shopper.points)
+    const rendered = await db.avatarFrame.findUniqueOrThrow({ where: { id: item.avatarFrameId } })
+    assert.equal(rendered.frameScale, 1.2)
+    assert.equal(rendered.status, 'ACTIVE')
   })
  }finally{await db.$disconnect()}
 })

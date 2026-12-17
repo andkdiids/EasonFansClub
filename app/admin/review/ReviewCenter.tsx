@@ -482,7 +482,7 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
         {item.actions.approve ? <button type="button" onClick={onApprove} disabled={busy} className="min-h-10 min-w-0 flex-1 bg-emerald-700 px-3 py-2 text-center text-xs font-black text-white disabled:opacity-50">通过</button> : null}
         {item.actions.reject ? <button type="button" onClick={onReject} disabled={busy} className="min-h-10 min-w-0 flex-1 border border-red-200 px-3 py-2 text-center text-xs font-black text-red-700 disabled:opacity-50">拒绝</button> : null}
       </div> : <div className="flex w-full flex-wrap gap-2">
-        {item.actions.edit && item.actions.editUrl ? <Link href={item.actions.editUrl} className="min-h-9 border border-slate-200 px-3 py-2 text-center text-xs font-black text-slate-600">修改资料</Link> : null}
+        {item.actions.edit && item.actions.editUrl ? <Link href={item.actions.editUrl} className="min-h-9 border border-slate-200 px-3 py-2 text-center text-xs font-black text-slate-600">{item.frameReview ? '管理头像框' : '修改资料'}</Link> : null}
         {item.actions.reject ? <button type="button" onClick={onReject} disabled={busy} className="min-h-9 border border-red-200 px-3 py-2 text-xs font-black text-red-700 disabled:opacity-50">拒绝</button> : null}
         {item.actions.approve ? <button type="button" onClick={onApprove} disabled={busy} className="min-h-9 bg-emerald-700 px-3 py-2 text-xs font-black text-white disabled:opacity-50">通过</button> : null}
         {item.actions.delete ? <button type="button" onClick={onDelete} disabled={busy} className="min-h-9 border border-red-300 px-3 py-2 text-xs font-black text-red-800 disabled:opacity-50">删除</button> : null}

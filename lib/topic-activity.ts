@@ -529,7 +529,7 @@ async function notifyCompletedTopicActivityRewards(participationIds: readonly st
         type: 'ACTIVITY',
         title: '话题活动奖励已发放',
         content: `你参与「${participation.Activity.title}」获得：${items.join('、')}。`,
-        link: `/activities/${participation.activityId}`,
+        link: participation.RewardGrants.some(g=>g.kind==='POINTS' && (g.points || 0)>0) ? '/registration-fee?notice=reward' : `/activities/${participation.activityId}`,
         activityId: participation.activityId,
         key: `topic-activity-reward:${participation.id}`,
       }],

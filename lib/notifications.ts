@@ -1,3 +1,4 @@
+import { resolveLegacyRewardNoticeLinks } from './reward-notice-history'
 import { prisma } from '@/lib/prisma'
 import { getPairRelations, type PairRelation } from '@/lib/relation'
 import { publicProfileIpRegion } from '@/lib/ip-region'
@@ -882,13 +883,14 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         logNotificationError('list.actor-growth-levels', { userId, page, pageSize, category }, growthLevelResult.reason)
         return [...defaultGrowthLevels]
       })()
+  const feeTargets = await resolveLegacyRewardNoticeLinks(prisma,userId,personal,err=>logNotificationError('list.fee-reward-links',{userId,page},err))
   const personalById = new Map(personal.map((item) => [item.id, item]))
   const systemById = new Map(system.map((item) => [item.id, item]))
   const merged: UnifiedNotification[] = rows.flatMap((row): UnifiedNotification[] => {
     if (row.source === 'personal') {
       const item = personalById.get(row.id)
       if (!item) return []
-      const link = normalizeStoredInternalPath(item.link)
+      const link = feeTargets.get(item.id) || normalizeStoredInternalPath(item.link)
       const moderationResult = isModerationResultNotification({ type: item.type, link, key: item.key })
       const actor = moderationResult ? null : item.User_Notification_actorIdToUser
       const actorNickname = actor ? getPublicUserDisplayName(actor) : null

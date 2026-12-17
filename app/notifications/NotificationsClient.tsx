@@ -1,5 +1,6 @@
 'use client'
 
+import { readRewardNoticeLink } from '@/lib/reward-notice-link'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { notificationNavigationMemory as listMemory, notificationReadMemory } from '@/lib/notification-navigation-memory'
@@ -51,6 +52,7 @@ function isBirthdayNotification(item: UnifiedNotification) {
  * - 返回 null 时该通知不展示智能入口（如无任何跳转目标的系统公告，仅可标记已读 / 清除）。
  */
 function getSmartEntry(item: UnifiedNotification): { label: string; href?: string; action?: 'dock' } | null {
+  if (item.source === 'personal' && readRewardNoticeLink(item.link)) return {label:'查看挂号费记录',href:item.link!}
   if (item.key?.startsWith('post-publication-failure:')) {
     const prefix = '/admin/posts/publication-events?postId='
     if (item.link?.startsWith(prefix)) return { label: '查看详情', href: item.link }
@@ -924,6 +926,13 @@ export function NotificationsClient({
     // The caller may already have resolved a letter target (including a link
     // rebuilt from the trusted notification key), so prefer it when present.
     const target = resolvedTarget || getNotificationTarget(item)
+    const feeEntry = item.source === 'personal' ? readRewardNoticeLink(item.link) : null
+    if (feeEntry) {
+      void markRead(item)
+      const handled = !window.dispatchEvent(new CustomEvent('friend-dock:open',{cancelable:true,detail:{action:'fee-history',recordId:feeEntry.recordId}}))
+      if (!handled) router.push(item.link!)
+      return true
+    }
     await markRead(item)
     if (!target) return false
     window.sessionStorage.setItem(notificationStorageKey('notifications:return-state', viewerId), JSON.stringify({
@@ -1190,7 +1199,8 @@ export function NotificationsClient({
     function handleCardActivate() {
       // 顺大师两类通知（普通被顺 / 神秘来信）统一走带「前往调查」的详情弹窗，
       // 卡片内的「打开神秘来信」智能入口仍然是一键直达信件。
-      if (shunRound || systemNotification) openSystemNotification(item)
+      if (item.source==='personal' && readRewardNoticeLink(item.link)) void navigateToNotification(item)
+      else if (shunRound || systemNotification) openSystemNotification(item)
       else if (target) void navigateToNotification(item, letterHref || target)
       else void markRead(item)
     }
@@ -1200,6 +1210,7 @@ export function NotificationsClient({
         <article
           role={target ? 'link' : 'button'}
           tabIndex={0}
+          data-fee-entry={item.source==='personal' && Boolean(readRewardNoticeLink(item.link)) || undefined}
           onClick={handleCardActivate}
           onKeyDown={(event) => {
             if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {

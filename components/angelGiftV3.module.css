@@ -73,7 +73,7 @@ dialog.cabinetDialog[open] { position:fixed; inset:0; width:min(calc(100% - 24px
 button.skip { border:0; background:none; text-decoration:underline; text-underline-offset:3px; }
 .skip:focus-visible,.skip input:focus-visible { outline:2px solid #f2dcb8; outline-offset:3px; }
 @media(max-width:414px) { .fees { column-gap:4px; font-size:11px; } .skip{gap:3px} }
-.campaignDate { display:block; margin-top:6px; color:var(--angel-gift-card-muted); font-size:11px; font-variant-numeric:tabular-nums; }
+.campaignDate { display:block; color:var(--angel-gift-card-muted); font-size:11px; font-variant-numeric:tabular-nums; }
 .editorial :global(.angel-gift-campaign-card.is-selected) .campaignDate { color:var(--angel-gift-card-selected-muted); }
 .editorial .multiRound { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:calc((100% - 8px) / 2); gap:8px; overflow-x:auto; scroll-snap-type:x proximity; align-items:stretch; scrollbar-width:thin; padding:0 0 3px; }
 .multiRound > button { scroll-snap-align:start; }

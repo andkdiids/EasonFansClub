@@ -32,6 +32,7 @@ export type AdminAvatarFrame = AvatarFramePlacement & {
   stats: { grantedUsers: number; equippedUsers: number; records: number }
   source?: 'CREATOR' | 'OFFICIAL'
   distribution?: Pick<OfficialFrameOffer, 'mode' | 'visible' | 'enabled'> | null
+  sourceRevisionId?: string | null
   creatorMarketStatus?: 'BLOCKED' | 'LISTED' | 'UNLISTED' | null
 }
 
@@ -116,6 +117,21 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date)
 }
 
+function CreatorSourceRevision({ busy, onSave }: { busy: boolean; onSave: (original: File | null, final: File | null, reason: string) => Promise<void> }) {
+  const [original, setOriginal] = useState<File | null>(null)
+  const [final, setFinal] = useState<File | null>(null)
+  const [reason, setReason] = useState('')
+  return <fieldset className="space-y-2 rounded-lg border p-3 text-xs">
+    <legend className="px-1 font-bold">修改原稿与发布图</legend>
+    <p>原稿主图进入创作编辑器，原有挂件独立保留；发布成品是用户实际看到的透明 PNG。两者会一起切换，旧审核版本和持有权益保留。</p>
+    <label className="block">原稿主图<input type="file" accept="image/png,image/jpeg,image/webp" className="block max-w-full" disabled={busy} onChange={e => setOriginal(e.target.files?.[0] ?? null)} /></label>
+    <label className="block">发布成品 PNG<input type="file" accept="image/png" className="block max-w-full" disabled={busy} onChange={e => setFinal(e.target.files?.[0] ?? null)} /></label>
+    <label className="block">修改原因<input value={reason} maxLength={500} disabled={busy} onChange={e => setReason(e.target.value)} className="block min-h-9 w-full rounded border px-2" /></label>
+    <button type="button" className="min-h-9 rounded border px-3 font-bold disabled:opacity-50" disabled={busy || !original || !final || !reason.trim()}
+      onClick={() => { if (window.confirm('确认同时更新可编辑原稿与正式发布图？既有挂件、持有权益和历史审核版本保持不变。')) void onSave(original, final, reason) }}>更新原稿与发布图</button>
+  </fieldset>
+}
+
 export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }: {
   initialFrames: AdminAvatarFrame[]
   avatarUrl: string | null
@@ -178,6 +194,34 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
     setFrames(payload.frames || [])
   }
 
+  async function reviseSource(original: File | null, final: File | null, reason: string) {
+    if (!form?.id || activeRequest.current || !original || !final || !reason.trim()) return
+    const frame = frames.find(item => item.id === form.id)
+    if (!frame?.sourceRevisionId) { setError('没有可编辑的已审核版本，请刷新重试'); return }
+    const payload = new FormData()
+    payload.set('original', original)
+    payload.set('final', final)
+    payload.set('reason', reason)
+    payload.set('expectedVersion', frame.updatedAt)
+    payload.set('expectedRevision', frame.sourceRevisionId)
+    activeRequest.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch('/api/admin/avatar-frames/' + encodeURIComponent(frame.id) + '/source-revision', { method: 'POST', body: payload })
+      const result = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(result?.message || '未确认原稿和发布图已修改')
+      setMessage('已更新原稿与发布图，旧版本仍可在审核记录中查看')
+      setForm(null)
+      await reload()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '更新失败')
+    } finally {
+      activeRequest.current = false
+      setBusy(false)
+    }
+  }
+
   async function upload(file: File) {
     if (!form || activeRequest.current) return
     setError('')
@@ -211,7 +255,10 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
     setError('')
     try {
       const original = form.id ? frames.find(frame => frame.id === form.id) : undefined
-      const payload = original?.source === 'CREATOR' ? { effects: form.effects } : {
+      const payload = original?.source === 'CREATOR' ? {
+        effects: form.effects,
+        ...(Object.entries(geometrySnapshot(form)).some(([key, value]) => original[key as keyof AvatarFramePlacement] !== value) ? geometrySnapshot(form) : {}),
+      } : {
         ...(form.effects !== original?.effects ? { effects: form.effects } : {}),
         name: form.name,
         description: form.description,
@@ -244,18 +291,26 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
   }
 
   async function toggleStatus(frame: AdminAvatarFrame) {
+    if (activeRequest.current) return
+    const creator = frame.source === 'CREATOR'
+    const unlist = frame.creatorMarketStatus === 'LISTED'
+    if (creator && unlist && !window.confirm('下架后不再销售或续期；已获得的使用权、到期时间和历史记录均保留。确定下架？')) return
+    activeRequest.current = true
+    setError('')
     setBusy(true)
     try {
       const response = await fetch(`/api/admin/avatar-frames/${frame.id}`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status: frame.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE' }),
+        body: JSON.stringify(creator ? { marketListed: !unlist } : { status: frame.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE' }),
       })
-      if (!response.ok) throw new Error('状态更新失败')
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.message || '状态更新失败')
+      if (creator) setMessage(unlist ? '作品已下架，既有使用权不受影响' : '作品已重新上架')
       await reload()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '状态更新失败')
     } finally {
+      activeRequest.current = false
       setBusy(false)
     }
   }
@@ -330,7 +385,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {frames.map((frame) => (
-          <article key={frame.id} className="rounded-2xl border border-sky-100 bg-white p-4 dark:border-slate-700 dark:bg-slate-900" data-admin-frame-card={frame.id}>
+          <article key={frame.id} id={`frame-${frame.id}`} className="scroll-mt-24 rounded-2xl border border-sky-100 bg-white p-4 dark:border-slate-700 dark:bg-slate-900" data-admin-frame-card={frame.id}>
             <div className="flex items-start gap-3">
               <div className="grid h-20 w-20 shrink-0 place-items-center rounded-xl bg-slate-50 dark:bg-slate-800">
                 <AvatarFramePreview frameImageUrl={frame.imageUrl} frameName={frame.name} avatarUrl={avatarUrl} avatarFallback={avatarFallback} placement={frame} size={68} />
@@ -358,10 +413,11 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
             </div>
             <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-bold">
               <button type="button" onClick={() => openEditor(toForm(frame))} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">编辑 / 定位</button>
-              <button type="button" onClick={() => void toggleStatus(frame)} disabled={busy} className="rounded-lg border border-slate-200 px-2.5 py-1.5 disabled:opacity-50 dark:border-slate-700">{frame.status === 'ACTIVE' ? '停用' : '启用'}</button>
+              <button type="button" onClick={() => void toggleStatus(frame)} disabled={busy || frame.creatorMarketStatus === 'BLOCKED' || (frame.source === 'CREATOR' && frame.status !== 'ACTIVE')} className="rounded-lg border border-slate-200 px-2.5 py-1.5 disabled:opacity-50 dark:border-slate-700">{frame.source === 'CREATOR' ? (frame.creatorMarketStatus === 'BLOCKED' ? '违规停用' : frame.creatorMarketStatus === 'LISTED' ? '下架新购买' : '重新上架') : frame.status === 'ACTIVE' ? '停用' : '启用'}</button>
               {frame.source !== 'CREATOR' ? <button type="button" onClick={() => setOfferFrame({ frameId: frame.id, name: frame.name })} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">官方发放规则</button> : null}
               <button type="button" onClick={() => void loadGrants(frame.id)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700">发放记录</button>
-              <button type="button" onClick={() => void remove(frame)} disabled={busy} className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-rose-600 disabled:opacity-50 dark:border-rose-900">删除</button>
+              {frame.source === 'CREATOR' ? <span className="text-xs text-slate-500">下架后已拥有仍可用；投稿和交易记录不支持永久删除。</span> : null}
+              {frame.source !== 'CREATOR' ? <button type="button" onClick={() => void remove(frame)} disabled={busy} className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-rose-600 disabled:opacity-50 dark:border-rose-900">删除</button> : null}
             </div>
           </article>
         ))}
@@ -414,13 +470,16 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
 
             <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(260px,1fr)_minmax(0,1.2fr)]">
               <FrameEffectsEditor onUpload={setParticleBusy} key={form.id} frames={frames} form={form} avatarUrl={avatarUrl} onChange={effects=>setForm(current=>current?{...current,effects}:null)}/>
-              <div hidden={frames.some(f=>f.id===form.id && f.source==="CREATOR")} className="space-y-2">
+              <div className="space-y-2">
+
                 <AdminAvatarFrameCanvas imageUrl={form.imageUrl} avatarUrl={avatarUrl} frameName={form.name || '预览'} placement={form} onChange={setGeometry} onHistory={navigateGeometry} />
+                {frames.some(f => f.id === form.id && f.source === 'CREATOR') ? <CreatorSourceRevision key={form.id} busy={busy} onSave={reviseSource} /> : <>
                 <input ref={fileRef} type="file" accept="image/png" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} />
                 <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-black disabled:opacity-50 dark:border-slate-700">
                   {form.imageUrl ? '重新上传透明 PNG' : '上传透明 PNG'}
                 </button>
                 <p className="text-[10px] leading-relaxed text-slate-400">仅接受含 Alpha 通道的正方形 PNG，上限 {Math.round(AVATAR_FRAME_MAX_FILE_SIZE / 1024 / 1024)}MB。</p>
+                </>}
               </div>
 
               <div className="space-y-3">

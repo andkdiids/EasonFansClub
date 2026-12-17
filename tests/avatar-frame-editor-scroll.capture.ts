@@ -7,7 +7,7 @@ async function run() {
     import {createRoot} from 'react-dom/client'
     import {AvatarFrameManager} from './app/admin/avatar-frames/AvatarFrameManager'
     createRoot(document.querySelector('#root')).render(
-     <AvatarFrameManager initialFrames={[{id:'frame',name:'Fixture',imageUrl:'/frame.svg',avatarScale:1,avatarOffsetX:0,avatarOffsetY:0,frameScale:1,status:'ACTIVE',sortOrder:0,defaultValidityType:'PERMANENT',source:'OFFICIAL',stats:{grantedUsers:0,equippedUsers:0,records:0}}]} avatarUrl={null} avatarFallback="Fixture" />
+     <AvatarFrameManager initialFrames={[{id:'frame',name:'Fixture',imageUrl:'/frame.svg',avatarScale:1,avatarOffsetX:0,avatarOffsetY:0,frameScale:1,status:'ACTIVE',sortOrder:0,defaultValidityType:'PERMANENT',source:'OFFICIAL',stats:{grantedUsers:0,equippedUsers:0,records:0}},{id:'creator-frame',name:'Creator fixture',imageUrl:'/frame.svg',avatarScale:1,avatarOffsetX:0,avatarOffsetY:0,frameScale:1,status:'ACTIVE',sortOrder:0,defaultValidityType:'PERMANENT',source:'CREATOR',creatorMarketStatus:'LISTED',stats:{grantedUsers:1,equippedUsers:1,records:1}}]} avatarUrl={null} avatarFallback="Fixture" />
     )
   `)
   const browser = await chromium.launch()
@@ -19,7 +19,7 @@ async function run() {
     await page.goto('http://post-qa.test/')
     await page.addScriptTag({content:'window.__name = fn => fn;'})
     await page.addScriptTag({content:bundle.js})
-    await page.getByRole('button',{name:'编辑 / 定位'}).click()
+    await page.locator('[data-admin-frame-card="frame"]').getByRole('button',{name:'编辑 / 定位'}).click()
     const dialog=page.getByRole('dialog',{name:'头像框配置'})
     const scroll=page.locator('[data-avatar-frame-editor-scroll]')
     const canvas=dialog.getByLabel(/^头像框定位画布/)
@@ -56,6 +56,18 @@ async function run() {
     await dialog.getByRole('button',{name:'保存头像框'}).scrollIntoViewIfNeeded()
     const save = await dialog.getByRole('button',{name:'保存头像框'}).boundingBox()
     assert.ok(save && save.y >= 0 && save.y + save.height <= 620)
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click()
+    const creator = page.locator('[data-admin-frame-card="creator-frame"]')
+    assert.equal(await creator.getByRole('button',{name:'删除',exact:true}).count(),0)
+    await creator.getByRole('button',{name:'下架新购买'}).waitFor()
+    assert.ok((await creator.textContent())?.includes('已拥有仍可用'))
+    await creator.getByRole('button',{name:'编辑 / 定位'}).click()
+    await dialog.getByLabel('原稿主图').waitFor()
+    await dialog.getByLabel('发布成品 PNG').waitFor()
+    assert.ok(await dialog.getByRole('button',{name:'更新原稿与发布图'}).isDisabled())
+    await dialog.getByLabel(/^头像框定位画布/).waitFor()
+    await dialog.getByRole('button',{name:'保存头像框'}).scrollIntoViewIfNeeded()
+    console.log('Creator editor: published PNG upload and canvas reachable; listing controls keep ownership and do not offer hard delete')
     console.log('Official editor: focused-canvas wheel, touch pan both ways, positioning toggle, and reachable save')
   } finally { await browser.close() }
 }

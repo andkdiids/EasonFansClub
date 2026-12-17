@@ -590,7 +590,7 @@ export async function validateRedemptionReward(tx: Prisma.TransactionClient, use
 
 }
 
-export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId: string, snapshot: RedemptionRewardSnapshot, grantId: string, campaignName: string, now: Date) {
+export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId: string, snapshot: RedemptionRewardSnapshot, grantId: string, campaignName: string, now: Date, options?: {includeLedgerEvidence?:boolean}) {
   const avatarFrame = snapshot.avatarFrame
   let frameAlreadyOwned = false
   if (avatarFrame) {
@@ -647,6 +647,8 @@ export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId
     }
   }
 
+  let pointLogId:string|null=null
+  let ledgerEvidence: Awaited<ReturnType<typeof awardRegistrationFee>>['ledgerEvidence']
   let pointsAwarded = 0
   let pointsBusinessKey: string | null = null
   if (snapshot.type !== 'BADGE' && snapshot.pointsAmount > 0) {
@@ -657,12 +659,15 @@ export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId
       action: 'USER_REWARD',
       reason: /^packet-[a-f0-9-]{36}$/i.test(grantId) ? `口令红包：${campaignName}` : `兑换码奖品：${campaignName}`,
       businessKey: pointsBusinessKey,
+      includeLedgerEvidence:options?.includeLedgerEvidence,
       now,
     })
     pointsAwarded = award.awardedAmount
+    pointLogId=award.pointLogId
+    ledgerEvidence=award.ledgerEvidence
   }
 
-  return { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey }
+  return { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey, pointLogId, ...(options?.includeLedgerEvidence?{ledgerEvidence}:{}) }
 }
 
 export async function redeemCode(userId: string, rawCode: string) {
@@ -713,7 +718,7 @@ export async function redeemCode(userId: string, rawCode: string) {
           },
         })
 
-        const { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey } = await grantRedemptionReward(tx, userId, snapshot, redemption.id, record.campaign.name, now)
+        const { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey, pointLogId } = await grantRedemptionReward(tx, userId, snapshot, redemption.id, record.campaign.name, now)
 
         const completed = await tx.redemptionRecord.update({
           where: { id: redemption.id },
@@ -729,6 +734,7 @@ export async function redeemCode(userId: string, rawCode: string) {
 
         await notifyRedemptionSuccess(tx, {
           recordId: redemption.id,
+          pointLogId,
           userId,
           campaignName: record.campaign.name,
           newBadgeNames,
