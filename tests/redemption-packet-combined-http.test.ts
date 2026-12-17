@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {spawn, type ChildProcess} from 'node:child_process'
+import {createRequire} from 'node:module'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import test from 'node:test'
 import {PrismaClient} from '@prisma/client'
 
+const builtRuntime=process.env.REDEMPTION_COMBINED_BUILT_RUNTIME_QA==='1'
 const url=process.env.REDEMPTION_QA_DATABASE_URL
 if(url){
   const p=new URL(url)
   assert.ok(p.hostname==='127.0.0.1' && ['/combined_packet_qa','/redemption_center_qa'].includes(p.pathname),'Refusing non-isolated MySQL')
   process.env.DATABASE_URL=url
 }
-test('authenticated loopback HTTP: lost response, owner-only recovery and independent switch-off', {skip:!url,timeout:60_000},async()=>{
+test('authenticated loopback HTTP: lost response, owner-only recovery and independent switch-off', {skip:!url,timeout:110_000},async()=>{
   if(!url)throw new Error('Missing dedicated database')
   Object.assign(process.env,{
     NODE_ENV:'production',
@@ -36,6 +39,42 @@ test('authenticated loopback HTTP: lost response, owner-only recovery and indepe
   let origin=''
   let drop=false
   let claimWrites=0
+  let upstream=''
+  let worker:ChildProcess|undefined
+  const lifecycleLogs:string[]=[]
+  async function stopBuilt() {
+    const child=worker
+    worker=undefined
+    if(!child || child.exitCode!==null)return
+    const done=once(child,'exit')
+    child.kill()
+    await done
+  }
+  async function startBuilt() {
+    if(!builtRuntime)return
+    await stopBuilt()
+    const socket=createServer()
+    socket.listen(0,'127.0.0.1')
+    await once(socket,'listening')
+    const allocated=socket.address()
+    assert.ok(allocated&&typeof allocated!=='string')
+    await new Promise<void>((resolve,reject)=>socket.close(err=>err?reject(err):resolve()))
+    upstream='http://127.0.0.1:'+allocated.port
+    const cli=createRequire(import.meta.url).resolve('next/dist/bin/next')
+    const child=spawn(process.execPath,[cli,'start','--hostname','127.0.0.1','--port',String(allocated.port)],{
+      env:process.env,stdio:['ignore','pipe','pipe'],windowsHide:true,
+    })
+    worker=child
+    child.stdout?.on('data',value=>{lifecycleLogs.push(String(value).slice(0,1000));if(lifecycleLogs.length>20)lifecycleLogs.shift()})
+    child.stderr?.on('data',value=>{lifecycleLogs.push(String(value).slice(0,1000));if(lifecycleLogs.length>20)lifecycleLogs.shift()})
+    for(let attempt=0;attempt<100;attempt++){
+      if(child.exitCode!==null)throw new Error('Next staging process exited: '+lifecycleLogs.join(''))
+      const ready=await fetch(upstream+'/api/health/live',{signal:AbortSignal.timeout(1000)}).catch(()=>null)
+      if(ready?.ok)return
+      await new Promise(resolve=>setTimeout(resolve,300))
+    }
+    throw new Error('Next staging process did not become ready: '+lifecycleLogs.join(''))
+  }
   const server=createServer(async(req,res)=>{
     try{
       if(req.method!=='POST'||req.url!=='/api/redemption-codes/packets'){res.writeHead(404).end();return}
@@ -46,7 +85,9 @@ test('authenticated loopback HTTP: lost response, owner-only recovery and indepe
       if(parsed.action==='CLAIM')claimWrites++
       const headers=new Headers()
       for(const [key,value] of Object.entries(req.headers))if(typeof value==='string')headers.set(key,value)
-      const response=await routes.POST(new Request(origin+req.url,{method:'POST',headers,body}))
+      const response=builtRuntime
+        ? await fetch(upstream+req.url,{method:'POST',headers,body})
+        : await routes.POST(new Request(origin+req.url,{method:'POST',headers,body}))
       if(drop && parsed.action==='CLAIM' && response.status===200){drop=false;res.destroy();return}
       response.headers.forEach((v,k)=>res.setHeader(k,v))
       res.writeHead(response.status).end(await response.text())
@@ -71,6 +112,7 @@ test('authenticated loopback HTTP: lost response, owner-only recovery and indepe
     process.env.REDEMPTION_PACKET_COMBINED_PUBLISH='1'
     await packets.transitionPacket(owner.id,draft.id,'PUBLISH')
     delete process.env.REDEMPTION_PACKET_COMBINED_PUBLISH
+    await startBuilt()
     const protocol='COMBINED_RECEIPT_V1'
     const requestKey=randomUUID()
     const common={password:id,packetId:draft.id,requestKey,protocol}
@@ -86,6 +128,7 @@ test('authenticated loopback HTTP: lost response, owner-only recovery and indepe
     assert.equal(found.receipt.status,'GRANTED')
     assert.equal((await (await request({...common,action:'COMBINED_STATUS'},other.accessToken)).json()).receipt,null)
     delete process.env.REDEMPTION_PACKET_COMBINED_CLAIMS
+    await startBuilt()
     const denied=await request({...common,action:'CLAIM',requestKey:randomUUID(),previousReceiptId:found.receipt.id},main.accessToken)
     assert.equal(denied.status,409)
     const still=await (await request({...common,action:'COMBINED_STATUS'},main.accessToken)).json()
@@ -93,6 +136,7 @@ test('authenticated loopback HTTP: lost response, owner-only recovery and indepe
     assert.equal(await db.redemptionPacketClaim.count({where:{packetId:draft.id}}),1)
     assert.equal((await db.user.findUniqueOrThrow({where:{id:owner.id}})).points,27)
   }finally{
+    await stopBuilt()
     await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()))
     await db.redemptionPacketFailure.deleteMany({where:{packetId:{in:packetIds}}})
     await db.redemptionPacketClaim.deleteMany({where:{packetId:{in:packetIds}}})

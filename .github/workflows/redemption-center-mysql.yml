@@ -124,3 +124,18 @@ jobs:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
         run: pnpm exec tsx --test tests/redemption-center.test.ts tests/redemption-avatar-frame-reward.test.ts tests/redemption-packet-combined-config.test.ts tests/redemption-packet-combined-allocation.test.ts tests/redemption-packet-combined-plan.test.ts tests/redemption-packet-combined-flags.test.ts
+
+      - name: Rehearse combined reader and settlement with the production Next artifact
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/red-packet-combined-rewards-v1'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          NEXT_TELEMETRY_DISABLED: '1'
+          DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+          REDEMPTION_QA_DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+          REDEMPTION_COMBINED_BUILT_RUNTIME_QA: '1'
+          PACKET_COMBINED_LOAD_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm build
+          pnpm exec tsx --test --test-concurrency=1 tests/redemption-packet-combined-http.test.ts tests/redemption-packet-combined-local-load.test.ts

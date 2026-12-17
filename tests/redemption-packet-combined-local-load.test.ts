@@ -6,7 +6,7 @@ import { PrismaClient } from '@prisma/client'
 const raw=process.env.PACKET_COMBINED_LOAD_URL
 if(raw){
   const url=new URL(raw)
-  assert.ok(url.hostname==='127.0.0.1'&&url.pathname==='/combined_packet_qa','Refusing any non-disposable local database')
+  assert.ok(url.hostname==='127.0.0.1'&&['/combined_packet_qa','/redemption_center_qa'].includes(url.pathname),'Refusing any non-disposable local database')
   Object.assign(process.env,{DATABASE_URL:raw,NODE_ENV:'test',REDEMPTION_PACKET_COMBINED_DRAFTS:'1',
     REDEMPTION_PACKET_COMBINED_QA:'1',REDEMPTION_PACKET_SECRET:'fixture-packets-not-for-serving'})
 }
