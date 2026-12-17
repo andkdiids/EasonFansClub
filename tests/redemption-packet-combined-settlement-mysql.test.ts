@@ -150,11 +150,17 @@ test('isolated publication and concurrent claims conserve the pool and stay idem
     assert.equal(recovered?.id,winner.result.id)
     assert.equal(recovered?.pointsAmount,27)
     assert.equal((await svc.readCombinedPacketAttempt(attempts.find(a=>a.u.id!==winner.a.u.id)!.u.id,key,packet.id,winner.a.requestKey,combinedClaimProtocol)).receipt,null)
+    const reused=await svc.createPacket(operator.id,draft)
+    packetIds.push(reused.id)
+    const recoveredAfterReuse=await svc.readCombinedPacketAttempt(winner.a.u.id,key,packet.id,winner.a.requestKey,combinedClaimProtocol)
+    assert.equal(recoveredAfterReuse.receipt?.id,winner.result.id)
+    await assert.rejects(svc.claimPacket(winner.a.u.id,key,winner.a.requestKey,undefined,packet.id,combinedClaimProtocol))
     const claimed=await db.redemptionPacketClaim.findUniqueOrThrow({where:{id:winner.result.id}})
     await db.redemptionPacketClaim.update({where:{id:claimed.id},data:{journal:{pointLogId:'unrelated',evidence:[]}}})
     assert.equal((await svc.readCombinedPacketAttempt(winner.a.u.id,key,packet.id,winner.a.requestKey,combinedClaimProtocol)).receipt,null)
     assert.equal(await db.pointLog.count({where:{userId:{in:claimants.map(u=>u.id)}}}),3)
-    const details=await svc.readPacketClaimDetails(claimants[0].id,key,null,null,packet.id)
+    const other=ok.find(entry=>entry.result.id!==winner.result.id)!
+    const details=await svc.readOwnedPacketClaimDetails(other.a.u.id,other.result.id,null)
     assert.equal(details.luckyWinner,null)
     assert.equal(details.records.filter(row=>'isLucky' in row && row.isLucky).length,2)
     const admin=await svc.adminPacketRecords(packet.id)
@@ -178,6 +184,7 @@ test('isolated publication and concurrent claims conserve the pool and stay idem
   } finally {
     await db.redemptionPacketFailure.deleteMany({where:{packetId:{in:packetIds}}})
     await db.redemptionPacketClaim.deleteMany({where:{packetId:{in:packetIds}}})
+    await db.redemptionPacketCode.deleteMany({where:{packetId:{in:packetIds}}})
     await db.redemptionPacket.deleteMany({where:{id:{in:packetIds}}})
   }
 })

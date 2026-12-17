@@ -120,12 +120,11 @@ export async function settleCombinedPacketRewards(
   let pointLogId: string | null = null
   if (amount) {
     const points: RedemptionRewardSnapshot = {type:'POINTS',badgeId:null,badgeName:null,badgeIconUrl:null,pointsAmount:amount}
-    const payout = await grantRedemptionReward(tx, userId, points, baseKey, name, now)
+    const payout = await grantRedemptionReward(tx, userId, points, baseKey, name, now, {includeLedgerEvidence:true})
     if (payout.pointsAwarded !== amount || !payout.pointLogId || payout.pointsBusinessKey !== 'redemption:' + baseKey) stale()
-    const point = await tx.pointLog.findUnique({
-      where:{ id:payout.pointLogId }, select:{ userId:true,businessKey:true,action:true,points:true,before:true,after:true },
-    })
-    if (!point || point.userId !== userId || point.businessKey !== payout.pointsBusinessKey ||
+    // Verify the actual INSERT result inside the transaction without rereading the same row.
+    const point = payout.ledgerEvidence
+    if (!point || point.id !== payout.pointLogId || point.userId !== userId || point.businessKey !== payout.pointsBusinessKey ||
         point.action !== 'USER_REWARD' || point.points !== amount || point.after - point.before !== amount) stale()
     pointLogId = payout.pointLogId
   }

@@ -330,14 +330,13 @@ export async function readCombinedPacketAttempt(userId:string,password:string,pa
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) {
     throw err('领取查询无效。')
   }
-  const {packet,reused}=await packetForPublicCode(passwordDigest(password.trim()))
-  if (!packet || !isCombinedPacketReward(packet.fixedReward) || packet.status==='COMBINED_DRAFT' || packet.status==='DRAFT') {
-    throw err('红包不存在或尚未发布。',404)
-  }
-  assertCurrentPacket(packetId,packet.id,reused)
-  await requirePacketEligibility(prisma,packet,userId)
-  const row=await prisma.redemptionPacketClaim.findUnique({where:{packetId_userId_requestKey:{packetId,userId,requestKey}}})
-  const receipt=row ? await checkedCombinedReceipt(prisma,row) : null
+  // Require login upstream and bind the exact owner and original request.
+  // Once a reward is committed, a reused public password or changed eligibility
+  // cannot move that owner's receipt to the newer packet.
+  const row=await prisma.redemptionPacketClaim.findUnique({where:{packetId_userId_requestKey:{packetId,userId,requestKey}},include:{packet:true}})
+  if (!row || !isCombinedPacketReward(row.packet.fixedReward))return {receipt:null}
+  const receipt=await checkedCombinedReceipt(prisma,row)
+  const packet=row.packet
   return {receipt:receipt?{...receipt,packetStatus:present(packet).status,remaining:present(packet).remaining,recipients:packet.claimedUsers}:null}
 }
 
@@ -475,7 +474,10 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         }
         await requirePacketEligibility(tx,packet,userId)
         const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
-        if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, packetStatus: present(packet).status, recipients: packet.claimedUsers }
+        if (prior) {
+          if (combined && !await checkedCombinedReceipt(tx,prior)) throw err('正在确认领取结果，请稍后再试。',409)
+          return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, packetStatus: present(packet).status, recipients: packet.claimedUsers }
+        }
         await lockShunItemUsers(tx, [userId])
         const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
         if (!user || user.isDeleted || user.status !== 'ACTIVE') throw err('当前账号不可领取红包',403)
