@@ -92,12 +92,13 @@ function wait(ms: number, signal: AbortSignal) {
 export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   onAvailabilityChange?: (available: boolean) => void;
   onDurable?: (id: string) => void;
+  onVideoUploadSettled?: (file: File, id: string | null, replaces?: string) => void;
   onPublishReadinessChange?: (state: VideoPublishReadiness) => void;
   onPublishIntentInvalidated?: () => void;
   asyncPublication?: boolean;
   ids: string[]; retainedCount?: number; onReady: (id: string) => void; onRemove: (id: string) => void;
   onBusyChange: (busy: boolean) => void; disabled: boolean
-}>(function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, onBusyChange, onAvailabilityChange, onDurable, onPublishReadinessChange, onPublishIntentInvalidated, asyncPublication, disabled }, ref) {
+}>(function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, onBusyChange, onAvailabilityChange, onDurable, onVideoUploadSettled, onPublishReadinessChange, onPublishIntentInvalidated, asyncPublication, disabled }, ref) {
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [item, setItem] = useState<Item | null>(null)
   const [candidate, setCandidate] = useState<Selection | null>(null)
@@ -109,6 +110,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   const originals = useRef(new Map<string, { source: Selection; trim: TrimSelection | null }>())
   const replacing = useRef<string | undefined>(undefined)
   const waiting = useRef<File[]>([])
+  const selectedFile = useRef<File | null>(null)
   const currentIds = useRef(ids)
   currentIds.current = ids
   const [error, setError] = useState('')
@@ -185,6 +187,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   function releaseSelection(keepSource = false) {
     if (!keepSource && selectionUrl.current) URL.revokeObjectURL(selectionUrl.current)
     selectionUrl.current = null
+    selectedFile.current = null
     setCandidate(null)
     setConfirmedTrim(null)
   }
@@ -211,6 +214,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
       job.current = null
       originals.current.set(id, {source: current.source, trim: current.trim})
       setRestoredState(meta => ({...meta, [id]: state === 'QUEUED' ? 'queued' : 'processing'}))
+      onVideoUploadSettled?.(current.source.file, id)
       onDurable?.(id)
       setItem(null)
       nextFile(currentIds.current.length + Number(!currentIds.current.includes(id)))
@@ -227,6 +231,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
           originals.current.set(started.id, {source: current.source, trim: current.trim})
           const durationMs = current.trim ? current.trim.endMs - current.trim.startMs : current.source.durationMs
           setReadyMeta(meta => ({...meta, [started.id]: {durationMs}}))
+          onVideoUploadSettled?.(current.source.file, started.id)
           onReady(started.id)
           setItem(null)
           nextFile(currentIds.current.length + Number(!currentIds.current.includes(started.id)))
@@ -252,6 +257,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
           originals.current.set(current.assetId, {source: current.source, trim: current.trim})
           const durationMs = state.durationMs ?? (current.trim ? current.trim.endMs - current.trim.startMs : current.source.durationMs)
           setReadyMeta(meta => ({...meta, [current.assetId!]: {durationMs}}))
+          onVideoUploadSettled?.(current.source.file, current.assetId, current.replaces)
           onReady(current.assetId)
           if (current.replaces) removeReady(current.replaces)
           setItem(null)
@@ -291,13 +297,18 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   }
 
   async function select(file: File, occupied: number) {
-    if (!policy || occupied + retainedCount >= policy.maxCount || job.current || selectionUrl.current) { waiting.current = []; onBusyChange(false); return }
+    if (!policy || occupied + retainedCount >= policy.maxCount || job.current || selectionUrl.current) {
+      onVideoUploadSettled?.(file, null)
+      waiting.current.forEach(queued => onVideoUploadSettled?.(queued, null))
+      waiting.current = []; onBusyChange(false); return
+    }
     setError('')
-    if (!/\.(mp4|mov|webm)$/i.test(file.name) && !['video/mp4', 'video/quicktime', 'video/webm'].includes(file.type)) { onPublishIntentInvalidated?.(); setError('请选择 MP4、MOV 或 WebM 视频'); nextFile(occupied); return }
-    if (!file.size || file.size > policy.maxBytes) { onPublishIntentInvalidated?.(); setError('视频大小超过上传限制'); nextFile(occupied); return }
+    if (!/\.(mp4|mov|webm)$/i.test(file.name) && !['video/mp4', 'video/quicktime', 'video/webm'].includes(file.type)) { onVideoUploadSettled?.(file, null); onPublishIntentInvalidated?.(); setError('请选择 MP4、MOV 或 WebM 视频'); nextFile(occupied); return }
+    if (!file.size || file.size > policy.maxBytes) { onVideoUploadSettled?.(file, null); onPublishIntentInvalidated?.(); setError('视频大小超过上传限制'); nextFile(occupied); return }
     const controller = new AbortController()
     const source = URL.createObjectURL(file)
     selectionUrl.current = source
+    selectedFile.current = file
     readingController.current = controller
     onBusyChange(true)
     setItem({key: source, name: file.name, phase: 'reading', progress: 0})
@@ -312,6 +323,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
       } else start(next, null)
     } catch (e) {
       if (controller.signal.aborted) return
+      onVideoUploadSettled?.(file, null)
       releaseSelection()
       setItem(null)
       onPublishIntentInvalidated?.()
@@ -328,12 +340,13 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
     hasLocalOnlyVideo: () => Boolean(selectionUrl.current || readingController.current || waiting.current.length
       || (job.current && (!job.current.durableRegistered || !job.current.assetId))),
     addFiles(files) {
-      if (!policy || disabled) return
+      if (!policy || disabled) { files.forEach(file => onVideoUploadSettled?.(file, null)); return }
       const busy = Boolean(job.current || selectionUrl.current)
       const insertion = busy && !(replacing.current || job.current?.replaces || job.current?.durableRegistered) ? 1 : 0
       const remaining = Math.max(0, policy.maxCount - ids.length - retainedCount - insertion - waiting.current.length)
       const admitted = files.slice(0, remaining)
       waiting.current.push(...admitted)
+      files.slice(admitted.length).forEach(file => onVideoUploadSettled?.(file, null))
       if (!busy && admitted.length) nextFile(ids.length)
       if (admitted.length < files.length) setError('已达视频数量上限，未添加的文件不会上传')
     },
@@ -361,6 +374,8 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
       URL.revokeObjectURL(current.source.source)
     }
     readingController.current?.abort()
+    const dropped = current?.source.file ?? selectedFile.current
+    if (dropped && !replacing.current && !current?.replaces) onVideoUploadSettled?.(dropped, null)
     replacing.current = undefined
     releaseSelection()
     setItem(null)

@@ -17,7 +17,13 @@ test('V6.1.2 browser: comment image queue/failure/retry and draft preservation',
     import {ContentImageUploader} from './components/ContentImageUploader';
     function Fixture(){const [draft,setDraft]=useState('');return <ReplyForm postId="post-fixture" draftContent={draft} onDraftChange={setDraft} onDraftClear={()=>setDraft('')} onReplyCreated={()=>{}}/>}
     function CapacityFixture(){const [value,setValue]=useState(Array.from({length:8},(_,index)=>'/existing-'+index));return <ContentImageUploader value={value} onChange={setValue}/>}
-    createRoot(document.getElementById('root')).render(location.search.includes('cap')?<CapacityFixture/>:<Fixture/>);
+    const trace=[];
+    function SlotsFixture() {const [value,setValue]=useState([]);return <ContentImageUploader value={value} onChange={setValue} postMediaPicker
+      onPickMedia={count=>{const keys=Array.from({length:count},(_,i)=>'slot-'+i);trace.push(['pick',keys]);return keys}}
+      onAdmitMedia={(_,admitted)=>trace.push(['admit',admitted.map(({slot,kind})=>[slot,kind])])}
+      onImageUploadSettled={(slot,url)=>trace.push(['settle',slot,url])}/>}
+    window.slotTrace=trace;
+    createRoot(document.getElementById('root')).render(location.search.includes('slots')?<SlotsFixture/>:location.search.includes('cap')?<CapacityFixture/>:<Fixture/>);
   `
   const built = await esbuild.build({
     stdin: { contents: entry, resolveDir: process.cwd(), loader: 'tsx' },
@@ -97,6 +103,22 @@ test('V6.1.2 browser: comment image queue/failure/retry and draft preservation',
   try {
     const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
     browser = await chromium.launch({ headless: true, ...(existsSync(edge) ? { executablePath: edge } : {}) })
+
+    await t.test('real picker reserves before byte detection and retains the same image slot through upload', async () => {
+      uploadMode = 'success'
+      const page = await browser!.newPage({ viewport: {width: 390,height: 850}, hasTouch: true })
+      try {
+        await page.goto(origin + '/?slots')
+        await page.locator('input[type=file]').setInputFiles([
+          {name: 'photo.png', mimeType: 'image/png', buffer: imageBytes},
+          {name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('invalid')},
+        ])
+        await page.waitForFunction(() => (window as unknown as {slotTrace: string[][]}).slotTrace.some(item => item[0] === 'settle'))
+        assert.deepEqual(await page.evaluate(() => (window as unknown as {slotTrace: unknown[]}).slotTrace), [
+          ['pick', ['slot-0', 'slot-1']], ['admit', [['slot-0', 'I']]], ['settle', 'slot-0', '/image.png'],
+        ])
+      } finally { await page.close(); uploadMode = 'hold'; uploadRequests = 0 }
+    })
 
     await t.test('pending upload disables publish and exposes exact guard; success/edit/failure preserve draft', async () => {
       const page = await browser!.newPage({ viewport: { width: 480, height: 900 } })

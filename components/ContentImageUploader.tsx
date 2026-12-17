@@ -294,6 +294,9 @@ type ContentImageUploaderProps = Readonly<{
   /** Web post composers always use automatic media selection, not the legacy Live source chooser. */
   postMediaPicker?: boolean
   onStandaloneVideos?: (files: File[]) => void
+  onPickMedia?: (count: number) => readonly string[]
+  onAdmitMedia?: (selection: readonly string[], admitted: readonly {slot: string; kind: 'I' | 'V'; file: File}[]) => void
+  onImageUploadSettled?: (slot: string, url: string | null) => void
   onBusyChange?: (busy: boolean) => void
   onUploadStateChange?: (state: ContentImageUploadState) => void
 }>
@@ -307,6 +310,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   toolbarPicker = false,
   postMediaPicker = false,
   onStandaloneVideos,
+  onPickMedia,
+  onAdmitMedia,
+  onImageUploadSettled,
   onBusyChange,
   onUploadStateChange,
 }, ref) {
@@ -314,6 +320,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   const [error, setError] = useState('')
   const [showStaticLiveNotice, setShowStaticLiveNotice] = useState(false)
   const staticLiveNoticeShown = useRef(false)
+  const pickedImageSlots = useRef(new Map<string, string>())
   useEffect(() => {
     if (!showStaticLiveNotice) return
     const timer = window.setTimeout(() => setShowStaticLiveNotice(false), 6500)
@@ -412,6 +419,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     uploadControllersRef.current.delete(id)
     const target = pendingUploadsRef.current.find((item) => item.id === id)
     sourceSelectionsRef.current.delete(id)
+    const slot = pickedImageSlots.current.get(id)
+    if (slot) onImageUploadSettled?.(slot, null)
+    pickedImageSlots.current.delete(id)
     if (target) URL.revokeObjectURL(target.previewUrl)
     const next = pendingUploadsRef.current.filter((item) => item.id !== id)
     pendingUploadsRef.current = next
@@ -419,6 +429,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   }
 
   function completePendingUpload(item: PendingUpload, url: string) {
+    const slot = pickedImageSlots.current.get(item.id)
+    if (slot) onImageUploadSettled?.(slot, url)
+    pickedImageSlots.current.delete(item.id)
     const next = pendingUploadsRef.current.filter((current) => current.id !== item.id)
     pendingUploadsRef.current = next
     setPendingUploads(next)
@@ -769,10 +782,12 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     setError('')
     // Classification reads the original bytes. It must happen before the
     // compressor runs, because Canvas/EXIF rewriting drops the embedded clip.
+    const selection = onPickMedia?.(nextFiles.length) ?? []
     let detected: Awaited<ReturnType<typeof detectSelectedMedia>>
     try {
       detected = await detectSelectedMedia(nextFiles)
     } catch {
+      onAdmitMedia?.(selection, [])
       setError('无法读取所选文件的媒体信息，请重新选择。')
       return
     }
@@ -790,8 +805,15 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         ? new File([item.file], item.file.name, { type: mime, lastModified: item.file.lastModified })
         : item.file]
     }) : []
-    if (standalone.length) forwardVideo?.(standalone)
-    if (!accepted.length && standalone.length) return
+    const standaloneIndices = detected.items.flatMap((item, index) => !paired.has(index) && item.kind === 'video' ? [index] : [])
+    const describeVideos = standalone.flatMap((file, index) => {
+      const slot = selection[standaloneIndices[index]]
+      return slot ? [{slot, kind: 'V' as const, file}] : []
+    })
+    if (!accepted.length) {
+      onAdmitMedia?.(selection, describeVideos)
+      if (standalone.length) { forwardVideo?.(standalone); return }
+    }
     if (!accepted.length) {
       setError(detected.summary.skippedVideos
         ? '暂不支持直接上传视频，请选择照片或实况照片。'
@@ -804,21 +826,31 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const freshCount = existingCount + valueRef.current.length + pendingUploadsRef.current.length
     const freshRemaining = Math.max(0, MAX_CONTENT_IMAGES - freshCount)
     if (!freshRemaining) {
+      onAdmitMedia?.(selection, describeVideos)
+      if (standalone.length) forwardVideo?.(standalone)
       setError(`最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`)
       return
     }
 
     const limited = accepted.slice(0, freshRemaining)
+    onAdmitMedia?.(selection, [...describeVideos, ...limited.flatMap(({item, index}) => {
+      const slot = selection[index]
+      return slot ? [{slot, kind: 'I' as const, file: item.file}] : []
+    })])
+    if (standalone.length) forwardVideo?.(standalone)
     const truncated = accepted.length > limited.length
     if (postMediaPicker && !staticLiveNoticeShown.current && limited.some(({ item }) => item.notifyMissingVideo)) {
       staticLiveNoticeShown.current = true
       setShowStaticLiveNotice(true)
     }
-    const newItems = limited.map(({ item }): PendingUpload => {
+    const newItems = limited.map(({ item, index }): PendingUpload => {
       const file = item.file
+      const id = createUploadId()
+      const slot = selection[index]
+      if (slot) pickedImageSlots.current.set(id, slot)
       const needsSource = !postMediaPicker && (item.notifyMissingVideo === true || (expectLive && item.kind === 'image'))
       return {
-        id: createUploadId(),
+        id,
         file,
         // Local preview is created before any compression/network work starts.
         previewUrl: URL.createObjectURL(file),
