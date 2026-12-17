@@ -17,6 +17,14 @@ edge="ecfc-packet-hosted-qa-$$"
 main_pid=
 packet_pid=
 resource_pid=
+cpu_pid=
+stop_cpu_sample() {
+  if [[ -n "$cpu_pid" ]]; then
+    kill -TERM "$cpu_pid" 2>/dev/null || true
+    wait "$cpu_pid" 2>/dev/null || true
+    cpu_pid=
+  fi
+}
 stop_resource_sample() {
   if [[ -n "$resource_pid" ]]; then
     kill -TERM "$resource_pid" 2>/dev/null || true
@@ -25,6 +33,7 @@ stop_resource_sample() {
   fi
 }
 cleanup() {
+  stop_cpu_sample
   stop_resource_sample
   if [[ -n "$main_pid" ]]; then kill "$main_pid" 2>/dev/null || true; fi
   if [[ -n "$packet_pid" ]]; then kill "$packet_pid" 2>/dev/null || true; fi
@@ -116,11 +125,20 @@ for mode in "${arms[@]}"; do
       printf '{"phase":"qa-resource-arm","mode":"%s","status":"unsupported-sampler-start"}\n' "$mode"
     fi
   fi
-  PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || {
+  cpu_windows=
+  if [[ "${PACKET_LOAD_QA_CPU_WINDOWS:-0}" == 1 && "$PACKET_LOAD_QA_PROFILE" == matched10 ]]; then
+    cpu_dir="${RUNNER_TEMP:?CPU windows require isolated runner temp}/packet-qa-phase-samples"
+    mkdir -p -- "$cpu_dir"
+    cpu_windows="$cpu_dir/$mode-cpu-windows.json"
+    PACKET_LOAD_QA_REAL_EDGE_PORT="$port" node tests/fixtures/packet-qa-cpu-window.mjs >"$cpu_dir/$mode-cpu-samples.jsonl" 2>/dev/null &
+    cpu_pid=$!
+  fi
+  PACKET_LOAD_QA_CPU_WINDOW_FILE="$cpu_windows" PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_SIZES="$sizes" pnpm exec tsx --test tests/redemption-packet-http-load.test.ts || {
     result=1
     stop_resource_sample
     docker logs --tail 18 "$edge" | grep '^edge_port=' || true
   }
+  stop_cpu_sample
   stop_resource_sample
   if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 || "${PACKET_LOAD_QA_PHASES:-0}" == 1 ]]; then
     capture_mysql_status "$dir/mysql-$mode.after"

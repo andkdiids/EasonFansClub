@@ -38,7 +38,8 @@ const startClock=stat=>int(stat.slice(stat.lastIndexOf(')')+2).split(/\s+/)[19])
 
 // Validate ownership once, then use /proc and cgroup reads only, no DB calls.
 export function createMysqlCpuReader({env,platform=process.platform,inspect=inspectDefault,read=readFile,resolve=realpathSync,now=Date.now}) {
-  if (platform!=='linux' || env.PACKET_LOAD_QA_PROFILE!=='cpu-preflight' ||
+  if (platform!=='linux' || !(env.PACKET_LOAD_QA_PROFILE==='cpu-preflight' ||
+      (env.PACKET_LOAD_QA_PROFILE==='matched10' && env.PACKET_LOAD_QA_CPU_WINDOWS==='1' && ['8080','8081'].includes(env.PACKET_LOAD_QA_REAL_EDGE_PORT))) ||
       env.PACKET_LOAD_QA_ACK!=='disposable-local-database' || env.PACKET_LOAD_QA_DATABASE_URL!==fixture) return ()=>unavailable('disabled')
   const id=env.PACKET_LOAD_QA_MYSQL_CONTAINER??''
   if (!/^[0-9a-f]{64}$/.test(id)) return ()=>unavailable('unverified-container')

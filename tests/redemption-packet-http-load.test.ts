@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { createServer, request as sendHttp } from 'node:http'
@@ -41,6 +42,12 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   const profile = process.env.PACKET_LOAD_QA_PROFILE
   if (profile === 'phase-preflight' || profile === 'cpu-preflight') assert.equal(realEdge, 8080, 'preflight requires isolated split localhost edge')
   const matched = realEdge !== 0 && profile === 'matched10'
+  const cpuWindowFile = matched && process.env.PACKET_LOAD_QA_CPU_WINDOWS === '1' ? process.env.PACKET_LOAD_QA_CPU_WINDOW_FILE : undefined
+  const cpuWindows: { wave: number; window: 'idle' | 'mixed'; startEpochMs: number; endEpochMs: number }[] = []
+  if (cpuWindowFile) t.after(() => {
+    try { writeFileSync(cpuWindowFile, JSON.stringify(cpuWindows), { mode: 0o600 }) }
+    catch { console.log(JSON.stringify({ phase: 'qa-cpu-windows', status: 'unsupported', reason: 'artifact-unavailable' })) }
+  })
   const dense = realEdge !== 0 && (matched || profile === 'paired100')
   const workload = matched ? 'matched10-requires-all-commits' : 'equal-offered-not-matched-commits'
   const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
@@ -333,7 +340,14 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     for (const size of sizes) {
       const idleAfter = dense && waveIndex++ % 2 === 1
       await Promise.all(people.slice(1, 11).map(user => request(user)))
-      let baseline = idleAfter ? [] : await probe()
+      const idleProbe = async () => {
+        if (!cpuWindowFile) return probe()
+        const startEpochMs = Date.now()
+        const rows = await probe()
+        cpuWindows.push({ wave: waveIndex, window: 'idle', startEpochMs, endEpochMs: Date.now() })
+        return rows
+      }
+      let baseline = idleAfter ? [] : await idleProbe()
       if (!matched) assert.ok(baseline.every(probeValid))
       const password = 'qa-' + randomUUID()
       const budget = size * 7
@@ -363,11 +377,12 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         burstElapsed = Math.round(performance.now() - burstStart)
         return rows
       }), probe(burstStart, at)])
+      if (cpuWindowFile) cpuWindows.push({ wave: waveIndex, window: 'mixed', startEpochMs: at, endEpochMs: Date.now() })
       if (split) {
         edgeForwarded = outcomes.filter(row => row.admission === 'forwarded').length
         edgeRejected = outcomes.filter(row => row.admission === 'rejected').length
       }
-      if (idleAfter) baseline = await probe()
+      if (idleAfter) baseline = await idleProbe()
       let matchedIdle: ProbeRow[] | undefined
       let matchedMixed: ProbeRow[] | undefined
       if (matched) {
