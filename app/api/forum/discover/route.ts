@@ -489,19 +489,18 @@ export async function POST(request: Request) {
     const startWindow = recommendationCursor?.page || 0
     const pinOffset = recommendationCursor?.pinOffset || 0
     const activePinWhere: Prisma.PostWhereInput = { AND: [recommendWhere, { OR: [{ isPinned: true }, { activityPinned: true }] }] }
-    const [rawPinRows, activePinCount] = await Promise.all([
-      prisma.post.findMany({
-        where: activePinWhere,
-        orderBy: [{ isPinned: 'desc' }, { activityPinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-        skip: pinOffset,
-        take: limit,
-        select: recommendationCandidateSelect,
-      }),
-      prisma.post.count({ where: activePinWhere }),
-    ])
+    const pinWindow = await prisma.post.findMany({
+      where: activePinWhere,
+      orderBy: [{ isPinned: 'desc' }, { activityPinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      skip: pinOffset,
+      take: limit + 1,
+      select: recommendationCandidateSelect,
+    })
+    const hasMoreActivityPins = pinWindow.length > limit
+    // The lookahead row is not consumed. Seen pins still advance the offset.
+    const rawPinRows = pinWindow.slice(0, limit)
     const nextPinOffset = pinOffset + rawPinRows.length
     const pinRows = rawPinRows.filter((row) => !remainingPostIds.has(row.id))
-    const hasMoreActivityPins = rawPinRows.length > 0 && activePinCount > nextPinOffset
     const selectForPage = (candidates: RecommendationCandidate[], allowPreviouslySeenAuthors = false, allowRecentPosts = false) => {
       const ranked = [...new Map(candidates.filter(row => !row.isPinned && !row.activityPinned).map(row => [row.id, row])).values()]
         .map(row => ({ row, score: recommendationScore(row, feedSeed!) }))
