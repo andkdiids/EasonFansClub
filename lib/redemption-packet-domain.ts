@@ -41,7 +41,7 @@ export function canEndPacketEarly(packet: Parameters<typeof packetState>[0], now
 }
 
 export function packetState(packet: { status: string; startsAt: Date; endsAt: Date; claimedSlots: number; totalSlots: number }, now: Date) {
-  if (packet.status === 'DRAFT') return 'DRAFT'
+  if (packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') return 'DRAFT'
   if (packet.status === 'CANCELLED') return 'CANCELLED'
   if (packet.status === 'ENDED' || now >= packet.endsAt) return 'ENDED'
   if (now < packet.startsAt) return 'SCHEDULED'

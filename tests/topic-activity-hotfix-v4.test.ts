@@ -794,6 +794,21 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('RedemptionPacketCode'))
   const reusableCodeSql = read('prisma/migrations/20261216211600_add_reusable_redemption_packet_codes/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(reusableCodeSql).digest('hex'), '0bb1644f355b2fdb066799eb988822aaf3ef0fe2c6091af96c401997009b2130')
+
+  // Combined red packets add exactly two nullable receipt fields and their indexes.
+  // Strip only these reviewed lines before checking the unchanged historical model.
+  const additivePacketClaim = [
+    'rewardGroupKey String? @db.VarChar(64)',
+    'groupLucky Boolean?',
+    '@@index([packetId, rewardGroupKey], map: "RedemptionPacketClaim_group_idx")',
+    '@@index([packetId, groupLucky, slot], map: "RedemptionPacketClaim_lucky_idx")',
+  ]
+  const currentClaimFields = comparableBlocks.get('RedemptionPacketClaim')!
+  for(const field of additivePacketClaim) assert.equal(currentClaimFields.filter(value=>value===field).length,1)
+  comparableBlocks.set('RedemptionPacketClaim',currentClaimFields.filter(field=>!additivePacketClaim.includes(field)))
+  const combinedPacketSql = read('prisma/migrations/20261217141400_add_redemption_packet_claim_group/migration.sql')
+    .split(/\r?\n/).filter(line=>!line.startsWith('--')).join('\n').trim().replace(/\s+/g,' ')
+  assert.equal(combinedPacketSql,'ALTER TABLE `RedemptionPacketClaim` ADD COLUMN `rewardGroupKey` VARCHAR(64) NULL, ADD COLUMN `groupLucky` BOOLEAN NULL, ADD INDEX `RedemptionPacketClaim_group_idx`(`packetId`, `rewardGroupKey`), ADD INDEX `RedemptionPacketClaim_lucky_idx`(`packetId`, `groupLucky`, `slot`);')
   // Only the four exact original password-packet tables and their exact SQL
   // are exempted from the historical schema comparison. Legacy tables stay guarded.
   for (const [name, digest] of [
