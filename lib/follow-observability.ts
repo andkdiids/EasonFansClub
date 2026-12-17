@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks'
 
 const edge = [1, 2, 5, 10, 20, 40, 80, 150, 300, 600, 1000, 2500, 5000, 15000] as const
-const phases = ['request','preflight','relation_admission','relation_lock_query','relation_transaction','notice_admission','notice_lock_query','notice_transaction'] as const
+const phases = ['request','preflight','relation_admission','relation_lock_query','relation_guard','relation_transaction','notice_admission','notice_lock_query','notice_guard','notice_transaction'] as const
 type Phase = (typeof phases)[number]
 type Outcome = 'ok' | 'denied' | 'error' | 'notice_error'
 type Retry = 'conflict' | 'deadlock' | 'timeout'
