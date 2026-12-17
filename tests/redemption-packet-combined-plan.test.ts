@@ -18,7 +18,7 @@ test('private plan stores exact running balances and group ordinals', () => {
 })
 test('slot reader fails closed for a wrong balance, missing row or invalid group ordinal', async () => {
   const forResult = (rows: unknown[]) => ({ $queryRaw: async () => rows }) as unknown as Prisma.TransactionClient
-  const good = forResult([{ budget: 74n, amount: 27n, ordinal: 1n }])
+  const good = forResult([{ budget: BigInt(74), amount: BigInt(27), ordinal: BigInt(1) }])
   assert.deepEqual(await readCombinedPacketSlot(good, 'packet-1', 2, 74, 2), { amount: 27, ordinal: 1 })
   await assert.rejects(readCombinedPacketSlot(good, 'packet-1', 2, 75, 2))
   await assert.rejects(readCombinedPacketSlot(good, 'packet-1', 2, 74, 1))

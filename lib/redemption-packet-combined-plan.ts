@@ -35,7 +35,10 @@ export async function readCombinedPacketSlot(tx: Prisma.TransactionClient, packe
     SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(amounts, CONCAT(${path}, '[0]'))) AS UNSIGNED) AS budget,
            CAST(JSON_UNQUOTE(JSON_EXTRACT(amounts, CONCAT(${path}, '[1]'))) AS UNSIGNED) AS amount,
            CAST(JSON_UNQUOTE(JSON_EXTRACT(amounts, CONCAT(${path}, '[2]'))) AS UNSIGNED) AS ordinal
-    FROM RedemptionPacketDistribution WHERE packetId = ${packetId}`
+    FROM RedemptionPacketDistribution WHERE packetId = ${packetId}
+      AND JSON_TYPE(JSON_EXTRACT(amounts, CONCAT(${path}, '[0]'))) = 'INTEGER'
+      AND JSON_TYPE(JSON_EXTRACT(amounts, CONCAT(${path}, '[1]'))) = 'INTEGER'
+      AND JSON_TYPE(JSON_EXTRACT(amounts, CONCAT(${path}, '[2]'))) = 'INTEGER'`
   if (row?.budget == null || row.amount == null || row.ordinal == null) throw new Error('INVALID_COMBINED_PACKET_SLOT')
   const budget = Number(row.budget), amount = Number(row.amount), ordinal = Number(row.ordinal)
   if (budget !== remainingBudget || !Number.isSafeInteger(amount) || amount < 0 || amount > budget ||
