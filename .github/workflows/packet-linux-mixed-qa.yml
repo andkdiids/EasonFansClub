@@ -9,7 +9,7 @@ on:
         description: "paired100 overload, matched10 useful work, or historical profiles"
         type: choice
         default: paired100
-        options: [paired100, matched10, representative, extended]
+        options: [paired100, matched10, representative, extended, phase-preflight]
       resource_sampling:
         description: "Opt in to isolated Linux Node process metrics (never production)"
         type: boolean

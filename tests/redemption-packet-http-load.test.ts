@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
 import { matchedProbeSlots, matchedWaveCount, selectMatchedProbeSlots } from './fixtures/packet-qa-matched-window.mjs'
+import { safeCoverage, verifyCoverage } from './fixtures/packet-phase-coverage.mjs'
 import { qaJsonResponse } from './fixtures/packet-qa-json-response.mjs'
 
 const qa = process.env.PACKET_LOAD_QA_DATABASE_URL
@@ -37,6 +38,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   assert.ok(!realEdge || !standalone && !edge && !split)
   assert.ok(!split || edge, 'Split QA requires the standalone runtime and QA edge')
   const profile = process.env.PACKET_LOAD_QA_PROFILE
+  if (profile === 'phase-preflight') assert.equal(realEdge, 8080, 'coverage preflight requires isolated split localhost edge')
   const matched = realEdge !== 0 && profile === 'matched10'
   const dense = realEdge !== 0 && (matched || profile === 'paired100')
   const workload = matched ? 'matched10-requires-all-commits' : 'equal-offered-not-matched-commits'
@@ -200,7 +202,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const post = await db.post.create({ data: { authorId: users[0], boardId: probeBoard.id, title: run, content: 'Synthetic load fixture' }, select: { id: true } })
       probePost = post.id
     }
-    const expectedNoticeCounts = matched ? await (async () => {
+    const expectedNoticeCounts = (matched || profile === 'phase-preflight') ? await (async () => {
       const now = Date.now()
       const publishedAt = new Date(now - 3_600_000)
       const future = new Date(now + 3_600_000)
@@ -277,6 +279,28 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     } else {
       const direct = await request(people[1])
       assert.ok(direct.status === 200 && !direct.issue && Number.isInteger(direct.json.count), 'real notification auth must succeed before the benchmark')
+    }
+    if (profile === 'phase-preflight') {
+      assert.ok(realEdge && probeBoard && probePost, 'coverage preflight requires a seeded loopback edge')
+      const seededBoard=probeBoard.slug, seededPost=probePost
+      const diag=await verifyCoverage({
+        snapshot:()=>safeCoverage({env:process.env, db}),
+        preparedRead:async()=>{ await db.$queryRaw`SELECT COUNT(*) FROM SystemNotification` },
+        notificationRead:async()=>{
+          const result=await request(people[4])
+          assert.equal(result.status,200)
+          assert.ok(!result.issue && expectedNoticeCounts && result.json.count === expectedNoticeCounts[3])
+        },
+        forumRead:async()=>{
+          const target=base+'/api/forum/feed?page=1&pageSize=5&board='+encodeURIComponent(seededBoard)
+          const result=await qaJsonResponse(()=>fetch(target,{headers:{Cookie:qaBrowserCookies[3]},signal:AbortSignal.timeout(2000)}))
+          assert.equal(result.status,200)
+          assert.ok(!result.issue && Array.isArray(result.json.posts) && result.json.posts.some((item: { id?: string })=>item.id===seededPost))
+        },
+      })
+      console.log(JSON.stringify(diag))
+      assert.ok(diag.covered, 'INCONCLUSIVE: digest coverage not proven on actual prepared and HTTP reads')
+      return // Preflight never creates a packet or issues a claim.
     }
     const latencyGates: boolean[] = []
     const pairs = new Map<string, { mixed: ProbeRow[]; idle: ProbeRow[]; waves: number }>()

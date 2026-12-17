@@ -8,6 +8,10 @@ case "${PACKET_LOAD_QA_ARM_ORDER:-shared-first}" in
   split-first) arms=(split baseline) ;;
   *) exit 78 ;;
 esac
+if [[ "${PACKET_LOAD_QA_PROFILE:-}" == phase-preflight ]]; then
+  # One real authenticated edge topology, no packet claims.
+  arms=(split)
+fi
 dir="$(mktemp -d)"
 edge="ecfc-packet-hosted-qa-$$"
 main_pid=
