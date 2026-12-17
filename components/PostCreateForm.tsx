@@ -1,9 +1,11 @@
 'use client'
 
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
+import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
+import styles from '@/components/posts/PostMobileCompose.module.css'
 import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow, withWorkflowPhotos } from '@/components/posts/PostMobileWorkflow'
 
-import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -121,6 +123,7 @@ export function PostCreateForm({
   const remoteDeletedRef = useRef(false)
   const [draftReady, setDraftReady] = useState(false)
   const [draftStatus, setDraftStatus] = useState('')
+  const shownDraftStatus = useMobileDraftNotice(draftStatus, workflow.mobile && workflow.step === 'compose')
   const [showDraftConflict, setShowDraftConflict] = useState(false)
   const [draftConflict, setDraftConflict] = useState<DraftConflict | null>(null)
   const [draftExpiryNotice, setDraftExpiryNotice] = useState<string | null>(null)
@@ -1080,7 +1083,7 @@ export function PostCreateForm({
   }
 
   return (
-    <form ref={formRef} noValidate onSubmit={requestPublish} className={composerPanel} data-composer-workflow={mobileWorkflow ? workflow.step : undefined} data-composer-ready={draftReady}>
+    <form ref={formRef} noValidate onSubmit={requestPublish} className={composerPanel + " " + styles.composer} data-composer-workflow={mobileWorkflow ? workflow.step : undefined} data-composer-ready={draftReady}>
       <div className="workflow-desktop-header">
       <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'} onCancel={event => { if (explicitSaveRef.current) event.preventDefault() }}>
         <div className="post-composer-header-actions ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
@@ -1110,9 +1113,9 @@ export function PostCreateForm({
         onClose={() => finishPostPreview('editing')} onPublish={() => finishPostPreview('publish')} publishDisabled={videosBusy} /> : null}
       {waitingToSubmit ? <p role="status" className="px-3 py-2 text-sm">正在上传视频，上传完成后会自动提交。<button type="button" className="ml-2 underline" onClick={clearQueuedPublish}>取消提交</button></p> : null}
       {showPublishConfirm && draftReady ? <ComposerPublishConfirmation description={publishMode === 'SCHEDULED' ? ('计划发布时间：' + scheduledPublishLocal.replace('T', ' ') + '（北京时间）') : '确认提交这篇帖子。'} onConfirm={() => void submitPost()} onCancel={() => setShowPublishConfirm(false)} /> : null}
-      <div className="flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400">
+      <div className={"flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400 " + styles.draftNotice} data-draft-notice={draftConflict || draftReadIssue || draftDeleted || (hasDraftContent && shownDraftStatus) ? "visible" : undefined}>
         {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>
-          : <span role="status" className="min-w-0 break-words">{hasDraftContent ? draftStatus : ''}{draftDeleted ? '；需手动保存为新草稿。' : ''}</span>}
+          : <span role="status" className="min-w-0 break-words">{hasDraftContent ? shownDraftStatus : ''}{draftDeleted ? '；需手动保存为新草稿。' : ''}</span>}
         {draftReadIssue && draftReady ? <button type="button" className="shrink-0 underline" onClick={() => { if (hasDraftContent) void saveDraftNow(); else setDraftRestoreAttempt((attempt) => attempt + 1) }}>重试同步</button> : null}
         <Link href="/drafts" className="workflow-existing-drafts-link shrink-0 py-1 font-semibold text-brand-700 hover:underline dark:text-sky-300">云端草稿箱</Link>
       </div>
@@ -1140,10 +1143,10 @@ export function PostCreateForm({
         disabled={!draftReady || isSubmitting || isExplicitSaving}
         onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
         onAdd={pickMediaFromToolbar} /> : null}
-      <div className="workflow-compose-content space-y-5" data-format-tools-open={!workflow.mobile || formatToolsOpen}>
+      <div className={"workflow-compose-content space-y-5 " + styles.writing} data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>
-        <input value={title} onChange={(event) => setTitle(event.target.value)} className={composerTitle} placeholder="请输入帖子标题" />
+        <ComposerTitleField value={title} onChange={setTitle} mobile={workflow.mobile} visible={workflow.step === 'compose'} />
         {errors.title ? <p className="mt-2 text-sm font-bold text-red-600">{errors.title}</p> : null}
       </label>
       <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
@@ -1207,7 +1210,7 @@ export function PostCreateForm({
           }}
           onSelectEmoji={(emoji) => editorRef.current?.insertText(emoji)}
         />
-        {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onClick={() => setFormatToolsOpen(current => !current)}>文字格式</button> : null}
+        {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onPointerDown={event => { if (event.pointerType === "mouse") event.preventDefault() }} onClick={() => setFormatToolsOpen(current => !current)}><span aria-hidden="true">Aa</span> 格式</button> : null}
       </div>
       </div>
       </div>
