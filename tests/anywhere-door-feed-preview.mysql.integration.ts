@@ -12,8 +12,7 @@ async function main(){
  const {hashPassword}=await import('../lib/password')
  const {addFeedCommentPreviews}=await import('../lib/anywhere-door/feed-preview'),{getPublicSocialPostFeed}=await import('../lib/social-posts')
  const {getMobileUserById,issueMobileSession}=await import('../lib/mobile-auth'),{createSessionToken,authCookieName}=await import('../lib/auth')
- const db=new PrismaClient({log:[{emit:'event',level:'query'}]}),queries:string[]=[],checks:string[]=[]
- db.$on('query',event=>queries.push(event.query))
+ const db=new PrismaClient(),checks:string[]=[]
  const prefix='qa-door-v4-'+randomUUID(),ids=[prefix+'-0',prefix+'-1',prefix+'-2'],userIds=[prefix+'-user-a',prefix+'-user-b']
  const pass=(s:string)=>{checks.push(s);console.log('CHECK_PASS '+s)}
  try{
@@ -30,8 +29,28 @@ async function main(){
   // with the full batch regardless of the feed order or the order of the database rows.
   const populated=raw.find(post=>post.id===ids[2])
   assert.ok(populated, 'query-count comparison must use the populated fixture')
-  queries.length=0;await addFeedCommentPreviews([populated],userIds[0],db);const oneQueries=queries.length
-  queries.length=0;const result=await addFeedCommentPreviews(raw,userIds[0],db);const threeQueries=queries.length
+  // Prisma query events can arrive after the client promise resolves. Measure actual
+  // server statements instead, on the one connection held by the interactive transaction.
+  const {oneQueries,threeQueries,result}=await db.$transaction(async tx=>{
+   const questions=async ()=>{
+    const [row]=await tx.$queryRaw<Array<{Variable_name:string;Value:string}>>`SHOW SESSION STATUS LIKE 'Questions'`
+    assert.equal(row?.Variable_name.toLowerCase(),'questions')
+    const count=Number(row.Value)
+    assert.ok(Number.isSafeInteger(count) && count>=0,'expected a valid MySQL session statement counter')
+    return count
+   }
+   const calibration=await questions()
+   await tx.$queryRaw`SELECT 1`
+   const before=await questions()
+   assert.equal(before-calibration,2,'counter must include our SELECT and the next snapshot')
+   await addFeedCommentPreviews([populated],userIds[0],tx)
+   const single=await questions()
+   const result=await addFeedCommentPreviews(raw,userIds[0],tx)
+   const batch=await questions()
+   // Subtract exactly one SHOW (the ending snapshot) from each interval.
+   return {oneQueries:single-before-1,threeQueries:batch-single-1,result}
+  })
+  assert.ok(oneQueries>0,'the populated single post must issue real queries')
   assert.equal(threeQueries,oneQueries,'query count must stay constant with populated roots');assert.ok(threeQueries<=5);pass('real MySQL query count stays constant for one versus three posts')
   const find=(id:string)=>result.find(p=>p.id===id)! as typeof result[number]&{commentsPreview:{id:string;canDelete:boolean;replyCount:number}[];commentsPreviewNextCursor:string|null}
   assert.equal(find(ids[0]).commentsPreview.length,0);assert.equal(find(ids[1]).commentsPreview.length,2);assert.equal(find(ids[2]).commentsPreview.length,3)
