@@ -767,7 +767,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.doesNotMatch(statements[0], /\b(?:DROP|TRUNCATE|DELETE|RENAME)\b/i)
   // The distribution relation is inverse-only; keep all existing packet columns hashed.
   const packetFields = comparableBlocks.get('RedemptionPacket')!
-  const packetInverses = ['distribution RedemptionPacketDistribution?', 'reusedCode RedemptionPacketCode?']
+  const packetInverses = ['distribution RedemptionPacketDistribution?', 'reusedCode RedemptionPacketCode?', 'attempts RedemptionPacketAttempt[]']
   for (const inverse of packetInverses) assert.equal(packetFields.filter(field => field === inverse).length, 1)
   comparableBlocks.set('RedemptionPacket', packetFields.filter(field => !packetInverses.includes(field)))
   assert.deepEqual(comparableBlocks.get('RedemptionPacketDistribution'), [
@@ -786,6 +786,18 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('RedemptionPacketCode'))
   const reusableCodeSql = read('prisma/migrations/20261216211600_add_reusable_redemption_packet_codes/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(reusableCodeSql).digest('hex'), '0bb1644f355b2fdb066799eb988822aaf3ef0fe2c6091af96c401997009b2130')
+  assert.deepEqual(comparableBlocks.get('RedemptionPacketAttempt'), [
+    'packetId String',
+    'packet RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Cascade)',
+    'userId String',
+    'requestKey String @db.VarChar(64)',
+    'attemptCount Int @default(0)',
+    'windowStartedAt DateTime @default(now())',
+    '@@id([packetId, userId])',
+  ])
+  assert.ok(comparableBlocks.delete('RedemptionPacketAttempt'))
+  const packetAttemptSql = read('prisma/migrations/20261217013000_add_packet_attempt_fence/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(packetAttemptSql).digest('hex'), '31d9ca184aa9539f909f2490606be0d6f9e0afc3e85e0e29377d0dbb68fedefd')
   // Only the four exact original password-packet tables and their exact SQL
   // are exempted from the historical schema comparison. Legacy tables stay guarded.
   for (const [name, digest] of [

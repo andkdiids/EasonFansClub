@@ -1,9 +1,12 @@
+import { runWithRedemptionPacketDatabase } from '@/lib/redemption-packet-db-context'
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
 import { RedemptionPacketAdmission, RedemptionPacketAdmissionBusyError } from '@/lib/redemption-packet-admission'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
-import { claimPacket, lookupPacket, packetHistory, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
+import { claimPacket, claimPacketDurably, lookupPacket, packetAttemptStatus, packetDurableAttemptsEnabled, packetHistory, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
+
+import { authoritativePacketReceipt, packetRequestKeyPattern, packetViewerScope } from '@/lib/redemption-packet-receipt'
 
 export const dynamic = 'force-dynamic'
 const packetReadAdmission = new RedemptionPacketAdmission({maxConcurrent:6,maxQueued:192,maxQueuedPerPacket:1,waitMs:4_000})
@@ -18,12 +21,30 @@ function handleError(error:unknown,scope:string) {
   const response=redemptionErrorResponse(error,scope)
   return response.status>=500 ? busy() : response
 }
-export async function GET(request: Request) {
+async function readPacketRequest(request: Request) {
   try {
     return await packetReadAdmission.run(randomUUID(),async()=>{
       const guard=await requireRequestUser(request)
       if(!guard.user) return guard.response
       const params = new URL(request.url).searchParams
+      const attemptPacketId=params.get('attemptPacketId')
+      if (attemptPacketId !== null) {
+        if (!packetDurableAttemptsEnabled() || params.get('viewerScope') !== packetViewerScope(guard.user.id) || !/^[a-z0-9-]{10,64}$/i.test(attemptPacketId)) {
+          return NextResponse.json({state:'UNKNOWN'},{status:404,headers:redemptionNoStoreHeaders})
+        }
+        return NextResponse.json(await packetAttemptStatus(guard.user.id,attemptPacketId),{headers:redemptionNoStoreHeaders})
+      }
+      const packetId = params.get('packetId'), requestKey = params.get('requestKey'), proofId = params.get('proofId')
+      if (packetId !== null || requestKey !== null || proofId !== null) {
+        if (proofId !== null ? packetId !== null || requestKey !== null || !/^[a-z0-9-]{10,64}$/i.test(proofId)
+          : !packetId || !/^[a-z0-9-]{10,64}$/i.test(packetId) || !requestKey || !packetRequestKeyPattern.test(requestKey)) {
+          return NextResponse.json({state:'UNKNOWN'},{status:400,headers:redemptionNoStoreHeaders})
+        }
+        const limited = await enforceApiRateLimit(request,guard.user.id,{endpoint:'redemption-packet-receipt-check',ip:{limit:90,windowSeconds:60},user:{limit:30,windowSeconds:60}},busyMessage)
+        if (limited) return limited
+        const result = await authoritativePacketReceipt(guard.user.id, proofId !== null ? {id:proofId} : {packetId:packetId!,requestKey:requestKey!})
+        return NextResponse.json(result,{headers:redemptionNoStoreHeaders})
+      }
       const receiptId = params.get('receiptId')
       if (receiptId !== null) {
         const cursor = params.get('cursor')
@@ -38,7 +59,7 @@ export async function GET(request: Request) {
     })
   } catch(error){return handleError(error,'redemption-packet.history')}
 }
-export async function POST(request: Request) {
+async function writePacketRequest(request: Request) {
   const invalid=rejectInvalidRequestOrigin(request)
   if(invalid) return invalid
   try {
@@ -59,12 +80,38 @@ export async function POST(request: Request) {
     if (body.packetId !== undefined && (typeof body.packetId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.packetId))) {
       return NextResponse.json({message:'红包编号无效'},{status:400,headers:redemptionNoStoreHeaders})
     }
+    if (body.action === 'CLAIM' && body.receiptProtocol === 2) {
+      if (!packetDurableAttemptsEnabled()) return NextResponse.json({state:'UNKNOWN'},{status:503,headers:redemptionNoStoreHeaders})
+      if (body.viewerScope !== packetViewerScope(userId) || !body.packetId ||
+          (body.previousReceiptId !== undefined && (typeof body.previousReceiptId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.previousReceiptId)))) {
+        return NextResponse.json({state:'UNKNOWN'},{status:409,headers:redemptionNoStoreHeaders})
+      }
+      return NextResponse.json(await claimPacketDurably(userId,body.password,body.requestKey,body.packetId,body.previousReceiptId,confirmRate),{headers:redemptionNoStoreHeaders})
+    }
+    const verifiedWeb = body.action === 'CLAIM' && body.receiptProtocol === 1
+    if (verifiedWeb && (body.viewerScope !== packetViewerScope(userId) || !body.packetId)) {
+      return NextResponse.json({message:'登录账号已变更，请重新进入红包页面'},{status:409,headers:redemptionNoStoreHeaders})
+    }
     const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId)
       : await packetReadAdmission.run(randomUUID(),async()=>{
           await confirmRate()
           if(body.action==='LOOKUP')return lookupPacket(userId,body.password)
           return readPacketClaimDetails(userId,body.password,body.before??null,body.order==='PERSONAL'?(body.cursor??null):undefined,body.packetId)
         })
+    if (verifiedWeb) {
+      const proof = await authoritativePacketReceipt(userId,{packetId:body.packetId,requestKey:body.requestKey})
+      return NextResponse.json(proof.state === 'CONFIRMED' ? {...data,...proof} : proof,{headers:redemptionNoStoreHeaders})
+    }
     return NextResponse.json(data,{headers:redemptionNoStoreHeaders})
   } catch(error) {return handleError(error,'redemption-packet.request')}
+}
+
+export async function GET(request: Request) {
+  try { return await runWithRedemptionPacketDatabase(() => readPacketRequest(request)) }
+  catch (error) { return handleError(error, 'redemption-packet.database') }
+}
+
+export async function POST(request: Request) {
+  try { return await runWithRedemptionPacketDatabase(() => writePacketRequest(request)) }
+  catch (error) { return handleError(error, 'redemption-packet.database') }
 }
