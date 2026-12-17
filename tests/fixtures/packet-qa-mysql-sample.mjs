@@ -28,6 +28,17 @@ export function normalize(rows) {
   }
   return out
 }
+const sqlMetrics = ['queryCount','wallPs','lockPs','rowsExamined']
+const buckets = ['notification-tables','packet-tables','forum-tables']
+export function sqlTotals(rows) {
+  const byBucket=new Map(rows.filter(row => buckets.includes(row.bucket)).map(row => [row.bucket,row]))
+  return Object.fromEntries(buckets.map(bucket => [bucket, Object.fromEntries(sqlMetrics.map(k => {
+    const row=byBucket.get(bucket)
+    if (!row) return [k,0]
+    const value=String(row[k]), n=Number(value)
+    return [k,/^\d+$/.test(value)&&Number.isSafeInteger(n)?n:null]
+  }))]))
+}
 const valid = value => Number.isSafeInteger(value) && value >= 0
 const endpoint = value => valid(value) ? value : null
 
@@ -41,6 +52,11 @@ export function summarize(mode, before, after) {
     })),
     gauges: Object.fromEntries(gauges.map(name => [name, { start: endpoint(before[name]), end: endpoint(after[name]) }])),
     status: !uptimeOk || !Object.keys(before).length || !Object.keys(after).length ? 'unsupported-or-reset' : 'observed',
+    ...(before.sql || after.sql ? { statementFamilies: Object.fromEntries(buckets.map(bucket => [bucket,
+      Object.fromEntries(sqlMetrics.map(k => {
+        const a=before.sql?.[bucket]?.[k], b=after.sql?.[bucket]?.[k]
+        return [k, uptimeOk && valid(a) && valid(b) && b>=a ? b-a : null]
+      }))])), statementNote: 'Global statement families, not request attribution or Prisma pool wait; times in picoseconds' } : {}),
     observerConnectionsIncluded: true, rowLockTimeUnit: 'milliseconds',
     note: 'null means unavailable; gauge endpoints are not peaks or pool utilization' }
 }
@@ -65,7 +81,29 @@ async function main() {
       ('Innodb_row_lock_waits', 'Innodb_row_lock_time', 'Connections', 'Aborted_connects',
        'Connection_errors_max_connections', 'Threads_connected', 'Threads_running',
        'Innodb_row_lock_current_waits', 'Uptime')`
-    console.log(JSON.stringify(normalize(rows)))
+    const summary = normalize(rows)
+    if (process.env.PACKET_LOAD_QA_PHASES === '1') {
+      try {
+        const enabled=await prisma.$queryRaw`SELECT ENABLED FROM performance_schema.setup_consumers WHERE NAME = 'statements_digest'`
+        if (enabled[0]?.ENABLED !== 'YES') throw new Error('digest consumer disabled')
+        const active = await prisma.$queryRaw`
+          SELECT bucket, SUM(COUNT_STAR) AS queryCount, SUM(SUM_TIMER_WAIT) AS wallPs,
+            SUM(SUM_LOCK_TIME) AS lockPs, SUM(SUM_ROWS_EXAMINED) AS rowsExamined
+          FROM (
+            SELECT CASE
+              WHEN DIGEST_TEXT LIKE '%SystemNotification%' THEN 'notification-tables'
+              WHEN DIGEST_TEXT LIKE '%RedemptionPacket%' THEN 'packet-tables'
+              WHEN DIGEST_TEXT LIKE '%\`Post\`%' OR DIGEST_TEXT LIKE '%\`Board\`%' THEN 'forum-tables'
+            END AS bucket, COUNT_STAR, SUM_TIMER_WAIT, SUM_LOCK_TIME, SUM_ROWS_EXAMINED
+            FROM performance_schema.events_statements_summary_by_digest
+            WHERE SCHEMA_NAME = 'redemption_packet_load_qa'
+          ) AS families
+          WHERE bucket IS NOT NULL GROUP BY bucket
+        `
+        summary.sql=sqlTotals(active)
+      } catch { summary.sql={} }
+    }
+    console.log(JSON.stringify(summary))
   } catch {
     // No publication of driver errors: they may embed connection info.
     console.log('{}')

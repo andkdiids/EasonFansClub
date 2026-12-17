@@ -54,6 +54,12 @@ done
 export REDEMPTION_PACKET_DB_ISOLATION=0 REDEMPTION_PACKET_HTTP_RUNTIME=0 PACKET_HTTP_ISOLATED_BUILD=0
 export NODE_ENV=production TRUSTED_CLIENT_IP_SOURCE=nginx
 result=0
+phase_node=()
+if [[ "${PACKET_LOAD_QA_PHASES:-0}" == 1 ]]; then
+  phase_node=(--import ./tests/fixtures/packet-qa-phase-preloader.mjs)
+  phase_dir="${RUNNER_TEMP:?phase checks require the isolated runner temp}/packet-qa-phase-samples"
+  mkdir -p -- "$phase_dir"
+fi
 if [[ "${PACKET_LOAD_QA_ARM_ORDER:-shared-first}" == split-first ]]; then
   echo "Isolated QA diagnostic repeat: split-first order, unchanged traffic schedule and gates"
 fi
@@ -69,11 +75,11 @@ for mode in "${arms[@]}"; do
     port=8080
     web_cap=8
     if [[ "${PACKET_LOAD_QA_PROFILE:-representative}" == extended ]]; then sizes+=,300,500,1200,2000; fi
-    DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=4&pool_timeout=2" node scripts/packet-http.mjs >"$dir/packet.log" 2>&1 &
+    DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=4&pool_timeout=2" PACKET_LOAD_QA_PHASE_ROLE=packet node "${phase_node[@]}" scripts/packet-http.mjs >"$dir/packet.log" 2>&1 &
     packet_pid=$!
     if ! await_http http://127.0.0.1:3012/healthz 200; then tail -n 16 "$dir/packet.log"; exit 1; fi
   fi
-  DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
+  DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" PACKET_LOAD_QA_PHASE_ROLE=web node "${phase_node[@]}" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
   main_pid=$!
   if ! await_http http://127.0.0.1:3000/api/notifications/unread-count 401; then tail -n 16 "$dir/main.log"; exit 1; fi
   if ! await_http "http://127.0.0.1:$port/api/notifications/unread-count" 401; then
@@ -87,7 +93,7 @@ for mode in "${arms[@]}"; do
     sizes="$(node --input-type=module -e 'import { matchedWaveCount as n } from "./tests/fixtures/packet-qa-matched-window.mjs"; console.log(Array(n).fill(10).join(","))')"
   fi
   echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
-  if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 ]]; then
+  if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 || "${PACKET_LOAD_QA_PHASES:-0}" == 1 ]]; then
     capture_mysql_status "$dir/mysql-$mode.before"
   fi
   if [[ "${PACKET_LOAD_QA_RESOURCES:-0}" == 1 ]]; then
@@ -112,9 +118,15 @@ for mode in "${arms[@]}"; do
     docker logs --tail 18 "$edge" | grep '^edge_port=' || true
   }
   stop_resource_sample
-  if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 ]]; then
+  if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 || "${PACKET_LOAD_QA_PHASES:-0}" == 1 ]]; then
     capture_mysql_status "$dir/mysql-$mode.after"
     node tests/fixtures/packet-qa-mysql-sample.mjs report "$mode" "$dir/mysql-$mode.before" "$dir/mysql-$mode.after"
+  fi
+  if [[ "${PACKET_LOAD_QA_PHASES:-0}" == 1 ]]; then
+    # Delay output until the timed block ends. Never log URLs, cookies, SQL or payloads.
+    grep '^{"phase":"qa-process-window"' "$dir/main.log" >"$phase_dir/$mode-web.jsonl" || true
+    if [[ "$mode" == split ]]; then grep '^{"phase":"qa-process-window"' "$dir/packet.log" >"$phase_dir/$mode-packet.jsonl" || true; fi
+    docker logs "$edge" 2>&1 | awk -v port="$port" '$1 == "edge_port=" port && ($9 == "route=forum" || $9 == "route=notifications" || ($9 == "route=packet" && $4 == "qa_wave=1")) { print }' >"$phase_dir/$mode-edge.log"
   fi
   # $limit_conn_status=REJECTED with no upstream = Nginx rejected.
   # An upstream 503 alone is not evidence of a limit_conn rejection.

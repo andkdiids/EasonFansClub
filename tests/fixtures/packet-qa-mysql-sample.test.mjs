@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { disposableUrl, normalize, summarize } from './packet-qa-mysql-sample.mjs'
+import { disposableUrl, normalize, summarize, sqlTotals } from './packet-qa-mysql-sample.mjs'
 
 test('only the exact acknowledged loopback disposable fixture is accepted', () => {
   const env = { PACKET_LOAD_QA_ACK: 'disposable-local-database',
@@ -24,4 +24,18 @@ test('counters produce deltas, gauges remain endpoints, unsupported does not fak
   assert.equal(start.secret, undefined)
   assert.equal(summarize('split', start, { ...end, Uptime: 90 }).status, 'unsupported-or-reset')
   assert.equal(summarize('split', start, { ...end, Innodb_row_lock_waits: 1 }).counters.Innodb_row_lock_waits, null)
+})
+
+test('diagnostic statement summaries distinguish missing bucket, reset and unavailable collector', () => {
+  const before={Uptime:100,sql:sqlTotals([])}
+  const after={Uptime:110,sql:sqlTotals([
+    {bucket:'packet-tables',queryCount:3n,wallPs:'9000',lockPs:'30',rowsExamined:'7'},
+    {bucket:'unexpected-class',queryCount:'12',wallPs:'20',secret:'never exported'},
+  ])}
+  const report=summarize('split',before,after)
+  assert.deepEqual(report.statementFamilies['packet-tables'],{queryCount:3,wallPs:9000,lockPs:30,rowsExamined:7})
+  assert.equal(report.statementFamilies['unexpected-class'],undefined)
+  assert.equal(summarize('split',{...before,sql:{}},after).statementFamilies['packet-tables'].queryCount,null)
+  assert.equal(summarize('split',before,{...after,Uptime:90}).statementFamilies['packet-tables'].queryCount,null)
+  assert.equal(summarize('split',after,before).statementFamilies['packet-tables'].queryCount,null)
 })
