@@ -16,10 +16,10 @@ import type { EcenterFeatureItem } from '@/lib/ecenter-features'
 import { isAppNavigationActive, type AppNavigationItem } from './navigation'
 
 type NavLeafItem = Pick<AppNavigationItem, 'href' | 'label' | 'icon' | 'activePrefixes' | 'showsUnread'> & { featureKey: string }
-type NavLeafProps = { item: NavLeafItem; pathname: string; unreadCount: number | null }
+type NavLeafProps = { item: NavLeafItem; pathname: string; unreadCount: number | null; suppressActive?: boolean }
 
-function NavLeaf({ item, pathname, unreadCount }: Readonly<NavLeafProps>) {
-  const active = isAppNavigationActive(pathname, item)
+function NavLeaf({ item, pathname, unreadCount, suppressActive }: Readonly<NavLeafProps>) {
+  const active = !suppressActive && isAppNavigationActive(pathname, item)
   return <Link href={item.href} aria-current={active ? 'page' : undefined}>
     <UiIcon name={item.icon} />
     <span>{item.label}</span>
@@ -66,8 +66,10 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
   }
 
   function navigation(items: readonly NavLeafItem[], label: string) {
+    const packet = items.find((item) => item.featureKey === 'PASSWORD_PACKET')
+    const packetActive = packet !== undefined && isAppNavigationActive(pathname, packet)
     return <nav className="sidebar-nav" aria-label={label}>{items.map((item) => (
-      <NavLeaf key={item.featureKey} item={item} pathname={pathname} unreadCount={unreadCount} />
+      <NavLeaf key={item.featureKey} item={item} pathname={pathname} unreadCount={unreadCount} suppressActive={packetActive && item.featureKey === 'MATERIAL_REDEMPTIONS'} />
     ))}</nav>
   }
 

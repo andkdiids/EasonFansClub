@@ -33,7 +33,7 @@ test('发布、编辑和广场使用同一目录，并补齐缺失的吟游诗�
   const editPage = read('app/posts/[postId]/edit/page.tsx')
   assert.match(createPage, /mergeForumBoardOptions\(boardRows\)/)
   assert.match(editPage, /mergeForumBoardOptions\(boardRows\)/)
-  assert.match(createPage, /PostCreateForm boards=\{normalizeForumBoards\(boards\)\}/)
+  assert.match(createPage, /<PostCreateForm\b[^>]*\bboards\s*=\s*\{\s*normalizeForumBoards\(boards\)\s*\}/)
   assert.match(editPage, /boards=\{normalizeForumBoards\(boards\)\}/)
 })
 

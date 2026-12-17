@@ -51,8 +51,15 @@ test('desktop and mobile-width readers navigate eleven chapters and download the
       await page.route('http://memoir-fixture.test/', (route) => route.fulfill({
         contentType: 'text/html', body: '<meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div>',
       }))
+      const pageErrors: string[] = []
+      page.on('pageerror', error => pageErrors.push(error.message))
+      if (viewport.width === 390) await page.addInitScript(() => {
+        Object.defineProperty(CanvasRenderingContext2D.prototype, 'roundRect', { configurable: true, value: undefined })
+      })
       await page.goto('http://memoir-fixture.test/')
       await page.addScriptTag({ content: bundle.outputFiles[0].text })
+      await page.waitForFunction(() => document.querySelector('dialog[open] canvas') || !document.querySelector('#root')?.hasChildNodes(), undefined, { timeout: 5000 })
+      assert.deepEqual(pageErrors, [], 'reader must not crash when canvas.roundRect is unavailable')
       await page.getByRole('dialog', { name: '葡萄成熟时年度回忆录' }).waitFor()
       const stage = page.getByRole('region', { name: '年度报告画册' })
       const next = page.getByRole('button', { name: '下一页' })

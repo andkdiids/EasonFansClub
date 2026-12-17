@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redemption-api'
 import { RedemptionPacketAdmission, RedemptionPacketAdmissionBusyError } from '@/lib/redemption-packet-admission'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
-import { claimPacket, lookupPacket, packetHistory, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
+import { claimPacket, lookupPacket, packetHistory, readCombinedPacketAttempt, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
 
 export const dynamic = 'force-dynamic'
 const packetReadAdmission = new RedemptionPacketAdmission({maxConcurrent:6,maxQueued:192,maxQueuedPerPacket:1,waitMs:4_000})
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
       if(limited)throw limited
     }
     const body=await request.json().catch(()=>null)
-    if(typeof body?.password!=='string'||!['LOOKUP','CLAIM','DETAILS'].includes(body?.action)||(body.action==='CLAIM'&&typeof body.requestKey!=='string')){
+    if(typeof body?.password!=='string'||!['LOOKUP','CLAIM','DETAILS','COMBINED_STATUS'].includes(body?.action)||(body.action==='CLAIM'&&typeof body.requestKey!=='string')){
       return NextResponse.json({message:'请求内容不正确'},{status:400,headers:redemptionNoStoreHeaders})
     }
     if(body.action==='DETAILS'&&body.order==='PERSONAL'&&body.cursor!=null&&(typeof body.cursor!=='string'||body.cursor.length>128)){
@@ -59,10 +59,14 @@ export async function POST(request: Request) {
     if (body.packetId !== undefined && (typeof body.packetId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.packetId))) {
       return NextResponse.json({message:'红包编号无效'},{status:400,headers:redemptionNoStoreHeaders})
     }
-    const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId)
+    const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId,body.protocol,typeof body.previousReceiptId==='string'&&body.previousReceiptId.length<=64?body.previousReceiptId:undefined)
       : await packetReadAdmission.run(randomUUID(),async()=>{
           await confirmRate()
           if(body.action==='LOOKUP')return lookupPacket(userId,body.password)
+          if(body.action==='COMBINED_STATUS'){
+            if(typeof body.packetId!=='string'||typeof body.requestKey!=='string')return {receipt:null}
+            return readCombinedPacketAttempt(userId,body.password,body.packetId,body.requestKey,body.protocol)
+          }
           return readPacketClaimDetails(userId,body.password,body.before??null,body.order==='PERSONAL'?(body.cursor??null):undefined,body.packetId)
         })
     return NextResponse.json(data,{headers:redemptionNoStoreHeaders})

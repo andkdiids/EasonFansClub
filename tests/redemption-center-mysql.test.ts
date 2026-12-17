@@ -134,7 +134,37 @@ test('同一兑换码并发：仅一个用户成功，账务与勋章只发放�
     where: { recipientId: { in: [userA.id, userB.id] }, key: { startsWith: 'redemption-success:' } },
   })
   assert.equal(notice.isRead, false)
-  assert.equal(notice.link, '/material-redemptions/me?tab=codes#history')
+  const winning = await prisma.redemptionRecord.findUniqueOrThrow({ where: { codeId: codeRow.id } })
+  const ledger = await prisma.pointLog.findUniqueOrThrow({ where: { businessKey: `redemption:${winning.id}` } })
+  assert.equal(ledger.userId, winning.userId)
+  assert.equal(ledger.points, 10)
+  assert.equal(notice.recipientId, winning.userId)
+  assert.equal(notice.key, `redemption-success:${winning.id}`)
+  const feeLink = `/registration-fee?notice=reward&record=${ledger.id}`
+  assert.equal(notice.link, feeLink)
+
+  const links = new Map<string, string | null>([[notice.id, feeLink]])
+  const round = 'cmwumwygr09davbqc8liceuwx'
+  const plain = `/shun-master?record=${round}&side=in`
+  const letter = plain + '&letter=1'
+  const codeHistory = '/material-redemptions/me?tab=codes#history'
+  for (const [key, stored, expected] of [
+    [`shun:${round}:taken-letter`, letter, letter],
+    [`shun:${round}:taken`, plain, plain],
+    ['redemption-success:badge-only-qa', codeHistory, codeHistory], // no fee ledger
+    ['qa:external', 'https://outside.example/shun-master', null],
+  ] as const) {
+    const row = await prisma.notification.create({data:{recipientId:winning.userId,type:'SYSTEM',title:'QA',key,link:stored},select:{id:true}})
+    links.set(row.id, expected)
+  }
+  const { listUnifiedNotificationsPage } = await import('../lib/notifications')
+  const page = await listUnifiedNotificationsPage(winning.userId)
+  for (const [id, expected] of links) {
+    const row = page.items.find(item => item.id === id && item.source === 'personal')
+    assert.ok(row, 'fixture notification is present in the real notification feed')
+    assert.equal(row.link, expected)
+    assert.equal(row.targetUrl, expected)
+  }
 })
 
 test('同一用户不同兑换码并发：仅一次成功，唯一键保护生效', { skip }, async () => {

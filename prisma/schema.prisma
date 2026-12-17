@@ -4200,6 +4200,7 @@ model PostPublicationEvent {
  * growth, notification, or published-post counters.
  */
 model PostDraft {
+  mediaOrder     Json?
   id             String          @id @default(cuid())
   userId         String          @unique
   boardId        String?
@@ -8262,6 +8263,7 @@ model WebPostVideoAsset {
 }
 
 model WebPostVideoSubmission {
+  mediaOrder     Json?
   postId         String   @id
   assetIds       Json
   topicNames     Json
@@ -8344,6 +8346,8 @@ model RedemptionPacketClaim {
   rewardSnapshot  Json
   journal         Json
   pointsAmount    Int      @default(0)
+  rewardGroupKey  String?  @db.VarChar(64)
+  groupLucky      Boolean?
   status          String   @default("GRANTED") @db.VarChar(16)
   createdAt       DateTime @default(now())
 
@@ -8351,6 +8355,8 @@ model RedemptionPacketClaim {
   @@unique([packetId, userId, claimNumber], map: "RedemptionPacketClaim_user_number_key")
   @@unique([packetId, userId, requestKey], map: "RedemptionPacketClaim_user_request_key")
   @@index([userId, createdAt])
+  @@index([packetId, rewardGroupKey], map: "RedemptionPacketClaim_group_idx")
+  @@index([packetId, groupLucky, slot], map: "RedemptionPacketClaim_lucky_idx")
 }
 
 

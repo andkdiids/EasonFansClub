@@ -17,6 +17,7 @@ import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeToAdmins } from '@/lib/realtime'
 import { enforceApiRateLimit, resolveRequestAuth, sanitizeText, unauthenticatedResponse } from '@/lib/security'
+import { composerMediaPositions, parseComposerMediaOrder } from '@/lib/composer-media-order'
 import { hasTooManyContentImages, MAX_CONTENT_IMAGES, parseContentImageUrls } from '@/lib/content-images'
 import { publicImageUrl } from '@/lib/images'
 import { livePhotoIdFromMarker } from '@/lib/live-photo-markers'
@@ -475,6 +476,13 @@ export async function POST(request: Request) {
     } catch {
       return NextResponse.json({ message: '视频附件无效，请重新选择' }, { status: 400 })
     }
+    let mediaOrder: ReturnType<typeof parseComposerMediaOrder>
+    if (body.mediaOrder !== undefined) {
+      if (process.env.POST_COMPOSER_MEDIA_ORDER !== '1') return NextResponse.json({ message: 'MEDIA_ORDER_NOT_ENABLED' }, { status: 409 })
+      try { mediaOrder = parseComposerMediaOrder(body.mediaOrder, imageUrls.length, videoAssetIds.length) }
+      catch { return NextResponse.json({ message: 'INVALID_MEDIA_ORDER' }, { status: 400 }) }
+    }
+    const imagePositions = mediaOrder && composerMediaPositions(mediaOrder).images
     const videoPolicy = videoAssetIds.length ? await getActiveWebPostVideoPolicy({userId: user.id, privatePost: visibility === 'PRIVATE'}) : null
     if (videoAssetIds.length && !videoPolicy?.enabled) {
       return NextResponse.json({ message: '暂未开放视频发帖' }, { status: 409 })
@@ -605,7 +613,8 @@ export async function POST(request: Request) {
       if (imageUrls.length) {
         phase = 'post-transaction.media-create'
         const liveAssets = await resolveLivePhotoMedia(imageUrls, user.id, tx)
-        await tx.postMedia.createMany({ data: imageUrls.map((url, sortOrder) => {
+        await tx.postMedia.createMany({ data: imageUrls.map((url, index) => {
+          const sortOrder = imagePositions?.[index] ?? index
           const liveId = livePhotoIdFromMarker(url)
           const asset = liveId ? liveAssets.get(liveId) : null
           if (!liveId || !asset) return { postId: post.id, type: 'IMAGE' as const, url, sortOrder }
@@ -628,7 +637,7 @@ export async function POST(request: Request) {
         phase = 'post-transaction.video-create'
         await reserveSubmittedPostVideos(tx, {
           ownerId: user.id, postId: post.id, requested: videoAssetIds, policy: videoPolicy,
-          topicNames, requiresReview: !canPublishImmediately, now: createdAt,
+          topicNames, requiresReview: !canPublishImmediately, now: createdAt, mediaOrder,
         })
       }
       const completedDraft = exactDraft || (freshDraftId ? { id: freshDraftId, version: 1 } : null)

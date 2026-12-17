@@ -1,3 +1,4 @@
+import {rewardNoticeLink} from '@/lib/reward-notice-link'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { adminAuditOperations, createAdminActionAudit } from '@/lib/admin-audit'
@@ -526,6 +527,7 @@ async function processNotificationRecipient(batch: GrantBatchRecord, recipientId
   try {
     await prisma.$transaction(async (tx) => {
       const notificationKey = getGlobalPointsGrantNotificationKey(batch.id, claimed.userId)
+      const feeLedger = await tx.pointLog.findFirst({where:{userId:claimed.userId,businessKey:notificationKey,points:{gt:0}},select:{id:true}})
       await upsertNotificationWithDb(tx, {
         where: { recipientId_key: { recipientId: claimed.userId, key: notificationKey } },
         update: {},
@@ -535,7 +537,7 @@ async function processNotificationRecipient(batch: GrantBatchRecord, recipientId
           title: batch.title,
           content: buildGlobalPointsGrantNotificationContent(batch.content, claimed.amount),
           imageUrl: batch.imageUrl,
-          link: '/profile',
+          link: rewardNoticeLink(feeLedger?.id),
           key: notificationKey,
           isRead: false,
         },

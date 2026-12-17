@@ -1,3 +1,4 @@
+import { parseComposerMediaOrder, type ComposerMediaOrder } from '@/lib/composer-media-order'
 import { parseRequestedWebPostVideoIds } from '@/lib/web-post-video-references'
 import { parseContentImageUrls } from '@/lib/content-images'
 import { storedImageUrl } from '@/lib/images'
@@ -44,6 +45,7 @@ export type PostDraftPayload = {
   richContent: RichTextContent | null
   imageUrls: string[]
   videoAssetIds?: string[]
+  mediaOrder?: ComposerMediaOrder
   pendingSticker: PostDraftSticker | null
   topicNames: string[]
   expiryType: PostExpiryType | null
@@ -144,6 +146,10 @@ export function parsePostDraftPayload(
     richContent,
     imageUrls,
     ...(videoAssetIds ? { videoAssetIds } : {}),
+    ...(() => { try {
+      const mediaOrder = parseComposerMediaOrder(value.mediaOrder ?? undefined, imageUrls.length, videoAssetIds?.length ?? 0)
+      return mediaOrder ? {mediaOrder} : {}
+    } catch { return {} } })(),
     pendingSticker: normalizeSticker(value.pendingSticker),
     topicNames: normalizeTopicNames(value.topicNames),
     expiryType: parsePostExpiryType(value.expiryType),
@@ -181,6 +187,7 @@ export function serializePostDraftPayload(payload: PostDraftPayload) {
     richContent: payload.richContent,
     imageUrls: [...payload.imageUrls],
     ...(payload.videoAssetIds ? { videoAssetIds: [...payload.videoAssetIds] } : {}),
+    ...(payload.mediaOrder ? { mediaOrder: {...payload.mediaOrder} } : {}),
     pendingSticker: payload.pendingSticker,
     topicNames: [...payload.topicNames],
     expiryType: payload.expiryType,
@@ -238,7 +245,7 @@ export function hasMeaningfulPostDraftContent(payload: PostDraftPayload) {
 }
 
 export const POST_DRAFT_FIELDS: readonly (keyof PostDraftPayload)[] = [
-  'boardId', 'title', 'content', 'richContent', 'imageUrls', 'videoAssetIds',
+  'boardId', 'title', 'content', 'richContent', 'imageUrls', 'videoAssetIds', 'mediaOrder',
   'pendingSticker', 'topicNames', 'expiryType', 'publishSettings',
 ]
 
@@ -278,8 +285,11 @@ export function mergeRestoredPostDraft(
     title: resolveField('title'),
     content: resolveField('content'),
     richContent: resolveField('richContent'),
-    imageUrls: resolveField('imageUrls'),
-    videoAssetIds: resolveField('videoAssetIds'),
+    ...((c.mediaOrder || r.mediaOrder || b.mediaOrder) ? (() => {
+      const keys = ['imageUrls', 'videoAssetIds', 'mediaOrder'] as const
+      const chosen = keys.every(field => postDraftFieldKey(c[field]) === postDraftFieldKey(b[field])) ? r : c
+      return {imageUrls: chosen.imageUrls, videoAssetIds: chosen.videoAssetIds, mediaOrder: chosen.mediaOrder}
+    })() : {imageUrls: resolveField('imageUrls'), videoAssetIds: resolveField('videoAssetIds')}),
     pendingSticker: resolveField('pendingSticker'),
     topicNames: resolveField('topicNames'),
     publishSettings: resolveField('publishSettings'),

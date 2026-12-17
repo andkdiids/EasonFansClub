@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { first, jpeg, movie, second } from './fixtures/apple-live-photo-media'
 
 function read(path: string) {
   return readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -100,22 +101,39 @@ test('guarded delivery refuses with a non-cacheable response', async () => {
   assert.doesNotMatch(delivery, /NextResponse\.json\(\{ code: '[A-Z_]+', message: '[^']*' \}, \{ status: \d+ \}\)/, 'no refusal may bypass the wrapper')
 })
 
-test('the shared picker detects native motion first and ordinary picks need no manual step', () => {
+test('the post picker skips the source chooser and distinguishes stills from verified Live Photo pairs', async () => {
   const uploader = read('components/ContentImageUploader.tsx')
-  assert.match(uploader, /onChange=\{selectFiles\}/, 'the ordinary image picker keeps its default intent')
-  assert.match(uploader, /expectLive=false/, 'metadata-free images stay ordinary unless intentionally selected as Live')
-  assert.match(uploader, /composerGallery\?<label[^>]*>添加实况照片<input[^>]*onChange=\{event=>selectFiles\(event,true\)\}/, 'the composer offers an explicit Live entry when the browser strips identifying metadata')
+  assert.match(uploader, /onChange=\{selectFiles\}/, 'the unified picker keeps its default intent')
   assert.doesNotMatch(uploader, /layer-modal/, 'the old detached pairing dialog must not come back')
-  assert.match(uploader, /const needsSource=item\.notifyMissingVideo===true\|\|\(expectLive&&item\.kind==='image'\)/)
+  assert.match(uploader, /composerGallery\s*&&\s*!postMediaPicker\s*\?\s*<label[^>]*>添加实况照片/, 'the legacy manual entry is excluded from the post picker')
+  assert.match(uploader, /const needsSource\s*=\s*!postMediaPicker\s*&&/, 'the post picker never queues a source-choice interstitial')
+  assert.match(uploader, /postMediaPicker[\s\S]*?limited\.some\(\(\{ item \}\) => item\.notifyMissingVideo\)[\s\S]*?setShowStaticLiveNotice\(true\)/)
   assert.match(uploader, /phase: needsSource \? 'source-choice' : 'queued'/)
-  assert.match(uploader, /if\(item\.phase==='queued'\) await uploadItem\(item\)/, 'incomplete Live media is not uploaded as a regular photo')
+  assert.match(uploader, /if\s*\(item\.phase\s*===\s*'queued'\)\s*await uploadItem\(item\)/)
+  assert.match(uploader, /runItem\.kind === 'live-photo'\s*\?\s*await submitLivePhotoAsset[\s\S]*?:\s*\(await uploadContentImage/)
 
   const addFiles = uploader.slice(uploader.indexOf('async function addFiles'))
   const detectAt = addFiles.indexOf('await detectSelectedMedia(')
   const uploadAt = addFiles.indexOf('await uploadItem(item)')
-  assert.ok(detectAt >= 0, 'classification must run inside the shared picker')
-  assert.ok(uploadAt > detectAt, 'classification must finish before any upload/compression starts')
-  assert.match(uploader, /kind === 'live-photo'/, 'a live photo is one media slot, not two')
+  assert.ok(detectAt >= 0 && uploadAt > detectAt, 'detect original bytes before any upload/compression')
+  assert.match(addFiles, /paired\.has\(index\)\s*\|\|\s*item\.kind !== 'video'/, 'paired motion cannot consume a standalone video slot')
+
+  const { detectSelectedMedia } = await import('../lib/live-photo-browser')
+  const screenshot = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'Screenshot.jpg', { type: 'image/jpeg' })
+  const still = new File([Uint8Array.from(jpeg(first))], 'original.jpg', { type: 'image/jpeg' })
+  const matchedVideo = new File([Uint8Array.from(movie(first, false))], 'unrelated-name.mov', { type: 'video/quicktime' })
+  const mismatchedVideo = new File([Uint8Array.from(movie(second, false))], 'original.mov', { type: 'video/quicktime' })
+
+  const fallback = await detectSelectedMedia([screenshot, still])
+  assert.deepEqual(fallback.items.map(item => [item.kind, item.notifyMissingVideo === true]), [['image', false], ['image', true]])
+  assert.equal(fallback.items[1].pairedVideo, undefined)
+  const mismatched = await detectSelectedMedia([still, mismatchedVideo])
+  assert.equal(mismatched.items[0].kind, 'image', 'matching filenames alone are not proof of pairing')
+  assert.equal(mismatched.items[1].kind, 'video')
+  const paired = await detectSelectedMedia([still, matchedVideo])
+  assert.equal(paired.items[0].kind, 'live-photo')
+  assert.equal(paired.items[0].pairedVideo, matchedVideo, 'a content-verified pair retains the original motion file')
+  assert.equal(paired.items.filter(item => item.kind === 'image' || item.kind === 'live-photo').length, 1)
 })
 
 test('native upload and pairing APIs stay available for the apps', () => {

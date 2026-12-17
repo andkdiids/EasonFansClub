@@ -10,6 +10,8 @@ import test from 'node:test'
 import ffmpeg from '@ffmpeg-installer/ffmpeg'
 import { chromium, webkit } from 'playwright'
 import { buildFixtureBundle } from './fixtures/post-detail-harness'
+import { first, jpeg, movie } from './fixtures/apple-live-photo-media'
+import sharp from 'sharp'
 
 const execFile = promisify(rawExec)
 const fixture = [
@@ -61,7 +63,7 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
           assert.ok(chooser.isMultiple())
           const accept = await chooser.element().getAttribute('accept')
           assert.match(accept ?? '', /image/)
-          assert.match(accept ?? '', /video\/mp4/)
+          assert.equal(accept, 'image/*,video/*')
           await chooser.setFiles({name:'fixture.mp4',mimeType:'video/mp4',buffer:clips[index]})
         }
         const title = page.getByPlaceholder('请输入帖子标题')
@@ -353,5 +355,93 @@ test('held video editor preserves text on stale save and sends only allowed fiel
       assert.equal(writes.length, 2)
       assert.deepEqual(writes[0], writes[1])
     } finally { await browser.close() }
+  }
+})
+
+test('create and edit directly choose media; confirmed static-only Live falls back without a source chooser', {
+  skip: process.env.PROFILE_QA !== '1', timeout: 120_000,
+}, async () => {
+  const image = await sharp({create:{width:64,height:48,channels:3,background:'#6a9485'}}).jpeg().toBuffer()
+  const knownStill = Buffer.concat([image.subarray(0,2), jpeg(first).subarray(2,-2), image.subarray(2)])
+  const bundle = await buildFixtureBundle([
+    "import { createRoot } from 'react-dom/client'",
+    "import { PostCreateForm } from './components/PostCreateForm'",
+    "import { PostEditForm } from './components/PostEditForm'",
+    "const boards=[{id:'qa-board',name:'测试板块',slug:'forum'}]",
+    "const owner=location.search!=='?restricted'",
+    "createRoot(document.getElementById('root')).render(location.pathname.endsWith('/edit') ? <PostEditForm postId='qa-edit' viewerId='test-user' canEditVideoAttachments={owner} revision='2026-12-14T04:00:00.000Z' detailHref='/posts/qa-edit' initialTitle='原来的帖子' initialContent='正文' initialBoardId='qa-board' boards={boards} initialMedia={owner ? [] : [{id:'retained',url:'/api/media/post-video/f60d70fc-46b2-4a43-a609-cf0b347601ea/cover',broken:false}]} initialTopics={[]} /> : <PostCreateForm userId='test-user' author={{nickname:'Media test'}} boards={boards} initialScheduleNow='2026-12-07T12:00:00.000Z' canScheduleNextDay={false} />)",
+  ].join('\n'))
+  for (const [engine, width] of [[chromium,1280],[webkit,390]] as const) {
+    const browser = await engine.launch()
+    try {
+      for (const routePath of ['/posts/new','/posts/qa-edit/edit','/posts/qa-edit/edit?restricted']) {
+        const page = await browser.newPage({viewport:{width,height:844}})
+        page.setDefaultTimeout(12_000)
+        try {
+          const origin = 'http://localhost:19473'
+          const restricted = routePath.includes('restricted')
+          let images = 0, live = 0, diagnosticRequests = 0, reserves = 0
+          await page.route(origin + routePath, route => route.fulfill({contentType:'text/html',
+            body:'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + bundle.css + '</style><div id="root"></div>'}))
+          await page.route('**/api/posts/draft', route => route.fulfill({json:{draft:null}}))
+          await page.route('**/api/uploads/content-image', route =>
+            route.fulfill({json:{url:origin+'/upload-'+(++images)+'.jpg'}}))
+          await page.route('**/upload-*.jpg', route => route.fulfill({contentType:'image/jpeg',body:image}))
+          await page.route('**/api/media/live-photo', route => {
+            if (route.request().method() === 'GET') {
+              diagnosticRequests++
+              return route.fulfill({json:{canManage:true}})
+            }
+            const data = route.request().postDataBuffer()?.toString('latin1')
+            if (data) {
+              assert.match(data,/filename="original\.jpg"/)
+              assert.match(data,/filename="paired\.mov"/)
+              assert.match(data,/name="manual"\r\n\r\n0\r\n/)
+            }
+            live++
+            return route.fulfill({status:202,json:{asset:{id:assetId,status:'PROCESSING'}}})
+          })
+          await page.route('**/api/media/live-photo/'+assetId, route => route.fulfill({json:{asset:{id:assetId,status:'READY'}}}))
+          await page.route('**/api/media/post-video/upload**', route => {
+            if (route.request().method() !== 'GET') reserves++
+            return route.fulfill({json:{enabled:true,maxCount:3,maxDurationSeconds:15,maxBytes:2_000_000}})
+          })
+          await page.goto(origin+routePath)
+          await page.addScriptTag({content:bundle.js})
+          const choose = async (files: {name:string;mimeType:string;buffer:Buffer}[]) => {
+            const pending = page.waitForEvent('filechooser')
+            await page.getByRole('button',{name:restricted ? /^图片(?: [0-9]+)?$/ : /^图片\/视频(?: [0-9]+)?$/}).click()
+            const chooser = await pending
+            assert.equal(chooser.isMultiple(),true)
+            assert.equal(await chooser.element().getAttribute('capture'),null)
+            assert.equal(await chooser.element().getAttribute('accept'),restricted ? 'image/*' : 'image/*,video/*')
+            await chooser.setFiles(files)
+          }
+          await choose([{name:'Screenshot.jpg',mimeType:'image/jpeg',buffer:image}])
+          await page.getByAltText('已上传内容，拖拽可调整顺序').first().waitFor()
+          assert.equal(await page.getByText('未取得实况的动态部分',{exact:false}).count(),0)
+          await choose([
+            {name:'stripped.jpg',mimeType:'image/jpeg',buffer:knownStill},
+            {name:'original.jpg',mimeType:'image/jpeg',buffer:knownStill},
+          ])
+          await page.getByAltText('已上传内容，拖拽可调整顺序').nth(2).waitFor()
+          assert.equal(await page.getByText('未取得实况的动态部分',{exact:false}).count(),1)
+          assert.equal(live,0)
+          await choose([
+            {name:'original.jpg',mimeType:'image/jpeg',buffer:knownStill},
+            {name:'paired.mov',mimeType:'video/quicktime',buffer:movie(first,false)},
+          ])
+          await page.getByAltText('已上传实况照片，点击 LIVE 可预览').waitFor()
+          assert.equal(live,1)
+          assert.equal(reserves,0,'the paired clip is not a second standalone video')
+          assert.equal(diagnosticRequests,0)
+          assert.equal(await page.getByText(/添加实况照片|等待选择实况来源|补选动态视频|作为普通图片上传|复制诊断信息|复制全部诊断信息/).count(),0)
+          if (restricted) {
+            assert.equal(await page.getByLabel('帖子原视频').count(),1)
+            assert.equal(await page.getByRole('button',{name:'移除原视频'}).count(),0)
+          }
+        } finally {await page.close()}
+      }
+    } finally {await browser.close()}
   }
 })

@@ -1,3 +1,4 @@
+import { resolveLegacyRewardNoticeLinks } from './reward-notice-history'
 import { prisma } from '@/lib/prisma'
 import { getPairRelations, type PairRelation } from '@/lib/relation'
 import { publicProfileIpRegion } from '@/lib/ip-region'
@@ -466,6 +467,31 @@ export function buildUnreadSummary(personal: UnreadPersonalCounts, systemCount: 
   }
 }
 
+/** Count both system categories in one pass over effective, unread broadcasts. */
+export async function getUnreadSystemCategoryCounts(
+  userId: string,
+  now: Date,
+  db: Pick<typeof prisma, '$queryRaw'> = prisma,
+) {
+  // Match effectiveSystemNotificationWhere() and the unified list's SQL.
+  // LIKE uses the column collation, just as Prisma's startsWith filter does.
+  const [row] = await db.$queryRaw<Array<{ total: bigint | number; feedback: bigint | number }>>`
+    SELECT COUNT(*) AS total,
+      COUNT(CASE WHEN sn.link LIKE '/feedback/%' THEN 1 END) AS feedback
+    FROM SystemNotification sn
+    WHERE sn.published = 1
+      AND sn.publishAt <= ${now}
+      AND (sn.expireAt IS NULL OR sn.expireAt > ${now})
+      AND sn.type <> 'UPDATE'
+      AND NOT EXISTS (
+        SELECT 1 FROM SystemNotificationRead snr
+        WHERE snr.notificationId = sn.id AND snr.userId = ${userId}
+      )
+  `
+  const feedback = Number(row?.feedback ?? 0)
+  return { system: Number(row?.total ?? 0) - feedback, feedback }
+}
+
 async function loadUnreadSummary(userId: string, canReview = false): Promise<UnreadSummary> {
   // This endpoint is polled by the navigation/realtime fallback. It must stay
   // read-only and cheap; loading a list never acknowledges notifications.
@@ -517,7 +543,7 @@ async function loadUnreadSummary(userId: string, canReview = false): Promise<Unr
         )
       `
     : Prisma.sql`0`
-  const [personalResult, systemResult, systemFeedbackResult, directMessageResult] = await Promise.allSettled([
+  const [personalResult, systemResult, directMessageResult] = await Promise.allSettled([
     prisma.$queryRaw<Array<{
       replies: bigint | number
       likes: bigint | number
@@ -541,8 +567,7 @@ async function loadUnreadSummary(userId: string, canReview = false): Promise<Unr
       WHERE n.recipientId = ${userId}
         AND n.readAt IS NULL
     `,
-    prisma.systemNotification.count({ where: getSystemNotificationWhere(now, 'system', userId, true) }),
-    prisma.systemNotification.count({ where: getSystemNotificationWhere(now, 'feedback', userId, true) }),
+    getUnreadSystemCategoryCounts(userId, now),
     getDirectMessageUnreadCount(userId),
   ])
 
@@ -554,14 +579,8 @@ async function loadUnreadSummary(userId: string, canReview = false): Promise<Unr
     logNotificationError('unread-summary.system-query', { userId }, systemResult.reason)
     throw systemResult.reason
   }
-  if (systemFeedbackResult.status === 'rejected') {
-    logNotificationError('unread-summary.system-feedback-query', { userId }, systemFeedbackResult.reason)
-    throw systemFeedbackResult.reason
-  }
-
   const personalRows = personalResult.value
-  const systemCount = systemResult.value
-  const systemFeedback = systemFeedbackResult.value
+  const { system: systemCount, feedback: systemFeedback } = systemResult.value
   if (directMessageResult.status === 'rejected') {
     logNotificationError('unread-summary.direct-message-query', { userId }, directMessageResult.reason)
     throw directMessageResult.reason
@@ -864,13 +883,14 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         logNotificationError('list.actor-growth-levels', { userId, page, pageSize, category }, growthLevelResult.reason)
         return [...defaultGrowthLevels]
       })()
+  const feeTargets = await resolveLegacyRewardNoticeLinks(prisma,userId,personal,err=>logNotificationError('list.fee-reward-links',{userId,page},err))
   const personalById = new Map(personal.map((item) => [item.id, item]))
   const systemById = new Map(system.map((item) => [item.id, item]))
   const merged: UnifiedNotification[] = rows.flatMap((row): UnifiedNotification[] => {
     if (row.source === 'personal') {
       const item = personalById.get(row.id)
       if (!item) return []
-      const link = normalizeStoredInternalPath(item.link)
+      const link = feeTargets.get(item.id) || normalizeStoredInternalPath(item.link)
       const moderationResult = isModerationResultNotification({ type: item.type, link, key: item.key })
       const actor = moderationResult ? null : item.User_Notification_actorIdToUser
       const actorNickname = actor ? getPublicUserDisplayName(actor) : null

@@ -1,6 +1,6 @@
 'use client'
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ImageEditor } from '@/components/ImageEditor'
 import { PostComposerPhotoPreview } from '@/components/posts/PostComposerPhotoPreview'
 import {
@@ -275,9 +275,13 @@ export type ContentImageUploadState = Readonly<{
 
 export type ComposerLocalPreviewAsset = Readonly<{ id: string; url: string; status: 'pending' | 'failed'; live: boolean }>
 
+export type WorkflowPhoto = Readonly<{key: string; url: string; localUrl: string; canonicalUrl?: string; live: boolean; file?: File; progress?: number; failed?: boolean; remove?: () => void; retry?: () => void; applyEdit?: (file: File) => void}>
+
 export type ContentImageUploaderHandle = {
   addFiles: (files: File[]) => void
   openPicker: () => void
+  removeUploadedMedia: (url: string) => void
+  moveUploadedMedia: (url: string, delta: -1 | 1) => void
   getUploadState: () => ContentImageUploadState
   getLocalPreviewAssets: () => ComposerLocalPreviewAsset[]
 }
@@ -289,7 +293,16 @@ type ContentImageUploaderProps = Readonly<{
   showTransferProgress?: boolean
   composerGallery?: boolean
   toolbarPicker?: boolean
+  /** Web post composers always use automatic media selection, not the legacy Live source chooser. */
+  postMediaPicker?: boolean
   onStandaloneVideos?: (files: File[]) => void
+  onPickMedia?: (count: number) => readonly string[]
+  onAdmitMedia?: (selection: readonly string[], admitted: readonly {slot: string; kind: 'I' | 'V'; file: File}[]) => void
+  onImageUploadReplaced?: (oldUrl: string, newUrl: string) => void
+  onImageUploadDiscarded?: (url: string) => void
+  onUploadedImagesReordered?: (urls: readonly string[]) => void
+  onImageUploadSettled?: (slot: string, url: string | null) => void
+  onWorkflowPhotos?: (items: WorkflowPhoto[]) => void
   onBusyChange?: (busy: boolean) => void
   onUploadStateChange?: (state: ContentImageUploadState) => void
 }>
@@ -300,13 +313,29 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   existingCount = 0,
   showTransferProgress = false,
   composerGallery = false,
+  onWorkflowPhotos,
   toolbarPicker = false,
+  postMediaPicker = false,
   onStandaloneVideos,
+  onPickMedia,
+  onAdmitMedia,
+  onImageUploadReplaced,
+  onImageUploadDiscarded,
+  onUploadedImagesReordered,
+  onImageUploadSettled,
   onBusyChange,
   onUploadStateChange,
 }, ref) {
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([])
   const [error, setError] = useState('')
+  const [showStaticLiveNotice, setShowStaticLiveNotice] = useState(false)
+  const staticLiveNoticeShown = useRef(false)
+  const pickedImageSlots = useRef(new Map<string, string>())
+  useEffect(() => {
+    if (!showStaticLiveNotice) return
+    const timer = window.setTimeout(() => setShowStaticLiveNotice(false), 6500)
+    return () => window.clearTimeout(timer)
+  }, [showStaticLiveNotice])
   const [draggingUrl, setDraggingUrl] = useState<string | null>(null)
   const [clipboardReading, setClipboardReading] = useState(false)
   const [editingImage, setEditingImage] = useState<EditingImage | null>(null)
@@ -365,6 +394,37 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     onUploadStateChangeRef.current?.(getUploadState())
   }, [editingImage, pendingUploads, replacingUrl])
 
+  // Replace the local tile with its canonical attachment before the browser paints.
+  useLayoutEffect(() => {
+    if (!onWorkflowPhotos) return
+    onWorkflowPhotos([
+      ...value.flatMap(url => {
+        const local = localUploadedFilesRef.current.get(url)
+        if (!local) return []
+        const stableId = completedUploadsRef.current.get(url)?.id || url
+        const live = isLivePhotoMarker(url)
+        return [{key: 'local-photo:' + stableId, url, canonicalUrl: url, localUrl: local.previewUrl, live, file: live ? undefined : local.file,
+          applyEdit: live ? undefined : (file: File) => void completeUploadedEdit(url, file)}]
+      }),
+      ...pendingUploads.map(item => {
+        const live = item.kind === 'live-photo'
+        const failed = item.phase === 'failed'
+        return {key: 'local-photo:' + item.id, url: item.previewUrl, localUrl: item.previewUrl, live, file: live ? undefined : item.file,
+          progress: item.progress, failed, remove: () => removePendingUpload(item.id),
+          retry: failed && item.retryable !== false && item.retryCount < CONTENT_IMAGE_MAX_RETRIES ? () => void uploadItem(item) : undefined,
+          applyEdit: live ? undefined : (file: File) => {
+            if (pendingUploadsRef.current.some(value => value.id === item.id)) completePendingEdit(item.id, file)
+            else {
+              const completed = [...completedUploadsRef.current.entries()].find(([url, value]) => value.id === item.id && valueRef.current.includes(url))
+              if (completed) void completeUploadedEdit(completed[0], file)
+            }
+          }}
+      }),
+    ])
+    // The item callbacks are refreshed with each upload state, not on parent renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onWorkflowPhotos, pendingUploads, value, replacingUrl])
+
   useEffect(() => {
     const currentUrls = new Set(value)
     for (const [url, local] of localUploadedFilesRef.current) {
@@ -400,6 +460,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     uploadControllersRef.current.delete(id)
     const target = pendingUploadsRef.current.find((item) => item.id === id)
     sourceSelectionsRef.current.delete(id)
+    const slot = pickedImageSlots.current.get(id)
+    if (slot) onImageUploadSettled?.(slot, null)
+    pickedImageSlots.current.delete(id)
     if (target) URL.revokeObjectURL(target.previewUrl)
     const next = pendingUploadsRef.current.filter((item) => item.id !== id)
     pendingUploadsRef.current = next
@@ -407,6 +470,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   }
 
   function completePendingUpload(item: PendingUpload, url: string) {
+    const slot = pickedImageSlots.current.get(item.id)
+    if (slot) onImageUploadSettled?.(slot, url)
+    pickedImageSlots.current.delete(item.id)
     const next = pendingUploadsRef.current.filter((current) => current.id !== item.id)
     pendingUploadsRef.current = next
     setPendingUploads(next)
@@ -442,7 +508,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   }
 
   async function ensureDiagnosticsPermission() {
-    if (diagnosticsCheckedRef.current) return
+    if (postMediaPicker || diagnosticsCheckedRef.current) return
     diagnosticsCheckedRef.current = true
     try {
       // The endpoint already answers `canManage`; a normal member simply never
@@ -604,6 +670,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       const response = await fetch(`/api/media/live-photo/${id}/convert`, { method: 'POST' })
       const payload: { url?: string; message?: string } = await response.json().catch(() => ({}))
       if (!response.ok || !payload.url) throw new Error(payload.message || '关闭实况失败，请重试')
+      onImageUploadReplaced?.(url, payload.url)
       const next = valueRef.current.map((item) => item === url ? payload.url! : item)
       valueRef.current = next
       onChangeRef.current(next)
@@ -620,6 +687,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       URL.revokeObjectURL(local.previewUrl)
       localUploadedFilesRef.current.delete(url)
     }
+    onImageUploadDiscarded?.(url)
     const next = valueRef.current.filter((item) => item !== url)
     valueRef.current = next
     onChangeRef.current(next)
@@ -652,14 +720,14 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             progress, liveStage: progress < 100 ? '上传中 ' + progress + '%' : '已传输，正在保存…',
           }) : undefined,
         })).url
-      if (!pendingUploadsRef.current.some((current) => current.id === item.id)) return
+      if (uploadControllersRef.current.get(item.id) !== controller || !pendingUploadsRef.current.some((current) => current.id === item.id)) return
       patchDiagnostic(item.id, { mediaValue: runItem.kind === 'live-photo' ? 'live-marker' : 'image-url' })
 
       appendUploadedUrl(url)
       const completed = pendingUploadsRef.current.find((current) => current.id === item.id)
       if (completed) completePendingUpload(completed, url)
     } catch (reason) {
-      if (!pendingUploadsRef.current.some((current) => current.id === item.id)) return
+      if (uploadControllersRef.current.get(item.id) !== controller || !pendingUploadsRef.current.some((current) => current.id === item.id)) return
       if (isContentImageAbortError(reason)) return
       if (reason instanceof LivePhotoClientError && reason.code === 'ABORTED') return
       if (runItem.kind === 'live-photo') {
@@ -674,7 +742,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       }
       updatePendingUpload(item.id, {
         phase: 'failed',
-        error: runItem.kind === 'live-photo' ? livePhotoErrorMessage(reason) : failureMessage(reason),
+        error: runItem.kind === 'live-photo'
+          ? postMediaPicker
+            ? '实况照片处理失败。请重试，或删除后重新选择。'
+            : livePhotoErrorMessage(reason)
+          : failureMessage(reason),
         errorCode: runItem.kind === 'live-photo' ? 'UPLOAD_FAILED' : failureCode(reason),
         retryable: runItem.kind === 'live-photo'
           ? !(reason instanceof LivePhotoClientError && DETERMINISTIC_LIVE_CODES.has(reason.code))
@@ -722,10 +794,16 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         localUploadedFilesRef.current.set(url, { file: editedFile, previewUrl })
         return
       }
+      onImageUploadReplaced?.(url, nextUrl)
       const next = valueRef.current.map((item) => item === url ? nextUrl : item)
       valueRef.current = next
       onChangeRef.current(next)
       localUploadedFilesRef.current.delete(url)
+      const history = completedUploadsRef.current.get(url)
+      if (history) {
+        completedUploadsRef.current.delete(url)
+        completedUploadsRef.current.set(nextUrl, history)
+      }
       URL.revokeObjectURL(current.previewUrl)
       localUploadedFilesRef.current.set(nextUrl, { file: editedFile, previewUrl })
     } catch (reason) {
@@ -753,10 +831,12 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     setError('')
     // Classification reads the original bytes. It must happen before the
     // compressor runs, because Canvas/EXIF rewriting drops the embedded clip.
+    const selection = onPickMedia?.(nextFiles.length) ?? []
     let detected: Awaited<ReturnType<typeof detectSelectedMedia>>
     try {
       detected = await detectSelectedMedia(nextFiles)
     } catch {
+      onAdmitMedia?.(selection, [])
       setError('无法读取所选文件的媒体信息，请重新选择。')
       return
     }
@@ -765,14 +845,24 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const accepted = detected.items
       .map((item, index) => ({ item, index }))
       .filter((entry) => entry.item.kind === 'image' || entry.item.kind === 'live-photo')
-    const forwardVideo = entry === 'picker' && !expectLive ? onStandaloneVideos : undefined
+    const forwardVideo = (postMediaPicker || entry === 'picker') && !expectLive ? onStandaloneVideos : undefined
     const paired = new Set(detected.items.flatMap(item => item.pairedVideoIndex === undefined ? [] : [item.pairedVideoIndex]))
     const standalone = forwardVideo ? detected.items.flatMap((item, index) => {
-      const webm = item.kind === 'unsupported' && (/\.webm$/i.test(item.file.name) || item.file.type === 'video/webm')
-      return !paired.has(index) && (item.kind === 'video' || webm) ? [item.file] : []
+      if (paired.has(index) || item.kind !== 'video') return []
+      const mime = item.webm ? 'video/webm' : item.videoContainer === 'mov' ? 'video/quicktime' : 'video/mp4'
+      return [postMediaPicker && item.file.type !== mime
+        ? new File([item.file], item.file.name, { type: mime, lastModified: item.file.lastModified })
+        : item.file]
     }) : []
-    if (standalone.length) forwardVideo?.(standalone)
-    if (!accepted.length && standalone.length) return
+    const standaloneIndices = detected.items.flatMap((item, index) => !paired.has(index) && item.kind === 'video' ? [index] : [])
+    const describeVideos = standalone.flatMap((file, index) => {
+      const slot = selection[standaloneIndices[index]]
+      return slot ? [{slot, kind: 'V' as const, file}] : []
+    })
+    if (!accepted.length) {
+      onAdmitMedia?.(selection, describeVideos)
+      if (standalone.length) { forwardVideo?.(standalone); return }
+    }
     if (!accepted.length) {
       setError(detected.summary.skippedVideos
         ? '暂不支持直接上传视频，请选择照片或实况照片。'
@@ -785,17 +875,31 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const freshCount = existingCount + valueRef.current.length + pendingUploadsRef.current.length
     const freshRemaining = Math.max(0, MAX_CONTENT_IMAGES - freshCount)
     if (!freshRemaining) {
+      onAdmitMedia?.(selection, describeVideos)
+      if (standalone.length) forwardVideo?.(standalone)
       setError(`最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`)
       return
     }
 
     const limited = accepted.slice(0, freshRemaining)
+    onAdmitMedia?.(selection, [...describeVideos, ...limited.flatMap(({item, index}) => {
+      const slot = selection[index]
+      return slot ? [{slot, kind: 'I' as const, file: item.file}] : []
+    })])
+    if (standalone.length) forwardVideo?.(standalone)
     const truncated = accepted.length > limited.length
-    const newItems = limited.map(({ item }): PendingUpload => {
+    if (postMediaPicker && !staticLiveNoticeShown.current && limited.some(({ item }) => item.notifyMissingVideo)) {
+      staticLiveNoticeShown.current = true
+      setShowStaticLiveNotice(true)
+    }
+    const newItems = limited.map(({ item, index }): PendingUpload => {
       const file = item.file
-      const needsSource=item.notifyMissingVideo===true||(expectLive&&item.kind==='image')
+      const id = createUploadId()
+      const slot = selection[index]
+      if (slot) pickedImageSlots.current.set(id, slot)
+      const needsSource = !postMediaPicker && (item.notifyMissingVideo === true || (expectLive && item.kind === 'image'))
       return {
-        id: createUploadId(),
+        id,
         file,
         // Local preview is created before any compression/network work starts.
         previewUrl: URL.createObjectURL(file),
@@ -826,9 +930,13 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const nextPending = [...pendingUploadsRef.current, ...newItems]
     pendingUploadsRef.current = nextPending
     setPendingUploads(nextPending)
-    setError(truncated || (!standalone.length && detected.summary.unsupported)
+    setError(truncated
       ? `最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`
-      : '')
+      : !forwardVideo && detected.summary.skippedVideos
+        ? '当前不能添加视频，已保留所选图片。'
+        : detected.summary.unsupported
+          ? '部分文件格式不受支持，已保留可用媒体。'
+          : '')
     // Keep structural diagnostics ready for troubleshooting without logging identifiers or file bytes.
     void ensureDiagnosticsPermission()
 
@@ -841,6 +949,17 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
 
   useImperativeHandle(ref, () => ({
     addFiles,
+    removeUploadedMedia: removeUploadedUrl,
+    moveUploadedMedia(url, delta) {
+      const next = [...valueRef.current]
+      const index = next.indexOf(url)
+      if (index < 0 || index + delta < 0 || index + delta >= next.length) return
+      const [item] = next.splice(index, 1)
+      next.splice(index + delta, 0, item)
+      onUploadedImagesReordered?.(next)
+      valueRef.current = next
+      onChangeRef.current(next)
+    },
     getUploadState,
     getLocalPreviewAssets: () => pendingUploadsRef.current.map(item => ({
       id: item.id,
@@ -939,6 +1058,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     if (fromIndex < 0) return
     const next = reorderContentImageUrls(current, fromIndex, targetIndex)
     if (next.every((url, index) => url === current[index])) return
+    onUploadedImagesReordered?.(next)
     valueRef.current = next
     onChangeRef.current(next)
     const nextIndex = next.indexOf(dragged)
@@ -1021,7 +1141,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   return (
     <div className="post-content-image-uploader w-full min-w-0 max-w-full space-y-2">
       <div className="flex min-w-0 max-w-full flex-wrap gap-2">
-        <label style={toolbarPicker ? {display: "none"} : undefined}
+        <label style={toolbarPicker ? {display: 'none'} : undefined}
           className="post-content-image-uploader-trigger flex min-w-0 flex-1 basis-52 cursor-pointer box-border items-center rounded-lg border border-sky-100 bg-sky-50 px-4 py-2 text-sm font-black text-brand-700"
           onClick={rememberScrollAnchor}
         >
@@ -1030,14 +1150,14 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             ref={pickerRef}
             type="file"
             aria-label={onStandaloneVideos ? '选择图片或视频' : '选择图片'}
-            accept={onStandaloneVideos ? CONTENT_IMAGE_ACCEPT + ',.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm' : CONTENT_IMAGE_ACCEPT}
+            accept={onStandaloneVideos ? (postMediaPicker ? 'image/*,video/*' : CONTENT_IMAGE_ACCEPT + ',.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm') : CONTENT_IMAGE_ACCEPT}
             multiple
             disabled={!onStandaloneVideos && (busy || (composerGallery && !canAddMore))}
             onChange={selectFiles}
             className="sr-only"
           />
         </label>
-        {composerGallery?<label className="flex cursor-pointer items-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-brand-700">添加实况照片<input type="file" accept={CONTENT_IMAGE_ACCEPT} multiple disabled={!canAddMore||busy} onChange={event=>selectFiles(event,true)} className="sr-only" /></label>:null}
+        {composerGallery && !postMediaPicker ? <label className="flex cursor-pointer items-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-brand-700">添加实况照片<input type="file" accept={CONTENT_IMAGE_ACCEPT} multiple disabled={!canAddMore||busy} onChange={event=>selectFiles(event,true)} className="sr-only" /></label>:null}
         <button
           type="button"
           disabled={!canAddMore || clipboardReading}
@@ -1048,7 +1168,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         </button>
       </div>
 
-      {pendingUploads.length ? (
+      {pendingUploads.length && !onWorkflowPhotos ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-live="polite">
           {pendingUploads.map((item) => (
             <article key={item.id} className="overflow-hidden rounded-xl border border-sky-100 bg-white">
@@ -1093,7 +1213,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                 {item.phase === 'source-choice' ? <p>{LIVE_PHOTO_MISSING_VIDEO_NOTICE}</p> : null}
                 {(item.phase === 'failed'||item.phase==='source-choice') && item.error ? <p className="break-words text-red-600">{item.error}</p> : null}
                 <div className="flex flex-wrap gap-2">
-                  {item.phase==='failed'&&item.kind==='live-photo'?<button type="button" className="text-brand-700" onClick={()=>{updatePendingUpload(item.id,{phase:'source-choice',pairedVideo:undefined,substituteVideo:undefined,error:undefined})}}>补选其他动态视频</button>:null}
+                  {!postMediaPicker && item.phase==='failed'&&item.kind==='live-photo'?<button type="button" className="text-brand-700" onClick={()=>{updatePendingUpload(item.id,{phase:'source-choice',pairedVideo:undefined,substituteVideo:undefined,error:undefined})}}>补选其他动态视频</button>:null}
                   {item.phase==='source-choice'?<>
                     <label className="cursor-pointer text-brand-700">补选动态视频<input type="file" accept="video/quicktime,video/mp4,.mov,.mp4" className="sr-only" onChange={event=>void selectLiveSource(item.id,event)} /></label>
                     {item.substituteVideo?<><p className="basis-full text-slate-600">无法确认是原始配对视频。可以把这段视频作为替代动态，原图不会被覆盖。</p><button type="button" onClick={()=>resolveLiveSource(item.id,item.substituteVideo!,true)} className="text-brand-700">使用这段视频作为替代</button></>:null}
@@ -1104,11 +1224,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                   {item.phase === 'failed' && item.retryable !== false ? <button type="button" disabled={item.retryCount >= CONTENT_IMAGE_MAX_RETRIES} onClick={() => void uploadItem(item)} className="text-brand-700 disabled:cursor-not-allowed disabled:opacity-40">{item.retryCount >= CONTENT_IMAGE_MAX_RETRIES ? '重试次数已达上限' : '重试'}</button> : null}
                   {/* The still image is always valid, so a failed clip can be
                       posted as a plain photo — but only when the user says so. */}
-                  {(item.phase === 'failed'||item.phase==='source-choice') && item.kind === 'live-photo' ? <button type="button" disabled={item.resolvingSource} onClick={() => uploadAsImage(item)} className="text-amber-700">作为普通图片上传</button> : null}
+                  {!postMediaPicker && (item.phase === 'failed'||item.phase==='source-choice') && item.kind === 'live-photo' ? <button type="button" disabled={item.resolvingSource} onClick={() => uploadAsImage(item)} className="text-amber-700">作为普通图片上传</button> : null}
                   {/* Available for every attempt, not only failures: the silent
                       "uploaded but stayed a still photo" case is the one that
                       needs a verdict. */}
-                  {canDiagnose ? <button type="button" onClick={() => void copyDiagnostics(item)} className="text-slate-500">{diagnosticCopied === item.id ? '已复制' : '复制诊断信息'}</button> : null}
+                  {!postMediaPicker && canDiagnose ? <button type="button" onClick={() => void copyDiagnostics(item)} className="text-slate-500">{diagnosticCopied === item.id ? '已复制' : '复制诊断信息'}</button> : null}
                   <button type="button" onClick={() => removePendingUpload(item.id)} className="text-red-600">{item.phase==='source-choice'?'取消':'删除'}</button>
                 </div>
               </div>
@@ -1117,7 +1237,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         </div>
       ) : null}
 
-      {value.length ? (
+      {value.length && !onWorkflowPhotos ? (
         <div
           className={composerGallery ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2 sm:grid-cols-4"}
           onPointerMove={handlePointerMove}
@@ -1128,6 +1248,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             const local = localUploadedFilesRef.current.get(url)
             return <div
               key={url}
+              data-workflow-media-key={postMediaPicker ? 'photo:' + url : undefined}
+              tabIndex={postMediaPicker ? -1 : undefined}
               ref={(element) => {
                 if (element) itemRefs.current.set(url, element)
                 else itemRefs.current.delete(url)
@@ -1179,6 +1301,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                     const from = current.indexOf(url)
                     if (from < 0 || from + step < 0 || from + step >= current.length) return
                     const next = reorderContentImageUrls(current, from, step > 0 ? from + step + 1 : from + step)
+                    onUploadedImagesReordered?.(next)
                     valueRef.current = next
                     onChangeRef.current(next)
                   }}
@@ -1213,9 +1336,10 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
           })}
         </div>
       ) : null}
+      {showStaticLiveNotice ? <p className="text-xs text-slate-600 dark:text-slate-300" role="status">未取得实况的动态部分，已按普通照片处理。</p> : null}
       {error ? <p className="text-sm font-bold text-red-600" role="alert">{error}</p> : null}
       {busy ? <p className="text-xs font-bold text-slate-500" role="status">图片处理完成后才能发布帖子。</p> : null}
-      {canDiagnose ? <button type="button" onClick={() => void copyAllDiagnostics()} className="text-xs font-bold text-slate-500 underline underline-offset-2">{diagnosticCopied === 'all' ? '已复制全部诊断' : '复制全部诊断信息'}</button> : null}
+      {!postMediaPicker && canDiagnose ? <button type="button" onClick={() => void copyAllDiagnostics()} className="text-xs font-bold text-slate-500 underline underline-offset-2">{diagnosticCopied === 'all' ? '已复制全部诊断' : '复制全部诊断信息'}</button> : null}
       {pendingUploads.some((item) => item.phase === 'failed') ? <p className="text-xs font-bold text-red-600" role="alert">有图片上传失败，请重试或删除失败图片后再发布。</p> : null}
       {previewIndex !== null ? (
         <PostComposerPhotoPreview

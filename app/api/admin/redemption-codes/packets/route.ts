@@ -33,7 +33,9 @@ export async function POST(request:Request){
    if(budget.limited)return reply({message:'预览过于频繁，请稍后再试'},429)
    return reply(previewPacketAllocation(body))
   }
-  if(body?.reward?.type==='SHUN_ITEM'){
+  if(body?.reward?.type==='SHUN_ITEM' || (body?.reward?.type==='COMBINED_V1' &&
+    Array.isArray(body.reward.groups) && body.reward.groups.some((group: { bonuses?: unknown }) => Array.isArray(group?.bonuses) &&
+      group.bonuses.some((bonus: { type?: unknown }) => bonus?.type === 'SHUN_ITEM')))){
    const assetGuard=await requireAdmin('user_reward_manage')
    if(!assetGuard.user)return assetGuard.response
   }

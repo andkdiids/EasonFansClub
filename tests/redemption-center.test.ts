@@ -243,7 +243,7 @@ before(async () => {
       return {
         awardRegistrationFee: async (_tx: unknown, input: Record<string, unknown>) => {
           awardedInputs.push(input)
-          return { awardedAmount: 10, totalPoints: 110, duplicate: false, dateKey: '2026-12-02' }
+          return { pointLogId:'fee-log-1', awardedAmount: 10, totalPoints: 110, duplicate: false, dateKey: '2026-12-02' }
         },
       }
     }
@@ -286,7 +286,7 @@ test('兑换事务：勋章与挂号费同时发放后记录才成功', async ()
   assert.equal(write.data.recipientId, 'user-1')
   assert.equal(write.data.type, 'SYSTEM')
   assert.equal(write.data.title, '还有什么可以送给你')
-  assert.equal(write.data.link, '/material-redemptions/me?tab=codes#history')
+  assert.equal(write.data.link, '/registration-fee?notice=reward&record=fee-log-1')
   assert.equal(write.data.isRead, false)
   const content = String(write.data.content)
   assert.match(content, /恭喜你成功兑换「测试活动」！/)

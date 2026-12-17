@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { safeInternalPathOrNull } from '../lib/url-safety'
+import { normalizeStoredInternalPath } from '../lib/url-safety'
 import {
   ANONYMOUS_LETTER_ENTRY_LABEL,
   anonymousLetterNotificationLink,
@@ -61,15 +61,15 @@ test('历史通知 link 缺失时用可信 key 安全恢复，不猜测 roundId'
 })
 
 test('通知列表接口完整传递 link / targetUrl，通配「前往查看」不被截断', () => {
-  const notifications = read('lib/notifications.ts')
   // 个人通知统一投影：link 与 targetUrl 同源，查询参数不得被丢弃
-  assert.match(notifications, /const link = normalizeStoredInternalPath\(item\.link\)/)
-  assert.match(notifications, /targetUrl: link,/)
+  // The isolated MySQL suite also checks link AND targetUrl through the actual list projection.
+  assert.equal(normalizeStoredInternalPath('http://localhost:3000' + LETTER_LINK), LETTER_LINK)
+  assert.equal(normalizeStoredInternalPath('https://outside.example' + LETTER_LINK), null)
   // 真实链接必须原样保留（含 record / side / letter 三个参数）
-  assert.equal(safeInternalPathOrNull(LETTER_LINK), LETTER_LINK)
+  assert.equal(normalizeStoredInternalPath(LETTER_LINK), LETTER_LINK)
   // 普通顺大师通知的跳转保持不变
   const plain = `/shun-master?record=${ROUND}&side=in`
-  assert.equal(safeInternalPathOrNull(plain), plain)
+  assert.equal(normalizeStoredInternalPath(plain), plain)
 })
 
 // ------------------------------------------------- notification center wiring

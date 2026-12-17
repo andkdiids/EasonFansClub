@@ -6,7 +6,7 @@ export {parseRequestedWebPostVideoIds} from './web-post-video-references'
 /** Must be called inside the transaction that creates the post. Media references
  * never contain COS keys; the inline image row is a static preview for old clients. */
 export async function claimPostVideosForNewPost(tx: Prisma.TransactionClient, ownerId: string, postId: string,
-  requested: readonly string[], policy: Policy, startingOrder: number, now = new Date()) {
+  requested: readonly string[], policy: Policy, startingOrder: number, now = new Date(), positions?: readonly number[]) {
   if (!requested.length) return
   const state = {ownerId, state: 'READY', expiresAt: {gt: now}, consumedByPostId: null}
   const rows = await tx.webPostVideoAsset.findMany({where: {...state, id: {in: [...requested]}},
@@ -28,6 +28,6 @@ export async function claimPostVideosForNewPost(tx: Prisma.TransactionClient, ow
     const row = byId.get(asset)!
     const cover = '/api/media/post-video/' + asset + '/cover'
     return {postId, type: 'IMAGE', url: cover, thumbnail: cover, width: row.width,
-      height: row.height, sortOrder: startingOrder + index}
+      height: row.height, sortOrder: positions?.[index] ?? startingOrder + index}
   })})
 }
