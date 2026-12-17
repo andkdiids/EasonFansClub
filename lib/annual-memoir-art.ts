@@ -112,7 +112,27 @@ export function drawMemoirPage(canvas: HTMLCanvasElement, r: MemoirAlbum, year: 
     rows.forEach((line, i) => text(line, x, y + i * size * 1.28, size, max, display))
   }
   const rect = (x: number, y: number, w: number, h: number, color: string | CanvasGradient, radius = 0) => {
-    c.fillStyle = color; c.beginPath(); c.roundRect(x,y,w,h,radius); c.fill()
+    c.fillStyle = color
+    if (radius === 0) {
+      c.fillRect(x, y, w, h)
+      return
+    }
+    c.beginPath()
+    if (typeof c.roundRect === 'function') {
+      c.roundRect(x, y, w, h, radius)
+    } else {
+      // Older mobile WebViews can render a canvas but do not implement roundRect.
+      const corner = Math.min(radius, w / 2, h / 2)
+      const right = x + w
+      const bottom = y + h
+      c.moveTo(x + corner, y)
+      c.arcTo(right, y, right, bottom, corner)
+      c.arcTo(right, bottom, x, bottom, corner)
+      c.arcTo(x, bottom, x, y, corner)
+      c.arcTo(x, y, right, y, corner)
+      c.closePath()
+    }
+    c.fill()
   }
   const line = (x: number, y: number, x2: number, y2: number, color = gold) => {
     c.strokeStyle = color; c.lineWidth = 2; c.beginPath(); c.moveTo(x,y); c.lineTo(x2,y2); c.stroke()
