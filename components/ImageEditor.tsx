@@ -1,7 +1,7 @@
 'use client'
 
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   cloneImageEditorState,
   createImageEditorId,
@@ -30,6 +30,8 @@ import { UiIcon } from '@/components/UiIcon'
 
 type ImageEditorProps = Readonly<{
   file: File
+  inline?: boolean
+  inlineStrip?: ReactNode
   onCancel: () => void
   onComplete: (file: File) => void
 }>
@@ -239,7 +241,7 @@ function iconButtonClass() {
   return 'grid size-10 place-items-center rounded-md border border-white/15 bg-slate-950/55 text-white/70 opacity-75 shadow-lg backdrop-blur-sm transition hover:border-white/35 hover:bg-slate-900/80 hover:text-white hover:opacity-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30'
 }
 
-export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
+export function ImageEditor({ file, inline = false, inlineStrip, onCancel, onComplete }: ImageEditorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const footerRef = useRef<HTMLElement>(null)
@@ -349,8 +351,10 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    document.body.classList.add('image-editor-open')
+    if (!inline) {
+      document.body.style.overflow = 'hidden'
+      document.body.classList.add('image-editor-open')
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !exportingRef.current) onCancel()
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
@@ -361,14 +365,16 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
-      document.body.style.overflow = previousOverflow
-      document.body.classList.remove('image-editor-open')
+      if (!inline) {
+        document.body.style.overflow = previousOverflow
+        document.body.classList.remove('image-editor-open')
+      }
       window.removeEventListener('keydown', onKeyDown)
       if (interactionFrameRef.current !== null) window.cancelAnimationFrame(interactionFrameRef.current)
       interactionFrameRef.current = null
       pendingPointRef.current = null
     }
-  }, [onCancel])
+  }, [inline, onCancel])
 
   useEffect(() => {
     if (!decoded || !canvasRef.current) return
@@ -786,17 +792,17 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
 
   const editorDisabled = !decoded || Boolean(decodeError) || exporting
   const layer = (
-    <div data-image-editor-overlay className="fixed inset-0 z-[100200] flex min-h-0 flex-col bg-slate-950 text-white" style={{ zIndex: 100200 }} role="dialog" aria-modal="true" aria-label="图片编辑">
+    <div data-image-editor-overlay={!inline || undefined} data-workflow-inline-editor={inline || undefined} className={inline ? 'flex min-h-0 flex-col rounded-lg bg-slate-950 text-white' : 'fixed inset-0 z-[100200] flex min-h-0 flex-col bg-slate-950 text-white'} style={inline ? undefined : { zIndex: 100200 }} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-label="图片编辑">
       <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-white/10 px-3 py-2 sm:px-5">
         <button type="button" onClick={onCancel} disabled={exporting} className="min-h-10 px-2 text-sm font-black text-white/75 disabled:opacity-40">取消</button>
         <strong className="text-sm font-black tracking-wide">图片编辑</strong>
         <button type="button" onClick={() => void complete()} disabled={editorDisabled} className="min-h-10 bg-sky-500 px-4 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-40">{exporting ? '导出中…' : '完成'}</button>
       </header>
 
-      <main ref={mainRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6">
-        <div className="pointer-events-none absolute right-3 top-3 z-20 flex gap-2">
-          <button type="button" onClick={undo} disabled={historyIndex <= 0 || exporting} className={`${iconButtonClass()} pointer-events-auto`} aria-label="撤销" title="撤销"><UiIcon name="undo" className="size-5" /></button>
-          <button type="button" onClick={redo} disabled={historyIndex >= history.length - 1 || exporting} className={`${iconButtonClass()} pointer-events-auto`} aria-label="重做" title="重做"><UiIcon name="redo" className="size-5" /></button>
+      <main ref={mainRef} style={inline ? {position:"relative", height:"clamp(9rem,35dvh,22rem)", flex:"none"} : undefined} className={'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6' + (inline ? ' h-[clamp(9rem,35dvh,22rem)] flex-none' : '')}>
+        <div className="pointer-events-none absolute right-3 top-3 z-20 flex gap-2" style={inline ? {position:"absolute",top:8,right:8,zIndex:20,display:"flex",gap:4,pointerEvents:"none"} : undefined}>
+          <button type="button" onClick={undo} disabled={historyIndex <= 0 || exporting} className={`${iconButtonClass()} pointer-events-auto`} style={inline ? {pointerEvents:"auto"} : undefined} aria-label="撤销" title="撤销"><UiIcon name="undo" className="size-5" /></button>
+          <button type="button" onClick={redo} disabled={historyIndex >= history.length - 1 || exporting} className={`${iconButtonClass()} pointer-events-auto`} style={inline ? {pointerEvents:"auto"} : undefined} aria-label="重做" title="重做"><UiIcon name="redo" className="size-5" /></button>
         </div>
         {decodeError ? <div className="max-w-sm space-y-3 text-center"><p className="text-sm font-bold text-rose-300">{decodeError}</p><p className="text-xs font-bold text-white/55">这张图片无法在当前浏览器中编辑，可以取消并按原有流程继续上传。</p></div> : null}
         {!decodeError && !decoded ? <p className="text-sm font-bold text-white/65">正在准备图片…</p> : null}
@@ -807,6 +813,7 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
         </> : null}
       </main>
 
+      {inlineStrip ? <div className="bg-[var(--surface)] text-[var(--foreground)]">{inlineStrip}</div> : null}
       <footer ref={footerRef} className="shrink-0 border-t border-white/10 bg-slate-900/95 pb-[env(safe-area-inset-bottom)]">
         <div className="flex gap-2 overflow-x-auto px-3 py-2 sm:justify-center">
           <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'select')} onClick={() => chooseTool('select')}>选择</button>
@@ -847,5 +854,5 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     </div>
   )
 
-  return typeof document !== 'undefined' ? createPortal(layer, document.body) : null
+  return inline ? layer : typeof document !== 'undefined' ? createPortal(layer, document.body) : null
 }

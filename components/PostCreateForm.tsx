@@ -1,7 +1,7 @@
 'use client'
 
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
-import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
+import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow, withWorkflowPhotos } from '@/components/posts/PostMobileWorkflow'
 
 import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 
@@ -9,7 +9,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PostComposerVideos, type PostComposerVideosHandle, type VideoPublishReadiness } from '@/components/posts/PostComposerVideos'
-import { ContentImageUploader, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
+import { ContentImageUploader, type WorkflowPhoto, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
 import { PostComposerPreview, type ComposerPreviewAuthor } from '@/components/posts/PostComposerPreview'
 import { PostTopicPicker } from '@/components/posts/PostTopicPicker'
@@ -95,6 +95,7 @@ export function PostCreateForm({
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const videosUploaderRef = useRef<PostComposerVideosHandle>(null)
   const [videoPickerEnabled, setVideoPickerEnabled] = useState(false)
+  const [workflowPhotos, setWorkflowPhotos] = useState<WorkflowPhoto[]>([])
   const [workflowHasPendingImages, setWorkflowHasPendingImages] = useState(false)
   const [formatToolsOpen, setFormatToolsOpen] = useState(false)
   const [workflowExitOpen, setWorkflowExitOpen] = useState(false)
@@ -1048,7 +1049,7 @@ export function PostCreateForm({
     ...videoAssetIds.map(id => ({ key:'video:' + id, url:'/api/media/post-video/' + id + '/cover' })),
   ]
   const projectedSlots = slotsEnabled ? projectComposerSlots(pickedSlots, imageUrls, videoAssetIds) : null
-  const workflowItems = projectedSlots?.exact ? projectedSlots.arranged.map((slot, index, items) => ({
+  const orderedWorkflowItems = projectedSlots?.exact ? projectedSlots.arranged.map((slot, index, items) => ({
     key: slot.key,
     editTargetKey: slot.kind === 'I' ? 'photo:' + slot.value : 'video:' + slot.value,
     url: slot.kind === 'I' ? slot.value : '/api/media/post-video/' + slot.value + '/cover',
@@ -1056,6 +1057,7 @@ export function PostCreateForm({
     moveEarlier: index > 0 ? () => mediaSlots.move(slot.key, items[index - 1].key) : undefined,
     moveLater: index + 1 < items.length ? () => mediaSlots.move(slot.key, items[index + 1].key) : undefined,
   })) : legacyWorkflowItems
+  const workflowItems = workflow.mobile ? withWorkflowPhotos(orderedWorkflowItems, workflowPhotos) : orderedWorkflowItems
   const hasWorkflowMedia = workflowItems.length > 0 || workflowHasPendingImages || videosBusy
   function pickWorkflowMedia() {
     setPhotoOpen(true)
@@ -1132,9 +1134,9 @@ export function PostCreateForm({
           </div>
         </ComposerDraftConflict>
       ) : null}
-      <MobilePostMediaStage items={workflowItems} workflow={workflow} disabled={!draftReady || isSubmitting || isExplicitSaving} />
-      {workflow.mobile && workflow.step === 'compose' ? <MobilePostMediaStrip
-        items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
+      <MobilePostMediaStage items={workflowItems} onAdd={pickWorkflowMedia} workflow={workflow} disabled={!draftReady || isSubmitting || isExplicitSaving} />
+      {workflow.mobile && (workflow.step === 'compose' || (workflow.step === 'select' && workflowItems.length > 0)) ? <MobilePostMediaStrip
+        items={workflowItems} showUploading={videosBusy}
         disabled={!draftReady || isSubmitting || isExplicitSaving}
         onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
         onAdd={pickMediaFromToolbar} /> : null}
@@ -1211,7 +1213,7 @@ export function PostCreateForm({
       </div>
       <div className="workflow-media-content">
       <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
-        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onPickMedia={slotsTracking ? count => {
+        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onWorkflowPhotos={workflow.mobile ? setWorkflowPhotos : undefined} onPickMedia={slotsTracking ? count => {
           if (workflow.mobile) setPreservingOrderedDraft(true)
           return mediaSlots.start(count)
         } : undefined}
