@@ -181,7 +181,7 @@ test('V6.1.2 browser: comment image queue/failure/retry and draft preservation',
       await page.close()
     })
 
-    await t.test('失败项不预占旧名额，但达到 9 张后禁止重试而不丢状态', async () => {
+    await t.test('failed image reserves its ninth slot and can retry without a spare slot', async () => {
       uploadMode = 'fail'
       const page = await browser!.newPage({ viewport: { width: 480, height: 900 } })
       await page.goto(origin + '/?cap=1')
@@ -190,12 +190,15 @@ test('V6.1.2 browser: comment image queue/failure/retry and draft preservation',
       const failed = page.locator('article').filter({ hasText: '上传失败' }).first()
       await failed.waitFor()
       uploadMode = 'success'
+      const before = uploadRequests
       await input.setInputFiles({ name: 'ninth.png', mimeType: 'image/png', buffer: imageBytes })
+      await page.getByText('最多只能添加 9 张图片。', {exact: true}).waitFor()
+      assert.equal(uploadRequests, before)
+      const retry = failed.getByRole('button', { name: '重试', exact: true })
+      assert.equal(await retry.isEnabled(), true)
+      await retry.click()
       await page.locator('img[alt="已上传内容，拖拽可调整顺序"]').nth(8).waitFor()
-      const retry = failed.getByRole('button', { name: '请先删除图片', exact: true })
-      await retry.waitFor()
-      assert.equal(await retry.isDisabled(), true)
-      await failed.getByText('已达到图片数量上限，请先删除图片后再重试。', { exact: true }).waitFor()
+      assert.equal(uploadRequests, before + 1)
       await page.close()
     })
   } finally {
