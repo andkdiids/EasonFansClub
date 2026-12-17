@@ -1,6 +1,6 @@
 'use client'
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ImageEditor } from '@/components/ImageEditor'
 import { PostComposerPhotoPreview } from '@/components/posts/PostComposerPhotoPreview'
 import {
@@ -275,6 +275,8 @@ export type ContentImageUploadState = Readonly<{
 
 export type ComposerLocalPreviewAsset = Readonly<{ id: string; url: string; status: 'pending' | 'failed'; live: boolean }>
 
+export type WorkflowPhoto = Readonly<{key: string; url: string; localUrl: string; canonicalUrl?: string; live: boolean; file?: File; progress?: number; failed?: boolean; remove?: () => void; retry?: () => void; applyEdit?: (file: File) => void}>
+
 export type ContentImageUploaderHandle = {
   addFiles: (files: File[]) => void
   openPicker: () => void
@@ -300,6 +302,7 @@ type ContentImageUploaderProps = Readonly<{
   onImageUploadDiscarded?: (url: string) => void
   onUploadedImagesReordered?: (urls: readonly string[]) => void
   onImageUploadSettled?: (slot: string, url: string | null) => void
+  onWorkflowPhotos?: (items: WorkflowPhoto[]) => void
   onBusyChange?: (busy: boolean) => void
   onUploadStateChange?: (state: ContentImageUploadState) => void
 }>
@@ -310,6 +313,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   existingCount = 0,
   showTransferProgress = false,
   composerGallery = false,
+  onWorkflowPhotos,
   toolbarPicker = false,
   postMediaPicker = false,
   onStandaloneVideos,
@@ -389,6 +393,37 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     onBusyChangeRef.current?.(pendingUploads.some((item) => isBusyPhase(item.phase)) || Boolean(editingImage) || Boolean(replacingUrl))
     onUploadStateChangeRef.current?.(getUploadState())
   }, [editingImage, pendingUploads, replacingUrl])
+
+  // Replace the local tile with its canonical attachment before the browser paints.
+  useLayoutEffect(() => {
+    if (!onWorkflowPhotos) return
+    onWorkflowPhotos([
+      ...value.flatMap(url => {
+        const local = localUploadedFilesRef.current.get(url)
+        if (!local) return []
+        const stableId = completedUploadsRef.current.get(url)?.id || url
+        const live = isLivePhotoMarker(url)
+        return [{key: 'local-photo:' + stableId, url, canonicalUrl: url, localUrl: local.previewUrl, live, file: live ? undefined : local.file,
+          applyEdit: live ? undefined : (file: File) => void completeUploadedEdit(url, file)}]
+      }),
+      ...pendingUploads.map(item => {
+        const live = item.kind === 'live-photo'
+        const failed = item.phase === 'failed'
+        return {key: 'local-photo:' + item.id, url: item.previewUrl, localUrl: item.previewUrl, live, file: live ? undefined : item.file,
+          progress: item.progress, failed, remove: () => removePendingUpload(item.id),
+          retry: failed && item.retryable !== false && item.retryCount < CONTENT_IMAGE_MAX_RETRIES ? () => void uploadItem(item) : undefined,
+          applyEdit: live ? undefined : (file: File) => {
+            if (pendingUploadsRef.current.some(value => value.id === item.id)) completePendingEdit(item.id, file)
+            else {
+              const completed = [...completedUploadsRef.current.entries()].find(([url, value]) => value.id === item.id && valueRef.current.includes(url))
+              if (completed) void completeUploadedEdit(completed[0], file)
+            }
+          }}
+      }),
+    ])
+    // The item callbacks are refreshed with each upload state, not on parent renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onWorkflowPhotos, pendingUploads, value, replacingUrl])
 
   useEffect(() => {
     const currentUrls = new Set(value)
@@ -685,14 +720,14 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             progress, liveStage: progress < 100 ? '上传中 ' + progress + '%' : '已传输，正在保存…',
           }) : undefined,
         })).url
-      if (!pendingUploadsRef.current.some((current) => current.id === item.id)) return
+      if (uploadControllersRef.current.get(item.id) !== controller || !pendingUploadsRef.current.some((current) => current.id === item.id)) return
       patchDiagnostic(item.id, { mediaValue: runItem.kind === 'live-photo' ? 'live-marker' : 'image-url' })
 
       appendUploadedUrl(url)
       const completed = pendingUploadsRef.current.find((current) => current.id === item.id)
       if (completed) completePendingUpload(completed, url)
     } catch (reason) {
-      if (!pendingUploadsRef.current.some((current) => current.id === item.id)) return
+      if (uploadControllersRef.current.get(item.id) !== controller || !pendingUploadsRef.current.some((current) => current.id === item.id)) return
       if (isContentImageAbortError(reason)) return
       if (reason instanceof LivePhotoClientError && reason.code === 'ABORTED') return
       if (runItem.kind === 'live-photo') {
@@ -764,6 +799,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       valueRef.current = next
       onChangeRef.current(next)
       localUploadedFilesRef.current.delete(url)
+      const history = completedUploadsRef.current.get(url)
+      if (history) {
+        completedUploadsRef.current.delete(url)
+        completedUploadsRef.current.set(nextUrl, history)
+      }
       URL.revokeObjectURL(current.previewUrl)
       localUploadedFilesRef.current.set(nextUrl, { file: editedFile, previewUrl })
     } catch (reason) {
@@ -1128,7 +1168,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         </button>
       </div>
 
-      {pendingUploads.length ? (
+      {pendingUploads.length && !onWorkflowPhotos ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-live="polite">
           {pendingUploads.map((item) => (
             <article key={item.id} className="overflow-hidden rounded-xl border border-sky-100 bg-white">
@@ -1197,7 +1237,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         </div>
       ) : null}
 
-      {value.length ? (
+      {value.length && !onWorkflowPhotos ? (
         <div
           className={composerGallery ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2 sm:grid-cols-4"}
           onPointerMove={handlePointerMove}

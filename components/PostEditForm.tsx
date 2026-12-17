@@ -1,15 +1,17 @@
 'use client'
 
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
-import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
+import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
+import styles from '@/components/posts/PostMobileCompose.module.css'
+import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow, withWorkflowPhotos, withWorkflowVideos } from '@/components/posts/PostMobileWorkflow'
 
-import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 import { toLivePhotoMarker } from '@/lib/live-photo-markers'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PostComposerVideos, type PostComposerVideosHandle } from '@/components/posts/PostComposerVideos'
+import { PostComposerVideos, type WorkflowVideosState, type PostComposerVideosHandle } from '@/components/posts/PostComposerVideos'
 import { postVideoSourcesFromCover, parseRequestedWebPostVideoIds } from '@/lib/web-post-video-references'
-import { ContentImageUploader, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
+import { ContentImageUploader, type WorkflowPhoto, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 import { RichTextEditor } from '@/components/posts/RichTextEditor'
 import { PostTopicPicker } from '@/components/posts/PostTopicPicker'
@@ -59,7 +61,9 @@ export function PostEditForm({
   const workflow = useMobilePostWorkflow('compose', mobileWorkflow)
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const videosUploaderRef = useRef<PostComposerVideosHandle>(null)
+  const [workflowVideos, setWorkflowVideos] = useState<WorkflowVideosState>({ items: [], error: '' })
   const [videoPickerEnabled, setVideoPickerEnabled] = useState(false)
+  const [workflowPhotos, setWorkflowPhotos] = useState<WorkflowPhoto[]>([])
   const [workflowHasPendingImages, setWorkflowHasPendingImages] = useState(false)
   const [formatToolsOpen, setFormatToolsOpen] = useState(false)
   const submitGuard = useRef(false)
@@ -82,6 +86,7 @@ export function PostEditForm({
   const [imagesUploading, setImagesUploading] = useState(false)
   const [draftReady, setDraftReady] = useState(false)
   const [draftStatus, setDraftStatus] = useState('')
+  const shownDraftStatus = useMobileDraftNotice(draftStatus, workflow.mobile && workflow.step === 'compose')
   const [photoOpen, setPhotoOpen] = useState(false)
   const [topicOpen, setTopicOpen] = useState(false)
   const draftKey = 'ecfc:post-edit:v1:' + encodeURIComponent(viewerId) + ':' + encodeURIComponent(postId)
@@ -304,22 +309,23 @@ export function PostEditForm({
 
 
   const legacyWorkflowItems = [
-    ...media.filter(item => !item.removed).map(item => ({ key:'existing:' + item.id, url:item.livePhotoId ? toLivePhotoMarker(item.livePhotoId) : item.url, remove:postVideoSourcesFromCover(item.url) ? undefined : () => toggleRemove(item.id) })),
+    ...media.filter(item => !item.removed).map(item => ({ key:'existing:' + item.id, url:item.livePhotoId ? toLivePhotoMarker(item.livePhotoId) : item.url, remove:postVideoSourcesFromCover(item.url) && !canEditVideoAttachments ? undefined : () => toggleRemove(item.id) })),
     ...addImageUrls.map((url, index) => ({ key:'photo:' + url, url, remove:() => imagesUploaderRef.current?.removeUploadedMedia(url),
       moveEarlier:index > 0 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, -1) : undefined,
       moveLater:index < addImageUrls.length - 1 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, 1) : undefined })),
     ...addVideoAssetIds.map(id => ({ key:'video:' + id, url:'/api/media/post-video/' + id + '/cover' })),
   ]
-  const workflowItems = projected?.exact ? projected.arranged.map((slot,index,list)=> {
+  const orderedWorkflowItems = projected?.exact ? projected.arranged.map((slot,index,list)=> {
     const item = slot.kind==='I' ? existingById.get(slot.value) : undefined
     return {key:slot.key, editTargetKey:item ? 'existing:'+item.id : slot.kind==='V' ? 'video:'+slot.value : 'photo:'+slot.value,
       url:item ? (item.livePhotoId ? toLivePhotoMarker(item.livePhotoId) : item.url) : slot.kind==='V' ? '/api/media/post-video/'+slot.value+'/cover' : slot.value,
-      remove:item ? (postVideoSourcesFromCover(item.url) ? undefined : ()=>toggleRemove(item.id))
+      remove:item ? (postVideoSourcesFromCover(item.url) && !canEditVideoAttachments ? undefined : ()=>toggleRemove(item.id))
         : slot.kind==='I' ? ()=>imagesUploaderRef.current?.removeUploadedMedia(slot.value) : undefined,
       moveEarlier:index>0 ? ()=>mediaSlots.move(slot.key,list[index-1].key) : undefined,
       moveLater:index+1<list.length ? ()=>mediaSlots.move(slot.key,list[index+1].key) : undefined,
     }
   }) : legacyWorkflowItems
+  const workflowItems = workflow.mobile ? withWorkflowVideos(withWorkflowPhotos(orderedWorkflowItems, workflowPhotos), workflowVideos.items, videosUploaderRef) : orderedWorkflowItems
   const hasWorkflowMedia = workflowItems.length > 0 || workflowHasPendingImages || videosBusy
   function pickWorkflowMedia() {
     setPhotoOpen(true)
@@ -335,7 +341,7 @@ export function PostEditForm({
   }
 
   return (
-    <form onSubmit={submit} className={composerPanel} data-composer-workflow={mobileWorkflow ? workflow.step : undefined}>
+    <form onSubmit={submit} className={composerPanel + " " + styles.composer} data-composer-workflow={mobileWorkflow ? workflow.step : undefined}>
       <div className="workflow-desktop-header">
       <PostComposerHeader title="编辑帖子" cancelHref={detailHref} onCancel={cancelEdit}>
         <button type="submit" disabled={!draftReady || submitting || imagesUploading || videosBusy} className={composerSubmit}>
@@ -348,24 +354,20 @@ export function PostEditForm({
         pickLabel={videoPickerEnabled ? '选择图片/视频' : '选择图片'} />
       <fieldset className={composerSection + ' post-composer-workspace'} disabled={!draftReady || submitting} aria-label="帖子编辑">
       <div className="post-composer-main min-w-0 space-y-5">
-      {draftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{draftStatus}</p> : null}
+      {shownDraftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{shownDraftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
-      <MobilePostMediaStage items={workflowItems} workflow={workflow} disabled={!draftReady || submitting} />
-      {workflow.mobile && workflow.step === 'compose' ? <MobilePostMediaStrip
-        items={workflowItems} showUploading={workflowHasPendingImages || videosBusy}
+      {workflow.mobile && workflowVideos.error ? <p role="status" className="text-sm text-[var(--foreground-muted)]">{workflowVideos.error}</p> : null}
+      <MobilePostMediaStage items={workflowItems} onAdd={pickWorkflowMedia} workflow={workflow} disabled={!draftReady || submitting} />
+      {workflow.mobile && (workflow.step === 'compose' || (workflow.step === 'select' && workflowItems.length > 0)) ? <MobilePostMediaStrip
+        items={workflowItems} showUploading={videosBusy && workflowVideos.items.length === 0}
         disabled={!draftReady || submitting}
         onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
         onAdd={pickMediaFromToolbar} /> : null}
-      <div className="workflow-compose-content space-y-5" data-format-tools-open={!workflow.mobile || formatToolsOpen}>
+      <div className={"workflow-compose-content space-y-5 " + styles.writing} data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>
-        <input
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          className={composerTitle}
-          placeholder="请输入帖子标题"
-        />
+        <ComposerTitleField value={title} onChange={setTitle} mobile={workflow.mobile} visible={workflow.step === 'compose'} />
       </label>
 
       <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
@@ -390,7 +392,7 @@ export function PostEditForm({
         <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="edit-topics" onClick={() => setTopicOpen((value) => !value)}>
           <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
         </button>
-        {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onClick={() => setFormatToolsOpen(current => !current)}>文字格式</button> : null}
+        {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onPointerDown={event => { if (event.pointerType === "mouse") event.preventDefault() }} onClick={() => setFormatToolsOpen(current => !current)}><span aria-hidden="true">Aa</span> 格式</button> : null}
       </div>
       </div>
       <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
@@ -398,13 +400,13 @@ export function PostEditForm({
       </div>
       </div>
       <div className="workflow-media-content">
-      {canEditVideoAttachments && <PostComposerVideos ref={videosUploaderRef} onAvailabilityChange={setVideoPickerEnabled} ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
+      {canEditVideoAttachments && <PostComposerVideos ref={videosUploaderRef} onWorkflowVideos={workflow.mobile ? setWorkflowVideos : undefined} onAvailabilityChange={setVideoPickerEnabled} ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
         disabled={!draftReady || submitting}
         onVideoUploadSettled={orderedEditing ? mediaSlots.settleVideo : undefined}
         onReady={id => setAddVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
         onRemove={id => { if(orderedEditing)mediaSlots.discard('V',id); setAddVideoAssetIds(current => current.filter(existing => existing !== id)) }}
         onBusyChange={busy => { videosBusyRef.current = busy; setVideosBusy(busy) }} />}
-      {videoMedia.map(item => {
+      {videoMedia.filter(item => !workflow.mobile || item.removed).map(item => {
         const ref = postVideoSourcesFromCover(item.url)
         if (!ref) return null
         return <div key={item.id} data-workflow-media-key={'existing:' + item.id} tabIndex={-1} className="flex flex-wrap items-start gap-2">
@@ -471,7 +473,7 @@ export function PostEditForm({
         <ContentImageUploader
           ref={imagesUploaderRef}
           toolbarPicker
-          postMediaPicker
+          postMediaPicker onWorkflowPhotos={workflow.mobile ? setWorkflowPhotos : undefined}
           onPickMedia={orderedEditing ? mediaSlots.start : undefined} onAdmitMedia={orderedEditing ? mediaSlots.admit : undefined}
           onImageUploadSettled={orderedEditing ? (slot,url)=>mediaSlots.settle(slot,'I',url) : undefined}
           onImageUploadDiscarded={orderedEditing ? url=>mediaSlots.discard('I',url) : undefined}

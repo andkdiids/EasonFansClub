@@ -1,6 +1,11 @@
 'use client'
 import Link from 'next/link'
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
+import mediaStyles from './PostMobileWorkflow.module.css'
+import { ImageEditor } from '@/components/ImageEditor'
+import type { WorkflowPhoto } from '@/components/ContentImageUploader'
+import type { PostComposerVideosHandle, WorkflowVideo } from './PostComposerVideos'
+import { trimTimeLabel } from '@/lib/post-video-trim'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
 import { livePhotoIdFromMarker } from '@/lib/live-photo-markers'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
@@ -107,32 +112,79 @@ type StripItem = {
   key: string
   editTargetKey?: string
   url: string
+  local?: WorkflowPhoto
+  video?: WorkflowVideo
+  retry?: () => void
+  trim?: () => void
   remove?: () => void
   moveEarlier?: () => void
   moveLater?: () => void
 }
 
-export function MobilePostMediaStage({ items, workflow, disabled }: { items: StripItem[]; disabled: boolean; workflow: ReturnType<typeof useMobilePostWorkflow> }) {
+export function withWorkflowPhotos(items: StripItem[], photos: WorkflowPhoto[]): StripItem[] {
+  const uploaded = new Map(photos.filter(item => item.canonicalUrl).map(item => [item.canonicalUrl, item]))
+  return [...items.map(item => {
+    const local = uploaded.get(item.url)
+    return local ? { ...item, key: local.key, local } : item
+  }), ...photos.filter(item => !item.canonicalUrl).map(local => ({key:local.key, url:local.url, local, remove:local.remove}))]
+}
+
+export function withWorkflowVideos(items: StripItem[], videos: readonly WorkflowVideo[], uploader: {current: PostComposerVideosHandle | null}): StripItem[] {
+  const byId = new Map(videos.filter(item => item.id).map(item => [item.id, item]))
+  const linked = new Set<WorkflowVideo>()
+  const bind = (video: WorkflowVideo, original?: StripItem): StripItem => ({
+    ...original, key: video.key, video, url: original?.url || '',
+    remove: () => uploader.current?.videoAction(video.key, 'remove'),
+    retry: video.retry ? () => uploader.current?.videoAction(video.key, 'retry') : undefined,
+    trim: video.trim ? () => uploader.current?.videoAction(video.key, 'trim') : undefined,
+  })
+  return [...items.map(item => {
+    const target = item.editTargetKey || item.key
+    const video = byId.get(target.startsWith('video:') ? target.slice(6) : undefined)
+    if (!video) return item
+    linked.add(video)
+    return bind(video, item)
+  }), ...videos.filter(item => !linked.has(item)).map(item => bind(item))]
+}
+
+export function MobilePostMediaStage({ items, workflow, disabled, onAdd }: { items: StripItem[]; disabled: boolean; workflow: ReturnType<typeof useMobilePostWorkflow>; onAdd: () => void }) {
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [previewRevision, setPreviewRevision] = useState(0)
+  const [initialTool, setInitialTool] = useState<'select' | 'crop'>('select')
+  const closeEditor = useCallback(() => setEditingKey(null), [])
+  useEffect(() => { if (workflow.step !== 'media') setEditingKey(null) }, [workflow.step])
   if (!workflow.mobile || workflow.step !== 'media' || !items.length) return null
   const index = Math.max(0, items.findIndex(item => item.key === workflow.selectedMediaKey))
   const current = items[index]
-  return <PostMediaPreview key={current.key} item={current} index={index} total={items.length} disabled={disabled}
-    onStep={delta => { const next = items[index + delta]; if (next) workflow.openMedia(next.key) }}
-    onTools={() => workflow.focusMediaControls(current.editTargetKey ?? current.key)} />
+  const editable = current.local?.file && current.local.applyEdit ? current.local : null
+  const strip = <MobilePostMediaStrip items={items} showUploading={false} disabled={disabled} selectedKey={current.key}
+    onMedia={key => {setEditingKey(null); workflow.openMedia(key)}} onStatus={() => {}} onAdd={onAdd}/>
+  return <div className={mediaStyles.mediaWorkspace}>
+    {editingKey === current.key && editable?.file ? <ImageEditor key={current.key} file={editable.file} inline initialTool={initialTool} inlineStrip={strip}
+      onCancel={closeEditor} onComplete={file => { editable.applyEdit?.(file); setEditingKey(null) }} /> :
+      <PostMediaPreview key={current.key + ':' + previewRevision} item={current} index={index}
+        onStep={delta => { const next = items[index + delta]; if (next) workflow.openMedia(next.key) }} />}
+    {editingKey === current.key && editable?.file ? null : strip}
+    {current.trim && !editingKey ? <div className={mediaStyles.mediaTools}><button type="button" onClick={() => { setPreviewRevision(revision => revision + 1); current.trim?.() }} disabled={disabled}>✂ 裁剪视频</button></div> : null}
+    {editable && editingKey !== current.key ? <div className={mediaStyles.mediaTools}>
+      <button type="button" onClick={() => {setInitialTool('crop');setEditingKey(current.key)}} disabled={disabled}>✂ 裁剪</button>
+      <button type="button" onClick={() => {setInitialTool('select');setEditingKey(current.key)}} disabled={disabled}>编辑图片</button>
+    </div> : null}
+  </div>
 }
 
-function PostMediaPreview({ item, index, total, disabled, onStep, onTools }: {
-  item: StripItem; index: number; total: number; disabled: boolean; onStep: (delta: -1 | 1) => void; onTools: () => void
+function PostMediaPreview({ item, index, onStep }: {
+  item: StripItem; index: number; onStep: (delta: -1 | 1) => void
 }) {
   const [playing, setPlaying] = useState(false)
-  const [failed, setFailed] = useState(false)
   const swipeOrigin = useRef<{ pointer: number; x: number; y: number } | null>(null)
   const live = livePhotoIdFromMarker(item.url)
   const video = postVideoSourcesFromCover(item.url)
-  const clip = live ? { poster: '/api/media/live-photo/' + live + '/cover', source: '/api/media/live-photo/' + live + '/video' } : video
-  const poster = clip?.poster || item.url
+  const clip = live ? { poster: '/api/media/live-photo/' + live + '/cover', source: '/api/media/live-photo/' + live + '/video' }
+    : item.video ? (item.video.source ? { poster: item.video.source.startsWith('blob:') ? '' : video?.poster || '', source: item.video.source } : null) : video
+  const poster = clip?.poster || (item.video?.source?.startsWith('blob:') ? '' : item.url)
   return <section className="workflow-mobile workflow-media-stage" aria-label="所选媒体预览">
-    <div className="workflow-media-stage-picture" data-media-kind={live ? 'live' : video ? 'video' : 'photo'}
+    <div className="workflow-media-stage-picture" data-media-kind={live || item.local?.live ? 'live' : video || item.video ? 'video' : 'photo'}
       onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0 || playing || (event.target instanceof Element && event.target.closest('button'))) return
         swipeOrigin.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY }
@@ -146,44 +198,52 @@ function PostMediaPreview({ item, index, total, disabled, onStep, onTools }: {
         if (Math.abs(dx) >= 48 && Math.abs(dx) >= Math.abs(event.clientY - origin.y) * 1.4) onStep(dx > 0 ? -1 : 1)
       }}
       onPointerCancel={() => { swipeOrigin.current = null }}>
-      {clip && playing ? <PostVideoPlayer source={clip.source} poster={clip.poster} active startMuted /> : failed ?
-        <p role="status" className="text-sm">媒体暂不可预览</p> : <>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={poster} alt={'第 ' + (index + 1) + ' 项媒体预览'} draggable={false} onError={() => setFailed(true)} />
+      {clip && playing ? <PostVideoPlayer source={clip.source} poster={clip.poster} active startMuted /> : <>
+          {poster || item.local?.localUrl ? <WorkflowMediaImage src={item.local?.localUrl || poster} fallback={poster} label={'第 ' + (index + 1) + ' 项媒体预览'} />
+            : <div className={mediaStyles.videoPlaceholder} aria-hidden="true">▶</div>}
           {clip ? <button type="button" className="workflow-media-stage-play" onClick={() => setPlaying(true)}>{live ? '播放实况' : '播放视频'}</button> : null}
         </>}
     </div>
-    <div className="workflow-media-stage-actions">
-      <button type="button" onClick={() => onStep(-1)} disabled={index === 0} aria-label="上一项媒体">‹</button>
-      <span aria-live="polite">{index + 1} / {total}</span>
-      {playing ? <button type="button" onClick={() => setPlaying(false)}>停止预览</button> : null}
-      <button type="button" className="workflow-locate" onClick={onTools}>定位编辑</button>
-      {item.remove ? <button type="button" disabled={disabled} onClick={item.remove} aria-label={'移除第 ' + (index + 1) + ' 项媒体'}>移除</button> : null}
-      <button type="button" onClick={() => onStep(1)} disabled={index === total - 1} aria-label="下一项媒体">›</button>
-    </div>
+    {playing ? <div className="workflow-media-stage-actions">
+      <button type="button" onClick={() => setPlaying(false)}>停止预览</button>
+    </div> : null}
   </section>
 }
 
-export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, onStatus, onAdd }: {
+function WorkflowMediaImage({src, fallback, label}: {src: string; fallback: string; label: string}) {
+  const [failed, setFailed] = useState<string[]>([])
+  const source = !failed.includes(src) ? src : !failed.includes(fallback) ? fallback : null
+  if (!source) return <small className={mediaStyles.mediaUnavailable}>无法预览</small>
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={source} alt={label} draggable={false} onError={() => setFailed(previous => [...previous, source])} />
+}
+
+export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, onStatus, onAdd, selectedKey }: {
   items: StripItem[]
   showUploading: boolean
   disabled: boolean
   onMedia: (key: string) => void
   onStatus: () => void
   onAdd?: () => void
+  selectedKey?: string
 }) {
-  if (!items.length && !showUploading) return null
-  return <div className="workflow-mobile workflow-media-strip" aria-label="已选择媒体">
-    {items.map(({ key, url, remove, moveEarlier, moveLater }, index) => {
+  if (!items.length && !showUploading && !onAdd) return null
+  return <div className={"workflow-mobile workflow-media-strip " + mediaStyles.mediaStrip} aria-label="已选择媒体">
+    {items.map(({ key, url, local, remove, moveEarlier, moveLater, video: uploadVideo, retry }, index) => {
       const live = livePhotoIdFromMarker(url)
-      const video = url.startsWith('/api/media/post-video/')
-      const poster = live ? '/api/media/live-photo/' + live + '/cover' : video ? url : publicImageVariantUrl(url, 'thumb-sm') || url
+      const video = !!uploadVideo || url.startsWith('/api/media/post-video/')
+      const original = live ? '/api/media/live-photo/' + live + '/cover' : url
+      const poster = local?.localUrl || (live || video ? original : publicImageVariantUrl(url, 'thumb-sm') || url)
+      const videoBadge = uploadVideo?.durationMs ? trimTimeLabel(Math.floor(uploadVideo.durationMs / 1000) * 1000) : '视频'
       return <div key={key} className="workflow-media-tile">
-        <button type="button" className="workflow-media-thumb" disabled={disabled} onClick={() => onMedia(key)} aria-label={'编辑第 ' + (index + 1) + ' 项媒体'}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img alt="" src={poster} loading="lazy" onError={event => { event.currentTarget.style.visibility = 'hidden' }} />
-          {live || video ? <span aria-hidden="true">{live ? '实况' : '视频'}</span> : null}
+        <button type="button" className="workflow-media-thumb" aria-current={key===selectedKey || undefined} disabled={disabled} onClick={() => onMedia(key)} aria-label={'编辑第 ' + (index + 1) + ' 项媒体'}>
+          {poster ? <WorkflowMediaImage src={poster} fallback={original} label="" /> : <div className={mediaStyles.videoPlaceholder} aria-hidden="true">▶</div>}
+          {live || local?.live || video ? <span>{live || local?.live ? '实况' : videoBadge}</span> : null}
         </button>
+        {uploadVideo?.status ? <small className={mediaStyles.itemStatus} title={uploadVideo.status}>{uploadVideo.status}</small>
+          : local?.failed ? <small className={mediaStyles.itemStatus}>上传失败</small>
+          : local && !local.canonicalUrl ? <small className={mediaStyles.itemStatus}>{local.progress == null ? '上传中' : local.progress + '%'}</small> : null}
+        {retry || local?.retry ? <button type="button" className={mediaStyles.itemRetry} onClick={retry || local?.retry} disabled={disabled} aria-label={'重试第 ' + (index + 1) + ' 项媒体'}>重试</button> : null}
         {remove || moveEarlier || moveLater ? <div className="workflow-media-tile-actions">
           {moveEarlier ? <button type="button" disabled={disabled} onClick={moveEarlier} aria-label={'前移第 ' + (index + 1) + ' 项媒体'}>‹</button> : null}
           {moveLater ? <button type="button" disabled={disabled} onClick={moveLater} aria-label={'后移第 ' + (index + 1) + ' 项媒体'}>›</button> : null}
