@@ -126,6 +126,7 @@ export function withWorkflowPhotos(items: StripItem[], photos: WorkflowPhoto[]):
 
 export function MobilePostMediaStage({ items, workflow, disabled, onAdd }: { items: StripItem[]; disabled: boolean; workflow: ReturnType<typeof useMobilePostWorkflow>; onAdd: () => void }) {
   const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [initialTool, setInitialTool] = useState<'select' | 'crop'>('select')
   const closeEditor = useCallback(() => setEditingKey(null), [])
   useEffect(() => { if (workflow.step !== 'media') setEditingKey(null) }, [workflow.step])
   if (!workflow.mobile || workflow.step !== 'media' || !items.length) return null
@@ -135,13 +136,14 @@ export function MobilePostMediaStage({ items, workflow, disabled, onAdd }: { ite
   const strip = <MobilePostMediaStrip items={items} showUploading={false} disabled={disabled} selectedKey={current.key}
     onMedia={key => {setEditingKey(null); workflow.openMedia(key)}} onStatus={() => {}} onAdd={onAdd}/>
   return <div className={mediaStyles.mediaWorkspace}>
-    {editingKey === current.key && editable?.file ? <ImageEditor key={current.key} file={editable.file} inline inlineStrip={strip}
+    {editingKey === current.key && editable?.file ? <ImageEditor key={current.key} file={editable.file} inline initialTool={initialTool} inlineStrip={strip}
       onCancel={closeEditor} onComplete={file => { editable.applyEdit?.(file); setEditingKey(null) }} /> :
       <PostMediaPreview key={current.key} item={current} index={index}
         onStep={delta => { const next = items[index + delta]; if (next) workflow.openMedia(next.key) }} />}
     {editingKey === current.key && editable?.file ? null : strip}
     {editable && editingKey !== current.key ? <div className={mediaStyles.mediaTools}>
-      <button type="button" onClick={() => setEditingKey(current.key)} disabled={disabled}>✂ 编辑图片</button>
+      <button type="button" onClick={() => {setInitialTool('crop');setEditingKey(current.key)}} disabled={disabled}>✂ 裁剪</button>
+      <button type="button" onClick={() => {setInitialTool('select');setEditingKey(current.key)}} disabled={disabled}>编辑图片</button>
     </div> : null}
   </div>
 }
