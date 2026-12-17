@@ -13,14 +13,16 @@ test('approved source replacement atomically advances editable source, review an
   const initial = { project: { id: 'project', userId: 'creator', toolSlug: 'avatar-frame', version: 1, reviewStatus: 'APPROVED', data: document },
     frame: { updatedAt: time, imageUrl: 'https://old.invalid/png', storageKey: 'old-public' }, active: immutable,
     activeSubmissionId: immutable.id, references: [] as Array<{ assetId: string }>, audit: [] as object[] }
-  let current = structuredClone(initial), staged = 0, failLog = false
+  let current = structuredClone(initial), staged = 0, failLog = false, staleAtPublish = false, ambiguousAfterCommit = false
+  const removed: string[] = [], uploaded: string[] = []
   const snapshot = () => ({ id: 'product', projectId: 'project', creatorId: 'creator', activeSubmissionId: current.activeSubmissionId,
     ActiveSubmission: current.active, Project: current.project, AvatarFrame: current.frame })
   const db = {
-    frameMarketProduct: { findUnique: async () => snapshot() },
+    frameMarketProduct: { findUnique: async () => structuredClone(snapshot()) },
     $transaction: async (work: (tx: object) => Promise<unknown>) => {
       const before = structuredClone(current)
-      try { return await work({
+      let result: unknown
+      try { result = await work({
         $queryRaw: async () => [],
         frameMarketProduct: { findUniqueOrThrow: async () => snapshot(), update: async ({ data }: { data: { activeSubmissionId: string } }) => { current.activeSubmissionId = data.activeSubmissionId } },
         frameMarketAsset: { findMany: async () => [{ id: 'new-body', purpose: 'ORIGINAL', bytes: 1 }, { id: 'new-final', purpose: 'FINAL', bytes: 1 }, { id: 'shared-petal', purpose: 'DECORATION', bytes: 1 }] },
@@ -30,6 +32,8 @@ test('approved source replacement atomically advances editable source, review an
         avatarFrame: { update: async ({ data }: { data: typeof initial.frame }) => { Object.assign(current.frame, data); current.frame.updatedAt = new Date(time.getTime()+1) } },
         adminActionLog: { create: async ({ data }: { data: object }) => { if (failLog) throw Error('audit failed'); current.audit.push(data) } },
       }) } catch (error) { current = before; throw error }
+      if (ambiguousAfterCommit) throw Error('database transport failed after commit')
+      return result
     },
   }
   const loader = Module as unknown as { _load: (name: string, ...rest: unknown[]) => unknown }
@@ -41,7 +45,14 @@ test('approved source replacement atomically advances editable source, review an
       staged++; assert.equal(owner, 'creator')
       return { id: purpose === 'ORIGINAL' ? 'new-body' : 'new-final' }
     } }
-    if (name === '@/lib/tencent-cos') return { uploadToCos: async ({ key }: { key: string }) => 'https://new.invalid/' + key }
+    if (name === '@/lib/tencent-cos') return {
+      uploadToCos: async ({ key }: { key: string }) => {
+        uploaded.push(key)
+        if (staleAtPublish) current.project.version = 2
+        return 'https://new.invalid/' + key
+      },
+      deleteFromCos: async (key: string) => { removed.push(key) },
+    }
     return previous.call(this, name, ...rest)
   }
   const { replaceApprovedFrameSource } = await import('../lib/studio/admin-replace-frame-source').finally(() => { loader._load = previous })
@@ -50,6 +61,12 @@ test('approved source replacement atomically advances editable source, review an
   current.project.version = 2
   await assert.rejects(replaceApprovedFrameSource(payload), /SOURCE_VERSION_CHANGED/)
   assert.equal(staged, 0)
+  current.project.version = 1
+  staleAtPublish = true
+  await assert.rejects(replaceApprovedFrameSource(payload), /SOURCE_VERSION_CHANGED/)
+  assert.deepEqual(removed, [uploaded[0]])
+  assert.equal(current.frame.storageKey, 'old-public')
+  staleAtPublish = false
   current.project.version = 1
   failLog = true
   await assert.rejects(replaceApprovedFrameSource(payload), /audit failed/)
@@ -69,4 +86,11 @@ test('approved source replacement atomically advances editable source, review an
   const stagedAfterCommit = staged
   await assert.rejects(replaceApprovedFrameSource(payload), /SOURCE_VERSION_CHANGED/)
   assert.equal(staged, stagedAfterCommit)
+  assert.deepEqual(removed, [uploaded[0]], 'no historical or successfully published key is deleted')
+  current = structuredClone(initial)
+  ambiguousAfterCommit = true
+  await assert.rejects(replaceApprovedFrameSource(payload), /database transport failed after commit/)
+  assert.equal(current.activeSubmissionId, 'revision-2')
+  assert.equal(current.frame.storageKey, uploaded.at(-1))
+  assert.deepEqual(removed, [uploaded[0]], 'an ambiguous database outcome cannot delete a live candidate')
 })
