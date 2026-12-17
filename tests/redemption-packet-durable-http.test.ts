@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
+import { createServer as createHttpServer } from 'node:http'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -99,8 +100,59 @@ test('authenticated packet process restart resumes one durable draw; only delibe
   assert.equal(await db.pointLog.count({where:{userId:owner.id}}),0)
   await stop(first.child)
   await db.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:stored.fixedReward as Prisma.InputJsonValue}})
-  const second=await start('1')
+  let second=await start('1')
   assert.deepEqual((await discover(second.base,c2)).data,pending.data)
+  const upstream = second.base
+  // The browser-side socket never receives headers or body. The actual Next
+  // response is observed only by this disposable loopback proxy after commit.
+  const lost = createHttpServer(async (request, response) => {
+    try {
+      assert.equal(request.method,'POST')
+      assert.equal(request.url,packetEndpoint)
+      const chunks: Uint8Array[] = []
+      for await (const chunk of request) chunks.push(chunk)
+      const body=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const observed=await api(upstream,c1,{body})
+      assert.equal(observed.status,200)
+      assert.equal(observed.data.state,'CONFIRMED')
+      assert.equal(observed.data.requestKey,firstKey)
+      assert.equal(observed.data.pointsAmount,17)
+      const saved=await db.redemptionPacketClaim.findUniqueOrThrow({where:{id:observed.data.id}})
+      assert.equal(saved.requestKey,firstKey)
+      assert.equal(saved.userId,owner.id)
+      const ledger=await db.pointLog.findUniqueOrThrow({where:{businessKey:'redemption:packet-'+saved.id}})
+      assert.equal(ledger.userId,owner.id)
+      assert.equal(ledger.points,17)
+      assert.equal(ledger.after-ledger.before,17)
+      assert.deepEqual(await db.redemptionPacket.findUniqueOrThrow({where:{id:packet.id},select:{claimedSlots:true,remainingBudget:true}}),
+        {claimedSlots:1,remainingBudget:stored.remainingBudget-17})
+      lost.emit('qa-committed',saved.id)
+      response.destroy()
+    } catch (error) {
+      lost.emit('qa-failed',error)
+      response.destroy()
+    }
+  })
+  t.after(() => { lost.closeAllConnections(); if (lost.listening) lost.close() })
+  lost.listen(0,'127.0.0.1')
+  await once(lost,'listening')
+  const proxy=lost.address()
+  assert.ok(proxy && typeof proxy!=='string')
+  const observedId=new Promise<string>((resolve,reject)=>{
+    lost.once('qa-committed',resolve)
+    lost.once('qa-failed',reject)
+  })
+  const [committedId]=await Promise.all([
+    observedId,
+    assert.rejects(claim('http://127.0.0.1:'+proxy.port,c1,firstKey),/fetch failed/),
+  ])
+  await stop(second.child)
+  second=await start('1')
+  const recovered=await discover(second.base,c2)
+  assert.equal(recovered.data.state,'CONFIRMED')
+  assert.equal(recovered.data.id,committedId)
+  assert.equal(recovered.data.requestKey,firstKey)
+  assert.equal(recovered.data.pointsAmount,17)
   const [a,b]=await Promise.all([
     claim(second.base,c2,replacementKey),
     claim(second.base,c1,randomUUID()),
