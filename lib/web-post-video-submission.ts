@@ -1,4 +1,5 @@
 import type {Prisma} from '@prisma/client'
+import type {ComposerMediaOrder} from './composer-media-order'
 import {checkSubmission, VideoPolicyError, type Policy} from './web-post-video-policy'
 import {isDurableVideoSource} from './web-post-video-submission-state'
 
@@ -20,7 +21,7 @@ function verifyReadyAssets(ownerId: string, postId: string, requested: readonly 
 
 /** Caller creates the hidden Post in the same transaction, then invokes this before committing. */
 export async function reserveSubmittedPostVideos(tx: Prisma.TransactionClient, input: {
-  ownerId: string; postId: string; requested: readonly string[]; policy: Policy; requiresReview: boolean; topicNames: readonly string[]; now: Date
+  ownerId: string; postId: string; requested: readonly string[]; policy: Policy; requiresReview: boolean; topicNames: readonly string[]; now: Date; mediaOrder?: ComposerMediaOrder
 }) {
   const {ownerId, postId, requested, policy, requiresReview, now} = input
   if (!policy.enabled) throw new VideoPolicyError('disabled')
@@ -37,14 +38,14 @@ export async function reserveSubmittedPostVideos(tx: Prisma.TransactionClient, i
   const {count} = await tx.webPostVideoAsset.updateMany({where, data: {consumedByPostId: postId}})
   if (count !== requested.length) throw new VideoPolicyError('unavailable_asset')
   return tx.webPostVideoSubmission.create({
-    data: {postId, assetIds: [...requested], topicNames: [...input.topicNames], requiresReview, state: 'PROCESSING', nextCheckAt: now},
+    data: {postId, assetIds: [...requested], ...(input.mediaOrder ? {mediaOrder: input.mediaOrder} : {}), topicNames: [...input.topicNames], requiresReview, state: 'PROCESSING', nextCheckAt: now},
     select: {state: true},
   })
 }
 
 /** Called only by the durable transition transaction. Uses existing static PostMedia cover convention. */
 export async function writeReadySubmittedVideoCovers(tx: Prisma.TransactionClient, input: {
-  ownerId: string; postId: string; requested: readonly string[]; policy: Policy; startingOrder: number
+  ownerId: string; postId: string; requested: readonly string[]; policy: Policy; startingOrder: number; positions?: readonly number[]
 }) {
   const {ownerId, postId, requested, policy, startingOrder} = input
   const rows = await tx.webPostVideoAsset.findMany({
@@ -56,6 +57,6 @@ export async function writeReadySubmittedVideoCovers(tx: Prisma.TransactionClien
     const row = byId.get(id)!
     const cover = '/api/media/post-video/' + id + '/cover'
     return {postId, type: 'IMAGE' as const, url: cover, thumbnail: cover,
-      width: row.width, height: row.height, sortOrder: startingOrder + index}
+      width: row.width, height: row.height, sortOrder: input.positions?.[index] ?? startingOrder + index}
   })})
 }

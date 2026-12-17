@@ -1,3 +1,4 @@
+import {reconcileComposerMediaPositions} from './composer-media-order'
 import {prisma} from '@/lib/prisma'
 import {createPostModerationHistory} from '@/lib/admin-audit'
 import {resolvePostExpiry} from '@/lib/post-lifecycle'
@@ -75,10 +76,17 @@ export async function reconcileOneWebVideoSubmission(now = new Date()) {
     if (state === 'FAILED') return fail()
     if (state !== 'READY' || (ids.length > 0 && !policy?.enabled)) return 'waiting'
 
-    const maxMedia = await tx.postMedia.aggregate({where: {postId: post.id}, _max: {sortOrder: true}})
+    let positions: readonly number[] | undefined
+    if (intent.mediaOrder !== null) {
+      await tx.$queryRaw`SELECT id FROM Post WHERE id = ${post.id} FOR UPDATE`
+      const occupied = await tx.postMedia.findMany({where: {postId: post.id}, select: {sortOrder: true}})
+      try { positions = reconcileComposerMediaPositions(intent.mediaOrder, occupied.map(row => row.sortOrder), ids.length) }
+      catch { return fail() }
+    }
+    const maxMedia = positions ? null : await tx.postMedia.aggregate({where: {postId: post.id}, _max: {sortOrder: true}})
     try {
       if (ids.length && policy) await writeReadySubmittedVideoCovers(tx, {ownerId: post.authorId, postId: post.id, requested: ids,
-        policy, startingOrder: (maxMedia._max.sortOrder ?? -1) + 1})
+        policy, positions, startingOrder: (maxMedia?._max.sortOrder ?? -1) + 1})
     } catch (error) {
       if (error instanceof VideoPolicyError) return fail()
       throw error

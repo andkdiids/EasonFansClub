@@ -5,6 +5,7 @@ import {
   createStoredPostDraft,
   hasMeaningfulPostDraftContent,
   isLocalContinuation,
+  mergeRestoredPostDraft,
   normalizeServerPostDraft,
   parseStoredPostDraft,
   postDraftPayloadKey,
@@ -128,4 +129,19 @@ test('blank editor scaffolding and setting changes do not create drafts', () => 
   assert.equal(hasMeaningfulPostDraftContent({ ...blank, richContent: { type: 'doc', content: [{
     type: 'paragraph', content: [{ type: 'musicReference', attrs: { songId: 'song-1', title: '歌曲' } }],
   }] } }), true)
+})
+
+test('mixed draft layout survives serialization and restores as one media group', () => {
+  const video = '11111111-1111-4111-8111-111111111111'
+  const baseline = {...payload, imageUrls: [], videoAssetIds: []}
+  const restored = {...payload, videoAssetIds: [video], mediaOrder: {version: 1 as const, kinds: 'VI'}}
+  const serialized = JSON.stringify(createStoredPostDraft(restored, 1))
+  const cold = parseStoredPostDraft(serialized)!
+  assert.deepEqual(cold.mediaOrder, restored.mediaOrder)
+  assert.equal(mergeRestoredPostDraft(cold, baseline, baseline).mediaOrder?.kinds, 'VI')
+  const changed = {...baseline, imageUrls: ['https://cdn.example.com/new.png']}
+  const merged = mergeRestoredPostDraft(cold, changed, baseline)
+  assert.deepEqual(merged.imageUrls, changed.imageUrls)
+  assert.deepEqual(merged.videoAssetIds, [])
+  assert.equal(merged.mediaOrder, undefined)
 })
