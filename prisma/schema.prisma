@@ -4538,8 +4538,6 @@ model ClinicReport {
   @@index([consultationId, createdAt])
 }
 
-/// Immutable history for every post moderation cycle. Snapshot fields keep
-/// the record useful even when the post or actor account is later removed.
 /// The current rejected-post edit window, written only by a committed review.
 model PostRejectionRetention {
   postId            String    @id
@@ -4569,6 +4567,8 @@ model PostRejectedRecoveryDraft {
   Retention         PostRejectionRetention @relation(fields: [postId], references: [postId], onDelete: Cascade)
 }
 
+/// Immutable history for every post moderation cycle. Snapshot fields keep
+/// the record useful even when the post or actor account is later removed.
 model PostModerationHistory {
   id              String               @id @default(cuid())
   postId          String?
