@@ -21,8 +21,10 @@ export function validCoverage(value) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let valid = false
-  try { valid = validCoverage(JSON.parse(readFileSync(process.argv[2], 'utf8'))) } catch { /* invalid/missing */ }
+  let reason = 'coverage-mismatch'
+  try { valid = validCoverage(JSON.parse(readFileSync(process.argv[2], 'utf8'))) }
+  catch (error) { reason = error?.code === 'ENOENT' ? 'artifact-not-written' : 'artifact-unreadable' }
   console.log(JSON.stringify({phase:'qa-route-wait-preflight',status:valid?'observed':'unsupported',
-    routes:valid?Object.fromEntries(Object.entries(routeWaitStages).map(([route,stages])=>[route,stages.length])):null}))
+    reason:valid?null:reason, routes:valid?Object.fromEntries(Object.entries(routeWaitStages).map(([route,stages])=>[route,stages.length])):null}))
   if (!valid) process.exitCode=1
 }

@@ -35,14 +35,6 @@ stop_resource_sample() {
 cleanup() {
   stop_cpu_sample
   stop_resource_sample
-  if [[ -n "$app_wait_dir" ]]; then
-    if ! kill -USR2 "$main_pid" 2>/dev/null; then result=1; fi
-    for ((i=0; i<40; i++)); do
-      [[ -f "$app_wait_dir/$mode-app-wait.json" ]] && break
-      sleep 0.05
-    done
-    node tests/fixtures/packet-qa-verify-route-wait.mjs "$app_wait_dir/$mode-app-wait.json" || result=1
-  fi
   if [[ -n "$main_pid" ]]; then kill "$main_pid" 2>/dev/null || true; fi
   if [[ -n "$packet_pid" ]]; then kill "$packet_pid" 2>/dev/null || true; fi
   docker stop -t 2 "$edge" >/dev/null 2>&1 || true
@@ -155,6 +147,21 @@ for mode in "${arms[@]}"; do
   }
   stop_cpu_sample
   stop_resource_sample
+  if [[ -n "$app_wait_dir" ]]; then
+    # Flush while the measured Next process still exists, before calculating
+    # the final shell exit status. EXIT cleanup is teardown only.
+    app_wait_file="$app_wait_dir/$mode-app-wait.json"
+    if ! kill -USR2 "$main_pid" 2>/dev/null; then
+      printf '%s\n' '{"phase":"qa-route-wait-preflight","status":"unsupported","reason":"flush-signal-failed"}'
+      result=1
+    else
+      for ((i=0; i<40; i++)); do
+        [[ -f "$app_wait_file" ]] && break
+        sleep 0.05
+      done
+      node tests/fixtures/packet-qa-verify-route-wait.mjs "$app_wait_file" || result=1
+    fi
+  fi
   if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 || "${PACKET_LOAD_QA_PHASES:-0}" == 1 ]]; then
     capture_mysql_status "$dir/mysql-$mode.after"
     node tests/fixtures/packet-qa-mysql-sample.mjs report "$mode" "$dir/mysql-$mode.before" "$dir/mysql-$mode.after"
