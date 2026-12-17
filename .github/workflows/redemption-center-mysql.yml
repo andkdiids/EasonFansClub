@@ -97,6 +97,9 @@ jobs:
           mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa < prisma/migrations/20261216003000_add_redemption_packets/migration.sql
           mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa < prisma/migrations/20261216160000_add_redemption_packet_distribution/migration.sql
           mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa < prisma/migrations/20261216211600_add_reusable_redemption_packet_codes/migration.sql
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa < prisma/migrations/20261217141400_add_redemption_packet_claim_group/migration.sql
+          test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='RedemptionPacketClaim' AND column_name IN ('rewardGroupKey','groupLucky') AND is_nullable='YES'")" = "2"
+          test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='RedemptionPacketClaim' AND index_name IN ('RedemptionPacketClaim_group_idx','RedemptionPacketClaim_lucky_idx')")" = "2"
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='RedemptionPacketDistribution' AND COLUMN_NAME='packetId' AND REFERENCED_TABLE_NAME='RedemptionPacket' AND REFERENCED_COLUMN_NAME='id'")" = "1"
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='RedemptionPacketDistribution' AND column_name='amounts' AND data_type='json'")" = "1"
           test "$(mysql --protocol=TCP -N -h 127.0.0.1 -uroot -predemption-qa-only redemption_center_qa -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='RedemptionPacketClaim' AND non_unique=0")" = "4"
@@ -114,10 +117,10 @@ jobs:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
           REDEMPTION_QA_DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
-        run: pnpm exec tsx --test tests/redemption-center-mysql.test.ts tests/redemption-packets-mysql.test.ts
+        run: pnpm exec tsx --test --test-concurrency=1 tests/redemption-center-mysql.test.ts tests/redemption-packets-mysql.test.ts tests/redemption-packet-combined-settlement-mysql.test.ts
 
       - name: Verify build-time contract and xlsx export
         env:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
-        run: pnpm exec tsx --test tests/redemption-center.test.ts tests/redemption-avatar-frame-reward.test.ts
+        run: pnpm exec tsx --test tests/redemption-center.test.ts tests/redemption-avatar-frame-reward.test.ts tests/redemption-packet-combined-config.test.ts tests/redemption-packet-combined-allocation.test.ts tests/redemption-packet-combined-plan.test.ts

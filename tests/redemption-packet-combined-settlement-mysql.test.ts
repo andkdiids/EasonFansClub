@@ -7,7 +7,7 @@ const url = process.env.REDEMPTION_QA_DATABASE_URL
 if (url) {
   const parsed = new URL(url)
   assert.equal(parsed.hostname, '127.0.0.1', 'Refusing non-isolated MySQL')
-  assert.equal(parsed.pathname, '/combined_packet_qa', 'Refusing a different database')
+  assert.ok(['/combined_packet_qa','/redemption_center_qa'].includes(parsed.pathname), 'Refusing a different database')
   process.env.DATABASE_URL = url
 }
 
