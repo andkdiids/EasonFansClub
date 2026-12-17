@@ -14,3 +14,15 @@ export function selectMatchedProbeSlots(rows, firstDispatchedAt = -Infinity, las
     return row
   })
 }
+
+// Schedule against one fixed phase without awaiting network responses between launches.
+export async function launchProbeSlots({ count, gapMs, phase, now = () => performance.now(), sleep, request }) {
+  const pending = []
+  for (let slot = 0; slot < count; slot++) {
+    const due = phase + slot * gapMs
+    let left
+    while ((left = due - now()) > 0) await sleep(Math.ceil(left))
+    pending.push(request(slot, due))
+  }
+  return Promise.all(pending)
+}

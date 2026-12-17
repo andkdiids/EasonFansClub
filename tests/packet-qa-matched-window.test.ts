@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
-import { matchedProbeSlots, matchedWaveCount, selectMatchedProbeSlots } from './fixtures/packet-qa-matched-window.mjs'
+import { launchProbeSlots, matchedProbeSlots, matchedWaveCount, selectMatchedProbeSlots } from './fixtures/packet-qa-matched-window.mjs'
 
 const rows = Array.from({ length: 30 }, (_, slot) => ({
   slot, startedAt: slot * 20, valid: true, status: 200,
@@ -39,7 +39,7 @@ test('real-edge harness runs both dense matched and ordinary comparison branches
   const run = new Function(
     'realEdge', 'overlap', 'baseline', 'dense', 'matched', 'pairs', 'size', 'waveIndex',
     'idleAfter', 'lastReturnedAt', 'firstDispatchedAt', 'stats', 'assert',
-    'selectMatchedProbeSlots', 'latencyGates', 'console', loop,
+    'matchedIdle', 'latencyGates', 'console', loop,
   )
   const observations = selectMatchedProbeSlots(rows)
   const compare = (dense: boolean) => {
@@ -47,10 +47,38 @@ test('real-edge harness runs both dense matched and ordinary comparison branches
     const gates: boolean[] = []
     const log = { log: () => undefined }
     run(8080, observations, rows, dense, dense, pairs, 10, 1, false,
-      370, 1, () => ({ p95: 10 }), assert, selectMatchedProbeSlots, gates, log)
+      370, 1, () => ({ p95: 10 }), assert, dense ? observations : undefined, gates, log)
     return { pairs, gates }
   }
   const dense = compare(true)
   assert.deepEqual([...dense.pairs.values()].map(({ mixed, idle }) => [mixed.length, idle.length]), [[7, 7], [6, 6]])
   assert.deepEqual(compare(false).gates, [true, true])
+})
+
+test('one deadline at a time re-arms early wakeups and retains genuine late dispatches', async () => {
+  let now = 100, sleeps = 0
+  const timings = await launchProbeSlots({
+    count: 5, gapMs: 20, phase: 120, now: () => now,
+    sleep: async ms => { now += ms + (sleeps === 0 ? -3 : sleeps === 2 ? 34 : 0); sleeps++ },
+    request: async (_slot, due) => now - due,
+  })
+  assert.deepEqual(timings, [0, 34, 14, 0, 0])
+})
+
+test('slow responses never hold up subsequent phase slots or change output order', async () => {
+  let now = 100
+  const launched: number[] = []
+  const finish: Array<() => void> = []
+  const run = launchProbeSlots({
+    count: 5, gapMs: 20, phase: 120, now: () => now, sleep: async ms => { now += ms },
+    request: (slot, due) => {
+      launched.push(now)
+      return new Promise<number>(resolve => finish.push(() => resolve(due + slot)))
+    },
+  })
+  // Let the deadline loop advance while every response remains outstanding.
+  for (let i = 0; i < 8 && finish.length < 5; i++) await Promise.resolve()
+  assert.deepEqual(launched, [120, 140, 160, 180, 200])
+  for (const done of finish.reverse()) done()
+  assert.deepEqual(await run, [120, 141, 162, 183, 204])
 })

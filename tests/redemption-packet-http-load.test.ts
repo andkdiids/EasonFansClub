@@ -242,8 +242,8 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         body: body ? JSON.stringify(body) : undefined,
       }))
     }
-    type ProbeRow = { slot?: number; kind?: string; startedAt: number; status: number; ms: number; json: { code?: string; count?: number }; valid?: boolean }
-    async function probe(start = performance.now(), at = Date.now()): Promise<ProbeRow[]> {
+    type ProbeRow = { slot?: number; kind?: string; startedAt: number; lagMs?: number; status: number; ms: number; json: { code?: string; count?: number }; valid?: boolean }
+    async function probe(start = performance.now(), at = Date.now() + (realEdge ? 250 : 0)): Promise<ProbeRow[]> {
       if (realProbeDriver) {
         const received = once(realProbeDriver, 'message', { signal: AbortSignal.timeout(10_000) })
         realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), cookies: qaBrowserCookies, at, dense, expectedNoticeCounts, board: probeBoard?.slug, post: probePost })
@@ -288,7 +288,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const idleAfter = dense && waveIndex++ % 2 === 1
       await Promise.all(people.slice(1, 11).map(user => request(user)))
       let baseline = idleAfter ? [] : await probe()
-      assert.ok(baseline.every(probeValid))
+      if (!matched) assert.ok(baseline.every(probeValid))
       const password = 'qa-' + randomUUID()
       const budget = size * 7
       const packet = await createPacket(people[0].id, { name: run, password, expiryMode: 'UNTIL_SOLD_OUT', totalSlots: size, publish: true, reward: { type: 'RANDOM_POINTS', budget, min: 3, max: 11, allocationMode: 'VARIED' } })
@@ -301,7 +301,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const wave = usersForWave.map(user => ({ user, data: { password, requestKey: randomUUID(), action: 'CLAIM' as const } }))
       edgeForwarded = 0
       edgeRejected = 0
-      const at = Date.now() + (realEdge ? 150 : 0)
+      const at = Date.now() + (realEdge ? 250 : 0)
       const burstStart = performance.now() + Math.max(0, at - Date.now())
       let burstElapsed = 0
       let firstDispatchedAt = Infinity, lastReturnedAt = -Infinity
@@ -322,9 +322,24 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         edgeRejected = outcomes.filter(row => row.admission === 'rejected').length
       }
       if (idleAfter) baseline = await probe()
+      let matchedIdle: ProbeRow[] | undefined
+      let matchedMixed: ProbeRow[] | undefined
+      if (matched) {
+        try {
+          assert.ok([...baseline, ...mixed].every(probeValid), 'all paired requests must remain valid')
+          matchedIdle = selectMatchedProbeSlots(baseline)
+          matchedMixed = selectMatchedProbeSlots(mixed, firstDispatchedAt, lastReturnedAt)
+        } catch (error) {
+          const timings = (rows: ProbeRow[]) => rows.map(({ slot, startedAt, lagMs, status, valid }) =>
+            ({ slot, dueMs: (slot ?? 0) * 20, actualMs: startedAt, lagMs, status, valid }))
+          console.log(JSON.stringify({ phase: 'qa-matched-schedule-invalid', realEdge, wave: waveIndex,
+            firstDispatchedAt, lastReturnedAt, idle: timings(baseline), mixed: timings(mixed) }))
+          throw error
+        }
+      }
       assert.ok(baseline.every(probeValid), 'all paired idle requests must remain valid')
       const edgeAccounted = edgeForwarded + edgeRejected
-      const overlap = matched ? selectMatchedProbeSlots(mixed, firstDispatchedAt, lastReturnedAt) : mixed.filter(r => dense
+      const overlap = matchedMixed ?? mixed.filter(r => dense
         ? r.startedAt >= firstDispatchedAt && r.startedAt < lastReturnedAt
         : r.startedAt < burstElapsed)
       const succeeded = outcomes.filter(r => r.status === 200)
@@ -338,7 +353,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         if (dense) {
           const key = size + ':' + kind
           const group = pairs.get(key) ?? { mixed: [], idle: [], waves: 0 }
-          const comparableIdle: ProbeRow[] = matched ? selectMatchedProbeSlots(baseline) : baseline
+          const comparableIdle: ProbeRow[] = matchedIdle ?? baseline
           const idleBySlot = new Map(comparableIdle.filter(r => r.kind === kind).map(r => [r.slot, r]))
           for (const sample of samples) {
             const paired = idleBySlot.get(sample.slot)
