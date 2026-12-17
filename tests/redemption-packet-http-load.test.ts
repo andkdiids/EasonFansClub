@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
 import { matchedProbeSlots, matchedWaveCount, selectMatchedProbeSlots } from './fixtures/packet-qa-matched-window.mjs'
-import { safeCoverage, verifyCoverage } from './fixtures/packet-phase-coverage.mjs'
+import { directHistoryControl, safeCoverage, verifyCoverage } from './fixtures/packet-phase-coverage.mjs'
 import { qaJsonResponse } from './fixtures/packet-qa-json-response.mjs'
 
 const qa = process.env.PACKET_LOAD_QA_DATABASE_URL
@@ -283,9 +283,14 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     if (profile === 'phase-preflight') {
       assert.ok(realEdge && probeBoard && probePost, 'coverage preflight requires a seeded loopback edge')
       const seededBoard=probeBoard.slug, seededPost=probePost
+      const observerUrl=new URL(qa!)
+      observerUrl.searchParams.set('connection_limit','1')
+      observerUrl.searchParams.set('connect_timeout','2')
+      observerUrl.searchParams.set('pool_timeout','2')
+      const observer=new PrismaClient({datasources:{db:{url:observerUrl.href}},log:[]})
       const diag=await verifyCoverage({
-        snapshot:()=>safeCoverage({env:process.env, db}),
-        preparedRead:async()=>{ await db.$queryRaw`SELECT COUNT(*) FROM SystemNotification` },
+        snapshot:()=>safeCoverage({env:process.env,db:observer}),
+        preparedRead:()=>directHistoryControl({env:process.env,db}),
         notificationRead:async()=>{
           const result=await request(people[4])
           assert.equal(result.status,200)
@@ -297,7 +302,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
           assert.equal(result.status,200)
           assert.ok(!result.issue && Array.isArray(result.json.posts) && result.json.posts.some((item: { id?: string })=>item.id===seededPost))
         },
-      })
+      }).finally(()=>observer.$disconnect())
       console.log(JSON.stringify(diag))
       assert.ok(diag.covered, 'INCONCLUSIVE: digest coverage not proven on actual prepared and HTTP reads')
       return // Preflight never creates a packet or issues a claim.
