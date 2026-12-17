@@ -352,9 +352,9 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
           continue
         }
         assert.ok(samples.length > 0, 'No overlapping samples for ' + kind)
-        const observed = stats(samples), matched = stats(control)
-        latencyGates.push(observed.p95 <= matched.p95 * 1.2)
-        console.log(JSON.stringify({ realEdge, size, kind, samples: samples.length, matched, observed, within20Percent: latencyGates.at(-1) }))
+        const observed = stats(samples), matchedBaseline = stats(control)
+        latencyGates.push(observed.p95 <= matchedBaseline.p95 * 1.2)
+        console.log(JSON.stringify({ realEdge, size, kind, samples: samples.length, matched: matchedBaseline, observed, within20Percent: latencyGates.at(-1) }))
       }
       console.log(JSON.stringify({ mode: realEdge ? (realEdge === 8080 ? 'real-nginx-split' : 'real-nginx-shared') : split ? 'qa-split-edge-packet-next' : edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded: realEdge ? null : edgeForwarded, edgeRejected: realEdge ? null : edgeRejected, edgeAttribution: realEdge ? 'see-nginx-summary' : 'qa-adapter', workload, offered: size, committed: succeeded.length, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: !dense && overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
       assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')

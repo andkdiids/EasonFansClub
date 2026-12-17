@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
 import { matchedProbeSlots, matchedWaveCount, selectMatchedProbeSlots } from './fixtures/packet-qa-matched-window.mjs'
 
 const rows = Array.from({ length: 30 }, (_, slot) => ({
@@ -23,4 +25,32 @@ test('missing overlap, excessive dispatch delay and invalid response cannot pass
   assert.throws(() => selectMatchedProbeSlots(rows.map(r => r.slot === 4 ? { ...r, startedAt: 91 } : r)), /scheduled slot/)
   assert.throws(() => selectMatchedProbeSlots(rows.map(r => r.slot === 4 ? { ...r, valid: false } : r)), /invalid scheduled probe/)
   assert.throws(() => selectMatchedProbeSlots([...rows, rows[4]]), /duplicate probe slots/)
+})
+
+test('real-edge harness runs both dense matched and ordinary comparison branches', () => {
+  // Run the actual route-comparison block without starting Next, Nginx or MySQL.
+  const source = readFileSync(new URL('./redemption-packet-http-load.test.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('      if (realEdge) for (const kind')
+  const end = source.indexOf('      console.log(JSON.stringify({ mode:', start)
+  assert.ok(start >= 0 && end > start)
+  const loop = ts.transpileModule(source.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const run = new Function(
+    'realEdge', 'overlap', 'baseline', 'dense', 'matched', 'pairs', 'size', 'waveIndex',
+    'idleAfter', 'lastReturnedAt', 'firstDispatchedAt', 'stats', 'assert',
+    'selectMatchedProbeSlots', 'latencyGates', 'console', loop,
+  )
+  const observations = selectMatchedProbeSlots(rows)
+  const compare = (dense: boolean) => {
+    const pairs = new Map<string, { mixed: typeof rows; idle: typeof rows }>()
+    const gates: boolean[] = []
+    const log = { log: () => undefined }
+    run(8080, observations, rows, dense, dense, pairs, 10, 1, false,
+      370, 1, () => ({ p95: 10 }), assert, selectMatchedProbeSlots, gates, log)
+    return { pairs, gates }
+  }
+  const dense = compare(true)
+  assert.deepEqual([...dense.pairs.values()].map(({ mixed, idle }) => [mixed.length, idle.length]), [[7, 7], [6, 6]])
+  assert.deepEqual(compare(false).gates, [true, true])
 })
