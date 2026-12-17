@@ -84,7 +84,7 @@ for mode in "${arms[@]}"; do
     sizes=100,100,100,100,100,100,100,100,100,100,100,100
   elif [[ "$PACKET_LOAD_QA_PROFILE" == matched10 ]]; then
     # Same fixed offered schedule on both topologies; each wave must settle all ten.
-    sizes=10,10,10,10,10,10,10,10,10,10,10,10
+    sizes="$(node --input-type=module -e 'import { matchedWaveCount as n } from "./tests/fixtures/packet-qa-matched-window.mjs"; console.log(Array(n).fill(10).join(","))')"
   fi
   echo "::group::Packet QA $mode, web pool $web_cap + packet pool $((12-web_cap))"
   if [[ "${PACKET_LOAD_QA_MYSQL_STATUS:-0}" == 1 ]]; then

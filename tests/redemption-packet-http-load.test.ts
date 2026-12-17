@@ -6,6 +6,7 @@ import { createServer, request as sendHttp } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
+import { matchedProbeSlots, matchedWaveCount, selectMatchedProbeSlots } from './fixtures/packet-qa-matched-window.mjs'
 import { qaJsonResponse } from './fixtures/packet-qa-json-response.mjs'
 
 const qa = process.env.PACKET_LOAD_QA_DATABASE_URL
@@ -41,7 +42,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   const workload = matched ? 'matched10-requires-all-commits' : 'equal-offered-not-matched-commits'
   const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
   assert.ok(sizes.every(n => matched ? n === 10 : [50, 100, 300, 500, 1200, 2000].includes(n)))
-  if (matched) assert.equal(sizes.length, 12, 'matched10 requires the predeclared series')
+  if (matched) assert.equal(sizes.length, matchedWaveCount, 'matched10 requires the predeclared series')
 
   const [{ POST }, { GET }, { createMobileAccessToken }, { createPacket }, { prisma }] = await Promise.all([
     import('../app/api/redemption-codes/packets/route'),
@@ -199,6 +200,27 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const post = await db.post.create({ data: { authorId: users[0], boardId: probeBoard.id, title: run, content: 'Synthetic load fixture' }, select: { id: true } })
       probePost = post.id
     }
+    const expectedNoticeCounts = matched ? await (async () => {
+      const now = Date.now()
+      const publishedAt = new Date(now - 3_600_000)
+      const future = new Date(now + 3_600_000)
+      const seed = (link: string | null) => ({
+        id: randomUUID(), title: run, content: 'Synthetic notification benchmark', link,
+        createdById: users[0], publishedAt, publishAt: publishedAt,
+      })
+      const read = seed('/feedback/qa-read')
+      const rows = [
+        read, seed('/feedback/qa-unread'), seed(null), seed('/qa-system'),
+        { ...seed(null), expireAt: publishedAt },
+        { ...seed(null), publishAt: future },
+        { ...seed(null), published: false },
+        { ...seed(null), type: 'UPDATE' as const },
+      ]
+      await db.systemNotification.createMany({ data: rows })
+      const probeIds = users.slice(1, 11)
+      await db.systemNotificationRead.createMany({ data: probeIds.filter((_, i) => i % 2 === 0).map(userId => ({ userId, notificationId: read.id })) })
+      return probeIds.map((_, i) => i % 2 === 0 ? 3 : 4)
+    })() : undefined
     const people = await Promise.all(fixtures.map(async u => ({ ...u, token: await createMobileAccessToken(u.id, u.sid) })))
     const qaBrowserCookies = realEdge ? await Promise.all(people.slice(1, 11).map(async user => {
       const { authCookieName, createSessionToken } = await import('../lib/auth')
@@ -224,7 +246,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     async function probe(start = performance.now(), at = Date.now()): Promise<ProbeRow[]> {
       if (realProbeDriver) {
         const received = once(realProbeDriver, 'message', { signal: AbortSignal.timeout(10_000) })
-        realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), cookies: qaBrowserCookies, at, dense, board: probeBoard?.slug, post: probePost })
+        realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), cookies: qaBrowserCookies, at, dense, expectedNoticeCounts, board: probeBoard?.slug, post: probePost })
         const [message] = await received
         assert.ok(Array.isArray(message.rows), String(message.failure || 'Invalid probe response'))
         return message.rows
@@ -237,7 +259,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     }
     function stats(rows: { ms: number; status: number; json: { code?: string } }[]) {
       const durations = rows.map(row => row.ms).sort((a,b) => a-b)
-      const percentile = (p: number) => Math.round(durations[Math.ceil(durations.length*p)-1] * 10)/10
+      const percentile = (p: number) => durations[Math.ceil(durations.length*p)-1]
       const outcomes: Record<string, number> = {}
       for (const row of rows) { const key = row.status + (row.json.code ? ':' + row.json.code : ''); outcomes[key] = (outcomes[key] || 0) + 1 }
       return { p50: percentile(.50), p95: percentile(.95), p99: percentile(.99), outcomes }
@@ -250,8 +272,8 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         return { status: result.status, issue: result.issue, code: String(result.json.code || '').slice(0, 40), ms: result.ms, validCount: Number.isInteger(result.json.count) }
       }
       console.log(JSON.stringify({ phase: 'seeded-auth-preflight', realEdge, direct: describe(direct), proxy: describe(proxy) }))
-      assert.ok(direct.status === 200 && !direct.issue && Number.isInteger(direct.json.count), 'seeded notification authentication must succeed directly on real Next')
-      assert.ok(proxy.status === 200 && !proxy.issue && Number.isInteger(proxy.json.count), 'same seeded authentication must succeed through real Nginx')
+      assert.ok(direct.status === 200 && !direct.issue && (expectedNoticeCounts ? direct.json.count === expectedNoticeCounts[0] : Number.isInteger(direct.json.count)), 'seeded notification authentication must succeed directly on real Next')
+      assert.ok(proxy.status === 200 && !proxy.issue && (expectedNoticeCounts ? proxy.json.count === expectedNoticeCounts[0] : Number.isInteger(proxy.json.count)), 'same seeded authentication must succeed through real Nginx')
     } else {
       const direct = await request(people[1])
       assert.ok(direct.status === 200 && !direct.issue && Number.isInteger(direct.json.count), 'real notification auth must succeed before the benchmark')
@@ -302,7 +324,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       if (idleAfter) baseline = await probe()
       assert.ok(baseline.every(probeValid), 'all paired idle requests must remain valid')
       const edgeAccounted = edgeForwarded + edgeRejected
-      const overlap = mixed.filter(r => dense
+      const overlap = matched ? selectMatchedProbeSlots(mixed, firstDispatchedAt, lastReturnedAt) : mixed.filter(r => dense
         ? r.startedAt >= firstDispatchedAt && r.startedAt < lastReturnedAt
         : r.startedAt < burstElapsed)
       const succeeded = outcomes.filter(r => r.status === 200)
@@ -316,7 +338,8 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         if (dense) {
           const key = size + ':' + kind
           const group = pairs.get(key) ?? { mixed: [], idle: [], waves: 0 }
-          const idleBySlot = new Map(baseline.filter(r => r.kind === kind).map(r => [r.slot, r]))
+          const comparableIdle: ProbeRow[] = matched ? selectMatchedProbeSlots(baseline) : baseline
+          const idleBySlot = new Map(comparableIdle.filter(r => r.kind === kind).map(r => [r.slot, r]))
           for (const sample of samples) {
             const paired = idleBySlot.get(sample.slot)
             assert.ok(paired, 'missing idle sample at the identical scheduled slot')
@@ -377,11 +400,11 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     if (matched) {
       const orderedLag = [...dispatchLags].sort((a, b) => a - b)
       const dispatchLagP95Ms = orderedLag[Math.ceil(orderedLag.length * 0.95) - 1]
-      assert.equal(claimResults.length, 120)
+      assert.equal(claimResults.length, matchedWaveCount * 10)
       console.log(JSON.stringify({
         phase: 'matched-settlement-summary', realEdge, workload, waves: sizes.length,
         offered: claimResults.length, committed: claimResults.filter(r => r.status === 200).length,
-        claimRoundTrips: stats(claimResults), dispatchLagP95Ms, offeredGapMs: 40,
+        claimRoundTrips: stats(claimResults), dispatchLagP95Ms, offeredGapMs: 40, matchedProbeSlots,
         totalBurstWallMs: completedWaveMilliseconds,
       }))
       assert.ok(dispatchLagP95Ms <= 20, 'INCONCLUSIVE: load-generator lag exceeded half the fixed inter-arrival gap')
@@ -390,7 +413,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       let inconclusive = false
       assert.equal(pairs.size, 2, 'paired profile must report both route strata')
       for (const [stratum, group] of pairs) {
-        const enough = group.mixed.length >= 100 && group.waves >= 8
+        const enough = group.mixed.length >= 100 && group.waves >= 8 && group.mixed.length === group.idle.length
         const idle = group.idle.length ? stats(group.idle) : null
         const mixed = group.mixed.length ? stats(group.mixed) : null
         const within20Percent = enough && idle && mixed ? mixed.p95 <= idle.p95 * 1.2 : null
