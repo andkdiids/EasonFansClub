@@ -47,7 +47,7 @@ const rejectionDeadlineFormatter = new Intl.DateTimeFormat('zh-CN', {
 })
 
 export function rejectedPostNoticeSuffix(deadline: Date) {
-  return `\n请在24小时内重新编辑您的帖子，逾期未处理的帖子将自动删除，且无法恢复。\n有效期截止：${rejectionDeadlineFormatter.format(deadline)}（北京时间）。`
+  return `\n请在24小时内重新编辑您的帖子。\n有效期截止：${rejectionDeadlineFormatter.format(deadline)}（北京时间）。`
 }
 
 export function rejectedPostOwnerDeadlinePreview(
@@ -67,4 +67,24 @@ export function rejectedPostOwnerDeadlinePreview(
     deadlineBeijing: rejectionDeadlineFormatter.format(retention.recoverableUntil),
     remainingMinutes: Math.max(0, Math.ceil((end - nowMs) / 60_000)),
   }
+}
+
+/** Opt-in preview; it neither authorizes deletion nor changes editing permissions. */
+export function rejectedPostNoticeLink(postId: string, reviewedAt: Date) {
+  return `/posts/${encodeURIComponent(postId)}/edit?rejectionCycle=${reviewedAt.getTime()}`
+}
+
+export function rejectedPostNoticeAccess(input: {
+  enabled: boolean
+  cycle: unknown
+  ownerId: string
+  viewerId: string
+  moderationStatus: string
+  reviewedAt: Date | null
+}) {
+  if (input.cycle === undefined) return 'ordinary'
+  const reviewedAt = input.reviewedAt?.getTime()
+  return input.enabled && input.ownerId === input.viewerId && input.moderationStatus === 'REJECTED' &&
+    typeof input.cycle === 'string' && reviewedAt !== undefined && Number.isFinite(reviewedAt) &&
+    input.cycle === String(reviewedAt) ? 'current' : 'unavailable'
 }

@@ -12,11 +12,11 @@ import { validateRichPostContent } from '@/lib/rich-text'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeMany } from '@/lib/realtime'
 import { rejectInvalidRequestOrigin, requireAdmin, requireRequestAdmin, sanitizeText } from '@/lib/security'
-import { createNotification } from '@/lib/notification-write'
+import { createNotification, createNotificationWithDb } from '@/lib/notification-write'
 import { HOME_FEATURED_POSTS_CACHE_TAG } from '@/lib/home-data'
 import { reverseGrowthRewardForEvent } from '@/lib/growth-tasks/service'
 import { resolvePostExpiry } from '@/lib/post-lifecycle'
-import { rejectedPostDeadline, rejectedPostNoticeSuffix } from '@/lib/rejected-post-retention'
+import { rejectedPostDeadline, rejectedPostNoticeLink, rejectedPostNoticeSuffix } from '@/lib/rejected-post-retention'
 import { formatScheduledPostTime, shouldPublishPostOnApproval } from '@/lib/post-scheduling'
 import { processPostPublicationEventForPost } from '@/lib/post-publication'
 
@@ -235,25 +235,47 @@ async function writeReviewNotification(input: {
       : `你发布的帖子《${input.title}》未通过审核，请修改后重新提交。`
 
   try {
-    await createNotification({
+    const notice = {
       data: {
         recipientId: input.authorId,
         actorId: input.operatorId,
         type: 'ADMIN',
         key: input.notificationKey || `post-review-result:${input.postId}:${input.status}:${input.reviewedAt.getTime()}`,
         title: input.status === 'APPROVED' ? '你的帖子已通过审核' : '帖子未通过审核',
-        content: approvedContent + (rejectedDeadline ? rejectedPostNoticeSuffix(rejectedDeadline) : ''),
+        content: approvedContent,
         link: `/posts/${input.postId}`,
       },
-    })
-    if (rejectedDeadline) {
-      // Only a notification that actually committed can qualify its own cycle for expiration.
-      await prisma.postRejectionRetention.updateMany({
-        where: { postId: input.postId, rejectedAt: input.reviewedAt, noticeCommittedAt: null },
-        data: { noticeCommittedAt: new Date() },
-      })
+    } as const
+    if (!rejectedDeadline) {
+      await createNotification(notice)
+      return true
     }
-    return true
+
+    // Moderation is already committed. The author notice, push outbox and
+    // the matching cycle marker now commit together, without affecting review.
+    return await prisma.$transaction(async (db) => {
+      await db.$queryRaw`SELECT id FROM Post WHERE id = ${input.postId} FOR UPDATE`
+      const markedAt = new Date()
+      const current = await db.postRejectionRetention.updateMany({
+        where: {
+          postId: input.postId,
+          rejectedAt: input.reviewedAt,
+          recoverableUntil: { equals: rejectedDeadline, gt: markedAt },
+          noticeCommittedAt: null,
+          Post: { authorId: input.authorId, reviewedAt: input.reviewedAt, moderationStatus: 'REJECTED', isDeleted: false },
+        },
+        data: { noticeCommittedAt: markedAt },
+      })
+      if (current.count !== 1) return false
+      await createNotificationWithDb(db, {
+        data: {
+          ...notice.data,
+          content: approvedContent + rejectedPostNoticeSuffix(rejectedDeadline),
+          link: rejectedPostNoticeLink(input.postId, input.reviewedAt),
+        },
+      })
+      return true
+    })
   } catch (error) {
     // Notification failure must not undo a committed moderation decision.
     logReviewError('notification-create', input.postId, input.action, error)

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import {
   canPurgeRejectedPost,
   rejectedPostDeadline,
   rejectedPostNextEligibleAt,
+  rejectedPostNoticeAccess,
+  rejectedPostNoticeLink,
   rejectedPostNoticeSuffix,
   rejectedPostOwnerDeadlinePreview,
   REJECTED_POST_GRACE_MS,
@@ -48,10 +51,10 @@ test('a recent verified edit gets one short lease without moving the rejection d
   assert.equal(canPurgeRejectedPost({ ...rejected, editLeaseUntil: lease }, 'review-1', lease), true)
 })
 
-test('notice includes exact Beijing cutoff and permanent deletion warning', () => {
+test('notice includes exact Beijing cutoff without promising irreversible deletion', () => {
   const notice = rejectedPostNoticeSuffix(until)
   assert.match(notice, /2026\/12\/17 19:00:00/)
-  assert.match(notice, /\u65e0\u6cd5\u6062\u590d/)
+  assert.doesNotMatch(notice, /\u81ea\u52a8\u5220\u9664|\u65e0\u6cd5\u6062\u590d/)
 })
 
 test('edit deadline is owner-only and pinned to the exact noticed rejection cycle', () => {
@@ -69,4 +72,30 @@ test('edit deadline is owner-only and pinned to the exact noticed rejection cycl
   assert.equal(rejectedPostOwnerDeadlinePreview({ ...cycle, reviewedAt: new Date(reviewedAt.getTime() + 1) }, row, reviewedAt), null)
   assert.equal(rejectedPostOwnerDeadlinePreview(cycle, { ...row, noticeCommittedAt: null }, reviewedAt), null)
   assert.equal(rejectedPostOwnerDeadlinePreview(cycle, { ...row, noticeCommittedAt: until }, reviewedAt), null)
+})
+
+test('notice route is cycle-bound and owner-only, including administrators', () => {
+  const path = rejectedPostNoticeLink('example-post', reviewedAt)
+  const url = new URL(path, 'https://www.ecfc.fans')
+  assert.equal(url.pathname, '/posts/example-post/edit')
+  const input = { enabled: true, cycle: url.searchParams.get('rejectionCycle'), ownerId: 'author',
+    viewerId: 'author', moderationStatus: 'REJECTED', reviewedAt }
+  assert.equal(rejectedPostNoticeAccess(input), 'current')
+  assert.equal(rejectedPostNoticeAccess({ ...input, viewerId: 'other' }), 'unavailable')
+  assert.equal(rejectedPostNoticeAccess({ ...input, viewerId: 'administrator' }), 'unavailable')
+  assert.equal(rejectedPostNoticeAccess({ ...input, enabled: false }), 'unavailable')
+  assert.equal(rejectedPostNoticeAccess({ ...input, reviewedAt: new Date(reviewedAt.getTime() + 1) }), 'unavailable')
+  assert.equal(rejectedPostNoticeAccess({ ...input, moderationStatus: 'APPROVED' }), 'unavailable')
+  assert.equal(rejectedPostNoticeAccess({ ...input, cycle: [input.cycle, input.cycle] }), 'unavailable')
+  assert.equal(rejectedPostNoticeAccess({ ...input, cycle: undefined, enabled: false }), 'ordinary')
+})
+
+test('normal review notifications remain immediate and retention only arms with the owner notice', () => {
+  const review = readFileSync('app/api/admin/posts/review/route.ts', 'utf8')
+  assert.match(review, /input\.status === 'REJECTED' && process\.env\.POST_REJECTION_RETENTION_ENABLED === 'true'/)
+  assert.match(review, /recipientId: input\.authorId/)
+  assert.match(review, /if \(!rejectedDeadline\)\s*\{\s*await createNotification\(notice\)/)
+  assert.match(review, /return await prisma\.\$transaction\(async \(db\) =>[\s\S]*?if \(current\.count !== 1\) return false\s*await createNotificationWithDb\(db,/)
+  assert.match(review, /Post: \{ authorId: input\.authorId, reviewedAt: input\.reviewedAt, moderationStatus: 'REJECTED', isDeleted: false \}/)
+  assert.match(review, /link: rejectedPostNoticeLink\(input\.postId, input\.reviewedAt\)/)
 })

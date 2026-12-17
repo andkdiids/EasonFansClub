@@ -11,19 +11,25 @@ import { isSupabaseStorageUrl, publicImageUrl } from '@/lib/images'
 import { toLivePhotoMarker } from '@/lib/live-photo-markers'
 import { normalizePostReturnTo, postDetailHref, postEditHref } from '@/lib/post-navigation'
 import { prisma } from '@/lib/prisma'
-import { rejectedPostOwnerDeadlinePreview } from '@/lib/rejected-post-retention'
+import { rejectedPostNoticeAccess, rejectedPostNoticeLink, rejectedPostOwnerDeadlinePreview } from '@/lib/rejected-post-retention'
 import { findPublicPostReferences, findPublicUserMentions, hydrateRichTextReferences } from '@/lib/rich-text-references'
 import { validateRichPostContent } from '@/lib/rich-text'
 
 export const dynamic = 'force-dynamic'
 
-export default async function EditPostPage({ params, searchParams }: Readonly<{ params: Promise<{ postId: string }>; searchParams: Promise<{ returnTo?: string }> }>) {
+export default async function EditPostPage({ params, searchParams }: Readonly<{ params: Promise<{ postId: string }>; searchParams: Promise<{ returnTo?: string; rejectionCycle?: string | string[] }> }>) {
   const { postId } = await params
   const query = await searchParams
   const returnTo = normalizePostReturnTo(query.returnTo)
   const detailHref = postDetailHref(postId, returnTo)
   const user = await getCurrentUser()
-  if (!user) redirect(`/login?redirect=${encodeURIComponent(postEditHref(postId, returnTo))}`)
+  const retentionEnabled = process.env.POST_REJECTION_RETENTION_ENABLED === 'true'
+  if (!user) {
+    const cycle = typeof query.rejectionCycle === 'string' && /^[0-9]{1,15}$/.test(query.rejectionCycle)
+      ? new Date(Number(query.rejectionCycle)) : null
+    const loginReturn = retentionEnabled && cycle ? rejectedPostNoticeLink(postId, cycle) : postEditHref(postId, returnTo)
+    redirect(`/login?redirect=${encodeURIComponent(loginReturn)}`)
+  }
 
   const post = await prisma.post.findFirst({
     where: { id: postId, isDeleted: false },
@@ -51,9 +57,15 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     },
   })
 
+  if (!post && query.rejectionCycle !== undefined) redirect('/notifications')
   if (!post) notFound()
 
   const isOwner = post.authorId === user.id
+  const noticeAccess = rejectedPostNoticeAccess({
+    enabled: retentionEnabled, cycle: query.rejectionCycle, ownerId: post.authorId, viewerId: user.id,
+    moderationStatus: post.moderationStatus, reviewedAt: post.reviewedAt,
+  })
+  if (noticeAccess === 'unavailable') redirect('/notifications')
   const canManagePosts = await hasAdminPermission(user, 'post_manage')
   if (!isOwner && !canManagePosts) {
     return (
@@ -71,7 +83,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     )
   }
 
-  const showOwnerRejection = process.env.POST_REJECTION_RETENTION_ENABLED === 'true' &&
+  const showOwnerRejection = retentionEnabled &&
     isOwner && post.moderationStatus === 'REJECTED' && post.reviewedAt !== null
   const retention = showOwnerRejection ? await prisma.postRejectionRetention.findFirst({
     where: {
@@ -81,6 +93,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     select: { rejectedAt: true, recoverableUntil: true, noticeCommittedAt: true },
   }) : null
   const rejectionWindow = rejectedPostOwnerDeadlinePreview({ ...post, isOwner }, retention, new Date())
+  if (noticeAccess === 'current' && !rejectionWindow) redirect('/notifications')
   const remainingMinutes = rejectionWindow?.remainingMinutes ?? 0
   const remainingHours = Math.floor(remainingMinutes / 60)
   const remainingText = (remainingHours ? remainingHours + '小时' : '') + (remainingMinutes % 60 ? remainingMinutes % 60 + '分钟' : '')
