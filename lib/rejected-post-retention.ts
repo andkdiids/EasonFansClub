@@ -88,3 +88,17 @@ export function rejectedPostNoticeAccess(input: {
     typeof input.cycle === 'string' && reviewedAt !== undefined && Number.isFinite(reviewedAt) &&
     input.cycle === String(reviewedAt) ? 'current' : 'unavailable'
 }
+export type RejectedPostRecoveryScope = { postUpdatedAt: string; rejectedAt: string; noticeCommittedAt: string; version: number | null }
+
+export function parseRejectedPostRecoveryScope(input: unknown): RejectedPostRecoveryScope | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const data = input as Record<string, unknown>
+  const exactDate = (value: unknown): value is string => {
+    if (typeof value !== 'string' || value.length !== 24) return false
+    const date = new Date(value)
+    return Number.isFinite(date.getTime()) && date.toISOString() === value
+  }
+  if (!exactDate(data.postUpdatedAt) || !exactDate(data.rejectedAt) || !exactDate(data.noticeCommittedAt) ||
+      !(data.version === null || (typeof data.version === 'number' && Number.isSafeInteger(data.version) && data.version > 0))) return null
+  return { postUpdatedAt: data.postUpdatedAt, rejectedAt: data.rejectedAt, noticeCommittedAt: data.noticeCommittedAt, version: data.version }
+}

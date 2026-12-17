@@ -1,3 +1,4 @@
+import { parseRejectedPostRecoveryScope } from '@/lib/rejected-post-retention'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { revalidatePath, revalidateTag } from 'next/cache'
@@ -233,6 +234,9 @@ function postEditErrorResponse(error: unknown, postId: string, userId: string, p
 
   if (errorMessage === 'POST_NOT_FOUND' || errorMessage === 'POST_ALREADY_DELETED' || prismaCode === 'P2025') {
     return NextResponse.json({ ok: false, code: 'POST_NOT_FOUND', message: '帖子不存在或已经被删除' }, { status: 404 })
+  }
+  if (errorMessage === 'POST_RECOVERY_CONFLICT') {
+    return NextResponse.json({ code: errorMessage, message: '本轮审核状态或草稿已变化，请重新打开通知。' }, { status: 409 })
   }
   if (errorMessage === 'POST_SCHEDULE_CANCELLED') {
     return NextResponse.json({ ok: false, code: errorMessage, message: '该定时发布已取消，不能继续编辑并重新提交；如需发布请新建帖子' }, { status: 409 })
@@ -731,7 +735,13 @@ async function handleEditPost(
   request: Request,
   ctx: EditContext,
 ) {
-  const { postId, existing, user, canManagePosts, isOwner, body, setPhase } = ctx
+  const { postId, existing, user, isOwner, body, setPhase } = ctx
+  const retentionEnabled = process.env.POST_REJECTION_RETENTION_ENABLED === 'true'
+  const recovery = body.rejectionRecovery === undefined ? null : parseRejectedPostRecoveryScope(body.rejectionRecovery)
+  if (body.rejectionRecovery !== undefined && (!retentionEnabled || !recovery || !isOwner)) {
+    return NextResponse.json({ message: '本轮审核编辑已不可用。' }, { status: 409 })
+  }
+  const canManagePosts = ctx.canManagePosts && !recovery
 
   setPhase('edit-authorize')
   if (!isOwner && !canManagePosts) {
@@ -979,6 +989,7 @@ async function handleEditPost(
     return NextResponse.json({ message: '请检查帖子内容', errors }, { status: 400 })
   }
   if (!contentChanged) {
+    if (recovery) return NextResponse.json({ message: '没有检测到内容变化，未提交复审。' }, { status: 422 })
     return NextResponse.json({
       post: {
         id: existing.id,
@@ -1015,6 +1026,7 @@ async function handleEditPost(
         moderationStatus: true,
         publicationStatus: true,
         rejectionReason: true,
+        ...(retentionEnabled ? { reviewedAt: true as const, updatedAt: true as const } : {}),
         User: { select: { uid: true, nickname: true, Profile: { select: { displayName: true } } } },
       },
     })
@@ -1025,6 +1037,26 @@ async function handleEditPost(
       throw new Error('POST_SCHEDULE_CANCELLED')
     }
 
+    if (recovery) {
+      if (lockedExisting.authorId !== user.id || lockedExisting.moderationStatus !== 'REJECTED' ||
+          lockedExisting.reviewedAt?.toISOString() !== recovery.rejectedAt ||
+          lockedExisting.updatedAt?.toISOString() !== recovery.postUpdatedAt) throw new Error('POST_RECOVERY_CONFLICT')
+      const cycle = await tx.postRejectionRetention.findUnique({
+        where: { postId },
+        select: { rejectedAt: true, noticeCommittedAt: true, recoverableUntil: true, editLeaseUntil: true, nextEligibleAt: true,
+          RecoveryDraft: { select: { version: true, rejectedAt: true, noticeCommittedAt: true, postUpdatedAt: true } } },
+      })
+      const draft = cycle?.RecoveryDraft
+      const draftVersion = draft?.rejectedAt.toISOString() === recovery.rejectedAt &&
+        draft?.noticeCommittedAt.toISOString() === recovery.noticeCommittedAt &&
+        draft?.postUpdatedAt.toISOString() === recovery.postUpdatedAt ? draft.version : null
+      if (!cycle || cycle.rejectedAt.toISOString() !== recovery.rejectedAt ||
+          cycle.noticeCommittedAt?.toISOString() !== recovery.noticeCommittedAt ||
+          draftVersion !== recovery.version || (cycle.nextEligibleAt === null) !== (draftVersion !== null) ||
+          (draftVersion === null && Date.now() >= Math.max(cycle.recoverableUntil.getTime(), cycle.editLeaseUntil?.getTime() ?? 0))) {
+        throw new Error('POST_RECOVERY_CONFLICT')
+      }
+    }
     const changingVideos = addVideoAssetIds.length > 0 || removeVideoMediaIds.length > 0
     if ((changingVideos || attachmentOrder) && lockedExisting.authorId !== user.id) throw new Error('video_edit_unavailable')
     const lockedMedia = mediaChanged || attachmentOrder ? await tx.postMedia.findMany({
@@ -1068,6 +1100,9 @@ async function handleEditPost(
     })
 
     if (!canManagePosts) {
+      if (retentionEnabled && lockedExisting.authorId === user.id && lockedExisting.moderationStatus === 'REJECTED' && lockedExisting.reviewedAt) {
+        await tx.postRejectionRetention.deleteMany({ where: { postId, rejectedAt: lockedExisting.reviewedAt } })
+      }
       // Editing opens a new moderation cycle. Park any prior publication
       // event, including an in-flight worker, until approval of the new copy.
       // Stable reward and notification keys make publication replay idempotent.

@@ -1,14 +1,16 @@
 'use client'
 
+import type { RejectedPostRecoveryScope } from '@/lib/rejected-post-retention'
+
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
 import styles from '@/components/posts/PostMobileCompose.module.css'
 import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow, withWorkflowPhotos, withWorkflowVideos } from '@/components/posts/PostMobileWorkflow'
 
-import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
+import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTool, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
 import { toLivePhotoMarker } from '@/lib/live-photo-markers'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PostComposerVideos, type WorkflowVideosState, type PostComposerVideosHandle } from '@/components/posts/PostComposerVideos'
 import { postVideoSourcesFromCover, parseRequestedWebPostVideoIds } from '@/lib/web-post-video-references'
 import { ContentImageUploader, type WorkflowPhoto, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
@@ -39,6 +41,7 @@ export function PostEditForm({
   boards,
   initialMedia,
   initialTopics,
+  recovery,
   mobileWorkflow = false,
 }: Readonly<{
   postId: string
@@ -55,6 +58,7 @@ export function PostEditForm({
   boards: EditableBoard[]
   initialMedia: ExistingMedia[]
   initialTopics: ExistingTopic[]
+  recovery?: { scope: RejectedPostRecoveryScope; sourceToken: string; attachmentIds: string[]; orderedAttachmentIds: string[]; removedIds: string[] }
   mobileWorkflow?: boolean
 }>) {
   const router = useRouter()
@@ -75,7 +79,16 @@ export function PostEditForm({
   })
   const [boardId, setBoardId] = useState(initialBoardId)
   const [visibility, setVisibility] = useState<'PUBLIC' | 'PRIVATE'>(initialVisibility)
-  const [media, setMedia] = useState(initialMedia.map((item) => ({ ...item, removed: false })))
+  const initialMediaOrder = useMemo(() => recovery ? recovery.orderedAttachmentIds.flatMap(id => initialMedia.some(item => item.id === id) ? [id] : []) : initialMedia.map(item => item.id), [initialMedia, recovery])
+  const [media, setMedia] = useState(() => {
+    if (!recovery) return initialMedia.map(item => ({ ...item, removed: false }))
+    const byId = new Map(initialMedia.map(item => [item.id, item]))
+    return [...initialMediaOrder, ...recovery.removedIds].flatMap(id => {
+      const item = byId.get(id)
+      return item ? [{ ...item, removed: recovery.removedIds.includes(id) }] : []
+    })
+  })
+  const [recoveryVersion, setRecoveryVersion] = useState(recovery?.scope.version ?? null)
   const [addImageUrls, setAddImageUrls] = useState<string[]>([])
   const [addVideoAssetIds, setAddVideoAssetIds] = useState<string[]>([])
   const [videosBusy, setVideosBusy] = useState(false)
@@ -89,9 +102,9 @@ export function PostEditForm({
   const shownDraftStatus = useMobileDraftNotice(draftStatus, workflow.mobile && workflow.step === 'compose')
   const [photoOpen, setPhotoOpen] = useState(false)
   const [topicOpen, setTopicOpen] = useState(false)
-  const draftKey = 'ecfc:post-edit:v1:' + encodeURIComponent(viewerId) + ':' + encodeURIComponent(postId)
+  const draftKey = 'ecfc:post-edit:v1:' + encodeURIComponent(viewerId) + ':' + encodeURIComponent(postId) + (recovery ? ':' + recovery.scope.rejectedAt : '')
   const orderedEditing = Boolean(attachmentRevision) && mobileWorkflow && canEditVideoAttachments && process.env.NEXT_PUBLIC_POST_COMPOSER_MEDIA_ORDER === '1'
-  const mediaSlots = useComposerMediaSlots(orderedEditing ? initialMedia.map(item=>item.id) : [])
+  const mediaSlots = useComposerMediaSlots(orderedEditing ? initialMediaOrder : [])
   const restoreSlots = mediaSlots.restore
   const existingById = new Map(media.map(item=>[item.id,item]))
   const existingIds = media.filter(item=>!item.removed).map(item=>item.id)
@@ -116,10 +129,10 @@ export function PostEditForm({
   snapshot.current = payloadKey
 
   useEffect(() => {
-    if (orderedEditing) restoreSlots(initialMedia.map(item=>item.id),[])
+    if (orderedEditing) restoreSlots(initialMediaOrder,[])
     try {
       const raw = window.localStorage.getItem(draftKey)
-      if (raw && raw.length <= 384 * 1024) {
+      if (!recovery && raw && raw.length <= 384 * 1024) {
         const { data, savedFor, savedAt } = JSON.parse(raw)
         const isStrings = (value: unknown, max: number): value is string[] =>
           Array.isArray(value) && value.length <= max && value.every((item) => typeof item === 'string')
@@ -165,10 +178,11 @@ export function PostEditForm({
       setDraftStatus('本机草稿不可用')
     }
     setDraftReady(true)
-  }, [attachmentRevision, boards, canEditVideoAttachments, draftKey, initialMedia, orderedEditing, restoreSlots, revision])
+  }, [attachmentRevision, boards, canEditVideoAttachments, draftKey, initialMedia, initialMediaOrder, orderedEditing, recovery, restoreSlots, revision])
 
   const cacheEditDraft = useCallback(() => {
     if (finished.current) return true
+    if (recovery) return false
     const value = snapshot.current
     try {
       if (value === initialKey.current) {
@@ -184,27 +198,31 @@ export function PostEditForm({
     } catch {
       return false
     }
-  }, [draftKey, revision])
+  }, [draftKey, recovery, revision])
 
   useEffect(() => {
-    if (!draftReady) return
+    if (!draftReady || recovery) return
     const flush = () => { cacheEditDraft() }
     window.addEventListener('pagehide', flush)
     return () => window.removeEventListener('pagehide', flush)
-  }, [cacheEditDraft, draftReady])
+  }, [cacheEditDraft, draftReady, recovery])
 
   useEffect(() => {
-    if (!draftReady || finished.current || payloadKey === lastPersisted.current ||
+    if (recovery || !draftReady || finished.current || payloadKey === lastPersisted.current ||
         (payloadKey === initialKey.current && lastPersisted.current === null)) return
     const timer = window.setTimeout(() => setDraftStatus(cacheEditDraft()
       ? (payloadKey === initialKey.current ? '' : '编辑草稿已存于本机')
       : '本机草稿未保存，请不要直接关闭页面。'), 500)
     return () => window.clearTimeout(timer)
-  }, [cacheEditDraft, draftReady, payloadKey])
+  }, [cacheEditDraft, draftReady, payloadKey, recovery])
 
   function cancelEdit(event: React.MouseEvent<HTMLAnchorElement>) {
     if (submitting) { event.preventDefault(); return }
     if (!draftReady || payloadKey === initialKey.current) return
+    if (recovery) {
+      if (!window.confirm('离开编辑？未保存的修改将丢失。')) event.preventDefault()
+      return
+    }
     if (!window.confirm('离开编辑？当前修改会保存在本机草稿中。')) {
       event.preventDefault()
     } else if (!cacheEditDraft()) {
@@ -248,6 +266,53 @@ export function PostEditForm({
     setError(`最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`)
   }
 
+  async function saveRecoveryDraft() {
+    if (!recovery || !draftReady || submitGuard.current) return
+    if (imagesUploading || videosBusyRef.current || imagesUploaderRef.current?.getUploadState().blocked ||
+        addImageUrls.length || addVideoAssetIds.length || videosUploaderRef.current?.hasLocalOnlyVideo()) {
+      setError('含新增媒体的修改请直接提交复审，恢复草稿暂不能保存新增媒体。')
+      return
+    }
+    submitGuard.current = true
+    setSubmitting(true)
+    setError('')
+    try {
+      const removedAttachmentIds = recovery.attachmentIds.filter(id =>
+        media.find(item => item.id === id)?.removed ?? recovery.removedIds.includes(id),
+      )
+      const shown = editLayout?.attachmentOrder.existingIds ?? media.filter(item => !item.removed).map(item => item.id)
+      const modeled = new Set(media.map(item => item.id))
+      // Keep unrendered legacy media in their original positions.
+      let index = 0
+      const attachmentIds = recovery.orderedAttachmentIds.flatMap(id => {
+        if (!modeled.has(id)) return removedAttachmentIds.includes(id) ? [] : [id]
+        return index < shown.length ? [shown[index++]] : []
+      })
+      attachmentIds.push(...shown.slice(index))
+      const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/recovery-draft`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: { ...recovery.scope, version: recoveryVersion },
+          snapshot: { sourceToken: recovery.sourceToken, title, content, richContent, boardId, visibility,
+            attachmentIds, removedAttachmentIds, topicNames } }),
+      })
+      const response = await res.json().catch(() => null)
+      if (res.ok && response?.status === 'saved' && Number.isSafeInteger(response.version)) {
+        setRecoveryVersion(response.version)
+        initialKey.current = payloadKey
+        setDraftStatus('草稿已保存在服务器，重新打开本轮通知可继续编辑。')
+      } else if (res.ok && response?.status === 'unchanged') {
+        setDraftStatus('没有新的修改，未保存草稿。')
+      } else if (res.status === 409) setError('草稿或审核状态已更新。请重新打开本轮通知；当前编辑没有被覆盖。')
+      else if (res.status === 410) setError('本轮保存草稿期限已到。')
+      else setError('无法保存本轮草稿。修改仍保留在当前页面。')
+    } catch {
+      setError('无法保存本轮草稿。修改仍保留在当前页面。')
+    } finally {
+      submitGuard.current = false
+      setSubmitting(false)
+    }
+  }
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draftReady || submitGuard.current) return
@@ -268,6 +333,7 @@ export function PostEditForm({
         ...(addVideoAssetIds.length ? { addVideoAssetIds } : {}),
         ...(removeVideoMediaIds.length ? { removeVideoMediaIds } : {}),
         ...(editLayout ?? {}),
+        ...(recovery ? { rejectionRecovery: { ...recovery.scope, version: recoveryVersion } } : {}),
       }
       const requestBody = topicNames.length || initialTopics.length
         ? JSON.stringify({ ...basePayload, topicNames })
@@ -354,6 +420,7 @@ export function PostEditForm({
         pickLabel={videoPickerEnabled ? '选择图片/视频' : '选择图片'} />
       <fieldset className={composerSection + ' post-composer-workspace'} disabled={!draftReady || submitting} aria-label="帖子编辑">
       <div className="post-composer-main min-w-0 space-y-5">
+      {recovery ? <button type="button" onClick={saveRecoveryDraft} disabled={!draftReady || submitting} className={composerTool}>存恢复草稿</button> : null}
       {shownDraftStatus ? <p className="text-xs text-slate-500 dark:text-slate-400" role="status">{shownDraftStatus}</p> : null}
       {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 

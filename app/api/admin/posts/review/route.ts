@@ -534,7 +534,8 @@ export async function PATCH(request: Request) {
             update: { ...cycle, noticeCommittedAt: null, editLeaseUntil: null },
           })
         } else {
-          await tx.postRejectionRetention.deleteMany({ where: { postId } })
+          // Disarm selection without cascading a private draft when moderation wins the race.
+          await tx.postRejectionRetention.updateMany({ where: { postId }, data: { nextEligibleAt: null } })
         }
       }
 

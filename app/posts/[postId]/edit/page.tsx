@@ -11,6 +11,7 @@ import { isSupabaseStorageUrl, publicImageUrl } from '@/lib/images'
 import { toLivePhotoMarker } from '@/lib/live-photo-markers'
 import { normalizePostReturnTo, postDetailHref, postEditHref } from '@/lib/post-navigation'
 import { prisma } from '@/lib/prisma'
+import { loadRejectedPostRecovery } from '@/lib/rejected-post-recovery-draft'
 import { rejectedPostNoticeAccess, rejectedPostNoticeLink, rejectedPostOwnerDeadlinePreview } from '@/lib/rejected-post-retention'
 import { findPublicPostReferences, findPublicUserMentions, hydrateRichTextReferences } from '@/lib/rich-text-references'
 import { validateRichPostContent } from '@/lib/rich-text'
@@ -94,6 +95,20 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
   }) : null
   const rejectionWindow = rejectedPostOwnerDeadlinePreview({ ...post, isOwner }, retention, new Date())
   if (noticeAccess === 'current' && !rejectionWindow) redirect('/notifications')
+  const recovery = rejectionWindow && retention?.noticeCommittedAt ? await loadRejectedPostRecovery(prisma, {
+    postId: post.id, authorId: user.id, expectedPostUpdatedAt: post.updatedAt,
+    expectedRejectedAt: retention.rejectedAt, expectedNoticeCommittedAt: retention.noticeCommittedAt,
+  }) : null
+  if (noticeAccess === 'current' && !recovery) redirect('/notifications')
+  const saved = recovery?.draft?.snapshot
+  const recoverable = recovery && retention?.noticeCommittedAt ? {
+    scope: { postUpdatedAt: post.updatedAt.toISOString(), rejectedAt: retention.rejectedAt.toISOString(),
+      noticeCommittedAt: retention.noticeCommittedAt.toISOString(), version: recovery.draft?.version ?? null },
+    sourceToken: recovery.sourceToken,
+    attachmentIds: recovery.source.media.map(item => item.id),
+    orderedAttachmentIds: saved?.attachmentIds ?? recovery.source.media.map(item => item.id),
+    removedIds: saved?.removedAttachmentIds ?? [],
+  } : undefined
   const remainingMinutes = rejectionWindow?.remainingMinutes ?? 0
   const remainingHours = Math.floor(remainingMinutes / 60)
   const remainingText = (remainingHours ? remainingHours + '小时' : '') + (remainingMinutes % 60 ? remainingMinutes % 60 + '分钟' : '')
@@ -112,8 +127,8 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     select: { id: true, name: true, slug: true },
   })
   const boards = mergeForumBoardOptions(boardRows)
-  let initialRichContent = post.richContent
-  const richResult = validateRichPostContent(post.richContent)
+  let initialRichContent = saved ? saved.richContent : post.richContent
+  const richResult = validateRichPostContent(initialRichContent)
   if (richResult.valid) {
     try {
       initialRichContent = await hydrateRichTextReferences(richResult.value, findPublicPostReferences, findPublicUserMentions)
@@ -126,7 +141,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
       <div>
         {rejectionWindow ? <aside aria-label="重新编辑期限" className="mb-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200">
-          <p>{remainingMinutes > 0 ? '请在剩余' + remainingText + '内完成编辑。' : '本次重新编辑期限已到。'}{' '}
+          <p>{saved ? '已恢复已保存草稿。' : remainingMinutes > 0 ? '请在剩余' + remainingText + '内完成编辑。' : '本次重新编辑期限已到。'}{' '}
           截止时间：<time dateTime={rejectionWindow.expiresAt}>{rejectionWindow.deadlineBeijing}（北京时间）</time></p>
           {post.rejectionReason ? <p className="whitespace-pre-wrap">未通过原因：{post.rejectionReason}</p> : null}
         </aside> : null}
@@ -139,14 +154,15 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
           revision={post.updatedAt.toISOString()}
           attachmentRevision={isOwner && process.env.POST_COMPOSER_MEDIA_ORDER === '1' ? postAttachmentRevision(post.id, post.PostMedia, post) : undefined}
           detailHref={detailHref}
-          initialTitle={post.title}
-          initialContent={publicContentImageMarkers(post.content)}
+          recovery={recoverable}
+          initialTitle={saved?.title ?? post.title}
+          initialContent={publicContentImageMarkers(saved?.content ?? post.content)}
           initialRichContent={initialRichContent}
-          initialBoardId={post.boardId}
-          initialVisibility={post.visibility}
+          initialBoardId={saved?.boardId ?? post.boardId}
+          initialVisibility={saved?.visibility ?? post.visibility}
           boards={normalizeForumBoards(boards)}
           initialMedia={initialMedia}
-          initialTopics={post.PostTopic.map((row) => row.Topic)}
+          initialTopics={saved ? saved.topicNames.map(name => ({ id: name, name })) : post.PostTopic.map((row) => row.Topic)}
         />
       </div>
     </main>
