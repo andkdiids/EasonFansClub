@@ -102,6 +102,39 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal(await post.history(), 1)
     })
 
+    await t.test('ordered handoff writes absolute positions exactly once under contention', async () => {
+      const post = await fixture('mixed-order', true)
+      const second = randomUUID()
+      const image = '/qa-image.png'
+      await prisma.$transaction(async tx => {
+        await tx.postMedia.create({data:{postId:post.postId,type:'IMAGE',url:image,sortOrder:1}})
+        await tx.webPostVideoAsset.create({data: {
+          id:second,requestId:second,ownerId,rawKey:'web-post-video/raw/'+second,
+          reservedBytes:1024,partBytes:1024,partCount:1,state:'PROCESSING',expiresAt:after(3_600_000),
+          consumedByPostId:post.postId,nextAttemptAt:start,
+        }})
+        await tx.webPostVideoSubmission.update({where:{postId:post.postId},data:{
+          assetIds:[post.assetId,second],mediaOrder:{version:1,kinds:'VIV'},
+        }})
+      })
+      await prisma.webPostVideoAsset.update({where:{id:second},data:{
+        state:'READY',durationMs:4000,width:640,height:360,frameRate:30,outputBytes:1000,
+        videoKey:'web-post-video/ready/'+second+'/x/video.mp4',coverKey:'web-post-video/ready/'+second+'/x/cover.webp',
+      }})
+      assert.equal(await reconcileOneWebVideoSubmission(start), 'waiting')
+      assert.equal((await post.media()).length,1)
+      await post.ready()
+      const results=await Promise.all([reconcileOneWebVideoSubmission(after(15_000)),reconcileOneWebVideoSubmission(after(15_000))])
+      assert.equal(results.filter(status=>status==='advanced').length,1)
+      const media=await prisma.postMedia.findMany({where:{postId:post.postId},orderBy:{sortOrder:'asc'}})
+      assert.deepEqual(media.map(row=>[row.sortOrder,row.url]),[
+        [0,'/api/media/post-video/'+post.assetId+'/cover'],[1,image],[2,'/api/media/post-video/'+second+'/cover'],
+      ])
+      assert.equal(await post.publicCount(after(16_000)),0)
+      assert.equal(await reconcileOneWebVideoSubmission(after(30_000)), 'idle')
+      assert.equal((await post.reviews()).length,1)
+    })
+
     await t.test('scheduled ready posts preserve timing and do not publish or awaken outbox early', async () => {
       const schedule = after(1_800_000)
       for (const needsReview of [false, true]) {

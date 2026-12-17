@@ -8,6 +8,7 @@ import { PostMediaCarousel, type PostMediaCarouselItem } from '@/components/Post
 import { RichPostContent } from '@/components/posts/RichPostContent'
 import { ComposerModal, composerSubmit } from '@/components/posts/PostComposerHeader'
 import type { ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
+import { composerMediaPositions } from '@/lib/composer-media-order'
 import { contentImageSrc, splitContentImages } from '@/lib/content-images'
 import { livePhotoIdFromMarker } from '@/lib/live-photo-markers'
 import type { PostDraftPayload } from '@/lib/post-draft'
@@ -66,6 +67,12 @@ function PreviewPost({ payload, id, author, localMedia, view }: {
   })
   for (const id of payload.videoAssetIds ?? []) {
     media.push({ id, url: '/api/media/post-video/' + id + '/cover', videoUrl: '/api/media/post-video/' + id + '/video', mediaType: 'VIDEO' })
+  }
+  if (payload.mediaOrder) {
+    const positions = composerMediaPositions(payload.mediaOrder)
+    const ordered = [...media]
+    positions.images.forEach((position, index) => { media[position] = ordered[index] })
+    positions.videos.forEach((position, index) => { media[position] = ordered[payload.imageUrls.length + index] })
   }
   const pending = localMedia.filter(item => Boolean(item.url))
   const items: PreviewMedia[] = [...media, ...pending.map<PreviewMedia>(item => ({ id: item.id, url: item.url, mediaType: 'IMAGE' }))]

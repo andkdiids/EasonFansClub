@@ -296,6 +296,8 @@ type ContentImageUploaderProps = Readonly<{
   onStandaloneVideos?: (files: File[]) => void
   onPickMedia?: (count: number) => readonly string[]
   onAdmitMedia?: (selection: readonly string[], admitted: readonly {slot: string; kind: 'I' | 'V'; file: File}[]) => void
+  onImageUploadReplaced?: (oldUrl: string, newUrl: string) => void
+  onImageUploadDiscarded?: (url: string) => void
   onImageUploadSettled?: (slot: string, url: string | null) => void
   onBusyChange?: (busy: boolean) => void
   onUploadStateChange?: (state: ContentImageUploadState) => void
@@ -312,6 +314,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   onStandaloneVideos,
   onPickMedia,
   onAdmitMedia,
+  onImageUploadReplaced,
+  onImageUploadDiscarded,
   onImageUploadSettled,
   onBusyChange,
   onUploadStateChange,
@@ -629,6 +633,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       const response = await fetch(`/api/media/live-photo/${id}/convert`, { method: 'POST' })
       const payload: { url?: string; message?: string } = await response.json().catch(() => ({}))
       if (!response.ok || !payload.url) throw new Error(payload.message || '关闭实况失败，请重试')
+      onImageUploadReplaced?.(url, payload.url)
       const next = valueRef.current.map((item) => item === url ? payload.url! : item)
       valueRef.current = next
       onChangeRef.current(next)
@@ -645,6 +650,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       URL.revokeObjectURL(local.previewUrl)
       localUploadedFilesRef.current.delete(url)
     }
+    onImageUploadDiscarded?.(url)
     const next = valueRef.current.filter((item) => item !== url)
     valueRef.current = next
     onChangeRef.current(next)
@@ -751,6 +757,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         localUploadedFilesRef.current.set(url, { file: editedFile, previewUrl })
         return
       }
+      onImageUploadReplaced?.(url, nextUrl)
       const next = valueRef.current.map((item) => item === url ? nextUrl : item)
       valueRef.current = next
       onChangeRef.current(next)

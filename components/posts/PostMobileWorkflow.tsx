@@ -105,6 +105,7 @@ export function MobilePostWorkflowHeader({ workflow, edit, hasMedia, disabled, c
 
 type StripItem = {
   key: string
+  editTargetKey?: string
   url: string
   remove?: () => void
   moveEarlier?: () => void
@@ -117,7 +118,7 @@ export function MobilePostMediaStage({ items, workflow, disabled }: { items: Str
   const current = items[index]
   return <PostMediaPreview key={current.key} item={current} index={index} total={items.length} disabled={disabled}
     onStep={delta => { const next = items[index + delta]; if (next) workflow.openMedia(next.key) }}
-    onTools={() => workflow.focusMediaControls(current.key)} />
+    onTools={() => workflow.focusMediaControls(current.editTargetKey ?? current.key)} />
 }
 
 function PostMediaPreview({ item, index, total, disabled, onStep, onTools }: {
