@@ -15,8 +15,12 @@ import { redemptionPacketAdmission } from '@/lib/redemption-packet-admission'
 import { feasiblePacketAmountRange, generatePacketAllocation, validatePacketAllocation, type PacketAllocationMode } from '@/lib/redemption-packet-allocation'
 import { canEndPacketEarly, createShuffledPacketAmounts, packetBudgetValid, packetDraw, packetNoExpiryTimestamp, packetState } from '@/lib/redemption-packet-domain'
 
+import { parseCombinedPacketConfig, type CombinedPacketConfig } from '@/lib/redemption-packet-combined-config'
+import { combinedDraftsEnabled, combinedPacketType, isCombinedPacketReward } from '@/lib/redemption-packet-combined-plan'
+
 const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
 type RewardConfig =
+  | { type: typeof combinedPacketType; config: CombinedPacketConfig }
   | { type:'POINTS'; points:number }
   | { type:'BADGE'; badgeId:string }
   | { type:'BADGE_AND_POINTS'; badgeId:string; points:number }
@@ -33,8 +37,13 @@ function string(value:unknown,max:number,required=false){
   return value.trim()
 }
 function object(value:unknown):Record<string,unknown>{if(!value||typeof value!=='object'||Array.isArray(value))throw err('请检查红包配置');return value as Record<string,unknown>}
-function parseRewardConfig(raw:unknown):RewardConfig {
+function parseRewardConfig(raw:unknown, totalSlots?:number):RewardConfig {
   const v=object(raw), type=v.type
+  if (type === combinedPacketType && totalSlots !== undefined) {
+    if (!combinedDraftsEnabled()) throw err('组合奖励暂未开放。',409)
+    try { return { type, config: parseCombinedPacketConfig(v, totalSlots) } }
+    catch (error) { if(error instanceof RangeError) throw err(error.message); throw error }
+  }
   if(type==='POINTS')return {type,points:digits(v.points,2147483647)}
   if(type==='BADGE')return {type,badgeId:string(v.badgeId,191,true)}
   if(type==='BADGE_AND_POINTS')return {type,badgeId:string(v.badgeId,191,true),points:digits(v.points,2147483647)}
@@ -74,7 +83,7 @@ function parsePacket(raw:unknown){
     name:string(v.name,120,true),password:string(v.password,100,true),description:string(v.description,3000),blessing:string(v.blessing,120),coverUrl,theme,
     startsAt:untimed ? null : date('startsAt'),endsAt:untimed ? null : date('endsAt'),totalSlots:digits(v.totalSlots,100000),perUser:digits(v.perUser??1,100),
     publicClaim:readBool('publicClaim',true),showClaims:readBool('showClaims',false),showRemaining:readBool('showRemaining',true),allowEarlyEnd:readBool('allowEarlyEnd',false),
-    publish:readBool('publish',false),eligibleUids,reward:parseRewardConfig(v.reward),
+    publish:readBool('publish',false),eligibleUids,reward:parseRewardConfig(v.reward, digits(v.totalSlots,100000)),
   }
 }
 
@@ -111,6 +120,20 @@ function claimBadgeLabel(raw: Prisma.JsonValue | null) {
 }
 
 async function fixedReward(config: RewardConfig, slots: number) {
+  if (config.type === combinedPacketType) {
+    const validated = new Set<string>()
+    for (const group of config.config.groups) for (const bonus of group.bonuses) {
+      const asset = bonus.type === 'BADGE' ? bonus.badgeId : bonus.type === 'AVATAR_FRAME' ? bonus.frameId : bonus.code
+      const key = bonus.type + ':' + asset
+      if (validated.has(key)) continue
+      if (bonus.type === 'BADGE') await resolveBadgeSnapshot(bonus.badgeId)
+      else if (bonus.type === 'AVATAR_FRAME') {
+        if (!await resolveAvatarFrameSnapshot(bonus.frameId)) throw err('请选择允许兑换的官方头像框。')
+      } else await enabledShunVersion(prisma, bonus.code)
+      validated.add(key)
+    }
+    return { type: combinedPacketType, config: config.config }
+  }
   if (config.type === 'RANDOM_POINTS') return null
   if (config.type === 'MIXED_BADGE') {
     const badge = await resolveBadgeSnapshot(config.badgeId)
@@ -217,9 +240,12 @@ export async function createPacket(operatorId: string, raw: unknown) {
   const { reward, eligibleUids, password, publish, startsAt: start, endsAt: end, ...rest } = parsePacket(raw)
   const startsAt = start ? new Date(start) : new Date(), endsAt = end ? new Date(end) : new Date(packetNoExpiryTimestamp)
   if (endsAt <= startsAt || (publish && endsAt <= new Date()) || rest.perUser > rest.totalSlots) throw err('请检查时间和领取数量')
+  // Drafts are opt-in. Do not publish until all deployed readers and the
+  // authoritative combined settlement protocol are ready.
+  if (reward.type === combinedPacketType && publish) throw err('组合奖励暂仅可保存草稿。',409)
   const isRandom = reward.type === 'RANDOM_POINTS' || reward.type === 'MIXED_BADGE'
   const mixedSlots = reward.type === 'MIXED_BADGE' ? 1 : 0
-  const totalBudget = isRandom ? reward.budget + mixedSlots * BADGE_DUPLICATE_POINTS : ('points' in reward ? reward.points * rest.totalSlots : 0)
+  const totalBudget = reward.type === combinedPacketType ? reward.config.budget : isRandom ? reward.budget + mixedSlots * BADGE_DUPLICATE_POINTS : ('points' in reward ? reward.points * rest.totalSlots : 0)
   if (!Number.isSafeInteger(totalBudget) || totalBudget > 2147483647 || (isRandom && !packetBudgetValid(reward.budget, rest.totalSlots-mixedSlots, reward.min, reward.max))) throw err('红包总预算超出配置范围')
   if (isRandom && reward.allocationMode) {
     const invalid = validatePacketAllocation(reward.budget,rest.totalSlots-mixedSlots,reward.min,reward.max,reward.allocationMode)
@@ -250,7 +276,7 @@ export async function createPacket(operatorId: string, raw: unknown) {
     const users = await tx.user.findMany({ where: { uid: { in: uids }, isDeleted: false, status: 'ACTIVE' }, select: { id: true } })
     if (users.length !== uids.length) throw err('部分指定 UID 无效')
     const packet = await tx.redemptionPacket.create({ data: {
-      ...rest, digest: activeCode ? 'g' + randomBytes(32).toString('hex').slice(0,63) : digest, startsAt, endsAt, createdById: operatorId, status: publish ? 'ACTIVE' : 'DRAFT',
+      ...rest, digest: activeCode ? 'g' + randomBytes(32).toString('hex').slice(0,63) : digest, startsAt, endsAt, createdById: operatorId, status: reward.type === combinedPacketType ? 'COMBINED_DRAFT' : publish ? 'ACTIVE' : 'DRAFT',
       totalBudget, remainingBudget: totalBudget, minimumPoints: reward.type==='RANDOM_POINTS' ? reward.min : 0, maximumPoints: reward.type==='RANDOM_POINTS' ? reward.max : 0,
       fixedReward: savedReward ? savedReward as Prisma.InputJsonValue : Prisma.DbNull,
       ...(amounts ? { distribution: { create: { amounts } } } : {}),
@@ -280,7 +306,7 @@ async function requirePacketEligibility(tx: Prisma.TransactionClient, packet: Re
 export async function lookupPacket(userId: string, password: string) {
   if (!password.trim() || password.length > 200) throw err('请输入红包口令')
   const { packet } = await packetForPublicCode(passwordDigest(password.trim()))
-  if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
+  if (!packet || packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') throw err('口令不正确或红包尚未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
   const [mine, recentClaims] = await Promise.all([
     prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true } }),
@@ -333,7 +359,7 @@ async function rankedPacketPage(packet:RedemptionPacket,viewer:string,context:De
 export async function readPacketClaimDetails(userId: string, password: string, before: number | null, personalCursor?: string | null, expectedPacketId?: string) {
   if (!password.trim() || password.length > 200 || (before !== null && (!Number.isSafeInteger(before) || before <= 0 || before > 100_001))) throw err('领取详情参数无效')
   const { packet, reused } = await packetForPublicCode(passwordDigest(password.trim()))
-  if (!packet || packet.status === 'DRAFT') throw err('口令不正确或红包未发布',404)
+  if (!packet || packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') throw err('口令不正确或红包未发布',404)
   assertCurrentPacket(expectedPacketId, packet.id, reused)
   await requirePacketEligibility(prisma, packet, userId)
   return packetClaimDetailsFor(packet, userId, before, personalCursor)
@@ -414,7 +440,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         if (!code) throw err('口令不正确或红包尚未发布',404)
         const { packet } = code
         assertCurrentPacket(expectedPacketId, packet.id, code.reused)
-        if (packet.status === 'DRAFT') throw err('口令不正确或红包尚未发布',404)
+        if (packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') throw err('口令不正确或红包尚未发布',404)
         await requirePacketEligibility(tx,packet,userId)
         const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
         if (prior) return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, packetStatus: present(packet).status, recipients: packet.claimedUsers }
@@ -593,6 +619,7 @@ export async function transitionPacket(operatorId:string,id:string,action:'PUBLI
     if (!ids[0]) throw err('红包不存在',404)
     const packet=await tx.redemptionPacket.findUniqueOrThrow({where:{id}})
     const now=new Date()
+    if (action === 'PUBLISH' && isCombinedPacketReward(packet.fixedReward)) throw err('组合奖励暂仅可保存草稿。',409)
     if (action==='PUBLISH' && (packet.status!=='DRAFT' || packet.endsAt<=now)) throw err('只有未过期的草稿可以发布',409)
     if (action==='END' && packet.status==='ENDED') return presentAdminPacket(packet,now)
     if (action==='END' && !canEndPacketEarly(packet,now)) throw err('只有已发布且未结束、未领完的红包可以提前结束',409)
