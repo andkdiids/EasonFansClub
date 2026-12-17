@@ -3,7 +3,8 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin, sanitizeText } from '@/lib/security'
 import { AVATAR_FRAME_LIMITS, isAvatarFrameValidityType, normalizeAvatarFramePlacement } from '@/lib/avatar-frame'
-import { deleteFromCos } from '@/lib/tencent-cos'
+import { withFrameTransactionRetry } from '@/lib/avatar-frame-market'
+import { deleteFromCos, getCosUrl } from '@/lib/tencent-cos'
 import { avatarFrameAdminSelect, serializeAdminAvatarFrame } from '@/lib/avatar-frame-admin'
 
 export const dynamic = 'force-dynamic'
@@ -26,7 +27,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
   const input = body as Record<string, unknown>
   const effects = parseTemplateEffects(input.effects)
   if (effects === null) return NextResponse.json({ message: '动态特效配置或粒子素材无效' }, { status: 400 })
-  if ((!effects || Object.keys(input).some(k => k !== 'effects')) && await prisma.frameMarketProduct.findUnique({where:{avatarFrameId:frameId},select:{id:true}})) return NextResponse.json({code:'MARKET_FRAME_WORKFLOW_REQUIRED',message:'商城作品仅可调整特效'},{status:409})
+  const market = await prisma.frameMarketProduct.findUnique({ where: { avatarFrameId: frameId }, select: { id: true, creatorId: true } })
+  const listingChange = Object.hasOwn(input, 'marketListed')
+  if (market && (Object.keys(input).some(key => !['effects', 'imageUrl', 'storageKey', 'avatarOffsetX', 'avatarOffsetY', 'frameScale', 'avatarScale', 'marketListed'].includes(key)) ||
+    (listingChange && (typeof input.marketListed !== 'boolean' || Object.keys(input).length !== 1)))) {
+    return NextResponse.json({ code: 'MARKET_FRAME_WORKFLOW_REQUIRED', message: '商城作品可调整发布素材、位置和特效；上架状态请单独操作' }, { status: 409 })
+  }
+  if (!market && listingChange) return NextResponse.json({ message: '不是商城作品' }, { status: 400 })
   const data: Record<string, unknown> = effects ? { effects } : {}
 
   if (Object.prototype.hasOwnProperty.call(input, 'name')) {
@@ -47,6 +54,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
     const storageKey = typeof input.storageKey === 'string' ? input.storageKey.trim() : ''
     if (!imageUrl || !/^https?:\/\//.test(imageUrl) || !storageKey.startsWith('avatar-frames/')) {
       return NextResponse.json({ message: '请先通过后台上传透明 PNG 头像框' }, { status: 400 })
+    }
+    if (market && (!/^avatar-frames\/\d{4}-\d{2}\/[a-f0-9-]{36}\.png$/.test(storageKey) ||
+      imageUrl !== getCosUrl(storageKey))) {
+      return NextResponse.json({ message: '请通过本编辑器上传新的透明 PNG 成品' }, { status: 400 })
     }
     data.imageUrl = imageUrl
     data.storageKey = storageKey
@@ -85,6 +96,30 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
     }
   }
 
+  if (market) {
+    const updated = await withFrameTransactionRetry(() => prisma.$transaction(async tx => {
+      for (const id of [...new Set([guard.user!.id, market.creatorId])].sort()) {
+        await tx.$queryRaw`SELECT id FROM User WHERE id=${id} FOR UPDATE`
+      }
+      await tx.$queryRaw`SELECT id FROM FrameMarketProduct WHERE id=${market.id} FOR UPDATE`
+      const product = await tx.frameMarketProduct.findUnique({ where: { id: market.id }, select: { listed: true, violationDisabled: true, AvatarFrame: { select: { status: true, storageKey: true } } } })
+      if (!product || (input.marketListed === true && (product.violationDisabled || product.AvatarFrame.status !== 'ACTIVE'))) return null
+      if (listingChange) await tx.frameMarketProduct.update({ where: { id: market.id }, data: { listed: input.marketListed as boolean } })
+      const frame = listingChange
+        ? await tx.avatarFrame.findUniqueOrThrow({ where: { id: frameId }, select: avatarFrameAdminSelect })
+        : await tx.avatarFrame.update({ where: { id: frameId }, data, select: avatarFrameAdminSelect })
+      await tx.adminActionLog.create({ data: {
+        adminId: guard.user!.id, targetUserId: market.creatorId,
+        action: listingChange ? (input.marketListed ? 'FRAME_PRODUCT_LISTED' : 'FRAME_PRODUCT_UNLISTED') : 'FRAME_PRODUCT_RENDER_UPDATED',
+        detail: listingChange ? { productId: market.id, frameId, before: product.listed, after: input.marketListed as boolean }
+          : { productId: market.id, frameId, previousStorageKey: product.AvatarFrame.storageKey, storageKey: frame.storageKey, changedFields: Object.keys(data) },
+      } })
+      return frame
+    }))
+    if (!updated) return NextResponse.json({ message: '作品不可重新上架，请先检查违规状态或作品状态' }, { status: 409 })
+    // The approved submission and prior COS objects remain immutable.
+    return NextResponse.json({ frame: serializeAdminAvatarFrame(updated) })
+  }
   const updated = await prisma.avatarFrame.update({ where: { id: frameId }, data, select: avatarFrameAdminSelect })
   // 素材被替换时清理旧对象；旧定义已无任何引用，删除历史对象不会影响发放记录。
   if (data.storageKey && current.storageKey && data.storageKey !== current.storageKey) {
@@ -101,7 +136,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ f
   const guard = await requireAdmin('avatar_frame_manage')
   if (!guard.user) return guard.response
   const { frameId } = await params
-  if (await prisma.frameMarketProduct.findUnique({where:{avatarFrameId:frameId},select:{id:true}})) return NextResponse.json({code:'MARKET_FRAME_WORKFLOW_REQUIRED',message:'商城作品请在投稿审核及跳蚤市场管理中处理，不能直接替换已审核素材或删除交易关联定义'},{status:409})
+  if (await prisma.frameMarketProduct.findUnique({where:{avatarFrameId:frameId},select:{id:true}})) return NextResponse.json({code:'MARKET_FRAME_WORKFLOW_REQUIRED',message:'已审核的商城作品不能永久删除；可以下架并保留投稿、交易和持有记录'},{status:409})
   if (!idPattern.test(frameId)) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
 
   const body = await request.json().catch(() => null) as { confirm?: unknown } | null
