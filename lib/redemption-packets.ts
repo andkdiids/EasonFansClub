@@ -21,6 +21,7 @@ import { combinedDraftsEnabled, combinedPacketType, isCombinedPacketReward, read
 import { combinedPacketControls } from '@/lib/redemption-packet-combined-flags'
 import { combinedClaimProtocol, groupForCombinedAmount, prepareCombinedPublication, publishedCombinedPacket } from '@/lib/redemption-packet-combined-publish'
 import { checkedCombinedReceipt } from '@/lib/redemption-packet-combined-receipt'
+import { checkOrdinaryReceipt, checkedOrdinaryReceipt, ordinaryReceiptKey, ordinaryReceiptProtocol, supportsOrdinaryReceipt } from '@/lib/redemption-packet-ordinary-receipt'
 import { settleCombinedPacketRewards } from '@/lib/redemption-packet-combined-settlement'
 
 const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
@@ -314,12 +315,18 @@ async function requirePacketEligibility(tx: Prisma.TransactionClient, packet: Re
   }
 }
 
-export async function lookupPacket(userId: string, password: string) {
+export async function lookupPacket(userId: string, password: string, ordinaryPilot = false) {
   if (!password.trim() || password.length > 200) throw err('请输入红包口令')
   const { packet } = await packetForPublicCode(passwordDigest(password.trim()))
   if (!packet || packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') throw err('口令不正确或红包尚未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
   const combined=isCombinedPacketReward(packet.fixedReward)
+  if (ordinaryPilot && supportsOrdinaryReceipt(packet)) {
+    const own = await prisma.redemptionPacketClaim.findFirst({where:{packetId:packet.id,userId},orderBy:{claimNumber:'desc'}})
+    const verified = own && await checkedOrdinaryReceipt(prisma,own)
+    const mine = !own ? [] : verified ? [verified] : [{id:own.id, createdAt:own.createdAt, status:'CONFIRMING', pointsAmount:0, reward:null}]
+    return {...present(packet),ordinaryReceipt:true,mine,recentClaims:[]}
+  }
   const [claims, recentClaims] = await Promise.all([
     prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true, status:true, ...(combined?{journal:true}:{}) } }),
     packet.showClaims ? prisma.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:{slot:'desc'},take:10,select:{slot:true,createdAt:true,pointsAmount:true}}) : [],
@@ -336,6 +343,17 @@ export async function lookupPacket(userId: string, password: string) {
       status:i===0?'CONFIRMING':'IN_HISTORY',rewardSnapshot:null})
   }
   return { ...present(packet), mine, recentClaims }
+}
+
+export async function readOrdinaryPacketReceipt(userId:string,packetId:string,requestKey:string) {
+  if (!ordinaryReceiptKey.test(requestKey)) throw err('领取查询无效。')
+  const row = await prisma.redemptionPacketClaim.findUnique({
+    where:{packetId_userId_requestKey:{packetId,userId,requestKey}}, include:{packet:true},
+  })
+  if (!row || !supportsOrdinaryReceipt(row.packet)) return {receipt:null}
+  const receipt = await checkedOrdinaryReceipt(prisma,row)
+  const {status:packetStatus,remaining,recipients} = present(row.packet)
+  return {receipt:receipt?{...receipt,packetStatus,remaining,recipients}:null}
 }
 
 export async function readCombinedPacketAttempt(userId:string,password:string,packetId:string,requestKey:string,protocol:unknown) {
@@ -403,12 +421,15 @@ export async function readPacketClaimDetails(userId: string, password: string, b
   return packetClaimDetailsFor(packet, userId, before, personalCursor)
 }
 
-export async function readOwnedPacketClaimDetails(userId: string, receiptId: string, cursor: string | null) {
+export async function readOwnedPacketClaimDetails(userId: string, receiptId: string, cursor: string | null, ordinaryPilot = false) {
   const owned = await prisma.redemptionPacketClaim.findFirst({
     where: { id: receiptId, userId, status: 'GRANTED' },
     include: { packet: true },
   })
   if (!owned) throw err('领取记录不存在', 404)
+  if (ordinaryPilot && supportsOrdinaryReceipt(owned.packet) && !await checkedOrdinaryReceipt(prisma,owned)) {
+    throw err('正在确认领取结果，请稍后再试。',409)
+  }
   if (isCombinedPacketReward(owned.packet.fixedReward) && !await checkedCombinedReceipt(prisma,owned)) throw err('正在确认领取结果，请稍后再试。',409)
   if (!owned.packet.publicClaim) {
     const allowed = await prisma.redemptionPacketEligibleUser.findUnique({
@@ -483,6 +504,9 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         assertCurrentPacket(expectedPacketId, packet.id, code.reused)
         if (packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') throw err('口令不正确或红包尚未发布',404)
         const combined = isCombinedPacketReward(packet.fixedReward)
+        if (protocol === ordinaryReceiptProtocol && (expectedPacketId !== packet.id || !supportsOrdinaryReceipt(packet))) {
+          throw err('这份红包不支持到账确认，请重新打开。',409)
+        }
         if (combined && (protocol !== combinedClaimProtocol || expectedPacketId !== packet.id)) {
           throw err('请使用支持组合奖励的新版红包页面。',409)
         }
@@ -645,7 +669,22 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
 }
 
 
-export async function packetHistory(userId: string) {
+export async function packetHistory(userId: string, ordinaryPilot = false) {
+  if (ordinaryPilot) {
+    const rows = await prisma.redemptionPacketClaim.findMany({where:{userId},take:50,orderBy:{createdAt:'desc'},
+      include:{packet:{select:{name:true,perUser:true,fixedReward:true,minimumPoints:true}}}})
+    const keys = rows.filter(row=>supportsOrdinaryReceipt(row.packet)).map(row=>'redemption:packet-'+row.id)
+    const proof = keys.length ? await prisma.pointLog.findMany({where:{userId,businessKey:{in:keys}},
+      select:{businessKey:true,userId:true,points:true,before:true,after:true,action:true}}) : []
+    const byKey = new Map(proof.map(row=>[row.businessKey,row]))
+    return rows.map(row=>{
+      const {id,pointsAmount,status,rewardSnapshot,createdAt,packet:{name}}=row
+      if (supportsOrdinaryReceipt(row.packet) && !checkOrdinaryReceipt(row,byKey.get('redemption:packet-'+id)??null)) {
+        return {id,pointsAmount:0,status:'CONFIRMING',rewardSnapshot:null,createdAt,packet:{name}}
+      }
+      return {id,pointsAmount,status,rewardSnapshot,createdAt,packet:{name}}
+    })
+  }
   return prisma.redemptionPacketClaim.findMany({ where: { userId }, take:50, orderBy: {createdAt:'desc'}, select: {
     id:true, pointsAmount:true,status:true,rewardSnapshot:true,createdAt:true,packet:{select:{name:true}},
   } })
