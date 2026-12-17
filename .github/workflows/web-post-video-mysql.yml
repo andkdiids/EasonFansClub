@@ -6,6 +6,7 @@ on:
       - '.github/workflows/web-post-video-mysql.yml'
       - 'prisma/schema.prisma'
       - 'prisma/migrations/*web_post_video*/**'
+      - 'prisma/migrations/*composer_media_intent_order*/**'
       - 'lib/web-post-video-*.ts'
       - 'tests/web-post-video-*.ts'
 
@@ -54,6 +55,15 @@ jobs:
           pnpm exec tsx --test tests/web-post-video-repository.mysql.integration.ts
           docker exec "$SERVICE" mysql -uroot ecfc_post_video_qa -e "CREATE TABLE Post (id VARCHAR(191) PRIMARY KEY) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
           docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261213202500_web_video_submission_intent/migration.sql
+          # The minimal fixture intentionally avoids schema push. Validate the reviewed
+          # two-table additive SQL against actual pre-migration tables and rows.
+          docker exec "$SERVICE" mysql -uroot ecfc_post_video_qa -e "CREATE TABLE PostDraft (id VARCHAR(191) PRIMARY KEY) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; INSERT INTO PostDraft (id) VALUES ('fixture-before-order'); INSERT INTO Post (id) VALUES ('fixture-before-order'); INSERT INTO WebPostVideoSubmission (postId,assetIds,topicNames,requiresReview,updatedAt) VALUES ('fixture-before-order',JSON_ARRAY(),JSON_ARRAY(),FALSE,CURRENT_TIMESTAMP(3));"
+          docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261217043000_composer_media_intent_order/migration.sql
+          column_count="$(docker exec "$SERVICE" mysql -uroot -Nse "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='ecfc_post_video_qa' AND TABLE_NAME IN ('WebPostVideoSubmission','PostDraft') AND COLUMN_NAME='mediaOrder' AND DATA_TYPE='json' AND IS_NULLABLE='YES';")"
+          [[ "$column_count" == 2 ]]
+          preserved_rows="$(docker exec "$SERVICE" mysql -uroot -Nse "SELECT (SELECT COUNT(*) FROM ecfc_post_video_qa.PostDraft WHERE id='fixture-before-order' AND mediaOrder IS NULL)+(SELECT COUNT(*) FROM ecfc_post_video_qa.WebPostVideoSubmission WHERE postId='fixture-before-order' AND mediaOrder IS NULL);")"
+          [[ "$preserved_rows" == 2 ]]
+          docker exec "$SERVICE" mysql -uroot ecfc_post_video_qa -e "DELETE FROM Post WHERE id='fixture-before-order'; DELETE FROM PostDraft WHERE id='fixture-before-order';"
           pnpm exec tsx --test tests/web-post-video-submission.mysql.integration.ts
       - name: Verify real video trims, WebP frames and worker timings
         run: |
