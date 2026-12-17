@@ -7,7 +7,7 @@ import { postShunItemMovement } from '@/lib/shun-item-inventory'
 import { isFreeShunItemCode, SHUN_ITEM_CATALOG } from '@/lib/shun-item-rules'
 import { shunDay } from '@/lib/shun-master-rules'
 
-type Asset = { kind: 'BADGE' | 'AVATAR_FRAME'; snapshot: RedemptionRewardSnapshot }
+export type CombinedSettlementAsset = { kind: 'BADGE' | 'AVATAR_FRAME'; snapshot: RedemptionRewardSnapshot }
   | { kind: 'SHUN_ITEM'; code: string; quantity: number }
 type AssetResult =
   | { kind: 'BADGE' | 'AVATAR_FRAME'; id: string; name: string; imageUrl: string | null; status: 'GRANTED' | 'ALREADY_OWNED' | 'ALREADY_REDEEMED' }
@@ -19,7 +19,7 @@ type Evidence =
 
 function stale(): never { throw new Error('COMBINED_PACKET_SETTLEMENT_MISMATCH') }
 
-function assetKey(asset: Asset) {
+function assetKey(asset: CombinedSettlementAsset) {
   if (asset.kind === 'SHUN_ITEM') return '2:' + asset.code
   return asset.kind === 'BADGE' ? '0:' + asset.snapshot.badgeId : '1:' + asset.snapshot.avatarFrame?.id
 }
@@ -30,7 +30,7 @@ function assetKey(asset: Asset) {
 export async function settleCombinedPacketRewards(
   tx: Prisma.TransactionClient,
   input: {
-    claimId: string; userId: string; name: string; amount: number; assets: readonly Asset[]; now: Date
+    claimId: string; userId: string; name: string; amount: number; assets: readonly CombinedSettlementAsset[]; now: Date
     shunVersion: (tx: Prisma.TransactionClient, code: string) => Promise<number>
   },
 ) {

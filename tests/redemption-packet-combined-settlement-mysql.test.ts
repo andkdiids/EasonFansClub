@@ -94,3 +94,127 @@ test('real MySQL validates the private slot position and rejects non-integer JSO
     await db.redemptionPacket.delete({where:{id:packet.id}})
   }
 })
+
+
+test('isolated publication and concurrent claims conserve the pool and stay idempotent across retries and early ending', {skip:!db}, async()=>{
+  if (!db) throw new Error('Missing test DB')
+  Object.assign(process.env,{NODE_ENV:'test'})
+  process.env.REDEMPTION_PACKET_COMBINED_DRAFTS='1'
+  process.env.REDEMPTION_PACKET_COMBINED_QA='1'
+  process.env.REDEMPTION_PACKET_SECRET='synthetic-packet-secret-local-only'
+  const svc=await import('../lib/redemption-packets')
+  const { combinedClaimProtocol }=await import('../lib/redemption-packet-combined-publish')
+  const key='combined-flow-'+randomUUID()
+  const sample=async (suffix:number)=>{
+    const u=await db.user.create({data:{username:key+suffix,usernameNormalized:key+suffix,nickname:key+suffix,passwordHash:'qa-only',points:0,status:'ACTIVE'}})
+    users.push(u.id)
+    return u
+  }
+  const [operator,...claimants]=await Promise.all(Array.from({length:7},(_,i)=>sample(i)))
+  const badge=await db.badge.create({data:{name:'QA '+key,slug:key,code:key,isActive:true,isEnabled:true}})
+  badges.push(badge.id)
+  const packetIds:string[]=[]
+  const draft={name:'QA group',password:key,totalSlots:3,expiryMode:'UNTIL_SOLD_OUT',allowEarlyEnd:true,showClaims:true,
+    reward:{type:'COMBINED_V1',budget:241,groups:[
+      {key:'regular',name:'Regular',count:1,points:187,lucky:false,bonuses:[]},
+      {key:'limited',name:'Limited',count:2,points:27,lucky:true,bonuses:[{type:'BADGE',badgeId:badge.id,ifOwned:'SKIP_ALREADY_OWNED'}]},
+    ]}}
+  try {
+    const packet=await svc.createPacket(operator.id,draft)
+    packetIds.push(packet.id)
+    await assert.rejects(svc.lookupPacket(claimants[0].id,key))
+    delete process.env.REDEMPTION_PACKET_COMBINED_QA
+    await assert.rejects(svc.transitionPacket(operator.id,packet.id,'PUBLISH'))
+    process.env.REDEMPTION_PACKET_COMBINED_QA='1'
+    await svc.transitionPacket(operator.id,packet.id,'PUBLISH')
+    const initial=await svc.lookupPacket(claimants[0].id,key)
+    assert.equal(initial.remaining,3)
+    assert.ok(!JSON.stringify(initial).includes('Limited'))
+    await assert.rejects(svc.claimPacket(claimants[0].id,key,randomUUID(),undefined,packet.id))
+    assert.equal(await db.redemptionPacketClaim.count({where:{packetId:packet.id}}),0)
+    const attempts=claimants.map(u=>({u,requestKey:randomUUID()}))
+    const run=(a:typeof attempts[number])=>svc.claimPacket(a.u.id,key,a.requestKey,undefined,packet.id,combinedClaimProtocol)
+    const results=await Promise.allSettled(attempts.map(run))
+    const ok=results.flatMap((result,i)=>result.status==='fulfilled'?[{result:result.value,a:attempts[i]}]:[])
+    assert.equal(ok.length,3)
+    const claims=await db.redemptionPacketClaim.findMany({where:{packetId:packet.id}})
+    assert.equal(claims.reduce((n,row)=>n+row.pointsAmount,0),241)
+    assert.equal(claims.filter(row=>row.groupLucky===true&&row.pointsAmount===27).length,2)
+    assert.equal(claims.filter(row=>row.groupLucky===false&&row.pointsAmount===187).length,1)
+    assert.equal(await db.userBadgeSource.count({where:{badgeId:badge.id,sourceType:'REDEMPTION_CODE'}}),2)
+    assert.equal((await db.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,0)
+    const repeated=await Promise.all([run(ok[0].a),run(ok[0].a)])
+    assert.ok(repeated.every(row=>row.id===ok[0].result.id&&row.pointsAmount===ok[0].result.pointsAmount))
+    assert.equal(await db.pointLog.count({where:{userId:{in:claimants.map(u=>u.id)}}}),3)
+    const details=await svc.readPacketClaimDetails(claimants[0].id,key,null,null,packet.id)
+    assert.equal(details.luckyWinner,null)
+    assert.equal(details.records.filter(row=>'isLucky' in row && row.isLucky).length,2)
+    const admin=await svc.adminPacketRecords(packet.id)
+    assert.deepEqual(admin.groups?.map(group=>[group.key,group.claimed,group.remaining]),[['regular',1,0],['limited',2,0]])
+    const csv=await new Response(await svc.exportPacketRecords(operator.id,packet.id)).text()
+    assert.ok(csv.includes('手气王'))
+    assert.ok(csv.includes('Limited'))
+    assert.ok(!csv.includes('BADGE_SOURCE'))
+
+    const earlyPassword=key+'-early'
+    const early=await svc.createPacket(operator.id,{...draft,password:earlyPassword})
+    packetIds.push(early.id)
+    await svc.transitionPacket(operator.id,early.id,'PUBLISH')
+    const [close,first]=await Promise.allSettled([
+      svc.transitionPacket(operator.id,early.id,'END'),
+      svc.claimPacket(claimants[0].id,earlyPassword,randomUUID(),undefined,early.id,combinedClaimProtocol),
+    ])
+    assert.equal(close.status,'fulfilled')
+    await assert.rejects(svc.claimPacket(claimants[1].id,earlyPassword,randomUUID(),undefined,early.id,combinedClaimProtocol))
+    assert.equal(await db.redemptionPacketClaim.count({where:{packetId:early.id}}),first.status==='fulfilled'?1:0)
+  } finally {
+    await db.redemptionPacketFailure.deleteMany({where:{packetId:{in:packetIds}}})
+    await db.redemptionPacketClaim.deleteMany({where:{packetId:{in:packetIds}}})
+    await db.redemptionPacket.deleteMany({where:{id:{in:packetIds}}})
+  }
+})
+
+
+test('real MySQL posts frame and item journals and preserves base points after prior official frame redemption', {skip:!db}, async()=>{
+  if (!db) throw new Error('Missing test DB')
+  const {settleCombinedPacketRewards}=await import('../lib/redemption-packet-combined-settlement')
+  const {lockShunItemUsers}=await import('../lib/shun-item-inventory')
+  const key='frame-shun-'+randomUUID()
+  const owner=await db.user.create({data:{username:key,usernameNormalized:key,nickname:key,passwordHash:'qa-only',points:0,status:'ACTIVE'}})
+  users.push(owner.id)
+  const frame=await db.avatarFrame.create({data:{name:key,imageUrl:'/fixture-frame.png',defaultValidityType:'DAYS',defaultValidityDays:7,
+    officialOffer:{rotation:'ALL',mode:'REDEMPTION_CODE',visible:false,enabled:true,eligibility:{},claims:{},conditions:[]}}})
+  const version=await db.shunItemConfigVersion.create({data:{enabled:true,createdBy:owner.id,rules:{},definitions:{create:{
+    code:'EXTRA_ATTEMPT',name:'QA item',description:'fixture',icon:'icon',rarity:'NORMAL',enabled:true,weight:1,
+  }}}})
+  const frameAsset={kind:'AVATAR_FRAME' as const,snapshot:{type:'AVATAR_FRAME' as const,badgeId:null,badgeName:null,badgeIconUrl:null,pointsAmount:0,
+    avatarFrame:{id:frame.id,name:frame.name,imageUrl:frame.imageUrl,validity:'DAYS' as const,days:7,endsAt:null}}}
+  const attempt=(includeItem:boolean)=>db.$transaction(async tx=>{
+    await lockShunItemUsers(tx,[owner.id])
+    return settleCombinedPacketRewards(tx,{userId:owner.id,claimId:randomUUID(),name:'QA only',now:new Date(),amount:27,
+      shunVersion:async()=>version.version,assets:includeItem?[{kind:'SHUN_ITEM',code:'EXTRA_ATTEMPT',quantity:2},frameAsset]:[frameAsset],
+    })
+  })
+  try {
+    const first=await attempt(true)
+    assert.deepEqual(first.outcomes.map(row=>[row.kind,row.status]),[['SHUN_ITEM','GRANTED'],['AVATAR_FRAME','GRANTED']])
+    assert.equal((await db.shunItemInventory.findUniqueOrThrow({where:{userId_code:{userId:owner.id,code:'EXTRA_ATTEMPT'}}})).available,2)
+    const inventory=await db.shunItemEntry.findMany({where:{userId:owner.id,configVersion:version.version}})
+    const journal=first.journal.evidence.find(e=>e.kind==='SHUN_ITEMS')
+    assert.equal(journal?.assetIndex,0)
+    assert.deepEqual(new Set(journal?.ids),new Set(inventory.map(row=>row.id)))
+    const awarded=await db.userAvatarFrame.findFirstOrThrow({where:{userId:owner.id,avatarFrameId:frame.id}})
+    assert.equal(awarded.expiresAt?.getTime(),awarded.grantedAt.getTime()+7*86400000)
+    await db.userAvatarFrame.update({where:{id:awarded.id},data:{expiresAt:new Date(Date.now()-1)}})
+    assert.equal((await attempt(false)).outcomes[0].status,'ALREADY_REDEEMED')
+    assert.equal(await db.userAvatarFrame.count({where:{userId:owner.id,avatarFrameId:frame.id}}),1)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:owner.id}})).points,54)
+  } finally {
+    await db.shunItemEntry.deleteMany({where:{userId:owner.id,configVersion:version.version}})
+    await db.shunItemInventory.deleteMany({where:{userId:owner.id}})
+    await db.shunItemDefinition.deleteMany({where:{version:version.version}})
+    await db.shunItemConfigVersion.delete({where:{version:version.version}})
+    await db.userAvatarFrame.deleteMany({where:{userId:owner.id,avatarFrameId:frame.id}})
+    await db.avatarFrame.delete({where:{id:frame.id}})
+  }
+})

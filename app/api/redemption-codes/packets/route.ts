@@ -59,7 +59,7 @@ export async function POST(request: Request) {
     if (body.packetId !== undefined && (typeof body.packetId !== 'string' || !/^[a-z0-9-]{10,64}$/i.test(body.packetId))) {
       return NextResponse.json({message:'红包编号无效'},{status:400,headers:redemptionNoStoreHeaders})
     }
-    const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId)
+    const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId,body.protocol)
       : await packetReadAdmission.run(randomUUID(),async()=>{
           await confirmRate()
           if(body.action==='LOOKUP')return lookupPacket(userId,body.password)

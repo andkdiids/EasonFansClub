@@ -1,5 +1,7 @@
 import { planCombinedPacket, type CombinedPacketAllocation, type CombinedPacketGroupAllocation } from './redemption-packet-combined-allocation'
 
+import { isFreeShunItemCode } from './shun-item-rules'
+
 type OwnershipPolicy = 'SKIP_ALREADY_OWNED'
 export type CombinedPacketBonus =
   | { type: 'BADGE'; badgeId: string; ifOwned: OwnershipPolicy }
@@ -26,7 +28,9 @@ function int(value: unknown, min: number, max = 2_147_483_647) {
 function parseBonus(raw: unknown): CombinedPacketBonus {
   const item = record(raw)
   if (item.type === 'SHUN_ITEM') {
-    return { type: item.type, code: str(item.code, 40), quantity: int(item.quantity, 1, 20) }
+    const code = str(item.code, 40)
+    if (!isFreeShunItemCode(code)) throw new RangeError('请选择允许直接发放的道具。')
+    return { type: item.type, code, quantity: int(item.quantity, 1, 20) }
   }
   if (item.type !== 'BADGE' && item.type !== 'AVATAR_FRAME') throw new RangeError('请选择支持的奖励类型。')
   // No implicit conversion to points: it would change the configured budget.
@@ -45,7 +49,11 @@ export function parseCombinedPacketConfig(raw: unknown, totalSlots: number): Com
     const group = record(rawGroup)
     if (!Array.isArray(group.bonuses) || typeof group.lucky !== 'boolean') throw new RangeError('请检查奖励及手气王设置。')
     const points = group.points === 'RANDOM' ? group.points : int(group.points, 0)
+    if (group.bonuses.length > 16) throw new RangeError('每组最多配置 16 项额外奖励。')
     const bonuses = group.bonuses.map((bonus: unknown) => parseBonus(bonus))
+    if (bonuses.reduce((sum,bonus)=>sum+(bonus.type==='SHUN_ITEM'?bonus.quantity:0),0)>20) {
+      throw new RangeError('每份红包最多发放 20 个顺大师道具。')
+    }
     if (points === 0 && !bonuses.length) throw new RangeError('每组至少配置一种奖励。')
     const items = new Set<string>()
     for (const bonus of bonuses) {

@@ -4,7 +4,7 @@ import { parseCombinedPacketConfig as parse } from '../lib/redemption-packet-com
 
 const badge = { type: 'BADGE', badgeId: 'badge-1', ifOwned: 'SKIP_ALREADY_OWNED' }
 const frame = { type: 'AVATAR_FRAME', frameId: 'frame-1', ifOwned: 'SKIP_ALREADY_OWNED' }
-const item = { type: 'SHUN_ITEM', code: 'ITEM', quantity: 2 }
+const item = { type: 'SHUN_ITEM', code: 'EXTRA_ATTEMPT', quantity: 2 }
 const group = { key: 'bonus', name: '组合红包', count: 2, points: 27, lucky: true, bonuses: [badge, frame, item] }
 
 test('a group can contain different existing reward types with explicit ownership policy', () => {
