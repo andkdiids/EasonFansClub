@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mapPostMediaRows } from '../lib/post-media-core'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { buildForumDiscoveryTabs } from '../lib/forum-discovery'
@@ -94,7 +95,11 @@ test('帖子详情按 sortOrder 返回一套多图 carousel，支持首尾、淡
   const carousel = read('components/PostMediaCarousel.tsx')
   const css = read('app/globals.css')
 
-  assert.match(api, /PostMedia:[\s\S]*orderBy: \{ sortOrder: 'asc' \}/)
+  // Bind the check to the public response relation, not a later/unrelated query in the same file.
+  assert.match(api, /PostMedia: \{\n\s*where:[^\n]+\n\s*orderBy: \{ sortOrder: 'asc' as const \},\n\s*select: \{ id: true, url: true, thumbnail: true, width: true, height: true, sortOrder: true, type: true \},?\n\s*\}/)
+  assert.match(api, /media: PostMedia\.map\(/)
+  assert.match(detail, /prisma\.postMedia\.findMany\(\{\n\s*where:[^\n]+\n\s*orderBy: \[\{ sortOrder: 'asc' \}, \{ createdAt: 'asc' \}, \{ id: 'asc' \}\],\n\s*select: postMediaSelect/)
+  assert.match(detail, /toPostMediaDisplayItems\(post\.PostMedia\)/)
   assert.match(detail, /<PostMediaCarousel/)
   assert.match(carousel, /CONTROL_HIDE_DELAY_MS = 2_200/)
   assert.match(carousel, /scroll-snap-type|post-media-carousel-viewport/)
@@ -108,6 +113,18 @@ test('帖子详情按 sortOrder 返回一套多图 carousel，支持首尾、淡
   assert.match(css, /\.post-media-carousel-counter\.is-visible \{[^}]*opacity:1/)
   assert.match(css, /transition:opacity \.35s ease/)
   assert.match(css, /object-fit:contain/)
+})
+
+test('detail media mapping preserves positions and an interleaved live photo', () => {
+  const videoA = '/api/media/post-video/11111111-1111-4111-8111-111111111111/cover'
+  const videoB = '/api/media/post-video/22222222-2222-4222-8222-222222222222/cover'
+  const still = '/api/media/live-photo/live-12345/cover'
+  const source = [{ id: 'left', type: 'IMAGE', url: videoA, sortOrder: 0 },
+    { id: 'middle', type: 'LIVE_PHOTO', url: still, sortOrder: 1 },
+    { id: 'right', type: 'IMAGE', url: videoB, sortOrder: 2 }]
+  const images = mapPostMediaRows(source, { cover: raw => raw, thumbnail: raw => raw, video: id => '/api/media/live-photo/' + id + '/video' })
+  assert.deepEqual(images.map(({coverUrl, sortOrder}) => [coverUrl, sortOrder]), [[videoA, 0], [still, 1], [videoB, 2]])
+  assert.equal(images[1].videoUrl, '/api/media/live-photo/live-12345/video')
 })
 
 test('移动端回复 Bottom Sheet、textarea、action row 和贴纸面板都受 viewport 宽度约束', () => {
