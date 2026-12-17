@@ -4201,6 +4201,7 @@ model PostPublicationEvent {
  * growth, notification, or published-post counters.
  */
 model PostDraft {
+  mediaOrder     Json?
   id             String          @id @default(cuid())
   userId         String          @unique
   boardId        String?
@@ -8292,6 +8293,7 @@ model WebPostVideoAsset {
 }
 
 model WebPostVideoSubmission {
+  mediaOrder     Json?
   postId         String   @id
   assetIds       Json
   topicNames     Json

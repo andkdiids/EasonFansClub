@@ -27,6 +27,7 @@ export async function GET(request: Request) {
 
   try {
     const data = await getRegistrationFeeHistory(user.id, {
+      recordId: searchParams.get('record'),
       page: Number(searchParams.get('page') || 1),
       pageSize: Math.min(Number(searchParams.get('pageSize') || REGISTRATION_FEE_HISTORY_PAGE_SIZE), 50),
       range: rawRange as RegistrationFeeHistoryRange,

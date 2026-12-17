@@ -98,7 +98,7 @@ export async function awardRegistrationFee(
     const existingBeforeLock = await tx.pointLog.findUnique({ where: { businessKey: input.businessKey }, select: { id: true } })
     if (existingBeforeLock) {
       const user = await tx.user.findUniqueOrThrow({ where: { id: input.userId }, select: { points: true } })
-      return { awardedAmount: 0, totalPoints: user.points, duplicate: true, dateKey }
+      return { pointLogId:existingBeforeLock.id, awardedAmount: 0, totalPoints: user.points, duplicate: true, dateKey }
     }
   }
 
@@ -116,7 +116,7 @@ export async function awardRegistrationFee(
       SELECT \`id\` FROM \`PointLog\` WHERE \`businessKey\` = ${input.businessKey} LIMIT 1 FOR UPDATE
     `
     if (existingAfterLock.length > 0) {
-      return { awardedAmount: 0, totalPoints: user.points, duplicate: true, dateKey }
+      return { pointLogId:existingAfterLock[0].id, awardedAmount: 0, totalPoints: user.points, duplicate: true, dateKey }
     }
   }
 
@@ -125,7 +125,8 @@ export async function awardRegistrationFee(
     data: { points: { increment: requestedAmount } },
     select: { points: true },
   })
-  await tx.pointLog.create({
+  const posted = await tx.pointLog.create({
+    select:{id:true},
     data: {
       userId: input.userId,
       action: input.action,
@@ -151,6 +152,7 @@ export async function awardRegistrationFee(
     },
   })
   return {
+    pointLogId:posted.id,
     awardedAmount: requestedAmount,
     totalPoints: updatedUser.points,
     duplicate: false,
@@ -472,8 +474,23 @@ export async function getRegistrationFeeHistory(userId: string, options: {
   range?: RegistrationFeeHistoryRange
   dateKey?: string
   now?: Date
+  recordId?: string | null
 } = {}) {
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || REGISTRATION_FEE_HISTORY_PAGE_SIZE) || REGISTRATION_FEE_HISTORY_PAGE_SIZE, 1), 50)
+  if (options.recordId && /^[a-zA-Z0-9_-]{1,128}$/.test(options.recordId)) {
+    const focus = await prisma.pointLog.findFirst({where:{id:options.recordId,userId,points:{gt:0}},select:registrationFeeRecordSelect})
+    if (focus) {
+      const around = (dir:'asc'|'desc') => {
+        const cmp = dir === 'asc' ? 'gt' : 'lt'
+        return prisma.pointLog.findMany({where:{userId,points:{not:0},OR:[
+          {createdAt:{[cmp]:focus.createdAt}}, {createdAt:focus.createdAt,id:{[cmp]:focus.id}},
+        ]},orderBy:[{createdAt:dir},{id:dir}],take:5,select:registrationFeeRecordSelect})
+      }
+      const [user,newer,older] = await Promise.all([prisma.user.findUniqueOrThrow({where:{id:userId},select:{points:true}}),around('asc'),around('desc')])
+      const rows = [...newer.reverse(),focus,...older]
+      return {currentBalance:user.points, records:rows.map(serializeRegistrationFeeRecord),page:1,pageSize,total:rows.length,totalPages:1,focusRecordId:focus.id,filter:{range:'all' as const,dateKey:null,timezone:'Asia/Shanghai' as const}}
+    }
+  }
   const requestedPage = Math.max(1, Math.trunc(options.page || 1) || 1)
   const window = getRegistrationFeeHistoryWindow({ range: options.range, dateKey: options.dateKey, now: options.now })
   // Keep the full non-zero ledger here so reversals and manual balance

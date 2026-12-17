@@ -370,7 +370,9 @@ export function GrowthPanel(props: GrowthPanelProps) {
 }
 
 // The two Growth views receive one reactive controller, but retain independently scoped scroll and controls.
-export const GrowthDockPane = memo(function GrowthDockPane({ view, cache, controller }: {
+export const GrowthDockPane = memo(function GrowthDockPane({ view, cache, controller, feeEntry, clearFeeEntry }: {
+  feeEntry?:{recordId:string|null;token:number}|null
+  clearFeeEntry?:()=>void
   view: GrowthView
   cache: GrowthDockCache<GrowthOverview>
   controller: ReturnType<typeof useGrowthDockController>
@@ -383,14 +385,15 @@ export const GrowthDockPane = memo(function GrowthDockPane({ view, cache, contro
     const viewport = viewportRef.current
     if (viewport) viewport.scrollTop = cache.scroll[view]
   }, [cache, hasOverview, view])
-  if (loading && !overview) return <div className="growth-panel-state">加载中…</div>
+  const historyDialog = <RegistrationFeeHistoryDialog key={feeEntry?.token ?? 'manual'} open={feeHistoryOpen || Boolean(feeEntry)} recordId={feeEntry?.recordId} onClose={() => {setFeeHistoryOpen(false); clearFeeEntry?.()}} />
+  if (loading && !overview) return <><div className="growth-panel-state">加载中…</div>{historyDialog}</>
 
   if (!overview) {
     return (
-      <div className="growth-panel-state" role="alert">
+      <><div className="growth-panel-state" role="alert">
         <p>{error || '成长信息暂时无法加载'}</p>
         <button type="button" onClick={() => void requestOverview(view === 'new-life', false, true)}>重试</button>
-      </div>
+      </div>{historyDialog}</>
     )
   }
 
@@ -490,7 +493,7 @@ export const GrowthDockPane = memo(function GrowthDockPane({ view, cache, contro
         {rewardNotice ? <p className="growth-panel-success" role="status">{rewardNotice}</p> : null}
         {error ? <p className="growth-panel-error" role="alert">{error}</p> : null}
       </div>
-      <RegistrationFeeHistoryDialog open={feeHistoryOpen} onClose={() => setFeeHistoryOpen(false)} />
+      {historyDialog}
     </>
   )
 })

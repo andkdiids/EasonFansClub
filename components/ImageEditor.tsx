@@ -1,7 +1,7 @@
 'use client'
 
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   cloneImageEditorState,
   createImageEditorId,
@@ -30,6 +30,9 @@ import { UiIcon } from '@/components/UiIcon'
 
 type ImageEditorProps = Readonly<{
   file: File
+  inline?: boolean
+  initialTool?: ImageEditorTool
+  inlineStrip?: ReactNode
   onCancel: () => void
   onComplete: (file: File) => void
 }>
@@ -199,7 +202,7 @@ function resizeCrop(crop: ImageEditorRect, handle: CropHandle, point: ImageEdito
   return clampCropRect({ x: left, y: top, width: nextRight - left, height: nextBottom - top }, width, height)
 }
 
-function cropHandleAt(crop: ImageEditorRect, point: ImageEditorPoint): CropHandle | null {
+function cropHandleAt(crop: ImageEditorRect, point: ImageEditorPoint, screen?: {x: number; y: number}): CropHandle | null {
   const threshold = Math.max(18, Math.min(crop.width, crop.height) * 0.08)
   const handles: Array<[CropHandle, ImageEditorPoint]> = [
     ['nw', { x: crop.x, y: crop.y }],
@@ -207,7 +210,10 @@ function cropHandleAt(crop: ImageEditorRect, point: ImageEditorPoint): CropHandl
     ['sw', { x: crop.x, y: crop.y + crop.height }],
     ['se', { x: crop.x + crop.width, y: crop.y + crop.height }],
   ]
-  return handles.find(([, handle]) => pointDistance(point, handle) <= threshold)?.[0] || null
+  if (!screen) return handles.find(([, handle]) => pointDistance(point, handle) <= threshold)?.[0] || null
+  const distance = (handle: ImageEditorPoint) => Math.hypot((point.x-handle.x)*screen.x, (point.y-handle.y)*screen.y)
+  const nearest = handles.reduce((a,b) => distance(a[1]) <= distance(b[1]) ? a : b)
+  return distance(nearest[1]) <= 24 ? nearest[0] : null
 }
 
 function pointInCrop(crop: ImageEditorRect, point: ImageEditorPoint) {
@@ -239,7 +245,7 @@ function iconButtonClass() {
   return 'grid size-10 place-items-center rounded-md border border-white/15 bg-slate-950/55 text-white/70 opacity-75 shadow-lg backdrop-blur-sm transition hover:border-white/35 hover:bg-slate-900/80 hover:text-white hover:opacity-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30'
 }
 
-export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
+export function ImageEditor({ file, inline = false, initialTool = 'select', inlineStrip, onCancel, onComplete }: ImageEditorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const footerRef = useRef<HTMLElement>(null)
@@ -260,7 +266,13 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
   const [historyIndex, setHistoryIndex] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [floatingSelection, setFloatingSelection] = useState<FloatingSelectionPosition | null>(null)
-  const [tool, setTool] = useState<ImageEditorTool>('select')
+  const activePointer = useRef<number | null>(null)
+  const touchPoints = useRef(new Map<number, ImageEditorPoint>())
+  const [view, setView] = useState({scale:1,x:0,y:0})
+  const viewRef = useRef(view)
+  const pinchStart = useRef<{distance:number; midpoint:ImageEditorPoint; center:ImageEditorPoint; width:number; height:number; view:typeof view} | null>(null)
+  const pinchSuppressed = useRef(false)
+  const [tool, setTool] = useState<ImageEditorTool>(initialTool)
   const [shape, setShape] = useState<ImageEditorShape>('rect')
   const [cropRatio, setCropRatio] = useState<CropRatio>('free')
   const [color, setColor] = useState(COLORS[0])
@@ -322,6 +334,11 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     historyIndexRef.current = 0
     stateRef.current = initial
     interactionRef.current = null
+    activePointer.current = null
+    touchPoints.current.clear()
+    pinchStart.current = null
+    pinchSuppressed.current = false
+    resetView()
     setHistory([initial])
     setHistoryIndex(0)
     setSelectedId(null)
@@ -349,8 +366,10 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    document.body.classList.add('image-editor-open')
+    if (!inline) {
+      document.body.style.overflow = 'hidden'
+      document.body.classList.add('image-editor-open')
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !exportingRef.current) onCancel()
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
@@ -361,19 +380,26 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
-      document.body.style.overflow = previousOverflow
-      document.body.classList.remove('image-editor-open')
+      if (!inline) {
+        document.body.style.overflow = previousOverflow
+        document.body.classList.remove('image-editor-open')
+      }
       window.removeEventListener('keydown', onKeyDown)
       if (interactionFrameRef.current !== null) window.cancelAnimationFrame(interactionFrameRef.current)
       interactionFrameRef.current = null
       pendingPointRef.current = null
     }
-  }, [onCancel])
+  }, [inline, onCancel])
 
   useEffect(() => {
     if (!decoded || !canvasRef.current) return
     try {
-      const rendered = renderImageEditorState(decoded, state, IMAGE_EDITOR_PREVIEW_MAX_EDGE, selectedId, { showCropOverlay: tool === 'crop' })
+      const bounds = mainRef.current?.getBoundingClientRect()
+      const dimensions = imageEditorDimensions(decoded.width, decoded.height, state.rotation)
+      const layoutRatio = bounds ? Math.min(1, (bounds.width - 24)/dimensions.width, (bounds.height - 24)/dimensions.height) : 1
+      const rasterRatio = Math.min(1, IMAGE_EDITOR_PREVIEW_MAX_EDGE / Math.max(dimensions.width, dimensions.height))
+      const rendered = renderImageEditorState(decoded, state, IMAGE_EDITOR_PREVIEW_MAX_EDGE, selectedId, { showCropOverlay: tool === 'crop',
+        cropHandleSize: inline ? clamp(16 * rasterRatio / Math.max(.03,layoutRatio), 16, 80) : undefined })
       renderRef.current = rendered
       const canvas = canvasRef.current
       canvas.width = rendered.width
@@ -386,7 +412,7 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '图片预览失败')
     }
-  }, [decoded, selectedId, state, tool])
+  }, [decoded, inline, selectedId, state, tool])
 
   useEffect(() => {
     const update = () => floatingPositionUpdateRef.current()
@@ -397,7 +423,7 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
 
   useEffect(() => {
     floatingPositionUpdateRef.current()
-  }, [decoded, selectedId, state, tool])
+  }, [decoded, inline, selectedId, state, tool])
 
   function replaceCurrentState(next: ImageEditorState) {
     const cloned = cloneImageEditorState(next)
@@ -465,6 +491,7 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
 
   function chooseTool(nextTool: ImageEditorTool) {
     setTool(nextTool)
+    if (inline && nextTool !== tool) resetView()
     setError('')
     const selected = stateRef.current.annotations.find((annotation) => annotation.id === selectedId)
     if (nextTool === 'text' && selected?.type === 'text') {
@@ -486,12 +513,43 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     return clientPointToImagePoint(event.clientX, event.clientY, canvasRef.current, viewRect)
   }
 
+  function resetView() {
+    const initial = {scale:1,x:0,y:0}
+    viewRef.current = initial
+    setView(initial)
+  }
+
+  function twoTouchGeometry() {
+    const [a,b] = [...touchPoints.current.values()]
+    if (!a || !b) return null
+    return {distance:Math.max(1,pointDistance(a,b)), midpoint:{x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
+  }
+
   function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
     if (!decoded || exporting || decodeError) return
+    if (inline && event.pointerType === 'touch') {
+      touchPoints.current.set(event.pointerId,{x:event.clientX,y:event.clientY})
+      event.currentTarget.setPointerCapture(event.pointerId)
+      const geometry = twoTouchGeometry()
+      if (geometry || pinchSuppressed.current) {
+        event.preventDefault()
+        if (!pinchSuppressed.current && geometry) {
+          discardInteraction()
+          pinchSuppressed.current = true
+          const rect = event.currentTarget.getBoundingClientRect()
+          const base = viewRef.current
+          pinchStart.current = {...geometry,center:{x:rect.left+rect.width/2-base.x,y:rect.top+rect.height/2-base.y},
+            width:rect.width/base.scale,height:rect.height/base.scale,view:base}
+        }
+        return
+      }
+    }
+    if (inline && (!event.isPrimary || event.button !== 0 || activePointer.current !== null)) return
     const point = currentPoint(event)
     if (!point) return
     event.preventDefault()
-    if (event.pointerType !== 'mouse') event.currentTarget.setPointerCapture(event.pointerId)
+    if (inline || event.pointerType !== 'mouse') event.currentTarget.setPointerCapture(event.pointerId)
+    if (inline) activePointer.current = event.pointerId
     if (interactionFrameRef.current !== null) window.cancelAnimationFrame(interactionFrameRef.current)
     interactionFrameRef.current = null
     pendingPointRef.current = null
@@ -511,7 +569,10 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     const dimensions = imageEditorDimensions(decoded.width, decoded.height, baseState.rotation)
     if (tool === 'crop') {
       const currentCrop = baseState.crop
-      const handle = currentCrop ? cropHandleAt(currentCrop, point) : null
+      const rect = event.currentTarget.getBoundingClientRect()
+      const viewRect = renderRef.current?.viewRect
+      const screen = inline && viewRect ? {x:rect.width/viewRect.width,y:rect.height/viewRect.height} : undefined
+      const handle = currentCrop ? cropHandleAt(currentCrop, point, screen) : null
       const mode = handle ? 'crop-resize' : currentCrop && pointInCrop(currentCrop, point) ? 'crop-move' : 'crop-new'
       interactionRef.current = { baseIndex, baseState, mode, handle: handle || undefined, start: point, changed: false }
       return
@@ -575,7 +636,13 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     } else if (interaction.mode === 'crop-move' && interaction.baseState.crop) {
       next = { ...interaction.baseState, crop: moveCrop(interaction.baseState.crop, { x: point.x - interaction.start.x, y: point.y - interaction.start.y }, dimensions.width, dimensions.height) }
     } else if (interaction.mode === 'crop-resize' && interaction.baseState.crop && interaction.handle) {
-      next = { ...interaction.baseState, crop: resizeCrop(interaction.baseState.crop, interaction.handle as CropHandle, point, dimensions.width, dimensions.height) }
+      const crop = interaction.baseState.crop
+      const handle = interaction.handle as CropHandle
+      const target = inline ? {
+        x: crop.x + (handle.includes('e') ? crop.width : 0) + point.x - interaction.start.x,
+        y: crop.y + (handle.includes('s') ? crop.height : 0) + point.y - interaction.start.y,
+      } : point
+      next = { ...interaction.baseState, crop: resizeCrop(crop, handle, target, dimensions.width, dimensions.height) }
     } else if (interaction.id) {
       const baseTarget = interaction.baseState.annotations.find((annotation) => annotation.id === interaction.id)
       const currentTarget = current.annotations.find((annotation) => annotation.id === interaction.id)
@@ -630,6 +697,27 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (inline && touchPoints.current.has(event.pointerId)) {
+      touchPoints.current.set(event.pointerId,{x:event.clientX,y:event.clientY})
+      if (pinchSuppressed.current) {
+        event.preventDefault()
+        const a = pinchStart.current
+        const b = twoTouchGeometry()
+        if (a && b) {
+          const scale = clamp(a.view.scale * b.distance / a.distance, 1, 4)
+          const ratio = scale/a.view.scale
+          const dx = a.width*(scale-1)/2
+          const dy = a.height*(scale-1)/2
+          const next = {scale,
+            x:clamp(b.midpoint.x-a.center.x-(a.midpoint.x-a.center.x-a.view.x)*ratio,-dx,dx),
+            y:clamp(b.midpoint.y-a.center.y-(a.midpoint.y-a.center.y-a.view.y)*ratio,-dy,dy)}
+          viewRef.current = next
+          setView(next)
+        }
+        return
+      }
+    }
+    if (inline && activePointer.current !== event.pointerId) return
     const interaction = interactionRef.current
     if (!interaction || !decoded) return
     const point = currentPoint(event)
@@ -640,14 +728,24 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
 
   function handleMouseMove(event: ReactMouseEvent<HTMLCanvasElement>) {
     const interaction = interactionRef.current
-    if (!interaction || !decoded || event.buttons === 0) return
+    if (inline || !interaction || !decoded || event.buttons === 0) return
     const point = currentPoint(event)
     if (!point) return
     event.preventDefault()
     queueInteractionPoint(point)
   }
 
+  function finishPinchPointer(event: ReactPointerEvent<HTMLCanvasElement>) {
+    touchPoints.current.delete(event.pointerId)
+    if (!pinchSuppressed.current) return false
+    if (touchPoints.current.size < 2) pinchStart.current = null
+    if (!touchPoints.current.size) pinchSuppressed.current = false
+    return true
+  }
+
   function handlePointerUp(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (inline && (finishPinchPointer(event) || activePointer.current !== event.pointerId)) return
+    activePointer.current = null
     const point = interactionRef.current ? currentPoint(event) : null
     if (point) pendingPointRef.current = point
     flushInteractionFrame()
@@ -657,11 +755,18 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
   }
 
   function handlePointerCancel(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (inline && (finishPinchPointer(event) || activePointer.current !== event.pointerId)) return
+    activePointer.current = null
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    discardInteraction()
+  }
+
+  function discardInteraction() {
+    activePointer.current = null
     if (interactionFrameRef.current !== null) window.cancelAnimationFrame(interactionFrameRef.current)
     interactionFrameRef.current = null
     pendingPointRef.current = null
     lastQueuedPointRef.current = null
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
     const interaction = interactionRef.current
     if (!interaction) return
     const restored = historyRef.current.slice()
@@ -692,12 +797,14 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
   }
 
   function rotate() {
+    if (inline) resetView()
     if (!decoded || exporting) return
     commitState(rotateImageEditorState(stateRef.current, decoded.width, decoded.height))
     setSelectedId(null)
   }
 
   function restoreOriginal() {
+    if (inline) resetView()
     commitState(createInitialImageEditorState())
     setSelectedId(null)
     setTextDraft('')
@@ -786,27 +893,28 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
 
   const editorDisabled = !decoded || Boolean(decodeError) || exporting
   const layer = (
-    <div data-image-editor-overlay className="fixed inset-0 z-[100200] flex min-h-0 flex-col bg-slate-950 text-white" style={{ zIndex: 100200 }} role="dialog" aria-modal="true" aria-label="图片编辑">
+    <div data-image-editor-overlay={!inline || undefined} data-workflow-inline-editor={inline || undefined} className={inline ? 'flex min-h-0 flex-col rounded-lg bg-slate-950 text-white' : 'fixed inset-0 z-[100200] flex min-h-0 flex-col bg-slate-950 text-white'} style={inline ? undefined : { zIndex: 100200 }} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-label="图片编辑">
       <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-white/10 px-3 py-2 sm:px-5">
         <button type="button" onClick={onCancel} disabled={exporting} className="min-h-10 px-2 text-sm font-black text-white/75 disabled:opacity-40">取消</button>
         <strong className="text-sm font-black tracking-wide">图片编辑</strong>
         <button type="button" onClick={() => void complete()} disabled={editorDisabled} className="min-h-10 bg-sky-500 px-4 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-40">{exporting ? '导出中…' : '完成'}</button>
       </header>
 
-      <main ref={mainRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6">
-        <div className="pointer-events-none absolute right-3 top-3 z-20 flex gap-2">
-          <button type="button" onClick={undo} disabled={historyIndex <= 0 || exporting} className={`${iconButtonClass()} pointer-events-auto`} aria-label="撤销" title="撤销"><UiIcon name="undo" className="size-5" /></button>
-          <button type="button" onClick={redo} disabled={historyIndex >= history.length - 1 || exporting} className={`${iconButtonClass()} pointer-events-auto`} aria-label="重做" title="重做"><UiIcon name="redo" className="size-5" /></button>
+      <main ref={mainRef} style={inline ? {position:"relative", height:"clamp(9rem,35dvh,22rem)", flex:"none"} : undefined} className={'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6' + (inline ? ' h-[clamp(9rem,35dvh,22rem)] flex-none' : '')}>
+        <div className="pointer-events-none absolute right-3 top-3 z-20 flex gap-2" style={inline ? {position:"absolute",top:8,right:8,zIndex:20,display:"flex",gap:4,pointerEvents:"none"} : undefined}>
+          <button type="button" onClick={undo} disabled={historyIndex <= 0 || exporting} className={`${iconButtonClass()} pointer-events-auto`} style={inline ? {pointerEvents:"auto"} : undefined} aria-label="撤销" title="撤销"><UiIcon name="undo" className="size-5" /></button>
+          <button type="button" onClick={redo} disabled={historyIndex >= history.length - 1 || exporting} className={`${iconButtonClass()} pointer-events-auto`} style={inline ? {pointerEvents:"auto"} : undefined} aria-label="重做" title="重做"><UiIcon name="redo" className="size-5" /></button>
         </div>
         {decodeError ? <div className="max-w-sm space-y-3 text-center"><p className="text-sm font-bold text-rose-300">{decodeError}</p><p className="text-xs font-bold text-white/55">这张图片无法在当前浏览器中编辑，可以取消并按原有流程继续上传。</p></div> : null}
         {!decodeError && !decoded ? <p className="text-sm font-bold text-white/65">正在准备图片…</p> : null}
-        {decoded ? <canvas ref={canvasRef} className="block max-h-full max-w-full bg-black object-contain shadow-2xl" style={{ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' }} onContextMenu={(event) => event.preventDefault()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onMouseMove={handleMouseMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerCancel} aria-label="图片编辑画布" /> : null}
+        {decoded ? <canvas ref={canvasRef} className="block max-h-full max-w-full bg-black object-contain shadow-2xl" style={{ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', transform: inline ? 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')' : undefined }} onContextMenu={(event) => event.preventDefault()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onMouseMove={handleMouseMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerCancel} onLostPointerCapture={inline ? handlePointerCancel : undefined} aria-label="图片编辑画布" /> : null}
         {selectedId && floatingSelection ? <>
           <button type="button" data-image-editor-floating-delete onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); removeSelected() }} disabled={exporting} className={`${iconButtonClass()} fixed z-30 text-rose-200`} style={{ left: floatingSelection.deleteLeft, top: floatingSelection.deleteTop }} aria-label="删除当前标注" title="删除当前标注"><UiIcon name="trash" className="size-5" /></button>
           <button type="button" data-image-editor-floating-copy onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); copySelected() }} disabled={exporting} className={`${iconButtonClass()} fixed z-30`} style={{ left: floatingSelection.copyLeft, top: floatingSelection.copyTop }} aria-label="复制当前标注" title="复制当前标注"><span className="relative grid size-6 place-items-center"><UiIcon name="copy" className="size-5" /><span aria-hidden="true" className="absolute -right-2 -top-2 text-[9px] font-black leading-none text-sky-200">+1</span></span></button>
         </> : null}
       </main>
 
+      {inlineStrip ? <div className="bg-[var(--surface)] text-[var(--foreground)]">{inlineStrip}</div> : null}
       <footer ref={footerRef} className="shrink-0 border-t border-white/10 bg-slate-900/95 pb-[env(safe-area-inset-bottom)]">
         <div className="flex gap-2 overflow-x-auto px-3 py-2 sm:justify-center">
           <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'select')} onClick={() => chooseTool('select')}>选择</button>
@@ -847,5 +955,5 @@ export function ImageEditor({ file, onCancel, onComplete }: ImageEditorProps) {
     </div>
   )
 
-  return typeof document !== 'undefined' ? createPortal(layer, document.body) : null
+  return inline ? layer : typeof document !== 'undefined' ? createPortal(layer, document.body) : null
 }

@@ -1,3 +1,4 @@
+import { parseComposerMediaOrder } from '@/lib/composer-media-order'
 import { composerDraftIdForPost, isComposerSubmissionRecorded, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
 import { NextResponse } from 'next/server'
@@ -37,6 +38,7 @@ type DraftRow = {
   richContent: unknown
   imageUrls: unknown
   videoAssetIds: unknown
+  mediaOrder: unknown
   pendingSticker: unknown
   topicNames: unknown
   expiryType: import('@prisma/client').PostExpiryType | null
@@ -65,6 +67,7 @@ function serializeDraft(row: DraftRow): ServerPostDraft {
     richContent: row.richContent,
     imageUrls: row.imageUrls,
     videoAssetIds: row.videoAssetIds,
+    mediaOrder: row.mediaOrder,
     pendingSticker: row.pendingSticker,
     topicNames: row.topicNames,
     expiryType: row.expiryType,
@@ -117,6 +120,14 @@ function parseDraftInput(body: Record<string, unknown>): DraftInputResult {
     }
   }
 
+  let mediaOrder: ReturnType<typeof parseComposerMediaOrder>
+  if (body.mediaOrder !== undefined) {
+    if (process.env.POST_COMPOSER_MEDIA_ORDER !== '1' || !Array.isArray(body.imageUrls) || !videoAssetIds) {
+      return {ok: false, message: 'INVALID_MEDIA_ORDER', errors: {form: 'INVALID_MEDIA_ORDER'}}
+    }
+    try { mediaOrder = parseComposerMediaOrder(body.mediaOrder, parseContentImageUrls(body.imageUrls).length, videoAssetIds.length) }
+    catch { return {ok: false, message: 'INVALID_MEDIA_ORDER', errors: {form: 'INVALID_MEDIA_ORDER'}} }
+  }
   const parsed = parsePostDraftPayload({
     boardId: typeof body.boardId === 'string' ? body.boardId : '',
     title: body.title,
@@ -124,6 +135,7 @@ function parseDraftInput(body: Record<string, unknown>): DraftInputResult {
     richContent,
     imageUrls: body.imageUrls,
     videoAssetIds,
+    mediaOrder,
     pendingSticker: body.pendingSticker,
     topicNames: body.topicNames,
     expiryType: body.expiryType,
@@ -175,6 +187,7 @@ function draftWriteData(value: PostDraftPayload) {
     content: value.content,
     richContent: value.richContent ? value.richContent as Prisma.InputJsonValue : Prisma.DbNull,
     imageUrls: value.imageUrls as Prisma.InputJsonValue,
+    mediaOrder: value.mediaOrder ?? Prisma.DbNull,
     ...(value.videoAssetIds ? { videoAssetIds: value.videoAssetIds as Prisma.InputJsonValue } : {}),
     pendingSticker: value.pendingSticker ? value.pendingSticker as Prisma.InputJsonValue : Prisma.DbNull,
     topicNames: value.topicNames as Prisma.InputJsonValue,
@@ -257,10 +270,14 @@ export async function PUT(request: Request) {
         // Retry after a lost acknowledgement: identical content is not another edit.
         const currentDraft = serializeDraft(current)
         // Old Web/App versions omit publish settings, so keep the persisted privacy and schedule.
+        const nextVideos = input.value.videoAssetIds ?? currentDraft.videoAssetIds
+        const sameMedia = JSON.stringify([input.value.imageUrls, nextVideos ?? []]) ===
+          JSON.stringify([currentDraft.imageUrls, currentDraft.videoAssetIds ?? []])
         const proposed = {
           ...input.value,
           publishSettings: input.value.publishSettings ?? currentDraft.publishSettings,
-          videoAssetIds: input.value.videoAssetIds ?? currentDraft.videoAssetIds,
+          videoAssetIds: nextVideos,
+          mediaOrder: input.value.mediaOrder ?? (sameMedia ? currentDraft.mediaOrder : undefined),
         }
         if (postDraftPayloadKey(currentDraft) === postDraftPayloadKey(proposed)) {
           return { kind: 'saved' as const, draft: current }
@@ -270,7 +287,7 @@ export async function PUT(request: Request) {
         }
         const updated = await tx.postDraft.updateMany({
           where: { id: current.id, userId: auth.user.id, version: expectedVersion },
-          data: { ...draftWriteData(input.value), version: { increment: 1 } },
+          data: { ...draftWriteData(proposed), version: { increment: 1 } },
         })
         if (updated.count !== 1) {
           return {

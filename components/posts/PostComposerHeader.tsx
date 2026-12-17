@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Children, isValidElement, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 
 export const composerPanel = 'post-composer mx-auto w-full min-w-0 max-w-[52rem] rounded-2xl bg-white text-slate-800 dark:bg-slate-950 dark:text-slate-100'
 export const composerSection = 'min-w-0 px-4 py-5 sm:px-7'
@@ -70,12 +70,41 @@ export function ComposerChoiceList<T extends string>({ label, options, value, on
   )
 }
 
-export function PostComposerSettings({ children }: { children: ReactNode }) {
+export function PostComposerSettings({ children, groupTiming, timingLabel }: {
+  children: ReactNode; groupTiming?: boolean; timingLabel?: string
+}) {
   const id = useId()
+  const [showTiming, setShowTiming] = useState(false)
+  const main: ReactNode[] = []
+  const timing: ReactNode[] = []
+  let hasError = false
+  if (groupTiming) Children.toArray(children).forEach(child => {
+    if (isValidElement<{ icon?: string; forceOpen?: boolean }>(child) &&
+        (child.props.icon === 'expiry' || child.props.icon === 'schedule')) {
+      timing.push(child)
+      if (child.props.forceOpen) hasError = true
+    } else main.push(child)
+  })
+  const expanded = showTiming || hasError
   return (
     <section aria-labelledby={id} className="min-w-0 border-t border-slate-100 pt-2 dark:border-slate-800">
       <h2 id={id} className="py-2 text-xs font-semibold text-slate-500 dark:text-slate-400">发布设置</h2>
-      <div className="min-w-0 divide-y divide-slate-100 dark:divide-slate-800">{children}</div>
+      <div className="min-w-0 divide-y divide-slate-100 dark:divide-slate-800">
+        {timing.length ? <>
+          {main}
+          <div>
+            <button type="button" className="workflow-timing" aria-expanded={expanded} aria-controls={id + '-timing'}
+              onClick={() => setShowTiming(!expanded)}>
+              <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <path d="M3 7h5m6 0h7M3 17h9m6 0h3" /><circle cx="11" cy="7" r="3" /><circle cx="15" cy="17" r="3" />
+              </svg>
+              进阶设置<span>{timingLabel || '限时与定时'}</span>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d={expanded ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} /></svg>
+            </button>
+            <div id={id + '-timing'} hidden={!expanded}>{timing}</div>
+          </div>
+        </> : children}
+      </div>
     </section>
   )
 }

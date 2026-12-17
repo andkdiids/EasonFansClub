@@ -32,10 +32,18 @@ test('发布和编辑表单都把剪贴板图片交给同一个附件上传器',
   assert.match(editForm, /onBusyChange=\{setImagesUploading\}/u)
 })
 
-test('附件上传器复用 addFiles 队列并在失败时不占用 9 张名额', () => {
+test('附件上传器共用 addFiles 队列，失败的附件重试使用同一个名额', () => {
   assert.match(uploader, /export type ContentImageUploaderHandle/u)
   assert.match(uploader, /addFiles: \(files: File\[\]\) => void/u)
-  assert.match(uploader, /useImperativeHandle\(ref, \(\) => \(\{\s*addFiles,\s*getUploadState,\s*getLocalPreviewAssets:/u)
+  const handle = uploader.match(/useImperativeHandle\(ref,\s*\(\)\s*=>\s*\(\{([\s\S]*?)^ {2}\}\)\)/mu)?.[1]
+  assert.ok(handle, 'the uploader binds its public imperative handle')
+  for (const member of ['addFiles', 'getUploadState', 'getLocalPreviewAssets']) {
+    assert.match(handle, new RegExp('^\\s*' + member + '\\s*[:,(]', 'mu'))
+  }
+  assert.match(uploader, /freshCount = existingCount \+ valueRef\.current\.length \+ pendingUploadsRef\.current\.length/u)
+  assert.match(uploader, /freshRemaining = Math\.max\(0, MAX_CONTENT_IMAGES - freshCount\)/u)
+  assert.match(uploader, /const limited = accepted\.slice\(0, freshRemaining\)/u)
+  assert.match(uploader, /A retry reuses its own slot[\s\S]*?updatePendingUpload\(item\.id, runItem\)/u)
   assert.match(uploader, /const pendingCount = pendingUploadsRef\.current\.filter\(\(item\) => isBusyPhase\(item\.phase\)\)\.length/u)
   assert.match(uploader, /最多只能添加 \$\{MAX_CONTENT_IMAGES\} 张图片。/u)
   assert.match(uploader, /readClipboardImageFiles\(\)/u)
