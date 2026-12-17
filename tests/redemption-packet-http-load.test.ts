@@ -48,6 +48,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     try { writeFileSync(cpuWindowFile, JSON.stringify(cpuWindows), { mode: 0o600 }) }
     catch { console.log(JSON.stringify({ phase: 'qa-cpu-windows', status: 'unsupported', reason: 'artifact-unavailable' })) }
   })
+  const appWaitSampling = matched && process.env.PACKET_LOAD_QA_APP_WAIT === '1'
   const dense = realEdge !== 0 && (matched || profile === 'paired100')
   const workload = matched ? 'matched10-requires-all-commits' : 'equal-offered-not-matched-commits'
   const sizes = (process.env.PACKET_LOAD_QA_SIZES || '50,100').split(',').map(Number)
@@ -253,10 +254,10 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       }))
     }
     type ProbeRow = { slot?: number; kind?: string; startedAt: number; lagMs?: number; status: number; ms: number; json: { code?: string; count?: number }; valid?: boolean }
-    async function probe(start = performance.now(), at = Date.now() + (realEdge ? 250 : 0)): Promise<ProbeRow[]> {
+    async function probe(start = performance.now(), at = Date.now() + (realEdge ? 250 : 0), timing?: {wave: number; phase: 'idle' | 'mixed'}): Promise<ProbeRow[]> {
       if (realProbeDriver) {
         const received = once(realProbeDriver, 'message', { signal: AbortSignal.timeout(10_000) })
-        realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), cookies: qaBrowserCookies, at, dense, expectedNoticeCounts, board: probeBoard?.slug, post: probePost })
+        realProbeDriver.send({ port: realEdge, tokens: people.slice(1, 11).map(u => u.token), cookies: qaBrowserCookies, at, dense, expectedNoticeCounts, board: probeBoard?.slug, post: probePost, ...(appWaitSampling ? {timing} : {}) })
         const [message] = await received
         assert.ok(Array.isArray(message.rows), String(message.failure || 'Invalid probe response'))
         return message.rows
@@ -358,9 +359,10 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const idleAfter = dense && waveIndex++ % 2 === 1
       await Promise.all(people.slice(1, 11).map(user => request(user)))
       const idleProbe = async () => {
-        if (!cpuWindowFile) return probe()
+        const timing = appWaitSampling ? {wave: waveIndex, phase: 'idle' as const} : undefined
+        if (!cpuWindowFile) return probe(undefined, undefined, timing)
         const startEpochMs = Date.now()
-        const rows = await probe()
+        const rows = await probe(undefined, undefined, timing)
         cpuWindows.push({ wave: waveIndex, window: 'idle', startEpochMs, endEpochMs: Date.now() })
         return rows
       }
@@ -393,7 +395,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       }))).then(rows => {
         burstElapsed = Math.round(performance.now() - burstStart)
         return rows
-      }), probe(burstStart, at)])
+      }), probe(burstStart, at, appWaitSampling ? {wave: waveIndex, phase: 'mixed'} : undefined)])
       if (cpuWindowFile) cpuWindows.push({ wave: waveIndex, window: 'mixed', startEpochMs: at, endEpochMs: Date.now() })
       if (split) {
         edgeForwarded = outcomes.filter(row => row.admission === 'forwarded').length

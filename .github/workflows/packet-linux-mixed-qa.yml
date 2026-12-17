@@ -26,6 +26,10 @@ on:
         description: 'Passively sample isolated MySQL CPU and host PSI (matched10 only)'
         type: boolean
         default: false
+      app_wait_sampling:
+        description: 'Isolated per-route stage timings (matched10 only)'
+        type: boolean
+        default: false
       arm_order:
         description: "Reverse arm order for a diagnostic repeat without changing thresholds"
         type: choice
@@ -91,7 +95,7 @@ jobs:
       - name: Compare matched app connection budgets through real Nginx
         env:
           PACKET_LOAD_QA_CPU_WINDOWS: ${{ (github.event_name == 'workflow_dispatch' && inputs.load_profile == 'matched10' && inputs.cpu_window_sampling) && '1' || '0' }}
-          PACKET_LOAD_QA_APP_WAIT: ${{ (github.event_name == 'workflow_dispatch' && inputs.load_profile == 'app-wait-preflight') && '1' || '0' }}
+          PACKET_LOAD_QA_APP_WAIT: ${{ (github.event_name == 'workflow_dispatch' && (inputs.load_profile == 'app-wait-preflight' || (inputs.load_profile == 'matched10' && inputs.app_wait_sampling))) && '1' || '0' }}
           PACKET_LOAD_QA_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
           PACKET_LOAD_QA_PHASES: ${{ (github.event_name == 'workflow_dispatch' && inputs.phase_sampling) && '1' || '0' }}
           PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'matched10' }}
@@ -100,7 +104,7 @@ jobs:
           PACKET_LOAD_QA_ARM_ORDER: ${{ inputs.arm_order || 'split-first' }}
         run: bash tests/fixtures/packet-hosted-linux-qa.sh
       - name: Save isolated phase samples
-        if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.phase_sampling || inputs.load_profile == 'app-wait-preflight' || (inputs.load_profile == 'matched10' && inputs.cpu_window_sampling)) }}
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.phase_sampling || inputs.load_profile == 'app-wait-preflight' || (inputs.load_profile == 'matched10' && (inputs.cpu_window_sampling || inputs.app_wait_sampling))) }}
         uses: actions/upload-artifact@v4
         with:
           name: packet-qa-phase-samples

@@ -136,6 +136,6 @@ export async function GET(request: Request) {
     },
   }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } })
   timing?.mark('response-sync')
-  timing?.finish()
+  if (user) timing?.finish()
   return response
 }

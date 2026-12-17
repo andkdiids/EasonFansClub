@@ -94,12 +94,12 @@ for mode in "${arms[@]}"; do
   fi
   app_wait_node=()
   app_wait_dir=
-  if [[ "${PACKET_LOAD_QA_APP_WAIT:-0}" == 1 && "$PACKET_LOAD_QA_PROFILE" == app-wait-preflight ]]; then
+  if [[ "${PACKET_LOAD_QA_APP_WAIT:-0}" == 1 && ( "$PACKET_LOAD_QA_PROFILE" == app-wait-preflight || "$PACKET_LOAD_QA_PROFILE" == matched10 ) ]]; then
     app_wait_dir="${RUNNER_TEMP:?timings require isolated runner temp}/packet-qa-phase-samples"
     mkdir -p -- "$app_wait_dir"
     app_wait_node=(--import ./tests/fixtures/packet-qa-route-wait-preloader.mjs)
   fi
-  DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" PACKET_LOAD_QA_APP_WAIT_FILE="${app_wait_dir:+$app_wait_dir/$mode-app-wait.json}" PACKET_LOAD_QA_PHASE_ROLE=web node "${phase_node[@]}" "${app_wait_node[@]}" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
+  DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" PACKET_LOAD_QA_APP_WAIT_FILE="${app_wait_dir:+$app_wait_dir/$mode-app-wait.json}" PACKET_LOAD_QA_REAL_EDGE_PORT="$port" PACKET_LOAD_QA_PHASE_ROLE=web node "${phase_node[@]}" "${app_wait_node[@]}" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
   main_pid=$!
   if ! await_http http://127.0.0.1:3000/api/notifications/unread-count 401; then tail -n 16 "$dir/main.log"; exit 1; fi
   if ! await_http "http://127.0.0.1:$port/api/notifications/unread-count" 401; then
