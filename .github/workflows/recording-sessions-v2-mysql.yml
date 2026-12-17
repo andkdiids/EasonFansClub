@@ -56,6 +56,8 @@ on:
       - 'lib/official-frame-backfill.ts'
       - 'tests/official-frame-auto-grant.mysql.integration.ts'
       - 'tests/avatar-frame-market.mysql.integration.ts'
+      - 'tests/frame-review-queue.mysql.test.ts'
+      - 'lib/studio/admin-replace-frame-source.ts'
       - 'lib/badge-prescription-amount.ts'
       - 'tests/badge-prescription-amount-mysql.test.ts'
       - 'prisma/migrations/*_add_prescription_amount_badge_rule/**'
@@ -489,6 +491,7 @@ jobs:
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
           diff -u "$qa_dir/before.sql" "$qa_dir/after.sql"
           AVATAR_FRAME_DATABASE_URL="$DATABASE_URL" pnpm exec tsx --test tests/avatar-frame-mysql.test.ts
+          ECFC_FRAME_REVIEW_MYSQL_QA=1 pnpm exec tsx --test tests/frame-review-queue.mysql.test.ts
           pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts tests/official-frame-auto-grant.mysql.integration.ts tests/forum-post-reward.mysql.integration.ts tests/post-composer-lifecycle-mysql.test.ts
 
       - name: Preserve avatar market real MySQL evidence

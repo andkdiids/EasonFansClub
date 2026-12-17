@@ -8,7 +8,7 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
 }, async () => {
   const url = new URL(process.env.DATABASE_URL || '')
   assert.equal(url.hostname, '127.0.0.1')
-  assert.equal(url.port, '33407')
+  assert.ok(['33407', '3306'].includes(url.port), 'requires the provisioned loopback QA port')
   assert.equal(url.pathname, '/beethoven_market_qa')
   assert.equal(url.protocol, 'mysql:')
   const [{ prisma }, { reviewFrameSubmission }, { loadFrameQueue }] = await Promise.all([
