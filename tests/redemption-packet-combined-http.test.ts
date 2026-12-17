@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {createServer} from 'node:http'
+import {once} from 'node:events'
+import test from 'node:test'
+import {PrismaClient} from '@prisma/client'
+
+const url=process.env.REDEMPTION_QA_DATABASE_URL
+if(url){
+  const p=new URL(url)
+  assert.ok(p.hostname==='127.0.0.1' && ['/combined_packet_qa','/redemption_center_qa'].includes(p.pathname),'Refusing non-isolated MySQL')
+  process.env.DATABASE_URL=url
+}
+test('authenticated loopback HTTP: lost response, owner-only recovery and independent switch-off', {skip:!url,timeout:60_000},async()=>{
+  if(!url)throw new Error('Missing dedicated database')
+  Object.assign(process.env,{
+    NODE_ENV:'production',
+    REDEMPTION_PACKET_SECRET:'combined-qa-isolated-packet-secret',
+    MOBILE_ACCESS_TOKEN_SECRET:'combined-qa-isolated-access-signature-secret',
+    REDEMPTION_PACKET_COMBINED_DRAFTS:'1',REDEMPTION_PACKET_COMBINED_ROLLOUT:'combined-reader-v1',
+    REDEMPTION_PACKET_COMBINED_CLAIMS:'1',REDEMPTION_PACKET_COMBINED_PUBLISH:'1',
+  })
+  delete process.env.REDEMPTION_PACKET_COMBINED_QA
+  const db=new PrismaClient({datasources:{db:{url}}})
+  const routes=await import('../app/api/redemption-codes/packets/route')
+  const packets=await import('../lib/redemption-packets')
+  const {issueMobileSession}=await import('../lib/mobile-auth')
+  const id='http-combined-'+randomUUID()
+  const users:string[]=[], packetIds:string[]=[]
+  const make=async(suffix:string)=>{
+    const name=id+suffix
+    const u=await db.user.create({data:{username:name,usernameNormalized:name,nickname:name,passwordHash:'fixture-only',points:0,status:'ACTIVE',Profile:{create:{displayName:name}}}})
+    users.push(u.id)
+    return u
+  }
+  let origin=''
+  let drop=false
+  let claimWrites=0
+  const server=createServer(async(req,res)=>{
+    try{
+      if(req.method!=='POST'||req.url!=='/api/redemption-codes/packets'){res.writeHead(404).end();return}
+      const pieces:Buffer[]=[]
+      for await(const piece of req) pieces.push(Buffer.from(piece))
+      const body=Buffer.concat(pieces).toString('utf8')
+      const parsed=JSON.parse(body)
+      if(parsed.action==='CLAIM')claimWrites++
+      const headers=new Headers()
+      for(const [key,value] of Object.entries(req.headers))if(typeof value==='string')headers.set(key,value)
+      const response=await routes.POST(new Request(origin+req.url,{method:'POST',headers,body}))
+      if(drop && parsed.action==='CLAIM' && response.status===200){drop=false;res.destroy();return}
+      response.headers.forEach((v,k)=>res.setHeader(k,v))
+      res.writeHead(response.status).end(await response.text())
+    }catch{res.writeHead(500).end()}
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const binding=server.address()
+  assert.ok(binding&&typeof binding!=='string')
+  origin='http://127.0.0.1:'+binding.port
+  const request=(body:unknown,token?:string)=>fetch(origin+'/api/redemption-codes/packets',{
+    method:'POST',headers:{'content-type':'application/json',origin,...(token?{authorization:'Bearer '+token}:{})},body:JSON.stringify(body),
+  })
+  try{
+    const [owner,stranger]=await Promise.all([make('one'),make('two')])
+    const [main,other]=await Promise.all([issueMobileSession(owner),issueMobileSession(stranger)])
+    const draft=await packets.createPacket(owner.id,{name:'HTTP fixture',password:id,expiryMode:'UNTIL_SOLD_OUT',totalSlots:3,perUser:2,allowEarlyEnd:true,
+      reward:{type:'COMBINED_V1',budget:81,groups:[{key:'h',name:'HTTP fixture',count:3,points:27,lucky:true,bonuses:[]}]}})
+    packetIds.push(draft.id)
+    delete process.env.REDEMPTION_PACKET_COMBINED_PUBLISH
+    await assert.rejects(packets.transitionPacket(owner.id,draft.id,'PUBLISH'))
+    process.env.REDEMPTION_PACKET_COMBINED_PUBLISH='1'
+    await packets.transitionPacket(owner.id,draft.id,'PUBLISH')
+    delete process.env.REDEMPTION_PACKET_COMBINED_PUBLISH
+    const protocol='COMBINED_RECEIPT_V1'
+    const requestKey=randomUUID()
+    const common={password:id,packetId:draft.id,requestKey,protocol}
+    assert.equal((await request({...common,action:'COMBINED_STATUS'},'invalid-fixture-token')).status,401)
+    drop=true
+    const delivery=await request({...common,action:'CLAIM'},main.accessToken).catch(()=>null)
+    assert.ok(delivery===null,delivery?('expected disconnected response; got '+delivery.status+' '+await delivery.text()):'')
+    assert.equal(claimWrites,1)
+    const recovery=await request({...common,action:'COMBINED_STATUS'},main.accessToken)
+    assert.equal(recovery.status,200)
+    const found=await recovery.json()
+    assert.equal(found.receipt.pointsAmount,27)
+    assert.equal(found.receipt.status,'GRANTED')
+    assert.equal((await (await request({...common,action:'COMBINED_STATUS'},other.accessToken)).json()).receipt,null)
+    delete process.env.REDEMPTION_PACKET_COMBINED_CLAIMS
+    const denied=await request({...common,action:'CLAIM',requestKey:randomUUID(),previousReceiptId:found.receipt.id},main.accessToken)
+    assert.equal(denied.status,409)
+    const still=await (await request({...common,action:'COMBINED_STATUS'},main.accessToken)).json()
+    assert.equal(still.receipt.id,found.receipt.id)
+    assert.equal(await db.redemptionPacketClaim.count({where:{packetId:draft.id}}),1)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:owner.id}})).points,27)
+  }finally{
+    await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()))
+    await db.redemptionPacketFailure.deleteMany({where:{packetId:{in:packetIds}}})
+    await db.redemptionPacketClaim.deleteMany({where:{packetId:{in:packetIds}}})
+    await db.redemptionPacket.deleteMany({where:{id:{in:packetIds}}})
+    await db.user.deleteMany({where:{id:{in:users}}})
+    await db.$disconnect()
+  }
+})

@@ -4,7 +4,7 @@ import styles from './packet.module.css'
 
 type Reward = { type?: string; pointsAmount?: number; badgeName?: string; badgeAlreadyOwned?: boolean; badgeConverted?: boolean; frameAlreadyOwned?: boolean; code?: string; quantity?: number; avatarFrame?: { name: string } }
 type Receipt = { id: string; status?: string; state?: string; reward?: Reward; rewardSnapshot?: Reward; pointsAmount: number; createdAt: string; packet?: { name: string } }
-type Packet = { id: string; rewardMode?: string; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string | null; remaining: number | null; recipients: number; perUser: number; mine: Receipt[] }
+type Packet = { id: string; rewardMode?: string; claimPaused?: boolean; name: string; description?: string; coverUrl?: string; theme: string; blessing?: string; status: string; startsAt: string; endsAt: string | null; remaining: number | null; recipients: number; perUser: number; mine: Receipt[] }
 type Claim = { slot: number; nickname: string; isLucky?: boolean; reward?: Reward; isSelf?: boolean; isFriend?: boolean; createdAt: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean }
 type Details = Omit<Packet, 'mine'> & { showClaims: boolean; records: Claim[]; nextBefore: number | null; nextCursor?: string | null; luckySlot: number | null; luckyWinner: { nickname: string; pointsAmount: number; badgeName?: string | null; badgeConverted?: boolean } | null }
 type CombinedBonus =
@@ -253,7 +253,7 @@ export default function PacketClient() {
         else setError(confirmMessage)
         return
       }
-      if (currentPacket.status !== 'ACTIVE' || currentPacket.mine.length >= currentPacket.perUser) {
+      if (currentPacket.status !== 'ACTIVE' || (combined && currentPacket.claimPaused) || currentPacket.mine.length >= currentPacket.perUser) {
         if (combined && currentPacket.mine.length && !currentPacket.mine.some(confirmedCombinedReceipt)) setError(confirmMessage)
         return
       }
@@ -306,7 +306,7 @@ export default function PacketClient() {
     } finally { pending.current = false; setBusy(false) }
   }
 
-  const canClaim = !!packet && packet.status === 'ACTIVE' && packet.mine.length < packet.perUser
+  const canClaim = !!packet && packet.status === 'ACTIVE' && !(packet.rewardMode === combinedMode && packet.claimPaused) && packet.mine.length < packet.perUser
   const combined = packet?.rewardMode === combinedMode
   const outcome = combined
     ? [receipt ?? undefined, ...(!nextAfter ? (packet?.mine ?? []).slice(0,1) : [])].find(row => Boolean(confirmedCombinedReceipt(row)))
@@ -355,7 +355,7 @@ export default function PacketClient() {
             ? <img className={styles.cover} src={packet.coverUrl} width={72} height={72} alt="" referrerPolicy="no-referrer" />
             : <div className={styles.fortune} aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.2"><path d="M12 2.5c2.3 5.6 4.1 7.4 9.5 9.5-5.4 2.1-7.2 3.9-9.5 9.5-2.3-5.6-4.1-7.4-9.5-9.5 5.4-2.1 7.2-3.9 9.5-9.5Z"/><circle cx="12" cy="12" r="1.8"/></svg></div>}
           {packet ? <p className={styles.blessing}>{packet.blessing || '新年快乐，好运相随'}</p> : null}
-          {packet && !canClaim ? <p className={styles.result}>{closedStatus[packet.status] ?? '已领取'}</p> : null}
+          {packet && !canClaim ? <p className={styles.result}>{packet.status==='ACTIVE'&&packet.claimPaused?'暂缓领取':(closedStatus[packet.status] ?? '已领取')}</p> : null}
           {!packet ? <form className={styles.form} onSubmit={event => { event.preventDefault(); void openPacket() }}>
             <label className={styles.srOnly} htmlFor="packet-password">红包口令</label>
             <input id="packet-password" placeholder="输入口令" value={password} maxLength={100} required onChange={event => setPassword(event.target.value)} autoComplete="off"/>

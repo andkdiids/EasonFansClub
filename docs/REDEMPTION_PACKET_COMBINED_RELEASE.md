@@ -1,7 +1,8 @@
 # Combined password red packets: release and rollback
 
-This branch does not permit main-site combined activation. The settlement
-entrance and publication transaction can be exercised in isolated tests only.
+All runtime controls default off. Do not configure production values as part of
+an initial compatible-reader rollout. The settlement
+entrance and publication transaction can be exercised in isolated tests.
 A successful run on the test gate is not proof that production is enabled.
 
 ## Rollout
@@ -12,7 +13,11 @@ A successful run on the test gate is not proof that production is enabled.
    all relevant Web/Worker processes. Verify that every supported reader can
    show committed combination rewards and that unsupported clients cannot
    submit combined mutations. Ordinary red packets must remain unchanged.
-3. Validate a separately staged claims/publication switch, off by default.
+3. After recording the compatible deployment floor, the server-side rollout key is
+   REDEMPTION_PACKET_COMBINED_ROLLOUT=combined-reader-v1. Draft creation,
+   new settlement, and publication then require their respective _DRAFTS,
+   _CLAIMS, and _PUBLISH flags set to 1. Publishing also requires
+   drafts and claims enabled. None of these flags affects historical recovery.
    After a combined packet is issued, old binaries without the compatible
    reader must not be restored: they cannot display combination receipts.
    Enable new claims and new publication only after rollback rehearsal,

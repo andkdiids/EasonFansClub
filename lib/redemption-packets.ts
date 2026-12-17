@@ -18,7 +18,8 @@ import { canEndPacketEarly, createShuffledPacketAmounts, packetBudgetValid, pack
 import { parseCombinedPacketConfig, type CombinedPacketConfig } from '@/lib/redemption-packet-combined-config'
 import { combinedDraftsEnabled, combinedPacketType, isCombinedPacketReward, readCombinedPacketSlot } from '@/lib/redemption-packet-combined-plan'
 
-import { combinedClaimProtocol, combinedPublishQaEnabled, groupForCombinedAmount, prepareCombinedPublication, publishedCombinedPacket } from '@/lib/redemption-packet-combined-publish'
+import { combinedPacketControls } from '@/lib/redemption-packet-combined-flags'
+import { combinedClaimProtocol, groupForCombinedAmount, prepareCombinedPublication, publishedCombinedPacket } from '@/lib/redemption-packet-combined-publish'
 import { checkedCombinedReceipt } from '@/lib/redemption-packet-combined-receipt'
 import { settleCombinedPacketRewards } from '@/lib/redemption-packet-combined-settlement'
 
@@ -178,7 +179,7 @@ function present(packet: RedemptionPacket, now = new Date()) {
     endsAt: packet.endsAt.getTime() === packetNoExpiryTimestamp ? null : packet.endsAt,
     remaining: packet.showRemaining ? packet.totalSlots - packet.claimedSlots : null,
     showClaims: packet.showClaims, perUser: packet.perUser, recipients: packet.claimedUsers,
-    ...(isCombinedPacketReward(packet.fixedReward) ? { rewardMode: combinedPacketType } : {}),
+    ...(isCombinedPacketReward(packet.fixedReward) ? { rewardMode: combinedPacketType, claimPaused: !combinedPacketControls().claims } : {}),
   }
 }
 
@@ -482,7 +483,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         assertCurrentPacket(expectedPacketId, packet.id, code.reused)
         if (packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') throw err('口令不正确或红包尚未发布',404)
         const combined = isCombinedPacketReward(packet.fixedReward)
-        if (combined && (protocol !== combinedClaimProtocol || expectedPacketId !== packet.id || !combinedPublishQaEnabled())) {
+        if (combined && (protocol !== combinedClaimProtocol || expectedPacketId !== packet.id)) {
           throw err('请使用支持组合奖励的新版红包页面。',409)
         }
         await requirePacketEligibility(tx,packet,userId)
@@ -513,6 +514,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         if (state !== 'ACTIVE') throw err(({SCHEDULED:'红包还没开始',SOLD_OUT:'红包已经抢完',ENDED:'红包已经结束',CANCELLED:'红包已取消',DRAFT:'红包尚未发布'})[state],409)
         const used = combinedUsed ?? await tx.redemptionPacketClaim.count({ where: { packetId: packet.id, userId } })
         if (used >= packet.perUser) throw err('已达到这个红包的领取次数',409)
+        if (combined && !combinedPacketControls().claims) throw err('组合红包领取暂时关闭，已到账记录仍可查看。',409)
         attemptedPacketId = packet.id
         const id = randomUUID()
         const raw = packet.fixedReward
@@ -718,7 +720,7 @@ export async function transitionPacket(operatorId:string,id:string,action:'PUBLI
     const packet=await tx.redemptionPacket.findUniqueOrThrow({where:{id}})
     const now=new Date()
     if (action === 'PUBLISH' && isCombinedPacketReward(packet.fixedReward)) {
-      if (!combinedPublishQaEnabled() || packet.status !== 'COMBINED_DRAFT' || packet.endsAt <= now) throw err('组合奖励暂仅可保存草稿。',409)
+      if (!combinedPacketControls().publish || packet.status !== 'COMBINED_DRAFT' || packet.endsAt <= now) throw err('组合奖励暂仅可保存草稿。',409)
       const prepared = await prepareCombinedPublication(tx,packet.fixedReward,packet.totalSlots,packet.totalBudget,now,enabledShunVersion)
       const updated=await tx.redemptionPacket.update({where:{id},data:{status:'ACTIVE',fixedReward:prepared.published as unknown as Prisma.InputJsonValue,
         distribution:{create:{amounts:prepared.amounts}},

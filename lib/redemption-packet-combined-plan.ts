@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client'
+import { combinedPacketControls } from './redemption-packet-combined-flags'
 import { generateCombinedPacketPool } from './redemption-packet-combined-allocation'
 import type { CombinedPacketConfig } from './redemption-packet-combined-config'
 
@@ -9,7 +10,7 @@ export function isCombinedPacketReward(raw: unknown) {
 }
 
 export function combinedDraftsEnabled() {
-  return process.env.REDEMPTION_PACKET_COMBINED_DRAFTS === '1'
+  return combinedPacketControls().drafts
 }
 
 export function buildCombinedPacketDistribution(config: CombinedPacketConfig) {

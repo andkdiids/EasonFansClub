@@ -117,10 +117,10 @@ jobs:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
           REDEMPTION_QA_DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
-        run: pnpm exec tsx --test --test-concurrency=1 tests/redemption-center-mysql.test.ts tests/redemption-packets-mysql.test.ts tests/redemption-packet-combined-settlement-mysql.test.ts
+        run: pnpm exec tsx --test --test-concurrency=1 tests/redemption-center-mysql.test.ts tests/redemption-packets-mysql.test.ts tests/redemption-packet-combined-settlement-mysql.test.ts tests/redemption-packet-combined-http.test.ts
 
       - name: Verify build-time contract and xlsx export
         env:
           DATABASE_URL: mysql://root:redemption-qa-only@127.0.0.1:3306/redemption_center_qa
         shell: bash
-        run: pnpm exec tsx --test tests/redemption-center.test.ts tests/redemption-avatar-frame-reward.test.ts tests/redemption-packet-combined-config.test.ts tests/redemption-packet-combined-allocation.test.ts tests/redemption-packet-combined-plan.test.ts
+        run: pnpm exec tsx --test tests/redemption-center.test.ts tests/redemption-avatar-frame-reward.test.ts tests/redemption-packet-combined-config.test.ts tests/redemption-packet-combined-allocation.test.ts tests/redemption-packet-combined-plan.test.ts tests/redemption-packet-combined-flags.test.ts

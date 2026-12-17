@@ -12,8 +12,6 @@ type Published = { type: typeof combinedPacketType; planVersion: 1; groups: Grou
 
 export const combinedClaimProtocol = 'COMBINED_RECEIPT_V1'
 
-// This increment is intentionally usable only by isolated server-side integration tests.
-export const combinedPublishQaEnabled = () => process.env.NODE_ENV === 'test' && process.env.REDEMPTION_PACKET_COMBINED_QA === '1'
 
 export async function prepareCombinedPublication(
   tx: Prisma.TransactionClient, reward: Prisma.JsonValue, slots: number, budget: number, now: Date,
