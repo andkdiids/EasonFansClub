@@ -239,6 +239,7 @@ export default function PacketClient() {
     pending.current = true
     setBusy(true); setError('')
     let currentPacket = packet
+    let combinedAttempt: { packetId:string; requestKey:string; key:string } | null = null
     try {
       if (!currentPacket) {
         currentPacket = await post({ action: 'LOOKUP', password }) as Packet
@@ -255,6 +256,7 @@ export default function PacketClient() {
       requestKey ??= newRequestKey()
       unsent.current.set(key, requestKey)
       try { sessionStorage.setItem(key, requestKey) } catch {}
+      if (combined) combinedAttempt = {packetId:currentPacket.id,requestKey,key}
       const data = await post({ action: 'CLAIM', password, requestKey, packetId: currentPacket.id,
         ...(combined ? { protocol: 'COMBINED_RECEIPT_V1' } : {}) })
       if (combined && !confirmedCombinedReceipt(data)) {
@@ -270,6 +272,22 @@ export default function PacketClient() {
         mine: [data, ...found.mine.filter(item => item.id !== data.id)] })
       setReceipt(data); setDetails(null); setHistory(null)
     } catch (caught) {
+      if (combinedAttempt && currentPacket) {
+        setError(confirmMessage)
+        try {
+          const {packetId,requestKey,key}=combinedAttempt
+          const result=await post({action:'COMBINED_STATUS',packetId,requestKey,password,protocol:'COMBINED_RECEIPT_V1'})
+          const actual=result.receipt
+          if (confirmedCombinedReceipt(actual)) {
+            unsent.current.delete(key)
+            try { sessionStorage.removeItem(key) } catch {}
+            setPacket({...currentPacket,status:actual.packetStatus??currentPacket.status,remaining:actual.remaining??currentPacket.remaining,
+              recipients:actual.recipients??currentPacket.recipients,mine:[actual,...currentPacket.mine.filter(row=>row.id!==actual.id)]})
+            setReceipt(actual);setDetails(null);setHistory(null);setError('')
+          }
+        } catch { /* Leave the original request key intact until ownership is confirmed. */ }
+        return
+      }
       setError(caught instanceof Error ? caught.message : busyMessage)
       if (currentPacket && !(caught instanceof PacketBusyError)) {
         try {

@@ -19,6 +19,7 @@ import { parseCombinedPacketConfig, type CombinedPacketConfig } from '@/lib/rede
 import { combinedDraftsEnabled, combinedPacketType, isCombinedPacketReward, readCombinedPacketSlot } from '@/lib/redemption-packet-combined-plan'
 
 import { combinedClaimProtocol, combinedPublishQaEnabled, groupForCombinedAmount, prepareCombinedPublication, publishedCombinedPacket } from '@/lib/redemption-packet-combined-publish'
+import { checkedCombinedReceipt } from '@/lib/redemption-packet-combined-receipt'
 import { settleCombinedPacketRewards } from '@/lib/redemption-packet-combined-settlement'
 
 const err = (message: string, status = 400) => new RedemptionCenterError('INVALID_INPUT', message, status)
@@ -322,6 +323,22 @@ export async function lookupPacket(userId: string, password: string) {
     packet.showClaims ? prisma.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:{slot:'desc'},take:10,select:{slot:true,createdAt:true,pointsAmount:true}}) : [],
   ])
   return { ...present(packet), mine, recentClaims }
+}
+
+export async function readCombinedPacketAttempt(userId:string,password:string,packetId:string,requestKey:string,protocol:unknown) {
+  if (protocol!==combinedClaimProtocol || !password.trim() || password.length>200 ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) {
+    throw err('领取查询无效。')
+  }
+  const {packet,reused}=await packetForPublicCode(passwordDigest(password.trim()))
+  if (!packet || !isCombinedPacketReward(packet.fixedReward) || packet.status==='COMBINED_DRAFT' || packet.status==='DRAFT') {
+    throw err('红包不存在或尚未发布。',404)
+  }
+  assertCurrentPacket(packetId,packet.id,reused)
+  await requirePacketEligibility(prisma,packet,userId)
+  const row=await prisma.redemptionPacketClaim.findUnique({where:{packetId_userId_requestKey:{packetId,userId,requestKey}}})
+  const receipt=row ? await checkedCombinedReceipt(prisma,row) : null
+  return {receipt:receipt?{...receipt,packetStatus:present(packet).status,remaining:present(packet).remaining,recipients:packet.claimedUsers}:null}
 }
 
 type DetailCursor = { ceiling:number; self:number; winner:number; priority:number; slot:number }
