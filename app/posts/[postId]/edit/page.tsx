@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { BackButton } from '@/components/BackButton'
+import { postAttachmentRevision } from '@/lib/post-attachment-edit-order'
 import { PostEditForm, type ExistingMedia } from '@/components/PostEditForm'
 import { getCurrentUser } from '@/lib/auth'
 import { hasAdminPermission } from '@/lib/admin-permissions'
@@ -39,8 +40,8 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
         // Live photos share the same media slots; filtering them out here would
         // drop them from `keepMediaIds` and delete them on the next edit.
         where: { type: { in: ['IMAGE', 'LIVE_PHOTO'] } },
-        orderBy: { sortOrder: 'asc' },
-        select: { id: true, url: true, type: true, livePhotoId: true },
+        orderBy: [{sortOrder:'asc'},{id:'asc'}],
+        select: { id: true, url: true, sortOrder: true, type: true, livePhotoId: true },
       },
       PostTopic: { select: { Topic: { select: { id: true, name: true } } } },
     },
@@ -100,6 +101,7 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
           viewerId={user.id}
           canEditVideoAttachments={isOwner}
           revision={post.updatedAt.toISOString()}
+          attachmentRevision={isOwner && process.env.POST_COMPOSER_MEDIA_ORDER === '1' ? postAttachmentRevision(post.id, post.PostMedia, post) : undefined}
           detailHref={detailHref}
           initialTitle={post.title}
           initialContent={publicContentImageMarkers(post.content)}

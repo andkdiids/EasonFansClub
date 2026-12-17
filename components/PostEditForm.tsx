@@ -1,5 +1,6 @@
 'use client'
 
+import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow } from '@/components/posts/PostMobileWorkflow'
 
 import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTitle, composerTool, composerControl, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
@@ -26,6 +27,7 @@ export function PostEditForm({
   viewerId,
   canEditVideoAttachments = false,
   revision,
+  attachmentRevision,
   detailHref,
   initialTitle,
   initialContent,
@@ -41,6 +43,7 @@ export function PostEditForm({
   viewerId: string
   canEditVideoAttachments?: boolean
   revision: string
+  attachmentRevision?: string
   detailHref: string
   initialTitle: string
   initialContent: string
@@ -82,6 +85,18 @@ export function PostEditForm({
   const [photoOpen, setPhotoOpen] = useState(false)
   const [topicOpen, setTopicOpen] = useState(false)
   const draftKey = 'ecfc:post-edit:v1:' + encodeURIComponent(viewerId) + ':' + encodeURIComponent(postId)
+  const orderedEditing = Boolean(attachmentRevision) && mobileWorkflow && canEditVideoAttachments && process.env.NEXT_PUBLIC_POST_COMPOSER_MEDIA_ORDER === '1'
+  const mediaSlots = useComposerMediaSlots(orderedEditing ? initialMedia.map(item=>item.id) : [])
+  const restoreSlots = mediaSlots.restore
+  const existingById = new Map(media.map(item=>[item.id,item]))
+  const existingIds = media.filter(item=>!item.removed).map(item=>item.id)
+  const projected = orderedEditing ? projectComposerSlots(mediaSlots.slots,[...existingIds,...addImageUrls],addVideoAssetIds) : null
+  const editLayout = projected?.exact && attachmentRevision ? {
+    attachmentOrder: {version:1 as const, revision:attachmentRevision, kinds:projected.arranged.map(slot=>slot.kind === 'V' ? 'V' : existingById.has(slot.value) ? 'E' : 'I').join(''),
+      existingIds:projected.arranged.filter(slot=>slot.kind === 'I' && existingById.has(slot.value)).map(slot=>slot.value)},
+    addImageUrls: projected.arranged.filter(slot=>slot.kind === 'I' && !existingById.has(slot.value)).map(slot=>slot.value),
+    addVideoAssetIds: projected.ordered.videoAssetIds,
+  } : null
   const finished = useRef(false)
   const lastPersisted = useRef<string | null>(null)
   const initialKey = useRef<string | null>(null)
@@ -89,12 +104,14 @@ export function PostEditForm({
     title, content, richContent, boardId, visibility,
     removedIds: media.filter((item) => item.removed).map((item) => item.id),
     addImageUrls, topicNames, ...(addVideoAssetIds.length ? { addVideoAssetIds } : {}),
+    ...(editLayout ? {attachmentOrder:editLayout.attachmentOrder,addImageUrls:editLayout.addImageUrls,addVideoAssetIds:editLayout.addVideoAssetIds} : {}),
   })
   if (initialKey.current === null) initialKey.current = payloadKey
   const snapshot = useRef(payloadKey)
   snapshot.current = payloadKey
 
   useEffect(() => {
+    if (orderedEditing) restoreSlots(initialMedia.map(item=>item.id),[])
     try {
       const raw = window.localStorage.getItem(draftKey)
       if (raw && raw.length <= 384 * 1024) {
@@ -117,7 +134,22 @@ export function PostEditForm({
           setVisibility(data.visibility)
           setMedia((items) => items.map((item) => ({ ...item, removed: (canEditVideoAttachments || !postVideoSourcesFromCover(item.url)) && data.removedIds.includes(item.id) })))
           setAddImageUrls(data.addImageUrls)
-          try { if (canEditVideoAttachments) setAddVideoAssetIds(parseRequestedWebPostVideoIds(data.addVideoAssetIds)) } catch { /* Unusable local data. */ }
+          let restoredVideos: string[] = []
+          try { if (canEditVideoAttachments) restoredVideos = parseRequestedWebPostVideoIds(data.addVideoAssetIds) } catch { /* Unusable local data. */ }
+          setAddVideoAssetIds(restoredVideos)
+          if (orderedEditing) {
+            const kept = initialMedia.filter(item=>!data.removedIds.includes(item.id)).map(item=>item.id)
+            const order = data.attachmentOrder
+            if (order?.version===1 && order.revision===attachmentRevision && isStrings(order.existingIds,12) &&
+                order.existingIds.length===kept.length && new Set(order.existingIds).size===kept.length && order.existingIds.every((id:string)=>kept.includes(id)) &&
+                typeof order.kinds==='string' && !/[^EIV]/.test(order.kinds) &&
+                order.kinds.length===kept.length+data.addImageUrls.length+restoredVideos.length &&
+                [...order.kinds].filter(kind=>kind==='E').length===kept.length && [...order.kinds].filter(kind=>kind==='I').length===data.addImageUrls.length) {
+              let e=0,i=0
+              const images=[...order.kinds].flatMap(kind=>kind==='E' ? [order.existingIds[e++]] : kind==='I' ? [data.addImageUrls[i++]] : [])
+              restoreSlots(images,restoredVideos,{version:1,kinds:order.kinds.replaceAll('E','I')})
+            } else restoreSlots([...kept,...data.addImageUrls],restoredVideos)
+          }
           setTopicNames(data.topicNames)
           setDraftStatus('已恢复本机编辑草稿')
         } else {
@@ -128,7 +160,7 @@ export function PostEditForm({
       setDraftStatus('本机草稿不可用')
     }
     setDraftReady(true)
-  }, [boards, draftKey, revision])
+  }, [attachmentRevision, boards, canEditVideoAttachments, draftKey, initialMedia, orderedEditing, restoreSlots, revision])
 
   const cacheEditDraft = useCallback(() => {
     if (finished.current) return true
@@ -182,6 +214,7 @@ export function PostEditForm({
   const totalImages = keptCount + addImageUrls.length
 
   function toggleRemove(id: string) {
+    if (orderedEditing && media.some(item=>item.id===id && item.removed)) mediaSlots.restoreExisting(id)
     setMedia((prev) => prev.map((item) => (item.id === id ? { ...item, removed: !item.removed } : item)))
   }
 
@@ -225,9 +258,11 @@ export function PostEditForm({
     try {
       const keepMediaIds = photoMedia.filter((item) => !item.removed).map((item) => item.id)
       const removeVideoMediaIds = !canEditVideoAttachments ? [] : videoMedia.filter(item => item.removed).map(item => item.id)
+      if (orderedEditing && (!editLayout || mediaSlots.slots.some(slot=>!slot.value))) throw new Error('请等待附件处理完成后再保存。')
       const basePayload = { title, content, richContent, boardId, visibility, keepMediaIds, addImageUrls,
         ...(addVideoAssetIds.length ? { addVideoAssetIds } : {}),
         ...(removeVideoMediaIds.length ? { removeVideoMediaIds } : {}),
+        ...(editLayout ?? {}),
       }
       const requestBody = topicNames.length || initialTopics.length
         ? JSON.stringify({ ...basePayload, topicNames })
@@ -268,13 +303,23 @@ export function PostEditForm({
   }
 
 
-  const workflowItems = [
+  const legacyWorkflowItems = [
     ...media.filter(item => !item.removed).map(item => ({ key:'existing:' + item.id, url:item.livePhotoId ? toLivePhotoMarker(item.livePhotoId) : item.url, remove:postVideoSourcesFromCover(item.url) ? undefined : () => toggleRemove(item.id) })),
     ...addImageUrls.map((url, index) => ({ key:'photo:' + url, url, remove:() => imagesUploaderRef.current?.removeUploadedMedia(url),
       moveEarlier:index > 0 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, -1) : undefined,
       moveLater:index < addImageUrls.length - 1 ? () => imagesUploaderRef.current?.moveUploadedMedia(url, 1) : undefined })),
     ...addVideoAssetIds.map(id => ({ key:'video:' + id, url:'/api/media/post-video/' + id + '/cover' })),
   ]
+  const workflowItems = projected?.exact ? projected.arranged.map((slot,index,list)=> {
+    const item = slot.kind==='I' ? existingById.get(slot.value) : undefined
+    return {key:slot.key, editTargetKey:item ? 'existing:'+item.id : slot.kind==='V' ? 'video:'+slot.value : 'photo:'+slot.value,
+      url:item ? (item.livePhotoId ? toLivePhotoMarker(item.livePhotoId) : item.url) : slot.kind==='V' ? '/api/media/post-video/'+slot.value+'/cover' : slot.value,
+      remove:item ? (postVideoSourcesFromCover(item.url) ? undefined : ()=>toggleRemove(item.id))
+        : slot.kind==='I' ? ()=>imagesUploaderRef.current?.removeUploadedMedia(slot.value) : undefined,
+      moveEarlier:index>0 ? ()=>mediaSlots.move(slot.key,list[index-1].key) : undefined,
+      moveLater:index+1<list.length ? ()=>mediaSlots.move(slot.key,list[index+1].key) : undefined,
+    }
+  }) : legacyWorkflowItems
   const hasWorkflowMedia = workflowItems.length > 0 || workflowHasPendingImages || videosBusy
   function pickWorkflowMedia() {
     setPhotoOpen(true)
@@ -355,8 +400,9 @@ export function PostEditForm({
       <div className="workflow-media-content">
       {canEditVideoAttachments && <PostComposerVideos ref={videosUploaderRef} onAvailabilityChange={setVideoPickerEnabled} ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
         disabled={!draftReady || submitting}
+        onVideoUploadSettled={orderedEditing ? mediaSlots.settleVideo : undefined}
         onReady={id => setAddVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
-        onRemove={id => setAddVideoAssetIds(current => current.filter(existing => existing !== id))}
+        onRemove={id => { if(orderedEditing)mediaSlots.discard('V',id); setAddVideoAssetIds(current => current.filter(existing => existing !== id)) }}
         onBusyChange={busy => { videosBusyRef.current = busy; setVideosBusy(busy) }} />}
       {videoMedia.map(item => {
         const ref = postVideoSourcesFromCover(item.url)
@@ -426,6 +472,11 @@ export function PostEditForm({
           ref={imagesUploaderRef}
           toolbarPicker
           postMediaPicker
+          onPickMedia={orderedEditing ? mediaSlots.start : undefined} onAdmitMedia={orderedEditing ? mediaSlots.admit : undefined}
+          onImageUploadSettled={orderedEditing ? (slot,url)=>mediaSlots.settle(slot,'I',url) : undefined}
+          onImageUploadDiscarded={orderedEditing ? url=>mediaSlots.discard('I',url) : undefined}
+          onImageUploadReplaced={orderedEditing ? (oldUrl,url)=>mediaSlots.replace('I',oldUrl,url) : undefined}
+          onUploadedImagesReordered={orderedEditing ? urls=>mediaSlots.reorderImages(urls,new Set(existingById.keys())) : undefined}
           onStandaloneVideos={videoPickerEnabled && canEditVideoAttachments ? files => videosUploaderRef.current?.addFiles(files) : undefined}
           value={addImageUrls}
           onChange={setAddImageUrls}

@@ -1,3 +1,4 @@
+import './fixtures/next-request-test-bootstrap'
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
 import {mkdtemp, readFile, rm} from 'node:fs/promises'
@@ -404,6 +405,53 @@ test('worker commits real video handoff, keeps invisible states hidden, and repl
       assert.equal((await approve()).status, 409)
       assert.equal((await post.outbox())?.attempts, 1)
       assert.equal(await prisma.notification.count({where: {recipientId: ownerId, key: 'post-published:' + post.postId}}), 1)
+    })
+    await t.test('authenticated existing-post PATCH preserves mix and atomically rejects stale or foreign edits', async () => {
+      process.env.POST_COMPOSER_MEDIA_ORDER = '1'
+      const {NextRequest} = await import('next/server')
+      const {workUnitAsyncStorage} = await import('next/dist/server/app-render/work-unit-async-storage.external')
+      const {workAsyncStorage} = await import('next/dist/server/app-render/work-async-storage.external')
+      const {createRequestStoreForAPI} = await import('next/dist/server/async-storage/request-store')
+      const {createSessionToken,authCookieName} = await import('@/lib/auth')
+      const {postAttachmentRevision} = await import('@/lib/post-attachment-edit-order')
+      const {PATCH} = await import('@/app/api/posts/[postId]/route')
+      const postId = 'fixture-edit-order'
+      rows.push(postId)
+      const post = await prisma.post.create({data:{id:postId,authorId:ownerId,boardId,title:'Fixture mixed attachment edit',content:'Fixture body before edit'}})
+      const va='fixture-media-video-a',vb='fixture-media-video-b',image='fixture-media-image'
+      await prisma.postMedia.createMany({data:[
+        {id:va,postId,type:'IMAGE',sortOrder:0,url:'/api/media/post-video/'+randomUUID()+'/cover'},
+        {id:image,postId,type:'IMAGE',sortOrder:1,url:'https://example.test/ordered-image.png'},
+        {id:vb,postId,type:'IMAGE',sortOrder:2,url:'/api/media/post-video/'+randomUUID()+'/cover'},
+      ]})
+      const media=()=>prisma.postMedia.findMany({where:{postId},orderBy:{sortOrder:'asc'}})
+      const user=await prisma.user.findUniqueOrThrow({where:{id:ownerId},select:{id:true,uid:true,username:true,nickname:true,role:true}})
+      const reviewer=await prisma.user.findUniqueOrThrow({where:{id:reviewerId},select:{id:true,uid:true,username:true,nickname:true,role:true}})
+      const ownerToken=await createSessionToken(user), foreignToken=await createSessionToken(reviewer)
+      const initialRevision=postAttachmentRevision(postId,await media(),post)
+      const route='/api/posts/'+postId
+      const call=(token:string,body:object)=>{
+        const request=new NextRequest('http://127.0.0.1:3126'+route,{method:'PATCH',headers:{Cookie:authCookieName+'='+token,'Content-Type':'application/json'},body:JSON.stringify(body)})
+        const context=createRequestStoreForAPI(request,request.nextUrl,{tags:[],expirationsByCacheKind:new Map()},undefined,undefined)
+        return workAsyncStorage.run({route,isStaticGeneration:false} as Parameters<typeof workAsyncStorage.run>[0],()=>
+          workUnitAsyncStorage.run(context,()=>PATCH(request,{params:Promise.resolve({postId})})))
+      }
+      const body=(ids:string[], title=post.title)=>({title,keepMediaIds:[image],
+        attachmentOrder:{version:1,revision:initialRevision,kinds:'EEE',existingIds:ids}})
+      assert.equal((await call(foreignToken,body([vb,image,va]))).status,403,'admin is not the owner')
+      assert.equal((await call(ownerToken,body([va,image,'foreign-row']))).status,400)
+      const [a,b]=await Promise.all([call(ownerToken,body([vb,va,image],'First valid editor')),
+        call(ownerToken,body([image,va,vb],'Second valid editor'))])
+      assert.deepEqual([a.status,b.status].sort(),[200,409],await a.clone().text()+' '+await b.clone().text())
+      const winner=a.status===200?[vb,va,image]:[image,va,vb]
+      assert.deepEqual((await media()).map(row=>row.id),winner)
+      const stale=await call(ownerToken,body([va,image,vb],'Stale title must never persist'))
+      assert.equal(stale.status,409)
+      assert.equal((await stale.json()).code,'POST_ATTACHMENT_CONFLICT')
+      assert.notEqual((await prisma.post.findUniqueOrThrow({where:{id:postId}})).title,'Stale title must never persist')
+      const legacy=await call(ownerToken,{keepMediaIds:[image],addImageUrls:['https://example.test/new-legacy.png']})
+      assert.equal(legacy.status,200,await legacy.clone().text())
+      assert.deepEqual((await media()).slice(0,3).map(row=>row.id),winner,'legacy clients must not regroup retained videos')
     })
   } finally {
     // A disposable CI schema is the only permitted target.

@@ -27,9 +27,9 @@ export function projectComposerSlots(slots: readonly Slot[], images: readonly st
   return {arranged, exact, ordered}
 }
 
-export function useComposerMediaSlots() {
-  const [slots, setSlots] = useState<Slot[]>([])
-  const serial = useRef(0)
+export function useComposerMediaSlots(initialExistingIds: readonly string[] = []) {
+  const [slots, setSlots] = useState<Slot[]>(() => initialExistingIds.map((id,index)=>({key:'slot-'+(index+1),kind:'I',value:id})))
+  const serial = useRef(initialExistingIds.length)
   const videosByFile = useRef(new WeakMap<File, string>())
   const key = useCallback(() => 'slot-' + ++serial.current, [])
   function start(count: number) {
@@ -71,9 +71,10 @@ export function useComposerMediaSlots() {
     const kinds = order?.kinds ?? 'I'.repeat(images.length) + 'V'.repeat(videos.length)
     setSlots([...kinds].map((k): Slot => k === 'I' ? {key: key(), kind: 'I', value: images[i++]} : {key: key(), kind: 'V', value: videos[v++]}))
   }, [key])
-  function reorderImages(urls: readonly string[]) {
+  function reorderImages(urls: readonly string[], exclude: ReadonlySet<string> = new Set()) {
     setSlots(previous => {
-      const available = previous.filter(slot => slot.kind === 'I' && slot.value)
+      const eligible = (slot:Slot) => slot.kind === 'I' && Boolean(slot.value && !exclude.has(slot.value))
+      const available = previous.filter(eligible)
       if (available.length !== urls.length) return previous
       const ordered: Slot[] = []
       for (const url of urls) {
@@ -82,8 +83,12 @@ export function useComposerMediaSlots() {
         ordered.push(available.splice(index, 1)[0])
       }
       let index = 0
-      return previous.map(slot => slot.kind === 'I' && slot.value ? ordered[index++] : slot)
+      return previous.map(slot => eligible(slot) ? ordered[index++] : slot)
     })
+  }
+  function restoreExisting(id: string) {
+    const stableKey = key()
+    setSlots(previous => previous.some(slot=>slot.kind === 'I' && slot.value === id) ? previous : [...previous,{key:stableKey,kind:'I',value:id}])
   }
   function move(from: string, to: string) {
     setSlots(previous => {
@@ -95,5 +100,5 @@ export function useComposerMediaSlots() {
       return next
     })
   }
-  return {slots, start, admit, settle, settleVideo, replace, discard, restore, reorderImages, move}
+  return {slots, start, admit, settle, settleVideo, replace, discard, restore, restoreExisting, reorderImages, move}
 }
