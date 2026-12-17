@@ -112,12 +112,18 @@ test('authenticated loopback HTTP: lost response, owner-only recovery and indepe
     const [owner,stranger]=await Promise.all([make('one'),make('two')])
     const issue=(who:typeof owner)=>builtRuntime?createSessionToken(who):issueMobileSession(who).then(row=>row.accessToken)
     const [main,other]=await Promise.all([issue(owner),issue(stranger)])
+    for (const name of ['ROLLOUT','DRAFTS','CLAIMS','PUBLISH']) delete process.env['REDEMPTION_PACKET_COMBINED_'+name]
     const draft=await packets.createPacket(owner.id,{name:'HTTP fixture',password:id,expiryMode:'UNTIL_SOLD_OUT',totalSlots:3,perUser:2,allowEarlyEnd:true,
       reward:{type:'COMBINED_V1',budget:81,groups:[{key:'h',name:'HTTP fixture',count:3,points:27,lucky:true,bonuses:[]}]}})
     packetIds.push(draft.id)
-    delete process.env.REDEMPTION_PACKET_COMBINED_PUBLISH
+    assert.equal((await db.redemptionPacket.findUniqueOrThrow({where:{id:draft.id}})).status,'COMBINED_DRAFT')
+    assert.equal(await db.redemptionPacketDistribution.count({where:{packetId:draft.id}}),0)
+    assert.equal(await db.redemptionPacketClaim.count({where:{packetId:draft.id}}),0)
     await assert.rejects(packets.transitionPacket(owner.id,draft.id,'PUBLISH'))
-    process.env.REDEMPTION_PACKET_COMBINED_PUBLISH='1'
+    Object.assign(process.env,{
+      REDEMPTION_PACKET_COMBINED_DRAFTS:'1',REDEMPTION_PACKET_COMBINED_ROLLOUT:'combined-reader-v1',
+      REDEMPTION_PACKET_COMBINED_CLAIMS:'1',REDEMPTION_PACKET_COMBINED_PUBLISH:'1',
+    })
     await packets.transitionPacket(owner.id,draft.id,'PUBLISH')
     delete process.env.REDEMPTION_PACKET_COMBINED_PUBLISH
     await startBuilt()
