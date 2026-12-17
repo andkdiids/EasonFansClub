@@ -1,5 +1,6 @@
 import { getGuessSongPlaybackSource } from '@/lib/guess-song-session'
 import { streamProtectedGuessSongAudio } from '@/lib/protected-audio'
+import { streamAuthorizedGuessSongAudioGet } from '@/lib/guess-song-storage-get'
 import { guessSongError, handleGuessSongError } from '@/lib/guess-song-api'
 import { requireRequestUser, sanitizeText } from '@/lib/security'
 
@@ -23,7 +24,10 @@ async function handle(request: Request, { params }: Context) {
       publicQuestionId,
       requestKey,
     })
-    return streamProtectedGuessSongAudio(request, source.storagePath)
+    const legacy = () => streamProtectedGuessSongAudio(request, source.storagePath)
+    return request.method === 'GET' && process.env.GUESS_SONG_SINGLE_GET_AUDIO === '1'
+      ? await streamAuthorizedGuessSongAudioGet(request, source.storagePath, legacy)
+      : await legacy()
   } catch (error) {
     return handleGuessSongError(error, 'sessions.audio')
   }
