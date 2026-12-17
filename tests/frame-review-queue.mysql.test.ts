@@ -42,6 +42,7 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
   const queue = (await loadFrameQueue('PENDING', '', 1, project.id))[0]
   assert.equal(queue.sourceId, frozen.id)
   assert.equal(queue.title, frozen.name)
+  assert.equal(queue.actions.editUrl, null)
   assert.equal(queue.summary, frozen.description)
   assert.equal(queue.createdAt, frozen.submittedAt.toISOString())
   assert.deepEqual(queue.media?.map(x => x.id), [finalAsset.id, decoration.id])
@@ -70,6 +71,9 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
     assert.equal(approved.product?.creatorId, creator.id)
     assert.equal(approved.product?.activeSubmissionId, frozen.id)
     assert.equal(approved.product?.listed, true)
+    const reviewed = (await loadFrameQueue('ALL', '', 1, frozen.id))[0]
+    assert.equal(reviewed.actions.editUrl, '/admin/avatar-frames#frame-' + approved.product?.avatarFrameId)
+    assert.deepEqual(reviewed.media?.map(x => x.id), [finalAsset.id, decoration.id])
     assert.equal(objects.size, 1)
     assert.deepEqual([...objects.values()][0], png)
     assert.equal(await prisma.notification.count({ where: { recipientId: creator.id, key: 'frame-review:' + frozen.id + ':approved' } }), 1)
