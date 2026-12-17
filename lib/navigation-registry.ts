@@ -178,8 +178,8 @@ export const NAVIGATION_REGISTRY = [
   {
     featureKey: 'PASSWORD_PACKET', label: '口令红包', href: '/material-redemptions/redeem/packet', icon: 'packet', title: '口令红包',
     defaultSortOrder: 18.5, defaultEnabled: true, isManageable: true,
-    showInCenter: true, showInQuickNavigation: false, showInDesktopSidebar: false,
-    sidebarSection: 'ecenter-only', editable: true, hideable: true,
+    showInCenter: true, showInQuickNavigation: true, showInDesktopSidebar: true,
+    sidebarSection: 'quick', editable: true, hideable: true,
     activePrefixes: ['/material-redemptions/redeem/packet'],
   },
   {

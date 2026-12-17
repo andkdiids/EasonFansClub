@@ -164,3 +164,93 @@ test('E院中心 uses saved market order in the actual editor and navigation', {
     }
   }
 })
+
+test('desktop packet shortcut preserves old order and persists edits via the existing editor', {
+  skip: process.env.ECENTER_BROWSER_QA !== '1', timeout: 60_000,
+}, async () => {
+  const title = '口令红包'
+  const href = '/material-redemptions/redeem/packet'
+  const items = mergeEcenterFeatureSettings().filter((item) =>
+    ['MATERIAL_REDEMPTIONS', 'PASSWORD_PACKET', 'FRIEND_ACTIVITY', 'FEEDBACK'].includes(item.featureKey))
+  let saved: EcenterShortcutPreference[] = ['FEEDBACK', 'FRIEND_ACTIVITY', 'MATERIAL_REDEMPTIONS'].map((itemKey, sortOrder) =>
+    ({ itemKey, sortOrder, hidden: false }))
+  let disabled = false
+  const resolved = () => applyEcenterShortcutPreferences(items.filter((item) => !disabled || item.featureKey !== 'PASSWORD_PACKET'), saved)
+  const bundle = await buildFixtureBundle(entry, new Map([
+    [resolve('lib/prisma.ts'), 'export const prisma = {}'],
+    [resolve('components/UserProfileSummary.tsx'), 'export function UserProfileSummary() { return null }'],
+  ]))
+  const browser = await chromium.launch()
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 875 } })
+    await serveShell(context, await productionCss() + '\n' + bundle.css)
+    await context.route('http://post-qa.test' + href, (request) => request.fulfill({ body: '<h1>packet route reached</h1><div id="root"></div>', contentType: 'text/html' }))
+    await context.route(route, async (request) => {
+      if (request.request().method() === 'PATCH') {
+        const result = validateEcenterShortcutPreferences(request.request().postDataJSON().preferences)
+        if ('error' in result) return request.fulfill({ status: 400, json: result })
+        saved = result.preferences
+      }
+      await request.fulfill({ json: { features: resolved() } })
+    })
+    const page = await context.newPage()
+    const open = async (path = '/') => {
+      await page.goto('http://post-qa.test' + path)
+      await page.evaluate((features) => {
+        (window as unknown as { __fixtureFeatures: unknown }).__fixtureFeatures = features
+      }, resolved().filter((item) => !item.hidden))
+      await page.addScriptTag({ content: bundle.js })
+    }
+    const quick = page.getByRole('navigation', { name: '快捷入口' })
+    const edit = async () => {
+      await page.getByRole('button', { name: '编辑', exact: true }).click()
+      await page.locator('.ecenter-editor-done:not(:disabled)').waitFor()
+    }
+    const done = async () => {
+      await page.getByRole('button', { name: '完成', exact: true }).click()
+      await page.locator('.ecenter-shortcut-editor').waitFor({ state: 'detached' })
+    }
+    const readOrder = async () => {
+      await quick.getByRole('link', { name: '反馈与更新', exact: true }).waitFor()
+      return quick.locator('a > span').allTextContents()
+    }
+    await open()
+    const previous = ['反馈与更新', '好友动态', '还有什么可以送给你']
+    assert.deepEqual(await readOrder(), [...previous, title])
+    await edit()
+    await page.getByRole('button', { name: '将口令红包上移' }).click()
+    await page.getByRole('button', { name: '将口令红包上移' }).click()
+    await done()
+    const customized = [previous[0], title, ...previous.slice(1)]
+    assert.deepEqual(await readOrder(), customized)
+    assert.equal(saved.find((item) => item.itemKey === 'PASSWORD_PACKET')?.sortOrder, 1)
+    await open()
+    assert.deepEqual(await readOrder(), customized)
+    await quick.getByRole('link', { name: title, exact: true }).click()
+    await page.waitForURL('**' + href)
+    await page.getByRole('heading', { name: 'packet route reached' }).waitFor()
+    await open(href)
+    const packetLink = quick.getByRole('link', { name: title, exact: true })
+    await packetLink.waitFor()
+    assert.equal(await packetLink.getAttribute('aria-current'), 'page')
+    assert.equal(await quick.getByRole('link', { name: previous[2], exact: true }).getAttribute('aria-current'), null)
+
+    await open()
+    await edit()
+    await page.locator('.ecenter-editor-item').filter({ hasText: title }).getByRole('button', { name: '隐藏', exact: true }).click()
+    await done()
+    assert.deepEqual(await readOrder(), previous)
+    await open()
+    assert.deepEqual(await readOrder(), previous)
+    await edit()
+    await page.locator('.ecenter-hidden-features summary').click()
+    await page.locator('.ecenter-hidden-feature').filter({ hasText: title }).getByRole('button', { name: '恢复显示' }).click()
+    await done()
+    assert.deepEqual(await readOrder(), customized)
+    disabled = true
+    await open()
+    assert.deepEqual(await readOrder(), previous)
+  } finally {
+    await browser.close()
+  }
+})
