@@ -8,7 +8,7 @@ case "${PACKET_LOAD_QA_ARM_ORDER:-shared-first}" in
   split-first) arms=(split baseline) ;;
   *) exit 78 ;;
 esac
-if [[ "${PACKET_LOAD_QA_PROFILE:-}" == phase-preflight || "${PACKET_LOAD_QA_PROFILE:-}" == cpu-preflight ]]; then
+if [[ "${PACKET_LOAD_QA_PROFILE:-}" == phase-preflight || "${PACKET_LOAD_QA_PROFILE:-}" == cpu-preflight || "${PACKET_LOAD_QA_PROFILE:-}" == app-wait-preflight ]]; then
   # One real authenticated edge topology, no packet claims.
   arms=(split)
 fi
@@ -35,6 +35,14 @@ stop_resource_sample() {
 cleanup() {
   stop_cpu_sample
   stop_resource_sample
+  if [[ -n "$app_wait_dir" ]]; then
+    if ! kill -USR2 "$main_pid" 2>/dev/null; then result=1; fi
+    for ((i=0; i<40; i++)); do
+      [[ -f "$app_wait_dir/$mode-app-wait.json" ]] && break
+      sleep 0.05
+    done
+    node tests/fixtures/packet-qa-verify-route-wait.mjs "$app_wait_dir/$mode-app-wait.json" || result=1
+  fi
   if [[ -n "$main_pid" ]]; then kill "$main_pid" 2>/dev/null || true; fi
   if [[ -n "$packet_pid" ]]; then kill "$packet_pid" 2>/dev/null || true; fi
   docker stop -t 2 "$edge" >/dev/null 2>&1 || true
@@ -92,7 +100,14 @@ for mode in "${arms[@]}"; do
     packet_pid=$!
     if ! await_http http://127.0.0.1:3012/healthz 200; then tail -n 16 "$dir/packet.log"; exit 1; fi
   fi
-  DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" PACKET_LOAD_QA_PHASE_ROLE=web node "${phase_node[@]}" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
+  app_wait_node=()
+  app_wait_dir=
+  if [[ "${PACKET_LOAD_QA_APP_WAIT:-0}" == 1 && "$PACKET_LOAD_QA_PROFILE" == app-wait-preflight ]]; then
+    app_wait_dir="${RUNNER_TEMP:?timings require isolated runner temp}/packet-qa-phase-samples"
+    mkdir -p -- "$app_wait_dir"
+    app_wait_node=(--import ./tests/fixtures/packet-qa-route-wait-preloader.mjs)
+  fi
+  DATABASE_URL="$PACKET_LOAD_QA_DATABASE_URL?connection_limit=$web_cap&pool_timeout=2" PACKET_LOAD_QA_APP_WAIT_FILE="${app_wait_dir:+$app_wait_dir/$mode-app-wait.json}" PACKET_LOAD_QA_PHASE_ROLE=web node "${phase_node[@]}" "${app_wait_node[@]}" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$dir/main.log" 2>&1 &
   main_pid=$!
   if ! await_http http://127.0.0.1:3000/api/notifications/unread-count 401; then tail -n 16 "$dir/main.log"; exit 1; fi
   if ! await_http "http://127.0.0.1:$port/api/notifications/unread-count" 401; then

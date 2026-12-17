@@ -40,7 +40,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   assert.ok(!realEdge || !standalone && !edge && !split)
   assert.ok(!split || edge, 'Split QA requires the standalone runtime and QA edge')
   const profile = process.env.PACKET_LOAD_QA_PROFILE
-  if (profile === 'phase-preflight' || profile === 'cpu-preflight') assert.equal(realEdge, 8080, 'preflight requires isolated split localhost edge')
+  if (profile === 'phase-preflight' || profile === 'cpu-preflight' || profile === 'app-wait-preflight') assert.equal(realEdge, 8080, 'preflight requires isolated split localhost edge')
   const matched = realEdge !== 0 && profile === 'matched10'
   const cpuWindowFile = matched && process.env.PACKET_LOAD_QA_CPU_WINDOWS === '1' ? process.env.PACKET_LOAD_QA_CPU_WINDOW_FILE : undefined
   const cpuWindows: { wave: number; window: 'idle' | 'mixed'; startEpochMs: number; endEpochMs: number }[] = []
@@ -210,7 +210,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const post = await db.post.create({ data: { authorId: users[0], boardId: probeBoard.id, title: run, content: 'Synthetic load fixture' }, select: { id: true } })
       probePost = post.id
     }
-    const expectedNoticeCounts = (matched || profile === 'phase-preflight' || profile === 'cpu-preflight') ? await (async () => {
+    const expectedNoticeCounts = (matched || profile === 'phase-preflight' || profile === 'cpu-preflight' || profile === 'app-wait-preflight') ? await (async () => {
       const now = Date.now()
       const publishedAt = new Date(now - 3_600_000)
       const future = new Date(now + 3_600_000)
@@ -287,6 +287,23 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     } else {
       const direct = await request(people[1])
       assert.ok(direct.status === 200 && !direct.issue && Number.isInteger(direct.json.count), 'real notification auth must succeed before the benchmark')
+    }
+    if (profile === 'app-wait-preflight') {
+      assert.equal(process.env.PACKET_LOAD_QA_APP_WAIT, '1')
+      assert.ok(probeBoard && probePost && expectedNoticeCounts)
+      await db.like.create({ data: { postId: probePost, userId: people[1].id } })
+      const unread = await qaJsonResponse(() => fetch(base + '/api/notifications/unread-count', {
+        headers: { Authorization: 'Bearer ' + people[1].token, 'X-QA-Route-Wait': 'control' },
+        redirect: 'manual', signal: AbortSignal.timeout(2000),
+      }))
+      const feed = await fetch(base + '/api/forum/feed?page=1&pageSize=5&board=' + encodeURIComponent(probeBoard.slug), {
+        headers: { Cookie: qaBrowserCookies[0], 'X-QA-Route-Wait': 'control' },
+        redirect: 'manual', signal: AbortSignal.timeout(2000),
+      })
+      assert.ok(unread.status === 200 && !unread.issue && unread.json.count === expectedNoticeCounts[0])
+      const payload = await feed.json() as { page?: number; posts?: { id?: string; likedByMe?: boolean }[] }
+      assert.ok(feed.status === 200 && payload.page === 1 && Array.isArray(payload.posts) && payload.posts.some(item => item.id === probePost && item.likedByMe === true))
+      return // No packet creation, claim traffic, observer SQL or timed waves.
     }
     if (profile === 'cpu-preflight') {
       const readCpu=createMysqlCpuReader({env:process.env})
