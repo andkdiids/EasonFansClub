@@ -19,7 +19,8 @@ const campaign = {
   cabinet:[publicBadge,{...publicBadge,id:'hidden',name:'未公开的勋章',imageUrl:'/must-not-load.svg',locked:true}],
   prizes:[{id:'prize',name:'测试勋章',probability:50,badge:publicBadge},{id:'points',name:'挂号费',probability:50}],
 }
-const baseline = {campaign,upcomingCampaign:null,campaignOptions:[{...campaign,availability:'AVAILABLE',remainingDraws:12}],isAuthenticated:true,
+const upcomingCampaign={...campaign,id:'scheduled-round',title:'Recording Sessions II',startsAt:'2027-01-01T04:00:00.000Z',description:'不应显示的预告简介',visualUrl:'/upcoming-must-not-load.svg',status:'SCHEDULED'}
+const baseline = {campaign,upcomingCampaign,campaignOptions:[{...campaign,availability:'AVAILABLE',remainingDraws:12}],isAuthenticated:true,
   user:{id:'test-account',balance:100,todayCount:0,totalCount:0},history:[],historyHasMore:true,
   duplicate:{total:0,required:null,byBadge:[],recyclableCount:0,recyclableTypeCount:0,recyclableReward:0}}
 const secondRound={...campaign,id:'round-two',title:'隔离环境 · 第二主题'}
@@ -102,8 +103,16 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
         const themeCard = view.page.locator('.angel-gift-campaign-card').first()
         assert.doesNotMatch(await themeCard.innerText(), /可参与|最多可抽|每次|当前主题/)
         const descriptionBox = await themeCard.locator('.angel-gift-campaign-description').boundingBox()
-        const dateBox = await themeCard.locator('time').boundingBox()
-        assert.ok(descriptionBox && dateBox && Math.abs(descriptionBox.x-dateBox.x)<2 && dateBox.y-descriptionBox.y-descriptionBox.height<12)
+        const dateBox = await themeCard.locator('.angel-gift-campaign-card-topline time').boundingBox()
+        const statusBox = await themeCard.locator('.angel-gift-campaign-status').boundingBox()
+        assert.ok(descriptionBox && dateBox && statusBox && dateBox.x > statusBox.x + statusBox.width && dateBox.y < descriptionBox.y)
+        const upcoming = view.page.getByRole('region',{name:'Recording Sessions II'})
+        const upcomingBox=await upcoming.boundingBox()
+        const cardBox=await themeCard.boundingBox()
+        assert.ok(upcomingBox && cardBox && upcomingBox.y >= cardBox.y + cardBox.height && upcomingBox.height <= 62)
+        assert.equal(await upcoming.locator('time').getAttribute('datetime'),upcomingCampaign.startsAt)
+        assert.equal(await upcoming.locator('img, p, button, a').count(),0)
+        assert.equal(view.requests.includes('/upcoming-must-not-load.svg'),false)
         assert.equal(await themeCard.getAttribute('aria-pressed'),'true')
         const visible = await view.page.locator('.angel-gift-page').innerText()
         assert.doesNotMatch(visible, /\b(?:Rx|Current prescriptions|Prescription Index|Angel's Gift)\b/i)
