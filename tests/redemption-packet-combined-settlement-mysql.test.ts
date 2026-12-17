@@ -233,3 +233,47 @@ test('real MySQL posts frame and item journals and preserves base points after p
     await db.avatarFrame.delete({where:{id:frame.id}})
   }
 })
+
+
+test('two devices cannot silently claim extra shares when a second or first response is lost', {skip:!db},async()=>{
+  if(!db) throw new Error('Missing test DB')
+  Object.assign(process.env,{NODE_ENV:'test',REDEMPTION_PACKET_COMBINED_DRAFTS:'1',REDEMPTION_PACKET_COMBINED_QA:'1',REDEMPTION_PACKET_SECRET:'synthetic-packet-secret-local-only'})
+  const svc=await import('../lib/redemption-packets')
+  const {combinedClaimProtocol}=await import('../lib/redemption-packet-combined-publish')
+  const key='combined-fence-'+randomUUID()
+  const user=await db.user.create({data:{username:key,usernameNormalized:key,nickname:key,passwordHash:'qa-only',points:0,status:'ACTIVE'}})
+  users.push(user.id)
+  const packet=await svc.createPacket(user.id,{name:'QA fence',password:key,expiryMode:'UNTIL_SOLD_OUT',totalSlots:5,perUser:4,
+    reward:{type:'COMBINED_V1',budget:135,groups:[{key:'ordinary',name:'Ordinary',count:5,points:27,lucky:false,bonuses:[]}]}})
+  try{
+    await svc.transitionPacket(user.id,packet.id,'PUBLISH')
+    const claim=(previous?:string,requestKey=randomUUID())=>svc.claimPacket(user.id,key,requestKey,undefined,packet.id,combinedClaimProtocol,previous)
+    const [first,firstDuplicate]=await Promise.all([claim(),claim()])
+    assert.equal(first.id,firstDuplicate.id)
+    assert.equal(await db.redemptionPacketClaim.count({where:{packetId:packet.id}}),1)
+    const [second,secondDuplicate]=await Promise.all([claim(first.id),claim(first.id)])
+    assert.equal(second.id,secondDuplicate.id)
+    assert.notEqual(second.id,first.id)
+    const recovered=await claim()
+    assert.equal(recovered.id,second.id)
+    const third=await claim(second.id)
+    assert.notEqual(third.id,second.id)
+    assert.equal((await claim(first.id)).id,third.id)
+    delete process.env.REDEMPTION_PACKET_COMBINED_QA
+    await assert.rejects(claim(third.id))
+    const reopened=await svc.lookupPacket(user.id,key)
+    assert.equal(reopened.mine[0].id,third.id)
+    assert.equal(reopened.mine[0].status,'GRANTED')
+    assert.equal(reopened.mine[0].pointsAmount,27)
+    assert.equal(reopened.mine.length,3)
+    assert.equal((await svc.readOwnedPacketClaimDetails(user.id,third.id,null)).id,packet.id)
+    const snap=await db.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+    assert.equal(snap.claimedSlots,3)
+    assert.equal(snap.remainingBudget,54)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:user.id}})).points,81)
+  }finally{
+    await db.redemptionPacketFailure.deleteMany({where:{packetId:packet.id}})
+    await db.redemptionPacketClaim.deleteMany({where:{packetId:packet.id}})
+    await db.redemptionPacket.delete({where:{id:packet.id}})
+  }
+})

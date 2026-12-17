@@ -127,6 +127,7 @@ export default function PacketClient() {
   const [password, setPassword] = useState('')
   const [packet, setPacket] = useState<Packet | null>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
+  const [nextAfter,setNextAfter]=useState<string|null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [history, setHistory] = useState<Receipt[] | null>(null)
@@ -246,11 +247,17 @@ export default function PacketClient() {
         setPacket(currentPacket); setReceipt(null); setDetails(null)
       }
       const combined = currentPacket.rewardMode === combinedMode
+      if (combined && currentPacket.mine.length > 0 && !nextAfter) {
+        const latest = currentPacket.mine[0]
+        if (confirmedCombinedReceipt(latest)) setReceipt(latest)
+        else setError(confirmMessage)
+        return
+      }
       if (currentPacket.status !== 'ACTIVE' || currentPacket.mine.length >= currentPacket.perUser) {
         if (combined && currentPacket.mine.length && !currentPacket.mine.some(confirmedCombinedReceipt)) setError(confirmMessage)
         return
       }
-      const key = 'redemption:packet:' + currentPacket.id
+      const key = 'redemption:packet:' + currentPacket.id + (combined && nextAfter ? ':'+nextAfter : '')
       let requestKey = unsent.current.get(key)
       if (!requestKey) try { requestKey = sessionStorage.getItem(key) || undefined } catch {}
       requestKey ??= newRequestKey()
@@ -258,7 +265,7 @@ export default function PacketClient() {
       try { sessionStorage.setItem(key, requestKey) } catch {}
       if (combined) combinedAttempt = {packetId:currentPacket.id,requestKey,key}
       const data = await post({ action: 'CLAIM', password, requestKey, packetId: currentPacket.id,
-        ...(combined ? { protocol: 'COMBINED_RECEIPT_V1' } : {}) })
+        ...(combined ? { protocol: 'COMBINED_RECEIPT_V1', ...(nextAfter?{previousReceiptId:nextAfter}:{}) } : {}) })
       if (combined && !confirmedCombinedReceipt(data)) {
         // A successful HTTP code or pending assignment is not a reward receipt.
         // Keep this request key so retries cannot draw another slot.
@@ -270,7 +277,7 @@ export default function PacketClient() {
       const found = currentPacket
       setPacket({ ...found, status: data.packetStatus ?? (data.remaining === 0 ? 'SOLD_OUT' : found.status), remaining: data.remaining ?? found.remaining, recipients: data.recipients ?? found.recipients,
         mine: [data, ...found.mine.filter(item => item.id !== data.id)] })
-      setReceipt(data); setDetails(null); setHistory(null)
+      setReceipt(data); setNextAfter(null); setDetails(null); setHistory(null)
     } catch (caught) {
       if (combinedAttempt && currentPacket) {
         setError(confirmMessage)
@@ -283,7 +290,7 @@ export default function PacketClient() {
             try { sessionStorage.removeItem(key) } catch {}
             setPacket({...currentPacket,status:actual.packetStatus??currentPacket.status,remaining:actual.remaining??currentPacket.remaining,
               recipients:actual.recipients??currentPacket.recipients,mine:[actual,...currentPacket.mine.filter(row=>row.id!==actual.id)]})
-            setReceipt(actual);setDetails(null);setHistory(null);setError('')
+            setReceipt(actual);setNextAfter(null);setDetails(null);setHistory(null);setError('')
           }
         } catch { /* Leave the original request key intact until ownership is confirmed. */ }
         return
@@ -302,7 +309,7 @@ export default function PacketClient() {
   const canClaim = !!packet && packet.status === 'ACTIVE' && packet.mine.length < packet.perUser
   const combined = packet?.rewardMode === combinedMode
   const outcome = combined
-    ? [receipt ?? undefined, ...(!canClaim ? packet?.mine ?? [] : [])].find(row => Boolean(confirmedCombinedReceipt(row)))
+    ? [receipt ?? undefined, ...(!nextAfter ? (packet?.mine ?? []).slice(0,1) : [])].find(row => Boolean(confirmedCombinedReceipt(row)))
     : receipt || (!canClaim && packet?.mine[0])
   const combo = combined ? confirmedCombinedReceipt(outcome || undefined) : null
   const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
@@ -373,7 +380,7 @@ export default function PacketClient() {
               {error ? <p className={styles.error} role="alert">{error}</p> : null}
               <div className={styles.actions}>
                 <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
-                {canClaim ? <button type="button" className={styles.openAgain} onClick={() => setReceipt(null)}>再开一个</button> : null}
+                {canClaim ? <button type="button" className={styles.openAgain} onClick={() => { if(combined && outcome) setNextAfter(outcome.id); setReceipt(null) }}>再开一个</button> : null}
               </div>
             </div> : <section id="packet-details" className={styles.note} aria-labelledby="packet-details-title">
       <div className={styles.noteHead}><button type="button" onClick={closeDetails} aria-label={historyReceiptId ? '返回领取记录' : '返回红包'}>‹</button><h2 id="packet-details-title" ref={detailHeading} tabIndex={-1}>领取详情</h2></div>
@@ -396,7 +403,7 @@ export default function PacketClient() {
             </section>}
           </div>
         </div> : null}
-      {packet && !detailsOpen && !historyOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
+      {packet && !detailsOpen && !historyOpen && (!canClaim || outcome) ? <button type="button" className={styles.swap} disabled={detailsBusy} onClick={() => { setPacket(null); setReceipt(null); setNextAfter(null); setPassword(''); setError(''); setDetails(null) }}>换个口令</button> : null}
     </div>
   </main>
 }

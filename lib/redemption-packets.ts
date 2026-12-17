@@ -318,10 +318,22 @@ export async function lookupPacket(userId: string, password: string) {
   const { packet } = await packetForPublicCode(passwordDigest(password.trim()))
   if (!packet || packet.status === 'DRAFT' || packet.status === 'COMBINED_DRAFT') throw err('口令不正确或红包尚未发布',404)
   await requirePacketEligibility(prisma, packet, userId)
-  const [mine, recentClaims] = await Promise.all([
-    prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true, status:true } }),
+  const combined=isCombinedPacketReward(packet.fixedReward)
+  const [claims, recentClaims] = await Promise.all([
+    prisma.redemptionPacketClaim.findMany({ where: { packetId: packet.id, userId }, orderBy: { claimNumber: 'desc' }, select: { id:true, rewardSnapshot:true, pointsAmount:true, createdAt:true, status:true, ...(combined?{journal:true}:{}) } }),
     packet.showClaims ? prisma.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:{slot:'desc'},take:10,select:{slot:true,createdAt:true,pointsAmount:true}}) : [],
   ])
+  let mine: Array<{id:string;createdAt:Date;pointsAmount:number;status:string;rewardSnapshot:Prisma.JsonValue}>
+  if (!combined) mine=claims
+  else {
+    const latest=claims[0]
+    const verified=latest && 'journal' in latest ? await checkedCombinedReceipt(prisma,{...latest,userId,journal:latest.journal as Prisma.JsonValue}) : null
+    // Preserve the quota count when proof is unavailable. Never prompt a new
+    // draw or reveal an unverified amount just because one proof cannot be read.
+    mine=claims.map((claim,i)=>i===0&&verified ? {id:claim.id,createdAt:claim.createdAt,pointsAmount:verified.pointsAmount,
+      status:verified.status,rewardSnapshot:verified.reward} : {id:claim.id,createdAt:claim.createdAt,pointsAmount:0,
+      status:i===0?'CONFIRMING':'IN_HISTORY',rewardSnapshot:null})
+  }
   return { ...present(packet), mine, recentClaims }
 }
 
@@ -393,9 +405,10 @@ export async function readPacketClaimDetails(userId: string, password: string, b
 export async function readOwnedPacketClaimDetails(userId: string, receiptId: string, cursor: string | null) {
   const owned = await prisma.redemptionPacketClaim.findFirst({
     where: { id: receiptId, userId, status: 'GRANTED' },
-    select: { packet: true },
+    include: { packet: true },
   })
   if (!owned) throw err('领取记录不存在', 404)
+  if (isCombinedPacketReward(owned.packet.fixedReward) && !await checkedCombinedReceipt(prisma,owned)) throw err('正在确认领取结果，请稍后再试。',409)
   if (!owned.packet.publicClaim) {
     const allowed = await prisma.redemptionPacketEligibleUser.findUnique({
       where: { packetId_userId: { packetId: owned.packet.id, userId } }, select: { userId: true },
@@ -449,16 +462,16 @@ function snapshotPoints(amount: number): RedemptionRewardSnapshot {
   return { type: 'POINTS', pointsAmount: amount, badgeId: null, badgeName: null, badgeIconUrl: null }
 }
 
-export async function claimPacket(userId: string, password: string, requestKey: string, confirmRate?: () => Promise<void>, expectedPacketId?: string, protocol?: unknown) {
+export async function claimPacket(userId: string, password: string, requestKey: string, confirmRate?: () => Promise<void>, expectedPacketId?: string, protocol?: unknown, previousReceiptId?: string) {
   if (!password.trim() || password.length > 200 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestKey)) throw err('领取请求无效')
   const digest = passwordDigest(password.trim())
   return redemptionPacketAdmission.run(digest, async()=>{
     await confirmRate?.()
-    return settlePacketClaim(userId,digest,requestKey,expectedPacketId,protocol)
+    return settlePacketClaim(userId,digest,requestKey,expectedPacketId,protocol,previousReceiptId)
   })
 }
 
-async function settlePacketClaim(userId:string,digest:string,requestKey:string,expectedPacketId?:string,protocol?:unknown) {
+async function settlePacketClaim(userId:string,digest:string,requestKey:string,expectedPacketId?:string,protocol?:unknown,previousReceiptId?:string) {
   for (let tries = 0; ; tries++) {
     let attemptedPacketId: string | undefined
     try {
@@ -482,9 +495,23 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
         if (!user || user.isDeleted || user.status !== 'ACTIVE') throw err('当前账号不可领取红包',403)
         const now = new Date()
+        let combinedUsed:number|undefined
+        if (combined) {
+          const latest = await tx.redemptionPacketClaim.findFirst({
+            where:{packetId:packet.id,userId},orderBy:{claimNumber:'desc'},
+          })
+          combinedUsed=latest?.claimNumber??0
+          if (latest && (previousReceiptId!==latest.id || combinedUsed>=packet.perUser || packetState(packet,now)!=='ACTIVE')) {
+            const restored=await checkedCombinedReceipt(tx,latest)
+            if (!restored) throw err('正在确认领取结果，请稍后再试。',409)
+            return {...restored,remaining:present(packet).remaining,packetStatus:present(packet).status,recipients:packet.claimedUsers}
+          }
+          if (!latest && previousReceiptId) throw err('领取记录已更新，请重新打开红包。',409)
+          if (latest && !await checkedCombinedReceipt(tx,latest)) throw err('请先确认上一份红包的到账结果。',409)
+        }
         const state = packetState(packet, now)
         if (state !== 'ACTIVE') throw err(({SCHEDULED:'红包还没开始',SOLD_OUT:'红包已经抢完',ENDED:'红包已经结束',CANCELLED:'红包已取消',DRAFT:'红包尚未发布'})[state],409)
-        const used = await tx.redemptionPacketClaim.count({ where: { packetId: packet.id, userId } })
+        const used = combinedUsed ?? await tx.redemptionPacketClaim.count({ where: { packetId: packet.id, userId } })
         if (used >= packet.perUser) throw err('已达到这个红包的领取次数',409)
         attemptedPacketId = packet.id
         const id = randomUUID()

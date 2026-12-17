@@ -35,7 +35,7 @@ function combinedPreview(draft:CombinedDraft, totalRaw:string) {
  let error=''
  if (!(total>0 && total<=100000)) error='请填写有效的红包总份数。'
  else if (draft.groups.some(group=>!group.name.trim() || !(whole(group.count)>0))) error='请为每组填写名称和正整数份数。'
- else if (count!==total) error='各组份数之和必须等于红包总份数。'
+ else if (count!==total) error=count<total?'奖励组还差 '+(total-count)+' 份。':'奖励组多了 '+(count-total)+' 份。'
  else if (draft.groups.some(group=>group.pointsMode==='FIXED' && !(whole(group.points)>0))) error='固定挂号费须为正整数；没有挂号费请选「无」。'
  else if (!Number.isSafeInteger(budget) || !Number.isSafeInteger(fixed) || randomBudget<0) error='总预算须为非负整数，并覆盖固定挂号费。'
  else if (draft.groups.some(group=>group.pointsMode==='NONE'&&!group.bonuses.length)) error='每组至少需要一项实际奖励。'
