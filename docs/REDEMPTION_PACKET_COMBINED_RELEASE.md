@@ -19,7 +19,12 @@ A successful run on the test gate is not proof that production is enabled.
    deployment setting takes priority; reverting only this follow-up through
    the standard release workflow restores the compatible reader without
    changing or deleting saved drafts.
-4. For explicit activation, the server-side rollout key is
+4. The protected publishing release follows verified draft-stage SHA
+   9b3cc88dacefd6fe3632dbcea67a2abb0a40073a. With no explicit overrides,
+   publishing and claims are enabled together. Admins must still explicitly
+   publish each draft. Do not issue a production test claim. Reverting this
+   change restores the draft stage and preserves existing receipts.
+5. For explicit activation, the server-side rollout key is
    REDEMPTION_PACKET_COMBINED_ROLLOUT=combined-reader-v1. Draft creation,
    new settlement, and publication then require their respective _DRAFTS,
    _CLAIMS, and _PUBLISH flags set to 1. Publishing also requires
