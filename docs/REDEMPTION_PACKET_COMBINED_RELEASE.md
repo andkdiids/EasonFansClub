@@ -1,6 +1,6 @@
 # Combined password red packets: release and rollback
 
-All runtime controls default off. Do not configure production values as part of
+All runtime controls default off during the initial reader rollout. Do not configure production values as part of
 an initial compatible-reader rollout. The settlement
 entrance and publication transaction can be exercised in isolated tests.
 A successful run on the test gate is not proof that production is enabled.
@@ -13,7 +13,13 @@ A successful run on the test gate is not proof that production is enabled.
    all relevant Web/Worker processes. Verify that every supported reader can
    show committed combination rewards and that unsupported clients cannot
    submit combined mutations. Ordinary red packets must remain unchanged.
-3. After recording the compatible deployment floor, the server-side rollout key is
+3. The first protected follow-up for verified compatible reader
+   e80b297cf92b3bb30cabc8aaa4a453486b761b09 exposes only draft creation. It
+   does not authorize publication or settlement. Any explicit combined
+   deployment setting takes priority; reverting only this follow-up through
+   the standard release workflow restores the compatible reader without
+   changing or deleting saved drafts.
+4. For explicit activation, the server-side rollout key is
    REDEMPTION_PACKET_COMBINED_ROLLOUT=combined-reader-v1. Draft creation,
    new settlement, and publication then require their respective _DRAFTS,
    _CLAIMS, and _PUBLISH flags set to 1. Publishing also requires
