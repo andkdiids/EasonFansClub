@@ -174,10 +174,48 @@ export async function inspectSelectedLiveVideo(file:File) {
   return {videoContainer,appleIdentifier:await readAppleFileIdentifier(file,readAppleVideoIdentifier,head,tail)}
 }
 
+// Check the EBML header and its DocType element; client MIME and extension
+// are not evidence of a video. The worker still validates the full file.
+function isWebmContainer(bytes: Uint8Array) {
+  if (bytes[0] !== 0x1a || bytes[1] !== 0x45 || bytes[2] !== 0xdf || bytes[3] !== 0xa3) return false
+  function vint(offset: number, stripMarker: boolean) {
+    const first = bytes[offset]
+    if (!first) return undefined
+    let width = 1
+    let marker = 0x80
+    while (!(first & marker)) { width++; marker >>= 1 }
+    if (width > (stripMarker ? 6 : 4) || offset + width > bytes.length) return undefined
+    let value = stripMarker ? first & (marker - 1) : first
+    for (let i = 1; i < width; i++) value = value * 256 + bytes[offset + i]
+    return { width, value }
+  }
+  const size = vint(4, true)
+  if (!size) return false
+  const start = 4 + size.width
+  const end = start + size.value
+  if (end > bytes.length) return false
+  for (let pos = start; pos < end;) {
+    const id = vint(pos, false)
+    if (!id) return false
+    const dataSize = vint(pos + id.width, true)
+    if (!dataSize) return false
+    const data = pos + id.width + dataSize.width
+    pos = data + dataSize.value
+    if (pos > end) return false
+    if (id.value === 0x4282) {
+      return dataSize.value === 4 && bytes[data] === 0x77 && bytes[data + 1] === 0x65
+        && bytes[data + 2] === 0x62 && bytes[data + 3] === 0x6d
+    }
+  }
+  return false
+}
+
 export type DetectedMedia = ClassifiedSelection & {
   file: File
   /** MOV/MP4 that belongs to this still (Apple pairing across one selection). */
   pairedVideo?: File
+  /** WebM/EBML is supported by the post video picker, not as a Live Photo clip. */
+  webm?: boolean
 }
 
 /**
@@ -203,10 +241,14 @@ export async function detectSelectedMedia(files: readonly File[]): Promise<{ ite
     mime: files[index].type,
     appleIdentifier: identifiers[index],
   })))
-  const items = classified.map((item, index) => ({
-    ...item,
-    file: files[index],
-    pairedVideo: item.pairedVideoIndex === undefined ? undefined : files[item.pairedVideoIndex],
-  }))
-  return { items, summary: summarizeSelection(classified) }
+  const items = classified.map((item, index): DetectedMedia => {
+    const webm = isWebmContainer(heads[index])
+    return {
+      ...item,
+      ...(webm ? { kind: 'video', webm } : {}),
+      file: files[index],
+      pairedVideo: item.pairedVideoIndex === undefined ? undefined : files[item.pairedVideoIndex],
+    }
+  })
+  return { items, summary: summarizeSelection(items) }
 }

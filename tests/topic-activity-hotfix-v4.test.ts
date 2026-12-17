@@ -231,7 +231,15 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
 
   const comparableBlocks = new Map(newBlocks)
-  // Cloud draft publication settings are the only approved change to this model.
+  // Composer media order is exactly two nullable JSON additions; the original schema checks still apply to everything else.
+  for (const model of ['WebPostVideoSubmission', 'PostDraft']) {
+    const fields = comparableBlocks.get(model)!
+    assert.equal(fields.filter((field) => field === 'mediaOrder Json?').length, 1, model)
+    comparableBlocks.set(model, fields.filter((field) => field !== 'mediaOrder Json?'))
+  }
+  const mediaOrderSql = read('prisma/migrations/20261217043000_composer_media_intent_order/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(mediaOrderSql).digest('hex'), '6c3e384f52730823f72622215af06dba9bb2930d4270ebdccd230dcff5b1164c')
+  // Independently validate the older cloud draft publication settings and video ID columns.
   const postDraftFields = currentMainBlocks.get('PostDraft')!
   const newPostDraftFields = comparableBlocks.get('PostDraft')!
   assert.equal(newPostDraftFields.filter(field => field === 'publishSettings Json?').length, 1)
