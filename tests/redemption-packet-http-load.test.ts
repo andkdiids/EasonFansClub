@@ -202,12 +202,18 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       probePost = post.id
     }
     const people = await Promise.all(fixtures.map(async u => ({ ...u, token: await createMobileAccessToken(u.id, u.sid) })))
-    const qaBrowserCookies = realEdge ? await Promise.all(people.slice(1, 11).map(async user => {
+    // Served Next routes must use the same browser session path as the Web packet UI.
+    const qaCookies = new Map<string, string>()
+    if (realEdge) {
       const { authCookieName, createSessionToken } = await import('../lib/auth')
-      const { uid } = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { uid: true } })
-      const jwt = await createSessionToken({ id: user.id, uid, username: user.name, nickname: user.name, role: 'USER' })
-      return authCookieName + '=' + jwt
-    })) : []
+      const accounts = await db.user.findMany({ where: { id: { in: users } }, select: { id: true, uid: true, username: true, nickname: true } })
+      assert.equal(accounts.length, people.length)
+      await Promise.all(accounts.map(async ({ id, uid, username, nickname }) => {
+        const jwt = await createSessionToken({ id, uid, username, nickname, role: 'USER' })
+        qaCookies.set(id, authCookieName + '=' + jwt)
+      }))
+    }
+    const qaBrowserCookies = people.slice(1, 11).map(user => qaCookies.get(user.id) ?? '')
     const realProbeDriver = realEdge ? spawn(process.execPath, ['tests/fixtures/packet-load-independent-probes.mjs'], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }) : null
     if (realProbeDriver) {
       t.after(() => { realProbeDriver.kill() })
@@ -218,7 +224,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     function request(user: (typeof people)[number], body?: RequestBody, overrideBase?: string, wave = false) {
       return qaJsonResponse(() => fetch((overrideBase ?? (body && (!edge || split) ? packetBase : base)) + (body ? '/api/redemption-codes/packets' : '/api/notifications/unread-count'), {
         method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(body ? 30_000 : 2_000),
-        headers: { Authorization: 'Bearer ' + user.token, 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1), ...(realEdge ? { 'X-QA-Client-IP': ip(user.i + 1), ...(wave ? { 'X-QA-Load-Wave': '1' } : {}) } : {}) },
+        headers: { ...(realEdge && body ? { Cookie: qaCookies.get(user.id)! } : { Authorization: 'Bearer ' + user.token }), 'Content-Type': 'application/json', 'X-ECFC-Client-IP': ip(user.i + 1), ...(realEdge ? { 'X-QA-Client-IP': ip(user.i + 1), ...(wave ? { 'X-QA-Load-Wave': '1' } : {}) } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       }))
     }
