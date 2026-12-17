@@ -34,6 +34,74 @@ after(async()=>{
  await client.$disconnect()
 })
 
+test('authoritative packet receipt proves one owned committed point credit and suppresses inconsistent rows', {skip:!url}, async()=> {
+ const owner=await user(), observer=await user(), key=randomUUID()
+ const password='packet-proof-'+randomUUID()
+ const packet=await svc.createPacket(owner.id,{name:'QA exact receipt',password,totalSlots:2,publish:true,expiryMode:'UNTIL_SOLD_OUT',reward:{type:'POINTS',points:17}})
+ packets.push(packet.id)
+ const {authoritativePacketReceipt}=await import('../lib/redemption-packet-receipt')
+ const identity={packetId:packet.id,requestKey:key}
+ assert.deepEqual(await authoritativePacketReceipt(owner.id,identity),{state:'UNKNOWN'})
+ const claimed=await svc.claimPacket(owner.id,password,key,undefined,packet.id)
+ const replay=await svc.claimPacket(owner.id,password,key,undefined,packet.id)
+ assert.equal(claimed.id,replay.id)
+ const proof=await authoritativePacketReceipt(owner.id,identity)
+ assert.equal(proof.state,'CONFIRMED')
+ if(proof.state !== 'CONFIRMED') assert.fail()
+ assert.equal(proof.pointsAmount,17)
+ assert.equal(proof.id,claimed.id)
+ assert.equal((await client.user.findUniqueOrThrow({where:{id:owner.id},select:{points:true}})).points,17)
+ const where={businessKey:'redemption:packet-'+claimed.id}
+ const ledger=await client.pointLog.findUniqueOrThrow({where})
+ assert.equal(ledger.after-ledger.before,17)
+ assert.deepEqual(await authoritativePacketReceipt(observer.id,identity),{state:'UNKNOWN'})
+ assert.deepEqual(await authoritativePacketReceipt(observer.id,{id:claimed.id}),{state:'UNKNOWN'})
+ assert.equal((await authoritativePacketReceipt(owner.id,{id:claimed.id})).state,'CONFIRMED')
+ try {
+  await client.pointLog.update({where,data:{after:ledger.after+1}})
+  assert.deepEqual(await authoritativePacketReceipt(owner.id,identity),{state:'UNKNOWN'})
+ } finally { await client.pointLog.update({where,data:{after:ledger.after}}) }
+ try {
+  await client.redemptionPacketClaim.update({where:{id:claimed.id},data:{status:'PENDING'}})
+  assert.deepEqual(await authoritativePacketReceipt(owner.id,identity),{state:'UNKNOWN'})
+  assert.equal((await svc.packetHistory(owner.id)).length,0)
+  assert.equal((await svc.lookupPacket(owner.id,password)).mine.length,0)
+ } finally { await client.redemptionPacketClaim.update({where:{id:claimed.id},data:{status:'GRANTED'}}) }
+})
+
+test('durable attempt retry budget and late legacy fencing preserve the same identity', {skip:!url},async()=>{
+ const owner=await user(), observer=await user(), password='durable-budget-'+randomUUID(), requestKey=randomUUID()
+ const old=process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS
+ process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS='1'
+ try {
+  const packet=await svc.createPacket(owner.id,{name:'QA attempt budget',password,totalSlots:5,perUser:2,publish:true,expiryMode:'UNTIL_SOLD_OUT',reward:{type:'POINTS',points:11}})
+  packets.push(packet.id)
+  const stored=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})
+  const where={packetId_userId:{packetId:packet.id,userId:owner.id}}
+  await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:Prisma.JsonNull}})
+  for (let i=0;i<5;i++) {
+   await assert.rejects(svc.claimPacketDurably(owner.id,password,i===0?requestKey:randomUUID(),packet.id),{status:409})
+  }
+  await assert.rejects(svc.claimPacketDurably(owner.id,password,randomUUID(),packet.id),{status:429})
+  await assert.rejects(svc.claimPacket(owner.id,password,randomUUID(),undefined,packet.id),{status:409})
+  assert.deepEqual(await svc.packetAttemptStatus(observer.id,packet.id),{state:'NONE',packetId:packet.id})
+  assert.deepEqual(await svc.packetAttemptStatus(owner.id,packet.id),{state:'PENDING',packetId:packet.id,requestKey})
+  assert.equal(await client.redemptionPacketClaim.count({where:{packetId:packet.id}}),0)
+  assert.equal(await client.pointLog.count({where:{userId:owner.id}}),0)
+  await client.redemptionPacketAttempt.update({where,data:{windowStartedAt:new Date(Date.now()-31_000)}})
+  await client.redemptionPacket.update({where:{id:packet.id},data:{fixedReward:stored.fixedReward as Prisma.InputJsonValue}})
+  const result=await svc.claimPacketDurably(owner.id,password,randomUUID(),packet.id)
+  assert.equal(result.state,'CONFIRMED')
+  assert.equal(result.requestKey,requestKey)
+  const done=await client.redemptionPacketAttempt.findUniqueOrThrow({where})
+  assert.equal(done.attemptCount,1)
+  assert.equal(await client.pointLog.count({where:{userId:owner.id,points:11}}),1)
+ } finally {
+  if(old===undefined) delete process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS
+  else process.env.REDEMPTION_PACKET_DURABLE_ATTEMPTS=old
+ }
+})
+
 test('real MySQL serializes packet claims, budgets, and same-key replays', {skip:!url}, async()=>{
  const operator=await user()
  const people=await Promise.all(Array.from({length:14},()=>user()))
@@ -138,6 +206,8 @@ test('packet avatar frame preserves configured snapshot; Shun bundle records eve
   packets.push(packet.id)
   await client.avatarFrame.update({where:{id:frame.id},data:{defaultValidityDays:30}})
   const receipt=await svc.claimPacket(claimant.id,password,randomUUID())
+  const {authoritativePacketReceipt}=await import('../lib/redemption-packet-receipt')
+  assert.equal((await authoritativePacketReceipt(claimant.id,{id:receipt.id})).state,'CONFIRMED')
   const holding=await client.userAvatarFrame.findFirstOrThrow({where:{userId:claimant.id,avatarFrameId:frame.id}})
   assert.equal(holding.sourceType,'REDEMPTION_CODE')
   assert.equal(holding.expiresAt?.getTime(),holding.grantedAt.getTime()+7*86400000)
@@ -161,6 +231,8 @@ test('packet avatar frame preserves configured snapshot; Shun bundle records eve
   assert.equal((await client.shunItemInventory.findUniqueOrThrow({where:{userId_code:{userId:claimant.id,code:'EXTRA_ATTEMPT'}}})).available,2)
   const entries=await client.shunItemEntry.findMany({where:{userId:claimant.id,configVersion:config.version}})
   assert.equal(entries.length,2)
+  const {authoritativePacketReceipt}=await import('../lib/redemption-packet-receipt')
+  assert.equal((await authoritativePacketReceipt(claimant.id,{id:one.id})).state,'CONFIRMED')
   const summary=(await svc.adminPacketRecords(packet.id)).rows[0].journal as {shunEntryIds:string[]}
   assert.deepEqual(summary.shunEntryIds.slice().sort(),entries.map(e=>e.id).sort())
  }finally{
@@ -211,6 +283,8 @@ test('mixed badge packet crowns its actual badge slot and converts a duplicate t
     assert.ok(view.luckyWinner && 'badgeConverted' in view.luckyWinner && view.luckyWinner.badgeConverted===alreadyOwned)
    }
    assert.equal((await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id}})).remainingBudget,alreadyOwned?0:74)
+   const {authoritativePacketReceipt}=await import('../lib/redemption-packet-receipt')
+   assert.equal((await authoritativePacketReceipt(winner.id,{id:(await svc.lookupPacket(winner.id,password)).mine[0].id})).state,'CONFIRMED')
    assert.equal(await client.userBadge.count({where:{badgeId:badge.id,userId:winner.id}}),1)
    assert.equal(await client.pointLog.count({where:{userId:winner.id,businessKey:'redemption:packet-'+winnerReceipt}}),alreadyOwned?1:0)
    assert.equal((await client.user.findUniqueOrThrow({where:{id:winner.id}})).points,alreadyOwned?74:0)

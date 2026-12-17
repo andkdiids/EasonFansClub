@@ -29,3 +29,4 @@ supabase/.temp/
 artifacts/.cache/
 
 /public/anywhere-native-qa/
+/.next-packet-http/

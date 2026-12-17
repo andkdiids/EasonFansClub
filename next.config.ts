@@ -2,6 +2,7 @@ import type { NextConfig } from 'next'
 import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare'
 
 const nextConfig: NextConfig = {
+  ...(process.env.PACKET_HTTP_ISOLATED_BUILD === '1' ? { distDir: '.next-packet-http' } : {}),
   // These checks run as separate required gates in Unified Release CI.
   // Avoid repeating both inside the memory-limited production build process.
   eslint: {

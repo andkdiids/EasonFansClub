@@ -8305,6 +8305,7 @@ model RedemptionPacket {
   claims         RedemptionPacketClaim[]
   failures       RedemptionPacketFailure[]
   eligibility    RedemptionPacketEligibleUser[]
+  attempts       RedemptionPacketAttempt[]
   distribution   RedemptionPacketDistribution?
   reusedCode     RedemptionPacketCode?
 
@@ -8329,6 +8330,17 @@ model RedemptionPacketEligibleUser {
   packetId String
   packet   RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Restrict)
   userId   String
+
+  @@id([packetId, userId])
+}
+
+model RedemptionPacketAttempt {
+  packetId        String
+  packet          RedemptionPacket @relation(fields: [packetId], references: [id], onDelete: Cascade)
+  userId          String
+  requestKey      String @db.VarChar(64)
+  attemptCount    Int @default(0)
+  windowStartedAt DateTime @default(now())
 
   @@id([packetId, userId])
 }
