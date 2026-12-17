@@ -194,6 +194,17 @@ test('小臣书详情收藏使用明确目标状态，重复请求不会反向�
   assert.match(actions, /body: JSON\.stringify\(\{ isFavorited: nextFavorited \}\)/)
   assert.match(actions, /finally \{[\s\S]*setIsSubmitting\(false\)/)
 })
+test('recommendation detects more eligible pins with one bounded lookahead query', () => {
+  const route = readFileSync('app/api/forum/discover/route.ts', 'utf8')
+  const pinWindow = route.slice(route.indexOf('const activePinWhere'), route.indexOf('const selectForPage'))
+  assert.match(pinWindow, /activePinWhere[\s\S]*OR: \[\{ isPinned: true \}, \{ activityPinned: true \}\]/)
+  assert.equal([...pinWindow.matchAll(/prisma\.post\.findMany\(/g)].length, 1)
+  assert.doesNotMatch(pinWindow, /prisma\.post\.count/)
+  assert.match(pinWindow, /where: activePinWhere,[\s\S]*skip: pinOffset,[\s\S]*take: limit \+ 1/)
+  assert.match(pinWindow, /hasMoreActivityPins = pinWindow\.length > limit/)
+  assert.match(pinWindow, /rawPinRows = pinWindow\.slice\(0, limit\)[\s\S]*nextPinOffset = pinOffset \+ rawPinRows\.length[\s\S]*rawPinRows\.filter/)
+})
+
 test('recommendation seed is reproducible and recent ids stay bounded', () => {
   const ids = ['p1', 'p2', 'p3', 'p4']
   const rank = (seed: string) => [...ids].sort((left, right) => stableRecommendationWeight(seed, right) - stableRecommendationWeight(seed, left))
