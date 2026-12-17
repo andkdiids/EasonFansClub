@@ -9,7 +9,7 @@ on:
         description: "paired100 overload, matched10 useful work, or historical profiles"
         type: choice
         default: paired100
-        options: [paired100, matched10, representative, extended, phase-preflight]
+        options: [paired100, matched10, representative, extended, phase-preflight, cpu-preflight]
       resource_sampling:
         description: "Opt in to isolated Linux Node process metrics (never production)"
         type: boolean
@@ -86,6 +86,7 @@ jobs:
         run: pnpm build
       - name: Compare matched app connection budgets through real Nginx
         env:
+          PACKET_LOAD_QA_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
           PACKET_LOAD_QA_PHASES: ${{ (github.event_name == 'workflow_dispatch' && inputs.phase_sampling) && '1' || '0' }}
           PACKET_LOAD_QA_PROFILE: ${{ inputs.load_profile || 'matched10' }}
           PACKET_LOAD_QA_RESOURCES: ${{ (github.event_name == 'pull_request' || inputs.resource_sampling) && '1' || '0' }}

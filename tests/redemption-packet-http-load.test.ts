@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
 import { matchedProbeSlots, matchedWaveCount, selectMatchedProbeSlots } from './fixtures/packet-qa-matched-window.mjs'
+import { createMysqlCpuReader, mysqlCpuDelta } from './fixtures/packet-qa-mysql-cgroup.mjs'
 import { directHistoryControl, safeCoverage, verifyCoverage } from './fixtures/packet-phase-coverage.mjs'
 import { qaJsonResponse } from './fixtures/packet-qa-json-response.mjs'
 
@@ -38,7 +39,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
   assert.ok(!realEdge || !standalone && !edge && !split)
   assert.ok(!split || edge, 'Split QA requires the standalone runtime and QA edge')
   const profile = process.env.PACKET_LOAD_QA_PROFILE
-  if (profile === 'phase-preflight') assert.equal(realEdge, 8080, 'coverage preflight requires isolated split localhost edge')
+  if (profile === 'phase-preflight' || profile === 'cpu-preflight') assert.equal(realEdge, 8080, 'preflight requires isolated split localhost edge')
   const matched = realEdge !== 0 && profile === 'matched10'
   const dense = realEdge !== 0 && (matched || profile === 'paired100')
   const workload = matched ? 'matched10-requires-all-commits' : 'equal-offered-not-matched-commits'
@@ -202,7 +203,7 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
       const post = await db.post.create({ data: { authorId: users[0], boardId: probeBoard.id, title: run, content: 'Synthetic load fixture' }, select: { id: true } })
       probePost = post.id
     }
-    const expectedNoticeCounts = (matched || profile === 'phase-preflight') ? await (async () => {
+    const expectedNoticeCounts = (matched || profile === 'phase-preflight' || profile === 'cpu-preflight') ? await (async () => {
       const now = Date.now()
       const publishedAt = new Date(now - 3_600_000)
       const future = new Date(now + 3_600_000)
@@ -279,6 +280,22 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
     } else {
       const direct = await request(people[1])
       assert.ok(direct.status === 200 && !direct.issue && Number.isInteger(direct.json.count), 'real notification auth must succeed before the benchmark')
+    }
+    if (profile === 'cpu-preflight') {
+      const readCpu=createMysqlCpuReader({env:process.env})
+      const before=readCpu()
+      if (before.status!=='observed') {
+        console.log(JSON.stringify({phase:'qa-mysql-cpu-preflight',...before}))
+        assert.fail('INCONCLUSIVE: isolated MySQL cgroup provenance or counters unavailable')
+      }
+      // One bounded SQL-only positive control, no packet, balance or ledger writes.
+      await db.$queryRaw`SELECT BENCHMARK(20000, SHA2('packet-qa-cpu-fixture',256)) AS operated`
+      await sleep(20)
+      const result=mysqlCpuDelta(before,readCpu())
+      console.log(JSON.stringify({phase:'qa-mysql-cpu-preflight',...result}))
+      assert.ok(result.status==='observed' && result.usage_usec>0 && result.quotaMicros===result.periodMicros,
+        'INCONCLUSIVE: MySQL service must show positive CPU and the configured 1-core quota')
+      return // Hard exit before packet creation or timed claims; digest preflight remains independent.
     }
     if (profile === 'phase-preflight') {
       assert.ok(realEdge && probeBoard && probePost, 'coverage preflight requires a seeded loopback edge')
