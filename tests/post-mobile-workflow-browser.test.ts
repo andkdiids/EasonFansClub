@@ -91,7 +91,7 @@ test('the actual Web form implements mobile steps without remounting or losing m
         {name:'native-live.jpg',mimeType:'image/jpeg',buffer:knownStill},
         {name:'paired.mov',mimeType:'video/quicktime',buffer:movie(first,false)},
       ])
-      await page.locator('.workflow-media-strip').getByText('实况',{exact:true}).waitFor()
+      await page.waitForFunction(() => [...document.querySelectorAll('.workflow-media-strip .workflow-media-thumb span')].filter(el => el.textContent === '实况').length === 1)
       await next(/^下一步$/).click()
       await next(/^下一步$/).click()
       const orderedDraft = page.waitForResponse(response => {

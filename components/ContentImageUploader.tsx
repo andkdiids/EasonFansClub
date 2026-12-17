@@ -1,6 +1,6 @@
 'use client'
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ImageEditor } from '@/components/ImageEditor'
 import { PostComposerPhotoPreview } from '@/components/posts/PostComposerPhotoPreview'
 import {
@@ -394,7 +394,8 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     onUploadStateChangeRef.current?.(getUploadState())
   }, [editingImage, pendingUploads, replacingUrl])
 
-  useEffect(() => {
+  // Replace the local tile with its canonical attachment before the browser paints.
+  useLayoutEffect(() => {
     if (!onWorkflowPhotos) return
     onWorkflowPhotos([
       ...value.flatMap(url => {

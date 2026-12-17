@@ -1,6 +1,6 @@
 'use client'
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { PostVideoPlayer } from '@/components/posts/PostVideoPlayer'
 import { PostVideoTrimDialog } from '@/components/PostVideoTrimDialog'
 import { createPostVideoUpload, readPostVideoStatus } from '@/lib/web-post-video-client'
@@ -13,7 +13,9 @@ type Selection = { file: File; source: string; durationMs: number }
 type Transfer = ReturnType<typeof createPostVideoUpload>
 type Item = { key: string; name: string; durationMs?: number; phase: 'reading' | 'trimming' | 'uploading' | 'processing' | 'paused' | 'waiting' | 'failed'; progress: number; message?: string }
 type Job = { key: string; transfer: Transfer; source: Selection; trim: TrimSelection | null; replaces?: string; controller?: AbortController; assetId?: string; durableRegistered?: boolean }
-export type PostComposerVideosHandle = {addFiles: (files: File[]) => void; hasLocalOnlyVideo: () => boolean; getReadyVideoIds: () => string[]}
+export type WorkflowVideo = Readonly<{key: string; id?: string; source?: string; durationMs?: number; status?: string; retry?: boolean; trim?: boolean}>
+export type WorkflowVideosState = Readonly<{items: WorkflowVideo[]; error: string}>
+export type PostComposerVideosHandle = {addFiles: (files: File[]) => void; hasLocalOnlyVideo: () => boolean; getReadyVideoIds: () => string[]; videoAction: (key: string, action: 'remove' | 'retry' | 'trim') => void}
 const endpoint = '/api/media/post-video/upload'
 const delays = [0, 1500, 3000, 6000, 12000, 20000, 25000, 30000]
 
@@ -91,6 +93,7 @@ function wait(ms: number, signal: AbortSignal) {
 
 export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   onAvailabilityChange?: (available: boolean) => void;
+  onWorkflowVideos?: (state: WorkflowVideosState) => void;
   onDurable?: (id: string) => void;
   onVideoUploadSettled?: (file: File, id: string | null, replaces?: string) => void;
   onPublishReadinessChange?: (state: VideoPublishReadiness) => void;
@@ -98,7 +101,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   asyncPublication?: boolean;
   ids: string[]; retainedCount?: number; onReady: (id: string) => void; onRemove: (id: string) => void;
   onBusyChange: (busy: boolean) => void; disabled: boolean
-}>(function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, onBusyChange, onAvailabilityChange, onDurable, onVideoUploadSettled, onPublishReadinessChange, onPublishIntentInvalidated, asyncPublication, disabled }, ref) {
+}>(function PostComposerVideos({ ids, retainedCount = 0, onReady, onRemove, onBusyChange, onAvailabilityChange, onDurable, onVideoUploadSettled, onPublishReadinessChange, onPublishIntentInvalidated, asyncPublication, disabled, onWorkflowVideos }, ref) {
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [item, setItem] = useState<Item | null>(null)
   const [candidate, setCandidate] = useState<Selection | null>(null)
@@ -108,6 +111,8 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   const [restoredState, setRestoredState] = useState<Record<string, 'loading' | 'queued' | 'processing' | 'ready' | 'failed'>>({})
   const [statusRevision, setStatusRevision] = useState(0)
   const originals = useRef(new Map<string, { source: Selection; trim: TrimSelection | null }>())
+  const workflowKeys = useRef(new Map<string, string>())
+  const workflowKey = useCallback((id: string) => workflowKeys.current.get(id) || originals.current.get(id)?.source.source || 'video:' + id, [])
   const replacing = useRef<string | undefined>(undefined)
   const waiting = useRef<File[]>([])
   const selectedFile = useRef<File | null>(null)
@@ -184,6 +189,35 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         ? 'TRANSFERRING' : 'READY')
   }, [ids, item, candidate, readyMeta, restoredState, onPublishReadinessChange])
 
+  // Publish the new representation before painting when a local upload becomes a durable attachment.
+  useLayoutEffect(() => {
+    if (!onWorkflowVideos) return
+    const current = job.current
+    const source = current?.source.source || selectionUrl.current || undefined
+    const activeId = current?.replaces || current?.assetId
+    const key = current?.replaces ? workflowKey(current.replaces) : source
+    const items: WorkflowVideo[] = ids.filter(id => !item || activeId !== id).map(id => {
+      const original = originals.current.get(id)
+      const state = restoredState[id]
+      const ready = readyMeta[id] || state === 'ready'
+      return {
+        key: workflowKey(id), id, durationMs: readyMeta[id]?.durationMs ?? (original?.trim ? original.trim.endMs - original.trim.startMs : original?.source.durationMs),
+        source: ready ? '/api/media/post-video/' + id + '/video' : original?.source.source,
+        trim: Boolean(policy && original && !item && !candidate),
+        retry: !ready && state !== 'failed',
+        status: ready ? undefined : state === 'failed' ? '视频未处理完成，请移除后重新选择'
+          : state === 'queued' ? '等待处理' : state === 'processing' ? '正在后台处理' : '正在读取视频状态',
+      }
+    })
+    if (item && key) items.push({
+      key, id: activeId, source: item.phase === 'reading' || item.phase === 'trimming' ? undefined : source,
+      durationMs: item.durationMs,
+      status: item.phase === 'uploading' ? '上传中 ' + item.progress + '%' : item.message ?? (item.phase === 'reading' ? '正在读取视频' : item.phase === 'trimming' ? '请选择裁剪片段' : '等待视频处理完成'),
+      retry: item.phase === 'paused' || item.phase === 'waiting',
+    })
+    onWorkflowVideos({items, error})
+  }, [candidate, error, ids, item, onWorkflowVideos, policy, readyMeta, restoredState, workflowKey])
+
   function releaseSelection(keepSource = false) {
     if (!keepSource && selectionUrl.current) URL.revokeObjectURL(selectionUrl.current)
     selectionUrl.current = null
@@ -253,6 +287,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
           onDurable(current.assetId)
         }
         if (state.state === 'READY') {
+          if (current.replaces) workflowKeys.current.set(current.assetId, workflowKey(current.replaces))
           job.current = null
           originals.current.set(current.assetId, {source: current.source, trim: current.trim})
           const durationMs = state.durationMs ?? (current.trim ? current.trim.endMs - current.trim.startMs : current.source.durationMs)
@@ -336,6 +371,20 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
 
 
   useImperativeHandle(ref, () => ({
+    videoAction(key, action) {
+      if (disabled) return
+      const current = job.current
+      if (item && key === (current?.replaces ? workflowKey(current.replaces) : current?.source.source || selectionUrl.current)) {
+        if (action === 'remove') removeItem()
+        if (action === 'retry' && current && (item.phase === 'paused' || item.phase === 'waiting')) void run(current)
+        return
+      }
+      const id = ids.find(id => key === workflowKey(id))
+      if (!id) return
+      if (action === 'remove') removeReady(id)
+      else if (action === 'trim') retrim(id)
+      else setStatusRevision(value => value + 1)
+    },
     getReadyVideoIds: () => ids.filter(id => Boolean(readyMeta[id] || restoredState[id] === 'ready')),
     hasLocalOnlyVideo: () => Boolean(selectionUrl.current || readingController.current || waiting.current.length
       || (job.current && (!job.current.durableRegistered || !job.current.assetId))),
@@ -357,6 +406,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
     const original = originals.current.get(id)
     if (original) URL.revokeObjectURL(original.source.source)
     originals.current.delete(id)
+    workflowKeys.current.delete(id)
     setActiveVideo(active => active === id ? null : active)
     onRemove(id)
   }
@@ -396,8 +446,8 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
 
   if (!policy && ids.length === 0) return null
   return <div className="flex min-w-0 flex-col gap-2">
-    {error && <p role="status" className="text-sm">{error}</p>}
-    {item && <VideoCard title={item.name} duration={item.durationMs} disabled={disabled} onRemove={removeItem}>
+    {!onWorkflowVideos && error && <p role="status" className="text-sm">{error}</p>}
+    {!onWorkflowVideos && item && <VideoCard title={item.name} duration={item.durationMs} disabled={disabled} onRemove={removeItem}>
       {item.phase === 'uploading' ? <>
         <span className="block">正在上传 · {item.progress}%</span>
         <progress max={100} value={item.progress} aria-label="视频上传进度" className="mt-1 w-full" />
@@ -406,7 +456,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         {item.phase === 'paused' ? '重试上传' : '查看处理状态'}
       </button>}
     </VideoCard>}
-    {ids.filter(id => !item || job.current?.assetId !== id).map(id => {
+    {!onWorkflowVideos && ids.filter(id => !item || job.current?.assetId !== id).map(id => {
       if (!readyMeta[id] && restoredState[id] !== 'ready') {
         const state = restoredState[id]
         return <VideoCard key={id} focusKey={'video:' + id} title="草稿视频" disabled={disabled} onRemove={() => removeReady(id)}>
