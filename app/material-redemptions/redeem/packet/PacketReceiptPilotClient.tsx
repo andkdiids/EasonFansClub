@@ -219,12 +219,15 @@ export default function PacketClient({ viewerScope = '' }: { viewerScope?: strin
         // different key; the first POST might still be committing.
       }
       if (found.status !== 'ACTIVE' || found.mine.length >= found.perUser) {
-        if (requestKey) { setError(unconfirmedMessage); return }
         const previous = found.mine[0]
+        // Another device can win with a different request key. Recover that
+        // exact owner receipt only when this packet allows a single claim.
+        const singleOwnerClaim = found.perUser === 1 && found.mine.length === 1
+        if (requestKey && !singleOwnerClaim) { setError(unconfirmedMessage); return }
         if (previous && typeof previous.id === 'string') {
           setChecking(true)
           const verified = await checkReceipt(found, { id:previous.id })
-          if (verified) show(verified)
+          if (verified) show(verified, Boolean(requestKey))
           else setError(unconfirmedMessage)
         }
         return
