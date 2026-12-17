@@ -71,6 +71,20 @@ export function useComposerMediaSlots() {
     const kinds = order?.kinds ?? 'I'.repeat(images.length) + 'V'.repeat(videos.length)
     setSlots([...kinds].map((k): Slot => k === 'I' ? {key: key(), kind: 'I', value: images[i++]} : {key: key(), kind: 'V', value: videos[v++]}))
   }, [key])
+  function reorderImages(urls: readonly string[]) {
+    setSlots(previous => {
+      const available = previous.filter(slot => slot.kind === 'I' && slot.value)
+      if (available.length !== urls.length) return previous
+      const ordered: Slot[] = []
+      for (const url of urls) {
+        const index = available.findIndex(slot => slot.value === url)
+        if (index < 0) return previous
+        ordered.push(available.splice(index, 1)[0])
+      }
+      let index = 0
+      return previous.map(slot => slot.kind === 'I' && slot.value ? ordered[index++] : slot)
+    })
+  }
   function move(from: string, to: string) {
     setSlots(previous => {
       const i = previous.findIndex(slot => slot.key === from), j = previous.findIndex(slot => slot.key === to)
@@ -81,5 +95,5 @@ export function useComposerMediaSlots() {
       return next
     })
   }
-  return {slots, start, admit, settle, settleVideo, replace, discard, restore, move}
+  return {slots, start, admit, settle, settleVideo, replace, discard, restore, reorderImages, move}
 }

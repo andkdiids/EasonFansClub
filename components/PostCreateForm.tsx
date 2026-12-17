@@ -241,7 +241,8 @@ export function PostCreateForm({
   }, [])
 
   const slotsTracking = process.env.NEXT_PUBLIC_POST_COMPOSER_MEDIA_ORDER === '1' && mobileWorkflow
-  const slotsEnabled = slotsTracking && workflow.mobile
+  const [preservingOrderedDraft, setPreservingOrderedDraft] = useState(false)
+  const slotsEnabled = slotsTracking && (workflow.mobile || preservingOrderedDraft)
   const mediaSlots = useComposerMediaSlots()
   const restoreMediaSlots = mediaSlots.restore
   const pickedSlots = mediaSlots.slots
@@ -285,7 +286,10 @@ export function PostCreateForm({
     setContent(payload.content)
     setImageUrls(payload.imageUrls)
     setVideoAssetIds(payload.videoAssetIds ?? [])
-    if (slotsTracking) restoreMediaSlots(payload.imageUrls, payload.videoAssetIds ?? [], payload.mediaOrder)
+    if (slotsTracking) {
+      setPreservingOrderedDraft(Boolean(payload.mediaOrder))
+      restoreMediaSlots(payload.imageUrls, payload.videoAssetIds ?? [], payload.mediaOrder)
+    }
     setPendingSticker(payload.pendingSticker)
     setTopicNames(payload.topicNames)
     setExpiryType(payload.expiryType || '')
@@ -1207,9 +1211,13 @@ export function PostCreateForm({
       </div>
       <div className="workflow-media-content">
       <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
-        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onPickMedia={slotsTracking ? mediaSlots.start : undefined}
+        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onPickMedia={slotsTracking ? count => {
+          if (workflow.mobile) setPreservingOrderedDraft(true)
+          return mediaSlots.start(count)
+        } : undefined}
           onAdmitMedia={slotsTracking ? mediaSlots.admit : undefined}
           onImageUploadReplaced={slotsTracking ? (oldUrl, url) => mediaSlots.replace('I', oldUrl, url) : undefined}
+          onUploadedImagesReordered={slotsTracking ? mediaSlots.reorderImages : undefined}
           onImageUploadDiscarded={slotsTracking ? url => mediaSlots.discard('I', url) : undefined}
           onImageUploadSettled={slotsTracking ? (slot, url) => mediaSlots.settle(slot, 'I', url) : undefined}
           onStandaloneVideos={videoPickerEnabled ? files => videosUploaderRef.current?.addFiles(files) : undefined} onChange={setImageUrls} onBusyChange={setImagesUploading} onUploadStateChange={state => setWorkflowHasPendingImages(state.pendingCount > 0 || state.failedCount > 0)} showTransferProgress composerGallery />

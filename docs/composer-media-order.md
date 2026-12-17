@@ -6,4 +6,4 @@ The order is `{version:1,kinds:"VIV"}`. The already validated images and video I
 
 Rollback: disable writers first and keep the matching worker running until all ordered pending intents are drained or explicitly reconciled. Do not start an old worker against ordered pending intents. Preserve the nullable columns on rollback; the old application can ignore them after the queue is drained.
 
-Remaining: UI slots at selection time (not completion), existing-post edit contract, real migrated MySQL verification, and physical-device acceptance.
+Local verification: Chromium mobile restores and reorders a mixed cloud draft; desktop resumes one and sends the original mixed order and draft CAS headers to a fixture API. The additive SQL was applied to isolated MySQL and the real worker kept V/I/V positions under concurrent reconciliation. Existing-post media editing, real published UI end-to-end and physical-device acceptance are still rollout gates.

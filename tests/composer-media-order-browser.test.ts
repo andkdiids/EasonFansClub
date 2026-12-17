@@ -5,7 +5,7 @@ import test from 'node:test'
 import {chromium} from 'playwright'
 import {buildFixtureBundle, serveShell} from './fixtures/post-detail-harness'
 
-test('mobile composer restores and persists mixed draft ordering after reordering', {
+test('mobile reorders a mixed cloud draft and desktop publishes without regrouping', {
   skip: process.env.COMPOSER_MEDIA_ORDER_BROWSER_QA !== '1', timeout: 60000,
 }, async () => {
   const entry = `
@@ -49,5 +49,31 @@ test('mobile composer restores and persists mixed draft ordering after reorderin
     assert.deepEqual(payload.imageUrls,[image])
     assert.equal(payload.expectedVersion,1)
     await ctx.close()
+
+    const desktop = await browser.newContext({viewport: { width: 1280, height: 900 }})
+    await serveShell(desktop, bundle.css)
+    await desktop.route('**/api/posts/draft', route => route.fulfill({json:{draft:{...draft,content:'Desktop continuation test'}}}))
+    await desktop.route('**/api/media/post-video/upload?asset=*', route => route.fulfill({json:{state:'READY',durationMs:4000}}))
+    await desktop.route('**/api/posts?submission=1', route => route.fulfill({status:404,json:{}}))
+    await desktop.route('**/api/posts', route => route.fulfill({status:201,json:{post:{id:'post-fixture'},videoProcessingStatus:'PROCESSING'}}))
+    const desktopPage = await desktop.newPage()
+    await desktopPage.goto('http://post-qa.test/')
+    await desktopPage.addScriptTag({content:bundle.js})
+    const form = desktopPage.locator('form[data-composer-ready=true]')
+    await form.waitFor()
+    assert.equal(await desktopPage.locator('.workflow-media-strip').count(),0)
+    const submitted = desktopPage.waitForResponse(res => res.url().endsWith('/api/posts') && res.request().method() === 'POST')
+    await form.locator('button[type=submit]').first().click()
+    await desktopPage.getByRole('button',{name:'确认发布',exact:true}).click()
+    const response = await submitted
+    assert.equal(response.status(),201)
+    const request = response.request()
+    const body = request.postDataJSON()
+    assert.equal(request.headers()['x-post-draft-id'],'draft-1')
+    assert.equal(request.headers()['x-post-draft-version'],'1')
+    assert.deepEqual(body.mediaOrder,{version:1,kinds:'VIV'})
+    assert.deepEqual(body.videoAssetIds,[videoA,videoB])
+    assert.deepEqual(body.imageUrls,[image])
+    await desktop.close()
   } finally { await browser.close() }
 })

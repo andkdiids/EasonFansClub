@@ -298,6 +298,7 @@ type ContentImageUploaderProps = Readonly<{
   onAdmitMedia?: (selection: readonly string[], admitted: readonly {slot: string; kind: 'I' | 'V'; file: File}[]) => void
   onImageUploadReplaced?: (oldUrl: string, newUrl: string) => void
   onImageUploadDiscarded?: (url: string) => void
+  onUploadedImagesReordered?: (urls: readonly string[]) => void
   onImageUploadSettled?: (slot: string, url: string | null) => void
   onBusyChange?: (busy: boolean) => void
   onUploadStateChange?: (state: ContentImageUploadState) => void
@@ -316,6 +317,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   onAdmitMedia,
   onImageUploadReplaced,
   onImageUploadDiscarded,
+  onUploadedImagesReordered,
   onImageUploadSettled,
   onBusyChange,
   onUploadStateChange,
@@ -914,6 +916,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       if (index < 0 || index + delta < 0 || index + delta >= next.length) return
       const [item] = next.splice(index, 1)
       next.splice(index + delta, 0, item)
+      onUploadedImagesReordered?.(next)
       valueRef.current = next
       onChangeRef.current(next)
     },
@@ -1015,6 +1018,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     if (fromIndex < 0) return
     const next = reorderContentImageUrls(current, fromIndex, targetIndex)
     if (next.every((url, index) => url === current[index])) return
+    onUploadedImagesReordered?.(next)
     valueRef.current = next
     onChangeRef.current(next)
     const nextIndex = next.indexOf(dragged)
@@ -1257,6 +1261,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                     const from = current.indexOf(url)
                     if (from < 0 || from + step < 0 || from + step >= current.length) return
                     const next = reorderContentImageUrls(current, from, step > 0 ? from + step + 1 : from + step)
+                    onUploadedImagesReordered?.(next)
                     valueRef.current = next
                     onChangeRef.current(next)
                   }}
