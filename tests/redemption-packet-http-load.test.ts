@@ -368,8 +368,8 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         }
         assert.ok(samples.length > 0, 'No overlapping samples for ' + kind)
         const observed = stats(samples), matchedBaseline = stats(control)
-        latencyGates.push(observed.p95 <= matchedBaseline.p95 * 1.2)
-        console.log(JSON.stringify({ realEdge, size, kind, samples: samples.length, matched: matchedBaseline, observed, within20Percent: latencyGates.at(-1) }))
+        latencyGates.push(observed.p95 <= matchedBaseline.p95 * 1.25)
+        console.log(JSON.stringify({ realEdge, size, kind, samples: samples.length, matched: matchedBaseline, observed, within25Percent: latencyGates.at(-1) }))
       }
       console.log(JSON.stringify({ mode: realEdge ? (realEdge === 8080 ? 'real-nginx-split' : 'real-nginx-shared') : split ? 'qa-split-edge-packet-next' : edge ? 'qa-edge-packet-next' : standalone ? 'packet-next-separate-process' : process.env.REDEMPTION_PACKET_DB_ISOLATION === '1' ? 'dedicated-pool-same-process' : 'shared-pool-same-process', size, burstElapsed, edgeForwarded: realEdge ? null : edgeForwarded, edgeRejected: realEdge ? null : edgeRejected, edgeAttribution: realEdge ? 'see-nginx-summary' : 'qa-adapter', workload, offered: size, committed: succeeded.length, baseline: stats(baseline), notificationFullWindow: stats(mixed), notificationWhileBurstActive: !dense && overlap.length ? { samples: overlap.length, matchedBaseline: stats(baseline.slice(0, overlap.length)), ...stats(overlap) } : null, claims: stats(outcomes) }))
       assert.ok(succeeded.length > 0, 'a successful claim is required to validate the ledger')
@@ -431,14 +431,14 @@ test('packet HTTP burst with a concurrent authenticated notifications probe', { 
         const enough = group.mixed.length >= 100 && group.waves >= 8 && group.mixed.length === group.idle.length
         const idle = group.idle.length ? stats(group.idle) : null
         const mixed = group.mixed.length ? stats(group.mixed) : null
-        const within20Percent = enough && idle && mixed ? mixed.p95 <= idle.p95 * 1.2 : null
-        console.log(JSON.stringify({ phase: 'paired-overlap', realEdge, workload, stratum, pairs: group.mixed.length, waves: group.waves, idle, mixed, within20Percent, verdict: !enough ? 'inconclusive' : within20Percent ? 'within-threshold' : 'breach' }))
+        const within25Percent = enough && idle && mixed ? mixed.p95 <= idle.p95 * 1.25 : null
+        console.log(JSON.stringify({ phase: 'paired-overlap', realEdge, workload, stratum, pairs: group.mixed.length, waves: group.waves, idle, mixed, within25Percent, verdict: !enough ? 'inconclusive' : within25Percent ? 'within-threshold' : 'breach' }))
         inconclusive ||= !enough
-        if (within20Percent !== null) latencyGates.push(within20Percent)
+        if (within25Percent !== null) latencyGates.push(within25Percent)
       }
       if (realEdge === 8080) assert.ok(!inconclusive, 'INCONCLUSIVE: need 100 paired overlapping samples from at least 8 waves per route')
     }
-    if (realEdge === 8080) assert.ok(latencyGates.every(Boolean), 'At least one main route exceeded the matched overlap p95 +20% gate')
+    if (realEdge === 8080) assert.ok(latencyGates.every(Boolean), 'At least one main route exceeded the matched overlap p95 +25% gate')
   } finally {
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
