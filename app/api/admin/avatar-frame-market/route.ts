@@ -13,7 +13,7 @@ export async function GET(request:Request){
  let rows:unknown[],count:number
  if(view==='submissions'){
   const where:Prisma.FrameSubmissionWhereInput={...(status?{status}:{}),...(term?{OR:[{name:{contains:term}},{Creator:creatorWhere}]}:{})}
-  ;[rows,count]=await Promise.all([prisma.frameSubmission.findMany({where,orderBy:{submittedAt:'desc'},skip,take,include:{Creator:creator,FinalAsset:{select:{id:true,width:true,height:true,sha256:true,perceptualHash:true}},Project:{select:{id:true,version:true}},ActiveProduct:{select:{id:true,listed:true}}}}),prisma.frameSubmission.count({where})])
+  ;[rows,count]=await Promise.all([prisma.frameSubmission.findMany({where,orderBy:{submittedAt:'desc'},skip,take,include:{Creator:creator,FinalAsset:{select:{id:true,width:true,height:true,sha256:true,perceptualHash:true}},Project:{select:{id:true,version:true}},ActiveProduct:{select:{id:true,listed:true,avatarFrameId:true}}}}),prisma.frameSubmission.count({where})])
   const pageRows=rows as Array<{id:string;FinalAsset:{id:string;sha256:string;perceptualHash:string|null}}>
   const recent=await prisma.frameMarketAsset.findMany({where:{purpose:'FINAL',Submissions:{some:{}}},orderBy:{createdAt:'desc'},take:1000,select:{id:true,sha256:true,perceptualHash:true,Submissions:{take:3,select:{id:true,name:true,version:true,status:true,Creator:{select:{uid:true}}}}}})
   rows=pageRows.map(row=>({...row,similarWorks:recent.filter(asset=>asset.id!==row.FinalAsset.id&&(asset.sha256===row.FinalAsset.sha256||row.FinalAsset.perceptualHash&&asset.perceptualHash&&frameHashDistance(row.FinalAsset.perceptualHash,asset.perceptualHash)<=6)).slice(0,8).flatMap(asset=>asset.Submissions.map(submission=>({...submission,exact:asset.sha256===row.FinalAsset.sha256,assetId:asset.id})))}))

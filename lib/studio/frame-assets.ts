@@ -7,12 +7,12 @@ import { AvatarFrameImageError, validateAvatarFramePng } from '@/lib/avatar-fram
 import { AVATAR_FRAME_MAX_FILE_SIZE } from '@/lib/avatar-frame'
 
 /** Enforce the byte limit while reading, even when Content-Length is missing or forged. */
-export async function readFrameUploadForm(request:Request){
+export async function readFrameUploadForm(request:Request, files: 1 | 2 = 1){
   const contentType=request.headers.get('content-type')||''
   if(!contentType.toLowerCase().startsWith('multipart/form-data;'))throw new AvatarFrameImageError('请使用文件上传表单',400)
   const reader=request.body?.getReader();if(!reader)throw new AvatarFrameImageError('请选择图片文件',400)
   const chunks:Uint8Array[]=[];let length=0
-  try{for(;;){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>AVATAR_FRAME_MAX_FILE_SIZE+65536){await reader.cancel();throw new AvatarFrameImageError('图片上传请求过大',413)}chunks.push(value)}}finally{reader.releaseLock()}
+  try{for(;;){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>files*AVATAR_FRAME_MAX_FILE_SIZE+65536){await reader.cancel();throw new AvatarFrameImageError('图片上传请求过大',413)}chunks.push(value)}}finally{reader.releaseLock()}
   const bytes=Buffer.concat(chunks.map(c=>Buffer.from(c)),length)
   try{return await new Request(request.url,{method:'POST',headers:{'content-type':contentType},body:new Uint8Array(bytes)}).formData()}catch{throw new AvatarFrameImageError('上传表单无法解析',400)}
 }
