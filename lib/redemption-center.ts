@@ -647,6 +647,7 @@ export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId
     }
   }
 
+  let pointLogId:string|null=null
   let pointsAwarded = 0
   let pointsBusinessKey: string | null = null
   if (snapshot.type !== 'BADGE' && snapshot.pointsAmount > 0) {
@@ -660,9 +661,10 @@ export async function grantRedemptionReward(tx: Prisma.TransactionClient, userId
       now,
     })
     pointsAwarded = award.awardedAmount
+    pointLogId=award.pointLogId
   }
 
-  return { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey }
+  return { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey, pointLogId }
 }
 
 export async function redeemCode(userId: string, rawCode: string) {
@@ -713,7 +715,7 @@ export async function redeemCode(userId: string, rawCode: string) {
           },
         })
 
-        const { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey } = await grantRedemptionReward(tx, userId, snapshot, redemption.id, record.campaign.name, now)
+        const { frameAlreadyOwned, badgeGranted, badgeAlreadyOwned, newBadgeNames, alreadyOwnedBadgeNames, pointsAwarded, pointsBusinessKey, pointLogId } = await grantRedemptionReward(tx, userId, snapshot, redemption.id, record.campaign.name, now)
 
         const completed = await tx.redemptionRecord.update({
           where: { id: redemption.id },
@@ -729,6 +731,7 @@ export async function redeemCode(userId: string, rawCode: string) {
 
         await notifyRedemptionSuccess(tx, {
           recordId: redemption.id,
+          pointLogId,
           userId,
           campaignName: record.campaign.name,
           newBadgeNames,

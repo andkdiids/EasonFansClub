@@ -1,3 +1,4 @@
+import {rewardNoticeLink} from '@/lib/reward-notice-link'
 import { Prisma } from '@prisma/client'
 import { publicImageUrl } from '@/lib/images'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
@@ -341,14 +342,16 @@ export async function grantUserReward(input: UserRewardInput) {
         })
       }
 
+      let feeLedgerId:string|null=null
       if (normalized.registrationFeeAmount > 0) {
-        await awardRegistrationFee(tx, {
+        const award=await awardRegistrationFee(tx, {
           userId: recipient.id,
           requestedAmount: normalized.registrationFeeAmount,
           action: 'USER_REWARD',
           reason: normalized.reason,
           businessKey: getUserRewardPointBusinessKey(reward.id),
         })
+        feeLedgerId=award.pointLogId
       }
 
       const updatedUser = await tx.user.findUniqueOrThrow({ where: { id: recipient.id }, select: rewardUserSelect })
@@ -379,7 +382,7 @@ export async function grantUserReward(input: UserRewardInput) {
             type: ACTIVITY_NOTIFICATION_TYPE,
             title: '获得奖励',
             content: buildUserRewardNotificationContent(normalized),
-            link: '/profile',
+            link: normalized.registrationFeeAmount > 0 ? rewardNoticeLink(feeLedgerId) : '/profile',
             key: `user-reward:${reward.id}`,
             createdAt: reward.createdAt,
           },

@@ -1,3 +1,4 @@
+import {rewardNoticeLink} from '@/lib/reward-notice-link'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { createAdminActionAudit } from '@/lib/admin-audit'
 import { createNotificationWithDb } from '@/lib/notification-write'
@@ -44,6 +45,7 @@ export async function notifyRedemptionSuccess(
   tx: Prisma.TransactionClient,
   input: {
     recordId: string
+    pointLogId?: string|null
     userId: string
     campaignName: string
     newBadgeNames: readonly string[]
@@ -70,7 +72,7 @@ export async function notifyRedemptionSuccess(
       type: 'SYSTEM',
       title,
       content,
-      link: REDEMPTION_NOTIFICATION_LINK,
+      link: input.pointsAmount>0 ? rewardNoticeLink(input.pointLogId) : REDEMPTION_NOTIFICATION_LINK,
       recipientId: input.userId,
       key,
       isRead: false,
@@ -150,13 +152,15 @@ export async function backfillRedemptionNotifications(options: RedemptionBackfil
       badgeEvidence = sourceCount > 0 || badgeCount > 0
     }
 
+    let pointLogId:string|null=null
     let pointsEvidence = record.pointsAmount <= 0
     if (record.pointsAmount > 0) {
       const ledger = await prisma.pointLog.findUnique({
         where: { businessKey: `redemption:${record.id}` },
-        select: { points: true },
+        select: { points: true,id:true,userId:true },
       })
-      pointsEvidence = Boolean(ledger && ledger.points === record.pointsAmount)
+      pointsEvidence = Boolean(ledger && ledger.userId===record.userId && ledger.points === record.pointsAmount)
+      if (pointsEvidence) pointLogId=ledger!.id
     }
 
     if (!badgeEvidence || !pointsEvidence) {
@@ -187,7 +191,7 @@ export async function backfillRedemptionNotifications(options: RedemptionBackfil
           type: 'SYSTEM',
           title,
           content,
-          link: REDEMPTION_NOTIFICATION_LINK,
+          link: pointLogId ? rewardNoticeLink(pointLogId) : REDEMPTION_NOTIFICATION_LINK,
           recipientId: record.userId,
           key,
           isRead: false,
