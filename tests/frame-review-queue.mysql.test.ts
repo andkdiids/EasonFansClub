@@ -28,11 +28,18 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
     sha256: createHash('sha256').update(png).digest('hex'), purpose, width: 1024, height: 1024, bytes: png.length,
   } })
   const [finalAsset, decoration] = await Promise.all([asset('FINAL'), asset('DECORATION')])
+  const bodyAsset = await prisma.frameMarketAsset.create({ data: {
+    ownerId: creator.id, storageKey: 'qa/' + tag + '/original.png',
+    sha256: createHash('sha256').update(png).digest('hex'), purpose: 'ORIGINAL', width: 1024, height: 1024, bytes: png.length,
+  } })
+  const { emptyFrameDocument } = await import('../lib/studio/frame-document')
+  const frameDocument = { ...emptyFrameDocument(), layers: [{ id: 'body', assetId: bodyAsset.id, kind: 'BODY',
+    name: 'Original', x: 512, y: 512, scale: 1, rotation: 0, opacity: 1, visible: true, locked: false }] }
   const submission = async (label: string) => {
-    const project = await prisma.studioProject.create({ data: { userId: creator.id, toolSlug: 'avatar-frame', title: 'Mutable title', version: 1, reviewStatus: 'PENDING', data: {} } })
+    const project = await prisma.studioProject.create({ data: { userId: creator.id, toolSlug: 'avatar-frame', title: 'Mutable title', version: 1, reviewStatus: 'PENDING', data: frameDocument } })
     const frozen = await prisma.frameSubmission.create({ data: {
       projectId: project.id, creatorId: creator.id, version: 1, finalAssetId: finalAsset.id,
-      name: tag + label, description: 'Line one\nLine two', document: {}, sourceAssetIds: [decoration.id],
+      name: tag + label, description: 'Line one\nLine two', document: frameDocument, sourceAssetIds: [decoration.id, bodyAsset.id],
       copyrightDeclaration: 'isolated', AssetReferences: { create: { id: randomUUID(), projectId: project.id, assetId: decoration.id } },
     } })
     return { project, frozen }
@@ -45,7 +52,7 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
   assert.equal(queue.actions.editUrl, null)
   assert.equal(queue.summary, frozen.description)
   assert.equal(queue.createdAt, frozen.submittedAt.toISOString())
-  assert.deepEqual(queue.media?.map(x => x.id), [finalAsset.id, decoration.id])
+  assert.deepEqual(queue.media?.map(x => x.id), [finalAsset.id, decoration.id, bodyAsset.id])
   let fail = true
   const objects = new Map<string, Buffer>()
   const storage = {
@@ -73,7 +80,7 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
     assert.equal(approved.product?.listed, true)
     const reviewed = (await loadFrameQueue('ALL', '', 1, frozen.id))[0]
     assert.equal(reviewed.actions.editUrl, '/admin/avatar-frames#frame-' + approved.product?.avatarFrameId)
-    assert.deepEqual(reviewed.media?.map(x => x.id), [finalAsset.id, decoration.id])
+    assert.deepEqual(reviewed.media?.map(x => x.id), [finalAsset.id, decoration.id, bodyAsset.id])
     assert.equal(objects.size, 1)
     assert.deepEqual([...objects.values()][0], png)
     assert.equal(await prisma.notification.count({ where: { recipientId: creator.id, key: 'frame-review:' + frozen.id + ':approved' } }), 1)
@@ -83,6 +90,33 @@ test('avatar-frame submission: immutable preview, review permissions, retries, p
     const rejected = await Promise.all([reject(), reject()])
     assert.ok(rejected.every(({ submission, product }) => submission.status === 'REJECTED' && submission.rejectReason === 'isolated reason' && product === null))
     assert.equal(await prisma.notification.count({ where: { recipientId: creator.id, key: 'frame-review:' + declined.frozen.id + ':rejected' } }), 1)
+    assert.ok(approved.product)
+    const frame = await prisma.avatarFrame.findUniqueOrThrow({ where: { id: approved.product.avatarFrameId } })
+    const ownerRight = await prisma.userAvatarFrame.findFirstOrThrow({ where: { userId: creator.id, avatarFrameId: frame.id } })
+    const { replaceApprovedFrameSource } = await import('../lib/studio/admin-replace-frame-source')
+    const replacement = (label: string) => new File([new Uint8Array(png)], label + '.png', { type: 'image/png' })
+    const result = await replaceApprovedFrameSource({ adminId: reviewer.id, frameId: frame.id, expectedVersion: frame.updatedAt.toISOString(),
+      expectedRevision: frozen.id, reason: 'isolated revised artwork', original: replacement('body'), final: replacement('render') }, {
+      storeAsset: async (owner, file, purpose) => {
+        assert.equal(owner, creator.id)
+        const bytes = Buffer.from(await file.arrayBuffer())
+        const row = await prisma.frameMarketAsset.create({ data: { ownerId: owner, purpose, bytes: bytes.length, width: 1024, height: 1024,
+          sha256: createHash('sha256').update(bytes).digest('hex'), storageKey: 'qa/' + tag + '/' + randomUUID() + '.png' } })
+        return { ...row, purpose, url: '/api/studio/frame-assets/' + row.id }
+      },
+      publishAsset: storage.publishAsset,
+    })
+    const revised = (await loadFrameQueue('ALL', '', 1, result.revisionId))[0]
+    assert.equal(revised.sourceId, result.revisionId)
+    assert.equal(revised.actions.editUrl, '/admin/avatar-frames#frame-' + frame.id)
+    assert.ok(revised.media?.every(image => image.id !== finalAsset.id && image.id !== bodyAsset.id))
+    const updatedDraft = await prisma.studioProject.findUniqueOrThrow({ where: { id: project.id } })
+    const updatedSubmission = await prisma.frameSubmission.findUniqueOrThrow({ where: { id: result.revisionId } })
+    assert.deepEqual(updatedDraft.data, updatedSubmission.document)
+    assert.equal(updatedDraft.version, result.version)
+    assert.equal((await prisma.frameSubmission.findUniqueOrThrow({ where: { id: frozen.id } })).finalAssetId, finalAsset.id)
+    assert.deepEqual(await prisma.userAvatarFrame.findUniqueOrThrow({ where: { id: ownerRight.id } }), ownerRight)
+    assert.notEqual((await prisma.avatarFrame.findUniqueOrThrow({ where: { id: frame.id } })).imageUrl, frame.imageUrl)
   } finally {
     await prisma.$disconnect()
   }

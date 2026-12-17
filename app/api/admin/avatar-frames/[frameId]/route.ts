@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin, sanitizeText } from '@/lib/security'
 import { AVATAR_FRAME_LIMITS, isAvatarFrameValidityType, normalizeAvatarFramePlacement } from '@/lib/avatar-frame'
 import { withFrameTransactionRetry } from '@/lib/avatar-frame-market'
-import { deleteFromCos, getCosUrl } from '@/lib/tencent-cos'
+import { deleteFromCos } from '@/lib/tencent-cos'
 import { avatarFrameAdminSelect, serializeAdminAvatarFrame } from '@/lib/avatar-frame-admin'
 
 export const dynamic = 'force-dynamic'
@@ -29,9 +29,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
   if (effects === null) return NextResponse.json({ message: '动态特效配置或粒子素材无效' }, { status: 400 })
   const market = await prisma.frameMarketProduct.findUnique({ where: { avatarFrameId: frameId }, select: { id: true, creatorId: true } })
   const listingChange = Object.hasOwn(input, 'marketListed')
-  if (market && (Object.keys(input).some(key => !['effects', 'imageUrl', 'storageKey', 'avatarOffsetX', 'avatarOffsetY', 'frameScale', 'avatarScale', 'marketListed'].includes(key)) ||
+  if (market && (Object.keys(input).some(key => !['effects', 'avatarOffsetX', 'avatarOffsetY', 'frameScale', 'avatarScale', 'marketListed'].includes(key)) ||
     (listingChange && (typeof input.marketListed !== 'boolean' || Object.keys(input).length !== 1)))) {
-    return NextResponse.json({ code: 'MARKET_FRAME_WORKFLOW_REQUIRED', message: '商城作品可调整发布素材、位置和特效；上架状态请单独操作' }, { status: 409 })
+    return NextResponse.json({ code: 'MARKET_FRAME_WORKFLOW_REQUIRED', message: '商城作品可调整位置和特效；修改发布图请同时更新原稿' }, { status: 409 })
   }
   if (!market && listingChange) return NextResponse.json({ message: '不是商城作品' }, { status: 400 })
   const data: Record<string, unknown> = effects ? { effects } : {}
@@ -54,10 +54,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
     const storageKey = typeof input.storageKey === 'string' ? input.storageKey.trim() : ''
     if (!imageUrl || !/^https?:\/\//.test(imageUrl) || !storageKey.startsWith('avatar-frames/')) {
       return NextResponse.json({ message: '请先通过后台上传透明 PNG 头像框' }, { status: 400 })
-    }
-    if (market && (!/^avatar-frames\/\d{4}-\d{2}\/[a-f0-9-]{36}\.png$/.test(storageKey) ||
-      imageUrl !== getCosUrl(storageKey))) {
-      return NextResponse.json({ message: '请通过本编辑器上传新的透明 PNG 成品' }, { status: 400 })
     }
     data.imageUrl = imageUrl
     data.storageKey = storageKey

@@ -8,7 +8,7 @@ import { grantAvatarFrameWithDb } from '@/lib/avatar-frame-service'
 import { upsertNotificationWithDb } from '@/lib/notification-write'
 import { FrameMarketError, withFrameTransactionRetry } from '@/lib/avatar-frame-market'
 
-async function requireReviewAuthority(tx:Prisma.TransactionClient,adminId:string){
+export async function requireReviewAuthority(tx:Prisma.TransactionClient,adminId:string){
  const admin=await tx.user.findUnique({where:{id:adminId},select:{role:true,status:true,isDeleted:true}})
  if(!admin||admin.status!=='ACTIVE'||admin.isDeleted)throw new FrameMarketError('REVIEW_PERMISSION_REVOKED',403)
  if(admin.role==='SUPER_ADMIN')return

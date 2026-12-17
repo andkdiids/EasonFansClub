@@ -189,7 +189,7 @@ test('real MySQL avatar market financial transactions and recovery',async t=>{
     assert.equal(after.items.find(row=>row.frameId===item.avatarFrameId)?.market?.canRenew,false)
     assert.equal(after.items.length,1)
   })
-  await scenario('admin delist and published replacement preserve held entitlement, receipt and approved original', async () => {
+  await scenario('admin delist and placement edit preserve held entitlement, receipt and approved original', async () => {
     const owner = await user('replacement-owner', 0), holder = await user('replacement-holder'), shopper = await user('replacement-shopper')
     const item = await product('admin-replacement-' + suffix, owner)
     const first = await purchaseFrame({ buyerId: holder.id, productId: item.id, durationDays: 30, requestKey: randomUUID() }, { db, clock: () => now })
@@ -219,14 +219,15 @@ test('real MySQL avatar market financial transactions and recovery',async t=>{
     const staleCheckout = { buyerId: shopper.id, productId: item.id, durationDays: 30 as const, requestKey: randomUUID() }
     await assert.rejects(purchaseFrame(staleCheckout, { db, clock: () => now }), /PRODUCT_UNAVAILABLE/)
     const storageKey = 'avatar-frames/2026-12/' + randomUUID() + '.png'
-    assert.equal((await send('PATCH', { storageKey, imageUrl: 'https://example.invalid/' + storageKey, frameScale: 1.2 })).status, 200)
+    assert.equal((await send('PATCH', { storageKey, imageUrl: 'https://example.invalid/' + storageKey })).status, 409)
+    assert.equal((await send('PATCH', { frameScale: 1.2 })).status, 200)
     assert.equal((await send('DELETE', { confirm: true })).status, 409)
     assert.deepEqual(await db.frameSubmission.findUniqueOrThrow({ where: { id: item.activeSubmissionId }, include: { FinalAsset: true } }), before)
     assert.deepEqual(await db.frameMarketExchange.findUniqueOrThrow({ where: { id: first.exchange.id } }), previousReceipt)
     assert.deepEqual(await db.userAvatarFrame.findUniqueOrThrow({ where: { id: previousRight.id } }), previousRight)
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: shopper.id } })).points, shopper.points)
     const rendered = await db.avatarFrame.findUniqueOrThrow({ where: { id: item.avatarFrameId } })
-    assert.equal(rendered.storageKey, storageKey)
+    assert.equal(rendered.frameScale, 1.2)
     assert.equal(rendered.status, 'ACTIVE')
   })
  }finally{await db.$disconnect()}

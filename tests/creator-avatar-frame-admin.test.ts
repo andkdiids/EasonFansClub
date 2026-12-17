@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import Module from 'node:module'
 import test from 'node:test'
 
-test('creator frame route preserves original submission and entitlement and audits ordinary delist/replacement', async () => {
+test('creator frame route preserves entitlement and refuses one-sided image replacement', async () => {
   const submitted = { storageKey: 'original-private.png' }
   const ownership = { id: 'held', expiresAt: new Date('2027-01-01') }
   const history = { id: 'exchange', amount: 74 }
@@ -54,9 +54,10 @@ test('creator frame route preserves original submission and entitlement and audi
   assert.equal(definition.status, 'ACTIVE')
   assert.deepEqual(locks.map(sql => sql.match(/FROM (\w+)/)?.[1]), ['User', 'User', 'FrameMarketProduct'])
   const storageKey = 'avatar-frames/2026-12/12345678-1234-1234-1234-123456789012.png'
-  assert.equal((await send({ imageUrl: 'https://external.invalid/asset.png', storageKey })).status, 400)
-  assert.equal((await send({ imageUrl: 'https://qa.invalid/' + storageKey, storageKey })).status, 200)
-  assert.equal(definition.storageKey, storageKey)
+  assert.equal((await send({ imageUrl: 'https://external.invalid/asset.png', storageKey })).status, 409)
+  assert.equal((await send({ imageUrl: 'https://qa.invalid/' + storageKey, storageKey })).status, 409)
+  assert.equal((await send({ frameScale: 1.2 })).status, 200)
+  assert.equal(definition.storageKey, 'original-published.png')
   assert.equal((await send({ confirm: true }, 'DELETE')).status, 409)
   listing.violationDisabled = true
   assert.equal((await send({ marketListed: true })).status, 409)
