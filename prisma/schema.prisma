@@ -3816,6 +3816,7 @@ model PasswordResetToken {
 model PointLog {
   FrameMarketExchange FrameMarketExchange?
   FrameRevenueSettlement FrameRevenueSettlement?
+  FrameCreatorWeeklySalary FrameCreatorWeeklySalary?
   id                     String                  @id @default(cuid())
   action                 PointActionType
   points                 Int
@@ -5166,6 +5167,7 @@ model User {
   FrameRevenueMonths FrameRevenueMonth[]
   FrameRevenueAccount FrameRevenueAccount?
   FrameRevenueSettlements FrameRevenueSettlement[]
+  FrameCreatorWeeklySalaries FrameCreatorWeeklySalary[]
   annualMemoirReservations AnnualMemoirReservation[]
   annualMemoirSnapshots AnnualMemoirSnapshot[]
   id                                                     String                             @id @default(cuid())
@@ -8160,6 +8162,7 @@ model FrameRevenueMonth {
   excludedUnits BigInt @default(0)
   Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
   Entries FrameRevenueEntry[]
+  WeeklySalaries FrameCreatorWeeklySalary[]
   @@unique([creatorId,month])
 }
 model FrameRevenueEntry {
@@ -8206,6 +8209,26 @@ model FrameRevenueSettlement {
   Entries FrameRevenueEntry[]
   @@unique([creatorId,weekStart])
   @@index([status,weekStart])
+}
+
+/// Independent weekly salary; without the scheduler this table remains empty.
+model FrameCreatorWeeklySalary {
+  id String @id @default(cuid())
+  creatorId String
+  monthId String
+  weekStart DateTime
+  weekEnd DateTime
+  eligibleProjectCount Int
+  theoreticalPoints Int
+  paidPoints Int
+  excludedPoints Int
+  pointLogId String? @unique
+  settledAt DateTime
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+  Month FrameRevenueMonth @relation(fields:[monthId],references:[id],onDelete:Restrict)
+  PointLog PointLog? @relation(fields:[pointLogId],references:[id],onDelete:Restrict)
+  @@unique([creatorId,weekStart])
+  @@index([monthId])
 }
 
 /// Explicit lifecycle references prevent orphan cleanup from removing drafts or historical versions.

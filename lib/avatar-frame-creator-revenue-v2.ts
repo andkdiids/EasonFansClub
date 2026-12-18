@@ -2,7 +2,7 @@ import { FRAME_MARKET_DEFAULTS, frameRevenueMonth, frameRevenue } from './avatar
 
 /** Candidate setting for new persisted rules only; never used to recalculate old exchanges. */
 export const FRAME_CREATOR_COMMISSION_V2_BASIS_POINTS = 1_000
-const UNITS_PER_POINT = 1_000n
+const UNITS_PER_POINT = BigInt(1000)
 const DEFAULT_TIERS = [[1, 27], [3, 74], [7, 127]] as const
 
 export function frameCreatorSalaryMonth(exclusiveWeekEnd: Date) {
@@ -14,10 +14,10 @@ export function frameCreatorCommission(
   earnedUnits: bigint,
   persistedRule: { basisPoints: number; capUnits: bigint },
 ) {
-  if (!Number.isSafeInteger(paidPoints) || paidPoints < 0 || earnedUnits < 0n || persistedRule.capUnits < 0n) {
+  if (!Number.isSafeInteger(paidPoints) || paidPoints < 0 || earnedUnits < BigInt(0) || persistedRule.capUnits < BigInt(0)) {
     throw new Error('INVALID_CREATOR_COMMISSION_STATE')
   }
-  if (paidPoints === 0) return { theoretical: 0n, effective: 0n, excluded: 0n }
+  if (paidPoints === 0) return { theoretical: BigInt(0), effective: BigInt(0), excluded: BigInt(0) }
   return frameRevenue(paidPoints, earnedUnits, persistedRule)
 }
 
@@ -29,7 +29,7 @@ export function frameCreatorWeeklySalary(
   tiers: readonly (readonly [minimumCount: number, salaryPoints: number])[] = DEFAULT_TIERS,
 ) {
   if (!Number.isSafeInteger(distinctApprovedCount) || distinctApprovedCount < 0 ||
-      alreadyEarnedUnits < 0n || capUnits < 0n) throw new Error('INVALID_CREATOR_SALARY_STATE')
+      alreadyEarnedUnits < BigInt(0) || capUnits < BigInt(0)) throw new Error('INVALID_CREATOR_SALARY_STATE')
 
   if (tiers.length !== 3) throw new Error('INVALID_CREATOR_SALARY_TIERS')
   let priorCount = 0, priorPoints = 0, selectedPoints = 0
@@ -43,7 +43,7 @@ export function frameCreatorWeeklySalary(
     priorPoints = points
   }
   const theoreticalPoints = BigInt(selectedPoints)
-  const remainingUnits = capUnits > alreadyEarnedUnits ? capUnits - alreadyEarnedUnits : 0n
+  const remainingUnits = capUnits > alreadyEarnedUnits ? capUnits - alreadyEarnedUnits : BigInt(0)
   // Salary is a whole-point source. Never borrow or roll commission fractions into it.
   const remainingPoints = remainingUnits / UNITS_PER_POINT
   const effectivePoints = remainingPoints < theoreticalPoints ? remainingPoints : theoreticalPoints
