@@ -67,11 +67,19 @@ jobs:
           test "$("${qa[@]}" -N -e 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()')" -eq 0
           migration=prisma/migrations/20261219230000_add_badge_gif_asset_jobs/migration.sql
           baseline="$RUNNER_TEMP/badge-gif-base.prisma"
+          before="$RUNNER_TEMP/badge-gif-drift-before.sql"
+          after="$RUNNER_TEMP/badge-gif-drift-after.sql"
+          take_drift() {
+            local rc=0
+            pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$1" --script --exit-code > "$2" || rc=$?
+            [[ "$rc" == 0 || "$rc" == 2 ]] || return "$rc"
+          }
           "${qa[@]}" -e 'ALTER DATABASE badge_gif_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           if git cat-file -e "$BASE_SHA:$migration" 2>/dev/null; then
             # Later PRs may have unrelated schema additions. Reset only the
             # exact GIF objects in this fresh, guarded disposable database.
             pnpm exec prisma db push --skip-generate
+            take_drift prisma/schema.prisma "$before"
             "${qa[@]}" <<'SQL'
           ALTER TABLE Badge DROP FOREIGN KEY Badge_motionAssetId_fkey;
           ALTER TABLE Badge DROP COLUMN motionAssetId;
@@ -80,10 +88,19 @@ jobs:
           else
             git show "$BASE_SHA:prisma/schema.prisma" > "$baseline"
             pnpm exec prisma db push --schema "$baseline" --skip-generate
-            pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$baseline" --script --exit-code
+            take_drift "$baseline" "$before"
+          fi
+          # MySQL/Prisma can disagree on the pre-existing emoji default. Only
+          # this observed baseline noise is recognized; no new drift is allowed.
+          baseline_ddl=$(sed '/^--/d; /^[[:space:]]*$/d' "$before")
+          expected_legacy_ddl="ALTER TABLE \`BirthdayMessage\` MODIFY \`title\` VARCHAR(191) NOT NULL DEFAULT '🎂 生日纪念';"
+          if [[ -n "$baseline_ddl" && "$baseline_ddl" != "$expected_legacy_ddl" ]]; then
+            cat "$before"
+            exit 1
           fi
           "${qa[@]}" < "$migration"
-          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script --exit-code
+          take_drift prisma/schema.prisma "$after"
+          diff -u "$before" "$after"
           pnpm exec prisma generate
       - name: Verify real leases, worker recovery, transparent poster and audited apply
         env:
