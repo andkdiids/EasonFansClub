@@ -181,10 +181,10 @@ export default function AdminSpecialPrescriptions() {
 
     <section className={styles.group} aria-labelledby="rx-date-heading">
       <h3 id="rx-date-heading">选择生效日期</h3>
-      <label htmlFor="rx-issue-date">生效日期（北京时间）<input id="rx-issue-date" aria-describedby="rx-date-help" type="date" disabled={busy && loaded} value={targetDate} onChange={(e) => void openDay(e.target.value)}/></label>
+      <label htmlFor="rx-issue-date">生效日期（北京时间）<input id="rx-issue-date" aria-describedby="rx-date-help" type="date" disabled={!today || (busy && loaded)} value={targetDate} onChange={(e) => void openDay(e.target.value)}/></label>
       <p id="rx-date-help" className={styles.muted}>当天 00:00 至次日 00:00。若该日已有排期，会直接载入；未有人成功领取时，保存的新设置直接替换原排期。</p>
       {busy && !loaded && <p aria-live="polite">正在读取这天的设置…</p>}
-      {!loaded && !busy && notice && <div className={styles.actions}><p role="status">{notice}</p>{targetDate && <button type="button" onClick={() => void openDay(targetDate)}>重试读取</button>}</div>}
+      {!loaded && !busy && notice && <div className={styles.actions}><p role="status">{notice}</p>{(targetDate || !today) && <button type="button" onClick={() => targetDate ? void openDay(targetDate) : void refresh(0).catch(setError)}>重试读取</button>}</div>}
       {days.length > 0 ? <ul className={styles.rows}>{days.map((day) => <li key={day.dateKey} className={styles.row}>
         <div><strong>{day.dateKey} · {day.name}</strong><p>{stateNames[day.state || '']}{day.lockedAt ? ' · 已锁定' : ''}</p></div>
         <div className={styles.actions}><button type="button" disabled={busy} onClick={() => void openDay(day.dateKey)}>查看 / 编辑</button></div>
@@ -205,7 +205,7 @@ export default function AdminSpecialPrescriptions() {
       </section>
       <section className={styles.group} aria-labelledby="rx-song-heading">
         <h4 id="rx-song-heading">歌曲</h4>
-        <label htmlFor="rx-song-mode">歌曲分配<select id="rx-song-mode" value={form.songMode} onChange={(e) => { setSelectedSongs([]); setUnavailable([]); setPreviewSong(null); setPreview(null); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [] }) }}>
+        <label htmlFor="rx-song-mode">歌曲分配<select id="rx-song-mode" aria-label="歌曲分配" value={form.songMode} onChange={(e) => { setSelectedSongs([]); setUnavailable([]); setPreviewSong(null); setPreview(null); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [] }) }}>
           <option value="DEFAULT">默认随机</option><option value="SINGLE">指定单曲</option><option value="POOL">指定多曲随机</option>
         </select></label>
         {choosingSong && <>
@@ -245,7 +245,7 @@ export default function AdminSpecialPrescriptions() {
       </section>
       <section className={styles.group} aria-labelledby="rx-fee-heading">
         <h4 id="rx-fee-heading">挂号费</h4>
-        <label htmlFor="rx-fee-mode">挂号费奖励<select id="rx-fee-mode" value={form.feeMode} onChange={(e) => setForm({ ...form, feeMode: e.target.value as Day['feeMode'], minimum: null, maximum: null })}>
+        <label htmlFor="rx-fee-mode">挂号费奖励<select id="rx-fee-mode" aria-label="挂号费奖励" value={form.feeMode} onChange={(e) => setForm({ ...form, feeMode: e.target.value as Day['feeMode'], minimum: null, maximum: null })}>
           <option value="DEFAULT">默认随机（7–27）</option><option value="FIXED">统一固定金额</option><option value="RANGE">指定随机区间</option>
         </select></label>
         {form.feeMode !== 'DEFAULT' && <div className={styles.fields}>
