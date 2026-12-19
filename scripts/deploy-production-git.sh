@@ -824,6 +824,14 @@ for required_path in package.json pnpm-lock.yaml server.ts ecosystem.config.js p
   test -e "${release_dir}/${required_path}" || die "Release is missing required path: ${required_path}"
 done
 
+# Reject an unreviewed first activation before any database phase or live switch.
+salary_previous_flag="$(deploy_frame_salary_web_flag "$previous_target")" || die "Previous Web creator salary flag is indeterminate."
+salary_candidate_flag="$(deploy_frame_salary_web_flag "$release_dir")" || die "Candidate Web creator salary flag is indeterminate."
+salary_enable_floor='fedddab1c078be545a9414eddd09bf70c46fd0e6'
+salary_explicit_approval="${FIRST_CREATOR_SALARY_ENABLE:-0}"
+deploy_frame_salary_first_enable_allowed "$salary_previous_flag" "$salary_candidate_flag" "$db_mode" "$salary_explicit_approval" "$previous_sha" "$salary_enable_floor" \
+  || die "First creator salary activation requires explicit protected skip-db approval and exact reviewed live floor."
+
 log_step "4/8" "Install exact dependencies from the shared pnpm store and generate Prisma"
 pnpm_store_dir="${shared_dir}/pnpm-store"
 test -w "${shared_dir}" || die "Shared directory is not writable for the pnpm store."
@@ -1191,7 +1199,9 @@ try {
     env: {
       ...app.env,
       NODE_ENV: 'production',
-      ...(appName === 'easonfansclub' ? { PORT: port } : {}),
+      ...(appName === 'easonfansclub' ? {
+        PORT: port, FRAME_CREATOR_WEEKLY_SALARY_V2: app.env?.FRAME_CREATOR_WEEKLY_SALARY_V2 === "1" ? "1" : "0",
+      } : {}),
       DEPLOY_SHA: releaseSha,
       DATABASE_URL: databaseUrl,
       DEPLOY_DB_MAINTENANCE_HOLD_FILE: dbMode === 'skip-db' ? maintenanceHoldFile : '',
@@ -1217,6 +1227,12 @@ NODE
   [ "${pm2_exit}" -eq 0 ] || return "${pm2_exit}"
   for attempt in $(seq 1 30); do
     if read_pm2_snapshot "${app_name}" && pm2_is_current_release "${app_name}" "${release_sha}"; then
+      if [ "$app_name" = "$PM2_APP_NAME" ]; then
+        local salary_target_flag
+        salary_target_flag="$(deploy_frame_salary_web_flag "$(deploy_current_target "$current_link")")" || return 1
+        if ! deploy_frame_salary_web_proc_matches "$pm2_pid" "$salary_target_flag"; then sleep 1; continue; fi
+        echo "CREATOR_SALARY_WEB_FLAG=$salary_target_flag"
+      fi
       echo "PM2_RELEASE_SHA_MATCH app=${app_name} sha=${release_sha}"
       # systemd starts PM2 with `pm2 resurrect`, which only restores the dump
       # written by `pm2 save`. Persist here, at the single choke point every
@@ -1229,6 +1245,7 @@ NODE
         echo "PM2_PROCESS_LIST_SAVED app=${app_name}"
       else
         echo "WARN_PM2_SAVE_FAILED resurrect snapshot may be stale" >&2
+        if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${salary_candidate_flag:-0}" != "${salary_previous_flag:-0}" ]]; then return 1; fi
       fi
       return 0
     fi
@@ -1439,6 +1456,19 @@ elif [ "${shun_pack_normal}" = true ]; then
   deploy_publish_shun_release_pair "${APP_DIR}" "${previous_target}" "${release_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
     || die "The compatible Shun release pair could not be published."
   echo "SHUN_PACK_LISTING=PRESERVED"
+fi
+if [ "$salary_explicit_approval" = 1 ]; then
+  check_health "$previous_target" "$previous_sha" || die "Previous Web/Worker eligibility writers are not verified."
+  read_pm2_snapshot "$PM2_APP_NAME" && deploy_frame_salary_web_proc_matches "$pm2_pid" 0 allow-absent \
+    || die "Previous Web creator salary flag is not verified OFF."
+  [ "$(readlink -f "$previous_target/.env")" = "$shared_env_real" ] &&
+    [[ ! -e "$previous_target/.env.local" && ! -e "$previous_target/.env.production" && ! -e "$previous_target/.env.production.local" ]] \
+    || die "Previous Web env is not the verified shared configuration."
+  # Revalidate actual admin v1, the covered week and recent managed cron just before the switch.
+  # Use the exact still-live OFF release; the preflight only reads.
+  ( cd "$previous_target" && NODE_ENV=production timeout 35s node --import tsx scripts/frame-salary-baseline.ts scheduler-preview 2026-12-21 "$previous_sha" 1 ) \
+    || die "Fresh first creator salary policy/cron proof failed; no runtime switch attempted."
+  echo "FIRST_CREATOR_SALARY_PREFLIGHT=PASS"
 fi
 atomic_switch "${release_dir}"
 release_switched=true

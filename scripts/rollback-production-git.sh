@@ -108,6 +108,11 @@ fi
 deploy_shun_release_floor_allows "${APP_DIR}" compatible "$rollback_sha" \
   || die "Rollback target refused by the Shun rollback floor."
 
+salary_force_off=false
+salary_failed_flag="$(deploy_frame_salary_web_flag "$active_target")" || die "Failed Web creator salary flag is indeterminate."
+salary_target_flag="$(deploy_frame_salary_web_flag "$rollback_target")" || die "Target Web creator salary flag is indeterminate."
+if [[ "$salary_failed_flag" == 1 && "$salary_target_flag" == 0 ]]; then salary_force_off=true; fi
+
 pm2_app_snapshot() {
   local app_name="$1" raw
   raw="$(pm2 jlist)" || return 1
@@ -145,6 +150,9 @@ verify_pm2_app() {
   process_cwd="$(readlink "/proc/${pid}/cwd" 2>/dev/null || true)"
   process_cwd="${process_cwd% (deleted)}"
   [ "$(deploy_normalize_path "$process_cwd")" = "$rollback_target" ] || return 1
+  if [ "$app_name" = "$PM2_APP_NAME" ] && [ "$salary_force_off" = true ]; then
+    deploy_frame_salary_web_proc_matches "$pid" 0 || return 1
+  fi
   case "$app_name" in
     "$PM2_APP_NAME")
       case "$script" in npm|*/npm|npm.cmd|*/npm.cmd) ;; *) return 1 ;; esac
@@ -167,7 +175,30 @@ reload_named_app() {
   export NODE_ENV=production DEPLOY_SHA="$rollback_sha" PORT="${APP_PORT:-3000}"
   cd "$current_link"
   [ -s .env ] || return 1
-  deploy_run_pm2_reload "$app_name" 2m pm2 reload ecosystem.config.js --only "$app_name" --update-env || return $?
+  if [ "$salary_force_off" = true ]; then
+    # Rebuild the one Web application definition instead of merging a stale PM2 value.
+    local config_file reload_result=0
+    config_file="$(mktemp "$rollback_target/.pm2-salary-off.XXXXXX.json")" || return 1
+    if ! node - "$config_file" "$rollback_sha" "${APP_PORT:-3000}" <<'NODE'
+const fs = require('node:fs');
+try {
+  const [output, sha, port] = process.argv.slice(2);
+  const apps = require('./ecosystem.config.js').apps.filter(a => a.name === 'easonfansclub');
+  if (apps.length !== 1) throw Error();
+  const app = apps[0];
+  const DATABASE_URL = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;
+  if (!DATABASE_URL || new URL(DATABASE_URL).protocol !== 'mysql:') throw Error();
+  fs.writeFileSync(output, JSON.stringify({ apps: [{ ...app, env: { ...app.env, NODE_ENV: 'production', PORT: port,
+    DEPLOY_SHA: sha, DATABASE_URL, FRAME_CREATOR_WEEKLY_SALARY_V2: '0' } }] }), { mode: 0o600 });
+} catch { process.exit(1); }
+NODE
+    then rm -f -- "$config_file"; return 1; fi
+    deploy_run_pm2_reload "$app_name" 2m pm2 reload "$config_file" --only "$app_name" --update-env || reload_result=$?
+    rm -f -- "$config_file" || return 1
+    [ "$reload_result" -eq 0 ] || return "$reload_result"
+  else
+    deploy_run_pm2_reload "$app_name" 2m pm2 reload ecosystem.config.js --only "$app_name" --update-env || return $?
+  fi
   for attempt in $(seq 1 30); do
     if verify_pm2_app "$app_name"; then return 0; fi
     sleep 1
@@ -200,6 +231,10 @@ echo "Restoring prior release ${rollback_sha} after guarded health failure."
 deploy_atomic_switch "$rollback_target" "$current_link" "$releases_dir" || die "Atomic rollback switch failed."
 reload_named_app "$PM2_APP_NAME" || die "Primary application did not reload on the rollback release."
 verify_local_health || die "Rollback release SHA or local health verification failed."
+if [ "$salary_force_off" = true ]; then
+  pm2 save >/dev/null 2>&1 || die "Web OFF is live but the PM2 reboot snapshot did not persist."
+  echo "CREATOR_SALARY_WEB_FLAG=0"
+fi
 if ! printf '%s\n' "$EXPECTED_SHA" > "${active_target}/.deploy-failed"; then
   echo "WARNING: rollback verified, but the failed-candidate marker could not be written." >&2
 fi
