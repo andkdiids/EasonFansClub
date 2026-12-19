@@ -1,0 +1,85 @@
+name: Creator revenue isolated MySQL
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/avatar-frame-creator-*.ts'
+      - 'lib/frame-creator-*.ts'
+      - 'lib/frame-market-admin.ts'
+      - 'app/api/studio/frame-revenue/**'
+      - 'app/api/admin/avatar-frame-market/**'
+      - 'prisma/migrations/*frame_creator*/migration.sql'
+      - 'tests/avatar-frame-creator-*.ts'
+      - '.github/workflows/creator-revenue-isolated-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  creator-revenue-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: creator-revenue-fixture-only
+          MYSQL_DATABASE: frame_salary_v2_qa
+        ports: ['56189:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pcreator-revenue-fixture-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:creator-revenue-fixture-only@127.0.0.1:56189/frame_salary_v2_qa
+      FRAME_SALARY_ISOLATED_DB_URL: mysql://root:creator-revenue-fixture-only@127.0.0.1:56189/frame_salary_v2_qa
+      FRAME_CREATOR_WEEKLY_SALARY_V2: '0'
+      MYSQL_PWD: creator-revenue-fixture-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Prepare isolated MySQL schema
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+      - name: Reapply exact creator revenue migrations in the disposable schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          qa=(mysql --protocol=TCP -h 127.0.0.1 -P 56189 -uroot frame_salary_v2_qa)
+          test "$("${qa[@]}" -N -e 'SELECT DATABASE()')" = frame_salary_v2_qa
+          "${qa[@]}" <<'SQL'
+          DROP TABLE FrameCreatorSalaryRetry;
+          DROP TABLE FrameCreatorSalaryPeriod;
+          DROP TABLE FrameCreatorSalaryPolicy;
+          DROP TABLE FrameSalaryEligibilityEvent;
+          DROP TABLE FrameSalaryEligibilityTracking;
+          DROP TABLE FrameCreatorWeeklySalary;
+          DROP INDEX FrameRevenueMonth_month_idx ON FrameRevenueMonth;
+          SQL
+          "${qa[@]}" < prisma/migrations/20261219024500_add_frame_creator_weekly_salary/migration.sql
+          "${qa[@]}" < prisma/migrations/20261219030000_add_frame_creator_salary_eligibility/migration.sql
+          "${qa[@]}" < prisma/migrations/20261219031000_add_frame_creator_salary_schedule/migration.sql
+          "${qa[@]}" < prisma/migrations/20261219032000_index_frame_creator_revenue_overview/migration.sql
+          test "$("${qa[@]}" -N -e 'SELECT COUNT(*) FROM FrameSalaryEligibilityTracking WHERE id=1 AND coveredFrom IS NULL')" = 1
+          test "$("${qa[@]}" -N -e "SELECT COUNT(DISTINCT index_name) FROM information_schema.STATISTICS WHERE table_schema=DATABASE() AND (table_name='FrameRevenueMonth' AND index_name='FrameRevenueMonth_month_idx' OR table_name='FrameCreatorWeeklySalary' AND index_name='FrameCreatorWeeklySalary_settledAt_idx')")" = 2
+      - name: Verify real commission, attribution, salary, admin and native ownership contracts
+        run: |
+          pnpm exec tsx --test --test-concurrency=1 \
+            tests/avatar-frame-creator-salary.mysql.integration.ts \
+            tests/avatar-frame-creator-salary-eligibility.mysql.integration.ts \
+            tests/avatar-frame-creator-salary-job.mysql.integration.ts \
+            tests/avatar-frame-creator-commission-v2.mysql.integration.ts \
+            tests/avatar-frame-creator-native-auth.mysql.integration.ts

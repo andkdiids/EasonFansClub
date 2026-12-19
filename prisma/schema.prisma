@@ -3816,6 +3816,7 @@ model PasswordResetToken {
 model PointLog {
   FrameMarketExchange FrameMarketExchange?
   FrameRevenueSettlement FrameRevenueSettlement?
+  FrameCreatorWeeklySalary FrameCreatorWeeklySalary?
   id                     String                  @id @default(cuid())
   action                 PointActionType
   points                 Int
@@ -5166,6 +5167,7 @@ model User {
   FrameRevenueMonths FrameRevenueMonth[]
   FrameRevenueAccount FrameRevenueAccount?
   FrameRevenueSettlements FrameRevenueSettlement[]
+  FrameCreatorWeeklySalaries FrameCreatorWeeklySalary[]
   annualMemoirReservations AnnualMemoirReservation[]
   annualMemoirSnapshots AnnualMemoirSnapshot[]
   id                                                     String                             @id @default(cuid())
@@ -8160,7 +8162,9 @@ model FrameRevenueMonth {
   excludedUnits BigInt @default(0)
   Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
   Entries FrameRevenueEntry[]
+  WeeklySalaries FrameCreatorWeeklySalary[]
   @@unique([creatorId,month])
+  @@index([month])
 }
 model FrameRevenueEntry {
   id String @id @default(cuid())
@@ -8206,6 +8210,88 @@ model FrameRevenueSettlement {
   Entries FrameRevenueEntry[]
   @@unique([creatorId,weekStart])
   @@index([status,weekStart])
+}
+
+/// Singleton guard: a complete baseline exists only after deliberate activation.
+model FrameSalaryEligibilityTracking {
+  id Int @id
+  coveredFrom DateTime?
+}
+
+/// Append-only project validity; distinct works are keyed by project, never revision.
+model FrameSalaryEligibilityEvent {
+  id BigInt @id @default(autoincrement())
+  projectId String
+  creatorId String
+  eligible Boolean
+  invalidDuplicate Boolean @default(false)
+  effectiveAt DateTime
+  @@index([projectId,effectiveAt,id])
+  @@index([creatorId,effectiveAt])
+}
+
+/// Immutable weekly salary policy (commission/cap remain in FrameMarketRule).
+model FrameCreatorSalaryPolicy {
+  id String @id @default(cuid())
+  version Int @unique
+  effectiveWeekStart DateTime
+  enabled Boolean @default(false)
+  payoutMinute Int @default(10)
+  tier1Count Int @default(1)
+  tier1Points Int @default(27)
+  tier2Count Int @default(3)
+  tier2Points Int @default(74)
+  tier3Count Int @default(7)
+  tier3Points Int @default(127)
+  createdById String
+  createdAt DateTime @default(now())
+  Periods FrameCreatorSalaryPeriod[]
+  @@index([effectiveWeekStart,version])
+}
+
+/// The cursor marks a scan, not a claim that all retryable payments completed.
+model FrameCreatorSalaryPeriod {
+  weekStart DateTime @id
+  weekEnd DateTime
+  policyId String
+  cursorCreatorId String @default("")
+  status String @default("OPEN") @db.VarChar(16)
+  scannedAt DateTime?
+  Policy FrameCreatorSalaryPolicy @relation(fields:[policyId],references:[id],onDelete:Restrict)
+  Retries FrameCreatorSalaryRetry[]
+}
+
+model FrameCreatorSalaryRetry {
+  weekStart DateTime
+  creatorId String
+  eligibleProjectCount Int
+  attempts Int @default(0)
+  nextAttemptAt DateTime
+  lastError String @db.VarChar(64)
+  Period FrameCreatorSalaryPeriod @relation(fields:[weekStart],references:[weekStart],onDelete:Restrict)
+  @@id([weekStart,creatorId])
+  @@index([nextAttemptAt,weekStart])
+}
+
+/// Independent weekly salary; without the scheduler this table remains empty.
+model FrameCreatorWeeklySalary {
+  id String @id @default(cuid())
+  creatorId String
+  monthId String
+  weekStart DateTime
+  weekEnd DateTime
+  eligibleProjectCount Int
+  theoreticalPoints Int
+  paidPoints Int
+  excludedPoints Int
+  pointLogId String? @unique
+  settledAt DateTime
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+  Month FrameRevenueMonth @relation(fields:[monthId],references:[id],onDelete:Restrict)
+  PointLog PointLog? @relation(fields:[pointLogId],references:[id],onDelete:Restrict)
+  @@unique([creatorId,weekStart])
+  @@index([monthId])
+  @@index([settledAt])
 }
 
 /// Explicit lifecycle references prevent orphan cleanup from removing drafts or historical versions.
