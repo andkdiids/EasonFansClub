@@ -575,6 +575,42 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     assert.ok(comparableBlocks.delete(name))
   }
 
+  // Allow only the explicitly reviewed creator-revenue additions; existing
+  // ledger and activity schema still go through the historical comparison.
+  const creatorRevenueFields = new Map([
+    ['PointLog', ['FrameCreatorWeeklySalary FrameCreatorWeeklySalary?']],
+    ['User', ['FrameCreatorWeeklySalaries FrameCreatorWeeklySalary[]']],
+    ['FrameRevenueMonth', ['WeeklySalaries FrameCreatorWeeklySalary[]', '@@index([month])']],
+  ])
+  for (const [name, allowedFields] of creatorRevenueFields) {
+    const fields = comparableBlocks.get(name)
+    assert.ok(fields, name)
+    for (const field of allowedFields) assert.equal(fields.filter(value => value === field).length, 1, name + '.' + field)
+    comparableBlocks.set(name, fields.filter(field => !allowedFields.includes(field)))
+  }
+  for (const [name, digest] of [
+    ['FrameSalaryEligibilityTracking', '01643bb307cfa79f25fbaad093d1c5893e3ac662b76fff19171fdae84e2b4958'],
+    ['FrameSalaryEligibilityEvent', 'd11973e3f7ca3c7d047044f528a21a832275eab41354ab2043f644b95c3ae527'],
+    ['FrameCreatorSalaryPolicy', 'f6ddbcfcc8a659188336300dd875aca12ac1cb6198b215b767244834291e2497'],
+    ['FrameCreatorSalaryPeriod', 'b2fe46cb87272b964707fe6b2164d817c510b3c69b2914150789d4aed14ad91a'],
+    ['FrameCreatorSalaryRetry', '2caf3a7b62da9e8ea3951147ce7f57f67499568780970d18a019b4e4abf674ff'],
+    ['FrameCreatorWeeklySalary', '0ce7deb8f3a6291e4ee916fd9d86bc4bff3e8765cbe4a86f58b02fd08f6fd6af'],
+  ]) {
+    assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get(name) ?? null)).digest('hex'), digest, name)
+    assert.ok(comparableBlocks.delete(name))
+  }
+  for (const [migration, digest] of [
+    ['20261219024500_add_frame_creator_weekly_salary', '4ecdd39d9ca6f67c587a45c229cfded1d92c8ad24bb7db8d4f22cec81e702602'],
+    ['20261219030000_add_frame_creator_salary_eligibility', 'ef6d107c664ccde3175f40587ef171052fa633836f52b25305bb7439752ddcc4'],
+    ['20261219031000_add_frame_creator_salary_schedule', 'a20a820b5ef6db1db1f1aa0ca9cba3cd7400f24b5d5296273a2e8d6e04cb8b68'],
+    ['20261219032000_index_frame_creator_revenue_overview', '871fce8df2c81f9b575ecbb70100f181440ad2d2072e033104b89a69c0e6b61a'],
+  ]) {
+    const migrationSql = read('prisma/migrations/' + migration + '/migration.sql').replace(/\r\n/g, '\n')
+    assert.equal(createHash('sha256').update(migrationSql).digest('hex'), digest, migration)
+  }
+  // The earlier market exemption does not guard this baseline; pin it explicitly.
+  assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get('FrameRevenueMonth'))).digest('hex'),
+    'd5b32b1d27afd07d4563aff82bc349f073fab8489e03cadd9d7173e932938c81', 'historical FrameRevenueMonth fields and constraints')
   // ECFC_AVATAR_FRAME_SYSTEM_V1 additive footprint: three new tables (定义 /
   // 获得记录 / 活动奖励配置), three enums, one nullable User column and its
   // relations. No existing avatar column, reward or points table is rewritten.

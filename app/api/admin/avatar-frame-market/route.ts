@@ -22,6 +22,16 @@ export async function GET(request:Request){
  }else if(view==='products'){
   const where:Prisma.FrameMarketProductWhereInput=term?{OR:[{AvatarFrame:{name:{contains:term}}},{Creator:creatorWhere}]}:{}
   ;[rows,count]=await Promise.all([prisma.frameMarketProduct.findMany({where,skip,take,orderBy:{listedAt:'desc'},include:{Creator:creator,AvatarFrame:true,_count:{select:{Exchanges:true}}}}),prisma.frameMarketProduct.count({where})])
+  const pageRows=rows as Array<{projectId:string}>
+  if(pageRows.length){
+   const states=await prisma.$queryRaw<Array<{projectId:string;invalidDuplicate:boolean|number}>>(Prisma.sql`
+    SELECT e.projectId,e.invalidDuplicate FROM FrameSalaryEligibilityEvent e
+    WHERE e.projectId IN (${Prisma.join(pageRows.map(row=>row.projectId))})
+      AND NOT EXISTS (SELECT 1 FROM FrameSalaryEligibilityEvent n WHERE n.projectId=e.projectId AND n.id>e.id)
+   `)
+   const byProject=new Map(states.map(state=>[state.projectId,Boolean(state.invalidDuplicate)]))
+   rows=pageRows.map(row=>({...row,salaryInvalidDuplicate:byProject.get(row.projectId)??false}))
+  }
  }else if(view==='creators'){
   const where:Prisma.UserWhereInput={...creatorWhere,FrameMarketProducts:{some:{}}}
   ;[rows,count]=await Promise.all([prisma.user.findMany({where,skip,take,select:{id:true,uid:true,nickname:true,username:true,FrameRevenueMonths:{where:{month:frameRevenueMonth(new Date())},take:1},FrameRevenueAccount:true,_count:{select:{FrameMarketProducts:true}}}}),prisma.user.count({where})])
