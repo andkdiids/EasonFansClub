@@ -13,7 +13,7 @@ export const BADGE_GIF_SIGNED_DETAIL_SECONDS = 60
 
 type Config = { bucket: string; region: string; secretId: string; secretKey: string; token?: string }
 
-export function badgeGifPrivateStorageConfig(env: NodeJS.ProcessEnv = process.env): Config | null {
+export function badgeGifPrivateStorageConfig(env: Readonly<Record<string, string | undefined>> = process.env): Config | null {
   const bucket = env.BADGE_GIF_PRIVATE_COS_BUCKET?.trim() ?? ''
   const region = env.BADGE_GIF_PRIVATE_COS_REGION?.trim() ?? ''
   const secretId = env.BADGE_GIF_PRIVATE_COS_SECRET_ID?.trim()

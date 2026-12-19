@@ -875,6 +875,22 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
   const serialSql = read('prisma/migrations/20261216031000_add_badge_serial_editions/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(serialSql).digest('hex'), '823f82dc4c489da83da13c38eb1fb1923cb24e563a7f85ec22329cb0b52d5843')
+  // The original-quality GIF job is two exact new blocks and one optional
+  // relation. Reject any other change to Badge or the historical schema.
+  for (const [name, digest] of [
+    ['BadgeGifAsset', '126992d971dffaf88fc28025970aeaa9d983c61470379998ff76bea0e3f871e0'],
+    ['BadgeGifAssetState', '8d3145fdada8c94cff3536d767786bec0c20930ea4cb7b90a81f3656bfa17c48'],
+  ]) {
+    assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get(name) ?? null)).digest('hex'), digest, name)
+    assert.ok(comparableBlocks.delete(name))
+  }
+  const badgeGifFields = ['motionAssetId String? @unique @db.VarChar(36)',
+    'MotionAsset BadgeGifAsset? @relation(fields: [motionAssetId], references: [id], onDelete: SetNull)']
+  const badgeFields = comparableBlocks.get('Badge')!
+  for (const field of badgeGifFields) assert.equal(badgeFields.filter(value => value === field).length, 1)
+  comparableBlocks.set('Badge', badgeFields.filter(field => !badgeGifFields.includes(field)))
+  const gifSql = read('prisma/migrations/20261219230000_add_badge_gif_asset_jobs/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(gifSql).digest('hex'), 'b68dfd5e270f2d45d51d274402a623547fb0aeb69a091f79da4ef0866ea7abf0')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
