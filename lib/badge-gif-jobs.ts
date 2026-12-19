@@ -53,6 +53,15 @@ export async function changeOwnedBadgeGifJob(id: string, uploaderId: string, act
 export async function claimBadgeGifJob(now = new Date()) {
   const eligible = { attempts: { lt: BADGE_GIF_JOB_MAX_ATTEMPTS }, sourceSha256: { not: null } }
   return prisma.$transaction(async tx => {
+    const exhausted = await tx.badgeGifAsset.findFirst({
+      where: { state: 'PROCESSING', attempts: { gte: BADGE_GIF_JOB_MAX_ATTEMPTS }, leaseUntil: { lte: now } },
+      orderBy: [{ leaseUntil: 'asc' }, { id: 'asc' }],
+      select: { id: true, leaseToken: true, attempts: true },
+    })
+    if (exhausted) await tx.badgeGifAsset.updateMany({
+      where: { ...exhausted, state: 'PROCESSING', leaseUntil: { lte: now } },
+      data: { state: 'FAILED', leaseUntil: null, leaseToken: null, failureCode: 'WORKER_LEASE_EXHAUSTED' },
+    })
     const expired = await tx.badgeGifAsset.findFirst({
       where: { ...eligible, state: 'PROCESSING', leaseUntil: { lte: now } },
       orderBy: [{ leaseUntil: 'asc' }, { id: 'asc' }],

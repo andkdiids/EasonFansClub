@@ -11,7 +11,7 @@ const enabled = process.env.BADGE_GIF_MYSQL_ISOLATED === '1'
 test('isolated MySQL leases one worker, rejects stale completion and keeps source through readiness', { skip: !enabled }, async () => {
   const database = new URL(process.env.DATABASE_URL ?? 'http://invalid')
   assert.equal(database.hostname, '127.0.0.1')
-  assert.equal(database.pathname, '/badge_gif_qa')
+  assert.ok(['/badge_gif_qa', '/badge_gif_focus_qa'].includes(database.pathname), 'expected an explicitly local GIF test schema')
   assert.equal(database.port, '56361')
   const [{ prisma }, {
     badgeGifPosterKey, badgeGifPrivateDisplayKey, claimBadgeGifJob, markBadgeGifVerified, queueStoredBadgeGif,
@@ -94,6 +94,15 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     assert.equal(changed.motionAssetId, second.id)
     assert.match(changed.iconUrl ?? '', /\.webp$/)
     assert.equal(await prisma.adminActionLog.count({ where: { adminId: admin, action: 'BADGE_ANIMATED_ART_ATTACH' } }), 1)
+
+    const interrupted = await reserveBadgeGifSource(admin, 1024)
+    assert.ok(await queueStoredBadgeGif(interrupted.id, admin, 1024, 'a'.repeat(64), now))
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await claimBadgeGifJob(new Date(now.getTime() + 91_000 * i)))?.attempts, i + 1)
+    }
+    assert.equal(await claimBadgeGifJob(new Date(now.getTime() + 273_000)), null)
+    const exhausted = await prisma.badgeGifAsset.findUniqueOrThrow({ where: { id: interrupted.id } })
+    assert.deepEqual([exhausted.state, exhausted.failureCode, exhausted.sourceKey], ['FAILED', 'WORKER_LEASE_EXHAUSTED', interrupted.sourceKey])
   } finally {
     await prisma.adminActionLog.deleteMany({ where: { adminId: admin } })
     await prisma.badge.deleteMany({ where: { id: 'fixture-badge-gif-only' } })
