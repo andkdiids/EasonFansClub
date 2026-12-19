@@ -58,7 +58,7 @@ const deactivated = {
 export async function saveSpecialPrescription(input: unknown, actorId: string, expectedRevision: number, now = new Date(), previousDate?: unknown, requireLibraryTitles = false) {
   if (!specialPrescriptionEnabled()) throw new SpecialPrescriptionError('FEATURE_OFF', 503)
   const config = parseSpecialPrescription(input)
-  if (requireLibraryTitles && config.lyricTitleKeys?.length && !specialPrescriptionTitleWritesEnabled()) throw new SpecialPrescriptionError('LYRIC_TITLE_WRITES_PENDING', 503)
+  if (config.lyricTitleKeys?.length && !specialPrescriptionTitleWritesEnabled()) throw new SpecialPrescriptionError('LYRIC_TITLE_WRITES_PENDING', 503)
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new SpecialPrescriptionError('INVALID_REVISION')
   const source = previousDate ? validateSpecialDate(previousDate) : config.dateKey
   const today = getBeijingDateKey(now)

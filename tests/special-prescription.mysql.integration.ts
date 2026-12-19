@@ -201,6 +201,7 @@ test('real MySQL: direct lyric titles need no catalog or album; snapshot, title 
     await assert.rejects(saveSpecialPrescription({ ...base, lyricTitleKeys: [label + ' absent'] }, users[0], 0, day, undefined, true), /LYRIC_POOL_REQUIRED/)
     delete process.env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES
     await assert.rejects(saveSpecialPrescription(base, users[0], 0, day, undefined, true), /LYRIC_TITLE_WRITES_PENDING/)
+    await assert.rejects(saveSpecialPrescription(base, users[0], 0, day), /LYRIC_TITLE_WRITES_PENDING/)
     process.env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES = '1'
     await saveSpecialPrescription(base, users[0], 0, day, undefined, true)
     await saveSpecialPrescription({ ...base, songMode: 'POOL', lyricTitleKeys: [title, other], dateKey: poolDate }, users[0], 0, day, undefined, true)
