@@ -20,15 +20,18 @@ const messages: Record<string, string> = {
   INVALID_FEE_RANGE: '最低挂号费不能大于最高挂号费。',
   SONG_NOT_AVAILABLE: '部分歌曲不存在或已下架，请更新歌曲池。',
   FEATURE_OFF: '特别处方尚未启用。',
+  SELECT_LIBRARY_TITLES: '请从歌词处方库重新选择标题后再保存。',
+  INVALID_LYRIC_TITLES: '处方标题无效，请重新选择。',
+  LYRIC_POOL_REQUIRED: '有标题已没有启用中的歌词处方，请在处方库启用或移除该标题后再保存。',
 }
 type Day = SpecialPrescriptionConfig & { lockedAt: string | null; revision: number; state?: string; updatedBy?: string; updatedAt?: string }
 type SavedSchedule = { day: Day | null; locked: boolean; songs: Song[]; unavailableIds: string[] }
 type CopySource = SavedSchedule & { day: Day }
-type Song = { id: string; title: string; artist: string; album: string; coverUrl: string | null; version: string | null }
+type Song = { id: string; title: string; artist?: string; album?: string; coverUrl?: string | null; version?: string | null; excerptCount?: number }
 type Stats = { settled: number; totalAmount: number; average: number | null; minimum: number | null; maximum: number | null; anomalies: number; hasMore: boolean;
   distribution: { songId: string | null; title: string | null; count: number; ratio: number; expectedRatio: number | null }[];
   draws: { id: string; uid: number; time: string; points: number; settled: boolean; songTitle: string | null }[] }
-const initial = (dateKey: string): Day => ({ dateKey, revision: 0, lockedAt: null, name: '', enabled: false, songMode: 'DEFAULT', songIds: [], feeMode: 'DEFAULT', minimum: null, maximum: null })
+const initial = (dateKey: string): Day => ({ dateKey, revision: 0, lockedAt: null, name: '', enabled: false, songMode: 'DEFAULT', songIds: [], lyricTitleKeys: [], feeMode: 'DEFAULT', minimum: null, maximum: null })
 const percent = (n: number) => (n * 100).toFixed(1) + '%'
 const timeLabel = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
 
@@ -50,7 +53,7 @@ export default function AdminSpecialPrescriptions() {
   const [dateLocked, setDateLocked] = useState(false)
   const previewAnchor = useRef<HTMLElement | null>(null)
   const [previewSong, setPreviewSong] = useState<Song | null>(null)
-  const [preview, setPreview] = useState<{ excerpts: string[]; source?: string; identityAmbiguous?: boolean; error?: string } | null>(null)
+  const [preview, setPreview] = useState<{ excerpts: string[]; source?: string; error?: string } | null>(null)
   const [today, setToday] = useState('')
   const [averageClaims, setAverageClaims] = useState(0)
   const [feature, setFeature] = useState(false)
@@ -96,7 +99,7 @@ export default function AdminSpecialPrescriptions() {
     if (!previewSong) return
     previewAnchor.current?.scrollIntoView({ block: 'nearest' })
     const controller = new AbortController()
-    request<{ excerpts: string[]; source: string; identityAmbiguous: boolean }>(new URLSearchParams({ view: 'song-preview', songId: previewSong.id }), { signal: controller.signal })
+    request<{ excerpts: string[]; source: string }>(new URLSearchParams({ view: 'song-preview', titleKey: previewSong.id }), { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setPreview(result) })
       .catch((error) => { if (!controller.signal.aborted) setPreview({ excerpts: [], error: error instanceof Error ? error.message : '无法预览歌词。' }) })
     return () => controller.abort()
@@ -105,11 +108,11 @@ export default function AdminSpecialPrescriptions() {
   const estimate = useMemo(() => estimateSpecialCost(form, averageClaims), [form, averageClaims])
 
   function addSong(song: Song) {
-    setSelectedSongs((items) => form.songMode === 'SINGLE' ? [song] : items.some((entry) => entry.id === song.id) ? items : [...items, song])
+    setSelectedSongs((items) => form.songMode === 'SINGLE' ? [song] : items.some((entry) => entry.id === song.id) ? items : [...items.filter((entry) => form.lyricTitleKeys?.includes(entry.id)), song])
     if (form.songMode === 'SINGLE') {
-      setForm((current) => ({ ...current, songIds: [song.id] }))
+      setForm((current) => ({ ...current, songIds: [], lyricTitleKeys: [song.id] }))
       setUnavailable([])
-    } else setForm((current) => current.songIds.includes(song.id) ? current : { ...current, songIds: [...current.songIds, song.id] })
+    } else setForm((current) => current.lyricTitleKeys?.includes(song.id) ? current : { ...current, songIds: [], lyricTitleKeys: [...(current.lyricTitleKeys ?? []), song.id] })
   }
 
   function resetEditor() {
@@ -150,14 +153,18 @@ export default function AdminSpecialPrescriptions() {
       const copy = source && !result.day && !result.locked && date >= today ? source : null
       setOriginalDate(result.day ? date : '')
       if (copy) {
-        const { name, songMode, songIds, feeMode, minimum, maximum } = copy.day
-        setForm({ ...initial(date), name, songMode, songIds, feeMode, minimum, maximum })
+        const { name, songMode, songIds, lyricTitleKeys, feeMode, minimum, maximum } = copy.day
+        setForm({ ...initial(date), name, songMode, songIds, lyricTitleKeys, feeMode, minimum, maximum })
         setSelectedSongs(copy.songs); setUnavailable(copy.unavailableIds)
         setCopyMessage('已带入原排期设置，默认不启用。确认后再保存。')
       } else {
         setForm(result.day ?? initial(date))
         setSelectedSongs(result.songs); setUnavailable(result.unavailableIds)
         if (source) setCopyMessage(result.day ? '这天已有排期，已载入原设置，未复制或覆盖。' : '这天已锁定或已结束，未复制。')
+      }
+      const from = copy?.day ?? result.day
+      if (from?.songIds.length && !from.lyricTitleKeys && (copy?.songs ?? result.songs)[0]?.title) {
+        setSongsOffset(0); setQ((copy?.songs ?? result.songs)[0].title)
       }
       setCopySource(null); setDateLocked(result.locked); setLoaded(true)
     } catch (error) { if (!controller.signal.aborted) setError(error) }
@@ -194,11 +201,13 @@ export default function AdminSpecialPrescriptions() {
   }
 
   const choosingSong = form.songMode !== 'DEFAULT'
+  const titleKeys = form.lyricTitleKeys ?? []
+  const editingLegacyTracks = choosingSong && !form.lyricTitleKeys && form.songIds.length > 0
   const wideDate = targetDate || '尚未选择'
   const currentState = !form.enabled ? '保存后不启用' : targetDate > today ? '保存后按日生效' : targetDate < today ? '已结束' : '保存后当天生效'
-  const songSummary = form.songMode === 'DEFAULT' ? '沿用默认随机' : form.songMode === 'SINGLE' ? '指定单曲' : '指定多曲随机'
+  const songSummary = form.songMode === 'DEFAULT' ? '沿用默认随机' : form.songMode === 'SINGLE' ? '指定一个处方标题' : '多个处方标题随机'
   const feeSummary = form.feeMode === 'DEFAULT' ? '默认随机（7–27）' : form.feeMode === 'FIXED' ? (form.minimum ?? '未填') + ' 挂号费/人' : (form.minimum ?? '未填') + '–' + (form.maximum ?? '未填') + ' 挂号费/人'
-  const songLabel = (song: Song) => [song.artist, song.album, song.version].filter(Boolean).join(' · ')
+  const songLabel = (song: Song) => song.excerptCount !== undefined ? song.excerptCount + ' 句已启用处方' : [song.artist, song.album, song.version].filter(Boolean).join(' · ')
 
   return <section id="special-prescriptions" className={styles.panel}>
     <header className={styles.header}>
@@ -227,7 +236,7 @@ export default function AdminSpecialPrescriptions() {
     </section>
 
     <h3 className={styles.editorTitle}>{loaded ? (readOnly ? '查看特别处方' : originalDate ? '编辑特别处方' : '新建特别处方') : '特别处方设置'}</h3>
-    {loaded && unavailable.length > 0 && <p className={styles.banner} role="alert">有 {unavailable.length} 首歌曲已失效。系统不会改发歌曲池外的歌曲。</p>}
+    {loaded && unavailable.length > 0 && <p className={styles.banner} role="alert">有 {unavailable.length} 个标题或旧歌曲资源已不可用。系统不会改发其他标题。</p>}
     {loaded && readOnly && <p className={styles.banner}>这条排期已锁定或已结束，仅可查看、查询明细或复制。</p>}
     {loaded && form.dateKey === targetDate && <fieldset disabled={!feature || readOnly || busy} className={styles.editor} aria-label="特别处方配置">
       <section className={styles.group} aria-labelledby="rx-name-heading">
@@ -235,41 +244,42 @@ export default function AdminSpecialPrescriptions() {
         <label htmlFor="rx-name">名称<input id="rx-name" placeholder="仅后台可见" maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/></label>
       </section>
       <section className={styles.group} aria-labelledby="rx-song-heading">
-        <h4 id="rx-song-heading">歌曲</h4>
-        <label htmlFor="rx-song-mode">歌曲分配<select id="rx-song-mode" aria-label="歌曲分配" value={form.songMode} onChange={(e) => { setSelectedSongs([]); setUnavailable([]); setPreviewSong(null); setPreview(null); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [] }) }}>
-          <option value="DEFAULT">默认随机</option><option value="SINGLE">指定单曲</option><option value="POOL">指定多曲随机</option>
+        <h4 id="rx-song-heading">歌词处方</h4>
+        <label htmlFor="rx-song-mode">歌曲分配<select id="rx-song-mode" aria-label="歌曲分配" value={form.songMode} onChange={(e) => { setSelectedSongs([]); setUnavailable([]); setPreviewSong(null); setPreview(null); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [], lyricTitleKeys: [] }) }}>
+          <option value="DEFAULT">默认随机</option><option value="SINGLE">指定一个处方标题</option><option value="POOL">多个处方标题随机</option>
         </select></label>
         {choosingSong && <>
-          {form.songIds.length > 0 && <div><h5>已选 {form.songIds.length} 首</h5><ul className={styles.rows}>{form.songIds.map((id) => {
+          <p className={styles.muted}>直接选歌词处方库里的歌名，不需要绑定专辑或曲库单曲。</p>
+          {editingLegacyTracks && <p className={styles.banner}>这是旧的曲库排期（{selectedSongs.map((song) => song.title).join('、') || '标题不可读'}）。原记录会保留；如需更新，请从下方重新选择处方标题后保存。</p>}
+          {titleKeys.length > 0 && <div><h5>已选 {titleKeys.length} 个处方标题</h5><ul className={styles.rows}>{titleKeys.map((id) => {
             const song = selectedSongs.find((entry) => entry.id === id)
             return <li key={id} className={styles.row}>
-              <div className={styles.songText}>{song?.coverUrl && <span aria-hidden="true" className={styles.cover} style={{ backgroundImage: 'url(' + JSON.stringify(song.coverUrl) + ')' }}/>}<strong>{song?.title || '不可用歌曲'}</strong><p>{song ? songLabel(song) : id} · {percent(1 / form.songIds.length)}</p></div>
+              <div className={styles.songText}>{song?.coverUrl && <span aria-hidden="true" className={styles.cover} style={{ backgroundImage: 'url(' + JSON.stringify(song.coverUrl) + ')' }}/>}<strong>{song?.title || '不可用歌曲'}</strong><p>{song ? songLabel(song) : id} · {percent(1 / titleKeys.length)}</p></div>
               <div className={styles.actions}>{song && <button type="button" onClick={() => showPreview(song)}>预览歌词</button>}
-                <button type="button" onClick={() => { setSelectedSongs((items) => items.filter((item) => item.id !== id)); setUnavailable(unavailable.filter((item) => item !== id)); setForm({ ...form, songIds: form.songIds.filter((item) => item !== id) }) }}>移除</button></div>
+                <button type="button" onClick={() => { setSelectedSongs((items) => items.filter((item) => item.id !== id)); setUnavailable(unavailable.filter((item) => item !== id)); setForm({ ...form, lyricTitleKeys: titleKeys.filter((item) => item !== id) }) }}>移除</button></div>
             </li>
           })}</ul></div>}
-          <label htmlFor="rx-song-search">搜索歌曲或专辑<input id="rx-song-search" type="search" placeholder="输入歌名、艺人或专辑" value={q} onChange={(e) => { setSongsOffset(0); setQ(e.target.value) }}/></label>
+          <label htmlFor="rx-song-search">搜索处方标题<input id="rx-song-search" type="search" placeholder="输入歌词处方库里的歌名" value={q} onChange={(e) => { setSongsOffset(0); setQ(e.target.value) }}/></label>
           {previewSong && <aside ref={previewAnchor} className={styles.preview} aria-label="发放歌词预览">
       <div className={styles.header}><div><h4>发放歌词预览</h4><p>{previewSong.title} · {songLabel(previewSong)}</p></div><button type="button" onClick={() => { setPreviewSong(null); setPreview(null) }}>关闭预览</button></div>
             <div aria-live="polite">{!preview ? <p>正在加载歌词…</p> : preview.error ? <p>{preview.error}</p> : <>
-        <p>{preview.source === 'CONFIGURED' ? (preview.excerpts.length > 1 ? '可能随机发放以下任一句' : '已配置的发放歌词') : preview.source === 'TRACK_LYRIC' ? '使用所选版本的首行歌词' : '没有可用歌词，使用歌名'}</p>
-        <ol>{preview.excerpts.map((line, index) => <li key={index}>{line}</li>)}</ol>
-        {preview.identityAmbiguous && <p className={styles.muted}>曲库有同名同专辑的多个版本，旧歌词处方无法确认版本，未混入这些歌词。</p>}
+        <p>{preview.source === 'CONFIGURED' ? (preview.excerpts.length > 1 ? '可能随机发放以下任一句' : '已配置的发放歌词') : '这个标题没有启用中的歌词处方。请在处方库启用后再选择。'}</p>
+        {preview.excerpts.length > 0 && <ol>{preview.excerpts.map((line, index) => <li key={index}>{line}</li>)}</ol>}
       </>}</div>
-      <p className={styles.muted}>与发放使用相同的歌词规则；以领取时有效内容为准。</p>
+      <p className={styles.muted}>只预览处方库实际启用的句子；领取时使用同一个候选池。</p>
     </aside>}
           <ul className={styles.rows}>{songs.map((song) => <li key={song.id} className={styles.row}>
             <div className={styles.songText}>{song.coverUrl && <span aria-hidden="true" className={styles.cover} style={{ backgroundImage: 'url(' + JSON.stringify(song.coverUrl) + ')' }}/>}<strong>{song.title}</strong><p>{songLabel(song)}</p></div>
             <div className={styles.actions}><button type="button" onClick={() => showPreview(song)}>预览歌词</button>
-              <button type="button" disabled={form.songIds.includes(song.id)} onClick={() => { addSong(song); showPreview(song) }}>{form.songIds.includes(song.id) ? '已添加' : '添加'}</button></div>
+              <button type="button" disabled={titleKeys.includes(song.id)} onClick={() => { addSong(song); showPreview(song) }}>{titleKeys.includes(song.id) ? '已添加' : '添加'}</button></div>
           </li>)}</ul>
-          {!songs.length && <p className={styles.muted}>没有匹配歌曲。</p>}
+          {!songs.length && <p className={styles.muted}>没有匹配的已启用处方标题。</p>}
           <div className={styles.actions}>
             {songsOffset > 0 && <button type="button" onClick={() => setSongsOffset(Math.max(0, songsOffset - 24))}>上一页歌曲</button>}
             {songsMore && <button type="button" onClick={() => setSongsOffset(songsOffset + 24)}>下一页歌曲</button>}
             {form.songMode === 'POOL' && songs.length > 0 && <button type="button" onClick={() => {
               const merged = new Map([...selectedSongs, ...songs].map((song) => [song.id, song]))
-              setSelectedSongs([...merged.values()]); setForm({ ...form, songIds: [...new Set([...form.songIds, ...songs.map(song => song.id)])] })
+              setSelectedSongs([...merged.values()]); setForm({ ...form, songIds: [], lyricTitleKeys: [...new Set([...titleKeys, ...songs.map(song => song.id)])] })
             }}>添加本页全部</button>}
           </div>
         </>}

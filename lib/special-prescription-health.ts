@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client'
+import { missingSpecialLyricTitles } from '@/lib/special-prescription-lyric-library'
 import { getBeijingDateKey, shiftBeijingDateKey } from '@/lib/beijing-time'
 import { prisma } from '@/lib/prisma'
 import { specialPrescriptionEnabled } from '@/lib/special-prescription'
@@ -31,7 +32,9 @@ export async function notifySpecialPrescriptionUnavailableSongs(now = new Date()
   })
   result.scanned = days.length
   for (const day of days) {
-    const missing = await invalidSongIds(prisma, parseSpecialPrescription(day).songIds)
+    const config = parseSpecialPrescription(day)
+    const findMissing = config.lyricTitleKeys ? missingSpecialLyricTitles : invalidSongIds
+    const missing = await findMissing(prisma, config.lyricTitleKeys ?? config.songIds)
     if (!missing.length) continue
     const alerted = await prisma.$transaction(async (tx) => {
       const candidates = await tx.$queryRaw<Array<{ revision: number; enabled: boolean }>>`
@@ -39,7 +42,7 @@ export async function notifySpecialPrescriptionUnavailableSongs(now = new Date()
       `
       const current = candidates[0]
       if (!current?.enabled || current.revision !== day.revision) return null
-      const invalid = await invalidSongIds(tx, missing)
+      const invalid = await findMissing(tx, missing)
       if (!invalid.length) return null
       const recipients = await tx.user.findMany({
         where: { status: 'ACTIVE', OR: [{ role: 'SUPER_ADMIN' },

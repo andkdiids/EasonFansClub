@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client'
 import { getBeijingDateKey, shiftBeijingDateKey } from '@/lib/beijing-time'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
-import { estimateSpecialCost, parseSpecialPrescription, SpecialPrescriptionError, validateSpecialDate } from '@/lib/special-prescription-policy'
+import { readSpecialLyricTitle } from '@/lib/special-prescription-lyric-library'
+import { estimateSpecialCost, normalizeLyricTitleKey, parseSpecialPrescription, SpecialPrescriptionError, validateSpecialDate } from '@/lib/special-prescription-policy'
 
 const songSelect = {
   id: true, title: true, artist: true, coverUrl: true, concertVersion: true, trackType: true,
@@ -46,6 +47,16 @@ export async function getSpecialPrescriptionDay(date: unknown) {
   })))
   if (!day?.name) return { day: null, locked, songs: [], unavailableIds: [] }
   const config = parseSpecialPrescription(day)
+  if (config.lyricTitleKeys) {
+    const songs = []
+    const unavailableIds = []
+    for (const key of config.lyricTitleKeys) {
+      const pool = await readSpecialLyricTitle(prisma, key)
+      songs.push({ id: key, title: pool.title, excerptCount: pool.excerpts.length })
+      if (!pool.excerpts.length) unavailableIds.push(key)
+    }
+    return { day, locked, songs, unavailableIds }
+  }
   const songs = []
   for (let offset = 0; offset < config.songIds.length; offset += 500) {
     const rows = await prisma.musicSong.findMany({ where: { id: { in: config.songIds.slice(offset, offset + 500) } }, select: songSelect })
@@ -74,10 +85,18 @@ export async function getSpecialPrescriptionStats(input: URLSearchParams) {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|\+08:00)$/.test(value) || Number.isNaN(Date.parse(value))) throw new SpecialPrescriptionError('INVALID_FILTER')
     return new Date(value)
   }
+  let titleMatches: string[] | undefined
+  if (songId && config.lyricTitleKeys) {
+    if (!config.lyricTitleKeys.includes(songId)) throw new SpecialPrescriptionError('INVALID_FILTER')
+    const distinct = await prisma.entertainmentDailyDraw.findMany({
+      where: { dateKey, specialRevision: day.revision, songTitle: { not: null } }, distinct: ['songTitle'], select: { songTitle: true },
+    })
+    titleMatches = distinct.flatMap(({ songTitle }) => songTitle && normalizeLyricTitleKey(songTitle) === songId ? [songTitle] : [])
+  }
   const where: Prisma.EntertainmentDailyDrawWhereInput = {
     dateKey, specialRevision: day.revision,
     ...(uid ? { User: { uid: parsePositive(uid) } } : {}),
-    ...(songId ? { specialSongId: songId } : {}),
+    ...(titleMatches ? { songTitle: { in: titleMatches } } : songId ? { specialSongId: songId } : {}),
     ...(points ? { points: parsePositive(points) } : {}),
     ...(from || to ? { createdAt: { ...(from ? { gte: asDate(from) } : {}), ...(to ? { lt: asDate(to) } : {}) } } : {}),
   }
@@ -90,7 +109,7 @@ export async function getSpecialPrescriptionStats(input: URLSearchParams) {
       LEFT JOIN PointLog p ON p.dailyDrawId = d.id AND p.action = 'ENTERTAINMENT_DAILY_DRAW'
         AND p.points = d.points AND p.userId = d.userId
       WHERE d.dateKey = ${dateKey} AND d.specialRevision = ${day.revision}
-      GROUP BY d.specialSongId, CASE WHEN d.specialSongId IS NULL THEN d.lyricPrescriptionId ELSE NULL END
+      GROUP BY d.specialSongId, CASE WHEN d.specialSongId IS NULL THEN d.lyricPrescriptionId ELSE NULL END, CASE WHEN ${Boolean(config.lyricTitleKeys)} THEN d.songTitle ELSE NULL END
     `,
     prisma.entertainmentDailyDraw.findMany({
       where, skip: Math.trunc(offset), take: 31, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -105,8 +124,13 @@ export async function getSpecialPrescriptionStats(input: URLSearchParams) {
     expectedRatio: config.songMode === 'DEFAULT' ? null : 1 / config.songIds.length,
   }))
   const songDetails = config.songMode === 'DEFAULT' ? null : await getSpecialPrescriptionDay(dateKey)
-  const distribution = songDetails ? config.songIds.map((id) => grouped.find((item) => item.songId === id)
-    ?? { songId: id, title: songDetails.songs.find((song) => song.id === id)?.title ?? null, count: 0, ratio: 0, expectedRatio: 1 / config.songIds.length }) : grouped
+  const distribution = config.lyricTitleKeys
+    ? config.lyricTitleKeys.map((key) => {
+      const count = grouped.filter((row) => row.title && normalizeLyricTitleKey(row.title) === key).reduce((n, row) => n + row.count, 0)
+      return { songId: key, title: songDetails?.songs.find((song) => song.id === key)?.title ?? key, count, ratio: settled ? count / settled : 0, expectedRatio: 1 / config.lyricTitleKeys!.length }
+    })
+    : songDetails ? config.songIds.map((id) => grouped.find((item) => item.songId === id)
+      ?? { songId: id, title: songDetails.songs.find((song) => song.id === id)?.title ?? null, count: 0, ratio: 0, expectedRatio: 1 / config.songIds.length }) : grouped
   return {
     settled, totalAmount, average: settled ? totalAmount / settled : null,
     minimum: settled ? raw.reduce((n, row) => row.low === null ? n : Math.min(n, row.low), Infinity) : null,

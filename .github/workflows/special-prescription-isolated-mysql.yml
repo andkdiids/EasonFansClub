@@ -49,7 +49,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - name: Apply exactly the two new migrations to an isolated base schema
+      - name: Prepare isolated base and apply only the exact pending migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -60,7 +60,7 @@ jobs:
           pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/prescription-baseline/schema.prisma"
           qa=(mysql --protocol=TCP -h 127.0.0.1 -P 56193 -uroot ecfc_special_prescription_qa)
           test "$("${qa[@]}" -N -e 'SELECT DATABASE()')" = ecfc_special_prescription_qa
-          for migration in 20261219141500_special_daily_prescription 20261219141600_preserve_special_prescription_rolls; do
+          for migration in 20261219141500_special_daily_prescription 20261219141600_preserve_special_prescription_rolls 20261219183000_special_prescription_lyric_selections; do
             path="prisma/migrations/$migration/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then "${qa[@]}" < "$path"; fi
           done

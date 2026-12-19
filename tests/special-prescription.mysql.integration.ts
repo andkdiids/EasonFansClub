@@ -164,3 +164,69 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
     await Promise.all([db.$disconnect(), prisma.$disconnect()])
   }
 })
+
+test('real MySQL: direct lyric titles need no catalog or album; snapshot, title stats and lock are exact', { skip: !isolated, timeout: 45_000 }, async () => {
+  process.env.DATABASE_URL = url!
+  process.env.DAILY_PRESCRIPTION_SPECIAL_V2 = '1'
+  const db = new PrismaClient({ datasources: { db: { url } } })
+  const { prisma } = await import('../lib/prisma')
+  const { saveSpecialPrescription } = await import('../lib/special-prescription')
+  const { readSpecialLyricTitle, searchSpecialLyricTitles } = await import('../lib/special-prescription-lyric-library')
+  const { getSpecialPrescriptionStats } = await import('../lib/special-prescription-admin')
+  const { issueEntertainmentDailyDraw } = await import('../lib/entertainment')
+  const label = 'rx-title-' + randomUUID().slice(0, 10)
+  const users = [label + '-a', label + '-b', label + '-c']
+  const date = '2091-12-25'
+  const poolDate = '2091-12-26'
+  const dates = [date, poolDate]
+  const day = new Date(date + 'T02:00:00+08:00')
+  const title = label + ' 阿士匹灵'
+  const other = label + ' Other'
+  const chosen = ['Unbound real excerpt A', 'Unbound real excerpt B']
+  const base = { dateKey: date, name: label, enabled: true, songMode: 'SINGLE', songIds: [], lyricTitleKeys: [title], feeMode: 'FIXED', minimum: 87 }
+  try {
+    await db.user.createMany({ data: users.map((id) => ({ id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'synthetic-only' })) })
+    await db.lyricPrescription.createMany({ data: [
+      { songTitle: title, text: chosen[0], albumTitle: null },
+      { songTitle: '  ' + title.toUpperCase() + ' ', text: chosen[1], albumTitle: null },
+      { songTitle: title, text: 'Disabled excerpt', enabled: false },
+      { songTitle: title + ' bootleg', text: 'Substring match must not enter the pool' },
+      { songTitle: other, text: 'Independent title with one excerpt' },
+    ] })
+    assert.equal(await db.musicSong.count({ where: { title: { contains: label } } }), 0)
+    const proposal = await readSpecialLyricTitle(db, title)
+    assert.deepEqual(new Set(proposal.excerpts.map((row) => row.text)), new Set(chosen))
+    assert.equal((await searchSpecialLyricTitles(db, title, 0)).songs.find((row) => row.id === title)?.excerptCount, 2)
+    await assert.rejects(saveSpecialPrescription({ ...base, lyricTitleKeys: [label + ' absent'] }, users[0], 0, day, undefined, true), /LYRIC_POOL_REQUIRED/)
+    await saveSpecialPrescription(base, users[0], 0, day, undefined, true)
+    await saveSpecialPrescription({ ...base, songMode: 'POOL', lyricTitleKeys: [title, other], dateKey: poolDate }, users[0], 0, day, undefined, true)
+    await db.user.update({ where: { id: users[0] }, data: { points: 2_147_483_647 } })
+    await assert.rejects(issueEntertainmentDailyDraw(users[0], day))
+    const reservation = await db.specialPrescriptionReservation.findUniqueOrThrow({
+      where: { userId_dateKey_revision: { userId: users[0], dateKey: date, revision: 1 } },
+    })
+    assert.ok(proposal.excerpts.some((row) => row.id === reservation.lyricId && row.text === reservation.lyricText))
+    assert.equal(reservation.songId, null)
+    await db.user.update({ where: { id: users[0] }, data: { points: 0 } })
+    await db.lyricPrescription.updateMany({ where: { id: { in: proposal.excerpts.map((row) => row.id) } }, data: { enabled: false } })
+    const resumed = await issueEntertainmentDailyDraw(users[0], day)
+    assert.equal(resumed.draw.lyric?.text, reservation.lyricText)
+    assert.equal(resumed.draw.lyric?.songId, undefined)
+    assert.equal((await issueEntertainmentDailyDraw(users[0], day)).draw.id, resumed.draw.id)
+    await assert.rejects(issueEntertainmentDailyDraw(users[1], day), /LYRIC_POOL_REQUIRED/)
+    await assert.rejects(saveSpecialPrescription({ ...base, minimum: 98 }, users[0], 1, day, undefined, true), /DAY_ALREADY_CLAIMED/)
+    const stat = await getSpecialPrescriptionStats(new URLSearchParams({ dateKey: date, songId: title }))
+    assert.deepEqual([stat.settled, stat.totalAmount, stat.draws.length, stat.distribution[0].count], [1, 87, 1, 1])
+    await db.lyricPrescription.updateMany({ where: { id: { in: proposal.excerpts.map((row) => row.id) } }, data: { enabled: true } })
+    for (const userId of users) await issueEntertainmentDailyDraw(userId, new Date(poolDate + 'T02:00:00+08:00'))
+    const pool = await getSpecialPrescriptionStats(new URLSearchParams({ dateKey: poolDate }))
+    assert.deepEqual(pool.distribution.map((row) => row.expectedRatio), [.5, .5])
+    assert.equal(pool.distribution.reduce((n, row) => n + row.count, 0), 3)
+  } finally {
+    await db.pointLog.deleteMany({ where: { userId: { in: users } } })
+    await db.user.deleteMany({ where: { id: { in: users } } })
+    await db.specialPrescriptionDay.deleteMany({ where: { dateKey: { in: dates } } })
+    await db.lyricPrescription.deleteMany({ where: { songTitle: { contains: label } } })
+    await Promise.all([db.$disconnect(), prisma.$disconnect()])
+  }
+})

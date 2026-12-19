@@ -2,6 +2,7 @@ import { randomInt } from 'node:crypto'
 import { Prisma, type SpecialPrescriptionDay } from '@prisma/client'
 import { getBeijingDateKey } from '@/lib/beijing-time'
 import { prisma } from '@/lib/prisma'
+import { missingSpecialLyricTitles, readSpecialLyricTitle } from '@/lib/special-prescription-lyric-library'
 import { drawDailyPrescriptionReward } from '@/lib/entertainment-rewards'
 import { parseSpecialPrescription, pickSpecialFee, pickSpecialSongId, SpecialPrescriptionError, validateSpecialDate } from '@/lib/special-prescription-policy'
 
@@ -51,10 +52,10 @@ async function ensureEditable(tx: Prisma.TransactionClient, day: SpecialPrescrip
 
 const deactivated = {
   name: null, enabled: false, songMode: 'DEFAULT', songIds: [], feeMode: 'DEFAULT',
-  minimum: null, maximum: null, revision: { increment: 1 },
+  minimum: null, maximum: null, lyricTitleKeys: Prisma.DbNull, revision: { increment: 1 },
 }
 
-export async function saveSpecialPrescription(input: unknown, actorId: string, expectedRevision: number, now = new Date(), previousDate?: unknown) {
+export async function saveSpecialPrescription(input: unknown, actorId: string, expectedRevision: number, now = new Date(), previousDate?: unknown, requireLibraryTitles = false) {
   if (!specialPrescriptionEnabled()) throw new SpecialPrescriptionError('FEATURE_OFF', 503)
   const config = parseSpecialPrescription(input)
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new SpecialPrescriptionError('INVALID_REVISION')
@@ -76,10 +77,14 @@ export async function saveSpecialPrescription(input: unknown, actorId: string, e
       // stale reservation from a moved or deleted configuration.
       await tx.specialPrescriptionDay.update({ where: { dateKey: source }, data: { ...deactivated, updatedBy: actorId } })
     }
+    if (config.songMode !== 'DEFAULT' && !config.lyricTitleKeys && requireLibraryTitles) throw new SpecialPrescriptionError('SELECT_LIBRARY_TITLES', 422)
     await validateSongs(tx, config.songIds)
+    if (config.lyricTitleKeys && (await missingSpecialLyricTitles(tx, config.lyricTitleKeys)).length) {
+      throw new SpecialPrescriptionError('LYRIC_POOL_REQUIRED', 422)
+    }
     return tx.specialPrescriptionDay.update({
       where: { dateKey: config.dateKey },
-      data: { ...config, revision: { increment: 1 }, updatedBy: actorId },
+      data: { ...config, lyricTitleKeys: config.lyricTitleKeys ?? Prisma.DbNull, revision: { increment: 1 }, updatedBy: actorId },
     })
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
@@ -137,13 +142,15 @@ export async function prepareSpecialPrescription(
 
     const points = pickSpecialFee(config, drawDailyPrescriptionReward, randomInt)
     const source = config.songMode === 'DEFAULT'
-      ? { lyric: await resolveDefault(tx), songId: null }
-      : { lyric: await resolveConfiguredSong(tx, pickSpecialSongId(config.songIds, randomInt)), songId: true }
+      ? { lyric: await resolveDefault(tx), track: false }
+      : config.lyricTitleKeys
+        ? { lyric: await resolveLibraryTitle(tx, pickSpecialSongId(config.lyricTitleKeys, randomInt)), track: false }
+        : { lyric: await resolveConfiguredSong(tx, pickSpecialSongId(config.songIds, randomInt)), track: true }
     await tx.specialPrescriptionReservation.createMany({
       data: [{
         ...key, points,
-        songId: source.songId ? source.lyric?.id ?? null : null,
-        lyricId: source.songId ? null : source.lyric?.id ?? null,
+        songId: source.track ? source.lyric?.id ?? null : null,
+        lyricId: source.track ? null : source.lyric?.id ?? null,
         lyricText: source.lyric?.text ?? null,
         songTitle: source.lyric?.songTitle ?? null,
         albumTitle: source.lyric?.albumTitle ?? null,
@@ -154,6 +161,13 @@ export async function prepareSpecialPrescription(
     // cannot award money, freeze a day or make old revisions eligible.
     return tx.specialPrescriptionReservation.findUniqueOrThrow({ where })
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+}
+
+async function resolveLibraryTitle(tx: Prisma.TransactionClient, key: string) {
+  const pool = await readSpecialLyricTitle(tx, key)
+  if (!pool.excerpts.length) throw new SpecialPrescriptionError('LYRIC_POOL_REQUIRED', 503)
+  const picked = pool.excerpts[pool.excerpts.length === 1 ? 0 : randomInt(pool.excerpts.length)]
+  return { ...picked, songTitle: pool.title }
 }
 
 type ConfiguredSongReader = Pick<Prisma.TransactionClient, 'musicSong' | 'lyricPrescription'>
