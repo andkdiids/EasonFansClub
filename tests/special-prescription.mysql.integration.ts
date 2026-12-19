@@ -15,7 +15,7 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
   const { saveSpecialPrescription, deleteSpecialPrescription } = await import('../lib/special-prescription')
   const label = 'rx-synth-' + randomUUID().slice(0, 10)
   const users = [label + '-a', label + '-b', label + '-c']
-  const days = ['2089-12-24', '2089-12-25', '2089-12-26', '2089-12-27', '2089-12-28']
+  const days = ['2089-12-24', '2089-12-25', '2089-12-26', '2089-12-27', '2089-12-28','2089-12-29']
   const asOf = new Date('2089-12-23T05:00:00Z')
   const at = (day: string) => new Date(day + 'T00:00:00+08:00')
   const songs = [label + '-original', label + '-live']
@@ -64,6 +64,47 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
     assert.ok(songs.includes(selected.specialSongId!))
     assert.equal(raced.specialRevision, race[0].status === 'fulfilled' ? 1 : null)
     assert.ok((await db.specialPrescriptionDay.findUnique({ where: { dateKey: days[3] } }))?.lockedAt)
+    const failureDay = days[4]
+    const failureConfig = await saveSpecialPrescription({ ...config(failureDay), songMode: 'POOL', songIds: songs, feeMode: 'RANGE', minimum: 27, maximum: 187 }, users[0], 0, asOf)
+    await db.user.update({ where: { id: users[2] }, data: { points: 2_147_483_647 } })
+    await assert.rejects(issueEntertainmentDailyDraw(users[2], at(failureDay)))
+    const reserved = await db.specialPrescriptionReservation.findUniqueOrThrow({
+      where: { userId_dateKey_revision: { userId: users[2], dateKey: failureDay, revision: failureConfig.revision } },
+    })
+    assert.ok(songs.includes(reserved.songId!))
+    assert.ok(reserved.points >= 27 && reserved.points <= 187)
+    assert.equal(await db.entertainmentDailyDraw.count({ where: { userId: users[2] } }), 0)
+    assert.equal(await db.pointLog.count({ where: { userId: users[2] } }), 0)
+    assert.equal((await db.specialPrescriptionDay.findUniqueOrThrow({ where: { dateKey: failureDay } })).lockedAt, null)
+    await db.user.update({ where: { id: users[2] }, data: { points: 0 } })
+    const recovered = await issueEntertainmentDailyDraw(users[2], at(failureDay))
+    assert.equal(recovered.draw.points, reserved.points)
+    const receipt = await db.entertainmentDailyDraw.findUniqueOrThrow({ where: { id: recovered.draw.id }, include: { PointLog: true } })
+    assert.equal(receipt.specialSongId, reserved.songId)
+    assert.equal(receipt.PointLog?.points, reserved.points)
+
+    const futureRevisionDay = days[5]
+    await saveSpecialPrescription(config(futureRevisionDay), users[0], 0, asOf)
+    await db.user.update({ where: { id: users[2] }, data: { points: 2_147_483_647 } })
+    await assert.rejects(issueEntertainmentDailyDraw(users[2], at(futureRevisionDay)))
+    await saveSpecialPrescription({ ...config(futureRevisionDay), songIds: [songs[1]], minimum: 89 }, users[0], 1, at(futureRevisionDay))
+    await db.user.update({ where: { id: users[2] }, data: { points: reserved.points } })
+    const updated = await issueEntertainmentDailyDraw(users[2], at(futureRevisionDay))
+    const current = await db.entertainmentDailyDraw.findUniqueOrThrow({ where: { id: updated.draw.id }, include: { PointLog: true } })
+    assert.equal(current.specialRevision, 2)
+    assert.equal(current.specialSongId, songs[1])
+    assert.equal(current.PointLog?.points, 89)
+    assert.equal(await db.specialPrescriptionReservation.count({ where: { userId: users[2], dateKey: futureRevisionDay } }), 2)
+
+    const { getSpecialPrescriptionStats, getSpecialPrescriptionDay } = await import('../lib/special-prescription-admin')
+    const stat = await getSpecialPrescriptionStats(new URLSearchParams({ dateKey: days[2] }))
+    assert.equal(stat.settled, 1)
+    assert.equal(stat.totalAmount, pool.draw.points)
+    assert.equal(stat.anomalies, 0)
+    assert.equal(stat.draws[0].settled, true)
+    assert.equal(stat.distribution.find(row => row.songId === selected.specialSongId)?.expectedRatio, .5)
+    assert.deepEqual((await getSpecialPrescriptionDay(days[2])).unavailableIds, [])
+
   } finally {
     await db.pointLog.deleteMany({ where: { userId: { in: users } } })
     await db.user.deleteMany({ where: { id: { in: users } } })

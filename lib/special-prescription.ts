@@ -42,18 +42,40 @@ async function validateSongs(tx: Prisma.TransactionClient, ids: string[]) {
   }
 }
 
-export async function saveSpecialPrescription(input: unknown, actorId: string, expectedRevision: number, now = new Date()) {
+async function ensureEditable(tx: Prisma.TransactionClient, day: SpecialPrescriptionDay, today: string) {
+  if (day.dateKey < today) throw new SpecialPrescriptionError('DAY_ENDED', 409)
+  if (day.lockedAt || (day.dateKey === today && await tx.entertainmentDailyDraw.findFirst({
+    where: { dateKey: day.dateKey }, select: { id: true },
+  }))) throw new SpecialPrescriptionError('DAY_ALREADY_CLAIMED', 409)
+}
+
+const deactivated = {
+  name: null, enabled: false, songMode: 'DEFAULT', songIds: [], feeMode: 'DEFAULT',
+  minimum: null, maximum: null, revision: { increment: 1 },
+}
+
+export async function saveSpecialPrescription(input: unknown, actorId: string, expectedRevision: number, now = new Date(), previousDate?: unknown) {
   if (!specialPrescriptionEnabled()) throw new SpecialPrescriptionError('FEATURE_OFF', 503)
   const config = parseSpecialPrescription(input)
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new SpecialPrescriptionError('INVALID_REVISION')
+  const source = previousDate ? validateSpecialDate(previousDate) : config.dateKey
+  const today = getBeijingDateKey(now)
+  if (source < today || config.dateKey < today) throw new SpecialPrescriptionError('DAY_ENDED', 409)
   return prisma.$transaction(async (tx) => {
-    if (config.dateKey < getBeijingDateKey(now)) throw new SpecialPrescriptionError('DAY_ENDED', 409)
-    const day = await lockDay(tx, config.dateKey, now)
-    if (day.revision !== expectedRevision) throw new SpecialPrescriptionError('REVISION_CONFLICT', 409)
-    // Also catches draws that predate this feature or were committed while dark.
-    if (day.lockedAt || (config.dateKey === getBeijingDateKey(now) && await tx.entertainmentDailyDraw.findFirst({
-      where: { dateKey: config.dateKey }, select: { id: true },
-    }))) throw new SpecialPrescriptionError('DAY_ALREADY_CLAIMED', 409)
+    // Shared locks between admin mutation and claim; stable ordering when moving dates.
+    const locked = new Map<string, SpecialPrescriptionDay>()
+    for (const dateKey of [...new Set([source, config.dateKey])].sort()) locked.set(dateKey, await lockDay(tx, dateKey, now))
+    const original = locked.get(source)!
+    const destination = locked.get(config.dateKey)!
+    if ((original.name ? original.revision : 0) !== expectedRevision) throw new SpecialPrescriptionError('REVISION_CONFLICT', 409)
+    await ensureEditable(tx, original, today)
+    if (source !== config.dateKey) {
+      if (!original.name || destination.name) throw new SpecialPrescriptionError('DATE_OCCUPIED', 409)
+      await ensureEditable(tx, destination, today)
+      // Retain a tombstone and monotonic revision rather than reconnecting any
+      // stale reservation from a moved or deleted configuration.
+      await tx.specialPrescriptionDay.update({ where: { dateKey: source }, data: { ...deactivated, updatedBy: actorId } })
+    }
     await validateSongs(tx, config.songIds)
     return tx.specialPrescriptionDay.update({
       where: { dateKey: config.dateKey },
@@ -62,14 +84,14 @@ export async function saveSpecialPrescription(input: unknown, actorId: string, e
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
-export async function deleteSpecialPrescription(date: unknown, revision: number, now = new Date()) {
+export async function deleteSpecialPrescription(date: unknown, revision: number, now = new Date(), actorId?: string) {
   if (!specialPrescriptionEnabled()) throw new SpecialPrescriptionError('FEATURE_OFF', 503)
   const dateKey = validateSpecialDate(date)
   if (dateKey <= getBeijingDateKey(now)) throw new SpecialPrescriptionError('DAY_NOT_FUTURE', 409)
   return prisma.$transaction(async (tx) => {
     const day = await lockDay(tx, dateKey, now)
-    if (day.revision === 0 || day.revision !== revision || day.lockedAt) throw new SpecialPrescriptionError('REVISION_CONFLICT', 409)
-    return tx.specialPrescriptionDay.delete({ where: { dateKey } })
+    if (!day.name || day.revision !== revision || day.lockedAt) throw new SpecialPrescriptionError('REVISION_CONFLICT', 409)
+    return tx.specialPrescriptionDay.update({ where: { dateKey }, data: { ...deactivated, ...(actorId ? { updatedBy: actorId } : {}) } })
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
@@ -79,10 +101,10 @@ export async function resolveSpecialPrescription(tx: Prisma.TransactionClient, d
   if (!day?.lockedAt) {
     day = await lockDay(tx, dateKey, now)
     if (!day.lockedAt) {
-      if (day.enabled) await validateSongs(tx, decode(day).songIds)
       const ordinaryAlreadyClaimed = day.enabled && await tx.entertainmentDailyDraw.findFirst({
         where: { dateKey, specialRevision: null }, select: { id: true },
       })
+      if (day.enabled && !ordinaryAlreadyClaimed) await validateSongs(tx, decode(day).songIds)
       // Protect legacy/premigration ordinary draws if this date was drafted
       // before a staged writer completed its deployment.
       day = await tx.specialPrescriptionDay.update({
@@ -92,10 +114,50 @@ export async function resolveSpecialPrescription(tx: Prisma.TransactionClient, d
     }
   }
   if (!day.enabled || day.revision === 0) return null
+  return { day, config: decode(day) }
+}
+
+type DefaultSong = { id: string; text: string; songTitle: string; albumTitle: string | null }
+
+export async function prepareSpecialPrescription(
+  userId: string,
+  dateKey: string,
+  resolveDefault: (tx: Prisma.TransactionClient) => Promise<DefaultSong | null>,
+) {
+  if (!specialPrescriptionEnabled()) return null
+  const day = await prisma.specialPrescriptionDay.findUnique({ where: { dateKey } })
+  if (!day?.enabled || day.revision === 0) return null
   const config = decode(day)
-  const points = pickSpecialFee(config, drawDailyPrescriptionReward, randomInt)
-  if (config.songMode === 'DEFAULT') return { day, config, points, song: null }
-  const songId = pickSpecialSongId(config.songIds, randomInt)
+  const key = { userId, dateKey, revision: day.revision }
+
+  return prisma.$transaction(async (tx) => {
+    const where = { userId_dateKey_revision: key }
+    const existing = await tx.specialPrescriptionReservation.findUnique({ where })
+    if (existing) return existing
+
+    const points = pickSpecialFee(config, drawDailyPrescriptionReward, randomInt)
+    const source = config.songMode === 'DEFAULT'
+      ? { lyric: await resolveDefault(tx), songId: null }
+      : { lyric: await resolveConfiguredSong(tx, pickSpecialSongId(config.songIds, randomInt)), songId: true }
+    await tx.specialPrescriptionReservation.createMany({
+      data: [{
+        ...key, points,
+        songId: source.songId ? source.lyric?.id ?? null : null,
+        lyricId: source.songId ? null : source.lyric?.id ?? null,
+        lyricText: source.lyric?.text ?? null,
+        songTitle: source.lyric?.songTitle ?? null,
+        albumTitle: source.lyric?.albumTitle ?? null,
+      }],
+      skipDuplicates: true,
+    })
+    // The unique key shares only the committed reservation on retries; it
+    // cannot award money, freeze a day or make old revisions eligible.
+    return tx.specialPrescriptionReservation.findUniqueOrThrow({ where })
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+}
+
+async function resolveConfiguredSong(tx: Prisma.TransactionClient, songId: string) {
+
   const song = await tx.musicSong.findUnique({ where: { id: songId }, select: SONG_SELECT })
   if (!song?.title.trim() || song.MusicAlbum.status !== 'PUBLISHED') throw new SpecialPrescriptionError('SONG_NOT_AVAILABLE', 503)
   const lyric = await tx.lyricPrescription.findFirst({
@@ -105,5 +167,5 @@ export async function resolveSpecialPrescription(tx: Prisma.TransactionClient, d
   })
   const line = song.lyrics?.split(/\r?\n/).map((value) => value.replace(/^(?:\[\d+:\d+(?:\.\d+)?\])+/, '').trim())
     .find((value) => value && !/^\[[a-z]+:/i.test(value))
-  return { day, config, points, song: { id: song.id, text: (lyric?.text || line || song.title).slice(0, 191), songTitle: song.title, albumTitle: song.MusicAlbum.name } }
+  return { id: song.id, text: (lyric?.text || line || song.title).slice(0, 191), songTitle: song.title, albumTitle: song.MusicAlbum.name }
 }

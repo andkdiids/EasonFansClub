@@ -1705,6 +1705,23 @@ model RegistrationDraft {
   @@index([expiresAt])
 }
 
+model SpecialPrescriptionReservation {
+  userId     String
+  dateKey    String   @db.VarChar(10)
+  revision   Int
+  points     Int
+  songId     String?
+  lyricId    String?
+  lyricText  String?
+  songTitle  String?
+  albumTitle String?
+  createdAt  DateTime @default(now())
+  User       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, dateKey, revision])
+  @@index([dateKey])
+}
+
 model SpecialPrescriptionDay {
   dateKey   String    @id @db.VarChar(10)
   revision  Int       @default(0)
@@ -5334,6 +5351,7 @@ model User {
   DirectMessage                                          DirectMessage[]
   EmailVerification                                      EmailVerification[]
   EntertainmentDailyDraw                                 EntertainmentDailyDraw[]
+  SpecialPrescriptionReservations                        SpecialPrescriptionReservation[]
   ExperienceLog                                          ExperienceLog[]
   Feedback                                               Feedback[]
   FeedbackReply                                          FeedbackReply[]

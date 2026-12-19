@@ -1,8 +1,8 @@
 import { randomBytes, randomInt } from 'node:crypto'
-import { Prisma } from '@prisma/client'
+import { Prisma, type SpecialPrescriptionReservation } from '@prisma/client'
 import { formatBeijingDateTimeMinute, getBeijingDateKey, shiftBeijingDateKey } from '@/lib/beijing-time'
 import { drawDailyPrescriptionReward } from '@/lib/entertainment-rewards'
-import { resolveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
+import { prepareSpecialPrescription, resolveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
 import type { DailyPrescriptionUser } from '@/lib/daily-prescription-types'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { profileImageUrl } from '@/lib/images'
@@ -276,11 +276,9 @@ export async function getEntertainmentDailyDrawHistory(userId: string, requested
   }
 }
 
-async function createDrawTransaction(userId: string, dateKey: string, now: Date) {
-  return prisma.$transaction(async (tx) => {
-    const special = await resolveSpecialPrescription(tx, dateKey, now)
+async function selectDefaultDrawLyric(tx: Prisma.TransactionClient, userId: string, dateKey: string) {
     const recentStartKey = shiftBeijingDateKey(dateKey, -7)
-    const [recentDraws, candidates] = special?.song ? [[], []] as const : await Promise.all([
+    const [recentDraws, candidates] = await Promise.all([
       tx.entertainmentDailyDraw.findMany({
         where: {
           userId,
@@ -301,9 +299,21 @@ async function createDrawTransaction(userId: string, dateKey: string, now: Date)
         .map((item) => item.lyricPrescriptionId)
         .filter((id): id is string => Boolean(id)),
     )
-    const lyric = selectLyricCandidate(candidates, recentIds)
-    const requestedPoints = special?.points ?? drawDailyPrescriptionReward()
-    const displayLyric = special?.song ?? lyric
+    return selectLyricCandidate(candidates, recentIds)
+}
+
+async function createDrawTransaction(userId: string, dateKey: string, now: Date, reservation: SpecialPrescriptionReservation | null) {
+  return prisma.$transaction(async (tx) => {
+    const special = await resolveSpecialPrescription(tx, dateKey, now)
+    if (special && reservation?.revision !== special.day.revision) throw new Error('SPECIAL_PRESCRIPTION_REVISION_CHANGED')
+    const settled = special ? reservation : null
+    const normalLyric = settled ? null : await selectDefaultDrawLyric(tx, userId, dateKey)
+    const lyric = settled
+      ? (settled.lyricId ? await tx.lyricPrescription.findUnique({ where: { id: settled.lyricId }, select: { id: true } }) : null)
+      : normalLyric
+    const requestedPoints = settled?.points ?? drawDailyPrescriptionReward()
+    const displayLyric = settled ? { text: settled.lyricText, songTitle: settled.songTitle, albumTitle: settled.albumTitle }
+      : normalLyric
     const createdDraw = await tx.entertainmentDailyDraw.create({
       data: {
         userId,
@@ -318,7 +328,7 @@ async function createDrawTransaction(userId: string, dateKey: string, now: Date)
           specialRevision: special.day.revision,
           specialSongMode: special.config.songMode,
           specialFeeMode: special.config.feeMode,
-          specialSongId: special.song?.id ?? null,
+          specialSongId: settled?.songId ?? null,
         } : {}),
         createdAt: now,
       },
@@ -375,9 +385,11 @@ export async function issueEntertainmentDailyDraw(userId: string, now = new Date
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return { created: true, draw: await createDrawTransaction(userId, dateKey, now) }
+      const reservation = await prepareSpecialPrescription(userId, dateKey, (tx) => selectDefaultDrawLyric(tx, userId, dateKey))
+      return { created: true, draw: await createDrawTransaction(userId, dateKey, now, reservation) }
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      if (error instanceof Error && error.message === 'SPECIAL_PRESCRIPTION_REVISION_CHANGED') continue
+      if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || (specialPrescriptionEnabled() && error.code === 'P2034'))) {
         const concurrentDraw = await findExistingDraw(userId, dateKey)
         if (concurrentDraw) {
           const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true } })
