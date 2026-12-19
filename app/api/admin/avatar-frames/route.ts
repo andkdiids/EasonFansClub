@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: error instanceof Error ? error.message : '有效期配置无效' }, { status: 400 })
   }
 
-  const effects = parseTemplateEffects(input.effects)
+  const effects = parseTemplateEffects(input.effects, { owner: guard.user.id })
   if (effects === null) return NextResponse.json({ message: '动态特效配置或粒子素材无效' }, { status: 400 })
   const placement = normalizeAvatarFramePlacement({
     avatarScale: parseNumber(input.avatarScale, AVATAR_FRAME_LIMITS.avatarScale.min, AVATAR_FRAME_LIMITS.avatarScale.max, 1),
