@@ -410,3 +410,86 @@ test('reuses terminal passwords atomically without switching stale claims or old
  assert.equal(await client.redemptionPacketClaim.count({where:{packetId:original.id}}),1)
  assert.equal(await client.redemptionPacketClaim.count({where:{packetId:current.id}}),1)
 })
+
+test('ordinary points pilot proves real API settlement and does not reproduce a double open', {skip:!url}, async()=>{
+ const owner=await user(), other=await user(), password='ordinary-pilot-'+randomUUID()
+ const packet=await svc.createPacket(owner.id,{name:'ordinary receipt QA',password,totalSlots:3,perUser:1,publish:true,publicClaim:false,
+  eligibleUids:[owner.uid,other.uid],expiryMode:'UNTIL_SOLD_OUT',reward:{type:'POINTS',points:17}})
+ packets.push(packet.id)
+ process.env.MOBILE_ACCESS_TOKEN_SECRET='ordinary-isolated-'+randomUUID()
+ const {createMobileAccessToken}=await import('../lib/mobile-auth')
+ const {ordinaryReceiptProtocol:protocol,ordinaryReceiptViewerScope}=await import('../lib/redemption-packet-ordinary-receipt')
+ const {GET,POST}=await import('../app/api/redemption-codes/packets/route')
+ const tokens=new Map<string,string>()
+ for(const account of [owner,other]){
+  await client.profile.create({data:{userId:account.id,displayName:'QA participant'}})
+  const sid=randomUUID()
+  await client.mobileAuthSession.create({data:{id:sid,userId:account.id,refreshTokenHash:randomUUID(),expiresAt:new Date(Date.now()+3600_000)}})
+  tokens.set(account.id,await createMobileAccessToken(account.id,sid))
+ }
+ const vars=['REDEMPTION_PACKET_RECEIPT_PILOT','REDEMPTION_PACKET_RECEIPT_PILOT_ACCOUNTS','TRUSTED_CLIENT_IP_SOURCE'] as const
+ const previous=vars.map(name=>process.env[name])
+ process.env.TRUSTED_CLIENT_IP_SOURCE='nginx'
+ const ip=new Map([[owner.id,'198.51.100.41'],[other.id,'198.51.100.42']])
+ const endpoint='http://localhost/api/redemption-codes/packets'
+ const send=(uid:string,body?:Record<string,unknown>,query?:Record<string,string>)=>{
+  const request=new Request(endpoint+(query?'?'+new URLSearchParams(query):''),{method:body?'POST':'GET',
+    headers:{authorization:'Bearer '+tokens.get(uid),'content-type':'application/json','X-ECFC-Client-IP':ip.get(uid)!,origin:'http://localhost'},
+    ...(body?{body:JSON.stringify(body)}:{})})
+  return body?POST(request):GET(request)
+ }
+ try{
+  const body={password,packetId:packet.id,protocol,viewerScope:ordinaryReceiptViewerScope(owner.id)}
+  delete process.env.REDEMPTION_PACKET_RECEIPT_PILOT
+  process.env.REDEMPTION_PACKET_RECEIPT_PILOT_ACCOUNTS=owner.id
+  assert.equal((await send(owner.id,{...body,action:'CLAIM',requestKey:randomUUID()})).status,409)
+  process.env.REDEMPTION_PACKET_RECEIPT_PILOT='1'
+  assert.equal((await send(other.id,{...body,action:'LOOKUP'})).status,409)
+  const looked=await (await send(owner.id,{...body,action:'LOOKUP'})).json()
+  assert.equal(looked.ordinaryReceipt,true)
+  assert.deepEqual(looked.mine,[])
+  const keys=[randomUUID(),randomUUID()]
+  const races=await Promise.all(keys.map(requestKey=>send(owner.id,{...body,action:'CLAIM',requestKey})))
+  assert.deepEqual(races.map(r=>r.status).sort(),[200,409])
+  const result=await races.find(r=>r.status===200)!.json()
+  assert.equal(result.state,'CONFIRMED')
+  assert.equal(result.pointsAmount,17)
+  assert.equal((await client.user.findUniqueOrThrow({where:{id:owner.id},select:{points:true}})).points,17)
+  assert.equal(await client.redemptionPacketClaim.count({where:{packetId:packet.id,userId:owner.id}}),1)
+  const inventory=await client.redemptionPacket.findUniqueOrThrow({where:{id:packet.id},select:{remainingBudget:true,claimedSlots:true}})
+  assert.deepEqual(inventory,{remainingBudget:34,claimedSlots:1})
+  const same={...body,action:'ORDINARY_STATUS',requestKey:result.requestKey}
+  assert.equal((await (await send(owner.id,same)).json()).receipt.id,result.id)
+  process.env.REDEMPTION_PACKET_RECEIPT_PILOT_ACCOUNTS=owner.id+','+other.id
+  assert.deepEqual(await (await send(other.id,{...same,viewerScope:ordinaryReceiptViewerScope(other.id)})).json(),{receipt:null})
+  const where={businessKey:'redemption:packet-'+result.id}
+  const log=await client.pointLog.findUniqueOrThrow({where})
+  assert.equal(log.after-log.before,17)
+  const legacy={password,packetId:packet.id,action:'CLAIM',requestKey:result.requestKey}
+  const oldClientReplay=await send(owner.id,legacy)
+  assert.equal(oldClientReplay.status,200)
+  assert.equal((await oldClientReplay.json()).id,result.id)
+  try{
+   await client.pointLog.update({where,data:{after:log.after+1}})
+   const legacyReplay=await send(owner.id,legacy)
+   assert.equal(legacyReplay.status,503)
+   assert.equal((await legacyReplay.json()).code,'PACKET_BUSY')
+   const legacyLookup=await (await send(owner.id,{password,action:'LOOKUP'})).json()
+   assert.equal(legacyLookup.mine[0].status,'CONFIRMING')
+   assert.equal(legacyLookup.mine[0].pointsAmount,0)
+   assert.deepEqual(await (await send(owner.id,same)).json(),{receipt:null})
+   const reread=await (await send(owner.id,{...body,action:'LOOKUP'})).json()
+   assert.equal(reread.mine[0].status,'CONFIRMING')
+   assert.equal(reread.mine[0].pointsAmount,0)
+   const history=await (await send(owner.id,undefined,{protocol,viewerScope:body.viewerScope})).json()
+   assert.equal(history.records[0].status,'CONFIRMING')
+   assert.equal(history.records[0].pointsAmount,0)
+   assert.equal((await send(owner.id,undefined,{protocol,viewerScope:body.viewerScope,receiptId:result.id})).status,409)
+  }finally{await client.pointLog.update({where,data:{after:log.after}})}
+  const restored=await (await send(owner.id,{...body,action:'LOOKUP'})).json()
+  assert.equal(restored.mine[0].id,result.id)
+  assert.equal(restored.mine[0].state,'CONFIRMED')
+ }finally{
+  for(const [i,name] of vars.entries()){const value=previous[i]; if(value===undefined)delete process.env[name];else process.env[name]=value}
+ }
+})
