@@ -20,7 +20,7 @@ test('the live deadline aborts unresolved reads and cancellation never launches 
 
 test('one inaccessible picker file leaves other photos and a standalone MOV selectable', async () => {
   const unreadable = new File(['x'], 'broken.jpg', {type:'image/jpeg'})
-  unreadable.slice = () => ({ arrayBuffer: async () => { throw new Error('Picker lost file') } }) as Blob
+  unreadable.slice = () => Object.assign(new Blob(), { arrayBuffer: async () => { throw new Error('Picker lost file') } })
   const normal = new File([new Uint8Array(jpeg(first))], 'photo.jpg', {type:'image/jpeg'})
   const standalone = new File([new Uint8Array(movie(second, false))], 'clip.mov', {type:'video/quicktime'})
   const result = await detectSelectedMedia([unreadable, normal, standalone])

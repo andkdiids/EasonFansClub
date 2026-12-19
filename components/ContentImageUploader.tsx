@@ -721,14 +721,14 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       liveDiscarded = true
       if (assetId) discardUnattachedLivePhoto(assetId)
     }
-    const uploadStatic = () => uploadContentImage(runItem.file, (phase) => {
+    const uploadStatic = async (item: PendingUpload) => (await uploadContentImage(item.file, (phase) => {
       updatePendingUpload(item.id, { phase })
     }, {
       signal: controller.signal,
       onTransferProgress: showTransferProgress ? (progress) => updatePendingUpload(item.id, {
         progress, liveStage: progress < 100 ? '上传中 ' + progress + '%' : '已传输，正在保存…',
       }) : undefined,
-    }).then(result => result.url)
+    })).url
     try {
       // Plain images use the common multipart uploader; only detected live
       // photos take the separate media route.
@@ -755,9 +755,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
               assetStatus: undefined, assetStage: undefined, mediaValue: undefined,
             } : undefined,
           })
-          url = await uploadStatic()
+          url = await uploadStatic(runItem)
         }
-      } else url = await uploadStatic()
+      } else url = await uploadStatic(runItem)
       if (uploadControllersRef.current.get(item.id) !== controller || !pendingUploadsRef.current.some((current) => current.id === item.id)) return
       patchDiagnostic(item.id, { mediaValue: actualKind === 'live-photo' ? 'live-marker' : 'image-url' })
 
