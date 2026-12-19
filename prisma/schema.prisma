@@ -8229,6 +8229,49 @@ model FrameSalaryEligibilityEvent {
   @@index([creatorId,effectiveAt])
 }
 
+/// Immutable weekly salary policy (commission/cap remain in FrameMarketRule).
+model FrameCreatorSalaryPolicy {
+  id String @id @default(cuid())
+  version Int @unique
+  effectiveWeekStart DateTime
+  enabled Boolean @default(false)
+  payoutMinute Int @default(10)
+  tier1Count Int @default(1)
+  tier1Points Int @default(27)
+  tier2Count Int @default(3)
+  tier2Points Int @default(74)
+  tier3Count Int @default(7)
+  tier3Points Int @default(127)
+  createdById String
+  createdAt DateTime @default(now())
+  Periods FrameCreatorSalaryPeriod[]
+  @@index([effectiveWeekStart,version])
+}
+
+/// The cursor marks a scan, not a claim that all retryable payments completed.
+model FrameCreatorSalaryPeriod {
+  weekStart DateTime @id
+  weekEnd DateTime
+  policyId String
+  cursorCreatorId String @default("")
+  status String @default("OPEN") @db.VarChar(16)
+  scannedAt DateTime?
+  Policy FrameCreatorSalaryPolicy @relation(fields:[policyId],references:[id],onDelete:Restrict)
+  Retries FrameCreatorSalaryRetry[]
+}
+
+model FrameCreatorSalaryRetry {
+  weekStart DateTime
+  creatorId String
+  eligibleProjectCount Int
+  attempts Int @default(0)
+  nextAttemptAt DateTime
+  lastError String @db.VarChar(64)
+  Period FrameCreatorSalaryPeriod @relation(fields:[weekStart],references:[weekStart],onDelete:Restrict)
+  @@id([weekStart,creatorId])
+  @@index([nextAttemptAt,weekStart])
+}
+
 /// Independent weekly salary; without the scheduler this table remains empty.
 model FrameCreatorWeeklySalary {
   id String @id @default(cuid())
