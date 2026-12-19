@@ -22,6 +22,8 @@ const messages: Record<string, string> = {
   FEATURE_OFF: '特别处方尚未启用。',
 }
 type Day = SpecialPrescriptionConfig & { lockedAt: string | null; revision: number; state?: string; updatedBy?: string; updatedAt?: string }
+type SavedSchedule = { day: Day | null; locked: boolean; songs: Song[]; unavailableIds: string[] }
+type CopySource = SavedSchedule & { day: Day }
 type Song = { id: string; title: string; artist: string; album: string; coverUrl: string | null; version: string | null }
 type Stats = { settled: number; totalAmount: number; average: number | null; minimum: number | null; maximum: number | null; anomalies: number; hasMore: boolean;
   distribution: { songId: string | null; title: string | null; count: number; ratio: number; expectedRatio: number | null }[];
@@ -43,6 +45,8 @@ export default function AdminSpecialPrescriptions() {
   const [targetDate, setTargetDate] = useState('')
   const pendingDay = useRef<AbortController | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [copySource, setCopySource] = useState<CopySource | null>(null)
+  const [copyMessage, setCopyMessage] = useState('')
   const [dateLocked, setDateLocked] = useState(false)
   const previewAnchor = useRef<HTMLElement | null>(null)
   const [previewSong, setPreviewSong] = useState<Song | null>(null)
@@ -111,27 +115,51 @@ export default function AdminSpecialPrescriptions() {
   function resetEditor() {
     pendingDay.current?.abort(); setBusy(false); setLoaded(false); setDateLocked(false); setTargetDate('')
     setOriginalDate(''); setForm(initial('')); setSelectedSongs([]); setUnavailable([]); setStats(null); setNotice('')
-    setPreviewSong(null); setPreview(null); setExactSong('')
+    setPreviewSong(null); setPreview(null); setExactSong(''); setCopySource(null); setCopyMessage('')
   }
 
   function showPreview(song: Song) {
     setPreview(null); setPreviewSong({ ...song })
   }
 
-  async function openDay(date: string) {
+  async function stageCopy(date: string) {
+    resetEditor()
+    const controller = new AbortController()
+    pendingDay.current = controller
+    setBusy(true)
+    try {
+      const result = await request<SavedSchedule>(new URLSearchParams({ dateKey: date }), { signal: controller.signal })
+      if (controller.signal.aborted) return
+      if (!result.day) { setNotice('这条排期已不存在，无法复制。'); return }
+      setCopySource({ ...result, day: result.day })
+    } catch (error) { if (!controller.signal.aborted) setError(error) }
+    finally { if (!controller.signal.aborted) setBusy(false) }
+  }
+
+  async function openDay(date: string, useCopy = true) {
     if (!date) { resetEditor(); return }
     const controller = new AbortController()
     pendingDay.current?.abort()
     pendingDay.current = controller
-    setTargetDate(date); setLoaded(false); setDateLocked(false); setBusy(true); setNotice(''); setStats(null); setExactSong('')
+    setTargetDate(date); setLoaded(false); setDateLocked(false); setBusy(true); setNotice(''); setStats(null); setExactSong(''); setCopyMessage('')
     setPreviewSong(null); setPreview(null)
     try {
-      const result = await request<{ day: Day | null; locked: boolean; songs: Song[]; unavailableIds: string[] }>(new URLSearchParams({ dateKey: date }), { signal: controller.signal })
+      const result = await request<SavedSchedule>(new URLSearchParams({ dateKey: date }), { signal: controller.signal })
       if (controller.signal.aborted) return
+      const source = useCopy ? copySource : null
+      const copy = source && !result.day && !result.locked && date >= today ? source : null
       setOriginalDate(result.day ? date : '')
-      setForm(result.day ?? initial(date))
-      setSelectedSongs(result.songs); setUnavailable(result.unavailableIds)
-      setDateLocked(result.locked); setLoaded(true)
+      if (copy) {
+        const { name, songMode, songIds, feeMode, minimum, maximum } = copy.day
+        setForm({ ...initial(date), name, songMode, songIds, feeMode, minimum, maximum })
+        setSelectedSongs(copy.songs); setUnavailable(copy.unavailableIds)
+        setCopyMessage('已带入原排期设置，默认不启用。确认后再保存。')
+      } else {
+        setForm(result.day ?? initial(date))
+        setSelectedSongs(result.songs); setUnavailable(result.unavailableIds)
+        if (source) setCopyMessage(result.day ? '这天已有排期，已载入原设置，未复制或覆盖。' : '这天已锁定或已结束，未复制。')
+      }
+      setCopySource(null); setDateLocked(result.locked); setLoaded(true)
     } catch (error) { if (!controller.signal.aborted) setError(error) }
     finally { if (!controller.signal.aborted) setBusy(false) }
   }
@@ -183,11 +211,14 @@ export default function AdminSpecialPrescriptions() {
       <h3 id="rx-date-heading">选择生效日期</h3>
       <label htmlFor="rx-issue-date">生效日期（北京时间）<input id="rx-issue-date" aria-describedby="rx-date-help" type="date" disabled={!today || (busy && loaded)} value={targetDate} onChange={(e) => void openDay(e.target.value)}/></label>
       <p id="rx-date-help" className={styles.muted}>当天 00:00 至次日 00:00。若该日已有排期，会直接载入；未有人成功领取时，保存的新设置直接替换原排期。</p>
-      {busy && !loaded && <p aria-live="polite">正在读取这天的设置…</p>}
+      {busy && !loaded && <p aria-live="polite">正在读取排期设置…</p>}
+      {copySource && <p role="status" className={styles.banner}>已选「{copySource.day.name}」作为复制来源。用上方同一个日期框选择空白日期。</p>}
+      {copyMessage && <p role="status" className={styles.banner}>{copyMessage}</p>}
       {!loaded && !busy && notice && <div className={styles.actions}><p role="status">{notice}</p>{(targetDate || !today) && <button type="button" onClick={() => targetDate ? void openDay(targetDate) : void refresh(0).catch(setError)}>重试读取</button>}</div>}
       {days.length > 0 ? <ul className={styles.rows}>{days.map((day) => <li key={day.dateKey} className={styles.row}>
         <div><strong>{day.dateKey} · {day.name}</strong><p>{stateNames[day.state || '']}{day.lockedAt ? ' · 已锁定' : ''}</p></div>
-        <div className={styles.actions}><button type="button" disabled={busy} onClick={() => void openDay(day.dateKey)}>查看 / 编辑</button></div>
+        <div className={styles.actions}><button type="button" disabled={busy} onClick={() => { setCopySource(null); void openDay(day.dateKey, false) }}>查看 / 编辑</button>
+          <button type="button" disabled={!feature || busy} onClick={() => void stageCopy(day.dateKey)}>复制到其他日期</button></div>
       </li>)}</ul> : <p className={styles.muted}>暂无排期</p>}
       <div className={styles.actions}>
         {offset > 0 && <button type="button" disabled={busy} onClick={() => void refresh(Math.max(0, offset - 15)).catch(setError)}>上一页</button>}
@@ -197,7 +228,7 @@ export default function AdminSpecialPrescriptions() {
 
     <h3 className={styles.editorTitle}>{loaded ? (readOnly ? '查看特别处方' : originalDate ? '编辑特别处方' : '新建特别处方') : '特别处方设置'}</h3>
     {loaded && unavailable.length > 0 && <p className={styles.banner} role="alert">有 {unavailable.length} 首歌曲已失效。系统不会改发歌曲池外的歌曲。</p>}
-    {loaded && readOnly && <p className={styles.banner}>这条排期已锁定或已结束，仅可查看和查询明细。</p>}
+    {loaded && readOnly && <p className={styles.banner}>这条排期已锁定或已结束，仅可查看、查询明细或复制。</p>}
     {loaded && form.dateKey === targetDate && <fieldset disabled={!feature || readOnly || busy} className={styles.editor} aria-label="特别处方配置">
       <section className={styles.group} aria-labelledby="rx-name-heading">
         <h4 id="rx-name-heading">基本设置</h4>
