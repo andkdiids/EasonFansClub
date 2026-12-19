@@ -1,3 +1,4 @@
+import { DRAFT_BATCH_MAX, draftLifecycleEnabled, draftLifecycleId, type DraftIdentity } from '@/lib/post-draft-lifecycle-v2'
 import { parseComposerMediaOrder } from '@/lib/composer-media-order'
 import { composerDraftIdForPost, isComposerSubmissionRecorded, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
@@ -26,7 +27,7 @@ export const dynamic = 'force-dynamic'
 const MAX_DRAFT_REQUEST_BYTES = 512 * 1024
 const noStoreHeaders = {
   'Cache-Control': 'private, no-store, max-age=0',
-  Vary: 'Cookie',
+  Vary: 'Cookie, Authorization',
 }
 
 type DraftRow = {
@@ -203,6 +204,90 @@ async function currentUserOr401(request: Request) {
   return guard.user ? { user: guard.user } : { response: guard.response }
 }
 
+function parseLifecycleSelection(value: unknown): DraftIdentity[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > DRAFT_BATCH_MAX) return null
+  const seen = new Set<string>()
+  const result: DraftIdentity[] = []
+  for (const entry of value) {
+    if (!isJsonObject(entry) || typeof entry.id !== 'string' || !draftLifecycleId.test(entry.id)
+      || seen.has(entry.id) || typeof entry.version !== 'number' || !Number.isSafeInteger(entry.version) || entry.version < 1) return null
+    seen.add(entry.id)
+    result.push({ id: entry.id, version: entry.version })
+  }
+  return result
+}
+
+function serializeLifecycleDraft(row: {id:string; version:number; state:string; payload:string; updatedAt:Date}) {
+  const summary = { id: row.id, version: row.version, state: row.state, updatedAt: row.updatedAt.toISOString() }
+  return row.state === 'ACTIVE' || row.state === 'SUBMITTING'
+    ? {...summary, draft: normalizeServerPostDraft({...JSON.parse(row.payload), ...summary})}
+    : summary
+}
+
+function requestedLifecycle(request: Request) {
+  return request.headers.get('X-Post-Draft-Lifecycle') === '2'
+}
+
+function lifecycleOff() { return json({ok:false, code:'DRAFT_LIFECYCLE_DISABLED'}, 404) }
+
+async function readLifecycleDrafts(request: Request, userId: string) {
+  const params = new URL(request.url).searchParams
+  const ids = params.getAll('id')
+  if (ids.length) {
+    if (ids.length > DRAFT_BATCH_MAX || ids.some(id => !draftLifecycleId.test(id))) return json({ok:false}, 400)
+    const rows = await prisma.postDraftLifecycle.findMany({where:{userId,id:{in:ids}}})
+    return json({ok:true, drafts:rows.map(serializeLifecycleDraft)})
+  }
+  const after = params.get('after')
+  if (after && !draftLifecycleId.test(after)) return json({ok:false}, 400)
+  const rows = await prisma.postDraftLifecycle.findMany({where:{userId,state:{in:['ACTIVE','SUBMITTING']},
+    ...(after ? {id:{gt:after}} : {})},orderBy:{id:'asc'},take:101})
+  return json({ok:true,drafts:rows.slice(0,100).map(serializeLifecycleDraft),
+    nextCursor:rows.length > 100 ? rows[99].id : null})
+}
+
+async function writeLifecycleDraft(userId: string, body: Record<string,unknown>, payload: PostDraftPayload, expectedVersion: number | null) {
+  const id = body.draftId
+  if (typeof id !== 'string' || !draftLifecycleId.test(id)) return json({ok:false,code:'INVALID_DRAFT_ID'},400)
+  const result = await prisma.$transaction(async tx => {
+    await lockComposerOwner(tx,userId)
+    const current = await tx.postDraftLifecycle.findFirst({where:{id,userId}})
+    if (current && current.state !== 'ACTIVE') return { row:current, error: current.state === 'SUBMITTING' ? 'DRAFT_PROCESSING' : 'DRAFT_GONE' }
+    if (current && postDraftPayloadKey(JSON.parse(current.payload)) === postDraftPayloadKey(payload)) return {row:current}
+    if ((current?.version ?? null) !== expectedVersion) return { row:current, error:'DRAFT_CONFLICT' }
+    await retainAddedDraftVideos(tx,userId,payload.videoAssetIds,current ? JSON.parse(current.payload).videoAssetIds : undefined)
+    const data = {payload:JSON.stringify(payload)}
+    const row = current
+      ? await tx.postDraftLifecycle.update({where:{id},data:{...data,version:{increment:1}}})
+      : await tx.postDraftLifecycle.create({data:{id,userId,...data}})
+    return {row}
+  })
+  if (result.error) return json({ok:false,code:result.error,draft:result.row ? serializeLifecycleDraft(result.row) : null},409)
+  return json({ok:true,draft:result.row ? serializeLifecycleDraft(result.row) : null})
+}
+
+async function deleteLifecycleDrafts(request: Request,userId:string) {
+  let selection: DraftIdentity[] | null
+  try { selection = parseLifecycleSelection((await request.json())?.drafts) }
+  catch { selection = null }
+  if (!selection) return json({ok:false,code:'INVALID_DRAFT_SELECTION'},400)
+  const result = await prisma.$transaction(async tx => {
+    await lockComposerOwner(tx,userId)
+    const rows = await tx.postDraftLifecycle.findMany({where:{userId,id:{in:selection.map(x=>x.id)}}})
+    if (rows.length !== selection.length) return 'DRAFT_GONE'
+    for (const item of selection) {
+      const row = rows.find(x=>x.id===item.id)!
+      if (row.state === 'DELETED') continue
+      if (row.state === 'SUBMITTING') return 'DRAFT_PROCESSING'
+      if (row.state !== 'ACTIVE' || row.version !== item.version) return 'DRAFT_CONFLICT'
+    }
+    await tx.postDraftLifecycle.updateMany({where:{userId,id:{in:selection.map(x=>x.id)},state:'ACTIVE'},
+      data:{state:'DELETED',payload:'{}',version:{increment:1}}})
+    return null
+  })
+  return result ? json({ok:false,code:result},409) : json({ok:true,deleted:selection.map(item=>item.id)})
+}
+
 export async function GET(request: Request) {
   const auth = await currentUserOr401(request)
   if ('response' in auth) return auth.response
@@ -212,6 +297,8 @@ export async function GET(request: Request) {
     user: { limit: 120, windowSeconds: 60 },
   })
   if (limited) return limited
+
+  if (requestedLifecycle(request)) return draftLifecycleEnabled() ? readLifecycleDrafts(request, auth.user.id) : lifecycleOff()
 
   const summaryOnly = new URL(request.url).searchParams.get('summary') === '1'
   const row = await prisma.postDraft.findUnique({ where: { userId: auth.user.id } })
@@ -227,6 +314,8 @@ export async function PUT(request: Request) {
     user: { limit: 120, windowSeconds: 60 },
   })
   if (limited) return limited
+
+  if (requestedLifecycle(request) && !draftLifecycleEnabled()) return lifecycleOff()
 
   let body: unknown
   try {
@@ -258,6 +347,7 @@ export async function PUT(request: Request) {
   if (input.value.boardId && !boardSelection) return json({ ok: false, message: '板块不存在或已下架', errors: { boardId: '请选择有效板块' } }, 400)
 
   try {
+    if (requestedLifecycle(request)) return await writeLifecycleDraft(auth.user.id, body, input.value, expectedVersion)
     const result = await prisma.$transaction(async (tx) => {
       if (composerPostId) {
         await lockComposerOwner(tx, auth.user.id)
@@ -356,6 +446,7 @@ export async function DELETE(request: Request) {
     user: { limit: 60, windowSeconds: 60 },
   })
   if (limited) return limited
+  if (requestedLifecycle(request)) return draftLifecycleEnabled() ? deleteLifecycleDrafts(request, auth.user.id) : lifecycleOff()
   const publishedVersion = request.headers.get('X-Post-Draft-Version')
   const publishedUpdatedAt = request.headers.get('X-Post-Draft-Updated-At')
   const publishedId = request.headers.get('X-Post-Draft-Id')

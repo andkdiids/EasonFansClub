@@ -1,3 +1,5 @@
+import {lockComposerOwner} from './post-composer-lifecycle'
+import {settleSubmittedDraft} from './post-draft-lifecycle-v2'
 import {reconcileComposerMediaPositions} from './composer-media-order'
 import {prisma} from '@/lib/prisma'
 import {createPostModerationHistory} from '@/lib/admin-audit'
@@ -34,7 +36,9 @@ export async function reconcileOneWebVideoSubmission(now = new Date()) {
   })
   if (!job) return 'idle'
   const policy = await getActiveWebPostVideoPolicy({userId: job.Post.authorId, privatePost: job.Post.visibility === 'PRIVATE'})
+  const draftBound = Boolean(await prisma.postDraftLifecycle.findUnique({where:{postId:job.postId},select:{id:true}}))
   return prisma.$transaction(async (tx) => {
+    if (draftBound) await lockComposerOwner(tx,job.Post.authorId)
     const claim = await tx.webPostVideoSubmission.updateMany({
       where: {postId: job.postId, ...due},
       data: {nextCheckAt: new Date(now.getTime() + recheckMs)},
@@ -47,8 +51,10 @@ export async function reconcileOneWebVideoSubmission(now = new Date()) {
         scheduledPublishAt: true, expiryType: true}}},
     })
     const post = intent.Post
-    const finish = (state: 'READY' | 'FAILED' | 'CANCELLED') =>
-      tx.webPostVideoSubmission.update({where: {postId: post.id}, data: {state}})
+    const finish = async (state: 'READY' | 'FAILED' | 'CANCELLED') => {
+      await tx.webPostVideoSubmission.update({where: {postId: post.id}, data: {state}})
+      if (draftBound) await settleSubmittedDraft(tx, post.authorId, post.id, state === 'READY')
+    }
     if (post.isDeleted || post.status !== 'DRAFT' || post.publicationStatus !== 'WAITING_REVIEW' || post.publishedAt) {
       await finish('CANCELLED')
       return 'cancelled'
