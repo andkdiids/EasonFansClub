@@ -65,6 +65,13 @@ test('actual exchange snapshots 1.5% or 10% at the effective boundary and report
   const january=await readFrameCreatorRevenueActual(db,creator.id,'2030-01',payday)
   const february=await readFrameCreatorRevenueActual(db,creator.id,'2030-02',payday)
   assert.deepEqual([january.monthCommissionPaid,february.monthCommissionPaid,january.validWorks],['1','7',1])
+  const {creatorFrameRevenue}=await import('../lib/frame-creator-revenue')
+  const workView=await creatorFrameRevenue(creator.id,{month:'2030-01',productId:product.id},payday)
+  assert.deepEqual(workView.products.map(p=>[p.name,p.sales,p.monthExchanges,p.monthCommission,p.lifetimeCommission]),
+   [[frame.name,2,1,'1.110','8.510']])
+  assert.equal(workView.entries.length,1)
+  assert.equal(workView.entries[0].exchangeId,first.exchange.id)
+  assert.equal((await creatorFrameRevenue(oldBuyer.id,{month:'2030-01',productId:product.id},payday)).entries.length,0)
   assert.equal(await db.pointLog.count({where:{userId:creator.id,points:8}}),1)
   const q=new URLSearchParams({kind:'commission',creator:String(creator.uid),productId:product.id,from:'2030-01-31',through:'2030-02-01',format:'csv'})
   const report=await readCreatorIncomeReport(db,creatorIncomeReportFilters(q,payday))
