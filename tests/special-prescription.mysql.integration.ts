@@ -211,7 +211,7 @@ test('real MySQL: direct lyric titles need no catalog or album; snapshot, title 
     await db.lyricPrescription.updateMany({ where: { id: { in: proposal.excerpts.map((row) => row.id) } }, data: { enabled: false } })
     const resumed = await issueEntertainmentDailyDraw(users[0], day)
     assert.equal(resumed.draw.lyric?.text, reservation.lyricText)
-    assert.equal(resumed.draw.lyric?.songId, undefined)
+    assert.equal('songId' in (resumed.draw.lyric ?? {}), false)
     assert.equal((await issueEntertainmentDailyDraw(users[0], day)).draw.id, resumed.draw.id)
     await assert.rejects(issueEntertainmentDailyDraw(users[1], day), /LYRIC_POOL_REQUIRED/)
     await assert.rejects(saveSpecialPrescription({ ...base, minimum: 98 }, users[0], 1, day, undefined, true), /DAY_ALREADY_CLAIMED/)
