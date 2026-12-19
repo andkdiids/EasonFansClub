@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { PrismaClient } from '@prisma/client'
 import { parse } from 'dotenv'
+import { frameSalaryWorkerFlagIsUnambiguouslyOff } from './frame-salary-baseline-flags'
 import { initializeFrameSalaryEligibility, nextConfigurableFrameSalaryWeek, previewFrameSalaryEligibility } from '../lib/avatar-frame-creator-salary-eligibility'
 
 const DAY = 86_400_000
@@ -12,11 +13,11 @@ async function main() {
       (mode === 'preview' ? expectedWeek !== '-' : mode !== 'apply' || !/^20\d{2}-\d{2}-\d{2}$/.test(expectedWeek ?? ''))) {
     throw new Error('FRAME_SALARY_BASELINE_INVALID_ARGUMENTS')
   }
-  const shared = parse(readFileSync('.env'))
-  if (process.env.FRAME_CREATOR_WEEKLY_SALARY_V2 === '1' || shared.FRAME_CREATOR_WEEKLY_SALARY_V2 === '1') {
+  const rawShared = readFileSync('.env', 'utf8')
+  if (!frameSalaryWorkerFlagIsUnambiguouslyOff(rawShared, process.env.FRAME_CREATOR_WEEKLY_SALARY_V2)) {
     throw new Error('FRAME_SALARY_WORKER_MUST_BE_OFF')
   }
-  const datasourceUrl = shared.DATABASE_URL
+  const datasourceUrl = parse(rawShared).DATABASE_URL
   if (!datasourceUrl || new URL(datasourceUrl).protocol !== 'mysql:') throw new Error('FRAME_SALARY_DB_CONFIGURATION_INVALID')
   const db = new PrismaClient({ datasourceUrl, log: [] })
   try {
