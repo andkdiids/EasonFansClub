@@ -231,6 +231,18 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
 
   const comparableBlocks = new Map(newBlocks)
+  const lifecycleField = 'PostDraftLifecycle PostDraftLifecycle[]'
+  const draftOwnerFields = comparableBlocks.get('User')!
+  assert.equal(draftOwnerFields.filter(field => field === lifecycleField).length, 1)
+  comparableBlocks.set('User', draftOwnerFields.filter(field => field !== lifecycleField))
+  assert.deepEqual(comparableBlocks.get('PostDraftLifecycle'), [
+    'id String @id @db.VarChar(64)', 'userId String', 'version Int @default(1)', 'state String @default("ACTIVE") @db.VarChar(16)',
+    'payload String @db.MediumText', 'postId String? @unique', 'createdAt DateTime @default(now())', 'updatedAt DateTime @updatedAt',
+    'User User @relation(fields: [userId], references: [id], onDelete: Cascade)', '@@index([userId, state, updatedAt, id])',
+  ])
+  const lifecycleSql = read('prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(lifecycleSql).digest('hex'), '4b0c16046b4f0ec407803595a2f9de336af227a7612dbb725aaa20ed58d07867')
+  comparableBlocks.delete('PostDraftLifecycle')
   // Composer media order is exactly two nullable JSON additions; the original schema checks still apply to everything else.
   for (const model of ['WebPostVideoSubmission', 'PostDraft']) {
     const fields = comparableBlocks.get(model)!

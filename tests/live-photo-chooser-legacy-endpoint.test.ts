@@ -32,6 +32,8 @@ test('selector payloads enter the existing authenticated multipart route and unc
   const service = load('../lib/live-photo-service.ts', {
     '@/lib/live-photo-config-store': { getLivePhotoConfig: async () => config },
     '@/lib/live-photo-markers': {},
+    '@/lib/post-composer-lifecycle': { lockComposerOwner: async () => { throw new Error('unexpected draft lock during upload') } },
+    '@/lib/post-draft-lifecycle-v2': { activeLifecycleDraftReferencesMedia: async () => { throw new Error('unexpected draft lookup during upload') } },
     '@/lib/live-photo-probe': probe,
     '@/lib/live-photo-access': {},
     '@/lib/live-photo-ffmpeg': { probeVideoWithFfmpeg: async () => null },
