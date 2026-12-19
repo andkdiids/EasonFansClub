@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import test from 'node:test'
+import ffmpeg from '@ffmpeg-installer/ffmpeg'
+import sharp from 'sharp'
 
 const enabled = process.env.BADGE_GIF_MYSQL_ISOLATED === '1'
 
@@ -43,7 +48,56 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     assert.equal(ready.displayKey, badgeGifPrivateDisplayKey(restarted.id, restarted.leaseToken))
     assert.equal(ready.posterKey, badgeGifPosterKey(restarted.id, restarted.leaseToken))
     assert.equal(await prisma.badge.count(), 0, 'ready verification must not mutate a live badge')
+
+    const generated = await sharp(Buffer.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 0, 0, 0]),
+      { raw: { width: 2, height: 2, channels: 4, pageHeight: 1 } })
+      .gif({ delay: [30, 70], loop: 2, keepDuplicateFrames: true, dither: 0 }).toBuffer()
+    const second = await reserveBadgeGifSource(admin, generated.byteLength)
+    assert.ok(await queueStoredBadgeGif(second.id, admin, generated.byteLength, createHash('sha256').update(generated).digest('hex')))
+    const { processOneBadgeGifJob } = await import('../lib/badge-gif-worker')
+    let savedGif = false, savedPoster = false
+    const outcome = await processOneBadgeGifJob({
+      openSource: async (key, size) => {
+        assert.deepEqual([key, size], [second.sourceKey, generated.byteLength])
+        return Readable.from([generated])
+      },
+      storeDisplay: async (key, path, bytes) => {
+        assert.match(key, /^badge-gif\/ready\//)
+        assert.equal(bytes, generated.byteLength)
+        assert.deepEqual(await readFile(path), generated)
+        savedGif = true
+      },
+      storePoster: async (key, bytes) => {
+        assert.match(key, /^badges\/motion-posters\//)
+        const metadata = await sharp(bytes).metadata()
+        assert.deepEqual([metadata.format, metadata.width, metadata.height], ['webp', 2, 1])
+        savedPoster = true
+      },
+    }, { ffmpeg: ffmpeg.path }, new AbortController().signal)
+    assert.equal(outcome, 'ready')
+    assert.ok(savedGif && savedPoster)
+    const workerReady = await prisma.badgeGifAsset.findUniqueOrThrow({ where: { id: second.id } })
+    assert.deepEqual([workerReady.state, workerReady.displayBytes, workerReady.frameCount, workerReady.durationCs], ['READY', generated.byteLength, 2, 10])
+
+    const oldBadge = await prisma.badge.create({ data: { id: 'fixture-badge-gif-only', name: 'GIF QA Badge',
+      slug: 'gif-qa-badge', code: 'GIF_QA_BADGE', iconUrl: 'https://example.invalid/old.png' } })
+    await prisma.user.create({ data: { id: admin, username: 'fixture-gif-admin', usernameNormalized: 'fixture-gif-admin',
+      nickname: 'Fixture GIF admin', passwordHash: 'test-only-unused' } })
+    const { attachReadyBadgeGif } = await import('../lib/badge-gif-attach')
+    assert.equal((await attachReadyBadgeGif({ badgeId: oldBadge.id, assetId: second.id, actorId: 'not-owner', expectedRevision: oldBadge.updatedAt })).code, 'BADGE_GIF_ASSET_NOT_READY')
+    const stale = new Date(oldBadge.updatedAt.getTime() - 1)
+    assert.equal((await attachReadyBadgeGif({ badgeId: oldBadge.id, assetId: second.id, actorId: admin, expectedRevision: stale })).code, 'BADGE_GIF_STALE_BADGE')
+    assert.equal((await prisma.badge.findUniqueOrThrow({ where: { id: oldBadge.id } })).iconUrl, oldBadge.iconUrl)
+    const attached = await attachReadyBadgeGif({ badgeId: oldBadge.id, assetId: second.id, actorId: admin, expectedRevision: oldBadge.updatedAt })
+    assert.equal(attached.code, 'ATTACHED')
+    const changed = await prisma.badge.findUniqueOrThrow({ where: { id: oldBadge.id } })
+    assert.equal(changed.motionAssetId, second.id)
+    assert.match(changed.iconUrl ?? '', /\.webp$/)
+    assert.equal(await prisma.adminActionLog.count({ where: { adminId: admin, action: 'BADGE_ANIMATED_ART_ATTACH' } }), 1)
   } finally {
+    await prisma.adminActionLog.deleteMany({ where: { adminId: admin } })
+    await prisma.badge.deleteMany({ where: { id: 'fixture-badge-gif-only' } })
+    await prisma.user.deleteMany({ where: { id: admin } })
     await prisma.badgeGifAsset.deleteMany({ where: { uploaderId: admin } })
     await prisma.$disconnect()
   }

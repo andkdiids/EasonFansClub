@@ -109,10 +109,11 @@ export async function readBadgeGifStructure(path: string, budget: BadgeGifDecode
  * The worker caller supplies an administrator-configured executable and a
  * generated local file, never a shell string or a user-controlled URL.
  */
-export function decodedBadgeGif(path: string, ffmpeg: string, info: BadgeGifStructure, timeoutMs: number): GifAnimation {
+export function decodedBadgeGif(path: string, ffmpeg: string, info: BadgeGifStructure, timeoutMs: number, signal?: AbortSignal): GifAnimation {
   return {
     width: info.width, height: info.height, loop: info.loop,
     frames: (async function* () {
+      signal?.throwIfAborted()
       const proc = spawn(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-threads', '1', '-f', 'gif', '-ignore_loop', '1',
         '-protocol_whitelist', 'file,pipe', '-i', path, '-map', '0:v:0', '-an', '-sn', '-dn', '-vsync', '0',
         '-c:v', 'rawvideo', '-threads', '1', '-pix_fmt', 'rgba', '-f', 'rawvideo', 'pipe:1'], {
@@ -123,7 +124,9 @@ export function decodedBadgeGif(path: string, ffmpeg: string, info: BadgeGifStru
         proc.once('close', resolve)
       })
       proc.stderr.resume()
-      const timer = setTimeout(() => { proc.kill('SIGKILL') }, timeoutMs)
+      const stop = () => { proc.kill('SIGKILL') }
+      signal?.addEventListener('abort', stop, { once: true })
+      const timer = setTimeout(stop, timeoutMs)
       const length = info.width * info.height * 4
       let consumed = 0, index = 0
       let frame = Buffer.allocUnsafe(length)
@@ -146,6 +149,7 @@ export function decodedBadgeGif(path: string, ffmpeg: string, info: BadgeGifStru
         if ((await result) !== 0 || consumed || index !== info.delays.length) throw new Error('BADGE_GIF_DECODE_FAILED')
       } finally {
         clearTimeout(timer)
+        signal?.removeEventListener('abort', stop)
         if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL')
         await result
       }

@@ -32,6 +32,24 @@ export async function queueStoredBadgeGif(id: string, uploaderId: string, bytes:
   return queued.count === 1
 }
 
+export async function failReservedBadgeGif(id: string, uploaderId: string) {
+  await prisma.badgeGifAsset.updateMany({
+    where: { id, uploaderId, state: 'UPLOADING' },
+    data: { state: 'FAILED', failureCode: 'SOURCE_STORE_UNCONFIRMED' },
+  })
+}
+
+export async function changeOwnedBadgeGifJob(id: string, uploaderId: string, action: 'retry' | 'cancel', now = new Date()) {
+  if (!assetId.test(id)) return false
+  const changed = await prisma.badgeGifAsset.updateMany({
+    where: { id, uploaderId, sourceSha256: { not: null },
+      state: action === 'retry' ? { in: ['FAILED', 'REJECTED', 'CANCELLED'] } : { in: ['QUEUED', 'PROCESSING'] } },
+    data: action === 'retry' ? { state: 'QUEUED', attempts: 0, leaseUntil: null, leaseToken: null, failureCode: null, nextAttemptAt: now } :
+      { state: 'CANCELLED', leaseUntil: null, leaseToken: null, failureCode: null },
+  })
+  return changed.count === 1
+}
+
 export async function claimBadgeGifJob(now = new Date()) {
   const eligible = { attempts: { lt: BADGE_GIF_JOB_MAX_ATTEMPTS }, sourceSha256: { not: null } }
   return prisma.$transaction(async tx => {

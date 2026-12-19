@@ -9,6 +9,7 @@ test('signed motion grants follow public, hidden, secret and grayed badge privac
   assert.equal(canGrantBadgeGifMotion(null, { ...active, isEnabled: false }, null), false)
   for (const visibility of ['HIDDEN', 'SECRET']) {
     assert.equal(canGrantBadgeGifMotion(undefined, { ...active, visibility }, null), false)
+    assert.equal(canGrantBadgeGifMotion(null, { ...active, visibility }, { status: 'ACTIVE' }), false)
     assert.equal(canGrantBadgeGifMotion('viewer', { ...active, visibility }, null), false)
     assert.equal(canGrantBadgeGifMotion('owner', { ...active, visibility }, { status: 'ACTIVE', isHidden: true }), true)
     assert.equal(canGrantBadgeGifMotion('owner', { ...active, visibility }, { status: 'GRAYED' }), false)
