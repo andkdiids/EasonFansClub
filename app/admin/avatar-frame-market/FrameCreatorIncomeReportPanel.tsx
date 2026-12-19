@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState, type FormEvent } from 'react'
+import { FrameRevenueOverview } from './FrameRevenueOverview'
 
 type Row={id:string;uid:number;nickname:string;kind:'salary'|'commission';productName:string|null;productId:string|null;exchangeId:string|null;
  orderValue:number|null;basisPoints:number|null;earnedAt:string;month:string;paidAt:string|null;projected:string;eligible:string;paid:string|null;
@@ -44,6 +45,7 @@ export function FrameCreatorIncomeReportPanel(){
  }
  return <section className="space-y-3 border p-4">
   <h2 className="font-bold">创作者收益账本</h2>
+  <FrameRevenueOverview/>
   <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
    <label>收益类型<select className="block border bg-transparent p-2" value={form.kind} onChange={e=>setForm({...form,kind:e.target.value as Form['kind'],tier:'',productId:''})}><option value="salary">每周固定底薪</option><option value="commission">头像框兑换提成</option></select></label>
    <label>创作者<input className="block border bg-transparent p-2" placeholder="UID 或昵称" value={form.creator} onChange={e=>setForm({...form,creator:e.target.value})}/></label>

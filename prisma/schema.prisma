@@ -8164,6 +8164,7 @@ model FrameRevenueMonth {
   Entries FrameRevenueEntry[]
   WeeklySalaries FrameCreatorWeeklySalary[]
   @@unique([creatorId,month])
+  @@index([month])
 }
 model FrameRevenueEntry {
   id String @id @default(cuid())
@@ -8290,6 +8291,7 @@ model FrameCreatorWeeklySalary {
   PointLog PointLog? @relation(fields:[pointLogId],references:[id],onDelete:Restrict)
   @@unique([creatorId,weekStart])
   @@index([monthId])
+  @@index([settledAt])
 }
 
 /// Explicit lifecycle references prevent orphan cleanup from removing drafts or historical versions.

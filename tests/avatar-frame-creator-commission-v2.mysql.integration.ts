@@ -21,6 +21,12 @@ test('actual exchange snapshots 1.5% or 10% at the effective boundary and report
   import('../lib/avatar-frame-creator-income-actual'),import('../lib/avatar-frame-market-rules'),
  ])
  const {creatorIncomeReportFilters,readCreatorIncomeReport,creatorIncomeReportCsv}=await import('../lib/frame-creator-admin-income')
+ const {creatorRevenueOverview}=await import('../lib/frame-creator-revenue-overview')
+ const {initializeFrameSalaryEligibility}=await import('../lib/avatar-frame-creator-salary-eligibility')
+ const {createFrameCreatorSalaryPolicy}=await import('../lib/avatar-frame-creator-salary-job')
+ const {settleFrameCreatorSalarySnapshot}=await import('../lib/avatar-frame-creator-salary-settlement')
+ let fixtureCoverage:Date|null=null
+ let policyId:string|null=null
  const ids:string[]=[],ruleIds:string[]=[],tag='qa-commission-'+randomUUID()
  const user=async(label:string,points:number,role:'USER'|'SUPER_ADMIN'='USER')=>{
   const username=tag+'-'+label
@@ -81,12 +87,33 @@ test('actual exchange snapshots 1.5% or 10% at the effective boundary and report
   assert.match(creatorIncomeReportCsv(report.rows),/兑换订单ID/)
   assert.match(creatorIncomeReportCsv([{...report.rows[0],nickname:'=malicious()'}]),/"'=malicious\(\)"/)
   assert.throws(()=>creatorIncomeReportFilters(new URLSearchParams({from:'2030-02-30',through:'2030-03-01'}),payday),/INVALID_CREATOR_INCOME_DATES/)
+  assert.equal((await db.frameSalaryEligibilityTracking.findUniqueOrThrow({where:{id:1}})).coveredFrom,null)
+  assert.equal(await db.frameCreatorSalaryPolicy.count(),0)
+  const coverage=await initializeFrameSalaryEligibility(db)
+  assert.equal(coverage.initialized,true)
+  fixtureCoverage=coverage.coveredFrom
+  const naturalWeek=completedFrameRevenueWeek(payday).end
+  const policy=await createFrameCreatorSalaryPolicy(admin.id,{enabled:true,payoutMinute:10,tier1Count:1,tier1Points:27,
+   tier2Count:3,tier2Points:74,tier3Count:7,tier3Points:127,expectedVersion:0,effectiveWeekStart:naturalWeek.toISOString()},db,new Date(naturalWeek.getTime()-1))
+  policyId=policy.id
+  const salary=await settleFrameCreatorSalarySnapshot({creatorId:creator.id,weekStart:entries[0].weekStart,activationWeekStart:entries[0].weekStart,eligibleProjectCount:1},{db,clock:()=>payday})
+  assert.equal(salary.run.paidPoints,27)
+  const overview=await creatorRevenueOverview(db,payday,true)
+  assert.equal(overview.active,true)
+  assert.deepEqual([overview.creatorCount,overview.tiers[0].count,overview.expectedWeeklySalary,overview.actualWeeklySalary,overview.monthSalaryPaid,overview.monthCommissionPaid,overview.monthTotalPaid,overview.reconcileCount],
+   [1,1,'27','27','27','7','34',0])
  }finally{
+  if(policyId)await db.frameCreatorSalaryPolicy.delete({where:{id:policyId}})
+  if(fixtureCoverage){
+   await db.frameSalaryEligibilityEvent.deleteMany({where:{effectiveAt:fixtureCoverage}})
+   await db.frameSalaryEligibilityTracking.updateMany({where:{id:1,coveredFrom:fixtureCoverage},data:{coveredFrom:null}})
+  }
   if(ids.length){
    const products=await db.frameMarketProduct.findMany({where:{creatorId:{in:ids}},select:{id:true,avatarFrameId:true}})
    await db.frameRevenueEntry.deleteMany({where:{Month:{creatorId:{in:ids}}}})
    await db.frameMarketExchange.deleteMany({where:{buyerId:{in:ids}}})
    await db.frameRevenueSettlement.deleteMany({where:{creatorId:{in:ids}}})
+   await db.frameCreatorWeeklySalary.deleteMany({where:{creatorId:{in:ids}}})
    await db.frameRevenueMonth.deleteMany({where:{creatorId:{in:ids}}})
    await db.frameRevenueAccount.deleteMany({where:{creatorId:{in:ids}}})
    await db.userAvatarFrame.deleteMany({where:{userId:{in:ids}}})
