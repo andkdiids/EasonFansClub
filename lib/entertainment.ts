@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { formatBeijingDateTimeMinute, getBeijingDateKey, shiftBeijingDateKey } from '@/lib/beijing-time'
 import { drawDailyPrescriptionReward } from '@/lib/entertainment-rewards'
+import { resolveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
 import type { DailyPrescriptionUser } from '@/lib/daily-prescription-types'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { profileImageUrl } from '@/lib/images'
@@ -123,6 +124,7 @@ function serializeDailyDraw(draw: DailyDrawWithLyric, totalPoints: number) {
   const lyric = draw.lyricText && draw.songTitle
     ? {
         id: draw.lyricPrescriptionId,
+        ...(draw.specialSongId ? { songId: draw.specialSongId } : {}),
         text: draw.lyricText,
         songTitle: draw.songTitle,
         albumTitle: draw.albumTitle,
@@ -276,8 +278,9 @@ export async function getEntertainmentDailyDrawHistory(userId: string, requested
 
 async function createDrawTransaction(userId: string, dateKey: string, now: Date) {
   return prisma.$transaction(async (tx) => {
+    const special = await resolveSpecialPrescription(tx, dateKey, now)
     const recentStartKey = shiftBeijingDateKey(dateKey, -7)
-    const [recentDraws, candidates] = await Promise.all([
+    const [recentDraws, candidates] = special?.song ? [[], []] as const : await Promise.all([
       tx.entertainmentDailyDraw.findMany({
         where: {
           userId,
@@ -299,7 +302,8 @@ async function createDrawTransaction(userId: string, dateKey: string, now: Date)
         .filter((id): id is string => Boolean(id)),
     )
     const lyric = selectLyricCandidate(candidates, recentIds)
-    const requestedPoints = drawDailyPrescriptionReward()
+    const requestedPoints = special?.points ?? drawDailyPrescriptionReward()
+    const displayLyric = special?.song ?? lyric
     const createdDraw = await tx.entertainmentDailyDraw.create({
       data: {
         userId,
@@ -307,9 +311,15 @@ async function createDrawTransaction(userId: string, dateKey: string, now: Date)
         points: requestedPoints,
         prescriptionCode: createPrescriptionCode(),
         lyricPrescriptionId: lyric?.id ?? null,
-        lyricText: lyric?.text ?? null,
-        songTitle: lyric?.songTitle ?? null,
-        albumTitle: lyric?.albumTitle ?? null,
+        lyricText: displayLyric?.text ?? null,
+        songTitle: displayLyric?.songTitle ?? null,
+        albumTitle: displayLyric?.albumTitle ?? null,
+        ...(special ? {
+          specialRevision: special.day.revision,
+          specialSongMode: special.config.songMode,
+          specialFeeMode: special.config.feeMode,
+          specialSongId: special.song?.id ?? null,
+        } : {}),
         createdAt: now,
       },
       include: dailyDrawInclude,
@@ -352,7 +362,7 @@ async function createDrawTransaction(userId: string, dateKey: string, now: Date)
       weeklyMilestoneRewards: weeklyMilestones.rewards,
       weeklyCompletedDays: weeklyMilestones.days,
     }
-  })
+  }, specialPrescriptionEnabled() ? { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted } : undefined)
 }
 
 export async function issueEntertainmentDailyDraw(userId: string, now = new Date()) {
