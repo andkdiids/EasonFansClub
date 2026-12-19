@@ -17,13 +17,17 @@ export async function lockFrameSalaryEligibilityWriter(tx: Prisma.TransactionCli
  * Explicit activation only, after every frame publication/moderation writer is
  * running the event-writing version. No past dates are reconstructed.
  */
-export async function initializeFrameSalaryEligibility(db: PrismaClient) {
+export async function initializeFrameSalaryEligibility(db: PrismaClient, expectedFirstWeek?: Date) {
   return db.$transaction(async tx => {
     const [row] = await tx.$queryRaw<EligibilityTracker[]>`SELECT coveredFrom FROM FrameSalaryEligibilityTracking WHERE id=${TRACKER_ID} FOR UPDATE`
     if (!row) throw new Error('FRAME_SALARY_TRACKER_MISSING')
-    if (row.coveredFrom) return { coveredFrom: row.coveredFrom, initialized: false }
     const [{ capturedAt: now }] = await tx.$queryRaw<Array<{ capturedAt: Date }>>`SELECT UTC_TIMESTAMP(3) AS capturedAt`
-    await tx.$executeRaw`
+    if (row.coveredFrom) return { coveredFrom: row.coveredFrom, capturedAt: now, initialized: false, inserted: null }
+    if (expectedFirstWeek && expectedFirstWeek.getTime() !== nextConfigurableFrameSalaryWeek(now, now).getTime()) {
+      throw new Error('FRAME_SALARY_EXPECTED_WEEK_CHANGED')
+    }
+    await requireUninitializedSalaryHistory(tx)
+    const inserted = await tx.$executeRaw`
       INSERT INTO FrameSalaryEligibilityEvent (projectId, creatorId, eligible, invalidDuplicate, effectiveAt)
       SELECT p.projectId, p.creatorId,
              (s.status='APPROVED' AND f.status='ACTIVE' AND NOT p.violationDisabled), FALSE, ${now}
@@ -32,8 +36,11 @@ export async function initializeFrameSalaryEligibility(db: PrismaClient) {
       JOIN FrameSubmission s ON s.id=p.activeSubmissionId AND s.projectId=p.projectId AND s.creatorId=p.creatorId
       JOIN AvatarFrame f ON f.id=p.avatarFrameId
     `
-    await tx.frameSalaryEligibilityTracking.update({ where: { id: TRACKER_ID }, data: { coveredFrom: now } })
-    return { coveredFrom: now, initialized: true }
+    const changed = await tx.frameSalaryEligibilityTracking.updateMany({
+      where: { id: TRACKER_ID, coveredFrom: null }, data: { coveredFrom: now },
+    })
+    if (changed.count !== 1) throw new Error('FRAME_SALARY_TRACKER_CHANGED')
+    return { coveredFrom: now, capturedAt: now, initialized: true, inserted }
   }, { isolationLevel: 'ReadCommitted', maxWait: 15_000, timeout: 30_000 })
 }
 
@@ -68,6 +75,41 @@ export function firstCoveredFrameSalaryWeek(coveredFrom: Date) {
   const monday = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) -
     ((shifted.getUTCDay() + 6) % 7) * 86_400_000 - SHANGHAI_MS
   return new Date(coveredFrom.getTime() === monday ? monday : monday + WEEK_MS)
+}
+
+/** The next fully covered week which can still be configured prospectively. */
+export function nextConfigurableFrameSalaryWeek(coveredFrom: Date, now: Date) {
+  const nowBoundary = firstCoveredFrameSalaryWeek(now)
+  const future = nowBoundary.getTime() > now.getTime() ? nowBoundary : new Date(nowBoundary.getTime() + WEEK_MS)
+  return new Date(Math.max(firstCoveredFrameSalaryWeek(coveredFrom).getTime(), future.getTime()))
+}
+
+/** Read-only operator evidence. A drifted uninitialized history fails closed. */
+export async function previewFrameSalaryEligibility(db: PrismaClient) {
+  return db.$transaction(async tx => {
+    const marker = await tx.frameSalaryEligibilityTracking.findUnique({ where: { id: TRACKER_ID } })
+    if (!marker) throw new Error('FRAME_SALARY_TRACKER_MISSING')
+    const [{ capturedAt }] = await tx.$queryRaw<Array<{ capturedAt: Date }>>`SELECT UTC_TIMESTAMP(3) AS capturedAt`
+    if (!marker.coveredFrom) await requireUninitializedSalaryHistory(tx)
+    const [{ eligibleWorks }] = await tx.$queryRaw<Array<{ eligibleWorks: bigint }>>`
+      SELECT COUNT(*) AS eligibleWorks FROM FrameMarketProduct p
+      JOIN StudioProject project ON project.id=p.projectId AND project.userId=p.creatorId AND project.toolSlug='avatar-frame'
+      JOIN FrameSubmission s ON s.id=p.activeSubmissionId AND s.projectId=p.projectId AND s.creatorId=p.creatorId
+      JOIN AvatarFrame f ON f.id=p.avatarFrameId
+      WHERE s.status='APPROVED' AND f.status='ACTIVE' AND NOT p.violationDisabled
+    `
+    const firstConfigurableWeek = nextConfigurableFrameSalaryWeek(marker.coveredFrom ?? capturedAt, capturedAt)
+    return { coveredFrom: marker.coveredFrom, capturedAt, firstConfigurableWeek, eligibleWorks: marker.coveredFrom ? null : Number(eligibleWorks) }
+  }, { isolationLevel: 'RepeatableRead', maxWait: 5_000, timeout: 10_000 })
+}
+
+async function requireUninitializedSalaryHistory(tx: Prisma.TransactionClient) {
+  const [events, periods, salaries] = await Promise.all([
+    tx.frameSalaryEligibilityEvent.findFirst({ select: { id: true } }),
+    tx.frameCreatorSalaryPeriod.findFirst({ select: { weekStart: true } }),
+    tx.frameCreatorWeeklySalary.findFirst({ select: { id: true } }),
+  ])
+  if (events || periods || salaries) throw new Error('FRAME_SALARY_UNINITIALIZED_HISTORY')
 }
 
 export async function readFrameSalaryEligibleCounts(

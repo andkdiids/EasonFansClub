@@ -499,3 +499,42 @@ deploy_shun_legacy_gate_locked() {
   deploy_shun_release_floor_allows "$app_dir" legacy
 }
 # END SHUN RELEASE FLOOR POLICY
+
+# Read only the reviewed Web salary flag, never print other ecosystem values.
+deploy_frame_salary_web_flag() {
+  node -e '
+    try {
+      const c = require(require("node:path").resolve(process.argv[1], "ecosystem.config.js"));
+      const apps = c.apps.filter(a => a.name === "easonfansclub");
+      if (apps.length !== 1) throw Error();
+      const f = apps[0].env?.FRAME_CREATOR_WEEKLY_SALARY_V2;
+      if (f !== undefined && f !== "0" && f !== "1") throw Error();
+      process.stdout.write(f ?? "0");
+    } catch { process.exit(2); }
+  ' "$1"
+}
+
+deploy_frame_salary_web_proc_matches() {
+  node -e '
+    try {
+      const [pid, expected, allowance] = process.argv.slice(1);
+      if (!/^[1-9][0-9]*$/.test(pid) || !/^[01]$/.test(expected)) throw Error();
+      const prefix = "FRAME_CREATOR_WEEKLY_SALARY_V2=";
+      const matching = require("node:fs").readFileSync("/proc/" + pid + "/environ", "utf8")
+        .split("\0").filter(s => s.startsWith(prefix));
+      if (expected === "0" && allowance === "allow-absent" && matching.length === 0) process.exit(0);
+      if (matching.length !== 1 || matching[0] !== prefix + expected) throw Error();
+    } catch { process.exit(1); }
+  ' "$1" "$2" "${3:-}"
+}
+
+deploy_frame_salary_first_enable_allowed() {
+  local previous_flag="$1" next_flag="$2" mode="$3" approval="$4" previous_sha="$5" required_live="$6"
+  [[ "$previous_flag" =~ ^[01]$ && "$next_flag" =~ ^[01]$ ]] || return 1
+  if [[ "$previous_flag" == 0 && "$next_flag" == 1 ]]; then
+    [[ "$mode" == skip-db && "$approval" == 1 && "$previous_sha" =~ ^[a-f0-9]{40}$ &&
+       "$previous_sha" == "$required_live" ]] || return 1
+  else
+    [[ -z "$approval" || "$approval" == 0 ]] || return 1
+  fi
+}
