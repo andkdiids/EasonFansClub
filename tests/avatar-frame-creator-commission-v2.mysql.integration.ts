@@ -20,6 +20,7 @@ test('actual exchange snapshots 1.5% or 10% at the effective boundary and report
   import('../lib/frame-market-admin'),import('../lib/avatar-frame-market'),import('../lib/avatar-frame-settlement'),
   import('../lib/avatar-frame-creator-income-actual'),import('../lib/avatar-frame-market-rules'),
  ])
+ const {creatorIncomeReportFilters,readCreatorIncomeReport,creatorIncomeReportCsv}=await import('../lib/frame-creator-admin-income')
  const ids:string[]=[],ruleIds:string[]=[],tag='qa-commission-'+randomUUID()
  const user=async(label:string,points:number,role:'USER'|'SUPER_ADMIN'='USER')=>{
   const username=tag+'-'+label
@@ -65,6 +66,14 @@ test('actual exchange snapshots 1.5% or 10% at the effective boundary and report
   const february=await readFrameCreatorRevenueActual(db,creator.id,'2030-02',payday)
   assert.deepEqual([january.monthCommissionPaid,february.monthCommissionPaid,january.validWorks],['1','7',1])
   assert.equal(await db.pointLog.count({where:{userId:creator.id,points:8}}),1)
+  const q=new URLSearchParams({kind:'commission',creator:String(creator.uid),productId:product.id,from:'2030-01-31',through:'2030-02-01',format:'csv'})
+  const report=await readCreatorIncomeReport(db,creatorIncomeReportFilters(q,payday))
+  assert.equal(report.count,2)
+  assert.deepEqual(report.rows.map(row=>[row.month,row.basisPoints,row.paid,row.status]),[['2030-02',1000,'7','SETTLED'],['2030-01',150,'1','SETTLED']])
+  assert.equal(report.rows.every(row=>row.pointLogId===settled.run.pointLogId),true)
+  assert.match(creatorIncomeReportCsv(report.rows),/兑换订单ID/)
+  assert.match(creatorIncomeReportCsv([{...report.rows[0],nickname:'=malicious()'}]),/"'=malicious\(\)"/)
+  assert.throws(()=>creatorIncomeReportFilters(new URLSearchParams({from:'2030-02-30',through:'2030-03-01'}),payday),/INVALID_CREATOR_INCOME_DATES/)
  }finally{
   if(ids.length){
    const products=await db.frameMarketProduct.findMany({where:{creatorId:{in:ids}},select:{id:true,avatarFrameId:true}})

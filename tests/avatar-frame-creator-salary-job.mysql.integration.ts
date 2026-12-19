@@ -19,6 +19,7 @@ test('real MySQL: salary job defaults off, waits for Beijing payout time, bounds
   const { initializeFrameSalaryEligibility, firstCoveredFrameSalaryWeek } = await import('../lib/avatar-frame-creator-salary-eligibility')
   const { frameCreatorSalaryMonth } = await import('../lib/avatar-frame-creator-revenue-v2')
   const { readFrameCreatorRevenueActual } = await import('../lib/avatar-frame-creator-income-actual')
+  const { creatorIncomeReportFilters, readCreatorIncomeReport } = await import('../lib/frame-creator-admin-income')
   const DAY = 86_400_000, MINUTE = 60_000
   const users: string[] = []
   let initialized = false
@@ -81,6 +82,10 @@ test('real MySQL: salary job defaults off, waits for Beijing payout time, bounds
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: creator.id } })).points, 4)
     const actual = await readFrameCreatorRevenueActual(db, creator.id, frameCreatorSalaryMonth(weekEnd), due)
     assert.deepEqual([actual.monthPaid, actual.monthCommissionPaid, actual.monthSalaryPaid], ['4', '0', 4])
+    const q = new URLSearchParams({ kind: 'salary', creator: String(creator.uid), tier: '27', from: frameCreatorSalaryMonth(weekEnd) + '-01' })
+    const report = await readCreatorIncomeReport(db, creatorIncomeReportFilters(q, due))
+    assert.equal(report.count, 1)
+    assert.deepEqual([report.rows[0].paid, report.rows[0].excluded, report.rows[0].status], ['4', '23', 'PAID'])
 
     const disabled = await createFrameCreatorSalaryPolicy(admin.id, { ...policy, enabled: false, expectedVersion: 1,
       effectiveWeekStart: weekEnd.toISOString() }, db, new Date(weekEnd.getTime() - MINUTE))
