@@ -22,6 +22,9 @@ import { publicImageVariantUrl } from '@/lib/image-variants'
 import { isLivePhotoMarker, livePhotoIdFromMarker, toLivePhotoMarker } from '@/lib/live-photo-markers'
 import {
   LivePhotoClientError,
+  discardUnattachedLivePhoto,
+  LIVE_PHOTO_STATIC_NOTICE,
+  withLivePhotoDeadline,
   inspectSelectedLiveVideo,
   detectSelectedMedia,
   uploadLivePhotoMedia,
@@ -94,6 +97,7 @@ type PendingUpload = {
   previewFailed?: boolean
   /** A native live photo occupies a single media slot, like any other image. */
   kind: 'image' | 'live-photo'
+  staticLiveFallback?: boolean
   pairing?: 'MOTION_PHOTO' | 'APPLE' | 'MANUAL'
   pairedVideo?: File
   originalIdentifier?: string
@@ -613,7 +617,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     }
   }
 
-  async function submitLivePhotoAsset(item: PendingUpload, controller: AbortController) {
+  async function submitLivePhotoAsset(item: PendingUpload, signal: AbortSignal, onAsset: (id: string) => void) {
     const requestId = `${item.id}-r${item.retryCount}`
     const { assetId } = await uploadLivePhotoMedia({
       cover: item.file,
@@ -622,17 +626,19 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       // Retries must create a fresh task: the server dedupes by request key, so
       // reusing it would return the failed asset instead of re-transcoding.
       requestId,
-      onProgress: (percent) => updatePendingUpload(item.id, { progress: percent, phase: 'uploading', liveStage: `上传中 ${percent}%` }),
-      signal: controller.signal,
+      onProgress: (percent) => !signal.aborted && updatePendingUpload(item.id, { progress: percent, phase: 'uploading', liveStage: `上传中 ${percent}%` }),
+      signal: signal,
     })
-    if(controller.signal.aborted||disposedRef.current||!pendingUploadsRef.current.some(current=>current.id===item.id)){
+    onAsset(assetId)
+    if(signal.aborted||disposedRef.current||!pendingUploadsRef.current.some(current=>current.id===item.id)){
       throw new LivePhotoClientError('ABORTED','上传已取消')
     }
     patchDiagnostic(item.id, { requestId, assetId, assetStatus: 'PENDING' })
     updatePendingUpload(item.id, { phase: 'processing', progress: 100, liveStage: '媒体处理中…' })
     const asset = (await waitForLivePhotoAsset(assetId, {
-      signal: controller.signal,
+      signal: signal,
       onStatus: (status) => {
+        if (signal.aborted) return
         patchDiagnostic(item.id, { assetStatus: status })
         updatePendingUpload(item.id, {
           phase: 'processing',
@@ -640,6 +646,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         })
       },
     })) as Record<string, unknown> | undefined
+    if (signal.aborted) throw new LivePhotoClientError('ABORTED', '处理已取消')
     // The server's own verdict is the only trustworthy record of what the clip
     // really was; keep it in the diagnostics for successful uploads too.
     const numberOrNull = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null
@@ -707,30 +714,67 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     updatePendingUpload(item.id, runItem)
     const controller = new AbortController()
     uploadControllersRef.current.set(item.id, controller)
+    let actualKind = runItem.kind
+    let assetId: string | undefined
+    let liveDiscarded = false
+    const discardLive = () => {
+      liveDiscarded = true
+      if (assetId) discardUnattachedLivePhoto(assetId)
+    }
+    const uploadStatic = async (item: PendingUpload) => (await uploadContentImage(item.file, (phase) => {
+      updatePendingUpload(item.id, { phase })
+    }, {
+      signal: controller.signal,
+      onTransferProgress: showTransferProgress ? (progress) => updatePendingUpload(item.id, {
+        progress, liveStage: progress < 100 ? '上传中 ' + progress + '%' : '已传输，正在保存…',
+      }) : undefined,
+    })).url
     try {
       // Plain images use the common multipart uploader; only detected live
       // photos take the separate media route.
-      const url = runItem.kind === 'live-photo'
-        ? await submitLivePhotoAsset(runItem, controller)
-        : (await uploadContentImage(item.file, (phase) => {
-          updatePendingUpload(item.id, { phase })
-        }, {
-          signal: controller.signal,
-          onTransferProgress: showTransferProgress ? (progress) => updatePendingUpload(item.id, {
-            progress, liveStage: progress < 100 ? '上传中 ' + progress + '%' : '已传输，正在保存…',
-          }) : undefined,
-        })).url
+      let url: string
+      if (actualKind === 'live-photo') {
+        try {
+          url = await withLivePhotoDeadline(signal => submitLivePhotoAsset(runItem, signal, id => {
+            assetId = id
+            if (liveDiscarded) discardUnattachedLivePhoto(id)
+          }), controller.signal)
+        } catch (reason) {
+          if (!postMediaPicker) throw reason
+          discardLive()
+          if (controller.signal.aborted || uploadControllersRef.current.get(item.id) !== controller
+            || !pendingUploadsRef.current.some(current => current.id === item.id)) return
+          actualKind = 'image'
+          sourceSelectionsRef.current.delete(item.id)
+          updatePendingUpload(item.id, {
+            kind: 'image', staticLiveFallback: true, pairing: undefined, pairedVideo: undefined, substituteVideo: undefined,
+            originalIdentifier: undefined, resolvingSource: false, phase: 'processing',
+            progress: undefined, liveStage: undefined, error: undefined, errorCode: undefined,
+            diagnostic: runItem.diagnostic ? {
+              ...runItem.diagnostic, kind: 'image', pairing: undefined, assetId: undefined,
+              assetStatus: undefined, assetStage: undefined, mediaValue: undefined,
+            } : undefined,
+          })
+          url = await uploadStatic(runItem)
+        }
+      } else url = await uploadStatic(runItem)
       if (uploadControllersRef.current.get(item.id) !== controller || !pendingUploadsRef.current.some((current) => current.id === item.id)) return
-      patchDiagnostic(item.id, { mediaValue: runItem.kind === 'live-photo' ? 'live-marker' : 'image-url' })
+      patchDiagnostic(item.id, { mediaValue: actualKind === 'live-photo' ? 'live-marker' : 'image-url' })
 
       appendUploadedUrl(url)
       const completed = pendingUploadsRef.current.find((current) => current.id === item.id)
-      if (completed) completePendingUpload(completed, url)
+      if (completed) {
+        if (completed.staticLiveFallback && !staticLiveNoticeShown.current) {
+          staticLiveNoticeShown.current = true
+          setShowStaticLiveNotice(true)
+        }
+        completePendingUpload(completed, url)
+      }
     } catch (reason) {
       if (uploadControllersRef.current.get(item.id) !== controller || !pendingUploadsRef.current.some((current) => current.id === item.id)) return
       if (isContentImageAbortError(reason)) return
       if (reason instanceof LivePhotoClientError && reason.code === 'ABORTED') return
-      if (runItem.kind === 'live-photo') {
+      if (actualKind === 'live-photo') {
         const details = reason instanceof LivePhotoClientError ? reason.details : undefined
         patchDiagnostic(item.id, {
           errorCode: details?.errorCode ?? (reason instanceof LivePhotoClientError ? reason.code : 'UNKNOWN'),
@@ -742,13 +786,13 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       }
       updatePendingUpload(item.id, {
         phase: 'failed',
-        error: runItem.kind === 'live-photo'
+        error: actualKind === 'live-photo'
           ? postMediaPicker
             ? '实况照片处理失败。请重试，或删除后重新选择。'
             : livePhotoErrorMessage(reason)
           : failureMessage(reason),
-        errorCode: runItem.kind === 'live-photo' ? 'UPLOAD_FAILED' : failureCode(reason),
-        retryable: runItem.kind === 'live-photo'
+        errorCode: actualKind === 'live-photo' ? 'UPLOAD_FAILED' : failureCode(reason),
+        retryable: actualKind === 'live-photo'
           ? !(reason instanceof LivePhotoClientError && DETERMINISTIC_LIVE_CODES.has(reason.code))
           : !['EMPTY_FILE', 'FILE_UNREADABLE'].includes(failureCode(reason)),
         progress: undefined,
@@ -888,10 +932,6 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     })])
     if (standalone.length) forwardVideo?.(standalone)
     const truncated = accepted.length > limited.length
-    if (postMediaPicker && !staticLiveNoticeShown.current && limited.some(({ item }) => item.notifyMissingVideo)) {
-      staticLiveNoticeShown.current = true
-      setShowStaticLiveNotice(true)
-    }
     const newItems = limited.map(({ item, index }): PendingUpload => {
       const file = item.file
       const id = createUploadId()
@@ -906,6 +946,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         phase: needsSource ? 'source-choice' : 'queued',
         retryCount: 0,
         kind: item.kind === 'live-photo'||needsSource ? 'live-photo' : 'image',
+        ...(postMediaPicker && item.notifyMissingVideo ? { staticLiveFallback: true } : {}),
         ...(item.appleIdentifier ? { originalIdentifier:item.appleIdentifier } : {}),
         ...(item.pairing ? { pairing: item.pairing } : {}),
         ...(item.pairedVideo ? { pairedVideo: item.pairedVideo } : {}),
@@ -1336,7 +1377,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
           })}
         </div>
       ) : null}
-      {showStaticLiveNotice ? <p className="text-xs text-slate-600 dark:text-slate-300" role="status">未取得实况的动态部分，已按普通照片处理。</p> : null}
+      {showStaticLiveNotice ? <p className="text-xs text-slate-600 dark:text-slate-300" role="status">{LIVE_PHOTO_STATIC_NOTICE}</p> : null}
       {error ? <p className="text-sm font-bold text-red-600" role="alert">{error}</p> : null}
       {busy ? <p className="text-xs font-bold text-slate-500" role="status">图片处理完成后才能发布帖子。</p> : null}
       {!postMediaPicker && canDiagnose ? <button type="button" onClick={() => void copyAllDiagnostics()} className="text-xs font-bold text-slate-500 underline underline-offset-2">{diagnosticCopied === 'all' ? '已复制全部诊断' : '复制全部诊断信息'}</button> : null}
