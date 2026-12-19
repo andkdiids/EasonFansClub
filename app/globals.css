@@ -8776,6 +8776,7 @@ body:has(.duel-page) .app-page-content {
 }
 @media (prefers-reduced-motion:reduce) {
   .avatar-frame-effects { display:none }
+  .avatar-frame-png-overlay-motion { animation:none !important }
 }
 html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overflow: hidden; }
 .activity-benefit-dialog[open],.activity-registration-overlay { overscroll-behavior: contain; }

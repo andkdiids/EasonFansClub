@@ -8,6 +8,8 @@ export type EffectPngGeometry = Readonly<{
   opacity: number
 }>
 
+export type EffectPngAlphaBounds = Readonly<{ left: number; top: number; width: number; height: number }>
+
 export function effectPngBox(frameSize: number, value: EffectPngGeometry) {
   const longest = Math.max(value.sourceWidth, value.sourceHeight)
   const unit = frameSize * value.scale / longest
