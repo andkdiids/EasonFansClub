@@ -60,7 +60,9 @@ jobs:
           pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/prescription-baseline/schema.prisma"
           qa=(mysql --protocol=TCP -h 127.0.0.1 -P 56193 -uroot ecfc_special_prescription_qa)
           test "$("${qa[@]}" -N -e 'SELECT DATABASE()')" = ecfc_special_prescription_qa
-          "${qa[@]}" < prisma/migrations/20261219141500_special_daily_prescription/migration.sql
-          "${qa[@]}" < prisma/migrations/20261219141600_preserve_special_prescription_rolls/migration.sql
+          for migration in 20261219141500_special_daily_prescription 20261219141600_preserve_special_prescription_rolls; do
+            path="prisma/migrations/$migration/migration.sql"
+            if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then "${qa[@]}" < "$path"; fi
+          done
       - name: Verify versioned schedule, award, ledger and retry
         run: pnpm exec tsx --test --test-concurrency=1 tests/special-prescription-policy.test.ts tests/special-prescription.mysql.integration.ts

@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import styles from './AdminSpecialPrescriptions.module.css'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { estimateSpecialCost, SPECIAL_PRESCRIPTION_MAX_FEE, type SpecialPrescriptionConfig } from '@/lib/special-prescription-policy'
 
 const endpoint = '/api/admin/entertainment/special-prescriptions'
 const stateNames: Record<string, string> = { ACTIVE: '生效中', SCHEDULED: '未生效', DISABLED: '已停用', ENDED: '已结束' }
 const messages: Record<string, string> = {
-  DATE_OCCUPIED: '目標日期已存在一条处方，请编辑该处方或选择其他日期。',
+  DATE_OCCUPIED: '目标日期已存在一条处方，请编辑该处方或选择其他日期。',
   DAY_ENDED: '历史处方只可查看或复制。',
   DAY_NOT_FUTURE: '只能删除未来的处方。',
   DAY_ALREADY_CLAIMED: '当天已有领取记录，核心配置已锁定。',
@@ -39,7 +40,13 @@ async function request<T>(params?: URLSearchParams, init?: RequestInit) {
 export default function AdminSpecialPrescriptions() {
   const [days, setDays] = useState<Day[]>([])
   const [originalDate, setOriginalDate] = useState('')
-  const [searchDate, setSearchDate] = useState('')
+  const [targetDate, setTargetDate] = useState('')
+  const pendingDay = useRef<AbortController | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [dateLocked, setDateLocked] = useState(false)
+  const previewAnchor = useRef<HTMLElement | null>(null)
+  const [previewSong, setPreviewSong] = useState<Song | null>(null)
+  const [preview, setPreview] = useState<{ excerpts: string[]; source?: string; identityAmbiguous?: boolean; error?: string } | null>(null)
   const [today, setToday] = useState('')
   const [averageClaims, setAverageClaims] = useState(0)
   const [feature, setFeature] = useState(false)
@@ -61,16 +68,16 @@ export default function AdminSpecialPrescriptions() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [statsOffset, setStatsOffset] = useState(0)
-  const readOnly = Boolean(form.lockedAt) || Boolean(form.dateKey && today && form.dateKey < today)
+  const readOnly = dateLocked || Boolean(form.lockedAt) || Boolean(form.dateKey && today && form.dateKey < today)
   const setError = (error: unknown) => setNotice(error instanceof Error ? error.message : '请求失败，请稍后重试。')
   const refresh = useCallback(async (position: number) => {
     const d = await request<{ days: Day[]; today: string; averageClaims: number; hasMore: boolean; featureOn: boolean }>(
       new URLSearchParams({ offset: String(position) }),
     )
     setDays(d.days); setOffset(position); setToday(d.today); setAverageClaims(d.averageClaims); setHasMore(d.hasMore); setFeature(d.featureOn)
-    setForm((current) => current.dateKey ? current : initial(d.today))
+    return d.today
   }, [])
-  useEffect(() => { refresh(0).catch(setError) }, [refresh])
+  useEffect(() => { refresh(0).catch(setError); return () => pendingDay.current?.abort() }, [refresh])
   useEffect(() => {
     if (form.songMode === 'DEFAULT') return
     const controller = new AbortController()
@@ -81,6 +88,16 @@ export default function AdminSpecialPrescriptions() {
     }, 220)
     return () => { controller.abort(); clearTimeout(timer) }
   }, [q, songsOffset, form.songMode])
+  useEffect(() => {
+    if (!previewSong) return
+    previewAnchor.current?.scrollIntoView({ block: 'nearest' })
+    const controller = new AbortController()
+    request<{ excerpts: string[]; source: string; identityAmbiguous: boolean }>(new URLSearchParams({ view: 'song-preview', songId: previewSong.id }), { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setPreview(result) })
+      .catch((error) => { if (!controller.signal.aborted) setPreview({ excerpts: [], error: error instanceof Error ? error.message : '无法预览歌词。' }) })
+    return () => controller.abort()
+  }, [previewSong])
+
   const estimate = useMemo(() => estimateSpecialCost(form, averageClaims), [form, averageClaims])
 
   function addSong(song: Song) {
@@ -91,22 +108,40 @@ export default function AdminSpecialPrescriptions() {
     } else setForm((current) => current.songIds.includes(song.id) ? current : { ...current, songIds: [...current.songIds, song.id] })
   }
 
-  async function openDay(day: Pick<Day, 'dateKey'>, copy = false) {
-    setBusy(true); setNotice(''); setStats(null); setExactSong('')
+  function resetEditor() {
+    pendingDay.current?.abort(); setBusy(false); setLoaded(false); setDateLocked(false); setTargetDate('')
+    setOriginalDate(''); setForm(initial('')); setSelectedSongs([]); setUnavailable([]); setStats(null); setNotice('')
+    setPreviewSong(null); setPreview(null); setExactSong('')
+  }
+
+  function showPreview(song: Song) {
+    setPreview(null); setPreviewSong({ ...song })
+  }
+
+  async function openDay(date: string) {
+    if (!date) { resetEditor(); return }
+    const controller = new AbortController()
+    pendingDay.current?.abort()
+    pendingDay.current = controller
+    setTargetDate(date); setLoaded(false); setDateLocked(false); setBusy(true); setNotice(''); setStats(null); setExactSong('')
+    setPreviewSong(null); setPreview(null)
     try {
-      const result = await request<{ day: Day | null; songs: Song[]; unavailableIds: string[] }>(new URLSearchParams({ dateKey: day.dateKey }))
-      if (!result.day) { setNotice('当天没有特别处方。'); return }
-      setOriginalDate(copy ? '' : day.dateKey)
-      setForm(copy ? { ...result.day, dateKey: '', revision: 0, lockedAt: null, enabled: false } : result.day)
+      const result = await request<{ day: Day | null; locked: boolean; songs: Song[]; unavailableIds: string[] }>(new URLSearchParams({ dateKey: date }), { signal: controller.signal })
+      if (controller.signal.aborted) return
+      setOriginalDate(result.day ? date : '')
+      setForm(result.day ?? initial(date))
       setSelectedSongs(result.songs); setUnavailable(result.unavailableIds)
-    } catch (error) { setError(error) } finally { setBusy(false) }
+      setDateLocked(result.locked); setLoaded(true)
+    } catch (error) { if (!controller.signal.aborted) setError(error) }
+    finally { if (!controller.signal.aborted) setBusy(false) }
   }
 
   async function save() {
+    if (!loaded || targetDate !== form.dateKey) return
     setBusy(true); setNotice('')
     try {
       const result = await request<{ day: Day }>(undefined, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision: form.revision, config: form, previousDate: originalDate || undefined }) })
+        body: JSON.stringify({ revision: form.revision, config: form }) })
       setOriginalDate(result.day.dateKey); setForm(result.day); await refresh(offset); setNotice('已保存。')
     } catch (error) { setError(error) } finally { setBusy(false) }
   }
@@ -116,7 +151,7 @@ export default function AdminSpecialPrescriptions() {
     setBusy(true); setNotice('')
     try {
       await request(undefined, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dateKey: form.dateKey, revision: form.revision }) })
-      setOriginalDate(''); setForm(initial(today)); setSelectedSongs([]); setUnavailable([]); setStats(null); await refresh(0); setNotice('已删除。')
+      resetEditor(); await refresh(0); setNotice('已删除。')
     } catch (error) { setError(error) } finally { setBusy(false) }
   }
 
@@ -130,55 +165,114 @@ export default function AdminSpecialPrescriptions() {
     } catch (error) { setError(error) }
   }
 
-  return <section id="special-prescriptions" className="mb-6 space-y-4 rounded border border-slate-300 p-4">
-    <h2 className="text-lg font-semibold">特别处方</h2>
-    {!feature && <p>特别处方尚未启用。</p>}
-    {notice && <p role="status">{notice}</p>}
-    <button type="button" onClick={() => { setOriginalDate(''); setForm(initial(today)); setSelectedSongs([]); setUnavailable([]); setStats(null); setNotice('') }}>新增特别处方</button>
-    <ul className="space-y-1">{days.map((day) => <li key={day.dateKey} className="flex flex-wrap items-center gap-3">
-      <span>{day.dateKey} · {day.name} · {stateNames[day.state || '']} {day.lockedAt ? '· 已锁定' : ''}</span>
-      <button type="button" onClick={() => void openDay(day)}>查看 / 编辑</button>
-      <button type="button" onClick={() => void openDay(day, true)}>复制</button>
-    </li>)}</ul>
-    <div className="flex gap-4">
-      <label>指定日期 <input type="date" value={searchDate} onChange={(e) => setSearchDate(e.target.value)}/></label>
-      <button type="button" disabled={!searchDate} onClick={() => void openDay({ dateKey: searchDate })}>查询当天</button>
-      {offset > 0 && <button type="button" onClick={() => void refresh(Math.max(0, offset - 15)).catch(setError)}>上一页</button>}
-      {hasMore && <button type="button" onClick={() => void refresh(offset + 15).catch(setError)}>下一页</button>}
-    </div>
-    {unavailable.length > 0 && <p role="alert">有 {unavailable.length} 首歌曲已失效。请检查歌曲资源；系统不会改发歌曲池外的歌曲。</p>}
-    <fieldset disabled={!feature || readOnly || busy} className="grid max-w-3xl gap-3">
-      <label>名称 <input maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/></label>
-      <label>生效日期（北京时间） <input type="date" min={today} value={form.dateKey} onChange={(e) => setForm({ ...form, dateKey: e.target.value })}/></label>
-      <label>歌曲分配 <select aria-label="歌曲分配" value={form.songMode} onChange={(e) => {setSelectedSongs([]); setUnavailable([]); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [] })}}>
-        <option value="DEFAULT">默认随机</option><option value="SINGLE">指定单曲</option><option value="POOL">指定多曲随机</option>
-      </select></label>
-      {form.songMode !== 'DEFAULT' && <div className="space-y-2">
-        <label>搜索歌曲或专辑 <input value={q} onChange={(e) => { setSongsOffset(0); setQ(e.target.value) }}/></label>
-        <ul>{songs.map((song) => <li key={song.id}><button type="button" disabled={form.songIds.includes(song.id)} onClick={() => addSong(song)}>添加</button> {song.title} · {song.artist} · {song.album} {song.version}</li>)}</ul>
-        {songsOffset > 0 && <button type="button" onClick={() => setSongsOffset(Math.max(0, songsOffset - 24))}>上一页歌曲</button>}
-        {songsMore && <button type="button" onClick={() => setSongsOffset(songsOffset + 24)}>下一页歌曲</button>}
-        {form.songMode === 'POOL' && <button type="button" onClick={() => { const merged = new Map([...selectedSongs, ...songs].map((song) => [song.id, song])); setSelectedSongs([...merged.values()]); setForm({ ...form, songIds: [...new Set([...form.songIds, ...songs.map(song => song.id)])] }) }}>添加本页全部</button>}
-        <p>已选 {form.songIds.length} 首</p>
-        <ul>{form.songIds.map((id) => { const song = selectedSongs.find((row) => row.id === id); return <li key={id}>
-          {song?.coverUrl && <span style={{ backgroundImage: 'url(' + JSON.stringify(song.coverUrl) + ')' }} className="mr-2 inline-block h-8 w-8 bg-cover align-middle" aria-hidden="true"/>}
-          {song ? [song.title, song.artist, song.album, song.version].filter(Boolean).join(' · ') : '不可用歌曲 ' + id} · {percent(1 / form.songIds.length)}{' '}
-          <button type="button" onClick={() => {setSelectedSongs((items) => items.filter((item) => item.id !== id)); setUnavailable(unavailable.filter((item) => item !== id)); setForm({ ...form, songIds: form.songIds.filter((item) => item !== id) })}}>移除</button>
-        </li>})}</ul>
-      </div>}
-      <label>挂号费奖励 <select aria-label="挂号费奖励" value={form.feeMode} onChange={(e) => setForm({ ...form, feeMode: e.target.value as Day['feeMode'], minimum: null, maximum: null })}>
-        <option value="DEFAULT">默认随机</option><option value="FIXED">统一固定金额</option><option value="RANGE">指定随机区间</option>
-      </select></label>
-      {form.feeMode !== 'DEFAULT' && <label>{form.feeMode === 'FIXED' ? '固定挂号费' : '最低挂号费'} <input type="number" min={1} max={SPECIAL_PRESCRIPTION_MAX_FEE} value={form.minimum ?? ''} onChange={(e) => setForm({ ...form, minimum: e.target.value ? Number(e.target.value) : null })}/></label>}
-      {form.feeMode === 'RANGE' && <label>最高挂号费 <input type="number" min={1} max={SPECIAL_PRESCRIPTION_MAX_FEE} value={form.maximum ?? ''} onChange={(e) => setForm({ ...form, maximum: e.target.value ? Number(e.target.value) : null })}/></label>}
-      <p>按近 14 天日均 {averageClaims} 人估算：{estimate.expected} 挂号费（{estimate.min}–{estimate.max}）</p>
-      <label><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })}/> 启用</label>
-      <button type="button" onClick={() => void save()}>保存特别处方</button>
-      {form.revision > 0 && form.dateKey > today && <button type="button" onClick={() => void remove()}>删除未生效处方</button>}
-    </fieldset>
-    {form.revision > 0 && <div className="space-y-2">
+  const choosingSong = form.songMode !== 'DEFAULT'
+  const wideDate = targetDate || '尚未选择'
+  const currentState = !form.enabled ? '保存后不启用' : targetDate > today ? '保存后按日生效' : targetDate < today ? '已结束' : '保存后当天生效'
+  const songSummary = form.songMode === 'DEFAULT' ? '沿用默认随机' : form.songMode === 'SINGLE' ? '指定单曲' : '指定多曲随机'
+  const feeSummary = form.feeMode === 'DEFAULT' ? '默认随机（7–27）' : form.feeMode === 'FIXED' ? (form.minimum ?? '未填') + ' 挂号费/人' : (form.minimum ?? '未填') + '–' + (form.maximum ?? '未填') + ' 挂号费/人'
+  const songLabel = (song: Song) => [song.artist, song.album, song.version].filter(Boolean).join(' · ')
+
+  return <section id="special-prescriptions" className={styles.panel}>
+    <header className={styles.header}>
+      <div><h2>特别处方</h2><p>为指定日期安排歌曲与挂号费。领取仍使用原有入口。</p></div>
+      <button type="button" className={styles.primary} disabled={!feature || busy} onClick={resetEditor}>新增特别处方</button>
+    </header>
+    {!feature && <p className={styles.banner}>特别处方尚未启用。</p>}
+
+    <section className={styles.group} aria-labelledby="rx-date-heading">
+      <h3 id="rx-date-heading">选择生效日期</h3>
+      <label htmlFor="rx-issue-date">生效日期（北京时间）<input id="rx-issue-date" aria-describedby="rx-date-help" type="date" disabled={busy && loaded} value={targetDate} onChange={(e) => void openDay(e.target.value)}/></label>
+      <p id="rx-date-help" className={styles.muted}>当天 00:00 至次日 00:00。若该日已有排期，会直接载入；未有人成功领取时，保存的新设置直接替换原排期。</p>
+      {busy && !loaded && <p aria-live="polite">正在读取这天的设置…</p>}
+      {!loaded && !busy && notice && <div className={styles.actions}><p role="status">{notice}</p>{targetDate && <button type="button" onClick={() => void openDay(targetDate)}>重试读取</button>}</div>}
+      {days.length > 0 ? <ul className={styles.rows}>{days.map((day) => <li key={day.dateKey} className={styles.row}>
+        <div><strong>{day.dateKey} · {day.name}</strong><p>{stateNames[day.state || '']}{day.lockedAt ? ' · 已锁定' : ''}</p></div>
+        <div className={styles.actions}><button type="button" disabled={busy} onClick={() => void openDay(day.dateKey)}>查看 / 编辑</button></div>
+      </li>)}</ul> : <p className={styles.muted}>暂无排期</p>}
+      <div className={styles.actions}>
+        {offset > 0 && <button type="button" disabled={busy} onClick={() => void refresh(Math.max(0, offset - 15)).catch(setError)}>上一页</button>}
+        {hasMore && <button type="button" disabled={busy} onClick={() => void refresh(offset + 15).catch(setError)}>下一页</button>}
+      </div>
+    </section>
+
+    <h3 className={styles.editorTitle}>{loaded ? (readOnly ? '查看特别处方' : originalDate ? '编辑特别处方' : '新建特别处方') : '特别处方设置'}</h3>
+    {loaded && unavailable.length > 0 && <p className={styles.banner} role="alert">有 {unavailable.length} 首歌曲已失效。系统不会改发歌曲池外的歌曲。</p>}
+    {loaded && readOnly && <p className={styles.banner}>这条排期已锁定或已结束，仅可查看和查询明细。</p>}
+    {loaded && form.dateKey === targetDate && <fieldset disabled={!feature || readOnly || busy} className={styles.editor} aria-label="特别处方配置">
+      <section className={styles.group} aria-labelledby="rx-name-heading">
+        <h4 id="rx-name-heading">基本设置</h4>
+        <label htmlFor="rx-name">名称<input id="rx-name" placeholder="仅后台可见" maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/></label>
+      </section>
+      <section className={styles.group} aria-labelledby="rx-song-heading">
+        <h4 id="rx-song-heading">歌曲</h4>
+        <label htmlFor="rx-song-mode">歌曲分配<select id="rx-song-mode" value={form.songMode} onChange={(e) => { setSelectedSongs([]); setUnavailable([]); setPreviewSong(null); setPreview(null); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [] }) }}>
+          <option value="DEFAULT">默认随机</option><option value="SINGLE">指定单曲</option><option value="POOL">指定多曲随机</option>
+        </select></label>
+        {choosingSong && <>
+          {form.songIds.length > 0 && <div><h5>已选 {form.songIds.length} 首</h5><ul className={styles.rows}>{form.songIds.map((id) => {
+            const song = selectedSongs.find((entry) => entry.id === id)
+            return <li key={id} className={styles.row}>
+              <div className={styles.songText}>{song?.coverUrl && <span aria-hidden="true" className={styles.cover} style={{ backgroundImage: 'url(' + JSON.stringify(song.coverUrl) + ')' }}/>}<strong>{song?.title || '不可用歌曲'}</strong><p>{song ? songLabel(song) : id} · {percent(1 / form.songIds.length)}</p></div>
+              <div className={styles.actions}>{song && <button type="button" onClick={() => showPreview(song)}>预览歌词</button>}
+                <button type="button" onClick={() => { setSelectedSongs((items) => items.filter((item) => item.id !== id)); setUnavailable(unavailable.filter((item) => item !== id)); setForm({ ...form, songIds: form.songIds.filter((item) => item !== id) }) }}>移除</button></div>
+            </li>
+          })}</ul></div>}
+          <label htmlFor="rx-song-search">搜索歌曲或专辑<input id="rx-song-search" type="search" placeholder="输入歌名、艺人或专辑" value={q} onChange={(e) => { setSongsOffset(0); setQ(e.target.value) }}/></label>
+          {previewSong && <aside ref={previewAnchor} className={styles.preview} aria-label="发放歌词预览">
+      <div className={styles.header}><div><h4>发放歌词预览</h4><p>{previewSong.title} · {songLabel(previewSong)}</p></div><button type="button" onClick={() => { setPreviewSong(null); setPreview(null) }}>关闭预览</button></div>
+            <div aria-live="polite">{!preview ? <p>正在加载歌词…</p> : preview.error ? <p>{preview.error}</p> : <>
+        <p>{preview.source === 'CONFIGURED' ? (preview.excerpts.length > 1 ? '可能随机发放以下任一句' : '已配置的发放歌词') : preview.source === 'TRACK_LYRIC' ? '使用所选版本的首行歌词' : '没有可用歌词，使用歌名'}</p>
+        <ol>{preview.excerpts.map((line, index) => <li key={index}>{line}</li>)}</ol>
+        {preview.identityAmbiguous && <p className={styles.muted}>曲库有同名同专辑的多个版本，旧歌词处方无法确认版本，未混入这些歌词。</p>}
+      </>}</div>
+      <p className={styles.muted}>与发放使用相同的歌词规则；以领取时有效内容为准。</p>
+    </aside>}
+          <ul className={styles.rows}>{songs.map((song) => <li key={song.id} className={styles.row}>
+            <div className={styles.songText}>{song.coverUrl && <span aria-hidden="true" className={styles.cover} style={{ backgroundImage: 'url(' + JSON.stringify(song.coverUrl) + ')' }}/>}<strong>{song.title}</strong><p>{songLabel(song)}</p></div>
+            <div className={styles.actions}><button type="button" onClick={() => showPreview(song)}>预览歌词</button>
+              <button type="button" disabled={form.songIds.includes(song.id)} onClick={() => { addSong(song); showPreview(song) }}>{form.songIds.includes(song.id) ? '已添加' : '添加'}</button></div>
+          </li>)}</ul>
+          {!songs.length && <p className={styles.muted}>没有匹配歌曲。</p>}
+          <div className={styles.actions}>
+            {songsOffset > 0 && <button type="button" onClick={() => setSongsOffset(Math.max(0, songsOffset - 24))}>上一页歌曲</button>}
+            {songsMore && <button type="button" onClick={() => setSongsOffset(songsOffset + 24)}>下一页歌曲</button>}
+            {form.songMode === 'POOL' && songs.length > 0 && <button type="button" onClick={() => {
+              const merged = new Map([...selectedSongs, ...songs].map((song) => [song.id, song]))
+              setSelectedSongs([...merged.values()]); setForm({ ...form, songIds: [...new Set([...form.songIds, ...songs.map(song => song.id)])] })
+            }}>添加本页全部</button>}
+          </div>
+        </>}
+      </section>
+      <section className={styles.group} aria-labelledby="rx-fee-heading">
+        <h4 id="rx-fee-heading">挂号费</h4>
+        <label htmlFor="rx-fee-mode">挂号费奖励<select id="rx-fee-mode" value={form.feeMode} onChange={(e) => setForm({ ...form, feeMode: e.target.value as Day['feeMode'], minimum: null, maximum: null })}>
+          <option value="DEFAULT">默认随机（7–27）</option><option value="FIXED">统一固定金额</option><option value="RANGE">指定随机区间</option>
+        </select></label>
+        {form.feeMode !== 'DEFAULT' && <div className={styles.fields}>
+          <label htmlFor="rx-min-fee">{form.feeMode === 'FIXED' ? '固定挂号费' : '最低挂号费'}<input id="rx-min-fee" type="number" min={1} max={SPECIAL_PRESCRIPTION_MAX_FEE} value={form.minimum ?? ''} onChange={(e) => setForm({ ...form, minimum: e.target.value ? Number(e.target.value) : null })}/></label>
+          {form.feeMode === 'RANGE' && <label htmlFor="rx-max-fee">最高挂号费<input id="rx-max-fee" type="number" min={1} max={SPECIAL_PRESCRIPTION_MAX_FEE} value={form.maximum ?? ''} onChange={(e) => setForm({ ...form, maximum: e.target.value ? Number(e.target.value) : null })}/></label>}
+        </div>}
+      </section>
+      <section className={styles.group} aria-labelledby="rx-save-heading">
+        <h4 id="rx-save-heading">确认排期</h4>
+        <label className={styles.check}><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })}/> 启用</label>
+        <div className={styles.summary}>
+          <p><strong>{wideDate}</strong> · {currentState}</p>
+          <p>{songSummary} · {feeSummary}</p>
+          <p>预计支出 <strong>{estimate.expected.toLocaleString('zh-CN')}</strong> 挂号费</p>
+          <p className={styles.muted}>按近 14 天日均 {averageClaims} 人估算 · 范围 {estimate.min.toLocaleString('zh-CN')}–{estimate.max.toLocaleString('zh-CN')}，不是发放上限。</p>
+        </div>
+        <div className={styles.actions}>
+          <button type="button" className={styles.primary} disabled={!form.dateKey} onClick={() => void save()}>保存特别处方</button>
+          {form.revision > 0 && originalDate === form.dateKey && form.dateKey > today && <button type="button" onClick={() => void remove()}>删除未生效处方</button>}
+        </div>
+        {notice && <p role="status" className={styles.banner}>{notice}</p>}
+      </section>
+    </fieldset>}
+
+    {loaded && form.dateKey === targetDate && form.revision > 0 && <details className={styles.group}><summary>领取统计与明细</summary>
       <p>配置版本 {form.revision}{form.updatedAt && ' · 修改于 ' + timeLabel(form.updatedAt)}{form.updatedBy && ' · 操作人 ' + form.updatedBy}</p>
-      <div className="flex flex-wrap gap-3">
+      <div className={styles.fields}>
         <label>UID <input inputMode="numeric" value={uid} onChange={(e) => setUid(e.target.value)}/></label>
         <label>歌曲 <select value={exactSong} onChange={(e) => setExactSong(e.target.value)}><option value="">全部</option>{selectedSongs.map((song) => <option value={song.id} key={song.id}>{song.title}</option>)}</select></label>
         <label>金额 <input inputMode="numeric" value={points} onChange={(e) => setPoints(e.target.value)}/></label>
@@ -193,6 +287,6 @@ export default function AdminSpecialPrescriptions() {
         {statsOffset > 0 && <button type="button" onClick={() => void loadStats(Math.max(0, statsOffset - 30))}>上一页明细</button>}
         {stats.hasMore && <button type="button" onClick={() => void loadStats(statsOffset + 30)}>下一页明细</button>}
       </>}
-    </div>}
+    </details>}
   </section>
 }

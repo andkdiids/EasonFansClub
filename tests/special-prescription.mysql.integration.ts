@@ -12,7 +12,7 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
   const db = new PrismaClient({ datasources: { db: { url } } })
   const { prisma } = await import('../lib/prisma')
   const { issueEntertainmentDailyDraw } = await import('../lib/entertainment')
-  const { saveSpecialPrescription, deleteSpecialPrescription } = await import('../lib/special-prescription')
+  const { saveSpecialPrescription, deleteSpecialPrescription, getConfiguredSongCandidates, resolveConfiguredSong } = await import('../lib/special-prescription')
   const label = 'rx-synth-' + randomUUID().slice(0, 10)
   const users = [label + '-a', label + '-b', label + '-c']
   const days = ['2089-12-24', '2089-12-25', '2089-12-26', '2089-12-27', '2089-12-28','2089-12-29']
@@ -20,11 +20,36 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
   const at = (day: string) => new Date(day + 'T00:00:00+08:00')
   const songs = [label + '-original', label + '-live']
   const albumId = label + '-album'
+  const excerpts = ['Choice one', 'Choice two', 'Live choice one', 'Live choice two']
+  const duplicateTrack = label + '-duplicate'
+  const secondAlbum = label + '-album-version'
   const dates = { in: days }
   try {
     await db.user.createMany({ data: users.map((id) => ({ id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'synthetic-only' })) })
     await db.musicAlbum.create({ data: { id: albumId, name: label, releaseYear: 2089, status: 'PUBLISHED', artist: 'Synthetic' } })
     await db.musicSong.createMany({ data: songs.map((id, i) => ({ id, albumId, title: id, trackNumber: i + 1, releaseYear: 2089, lyrics: 'Test lyric', concertVersion: i ? 'Test live' : null })) })
+    await db.lyricPrescription.createMany({ data: [
+      ...excerpts.map((text, i) => ({ text, songTitle: songs[i < 2 ? 0 : 1], albumTitle: label, createdAt: new Date(i * 1000) })),
+      { text: 'Disabled', songTitle: songs[0], albumTitle: label, enabled: false },
+      { text: 'Wrong album', songTitle: songs[0], albumTitle: label + ' other' },
+    ] })
+    for (const i of [0, 1]) {
+      const identified = await getConfiguredSongCandidates(db, songs[i])
+      assert.equal(identified.source, 'CONFIGURED')
+      assert.deepEqual(identified.excerpts, excerpts.slice(i * 2, i * 2 + 2))
+      for (const index of [0, 1]) {
+        assert.equal((await resolveConfiguredSong(db, songs[i], (limit) => {
+          assert.equal(limit, 2)
+          return index
+        })).text, excerpts[i * 2 + index])
+      }
+    }
+    await db.musicAlbum.create({ data: { id: secondAlbum, name: label, releaseYear: 2090, status: 'PUBLISHED', artist: 'Synthetic' } })
+    await db.musicSong.create({ data: { id: duplicateTrack, albumId: secondAlbum, title: songs[1], trackNumber: 3, releaseYear: 2089,
+      concertVersion: 'Other live version', lyrics: '[ar:Synthetic]\n[00:08.10]Exact alternate version line' } })
+    const ambiguous = await getConfiguredSongCandidates(db, duplicateTrack)
+    assert.deepEqual([ambiguous.identityAmbiguous, ambiguous.source, ambiguous.excerpts], [true, 'TRACK_LYRIC', ['Exact alternate version line']])
+    await db.musicSong.delete({ where: { id: duplicateTrack } })
     const config = (dateKey: string) => ({ dateKey, name: label, enabled: true, songMode: 'SINGLE', songIds: [songs[0]], feeMode: 'FIXED', minimum: 74 })
     await saveSpecialPrescription(config(days[1]), users[0], 0, asOf)
     await saveSpecialPrescription({ ...config(days[2]), songMode: 'POOL', songIds: songs, feeMode: 'RANGE', minimum: 27, maximum: 187 }, users[0], 0, asOf)
@@ -41,11 +66,15 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
     for (const result of pair) {
       assert.equal(result.draw.points, 74)
       assert.equal(result.draw.lyric?.songTitle, songs[0])
+      assert.ok(excerpts.slice(0, 2).includes(result.draw.lyric!.text))
+      assert.equal(result.draw.lyric?.text, pair[0].draw.lyric?.text)
     }
     await assert.rejects(saveSpecialPrescription({ ...config(days[1]), enabled: false }, users[0], 1, at(days[1])), /DAY_ALREADY_CLAIMED/)
     const pool = await issueEntertainmentDailyDraw(users[0], at(days[2]))
     assert.ok(pool.draw.points >= 27 && pool.draw.points <= 187)
     assert.ok(songs.includes(pool.draw.lyric!.songTitle))
+    const poolSongIndex = songs.indexOf(pool.draw.lyric!.songTitle)
+    assert.ok(excerpts.slice(poolSongIndex * 2, poolSongIndex * 2 + 2).includes(pool.draw.lyric!.text))
     const race = await Promise.allSettled([
       saveSpecialPrescription(config(days[3]), users[0], 0, at(days[3])),
       issueEntertainmentDailyDraw(users[1], at(days[3])),
@@ -79,6 +108,7 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
     await db.user.update({ where: { id: users[2] }, data: { points: 0 } })
     const recovered = await issueEntertainmentDailyDraw(users[2], at(failureDay))
     assert.equal(recovered.draw.points, reserved.points)
+    assert.equal(recovered.draw.lyric?.text, reserved.lyricText)
     const receipt = await db.entertainmentDailyDraw.findUniqueOrThrow({ where: { id: recovered.draw.id }, include: { PointLog: true } })
     assert.equal(receipt.specialSongId, reserved.songId)
     assert.equal(receipt.PointLog?.points, reserved.points)
@@ -129,7 +159,8 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
     await db.pointLog.deleteMany({ where: { userId: { in: users } } })
     await db.user.deleteMany({ where: { id: { in: users } } })
     await db.specialPrescriptionDay.deleteMany({ where: { dateKey: dates } })
-    await db.musicAlbum.deleteMany({ where: { id: albumId } })
+    await db.lyricPrescription.deleteMany({ where: { songTitle: { in: songs } } })
+    await db.musicAlbum.deleteMany({ where: { id: { in: [albumId, secondAlbum] } } })
     await Promise.all([db.$disconnect(), prisma.$disconnect()])
   }
 })
