@@ -7,6 +7,7 @@ import { EDITOR_FRAME_PLACEMENT } from '@/lib/studio/frame-document'
 import { grantAvatarFrameWithDb } from '@/lib/avatar-frame-service'
 import { upsertNotificationWithDb } from '@/lib/notification-write'
 import { FrameMarketError, withFrameTransactionRetry } from '@/lib/avatar-frame-market'
+import { lockFrameSalaryEligibilityWriter, recordFrameSalaryEligibility } from '@/lib/avatar-frame-creator-salary-eligibility'
 
 export async function requireReviewAuthority(tx:Prisma.TransactionClient,adminId:string){
  const admin=await tx.user.findUnique({where:{id:adminId},select:{role:true,status:true,isDeleted:true}})
@@ -74,6 +75,7 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
  return withFrameTransactionRetry(()=>db.$transaction(async tx=>{
   for(const id of [...new Set([intent.creatorId,adminId])].sort())await tx.$queryRaw`SELECT id FROM User WHERE id=${id} FOR UPDATE`
   await requireReviewAuthority(tx,adminId)
+  const trackSalaryEligibility=await lockFrameSalaryEligibilityWriter(tx)
   await tx.$queryRaw`SELECT id FROM StudioProject WHERE id=${intent.projectId} FOR UPDATE`
   const current=await tx.frameSubmission.findUniqueOrThrow({where:{id:submissionId}})
   let product=await tx.frameMarketProduct.findUnique({where:{projectId:current.projectId},include:{ActiveSubmission:{select:{version:true}}}})
@@ -95,6 +97,7 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
   await grantAvatarFrameWithDb(tx,{userId:current.creatorId,avatarFrameId:product.avatarFrameId,sourceType:'CREATOR',sourceId:product.id,sourceLabel:'创作者本人作品',validityType:'PERMANENT',idempotencyScope:`creator-project:${current.projectId}`})
   const approved=await tx.frameSubmission.update({where:{id:submissionId},data:{status:'APPROVED',rejectReason:null}})
   await tx.studioProject.updateMany({where:{id:current.projectId,version:current.version},data:{reviewStatus:'APPROVED'}})
+  if(replace)await recordFrameSalaryEligibility(tx,trackSalaryEligibility,{projectId:current.projectId,creatorId:current.creatorId})
   await tx.adminActionLog.create({data:{adminId,targetUserId:current.creatorId,action:'FRAME_SUBMISSION_APPROVED',detail:{submissionId,productId:product.id,version:current.version,replaced:replace,publicKey} as Prisma.InputJsonValue}})
   const key=`frame-review:${submissionId}:approved`
   await upsertNotificationWithDb(tx,{where:{recipientId_key:{recipientId:current.creatorId,key}},create:{recipientId:current.creatorId,type:'SYSTEM',key,title:'头像框投稿审核通过',content:product.violationDisabled?`「${current.name}」新版审核通过，违规处置仍有效，需运营独立复核解除后恢复展示。`:`「${current.name}」已通过审核并接入跳蚤市场。你已获得本人作品永久使用权。`,link:`/market/avatar-frames/${product.id}`},update:{}},{operation:'frame.review.approved'})

@@ -8211,6 +8211,24 @@ model FrameRevenueSettlement {
   @@index([status,weekStart])
 }
 
+/// Singleton guard: a complete baseline exists only after deliberate activation.
+model FrameSalaryEligibilityTracking {
+  id Int @id
+  coveredFrom DateTime?
+}
+
+/// Append-only project validity; distinct works are keyed by project, never revision.
+model FrameSalaryEligibilityEvent {
+  id BigInt @id @default(autoincrement())
+  projectId String
+  creatorId String
+  eligible Boolean
+  invalidDuplicate Boolean @default(false)
+  effectiveAt DateTime
+  @@index([projectId,effectiveAt,id])
+  @@index([creatorId,effectiveAt])
+}
+
 /// Independent weekly salary; without the scheduler this table remains empty.
 model FrameCreatorWeeklySalary {
   id String @id @default(cuid())
