@@ -149,6 +149,8 @@ test('isolated publication and concurrent claims conserve the pool and stay idem
     const {receipt: recovered}=await svc.readCombinedPacketAttempt(winner.a.u.id,key,packet.id,winner.a.requestKey,combinedClaimProtocol)
     assert.equal(recovered?.id,winner.result.id)
     assert.equal(recovered?.pointsAmount,27)
+    assert.equal(recovered?.packetId,packet.id)
+    assert.ok(ok.every(r=>r.result.packetId===packet.id))
     assert.equal((await svc.readCombinedPacketAttempt(attempts.find(a=>a.u.id!==winner.a.u.id)!.u.id,key,packet.id,winner.a.requestKey,combinedClaimProtocol)).receipt,null)
     const reused=await svc.createPacket(operator.id,draft)
     packetIds.push(reused.id)

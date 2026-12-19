@@ -368,7 +368,7 @@ export async function readCombinedPacketAttempt(userId:string,password:string,pa
   if (!row || !isCombinedPacketReward(row.packet.fixedReward))return {receipt:null}
   const receipt=await checkedCombinedReceipt(prisma,row)
   const packet=row.packet
-  return {receipt:receipt?{...receipt,packetStatus:present(packet).status,remaining:present(packet).remaining,recipients:packet.claimedUsers}:null}
+  return {receipt:receipt?{...receipt,packetId:packet.id,packetStatus:present(packet).status,remaining:present(packet).remaining,recipients:packet.claimedUsers}:null}
 }
 
 type DetailCursor = { ceiling:number; self:number; winner:number; priority:number; slot:number }
@@ -514,7 +514,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
         const prior = await tx.redemptionPacketClaim.findUnique({ where: { packetId_userId_requestKey: { packetId: packet.id, userId, requestKey } } })
         if (prior) {
           if (combined && !await checkedCombinedReceipt(tx,prior)) throw err('正在确认领取结果，请稍后再试。',409)
-          return { reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, packetStatus: present(packet).status, recipients: packet.claimedUsers }
+          return { packetId:packet.id,reward: prior.rewardSnapshot, status: prior.status, id: prior.id, pointsAmount: prior.pointsAmount, createdAt: prior.createdAt, remaining: present(packet).remaining, packetStatus: present(packet).status, recipients: packet.claimedUsers }
         }
         await lockShunItemUsers(tx, [userId])
         const user = await tx.user.findUnique({ where: { id: userId }, select: { isDeleted: true, status: true } })
@@ -529,7 +529,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
           if (latest && (previousReceiptId!==latest.id || combinedUsed>=packet.perUser || packetState(packet,now)!=='ACTIVE')) {
             const restored=await checkedCombinedReceipt(tx,latest)
             if (!restored) throw err('正在确认领取结果，请稍后再试。',409)
-            return {...restored,remaining:present(packet).remaining,packetStatus:present(packet).status,recipients:packet.claimedUsers}
+            return {...restored,packetId:packet.id,remaining:present(packet).remaining,packetStatus:present(packet).status,recipients:packet.claimedUsers}
           }
           if (!latest && previousReceiptId) throw err('领取记录已更新，请重新打开红包。',409)
           if (latest && !await checkedCombinedReceipt(tx,latest)) throw err('请先确认上一份红包的到账结果。',409)
@@ -563,7 +563,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
           const updated = await tx.redemptionPacket.update({where:{id:packet.id},data:{
             claimedSlots:{increment:1},claimedUsers:{increment:used===0?1:0},remainingBudget:{decrement:result.pointsAmount},
           }})
-          return { reward:created.rewardSnapshot,status:created.status,id:created.id,pointsAmount:created.pointsAmount,createdAt:created.createdAt,
+          return { packetId:packet.id,reward:created.rewardSnapshot,status:created.status,id:created.id,pointsAmount:created.pointsAmount,createdAt:created.createdAt,
             remaining:present(updated,now).remaining,packetStatus:present(updated,now).status,recipients:updated.claimedUsers }
         }
         const shun = raw && typeof raw === 'object' && !Array.isArray(raw) && raw.type === 'SHUN_ITEM' ? parseRewardConfig(raw) : null
@@ -648,7 +648,7 @@ async function settlePacketClaim(userId:string,digest:string,requestKey:string,e
           id, packetId:packet.id,userId,slot:packet.claimedSlots+1,claimNumber:used+1,requestKey,rewardSnapshot:actual,journal,pointsAmount,createdAt:now,
         } })
         const updated = await tx.redemptionPacket.update({ where:{id:packet.id},data:{claimedSlots:{increment:1},claimedUsers:{increment:used===0?1:0},remainingBudget:{decrement:pointsAmount}} })
-        return { reward: created.rewardSnapshot, status: created.status, id: created.id, pointsAmount, createdAt: created.createdAt, remaining: present(updated,now).remaining, packetStatus: present(updated,now).status, recipients: updated.claimedUsers }
+        return { packetId:packet.id,reward: created.rewardSnapshot, status: created.status, id: created.id, pointsAmount, createdAt: created.createdAt, remaining: present(updated,now).remaining, packetStatus: present(updated,now).status, recipients: updated.claimedUsers }
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034' && tries < 2) continue

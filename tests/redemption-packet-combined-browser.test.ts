@@ -3,7 +3,7 @@ import test from 'node:test'
 import { chromium, webkit } from 'playwright'
 import { buildFixtureBundle, serveShell } from './fixtures/post-detail-harness'
 
-test('combined UI rejects pending rewards, retries same key, and marks only assigned winners', { skip: process.env.PACKET_MANAGEMENT_BROWSER_QA !== '1', timeout: 90_000 }, async () => {
+test('combined UI rejects another packet receipt, retries same key, and marks only assigned winners', { skip: process.env.PACKET_MANAGEMENT_BROWSER_QA !== '1', timeout: 90_000 }, async () => {
   const bundle=await buildFixtureBundle(`
     import {createRoot} from 'react-dom/client'
     import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'
@@ -25,8 +25,9 @@ test('combined UI rejects pending rewards, retries same key, and marks only assi
           assert.equal(body.protocol,'COMBINED_RECEIPT_V1')
           keys.push(body.requestKey)
           const ready=keys.length>1
-          return route.fulfill({json:{id:'synthetic-receipt',status:ready?'GRANTED':'PENDING',createdAt:timestamp,pointsAmount:27,reward}})
+          return route.fulfill({json:{id:'synthetic-receipt',packetId:ready?packet.id:'different-packet',status:'GRANTED',createdAt:timestamp,pointsAmount:27,reward}})
         }
+        if(body.action==='COMBINED_STATUS') return route.fulfill({json:{receipt:null}})
         assert.equal(body.action,'DETAILS')
         return route.fulfill({json:{...packet,showClaims:true,nextCursor:null,nextBefore:null,luckySlot:null,luckyWinner:null,records:[
           {slot:3,nickname:'低金额手气王甲',isLucky:true,pointsAmount:27,createdAt:timestamp,reward},
@@ -139,7 +140,7 @@ test('a dropped response checks the committed receipt once without another claim
         if(body.action==='CLAIM'){ claims++; key=body.requestKey; return route.abort('failed') }
         assert.equal(body.action,'COMBINED_STATUS');checks++
         assert.equal(body.requestKey,key)
-        return route.fulfill({json:{receipt:{id:'verified-receipt',createdAt:ts,status:'GRANTED',pointsAmount:27,remaining:0,recipients:1,packetStatus:'SOLD_OUT',
+        return route.fulfill({json:{receipt:{id:'verified-receipt',packetId:'isolated-packet',createdAt:ts,status:'GRANTED',pointsAmount:27,remaining:0,recipients:1,packetStatus:'SOLD_OUT',
           reward:{type:'COMBINED_V1',groupName:'确认后揭晓',lucky:false,pointsAmount:27,bonuses:[]}}}})
       })
       const page=await context.newPage()

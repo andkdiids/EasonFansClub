@@ -49,8 +49,8 @@ function combinedReward(value: unknown, amount: number): CombinedReward | null {
   return { type: combinedMode, groupName: reward.groupName, lucky: reward.lucky, pointsAmount: amount, bonuses: reward.bonuses }
 }
 
-function confirmedCombinedReceipt(row: Receipt | undefined) {
-  return row?.status === 'GRANTED' && (row.state === undefined || row.state === 'CONFIRMED')
+function confirmedCombinedReceipt(row: Receipt | undefined, packetId?: string) {
+  return row?.status === 'GRANTED' && (!packetId || row.packetId === packetId) && (row.state === undefined || row.state === 'CONFIRMED')
     && typeof row.id === 'string' && Boolean(row.id) && typeof row.createdAt === 'string' && Number.isFinite(Date.parse(row.createdAt))
     ? combinedReward(row.reward ?? row.rewardSnapshot, row.pointsAmount) : null
 }
@@ -131,7 +131,7 @@ async function post(body: Record<string, unknown>, signal?: AbortSignal) {
   if(result.status===429||result.status>=500)throw new PacketBusyError()
   const data=await result.json().catch(()=>null)
   if(!result.ok)throw new Error(data?.message||'红包暂不可用')
-  if(!data)throw new PacketBusyError()
+  if (!data || typeof data !== "object" || Array.isArray(data) || data.ok === false)throw new PacketBusyError()
   return data
 }
 
@@ -329,11 +329,8 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
       if (combined) combinedAttempt = {packetId:currentPacket.id,requestKey,key}
       const data = await post({ action: 'CLAIM', password, requestKey, packetId: currentPacket.id,
         ...(combined ? { protocol: 'COMBINED_RECEIPT_V1', ...(nextAfter?{previousReceiptId:nextAfter}:{}) } : {}) })
-      if (combined && !confirmedCombinedReceipt(data)) {
-        // A successful HTTP code or pending assignment is not a reward receipt.
-        // Keep this request key so retries cannot draw another slot.
-        setError(confirmMessage)
-        return
+      if (combined ? !confirmedCombinedReceipt(data,currentPacket.id) : (data.packetId !== currentPacket.id || data.status !== "GRANTED" || typeof data.id !== "string" || !data.id || !Number.isSafeInteger(data.pointsAmount) || data.pointsAmount < 0 || !data.reward)) {
+        throw new Error(confirmMessage)
       }
       unsent.current.delete(key)
       try { sessionStorage.removeItem(key) } catch {}
@@ -368,7 +365,7 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
           const {packetId,requestKey,key}=combinedAttempt
           const result=await post({action:'COMBINED_STATUS',packetId,requestKey,password,protocol:'COMBINED_RECEIPT_V1'})
           const actual=result.receipt
-          if (confirmedCombinedReceipt(actual)) {
+          if (confirmedCombinedReceipt(actual,packetId)) {
             unsent.current.delete(key)
             try { sessionStorage.removeItem(key) } catch {}
             setPacket({...currentPacket,status:actual.packetStatus??currentPacket.status,remaining:actual.remaining??currentPacket.remaining,
