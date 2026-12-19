@@ -32,7 +32,7 @@ export function frameCreatorWeeklySalary(
       alreadyEarnedUnits < BigInt(0) || capUnits < BigInt(0)) throw new Error('INVALID_CREATOR_SALARY_STATE')
 
   if (tiers.length !== 3) throw new Error('INVALID_CREATOR_SALARY_TIERS')
-  let priorCount = 0, priorPoints = 0, selectedPoints = 0
+  let priorCount = 0, priorPoints = -1, selectedPoints = 0
   for (const [count, points] of tiers) {
     if (!Number.isSafeInteger(count) || count <= priorCount ||
         !Number.isSafeInteger(points) || points <= priorPoints || points > 127) {

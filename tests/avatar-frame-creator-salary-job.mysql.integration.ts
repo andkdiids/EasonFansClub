@@ -18,6 +18,7 @@ test('real MySQL: salary job defaults off, waits for Beijing payout time, bounds
   const { runFrameCreatorSalaryJob, createFrameCreatorSalaryPolicy } = await import('../lib/avatar-frame-creator-salary-job')
   const { initializeFrameSalaryEligibility, firstCoveredFrameSalaryWeek } = await import('../lib/avatar-frame-creator-salary-eligibility')
   const { frameCreatorSalaryMonth } = await import('../lib/avatar-frame-creator-revenue-v2')
+  const { readFrameCreatorRevenueActual } = await import('../lib/avatar-frame-creator-income-actual')
   const DAY = 86_400_000, MINUTE = 60_000
   const users: string[] = []
   let initialized = false
@@ -25,7 +26,7 @@ test('real MySQL: salary job defaults off, waits for Beijing payout time, bounds
   const tag = 'salary-scheduler-' + randomUUID()
   const user = async (kind: string, status: 'ACTIVE' | 'BANNED' = 'ACTIVE') => {
     const username = tag + '-' + kind
-    const row = await db.user.create({ data: { username, usernameNormalized: username, nickname: kind, passwordHash: 'fixture-only', status } })
+    const row = await db.user.create({ data: { username, usernameNormalized: username, nickname: kind, passwordHash: 'fixture-only', status, role: kind === 'reviewer' ? 'SUPER_ADMIN' : 'USER' } })
     users.push(row.id)
     return row
   }
@@ -78,6 +79,8 @@ test('real MySQL: salary job defaults off, waits for Beijing payout time, bounds
     assert.equal(await db.notification.count({ where: { recipientId: other.id } }), 1)
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: other.id } })).points, 27)
     assert.equal((await db.user.findUniqueOrThrow({ where: { id: creator.id } })).points, 4)
+    const actual = await readFrameCreatorRevenueActual(db, creator.id, frameCreatorSalaryMonth(weekEnd), due)
+    assert.deepEqual([actual.monthPaid, actual.monthCommissionPaid, actual.monthSalaryPaid], ['4', '0', 4])
 
     const disabled = await createFrameCreatorSalaryPolicy(admin.id, { ...policy, enabled: false, expectedVersion: 1,
       effectiveWeekStart: weekEnd.toISOString() }, db, new Date(weekEnd.getTime() - MINUTE))

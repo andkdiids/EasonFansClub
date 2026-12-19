@@ -1,5 +1,6 @@
 import type { FrameCreatorSalaryPolicy, PrismaClient } from '@prisma/client'
 import { prisma } from './prisma'
+import { requireReviewAuthority } from './studio/frame-review'
 import { FrameMarketError, withFrameTransactionRetry } from './avatar-frame-market'
 import { frameCreatorWeeklySalary } from './avatar-frame-creator-revenue-v2'
 import { firstCoveredFrameSalaryWeek, readFrameSalaryEligibleCounts } from './avatar-frame-creator-salary-eligibility'
@@ -35,6 +36,8 @@ export async function createFrameCreatorSalaryPolicy(adminId: string, input: Pol
   }
   policyTiers(input)
   return withFrameTransactionRetry(() => db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM User WHERE id=${adminId} FOR UPDATE`
+    await requireReviewAuthority(tx, adminId)
     await tx.$queryRaw`SELECT id FROM FrameSalaryEligibilityTracking WHERE id=1 FOR UPDATE`
     const before = await tx.frameCreatorSalaryPolicy.findFirst({ orderBy: { version: 'desc' } })
     if ((before?.version ?? 0) !== input.expectedVersion) throw new FrameMarketError('FRAME_SALARY_POLICY_CHANGED')
