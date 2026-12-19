@@ -113,6 +113,13 @@ prescription_restore="$(deploy_special_prescription_web_flag "$rollback_target")
 [ "$prescription_active" = "$prescription_restore" ] ||
   die "Rollback cannot cross the prescription runtime flag; use a reviewed release with empty schedule proof."
 
+deploy_prescription_title_floor_allows "${APP_DIR}/shared" "$rollback_target" ||
+  die "Rollback target cannot read lyric title schedules."
+title_writes_failed="$(deploy_prescription_title_writes_flag "$active_target")" ||
+  die "Failed release title write flag is indeterminate."
+title_writes_restore="$(deploy_prescription_title_writes_flag "$rollback_target")" ||
+  die "Rollback title write flag is indeterminate."
+
 salary_force_off=false
 salary_failed_flag="$(deploy_frame_salary_web_flag "$active_target")" || die "Failed Web creator salary flag is indeterminate."
 salary_target_flag="$(deploy_frame_salary_web_flag "$rollback_target")" || die "Target Web creator salary flag is indeterminate."
@@ -155,6 +162,9 @@ verify_pm2_app() {
   process_cwd="$(readlink "/proc/${pid}/cwd" 2>/dev/null || true)"
   process_cwd="${process_cwd% (deleted)}"
   [ "$(deploy_normalize_path "$process_cwd")" = "$rollback_target" ] || return 1
+  if [ "$app_name" = "$PM2_APP_NAME" ] && deploy_prescription_title_reader_present "$rollback_target"; then
+    deploy_prescription_title_writes_proc_matches "$pid" "$title_writes_restore" || return 1
+  fi
   if [ "$app_name" = "$PM2_APP_NAME" ] && [ "$salary_force_off" = true ]; then
     deploy_frame_salary_web_proc_matches "$pid" 0 || return 1
   fi
@@ -239,6 +249,12 @@ verify_local_health || die "Rollback release SHA or local health verification fa
 if [ "$salary_force_off" = true ]; then
   pm2 save >/dev/null 2>&1 || die "Web OFF is live but the PM2 reboot snapshot did not persist."
   echo "CREATOR_SALARY_WEB_FLAG=0"
+fi
+if [ "$title_writes_failed" != "$title_writes_restore" ]; then
+  pm2 save >/dev/null 2>&1 || die "Web is restored but the title-write reboot snapshot did not persist."
+  deploy_prescription_title_writes_dump_matches "$title_writes_restore" ||
+    die "Restored Web reboot snapshot has an unexpected title-write flag."
+  echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PM2_DUMP_FLAG=$title_writes_restore"
 fi
 if ! printf '%s\n' "$EXPECTED_SHA" > "${active_target}/.deploy-failed"; then
   echo "WARNING: rollback verified, but the failed-candidate marker could not be written." >&2
