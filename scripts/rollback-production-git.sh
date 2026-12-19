@@ -108,6 +108,11 @@ fi
 deploy_shun_release_floor_allows "${APP_DIR}" compatible "$rollback_sha" \
   || die "Rollback target refused by the Shun rollback floor."
 
+prescription_active="$(deploy_special_prescription_web_flag "$active_target")" || die "Active Web prescription flag is indeterminate."
+prescription_restore="$(deploy_special_prescription_web_flag "$rollback_target")" || die "Rollback Web prescription flag is indeterminate."
+[ "$prescription_active" = "$prescription_restore" ] ||
+  die "Rollback cannot cross the prescription runtime flag; use a reviewed release with empty schedule proof."
+
 salary_force_off=false
 salary_failed_flag="$(deploy_frame_salary_web_flag "$active_target")" || die "Failed Web creator salary flag is indeterminate."
 salary_target_flag="$(deploy_frame_salary_web_flag "$rollback_target")" || die "Target Web creator salary flag is indeterminate."
