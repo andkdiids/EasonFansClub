@@ -21,6 +21,7 @@ const messages: Record<string, string> = {
   SONG_NOT_AVAILABLE: '部分歌曲不存在或已下架，请更新歌曲池。',
   FEATURE_OFF: '特别处方尚未启用。',
   SELECT_LIBRARY_TITLES: '请从歌词处方库重新选择标题后再保存。',
+  LYRIC_TITLE_WRITES_PENDING: '歌词处方标题已可预览，保存将在正式启用后开放。',
   INVALID_LYRIC_TITLES: '处方标题无效，请重新选择。',
   LYRIC_POOL_REQUIRED: '有标题已没有启用中的歌词处方，请在处方库启用或移除该标题后再保存。',
 }
@@ -57,6 +58,7 @@ export default function AdminSpecialPrescriptions() {
   const [today, setToday] = useState('')
   const [averageClaims, setAverageClaims] = useState(0)
   const [feature, setFeature] = useState(false)
+  const [titleWriteOn, setTitleWriteOn] = useState(false)
   const [form, setForm] = useState<Day>(initial(''))
   const [selectedSongs, setSelectedSongs] = useState<Song[]>([])
   const [unavailable, setUnavailable] = useState<string[]>([])
@@ -78,10 +80,10 @@ export default function AdminSpecialPrescriptions() {
   const readOnly = dateLocked || Boolean(form.lockedAt) || Boolean(form.dateKey && today && form.dateKey < today)
   const setError = (error: unknown) => setNotice(error instanceof Error ? error.message : '请求失败，请稍后重试。')
   const refresh = useCallback(async (position: number) => {
-    const d = await request<{ days: Day[]; today: string; averageClaims: number; hasMore: boolean; featureOn: boolean }>(
+    const d = await request<{ days: Day[]; today: string; averageClaims: number; hasMore: boolean; featureOn: boolean; titleWriteOn: boolean }>(
       new URLSearchParams({ offset: String(position) }),
     )
-    setDays(d.days); setOffset(position); setToday(d.today); setAverageClaims(d.averageClaims); setHasMore(d.hasMore); setFeature(d.featureOn)
+    setDays(d.days); setOffset(position); setToday(d.today); setAverageClaims(d.averageClaims); setHasMore(d.hasMore); setFeature(d.featureOn); setTitleWriteOn(d.titleWriteOn)
     return d.today
   }, [])
   useEffect(() => { refresh(0).catch(setError); return () => pendingDay.current?.abort() }, [refresh])
@@ -215,6 +217,7 @@ export default function AdminSpecialPrescriptions() {
       <button type="button" className={styles.primary} disabled={!feature || busy} onClick={resetEditor}>新增特别处方</button>
     </header>
     {!feature && <p className={styles.banner}>特别处方尚未启用。</p>}
+    {feature && !titleWriteOn && <p role="status" className={styles.banner}>歌词处方标题已可搜索和预览，保存新标题将在正式启用后开放。已有排期与领取不受影响。</p>}
 
     <section className={styles.group} aria-labelledby="rx-date-heading">
       <h3 id="rx-date-heading">选择生效日期</h3>
@@ -304,7 +307,7 @@ export default function AdminSpecialPrescriptions() {
           <p className={styles.muted}>按近 14 天日均 {averageClaims} 人估算 · 范围 {estimate.min.toLocaleString('zh-CN')}–{estimate.max.toLocaleString('zh-CN')}，不是发放上限。</p>
         </div>
         <div className={styles.actions}>
-          <button type="button" className={styles.primary} disabled={!form.dateKey} onClick={() => void save()}>保存特别处方</button>
+          <button type="button" className={styles.primary} disabled={!form.dateKey || (!titleWriteOn && titleKeys.length > 0)} onClick={() => void save()}>保存特别处方</button>
           {form.revision > 0 && originalDate === form.dateKey && form.dateKey > today && <button type="button" onClick={() => void remove()}>删除未生效处方</button>}
         </div>
         {notice && <p role="status" className={styles.banner}>{notice}</p>}

@@ -4,7 +4,7 @@ import { getBeijingDateKey } from '@/lib/beijing-time'
 import { prisma } from '@/lib/prisma'
 import { missingSpecialLyricTitles, readSpecialLyricTitle } from '@/lib/special-prescription-lyric-library'
 import { drawDailyPrescriptionReward } from '@/lib/entertainment-rewards'
-import { parseSpecialPrescription, pickSpecialFee, pickSpecialSongId, SpecialPrescriptionError, validateSpecialDate } from '@/lib/special-prescription-policy'
+import { parseSpecialPrescription, pickSpecialFee, pickSpecialSongId, specialPrescriptionTitleWritesEnabled, SpecialPrescriptionError, validateSpecialDate } from '@/lib/special-prescription-policy'
 
 const SONG_SELECT = {
   id: true,
@@ -58,6 +58,7 @@ const deactivated = {
 export async function saveSpecialPrescription(input: unknown, actorId: string, expectedRevision: number, now = new Date(), previousDate?: unknown, requireLibraryTitles = false) {
   if (!specialPrescriptionEnabled()) throw new SpecialPrescriptionError('FEATURE_OFF', 503)
   const config = parseSpecialPrescription(input)
+  if (requireLibraryTitles && config.lyricTitleKeys?.length && !specialPrescriptionTitleWritesEnabled()) throw new SpecialPrescriptionError('LYRIC_TITLE_WRITES_PENDING', 503)
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new SpecialPrescriptionError('INVALID_REVISION')
   const source = previousDate ? validateSpecialDate(previousDate) : config.dateKey
   const today = getBeijingDateKey(now)
@@ -77,7 +78,11 @@ export async function saveSpecialPrescription(input: unknown, actorId: string, e
       // stale reservation from a moved or deleted configuration.
       await tx.specialPrescriptionDay.update({ where: { dateKey: source }, data: { ...deactivated, updatedBy: actorId } })
     }
-    if (config.songMode !== 'DEFAULT' && !config.lyricTitleKeys && requireLibraryTitles) throw new SpecialPrescriptionError('SELECT_LIBRARY_TITLES', 422)
+    if (config.songMode !== 'DEFAULT' && !config.lyricTitleKeys && requireLibraryTitles) {
+      const unchangedLegacy = original.name && original.lyricTitleKeys == null && original.songMode === config.songMode &&
+        Array.isArray(original.songIds) && JSON.stringify(original.songIds) === JSON.stringify(config.songIds)
+      if (specialPrescriptionTitleWritesEnabled() || !unchangedLegacy) throw new SpecialPrescriptionError('SELECT_LIBRARY_TITLES', 422)
+    }
     await validateSongs(tx, config.songIds)
     if (config.lyricTitleKeys && (await missingSpecialLyricTitles(tx, config.lyricTitleKeys)).length) {
       throw new SpecialPrescriptionError('LYRIC_POOL_REQUIRED', 422)

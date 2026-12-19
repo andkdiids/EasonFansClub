@@ -197,7 +197,11 @@ test('real MySQL: direct lyric titles need no catalog or album; snapshot, title 
     const proposal = await readSpecialLyricTitle(db, title)
     assert.deepEqual(new Set(proposal.excerpts.map((row) => row.text)), new Set(chosen))
     assert.equal((await searchSpecialLyricTitles(db, title, 0)).songs.find((row) => row.id === title)?.excerptCount, 2)
+    process.env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES = '1'
     await assert.rejects(saveSpecialPrescription({ ...base, lyricTitleKeys: [label + ' absent'] }, users[0], 0, day, undefined, true), /LYRIC_POOL_REQUIRED/)
+    delete process.env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES
+    await assert.rejects(saveSpecialPrescription(base, users[0], 0, day, undefined, true), /LYRIC_TITLE_WRITES_PENDING/)
+    process.env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES = '1'
     await saveSpecialPrescription(base, users[0], 0, day, undefined, true)
     await saveSpecialPrescription({ ...base, songMode: 'POOL', lyricTitleKeys: [title, other], dateKey: poolDate }, users[0], 0, day, undefined, true)
     await db.user.update({ where: { id: users[0] }, data: { points: 2_147_483_647 } })
@@ -209,7 +213,9 @@ test('real MySQL: direct lyric titles need no catalog or album; snapshot, title 
     assert.equal(reservation.songId, null)
     await db.user.update({ where: { id: users[0] }, data: { points: 0 } })
     await db.lyricPrescription.updateMany({ where: { id: { in: proposal.excerpts.map((row) => row.id) } }, data: { enabled: false } })
+    delete process.env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES
     const resumed = await issueEntertainmentDailyDraw(users[0], day)
+    process.env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES = '1'
     assert.equal(resumed.draw.lyric?.text, reservation.lyricText)
     assert.equal('songId' in (resumed.draw.lyric ?? {}), false)
     assert.equal((await issueEntertainmentDailyDraw(users[0], day)).draw.id, resumed.draw.id)

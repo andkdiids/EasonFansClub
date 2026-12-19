@@ -17,6 +17,8 @@ export type SpecialPrescriptionConfig = {
 
 export const normalizeLyricTitleKey = (title: string) => title.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
 
+export const specialPrescriptionTitleWritesEnabled = (env = process.env) => env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES === '1'
+
 export const SPECIAL_PRESCRIPTION_MAX_FEE = 1_000_000
 
 export class SpecialPrescriptionError extends Error {

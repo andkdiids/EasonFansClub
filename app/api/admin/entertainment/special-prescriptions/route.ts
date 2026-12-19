@@ -3,7 +3,7 @@ import { getSpecialPrescriptionDay, getSpecialPrescriptionStats, listSpecialPres
 import { deleteSpecialPrescription, saveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
 import { prisma } from '@/lib/prisma'
 import { readSpecialLyricTitle, searchSpecialLyricTitles } from '@/lib/special-prescription-lyric-library'
-import { SpecialPrescriptionError } from '@/lib/special-prescription-policy'
+import { specialPrescriptionTitleWritesEnabled, SpecialPrescriptionError } from '@/lib/special-prescription-policy'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -38,7 +38,7 @@ export async function GET(request: Request) {
     }
     if (params.get('view') === 'stats') return success(await getSpecialPrescriptionStats(params))
     if (params.has('dateKey')) return success(await getSpecialPrescriptionDay(params.get('dateKey')))
-    return success({ ...await listSpecialPrescriptionDays(offset(params)), featureOn: specialPrescriptionEnabled() })
+    return success({ ...await listSpecialPrescriptionDays(offset(params)), featureOn: specialPrescriptionEnabled(), titleWriteOn: specialPrescriptionTitleWritesEnabled() })
   } catch (error) { return failure(error) }
 }
 
