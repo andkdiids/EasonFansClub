@@ -449,6 +449,14 @@ jobs:
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
           pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/migrations/20261204000000_isolated_base/migration.sql"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+          # The base datamodel recreates DDL only. Keep the already-applied
+          # creator eligibility singleton without activating prospective salary.
+          eligibility_seed=prisma/migrations/20261219030000_add_frame_creator_salary_eligibility/migration.sql
+          if git cat-file -e "$BASE_SHA:$eligibility_seed" 2>/dev/null; then
+            git show "$BASE_SHA:$eligibility_seed" | grep -Fx 'INSERT INTO `FrameSalaryEligibilityTracking` (`id`, `coveredFrom`) VALUES (1, NULL);' > "$qa_dir/eligibility-seed.sql"
+            test "$(wc -l < "$qa_dir/eligibility-seed.sql")" -eq 1
+            pnpm exec prisma db execute --url "$DATABASE_URL" --file "$qa_dir/eligibility-seed.sql"
+          fi
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/before.sql"
           migration=prisma/migrations/20261204030000_add_beethoven_frame_market/migration.sql
           if ! git cat-file -e "$BASE_SHA:$migration" 2>/dev/null; then
@@ -479,7 +487,8 @@ jobs:
             20261219024500_add_frame_creator_weekly_salary \
             20261219030000_add_frame_creator_salary_eligibility \
             20261219031000_add_frame_creator_salary_schedule \
-            20261219032000_index_frame_creator_revenue_overview; do
+            20261219032000_index_frame_creator_revenue_overview \
+            20261219230000_add_badge_gif_asset_jobs; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)
