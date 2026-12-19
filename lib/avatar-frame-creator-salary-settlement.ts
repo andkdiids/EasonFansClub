@@ -3,6 +3,7 @@ import { FrameMarketError, withFrameTransactionRetry } from './avatar-frame-mark
 import { frameCreatorSalaryMonth, frameCreatorWeeklySalary } from './avatar-frame-creator-revenue-v2'
 import { completedFrameRevenueWeek } from './avatar-frame-market-rules'
 import { awardRegistrationFee } from './registration-fee'
+import { upsertNotificationWithDb } from './notification-write'
 
 /** Dormant settlement seam. Input must come from an immutable, server-owned eligibility snapshot. */
 export async function settleFrameCreatorSalarySnapshot(input: {
@@ -59,6 +60,14 @@ export async function settleFrameCreatorSalarySnapshot(input: {
       if (credit.duplicate || credit.awardedAmount !== paidPoints) throw new FrameMarketError('SALARY_LEDGER_RECONCILIATION_REQUIRED')
       const pointLog = await tx.pointLog.findUniqueOrThrow({ where: { businessKey }, select: { id: true } })
       run = await tx.frameCreatorWeeklySalary.update({ where: { id: run.id }, data: { pointLogId: pointLog.id } })
+      await upsertNotificationWithDb(tx,{
+        where:{recipientId_key:{recipientId:input.creatorId,key:businessKey}},
+        create:{recipientId:input.creatorId,type:'SYSTEM',key:businessKey,
+          title:'本周创作者底薪已到账',
+          content:`你已累计通过审核${input.eligibleProjectCount}个头像框，本周获得${paidPoints}挂号费创作者底薪，感谢你的创作！`,
+          link:'/studio/revenue'},
+        update:{},
+      },{operation:'avatar-frame.weekly-salary'})
     }
     await tx.frameRevenueMonth.update({
       where: { id: monthly.id },
