@@ -39,6 +39,7 @@ async function request<T>(params?: URLSearchParams, init?: RequestInit) {
 export default function AdminSpecialPrescriptions() {
   const [days, setDays] = useState<Day[]>([])
   const [originalDate, setOriginalDate] = useState('')
+  const [searchDate, setSearchDate] = useState('')
   const [today, setToday] = useState('')
   const [averageClaims, setAverageClaims] = useState(0)
   const [feature, setFeature] = useState(false)
@@ -90,10 +91,11 @@ export default function AdminSpecialPrescriptions() {
     } else setForm((current) => current.songIds.includes(song.id) ? current : { ...current, songIds: [...current.songIds, song.id] })
   }
 
-  async function openDay(day: Day, copy = false) {
+  async function openDay(day: Pick<Day, 'dateKey'>, copy = false) {
     setNotice(''); setStats(null); setExactSong('')
     try {
-      const result = await request<{ day: Day; songs: Song[]; unavailableIds: string[] }>(new URLSearchParams({ dateKey: day.dateKey }))
+      const result = await request<{ day: Day | null; songs: Song[]; unavailableIds: string[] }>(new URLSearchParams({ dateKey: day.dateKey }))
+      if (!result.day) { setNotice('当天没有特别处方。'); return }
       setOriginalDate(copy ? '' : day.dateKey)
       setForm(copy ? { ...result.day, dateKey: '', revision: 0, lockedAt: null, enabled: false } : result.day)
       setSelectedSongs(result.songs); setUnavailable(result.unavailableIds)
@@ -139,6 +141,8 @@ export default function AdminSpecialPrescriptions() {
       <button type="button" onClick={() => void openDay(day, true)}>复制</button>
     </li>)}</ul>
     <div className="flex gap-4">
+      <label>指定日期 <input type="date" value={searchDate} onChange={(e) => setSearchDate(e.target.value)}/></label>
+      <button type="button" disabled={!searchDate} onClick={() => void openDay({ dateKey: searchDate })}>查询当天</button>
       {offset > 0 && <button type="button" onClick={() => void refresh(Math.max(0, offset - 15)).catch(setError)}>上一页</button>}
       {hasMore && <button type="button" onClick={() => void refresh(offset + 15).catch(setError)}>下一页</button>}
     </div>

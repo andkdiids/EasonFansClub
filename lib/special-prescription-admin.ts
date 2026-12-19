@@ -97,15 +97,19 @@ export async function getSpecialPrescriptionStats(input: URLSearchParams) {
   ])
   const settled = raw.reduce((n, row) => n + Number(row.settled), 0)
   const totalAmount = raw.reduce((n, row) => n + Number(row.amount ?? 0), 0)
+  const grouped = raw.map((row) => ({
+    songId: row.songId, title: row.title, count: Number(row.settled), ratio: settled ? Number(row.settled) / settled : 0,
+    expectedRatio: config.songMode === 'DEFAULT' ? null : 1 / config.songIds.length,
+  }))
+  const songDetails = config.songMode === 'DEFAULT' ? null : await getSpecialPrescriptionDay(dateKey)
+  const distribution = songDetails ? config.songIds.map((id) => grouped.find((item) => item.songId === id)
+    ?? { songId: id, title: songDetails.songs.find((song) => song.id === id)?.title ?? null, count: 0, ratio: 0, expectedRatio: 1 / config.songIds.length }) : grouped
   return {
     settled, totalAmount, average: settled ? totalAmount / settled : null,
     minimum: settled ? raw.reduce((n, row) => row.low === null ? n : Math.min(n, row.low), Infinity) : null,
     maximum: settled ? raw.reduce((n, row) => row.high === null ? n : Math.max(n, row.high), 0) : null,
     anomalies: raw.reduce((n, row) => n + Number(row.issued) - Number(row.settled), 0),
-    distribution: raw.map((row) => ({
-      songId: row.songId, title: row.title, count: Number(row.settled), ratio: settled ? Number(row.settled) / settled : 0,
-      expectedRatio: config.songMode === 'DEFAULT' ? null : 1 / config.songIds.length,
-    })),
+    distribution,
     draws: draws.slice(0, 30).map((draw) => ({
       id: draw.id, uid: draw.User.uid, time: draw.createdAt, points: draw.points, songTitle: draw.songTitle,
       songId: draw.specialSongId,
