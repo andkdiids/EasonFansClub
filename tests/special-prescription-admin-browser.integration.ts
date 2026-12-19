@@ -21,7 +21,6 @@ test('real HTTPS: administrator schedule, ordinary denial, and exact paid ledger
   const tomorrow = shiftBeijingDateKey(today, 1)
   const copyDate = shiftBeijingDateKey(today, 2)
   const dates = [today, tomorrow, copyDate]
-  const albumId = label + '-album'
   const users = [label + '-admin', label + '-user']
   const browser = await chromium.launch({ channel: process.env.SPECIAL_PRESCRIPTION_TEST_BROWSER_CHANNEL || 'msedge' })
   try {
@@ -29,10 +28,10 @@ test('real HTTPS: administrator schedule, ordinary denial, and exact paid ledger
       data: { id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'synthetic-fixture-only',
         role: i ? 'USER' : 'SUPER_ADMIN', Profile: { create: { displayName: id } } },
     })))
-    await db.musicAlbum.create({ data: { id: albumId, name: label, artist: 'Synthetic', releaseYear: 2026, status: 'PUBLISHED' } })
     const possible = ['Browser prescription choice A', 'Browser prescription choice B']
-    await db.lyricPrescription.createMany({ data: possible.map((text) => ({ text, songTitle: label + ' song', albumTitle: label })) })
-    await db.musicSong.create({ data: { id: label + '-song', title: label + ' song', albumId, trackNumber: 1, releaseYear: 2026, lyrics: 'Loopback-only synthetic lyric' } })
+    await db.lyricPrescription.createMany({ data: possible.map((text, index) => ({ text, songTitle: index ? label + ' song' : '  ' + (label + ' song').toUpperCase() + '  ', albumTitle: null })) })
+    await db.lyricPrescription.create({ data: { text: 'Do not include a disabled excerpt', songTitle: label + ' song', enabled: false } })
+    assert.equal(await db.musicSong.count({ where: { title: label + ' song' } }), 0)
     const context = async (user: typeof admin) => {
       const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' })
       await ctx.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
@@ -43,7 +42,7 @@ test('real HTTPS: administrator schedule, ordinary denial, and exact paid ledger
     const api = origin + '/api/admin/entertainment/special-prescriptions'
     assert.equal((await userContext.request.get(api)).status(), 403)
     assert.equal((await userContext.request.put(api, { data: {} })).status(), 403)
-    assert.equal((await userContext.request.get(api + '?view=song-preview&songId=' + label + '-song')).status(), 403)
+    assert.equal((await userContext.request.get(api + '?view=song-preview&titleKey=' + label + '-song')).status(), 403)
 
     const page = await adminContext.newPage()
     const response = await page.goto(origin + '/admin/entertainment/lyrics', { waitUntil: 'domcontentloaded', timeout: 120_000 })
@@ -60,8 +59,8 @@ test('real HTTPS: administrator schedule, ordinary denial, and exact paid ledger
     }
     const chooseSong = async () => {
       await form.getByLabel('歌曲分配', { exact: true }).selectOption('SINGLE')
-      await form.getByLabel('搜索歌曲或专辑').fill(label)
-      await form.getByRole('listitem').filter({ hasText: label + ' song' }).getByRole('button', { name: '添加', exact: true }).click()
+      await form.getByLabel('搜索处方标题').fill(label)
+      await form.getByRole('listitem').filter({ hasText: new RegExp(label + ' song', 'i') }).getByRole('button', { name: '添加', exact: true }).click()
       const preview = form.getByRole('complementary', { name: '发放歌词预览' })
       await preview.getByText('可能随机发放以下任一句').waitFor()
       for (const line of possible) await preview.getByText(line, { exact: true }).waitFor()
@@ -139,12 +138,12 @@ test('real HTTPS: administrator schedule, ordinary denial, and exact paid ledger
     await panel.getByText('已保存。', { exact: true }).waitFor()
 
     const active = await db.specialPrescriptionDay.findUniqueOrThrow({ where: { dateKey: today } })
-    assert.deepEqual([active.enabled, active.minimum, active.songIds], [true, 89, [label + '-song']])
+    assert.deepEqual([active.enabled, active.minimum, active.songIds, active.lyricTitleKeys], [true, 89, [], [label + ' song']])
     const claim = origin + '/api/entertainment/daily-draw'
     const first = await userContext.request.post(claim, { headers: { Origin: origin! }, data: {} })
     assert.equal(first.status(), 200)
     const data = (await first.json()).data
-    assert.equal(data.draw.lyric.songId, label + '-song')
+    assert.equal(data.draw.lyric.songId, undefined)
     assert.equal(data.draw.points, 89)
     assert.ok(possible.includes(data.draw.lyric.text))
     const repeat = (await (await userContext.request.post(claim, { headers: { Origin: origin! }, data: {} })).json()).data
@@ -165,8 +164,7 @@ test('real HTTPS: administrator schedule, ordinary denial, and exact paid ledger
     await db.pointLog.deleteMany({ where: { userId: { in: users } } })
     await db.user.deleteMany({ where: { id: { in: users } } })
     await db.specialPrescriptionDay.deleteMany({ where: { dateKey: { in: dates } } })
-    await db.lyricPrescription.deleteMany({ where: { albumTitle: label } })
-    await db.musicAlbum.deleteMany({ where: { id: albumId } })
+    await db.lyricPrescription.deleteMany({ where: { songTitle: { contains: label } } })
     await Promise.all([db.$disconnect(), prisma.$disconnect()])
   }
 })

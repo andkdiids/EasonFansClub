@@ -10,3 +10,5 @@
 - 回环浏览器验收另需临时 HTTPS 实例、与实例一致的专用合成 JWT 密钥和同一隔离库。设置 `SPECIAL_PRESCRIPTION_TEST_HTTPS_ORIGIN` 只到 `https://127.0.0.1:<port>`，运行 `pnpm exec tsx --test tests/special-prescription-admin-browser.integration.ts`，勿配置真实账号。
 - 首次启用：合并后的提交标记 [infra-only]，待 8ab5d9fd 正式迁移及双端进程健康通过，再用受保护的 skip-db 工作流显式设置 first_special_prescription_enable=true 与 expected_live_sha。检查两条迁移已成功、北京时间当天及未来无已启用或锁定排期后才切换。不开设样例、不执行正式领取。Web 的挂号费创作者底薪参数保持不变。
 - 普通回滚不跨越处方开关。确需关闭时，用单独受保护发布且先确认无当天或未来有效排期；不能证明时保留开关，先处理排期或等待跨日。
+
+- 处方库标题改版分两段：先部署新增列与读取器（Web 显式 `DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES=0`），后台可搜索和预览但不能保存新标题；原排期照常工作。核对两个域名和 Web/Worker 的版本后，再通过独立受保护的 Web 配置发布启用写入。启用后即使回滚到读取器版本，已保存的标题排期仍可正常领取；禁止回到不认识标题排期的更早版本。

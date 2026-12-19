@@ -563,7 +563,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     ['SpecialPrescriptionDay', [
       'dateKey String @id @db.VarChar(10)', 'revision Int @default(0)',
       'name String? @db.VarChar(120)', 'enabled Boolean @default(false)',
-      'songMode String @default("DEFAULT") @db.VarChar(12)', 'songIds Json',
+      'songMode String @default("DEFAULT") @db.VarChar(12)', 'songIds Json', 'lyricTitleKeys Json?',
       'feeMode String @default("DEFAULT") @db.VarChar(12)', 'minimum Int?', 'maximum Int?',
       'lockedAt DateTime?', 'createdAt DateTime @default(now())', 'updatedAt DateTime @updatedAt',
       'updatedBy String?', '@@index([revision, dateKey])',

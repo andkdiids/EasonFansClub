@@ -1729,6 +1729,7 @@ model SpecialPrescriptionDay {
   enabled   Boolean   @default(false)
   songMode  String    @default("DEFAULT") @db.VarChar(12)
   songIds   Json
+  lyricTitleKeys Json?
   feeMode   String    @default("DEFAULT") @db.VarChar(12)
   minimum   Int?
   maximum   Int?

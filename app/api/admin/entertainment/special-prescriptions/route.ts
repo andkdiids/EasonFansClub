@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
-import { getSpecialPrescriptionDay, getSpecialPrescriptionStats, listSpecialPrescriptionDays, searchSpecialPrescriptionSongs } from '@/lib/special-prescription-admin'
-import { deleteSpecialPrescription, getConfiguredSongCandidates, saveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
+import { getSpecialPrescriptionDay, getSpecialPrescriptionStats, listSpecialPrescriptionDays } from '@/lib/special-prescription-admin'
+import { deleteSpecialPrescription, saveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
 import { prisma } from '@/lib/prisma'
-import { SpecialPrescriptionError } from '@/lib/special-prescription-policy'
+import { readSpecialLyricTitle, searchSpecialLyricTitles } from '@/lib/special-prescription-lyric-library'
+import { specialPrescriptionTitleWritesEnabled, SpecialPrescriptionError } from '@/lib/special-prescription-policy'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -28,15 +29,16 @@ export async function GET(request: Request) {
     const guard = await requireAdmin('entertainment_manage')
     if (!guard.user) return guard.response
     const params = new URL(request.url).searchParams
-    if (params.get('view') === 'songs') return success(await searchSpecialPrescriptionSongs(params.get('q')?.trim().slice(0, 80) ?? '', offset(params)))
+    if (params.get('view') === 'songs') return success(await searchSpecialLyricTitles(prisma, params.get('q')?.trim().slice(0, 80) ?? '', offset(params)))
     if (params.get('view') === 'song-preview') {
-      const id = params.get('songId')
-      if (!id || id.length > 191) throw new SpecialPrescriptionError('SONG_NOT_AVAILABLE', 400)
-      return success(await getConfiguredSongCandidates(prisma, id))
+      const key = params.get('titleKey')
+      if (!key || key.length > 191) throw new SpecialPrescriptionError('INVALID_LYRIC_TITLES', 400)
+      const pool = await readSpecialLyricTitle(prisma, key)
+      return success({ excerpts: pool.excerpts.map((row) => row.text), source: pool.excerpts.length ? 'CONFIGURED' : 'NONE' })
     }
     if (params.get('view') === 'stats') return success(await getSpecialPrescriptionStats(params))
     if (params.has('dateKey')) return success(await getSpecialPrescriptionDay(params.get('dateKey')))
-    return success({ ...await listSpecialPrescriptionDays(offset(params)), featureOn: specialPrescriptionEnabled() })
+    return success({ ...await listSpecialPrescriptionDays(offset(params)), featureOn: specialPrescriptionEnabled(), titleWriteOn: specialPrescriptionTitleWritesEnabled() })
   } catch (error) { return failure(error) }
 }
 
@@ -46,7 +48,7 @@ export async function PUT(request: Request) {
     const guard = await requireAdmin('entertainment_manage')
     if (!guard.user) return guard.response
     const input = await request.json().catch(() => null)
-    return success({ day: await saveSpecialPrescription(input?.config, guard.user.id, input?.revision, undefined, input?.previousDate) })
+    return success({ day: await saveSpecialPrescription(input?.config, guard.user.id, input?.revision, undefined, input?.previousDate, true) })
   } catch (error) { return failure(error) }
 }
 

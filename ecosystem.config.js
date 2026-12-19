@@ -15,7 +15,8 @@ module.exports = {
         SHUN_ITEMS_ENABLED: "true",
         PROFILE_POST_COLLECTION_WRITE_POLICY: "reader-v1",
         FRAME_CREATOR_WEEKLY_SALARY_V2: "1",
-        DAILY_PRESCRIPTION_SPECIAL_V2: "1"
+        DAILY_PRESCRIPTION_SPECIAL_V2: "1",
+        DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: "0"
       }
     },
     {

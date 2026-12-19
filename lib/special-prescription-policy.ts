@@ -9,10 +9,15 @@ export type SpecialPrescriptionConfig = {
   enabled: boolean
   songMode: SongMode
   songIds: string[]
+  lyricTitleKeys?: string[] | null
   feeMode: FeeMode
   minimum: number | null
   maximum: number | null
 }
+
+export const normalizeLyricTitleKey = (title: string) => title.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
+
+export const specialPrescriptionTitleWritesEnabled = (env = process.env) => env.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES === '1'
 
 export const SPECIAL_PRESCRIPTION_MAX_FEE = 1_000_000
 
@@ -38,7 +43,16 @@ export function parseSpecialPrescription(input: unknown): SpecialPrescriptionCon
   const songMode = obj.songMode
   if (songMode !== 'DEFAULT' && songMode !== 'SINGLE' && songMode !== 'POOL') throw new SpecialPrescriptionError('INVALID_SONG_MODE')
   const songIds: string[] = []
-  if (songMode !== 'DEFAULT') {
+  let lyricTitleKeys: string[] | null | undefined = obj.lyricTitleKeys === null ? null : undefined
+  if (songMode !== 'DEFAULT' && obj.lyricTitleKeys != null) {
+    if (!Array.isArray(obj.lyricTitleKeys)) throw new SpecialPrescriptionError('INVALID_LYRIC_TITLES')
+    lyricTitleKeys = obj.lyricTitleKeys.map((value: unknown) => {
+      if (typeof value !== 'string' || value.length > 191 || !normalizeLyricTitleKey(value)) throw new SpecialPrescriptionError('INVALID_LYRIC_TITLES')
+      return normalizeLyricTitleKey(value)
+    })
+    if (new Set(lyricTitleKeys).size !== lyricTitleKeys.length) throw new SpecialPrescriptionError('DUPLICATE_SONG')
+    if (songMode === 'SINGLE' ? lyricTitleKeys.length !== 1 : lyricTitleKeys.length < 2) throw new SpecialPrescriptionError('INVALID_SONG_COUNT')
+  } else if (songMode !== 'DEFAULT') {
     if (!Array.isArray(obj.songIds)) throw new SpecialPrescriptionError('INVALID_SONGS')
     for (const value of obj.songIds) {
       if (typeof value !== 'string' || !value || value.length > 191 || value !== value.trim()) throw new SpecialPrescriptionError('INVALID_SONGS')
@@ -58,7 +72,7 @@ export function parseSpecialPrescription(input: unknown): SpecialPrescriptionCon
   const minimum = feeMode === 'DEFAULT' ? null : fee(obj.minimum)
   const maximum = feeMode === 'RANGE' ? fee(obj.maximum) : minimum
   if (minimum !== null && maximum !== null && minimum > maximum) throw new SpecialPrescriptionError('INVALID_FEE_RANGE')
-  return { dateKey, name: obj.name.trim(), enabled: obj.enabled, songMode, songIds, feeMode, minimum, maximum }
+  return { dateKey, name: obj.name.trim(), enabled: obj.enabled, songMode, songIds, feeMode, minimum, maximum, ...(lyricTitleKeys !== undefined ? { lyricTitleKeys } : {}) }
 }
 
 export function pickSpecialSongId(songIds: readonly string[], random: (max: number) => number): string {
