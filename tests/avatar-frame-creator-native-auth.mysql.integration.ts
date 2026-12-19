@@ -34,6 +34,15 @@ test('native creator earnings route accepts real bearer sessions and cannot read
   await db.frameRevenueMonth.create({data:{creatorId:creator.id,month,capUnits:BigInt(1874000)}})
   await settleFrameCreatorSalarySnapshot({creatorId:creator.id,weekStart:period.start,activationWeekStart:period.start,eligibleProjectCount:1},{db,clock:()=>now})
   const [owner,foreign]=await Promise.all([creator,other].map(async row=>issueMobileSession((await getMobileUserById(row.id))!)))
+  const {NextRequest}=await import('next/server')
+  const {middleware}=await import('../middleware')
+  const authHeaders={Authorization:'Bearer '+owner.accessToken}
+  const nativeIngress=await middleware(new NextRequest('https://ecfc.fans/api/studio/frame-revenue',{headers:authHeaders}))
+  assert.equal(nativeIngress.headers.get('x-middleware-next'),'1')
+  for(const [path,method] of [['/api/studio/frame-revenue/anything','GET'],['/api/studio/frame-revenue','POST']]){
+   const blocked=await middleware(new NextRequest('https://ecfc.fans'+path,{headers:authHeaders,method}))
+   assert.notEqual(blocked.headers.get('x-middleware-next'),'1')
+  }
   const base='https://example.invalid/api/studio/frame-revenue?month='+month
   const read=(token:string,query='')=>GET(new Request(base+query,{headers:{Authorization:'Bearer '+token}}))
   const ok=await read(owner.accessToken)
