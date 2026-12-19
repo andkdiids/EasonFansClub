@@ -64,3 +64,34 @@ test('production floor runs before activation, cannot be skipped on restore, and
   assert.match(workflow, /first_special_prescription_title_writes:[\s\S]*?default: false/)
   assert.match(workflow, /FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES" == 1[\s\S]+workflow_dispatch[\s\S]+skip-db/)
 })
+
+test('title-write reboot snapshots accept only a single exact Web value and fail closed on stale values', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ecfc-rx-title-dump-'))
+  const dump = join(root, 'dump.pm2')
+  const probe = (apps, expected) => {
+    writeFileSync(dump, JSON.stringify(apps))
+    return spawnSync(bash, ['-c', 'source scripts/deploy-safety.sh; deploy_prescription_title_writes_dump_matches "$1"', 'test', expected], {
+      env: { ...process.env, PM2_HOME: forward(root) }, encoding: 'utf8',
+    }).status
+  }
+  const key = 'DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES'
+  try {
+    assert.equal(probe([{ name: 'easonfansclub', env: { [key]: '0' } }, { name: 'instagram-sync-worker' }], '0'), 0)
+    assert.equal(probe([{ pm2_env: { name: 'easonfansclub', env: { [key]: '1' }, [key]: '1' } }], '1'), 0)
+    assert.notEqual(probe([{ name: 'easonfansclub', env: { [key]: '0' }, [key]: '1' }], '0'), 0)
+    assert.notEqual(probe([{ name: 'easonfansclub', env: {} }], '0'), 0)
+    assert.notEqual(probe([{ name: 'easonfansclub', [key]: '0' }, { name: 'easonfansclub', [key]: '0' }], '0'), 0)
+  } finally {
+    if (existsSync(dump)) unlinkSync(dump)
+    rmdirSync(root)
+  }
+})
+
+test('candidate and automatic external rollback verify both actual and persisted title-write mode', () => {
+  const deploy = readFileSync('scripts/deploy-production-git.sh', 'utf8')
+  const rollback = readFileSync('scripts/rollback-production-git.sh', 'utf8')
+  assert.match(deploy, /deploy_prescription_title_writes_proc_matches "\$pm2_pid" 0[\s\S]*?SPECIAL_PRESCRIPTION_TITLE_WRITES_PREVIOUS_WEB_FLAG=0/)
+  assert.match(deploy, /deploy_prescription_title_writes_dump_matches 0[\s\S]*?SPECIAL_PRESCRIPTION_TITLE_WRITES_PREVIOUS_PM2_DUMP_FLAG=0/)
+  assert.match(deploy, /if pm2 save[^\n]*\n[\s\S]+?deploy_prescription_title_writes_dump_matches "\$title_writes_target_flag"/)
+  assert.match(rollback, /pm2 save[^\n]*\n\s+deploy_prescription_title_writes_dump_matches "\$title_writes_restore"/)
+})

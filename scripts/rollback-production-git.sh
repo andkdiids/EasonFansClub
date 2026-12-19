@@ -115,6 +115,8 @@ prescription_restore="$(deploy_special_prescription_web_flag "$rollback_target")
 
 deploy_prescription_title_floor_allows "${APP_DIR}/shared" "$rollback_target" ||
   die "Rollback target cannot read lyric title schedules."
+title_writes_failed="$(deploy_prescription_title_writes_flag "$active_target")" ||
+  die "Failed release title write flag is indeterminate."
 title_writes_restore="$(deploy_prescription_title_writes_flag "$rollback_target")" ||
   die "Rollback title write flag is indeterminate."
 
@@ -247,6 +249,12 @@ verify_local_health || die "Rollback release SHA or local health verification fa
 if [ "$salary_force_off" = true ]; then
   pm2 save >/dev/null 2>&1 || die "Web OFF is live but the PM2 reboot snapshot did not persist."
   echo "CREATOR_SALARY_WEB_FLAG=0"
+fi
+if [ "$title_writes_failed" != "$title_writes_restore" ]; then
+  pm2 save >/dev/null 2>&1 || die "Web is restored but the title-write reboot snapshot did not persist."
+  deploy_prescription_title_writes_dump_matches "$title_writes_restore" ||
+    die "Restored Web reboot snapshot has an unexpected title-write flag."
+  echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PM2_DUMP_FLAG=$title_writes_restore"
 fi
 if ! printf '%s\n' "$EXPECTED_SHA" > "${active_target}/.deploy-failed"; then
   echo "WARNING: rollback verified, but the failed-candidate marker could not be written." >&2

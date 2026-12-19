@@ -1276,9 +1276,13 @@ NODE
       # deploy (root cause of the 2026-11-28 SHUN_ITEMS_ENABLED incident).
       if pm2 save >/dev/null 2>&1; then
         echo "PM2_PROCESS_LIST_SAVED app=${app_name}"
+        if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then
+          deploy_prescription_title_writes_dump_matches "$title_writes_target_flag" || return 1
+          echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PM2_DUMP_FLAG=$title_writes_target_flag"
+        fi
       else
         echo "WARN_PM2_SAVE_FAILED resurrect snapshot may be stale" >&2
-        if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${salary_candidate_flag:-0}" != "${salary_previous_flag:-0}" ]]; then return 1; fi
+        if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${salary_candidate_flag:-0}" != "${salary_previous_flag:-0}" || "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then return 1; fi
       fi
       return 0
     fi
@@ -1521,6 +1525,10 @@ fi
 if [ "$title_writes_previous" = 0 ] && [ "$title_writes_candidate" = 1 ]; then
   read_pm2_snapshot "$PM2_APP_NAME" && deploy_prescription_title_writes_proc_matches "$pm2_pid" 0 ||
     die "Live title writes are not verified OFF."
+  echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PREVIOUS_WEB_FLAG=0"
+  deploy_prescription_title_writes_dump_matches 0 ||
+    die "The previous Web reboot snapshot does not verify title writes OFF."
+  echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PREVIOUS_PM2_DUMP_FLAG=0"
   # Existing health verification here checks SHA and both live PM2 processes.
   # The Web process was started by the previous reader build, with explicit OFF.
   check_health "$previous_target" "$previous_sha" ||

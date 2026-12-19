@@ -625,3 +625,21 @@ deploy_prescription_title_writes_proc_matches() {
     } catch { process.exit(1); }
   ' "$1" "$2"
 }
+
+deploy_prescription_title_writes_dump_matches() {
+  node -e '
+    try {
+      const [expected] = process.argv.slice(1);
+      if (!/^[01]$/.test(expected)) throw Error();
+      const path = require("node:path");
+      const dump = path.join(process.env.PM2_HOME || path.join(require("node:os").homedir(), ".pm2"), "dump.pm2");
+      const apps = JSON.parse(require("node:fs").readFileSync(dump, "utf8"));
+      const web = apps.filter(a => (a.name ?? a.pm2_env?.name) === "easonfansclub");
+      if (web.length !== 1) throw Error();
+      const key = "DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES";
+      const app = web[0];
+      const values = [app.env?.[key], app[key], app.pm2_env?.env?.[key], app.pm2_env?.[key]].filter(v => v !== undefined);
+      if (!values.length || values.some(v => v !== expected)) throw Error();
+    } catch { process.exit(1); }
+  ' "$1"
+}
