@@ -18,9 +18,12 @@ test('combined UI rejects another packet receipt, retries same key, and marks on
       const context=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'})
       await serveShell(context,bundle.css)
       const keys:string[]=[]
+      let soldOutLookup=false
       await context.route('**/api/redemption-codes/packets*',async route=>{
         const body=route.request().postDataJSON()
-        if(body.action==='LOOKUP') return route.fulfill({json:packet})
+        if(body.action==='LOOKUP') return route.fulfill({json:soldOutLookup ? {
+          ...packet,status:'SOLD_OUT',remaining:0,mine:[{id:'synthetic-receipt',status:'GRANTED',createdAt:timestamp,pointsAmount:27,rewardSnapshot:reward}],
+        } : packet})
         if(body.action==='CLAIM') {
           assert.equal(body.protocol,'COMBINED_RECEIPT_V1')
           keys.push(body.requestKey)
@@ -55,6 +58,14 @@ test('combined UI rejects another packet receipt, retries same key, and marks on
       await page.keyboard.press('Escape')
       await details.waitFor({state:'hidden'})
       assert.equal(keys.length,2)
+      soldOutLookup=true
+      await page.reload()
+      await page.addScriptTag({content:'window.__name = fn => fn'})
+      await page.addScriptTag({content:bundle.js})
+      await page.locator('#packet-password').fill('sample packet password')
+      await page.getByRole('button',{name:'开',exact:true}).click()
+      await page.getByText('组合限定勋章',{exact:true}).waitFor()
+      assert.equal(keys.length,2,'a sold-out owned lookup displays the proven receipt, never another claim')
       await context.close()
     } finally { await browser.close() }
   }
