@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - app/api/posts/**
+      - app/drafts/page.tsx
+      - app/posts/new/page.tsx
+      - components/DraftLifecycleBox.tsx
+      - components/PostCreateForm.tsx
+      - lib/post-draft-lifecycle-client.ts
+      - tests/post-draft-lifecycle-web-browser.test.ts
       - lib/post-draft-lifecycle-v2.ts
       - lib/live-photo-service.ts
       - lib/web-post-video-cleanup.ts
@@ -53,3 +59,18 @@ jobs:
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci ecfc_post_draft_lifecycle_qa < prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql
           pnpm exec prisma generate
       - run: pnpm exec tsx --test tests/post-draft-lifecycle-v2-mysql.test.ts
+
+  web-draft-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec tsx --test tests/post-draft-lifecycle-web-browser.test.ts
+        env:
+          PROFILE_QA: '1'
