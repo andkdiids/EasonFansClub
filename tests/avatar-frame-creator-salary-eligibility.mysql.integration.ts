@@ -19,6 +19,7 @@ test('real MySQL: salary eligibility starts with historical published works, rec
   const { initializeFrameSalaryEligibility, lockFrameSalaryEligibilityWriter, recordFrameSalaryEligibility,
     firstCoveredFrameSalaryWeek, readFrameSalaryEligibleCounts } = await import('../lib/avatar-frame-creator-salary-eligibility')
   const { reviewFrameSubmission } = await import('../lib/studio/frame-review')
+  const { setFrameSalaryInvalidDuplicate } = await import('../lib/avatar-frame-creator-salary-duplicate')
   const tag = 'salary-elig-' + randomUUID()
   const users: string[] = []
   let initialized = false
@@ -75,6 +76,16 @@ test('real MySQL: salary eligibility starts with historical published works, rec
     })).find(x => x.creatorId === creator.id)?.eligibleProjectCount
     assert.equal(await getCount(weekStart, weekEnd), 2)
 
+    const replacementProduct = await db.frameMarketProduct.findUniqueOrThrow({where:{projectId:pending.id}})
+    const mark = {object:'fixture',productId:replacementProduct.id,invalidDuplicate:true,reason:'isolated duplicate decision'}
+    await assert.rejects(setFrameSalaryInvalidDuplicate(creator.id,mark,db),/REVIEW_PERMISSION_REVOKED/)
+    assert.deepEqual(await setFrameSalaryInvalidDuplicate(reviewer.id,mark,db),{invalidDuplicate:true,changed:true})
+    assert.deepEqual(await setFrameSalaryInvalidDuplicate(reviewer.id,mark,db),{invalidDuplicate:true,changed:false})
+    assert.equal(await getCount(weekStart,weekEnd),1)
+    assert.equal((await db.frameMarketProduct.findUniqueOrThrow({where:{id:replacementProduct.id}})).listed,true)
+    assert.deepEqual(await setFrameSalaryInvalidDuplicate(reviewer.id,{...mark,invalidDuplicate:false},db),{invalidDuplicate:false,changed:true})
+    assert.equal(await getCount(weekStart,weekEnd),2)
+    assert.equal(await db.adminActionLog.count({where:{adminId:reviewer.id,action:{startsWith:'FRAME_CREATOR_SALARY_DUPLICATE_'}}}),2)
     // Simulate an exclusion exactly on the exclusive week boundary in this disposable DB.
     await db.$transaction(async tx => {
       const tracking = await lockFrameSalaryEligibilityWriter(tx)
