@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSpecialPrescriptionDay, getSpecialPrescriptionStats, listSpecialPrescriptionDays, searchSpecialPrescriptionSongs } from '@/lib/special-prescription-admin'
-import { deleteSpecialPrescription, saveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
+import { deleteSpecialPrescription, getConfiguredSongCandidates, saveSpecialPrescription, specialPrescriptionEnabled } from '@/lib/special-prescription'
+import { prisma } from '@/lib/prisma'
 import { SpecialPrescriptionError } from '@/lib/special-prescription-policy'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 
@@ -28,6 +29,11 @@ export async function GET(request: Request) {
     if (!guard.user) return guard.response
     const params = new URL(request.url).searchParams
     if (params.get('view') === 'songs') return success(await searchSpecialPrescriptionSongs(params.get('q')?.trim().slice(0, 80) ?? '', offset(params)))
+    if (params.get('view') === 'song-preview') {
+      const id = params.get('songId')
+      if (!id || id.length > 191) throw new SpecialPrescriptionError('SONG_NOT_AVAILABLE', 400)
+      return success(await getConfiguredSongCandidates(prisma, id))
+    }
     if (params.get('view') === 'stats') return success(await getSpecialPrescriptionStats(params))
     if (params.has('dateKey')) return success(await getSpecialPrescriptionDay(params.get('dateKey')))
     return success({ ...await listSpecialPrescriptionDays(offset(params)), featureOn: specialPrescriptionEnabled() })

@@ -156,16 +156,37 @@ export async function prepareSpecialPrescription(
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
 }
 
-async function resolveConfiguredSong(tx: Prisma.TransactionClient, songId: string) {
+type ConfiguredSongReader = Pick<Prisma.TransactionClient, 'musicSong' | 'lyricPrescription'>
+type LyricChoice = (limit: number) => number
 
-  const song = await tx.musicSong.findUnique({ where: { id: songId }, select: SONG_SELECT })
+export async function getConfiguredSongCandidates(db: ConfiguredSongReader, songId: string) {
+  const song = await db.musicSong.findUnique({ where: { id: songId }, select: SONG_SELECT })
   if (!song?.title.trim() || song.MusicAlbum.status !== 'PUBLISHED') throw new SpecialPrescriptionError('SONG_NOT_AVAILABLE', 503)
-  const lyric = await tx.lyricPrescription.findFirst({
+  // Legacy excerpts have title and album text, not a MusicSong identifier.
+  // Do not treat an ambiguous title/album pair as a match for a specific version.
+  const identities = await db.musicSong.findMany({
+    where: { title: song.title, MusicAlbum: { name: song.MusicAlbum.name } },
+    take: 2,
+    select: { id: true },
+  })
+  const identityAmbiguous = identities.length !== 1 || identities[0].id !== song.id
+  const stored = identityAmbiguous ? [] : await db.lyricPrescription.findMany({
     where: { enabled: true, songTitle: song.title, albumTitle: song.MusicAlbum.name },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { text: true },
   })
+  const configured = stored.map(({ text }) => text.slice(0, 191)).filter((text) => text.trim())
   const line = song.lyrics?.split(/\r?\n/).map((value) => value.replace(/^(?:\[\d+:\d+(?:\.\d+)?\])+/, '').trim())
     .find((value) => value && !/^\[[a-z]+:/i.test(value))
-  return { id: song.id, text: (lyric?.text || line || song.title).slice(0, 191), songTitle: song.title, albumTitle: song.MusicAlbum.name }
+  return {
+    id: song.id, songTitle: song.title, albumTitle: song.MusicAlbum.name, identityAmbiguous,
+    excerpts: configured.length ? configured : [(line || song.title).slice(0, 191)],
+    source: configured.length ? 'CONFIGURED' as const : line ? 'TRACK_LYRIC' as const : 'TITLE' as const,
+  }
+}
+
+export async function resolveConfiguredSong(db: ConfiguredSongReader, songId: string, choose: LyricChoice = randomInt) {
+  const { id, songTitle, albumTitle, excerpts } = await getConfiguredSongCandidates(db, songId)
+  const text = excerpts.length > 1 ? excerpts[choose(excerpts.length)] : excerpts[0]
+  return { id, text, songTitle, albumTitle }
 }

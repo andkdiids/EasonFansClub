@@ -41,7 +41,10 @@ export async function listSpecialPrescriptionDays(offset: number, now = new Date
 export async function getSpecialPrescriptionDay(date: unknown) {
   const dateKey = validateSpecialDate(date)
   const day = await prisma.specialPrescriptionDay.findUnique({ where: { dateKey } })
-  if (!day?.name) return { day: null, songs: [], unavailableIds: [] }
+  const locked = Boolean(day?.lockedAt) || (dateKey === getBeijingDateKey() && Boolean(await prisma.entertainmentDailyDraw.findFirst({
+    where: { dateKey }, select: { id: true },
+  })))
+  if (!day?.name) return { day: null, locked, songs: [], unavailableIds: [] }
   const config = parseSpecialPrescription(day)
   const songs = []
   for (let offset = 0; offset < config.songIds.length; offset += 500) {
@@ -49,7 +52,7 @@ export async function getSpecialPrescriptionDay(date: unknown) {
     songs.push(...rows.map(formatSong))
   }
   const valid = new Set(songs.filter((song) => song.available).map((song) => song.id))
-  return { day, songs, unavailableIds: config.songIds.filter((id) => !valid.has(id)) }
+  return { day, locked, songs, unavailableIds: config.songIds.filter((id) => !valid.has(id)) }
 }
 
 export async function getSpecialPrescriptionStats(input: URLSearchParams) {
