@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { PrismaClient } from '@prisma/client'
 import { parse } from 'dotenv'
+import { previewFrameSalaryScheduler } from './frame-salary-scheduler-preflight'
 import { frameSalaryWorkerFlagIsUnambiguouslyOff } from './frame-salary-baseline-flags'
 import { initializeFrameSalaryEligibility, nextConfigurableFrameSalaryWeek, previewFrameSalaryEligibility } from '../lib/avatar-frame-creator-salary-eligibility'
 
@@ -8,9 +9,10 @@ const DAY = 86_400_000
 const shanghaiDay = (date: Date) => new Date(date.getTime() + DAY / 3).toISOString().slice(0, 10)
 
 async function main() {
-  const [mode, expectedWeek, writerSha, ...extra] = process.argv.slice(2)
+  const [mode, expectedWeek, writerSha, policyVersion = '-', ...extra] = process.argv.slice(2)
   if (extra.length || !/^[a-f0-9]{40}$/.test(writerSha ?? '') ||
-      (mode === 'preview' ? expectedWeek !== '-' : mode !== 'apply' || !/^20\d{2}-\d{2}-\d{2}$/.test(expectedWeek ?? ''))) {
+      (mode === 'preview' ? expectedWeek !== '-' : !['apply', 'scheduler-preview'].includes(mode) || !/^20\d{2}-\d{2}-\d{2}$/.test(expectedWeek ?? '')) ||
+      (mode === 'scheduler-preview' ? !/^[1-9][0-9]{0,8}$/.test(policyVersion) : policyVersion !== '-')) {
     throw new Error('FRAME_SALARY_BASELINE_INVALID_ARGUMENTS')
   }
   const rawShared = readFileSync('.env', 'utf8')
@@ -22,10 +24,15 @@ async function main() {
   const db = new PrismaClient({ datasourceUrl, log: [] })
   try {
     let evidence
-    if (mode === 'apply') {
+    if (mode === 'apply' || mode === 'scheduler-preview') {
       const boundary = new Date(expectedWeek + 'T00:00:00+08:00')
       if (!Number.isFinite(boundary.getTime()) || shanghaiDay(boundary) !== expectedWeek) {
         throw new Error('FRAME_SALARY_BASELINE_INVALID_ARGUMENTS')
+      }
+      if (mode === 'scheduler-preview') {
+        const preflight = await previewFrameSalaryScheduler(db, boundary, Number(policyVersion))
+        console.log(JSON.stringify({ mode, writerSha, ...preflight, workerFlagChanged: false, policyChanged: false, payoutsRun: false }))
+        return
       }
       evidence = await initializeFrameSalaryEligibility(db, boundary)
     } else {

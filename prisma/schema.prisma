@@ -1749,6 +1749,42 @@ model RegistrationDraft {
   @@index([expiresAt])
 }
 
+model SpecialPrescriptionReservation {
+  userId     String
+  dateKey    String   @db.VarChar(10)
+  revision   Int
+  points     Int
+  songId     String?
+  lyricId    String?
+  lyricText  String?
+  songTitle  String?
+  albumTitle String?
+  createdAt  DateTime @default(now())
+  User       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, dateKey, revision])
+  @@index([dateKey])
+}
+
+model SpecialPrescriptionDay {
+  dateKey   String    @id @db.VarChar(10)
+  revision  Int       @default(0)
+  name      String?   @db.VarChar(120)
+  enabled   Boolean   @default(false)
+  songMode  String    @default("DEFAULT") @db.VarChar(12)
+  songIds   Json
+  lyricTitleKeys Json?
+  feeMode   String    @default("DEFAULT") @db.VarChar(12)
+  minimum   Int?
+  maximum   Int?
+  lockedAt  DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  updatedBy String?
+
+  @@index([revision, dateKey])
+}
+
 model EntertainmentDailyDraw {
   id                  String             @id @default(cuid())
   dateKey             String
@@ -1759,6 +1795,10 @@ model EntertainmentDailyDraw {
   albumTitle          String?
   createdAt           DateTime           @default(now())
   userId              String
+  specialRevision     Int?
+  specialSongMode     String?             @db.VarChar(12)
+  specialFeeMode      String?             @db.VarChar(12)
+  specialSongId       String?             @db.VarChar(191)
   lyricPrescriptionId String?
   LyricPrescription   LyricPrescription? @relation(fields: [lyricPrescriptionId], references: [id], onDelete: Restrict)
   User                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1766,6 +1806,7 @@ model EntertainmentDailyDraw {
 
   @@unique([userId, dateKey])
   @@index([dateKey])
+  @@index([dateKey, specialRevision, specialSongId])
   @@index([lyricPrescriptionId])
   @@index([userId, createdAt])
   @@index([userId])
@@ -5357,6 +5398,7 @@ model User {
   DirectMessage                                          DirectMessage[]
   EmailVerification                                      EmailVerification[]
   EntertainmentDailyDraw                                 EntertainmentDailyDraw[]
+  SpecialPrescriptionReservations                        SpecialPrescriptionReservation[]
   ExperienceLog                                          ExperienceLog[]
   Feedback                                               Feedback[]
   FeedbackReply                                          FeedbackReply[]

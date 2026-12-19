@@ -1,0 +1,68 @@
+name: Special prescriptions isolated MySQL
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/entertainment.ts'
+      - 'lib/special-prescription*.ts'
+      - 'app/admin/entertainment/lyrics/**'
+      - 'app/api/admin/entertainment/special-prescriptions/**'
+      - 'prisma/migrations/*special_prescription*/migration.sql'
+      - 'prisma/migrations/*special_daily_prescription*/migration.sql'
+      - 'tests/special-prescription*.ts'
+      - '.github/workflows/special-prescription-isolated-mysql.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  prescription-ledger:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-rx-ci-only
+          MYSQL_DATABASE: ecfc_special_prescription_qa
+        ports: ['56193:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pisolated-rx-ci-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:isolated-rx-ci-only@127.0.0.1:56193/ecfc_special_prescription_qa
+      SPECIAL_PRESCRIPTION_TEST_DATABASE_URL: mysql://root:isolated-rx-ci-only@127.0.0.1:56193/ecfc_special_prescription_qa
+      MYSQL_PWD: isolated-rx-ci-only
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Prepare isolated base and apply only the exact pending migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          mkdir "$RUNNER_TEMP/prescription-baseline"
+          git show "$BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/prescription-baseline/schema.prisma"
+          pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/prescription-baseline/schema.prisma"
+          qa=(mysql --protocol=TCP -h 127.0.0.1 -P 56193 -uroot ecfc_special_prescription_qa)
+          test "$("${qa[@]}" -N -e 'SELECT DATABASE()')" = ecfc_special_prescription_qa
+          for migration in 20261219141500_special_daily_prescription 20261219141600_preserve_special_prescription_rolls 20261219183000_special_prescription_lyric_selections; do
+            path="prisma/migrations/$migration/migration.sql"
+            if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then "${qa[@]}" < "$path"; fi
+          done
+      - name: Verify versioned schedule, award, ledger and retry
+        run: pnpm exec tsx --test --test-concurrency=1 tests/special-prescription-policy.test.ts tests/special-prescription.mysql.integration.ts

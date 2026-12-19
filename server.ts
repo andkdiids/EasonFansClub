@@ -394,6 +394,7 @@ async function start() {
   // Keep the end-of-activity reconciliation in the same production process as
   // the custom HTTP/WebSocket entrypoint. Each candidate is re-checked and
   // locked in its own transaction, so overlapping ticks and restarts are safe.
+  let nextSpecialPrescriptionHealthAt = 0
   let activityAutoCheckInRunning = false
   const runActivityAutoCheckIn = async () => {
     if (!isDbMaintenanceAllowed()) return
@@ -412,6 +413,20 @@ async function start() {
         import('./lib/topic-activity-v2-lottery-fulfillment'),
         import('./lib/concert-reminders'),
       ])
+      const runSpecialPrescriptionHealth = process.env.DAILY_PRESCRIPTION_SPECIAL_V2 === '1'
+        && Date.now() >= nextSpecialPrescriptionHealthAt
+      const specialPrescriptionHealthTask = runSpecialPrescriptionHealth
+        ? import('./lib/special-prescription-health')
+            .then(({ notifySpecialPrescriptionUnavailableSongs }) => notifySpecialPrescriptionUnavailableSongs())
+            .then(({ invalidDays, notified }) => {
+              nextSpecialPrescriptionHealthAt = Date.now() + 5 * 60_000
+              if (notified) console.info('[daily-prescription.special-assets]', { invalidDays, notified })
+            })
+            .catch((error) => console.error('[daily-prescription.special-assets.failed]', {
+              errorName: error instanceof Error ? error.name : 'UNKNOWN',
+            }))
+        : Promise.resolve()
+
       const concertReminderTask = deliverDueConcertReminders()
         .then((result) => ({ ...result, failed: false as const }))
         .catch((error) => {
@@ -433,6 +448,7 @@ async function start() {
         expirePendingTopicLotterySubmissions({ batchSize: 50 }),
         drawDueTopicLotteries({ batchSize: 50 }),
         concertReminderTask,
+        specialPrescriptionHealthTask,
       ])
       await import('./lib/annual-memoir-worker')
         .then(({ runAnnualMemoirMaintenance }) => runAnnualMemoirMaintenance())

@@ -543,6 +543,38 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     assert.deepEqual(comparableBlocks.get(name), fields, `V1.1 prescription theme block exact: ${name}`)
     assert.ok(comparableBlocks.delete(name), `V1.1 prescription theme block registered: ${name}`)
   }
+  // Special prescription is additive: protect normal draw fields and all
+  // previous migrations while admitting only the versioned schedule/snapshot.
+  const specialDrawFields = [
+    'specialRevision Int?', 'specialSongMode String? @db.VarChar(12)',
+    'specialFeeMode String? @db.VarChar(12)', 'specialSongId String? @db.VarChar(191)',
+    '@@index([dateKey, specialRevision, specialSongId])',
+  ]
+  for (const [name, approved] of [
+    ['EntertainmentDailyDraw', specialDrawFields],
+    ['User', ['SpecialPrescriptionReservations SpecialPrescriptionReservation[]']],
+  ] as const) {
+    const lines = comparableBlocks.get(name)
+    assert.ok(lines, name)
+    for (const entry of approved) assert.equal(lines.filter((line) => line === entry).length, 1, name + '.' + entry)
+    comparableBlocks.set(name, lines.filter((line) => !approved.some((entry) => entry === line)))
+  }
+  const expectedSpecialPrescriptionModels = new Map([
+    ['SpecialPrescriptionDay', [
+      'dateKey String @id @db.VarChar(10)', 'revision Int @default(0)',
+      'name String? @db.VarChar(120)', 'enabled Boolean @default(false)',
+      'songMode String @default("DEFAULT") @db.VarChar(12)', 'songIds Json', 'lyricTitleKeys Json?',
+      'feeMode String @default("DEFAULT") @db.VarChar(12)', 'minimum Int?', 'maximum Int?',
+      'lockedAt DateTime?', 'createdAt DateTime @default(now())', 'updatedAt DateTime @updatedAt',
+      'updatedBy String?', '@@index([revision, dateKey])',
+    ]],
+    ['SpecialPrescriptionReservation', ["userId String","dateKey String @db.VarChar(10)","revision Int","points Int","songId String?","lyricId String?","lyricText String?","songTitle String?","albumTitle String?","createdAt DateTime @default(now())","User User @relation(fields: [userId], references: [id], onDelete: Cascade)","@@id([userId, dateKey, revision])","@@index([dateKey])"]],
+  ])
+  for (const [name, model] of expectedSpecialPrescriptionModels) {
+    assert.deepEqual(comparableBlocks.get(name), model, name + ' exact additive model')
+    assert.ok(comparableBlocks.delete(name))
+  }
+
   // Allow only the explicitly reviewed creator-revenue additions; existing
   // ledger and activity schema still go through the historical comparison.
   const creatorRevenueFields = new Map([

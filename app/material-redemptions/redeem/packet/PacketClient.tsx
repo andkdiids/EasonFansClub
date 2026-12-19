@@ -296,6 +296,7 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
         else setError(confirmMessage)
         return
       }
+      if (currentPacket.mine[0]?.status === 'CONFIRMING') return
       if (currentPacket.status !== 'ACTIVE' || (combined && currentPacket.claimPaused) || currentPacket.mine.length >= currentPacket.perUser) {
         if (combined && currentPacket.mine.length && !currentPacket.mine.some(confirmedCombinedReceipt)) setError(confirmMessage)
         return
@@ -399,6 +400,7 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
     : packet?.ordinaryReceipt
       ? [receipt ?? undefined,packet.mine[0]].find(row => confirmedOrdinaryReceipt(row,packet.id))
       : receipt || (!canClaim && packet?.mine[0]?.status === 'GRANTED' ? packet.mine[0] : undefined)
+  const awaitingProof = Boolean(packet && !outcome && (packet.mine[0]?.status === 'CONFIRMING' || (packet.ordinaryReceipt && packet.mine.length)))
   const combo = combined ? confirmedCombinedReceipt(outcome || undefined) : null
   const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
   // History details are part of the same overlay, not a different packet scene.
@@ -443,7 +445,7 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
             ? <img className={styles.cover} src={packet.coverUrl} width={72} height={72} alt="" referrerPolicy="no-referrer" />
             : <div className={styles.fortune} aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.2"><path d="M12 2.5c2.3 5.6 4.1 7.4 9.5 9.5-5.4 2.1-7.2 3.9-9.5 9.5-2.3-5.6-4.1-7.4-9.5-9.5 5.4-2.1 7.2-3.9 9.5-9.5Z"/><circle cx="12" cy="12" r="1.8"/></svg></div>}
           {packet ? <p className={styles.blessing}>{packet.blessing || '新年快乐，好运相随'}</p> : null}
-          {packet && !canClaim ? <p className={styles.result}>{packet.status==='ACTIVE'&&packet.claimPaused?'暂缓领取':(packet.ordinaryReceipt && packet.mine.length ? confirmMessage : (closedStatus[packet.status] ?? '已领取'))}</p> : null}
+          {packet && !canClaim ? <p className={styles.result} role={awaitingProof ? 'status' : undefined}>{awaitingProof ? confirmMessage : packet.status==='ACTIVE'&&packet.claimPaused?'暂缓领取':(closedStatus[packet.status] ?? '暂时无法领取')}</p> : null}
           {!packet ? <form className={styles.form} onSubmit={event => { event.preventDefault(); void openPacket() }}>
             <label className={styles.srOnly} htmlFor="packet-password">红包口令</label>
             <input id="packet-password" placeholder="输入口令" value={password} maxLength={100} required onChange={event => setPassword(event.target.value)} autoComplete="off"/>
@@ -451,7 +453,7 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
           </form> : canClaim ? <button type="button" className={styles.open} onClick={() => void openPacket()} disabled={busy}>{busy ? '…' : '开'}</button> : null}
           {packet && canClaim && busy ? <span className={styles.queueStatus} role="status">排队中，请勿重复点击</span> : null}
           {error ? <p className={styles.error} role="alert">{error}</p> : null}
-          {packet && (packet.ordinaryReceipt ? packet.mine.length > 0 : !combined && packet.mine[0]?.status === 'CONFIRMING') && !outcome ? <button type="button" className={styles.detailsButton} disabled={busy} onClick={async()=>{
+          {packet && awaitingProof ? <button type="button" className={styles.detailsButton} disabled={busy} onClick={async()=>{
             if(pending.current)return
             pending.current=true;setBusy(true);setError('')
             try {
@@ -462,13 +464,15 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
                 try{localStorage.removeItem(key)}catch{}
                 try{sessionStorage.removeItem(key)}catch{}
                 setPacket(current);setReceipt(current.mine[0]);setHistory(null)
-              } else if (current.id===packet.id && !current.ordinaryReceipt && current.mine[0]?.status==='GRANTED') {
+              } else if (current.id===packet.id && current.rewardMode===combinedMode && confirmedCombinedReceipt(current.mine[0])) {
+                setPacket(current);setReceipt(current.mine[0]);setHistory(null)
+              } else if (current.id===packet.id && current.rewardMode!==combinedMode && !current.ordinaryReceipt && current.mine[0]?.status==='GRANTED') {
                 setPacket(current);setReceipt(current.mine[0]);setHistory(null)
               } else setError(confirmMessage)
             } catch { setError(confirmMessage) }
             finally {pending.current=false;setBusy(false)}
           }}>重新确认到账</button> : null}
-          {packet && !canClaim && !(packet.ordinaryReceipt && packet.mine.length) ? <div className={styles.actions}>
+          {packet && !canClaim && !awaitingProof ? <div className={styles.actions}>
             <button type="button" ref={detailTrigger} className={styles.detailsButton} aria-expanded={false} onClick={showDetails}>查看详情</button>
           </div> : null}
         </div> : null}
