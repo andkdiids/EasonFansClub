@@ -92,14 +92,14 @@ export default function AdminSpecialPrescriptions() {
   }
 
   async function openDay(day: Pick<Day, 'dateKey'>, copy = false) {
-    setNotice(''); setStats(null); setExactSong('')
+    setBusy(true); setNotice(''); setStats(null); setExactSong('')
     try {
       const result = await request<{ day: Day | null; songs: Song[]; unavailableIds: string[] }>(new URLSearchParams({ dateKey: day.dateKey }))
       if (!result.day) { setNotice('当天没有特别处方。'); return }
       setOriginalDate(copy ? '' : day.dateKey)
       setForm(copy ? { ...result.day, dateKey: '', revision: 0, lockedAt: null, enabled: false } : result.day)
       setSelectedSongs(result.songs); setUnavailable(result.unavailableIds)
-    } catch (error) { setError(error) }
+    } catch (error) { setError(error) } finally { setBusy(false) }
   }
 
   async function save() {
@@ -130,7 +130,7 @@ export default function AdminSpecialPrescriptions() {
     } catch (error) { setError(error) }
   }
 
-  return <section className="mb-6 space-y-4 rounded border border-slate-300 p-4">
+  return <section id="special-prescriptions" className="mb-6 space-y-4 rounded border border-slate-300 p-4">
     <h2 className="text-lg font-semibold">特别处方</h2>
     {!feature && <p>特别处方尚未启用。</p>}
     {notice && <p role="status">{notice}</p>}
@@ -150,7 +150,7 @@ export default function AdminSpecialPrescriptions() {
     <fieldset disabled={!feature || readOnly || busy} className="grid max-w-3xl gap-3">
       <label>名称 <input maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/></label>
       <label>生效日期（北京时间） <input type="date" min={today} value={form.dateKey} onChange={(e) => setForm({ ...form, dateKey: e.target.value })}/></label>
-      <label>歌曲分配 <select value={form.songMode} onChange={(e) => {setSelectedSongs([]); setUnavailable([]); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [] })}}>
+      <label>歌曲分配 <select aria-label="歌曲分配" value={form.songMode} onChange={(e) => {setSelectedSongs([]); setUnavailable([]); setForm({ ...form, songMode: e.target.value as Day['songMode'], songIds: [] })}}>
         <option value="DEFAULT">默认随机</option><option value="SINGLE">指定单曲</option><option value="POOL">指定多曲随机</option>
       </select></label>
       {form.songMode !== 'DEFAULT' && <div className="space-y-2">
@@ -166,7 +166,7 @@ export default function AdminSpecialPrescriptions() {
           <button type="button" onClick={() => {setSelectedSongs((items) => items.filter((item) => item.id !== id)); setUnavailable(unavailable.filter((item) => item !== id)); setForm({ ...form, songIds: form.songIds.filter((item) => item !== id) })}}>移除</button>
         </li>})}</ul>
       </div>}
-      <label>挂号费奖励 <select value={form.feeMode} onChange={(e) => setForm({ ...form, feeMode: e.target.value as Day['feeMode'], minimum: null, maximum: null })}>
+      <label>挂号费奖励 <select aria-label="挂号费奖励" value={form.feeMode} onChange={(e) => setForm({ ...form, feeMode: e.target.value as Day['feeMode'], minimum: null, maximum: null })}>
         <option value="DEFAULT">默认随机</option><option value="FIXED">统一固定金额</option><option value="RANGE">指定随机区间</option>
       </select></label>
       {form.feeMode !== 'DEFAULT' && <label>{form.feeMode === 'FIXED' ? '固定挂号费' : '最低挂号费'} <input type="number" min={1} max={SPECIAL_PRESCRIPTION_MAX_FEE} value={form.minimum ?? ''} onChange={(e) => setForm({ ...form, minimum: e.target.value ? Number(e.target.value) : null })}/></label>}

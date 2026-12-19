@@ -105,6 +105,26 @@ test('real MySQL: Beijing midnight, stable single/pool IDs, original fee range, 
     assert.equal(stat.distribution.find(row => row.songId === selected.specialSongId)?.expectedRatio, .5)
     assert.deepEqual((await getSpecialPrescriptionDay(days[2])).unavailableIds, [])
 
+    await db.user.update({ where: { id: users[0] }, data: { role: 'ADMIN',
+      AdminPermission: { create: { permissionKey: 'entertainment_manage', enabled: true } } } })
+    await db.user.update({ where: { id: users[1] }, data: { role: 'SUPER_ADMIN' } })
+    const { notifySpecialPrescriptionUnavailableSongs } = await import('../lib/special-prescription-health')
+    const before = await notifySpecialPrescriptionUnavailableSongs(at(days[1]))
+    assert.equal(before.invalidDays, 0)
+    await db.musicAlbum.update({ where: { id: albumId }, data: { status: 'DRAFT' } })
+    const concurrentNotices = await Promise.all([1, 2].map(() => notifySpecialPrescriptionUnavailableSongs(at(days[1]))))
+    assert.ok(concurrentNotices.reduce((n, result) => n + result.notified, 0) >= 4)
+    assert.equal(await db.notification.count({ where: { recipientId: { in: users }, key: { in: [
+      'special-prescription-assets:' + days[1] + ':1', 'special-prescription-assets:' + days[2] + ':1',
+    ] } } }), 4)
+    const notices = await db.notification.findMany({ where: { recipientId: { in: users }, key: 'special-prescription-assets:' + days[2] + ':1' }, select: { recipientId: true, content: true } })
+    assert.deepEqual(new Set(notices.map((notice) => notice.recipientId)), new Set([users[0], users[1]]))
+    assert.equal(notices.some((notice) => notice.content?.includes(songs[0])), false)
+    assert.equal((await db.specialPrescriptionDay.findUniqueOrThrow({ where: { dateKey: days[2] } })).revision, 1)
+    assert.equal((await db.entertainmentDailyDraw.findUniqueOrThrow({ where: { id: pool.draw.id } })).points, pool.draw.points)
+    await assert.rejects(issueEntertainmentDailyDraw(users[1], at(days[2])), /SONG_NOT_AVAILABLE/)
+    assert.equal(await db.entertainmentDailyDraw.count({ where: { dateKey: days[2], userId: users[1] } }), 0)
+
   } finally {
     await db.pointLog.deleteMany({ where: { userId: { in: users } } })
     await db.user.deleteMany({ where: { id: { in: users } } })

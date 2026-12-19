@@ -5,3 +5,6 @@
 - 当前业务日来自北京时间，领取与后台管理共享日期行；第一个入账成功的事务锁住日期规则。领取失败依旧允许管理员在首笔成功前修改。相同版本再次领取重用服务端预留，不同版本不能结算旧预留。
 - 后台入口：娱乐天空 → 歌词处方 → 特别处方。请选择已公开的曲库条目；检测到失效条目时按后台提示处理，不改发曲库以外歌曲。没有设置特别处方的日期继续原流程。
 - 不导入示例安排；上线验证依赖专用非生产合成用户、曲库与账本验证。运行 `pnpm exec tsx --test tests/special-prescription-policy.test.ts` 和 `tests/special-prescription.mysql.integration.ts`；后者只接受显式回环 `ecfc_special_prescription_qa` 库。
+
+- 启用后，现有生产 Web 心跳每五分钟检查今天及明天的已启用自定义歌单。失效资源只发站内管理员提醒，按日期、配置版本和收件人去重；不静默改歌、不修改处方、不发挂号费。
+- 回环浏览器验收另需临时 HTTPS 实例、与实例一致的专用合成 JWT 密钥和同一隔离库。设置 `SPECIAL_PRESCRIPTION_TEST_HTTPS_ORIGIN` 只到 `https://127.0.0.1:<port>`，运行 `pnpm exec tsx --test tests/special-prescription-admin-browser.integration.ts`，勿配置真实账号。
