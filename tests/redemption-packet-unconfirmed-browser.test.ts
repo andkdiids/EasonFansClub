@@ -57,4 +57,3 @@ test('unproven owner claim never shows success and recheck is read-only', {
     } finally { await browser.close() }
   }
 })
-
