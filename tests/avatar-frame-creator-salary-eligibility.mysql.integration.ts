@@ -17,7 +17,7 @@ if (url) {
 test('real MySQL: salary eligibility starts with historical published works, records successful publication once, and snapshots week-end', { skip: !url }, async () => {
   const db = new PrismaClient({ datasourceUrl: url! })
   const { initializeFrameSalaryEligibility, lockFrameSalaryEligibilityWriter, recordFrameSalaryEligibility,
-    firstCoveredFrameSalaryWeek, readFrameSalaryEligibleCounts } = await import('../lib/avatar-frame-creator-salary-eligibility')
+    firstCoveredFrameSalaryWeek, readFrameSalaryEligibleCounts, previewFrameSalaryEligibility } = await import('../lib/avatar-frame-creator-salary-eligibility')
   const { reviewFrameSubmission } = await import('../lib/studio/frame-review')
   const { setFrameSalaryInvalidDuplicate } = await import('../lib/avatar-frame-creator-salary-duplicate')
   const tag = 'salary-elig-' + randomUUID()
@@ -48,10 +48,30 @@ test('real MySQL: salary eligibility starts with historical published works, rec
       activeSubmissionId: oldSubmission.id, avatarFrameId: frame.id, listed: false } })
     const pending = await makeProject('publication pending')
     const pendingSubmission = await makeSubmission(pending.id, 1, 'PENDING')
-    const coverage = await initializeFrameSalaryEligibility(db)
-    initialized = coverage.initialized
-    assert.equal(initialized, true)
+    const preview = await previewFrameSalaryEligibility(db)
+    assert.equal(preview.coveredFrom, null)
+    assert.equal(preview.eligibleWorks, 1)
+    assert.equal(await db.frameSalaryEligibilityEvent.count(), 0)
+    await assert.rejects(initializeFrameSalaryEligibility(db, new Date(preview.firstConfigurableWeek.getTime() + 7 * 86_400_000)), /FRAME_SALARY_EXPECTED_WEEK_CHANGED/)
+    assert.equal(await db.frameSalaryEligibilityEvent.count(), 0)
+    const unexpected = await db.frameSalaryEligibilityEvent.create({ data: { projectId: pending.id, creatorId: creator.id, eligible: false, effectiveAt: preview.capturedAt } })
+    try {
+      await assert.rejects(previewFrameSalaryEligibility(db), /FRAME_SALARY_UNINITIALIZED_HISTORY/)
+      await assert.rejects(initializeFrameSalaryEligibility(db, preview.firstConfigurableWeek), /FRAME_SALARY_UNINITIALIZED_HISTORY/)
+      assert.equal((await db.frameSalaryEligibilityTracking.findUniqueOrThrow({ where: { id: 1 } })).coveredFrom, null)
+    } finally {
+      await db.frameSalaryEligibilityEvent.delete({ where: { id: unexpected.id } })
+    }
+    const results = await Promise.all([1, 2].map(() => initializeFrameSalaryEligibility(db, preview.firstConfigurableWeek)))
+    const coverage = results.find(r => r.initialized)!
+    initialized = Boolean(coverage)
+    assert.equal(results.filter(r => r.initialized).length, 1)
+    assert.equal(coverage.inserted, 1)
+    assert.deepEqual(results.map(r => r.coveredFrom), [coverage.coveredFrom, coverage.coveredFrom])
     assert.equal((await initializeFrameSalaryEligibility(db)).initialized, false)
+    assert.equal(await db.frameCreatorSalaryPeriod.count(), 0)
+    assert.equal(await db.frameCreatorWeeklySalary.count(), 0)
+    assert.equal(await db.pointLog.count({ where: { userId: creator.id } }), 0)
     assert.equal(await db.frameSalaryEligibilityEvent.count({ where: { creatorId: creator.id, eligible: true } }), 1)
     assert.equal(await db.frameSalaryEligibilityEvent.count({ where: { projectId: pending.id } }), 0)
     const weekStart = firstCoveredFrameSalaryWeek(coverage.coveredFrom)

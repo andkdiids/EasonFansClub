@@ -1,0 +1,125 @@
+name: Initialize creator salary eligibility
+on:
+  workflow_dispatch:
+    inputs:
+      expected_live_sha:
+        description: Exact deployed main SHA, verified for both Web and Worker
+        required: true
+        type: string
+      apply_baseline:
+        description: Capture baseline (unchecked only previews; no payout)
+        type: boolean
+        required: false
+        default: false
+      expected_beijing_monday:
+        description: Previewed first future eligible Monday YYYY-MM-DD; required only to apply
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify-and-capture:
+    if: github.ref == 'refs/heads/main'
+    environment: Production
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Require protected main and verify both public sites
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_live_sha }}
+          APPLY: ${{ inputs.apply_baseline && '1' || '0' }}
+          WEEK: ${{ inputs.expected_beijing_monday }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+          if [[ "$APPLY" == 1 ]]; then
+            [[ "$WEEK" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]]
+          else
+            [[ -z "$WEEK" ]]
+          fi
+          node scripts/assert-release-main.mjs
+          for domain in ecfc.fans www.ecfc.fans; do
+            curl -fsS --max-time 20 "https://$domain/api/health/live" | node -e '
+              const b = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+              if (b.ok !== true || b.release !== process.env.EXPECTED_SHA) process.exit(1);
+            '
+          done
+      - name: Configure deployment SSH
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          PINNED_HOST_KEY_SHA256: ${{ vars.PRODUCTION_SSH_HOST_KEY_SHA256 }}
+        run: |
+          set -euo pipefail
+
+          install -d -m 700 "${HOME}/.ssh"
+          printf '%s\n' "${SERVER_SSH_KEY}" \
+            | tr -d '\r' \
+            > "${RUNNER_TEMP}/easonfansclub_deploy_key"
+          chmod 600 "${RUNNER_TEMP}/easonfansclub_deploy_key"
+
+          echo "===== [ssh] Verify Tencent Cloud host key against the protected fingerprint ====="
+          scan_file="${RUNNER_TEMP}/easonfansclub_host_scan"
+          verified_file="${RUNNER_TEMP}/easonfansclub_known_hosts"
+          key_line_file="${RUNNER_TEMP}/easonfansclub_host_key_line"
+          timeout 30s ssh-keyscan \
+            -T 15 \
+            -p "${SERVER_PORT}" \
+            -H "${SERVER_HOST}" \
+            > "${scan_file}" 2>/dev/null
+          : > "${verified_file}"
+          while IFS= read -r entry; do
+            [[ -n "${entry}" && "${entry}" != \#* ]] || continue
+            printf '%s\n' "${entry}" > "${key_line_file}"
+            fingerprint="$(ssh-keygen -lf "${key_line_file}" -E sha256 | awk 'NR == 1 { print $2 }')"
+            if [[ "${fingerprint}" == "${PINNED_HOST_KEY_SHA256}" ]]; then
+              printf '%s\n' "${entry}" >> "${verified_file}"
+            fi
+          done < "${scan_file}"
+          if [[ ! -s "${verified_file}" ]]; then
+            echo "::error::Scanned Tencent Cloud host key did not match the protected fingerprint."
+            exit 1
+          fi
+          ssh-keygen -lf "${verified_file}" -E sha256 \
+            | awk '{ print $2 }' \
+            | grep -Fx -- "${PINNED_HOST_KEY_SHA256}" >/dev/null
+          install -m 600 "${verified_file}" "${HOME}/.ssh/known_hosts"
+          chmod 600 "${HOME}/.ssh/known_hosts"
+
+      - name: Preview or capture baseline only
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+          EXPECTED_SHA: ${{ inputs.expected_live_sha }}
+          APPLY: ${{ inputs.apply_baseline && '1' || '0' }}
+          EXPECTED_WEEK: ${{ inputs.expected_beijing_monday }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER_HOST" =~ ^[A-Za-z0-9._-]+$ && "$SERVER_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          [[ "$SERVER_PORT" =~ ^[0-9]{1,5}$ ]]
+          (( 10#${SERVER_PORT} >= 1 && 10#${SERVER_PORT} <= 65535 ))
+          mode=preview
+          week=-
+          if [[ "$APPLY" == 1 ]]; then mode=apply; week="$EXPECTED_WEEK"; fi
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$week" == '-' || "$week" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]]
+          cat scripts/deploy-safety.sh scripts/frame-salary-baseline-production.sh \
+            | timeout --signal=TERM --kill-after=10s 2m ssh \
+                -i "$RUNNER_TEMP/easonfansclub_deploy_key" -p "$SERVER_PORT" \
+                -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+                -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+                "$SERVER_USER@$SERVER_HOST" bash -s -- "$EXPECTED_SHA" "$mode" "$week"
