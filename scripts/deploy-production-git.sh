@@ -824,6 +824,15 @@ for required_path in package.json pnpm-lock.yaml server.ts ecosystem.config.js p
   test -e "${release_dir}/${required_path}" || die "Release is missing required path: ${required_path}"
 done
 
+# Any first prescription activation must be explicit, pinned, and app-only.
+prescription_previous="$(deploy_special_prescription_web_flag "$previous_target")" || die "Previous prescription runtime flag is indeterminate."
+prescription_candidate="$(deploy_special_prescription_web_flag "$release_dir")" || die "Candidate prescription runtime flag is indeterminate."
+if [ "$prescription_previous" = 0 ] && [ "$prescription_candidate" = 1 ]; then
+  [ "$db_mode" = skip-db ] && [ "${FIRST_SPECIAL_PRESCRIPTION_ENABLE:-0}" = 1 ] &&
+    [ "$previous_sha" = 8ab5d9fd8d7f1395d4ccbc800d60656b301a59c9 ] ||
+    die "First prescription activation requires protected skip-db approval and the reviewed live base."
+fi
+
 # Reject an unreviewed first activation before any database phase or live switch.
 salary_previous_flag="$(deploy_frame_salary_web_flag "$previous_target")" || die "Previous Web creator salary flag is indeterminate."
 salary_candidate_flag="$(deploy_frame_salary_web_flag "$release_dir")" || die "Candidate Web creator salary flag is indeterminate."
@@ -1202,6 +1211,9 @@ try {
       ...(appName === 'easonfansclub' ? {
         PORT: port, FRAME_CREATOR_WEEKLY_SALARY_V2: app.env?.FRAME_CREATOR_WEEKLY_SALARY_V2 === "1" ? "1" : "0",
       } : {}),
+      ...(appName === 'easonfansclub' ? {
+        DAILY_PRESCRIPTION_SPECIAL_V2: app.env?.DAILY_PRESCRIPTION_SPECIAL_V2 === "1" ? "1" : "0",
+      } : {}),
       DEPLOY_SHA: releaseSha,
       DATABASE_URL: databaseUrl,
       DEPLOY_DB_MAINTENANCE_HOLD_FILE: dbMode === 'skip-db' ? maintenanceHoldFile : '',
@@ -1232,6 +1244,10 @@ NODE
         salary_target_flag="$(deploy_frame_salary_web_flag "$(deploy_current_target "$current_link")")" || return 1
         if ! deploy_frame_salary_web_proc_matches "$pm2_pid" "$salary_target_flag"; then sleep 1; continue; fi
         echo "CREATOR_SALARY_WEB_FLAG=$salary_target_flag"
+        local prescription_target_flag
+        prescription_target_flag="$(deploy_special_prescription_web_flag "$(deploy_current_target "$current_link")")" || return 1
+        if ! deploy_special_prescription_web_proc_matches "$pm2_pid" "$prescription_target_flag"; then sleep 1; continue; fi
+        echo "SPECIAL_PRESCRIPTION_WEB_FLAG=$prescription_target_flag"
       fi
       echo "PM2_RELEASE_SHA_MATCH app=${app_name} sha=${release_sha}"
       # systemd starts PM2 with `pm2 resurrect`, which only restores the dump
@@ -1356,6 +1372,12 @@ verify_restored_release() {
 }
 
 rollback_release() {
+  if [ "${prescription_previous:-0}" != "${prescription_candidate:-0}" ]; then
+    (cd "$release_dir" && NODE_ENV=production timeout 30s node scripts/special-prescription-production-preflight.mjs) || {
+      echo "Prescription flag changed and the empty schedule could not be reconfirmed; automatic rollback blocked." >&2
+      return 1
+    }
+  fi
   local previous_sha
   assert_release_valid "${previous_target}" || {
     echo "Previous release is no longer a valid rollback target: ${previous_target}" >&2
@@ -1469,6 +1491,11 @@ if [ "$salary_explicit_approval" = 1 ]; then
   ( cd "$previous_target" && NODE_ENV=production timeout 35s node --import tsx scripts/frame-salary-baseline.ts scheduler-preview 2026-12-21 "$previous_sha" 1 ) \
     || die "Fresh first creator salary policy/cron proof failed; no runtime switch attempted."
   echo "FIRST_CREATOR_SALARY_PREFLIGHT=PASS"
+fi
+if [ "$prescription_previous" != "$prescription_candidate" ]; then
+  (cd "$release_dir" && NODE_ENV=production timeout 30s node scripts/special-prescription-production-preflight.mjs) ||
+    die "Special prescription migration/empty-schedule proof failed; no runtime switch attempted."
+  echo "SPECIAL_PRESCRIPTION_FLAG_PREFLIGHT=PASS"
 fi
 atomic_switch "${release_dir}"
 release_switched=true

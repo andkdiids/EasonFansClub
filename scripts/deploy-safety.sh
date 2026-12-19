@@ -538,3 +538,28 @@ deploy_frame_salary_first_enable_allowed() {
     [[ -z "$approval" || "$approval" == 0 ]] || return 1
   fi
 }
+
+deploy_special_prescription_web_flag() {
+  node -e '
+    try {
+      const apps = require(require("node:path").resolve(process.argv[1], "ecosystem.config.js")).apps;
+      const web = apps.filter(a => a.name === "easonfansclub");
+      if (web.length !== 1 || apps.some(a => a !== web[0] && a.env?.DAILY_PRESCRIPTION_SPECIAL_V2 !== undefined)) throw Error();
+      const value = web[0].env?.DAILY_PRESCRIPTION_SPECIAL_V2;
+      if (value !== undefined && value !== "0" && value !== "1") throw Error();
+      process.stdout.write(value ?? "0");
+    } catch { process.exit(2); }
+  ' "$1"
+}
+
+deploy_special_prescription_web_proc_matches() {
+  node -e '
+    try {
+      const [pid, expected] = process.argv.slice(1);
+      if (!/^[1-9][0-9]*$/.test(pid) || !/^[01]$/.test(expected)) throw Error();
+      const prefix = "DAILY_PRESCRIPTION_SPECIAL_V2=";
+      const matching = require("node:fs").readFileSync("/proc/" + pid + "/environ", "utf8").split("\0").filter(s => s.startsWith(prefix));
+      if (matching.length !== 1 || matching[0] !== prefix + expected) throw Error();
+    } catch { process.exit(1); }
+  ' "$1" "$2"
+}

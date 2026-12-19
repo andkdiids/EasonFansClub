@@ -8,3 +8,5 @@
 
 - 启用后，现有生产 Web 心跳每五分钟检查今天及明天的已启用自定义歌单。失效资源只发站内管理员提醒，按日期、配置版本和收件人去重；不静默改歌、不修改处方、不发挂号费。
 - 回环浏览器验收另需临时 HTTPS 实例、与实例一致的专用合成 JWT 密钥和同一隔离库。设置 `SPECIAL_PRESCRIPTION_TEST_HTTPS_ORIGIN` 只到 `https://127.0.0.1:<port>`，运行 `pnpm exec tsx --test tests/special-prescription-admin-browser.integration.ts`，勿配置真实账号。
+- 首次启用：合并后的提交标记 [infra-only]，待 8ab5d9fd 正式迁移及双端进程健康通过，再用受保护的 skip-db 工作流显式设置 first_special_prescription_enable=true 与 expected_live_sha。检查两条迁移已成功、北京时间当天及未来无已启用或锁定排期后才切换。不开设样例、不执行正式领取。Web 的挂号费创作者底薪参数保持不变。
+- 普通回滚不跨越处方开关。确需关闭时，用单独受保护发布且先确认无当天或未来有效排期；不能证明时保留开关，先处理排期或等待跨日。
