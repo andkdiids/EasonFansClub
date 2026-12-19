@@ -321,7 +321,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
           {motion && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={motion.url} alt={motion.ready ? name : ''} aria-hidden={!motion.ready} data-badge-museum-motion
-              className={styles.art} style={{ visibility: motion.ready ? 'visible' : 'hidden' }} draggable={false}
+              className={styles.art} style={{ visibility: motion.ready ? 'visible' : 'hidden' }} draggable={false} referrerPolicy="no-referrer"
               onLoad={motionLoaded} onError={motionFailed} />
           )}
         </div>

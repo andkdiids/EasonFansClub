@@ -13,6 +13,7 @@ import { getUserBadgeMetric } from '@/lib/badge-metrics'
 import { resolveBadgeAcquisitionDescription } from '@/lib/badge-acquisition'
 import { generateBadgeAcquisitionDescription, getZodiacFromRuleConfig, type SupportedBadgeRuleType } from '@/lib/badge-rules'
 import { activeUserBadgeWhere, calculateBadgeExpiresAt, currentUserBadgeWhere, isUserBadgeActive, remainingBadgeDays } from '@/lib/badge-validity'
+import { canGrantBadgeGifMotion } from '@/lib/badge-gif-visibility'
 import { INCIDENT_INVALID_ZODIAC_PERIOD_GRANT, isBadgeRevokeReason, type BadgeRevokeReason } from '@/lib/badge-revocation'
 import { resolveZodiacBadgeGrantEligibility, type ZodiacGrantHistoryRecord } from '@/lib/birthday-zodiac-grant'
 import { completeTask } from '@/lib/growth-tasks/service'
@@ -770,13 +771,14 @@ export async function getBadgeDetailForUser(userId: string, badgeId: string, vie
  */
 export async function getBadgeExhibitionGallery(viewerId?: string | null): Promise<BadgeGalleryView> {
   const isAuthenticated = Boolean(viewerId)
+  const exposeMotion = process.env.BADGE_GIF_DETAIL_ENABLED === '1'
   const [rawAllBadges, ownedRecords, equippedBadges] = await Promise.all([
     prisma.badge.findMany({
       where: viewerId
         ? { OR: [{ isEnabled: true, isActive: true }, { UserBadge: { some: { userId: viewerId, ...currentUserBadgeWhere() } } }] }
         : { isEnabled: true, isActive: true },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      select: BADGE_SERIAL_BADGE_SELECT,
+      select: { ...BADGE_SERIAL_BADGE_SELECT, ...(exposeMotion ? { motionAssetId: true } : {}) },
     }),
     viewerId
       ? prisma.userBadge.findMany({
@@ -807,6 +809,8 @@ export async function getBadgeExhibitionGallery(viewerId?: string | null): Promi
   }).canSeeExistence)
   const items = visibleBadges.flatMap((badge) => {
     const owned = recordByBadgeId.get(badge.id)
+    const motion = exposeMotion && Boolean(badge.motionAssetId)
+      && canGrantBadgeGifMotion(viewerId, badge, owned ?? null) ? { hasMotion: true } : {}
     const decision = resolveBadgeVisibility({
       viewerId,
       ownerId: viewerId,
@@ -823,12 +827,13 @@ export async function getBadgeExhibitionGallery(viewerId?: string | null): Promi
         ownershipStats.get(badge.id) || null,
         Boolean(badge.tierGroupCode && badge.tierLevel && highest.get(badge.tierGroupCode) === badge.tierLevel),
         equippedPositions.get(badge.id),
-      ), serialEdition: badgeSerialView(badge.serialEdition, owned.serialSlot?.serial)}]
+      ), ...motion, serialEdition: badgeSerialView(badge.serialEdition, owned.serialSlot?.serial)}]
     }
     if (decision.renderMode === 'PLACEHOLDER') return hiddenBadgePlaceholder(badge)
     if (!decision.canSeeMetadata) return []
     return [{
       ...publicBadge(badge),
+      ...motion,
       serialEdition: badgeSerialView(badge.serialEdition),
       status: 'NOT_OBTAINED' as const,
       obtainedAt: null,
