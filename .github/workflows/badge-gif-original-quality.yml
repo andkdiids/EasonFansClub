@@ -12,6 +12,7 @@ on:
       - 'lib/gif-display-*.ts'
       - 'scripts/badge-gif-worker.ts'
       - 'scripts/badge-gif-worker-launch.mjs'
+      - 'scripts/badge-gif-cos-canary.mjs'
       - 'deploy/systemd/badge-gif-worker.service.example'
       - 'prisma/schema.prisma'
       - 'prisma/migrations/*_badge_gif_*/migration.sql'
@@ -60,7 +61,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Verify dedicated worker launcher defaults and scoped runtime environment
-        run: node --test tests/badge-gif-worker-launch.test.mjs
+        run: node --test tests/badge-gif-worker-launch.test.mjs tests/badge-gif-cos-canary.test.mjs
       - name: Apply only the exact feature migration and verify full model drift
         shell: bash
         run: |

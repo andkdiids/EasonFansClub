@@ -52,8 +52,8 @@ export function resolveBadgeGifEnvironment(source) {
 
 function checkRelease(cfg){
   if(realpathSync(cfg.releaseDir)!==cfg.releaseDir)throw Error('Immutable explicit release path required')
-  // Provision only from successful trusted release metadata, never as a way to mask a SHA mismatch.
-  const stamp=join(cfg.releaseDir,'.ecfc-release-sha')
+  // The existing protected Web deploy atomically writes this only after verification.
+  const stamp=join(cfg.releaseDir,'.deployed-sha')
   const meta=lstatSync(stamp)
   if(!meta.isFile()||meta.size>64||readFileSync(stamp,'utf8').trim()!==cfg.expectedSha)throw Error('Exact release evidence missing')
   if(!lstatSync(cfg.temp).isDirectory())throw Error('Dedicated runtime scratch required')

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { resolve as localPath } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve as localPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {resolveBadgeGifEnvironment as resolve} from '../scripts/badge-gif-worker-launch.mjs'
 assert.equal(resolve({DATABASE_URL:'UNUSED',TENCENT_COS_BUCKET:'UNUSED'}),null)
@@ -42,4 +44,26 @@ assert.equal(off.stderr,'')
 const noArtifact=spawnSync(process.execPath,[launch,'--check'],{env:{...process.env,...c},encoding:'utf8'})
 assert.equal(noArtifact.status,78)
 assert.match(noArtifact.stderr,/^BADGE_GIF_SERVICE_PRECHECK_FAILED\s*$/)
+const fixture=realpathSync(mkdtempSync(join(tmpdir(),'ecfc-gif-launch-test-')))
+try{
+  const scratch=join(fixture,'scratch');mkdirSync(scratch)
+  const stage={...process.env,...c,ECFC_BADGE_GIF_RELEASE_ROOT:fixture,
+    ECFC_BADGE_GIF_MAINTENANCE_HOLD:join(fixture,'hold'),ECFC_BADGE_GIF_TMPDIR:scratch,
+    ECFC_BADGE_GIF_GIFSICLE:process.execPath}
+  const check=()=>spawnSync(process.execPath,[launch,'--check'],{env:stage,encoding:'utf8'})
+  writeFileSync(join(fixture,'.ecfc-release-sha'),c.ECFC_BADGE_GIF_EXPECTED_SHA+'\n')
+  assert.equal(check().status,78)
+  writeFileSync(join(fixture,'.deployed-sha'),'2'.repeat(40)+'\n')
+  assert.equal(check().status,78)
+  writeFileSync(join(fixture,'.deployed-sha'),c.ECFC_BADGE_GIF_EXPECTED_SHA+'\n')
+  const accepted=check()
+  assert.equal(accepted.status,0)
+  assert.match(accepted.stdout,/^BADGE_GIF_SERVICE_PRECHECK_OK /)
+}finally{
+  for(const name of ['.ecfc-release-sha','.deployed-sha']){
+    const p=join(fixture,name);if(existsSync(p))unlinkSync(p)
+  }
+  const scratch=join(fixture,'scratch');if(existsSync(scratch))rmdirSync(scratch)
+  rmdirSync(fixture)
+}
 console.log('PASS: default safe, contamination scrubbed, 8 invalid configurations fail closed')
