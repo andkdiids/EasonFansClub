@@ -1,3 +1,5 @@
+import {lockComposerOwner} from './post-composer-lifecycle'
+import {activeLifecycleDraftReferencesMedia} from './post-draft-lifecycle-v2'
 import {randomUUID} from 'node:crypto'
 import type {Prisma} from '@prisma/client'
 import {prisma} from '@/lib/prisma'
@@ -50,10 +52,22 @@ export async function cleanupOneWebPostVideo(storage: CleanupStorage, now = new 
   // The CAS shares attachment's READY/expiry/consumed conditions. A saved draft
   // extends expiry; a published attachment sets consumedByPostId. Both win or
   // lose before this worker is allowed to touch any objects.
-  const claimed = await prisma.webPostVideoAsset.updateMany({
+  const claim = (tx: Prisma.TransactionClient) => tx.webPostVideoAsset.updateMany({
     where: {...unclaimed, ...eligible, id: candidate.id},
     data: {state: 'CLEANUP', leaseToken, leaseUntil: new Date(now.getTime() + LEASE_MS)},
   })
+  const candidateOwner = candidate.kind === 'expiry'
+    ? await prisma.webPostVideoAsset.findUnique({where:{id:candidate.id}, select:{ownerId:true,state:true}}) : null
+  const claimed = candidateOwner?.state === 'READY' ? await prisma.$transaction(async tx => {
+    await lockComposerOwner(tx, candidateOwner.ownerId)
+    if (await activeLifecycleDraftReferencesMedia(tx, candidateOwner.ownerId, 'video', candidate.id)) {
+      // Keep the oldest expired draft asset from blocking unrelated cleanup.
+      await tx.webPostVideoAsset.updateMany({where:{...unclaimed, id:candidate.id, state:'READY', expiresAt:{lte:now}},
+        data:{expiresAt:new Date(now.getTime()+24*60*60_000)}})
+      return {count:0}
+    }
+    return claim(tx)
+  }) : await claim(prisma)
   if (!claimed.count) return 'idle'
   const owned = {id: candidate.id, state: 'CLEANUP', consumedByPostId: null, leaseToken}
   const row = await prisma.webPostVideoAsset.findFirst({

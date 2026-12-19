@@ -7,7 +7,7 @@ export const draftLifecycleId = /^[a-z0-9-]{16,64}$/
 export const DRAFT_BATCH_MAX = 50
 
 export class DraftLifecycleConflict extends Error {
-  constructor(public readonly code: 'DRAFT_CONFLICT' | 'DRAFT_GONE' | 'DRAFT_PROCESSING' = 'DRAFT_CONFLICT') {
+  constructor(public readonly code: 'DRAFT_CONFLICT' | 'DRAFT_GONE' | 'DRAFT_PROCESSING' | 'DRAFT_MEDIA_UNAVAILABLE' = 'DRAFT_CONFLICT') {
     super(code)
   }
 }
@@ -39,4 +39,15 @@ export async function settleSubmittedDraft(tx: Prisma.TransactionClient, userId:
     data: {state: ready ? 'PUBLISHED' : 'ACTIVE', version: {increment: 1},
       ...(ready ? {payload: '{}'} : {postId: null})},
   })
+}
+
+export async function activeLifecycleDraftReferencesMedia(tx: Prisma.TransactionClient, userId: string, kind: 'live' | 'video', identity: string) {
+  const path = kind === 'live' ? '$.imageUrls' : '$.videoAssetIds'
+  const rows = await tx.$queryRaw<Array<{id:string}>>`
+    SELECT id FROM PostDraftLifecycle
+    WHERE userId = ${userId} AND state IN ('ACTIVE','SUBMITTING')
+      AND JSON_CONTAINS(JSON_EXTRACT(payload, ${path}), JSON_QUOTE(${identity})) = 1
+    LIMIT 1
+  `
+  return rows.length === 1
 }

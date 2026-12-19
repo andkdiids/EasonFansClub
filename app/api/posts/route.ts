@@ -300,9 +300,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: '提交标识无效，请重新打开发布页。' }, { status: 400 })
   }
   const lifecycleRequested = request.headers.get('X-Post-Draft-Lifecycle') === '2'
-  if (lifecycleRequested && !draftLifecycleEnabled()) {
-    return NextResponse.json({ code: 'DRAFT_LIFECYCLE_DISABLED' }, {status: 404})
-  }
   const lifecycleId = request.headers.get('X-Post-Draft-Id')
   const lifecycleVersion = Number(request.headers.get('X-Post-Draft-Version'))
   const lifecycleDraft = lifecycleRequested && lifecycleId && draftLifecycleId.test(lifecycleId)
@@ -344,6 +341,9 @@ export async function POST(request: Request) {
   }
 
   phase = 'parse-request'
+  if (lifecycleRequested && !draftLifecycleEnabled()) {
+    return NextResponse.json({ code: 'DRAFT_LIFECYCLE_DISABLED' }, {status: 404})
+  }
   let body: Record<string, unknown>
   try {
     const parsed = await request.json()
@@ -576,7 +576,13 @@ export async function POST(request: Request) {
         if (await checkPublishDraft(tx, user.id, lifecycleDraft, retryPostId) === 'replay') {
           throw new DraftLifecycleConflict('DRAFT_PROCESSING')
         }
-      } else if (freshDraftId) await lockComposerOwner(tx, user.id)
+      } else if (freshDraftId || exactDraft || imageUrls.some(url => livePhotoIdFromMarker(url))) {
+        await lockComposerOwner(tx, user.id)
+        const legacyId = exactDraft?.id ?? freshDraftId
+        if (legacyId && await tx.postDraftLifecycle.findFirst({where:{id:legacyId,userId:user.id},select:{id:true}})) {
+          throw new DraftLifecycleConflict('DRAFT_GONE')
+        }
+      }
       const createdAt = new Date()
       // Repeat the server-clock boundary check immediately before persistence
       // so lengthy moderation/reference checks cannot consume the lead time.

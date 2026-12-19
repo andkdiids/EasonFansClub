@@ -53,7 +53,18 @@ export async function reconcileOneWebVideoSubmission(now = new Date()) {
     const post = intent.Post
     const finish = async (state: 'READY' | 'FAILED' | 'CANCELLED') => {
       await tx.webPostVideoSubmission.update({where: {postId: post.id}, data: {state}})
-      if (draftBound) await settleSubmittedDraft(tx, post.authorId, post.id, state === 'READY')
+      if (draftBound) {
+        if (state === 'FAILED') {
+          // Only reusable, uncommitted healthy assets are returned to their owner.
+          // If any rendition already has a formal media reference, fail closed.
+          const ready = await tx.webPostVideoAsset.findMany({where:{ownerId:post.authorId,consumedByPostId:post.id,state:'READY'},select:{id:true}})
+          if (ready.length && !await tx.postMedia.count({where:{url:{in:ready.map(a=>'/api/media/post-video/'+a.id+'/cover')},Post:{isDeleted:false}}})) {
+            await tx.webPostVideoAsset.updateMany({where:{ownerId:post.authorId,consumedByPostId:post.id,state:'READY',
+              id:{in:ready.map(a=>a.id)}},data:{consumedByPostId:null,expiresAt:new Date(now.getTime()+7*24*60*60_000)}})
+          }
+        }
+        await settleSubmittedDraft(tx, post.authorId, post.id, state === 'READY')
+      }
     }
     if (post.isDeleted || post.status !== 'DRAFT' || post.publicationStatus !== 'WAITING_REVIEW' || post.publishedAt) {
       await finish('CANCELLED')
