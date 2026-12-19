@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
 import styles from './badgeMuseumPreview.module.css'
 
-type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string } }
+type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -21,7 +21,53 @@ function prepareImage(src: string) {
   })
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition }: Props) {
+function useBadgeMuseumMotion(id: string | undefined) {
+  const [allowed, setAllowed] = useState(false)
+  const [item, setItem] = useState<{ id: string; url: string; ready: boolean; failed: boolean } | null>(null)
+  const grant = useRef<{ id: string; url: string } | null>(null)
+  useEffect(() => {
+    if (!id) return
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => {
+      const next = !document.hidden && !reduced.matches
+      setAllowed(next)
+      if (!next) setItem(current => current?.ready ? { ...current, ready: false } : current)
+    }
+    update()
+    if (typeof reduced.addEventListener === 'function') reduced.addEventListener('change', update)
+    else reduced.addListener(update)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      if (typeof reduced.removeEventListener === 'function') reduced.removeEventListener('change', update)
+      else reduced.removeListener(update)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [id])
+  useEffect(() => {
+    if (!id || !allowed || grant.current?.id === id) return
+    const controller = new AbortController()
+    void fetch('/api/badges/' + encodeURIComponent(id) + '/motion', {
+      cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) return
+      const data: unknown = await response.json()
+      if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string' || data.url.length > 4096) return
+      const url = new URL(data.url)
+      if (controller.signal.aborted || url.protocol !== 'https:' || url.username || url.password || url.hash) return
+      grant.current = { id, url: url.href }
+      setItem({ id, url: url.href, ready: false, failed: false })
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [id, allowed])
+  const motion = allowed && item && item.id === id && !item.failed ? item : null
+  return {
+    motion,
+    loaded: () => setItem(current => current?.id === id && current ? { ...current, ready: true } : current),
+    failed: () => setItem(current => current?.id === id && current ? { ...current, failed: true } : current),
+  }
+}
+
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -46,6 +92,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition }: P
   const [restore, setRestore] = useState(0)
   const [ready, setReady] = useState({card:false,badge:false})
   const [imageFailed, setImageFailed] = useState(false)
+  const { motion, loaded: motionLoaded, failed: motionFailed } = useBadgeMuseumMotion(motionBadgeId)
 
   function redraw() {
     if (raf.current || document.hidden) return
@@ -265,12 +312,18 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition }: P
         {!imageFailed ? <img src={imageUrl} alt="" className={styles.shadow} aria-hidden="true" draggable={false} /> : null}
         <div ref={art} className={styles.artArea}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed} onError={()=>setImageFailed(true)} />
+          <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed || motion?.ready === true} onError={()=>setImageFailed(true)} />
           {/* A plain image keeps its original alpha even when a source cannot be uploaded to WebGL. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {!ready.badge && !imageFailed ? <img src={imageUrl} alt="" className={styles.artFallback} aria-hidden="true" draggable={false} /> : null}
-          {imageFailed ? <span className={styles.unavailable}>暂时无法加载勋章</span> : null}
-          <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge} />
+          {!ready.badge && !imageFailed && !motion?.ready ? <img src={imageUrl} alt="" className={styles.artFallback} aria-hidden="true" draggable={false} /> : null}
+          {imageFailed && !motion?.ready ? <span className={styles.unavailable}>暂时无法加载勋章</span> : null}
+          <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge || motion?.ready === true} />
+          {motion && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={motion.url} alt={motion.ready ? name : ''} aria-hidden={!motion.ready} data-badge-museum-motion
+              className={styles.art} style={{ visibility: motion.ready ? 'visible' : 'hidden' }} draggable={false}
+              onLoad={motionLoaded} onError={motionFailed} />
+          )}
         </div>
       </div>
     </div>

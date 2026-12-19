@@ -1,5 +1,6 @@
 /** This verifier only accepts decoded, composited RGBA frames from an isolated worker. */
 export const GIF_DISPLAY_LIMIT_BYTES = 5_000_000
+export const BADGE_GIF_DISPLAY_LIMIT_BYTES = 7_000_000
 export type GifAnimation = {
   width: number
   height: number
@@ -20,8 +21,11 @@ function verifyDimensions(width: number, height: number, framePixels: number) {
 }
 
 export async function verifyGifDisplay(original: GifAnimation, candidate: GifAnimation, bytes: number,
-  options: { mode: 'LOSSLESS' | 'RESIZE'; framePixels: number; maxFrames: number }) {
-  if (gifCompressionPhase(bytes) !== 'VERIFY_ORIGINAL') throw new Error('GIF_DISPLAY_TOO_LARGE')
+  options: { mode: 'LOSSLESS' | 'RESIZE'; framePixels: number; maxFrames: number; policy?: 'BADGE_ORIGINAL' }) {
+  if (options.policy === 'BADGE_ORIGINAL') {
+    if (options.mode !== 'LOSSLESS') throw new Error('BADGE_GIF_RESIZE_FORBIDDEN')
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes >= BADGE_GIF_DISPLAY_LIMIT_BYTES) throw new Error('GIF_DISPLAY_TOO_LARGE')
+  } else if (gifCompressionPhase(bytes) !== 'VERIFY_ORIGINAL') throw new Error('GIF_DISPLAY_TOO_LARGE')
   const { width: sw, height: sh } = original
   const { width: dw, height: dh } = candidate
   verifyDimensions(sw, sh, options.framePixels)
