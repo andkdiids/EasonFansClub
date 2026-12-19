@@ -4,7 +4,7 @@ import { redemptionErrorResponse, redemptionNoStoreHeaders } from '@/lib/redempt
 import { RedemptionPacketAdmission, RedemptionPacketAdmissionBusyError } from '@/lib/redemption-packet-admission'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { ordinaryReceiptPilotEnabled, ordinaryReceiptProtocol, ordinaryReceiptViewerScope } from '@/lib/redemption-packet-ordinary-receipt'
-import { claimPacket, lookupPacket, packetHistory, readCombinedPacketAttempt, readOrdinaryPacketReceipt, readOwnedPacketClaimDetails, readPacketClaimDetails } from '@/lib/redemption-packets'
+import { claimPacket, lookupPacket, packetHistory, readCombinedPacketAttempt, readOrdinaryPacketReceipt, readOwnedPacketClaimDetails, readPacketClaimDetails, verifyCommittedPacketClaim } from '@/lib/redemption-packets'
 
 export const dynamic = 'force-dynamic'
 const packetReadAdmission = new RedemptionPacketAdmission({maxConcurrent:6,maxQueued:192,maxQueuedPerPacket:1,waitMs:4_000})
@@ -85,8 +85,14 @@ export async function POST(request: Request) {
       })
       return NextResponse.json(body.action==='CLAIM' ? data.receipt ?? {state:'UNKNOWN'} : data,{headers:redemptionNoStoreHeaders})
     }
-    const data=body.action==='CLAIM' ? await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId,body.protocol,typeof body.previousReceiptId==='string'&&body.previousReceiptId.length<=64?body.previousReceiptId:undefined)
-      : await packetReadAdmission.run(randomUUID(),async()=>{
+    if (body.action==='CLAIM') {
+      const receipt = await claimPacket(userId,body.password,body.requestKey,confirmRate,body.packetId,body.protocol,typeof body.previousReceiptId==='string'&&body.previousReceiptId.length<=64?body.previousReceiptId:undefined)
+      // Every monetary claim, including legacy callers, must prove settlement
+      // after the commit. An unverified outcome must never look like a grant.
+      const verified = await packetReadAdmission.run(randomUUID(),() => verifyCommittedPacketClaim(userId,receipt))
+      return verified ? NextResponse.json(receipt,{headers:redemptionNoStoreHeaders}) : busy()
+    }
+    const data=await packetReadAdmission.run(randomUUID(),async()=>{
           await confirmRate()
           if(body.action==='LOOKUP'){
             const packet=await lookupPacket(userId,body.password,ordinary)

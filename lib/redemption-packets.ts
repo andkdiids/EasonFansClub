@@ -332,7 +332,13 @@ export async function lookupPacket(userId: string, password: string, ordinaryPil
     packet.showClaims ? prisma.redemptionPacketClaim.findMany({where:{packetId:packet.id},orderBy:{slot:'desc'},take:10,select:{slot:true,createdAt:true,pointsAmount:true}}) : [],
   ])
   let mine: Array<{id:string;createdAt:Date;pointsAmount:number;status:string;rewardSnapshot:Prisma.JsonValue}>
-  if (!combined) mine=claims
+  if (!combined) {
+    const latest = claims[0]
+    const verified = !latest || latest.pointsAmount === 0 || await verifyCommittedPacketClaim(userId,{
+      id:latest.id,packetId:packet.id,pointsAmount:latest.pointsAmount,reward:latest.rewardSnapshot,
+    })
+    mine = verified ? claims : claims.map((claim,i)=>i===0 ? {...claim,status:'CONFIRMING',pointsAmount:0,rewardSnapshot:null} : claim)
+  }
   else {
     const latest=claims[0]
     const verified=latest && 'journal' in latest ? await checkedCombinedReceipt(prisma,{...latest,userId,journal:latest.journal as Prisma.JsonValue}) : null
@@ -482,6 +488,22 @@ async function packetClaimDetailsFor(packet: RedemptionPacket, userId: string, b
 
 function snapshotPoints(amount: number): RedemptionRewardSnapshot {
   return { type: 'POINTS', pointsAmount: amount, badgeId: null, badgeName: null, badgeIconUrl: null }
+}
+
+export async function verifyCommittedPacketClaim(userId: string, receipt: { id: string; packetId: string; pointsAmount: number; reward: Prisma.JsonValue }) {
+  const reward = receipt.reward
+  const type = reward && typeof reward === 'object' && !Array.isArray(reward) ? reward.type : null
+  // Pure non-monetary legacy packets already settle atomically; preserve their protocol.
+  if (receipt.pointsAmount === 0 && type !== 'COMBINED_V1') return true
+  const claim = await prisma.redemptionPacketClaim.findFirst({
+    where: { id: receipt.id, packetId: receipt.packetId, userId, status: 'GRANTED' },
+  })
+  if (!claim || claim.pointsAmount !== receipt.pointsAmount) return false
+  if (type === 'COMBINED_V1') return Boolean(await checkedCombinedReceipt(prisma, claim))
+  if (type === 'POINTS') return Boolean(await checkedOrdinaryReceipt(prisma, claim))
+  const log = await prisma.pointLog.findUnique({where:{businessKey:'redemption:packet-'+claim.id}})
+  return Boolean(log && log.userId === userId && log.action === 'USER_REWARD' &&
+    log.points === claim.pointsAmount && log.after - log.before === log.points)
 }
 
 export async function claimPacket(userId: string, password: string, requestKey: string, confirmRate?: () => Promise<void>, expectedPacketId?: string, protocol?: unknown, previousReceiptId?: string) {

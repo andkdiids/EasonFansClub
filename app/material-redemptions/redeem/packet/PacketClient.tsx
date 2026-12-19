@@ -380,23 +380,25 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
         return
       }
       setError(caught instanceof Error ? caught.message : busyMessage)
-      if (currentPacket && !(caught instanceof PacketBusyError)) {
+      if (currentPacket) {
         try {
           const next = await lookup(password)
+          if (next.id !== currentPacket.id) return
           setPacket(next)
-          if (next.status === 'SOLD_OUT') setError('')
-        } catch {}
+          if (next.mine[0]?.status === 'CONFIRMING') setError(confirmMessage)
+          else if ((next.perUser === 1 && next.mine[0]?.status === 'GRANTED') || next.status === 'SOLD_OUT') setError('')
+        } catch { /* The original key stays available for reconciliation. */ }
       }
     } finally { pending.current = false; setBusy(false) }
   }
 
-  const canClaim = !!packet && packet.status === 'ACTIVE' && !(packet.rewardMode === combinedMode && packet.claimPaused) && packet.mine.length < packet.perUser
+  const canClaim = !!packet && packet.status === 'ACTIVE' && !(packet.rewardMode === combinedMode && packet.claimPaused) && packet.mine[0]?.status !== 'CONFIRMING' && packet.mine.length < packet.perUser
   const combined = packet?.rewardMode === combinedMode
   const outcome = combined
     ? [receipt ?? undefined, ...(!nextAfter ? (packet?.mine ?? []).slice(0,1) : [])].find(row => Boolean(confirmedCombinedReceipt(row)))
     : packet?.ordinaryReceipt
       ? [receipt ?? undefined,packet.mine[0]].find(row => confirmedOrdinaryReceipt(row,packet.id))
-      : receipt || (!canClaim && packet?.mine[0])
+      : receipt || (!canClaim && packet?.mine[0]?.status === 'GRANTED' ? packet.mine[0] : undefined)
   const combo = combined ? confirmedCombinedReceipt(outcome || undefined) : null
   const cardVisible = Boolean(outcome || detailsOpen || historyOpen)
   // History details are part of the same overlay, not a different packet scene.
@@ -449,7 +451,7 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
           </form> : canClaim ? <button type="button" className={styles.open} onClick={() => void openPacket()} disabled={busy}>{busy ? '…' : '开'}</button> : null}
           {packet && canClaim && busy ? <span className={styles.queueStatus} role="status">排队中，请勿重复点击</span> : null}
           {error ? <p className={styles.error} role="alert">{error}</p> : null}
-          {packet?.ordinaryReceipt && packet.mine.length > 0 && !outcome ? <button type="button" className={styles.detailsButton} disabled={busy} onClick={async()=>{
+          {packet && (packet.ordinaryReceipt ? packet.mine.length > 0 : !combined && packet.mine[0]?.status === 'CONFIRMING') && !outcome ? <button type="button" className={styles.detailsButton} disabled={busy} onClick={async()=>{
             if(pending.current)return
             pending.current=true;setBusy(true);setError('')
             try {
@@ -459,6 +461,8 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
                 unsent.current.delete(key)
                 try{localStorage.removeItem(key)}catch{}
                 try{sessionStorage.removeItem(key)}catch{}
+                setPacket(current);setReceipt(current.mine[0]);setHistory(null)
+              } else if (current.id===packet.id && !current.ordinaryReceipt && current.mine[0]?.status==='GRANTED') {
                 setPacket(current);setReceipt(current.mine[0]);setHistory(null)
               } else setError(confirmMessage)
             } catch { setError(confirmMessage) }

@@ -465,8 +465,18 @@ test('ordinary points pilot proves real API settlement and does not reproduce a 
   const where={businessKey:'redemption:packet-'+result.id}
   const log=await client.pointLog.findUniqueOrThrow({where})
   assert.equal(log.after-log.before,17)
+  const legacy={password,packetId:packet.id,action:'CLAIM',requestKey:result.requestKey}
+  const oldClientReplay=await send(owner.id,legacy)
+  assert.equal(oldClientReplay.status,200)
+  assert.equal((await oldClientReplay.json()).id,result.id)
   try{
    await client.pointLog.update({where,data:{after:log.after+1}})
+   const legacyReplay=await send(owner.id,legacy)
+   assert.equal(legacyReplay.status,503)
+   assert.equal((await legacyReplay.json()).code,'PACKET_BUSY')
+   const legacyLookup=await (await send(owner.id,{password,action:'LOOKUP'})).json()
+   assert.equal(legacyLookup.mine[0].status,'CONFIRMING')
+   assert.equal(legacyLookup.mine[0].pointsAmount,0)
    assert.deepEqual(await (await send(owner.id,same)).json(),{receipt:null})
    const reread=await (await send(owner.id,{...body,action:'LOOKUP'})).json()
    assert.equal(reread.mine[0].status,'CONFIRMING')
