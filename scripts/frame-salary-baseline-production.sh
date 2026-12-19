@@ -4,11 +4,17 @@ set -Eeuo pipefail
 sha="${1:-}"
 mode="${2:-}"
 week="${3:-}"
-[[ $# == 3 && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 2
+version="${4:-}"
+[[ $# == 4 && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 2
 if [[ "$mode" == preview ]]; then
-  [[ "$week" == '-' ]] || exit 2
+  [[ "$week" == '-' && "$version" == '-' ]] || exit 2
 else
-  [[ "$mode" == apply && "$week" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || exit 2
+  [[ "$week" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || exit 2
+  if [[ "$mode" == scheduler-preview ]]; then
+    [[ "$version" =~ ^[1-9][0-9]{0,8}$ ]] || exit 2
+  else
+    [[ "$mode" == apply && "$version" == '-' ]] || exit 2
+  fi
 fi
 
 app_dir=/home/apps/easonfansclub
@@ -22,7 +28,7 @@ release="$(deploy_require_expected_production_sha "$app_dir/current" "$app_dir/r
 [[ "$(git -C "$release" rev-parse HEAD)" == "$sha" ]] || exit 2
 [[ "$(readlink -f "$release/.env")" == "$(readlink -f "$app_dir/shared/.env")" && -s "$release/.env" ]] || exit 2
 cd "$release"
-git diff --quiet HEAD -- lib/avatar-frame-creator-salary-eligibility.ts scripts/frame-salary-baseline.ts scripts/frame-salary-baseline-flags.ts
+git diff --quiet HEAD -- lib/avatar-frame-creator-salary-eligibility.ts scripts/frame-salary-baseline.ts scripts/frame-salary-baseline-flags.ts scripts/frame-salary-scheduler-preflight.ts
 [[ ! -e .env.local && ! -e .env.production && ! -e .env.production.local ]] || { echo 'FRAME_SALARY_ENV_OVERRIDE_UNVERIFIED' >&2; exit 2; }
 
 # Parse in a pipe: never print the PM2 list, which contains secrets.
@@ -54,4 +60,4 @@ curl -fsS --max-time 10 http://127.0.0.1:3000/api/health/live | node -e '
   } catch { console.error("FRAME_SALARY_LOCAL_SHA_UNVERIFIED"); process.exit(1); }
 ' "$sha"
 # Do not import a payout job, install cron, or update configuration here.
-NODE_ENV=production node --import tsx scripts/frame-salary-baseline.ts "$mode" "$week" "$sha"
+NODE_ENV=production node --import tsx scripts/frame-salary-baseline.ts "$mode" "$week" "$sha" "$version"
