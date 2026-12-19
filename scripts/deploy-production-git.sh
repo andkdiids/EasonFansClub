@@ -824,6 +824,18 @@ for required_path in package.json pnpm-lock.yaml server.ts ecosystem.config.js p
   test -e "${release_dir}/${required_path}" || die "Release is missing required path: ${required_path}"
 done
 
+deploy_prescription_title_floor_allows "$shared_dir" "$release_dir" ||
+  die "Candidate cannot read previously enabled lyric title schedules."
+title_writes_previous="$(deploy_prescription_title_writes_flag "$previous_target")" || die "Previous title write flag is indeterminate."
+title_writes_candidate="$(deploy_prescription_title_writes_flag "$release_dir")" || die "Candidate title write flag is indeterminate."
+if [ "$title_writes_candidate" = 1 ]; then
+  deploy_prescription_title_reader_present "$release_dir" || die "Title writer lacks reader capability."
+fi
+if [ "$title_writes_previous" = 0 ] && [ "$title_writes_candidate" = 1 ]; then
+  deploy_prescription_title_writes_first_enable_allowed "$db_mode" "${FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES:-0}" "$previous_sha" "$EXPECTED_PRODUCTION_SHA" "$previous_target" "$release_dir" ||
+    die "First lyric title write requires protected skip-db approval and a compatible exact live reader."
+fi
+
 # Any first prescription activation must be explicit, pinned, and app-only.
 prescription_previous="$(deploy_special_prescription_web_flag "$previous_target")" || die "Previous prescription runtime flag is indeterminate."
 prescription_candidate="$(deploy_special_prescription_web_flag "$release_dir")" || die "Candidate prescription runtime flag is indeterminate."
@@ -1213,6 +1225,7 @@ try {
       } : {}),
       ...(appName === 'easonfansclub' ? {
         DAILY_PRESCRIPTION_SPECIAL_V2: app.env?.DAILY_PRESCRIPTION_SPECIAL_V2 === "1" ? "1" : "0",
+        DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: app.env?.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES === "1" ? "1" : "0",
       } : {}),
       DEPLOY_SHA: releaseSha,
       DATABASE_URL: databaseUrl,
@@ -1248,6 +1261,10 @@ NODE
         prescription_target_flag="$(deploy_special_prescription_web_flag "$(deploy_current_target "$current_link")")" || return 1
         if ! deploy_special_prescription_web_proc_matches "$pm2_pid" "$prescription_target_flag"; then sleep 1; continue; fi
         echo "SPECIAL_PRESCRIPTION_WEB_FLAG=$prescription_target_flag"
+        local title_writes_target_flag
+        title_writes_target_flag="$(deploy_prescription_title_writes_flag "$(deploy_current_target "$current_link")")" || return 1
+        if ! deploy_prescription_title_writes_proc_matches "$pm2_pid" "$title_writes_target_flag"; then sleep 1; continue; fi
+        echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_WEB_FLAG=$title_writes_target_flag"
       fi
       echo "PM2_RELEASE_SHA_MATCH app=${app_name} sha=${release_sha}"
       # systemd starts PM2 with `pm2 resurrect`, which only restores the dump
@@ -1372,6 +1389,10 @@ verify_restored_release() {
 }
 
 rollback_release() {
+  deploy_prescription_title_floor_allows "$shared_dir" "$previous_target" || {
+    echo "Automatic rollback target cannot read lyric title schedules." >&2
+    return 1
+  }
   if [ "${prescription_previous:-0}" != "${prescription_candidate:-0}" ]; then
     (cd "$release_dir" && NODE_ENV=production timeout 30s node scripts/special-prescription-production-preflight.mjs) || {
       echo "Prescription flag changed and the empty schedule could not be reconfirmed; automatic rollback blocked." >&2
@@ -1496,6 +1517,17 @@ if [ "$prescription_previous" != "$prescription_candidate" ]; then
   (cd "$release_dir" && NODE_ENV=production timeout 30s node scripts/special-prescription-production-preflight.mjs) ||
     die "Special prescription migration/empty-schedule proof failed; no runtime switch attempted."
   echo "SPECIAL_PRESCRIPTION_FLAG_PREFLIGHT=PASS"
+fi
+if [ "$title_writes_previous" = 0 ] && [ "$title_writes_candidate" = 1 ]; then
+  read_pm2_snapshot "$PM2_APP_NAME" && deploy_prescription_title_writes_proc_matches "$pm2_pid" 0 ||
+    die "Live title writes are not verified OFF."
+  # Existing health verification here checks SHA and both live PM2 processes.
+  # The Web process was started by the previous reader build, with explicit OFF.
+  check_health "$previous_target" "$previous_sha" ||
+    die "Compatible live reader is not healthy; no lyric title writes enabled."
+  deploy_prescription_title_floor_install "$shared_dir" "$previous_target" ||
+    die "Unable to establish a persistent compatible rollback floor."
+  echo "SPECIAL_PRESCRIPTION_TITLE_READER_FLOOR=LYRIC_TITLE_READER_V1"
 fi
 atomic_switch "${release_dir}"
 release_switched=true

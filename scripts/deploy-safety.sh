@@ -563,3 +563,65 @@ deploy_special_prescription_web_proc_matches() {
     } catch { process.exit(1); }
   ' "$1" "$2"
 }
+
+deploy_prescription_title_reader_present() {
+  local marker="$1/scripts/special-prescription-title-reader.version"
+  [[ -f "$marker" && ! -L "$marker" ]] && [[ "$(cat -- "$marker")" == LYRIC_TITLE_READER_V1 ]]
+}
+
+deploy_prescription_title_floor_allows() {
+  local floor="$1/special-prescription-title-reader-floor"
+  if [[ ! -e "$floor" && ! -L "$floor" ]]; then return 0; fi
+  [[ -f "$floor" && ! -L "$floor" ]] &&
+    [[ "$(cat -- "$floor")" == LYRIC_TITLE_READER_V1 ]] &&
+    deploy_prescription_title_reader_present "$2"
+}
+
+deploy_prescription_title_floor_install() {
+  local shared="$1" compatible_release="$2" floor tmp
+  deploy_prescription_title_reader_present "$compatible_release" || return 1
+  floor="$shared/special-prescription-title-reader-floor"
+  if [[ -e "$floor" || -L "$floor" ]]; then
+    deploy_prescription_title_floor_allows "$shared" "$compatible_release"
+    return
+  fi
+  tmp="$(mktemp "$shared/.special-prescription-title-reader-floor.XXXXXX")" || return 1
+  if ! { printf '%s\n' LYRIC_TITLE_READER_V1 > "$tmp" && mv -Tf -- "$tmp" "$floor"; }; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+deploy_prescription_title_writes_flag() {
+  node -e '
+    try {
+      const apps = require(require("node:path").resolve(process.argv[1], "ecosystem.config.js")).apps;
+      const web = apps.filter(a => a.name === "easonfansclub");
+      const key = "DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES";
+      if (web.length !== 1 || apps.some(a => a !== web[0] && a.env?.[key] !== undefined)) throw Error();
+      const value = web[0].env?.[key];
+      if (value !== undefined && value !== "0" && value !== "1") throw Error();
+      process.stdout.write(value ?? "0");
+    } catch { process.exit(2); }
+  ' "$1"
+}
+
+deploy_prescription_title_writes_first_enable_allowed() {
+  local mode="$1" approval="$2" prior_sha="$3" expected_sha="$4" prior_target="$5" candidate_target="$6"
+  [[ "$mode" == skip-db && "$approval" == 1 && "$prior_sha" =~ ^[a-f0-9]{40}$ && "$prior_sha" == "$expected_sha" ]] &&
+    deploy_prescription_title_reader_present "$prior_target" &&
+    deploy_prescription_title_reader_present "$candidate_target"
+}
+
+deploy_prescription_title_writes_proc_matches() {
+  node -e '
+    try {
+      const [pid, expected] = process.argv.slice(1);
+      if (!/^[1-9][0-9]*$/.test(pid) || !/^[01]$/.test(expected)) throw Error();
+      const prefix = "DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES=";
+      const env = require("node:fs").readFileSync("/proc/" + pid + "/environ", "utf8");
+      const vars = env.split("\0").filter(item => item.startsWith(prefix));
+      if (vars.length !== 1 || vars[0] !== prefix + expected) throw Error();
+    } catch { process.exit(1); }
+  ' "$1" "$2"
+}
