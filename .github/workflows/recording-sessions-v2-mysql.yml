@@ -496,6 +496,19 @@ jobs:
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
           diff -u "$qa_dir/before.sql" "$qa_dir/after.sql"
+          # The base datamodel emits DDL only. If this migration was already
+          # present on the base, restore its exact inert singleton seed without
+          # replaying CREATE TABLE or enabling weekly salary tracking.
+          salary_eligibility_path=prisma/migrations/20261219030000_add_frame_creator_salary_eligibility/migration.sql
+          if git cat-file -e "$BASE_SHA:$salary_eligibility_path" 2>/dev/null; then
+            seed_sql='INSERT INTO `FrameSalaryEligibilityTracking` (`id`, `coveredFrom`) VALUES (1, NULL);'
+            git show "$BASE_SHA:$salary_eligibility_path" | grep -Fx "$seed_sql" > "$qa_dir/salary-eligibility-seed.sql"
+            test "$(wc -l < "$qa_dir/salary-eligibility-seed.sql")" -eq 1
+            pnpm exec prisma db execute --url "$DATABASE_URL" --file "$qa_dir/salary-eligibility-seed.sql"
+          fi
+          tracker_count="$(mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only --batch --skip-column-names beethoven_market_qa \
+            -e 'SELECT COUNT(*) FROM `FrameSalaryEligibilityTracking` WHERE `id` = 1 AND `coveredFrom` IS NULL')"
+          test "$tracker_count" = 1
           AVATAR_FRAME_DATABASE_URL="$DATABASE_URL" pnpm exec tsx --test tests/avatar-frame-mysql.test.ts
           ECFC_FRAME_REVIEW_MYSQL_QA=1 pnpm exec tsx --test tests/frame-review-queue.mysql.test.ts
           pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts tests/official-frame-auto-grant.mysql.integration.ts tests/forum-post-reward.mysql.integration.ts tests/post-composer-lifecycle-mysql.test.ts
