@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { resolve as localPath } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {resolveBadgeGifEnvironment as resolve} from '../scripts/badge-gif-worker-launch.mjs'
+assert.equal(resolve({DATABASE_URL:'UNUSED',TENCENT_COS_BUCKET:'UNUSED'}),null)
+const c={
+ ECFC_BADGE_GIF_SERVICE_OPT_IN:'1',ECFC_BADGE_GIF_DATABASE_ROLE:'ecfc_badge_gif_worker_qa',
+ ECFC_BADGE_GIF_DATABASE_URL:'mysql://ecfc_badge_gif_worker_qa:fixture@127.0.0.1/fixture?connection_limit=2',
+ ECFC_BADGE_GIF_PRIVATE_BUCKET:'ecfc-gif-qa-123',ECFC_BADGE_GIF_POSTER_BUCKET:'ecfc-poster-qa-123',
+ ECFC_BADGE_GIF_PRIVATE_REGION:'ap-guangzhou',ECFC_BADGE_GIF_POSTER_REGION:'ap-guangzhou',
+ ECFC_BADGE_GIF_PRIVATE_SECRET_ID:'fixture-private',ECFC_BADGE_GIF_POSTER_SECRET_ID:'fixture-poster',
+ ECFC_BADGE_GIF_PRIVATE_SECRET_KEY:'fixture-secret-1',ECFC_BADGE_GIF_POSTER_SECRET_KEY:'fixture-secret-2',
+ ECFC_BADGE_GIF_EXPECTED_SHA:'1'.repeat(40),ECFC_BADGE_GIF_RELEASE_ROOT:localPath('/release'),
+ ECFC_BADGE_GIF_MAINTENANCE_HOLD:localPath('/shared/hold'),ECFC_BADGE_GIF_TMPDIR:localPath('/tmp/gif'),
+ ECFC_BADGE_GIF_GIFSICLE:localPath('/bin/gifsicle'),DATABASE_URL:'contaminating-Web-DB',
+ TENCENT_COS_BUCKET:'contaminating-Web-poster',TENCENT_COS_SECRET_ID:'contaminating-Web-token',OTHER_SECRET:'never-passed'
+}
+const v=resolve(c)
+assert.notEqual(v.env.DATABASE_URL,c.DATABASE_URL)
+assert.equal(v.env.DOTENV_CONFIG_PATH,'/dev/null')
+assert.equal(v.env.BADGE_GIF_ADMIN_UPLOAD_ENABLED,undefined)
+assert.equal(v.env.BADGE_GIF_DETAIL_ENABLED,undefined)
+assert.equal(v.env.OTHER_SECRET,undefined)
+assert.equal(v.env.TENCENT_COS_BUCKET,c.ECFC_BADGE_GIF_POSTER_BUCKET)
+assert.equal(v.env.TENCENT_COS_SECRET_ID,c.ECFC_BADGE_GIF_POSTER_SECRET_ID)
+for (const edit of [
+ {ECFC_BADGE_GIF_DATABASE_URL:undefined},
+ {ECFC_BADGE_GIF_DATABASE_URL:c.ECFC_BADGE_GIF_DATABASE_URL.replace('connection_limit=2','connection_limit=5')},
+ {ECFC_BADGE_GIF_DATABASE_ROLE:'easonfansclub'},
+ {ECFC_BADGE_GIF_PRIVATE_BUCKET:c.ECFC_BADGE_GIF_POSTER_BUCKET},
+ {ECFC_BADGE_GIF_PRIVATE_BUCKET:'ecfc-1306412725'},
+ {ECFC_BADGE_GIF_POSTER_SECRET_ID:c.ECFC_BADGE_GIF_PRIVATE_SECRET_ID},
+ {ECFC_BADGE_GIF_EXPECTED_SHA:'main'},
+ {ECFC_BADGE_GIF_TMPDIR:'relative'},
+])assert.throws(()=>resolve({...c,...edit}))
+const launch=fileURLToPath(new URL('../scripts/badge-gif-worker-launch.mjs',import.meta.url))
+const off=spawnSync(process.execPath,[launch],{env:{...process.env,ECFC_BADGE_GIF_SERVICE_OPT_IN:'0'},encoding:'utf8'})
+assert.equal(off.status,0)
+assert.equal(off.stdout,'')
+assert.equal(off.stderr,'')
+const noArtifact=spawnSync(process.execPath,[launch,'--check'],{env:{...process.env,...c},encoding:'utf8'})
+assert.equal(noArtifact.status,78)
+assert.match(noArtifact.stderr,/^BADGE_GIF_SERVICE_PRECHECK_FAILED\s*$/)
+console.log('PASS: default safe, contamination scrubbed, 8 invalid configurations fail closed')

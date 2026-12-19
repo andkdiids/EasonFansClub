@@ -1,0 +1,32 @@
+# Example only. Installing this file creates no job; do not auto-enable.
+# EnvironmentFile is root-owned and separate from Web/Instagram.
+[Unit]
+Description=ECFC independently controlled badge GIF job worker
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ecfc/badge-gif-worker.env
+
+[Service]
+Type=simple
+User=ecfc-badge-gif
+Group=ecfc-badge-gif
+EnvironmentFile=/etc/ecfc/badge-gif-worker.env
+ExecStartPre=/usr/bin/node /opt/ecfc/badge-gif-worker-launch.mjs --check
+ExecStart=/usr/bin/node /opt/ecfc/badge-gif-worker-launch.mjs
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=100
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+UMask=0077
+ReadWritePaths=/var/lib/ecfc-badge-gif/spool
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CPUQuota=65%
+MemoryMax=512M
+TasksMax=24
+
+# Intentionally no [Install]: this service is not enabled at boot by default.
