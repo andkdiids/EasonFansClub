@@ -132,7 +132,7 @@ function ResultModal({ draws, duplicateTotal, duplicateRequired, cost, onClose, 
   const closeRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    closeRef.current?.focus()
+    closeRef.current?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
       if (event.key === 'Tab' && dialogRef.current) {
@@ -149,7 +149,7 @@ function ResultModal({ draws, duplicateTotal, duplicateRequired, cost, onClose, 
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      previous?.focus()
+      previous?.focus({ preventScroll: true })
     }
   }, [onClose])
 

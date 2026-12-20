@@ -221,6 +221,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
   const award = useRef<HTMLDivElement>(null)
   const slots = useRef(new Map<string, HTMLButtonElement>())
   const [index, setIndex] = useState(0)
+  const reducedIndex = reduced ? index : 0
   const indexRef = useRef(0)
   const soloRef = useRef(false)
   const [visible, setVisible] = useState(false)
@@ -307,9 +308,12 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     const active = Boolean(key)
     let idleSign = goal.current >= max ? -1 : 1
     function render(now: number) {
-      const dt = before > 0 ? Math.min(.05, (now - before) / 1000) : .016
+      const elapsed = before > 0 ? Math.max(0, (now - before) / 1000) : .016
+      const dt = Math.min(.05, elapsed)
       before = now
-      if (active && !t.completed) t.elapsed += dt
+      // Time-based reveals remain the same length on slower WebKit/GPU paths.
+      // The effect resets its local clock when visibility changes, so hidden time never advances it.
+      if (active && !t.completed) t.elapsed += Math.min(.23, elapsed)
       const seconds = t.elapsed
       const resultReady = active && seconds >= timing.end
       let cursor = goal.current
@@ -416,7 +420,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     }
     if (!active || visible || reduced) renderSafely(initial)
     return () => cancelAnimationFrame(frame)
-  }, [audio, draw, focusLock, key, max, ordered, reduced, sound, theme, tier, timing, visible, waiting])
+  }, [audio, draw, focusLock, key, max, ordered, reduced, reducedIndex, sound, theme, tier, timing, visible, waiting])
 
   function go(value: number) {
     if (key || waiting || peek || ordered.length < 2) return

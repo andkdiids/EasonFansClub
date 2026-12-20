@@ -74,7 +74,8 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
   ]
   if (process.env.ANGEL_GIFT_CD_WEBKIT === '1') targets.push({name:'webkit',engine:webkit,width:390,height:844,mobile:true,record:false})
 
-  for (const {name,engine,channel,width,height,mobile,record} of targets) {
+  const targetOnly=process.env.ANGEL_GIFT_CD_TARGET
+  for (const {name,engine,channel,width,height,mobile,record} of targets.filter(target=>!targetOnly||target.name===targetOnly)) {
     const browser=await engine.launch({channel})
     try {
       const context=await browser.newContext({ viewport:{width,height}, isMobile:mobile, hasTouch:mobile,deviceScaleFactor:1, colorScheme:mobile?'light':'dark',
@@ -188,6 +189,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await stage.getByText('正在确认执药结果').waitFor()
         assert.equal(await stage.getAttribute('data-drawing'),null)
         serverReady=true
+        await stage.scrollIntoViewIfNeeded()
         const final=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
         await stage.locator('[class*="flyingCase"]').waitFor()
         await page.waitForFunction(()=>document.querySelector('[data-stage="RARITY_REVEAL"]'))
@@ -205,12 +207,17 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const before=posts
         await page.getByRole('button',{name:`执药 ${count} 次`,exact:true}).click()
         await page.getByRole('button',{name:'继续抽取',exact:true}).click()
+        await stage.scrollIntoViewIfNeeded()
         const batch=stage.getByRole('region',{name:'逐盘揭晓实际抽奖结果'})
-        await batch.waitFor()
+        await batch.waitFor({timeout:20000}).catch(async (error) => {
+          const state = await stage.evaluate((element) => ({ stage: element.getAttribute('data-stage'), animate: element.getAttribute('data-animate'), drawing: element.getAttribute('data-drawing'), y: element.getBoundingClientRect().y }))
+          throw new Error(`Batch ${count} did not reveal in ${name}: ${JSON.stringify(state)}`, {cause:error})
+        })
         assert.equal(await batch.getByRole('button',{name:/揭晓唱片/}).count(),count)
         await batch.getByRole('button',{name:'揭晓唱片 4'}).click()
         await page.waitForTimeout(690)
         await batch.getByRole('button',{name:'全部揭晓'}).click()
+        await page.waitForTimeout(820)
         if(output)await page.screenshot({path:join(output,'cd-'+name+'-batch'+count+'.png')})
         await batch.getByRole('button',{name:'查看执药结果'}).click()
         const result=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})

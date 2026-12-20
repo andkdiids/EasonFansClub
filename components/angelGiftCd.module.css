@@ -365,5 +365,5 @@
   .batchCard strong {font-size:8px;}
 }
 @media(prefers-reduced-motion:reduce) {
-  .stage *, .detail * {animation-duration:.001ms!important;transition-duration:.001ms!important;}
+  .stage, .stage *, .detail, .detail * {animation-duration:.001ms!important;transition-duration:.001ms!important;}
 }
