@@ -379,7 +379,7 @@ jobs:
           set -euo pipefail
           pnpm exec prisma generate
           # Only this fresh CI service is initialized. No existing DB is reset.
-          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/door-schema.sql"
+          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/door-schema.sql"
           pnpm exec prisma db execute --file "$RUNNER_TEMP/door-schema.sql" --schema prisma/schema.prisma
           node <<'NODE'
           const fs = require('node:fs'), crypto = require('node:crypto'), path = require('node:path')

@@ -93,7 +93,7 @@ jobs:
           after="$RUNNER_TEMP/badge-gif-drift-after.sql"
           take_drift() {
             local rc=0
-            pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$1" --script --exit-code > "$2" || rc=$?
+            node ./node_modules/prisma/build/index.js migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$1" --script --exit-code > "$2" || rc=$?
             [[ "$rc" == 0 || "$rc" == 2 ]] || return "$rc"
           }
           "${qa[@]}" -e 'ALTER DATABASE badge_gif_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'

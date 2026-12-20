@@ -277,7 +277,7 @@ jobs:
           git fetch --depth=1 origin "$BASE_SHA"
           git show "$BASE_SHA:prisma/schema.prisma" > "$qa_dir/schema.prisma"
           mkdir -p "$qa_dir/migrations/20261201000000_isolated_head_baseline" "$qa_dir/migrations/20261201210000_friend_relation_v3"
-          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script \
+          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script \
             > "$qa_dir/migrations/20261201000000_isolated_head_baseline/migration.sql"
           # Once V3 is on main the base schema already contains OpeningMessageQuota;
           # applying the incremental migration again would fail with MySQL 1050.
