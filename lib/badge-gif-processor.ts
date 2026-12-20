@@ -30,21 +30,39 @@ export async function badgeGifFileDigest(path: string) {
   return hash.digest('hex')
 }
 
+async function decodeBadgeGifPoster(path: string, ffmpeg: string, budget: BadgeGifDecodeBudget, signal: AbortSignal) {
+  let posterFrame: Uint8Array | null = null
+  const source = await checkedStructure(path, budget)
+  const decoded = decodedBadgeGif(path, ffmpeg, source, budget.timeoutMs, signal)
+  for await (const frame of decoded.frames) {
+    // A fully transparent terminal frame is not a usable thumbnail.
+    if (frame.rgba.some((pixel, index) => index % 4 === 3 && pixel !== 0)) posterFrame = frame.rgba
+  }
+  if (!posterFrame) throw new InvalidBadgeGifSource()
+  return { source, posterFrame }
+}
+
+async function encodeBadgeGifPoster(posterFrame: Uint8Array, source: BadgeGifStructure) {
+  const poster = await sharp(posterFrame, { raw: { width: source.width, height: source.height, channels: 4 } })
+    .resize(192, 192, { fit: 'inside', withoutEnlargement: true }).webp({ lossless: true }).toBuffer()
+  if (!(poster.byteLength < 2 * 1024 * 1024)) throw new Error('BADGE_GIF_POSTER_SIZE')
+  return poster
+}
+
+export async function buildBadgeGifPoster(path: string, ffmpeg: string, budget: BadgeGifDecodeBudget, signal: AbortSignal) {
+  const { source, posterFrame } = await decodeBadgeGifPoster(path, ffmpeg, budget, signal)
+  return encodeBadgeGifPoster(posterFrame, source)
+}
+
 /** This processor only handles generated private spool paths. It neither runs
  * in HTTP requests nor receives a client-provided executable or shell command.
  */
 export async function processBadgeGifSpool(dir: string, tools: { ffmpeg: string; gifsicle?: string },
   budget: BadgeGifDecodeBudget, signal: AbortSignal) {
   const sourcePath = join(dir, 'source.gif')
-  let source: BadgeGifStructure
-  let posterFrame: Uint8Array | null = null
+  let result: Awaited<ReturnType<typeof decodeBadgeGifPoster>>
   try {
-    source = await checkedStructure(sourcePath, budget)
-    const decoded = decodedBadgeGif(sourcePath, tools.ffmpeg, source, budget.timeoutMs, signal)
-    for await (const frame of decoded.frames) {
-      if (!posterFrame && frame.rgba.some((pixel, index) => index % 4 === 3 && pixel !== 0)) posterFrame = frame.rgba
-    }
-    if (!posterFrame) throw new InvalidBadgeGifSource()
+    result = await decodeBadgeGifPoster(sourcePath, tools.ffmpeg, budget, signal)
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof InvalidBadgeGifSource || error instanceof Error && /^BADGE_GIF_(STRUCTURE|PIXEL|FRAME|DECODER|DECODE|SOURCE)/.test(error.message)) {
@@ -52,6 +70,7 @@ export async function processBadgeGifSpool(dir: string, tools: { ffmpeg: string;
     }
     throw error
   }
+  const { source, posterFrame } = result
   const candidates: LocalCandidate[] = [{ id: 'original', kind: 'ORIGINAL', bytes: source.bytes, path: sourcePath, structure: source }]
   if (tools.gifsicle) {
     for (const level of [1, 2, 3]) {
@@ -78,9 +97,7 @@ export async function processBadgeGifSpool(dir: string, tools: { ffmpeg: string;
   })
   signal.throwIfAborted()
   if (!outcome) return null
-  const poster = await sharp(posterFrame, { raw: { width: source.width, height: source.height, channels: 4 } })
-    .resize(192, 192, { fit: 'inside', withoutEnlargement: true }).webp({ lossless: true }).toBuffer()
-  if (!(poster.byteLength < 2 * 1024 * 1024)) throw new Error('BADGE_GIF_POSTER_SIZE')
+  const poster = await encodeBadgeGifPoster(posterFrame, source)
   return {
     path: outcome.candidate.path,
     poster,

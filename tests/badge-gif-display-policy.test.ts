@@ -6,6 +6,7 @@ import test from 'node:test'
 import ffmpeg from '@ffmpeg-installer/ffmpeg'
 import sharp from 'sharp'
 import { chooseBadgeGifDisplay, meetsBadgeGifBytesGoal, type BadgeGifCandidate } from '../lib/badge-gif-display-policy'
+import { buildBadgeGifPoster } from '../lib/badge-gif-processor'
 import { decodedBadgeGif, readBadgeGifStructure } from '../lib/badge-gif-decoder'
 import { gifCompressionPhase, verifyGifDisplay, type GifAnimation } from '../lib/gif-display-verification'
 
@@ -92,5 +93,24 @@ test('real GIF frame pipe matches independent Sharp compositing and raw timing',
   } finally {
     await unlink(input).catch(() => {})
     await rmdir(root)
+  }
+})
+
+
+test('GIF thumbnail uses the last completed frame and preserves alpha', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'badge-gif-tail-test-'))
+  const path = join(dir, 'tail.gif')
+  try {
+    await sharp(Buffer.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0]),
+      { raw: { width: 2, height: 2, channels: 4, pageHeight: 1 } })
+      .gif({ delay: [30, 70], loop: 2, keepDuplicateFrames: true, dither: 0 }).toFile(path)
+    const poster = await buildBadgeGifPoster(path, ffmpeg.path,
+      { framePixels: 100, maxFrames: 8, sourceBytes: 100_000, timeoutMs: 5_000 }, AbortSignal.timeout(12_000))
+    const raw = await sharp(poster).ensureAlpha().raw().toBuffer()
+    assert.deepEqual(Array.from(raw.subarray(0, 4)), [0, 0, 255, 255])
+    assert.equal(raw[7], 0)
+  } finally {
+    await unlink(path).catch(() => {})
+    await rmdir(dir).catch(() => {})
   }
 })

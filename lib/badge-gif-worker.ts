@@ -20,7 +20,7 @@ type Storage = {
 type Tools = { ffmpeg: string; gifsicle?: string }
 const budget = { sourceBytes: BADGE_GIF_MAX_SOURCE_BYTES, framePixels: 4_194_304, maxFrames: 500, timeoutMs: 30_000 }
 
-async function writeSource(body: Readable, path: string, expectedBytes: number, digest: string, signal: AbortSignal) {
+export async function writeVerifiedBadgeGifSource(body: Readable, path: string, expectedBytes: number, digest: string, signal: AbortSignal) {
   const hash = createHash('sha256')
   let count = 0
   const tally = new Transform({
@@ -63,7 +63,7 @@ export async function processOneBadgeGifJob(storage: Storage, tools: Tools, shut
     const sourcePath = join(dir, 'source.gif')
     const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
     const body = await storage.openSource(job.sourceKey, job.sourceBytes, sourceSignal)
-    await writeSource(body, sourcePath, job.sourceBytes, job.sourceSha256, sourceSignal)
+    await writeVerifiedBadgeGifSource(body, sourcePath, job.sourceBytes, job.sourceSha256, sourceSignal)
     const result = await processBadgeGifSpool(dir, tools, budget, signal)
     if (!result) {
       await finishBadgeGifJobFailure(job.id, job.leaseToken, job.attempts, 'NO_ELIGIBLE_LOSSLESS_OUTPUT')
