@@ -279,3 +279,65 @@ test('two devices cannot silently claim extra shares when a second or first resp
     await db.redemptionPacket.delete({where:{id:packet.id}})
   }
 })
+
+test('ACTIVE combination details match the published lucky group even when legacy flags disagree', {skip:!db}, async()=>{
+  if (!db) throw new Error('Missing test DB')
+  Object.assign(process.env,{NODE_ENV:'test'})
+  process.env.REDEMPTION_PACKET_COMBINED_DRAFTS='1'
+  process.env.REDEMPTION_PACKET_COMBINED_QA='1'
+  process.env.REDEMPTION_PACKET_SECRET='synthetic-packet-secret-local-only'
+  const svc=await import('../lib/redemption-packets')
+  const {combinedClaimProtocol}=await import('../lib/redemption-packet-combined-publish')
+  const key='active-combo-rank-'+randomUUID()
+  const [admin,owner,winner,friend]=await Promise.all(Array.from({length:4},async(_,i)=>{
+    const user=await db.user.create({data:{username:key+i,usernameNormalized:key+i,nickname:key+i,passwordHash:'qa-only',points:0,status:'ACTIVE'}})
+    users.push(user.id)
+    return user
+  }))
+  const badge=await db.badge.create({data:{name:'QA '+key,slug:key,code:key,isActive:true,isEnabled:true}})
+  badges.push(badge.id)
+  const packet=await svc.createPacket(admin.id,{name:'QA Active',password:key,totalSlots:4,expiryMode:'UNTIL_SOLD_OUT',allowEarlyEnd:true,showClaims:true,publicClaim:true,
+    reward:{type:'COMBINED_V1',budget:170,groups:[
+      {key:'regular',name:'Regular',count:3,points:50,lucky:false,bonuses:[]},
+      {key:'special',name:'Special',count:1,points:20,lucky:true,bonuses:[{type:'BADGE',badgeId:badge.id,ifOwned:'SKIP_ALREADY_OWNED'}]},
+    ]}})
+  try{
+    await svc.transitionPacket(admin.id,packet.id,'PUBLISH')
+    // Fix only this throwaway fixture's order, then settle through the actual claim path.
+    await db.redemptionPacketDistribution.update({where:{packetId:packet.id},data:{amounts:[[170,50,0],[120,20,1],[100,50,0],[50,50,0]]}})
+    const claim=(id:string)=>svc.claimPacket(id,key,randomUUID(),undefined,packet.id,combinedClaimProtocol)
+    const owned=await claim(owner.id)
+    const before=await svc.readPacketClaimDetails(owner.id,key,null,null)
+    assert.equal(before.status,'ACTIVE')
+    assert.equal(before.records.some(row=>'isLucky' in row && row.isLucky),false)
+    const won=await claim(winner.id), regular=await claim(friend.id)
+    assert.equal(await db.userBadgeSource.count({where:{userId:winner.id,badgeId:badge.id}}),1)
+    const follow=async(id:string)=>db.friendFollow.createMany({data:[{followerId:owner.id,followedId:id},{followerId:id,followedId:owner.id}]})
+    await follow(friend.id)
+    await db.redemptionPacketClaim.update({where:{id:regular.id},data:{groupLucky:true}})
+    for(const groupLucky of [null,false]){
+      await db.redemptionPacketClaim.update({where:{id:won.id},data:{groupLucky}})
+      for(const details of [await svc.readPacketClaimDetails(owner.id,key,null,null),await svc.readOwnedPacketClaimDetails(owner.id,owned.id,null)]){
+        assert.equal(details.status,'ACTIVE')
+        assert.equal(details.remaining,1)
+        assert.deepEqual(details.records.map(row=>row.slot),[1,2,3])
+        assert.deepEqual(details.records.map(row=>'isLucky' in row && row.isLucky),[false,true,false])
+        assert.ok(details.records.every(row=>!('rewardGroupKey' in row) && !('groupLucky' in row) && !('detailLucky' in row)))
+      }
+      if(groupLucky===null) await follow(winner.id)
+    }
+    const winnerView=await svc.readOwnedPacketClaimDetails(winner.id,won.id,null)
+    assert.equal(winnerView.records[0]?.slot,2)
+    assert.equal(winnerView.records.filter(row=>row.slot===2).length,1)
+    assert.ok('isLucky' in winnerView.records[0] && winnerView.records[0].isLucky)
+    const legacy=await svc.readPacketClaimDetails(owner.id,key,null)
+    assert.deepEqual(legacy.records.map(row=>['isLucky' in row && row.isLucky,row.slot]),[[false,3],[true,2],[false,1]])
+    const adminCounts=await svc.adminPacketRecords(packet.id)
+    assert.equal(adminCounts.groups?.find(group=>group.lucky)?.claimed,1)
+  } finally {
+    await db.redemptionPacketClaim.deleteMany({where:{packetId:packet.id}})
+    await db.redemptionPacketFailure.deleteMany({where:{packetId:packet.id}})
+    await db.redemptionPacketCode.deleteMany({where:{packetId:packet.id}})
+    await db.redemptionPacket.delete({where:{id:packet.id}})
+  }
+})

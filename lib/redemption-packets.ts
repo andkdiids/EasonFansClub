@@ -378,8 +378,8 @@ export async function readCombinedPacketAttempt(userId:string,password:string,pa
 }
 
 type DetailCursor = { ceiling:number; self:number; winner:number; priority:number; slot:number }
-type PacketClaimRow = {slot:number; userId:string; pointsAmount:number; createdAt:Date; rewardSnapshot:Prisma.JsonValue; groupLucky:boolean|null; priorityKey?:number|bigint}
-const claimListPick = {slot:true,userId:true,pointsAmount:true,createdAt:true,rewardSnapshot:true,groupLucky:true} as const
+type PacketClaimRow = {slot:number; userId:string; pointsAmount:number; createdAt:Date; rewardSnapshot:Prisma.JsonValue; groupLucky:boolean|null; rewardGroupKey:string|null; detailLucky?:number|bigint|boolean; priorityKey?:number|bigint}
+const claimListPick = {slot:true,userId:true,pointsAmount:true,createdAt:true,rewardSnapshot:true,groupLucky:true,rewardGroupKey:true} as const
 function detailCursorStamp(packet: RedemptionPacket, viewer: string, value: string) {
   return createHmac('sha256',packet.digest).update('packet-detail:v1:'+packet.id+':'+viewer+':'+value).digest('hex')
 }
@@ -399,12 +399,36 @@ async function packetDetailWinner(packet:RedemptionPacket,status:string,ceiling:
   if (!pointsDraw || (status!=='SOLD_OUT'&&status!=='ENDED'))return null
   return prisma.redemptionPacketClaim.findFirst({where:{...where,pointsAmount:{gt:0}},orderBy:[{pointsAmount:'desc'},{slot:'asc'}],select:claimListPick})
 }
-async function rankedPacketPage(packet:RedemptionPacket,viewer:string,context:DetailCursor):Promise<PacketClaimRow[]> {
+function combinedDetailLuckyKeys(reward: Prisma.JsonValue): Set<string> | null {
+  if (!isCombinedPacketReward(reward) || !reward || typeof reward !== 'object' || Array.isArray(reward) || reward.planVersion !== 1) return null
+  return new Set(publishedCombinedPacket(reward).groups.filter(group=>group.lucky).map(group=>group.key))
+}
+
+function legacyDetailLucky(row: PacketClaimRow, keys: Set<string> | null): boolean {
+  if (keys && row.rewardGroupKey !== null) return keys.has(row.rewardGroupKey)
+  const snapshot = row.rewardSnapshot
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) || snapshot.type !== combinedPacketType) return false
+  return typeof snapshot.lucky === 'boolean' ? snapshot.lucky : row.groupLucky === true
+}
+
+async function rankedPacketPage(packet:RedemptionPacket,viewer:string,context:DetailCursor,combined:boolean,keys:Set<string>|null):Promise<PacketClaimRow[]> {
+  // The immutable published group is the same authority used by the admin group counts.
+  // A historical row without a group key can use only a recognized combined receipt.
+  const luckyByKey = keys?.size ? Prisma.sql`BINARY c.rewardGroupKey IN (${Prisma.join([...keys])})` : Prisma.sql`FALSE`
+  const detailLucky = combined ? Prisma.sql`
+    CASE
+      WHEN ${keys !== null} AND c.rewardGroupKey IS NOT NULL THEN ${luckyByKey}
+      WHEN JSON_UNQUOTE(JSON_EXTRACT(c.rewardSnapshot,'$.type')) <> ${combinedPacketType}
+        OR JSON_EXTRACT(c.rewardSnapshot,'$.type') IS NULL THEN FALSE
+      WHEN JSON_TYPE(JSON_EXTRACT(c.rewardSnapshot,'$.lucky')) = 'BOOLEAN'
+        THEN JSON_UNQUOTE(JSON_EXTRACT(c.rewardSnapshot,'$.lucky')) = 'true'
+      ELSE COALESCE(c.groupLucky,FALSE)
+    END` : Prisma.sql`COALESCE(c.groupLucky,FALSE)`
   // Match the site's mutual-follow + active + not-blocked rule without loading everyone into memory.
   return prisma.$queryRaw<PacketClaimRow[]>(Prisma.sql
-    `SELECT ranked.slot,ranked.userId,ranked.pointsAmount,ranked.createdAt,ranked.rewardSnapshot,ranked.groupLucky,ranked.priorityKey
-      FROM (SELECT c.slot,c.userId,c.pointsAmount,c.createdAt,c.rewardSnapshot,c.groupLucky,
-        CASE WHEN c.slot = ${context.self} THEN 0 WHEN c.slot = ${context.winner} OR c.groupLucky = TRUE THEN 1
+    `SELECT ranked.slot,ranked.userId,ranked.pointsAmount,ranked.createdAt,ranked.rewardSnapshot,ranked.groupLucky,ranked.rewardGroupKey,ranked.detailLucky,ranked.priorityKey
+      FROM (SELECT c.slot,c.userId,c.pointsAmount,c.createdAt,c.rewardSnapshot,c.groupLucky,c.rewardGroupKey, ${detailLucky} AS detailLucky,
+        CASE WHEN c.slot = ${context.self} THEN 0 WHEN c.slot = ${context.winner} OR ${detailLucky} = TRUE THEN 1
           WHEN u.id IS NOT NULL
             AND EXISTS(SELECT 1 FROM FriendFollow f WHERE f.followerId=${viewer} AND f.followedId=c.userId)
             AND EXISTS(SELECT 1 FROM FriendFollow f WHERE f.followerId=c.userId AND f.followedId=${viewer})
@@ -450,6 +474,8 @@ async function packetClaimDetailsFor(packet: RedemptionPacket, userId: string, b
   const base = { ...present(packet), records: [], nextBefore: null, nextCursor: null, luckySlot: null, luckyWinner: null }
   if (!packet.showClaims) return base
   const where = { packetId: packet.id, status: 'GRANTED' }
+  const combined = isCombinedPacketReward(packet.fixedReward)
+  const keys = combinedDetailLuckyKeys(packet.fixedReward)
   const personalized=personalCursor!==undefined
   let rank=personalCursor ? readDetailCursor(packet,userId,personalCursor) : null
   const winner=personalCursor && rank ? (rank.winner ? await prisma.redemptionPacketClaim.findUnique({where:{packetId_slot:{packetId:packet.id,slot:rank.winner}},select:claimListPick}) : null)
@@ -460,7 +486,7 @@ async function packetClaimDetailsFor(packet: RedemptionPacket, userId: string, b
       const own=winner?.userId===userId ? winner : await prisma.redemptionPacketClaim.findFirst({where:{...where,userId,slot:{lte:packet.claimedSlots}},orderBy:{slot:'desc'},select:{slot:true}})
       rank={ceiling:packet.claimedSlots,self:own?.slot??0,winner:winner?.slot??0,priority:0,slot:packet.claimedSlots+1}
     }
-    rows=await rankedPacketPage(packet,userId,rank)
+    rows=await rankedPacketPage(packet,userId,rank,combined,keys)
   } else {
     rows=await prisma.redemptionPacketClaim.findMany({where:{...where,...(before===null?{}:{slot:{lt:before}})},orderBy:{slot:'desc'},take:21,select:claimListPick})
   }
@@ -476,9 +502,11 @@ async function packetClaimDetailsFor(packet: RedemptionPacket, userId: string, b
     where:{id:{in:ids},status:'ACTIVE',isDeleted:false},select:{id:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true},
   }) : []
   const names=new Map(people.map(person=>[person.id,getPublicUserDisplayName(person)]))
-  return {...base,records:page.map(({userId:claimant,rewardSnapshot,priorityKey,groupLucky,...row})=>({
+  return {...base,records:page.map(({userId:claimant,rewardSnapshot,priorityKey,groupLucky,rewardGroupKey,detailLucky,...row})=>({
       ...row,...claimBadgeLabel(rewardSnapshot),
-      ...(isCombinedPacketReward(rewardSnapshot) ? {reward:rewardSnapshot,isLucky:Boolean(groupLucky)} : {}),
+      ...(isCombinedPacketReward(rewardSnapshot) ? {reward:rewardSnapshot} : {}),
+      ...(combined ? {isLucky: detailLucky === undefined ? legacyDetailLucky({...row,userId:claimant,rewardSnapshot,groupLucky,rewardGroupKey},keys) : Boolean(detailLucky)}
+        : isCombinedPacketReward(rewardSnapshot) ? {isLucky:Boolean(groupLucky)} : {}),
       nickname:names.get(claimant)||'一位院友',
       ...(personalized?{isSelf:claimant===userId,isFriend:Number(priorityKey)===2}:{}),
     })),
