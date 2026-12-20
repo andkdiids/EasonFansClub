@@ -72,6 +72,18 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     const motion = dialog.locator('[data-badge-museum-motion]')
     await motion.waitFor()
     assert.equal(await motion.count(), 1)
+    const foil = dialog.locator('[data-badge-museum-motion-foil]')
+    await foil.waitFor()
+    assert.equal(await foil.getAttribute('src'), await motion.getAttribute('src'), 'foil uses the same animated image, not its still poster')
+    assert.equal(await foil.getAttribute('aria-hidden'), 'true')
+    assert.notEqual(await foil.evaluate(el => getComputedStyle(el).maskImage), 'none')
+    const card = dialog.getByRole('group', { name: /浮雕收藏卡/ })
+    await card.press('ArrowRight')
+    await card.press('ArrowRight')
+    await page.waitForFunction(() => {
+      const shine = document.querySelector('[data-badge-museum-motion-foil]')
+      return shine && Number(getComputedStyle(shine).opacity) > 0.15
+    })
     assert.deepEqual(grants, ['asset-1'])
     assert.deepEqual(images, ['/asset-1.gif'])
     const firstPlaybackUrl = await motion.getAttribute('src')
@@ -80,6 +92,7 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     await cards.getByText('Museum 1', { exact: true }).click()
     await motion.waitFor()
     assert.notEqual(await motion.getAttribute('src'), firstPlaybackUrl)
+    assert.equal(await foil.getAttribute('src'), await motion.getAttribute('src'))
     assert.deepEqual(grants, ['asset-1', 'asset-1'])
     assert.deepEqual(images, ['/asset-1.gif', '/asset-1.gif'])
   } finally {
