@@ -19,6 +19,7 @@ test('local originals remain unchanged and cannot be overwritten', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'gif-source-qa-')))
   const original = join(root, 'input')
   const source = createBadgeGifSourceDisk(root)
+  assert.ok(source)
   const key = 'badge-gif/raw/' + id + '/original.gif'
   try {
     await writeFile(original, 'fixture')
