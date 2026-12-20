@@ -1,0 +1,55 @@
+name: Post Draft Lifecycle MySQL
+
+on:
+  pull_request:
+    paths:
+      - app/api/posts/**
+      - lib/post-draft-lifecycle-v2.ts
+      - lib/live-photo-service.ts
+      - lib/web-post-video-cleanup.ts
+      - lib/web-post-video-reconcile.ts
+      - prisma/schema.prisma
+      - prisma/migrations/*post_draft_lifecycle/**
+      - tests/post-draft-lifecycle-v2-mysql.test.ts
+      - .github/workflows/post-draft-lifecycle-mysql.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-post-draft-ci
+          MYSQL_DATABASE: ecfc_post_draft_lifecycle_qa
+          MYSQL_ROOT_HOST: "%"
+        ports: ["3306:3306"]
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:isolated-post-draft-ci@127.0.0.1:3306/ecfc_post_draft_lifecycle_qa
+      POST_DRAFT_LIFECYCLE_QA_URL: mysql://root:isolated-post-draft-ci@127.0.0.1:3306/ecfc_post_draft_lifecycle_qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Isolated additive migration and Prisma client
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          # Parent snapshot with a stable schema; no production database or secrets.
+          git show d35c1961e2831f37e0814e9f73ae27752e0909b2:prisma/schema.prisma > "$RUNNER_TEMP/post-draft-base.prisma"
+          pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/post-draft-base.prisma"
+          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci ecfc_post_draft_lifecycle_qa < prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql
+          pnpm exec prisma generate
+      - run: pnpm exec tsx --test tests/post-draft-lifecycle-v2-mysql.test.ts
