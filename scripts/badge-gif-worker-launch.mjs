@@ -20,27 +20,29 @@ export function resolveBadgeGifEnvironment(source) {
       throw Error('Dedicated GIF database role or pool unavailable')
   const posterBucket=required(source,'ECFC_BADGE_GIF_POSTER_BUCKET')
   const posterRegion=required(source,'ECFC_BADGE_GIF_POSTER_REGION')
-  if(!bucketPattern.test(posterBucket) || posterBucket==='ecfc-assets-1306412725' || !regionPattern.test(posterRegion))
-    throw Error('Independent static poster storage required')
+  if(!bucketPattern.test(posterBucket) || !regionPattern.test(posterRegion))
+    throw Error('Existing public badge media storage required')
   if (Object.keys(source).some(k => /^(?:ECFC_BADGE_GIF_PRIVATE_|BADGE_GIF_PRIVATE_COS_)/.test(k) && source[k]?.trim()))
-    throw Error('File-scoped GIF credentials must come from the broker')
+    throw Error('Obsolete GIF credential configuration is not used')
   const expectedSha=required(source,'ECFC_BADGE_GIF_EXPECTED_SHA')
   if(!digest.test(expectedSha)) throw Error('Invalid expected Git SHA')
   const releaseDir=absolute(source,'ECFC_BADGE_GIF_RELEASE_ROOT')
   const hold=absolute(source,'ECFC_BADGE_GIF_MAINTENANCE_HOLD')
   const temp=absolute(source,'ECFC_BADGE_GIF_TMPDIR')
+  const sourceDir=absolute(source,'ECFC_BADGE_GIF_SOURCE_DIR')
+  if(sourceDir===temp) throw Error('GIF input and processing scratch must be separate')
   const gifsicle=absolute(source,'ECFC_BADGE_GIF_GIFSICLE')
   // Child receives an allowlist, never the Web environment or its .env.
   const env={
     PATH:'/usr/bin:/bin',NODE_ENV:'production',DOTENV_CONFIG_PATH:'/dev/null',
     BADGE_GIF_WORKER_ENABLED:'1',DEPLOY_SHA:expectedSha,DATABASE_URL:db.href,
-    DEPLOY_DB_MAINTENANCE_HOLD_FILE:hold,TMPDIR:temp,BADGE_GIF_GIFSICLE_PATH:gifsicle,
+    DEPLOY_DB_MAINTENANCE_HOLD_FILE:hold,TMPDIR:temp,BADGE_GIF_GIFSICLE_PATH:gifsicle,BADGE_GIF_SOURCE_DIR:sourceDir,
     TENCENT_COS_BUCKET:posterBucket,TENCENT_COS_REGION:posterRegion,
     TENCENT_COS_SECRET_ID:required(source,'ECFC_BADGE_GIF_POSTER_SECRET_ID'),
     TENCENT_COS_SECRET_KEY:required(source,'ECFC_BADGE_GIF_POSTER_SECRET_KEY'),
     ...(source.ECFC_BADGE_GIF_POSTER_TOKEN?{TENCENT_COS_SESSION_TOKEN:source.ECFC_BADGE_GIF_POSTER_TOKEN}:{}),
   }
-  return {releaseDir,hold,temp,gifsicle,expectedSha,env}
+  return {releaseDir,hold,temp,sourceDir,gifsicle,expectedSha,env}
 }
 
 function checkRelease(cfg){
@@ -49,6 +51,7 @@ function checkRelease(cfg){
   const stamp=join(cfg.releaseDir,'.deployed-sha')
   const meta=lstatSync(stamp)
   if(!meta.isFile()||meta.size>64||readFileSync(stamp,'utf8').trim()!==cfg.expectedSha)throw Error('Exact release evidence missing')
+  if(realpathSync(cfg.sourceDir)!==cfg.sourceDir || !lstatSync(cfg.sourceDir).isDirectory()) throw Error('Approved original GIF staging directory required')
   if(!lstatSync(cfg.temp).isDirectory())throw Error('Dedicated runtime scratch required')
   if(!lstatSync(dirname(cfg.hold)).isDirectory())throw Error('Deployment hold parent unavailable')
   realpathSync(cfg.gifsicle)

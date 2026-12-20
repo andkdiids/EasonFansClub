@@ -1,7 +1,0 @@
-{
-  "name": "ecfc-badge-gif-broker",
-  "private": true,
-  "dependencies": {
-    "tencentcloud-sdk-nodejs-sts": "4.1.100"
-  }
-}

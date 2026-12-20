@@ -10,7 +10,6 @@ on:
       - 'components/Badge*.tsx'
       - 'lib/badge-*.ts'
       - 'lib/gif-display-*.ts'
-      - 'ops/badge-gif-broker/**'
       - 'scripts/badge-gif-worker.ts'
       - 'scripts/badge-gif-worker-launch.mjs'
       - 'scripts/badge-gif-cos-canary.mjs'
@@ -25,22 +24,6 @@ permissions:
   contents: read
 
 jobs:
-  badge-gif-grant-broker:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 6
-    defaults:
-      run:
-        working-directory: ops/badge-gif-broker
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --check main.mjs
-      - run: node --test broker.test.mjs
   badge-gif:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -78,7 +61,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Verify dedicated worker launcher defaults and scoped runtime environment
-        run: node --test tests/badge-gif-worker-launch.test.mjs tests/badge-gif-cos-canary.test.mjs
+        run: node --test tests/badge-gif-worker-launch.test.mjs
       - name: Apply only the exact feature migration and verify full model drift
         shell: bash
         run: |
@@ -133,4 +116,4 @@ jobs:
         env:
           BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
         run: |
-          pnpm exec tsx --test tests/badge-gif-display-policy.test.ts tests/badge-gif-source-upload.test.ts tests/badge-gif-visibility.test.ts tests/badge-gif-admin-browser.test.ts tests/badge-museum-original-gif-browser.test.ts tests/gif-display-verification.test.ts tests/badge-static-preview.test.ts
+          pnpm exec tsx --test tests/badge-gif-display-policy.test.ts tests/badge-gif-source-upload.test.ts tests/badge-gif-public-storage.test.ts tests/badge-gif-admin-browser.test.ts tests/badge-museum-original-gif-browser.test.ts tests/gif-display-verification.test.ts tests/badge-static-preview.test.ts

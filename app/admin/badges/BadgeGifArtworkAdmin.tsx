@@ -23,6 +23,7 @@ const failureLabels: Record<string, string> = {
   NO_ELIGIBLE_LOSSLESS_OUTPUT: '无法在不改变画质的情况下严格小于 7 MB；原件已保留，未替换勋章。',
   INVALID_SOURCE: '源文件不是可完整验证的动态 GIF，或超出处理保护范围。',
   SOURCE_STORE_UNCONFIRMED: '原件存储未确认，请重试上传。',
+  BADGE_GIF_PUBLIC_BADGE_REQUIRED: '动态 GIF 只用于公开勋章。',
   BADGE_GIF_STALE_BADGE: '此勋章有更新，请重新打开此处确认当前版本。',
   BADGE_GIF_ASSET_ALREADY_ATTACHED: '这份动图已用于另一枚勋章。',
   BADGE_GIF_SOURCE_BUDGET: '文件超出上传资源保护范围。',
@@ -105,7 +106,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
       })
       if (!reply.ok) throw new Error((await reply.json().catch(() => null))?.code || 'UPLOAD')
       await refresh(signal)
-      if (!signal.aborted) setNotice('原件已私有保存，处理完成后可选择是否替换。')
+      if (!signal.aborted) setNotice('原件已暂存在服务器，可选择是否用处理后的成品替换。')
     })
   }
 
@@ -135,6 +136,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
   return <details className="space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-700">
     <summary className="cursor-pointer font-medium">动态 GIF 勋章</summary>
     <p className="text-xs">不缩像素、不减色、不删帧。展示版须小于 7 MB；未通过时原素材不替换。</p>
+    <p className="text-sm opacity-75">仅上传可公开展示的素材。验证合格的成品使用公开图片链接，原始文件不会公开。</p>
     <label>添加 GIF <input type="file" accept=".gif,image/gif" disabled={busy} aria-label="添加勋章 GIF"
       onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = '' }} /></label>
     {localPreview && <div>

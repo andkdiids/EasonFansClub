@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif-private-storage'
+import { BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif-source-disk'
 
 export class BadgeGifUploadError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code) }

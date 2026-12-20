@@ -2,6 +2,7 @@ import { buildPublicMediaUrl, toPublicMediaUrl, toStoredMediaUrl } from './media
 import { BadgeServiceError, lockBadgeForMutation, writeBadgeAdminAction } from './badge-service'
 import { BADGE_GIF_DISPLAY_LIMIT_BYTES } from './gif-display-verification'
 import { prisma } from './prisma'
+import { badgeGifPublicDisplayKey } from './badge-gif-public-display'
 
 const idPattern = /^[a-zA-Z0-9_-]{1,191}$/
 const assetIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -14,13 +15,14 @@ export async function attachReadyBadgeGif(input: { badgeId: string; assetId: str
   try {
     return await prisma.$transaction(async tx => {
       await lockBadgeForMutation(tx, input.badgeId)
-      const badge = await tx.badge.findUniqueOrThrow({ where: { id: input.badgeId }, select: { iconUrl: true, motionAssetId: true, updatedAt: true } })
+      const badge = await tx.badge.findUniqueOrThrow({ where: { id: input.badgeId }, select: { iconUrl: true, motionAssetId: true, updatedAt: true, visibility: true } })
+      if (badge.visibility !== 'PUBLIC') return { code: 'BADGE_GIF_PUBLIC_BADGE_REQUIRED' as const }
       const asset = await tx.badgeGifAsset.findFirst({
         where: { id: input.assetId, uploaderId: input.actorId, state: 'READY', verifiedAt: { not: null } },
         select: { id: true, posterKey: true, displayKey: true, displayBytes: true, Badge: { select: { id: true } } },
       })
       if (!asset?.posterKey || !posterPattern.test(asset.posterKey) || !asset.posterKey.startsWith('badges/motion-posters/' + asset.id + '/') ||
-          !asset.displayKey?.startsWith('badge-gif/ready/' + asset.id + '/') ||
+          !asset.displayKey || !badgeGifPublicDisplayKey(asset.displayKey, asset.id) ||
           !asset.displayBytes || asset.displayBytes < 1 || asset.displayBytes >= BADGE_GIF_DISPLAY_LIMIT_BYTES) {
         return { code: 'BADGE_GIF_ASSET_NOT_READY' as const }
       }

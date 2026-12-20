@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NextResponse } from 'next/server'
 import { changeOwnedBadgeGifJob, failReservedBadgeGif, queueStoredBadgeGif, reserveBadgeGifSource } from '@/lib/badge-gif-jobs'
-import { requestBadgeGifGrant } from '@/lib/badge-gif-grant'
-import { createBadgeGifWebStorage } from '@/lib/badge-gif-private-storage'
+import { createBadgeGifSourceDisk } from '@/lib/badge-gif-source-disk'
 import { BadgeGifUploadError, spoolBadgeGifSource } from '@/lib/badge-gif-source-upload'
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
@@ -25,14 +24,14 @@ export async function POST(request: Request) {
   if (invalid) return invalid
   const guard = await requireAdmin('achievement_manage', request)
   if (!guard.user) return guard.response
-  const storage = createBadgeGifWebStorage()
+  const storage = createBadgeGifSourceDisk()
+  if (!storage) return response('BADGE_GIF_STORAGE_UNAVAILABLE', 503)
   if (busy) return NextResponse.json({ code: 'BADGE_GIF_UPLOAD_BUSY' }, { status: 503, headers: { ...noStore, 'Retry-After': '10' } })
   busy = true
   let dir: string | null = null
   let reserved: string | null = null
   let stored = false
   try {
-    if (!(await requestBadgeGifGrant('web').catch(() => null))) return response('BADGE_GIF_STORAGE_UNAVAILABLE', 503)
     dir = await mkdtemp(join(tmpdir(), 'badge-gif-staging-'))
     const path = join(dir, 'source.gif')
     const source = await spoolBadgeGifSource(request, path)

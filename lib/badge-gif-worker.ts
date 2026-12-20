@@ -9,7 +9,7 @@ import {
   badgeGifPosterKey, badgeGifPrivateDisplayKey, claimBadgeGifJob, closeAbandonedBadgeGifJob,
   finishBadgeGifJobFailure, markBadgeGifVerified, renewBadgeGifLease,
 } from './badge-gif-jobs'
-import { BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif-private-storage'
+import { BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif-source-disk'
 import { InvalidBadgeGifSource, processBadgeGifSpool } from './badge-gif-processor'
 
 type Storage = {
