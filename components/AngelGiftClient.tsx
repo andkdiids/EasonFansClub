@@ -107,7 +107,7 @@ function clearPendingDrawRequest(userId: string, campaignId: string) {
 function DrawControl({ count, disabled, waiting, recovery, onClick }: { count: PharmacyDrawCount; disabled: boolean; waiting?: boolean; recovery: boolean; onClick: () => void }) {
   const label = waiting ? '配药中…' : recovery ? (count === 1 ? '恢复上次结果' : `恢复上次 ${count} 连抽`) : `执药 ${count} 次`
   return <button type="button" className={`angel-gift-draw-option ${cdStyles.drawControl}`} data-count={count} disabled={disabled} aria-label={label} onClick={onClick}>
-    {waiting || recovery ? <span className={cdStyles.drawMessage}>{label}</span> : <><span className={cdStyles.drawKicker}>执药</span><span className={cdStyles.drawCount}>{count}<small>次</small></span></>}
+    {waiting || recovery ? <span className={cdStyles.drawMessage}>{label}</span> : <><span className={cdStyles.drawKicker}>执药</span><span className={cdStyles.drawCount}><span className={cdStyles.drawDigits}>{count}</span><small>次</small></span></>}
   </button>
 }
 

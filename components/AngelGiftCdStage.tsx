@@ -145,7 +145,10 @@ function CdDiscInk({ prize, cabinet = false }: { prize: CdPrize; cabinet?: boole
   const artwork = thumb && !failed.includes(thumb) ? thumb : source && !failed.includes(source) ? source : null
   const grayscale = cabinet && prize.type === 'BADGE' && !prize.owned
   return <span className={css.discInk} data-cd-disc-ink="" data-unowned={grayscale || undefined}>
-    {artwork ? <span className={css.discPrintLayer}><Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printedBadge} unoptimized loading="lazy" draggable={false} onError={() => setFailed(current => current.includes(artwork) ? current : [...current, artwork])} /></span> : <Chop />}
+    {artwork ? <span className={css.discPrintLayer}>
+      <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printBleed} unoptimized loading="lazy" draggable={false} aria-hidden="true" />
+      <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printedBadge} data-disc-art="" unoptimized loading="lazy" draggable={false} onError={() => setFailed(current => current.includes(artwork) ? current : [...current, artwork])} />
+    </span> : <Chop />}
   </span>
 }
 
@@ -510,13 +513,13 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
         const offset = i - position.current
         const depth = Math.abs(offset)
         const sign = Math.sign(offset)
-        const spread = 13 + separation * 8
-        const x = sign * (depth * 23 + Math.min(1, depth) * spread)
+        const spread = 18 + separation * 8
+        const x = sign * (depth * 31 + Math.min(1, depth) * spread)
         const y = -Math.min(depth, 4) * (8 + separation * 2)
-        const z = -depth * 49
-        const rotateY = sign * Math.min(62, depth * 28 + separation * 17)
+        const z = -depth * 41
+        const rotateY = sign * Math.min(56, depth * 24 + separation * 17)
         const pitch = -10 - Math.min(depth, 4) * 6 - (active ? 12 * flutter : 0)
-        node.style.transform = `translate3d(${x}%, ${y}%, ${z}px) rotateX(${pitch + drift}deg) rotateY(${rotateY}deg) rotateZ(${sign * Math.min(depth, 4) * -3}deg)`
+        node.style.transform = `translate3d(calc(${x}% * var(--rack-spread)), ${y}%, ${z}px) rotateX(${pitch + drift}deg) rotateY(${rotateY}deg) rotateZ(${sign * Math.min(depth, 4) * -3}deg)`
         node.style.zIndex = String(90 - Math.round(depth * 13))
         node.style.opacity = String(clamp(1 - depth * .095) * (1 - separation * .48))
         node.style.filter = `brightness(${Math.max(.53, 1 - depth * .12)})`
@@ -610,15 +613,12 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
       <div className={css.arch} />
       <div className={css.wall} />
       <div className={css.ambient} />
-      <div className={css.inlay} aria-hidden="true"><strong>音乐收藏室</strong><i /><small>从音乐记忆中抽出一份礼物</small></div>
-      <div className={css.catalog} aria-hidden="true"><Chop/><span>私家 E 院档案</span><strong>{pad(index + 1)}</strong></div>
       <div className={css.lightBar} />
       <div className={css.shelfBack}/>
-      <div className={css.shelfWallLeft}/><div className={css.shelfWallRight}/>
       <div className={css.shelfBase}/>
       <div className={css.shelfEdge}><span/><Chop/><span/></div>
-      <div className={css.head}><span className={css.number}>ECFC · 1874</span><span className={css.label}>唱片收藏柜</span><span className={css.number}>私家 E 院</span></div>
-      <div className={css.track} data-empty={!ordered.length || undefined}
+      <div className={css.head}><span className={css.label}>唱片收藏柜</span></div>
+      <div className={css.track} data-cd-track="" data-empty={!ordered.length || undefined}
         onPointerDown={grab} onPointerMove={move} onPointerUp={(event) => release(event)}
         onPointerCancel={(event) => release(event, true)}
         onPointerLeave={(event) => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) release(event, true); camera.current?.style.setProperty('--mouse', '0') }}

@@ -144,15 +144,16 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
       await stage.waitFor()
       await stage.locator('[data-cd-index][data-active]').waitFor()
-      const activePrint = stage.locator('[data-cd-index][data-active] [data-cd-disc] img')
+      const activePrint = stage.locator('[data-cd-index][data-active] [data-disc-art]')
       await activePrint.evaluate((el:HTMLImageElement) => el.decode())
       assert.equal(await activePrint.evaluate(el=>getComputedStyle(el).objectFit),'cover','the original artwork scales proportionately to the outer circle')
       assert.equal(await activePrint.evaluate(el=>getComputedStyle(el).filter),'none','the upper rack uses original badge colors')
       assert.deepEqual(await activePrint.evaluate(el => {
         const disc = el.closest('[data-cd-disc]') as HTMLElement
         const style = getComputedStyle(disc)
-        return { radius:style.borderRadius, hole:style.maskImage.includes('radial-gradient'), bleed:Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1 }
-      }),{radius:'50%',hole:true,bleed:true},'the upper print reaches the circular rim and shares a masked spindle opening')
+        const print = getComputedStyle(el)
+        return { radius:style.borderRadius, hole:style.maskImage.includes('radial-gradient'), noWhiteRim:style.borderTopWidth==='0px', backing:(el.parentElement?.querySelectorAll('img').length ?? 0) === 2, bleed:print.transform!=='none' && Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1 }
+      }),{radius:'50%',hole:true,noWhiteRim:true,backing:true,bleed:true},'the upper print reaches the rim over a matching bleed layer, without a white border or blocked spindle')
       assert.ok(!requestedPaths.some(path=>path.endsWith('/motion') || path.endsWith('.gif')),'closed discs can load still posters, never the GIF')
       assert.doesNotMatch(await page.locator('.angel-gift-page').innerText(),/概率|已收藏|PRIVATE PRESS|THE SEALED|RECORDING ARCHIVE/i)
       await page.waitForTimeout(360)
@@ -162,13 +163,21 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const b=el.getBoundingClientRect()
         const contents=[...el.children].map(child=>child.getBoundingClientRect())
         const center=(Math.min(...contents.map(rect=>rect.left))+Math.max(...contents.map(rect=>rect.right)))/2
-        return {top:Math.round(b.top),width:Math.round(b.width),left:b.left,right:b.right,centerError:Math.abs(center-(b.left+b.right)/2)}
+        const suffix=el.querySelector('small')
+        const glyph=document.createRange()
+        if (suffix) glyph.selectNodeContents(suffix)
+        const suffixBox=suffix?glyph.getBoundingClientRect():null
+        return {top:Math.round(b.top),width:Math.round(b.width),left:b.left,right:b.right,centerError:Math.abs(center-(b.left+b.right)/2),suffixTop:suffixBox?.top??-1,suffixBottom:suffixBox?.bottom??-1}
       }))
       assert.equal(options.length,3)
       assert.equal(new Set(options.map(option=>option.top)).size,1)
       assert.ok(Math.max(...options.map(option=>option.width))-Math.min(...options.map(option=>option.width))<=1)
       assert.ok(Math.abs((options[0].left+options[2].right)/2-width/2)<3)
       assert.ok(options.every(option=>option.centerError<3))
+      for (const edge of ['suffixTop','suffixBottom'] as const) {
+        const glyphs=options.map(option=>option[edge])
+        assert.ok(glyphs.every(y=>y>=0) && Math.max(...glyphs)-Math.min(...glyphs)<=1,'all three 次 glyphs share a level baseline')
+      }
       const textFonts = await page.locator('.angel-gift-page').evaluate(el => {
         const selectors = ['h1','.angel-gift-campaign-title','[class*="readout"] strong','#angel-gift-cabinet-title','.angel-gift-draw-option','.angel-gift-draw-option span','.angel-gift-draw-option small']
         return {pageFont:getComputedStyle(el).fontFamily, children:selectors.map(selector=>[...el.querySelectorAll(selector)].map(node=>getComputedStyle(node).fontFamily)), drawTracking:[...el.querySelectorAll('.angel-gift-draw-option,.angel-gift-draw-option span,.angel-gift-draw-option small')].map(node=>getComputedStyle(node).letterSpacing)}
@@ -177,12 +186,25 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       assert.ok(textFonts.drawTracking.every(spacing=>spacing==='normal'||spacing==='0px'))
       assert.ok(await stage.locator('[data-cd-index]').first().evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el.parentElement!).overflowY)))
       assert.ok(await stage.evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el).overflowY)))
+      assert.doesNotMatch(await stage.innerText(),/音乐收藏室|私家.?E.?院档案/)
+      const spread = await stage.locator('[data-cd-track]').evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--rack-spread')))
+      assert.ok(spread > 1 && spread >= (mobile ? 1.08 : 1.5),'the upper CD fan gains intentional room without creating a page overflow')
       if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
       if (screenshotOnly) {
+        for(let i=0; i<2; i++) {
+          const active=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
+          await stage.getByRole('button',{name:'下一张 CD'}).click()
+          await page.waitForFunction(old=>document.querySelector('[data-cd-index][data-active]')?.getAttribute('data-cd-index')!==old,active)
+        }
+        await page.waitForTimeout(350)
         const archive = page.getByRole('region',{name:'本期药柜'})
         await archive.scrollIntoViewIfNeeded()
-        await archive.locator('[data-cabinet-cd]').first().locator('img').evaluate((el:HTMLImageElement) => el.decode())
-        if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-collection.png')})
+        await archive.locator('[data-cabinet-cd]').first().locator('[data-disc-art]').evaluate((el:HTMLImageElement) => el.decode())
+        if (actualArt) await assertPrintedRims(page,archive)
+        if(output) {
+          await page.screenshot({path:join(output,'cd-'+name+'-disc-collection.png')})
+          await archive.locator('[data-cd-shelf-row]').first().screenshot({path:join(output,'cd-'+name+'-disc-edge-detail.png')})
+        }
         await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
         const firstCase = stage.locator('[data-cd-index][data-active]')
         if (mobile) await firstCase.tap(); else await firstCase.click()
@@ -249,7 +271,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       assert.ok(mobile ? firstRow===3 : firstRow>=4 && firstRow<=8)
       assert.equal(await archive.getByRole('heading',{name:'本期药柜',exact:true}).count(),1)
       assert.doesNotMatch(await archive.innerText(),/已收藏|概率|\d\s*\/\s*\d/)
-      const inkStyles = async (i:number) => archive.getByRole('button',{name:new RegExp(samples[i])}).locator('[data-cd-disc] img').evaluate(async (el:HTMLImageElement) => {
+      const inkStyles = async (i:number) => archive.getByRole('button',{name:new RegExp(samples[i])}).locator('[data-disc-art]').evaluate(async (el:HTMLImageElement) => {
         await el.decode()
         const css=getComputedStyle(el)
         const disc = el.closest('[data-cd-disc]') as HTMLElement
@@ -258,6 +280,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const [colored, gray]=await Promise.all([inkStyles(0),inkStyles(1)])
       assert.deepEqual(colored,{opacity:.84,filter:'none',fit:'cover',hole:true,bleed:true})
       assert.deepEqual(gray,{opacity:.84,filter:'grayscale(1)',fit:'cover',hole:true,bleed:true})
+      if (actualArt) await assertPrintedRims(page,archive)
       assert.equal(await archive.getByRole('button',{name:/隐藏验收样本/}).count(),0)
       assert.equal(await archive.evaluate(el=>el.scrollWidth>el.clientWidth),false)
       if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet.png')})
@@ -270,7 +293,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const open=page.getByRole('dialog',{name:title+'勋章收藏卡',exact:true})
         await open.waitFor()
         const trayPrint = open.locator('[class*="inspectFlight"] [data-printed]')
-        await trayPrint.locator('img').waitFor({state:'attached'})
+        await trayPrint.locator('[data-disc-art]').waitFor({state:'attached'})
         assert.ok(await trayPrint.evaluate(el=>getComputedStyle(el).maskImage.includes('radial-gradient')),'the raised physical disc keeps the same actual hole')
         await page.waitForTimeout(1050)
         assert.doesNotMatch(await open.innerText(),/概率|已收藏/)
@@ -410,6 +433,35 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
   }
   if (output && !screenshotOnly) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
+
+async function assertPrintedRims(page: Page, archive: ReturnType<Page['locator']>) {
+  // Sample the shipped renderer with the real color/gray badge fixtures.
+  // A continuous white or silver halo would exceed the ring threshold;
+  // real highlights in the original artwork are not forbidden.
+  const firstRow = archive.locator('[data-cd-shelf-row]').first()
+  const sites = [0, 1].map(i=>firstRow.locator('[data-cd-disc]').nth(i))
+  for (const site of sites) {
+    await site.scrollIntoViewIfNeeded()
+    assert.equal(await site.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px')
+  }
+  const boxes = await Promise.all(sites.map(site=>site.boundingBox()))
+  const sharp = (await import('sharp')).default
+  const {data,info}=await sharp(await page.screenshot()).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+  for (const b of boxes) {
+    assert.ok(b && b.x>=0 && b.y>=0 && b.x+b.width<=info.width && b.y+b.height<=info.height)
+    let pale=0, sampled=0
+    for(const radius of [.91,.96]) for(let i=0;i<48;i++) {
+      const angle=i*Math.PI/24
+      const x=Math.floor(b.x+b.width*(.5+.5*radius*Math.cos(angle)))
+      const y=Math.floor(b.y+b.height*(.5+.5*radius*Math.sin(angle)))
+      const off=(y*info.width+x)*info.channels
+      const rgb=[data[off],data[off+1],data[off+2]]
+      if (Math.min(...rgb)>195 && Math.max(...rgb)-Math.min(...rgb)<45) pale++
+      sampled++
+    }
+    assert.ok(pale/sampled<=.12,`continuous pale outer disc rim: ${pale}/${sampled}`)
+  }
+}
 
 async function tapProjectedAlbum(page: Page, album: ReturnType<Page['locator']>) {
   // A real tap targets the projected center during tilt/momentum. WebKit's
