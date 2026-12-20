@@ -325,6 +325,12 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
               className={styles.art} style={{ visibility: motion.ready ? 'visible' : 'hidden' }} draggable={false} referrerPolicy="no-referrer"
               onLoad={motionLoaded} onError={motionFailed} />
           )}
+            {motion?.ready && (
+              // Reuse the playing image and its per-frame alpha for the existing foil sweep.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={motion.url + ':foil'} src={motion.url} alt="" aria-hidden="true" data-badge-museum-motion-foil
+                className={styles.artFallback} draggable={false} referrerPolicy="no-referrer" />
+            )}
         </div>
       </div>
     </div>
