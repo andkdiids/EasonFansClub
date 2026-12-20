@@ -23,7 +23,6 @@ const failureLabels: Record<string, string> = {
   NO_ELIGIBLE_LOSSLESS_OUTPUT: '无法在不改变画质的情况下严格小于 7 MB；原件已保留，未替换勋章。',
   INVALID_SOURCE: '源文件不是可完整验证的动态 GIF，或超出处理保护范围。',
   SOURCE_STORE_UNCONFIRMED: '原件存储未确认，请重试上传。',
-  BADGE_GIF_PUBLIC_BADGE_REQUIRED: '动态 GIF 只用于公开勋章。',
   BADGE_GIF_STALE_BADGE: '此勋章有更新，请重新打开此处确认当前版本。',
   BADGE_GIF_ASSET_ALREADY_ATTACHED: '这份动图已用于另一枚勋章。',
   BADGE_GIF_SOURCE_BUDGET: '文件超出上传资源保护范围。',
@@ -49,7 +48,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
     const loaded = await fetch(jobsUrl, { cache: 'no-store', signal })
     if (loaded.ok && !signal?.aborted) {
       const data = await loaded.json() as { jobs?: Job[] }
-      if (!signal?.aborted && Array.isArray(data.jobs)) setJobs(data.jobs)
+      if (!signal?.aborted && Array.isArray(data.jobs)) setJobs(data.jobs.slice(0, 1))
     }
   }
 
@@ -128,7 +127,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
         setRevision(body.revision)
         setPresent(job.id)
         onApplied(body.iconUrl || null)
-        setNotice('已替换动图和展览封面。旧素材未被自动删除。')
+        setNotice('已替换动图和展览封面。')
       }
     })
   }

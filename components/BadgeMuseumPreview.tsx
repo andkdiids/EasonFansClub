@@ -8,6 +8,7 @@ type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?:
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
+let badgeMuseumPlaybackSequence = 0
 const engraving = '/badge-foil/card-engraving.svg'
 const clamp = (n: number, max: number) => Math.max(-max, Math.min(max, n))
 const signedDistance = (n: number, from: number) => ((n-from+540)%360)-180
@@ -24,14 +25,13 @@ function prepareImage(src: string) {
 function useBadgeMuseumMotion(id: string | undefined) {
   const [allowed, setAllowed] = useState(false)
   const [item, setItem] = useState<{ id: string; url: string; ready: boolean; failed: boolean } | null>(null)
-  const grant = useRef<{ id: string; url: string } | null>(null)
   useEffect(() => {
     if (!id) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
     const update = () => {
       const next = !document.hidden && !reduced.matches
       setAllowed(next)
-      if (!next) setItem(current => current?.ready ? { ...current, ready: false } : current)
+      if (!next) setItem(null)
     }
     update()
     if (typeof reduced.addEventListener === 'function') reduced.addEventListener('change', update)
@@ -44,7 +44,7 @@ function useBadgeMuseumMotion(id: string | undefined) {
     }
   }, [id])
   useEffect(() => {
-    if (!id || !allowed || grant.current?.id === id) return
+    if (!id || !allowed) return
     const controller = new AbortController()
     void fetch('/api/badges/' + encodeURIComponent(id) + '/motion', {
       cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
@@ -54,7 +54,8 @@ function useBadgeMuseumMotion(id: string | undefined) {
       if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string' || data.url.length > 4096) return
       const url = new URL(data.url)
       if (controller.signal.aborted || url.protocol !== 'https:' || url.username || url.password || url.hash) return
-      grant.current = { id, url: url.href }
+      // A new image resource starts a fresh GIF timeline instead of reusing a finished one.
+      url.searchParams.set('playback', Date.now().toString(36) + '-' + (++badgeMuseumPlaybackSequence).toString(36))
       setItem({ id, url: url.href, ready: false, failed: false })
     }).catch(() => {})
     return () => controller.abort()
@@ -62,8 +63,8 @@ function useBadgeMuseumMotion(id: string | undefined) {
   const motion = allowed && item && item.id === id && !item.failed ? item : null
   return {
     motion,
-    loaded: () => setItem(current => current?.id === id && current ? { ...current, ready: true } : current),
-    failed: () => setItem(current => current?.id === id && current ? { ...current, failed: true } : current),
+    loaded: () => setItem(current => current && current.url === motion?.url ? { ...current, ready: true } : current),
+    failed: () => setItem(current => current && current.url === motion?.url ? { ...current, failed: true } : current),
   }
 }
 
@@ -320,7 +321,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
           <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge || motion?.ready === true} />
           {motion && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={motion.url} alt={motion.ready ? name : ''} aria-hidden={!motion.ready} data-badge-museum-motion
+            <img key={motion.url} src={motion.url} alt={motion.ready ? name : ''} aria-hidden={!motion.ready} data-badge-museum-motion
               className={styles.art} style={{ visibility: motion.ready ? 'visible' : 'hidden' }} draggable={false} referrerPolicy="no-referrer"
               onLoad={motionLoaded} onError={motionFailed} />
           )}

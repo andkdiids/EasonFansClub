@@ -70,7 +70,7 @@ export async function GET(request: Request) {
     return job ? NextResponse.json({ job }, { headers: noStore }) : disabled()
   }
   if ([...search].length) return disabled()
-  const jobs = await prisma.badgeGifAsset.findMany({ where: { uploaderId: guard.user.id }, select: projection, take: 8,
+  const jobs = await prisma.badgeGifAsset.findMany({ where: { uploaderId: guard.user.id }, select: projection, take: 1,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] })
   return NextResponse.json({ jobs }, { headers: noStore })
 }
