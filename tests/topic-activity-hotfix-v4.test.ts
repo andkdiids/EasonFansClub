@@ -933,6 +933,21 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   comparableBlocks.set('Badge', badgeFields.filter(field => !badgeGifFields.includes(field)))
   const gifSql = read('prisma/migrations/20261219230000_add_badge_gif_asset_jobs/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(gifSql).digest('hex'), 'b68dfd5e270f2d45d51d274402a623547fb0aeb69a091f79da4ef0866ea7abf0')
+  // The separate Angel Gift CD release may add precisely these four visual
+  // fields. Every original field on both models (and every other model) still
+  // passes the same ordered comparison.
+  const angelCdFields = new Map([
+    ['PharmacyCampaign', ['cdVisual Json?']],
+    ['PharmacyDraw', ['badgeMotion Boolean @default(false)', 'badgeSerial String? @db.VarChar(64)', 'animationRarity String? @db.VarChar(8)']],
+  ])
+  for (const [name, reviewedFields] of angelCdFields) {
+    const fields = comparableBlocks.get(name)!
+    for (const field of reviewedFields) assert.equal(fields.filter((line) => line === field).length, 1, `exact CD display field: ${name}.${field}`)
+    comparableBlocks.set(name, fields.filter((line) => !reviewedFields.includes(line)))
+  }
+  const angelCdMigration = read('prisma/migrations/20261221003000_angel_gift_cd_collection/migration.sql')
+    .split(/\r?\n/).filter((line) => !line.trimStart().startsWith('--')).join(' ').trim().replace(/\s+/g, ' ')
+  assert.equal(angelCdMigration, 'ALTER TABLE `PharmacyCampaign` ADD COLUMN `cdVisual` JSON NULL; ALTER TABLE `PharmacyDraw` ADD COLUMN `badgeMotion` BOOLEAN NOT NULL DEFAULT false, ADD COLUMN `badgeSerial` VARCHAR(64) NULL, ADD COLUMN `animationRarity` VARCHAR(8) NULL;')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

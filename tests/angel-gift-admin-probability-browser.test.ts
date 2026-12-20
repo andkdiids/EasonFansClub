@@ -11,7 +11,7 @@ import { parseAngelGiftProbability } from '@/lib/angel-gift-probability'
 const here = createRequire(join(process.cwd(), 'package.json'))
 const fixture = {
   id: 'fixture', title: '概率验收主题', status: 'ACTIVE', displayStatus: 'ACTIVE', drawCost: 7, prizeCount: 3,
-  dailyDrawLimit: null, totalDrawLimit: null, duplicateRecycleRequired: null, duplicateRecycleReward: null,
+  updatedAt: '2026-12-21T01:00:00.000Z', dailyDrawLimit: null, totalDrawLimit: null, duplicateRecycleRequired: null, duplicateRecycleReward: null,
   pityThreshold: null, seriesBadgeCount: 0, seriesNormalCount: 0, seriesHiddenCount: 0,
   drawCount: 0, participantCount: 0, drawCostTotal: 0,
   stats: { drawCount: 0, participantCount: 0, pointsRewardTotal: 0, netCost: 0 },
@@ -43,11 +43,19 @@ test('admin prize pool: mobile widths, decimal totals and one atomic-save reques
       for (const width of widths) {
         const page = await browser.newPage({ viewport: { width, height: 820 }, isMobile: width < 500, colorScheme: engine===webkit?'dark':'light' })
         const requests: string[][] = []
+        const visualWrites: unknown[] = []
+        let realDrawRequests = 0
         await page.route('http://localhost:56328/**', async (route) => {
           const url = new URL(route.request().url())
           if (url.pathname === '/admin/angel-gift') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: (engine===webkit?'<html class="dark" data-theme="dark">':'<html data-theme="light">') + '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"><main class="page"><div id="root"></div></main><script defer src="/fixture.js"></script>' })
           if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: bundle.js })
           if (url.pathname === '/fixture.css') return route.fulfill({ contentType: 'text/css', body: css + bundle.css })
+          if (url.pathname.endsWith('/cd-visual')) {
+            const body = route.request().postDataJSON()
+            visualWrites.push(body)
+            return route.fulfill({ json: { ok: true, data: { config: body.config, revision: '2026-12-21T01:01:00.000Z' } } })
+          }
+          if (url.pathname === '/api/angel-gift') { realDrawRequests++; return route.abort() }
           if (url.pathname.endsWith('/fixture')) return route.fulfill({ json: { ok: true, campaign: fixture } })
           if (url.pathname.endsWith('/badges')) return route.fulfill({ json: { ok: true, badges: [] } })
           if (url.pathname.endsWith('/prizes') && route.request().method() === 'PATCH') {
@@ -97,6 +105,25 @@ test('admin prize pool: mobile widths, decimal totals and one atomic-save reques
         assert.deepEqual(requests, [['12.5', '37.125', '50.375'], ['12.5', '37.125', '50.375']])
         assert.ok(await save.isDisabled())
         if (out) await list.screenshot({ path: join(out, engine.name() + '-' + width + '.png') })
+        if (width === 390) {
+          await page.getByText('CD 收藏架视觉配置', { exact: true }).click()
+          const stage = page.getByRole('region', { name: '天使的礼物 CD 收藏架' })
+          await stage.waitFor()
+          assert.equal(await stage.getByRole('button', { name: /无人之境/ }).count(), 0)
+          await page.getByLabel('收藏架材质').selectOption('cherry')
+          await page.getByLabel('本期奖品').selectOption('1')
+          await page.getByLabel('动画稀有度').selectOption('gold')
+          await page.getByRole('button', { name: '传说单抽' }).click()
+          await page.getByRole('button', { name: '跳过揭晓' }).click()
+          await page.getByRole('region', { name: '模拟揭晓结果' }).waitFor()
+          await page.getByRole('button', { name: '保存本期视觉配置' }).click()
+          await page.getByText('本期视觉已保存。奖池概率与发放规则未改动。').waitFor()
+          const [write] = visualWrites as { config: { theme: { material: string }; sleeves: Record<string,{ rarity: string }> }; revision: string }[]
+          assert.equal(write.config.theme.material, 'cherry')
+          assert.equal(write.config.sleeves['1'].rarity, 'gold')
+          assert.deepEqual(Object.keys(write).sort(), ['config','revision'])
+          assert.equal(realDrawRequests, 0)
+        }
         await page.close()
       }
     } finally { await browser.close() }

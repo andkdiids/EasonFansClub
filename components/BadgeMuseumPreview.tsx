@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
 import styles from './badgeMuseumPreview.module.css'
 
-type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean }
+export type BadgeMuseumMotionStatus = 'static' | 'loading' | 'playing' | 'failed'
+type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; bareArt?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -22,7 +23,7 @@ function prepareImage(src: string) {
   })
 }
 
-function useBadgeMuseumMotion(id: string | undefined, admin: boolean) {
+export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bounded = false) {
   const [allowed, setAllowed] = useState(false)
   const [item, setItem] = useState<{ id: string; url: string; ready: boolean; failed: boolean } | null>(null)
   useEffect(() => {
@@ -46,29 +47,36 @@ function useBadgeMuseumMotion(id: string | undefined, admin: boolean) {
   useEffect(() => {
     if (!id || !allowed) return
     const controller = new AbortController()
+    const failure = () => { if (!controller.signal.aborted) setItem({ id, url: '', ready: false, failed: true }) }
+    const deadline = bounded ? window.setTimeout(() => {
+      setItem((previous) => previous?.id === id && previous.ready ? previous : { id, url: '', ready: false, failed: true })
+      controller.abort()
+    }, 12000) : undefined
     void fetch((admin ? '/api/admin/badges/' : '/api/badges/') + encodeURIComponent(id) + '/motion', {
       cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
     }).then(async response => {
-      if (!response.ok) return
+      if (!response.ok) { failure(); return }
       const data: unknown = await response.json()
-      if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string' || data.url.length > 4096) return
+      if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string' || data.url.length > 4096) { failure(); return }
       const url = new URL(data.url)
-      if (controller.signal.aborted || url.protocol !== 'https:' || url.username || url.password || url.hash) return
+      if (controller.signal.aborted || url.protocol !== 'https:' || url.username || url.password || url.hash) { failure(); return }
       // A new image resource starts a fresh GIF timeline instead of reusing a finished one.
       url.searchParams.set('playback', Date.now().toString(36) + '-' + (++badgeMuseumPlaybackSequence).toString(36))
       setItem({ id, url: url.href, ready: false, failed: false })
-    }).catch(() => {})
-    return () => controller.abort()
-  }, [id, allowed, admin])
+    }).catch(failure)
+    return () => { window.clearTimeout(deadline); controller.abort() }
+  }, [id, allowed, admin, bounded])
   const motion = allowed && item && item.id === id && !item.failed ? item : null
+  const status: BadgeMuseumMotionStatus = !id || !allowed ? 'static' : item?.id === id && item.failed ? 'failed' : motion?.ready ? 'playing' : 'loading'
   return {
     motion,
+    status,
     loaded: () => setItem(current => current && current.url === motion?.url ? { ...current, ready: true } : current),
     failed: () => setItem(current => current && current.url === motion?.url ? { ...current, failed: true } : current),
   }
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false }: Props) {
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, bareArt = false, onMotionStatus }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -93,7 +101,8 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   const [restore, setRestore] = useState(0)
   const [ready, setReady] = useState({card:false,badge:false})
   const [imageFailed, setImageFailed] = useState(false)
-  const { motion, loaded: motionLoaded, failed: motionFailed } = useBadgeMuseumMotion(motionBadgeId, adminMotion)
+  const { motion, loaded: motionLoaded, failed: motionFailed, status: motionStatus } = useBadgeMuseumMotion(motionBadgeId, adminMotion, Boolean(onMotionStatus))
+  useEffect(() => { onMotionStatus?.(motionStatus) }, [motionStatus, onMotionStatus])
 
   function redraw() {
     if (raf.current || document.hidden) return
@@ -278,7 +287,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   return <figure className={styles.preview}>
     <div ref={stage} role="group" tabIndex={0}
       aria-label={`${name}浮雕收藏卡，拖动、倾斜手机或使用方向键旋转`}
-      className={styles.stage} data-serial-edition={serialEdition ? 'true' : undefined} onClick={()=>void requestSensorOnce()} onPointerMove={move}
+      className={styles.stage} data-bare-art={bareArt || undefined} data-serial-edition={serialEdition ? 'true' : undefined} onClick={()=>void requestSensorOnce()} onPointerMove={move}
       onPointerDown={event=>{
         if(!event.isPrimary||event.button!==0)return
         event.currentTarget.setPointerCapture(event.pointerId)
@@ -300,11 +309,11 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
       <div className={styles.scene} ref={scene}>
         <div className={styles.plate}>
           <div className={styles.engraving} aria-hidden="true" />
-          <div className={styles.cardTitle} aria-hidden="true">私家E院</div>
-          <div className={styles.cardCaption} aria-hidden="true"><strong>{name}</strong></div>
+          {!bareArt ? <div className={styles.cardTitle} aria-hidden="true">私家E院</div> : null}
+          {!bareArt && !hideCaption ? <div className={styles.cardCaption} aria-hidden="true"><strong>{name}</strong></div> : null}
           <canvas ref={cardCanvas} className={styles.cardFoil} aria-hidden="true" hidden={!ready.card} />
           {!ready.card ? <div className={styles.cardFallback} aria-hidden="true" /> : null}
-          {serialEdition ? <div className={styles.serialEdition}>
+          {!bareArt && serialEdition ? <div className={styles.serialEdition}>
             <span className={styles.serialEditionLabel}>LIMITED EDITION</span>
             <strong className={styles.serialEditionNumber}>{serialEdition.text}</strong>
           </div> : null}
