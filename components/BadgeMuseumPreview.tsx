@@ -309,11 +309,11 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
       <div className={styles.scene} ref={scene}>
         <div className={styles.plate}>
           <div className={styles.engraving} aria-hidden="true" />
-          <div className={styles.cardTitle} aria-hidden="true">私家E院</div>
-          {!hideCaption ? <div className={styles.cardCaption} aria-hidden="true"><strong>{name}</strong></div> : null}
+          {!bareArt ? <div className={styles.cardTitle} aria-hidden="true">私家E院</div> : null}
+          {!bareArt && !hideCaption ? <div className={styles.cardCaption} aria-hidden="true"><strong>{name}</strong></div> : null}
           <canvas ref={cardCanvas} className={styles.cardFoil} aria-hidden="true" hidden={!ready.card} />
           {!ready.card ? <div className={styles.cardFallback} aria-hidden="true" /> : null}
-          {serialEdition ? <div className={styles.serialEdition}>
+          {!bareArt && serialEdition ? <div className={styles.serialEdition}>
             <span className={styles.serialEditionLabel}>LIMITED EDITION</span>
             <strong className={styles.serialEditionNumber}>{serialEdition.text}</strong>
           </div> : null}

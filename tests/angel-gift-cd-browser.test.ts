@@ -146,9 +146,13 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       await stage.locator('[data-cd-index][data-active]').waitFor()
       const activePrint = stage.locator('[data-cd-index][data-active] [data-cd-disc] img')
       await activePrint.evaluate((el:HTMLImageElement) => el.decode())
-      assert.equal(await activePrint.evaluate(el=>getComputedStyle(el).objectFit),'contain')
+      assert.equal(await activePrint.evaluate(el=>getComputedStyle(el).objectFit),'cover','the original artwork scales proportionately to the outer circle')
       assert.equal(await activePrint.evaluate(el=>getComputedStyle(el).filter),'none','the upper rack uses original badge colors')
-      assert.equal(await activePrint.evaluate(el=>getComputedStyle(el.closest('[data-cd-disc]')!).borderRadius),'50%','the badge is printed inside a round disc')
+      assert.deepEqual(await activePrint.evaluate(el => {
+        const disc = el.closest('[data-cd-disc]') as HTMLElement
+        const style = getComputedStyle(disc)
+        return { radius:style.borderRadius, hole:style.maskImage.includes('radial-gradient'), bleed:Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1 }
+      }),{radius:'50%',hole:true,bleed:true},'the upper print reaches the circular rim and shares a masked spindle opening')
       assert.ok(!requestedPaths.some(path=>path.endsWith('/motion') || path.endsWith('.gif')),'closed discs can load still posters, never the GIF')
       assert.doesNotMatch(await page.locator('.angel-gift-page').innerText(),/概率|已收藏|PRIVATE PRESS|THE SEALED|RECORDING ARCHIVE/i)
       await page.waitForTimeout(360)
@@ -165,6 +169,12 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       assert.ok(Math.max(...options.map(option=>option.width))-Math.min(...options.map(option=>option.width))<=1)
       assert.ok(Math.abs((options[0].left+options[2].right)/2-width/2)<3)
       assert.ok(options.every(option=>option.centerError<3))
+      const textFonts = await page.locator('.angel-gift-page').evaluate(el => {
+        const selectors = ['h1','.angel-gift-campaign-title','[class*="readout"] strong','#angel-gift-cabinet-title','.angel-gift-draw-option','.angel-gift-draw-option span','.angel-gift-draw-option small']
+        return {pageFont:getComputedStyle(el).fontFamily, children:selectors.map(selector=>[...el.querySelectorAll(selector)].map(node=>getComputedStyle(node).fontFamily)), drawTracking:[...el.querySelectorAll('.angel-gift-draw-option,.angel-gift-draw-option span,.angel-gift-draw-option small')].map(node=>getComputedStyle(node).letterSpacing)}
+      })
+      assert.ok(textFonts.children.every(nodes=>nodes.length>0 && nodes.every(font=>font===textFonts.pageFont)))
+      assert.ok(textFonts.drawTracking.every(spacing=>spacing==='normal'||spacing==='0px'))
       assert.ok(await stage.locator('[data-cd-index]').first().evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el.parentElement!).overflowY)))
       assert.ok(await stage.evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el).overflowY)))
       if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
@@ -242,11 +252,12 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const inkStyles = async (i:number) => archive.getByRole('button',{name:new RegExp(samples[i])}).locator('[data-cd-disc] img').evaluate(async (el:HTMLImageElement) => {
         await el.decode()
         const css=getComputedStyle(el)
-        return {opacity:Number(css.opacity), filter:css.filter, fit:css.objectFit}
+        const disc = el.closest('[data-cd-disc]') as HTMLElement
+        return {opacity:Number(css.opacity), filter:css.filter, fit:css.objectFit, hole:getComputedStyle(disc).maskImage.includes('radial-gradient'), bleed:Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1}
       })
       const [colored, gray]=await Promise.all([inkStyles(0),inkStyles(1)])
-      assert.deepEqual(colored,{opacity:.84,filter:'none',fit:'contain'})
-      assert.deepEqual(gray,{opacity:.84,filter:'grayscale(1)',fit:'contain'})
+      assert.deepEqual(colored,{opacity:.84,filter:'none',fit:'cover',hole:true,bleed:true})
+      assert.deepEqual(gray,{opacity:.84,filter:'grayscale(1)',fit:'cover',hole:true,bleed:true})
       assert.equal(await archive.getByRole('button',{name:/隐藏验收样本/}).count(),0)
       assert.equal(await archive.evaluate(el=>el.scrollWidth>el.clientWidth),false)
       if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet.png')})
@@ -258,11 +269,13 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if(mobile)await source.tap();else await source.click()
         const open=page.getByRole('dialog',{name:title+'勋章收藏卡',exact:true})
         await open.waitFor()
-        await open.locator('[class*="inspectFlight"] [data-printed] img').waitFor({state:'attached'})
+        const trayPrint = open.locator('[class*="inspectFlight"] [data-printed]')
+        await trayPrint.locator('img').waitFor({state:'attached'})
+        assert.ok(await trayPrint.evaluate(el=>getComputedStyle(el).maskImage.includes('radial-gradient')),'the raised physical disc keeps the same actual hole')
         await page.waitForTimeout(1050)
         assert.doesNotMatch(await open.innerText(),/概率|已收藏/)
-        const fullArtFilter = await open.locator('[class*="inspectReveal"] img').first().evaluate(el=>getComputedStyle(el).filter)
-        assert.ok(!fullArtFilter.includes('grayscale'),'opening an unowned disc reveals full-color original art')
+        const fullArt = await open.locator('[class*="inspectReveal"] img').first().evaluate(el=>({filter:getComputedStyle(el).filter,mask:getComputedStyle(el).maskImage}))
+        assert.ok(!fullArt.filter.includes('grayscale') && fullArt.mask==='none','opening an unowned disc shows full-color original without the disc cutout')
         if (actualArt && title===samples[5]) {
           const animatedFoil = open.locator('[data-badge-museum-motion-foil]')
           await animatedFoil.waitFor({state:'visible'})
@@ -327,6 +340,8 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         assert.ok(!(await final.innerText()).includes(testPrizes[cdTiers.indexOf(nextTier)].title), 'medal name remains visually absent')
         if (nextTier==='gold') {
           await final.getByText('No.00027',{exact:true}).waitFor()
+          const dialogFonts=await final.evaluate(el=>[el.querySelector('h2'),...el.querySelectorAll('button,[class*="resultMeta"] span')].filter(Boolean).map(node=>getComputedStyle(node!).fontFamily))
+          assert.ok(dialogFonts.length>2 && dialogFonts.every(font=>font===textFonts.pageFont),'the receipt uses the same site font')
           const heads = await final.evaluate(el=> {
             const b=el.getBoundingClientRect(), h=el.querySelector('h2')!.getBoundingClientRect()
             return { width:b.width,height:b.height,cx:(b.left+b.right)/2,heading:(h.left+h.right)/2 }
@@ -386,6 +401,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       await stage.getByRole('button',{name:'查看奖品 独立第二期 · 74 挂号费'}).waitFor()
       assert.equal(await stage.getByRole('button',{name:new RegExp(samples[0])}).count(),0)
       assert.deepEqual(errors,[])
+      assert.ok(!requestedPaths.some(path=>/museum-signature|\.woff2\?.*cd/i.test(path)),'art-only previews do not fetch a separate presentation font')
       const video=page.video()
       await context.close()
       if (output && video) await video.saveAs(join(output,'angel-gift-cd-'+name+'.webm'))
