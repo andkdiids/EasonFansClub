@@ -115,7 +115,7 @@ jobs:
           # MySQL/Prisma can disagree on the pre-existing emoji default. Only
           # this observed baseline noise is recognized; no new drift is allowed.
           baseline_ddl=$(sed '/^--/d; /^[[:space:]]*$/d' "$before")
-          expected_legacy_ddl="ALTER TABLE \`BirthdayMessage\` MODIFY \`title\` VARCHAR(191) NOT NULL DEFAULT '馃巶 鐢熸棩绾康';"
+          expected_legacy_ddl="ALTER TABLE \`BirthdayMessage\` MODIFY \`title\` VARCHAR(191) NOT NULL DEFAULT '🎂 生日纪念';"
           if [[ -n "$baseline_ddl" && "$baseline_ddl" != "$expected_legacy_ddl" ]]; then
             cat "$before"
             exit 1
