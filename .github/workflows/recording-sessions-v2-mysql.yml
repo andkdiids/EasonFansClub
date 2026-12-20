@@ -277,7 +277,7 @@ jobs:
           git fetch --depth=1 origin "$BASE_SHA"
           git show "$BASE_SHA:prisma/schema.prisma" > "$qa_dir/schema.prisma"
           mkdir -p "$qa_dir/migrations/20261201000000_isolated_head_baseline" "$qa_dir/migrations/20261201210000_friend_relation_v3"
-          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script \
+          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script \
             > "$qa_dir/migrations/20261201000000_isolated_head_baseline/migration.sql"
           # Once V3 is on main the base schema already contains OpeningMessageQuota;
           # applying the incremental migration again would fail with MySQL 1050.
@@ -447,9 +447,9 @@ jobs:
           git show "$BASE_SHA:prisma/schema.prisma" > "$qa_dir/schema.prisma"
           mkdir -p "$qa_dir/migrations/20261204000000_isolated_base"
           printf 'provider = "mysql"\n' > "$qa_dir/migrations/migration_lock.toml"
-          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/migrations/20261204000000_isolated_base/migration.sql"
+          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/migrations/20261204000000_isolated_base/migration.sql"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
-          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/before.sql"
+          node ./node_modules/prisma/build/index.js migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$qa_dir/schema.prisma" --script > "$qa_dir/before.sql"
           migration=prisma/migrations/20261204030000_add_beethoven_frame_market/migration.sql
           if ! git cat-file -e "$BASE_SHA:$migration" 2>/dev/null; then
             mkdir -p "$qa_dir/migrations/20261204030000_add_beethoven_frame_market"
@@ -495,7 +495,7 @@ jobs:
           done
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
-          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
+          node ./node_modules/prisma/build/index.js migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$qa_dir/after.sql"
           diff -u "$qa_dir/before.sql" "$qa_dir/after.sql"
           # The base datamodel emits DDL only. If this migration was already
           # present on the base, restore its exact inert singleton seed without
