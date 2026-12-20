@@ -3,6 +3,7 @@ import { lstat } from 'node:fs/promises'
 import { get } from 'node:https'
 import type { IncomingMessage } from 'node:http'
 import COS from 'cos-nodejs-sdk-v5'
+import { requestBadgeGifGrant, type BadgeGifRole } from './badge-gif-grant'
 import { BADGE_GIF_DISPLAY_LIMIT_BYTES } from './gif-display-verification'
 
 const rawKey = /^badge-gif\/raw\/[0-9a-f-]{36}\/original\.gif$/
@@ -11,31 +12,30 @@ const sourceLimitBytes = 128 * 1024 * 1024
 export const BADGE_GIF_MAX_SOURCE_BYTES = sourceLimitBytes
 export const BADGE_GIF_SIGNED_DETAIL_SECONDS = 60
 
-type Config = { bucket: string; region: string; secretId: string; secretKey: string; token?: string }
+const bucket = 'ecfc-assets-1306412725'
+const region = 'ap-guangzhou'
+const host = bucket + '.cos.' + region + '.myqcloud.com'
 
-export function badgeGifPrivateStorageConfig(env: Readonly<Record<string, string | undefined>> = process.env): Config | null {
-  const bucket = env.BADGE_GIF_PRIVATE_COS_BUCKET?.trim() ?? ''
-  const region = env.BADGE_GIF_PRIVATE_COS_REGION?.trim() ?? ''
-  const secretId = env.BADGE_GIF_PRIVATE_COS_SECRET_ID?.trim()
-  const secretKey = env.BADGE_GIF_PRIVATE_COS_SECRET_KEY?.trim()
-  const publicBuckets = [env.TENCENT_COS_BUCKET?.trim(), env.COS_BUCKET?.trim(), 'ecfc-1306412725']
-  if (!/^[a-z0-9-]+-\d+$/.test(bucket) || publicBuckets.includes(bucket) || !/^[a-z0-9-]+$/.test(region) || !secretId || !secretKey) return null
-  return { bucket, region, secretId, secretKey, token: env.BADGE_GIF_PRIVATE_COS_TOKEN?.trim() || undefined }
-}
-
-export function createBadgeGifPrivateStorage(config = badgeGifPrivateStorageConfig()) {
-  if (!config) return null
-  const host = config.bucket + '.cos.' + config.region + '.myqcloud.com'
-  const client = new COS({ SecretId: config.secretId, SecretKey: config.secretKey, Timeout: 15_000,
-    ...(config.token ? { SecurityToken: config.token } : {}) })
-  const key = (Key: string) => ({ Bucket: config.bucket, Region: config.region, Key })
+function createBadgeGifPrivateStorage(role: BadgeGifRole) {
+  async function getClient() {
+    const grant = await requestBadgeGifGrant(role)
+    return {
+      client: new COS({ SecretId: grant.secretId, SecretKey: grant.secretKey,
+        SecurityToken: grant.token, Timeout: 15_000 }),
+      expiry: grant.expiresAt,
+    }
+  }
+  const key = (Key: string) => ({ Bucket: bucket, Region: region, Key })
 
   async function sign(objectKey: string, expires: number) {
+    const { client, expiry } = await getClient()
+    const ttl = Math.min(expires, expiry - Math.floor(Date.now() / 1000) - 10)
+    if (ttl < 1) throw new Error('BADGE_GIF_STORAGE_AUTH_UNAVAILABLE')
     const url = new URL(await new Promise<string>((resolve, reject) => client.getObjectUrl({
-      ...key(objectKey), Sign: true, Method: 'GET', Protocol: 'https:', Expires: expires,
+      ...key(objectKey), Sign: true, Method: 'GET', Protocol: 'https:', Expires: ttl,
     }, (error, data) => error ? reject(new Error('BADGE_GIF_READ_SIGN_FAILED')) : resolve(data.Url))))
     if (url.protocol !== 'https:' || url.host !== host || url.pathname !== '/' + objectKey ||
-        url.username || url.password || url.hash || !url.searchParams.get('q-signature')) throw new Error('BADGE_GIF_SIGNED_LOCATION_INVALID')
+        url.username || url.password || url.hash || !url.searchParams.get('q-signature') || !url.searchParams.get('x-cos-security-token')) throw new Error('BADGE_GIF_SIGNED_LOCATION_INVALID')
     return url
   }
 
@@ -43,6 +43,7 @@ export function createBadgeGifPrivateStorage(config = badgeGifPrivateStorageConf
     if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > cap) throw new Error('BADGE_GIF_STORAGE_SIZE')
     const stat = await lstat(path)
     if (!stat.isFile() || stat.size !== bytes) throw new Error('BADGE_GIF_STORAGE_SIZE')
+    const { client } = await getClient()
     const body = createReadStream(path)
     try {
       await new Promise<void>((resolve, reject) => {
@@ -86,4 +87,14 @@ export function createBadgeGifPrivateStorage(config = badgeGifPrivateStorageConf
       return (await sign(objectKey, BADGE_GIF_SIGNED_DETAIL_SECONDS)).href
     },
   }
+}
+
+export function createBadgeGifWebStorage() {
+  const { storeSource, signDisplay } = createBadgeGifPrivateStorage('web')
+  return { storeSource, signDisplay }
+}
+
+export function createBadgeGifWorkerStorage() {
+  const { storeDisplay, openSource } = createBadgeGifPrivateStorage('worker')
+  return { storeDisplay, openSource }
 }

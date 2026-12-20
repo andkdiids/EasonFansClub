@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { canGrantBadgeGifMotion } from '@/lib/badge-gif-visibility'
-import { BADGE_GIF_SIGNED_DETAIL_SECONDS, createBadgeGifPrivateStorage } from '@/lib/badge-gif-private-storage'
+import { BADGE_GIF_SIGNED_DETAIL_SECONDS, createBadgeGifWebStorage } from '@/lib/badge-gif-private-storage'
 import { BADGE_GIF_DISPLAY_LIMIT_BYTES } from '@/lib/gif-display-verification'
 import { currentUserBadgeWhere } from '@/lib/badge-validity'
 import { prisma } from '@/lib/prisma'
@@ -34,7 +34,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ badg
   if (asset?.state !== 'READY' || !asset.verifiedAt || !asset.displayKey || !asset.displayBytes ||
       asset.displayBytes < 1 || asset.displayBytes >= BADGE_GIF_DISPLAY_LIMIT_BYTES) return missing()
   try {
-    const url = await createBadgeGifPrivateStorage()?.signDisplay(asset.displayKey)
+    const url = await createBadgeGifWebStorage().signDisplay(asset.displayKey)
     if (!url) return missing()
     return NextResponse.json({ url, expiresInSeconds: BADGE_GIF_SIGNED_DETAIL_SECONDS }, { headers: noStore })
   } catch {

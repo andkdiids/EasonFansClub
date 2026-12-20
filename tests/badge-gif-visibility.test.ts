@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canGrantBadgeGifMotion } from '../lib/badge-gif-visibility'
-import { badgeGifPrivateStorageConfig, createBadgeGifPrivateStorage } from '../lib/badge-gif-private-storage'
+import { createBadgeGifWebStorage, createBadgeGifWorkerStorage } from '../lib/badge-gif-private-storage'
 
 test('signed motion grants follow public, hidden, secret and grayed badge privacy rules', () => {
   const active = { isActive: true, isEnabled: true, visibility: 'PUBLIC' }
@@ -17,18 +17,16 @@ test('signed motion grants follow public, hidden, secret and grayed badge privac
   assert.equal(canGrantBadgeGifMotion('owner', active, { status: 'GRAYED' }), false)
 })
 
-test('dedicated motion storage never falls back to the static COS bucket; raw objects cannot be signed for detail', async () => {
-  const fake = {
-    BADGE_GIF_PRIVATE_COS_BUCKET: 'private-fixture-123456',
-    BADGE_GIF_PRIVATE_COS_REGION: 'ap-guangzhou',
-    BADGE_GIF_PRIVATE_COS_SECRET_ID: 'not-a-network-credential',
-    BADGE_GIF_PRIVATE_COS_SECRET_KEY: 'no-test-network',
-  }
-  assert.equal(badgeGifPrivateStorageConfig({ TENCENT_COS_BUCKET: 'public-123456' }), null)
-  assert.equal(badgeGifPrivateStorageConfig({ ...fake, TENCENT_COS_BUCKET: fake.BADGE_GIF_PRIVATE_COS_BUCKET }), null)
-  const privateConfig = badgeGifPrivateStorageConfig(fake)
-  assert.ok(privateConfig)
-  const storage = createBadgeGifPrivateStorage(privateConfig)
-  assert.ok(storage)
-  await assert.rejects(storage.signDisplay('badge-gif/raw/' + 'a'.repeat(36) + '/original.gif'), /BADGE_GIF_FOLDER_MISMATCH/)
+test('Web and Worker expose only their own GIF storage operations', async () => {
+  const web = createBadgeGifWebStorage()
+  const worker = createBadgeGifWorkerStorage()
+  assert.deepEqual(Object.keys(web).sort(), ['signDisplay', 'storeSource'])
+  assert.deepEqual(Object.keys(worker).sort(), ['openSource', 'storeDisplay'])
+  const id = 'a'.repeat(36)
+  const raw = 'badge-gif/raw/' + id + '/original.gif'
+  const ready = 'badge-gif/ready/' + id + '/' + id + '/display.gif'
+  await assert.rejects(web.signDisplay(raw), /BADGE_GIF_FOLDER_MISMATCH/)
+  assert.throws(() => web.storeSource(ready, 'untouched', 100), /BADGE_GIF_FOLDER_MISMATCH/)
+  await assert.rejects(worker.openSource(ready, 100, new AbortController().signal), /BADGE_GIF_FOLDER_MISMATCH/)
+  assert.throws(() => worker.storeDisplay(raw, 'untouched', 100), /BADGE_GIF_FOLDER_MISMATCH/)
 })
