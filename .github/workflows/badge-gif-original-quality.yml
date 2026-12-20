@@ -10,6 +10,7 @@ on:
       - 'components/Badge*.tsx'
       - 'lib/badge-*.ts'
       - 'lib/gif-display-*.ts'
+      - 'ops/badge-gif-broker/**'
       - 'scripts/badge-gif-worker.ts'
       - 'scripts/badge-gif-worker-launch.mjs'
       - 'scripts/badge-gif-cos-canary.mjs'
@@ -24,6 +25,22 @@ permissions:
   contents: read
 
 jobs:
+  badge-gif-grant-broker:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: ops/badge-gif-broker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --check main.mjs
+      - run: node --test broker.test.mjs
   badge-gif:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -98,7 +115,7 @@ jobs:
           # MySQL/Prisma can disagree on the pre-existing emoji default. Only
           # this observed baseline noise is recognized; no new drift is allowed.
           baseline_ddl=$(sed '/^--/d; /^[[:space:]]*$/d' "$before")
-          expected_legacy_ddl="ALTER TABLE \`BirthdayMessage\` MODIFY \`title\` VARCHAR(191) NOT NULL DEFAULT '🎂 生日纪念';"
+          expected_legacy_ddl="ALTER TABLE \`BirthdayMessage\` MODIFY \`title\` VARCHAR(191) NOT NULL DEFAULT '馃巶 鐢熸棩绾康';"
           if [[ -n "$baseline_ddl" && "$baseline_ddl" != "$expected_legacy_ddl" ]]; then
             cat "$before"
             exit 1

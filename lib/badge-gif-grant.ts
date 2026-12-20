@@ -13,7 +13,7 @@ export function readBadgeGifGrant(path: string, now = () => Math.floor(Date.now(
     const socket = createConnection({ path })
     let payload = ''
     let finished = false
-    const timer = setTimeout(() => fail(), 1500)
+    const timer = setTimeout(() => fail(), 8500)
     function fail() {
       if (finished) return
       finished = true

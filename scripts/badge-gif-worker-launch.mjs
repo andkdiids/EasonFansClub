@@ -18,13 +18,12 @@ export function resolveBadgeGifEnvironment(source) {
     db.searchParams.getAll('connection_limit').length!==1 || !['1','2'].includes(db.searchParams.get('connection_limit')) ||
     db.hash || [...db.searchParams.keys()].some(k=>!['connection_limit','pool_timeout','sslaccept','sslcert','sslidentity','sslpassword'].includes(k)))
       throw Error('Dedicated GIF database role or pool unavailable')
-  const privateBucket=required(source,'ECFC_BADGE_GIF_PRIVATE_BUCKET')
   const posterBucket=required(source,'ECFC_BADGE_GIF_POSTER_BUCKET')
-  if(!bucketPattern.test(privateBucket) || !bucketPattern.test(posterBucket) || privateBucket===posterBucket ||
-    [source.COS_BUCKET,source.TENCENT_COS_BUCKET,'ecfc-1306412725'].includes(privateBucket)) throw Error('Dedicated GIF object scope unavailable')
-  const privateRegion=required(source,'ECFC_BADGE_GIF_PRIVATE_REGION')
   const posterRegion=required(source,'ECFC_BADGE_GIF_POSTER_REGION')
-  if(!regionPattern.test(privateRegion)||!regionPattern.test(posterRegion))throw Error('Invalid object region')
+  if(!bucketPattern.test(posterBucket) || posterBucket==='ecfc-assets-1306412725' || !regionPattern.test(posterRegion))
+    throw Error('Independent static poster storage required')
+  if (Object.keys(source).some(k => /^(?:ECFC_BADGE_GIF_PRIVATE_|BADGE_GIF_PRIVATE_COS_)/.test(k) && source[k]?.trim()))
+    throw Error('File-scoped GIF credentials must come from the broker')
   const expectedSha=required(source,'ECFC_BADGE_GIF_EXPECTED_SHA')
   if(!digest.test(expectedSha)) throw Error('Invalid expected Git SHA')
   const releaseDir=absolute(source,'ECFC_BADGE_GIF_RELEASE_ROOT')
@@ -36,17 +35,11 @@ export function resolveBadgeGifEnvironment(source) {
     PATH:'/usr/bin:/bin',NODE_ENV:'production',DOTENV_CONFIG_PATH:'/dev/null',
     BADGE_GIF_WORKER_ENABLED:'1',DEPLOY_SHA:expectedSha,DATABASE_URL:db.href,
     DEPLOY_DB_MAINTENANCE_HOLD_FILE:hold,TMPDIR:temp,BADGE_GIF_GIFSICLE_PATH:gifsicle,
-    BADGE_GIF_PRIVATE_COS_BUCKET:privateBucket,BADGE_GIF_PRIVATE_COS_REGION:privateRegion,
-    BADGE_GIF_PRIVATE_COS_SECRET_ID:required(source,'ECFC_BADGE_GIF_PRIVATE_SECRET_ID'),
-    BADGE_GIF_PRIVATE_COS_SECRET_KEY:required(source,'ECFC_BADGE_GIF_PRIVATE_SECRET_KEY'),
     TENCENT_COS_BUCKET:posterBucket,TENCENT_COS_REGION:posterRegion,
     TENCENT_COS_SECRET_ID:required(source,'ECFC_BADGE_GIF_POSTER_SECRET_ID'),
     TENCENT_COS_SECRET_KEY:required(source,'ECFC_BADGE_GIF_POSTER_SECRET_KEY'),
-    ...(source.ECFC_BADGE_GIF_PRIVATE_TOKEN?{BADGE_GIF_PRIVATE_COS_TOKEN:source.ECFC_BADGE_GIF_PRIVATE_TOKEN}:{}),
     ...(source.ECFC_BADGE_GIF_POSTER_TOKEN?{TENCENT_COS_SESSION_TOKEN:source.ECFC_BADGE_GIF_POSTER_TOKEN}:{}),
   }
-  if(env.TENCENT_COS_SECRET_ID===env.BADGE_GIF_PRIVATE_COS_SECRET_ID)
-    throw Error('Independent object principals required')
   return {releaseDir,hold,temp,gifsicle,expectedSha,env}
 }
 

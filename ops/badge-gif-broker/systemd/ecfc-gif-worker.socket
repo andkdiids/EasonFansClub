@@ -1,0 +1,15 @@
+[Unit]
+Description=ECFC badge GIF worker credential socket
+
+[Socket]
+ListenStream=/run/ecfc-gif-worker/credentials.sock
+FileDescriptorName=gif-worker
+Service=ecfc-gif-broker.service
+SocketUser=root
+SocketGroup=ecfc-gif-worker
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

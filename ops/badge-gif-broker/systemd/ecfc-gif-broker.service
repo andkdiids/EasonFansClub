@@ -1,0 +1,30 @@
+[Unit]
+Description=ECFC scoped badge GIF credential service
+Requires=ecfc-gif-web.socket ecfc-gif-worker.socket
+After=network-online.target ecfc-gif-web.socket ecfc-gif-worker.socket
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=simple
+Sockets=ecfc-gif-web.socket ecfc-gif-worker.socket
+DynamicUser=yes
+WorkingDirectory=/opt/ecfc/gif-broker
+ExecStart=/usr/bin/node /opt/ecfc/gif-broker/main.mjs
+EnvironmentFile=/etc/ecfc/gif-broker-identities.conf
+LoadCredential=gif-cos.json:/etc/ecfc/gif-broker-credentials/current.json
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+LimitCORE=0
+MemoryMax=192M
+TasksMax=32
+Restart=on-failure
+RestartSec=15

@@ -1,0 +1,15 @@
+[Unit]
+Description=ECFC badge GIF web credential socket
+
+[Socket]
+ListenStream=/run/ecfc-gif-web/credentials.sock
+FileDescriptorName=gif-web
+Service=ecfc-gif-broker.service
+SocketUser=root
+SocketGroup=ecfc-gif-web
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
