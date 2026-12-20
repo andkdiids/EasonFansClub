@@ -2,6 +2,7 @@
 
 import Image from 'next/image'
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { toImageVariantUrl } from '@/lib/image-variants'
 import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
 import { BadgeMuseumPreview, useBadgeMuseumMotion, type BadgeMuseumMotionStatus } from '@/components/BadgeMuseumPreview'
@@ -27,10 +28,10 @@ const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, v
 const pad = (value: number) => String(value).padStart(2, '0')
 const tau = Math.PI * 2
 const swatches = ['#403a32', '#512d30', '#253c43', '#403348', '#383f31', '#5c4034']
-export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; opener: HTMLElement; origin: { x: number; y: number; width: number; height: number } }
-export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, opener: HTMLElement): CdInspectSelection {
+export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; cabinet: boolean; opener: HTMLElement; origin: { x: number; y: number; width: number; height: number } }
+export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, opener: HTMLElement, cabinet = false): CdInspectSelection {
   const origin = opener.getBoundingClientRect()
-  return { prize, index, theme, opener, origin: { x: origin.x, y: origin.y, width: origin.width, height: origin.height } }
+  return { prize, index, theme, opener, cabinet, origin: { x: origin.x, y: origin.y, width: origin.width, height: origin.height } }
 }
 
 const Chop = ({ className }: { className?: string }) => <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -61,7 +62,7 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
 }
 
 export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean }) {
-  const { prize, origin, index, theme, opener } = selection
+  const { prize, origin, index, theme, opener, cabinet } = selection
   const ref = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const savedFocus = useRef<HTMLElement | null>(null)
@@ -124,30 +125,39 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className={css.inspectFlight} aria-hidden="true">
-      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], index }} />
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet }} />
     </div>
     <div className={css.inspectReveal}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
       {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} /> : <div className={css.detailArt}><CdPrizeArt prize={prize} play={prize.motion} admin={admin} /></div>}
       {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
-      <div className={css.inspectMeta}>
-        {prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}
-        {prize.probability != null ? <span>本期公布概率 <strong>{prize.probability.toFixed(4).replace(/\.?0+$/, '')}%</strong></span> : null}
-        {prize.owned ? <span>已收藏</span> : null}
-      </div>
+      {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
     </div>
   </dialog>
 }
 
-function jewelFront(prize: CdPrize, palette: string, position: number) {
+function CdDiscInk({ prize, cabinet = false }: { prize: CdPrize; cabinet?: boolean }) {
+  const [failed, setFailed] = useState<string[]>([])
+  // Badge.iconUrl is the public still poster (last valid frame for a dynamic
+  // badge). Never request the separate original GIF for a closed case.
+  const source = prize.image && !/\.gif(?:[?#]|$)/i.test(prize.image) ? prize.image : null
+  const thumb = toImageVariantUrl(source, 'thumb-sm')
+  const artwork = thumb && !failed.includes(thumb) ? thumb : source && !failed.includes(source) ? source : null
+  const grayscale = cabinet && prize.type === 'BADGE' && !prize.owned
+  return <span className={css.discInk} data-cd-disc-ink="" data-unowned={grayscale || undefined}>
+    {artwork ? <span className={css.discPrintLayer}><Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printedBadge} unoptimized loading="lazy" draggable={false} onError={() => setFailed(current => current.includes(artwork) ? current : [...current, artwork])} /></span> : <Chop />}
+  </span>
+}
+
+function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean }) {
   const background = prize.sleeve?.background
-  return <span className={css.front} data-custom-cover={Boolean(background && !background.startsWith('#')) || undefined} style={{ '--sleeve': background?.startsWith('#') ? background : palette } as CSSProperties}>
-    {background && !background.startsWith('#') ? <Image src={background} alt="" fill sizes="200px" className={css.sleeveImage} unoptimized draggable={false} /> : null}
+  return <span className={css.front} data-hinged={hinged || undefined} style={{ '--sleeve': background?.startsWith('#') ? background : palette } as CSSProperties}>
+    {!hinged && background && !background.startsWith('#') && !/\.gif(?:[?#]|$)/i.test(background) ? <Image src={background} alt="" fill sizes="180px" className={css.sleeveImage} unoptimized draggable={false} loading="lazy" /> : null}
     <span className={css.coverRule} />
-    {!background || background.startsWith('#') ? <span aria-hidden="true" className={css.neutralSleeve}>
-      <span className={css.coverCatalog}>ECFC <i /> PRIVATE PRESS <span>{pad(position + 1)}</span></span>
-      <span className={css.recordArt}><Chop /><i /></span>
-      <span className={css.coverType}>RECORDING ARCHIVE · 探索本期唱片</span>
+    {!hinged ? <span className={css.pressedDisc} data-cd-disc="" aria-hidden="true">
+      <CdDiscInk prize={prize} cabinet={cabinet} />
+      <span className={css.discStamp} />
+      <span className={css.discEtching} />
     </span> : null}
     <span className={css.spine}>{prize.series && prize.series !== prize.title ? prize.series : ''}</span>
     <span className={css.glass} />
@@ -181,21 +191,20 @@ export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPri
       {row.map((prize, local) => {
         const i = rowIndex * columns + local
         return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i}
-          aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡${prize.owned ? '，已收藏' : ''}` : `查看唱片 ${prize.title}`}
-          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, event.currentTarget))}>
-          {jewelFront(prize, swatches[i % swatches.length], i)}
-          {prize.owned ? <span aria-hidden="true" className={css.archiveSeal} title="已收藏">✓</span> : null}
+          aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡` : `查看唱片 ${prize.title}`}
+          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, event.currentTarget, true))}>
+          <JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
         </button>
       })}
     </div>) : <div className={css.archiveEmpty}>本期暂无可陈列唱片</div>}
   </div>
 }
 
-function Mystery({ children, theme, browsing }: { children?: ReactNode; theme: CdShelfTheme; browsing?: { prize: CdPrize; palette: string; index: number } }) {
+function Mystery({ children, theme, browsing }: { children?: ReactNode; theme: CdShelfTheme; browsing?: { prize: CdPrize; palette: string; cabinet: boolean } }) {
   return <div className={css.mystery}>
-    <div className={css.tray}><div className={css.disc}><div /></div></div>
+    <div className={css.tray}><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}</div></div>
     <div className={css.lid}>
-      {browsing ? jewelFront(browsing.prize, browsing.palette, browsing.index) : theme.mysteryCover ? <Image src={theme.mysteryCover} alt="" fill sizes="220px" unoptimized /> : <><span className={css.mysteryMark}>ECFC / PRIVATE PRESSING</span><Chop /><span className={css.mysteryTitle}>天使的礼物</span><span className={css.mysteryNo}>THE SEALED EDITION</span></>}
+      {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : theme.mysteryCover ? <Image src={theme.mysteryCover} alt="" fill sizes="220px" unoptimized /> : <><Chop /><span className={css.mysteryTitle}>天使的礼物</span></>}
     </div>{children}
   </div>
 }
@@ -221,13 +230,13 @@ function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: r
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto, pending, draw])
   return <section className={css.batch} aria-label="逐盘揭晓实际抽奖结果">
-    <header><span className={css.label}>THE SEALED PRESSINGS</span><h3>本次收藏 · {draw.length} 张</h3></header>
+    <header><h3>本次收藏 · {draw.length} 张</h3></header>
     <div className={css.batchGrid} data-size={draw.length}>
       {draw.map((prize, index) => {
         const revealed = open.includes(index)
         return <button type="button" key={prize.id} className={css.batchCard} data-revealed={revealed || undefined} data-tier={revealed ? prize.rarity ?? 'white' : undefined} style={revealed ? batchStyle(prize, theme) : undefined} aria-label={revealed ? prize.title : `揭晓唱片 ${index + 1}`} onClick={() => reveal(index)}>
           <span className={css.batchNumber}>{pad(index + 1)}</span>
-          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdTierLabel[prize.rarity ?? 'white']}</span></> : <><Chop /><small>SEALED</small></>}
+          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdTierLabel[prize.rarity ?? 'white']}</span></> : <Chop />}
         </button>
       })}
     </div>
@@ -601,14 +610,14 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
       <div className={css.arch} />
       <div className={css.wall} />
       <div className={css.ambient} />
-      <div className={css.inlay} aria-hidden="true"><span>PRIVATE PRESSINGS</span><strong>音乐收藏室</strong><i /><small>从音乐记忆中抽出一份礼物</small></div>
-      <div className={css.catalog} aria-hidden="true"><Chop/><span>私家 E 院档案</span><strong>CAT. {pad(index + 1)}</strong><small>RECORDING SESSIONS</small></div>
+      <div className={css.inlay} aria-hidden="true"><strong>音乐收藏室</strong><i /><small>从音乐记忆中抽出一份礼物</small></div>
+      <div className={css.catalog} aria-hidden="true"><Chop/><span>私家 E 院档案</span><strong>{pad(index + 1)}</strong></div>
       <div className={css.lightBar} />
       <div className={css.shelfBack}/>
       <div className={css.shelfWallLeft}/><div className={css.shelfWallRight}/>
       <div className={css.shelfBase}/>
       <div className={css.shelfEdge}><span/><Chop/><span/></div>
-      <div className={css.head}><span className={css.number}>ECFC · 1874</span><span className={css.label}>THE RECORD CABINET</span><span className={css.number}>私家 E 院</span></div>
+      <div className={css.head}><span className={css.number}>ECFC · 1874</span><span className={css.label}>唱片收藏柜</span><span className={css.number}>私家 E 院</span></div>
       <div className={css.track} data-empty={!ordered.length || undefined}
         onPointerDown={grab} onPointerMove={move} onPointerUp={(event) => release(event)}
         onPointerCancel={(event) => release(event, true)}
@@ -630,7 +639,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
               if (sound && !reduced) { audio.prepare(); audio.open() }
               onDetails(createCdInspectSelection(prize, i, theme, source))
             }}
-          >{jewelFront(prize, swatches[i % swatches.length], i)}</button>
+          ><JewelFront prize={prize} palette={swatches[i % swatches.length]} /></button>
         })}
         {!ordered.length ? <div className={css.empty}><Chop /><span>本期暂无可展示藏品</span></div> : null}
       </div>
@@ -649,9 +658,9 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     <div ref={transport} className={css.navigation} data-quiet={!showControls || undefined} data-auto={showControls && visible && foreground && !reduced && ordered.length > 1}>
       <button type="button" onClick={() => go(index - 1)} disabled={!showControls || index <= 0} aria-label="上一张 CD"><Arrow /></button>
       <div className={css.readout}>
-        <span className={css.label}>{drawRunning ? 'THE SEALED EDITION' : waiting ? '正在确认执药结果' : theme.label || title}</span>
+        <span className={css.label}>{drawRunning ? '正在揭晓礼物' : waiting ? '正在确认执药结果' : theme.label || title}</span>
         <strong>{drawRunning ? '收藏正在揭晓' : waiting ? '请稍候' : (current?.type === 'BADGE' ? '本期收藏' : current?.title) || '天使的礼物'}</strong>
-        <span className={css.count}>{ordered.length ? `${pad(index + 1)} / ${pad(ordered.length)}` : '—'} <i /> {drawRunning ? 'PRIVATE PRESSING' : reduced || ordered.length < 2 ? '点按开盒' : '自动翻阅 · 点按开盒'}</span>
+        <span className={css.count}>{ordered.length ? `${pad(index + 1)} / ${pad(ordered.length)}` : '—'} <i /> {drawRunning ? '请稍候' : reduced || ordered.length < 2 ? '点按开盒' : '自动翻阅 · 点按开盒'}</span>
         {!reduced && ordered.length > 1 ? <span aria-hidden="true" className={css.progressRail}><i /></span> : null}
       </div>
       <button type="button" onClick={() => go(index + 1)} disabled={!showControls || index >= max} aria-label="下一张 CD"><Arrow right /></button>

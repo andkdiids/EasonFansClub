@@ -407,11 +407,6 @@ export function AngelGiftClient({ initialData }: Props) {
     setPendingDrawCounts((current) => ({ ...current, [pendingCampaignId]: stored.drawCount }))
   }, [pendingCampaignId, pendingUserId])
 
-  const collectionProgress = useMemo(() => {
-    if (!campaign) return { collected: 0, total: 0 }
-    return { collected: campaign.cabinet.filter((badge) => !badge.locked && badge.obtainedAt).length, total: campaign.cabinet.length }
-  }, [campaign])
-
   async function reloadPage(campaignId: string) {
     const query = `?campaignId=${encodeURIComponent(campaignId)}`
     const response = await fetch(`/api/angel-gift${query}`, { cache: 'no-store' })
@@ -830,18 +825,13 @@ export function AngelGiftClient({ initialData }: Props) {
         </section>
 
         {statusHint() ? <p className="angel-gift-controls">{statusHint()}</p> : null}
-        <div className="angel-gift-limits">{campaign.dailyDrawLimit !== null ? <span>今日 {user?.todayCount || 0} / {campaign.dailyDrawLimit}</span> : null}{user ? <span>本期累计抽取 {user.totalCount} 次</span> : null}{campaign.totalDrawLimit !== null ? <span>本期上限 {user?.totalCount || 0} / {campaign.totalDrawLimit}</span> : null}{campaign.probabilityPublic ? <span>本期概率公开</span> : null}</div>
+        <div className="angel-gift-limits">{campaign.dailyDrawLimit !== null ? <span>今日 {user?.todayCount || 0} / {campaign.dailyDrawLimit}</span> : null}{user ? <span>本期累计抽取 {user.totalCount} 次</span> : null}{campaign.totalDrawLimit !== null ? <span>本期上限 {user?.totalCount || 0} / {campaign.totalDrawLimit}</span> : null}</div>
 
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
-          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div><strong>{collectionProgress.collected} <em>/ {collectionProgress.total}</em></strong></div>
+          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div></div>
           <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} prizes={cdCabinet} onDetails={setCdPreview} />
         </section>
-
-        {campaign.probabilityPublic ? <section className="angel-gift-panel angel-gift-prize-panel" aria-labelledby="angel-gift-prizes-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-prizes-title">本期处方索引</h2></div></div><ul className={styles.prizeRows} aria-label="公开概率">{campaign.prizes.map((prize) => <li key={prize.id}>
-            {prize.badge ? <span aria-label={prize.badge.name} className={cdStyles.probabilityArt}>{prize.badge.imageUrl && !prize.badge.locked ? <Image src={prize.badge.imageUrl} alt="" width={30} height={30} unoptimized /> : '隐藏处方'}</span> : <span>{prize.name}</span>}
-            <strong>{prize.probability === null ? '—' : `${prize.probability.toFixed(2)}%`}</strong>
-          </li>)}</ul></section> : null}
 
         </div></div><div className={styles.details}>
         <section className="angel-gift-panel angel-gift-duplicate-panel" aria-labelledby="angel-gift-duplicate-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-duplicate-title">余药</h2></div><strong>{data.duplicate.total} <em>/ {required || '—'}</em></strong></div><p>{campaign.duplicateRecycleEnabled && required ? data.duplicate.total < required ? `还差 ${required - data.duplicate.total} 份` : `已集齐 ${required} 份，可以回收。` : '本期未开启余药回收。'}</p>{data.duplicate.byBadge.length ? <div className="angel-gift-duplicate-items">{data.duplicate.byBadge.map((entry) => <span key={entry.badgeId} aria-label={entry.badgeName}>{entry.imageUrl ? <Image src={entry.imageUrl} alt="" width={22} height={22} unoptimized /> : null}×{entry.quantity}</span>)}</div> : null}<div className="angel-gift-recycle-all"><p>{data.duplicate.recyclableCount > 0 ? `共 ${data.duplicate.recyclableCount} 枚可回收 · 可获得 ${formatFee(data.duplicate.recyclableReward)} 挂号费` : '暂无可回收余药'}</p><button type="button" className="angel-gift-button primary" disabled={!canRecycleAll} onClick={() => setRecycleAllConfirm(true)}>{recycleBusy ? '回收中…' : '一键回收'}</button></div>{recycleSuccess ? <p className="angel-gift-recycle-success" role="status">{recycleSuccess}</p> : null}<button type="button" className="angel-gift-button secondary" disabled={!canRecycle} onClick={() => void recycle()}>{recycleBusy ? '回收中…' : required ? '回收余药' : '暂不回收'}</button></section>
