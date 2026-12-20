@@ -7,6 +7,7 @@ module.exports = {
       args: "run start",
       env: {
         NODE_ENV: "production",
+        POST_DRAFT_LIFECYCLE_V2: "0",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake",
         PORT: "3000",
         // V4.2 顺大师道具功能开关。持久化到 PM2 启动配置，确保 pm2 reload、
@@ -33,6 +34,7 @@ module.exports = {
       kill_timeout: 6 * 60 * 1000,
       env: {
         NODE_ENV: "production",
+        POST_DRAFT_LIFECYCLE_V2: "0",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake"
       }
     }
