@@ -482,7 +482,8 @@ jobs:
             20261219032000_index_frame_creator_revenue_overview \
             20261219141500_special_daily_prescription \
             20261219141600_preserve_special_prescription_rolls \
-            20261219183000_special_prescription_lyric_selections; do
+            20261219183000_special_prescription_lyric_selections \
+            20261219230000_add_badge_gif_asset_jobs; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)

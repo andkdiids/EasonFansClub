@@ -939,6 +939,8 @@ model Badge {
   acquisitionDescription            String?                      @db.VarChar(500)
   acquisitionDescriptionCustomized  Boolean                      @default(false)
   iconUrl                           String?
+  motionAssetId                     String?                      @unique @db.VarChar(36)
+  MotionAsset                       BadgeGifAsset?                @relation(fields: [motionAssetId], references: [id], onDelete: SetNull)
   pointsCost                        Int?
   category                          BadgeCategory                @default(SYSTEM)
   visibility                        BadgeVisibility              @default(PUBLIC)
@@ -997,6 +999,48 @@ model Badge {
   @@index([rarity])
   @@index([seriesId, sortOrder])
   @@index([availableFrom, availableUntil])
+}
+
+enum BadgeGifAssetState {
+  UPLOADING
+  QUEUED
+  PROCESSING
+  READY
+  REJECTED
+  FAILED
+  CANCELLED
+}
+
+model BadgeGifAsset {
+  id                  String             @id @default(uuid()) @db.VarChar(36)
+  uploaderId          String             @db.VarChar(191)
+  sourceKey           String             @unique @db.VarChar(191)
+  sourceBytes         Int
+  sourceSha256        String?            @db.Char(64)
+  state               BadgeGifAssetState @default(UPLOADING)
+  nextAttemptAt       DateTime           @default(now())
+  attempts            Int                @default(0)
+  leaseToken          String?            @db.VarChar(36)
+  leaseUntil          DateTime?
+  failureCode         String?            @db.VarChar(48)
+  displayKey          String?            @unique @db.VarChar(191)
+  displayBytes        Int?
+  displaySha256       String?            @db.Char(64)
+  posterKey           String?            @unique @db.VarChar(191)
+  width               Int?
+  height              Int?
+  frameCount          Int?
+  durationCs          Int?
+  rawRepeatCount      Int?
+  metBytesTarget      Boolean?
+  verifiedAt          DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  Badge               Badge?
+
+  @@index([state, nextAttemptAt, id])
+  @@index([state, leaseUntil, id])
+  @@index([uploaderId, createdAt, id])
 }
 
 model BadgeRule {

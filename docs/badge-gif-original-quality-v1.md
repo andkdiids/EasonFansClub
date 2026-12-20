@@ -1,0 +1,9 @@
+# Public badge GIF pilot
+
+Admin-only upload. Use public artwork only: after an isolated worker accepts a rendition, the existing public badge media storage publishes that GIF and the static poster. A public link can be retained outside the site. Hidden/secret badges cannot attach public motion, and their detail APIs do not return animation URLs.
+
+The raw original remains on a bounded, shared local filesystem outside the document root. Use BADGE_GIF_SOURCE_DIR for the Web process and ECFC_BADGE_GIF_SOURCE_DIR in the supervised worker launcher, pointing to the same dedicated directory. The Web process writes immutable staged original files; the Worker has read access and isolated processing scratch. Set directory ownership and group on the host before enabling pilot flags. Do not expose the staging filesystem through the web server or CDN.
+
+The worker verifies unchanged frames, timing, colors, dimensions and alpha, and only publishes verified GIFs strictly below 7,000,000 bytes. The list keeps the static poster; a selected badge detail requests one animated rendition. No GIF-specific COS account, private bucket, temporary grant broker or cloud authorization is required; the worker uses the approved existing public image configuration. Keep existing poster behavior unchanged.
+
+The three flags remain off until deployment validation: admin upload, badge GIF worker and detail. Validate the real upload gateway, service/resource isolation, source directory access, allowed public rendition and poster delivery, ordinary-user upload denial, public-only badge selection, and rollback. Verify with a new synthetic fixture rather than editing an existing badge. The switch enables admin upload only; ordinary-user upload remains disabled.

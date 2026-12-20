@@ -5,7 +5,7 @@ import { deleteFromCos } from '@/lib/tencent-cos'
 import { PUBLIC_COS_HOST, toPublicMediaUrl, toStoredMediaUrl } from '@/lib/media-url'
 import { getBadgeDuplicateMessage, parseBadgeDefinition } from '@/lib/badge-admin'
 import { generateBadgeAcquisitionDescription } from '@/lib/badge-rules'
-import { BadgeServiceError, badgeAdminSelect, deleteBadgeSafely, writeBadgeAdminAction } from '@/lib/badge-service'
+import { BadgeServiceError, badgeAdminSelect, deleteBadgeSafely, lockBadgeForMutation, writeBadgeAdminAction } from '@/lib/badge-service'
 import { invalidateCurrentUserCache } from '@/lib/auth'
 import { requireAdmin } from '@/lib/security'
 import { prisma } from '@/lib/prisma'
@@ -47,7 +47,7 @@ function badgeStorageKey(value: unknown) {
 
 async function cleanupBadgeImage(value: unknown) {
   const key = badgeStorageKey(value)
-  if (!key) return
+  if (!key || key.startsWith('badges/motion-posters/')) return
   try {
     await deleteFromCos(key)
   } catch (error) {
@@ -235,6 +235,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (nextGrantType !== 'AUTO') data.acquisitionDescriptionCustomized = false
 
     const result = await prisma.$transaction(async (tx) => {
+      if ('iconUrl' in data) {
+        await lockBadgeForMutation(tx, badgeId)
+        const current = await tx.badge.findUniqueOrThrow({ where: { id: badgeId }, select: { iconUrl: true, motionAssetId: true } })
+        if (current.motionAssetId && toPublicMediaUrl(current.iconUrl) !== toPublicMediaUrl(typeof data.iconUrl === 'string' ? data.iconUrl : null)) {
+          data.motionAssetId = null
+        }
+      }
       await tx.badge.update({ where: { id: badgeId }, data, select: { id: true } })
       if (nextGrantType === 'AUTO' && effectiveRule) {
         const ruleData = {

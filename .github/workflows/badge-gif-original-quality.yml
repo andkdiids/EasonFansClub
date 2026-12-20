@@ -1,0 +1,119 @@
+name: Original-quality badge GIF isolated QA
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/admin/badges/**'
+      - 'app/api/admin/badges/**'
+      - 'app/api/badges/**'
+      - 'components/Badge*.tsx'
+      - 'lib/badge-*.ts'
+      - 'lib/gif-display-*.ts'
+      - 'scripts/badge-gif-worker.ts'
+      - 'scripts/badge-gif-worker-launch.mjs'
+      - 'scripts/badge-gif-cos-canary.mjs'
+      - 'deploy/systemd/badge-gif-worker.service.example'
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/*_badge_gif_*/migration.sql'
+      - 'tests/badge-gif-*.ts'
+      - 'tests/badge-museum-original-gif-browser.test.ts'
+      - '.github/workflows/badge-gif-original-quality.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  badge-gif:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: badge-gif-fixture-only
+          MYSQL_DATABASE: badge_gif_qa
+        ports: ['56361:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pbadge-gif-fixture-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      DATABASE_URL: mysql://root:badge-gif-fixture-only@127.0.0.1:56361/badge_gif_qa
+      MYSQL_PWD: badge-gif-fixture-only
+      BADGE_GIF_ADMIN_UPLOAD_ENABLED: '0'
+      BADGE_GIF_WORKER_ENABLED: '0'
+      BADGE_GIF_DETAIL_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify dedicated worker launcher defaults and scoped runtime environment
+        run: node --test tests/badge-gif-worker-launch.test.mjs
+      - name: Apply only the exact feature migration and verify full model drift
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          qa=(mysql --protocol=TCP -h 127.0.0.1 -P 56361 -uroot badge_gif_qa)
+          test "$("${qa[@]}" -N -e 'SELECT DATABASE()')" = badge_gif_qa
+          test "$("${qa[@]}" -N -e 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()')" -eq 0
+          migration=prisma/migrations/20261219230000_add_badge_gif_asset_jobs/migration.sql
+          baseline="$RUNNER_TEMP/badge-gif-base.prisma"
+          before="$RUNNER_TEMP/badge-gif-drift-before.sql"
+          after="$RUNNER_TEMP/badge-gif-drift-after.sql"
+          take_drift() {
+            local rc=0
+            node ./node_modules/prisma/build/index.js migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$1" --script --exit-code > "$2" || rc=$?
+            [[ "$rc" == 0 || "$rc" == 2 ]] || return "$rc"
+          }
+          "${qa[@]}" -e 'ALTER DATABASE badge_gif_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          if git cat-file -e "$BASE_SHA:$migration" 2>/dev/null; then
+            # Later PRs may have unrelated schema additions. Reset only the
+            # exact GIF objects in this fresh, guarded disposable database.
+            pnpm exec prisma db push --skip-generate
+            take_drift prisma/schema.prisma "$before"
+            "${qa[@]}" <<'SQL'
+          ALTER TABLE Badge DROP FOREIGN KEY Badge_motionAssetId_fkey;
+          ALTER TABLE Badge DROP COLUMN motionAssetId;
+          DROP TABLE BadgeGifAsset;
+          SQL
+          else
+            git show "$BASE_SHA:prisma/schema.prisma" > "$baseline"
+            pnpm exec prisma db push --schema "$baseline" --skip-generate
+            take_drift "$baseline" "$before"
+          fi
+          # MySQL/Prisma can disagree on the pre-existing emoji default. Only
+          # this observed baseline noise is recognized; no new drift is allowed.
+          baseline_ddl=$(sed '/^--/d; /^[[:space:]]*$/d' "$before")
+          expected_legacy_ddl="ALTER TABLE \`BirthdayMessage\` MODIFY \`title\` VARCHAR(191) NOT NULL DEFAULT '🎂 生日纪念';"
+          if [[ -n "$baseline_ddl" && "$baseline_ddl" != "$expected_legacy_ddl" ]]; then
+            cat "$before"
+            exit 1
+          fi
+          "${qa[@]}" < "$migration"
+          take_drift prisma/schema.prisma "$after"
+          diff -u "$before" "$after"
+          pnpm exec prisma generate
+      - name: Verify real leases, worker recovery, transparent poster and audited apply
+        env:
+          BADGE_GIF_MYSQL_ISOLATED: '1'
+        run: pnpm exec tsx --test tests/badge-gif-jobs.mysql.integration.ts
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Verify upload, privacy and one selected animation
+        env:
+          BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
+        run: |
+          pnpm exec tsx --test tests/badge-gif-display-policy.test.ts tests/badge-gif-source-upload.test.ts tests/badge-gif-public-storage.test.ts tests/badge-gif-admin-browser.test.ts tests/badge-museum-original-gif-browser.test.ts tests/gif-display-verification.test.ts tests/badge-static-preview.test.ts

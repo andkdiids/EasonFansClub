@@ -1,5 +1,7 @@
 'use client'
 
+import { BadgeGifArtworkAdmin } from './BadgeGifArtworkAdmin'
+
 import { BadgeSerialConfig } from './BadgeSerialConfig'
 import { adminUserMatchLabels, type AdminUserSearchMatch } from '@/lib/admin-user-search'
 import { readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
@@ -278,7 +280,7 @@ function editableBadgeSnapshot(draft: BadgeDraft) {
 
 const MuseumMaterialPreview = dynamic(() => import('@/components/BadgeMuseumPreview').then((module) => module.BadgeMuseumPreview), { ssr: false })
 
-export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { initialBadges: AdminBadge[]; ruleTools?: React.ReactNode; adminKey: string }) {
+export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtworkEnabled = false }: { initialBadges: AdminBadge[]; ruleTools?: React.ReactNode; adminKey: string; gifArtworkEnabled?: boolean }) {
   const [badges, setBadges] = useState(initialBadges)
   const [draft, setDraft] = useState<BadgeDraft | null>(null)
   const [filters, setFilters] = useState<BadgeWorkspaceFilters>({ ...EMPTY_BADGE_FILTERS })
@@ -1006,6 +1008,10 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey }: { init
         <div className="badge-editor-grid">
           <aside className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">素材与实时预览</h3><div className="badge-workspace-switch" aria-label="预览背景">{([['checker', '透明'], ['light', '浅色'], ['dark', '深色']] as const).map(([value, label]) => <button type="button" key={value} aria-label={value === 'light' ? '浅色页面预览' : value === 'dark' ? '深色页面预览' : '透明背景预览'} aria-pressed={previewSurface === value} onClick={() => setPreviewSurface(value)}>{label}</button>)}</div></div>
+            {gifArtworkEnabled && draft.id && <BadgeGifArtworkAdmin key={draft.id} badgeId={draft.id} onApplied={iconUrl => {
+              setDraft(current => current && current.id === draft.id ? { ...current, iconUrl, imageUrl: iconUrl } : current)
+              setBadges(current => current.map(badge => badge.id === draft.id ? { ...badge, iconUrl } : badge))
+            }} />}
             <div className={`badge-editor-stage surface-${previewSurface}`}>{draft.imageUrl || draft.iconUrl ? <><img src={draft.imageUrl || draft.iconUrl || ''} alt={draft.name || '勋章原图'} className="h-36 w-full object-contain" /><div className="flex flex-wrap items-center justify-center gap-4 pt-4">{([{size:'inline', label:'行内'},{size:'wall', label:'勋章墙'},{size:'detail', label:'详情'}] as const).map(({size,label}) => <div key={size} className="flex flex-col items-center justify-end gap-2"><BadgeImage badge={{ name: draft.name || '勋章预览', imageUrl: draft.imageUrl || draft.iconUrl, effectType: draft.effectType }} size={size} /><span className="text-xs">{label}</span></div>)}</div></> : <span className="text-sm">上传素材后预览</span>}</div>
             <div className="flex flex-wrap items-center gap-2">
               <label className="admin-badge-list-button cursor-pointer focus-within:outline focus-within:outline-2">
