@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
 import styles from './badgeMuseumPreview.module.css'
 
-type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string }
+type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -22,7 +22,7 @@ function prepareImage(src: string) {
   })
 }
 
-function useBadgeMuseumMotion(id: string | undefined) {
+function useBadgeMuseumMotion(id: string | undefined, admin: boolean) {
   const [allowed, setAllowed] = useState(false)
   const [item, setItem] = useState<{ id: string; url: string; ready: boolean; failed: boolean } | null>(null)
   useEffect(() => {
@@ -46,7 +46,7 @@ function useBadgeMuseumMotion(id: string | undefined) {
   useEffect(() => {
     if (!id || !allowed) return
     const controller = new AbortController()
-    void fetch('/api/badges/' + encodeURIComponent(id) + '/motion', {
+    void fetch((admin ? '/api/admin/badges/' : '/api/badges/') + encodeURIComponent(id) + '/motion', {
       cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
     }).then(async response => {
       if (!response.ok) return
@@ -59,7 +59,7 @@ function useBadgeMuseumMotion(id: string | undefined) {
       setItem({ id, url: url.href, ready: false, failed: false })
     }).catch(() => {})
     return () => controller.abort()
-  }, [id, allowed])
+  }, [id, allowed, admin])
   const motion = allowed && item && item.id === id && !item.failed ? item : null
   return {
     motion,
@@ -68,7 +68,7 @@ function useBadgeMuseumMotion(id: string | undefined) {
   }
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId }: Props) {
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -93,7 +93,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   const [restore, setRestore] = useState(0)
   const [ready, setReady] = useState({card:false,badge:false})
   const [imageFailed, setImageFailed] = useState(false)
-  const { motion, loaded: motionLoaded, failed: motionFailed } = useBadgeMuseumMotion(motionBadgeId)
+  const { motion, loaded: motionLoaded, failed: motionFailed } = useBadgeMuseumMotion(motionBadgeId, adminMotion)
 
   function redraw() {
     if (raf.current || document.hidden) return
@@ -329,7 +329,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
               // Reuse the playing image and its per-frame alpha for the existing foil sweep.
               // eslint-disable-next-line @next/next/no-img-element
               <img key={motion.url + ':foil'} src={motion.url} alt="" aria-hidden="true" data-badge-museum-motion-foil
-                className={styles.artFallback} draggable={false} referrerPolicy="no-referrer" />
+                className={styles.artFallback + ' ' + styles.motionFoil} draggable={false} referrerPolicy="no-referrer" />
             )}
         </div>
       </div>

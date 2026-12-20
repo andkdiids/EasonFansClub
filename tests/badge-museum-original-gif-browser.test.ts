@@ -9,11 +9,14 @@ import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-d
 const entry = `
   import { createRoot } from 'react-dom/client'
   import { BadgeExhibitionHall } from './components/BadgeExhibitionHall'
+  import { BadgeMuseumPreview } from './components/BadgeMuseumPreview'
   const rows = Array.from({length: 12}, (_, index) => ({ id: 'asset-' + index, name: 'Museum ' + index, sortOrder: index,
     status: index === 2 ? 'HIDDEN' : 'OBTAINED', isGrayed: index === 3, isEnabled: true, isWearable: true, isEquipped: false,
     visibility: 'PUBLIC', imageUrl: '/asset-poster.png', hasMotion: index > 0, effectType: 'NONE', rarity: 'COMMON' }))
-  createRoot(document.getElementById('root')).render(<BadgeExhibitionHall gallery={{ isAuthenticated: false, items: rows,
-    series: [], collectibleTotal: rows.length, collectibleObtainedCount: 0, completionPercentage: 0 }} />)
+  const root = createRoot(document.getElementById('root'))
+  root.render(<><button onClick={() => root.render(<BadgeMuseumPreview adminMotion motionBadgeId="hidden-admin-fixture" name="Admin preview" imageUrl="/asset-poster.png" />)}>Admin preview test</button>
+    <BadgeExhibitionHall gallery={{ isAuthenticated: false, items: rows,
+    series: [], collectibleTotal: rows.length, collectibleObtainedCount: 0, completionPercentage: 0 }} /></>)
 `
 
 test('gallery issues zero GIF requests; one visible detail requests one motion image and never upgrades static or grayed cards', {
@@ -25,13 +28,18 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     buildFixtureBundle(entry, new Map([[hall, source]])), productionCss(), readFile('components/badgeMuseumHall.css', 'utf8'),
     sharp({ create: { width: 24, height: 24, channels: 4, background: '#dd2222' } }).png().toBuffer(),
     sharp(Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]), { raw: { width: 1, height: 2, channels: 4, pageHeight: 1 } })
-      .gif({ delay: [100, 200], loop: 2, dither: 0, keepDuplicateFrames: true }).toBuffer(),
+      .gif({ delay: [300, 300], loop: 0, dither: 0, keepDuplicateFrames: true }).toBuffer(),
   ])
   const browser = await chromium.launch()
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 800 }, reducedMotion: 'no-preference' })
     await serveShell(context, css + '\n' + bundle.css + '\n' + hallCss)
     const grants: string[] = [], images: string[] = [], posters: string[] = []
+    let adminGrants = 0
+    await context.route('**/api/admin/badges/hidden-admin-fixture/motion', route => {
+      adminGrants++
+      return route.fulfill({ json: { url: 'https://motion-qa.test/hidden-admin-fixture.gif' } })
+    })
     await context.route('**/asset-poster.png', route => {
       posters.push(route.request().url())
       return route.fulfill({ body: poster, contentType: 'image/png' })
@@ -82,8 +90,22 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     await card.press('ArrowRight')
     await page.waitForFunction(() => {
       const shine = document.querySelector('[data-badge-museum-motion-foil]')
-      return shine && Number(getComputedStyle(shine).opacity) > 0.15
+      return shine && Number(getComputedStyle(shine).opacity) > 0.22
     })
+    // Check real rendered pixels while the foil overlay is still present.
+    const box = await motion.boundingBox()
+    assert.ok(box)
+    const clip = { x: Math.round(box.x + box.width / 2) - 2, y: Math.round(box.y + box.height / 2) - 2, width: 4, height: 4 }
+    const seen = new Set<string>()
+    for (let attempt = 0; attempt < 20 && seen.size < 2; attempt++) {
+      const pixels = await sharp(await page.screenshot({ clip })).removeAlpha().raw().toBuffer()
+      let red = 0, green = 0
+      for (let i = 0; i < pixels.length; i += 3) { red += pixels[i]; green += pixels[i + 1] }
+      if (red > green + 300) seen.add('red')
+      if (green > red + 300) seen.add('green')
+      if (seen.size < 2) await page.waitForTimeout(45)
+    }
+    assert.deepEqual([...seen].sort(), ['green', 'red'])
     assert.deepEqual(grants, ['asset-1'])
     assert.deepEqual(images, ['/asset-1.gif'])
     const firstPlaybackUrl = await motion.getAttribute('src')
@@ -95,6 +117,14 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     assert.equal(await foil.getAttribute('src'), await motion.getAttribute('src'))
     assert.deepEqual(grants, ['asset-1', 'asset-1'])
     assert.deepEqual(images, ['/asset-1.gif', '/asset-1.gif'])
+    await dialog.getByRole('button', { name: /关闭/ }).click()
+    await page.getByRole('button', { name: 'Admin preview test' }).click()
+    const adminMotion = page.locator('[data-badge-museum-motion]')
+    const adminFoil = page.locator('[data-badge-museum-motion-foil]')
+    await adminFoil.waitFor()
+    assert.equal(await adminMotion.getAttribute('src'), await adminFoil.getAttribute('src'))
+    assert.equal(adminGrants, 1)
+    assert.deepEqual(grants, ['asset-1', 'asset-1'])
   } finally {
     await browser.close()
   }
