@@ -15,10 +15,11 @@ test('badge GIF apply handles real HTTP POST streams from the Next.js Node adapt
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   try {
     const address = server.address()
-    assert(address && typeof address === 'object')
+    if (!address || typeof address === 'string') throw new Error('Expected an IPv4 test listener')
+    const port = address.port
     async function post(headers: Record<string, string>, body?: string) {
       return new Promise<unknown>((resolve, reject) => {
-        const req = send(`http://127.0.0.1:${address.port}/apply`, { method: 'POST', headers }, res => {
+        const req = send(`http://127.0.0.1:${port}/apply`, { method: 'POST', headers }, res => {
           let data = ''
           res.setEncoding('utf8')
           res.on('data', chunk => { data += chunk })
