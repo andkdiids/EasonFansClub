@@ -158,8 +158,11 @@ export function cdTiming(theme: CdShelfTheme, tier: CdTier) {
   const flip = theme.flipMs / 1000
   const extraction = flip + theme.extractMs / 1000
   const warm = extraction + theme.chargeMs / 1000
-  const open = warm + (tier === 'gold' ? theme.goldHoldMs / 1000 : 0)
+  const reveal = warm + (tier === 'gold' ? theme.goldHoldMs / 1000 : 0)
+  // Give the colored seam its own perceptible interval before the physical
+  // hinge opens, even when a device only renders every few hundred ms.
+  const open = reveal + .28
   const disc = open + theme.openMs / 1000
   const launch = disc + theme.launchMs / 1000
-  return { flip, extraction, warm, open, disc, launch, end: launch + (theme.settleMs + theme.tiers[tier].extraMs) / 1000 }
+  return { flip, extraction, warm, reveal, open, disc, launch, end: launch + (theme.settleMs + theme.tiers[tier].extraMs) / 1000 }
 }

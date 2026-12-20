@@ -433,12 +433,13 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
         const rad = theme.tiers[tier].intensity
         const acceleration = clamp(seconds / timing.flip)
         const extraction = ease(clamp((seconds - timing.flip) / (timing.extraction - timing.flip)))
-        const colorReady = clamp((seconds - timing.open) / .24)
+        const colorReady = clamp((seconds - timing.reveal) / .24)
         const light = clamp((seconds - timing.extraction) / (timing.warm - timing.extraction))
         const opening = ease(clamp((seconds - timing.open) / (timing.disc - timing.open)))
-        const eject = clamp((seconds - timing.disc - .12) / (timing.launch - timing.disc - .12))
+        const orbitReady = Math.min(.48, (timing.launch - timing.disc) * .56)
+        const eject = clamp((seconds - timing.disc - orbitReady) / (timing.launch - timing.disc - orbitReady))
         const separation = clamp(seconds / timing.extraction)
-        const goldWait = tier === 'gold' ? clamp((seconds - timing.warm) / (timing.open - timing.warm)) : 0
+        const goldWait = tier === 'gold' ? clamp((seconds - timing.warm) / (timing.reveal - timing.warm)) : 0
         lift = extraction
         hinge = opening
         shown = ease(eject) + Math.sin(eject * Math.PI) * .08
@@ -451,10 +452,10 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
         else if (seconds < timing.flip + .15) step = 'SELECTING'
         else if (seconds < timing.extraction) step = 'EXTRACTING'
         else if (seconds < timing.warm) step = 'CHARGING'
-        else if (seconds < timing.open + .18) step = 'RARITY_REVEAL'
-        else if (seconds < timing.disc - .22) step = 'OPENING'
-        else if (seconds < timing.disc + .08) step = 'DISC_SPINNING'
-        else if (seconds < timing.disc + .23) step = 'GALAXY_FORMING'
+        else if (seconds < timing.open) step = 'RARITY_REVEAL'
+        else if (seconds < timing.disc) step = 'OPENING'
+        else if (seconds < timing.disc + orbitReady * .5) step = 'DISC_SPINNING'
+        else if (seconds < timing.disc + orbitReady) step = 'GALAXY_FORMING'
         else if (!resultReady) step = 'REWARD_EJECTING'
         else step = 'RESULT'
         if (step !== t.step && sound) {
@@ -547,6 +548,9 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     if (key || waiting || paused || ordered.length < 2 || !event.isPrimary || event.button !== 0) return
     blockClick.current = false
     manualUntil.current = performance.now() + 3900
+    // Hold the projection under the pointer. The previous glide may still
+    // be settling when a touch starts on a neighboring CD.
+    goal.current = position.current
     pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: position.current, last: event.clientX, stamp: performance.now(), velocity: 0 }
   }
   function move(event: PointerEvent<HTMLDivElement>) {
@@ -621,6 +625,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
             onClick={(event) => {
               if (blockClick.current || !onDetails) return
               const source = event.currentTarget
+              goal.current = position.current
               manualUntil.current = performance.now() + 3900
               if (sound && !reduced) { audio.prepare(); audio.open() }
               onDetails(createCdInspectSelection(prize, i, theme, source))

@@ -42,8 +42,9 @@ test('CD shelf never reveals hidden badges; visual order and highest tier do not
   assert.equal(cdHighestTier([]),'white')
   for (const tier of ['white','blue','purple','gold'] as const) {
     const timing=cdTiming(DEFAULT_CD_THEME,tier)
-    assert.ok(timing.flip<timing.extraction&&timing.extraction<timing.warm&&timing.warm<=timing.open&&timing.open<timing.disc&&timing.disc<timing.launch&&timing.launch<timing.end)
-    if(tier==='gold')assert.ok(timing.open-timing.warm>.8&&timing.end>=5&&timing.end<=6)
-    else assert.ok(timing.end>=3.8&&timing.end<=4.3)
+    assert.ok(timing.flip<timing.extraction&&timing.extraction<timing.warm&&timing.warm<=timing.reveal&&timing.reveal<timing.open&&timing.open<timing.disc&&timing.disc<timing.launch&&timing.launch<timing.end)
+    assert.ok(timing.open-timing.reveal>.23,'rarity color must hold longer than the worst allowed render step')
+    if(tier==='gold')assert.ok(timing.reveal-timing.warm>.8&&timing.end>=5&&timing.end<=6)
+    else assert.ok(timing.end>=3.8&&timing.end<=4.5)
   }
 })

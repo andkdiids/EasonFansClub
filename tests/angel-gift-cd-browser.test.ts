@@ -268,7 +268,10 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         tier=nextTier
         await stage.evaluate(element => {
           element.removeAttribute('data-qa-rarity')
+          const trace = new Set<string>()
           const phases = new MutationObserver(() => {
+            trace.add(element.getAttribute('data-stage') || '-')
+            element.setAttribute('data-qa-observed', [...trace].join(','))
             if (element.getAttribute('data-stage') === 'RARITY_REVEAL' && element.getBoundingClientRect().height > 0) {
               element.setAttribute('data-qa-rarity', 'seen')
               phases.disconnect()
@@ -280,11 +283,21 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
         await stage.getByText('正在确认执药结果').waitFor()
         assert.equal(await stage.getAttribute('data-drawing'),null)
+        // The real mobile scroll can leave only a small edge of the stage
+        // visible after tapping transport. Settle the camera's actual viewport
+        // before releasing the server response to test the animated branch.
+        await stage.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}))
+        await page.waitForFunction(() => {
+          const box = document.querySelector('[data-stage]')?.getBoundingClientRect()
+          return box && box.top >= 0 && box.bottom <= innerHeight
+        })
         serverReady=true
-        await stage.scrollIntoViewIfNeeded()
         const final=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
         await stage.locator('[class*="flyingCase"]').waitFor()
-        await page.waitForFunction(()=>document.querySelector('[data-qa-rarity="seen"]'))
+        await page.waitForFunction(()=>document.querySelector('[data-qa-rarity="seen"]'),undefined,{timeout:22000}).catch(async error => {
+          const state = await stage.evaluate(el => ({ history:el.getAttribute('data-qa-observed'), visible:el.getAttribute('data-animate'), drawing:el.getAttribute('data-drawing'), phase:el.getAttribute('data-stage'), bounds:el.getBoundingClientRect().toJSON(), docHidden:document.hidden }))
+          throw new Error(`No visible ${nextTier} rarity animation in ${name}: ${JSON.stringify(state)}`,{cause:error})
+        })
         if (output) await page.screenshot({path:join(output,'cd-'+name+'-'+nextTier+'-charge.png')})
         await final.waitFor()
         await final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]').waitFor()
@@ -363,7 +376,11 @@ async function tapProjectedAlbum(page: Page, album: ReturnType<Page['locator']>)
   // A real tap targets the projected center during tilt/momentum. WebKit's
   // locator.tap requires a static box, which is not a real UI requirement.
   const readPoint = () => album.evaluate(el => {
-    const b = el.getBoundingClientRect()
+    let b = el.getBoundingClientRect()
+    if (b.top < 0 || b.bottom > innerHeight) {
+      el.scrollIntoView({block:'center',behavior:'instant'})
+      b = el.getBoundingClientRect()
+    }
     const x = b.x + b.width / 2, y = b.y + b.height / 2
     const hit = document.elementFromPoint(x,y)
     return {x,y, matches: hit?.closest('[data-cd-index]') === el, selected: el.getAttribute('data-cd-index'), hit: hit?.outerHTML.slice(0,220), dimensions: [innerWidth,innerHeight]}
@@ -376,6 +393,7 @@ async function tapProjectedAlbum(page: Page, album: ReturnType<Page['locator']>)
   }
   assert.ok(point.matches,`the selected CD’s projected center must really receive a tap: ${JSON.stringify(point)}`)
   await page.touchscreen.tap(point.x,point.y)
+  return point.selected
 }
 
 async function captureIdleAndBrowse(page: Page, stage: ReturnType<Page['getByRole']>, mobile: boolean, name: string, out: string|undefined) {
@@ -400,8 +418,8 @@ async function captureIdleAndBrowse(page: Page, stage: ReturnType<Page['getByRol
   } else await stage.getByRole('button',{name:'下一张 CD'}).click()
   await page.waitForTimeout(550)
   assert.notEqual(await album.getAttribute('data-cd-index'),initialPosition,'drag or touch flips into next cover')
-  const current = await album.getAttribute('data-cd-index')
-  if (mobile) await tapProjectedAlbum(page,album); else await album.click()
+  const current = mobile ? await tapProjectedAlbum(page,album) : await album.getAttribute('data-cd-index')
+  if (!mobile) await album.click()
   await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
   if(out)await page.screenshot({path:join(out,'cd-'+name+'-opened-case.png')})
   const details = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
