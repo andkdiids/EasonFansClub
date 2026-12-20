@@ -1,5 +1,6 @@
 import { revalidatePath } from 'next/cache'
 import { NextResponse } from 'next/server'
+import { isEmptyBadgeGifAttachBody } from '@/lib/badge-gif-attach-body'
 import { attachReadyBadgeGif } from '@/lib/badge-gif-attach'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
@@ -36,7 +37,7 @@ export async function POST(request: Request, { params }: Context) {
   const revision = query.get('revision')
   const expectedRevision = revision ? new Date(revision) : null
   if (!badgeIdPattern.test(badgeId) || !assetId || !assetIdPattern.test(assetId) || !expectedRevision ||
-      !Number.isFinite(expectedRevision.getTime()) || expectedRevision.toISOString() !== revision || [...query].length !== 2 || request.body) {
+      !Number.isFinite(expectedRevision.getTime()) || expectedRevision.toISOString() !== revision || [...query].length !== 2 || !(await isEmptyBadgeGifAttachBody(request))) {
     return NextResponse.json({ code: 'BADGE_GIF_ATTACH_INVALID' }, { status: 400, headers: noStore })
   }
   const result = await attachReadyBadgeGif({ badgeId, assetId, actorId: guard.user.id, expectedRevision })
