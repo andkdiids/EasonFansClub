@@ -52,7 +52,7 @@ export type CdPrize = {
 export const DEFAULT_CD_SLEEVE: CdSleeve = { rarity: 'white', background: '', spine: '', album: '', song: '', order: 0 }
 export const DEFAULT_CD_THEME: CdShelfTheme = {
   material: 'walnut', label: '', background: '#241819', backgroundImage: '', light: '#ffc288', accent: '#e8b276', brightness: 1,
-  coverSize: 1, density: 5, idleInterval: 4700, dust: true, particles: true, mysteryCover: '',
+  coverSize: 1, density: 5, idleInterval: 3600, dust: true, particles: true, mysteryCover: '',
   flipMs: 800, extractMs: 700, chargeMs: 700, openMs: 700, launchMs: 800, settleMs: 300, goldHoldMs: 870,
   spin: 1, meteor: true, galaxy: true, sound: true,
   tiers: {

@@ -5,7 +5,7 @@ import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/li
 import styles from './badgeMuseumPreview.module.css'
 
 export type BadgeMuseumMotionStatus = 'static' | 'loading' | 'playing' | 'failed'
-type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void }
+type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; bareArt?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -76,7 +76,7 @@ export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bou
   }
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, onMotionStatus }: Props) {
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, bareArt = false, onMotionStatus }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -287,7 +287,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   return <figure className={styles.preview}>
     <div ref={stage} role="group" tabIndex={0}
       aria-label={`${name}浮雕收藏卡，拖动、倾斜手机或使用方向键旋转`}
-      className={styles.stage} data-serial-edition={serialEdition ? 'true' : undefined} onClick={()=>void requestSensorOnce()} onPointerMove={move}
+      className={styles.stage} data-bare-art={bareArt || undefined} data-serial-edition={serialEdition ? 'true' : undefined} onClick={()=>void requestSensorOnce()} onPointerMove={move}
       onPointerDown={event=>{
         if(!event.isPrimary||event.button!==0)return
         event.currentTarget.setPointerCapture(event.pointerId)

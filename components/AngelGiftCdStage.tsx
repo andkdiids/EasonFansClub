@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
 import { BadgeMuseumPreview, useBadgeMuseumMotion, type BadgeMuseumMotionStatus } from '@/components/BadgeMuseumPreview'
@@ -14,18 +14,24 @@ type Props = {
   theme: CdShelfTheme
   draw?: readonly CdPrize[] | null
   waiting?: boolean
+  paused?: boolean
   reduced?: boolean
   admin?: boolean
   audio: ReturnType<typeof createCdAudio>
   sound: boolean
   onComplete: () => void
-  onDetails?: (prize: CdPrize) => void
+  onDetails?: (selection: CdInspectSelection) => void
 }
 const ease = (value: number) => 1 - (1 - value) ** 3
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
 const pad = (value: number) => String(value).padStart(2, '0')
 const tau = Math.PI * 2
 const swatches = ['#403a32', '#512d30', '#253c43', '#403348', '#383f31', '#5c4034']
+export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; opener: HTMLElement; origin: { x: number; y: number; width: number; height: number } }
+export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, opener: HTMLElement): CdInspectSelection {
+  const origin = opener.getBoundingClientRect()
+  return { prize, index, theme, opener, origin: { x: origin.x, y: origin.y, width: origin.width, height: origin.height } }
+}
 
 const Chop = ({ className }: { className?: string }) => <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
   <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth=".8" />
@@ -54,33 +60,80 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
   </span>
 }
 
-export function CdPrizeDetails({ prize, onClose, admin = false }: { prize: CdPrize; onClose: () => void; admin?: boolean }) {
+export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean }) {
+  const { prize, origin, index, theme, opener } = selection
   const ref = useRef<HTMLDialogElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const savedFocus = useRef<HTMLElement | null>(null)
+  const complete = useRef(onClose)
+  complete.current = onClose
+  const timer = useRef(0)
+  const initiated = useRef(false)
+  const historyKey = useId()
+  const [closing, setClosing] = useState(false)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
+  const [sourceStyle, setSourceStyle] = useState<CSSProperties>({})
+
+  function close(alreadyBack = false) {
+    if (initiated.current) return
+    initiated.current = true
+    if (!alreadyBack && history.state?.ecfcCdInspection === historyKey) history.back()
+    setClosing(true)
+    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : 920)
+  }
+  const closeAction = useRef(close)
+  closeAction.current = close
+
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
-    const previous = document.activeElement as HTMLElement | null
+    savedFocus.current = opener.isConnected ? opener : document.activeElement as HTMLElement | null
+    const size = () => {
+      const w = window.innerWidth, h = window.innerHeight, box = Math.min(216, w * .48)
+      setSourceStyle({
+        '--from-x': `${origin.x + origin.width / 2 - w / 2}px`,
+        '--from-y': `${origin.y + origin.height / 2 - h * .49}px`,
+        '--from-scale': clamp(origin.width / box, .22, 1.12),
+        '--inspect-light': theme.light,
+      } as CSSProperties)
+    }
+    const originalX = window.scrollX, originalY = window.scrollY
+    size()
     dialog.showModal()
-    return () => { if (dialog.open) dialog.close(); previous?.focus({ preventScroll: true }) }
-  }, [])
-  return <dialog ref={ref} className={css.detail} aria-label={prize.title} onCancel={(e) => { e.preventDefault(); onClose() }} onClick={(e) => {
-    if (e.target !== e.currentTarget) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) onClose()
-  }}>
-    <button type="button" className={css.detailClose} onClick={onClose} aria-label="关闭奖品详情">×</button>
-    {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption={prize.type === 'BADGE'} onMotionStatus={setMotionStatus} /> : <div className={css.detailArt}><CdPrizeArt prize={prize} /></div>}
-    {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
-    <div className={css.detailBody}>
-      <span className={css.label}>THE COLLECTION / 天使的礼物</span>
-      {prize.type === 'BADGE' ? <h3 className={css.srOnly}>{prize.title}</h3> : <h3>{prize.title}</h3>}
-      {prize.series && prize.series !== prize.title ? <p>{prize.series}</p> : null}
-      {prize.description ? <p>{prize.type === 'BADGE' ? prize.description.split(prize.title).join('此款') : prize.description}</p> : null}
-      {prize.type !== 'BADGE' && (prize.sleeve?.album || prize.sleeve?.song) ? <p>{[prize.sleeve.album, prize.sleeve.song].filter(Boolean).join(' / ')}</p> : null}
-      <div className={css.detailMeta}>
+    closeRef.current?.focus({ preventScroll: true })
+    const handleBack = () => {
+      if (history.state?.ecfcCdInspection !== historyKey) closeAction.current(true)
+    }
+    if (matchMedia('(pointer: coarse)').matches && history.state?.ecfcCdInspection !== historyKey) {
+      // Same-URL entry lets the mobile/browser back button close the presentation
+      // without losing Next.js history metadata or reloading the campaign.
+      history.pushState({ ...history.state, ecfcCdInspection: historyKey }, '', location.href)
+    }
+    window.addEventListener('popstate', handleBack)
+    // Body position is restored even if a mobile browser adjusts it for a modal.
+    return () => {
+      window.clearTimeout(timer.current)
+      window.removeEventListener('popstate', handleBack)
+      if (dialog.open) dialog.close()
+      if (Math.abs(window.scrollY - originalY) > 1) window.scrollTo(originalX, originalY)
+      savedFocus.current?.focus({ preventScroll: true })
+    }
+  }, [historyKey, opener, origin, theme.light])
+
+  return <dialog ref={ref} className={css.inspectDialog} style={sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-reduced={reduced || undefined}
+    onCancel={(event) => { event.preventDefault(); close() }}
+    onClick={(event) => { if (event.target === event.currentTarget) close() }}>
+    <div className={css.inspectFlight} aria-hidden="true">
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], index }} />
+    </div>
+    <div className={css.inspectReveal}>
+      <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
+      {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} /> : <div className={css.detailArt}><CdPrizeArt prize={prize} play={prize.motion} admin={admin} /></div>}
+      {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
+      <div className={css.inspectMeta}>
+        {prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}
         {prize.probability != null ? <span>本期公布概率 <strong>{prize.probability.toFixed(4).replace(/\.?0+$/, '')}%</strong></span> : null}
-        {prize.owned != null ? <span>{prize.owned ? '已收藏' : '未收藏'}</span> : null}
+        {prize.owned ? <span>已收藏</span> : null}
       </div>
     </div>
   </dialog>
@@ -99,6 +152,43 @@ function jewelFront(prize: CdPrize, palette: string, position: number) {
     <span className={css.spine}>{prize.series && prize.series !== prize.title ? prize.series : ''}</span>
     <span className={css.glass} />
   </span>
+}
+
+export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPrize[]; theme: CdShelfTheme; onDetails: (selection: CdInspectSelection) => void }) {
+  const cabinetRef = useRef<HTMLDivElement>(null)
+  const [columns, setColumns] = useState(3)
+  useEffect(() => {
+    const cabinet = cabinetRef.current
+    if (!cabinet) return
+    const resize = () => {
+      const w = cabinet.clientWidth
+      setColumns(w < 525 ? 3 : Math.max(4, Math.min(8, Math.floor(w / 138))))
+    }
+    resize()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', resize)
+      return () => window.removeEventListener('resize', resize)
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(cabinet)
+    return () => observer.disconnect()
+  }, [])
+  const rows = Array.from({ length: Math.ceil(prizes.length / columns) }, (_, row) => prizes.slice(row * columns, (row + 1) * columns))
+  const style = { '--shelf-columns':columns, '--background':theme.background, '--light':theme.light, '--accent':theme.accent, '--brightness':theme.brightness } as CSSProperties
+  return <div ref={cabinetRef} className={css.archive} data-material={theme.material} style={style} aria-label="本期实体唱片柜">
+    <div className={css.archiveTop} aria-hidden="true"><span/><Chop/><span/></div>
+    {rows.length ? rows.map((row, rowIndex) => <div className={css.archiveShelf} data-cd-shelf-row={rowIndex} key={row[0].id}>
+      {row.map((prize, local) => {
+        const i = rowIndex * columns + local
+        return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i}
+          aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡${prize.owned ? '，已收藏' : ''}` : `查看唱片 ${prize.title}`}
+          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, event.currentTarget))}>
+          {jewelFront(prize, swatches[i % swatches.length], i)}
+          {prize.owned ? <span aria-hidden="true" className={css.archiveSeal} title="已收藏">✓</span> : null}
+        </button>
+      })}
+    </div>) : <div className={css.archiveEmpty}>本期暂无可陈列唱片</div>}
+  </div>
 }
 
 function Mystery({ children, theme, browsing }: { children?: ReactNode; theme: CdShelfTheme; browsing?: { prize: CdPrize; palette: string; index: number } }) {
@@ -213,9 +303,10 @@ function SceneParticles({ canvas, active, time, strength, tier, theme, visible }
   ctx.globalAlpha = 1
 }
 
-export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, reduced = false, admin = false, audio, sound, onComplete, onDetails }: Props) {
+export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, paused = false, reduced = false, admin = false, audio, sound, onComplete, onDetails }: Props) {
   const ordered = useMemo(() => sortCdPrizes(prizes), [prizes])
   const stage = useRef<HTMLElement>(null)
+  const transport = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const camera = useRef<HTMLDivElement>(null)
   const lens = useRef<HTMLDivElement>(null)
@@ -227,11 +318,9 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
   const indexRef = useRef(0)
   const soloRef = useRef(false)
   const [visible, setVisible] = useState(false)
+  const [foreground, setForeground] = useState(true)
   const [focusLock, setFocusLock] = useState(false)
   const [batch, setBatch] = useState(false)
-  const [peek, setPeek] = useState<{ prize: CdPrize; selectedIndex: number } | null>(null)
-  const detailsCallback = useRef(onDetails)
-  detailsCallback.current = onDetails
   const [solo, setSolo] = useState(false)
   const [visibleDraw, setVisibleDraw] = useState(false)
   const [moment, setMoment] = useState('IDLE')
@@ -253,11 +342,27 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     if (!element) return
     let inside = true
     const sync = () => setVisible(inside && !document.hidden)
+    const focus = () => setForeground(document.hasFocus())
+    const blur = () => {
+      setForeground(false)
+      if (pointer.current) {
+        pointer.current = null
+        goal.current = Math.round(position.current)
+      }
+    }
     const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([entry]) => { inside = entry.isIntersecting; sync() }, { threshold: 0 })
     observer?.observe(element)
     sync()
+    focus()
     document.addEventListener('visibilitychange', sync)
-    return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', sync) }
+    window.addEventListener('focus', focus)
+    window.addEventListener('blur', blur)
+    return () => {
+      observer?.disconnect()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener('focus', focus)
+      window.removeEventListener('blur', blur)
+    }
   }, [])
 
   useEffect(() => {
@@ -274,16 +379,6 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-
-  useEffect(() => {
-    if (!peek) return
-    if (key || waiting) { setPeek(null); return }
-    const timer = window.setTimeout(() => {
-      setPeek(null)
-      detailsCallback.current?.(peek.prize)
-    }, reduced ? 0 : 1140)
-    return () => window.clearTimeout(timer)
-  }, [key, peek, reduced, waiting])
 
   useEffect(() => {
     timeline.current = { key, elapsed: 0, step: '', completed: false, tick: 0 }
@@ -313,6 +408,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     let nextIdle = 0
     const initial = performance.now()
     const nodes = slots.current
+    const transportStyle = transport.current?.style
     const styles = lens.current?.style
     const cam = camera.current?.style
     const c = canvas.current
@@ -378,18 +474,22 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
           if (draw && draw.length > 1) setBatch(true)
           else complete.current()
         }
-      } else if (visible && !reduced && ordered.length > 1 && !waiting && !focusLock && !pointer.current) {
+      } else if (visible && foreground && !reduced && ordered.length > 1 && !waiting && !paused && !focusLock && !pointer.current && now >= manualUntil.current) {
         if (!nextIdle) nextIdle = now + theme.idleInterval
-        if (now >= nextIdle && now > manualUntil.current) {
+        transportStyle?.setProperty('--progress', String(clamp(1 - (nextIdle - now) / theme.idleInterval)))
+        if (now >= nextIdle) {
           if (goal.current >= max) idleSign = -1
           if (goal.current <= 0) idleSign = 1
           goal.current = clamp(Math.round(goal.current + idleSign), 0, max)
           cursor = goal.current
           nextIdle = now + theme.idleInterval
         }
+      } else {
+        nextIdle = 0
+        transportStyle?.setProperty('--progress', '0')
       }
       if (t.step !== step) { t.step = step; setMoment(step) }
-      position.current = reduced ? cursor : position.current + (cursor - position.current) * (1 - Math.exp(-dt * (pointer.current?.axis === 'x' ? 38 : active ? 17 : 7.8)))
+      position.current = reduced || Math.abs(cursor - position.current) < .005 ? cursor : position.current + (cursor - position.current) * (1 - Math.exp(-dt * (pointer.current?.axis === 'x' ? 38 : active ? 17 : 7.8)))
       const rounded = clamp(Math.round(position.current), 0, max)
       if (rounded !== indexRef.current) { indexRef.current = rounded; setIndex(rounded) }
 
@@ -434,18 +534,19 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     }
     if (!active || visible || reduced) renderSafely(initial)
     return () => cancelAnimationFrame(frame)
-  }, [audio, draw, focusLock, key, max, ordered, reduced, reducedIndex, sound, theme, tier, timing, visible, waiting])
+  }, [audio, draw, focusLock, foreground, key, max, ordered, paused, reduced, reducedIndex, sound, theme, tier, timing, visible, waiting])
 
   function go(value: number) {
-    if (key || waiting || peek || ordered.length < 2) return
-    manualUntil.current = performance.now() + 8200
+    if (key || waiting || paused || ordered.length < 2) return
+    manualUntil.current = performance.now() + 3900
     goal.current = clamp(Math.round(value), 0, max)
     if (reduced || !visible) { position.current = goal.current; indexRef.current = goal.current; setIndex(goal.current) }
     if (sound && !reduced) { audio.prepare(); audio.flip() }
   }
   function grab(event: PointerEvent<HTMLDivElement>) {
-    if (key || waiting || peek || ordered.length < 2 || !event.isPrimary || event.button !== 0) return
+    if (key || waiting || paused || ordered.length < 2 || !event.isPrimary || event.button !== 0) return
     blockClick.current = false
+    manualUntil.current = performance.now() + 3900
     pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: position.current, last: event.clientX, stamp: performance.now(), velocity: 0 }
   }
   function move(event: PointerEvent<HTMLDivElement>) {
@@ -467,7 +568,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     const now = performance.now()
     state.velocity = now - state.stamp > 90 ? 0 : (event.clientX - state.last) / Math.max(10, now - state.stamp)
     state.stamp = now; state.last = event.clientX
-    manualUntil.current = now + 8200
+    manualUntil.current = now + 3900
     goal.current = clamp(state.start - dx / (event.currentTarget.clientWidth * .22), 0, max)
     if (reduced) { position.current = goal.current; indexRef.current = Math.round(goal.current); setIndex(indexRef.current) }
   }
@@ -489,8 +590,8 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
   const displayed = ordered.slice(rangeStart, index + radius + 1)
   const stageStyle = { '--light': theme.light, '--background': theme.background, '--accent': theme.accent, '--brightness': theme.brightness, '--cover-size': theme.coverSize, '--tier': theme.tiers[tier].color } as CSSProperties
   const drawRunning = Boolean(key)
-  const showControls = !drawRunning && !waiting && !peek
-  return <section ref={stage} className={css.stage} style={stageStyle} aria-label="天使的礼物 CD 收藏架" data-stage={moment} data-material={material} data-animate={visible && !reduced} data-drawing={drawRunning || undefined} data-inspecting={Boolean(peek) || undefined}>
+  const showControls = !drawRunning && !waiting && !paused
+  return <section ref={stage} className={css.stage} style={stageStyle} aria-label="天使的礼物 CD 收藏架" data-stage={moment} data-material={material} data-animate={visible && !reduced} data-drawing={drawRunning || undefined}>
     <div className={css.chamber} ref={camera}>
       {theme.backgroundImage ? <Image className={css.chamberImage} src={theme.backgroundImage} alt="" fill sizes="(max-width: 650px) 100vw, 680px" unoptimized /> : null}
       <div className={css.arch} />
@@ -509,7 +610,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
         onPointerCancel={(event) => release(event, true)}
         onPointerLeave={(event) => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) release(event, true); camera.current?.style.setProperty('--mouse', '0') }}
         onKeyDown={(event) => { if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); go(index + (event.key === 'ArrowRight' ? 1 : -1)) } }}
-        onFocus={() => setFocusLock(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusLock(false) }}>
+        onFocus={(event) => setFocusLock(event.target.matches(':focus-visible'))} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusLock(false) }}>
         {displayed.map((prize, local) => {
           const i = rangeStart + local, offset = i - index
           return <button type="button" key={prize.id} data-cd-index={i} className={css.album} disabled={!showControls} tabIndex={i === index && showControls ? 0 : -1}
@@ -517,11 +618,12 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
             style={{ '--initial-x': `${offset * 25}%`, '--initial-y': `${-Math.abs(offset) * 8}%`, '--initial-z': `${-Math.abs(offset) * 49}px`, '--initial-roll': `${Math.sign(offset) * Math.min(62, Math.abs(offset) * 28)}deg`, zIndex: 90 - Math.abs(offset) * 13 } as CSSProperties}
             ref={(node) => { if (node) slots.current.set(prize.id, node); else slots.current.delete(prize.id) }}
             aria-label={`查看奖品 ${prize.title}`}
-            onClick={() => {
+            onClick={(event) => {
               if (blockClick.current || !onDetails) return
-              go(i)
-              if (sound && !reduced) audio.open()
-              setPeek({ prize, selectedIndex: i })
+              const source = event.currentTarget
+              manualUntil.current = performance.now() + 3900
+              if (sound && !reduced) { audio.prepare(); audio.open() }
+              onDetails(createCdInspectSelection(prize, i, theme, source))
             }}
           >{jewelFront(prize, swatches[i % swatches.length], i)}</button>
         })}
@@ -530,10 +632,6 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     </div>
     <div className={css.lens} ref={lens} />
     <canvas className={css.particles} ref={canvas} aria-hidden="true" />
-    {peek ? <div className={css.peek} aria-hidden="true">
-      <div className={css.peekCase}><Mystery theme={theme} browsing={{ prize: peek.prize, palette: swatches[peek.selectedIndex % swatches.length], index: peek.selectedIndex }} /></div>
-      <div className={css.peekArt}><CdPrizeArt prize={peek.prize} play={visible && !reduced} admin={admin} waitForGif /></div>
-    </div> : null}
     {drawRunning ? <>
       <div className={css.flyingCase} ref={jewel} aria-hidden="true"><Mystery theme={theme} /></div>
       <div className={css.flyingPrize} ref={award} aria-hidden="true">{solo && draw?.[0] ? <><CdPrizeArt prize={draw[0]} admin={admin} play={visible && !reduced} /><span>{cdTierLabel[tier]}{draw[0].type === 'BADGE' ? '' : ' · ' + draw[0].title}</span></> : null}
@@ -543,12 +641,13 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
       </div>
     </> : null}
     {batch && draw && !reduced ? <BatchReveal draw={draw} theme={theme} admin={admin} sound={sound} audio={audio} onComplete={onComplete} /> : null}
-    <div className={css.navigation} data-quiet={!showControls || undefined}>
+    <div ref={transport} className={css.navigation} data-quiet={!showControls || undefined} data-auto={showControls && visible && foreground && !reduced && ordered.length > 1}>
       <button type="button" onClick={() => go(index - 1)} disabled={!showControls || index <= 0} aria-label="上一张 CD"><Arrow /></button>
       <div className={css.readout}>
         <span className={css.label}>{drawRunning ? 'THE SEALED EDITION' : waiting ? '正在确认执药结果' : theme.label || title}</span>
         <strong>{drawRunning ? '收藏正在揭晓' : waiting ? '请稍候' : (current?.type === 'BADGE' ? '本期收藏' : current?.title) || '天使的礼物'}</strong>
-        <span className={css.count}>{ordered.length ? `${pad(index + 1)} / ${pad(ordered.length)}` : '—'} <i /> {drawRunning ? 'PRIVATE PRESSING' : '滑动翻阅 · 点击查看'}</span>
+        <span className={css.count}>{ordered.length ? `${pad(index + 1)} / ${pad(ordered.length)}` : '—'} <i /> {drawRunning ? 'PRIVATE PRESSING' : reduced || ordered.length < 2 ? '点按开盒' : '自动翻阅 · 点按开盒'}</span>
+        {!reduced && ordered.length > 1 ? <span aria-hidden="true" className={css.progressRail}><i /></span> : null}
       </div>
       <button type="button" onClick={() => go(index + 1)} disabled={!showControls || index >= max} aria-label="下一张 CD"><Arrow right /></button>
     </div>

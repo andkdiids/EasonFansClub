@@ -140,6 +140,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN" data-theme="'+(mobile?'light':'midnight')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div style="position:fixed;right:8px;bottom:8px;z-index:9999;background:#271929eb;color:#fff0df;border:1px solid #ca9a7280;border-radius:5px;padding:4px 8px;font:500 10px system-ui;pointer-events:none">隔离验收 · 不扣费</div><main class="angel-gift-page-shell"><div id="root"></div></main><script defer src="/app.js"></script></body></html>'})
       })
       await page.goto(origin)
+      await page.bringToFront()
       const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
       await stage.waitFor()
       await stage.locator('[data-cd-index][data-active]').waitFor()
@@ -147,14 +148,24 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       await page.waitForTimeout(360)
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
       assert.equal(requestedPaths.includes('/hidden-must-not-read.svg'), false)
-      const options = await page.locator('.angel-gift-draw-option').evaluateAll(elements=>elements.map(el=>Math.round(el.getBoundingClientRect().top)))
+      const options = await page.locator('.angel-gift-draw-option').evaluateAll(elements=>elements.map(el=> {
+        const b=el.getBoundingClientRect()
+        const contents=[...el.children].map(child=>child.getBoundingClientRect())
+        const center=(Math.min(...contents.map(rect=>rect.left))+Math.max(...contents.map(rect=>rect.right)))/2
+        return {top:Math.round(b.top),width:Math.round(b.width),left:b.left,right:b.right,centerError:Math.abs(center-(b.left+b.right)/2)}
+      }))
       assert.equal(options.length,3)
-      assert.equal(new Set(options).size,1)
+      assert.equal(new Set(options.map(option=>option.top)).size,1)
+      assert.ok(Math.max(...options.map(option=>option.width))-Math.min(...options.map(option=>option.width))<=1)
+      assert.ok(Math.abs((options[0].left+options[2].right)/2-width/2)<3)
+      assert.ok(options.every(option=>option.centerError<3))
+      assert.ok(await stage.locator('[data-cd-index]').first().evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el.parentElement!).overflowY)))
+      assert.ok(await stage.evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el).overflowY)))
       if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
       if (screenshotOnly) {
         const firstCase = stage.locator('[data-cd-index][data-active]')
         if (mobile) await firstCase.tap(); else await firstCase.click()
-        await page.waitForFunction(() => document.querySelector('[data-inspecting]') !== null)
+        await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
         await page.waitForTimeout(565)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-open-wip.png')})
         const detail = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
@@ -164,7 +175,32 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await context.close(); continue
       }
 
+      await stage.scrollIntoViewIfNeeded()
+      const startIndex=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
+      // No wheel, swipe or button action: a visible rack must actually turn itself.
+      await page.waitForFunction((i)=>document.querySelector('[data-cd-index][data-active]')?.getAttribute('data-cd-index')!==i,startIndex,{timeout:9000})
+      await page.waitForTimeout(520)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-auto-browse.png')})
       await captureIdleAndBrowse(page,stage,mobile,name,output)
+      assert.equal(posts,0,'opening and closing a sleeve does not use the draw API')
+      if(mobile && name !== 'webkit') {
+        const active=stage.locator('[data-cd-index][data-active]')
+        const caseBox=(await active.boundingBox())!
+        const originalY=await page.evaluate(()=>scrollY)
+        const originalIndex=await active.getAttribute('data-cd-index')
+        const touch=await page.context().newCDPSession(page)
+        const x=caseBox.x+caseBox.width/2, y=caseBox.y+caseBox.height*.7
+        await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+        for(let i=1;i<=10;i++) {
+          await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-i*9}]})
+          await page.waitForTimeout(14)
+        }
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+        await touch.detach()
+        await page.waitForFunction(start=>scrollY>start+15,originalY)
+        assert.equal(await active.getAttribute('data-cd-index'),originalIndex,'vertical touch scrolls the document, not the disc rack')
+        await stage.scrollIntoViewIfNeeded()
+      }
       if (actualArt) {
         for (let attempt=0; attempt<7 && ((await stage.locator('[data-cd-index][data-active]').getAttribute('aria-label')) !== `查看奖品 ${samples[5]}`); attempt++) {
           await stage.getByRole('button',{name:'下一张 CD'}).click()
@@ -172,16 +208,54 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         }
         const dynamic = stage.getByRole('button',{name:`查看奖品 ${samples[5]}`,exact:true})
         const beforePeek = posts
-        if(mobile)await dynamic.tap();else await dynamic.click()
-        await stage.evaluate(el=> { if(!el.hasAttribute('data-inspecting')) throw new Error('expected a hinge-open browsing sequence') })
+        if (mobile) await tapProjectedAlbum(page,dynamic); else await dynamic.click()
+        await page.locator('dialog[data-inspecting]').waitFor()
         const details = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
         await details.locator('img[data-badge-museum-motion]').evaluate((el:HTMLImageElement) => el.decode())
         await details.locator('[data-badge-museum-motion-foil]').waitFor({state:'visible'})
         await page.waitForTimeout(1250)
         if(output)await page.screenshot({path:join(output,'cd-'+name+'-gif-foil.png')})
         await details.getByRole('button',{name:'关闭奖品详情'}).click()
+        await details.waitFor({state:'hidden'})
         assert.equal(posts,beforePeek,'opening a CD is only a preview, never a draw')
       }
+      const archive=page.getByRole('region',{name:'本期药柜'})
+      await archive.scrollIntoViewIfNeeded()
+      const slots=archive.locator('[data-cabinet-cd]')
+      assert.equal(await slots.count(),testPrizes.length,'authorized cabinet titles and the fee sleeve are kept without lock placeholders')
+      const archiveRows=archive.locator('[data-cd-shelf-row]')
+      const firstRow=await archiveRows.first().locator('[data-cabinet-cd]').count()
+      assert.ok(mobile ? firstRow===3 : firstRow>=4 && firstRow<=8)
+      assert.equal(await archive.locator('[class*="archiveSeal"]').count(),1)
+      assert.equal(await archive.getByRole('button',{name:/隐藏验收样本/}).count(),0)
+      assert.equal(await archive.evaluate(el=>el.scrollWidth>el.clientWidth),false)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet.png')})
+      const archivePrizes = actualArt ? [samples[0],samples[5]] : [samples[0]]
+      for (const title of archivePrizes) {
+        const source=archive.getByRole('button',{name:new RegExp(title)})
+        await source.scrollIntoViewIfNeeded()
+        const offset=await page.evaluate(()=>scrollY)
+        if(mobile)await source.tap();else await source.click()
+        const open=page.getByRole('dialog',{name:title+'勋章收藏卡',exact:true})
+        await open.waitFor()
+        await open.locator('[class*="inspectFlight"] [class*="disc"]').waitFor({state:'attached'})
+        await page.waitForTimeout(1050)
+        if (actualArt && title===samples[5]) {
+          const animatedFoil = open.locator('[data-badge-museum-motion-foil]')
+          await animatedFoil.waitFor({state:'visible'})
+          const firstFrame = await animatedFoil.screenshot()
+          await page.waitForTimeout(180)
+          assert.notDeepEqual(await animatedFoil.screenshot(),firstFrame,'the launched GIF/foil area changes on screen, not just its markup')
+          if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet-gif.png')})
+        } else if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet-art.png')})
+        if(mobile) await page.goBack()
+        else await page.keyboard.press('Escape')
+        await open.waitFor({state:'hidden'})
+        assert.ok(Math.abs((await page.evaluate(()=>scrollY))-offset)<3)
+        assert.ok(await source.evaluate(el=>document.activeElement===el))
+        assert.equal(posts,0,'cabinet browsing does not call the debit endpoint')
+      }
+      await stage.scrollIntoViewIfNeeded()
       for(const nextTier of cdTiers) {
         tier=nextTier
         serverReady=false
@@ -197,7 +271,16 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await final.waitFor()
         await final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]').waitFor()
         assert.ok(!(await final.innerText()).includes(testPrizes[cdTiers.indexOf(nextTier)].title), 'medal name remains visually absent')
-        if (nextTier==='gold') await final.getByText('No.00027',{exact:true}).waitFor()
+        if (nextTier==='gold') {
+          await final.getByText('No.00027',{exact:true}).waitFor()
+          const heads = await final.evaluate(el=> {
+            const b=el.getBoundingClientRect(), h=el.querySelector('h2')!.getBoundingClientRect()
+            return { width:b.width,height:b.height,cx:(b.left+b.right)/2,heading:(h.left+h.right)/2 }
+          })
+          assert.ok(heads.width<=361&&heads.height<470)
+          assert.ok(Math.abs(heads.cx-heads.heading)<2)
+          if(output)await page.screenshot({path:join(output,'cd-'+name+'-new-medal.png')})
+        }
         await page.waitForTimeout(650)
         await final.getByRole('button',{name:'关闭结果'}).click()
         await page.waitForFunction(()=>document.querySelector('[data-stage="IDLE"]'))
@@ -258,10 +341,23 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
   if (output && !screenshotOnly) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
 
+async function tapProjectedAlbum(page: Page, album: ReturnType<Page['locator']>) {
+  // A real tap targets the projected center during tilt/momentum. WebKit's
+  // locator.tap requires a static box, which is not a real UI requirement.
+  const point = await album.evaluate(el => {
+    const b = el.getBoundingClientRect()
+    const x = b.x + b.width / 2, y = b.y + b.height / 2
+    return document.elementFromPoint(x, y)?.closest('[data-cd-index]') === el ? { x, y } : null
+  })
+  assert.ok(point,'the selected CD’s projected center must really receive a tap')
+  await page.touchscreen.tap(point.x,point.y)
+}
+
 async function captureIdleAndBrowse(page: Page, stage: ReturnType<Page['getByRole']>, mobile: boolean, name: string, out: string|undefined) {
   await stage.scrollIntoViewIfNeeded()
   await page.waitForTimeout(520)
   const album = stage.locator('[data-cd-index][data-active]')
+  const initialPosition=await album.getAttribute('data-cd-index')
   const box = (await album.boundingBox())!
   const x = box.x+box.width*.61, y=box.y+box.height*.49
   if (mobile && name !== 'webkit') {
@@ -278,14 +374,17 @@ async function captureIdleAndBrowse(page: Page, stage: ReturnType<Page['getByRol
     await page.mouse.up()
   } else await stage.getByRole('button',{name:'下一张 CD'}).click()
   await page.waitForTimeout(550)
-  assert.notEqual(await album.getAttribute('data-cd-index'),'0','drag or touch flips into next cover')
+  assert.notEqual(await album.getAttribute('data-cd-index'),initialPosition,'drag or touch flips into next cover')
   const current = await album.getAttribute('data-cd-index')
-  if(mobile)await album.tap();else await album.click()
-  await page.waitForFunction(() => document.querySelector('[data-inspecting]') !== null)
+  if (mobile) await tapProjectedAlbum(page,album); else await album.click()
+  await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
   if(out)await page.screenshot({path:join(out,'cd-'+name+'-opened-case.png')})
   const details = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
   await details.waitFor()
   await details.getByText(/本期公布概率/).waitFor()
+  // Staying inside a modal for longer than an idle turnover must not move the rack.
+  await page.waitForTimeout(DEFAULT_CD_THEME.idleInterval + 180)
+  assert.equal(await album.getAttribute('data-cd-index'),current)
   if(out)await page.screenshot({path:join(out,'cd-'+name+'-details.png')})
   await page.keyboard.press('Escape')
   await details.waitFor({state:'hidden'})

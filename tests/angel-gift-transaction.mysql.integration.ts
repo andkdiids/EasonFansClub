@@ -112,7 +112,8 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
 
     const visible=await prisma.badge.create({data:{name:'Visible CD',slug:'visible-cd',code:'VISIBLE_CD'}})
     const hidden=await prisma.badge.create({data:{name:'Invisible CD',slug:'invisible-cd',code:'INVISIBLE_CD',iconUrl:'/hidden-cd.png'}})
-    const active=await prisma.pharmacyCampaign.create({data:{title:'public CD QA',status:'ACTIVE',drawCost:7,
+    const collectionReward=await prisma.badge.create({data:{name:'Cabinet collection bonus',slug:'cabinet-collection-bonus',code:'CABINET_BONUS',iconUrl:'/cd-collection-bonus.png'}})
+    const active=await prisma.pharmacyCampaign.create({data:{title:'public CD QA',status:'ACTIVE',drawCost:7,collectionRewardBadgeId:collectionReward.id,
       startsAt:new Date(Date.now()-3600000),endsAt:new Date(Date.now()+3600000),probabilityPublic:true,
       PharmacyPrize:{create:[{type:'BADGE',badgeId:visible.id,weight:25},{type:'BADGE',badgeId:hidden.id,weight:75,isHidden:true}]},
     },include:{PharmacyPrize:true}})
@@ -122,5 +123,15 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     assert.deepEqual(page.campaign?.cdShelf?.prizes.map(x=>x.title),['Visible CD'])
     assert.equal(page.campaign?.cdShelf?.prizes[0].probability,25,'public odds still include hidden items in the true denominator')
     assert.doesNotMatch(JSON.stringify(page.campaign?.cdShelf),/do not leak|hidden-cd.png|Invisible CD/)
+    assert.deepEqual(page.campaign?.cdCabinet?.map(x=>x.badgeId),[visible.id])
+    assert.doesNotMatch(JSON.stringify(page.campaign?.cdCabinet),/do not leak|hidden-cd.png|Invisible CD|Cabinet collection bonus/)
+    await prisma.userBadge.createMany({data:[hidden,collectionReward].map(x=>({userId:user.id,badgeId:x.id}))})
+    const ownedPage=await getPharmacyPageData(user.id,active.id)
+    assert.deepEqual(ownedPage.campaign?.cdShelf?.prizes.map(x=>x.badgeId),[visible.id],'hidden catalog items always stay out of the rotating display')
+    assert.deepEqual(new Set(ownedPage.campaign?.cdCabinet?.map(x=>x.badgeId)),new Set([visible.id,hidden.id,collectionReward.id]),'the cabinet keeps previously visible earned hidden items and collection bonuses')
+    assert.equal(ownedPage.campaign?.cdCabinet?.find(x=>x.badgeId===hidden.id)?.owned,true)
+    assert.equal(ownedPage.campaign?.cdCabinet?.find(x=>x.badgeId===collectionReward.id)?.probability,null)
+    const otherPage=await getPharmacyPageData(noPoints.id,active.id)
+    assert.deepEqual(otherPage.campaign?.cdCabinet?.map(x=>x.badgeId),[visible.id],'one account cannot see another account’s revealed cabinet rewards')
   }finally{await prisma.$disconnect()}
 })

@@ -30,6 +30,7 @@ const when = '2026-12-05T04:00:00.000Z'
 type Bundle = { js:string; css:string }
 async function loadBundle(base?:string):Promise<Bundle>{
   const old = base ? execFileSync('git',['show',base+':components/AngelGiftClient.tsx'],{encoding:'utf8'}) : null
+  const oldStage = old?.includes("@/components/AngelGiftStage'") && base ? execFileSync('git',['show',base+':components/AngelGiftStage.tsx'],{encoding:'utf8'}) : null
   const esbuild = createRequire(requireLocal.resolve('tsx/package.json'))('esbuild') as {
     build(options:Record<string,unknown>):Promise<{outputFiles:{path:string;text:string}[]}>
   }
@@ -41,8 +42,15 @@ async function loadBundle(base?:string):Promise<Bundle>{
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
     banner:{js:'var process = { env: {} };'},
-    plugins:old?[{name:'before',setup(b:{onLoad(options:{filter:RegExp},handler:(args:{path:string})=>unknown):void}){
+    plugins:old?[{name:'before',setup(b:{
+      onLoad(options:{filter:RegExp;namespace?:string},handler:(args:{path:string})=>unknown):void
+      onResolve(options:{filter:RegExp},handler:(args:{path:string})=>unknown):void
+    }){
       b.onLoad({filter:/AngelGiftClient\.tsx$/},args=>args.path===target?{contents:old,loader:'tsx',resolveDir:join(process.cwd(),'components')}:null)
+      if (oldStage) {
+        b.onResolve({filter:/^@\/components\/AngelGiftStage$/},()=>({path:'AngelGiftStage.tsx',namespace:'old-stage'}))
+        b.onLoad({filter:/.*/,namespace:'old-stage'},()=>({contents:oldStage,loader:'tsx',resolveDir:join(process.cwd(),'components')}))
+      }
     }}]:[],
   })
   return {js:result.outputFiles.find(x=>x.path.endsWith('.js'))!.text,css:result.outputFiles.find(x=>x.path.endsWith('.css'))?.text??''}
@@ -170,9 +178,10 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       const stageBox = await crowded.page.getByRole('region',{name:'E院药房'}).boundingBox()
       const cabinetBox = await crowded.page.getByRole('region',{name:'本期药柜'}).boundingBox()
       assert.ok(stageBox && cabinetBox && Math.abs(stageBox.x-cabinetBox.x)<2 && Math.abs(stageBox.width-cabinetBox.width)<2 && cabinetBox.y>=stageBox.y+stageBox.height)
-      const tileBoxes = await crowded.page.locator('.angel-gift-cabinet-item').evaluateAll(items=>items.map(el=>({x:el.getBoundingClientRect().x,y:el.getBoundingClientRect().y})))
-      assert.equal(tileBoxes.length,18)
-      assert.equal(new Set(tileBoxes.filter(tile=>Math.abs(tile.y-tileBoxes[0].y)<1).map(tile=>tile.x)).size,name==='webkit'?3:6)
+      const cabinet = crowded.page.getByRole('region',{name:'本期药柜'})
+      const firstRowCount = await cabinet.locator('[data-cd-shelf-row]').first().locator('[data-cabinet-cd]').count()
+      assert.equal(await cabinet.locator('[data-cabinet-cd]').count(),18)
+      assert.ok(name==='webkit'?firstRowCount===3:firstRowCount>=4&&firstRowCount<=8)
       if(evidence)await crowded.page.screenshot({path:join(evidence,'crowded-'+name+'.png'),fullPage:true})
       await crowded.context.close()
 
@@ -180,7 +189,7 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       const {page}=view
       await page.getByRole('button',{name:'加载更多记录'}).click()
       await page.getByText('较早的验收记录').waitFor()
-      await page.getByRole('button',{name:'查看测试勋章勋章卡'}).click()
+      await page.getByRole('button',{name:'查看测试勋章勋章卡',exact:true}).click()
       const floating = page.getByRole('dialog',{name:'测试勋章勋章收藏卡'})
       await floating.locator('canvas').first().waitFor({state:'attached'})
       assert.equal(await floating.getByRole('heading').count(),0)
@@ -198,11 +207,25 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       assert.equal(await page.getByRole('alert').count(),0)
       assert.equal(await page.getByRole('dialog').count(),0)
       assert.equal(await page.locator('[data-stage=REWARD_EJECTING]').count(),0)
-      await page.getByRole('region',{name:'天使的礼物 CD 收藏架'}).scrollIntoViewIfNeeded()
+      const discStage = page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+      await discStage.scrollIntoViewIfNeeded()
+      await discStage.evaluate((element) => {
+        const phases = new Set<string>()
+        new MutationObserver(() => {
+          const phase = element.getAttribute('data-stage')
+          const bounds = element.getBoundingClientRect()
+          if (phase && bounds.height > 0 && bounds.bottom > 0 && bounds.top < window.innerHeight) {
+            phases.add(phase)
+            element.setAttribute('data-qa-phases', [...phases].join(' '))
+          }
+        }).observe(element,{attributes:true,attributeFilter:['data-stage']})
+      })
       view.release()
-      await page.locator('[data-stage=OPENING]').waitFor()
+      // The short stages can pass between WebKit locator actionability polls.
+      // Verify real, visible stage transitions with a native observer installed before the receipt.
+      await page.waitForFunction(() => document.querySelector('[data-qa-phases~="OPENING"]') !== null)
       if(evidence)await page.screenshot({path:join(evidence,'opening-'+name+'.png')})
-      await page.locator('[data-stage=REWARD_EJECTING]').waitFor()
+      await page.waitForFunction(() => document.querySelector('[data-qa-phases~="REWARD_EJECTING"]') !== null)
       if(evidence)await page.screenshot({path:join(evidence,'reveal-'+name+'.png')})
       await page.getByRole('dialog').waitFor()
       await page.getByRole('button',{name:'关闭结果'}).click()

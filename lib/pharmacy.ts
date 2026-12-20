@@ -943,6 +943,7 @@ export type PharmacyPageData = {
     id: string; title: string; subtitle: string | null; description: string | null; status: PharmacyCampaignDisplayStatus; startsAt: string | null; endsAt: string | null; drawCost: number; duplicateRecycleEnabled: boolean; duplicateRecycleRequired: number | null; duplicateRecycleReward: number | null; recycleAfterEndEnabled: boolean; probabilityPublic: boolean; dailyDrawLimit: number | null; totalDrawLimit: number | null; visualUrl: string | null; prizePoolValid: boolean
     prizes: Array<{ id: string; type: PharmacyPrizeType; name: string; rewardAmount: number | null; probability: number | null; badge: { id: string; name: string; imageUrl: string | null; rarity: string; locked: boolean } | null }>
     cdShelf?: { theme: CdShelfTheme; prizes: CdPrize[] }
+    cdCabinet?: CdPrize[]
     cabinet: Array<{ id: string; name: string; imageUrl: string | null; rarity: string | null; obtainedAt: string | null; locked: boolean }>
     collection: {
       visibleBadges: AngelGiftVisibleBadge[]
@@ -1149,6 +1150,25 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
     sleeve: cdVisual.sleeves[prize.id],
   }))
   const cabinet = sortCabinetItems(collection.visibleBadges.map((badge) => ({ id: badge.id, name: badge.name, imageUrl: badge.imageUrl, rarity: badge.rarity, obtainedAt: badge.obtainedAt, locked: false, sortOrder: badge.sortOrder })))
+  const cabinetPrizeByBadgeId = new Map(prizes.filter((prize) => prize.badge).map((prize) => [prize.badge!.id, prize]))
+  const cdCabinet: CdPrize[] = cabinet.map((badge) => {
+    const prize = cabinetPrizeByBadgeId.get(badge.id)
+    const visibleBadge = visibleBadgeById.get(badge.id)
+    return {
+      id: prize?.id ?? 'collection-' + badge.id,
+      title: badge.name,
+      type: 'BADGE',
+      image: badge.imageUrl,
+      badgeId: badge.id,
+      motion: visibleBadge?.motion,
+      series: visibleBadge?.series,
+      owned: userId ? Boolean(badge.obtainedAt) : null,
+      probability: prize?.probability ?? null,
+      sleeve: prize ? cdVisual.sleeves[prize.id] : undefined,
+    }
+  })
+  cdCabinet.push(...cdPrizes.filter((prize) => prize.type !== 'BADGE'))
+
   const duplicateTotal = inventoryRows.reduce((total, row) => total + row.quantity, 0)
   const recyclePlan = planPharmacyRecycleAll(
     inventoryRows,
@@ -1160,7 +1180,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
     moduleSubtitle: ANGEL_GIFT_SUBTITLE,
     isAuthenticated: Boolean(userId),
     user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount, totalCount } : null,
-    campaign: { id: campaign.id, title: campaign.title, subtitle: campaign.subtitle, description: campaign.description, status: effectiveStatus, startsAt: campaign.startsAt?.toISOString() || null, endsAt: campaign.endsAt?.toISOString() || null, drawCost: campaign.drawCost, duplicateRecycleEnabled: campaign.duplicateRecycleEnabled, duplicateRecycleRequired: campaign.duplicateRecycleRequired, duplicateRecycleReward: campaign.duplicateRecycleReward, recycleAfterEndEnabled: campaign.recycleAfterEndEnabled, probabilityPublic: campaign.probabilityPublic, dailyDrawLimit: campaign.dailyDrawLimit, totalDrawLimit: campaign.totalDrawLimit, visualUrl: publicImageUrl(campaign.visualUrl), prizePoolValid, prizes, cdShelf: { theme: cdVisual.theme, prizes: cdPrizes }, cabinet, collection: { visibleBadges: collection.visibleBadges, visibleOwnedCount: collection.visibleOwnedCount, visibleTotalCount: collection.visibleTotalCount, collectionComplete: collection.collectionComplete, hiddenRevealedCount: collection.hiddenRevealedCount, collectionRewardRevealed: collection.collectionRewardRevealed } },
+    campaign: { id: campaign.id, title: campaign.title, subtitle: campaign.subtitle, description: campaign.description, status: effectiveStatus, startsAt: campaign.startsAt?.toISOString() || null, endsAt: campaign.endsAt?.toISOString() || null, drawCost: campaign.drawCost, duplicateRecycleEnabled: campaign.duplicateRecycleEnabled, duplicateRecycleRequired: campaign.duplicateRecycleRequired, duplicateRecycleReward: campaign.duplicateRecycleReward, recycleAfterEndEnabled: campaign.recycleAfterEndEnabled, probabilityPublic: campaign.probabilityPublic, dailyDrawLimit: campaign.dailyDrawLimit, totalDrawLimit: campaign.totalDrawLimit, visualUrl: publicImageUrl(campaign.visualUrl), prizePoolValid, prizes, cdShelf: { theme: cdVisual.theme, prizes: cdPrizes }, cdCabinet, cabinet, collection: { visibleBadges: collection.visibleBadges, visibleOwnedCount: collection.visibleOwnedCount, visibleTotalCount: collection.visibleTotalCount, collectionComplete: collection.collectionComplete, hiddenRevealedCount: collection.hiddenRevealedCount, collectionRewardRevealed: collection.collectionRewardRevealed } },
     campaignOptions,
     upcomingCampaign,
     duplicate: { total: duplicateTotal, required: campaign.duplicateRecycleEnabled ? campaign.duplicateRecycleRequired : null, recyclableCount: recyclePlan.recyclableCount, recyclableReward: recyclePlan.rewardAmount, recyclableTypeCount: recyclePlan.recyclableTypeCount, byBadge: inventoryRows.map((row) => ({ badgeId: row.sourceBadgeId, badgeName: row.SourceBadge.name, imageUrl: publicImageUrl(row.SourceBadge.iconUrl), quantity: row.quantity })) },

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { AngelGiftCdStage, CdPrizeDetails } from '@/components/AngelGiftCdStage'
+import { AngelGiftCdStage, CdPrizeDetails, type CdInspectSelection } from '@/components/AngelGiftCdStage'
 import { AngelGiftImageUploader } from '@/components/AngelGiftImageUploader'
 import { createCdAudio } from '@/components/angel-gift-cd-audio'
 import { cdTierLabel, cdTiers, DEFAULT_CD_SLEEVE, isVisibleCdPrize, parseCdVisual, readCdVisual, type CdPrize, type CdShelfTheme, type CdSleeve, type CdTier, type CdVisualConfig } from '@/lib/angel-gift-cd'
@@ -28,7 +28,7 @@ export function AngelGiftCdAdmin({ campaignId, title, cdVisual, revision, prizes
   const [expanded, setExpanded] = useState(false)
   const [selected, setSelected] = useState(prizes[0]?.id ?? '')
   const [draw, setDraw] = useState<CdPrize[] | null>(null)
-  const [details, setDetails] = useState<CdPrize | null>(null)
+  const [details, setDetails] = useState<CdInspectSelection | null>(null)
   const [sound, setSound] = useState(false)
   const [skip, setSkip] = useState(false)
   const [reduced, setReduced] = useState(false)
@@ -111,7 +111,7 @@ export function AngelGiftCdAdmin({ campaignId, title, cdVisual, revision, prizes
     {expanded ? <div className={css.body}>
       <div className={css.preview}>
         <p className={css.meta}>管理员预览 · 不扣挂号费、不产生抽奖记录、不发放奖励</p>
-        <AngelGiftCdStage key={campaignId} title={title} prizes={preview} theme={theme} draw={draw} reduced={reduced} admin audio={audio} sound={sound && theme.sound} onComplete={finish} onDetails={setDetails} />
+        <AngelGiftCdStage key={campaignId} title={title} prizes={preview} theme={theme} draw={draw} reduced={reduced} paused={Boolean(details)} admin audio={audio} sound={sound && theme.sound} onComplete={finish} onDetails={setDetails} />
         <div className={css.actions}>
           {cdTiers.map((tier) => <button key={tier} type="button" data-preview-tier={tier} className="admin-secondary-button" onClick={() => simulate(1, tier)} disabled={!preview.length || !!draw}>{cdTierLabel[tier]}单抽</button>)}
           <button type="button" className="admin-secondary-button" onClick={() => simulate(5)} disabled={!preview.length || !!draw}>五连预览</button>
@@ -123,7 +123,7 @@ export function AngelGiftCdAdmin({ campaignId, title, cdVisual, revision, prizes
           <div><strong>本次动画预览结果</strong><button type="button" className="admin-secondary-button" onClick={() => setResults(null)}>返回收藏架</button></div>
           <ol>{results.map((prize) => <li key={prize.id}>{prize.title} · {cdTierLabel[prize.rarity ?? 'white']}</li>)}</ol>
         </section> : null}
-        {details ? <CdPrizeDetails prize={details} admin onClose={() => setDetails(null)} /> : null}
+        {details ? <CdPrizeDetails selection={details} reduced={reduced} admin onClose={() => setDetails(null)} /> : null}
       </div>
       <form onSubmit={(event) => void save(event)} className={css.form}>
         <fieldset><legend>收藏架与主题</legend>
