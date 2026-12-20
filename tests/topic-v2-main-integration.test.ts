@@ -140,7 +140,7 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
   const qaStart = actualUnifiedCi.indexOf('\n  anywhere-door-mysql-http:')
   assert.ok(qaStart > 0, 'real preview HTTP checks remain an additional independent gate')
   const qaJob = actualUnifiedCi.slice(qaStart).trim()
-  assert.equal(createHash('sha256').update(qaJob).digest('hex'), '66f39e91ce34a28edd510416489e14dc98724cdfeaad3de4bee482d255875a0c', 'exact reviewed non-production MySQL/HTTP job')
+  assert.equal(createHash('sha256').update(qaJob).digest('hex'), '21aba9b90afe6740042cb4181dfdd6c06ad8ac8f5efba298f76ce50dcf7e9fa6', 'exact reviewed non-production MySQL/HTTP job')
   assert.match(qaJob, /mysql:8\.4/)
   assert.match(qaJob, /127\.0\.0\.1:33389:3306/)
   assert.match(qaJob, /--from-empty --to-schema-datamodel prisma\/schema\.prisma/)

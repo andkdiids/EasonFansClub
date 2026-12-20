@@ -211,7 +211,9 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
   function showDetails() {
     setDetailsOpen(true)
     setHistoryReceiptId(null)
-    if (packet && !details) void loadDetails(null, null)
+    // Each opening starts a new ranking snapshot; an earlier active view may not have a winner yet.
+    setDetails(null)
+    if (packet) void loadDetails(null, null)
   }
 
   async function showHistory() {
