@@ -907,6 +907,16 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
   const serialSql = read('prisma/migrations/20261216031000_add_badge_serial_editions/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(serialSql).digest('hex'), '823f82dc4c489da83da13c38eb1fb1923cb24e563a7f85ec22329cb0b52d5843')
+  // Permit exactly the nullable GIF target and its lookup index; preserve the original model digest.
+  const gifTargetFields = [
+    'targetBadgeId String? @db.VarChar(191)',
+    '@@index([targetBadgeId, uploaderId, createdAt, id], map: "BadgeGifAsset_target_uploader_created_id_idx")',
+  ]
+  const gifJobFields = comparableBlocks.get('BadgeGifAsset')!
+  for (const field of gifTargetFields) assert.equal(gifJobFields.filter(value => value === field).length, 1)
+  comparableBlocks.set('BadgeGifAsset', gifJobFields.filter(field => !gifTargetFields.includes(field)))
+  const gifTargetSql = read('prisma/migrations/20261220175000_scope_badge_gif_uploads/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(gifTargetSql).digest('hex'), 'fcf0a020c661d2b8dd5f5dbd6974e0211d449fb3d677838fa6173cd8bae5de6d')
   // The original-quality GIF job is two exact new blocks and one optional
   // relation. Reject any other change to Badge or the historical schema.
   for (const [name, digest] of [

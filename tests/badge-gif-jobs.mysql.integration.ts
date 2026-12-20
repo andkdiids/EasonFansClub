@@ -52,7 +52,7 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     const generated = await sharp(Buffer.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 0, 0, 0]),
       { raw: { width: 2, height: 2, channels: 4, pageHeight: 1 } })
       .gif({ delay: [30, 70], loop: 2, keepDuplicateFrames: true, dither: 0 }).toBuffer()
-    const second = await reserveBadgeGifSource(admin, generated.byteLength)
+    const second = await reserveBadgeGifSource(admin, generated.byteLength, 'fixture-badge-gif-only')
     assert.ok(await queueStoredBadgeGif(second.id, admin, generated.byteLength, createHash('sha256').update(generated).digest('hex')))
     const { processOneBadgeGifJob } = await import('../lib/badge-gif-worker')
     let savedGif = false, savedPoster = false
@@ -80,10 +80,14 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     assert.deepEqual([workerReady.state, workerReady.displayBytes, workerReady.frameCount, workerReady.durationCs], ['READY', generated.byteLength, 2, 10])
 
     const oldBadge = await prisma.badge.create({ data: { id: 'fixture-badge-gif-only', name: 'GIF QA Badge',
-      slug: 'gif-qa-badge', code: 'GIF_QA_BADGE', iconUrl: 'https://example.invalid/old.png' } })
+      slug: 'gif-qa-badge', code: 'GIF_QA_BADGE', visibility: 'HIDDEN', iconUrl: 'https://example.invalid/old.png' } })
     await prisma.user.create({ data: { id: admin, username: 'fixture-gif-admin', usernameNormalized: 'fixture-gif-admin',
       nickname: 'Fixture GIF admin', passwordHash: 'test-only-unused' } })
+    const otherBadge = await prisma.badge.create({ data: { id: 'fixture-badge-gif-other', name: 'Other GIF QA Badge',
+      slug: 'gif-qa-other', code: 'GIF_QA_OTHER' } })
     const { attachReadyBadgeGif } = await import('../lib/badge-gif-attach')
+    assert.equal((await attachReadyBadgeGif({ badgeId: otherBadge.id, assetId: second.id, actorId: admin, expectedRevision: otherBadge.updatedAt })).code, 'BADGE_GIF_ASSET_NOT_READY')
+    assert.equal((await attachReadyBadgeGif({ badgeId: oldBadge.id, assetId: reserved.id, actorId: admin, expectedRevision: oldBadge.updatedAt })).code, 'BADGE_GIF_ASSET_NOT_READY')
     assert.equal((await attachReadyBadgeGif({ badgeId: oldBadge.id, assetId: second.id, actorId: 'not-owner', expectedRevision: oldBadge.updatedAt })).code, 'BADGE_GIF_ASSET_NOT_READY')
     const stale = new Date(oldBadge.updatedAt.getTime() - 1)
     assert.equal((await attachReadyBadgeGif({ badgeId: oldBadge.id, assetId: second.id, actorId: admin, expectedRevision: stale })).code, 'BADGE_GIF_STALE_BADGE')
@@ -92,6 +96,7 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     assert.equal(attached.code, 'ATTACHED')
     const changed = await prisma.badge.findUniqueOrThrow({ where: { id: oldBadge.id } })
     assert.equal(changed.motionAssetId, second.id)
+    assert.equal(changed.visibility, 'HIDDEN')
     assert.match(changed.iconUrl ?? '', /\.webp$/)
     assert.equal(await prisma.adminActionLog.count({ where: { adminId: admin, action: 'BADGE_ANIMATED_ART_ATTACH' } }), 1)
 
@@ -105,7 +110,7 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     assert.deepEqual([exhausted.state, exhausted.failureCode, exhausted.sourceKey], ['FAILED', 'WORKER_LEASE_EXHAUSTED', interrupted.sourceKey])
   } finally {
     await prisma.adminActionLog.deleteMany({ where: { adminId: admin } })
-    await prisma.badge.deleteMany({ where: { id: 'fixture-badge-gif-only' } })
+    await prisma.badge.deleteMany({ where: { id: { in: ['fixture-badge-gif-only', 'fixture-badge-gif-other'] } } })
     await prisma.user.deleteMany({ where: { id: admin } })
     await prisma.badgeGifAsset.deleteMany({ where: { uploaderId: admin } })
     await prisma.$disconnect()

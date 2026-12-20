@@ -1014,6 +1014,7 @@ enum BadgeGifAssetState {
 model BadgeGifAsset {
   id                  String             @id @default(uuid()) @db.VarChar(36)
   uploaderId          String             @db.VarChar(191)
+  targetBadgeId       String?            @db.VarChar(191)
   sourceKey           String             @unique @db.VarChar(191)
   sourceBytes         Int
   sourceSha256        String?            @db.Char(64)
@@ -1041,6 +1042,7 @@ model BadgeGifAsset {
   @@index([state, nextAttemptAt, id])
   @@index([state, leaseUntil, id])
   @@index([uploaderId, createdAt, id])
+  @@index([targetBadgeId, uploaderId, createdAt, id], map: "BadgeGifAsset_target_uploader_created_id_idx")
 }
 
 model BadgeRule {

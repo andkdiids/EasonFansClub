@@ -41,7 +41,7 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
       grants.push(id)
       return route.fulfill({ json: { url: 'https://motion-qa.test/' + id + '.gif' } })
     })
-    await context.route('https://motion-qa.test/*.gif', route => {
+    await context.route(/^https:\/\/motion-qa\.test\/[^/]+\.gif\?playback=/, route => {
       images.push(new URL(route.request().url()).pathname)
       return route.fulfill({ body: gif, contentType: 'image/gif' })
     })
@@ -74,8 +74,14 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     assert.equal(await motion.count(), 1)
     assert.deepEqual(grants, ['asset-1'])
     assert.deepEqual(images, ['/asset-1.gif'])
+    const firstPlaybackUrl = await motion.getAttribute('src')
     await dialog.getByRole('button', { name: /关闭/ }).click()
     assert.equal(await page.locator('[data-badge-museum-motion]').count(), 0)
+    await cards.getByText('Museum 1', { exact: true }).click()
+    await motion.waitFor()
+    assert.notEqual(await motion.getAttribute('src'), firstPlaybackUrl)
+    assert.deepEqual(grants, ['asset-1', 'asset-1'])
+    assert.deepEqual(images, ['/asset-1.gif', '/asset-1.gif'])
   } finally {
     await browser.close()
   }

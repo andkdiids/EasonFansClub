@@ -15,12 +15,12 @@ type ReadyProof = {
   durationCs: number; rawRepeatCount: number | null; metBytesTarget: boolean
 }
 
-export async function reserveBadgeGifSource(uploaderId: string, bytes: number) {
+export async function reserveBadgeGifSource(uploaderId: string, bytes: number, targetBadgeId?: string) {
   if (!uploaderId || uploaderId.length > 191 || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 0x7fffffff) {
     throw new Error('BADGE_GIF_RESERVATION_INVALID')
   }
   const id = randomUUID()
-  return prisma.badgeGifAsset.create({ data: { id, uploaderId, sourceBytes: bytes, sourceKey: badgeGifSourceKey(id) } })
+  return prisma.badgeGifAsset.create({ data: { id, uploaderId, targetBadgeId, sourceBytes: bytes, sourceKey: badgeGifSourceKey(id) } })
 }
 
 export async function queueStoredBadgeGif(id: string, uploaderId: string, bytes: number, digest: string, now = new Date()) {
@@ -39,10 +39,10 @@ export async function failReservedBadgeGif(id: string, uploaderId: string) {
   })
 }
 
-export async function changeOwnedBadgeGifJob(id: string, uploaderId: string, action: 'retry' | 'cancel', now = new Date()) {
+export async function changeOwnedBadgeGifJob(id: string, uploaderId: string, action: 'retry' | 'cancel', targetBadgeId: string, now = new Date()) {
   if (!assetId.test(id)) return false
   const changed = await prisma.badgeGifAsset.updateMany({
-    where: { id, uploaderId, sourceSha256: { not: null },
+    where: { id, uploaderId, targetBadgeId, sourceSha256: { not: null },
       state: action === 'retry' ? { in: ['FAILED', 'REJECTED', 'CANCELLED'] } : { in: ['QUEUED', 'PROCESSING'] } },
     data: action === 'retry' ? { state: 'QUEUED', attempts: 0, leaseUntil: null, leaseToken: null, failureCode: null, nextAttemptAt: now } :
       { state: 'CANCELLED', leaseUntil: null, leaseToken: null, failureCode: null },
