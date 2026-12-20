@@ -42,14 +42,6 @@ const availabilityLabels: Record<string, string> = {
   INSUFFICIENT_POINTS: '挂号费不足',
 }
 
-const rarityLabels: Record<string, string> = {
-  LIMITED: '限定处方',
-  LEGENDARY: '传说处方',
-  EPIC: '稀有处方',
-  RARE: '特别处方',
-  COMMON: '常规处方',
-}
-
 function formatFee(value: number) {
   return new Intl.NumberFormat('zh-CN').format(value)
 }

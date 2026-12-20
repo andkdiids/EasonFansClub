@@ -243,9 +243,17 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if (actualArt && title===samples[5]) {
           const animatedFoil = open.locator('[data-badge-museum-motion-foil]')
           await animatedFoil.waitFor({state:'visible'})
-          const firstFrame = await animatedFoil.screenshot()
+          await page.waitForTimeout(350)
+          const foilBounds = await animatedFoil.boundingBox()
+          assert.ok(foilBounds)
+          const region = { left:Math.floor(foilBounds.x + 1), top:Math.floor(foilBounds.y + 1), width:Math.floor(foilBounds.width - 2), height:Math.floor(foilBounds.height - 2) }
+          const sharp = (await import('sharp')).default
+          // Crop captured full frames in memory. Browser-side element cropping
+          // changes compositor viewports and would interrupt the live recording.
+          const frame = async () => sharp(await page.screenshot()).extract(region).raw().toBuffer()
+          const firstFrame = await frame()
           await page.waitForTimeout(180)
-          assert.notDeepEqual(await animatedFoil.screenshot(),firstFrame,'the launched GIF/foil area changes on screen, not just its markup')
+          assert.notDeepEqual(await frame(),firstFrame,'the launched GIF/foil area changes on screen, not just its markup')
           if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet-gif.png')})
         } else if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet-art.png')})
         if(mobile) await page.goBack()
@@ -258,6 +266,16 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       await stage.scrollIntoViewIfNeeded()
       for(const nextTier of cdTiers) {
         tier=nextTier
+        await stage.evaluate(element => {
+          element.removeAttribute('data-qa-rarity')
+          const phases = new MutationObserver(() => {
+            if (element.getAttribute('data-stage') === 'RARITY_REVEAL' && element.getBoundingClientRect().height > 0) {
+              element.setAttribute('data-qa-rarity', 'seen')
+              phases.disconnect()
+            }
+          })
+          phases.observe(element,{attributes:true,attributeFilter:['data-stage']})
+        })
         serverReady=false
         await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
         await stage.getByText('正在确认执药结果').waitFor()
@@ -266,7 +284,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await stage.scrollIntoViewIfNeeded()
         const final=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
         await stage.locator('[class*="flyingCase"]').waitFor()
-        await page.waitForFunction(()=>document.querySelector('[data-stage="RARITY_REVEAL"]'))
+        await page.waitForFunction(()=>document.querySelector('[data-qa-rarity="seen"]'))
         if (output) await page.screenshot({path:join(output,'cd-'+name+'-'+nextTier+'-charge.png')})
         await final.waitFor()
         await final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]').waitFor()
@@ -287,7 +305,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await page.waitForTimeout(300)
       }
       for (const count of [5,10]) {
-        const before=posts
+        const before: number = posts
         await page.getByRole('button',{name:`执药 ${count} 次`,exact:true}).click()
         await page.getByRole('button',{name:'继续抽取',exact:true}).click()
         await stage.scrollIntoViewIfNeeded()
@@ -344,12 +362,19 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
 async function tapProjectedAlbum(page: Page, album: ReturnType<Page['locator']>) {
   // A real tap targets the projected center during tilt/momentum. WebKit's
   // locator.tap requires a static box, which is not a real UI requirement.
-  const point = await album.evaluate(el => {
+  const readPoint = () => album.evaluate(el => {
     const b = el.getBoundingClientRect()
     const x = b.x + b.width / 2, y = b.y + b.height / 2
-    return document.elementFromPoint(x, y)?.closest('[data-cd-index]') === el ? { x, y } : null
+    const hit = document.elementFromPoint(x,y)
+    return {x,y, matches: hit?.closest('[data-cd-index]') === el, selected: el.getAttribute('data-cd-index'), hit: hit?.outerHTML.slice(0,220), dimensions: [innerWidth,innerHeight]}
   })
-  assert.ok(point,'the selected CD’s projected center must really receive a tap')
+  let point = await readPoint()
+  const deadline = Date.now() + 2000
+  while (!point.matches && Date.now() < deadline) {
+    await page.waitForTimeout(45)
+    point = await readPoint()
+  }
+  assert.ok(point.matches,`the selected CD’s projected center must really receive a tap: ${JSON.stringify(point)}`)
   await page.touchscreen.tap(point.x,point.y)
 }
 

@@ -338,7 +338,7 @@
 .lid > img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:3;border-radius:2px;}
 .lid > .front {width:100%;height:100%;}
 
-.inspectDialog {
+dialog.inspectDialog[data-inspecting] {
   position:fixed;inset:0;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;margin:0;padding:0;border:0;
   isolation:isolate;overflow:hidden;overscroll-behavior:contain;background:transparent;color:#f9ead9;
 }
