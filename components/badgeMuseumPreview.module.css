@@ -1,3 +1,4 @@
+.motionStatus{display:block;line-height:1.4;font-size:11px;color:#e3cdbc;margin:6px 10px 0;text-align:center}
 .preview{min-width:0;display:grid;justify-items:center;gap:0;padding-block:10px;width:100%;margin:0 auto;color:var(--foreground)}
 .stage{width:min(100%,322px,40vh);width:min(100%,322px,40svh);aspect-ratio:5/7;position:relative;perspective:670px;container-type:inline-size;touch-action:none;cursor:grab;user-select:none;outline-offset:5px}
 .stage:active{cursor:grabbing}.stage:focus-visible{outline:2px solid var(--primary);border-radius:16px}

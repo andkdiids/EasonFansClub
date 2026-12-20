@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../lib/prisma'
-import { executePharmacyDraws, getPharmacyHistoryPage, savePharmacyPrizeProbabilities, updatePharmacyPrize, validatePharmacyPrizePool, chooseWeightedPharmacyPrize } from '../lib/pharmacy'
+import { executePharmacyDraws, getPharmacyHistoryPage, savePharmacyPrizeProbabilities, updatePharmacyPrize, validatePharmacyPrizePool, chooseWeightedPharmacyPrize, getPharmacyPageData, readCommittedPharmacyDraw, setPharmacyCdVisual } from '../lib/pharmacy'
 
 test('Isolated MySQL: replay and concurrent requests cannot double charge or award', {
   skip:process.env.ANGEL_GIFT_MYSQL_QA !== '1', timeout:120000,
@@ -27,8 +27,28 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     const campaign=await round({title:'points',dailyDrawLimit:5})
     const user=await seed()
     const request={userId:user.id,campaignId:campaign.id,drawCount:5,idempotencyKey:randomUUID(),now}
+    const missing=await readCommittedPharmacyDraw(request)
+    assert.equal(missing,null)
+    assert.equal(await prisma.pharmacyDraw.count(),0,'checking an uncommitted receipt is read-only')
+    const pointsPrize=await prisma.pharmacyPrize.findFirstOrThrow({where:{campaignId:campaign.id}})
+    const revision=campaign.updatedAt.toISOString()
+    const theme={theme:{material:'cherry',label:'隔离主题'},sleeves:{[pointsPrize.id]:{rarity:'gold',spine:'真材实料'}}}
+    await assert.rejects(setPharmacyCdVisual({operatorId:user.id,campaignId:campaign.id,visual:{sleeves:{'not-this-prize':{rarity:'blue'}}},revision}),{code:'INVALID_PRIZE'})
+    const saved=await setPharmacyCdVisual({operatorId:user.id,campaignId:campaign.id,visual:theme,revision})
+    assert.equal(saved.config.theme.material,'cherry')
+    await assert.rejects(setPharmacyCdVisual({operatorId:user.id,campaignId:campaign.id,visual:theme,revision}),{code:'PRIZE_POOL_CHANGED'})
+    const currentPrize=await prisma.pharmacyPrize.findUniqueOrThrow({where:{id:pointsPrize.id}})
+    assert.equal(currentPrize.weight,pointsPrize.weight)
+    assert.equal(currentPrize.rewardAmount,pointsPrize.rewardAmount)
+    assert.equal((await prisma.pharmacyCampaign.findUniqueOrThrow({where:{id:campaign.id}})).drawCost,7)
     const [a,b]=await Promise.all([executePharmacyDraws(request),executePharmacyDraws(request)])
     assert.equal(a.draws.length,5)
+    assert.deepEqual(a.draws.map(x=>x.animationRarity),['gold','gold','gold','gold','gold'])
+    await setPharmacyCdVisual({operatorId:user.id,campaignId:campaign.id,visual:{},revision:saved.revision})
+    const receipt=await readCommittedPharmacyDraw(request)
+    assert.equal(receipt?.duplicateRequest,true)
+    assert.deepEqual(receipt?.draws,a.draws,'later visual edits do not change already committed results')
+    await assert.rejects(readCommittedPharmacyDraw({...request,drawCount:1}),{code:'IDEMPOTENCY_KEY_INVALID'})
     assert.deepEqual(a.draws.map(x=>x.id),b.draws.map(x=>x.id))
     assert.equal([a.duplicateRequest,b.duplicateRequest].filter(Boolean).length,1)
     assert.equal(await prisma.pharmacyDraw.count({where:{userId:user.id,campaignId:campaign.id}}),5)
@@ -40,6 +60,7 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     await assert.rejects(executePharmacyDraws({...request,drawCount:1}),{code:'IDEMPOTENCY_KEY_INVALID'})
     await assert.rejects(executePharmacyDraws({...request,idempotencyKey:randomUUID(),drawCount:1}),{code:'DAILY_LIMIT_REACHED'})
     const noPoints=await seed(0)
+    assert.equal(await readCommittedPharmacyDraw({...request,userId:noPoints.id}),null)
     await assert.rejects(executePharmacyDraws({...request,userId:noPoints.id,drawCount:1}),{code:'INSUFFICIENT_POINTS'})
     assert.equal(await prisma.pharmacyDraw.count({where:{userId:noPoints.id}}),0)
     const afterEnd=await executePharmacyDraws({...request,now:new Date(window.endsAt.getTime()+1000)})
@@ -49,12 +70,15 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     await assert.rejects(executePharmacyDraws({...request,campaignId:paused.id,idempotencyKey:randomUUID()}),{code:'CAMPAIGN_PAUSED'})
 
     const badge=await prisma.badge.create({data:{name:'Isolated collectible',slug:'isolated-collectible',code:'ANGEL_QA_COLLECTIBLE'}})
+    await prisma.badgeSerialEdition.create({data:{badgeId:badge.id,kind:'LIMITED',enabled:true,total:20,digits:3,method:'SEQUENTIAL'}})
     const badgeRound=await prisma.pharmacyCampaign.create({data:{title:'badge',status:'ACTIVE',drawCost:7,...window,
       PharmacyPrize:{create:{type:'BADGE',badgeId:badge.id,weight:10}}}})
     const badgeReq={...request,campaignId:badgeRound.id,idempotencyKey:randomUUID(),drawCount:1}
     const same=await Promise.all([executePharmacyDraws(badgeReq),executePharmacyDraws(badgeReq)])
     assert.equal(same[0].draws[0].id,same[1].draws[0].id)
     assert.equal(same[0].draws[0].isNewBadge,true)
+    assert.equal(same[0].draws[0].badge?.serial,'001 / 20')
+    assert.equal((await readCommittedPharmacyDraw(badgeReq))?.draws[0].badge?.serial,'001 / 20')
     const repeat=await executePharmacyDraws({...badgeReq,idempotencyKey:randomUUID()})
     assert.equal(repeat.draws[0].isDuplicate,true)
     assert.equal(await prisma.userBadge.count({where:{userId:user.id,badgeId:badge.id}}),1)
@@ -85,5 +109,18 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     const remaining=await validatePharmacyPrizePool(poolRound.id)
     assert.equal(remaining.prizes.length,1)
     assert.notEqual(remaining.prizes[0].id,extra.id)
+
+    const visible=await prisma.badge.create({data:{name:'Visible CD',slug:'visible-cd',code:'VISIBLE_CD'}})
+    const hidden=await prisma.badge.create({data:{name:'Invisible CD',slug:'invisible-cd',code:'INVISIBLE_CD',iconUrl:'/hidden-cd.png'}})
+    const active=await prisma.pharmacyCampaign.create({data:{title:'public CD QA',status:'ACTIVE',drawCost:7,
+      startsAt:new Date(Date.now()-3600000),endsAt:new Date(Date.now()+3600000),probabilityPublic:true,
+      PharmacyPrize:{create:[{type:'BADGE',badgeId:visible.id,weight:25},{type:'BADGE',badgeId:hidden.id,weight:75,isHidden:true}]},
+    },include:{PharmacyPrize:true}})
+    const hiddenPrize=active.PharmacyPrize.find(p=>p.badgeId===hidden.id)!
+    await setPharmacyCdVisual({operatorId:user.id,campaignId:active.id,visual:{sleeves:{[hiddenPrize.id]:{spine:'do not leak hidden CD',rarity:'gold'}}},revision:active.updatedAt.toISOString()})
+    const page=await getPharmacyPageData(user.id,active.id)
+    assert.deepEqual(page.campaign?.cdShelf?.prizes.map(x=>x.title),['Visible CD'])
+    assert.equal(page.campaign?.cdShelf?.prizes[0].probability,25,'public odds still include hidden items in the true denominator')
+    assert.doesNotMatch(JSON.stringify(page.campaign?.cdShelf),/do not leak|hidden-cd.png|Invisible CD/)
   }finally{await prisma.$disconnect()}
 })
