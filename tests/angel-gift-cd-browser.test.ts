@@ -524,9 +524,10 @@ async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string)
     if (!disc) return null
     const ink = getComputedStyle(disc), words = getComputedStyle(el)
     return {round:ink.borderRadius, rings:ink.backgroundImage.includes('repeating-radial-gradient'), diffraction:ink.backgroundImage.includes('conic-gradient'),
-      openSpindle:ink.maskImage.includes('radial-gradient'), lines:words.webkitLineClamp, textAlign:words.textAlign, wrap:words.overflowWrap}
+      openSpindle:ink.maskImage.includes('radial-gradient'), lines:words.webkitLineClamp, textAlign:words.textAlign, wrap:words.overflowWrap,
+      clipped:el.scrollHeight-el.clientHeight>1}
   })
-  assert.deepEqual(emblem,{round:'50%',rings:true,diffraction:true,openSpindle:true,lines:'2',textAlign:'center',wrap:'anywhere'},
+  assert.deepEqual(emblem,{round:'50%',rings:true,diffraction:true,openSpindle:true,lines:title.length>22?'3':'2',textAlign:'center',wrap:'anywhere',clipped:false},
     'the actual case cover renders a circular etched CD mark, clear spindle and compact responsive campaign-name layout')
 }
 

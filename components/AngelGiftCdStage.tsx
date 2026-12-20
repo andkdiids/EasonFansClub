@@ -220,7 +220,7 @@ function Mystery({ title, theme, browsing }: MysteryProps) {
         {theme.mysteryCover ? <Image className={css.mysteryBackdrop} src={theme.mysteryCover} alt="" fill sizes="220px" unoptimized /> : null}
         <div className={css.mysteryCover}>
           <DrawDiscMark />
-          <span className={css.mysteryTitle} data-draw-case-title="">{title}</span>
+          <span className={css.mysteryTitle} data-draw-case-title="" data-long-title={title && title.length > 22 || undefined}>{title}</span>
         </div>
       </>}
     </div>

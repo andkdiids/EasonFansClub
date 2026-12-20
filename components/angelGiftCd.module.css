@@ -389,9 +389,12 @@ dialog.inspectDialog[data-inspecting] {
 @keyframes inspectTuck {from{transform:translate(-50%,-50%) scale(1);opacity:1;}to{transform:translate(-29%,-36%) scale(.40);opacity:0;}}
 .lid > .mysteryBackdrop {z-index:0;}
 .mysteryCover {position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:7%;padding:9% 11%;z-index:1;backface-visibility:hidden;}
-.mysteryBackdrop + .mysteryCover {background:radial-gradient(ellipse at center,#1a12245c,#130b1bb5);}
+.mysteryBackdrop + .mysteryCover {background:linear-gradient(0deg,#150f20bc,transparent 69%),radial-gradient(ellipse at center,#1a12244d,#130b1ba6);}
 .mysteryTitle {max-width:100%;font-weight:650;font-size:clamp(11px,2.6vw,16px);line-height:1.16;text-align:center;letter-spacing:normal;overflow-wrap:anywhere;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#f9ecdf;text-shadow:0 1px 4px #130b1e;}
+.mysteryTitle[data-long-title] {-webkit-line-clamp:3;font-size:clamp(9px,2.4vw,13px);}
+.mysteryCover:has(.mysteryTitle[data-long-title]) {gap:5%;}
+.mysteryCover:has(.mysteryTitle[data-long-title]) .drawDiscMark {width:39%;}
 .drawDiscMark {
   display:block;width:40%;aspect-ratio:1;flex-shrink:0;border-radius:50%;
   background:radial-gradient(circle,transparent 0 12%,#fcfcfaab 13% 15%,#3c4b665c 16% 18%,transparent 20% 28%,#e7f4fe74 29% 30%,transparent 32% 72%,#f2eaffaf 74% 77%,transparent 80%),
