@@ -387,8 +387,21 @@ dialog.inspectDialog[data-inspecting] {
 @keyframes inspectCaseBright {from{opacity:.20;}to{opacity:1;}}
 @keyframes inspectMedal {from{transform:translate(-29%,-36%) scale(.40);opacity:0;}to{transform:translate(-50%,-50%) scale(1);opacity:1;}}
 @keyframes inspectTuck {from{transform:translate(-50%,-50%) scale(1);opacity:1;}to{transform:translate(-29%,-36%) scale(.40);opacity:0;}}
-.lid svg {width:45%;height:auto;max-height:85%;grid-row:2;}
-.mysteryTitle {font-weight:500;font-size:clamp(12px,3vw,20px);line-height:1;letter-spacing:.13em;white-space:nowrap;}
+.lid > .mysteryBackdrop {z-index:0;}
+.mysteryCover {position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:7%;padding:9% 11%;z-index:1;backface-visibility:hidden;}
+.mysteryBackdrop + .mysteryCover {background:radial-gradient(ellipse at center,#1a12245c,#130b1bb5);}
+.mysteryTitle {max-width:100%;font-weight:650;font-size:clamp(11px,2.6vw,16px);line-height:1.16;text-align:center;letter-spacing:normal;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#f9ecdf;text-shadow:0 1px 4px #130b1e;}
+.drawDiscMark {
+  display:block;width:40%;aspect-ratio:1;flex-shrink:0;border-radius:50%;
+  background:radial-gradient(circle,transparent 0 12%,#fcfcfaab 13% 15%,#3c4b665c 16% 18%,transparent 20% 28%,#e7f4fe74 29% 30%,transparent 32% 72%,#f2eaffaf 74% 77%,transparent 80%),
+    repeating-radial-gradient(circle,#2b294629 0 .6px,transparent .85px 2.15px),
+    conic-gradient(from 224deg,#645b86 0deg,#8ca7bb 43deg,#fcf1dc 89deg,#b8e7ec 115deg,#716893 151deg,#a786c7 198deg,#f8d7ad 236deg,#e5eff6 270deg,#648192 312deg,#645b86 360deg);
+  mask:radial-gradient(circle,transparent 0 11%,#000 13%);
+  box-shadow:inset 0 0 0 1px #faf5ff95,inset 0 0 8px #150e317d;
+}
+.mysteryCover .drawDiscMark {width:43%;max-width:80px;justify-self:center;}
+.batchCard .drawDiscMark {width:38%;max-width:42px;}
 .disc {position:absolute;top:5%;left:12%;width:76%;aspect-ratio:1;border-radius:50%;border:1px solid #fff5;
   background:radial-gradient(circle,transparent 0 11%,#ebe9ed55 12% 14%,#bcb8c287 15% 17%,transparent 19% 26%,#fffcf474 27% 28%,transparent 29% 61%,#fff7 63% 64%,transparent 65%),
     repeating-radial-gradient(circle,transparent 0 3px,#35143620 4px 5px),conic-gradient(from 255deg,#bdb6d6,#a9d6e4,#f2deba,#d698d9,#b3b2d8,#f7f4e1,#7fa5ad,#d8afbd,#bdb6d6);
@@ -406,7 +419,7 @@ dialog.inspectDialog[data-inspecting] {
 .fan > span {display:grid;position:absolute;left:50%;top:50%;place-items:center;width:27%;aspect-ratio:1.13;border-radius:5px;border:1px solid #ffe6caaa;
   box-shadow:inset 0 0 0 2px #edbd9b46,0 5px 15px #160e21b0;background:linear-gradient(132deg,#fff3d829,#361a33 52%,#181020);
   color:#ffddaf;transform-origin:50% 65%;animation:fanArrive .58s cubic-bezier(.14,.62,.18,1) var(--fan-delay) both;}
-.fan > span svg {width:39%;height:auto;}
+.fan > span .drawDiscMark {width:39%;}
 @keyframes fanArrive {
  from {opacity:.1;transform:translate(-50%,-50%) scale(.47) rotateY(-24deg);}
  to {opacity:1;transform:translate(calc(-50% + var(--fan-index) * 72%),calc(-50% + var(--fan-row) * 70%)) rotateX(calc(var(--fan-row) * -9deg)) rotateZ(calc(var(--fan-index) * 10deg));}

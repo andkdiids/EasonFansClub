@@ -13,6 +13,7 @@ const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
 const origin = 'http://localhost:56328'
 const now = '2026-12-21T09:00:00.000+08:00'
+const longPreviewTitle = '晚间唱片收藏：冬日录音室与一份留给未来的音乐纪念'
 const swatches = ['#e0bc76', '#e69f9f', '#86d7de', '#cabadf', '#a2cbb4', '#fab783']
 const samples = actualArt ? ['抱拥这分钟', '不来也不去', '超错', '超人的主题曲', '一切还好', '隔离动态测试勋章'] : ['爱是一本书', '疯狂的朋友', '最后派对', '陀飞轮', '任我行', '葡萄成熟时']
 
@@ -49,6 +50,24 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
     user:{id:'offline-recording-test',balance:2000,todayCount:0,totalCount:0},history:[],historyHasMore:false,
   }
   const esbuild = createRequire(requireLocal.resolve('tsx/package.json'))('esbuild') as { build(o: Record<string, unknown>): Promise<{ outputFiles: { path: string; text: string }[] }> }
+  const adminRounds = [round, {...other, title:longPreviewTitle}].map((campaign, i) => ({
+    campaignId:campaign.id, title:campaign.title, revision:now, probabilityPublic:true,
+    cdVisual:{theme:{...DEFAULT_CD_THEME, label:'仅用于收藏架的自定铭牌', mysteryCover:i ? '/qa-custom-sleeve.svg' : ''}, sleeves:{}},
+    prizes:campaign.prizes.map(prize=>({...prize, quantity:1, weight:1, enabled:true, isHidden:false, calculatedProbability:prize.probability,
+      badge:prize.badge ? {...prize.badge, iconUrl:prize.badge.imageUrl, visibility:'PUBLIC', isActive:true, isEnabled:true} : null})),
+  }))
+  const adminEntry = `
+    import React, { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { AngelGiftCdAdmin } from './components/AngelGiftCdAdmin'
+    const campaigns = ${JSON.stringify(adminRounds)}
+    function AdminFixture() {
+      const [active, setActive] = useState(0)
+      return <><button onClick={()=>setActive(0)}>预览第一期</button><button onClick={()=>setActive(1)}>预览第二期</button>
+        <AngelGiftCdAdmin key={campaigns[active].campaignId} {...campaigns[active]} /></>
+    }
+    createRoot(document.getElementById('root')).render(<AdminFixture />)
+  `
   const bundled = await esbuild.build({
     stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
     write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
@@ -56,11 +75,18 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
     banner:{js:'var process = { env: {} };'},
   })
+  const adminBundle = await esbuild.build({
+    stdin:{contents:adminEntry,resolveDir:process.cwd(),loader:'tsx'}, write:false,bundle:true,platform:'browser',outdir:'fixture-admin-out',jsx:'automatic',
+    loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
+    alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
+    banner:{js:'var process = { env: {} };'},external:['/badge-foil/*','/fonts/*'],
+  })
   const postcss:typeof import('postcss').default=requireLocal('postcss')
   const tailwind=requireLocal('tailwindcss') as typeof import('tailwindcss')
   const stylesheet=(await postcss([tailwind({...requireLocal('./tailwind.config.ts').default,content:['./components/AngelGiftClient.tsx','./components/BadgeMuseumPreview.tsx','./components/AngelGiftCdStage.tsx']})])
     .process(await readFile('app/globals.css','utf8'),{from:'app/globals.css'})).css
-  return { baseline, js:bundled.outputFiles.find(f=>f.path.endsWith('.js'))!.text, css:stylesheet+'\n'+(bundled.outputFiles.find(f=>f.path.endsWith('.css'))?.text??'') }
+  return { baseline, js:bundled.outputFiles.find(f=>f.path.endsWith('.js'))!.text, css:stylesheet+'\n'+(bundled.outputFiles.find(f=>f.path.endsWith('.css'))?.text??''),
+    adminJs:adminBundle.outputFiles.find(f=>f.path.endsWith('.js'))!.text, adminCss:stylesheet+'\n'+(adminBundle.outputFiles.find(f=>f.path.endsWith('.css'))?.text??'') }
 }
 
 test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, recovery and scope', {skip:!enabled, timeout:420000}, async () => {
@@ -352,7 +378,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         })
         serverReady=true
         const final=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
-        await stage.locator('[class*="flyingCase"]').waitFor()
+        await assertDrawCase(stage,first.title)
+        if (output && nextTier==='gold') {
+          await page.waitForFunction(()=>document.querySelector('[data-stage="CHARGING"] [data-draw-case-title]'))
+          await page.screenshot({path:join(output,'cd-'+name+'-mystery-first.png')})
+        }
         await page.waitForFunction(()=>document.querySelector('[data-qa-rarity="seen"]'),undefined,{timeout:22000}).catch(async error => {
           const state = await stage.evaluate(el => ({ history:el.getAttribute('data-qa-observed'), visible:el.getAttribute('data-animate'), drawing:el.getAttribute('data-drawing'), phase:el.getAttribute('data-stage'), bounds:el.getBoundingClientRect().toJSON(), docHidden:document.hidden }))
           throw new Error(`No visible ${nextTier} rarity animation in ${name}: ${JSON.stringify(state)}`,{cause:error})
@@ -423,16 +453,82 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       await page.getByRole('button',{name:/Recording Sessions II/}).click()
       await stage.getByRole('button',{name:'查看奖品 独立第二期 · 74 挂号费'}).waitFor()
       assert.equal(await stage.getByRole('button',{name:new RegExp(samples[0])}).count(),0)
+      await page.emulateMedia({reducedMotion:'no-preference'})
+      await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+      await page.waitForFunction(()=>document.querySelector('[data-stage][data-animate="true"]'))
+      await page.getByLabel('跳过动画',{exact:true}).uncheck()
+      serverReady=false
+      await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+      await stage.getByText('正在确认执药结果').waitFor()
+      await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+      serverReady=true
+      await assertDrawCase(stage,second.title)
+      assert.equal(await stage.getByText(first.title,{exact:true}).count(),0)
+      if (output) {
+        await page.waitForFunction(()=>document.querySelector('[data-stage="CHARGING"] [data-draw-case-title]'))
+        await page.screenshot({path:join(output,'cd-'+name+'-mystery-second.png')})
+      }
+      await page.getByRole('button',{name:'关闭结果'}).click()
       assert.deepEqual(errors,[])
       assert.ok(!requestedPaths.some(path=>/museum-signature|\.woff2\?.*cd/i.test(path)),'art-only previews do not fetch a separate presentation font')
       const video=page.video()
       await context.close()
       if (output && video) await video.saveAs(join(output,'angel-gift-cd-'+name+'.webm'))
+      assert.equal(posts,10)
+      assert.equal(receipts.size,10)
+      assert.equal(totalCount,23)
+      assert.equal(balance,1839)
       evidence.push({name,posts,reads,receiptCount:receipts.size,balance,totalCount,fixture:true,errors})
+      const adminContext = await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile})
+      try {
+        const admin = await adminContext.newPage()
+        const adminRequests:string[] = []
+        await adminContext.route(origin+'/**', async route => {
+          const path=new URL(route.request().url()).pathname
+          if (path==='/admin.js') return route.fulfill({body:bundle.adminJs,contentType:'application/javascript'})
+          if (path==='/admin.css') return route.fulfill({body:bundle.adminCss,contentType:'text/css'})
+          if (path==='/qa-custom-sleeve.svg' || path.startsWith('/qa-badge-')) return route.fulfill({body:sampleArt(0),contentType:'image/svg+xml'})
+          if (path.startsWith('/api/')) { adminRequests.push(route.request().method()+' '+path); return route.fulfill({status:404}) }
+          return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/admin.css"><body><div id="root"></div><script defer src="/admin.js"></script></body></html>'})
+        })
+        await admin.goto(origin+'/admin-cd-preview')
+        await admin.bringToFront()
+        for (const [index,title] of [first.title,longPreviewTitle].entries()) {
+          await admin.getByRole('button',{name:index===0?'预览第一期':'预览第二期',exact:true}).click()
+          await admin.locator('summary').filter({hasText:'CD 收藏架视觉配置'}).click()
+          const adminStage=admin.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+          await admin.locator('[data-preview-tier="white"]').click()
+          await adminStage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+          await assertDrawCase(adminStage,title)
+          if (index===1) {
+            assert.equal(await adminStage.getByText(first.title,{exact:true}).count(),0)
+            assert.equal(await adminStage.locator('[class*="mysteryBackdrop"]').count(),1)
+            await admin.waitForFunction(()=>document.querySelector('[data-stage="CHARGING"] [data-draw-case-title]'))
+            if (output) await admin.screenshot({path:join(output,'cd-'+name+'-admin-long-mystery.png')})
+          }
+          await admin.getByRole('region',{name:'模拟揭晓结果'}).waitFor()
+        }
+        assert.deepEqual(adminRequests,[],'admin playback never touches a production draw/write endpoint')
+      } finally { await adminContext.close() }
     } finally { await browser.close() }
   }
   if (output && !screenshotOnly) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
+
+async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
+  const caption = stage.locator('[data-draw-case-title]')
+  await caption.waitFor({state:'attached'})
+  assert.equal(await caption.textContent(),title,'the sealed case displays the selected campaign title, not the site title, shelf label or the prize')
+  const emblem = await caption.evaluate(el => {
+    const disc = el.parentElement?.querySelector('[data-draw-disc-mark]')
+    if (!disc) return null
+    const ink = getComputedStyle(disc), words = getComputedStyle(el)
+    return {round:ink.borderRadius, rings:ink.backgroundImage.includes('repeating-radial-gradient'), diffraction:ink.backgroundImage.includes('conic-gradient'),
+      openSpindle:ink.maskImage.includes('radial-gradient'), lines:words.webkitLineClamp, textAlign:words.textAlign, wrap:words.overflowWrap}
+  })
+  assert.deepEqual(emblem,{round:'50%',rings:true,diffraction:true,openSpindle:true,lines:'2',textAlign:'center',wrap:'anywhere'},
+    'the actual case cover renders a circular etched CD mark, clear spindle and compact responsive campaign-name layout')
+}
 
 async function assertPrintedRims(page: Page, archive: ReturnType<Page['locator']>) {
   // Sample the shipped renderer with the real color/gray badge fixtures.

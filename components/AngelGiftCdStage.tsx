@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { toImageVariantUrl } from '@/lib/image-variants'
 import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
@@ -203,12 +203,27 @@ export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPri
   </div>
 }
 
-function Mystery({ children, theme, browsing }: { children?: ReactNode; theme: CdShelfTheme; browsing?: { prize: CdPrize; palette: string; cabinet: boolean } }) {
+function DrawDiscMark() {
+  return <span className={css.drawDiscMark} data-draw-disc-mark="" aria-hidden="true" />
+}
+
+type MysteryProps = { theme: CdShelfTheme } & (
+  { title: string; browsing?: never } |
+  { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean } }
+)
+
+function Mystery({ title, theme, browsing }: MysteryProps) {
   return <div className={css.mystery}>
     <div className={css.tray}><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}</div></div>
     <div className={css.lid}>
-      {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : theme.mysteryCover ? <Image src={theme.mysteryCover} alt="" fill sizes="220px" unoptimized /> : <><Chop /><span className={css.mysteryTitle}>天使的礼物</span></>}
-    </div>{children}
+      {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : <>
+        {theme.mysteryCover ? <Image className={css.mysteryBackdrop} src={theme.mysteryCover} alt="" fill sizes="220px" unoptimized /> : null}
+        <div className={css.mysteryCover}>
+          <DrawDiscMark />
+          <span className={css.mysteryTitle} data-draw-case-title="">{title}</span>
+        </div>
+      </>}
+    </div>
   </div>
 }
 
@@ -239,7 +254,7 @@ function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: r
         const revealed = open.includes(index)
         return <button type="button" key={prize.id} className={css.batchCard} data-revealed={revealed || undefined} data-tier={revealed ? prize.rarity ?? 'white' : undefined} style={revealed ? batchStyle(prize, theme) : undefined} aria-label={revealed ? prize.title : `揭晓唱片 ${index + 1}`} onClick={() => reveal(index)}>
           <span className={css.batchNumber}>{pad(index + 1)}</span>
-          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdTierLabel[prize.rarity ?? 'white']}</span></> : <Chop />}
+          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdTierLabel[prize.rarity ?? 'white']}</span></> : <DrawDiscMark />}
         </button>
       })}
     </div>
@@ -647,10 +662,10 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     <div className={css.lens} ref={lens} />
     <canvas className={css.particles} ref={canvas} aria-hidden="true" />
     {drawRunning ? <>
-      <div className={css.flyingCase} ref={jewel} aria-hidden="true"><Mystery theme={theme} /></div>
+      <div className={css.flyingCase} ref={jewel} aria-hidden="true"><Mystery theme={theme} title={title} /></div>
       <div className={css.flyingPrize} ref={award} aria-hidden="true">{solo && draw?.[0] ? <><CdPrizeArt prize={draw[0]} admin={admin} play={visible && !reduced} /><span>{cdTierLabel[tier]}{draw[0].type === 'BADGE' ? '' : ' · ' + draw[0].title}</span></> : null}
         {visibleDraw && draw && draw.length > 1 && !batch ? <div className={css.fan} data-fan-size={draw.length}>
-          {draw.map((prize, i) => <span key={prize.id} style={{ '--fan-index': (i % 5) - 2, '--fan-row': Math.floor(i / 5), '--fan-delay': `${i * 23}ms` } as CSSProperties}><Chop /></span>)}
+          {draw.map((prize, i) => <span key={prize.id} style={{ '--fan-index': (i % 5) - 2, '--fan-row': Math.floor(i / 5), '--fan-delay': `${i * 23}ms` } as CSSProperties}><DrawDiscMark /></span>)}
         </div> : null}
       </div>
     </> : null}
