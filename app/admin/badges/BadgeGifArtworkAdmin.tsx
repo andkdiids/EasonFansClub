@@ -31,7 +31,7 @@ const failureLabels: Record<string, string> = {
 }
 const mb = (value: number) => `${(value / 1_000_000).toFixed(2)} MB`
 const active = (job: Job) => job.state === 'QUEUED' || job.state === 'PROCESSING'
-const jobsUrl = '/api/admin/badges/motion'
+const jobsPath = '/api/admin/badges/motion'
 
 export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; onApplied: (poster: string | null) => void }) {
   const [jobs, setJobs] = useState<Job[]>([])
@@ -42,6 +42,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
   const [localPreview, setLocalPreview] = useState<string | null>(null)
   const request = useRef<AbortController | null>(null)
   const badgeUrl = '/api/admin/badges/' + encodeURIComponent(badgeId) + '/motion'
+  const jobsUrl = jobsPath + '?' + new URLSearchParams({ badgeId })
   const hasActive = jobs.some(active)
 
   async function refresh(signal?: AbortSignal) {
@@ -111,7 +112,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
 
   function command(id: string, action: 'retry' | 'cancel') {
     return complete(async signal => {
-      const response = await fetch(jobsUrl + '?' + new URLSearchParams({ id, action }), { method: 'PATCH', signal })
+      const response = await fetch(jobsPath + '?' + new URLSearchParams({ badgeId, id, action }), { method: 'PATCH', signal })
       if (!response.ok) throw new Error('STATE')
       await refresh(signal)
     })

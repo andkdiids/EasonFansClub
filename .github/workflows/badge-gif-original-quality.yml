@@ -104,6 +104,7 @@ jobs:
             exit 1
           fi
           "${qa[@]}" < "$migration"
+          "${qa[@]}" < prisma/migrations/20261220175000_scope_badge_gif_uploads/migration.sql
           take_drift prisma/schema.prisma "$after"
           diff -u "$before" "$after"
           pnpm exec prisma generate

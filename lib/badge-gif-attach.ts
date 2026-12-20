@@ -17,7 +17,8 @@ export async function attachReadyBadgeGif(input: { badgeId: string; assetId: str
       await lockBadgeForMutation(tx, input.badgeId)
       const badge = await tx.badge.findUniqueOrThrow({ where: { id: input.badgeId }, select: { iconUrl: true, motionAssetId: true, updatedAt: true } })
       const asset = await tx.badgeGifAsset.findFirst({
-        where: { id: input.assetId, uploaderId: input.actorId, state: 'READY', verifiedAt: { not: null } },
+        where: { id: input.assetId, uploaderId: input.actorId, state: 'READY', verifiedAt: { not: null },
+          OR: [{ targetBadgeId: input.badgeId }, { targetBadgeId: null, Badge: { is: { id: input.badgeId } } }] },
         select: { id: true, posterKey: true, displayKey: true, displayBytes: true, Badge: { select: { id: true } } },
       })
       if (!asset?.posterKey || !posterPattern.test(asset.posterKey) || !asset.posterKey.startsWith('badges/motion-posters/' + asset.id + '/') ||

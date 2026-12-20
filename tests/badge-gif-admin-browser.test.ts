@@ -28,7 +28,7 @@ test('GIF admin sends exact source and only replaces artwork after explicit veri
     let queued = false
     let attached = 0
     const poster = 'https://poster.example.invalid/verified.webp'
-    await context.route('**/api/admin/badges/motion', route => {
+    await context.route('**/api/admin/badges/motion?badgeId=fixture', route => {
       const req = route.request()
       if (req.method() === 'POST') {
         assert.equal(req.headers()['content-type'], 'image/gif')
