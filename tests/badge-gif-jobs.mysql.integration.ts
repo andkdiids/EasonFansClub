@@ -71,6 +71,9 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
         assert.match(key, /^badges\/motion-posters\//)
         const metadata = await sharp(bytes).metadata()
         assert.deepEqual([metadata.format, metadata.width, metadata.height], ['webp', 2, 1])
+        const last = await sharp(bytes).ensureAlpha().raw().toBuffer()
+        assert.deepEqual(Array.from(last.subarray(0, 4)), [0, 0, 255, 255], 'poster shows the last frame, not the red opening frame')
+        assert.equal(last[7], 0, 'poster keeps the transparent pixel in the last frame')
         savedPoster = true
       },
     }, { ffmpeg: ffmpeg.path }, new AbortController().signal)
