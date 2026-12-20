@@ -13,6 +13,8 @@ const badgeSelect = {
   name: true,
   code: true,
   iconUrl: true,
+  motionAssetId: true,
+  Series: { select: { name: true } },
   rarity: true,
   visibility: true,
   sortOrder: true,
@@ -51,6 +53,8 @@ export type AngelGiftCollectionBadgeDefinition = {
   name: string
   code: string
   imageUrl: string | null
+  motion?: boolean
+  series?: string | null
   rarity: string
   visibility: string
   sortOrder: number
@@ -121,6 +125,8 @@ function toDefinition(
     name: badge.name,
     code: badge.code,
     imageUrl: publicImageUrl(badge.iconUrl),
+    motion: Boolean(badge.motionAssetId),
+    series: badge.Series?.name ?? null,
     rarity: badge.rarity,
     visibility: badge.visibility,
     sortOrder: badge.sortOrder,
@@ -135,6 +141,8 @@ function toRewardDefinition(badge: NonNullable<CampaignRow['CollectionRewardBadg
     name: badge.name,
     code: badge.code,
     imageUrl: publicImageUrl(badge.iconUrl),
+    motion: Boolean(badge.motionAssetId),
+    series: badge.Series?.name ?? null,
     rarity: badge.rarity,
     visibility: badge.visibility,
     sortOrder: badge.sortOrder,

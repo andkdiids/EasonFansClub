@@ -4000,6 +4000,7 @@ model PharmacyCampaign {
   dailyDrawLimit             Int?
   totalDrawLimit             Int?
   visualUrl                  String?                      @db.Text
+  cdVisual                   Json?
   collectionRewardBadgeId    String?
   pityEnabled                Boolean                      @default(false)
   pityThreshold              Int?
@@ -4060,6 +4061,9 @@ model PharmacyDraw {
   badgeId               String?
   badgeName             String?
   badgeIconUrl          String?                @db.Text
+  badgeMotion           Boolean                @default(false)
+  badgeSerial           String?                @db.VarChar(64)
+  animationRarity       String?                @db.VarChar(8)
   rarity                BadgeRarity?
   rewardAmount          Int?
   configuredWeight      Int

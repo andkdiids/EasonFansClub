@@ -1,0 +1,624 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import test from 'node:test'
+import { chromium, webkit, type BrowserType, type Page } from 'playwright'
+import { DEFAULT_CD_THEME, DEFAULT_CD_SLEEVE, cdTiers, type CdPrize, type CdTier } from '../lib/angel-gift-cd'
+
+const requireLocal = createRequire(join(process.cwd(), 'package.json'))
+const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
+const output = process.env.ANGEL_GIFT_CD_OUTPUT
+const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
+const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
+const origin = 'http://localhost:56328'
+const now = '2026-12-21T09:00:00.000+08:00'
+const longPreviewTitle = '晚间唱片收藏：冬日录音室与一份留给未来的音乐纪念'
+const swatches = ['#e0bc76', '#e69f9f', '#86d7de', '#cabadf', '#a2cbb4', '#fab783']
+const samples = actualArt ? ['抱拥这分钟', '不来也不去', '超错', '超人的主题曲', '一切还好', '隔离动态测试勋章'] : ['爱是一本书', '疯狂的朋友', '最后派对', '陀飞轮', '任我行', '葡萄成熟时']
+
+const testPrizes: CdPrize[] = samples.map((title, i) => ({
+  id:'p'+i, title, type:'BADGE', image:'/qa-badge-'+i+'.svg', badgeId:'badge'+i,
+  probability:12.5, owned:i===0, motion:actualArt&&i===5, series: i===0 ? 'Recording Sessions I' : undefined, sleeve:{...DEFAULT_CD_SLEEVE, order:i},
+}))
+testPrizes.push({ id:'fee',title:'挂号费 × 27',type:'POINTS',rewardAmount:27,probability:25,sleeve:{...DEFAULT_CD_SLEEVE,order:100} })
+const extra: CdPrize = { id:'hidden',title:'隐藏验收样本',type:'BADGE',badgeId:'hidden-badge',image:'/hidden-must-not-read.svg' }
+function makeRound(prizes: CdPrize[], id='round', title='Recording Sessions I') {
+  return {
+    id,title,description:'一间深夜营业的唱片药房。',status:'ACTIVE', startsAt:now, endsAt:'2030-01-01T12:00:00.000Z',drawCost:7,dailyDrawLimit:500,totalDrawLimit:null,
+    duplicateRecycleEnabled:false,probabilityPublic:true,prizePoolValid:true,collection:{collectionComplete:false},
+    cdShelf:{theme:DEFAULT_CD_THEME,prizes},
+    cabinet:[...prizes,extra].filter(x=>x.badgeId).map(p=>({id:p.badgeId,name:p.title,imageUrl:p.image,locked:p.id===extra.id,rarity:'RARE',obtainedAt:p.owned?now:null})),
+    prizes:prizes.map(p=>({id:p.id,name:p.title,type:p.type,probability:p.probability,rewardAmount:p.rewardAmount,badge:p.badgeId?{id:p.badgeId,name:p.title,imageUrl:p.image,rarity:'RARE',locked:false}:null})),
+  }
+}
+function sampleArt(i: number) {
+  const ink = swatches[i % swatches.length]
+  const symbols = [
+    '<path d="M32 48q18-8 32 9 14-17 32-9v37q-18-8-32 7-15-15-32-7zm32 9v35" stroke="#fef1bf" fill="none" stroke-width="2.7"/><path d="M38 57q14-4 21 3m-21 6q12-2 21 3m11-9q11-7 20-3m-20 12q11-7 20-3" stroke="#f9d7a5" fill="none" stroke-width="1.2"/>',
+    '<path d="M64 28c4 19 14 28 31 34-17 5-27 15-31 36-4-21-14-31-31-36 17-6 27-15 31-34Z" fill="#f0d6a7" stroke="#fff1cb" stroke-width="1.5"/><circle cx="64" cy="63" r="12" fill="#473132" stroke="#fff4ce"/>',
+    '<path d="M37 67c8 24 39 31 53 1-16 10-24-2-18-30-27 1-38 13-35 29Z" fill="#eed1a9" stroke="#fff3d1"/><path d="m90 40 2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#fff7e5"/>',
+  ]
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><radialGradient id="metal" cy=".3"><stop stop-color="'+ink+'"/><stop offset=".54" stop-color="#885c49"/><stop offset="1" stop-color="#2c2231"/></radialGradient><linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fde9b6"/><stop offset=".43" stop-color="#b8875e"/><stop offset=".7" stop-color="#ffdfb2"/><stop offset="1" stop-color="#a37750"/></linearGradient></defs><path d="M64 6 79 14 96 17 103 31 115 43 114 60 120 77 110 91 103 108 86 111 64 122 43 113 25 110 18 94 7 79 13 63 11 44 24 31 31 17 48 14Z" stroke="url(#gold)" stroke-width="3" fill="url(#metal)"/><circle cx="64" cy="64" r="49" fill="none" stroke="url(#gold)" stroke-width="1.3"/><circle cx="64" cy="64" r="43" fill="#201924" fill-opacity=".45" stroke="#f7ca98" stroke-dasharray="2 2"/>'+symbols[i % symbols.length]+'<text x="64" y="111" text-anchor="middle" font-size="7" letter-spacing="1.2" fill="#ffe6ba" font-family="serif">ECFC</text></svg>'
+}
+
+async function build(round: ReturnType<typeof makeRound>, other: ReturnType<typeof makeRound>) {
+  const baseline = {
+    moduleName:'天使的礼物', moduleSubtitle:'', campaign:round,upcomingCampaign:null,
+    campaignOptions:[{...round,availability:'AVAILABLE',remainingDraws:99},{...other,availability:'AVAILABLE',remainingDraws:99}],
+    duplicate:{total:0,required:null,recyclableCount:0,recyclableReward:0,recyclableTypeCount:0,byBadge:[]},isAuthenticated:true,
+    user:{id:'offline-recording-test',balance:2000,todayCount:0,totalCount:0},history:[],historyHasMore:false,
+  }
+  const esbuild = createRequire(requireLocal.resolve('tsx/package.json'))('esbuild') as { build(o: Record<string, unknown>): Promise<{ outputFiles: { path: string; text: string }[] }> }
+  const adminRounds = [round, {...other, title:longPreviewTitle}].map((campaign, i) => ({
+    campaignId:campaign.id, title:campaign.title, revision:now, probabilityPublic:true,
+    cdVisual:{theme:{...DEFAULT_CD_THEME, label:'仅用于收藏架的自定铭牌', mysteryCover:i ? '/qa-custom-sleeve.svg' : ''}, sleeves:{}},
+    prizes:campaign.prizes.map(prize=>({...prize, quantity:1, weight:1, enabled:true, isHidden:false, calculatedProbability:prize.probability,
+      badge:prize.badge ? {...prize.badge, iconUrl:prize.badge.imageUrl, visibility:'PUBLIC', isActive:true, isEnabled:true} : null})),
+  }))
+  const adminEntry = `
+    import React, { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { AngelGiftCdAdmin } from './components/AngelGiftCdAdmin'
+    const campaigns = ${JSON.stringify(adminRounds)}
+    function AdminFixture() {
+      const [active, setActive] = useState(0)
+      return <><button onClick={()=>setActive(0)}>预览第一期</button><button onClick={()=>setActive(1)}>预览第二期</button>
+        <AngelGiftCdAdmin key={campaigns[active].campaignId} {...campaigns[active]} /></>
+    }
+    createRoot(document.getElementById('root')).render(<AdminFixture />)
+  `
+  const bundled = await esbuild.build({
+    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
+    write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
+    loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
+    alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
+    banner:{js:'var process = { env: {} };'},
+  })
+  const adminBundle = await esbuild.build({
+    stdin:{contents:adminEntry,resolveDir:process.cwd(),loader:'tsx'}, write:false,bundle:true,platform:'browser',outdir:'fixture-admin-out',jsx:'automatic',
+    loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
+    alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
+    banner:{js:'var process = { env: {} };'},external:['/badge-foil/*','/fonts/*'],
+  })
+  const postcss:typeof import('postcss').default=requireLocal('postcss')
+  const tailwind=requireLocal('tailwindcss') as typeof import('tailwindcss')
+  const stylesheet=(await postcss([tailwind({...requireLocal('./tailwind.config.ts').default,content:['./components/AngelGiftClient.tsx','./components/BadgeMuseumPreview.tsx','./components/AngelGiftCdStage.tsx']})])
+    .process(await readFile('app/globals.css','utf8'),{from:'app/globals.css'})).css
+  return { baseline, js:bundled.outputFiles.find(f=>f.path.endsWith('.js'))!.text, css:stylesheet+'\n'+(bundled.outputFiles.find(f=>f.path.endsWith('.css'))?.text??''),
+    adminJs:adminBundle.outputFiles.find(f=>f.path.endsWith('.js'))!.text, adminCss:stylesheet+'\n'+(adminBundle.outputFiles.find(f=>f.path.endsWith('.css'))?.text??'') }
+}
+
+test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, recovery and scope', {skip:!enabled, timeout:420000}, async () => {
+  if (output) await mkdir(output,{recursive:true})
+  const first=makeRound(testPrizes), second=makeRound([{id:'p-other',title:'独立第二期 · 74 挂号费',type:'POINTS',rewardAmount:74,probability:100}],'r2','Recording Sessions II')
+  const bundle=await build(first, second)
+  const evidence: Record<string, unknown>[] = []
+  const targets: {name:string; engine:BrowserType; channel?:string; width:number; height:number; mobile:boolean; record:boolean}[] = [
+    {name:'pc',engine:chromium,channel:process.env.ANGEL_GIFT_CHROMIUM_CHANNEL||undefined,width:1366,height:880,mobile:false,record:true},
+    {name:'mobile',engine:chromium,channel:process.env.ANGEL_GIFT_CHROMIUM_CHANNEL||undefined,width:390,height:844,mobile:true,record:true},
+  ]
+  if (process.env.ANGEL_GIFT_CD_WEBKIT === '1') targets.push({name:'webkit',engine:webkit,width:390,height:844,mobile:true,record:false})
+
+  const targetOnly=process.env.ANGEL_GIFT_CD_TARGET
+  for (const {name,engine,channel,width,height,mobile,record} of targets.filter(target=>!targetOnly||target.name===targetOnly)) {
+    const browser=await engine.launch({channel})
+    try {
+      const context=await browser.newContext({ viewport:{width,height}, isMobile:mobile, hasTouch:mobile,deviceScaleFactor:1, colorScheme:mobile?'light':'dark',
+        ...(output && record && !screenshotOnly ? { recordVideo:{dir:output,size:{width,height}} } : {}) })
+      const page=await context.newPage()
+      const errors:string[]=[]
+      page.on('pageerror', (error) => errors.push(error.message))
+      page.setDefaultTimeout(12000)
+      let serverReady = true, skipFirst = false, posts = 0, reads = 0, active = first, tier:CdTier='white'
+      const receipts = new Map()
+      const requestedPaths: string[]=[]
+      let balance=2000
+      let totalCount=0
+      if(actualArt&&output)await context.route('https://cd-test.invalid/**',(route)=>route.fulfill({path:join(output,'qa-motion.gif'),contentType:'image/gif'}))
+      await context.route(origin+'/**',async (route) => {
+        const url = new URL(route.request().url())
+        const p = url.pathname
+        requestedPaths.push(p)
+        if (p==='/app.js') return route.fulfill({contentType:'application/javascript',body:bundle.js})
+        if (p==='/app.css') return route.fulfill({contentType:'text/css',body:bundle.css})
+        if (/^\/qa-badge-\d+\.svg$/.test(p)) {
+          const i = Number(p.match(/\d+/)?.[0] || 0)
+          if (actualArt && output && i < 5) return route.fulfill({contentType:'image/png',path:join(output,'actual-badge-'+i+'.png')})
+          return route.fulfill({contentType:'image/svg+xml',body:sampleArt(i)})
+        }
+        if (p==='/api/badges/badge5/motion') return route.fulfill({json:{url:'https://cd-test.invalid/qa-motion.gif'}})
+        if (p.startsWith('/badge-foil/') || p.startsWith('/fonts/')) {
+          try { return route.fulfill({path:join('public',p)}) } catch { return route.fulfill({status:404}) }
+        }
+        if (p==='/api/angel-gift' && route.request().method()==='GET') {
+          active=url.searchParams.get('campaignId')==='r2'?second:first
+          return route.fulfill({json:{ok:true,data:{...bundle.baseline,campaign:active,user:{...bundle.baseline.user,totalCount,balance,todayCount:totalCount}}}})
+        }
+        if (p==='/api/angel-gift/draw-result') {
+          reads++
+          const request=route.request().postDataJSON()
+          const receipt=receipts.get(request.idempotencyKey)
+          return receipt?route.fulfill({json:receipt}):route.fulfill({status:404,json:{ok:false,code:'DRAW_RESULT_PENDING'}})
+        }
+        if (p==='/api/angel-gift' && route.request().method()==='POST') {
+          posts++
+          const request=route.request().postDataJSON()
+          assert.equal(request.campaignId,active.id)
+          if (!receipts.has(request.idempotencyKey)) {
+            const draws=Array.from({length:request.drawCount},(_,i)=>{
+              const prize=active.cdShelf.prizes[(request.drawCount===1?cdTiers.indexOf(tier):i)%active.cdShelf.prizes.length]
+              const actualTier=request.drawCount===1?tier:cdTiers[i%cdTiers.length]
+              const result={ id:request.idempotencyKey+'-'+i, campaignId:active.id, drawCost:7, prizeType:prize.type,prizeName:prize.title, rewardAmount:prize.rewardAmount ?? null,
+                badge:prize.badgeId?{id:prize.badgeId,name:prize.title,imageUrl:prize.image,rarity:'RARE',motion:prize.motion,serial:actualTier==='gold'?'No.00027':null}:null,
+                animationRarity:actualTier,drawAt:now,balanceAfter:balance-7*(i+1),isNewBadge:!!prize.badgeId,
+              }
+              return result
+            })
+            balance-=7*request.drawCount
+            totalCount+=request.drawCount
+            receipts.set(request.idempotencyKey,{ok:true,data:{draw:draws[0],draws,page:{...bundle.baseline,campaign:active,user:{...bundle.baseline.user,balance,todayCount:totalCount,totalCount}}}})
+          }
+          while (!serverReady) await new Promise((r)=>setTimeout(r,45))
+          if (skipFirst) {skipFirst=false;return route.abort('failed')}
+          return route.fulfill({json:receipts.get(request.idempotencyKey)})
+        }
+        return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN" data-theme="'+(mobile?'light':'midnight')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div style="position:fixed;right:8px;bottom:8px;z-index:9999;background:#271929eb;color:#fff0df;border:1px solid #ca9a7280;border-radius:5px;padding:4px 8px;font:500 10px system-ui;pointer-events:none">隔离验收 · 不扣费</div><main class="angel-gift-page-shell"><div id="root"></div></main><script defer src="/app.js"></script></body></html>'})
+      })
+      await page.goto(origin)
+      await page.bringToFront()
+      const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+      await stage.waitFor()
+      await stage.locator('[data-cd-index][data-active]').waitFor()
+      const activePrint = stage.locator('[data-cd-index][data-active] [data-disc-art]')
+      await activePrint.evaluate((el:HTMLImageElement) => el.decode())
+      assert.equal(await activePrint.evaluate(el=>getComputedStyle(el).objectFit),'cover','the original artwork scales proportionately to the outer circle')
+      assert.equal(await activePrint.evaluate(el=>getComputedStyle(el).filter),'none','the upper rack uses original badge colors')
+      assert.deepEqual(await activePrint.evaluate(el => {
+        const disc = el.closest('[data-cd-disc]') as HTMLElement
+        const style = getComputedStyle(disc)
+        const print = getComputedStyle(el)
+        return { radius:style.borderRadius, hole:style.maskImage.includes('radial-gradient'), noWhiteRim:style.borderTopWidth==='0px', backing:(el.parentElement?.querySelectorAll('img').length ?? 0) === 2, bleed:print.transform!=='none' && Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1 }
+      }),{radius:'50%',hole:true,noWhiteRim:true,backing:true,bleed:true},'the upper print reaches the rim over a matching bleed layer, without a white border or blocked spindle')
+      assert.ok(!requestedPaths.some(path=>path.endsWith('/motion') || path.endsWith('.gif')),'closed discs can load still posters, never the GIF')
+      assert.doesNotMatch(await page.locator('.angel-gift-page').innerText(),/概率|已收藏|PRIVATE PRESS|THE SEALED|RECORDING ARCHIVE/i)
+      await page.waitForTimeout(360)
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
+      assert.equal(requestedPaths.includes('/hidden-must-not-read.svg'), false)
+      const options = await page.locator('.angel-gift-draw-option').evaluateAll(elements=>elements.map(el=> {
+        const b=el.getBoundingClientRect()
+        const contents=[...el.children].map(child=>child.getBoundingClientRect())
+        const center=(Math.min(...contents.map(rect=>rect.left))+Math.max(...contents.map(rect=>rect.right)))/2
+        const suffix=el.querySelector('small')
+        const glyph=document.createRange()
+        if (suffix) glyph.selectNodeContents(suffix)
+        const suffixBox=suffix?glyph.getBoundingClientRect():null
+        return {top:Math.round(b.top),width:Math.round(b.width),left:b.left,right:b.right,centerError:Math.abs(center-(b.left+b.right)/2),suffixTop:suffixBox?.top??-1,suffixBottom:suffixBox?.bottom??-1}
+      }))
+      assert.equal(options.length,3)
+      assert.equal(new Set(options.map(option=>option.top)).size,1)
+      assert.ok(Math.max(...options.map(option=>option.width))-Math.min(...options.map(option=>option.width))<=1)
+      assert.ok(Math.abs((options[0].left+options[2].right)/2-width/2)<3)
+      assert.ok(options.every(option=>option.centerError<3))
+      for (const edge of ['suffixTop','suffixBottom'] as const) {
+        const glyphs=options.map(option=>option[edge])
+        assert.ok(glyphs.every(y=>y>=0) && Math.max(...glyphs)-Math.min(...glyphs)<=1,'all three 次 glyphs share a level baseline')
+      }
+      const textFonts = await page.locator('.angel-gift-page').evaluate(el => {
+        const selectors = ['h1','.angel-gift-campaign-title','[class*="readout"] strong','#angel-gift-cabinet-title','.angel-gift-draw-option','.angel-gift-draw-option span','.angel-gift-draw-option small']
+        return {pageFont:getComputedStyle(el).fontFamily, children:selectors.map(selector=>[...el.querySelectorAll(selector)].map(node=>getComputedStyle(node).fontFamily)), drawTracking:[...el.querySelectorAll('.angel-gift-draw-option,.angel-gift-draw-option span,.angel-gift-draw-option small')].map(node=>getComputedStyle(node).letterSpacing)}
+      })
+      assert.ok(textFonts.children.every(nodes=>nodes.length>0 && nodes.every(font=>font===textFonts.pageFont)))
+      assert.ok(textFonts.drawTracking.every(spacing=>spacing==='normal'||spacing==='0px'))
+      assert.ok(await stage.locator('[data-cd-index]').first().evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el.parentElement!).overflowY)))
+      assert.ok(await stage.evaluate(el=>!['auto','scroll'].includes(getComputedStyle(el).overflowY)))
+      assert.doesNotMatch(await stage.innerText(),/音乐收藏室|私家.?E.?院档案/)
+      const spread = await stage.locator('[data-cd-track]').evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--rack-spread')))
+      assert.ok(spread > 1 && spread >= (mobile ? 1.08 : 1.5),'the upper CD fan gains intentional room without creating a page overflow')
+      if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
+      if (screenshotOnly) {
+        for(let i=0; i<2; i++) {
+          const active=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
+          await stage.getByRole('button',{name:'下一张 CD'}).click()
+          await page.waitForFunction(old=>document.querySelector('[data-cd-index][data-active]')?.getAttribute('data-cd-index')!==old,active)
+        }
+        await page.waitForTimeout(350)
+        const archive = page.getByRole('region',{name:'本期药柜'})
+        await archive.scrollIntoViewIfNeeded()
+        await archive.locator('[data-cabinet-cd]').first().locator('[data-disc-art]').evaluate((el:HTMLImageElement) => el.decode())
+        if (actualArt) await assertPrintedRims(page,archive)
+        if(output) {
+          await page.screenshot({path:join(output,'cd-'+name+'-disc-collection.png')})
+          await archive.locator('[data-cd-shelf-row]').first().screenshot({path:join(output,'cd-'+name+'-disc-edge-detail.png')})
+        }
+        await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+        const firstCase = stage.locator('[data-cd-index][data-active]')
+        if (mobile) await firstCase.tap(); else await firstCase.click()
+        await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
+        await page.waitForTimeout(565)
+        if(output) await page.screenshot({path:join(output,'cd-'+name+'-open-wip.png')})
+        const detail = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
+        await detail.waitFor()
+        await page.waitForTimeout(400)
+        if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
+        await context.close(); continue
+      }
+
+      await stage.scrollIntoViewIfNeeded()
+      const startIndex=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
+      // No wheel, swipe or button action: a visible rack must actually turn itself.
+      await page.waitForFunction((i)=>document.querySelector('[data-cd-index][data-active]')?.getAttribute('data-cd-index')!==i,startIndex,{timeout:9000})
+      await page.waitForTimeout(520)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-auto-browse.png')})
+      await captureIdleAndBrowse(page,stage,mobile,name,output)
+      assert.equal(posts,0,'opening and closing a sleeve does not use the draw API')
+      if(mobile && name !== 'webkit') {
+        const active=stage.locator('[data-cd-index][data-active]')
+        const caseBox=(await active.boundingBox())!
+        const originalY=await page.evaluate(()=>scrollY)
+        const originalIndex=await active.getAttribute('data-cd-index')
+        const touch=await page.context().newCDPSession(page)
+        const x=caseBox.x+caseBox.width/2, y=caseBox.y+caseBox.height*.7
+        await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+        for(let i=1;i<=10;i++) {
+          await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-i*9}]})
+          await page.waitForTimeout(14)
+        }
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+        await touch.detach()
+        await page.waitForFunction(start=>scrollY>start+15,originalY)
+        assert.equal(await active.getAttribute('data-cd-index'),originalIndex,'vertical touch scrolls the document, not the disc rack')
+        await stage.scrollIntoViewIfNeeded()
+      }
+      if (actualArt) {
+        for (let attempt=0; attempt<7 && ((await stage.locator('[data-cd-index][data-active]').getAttribute('aria-label')) !== `查看奖品 ${samples[5]}`); attempt++) {
+          await stage.getByRole('button',{name:'下一张 CD'}).click()
+          await page.waitForTimeout(340)
+        }
+        const dynamic = stage.getByRole('button',{name:`查看奖品 ${samples[5]}`,exact:true})
+        const beforePeek = posts
+        if (mobile) await tapProjectedAlbum(page,dynamic); else await dynamic.click()
+        await page.locator('dialog[data-inspecting]').waitFor()
+        const details = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
+        await details.locator('img[data-badge-museum-motion]').evaluate((el:HTMLImageElement) => el.decode())
+        await details.locator('[data-badge-museum-motion-foil]').waitFor({state:'visible'})
+        await page.waitForTimeout(1250)
+        if(output)await page.screenshot({path:join(output,'cd-'+name+'-gif-foil.png')})
+        await details.getByRole('button',{name:'关闭奖品详情'}).click()
+        await details.waitFor({state:'hidden'})
+        assert.equal(posts,beforePeek,'opening a CD is only a preview, never a draw')
+      }
+      const archive=page.getByRole('region',{name:'本期药柜'})
+      await archive.scrollIntoViewIfNeeded()
+      const slots=archive.locator('[data-cabinet-cd]')
+      assert.equal(await slots.count(),testPrizes.length,'authorized cabinet titles and the fee sleeve are kept without lock placeholders')
+      const archiveRows=archive.locator('[data-cd-shelf-row]')
+      const firstRow=await archiveRows.first().locator('[data-cabinet-cd]').count()
+      assert.ok(mobile ? firstRow===3 : firstRow>=4 && firstRow<=8)
+      assert.equal(await archive.getByRole('heading',{name:'本期药柜',exact:true}).count(),1)
+      assert.doesNotMatch(await archive.innerText(),/已收藏|概率|\d\s*\/\s*\d/)
+      const inkStyles = async (i:number) => archive.getByRole('button',{name:new RegExp(samples[i])}).locator('[data-disc-art]').evaluate(async (el:HTMLImageElement) => {
+        await el.decode()
+        const css=getComputedStyle(el)
+        const disc = el.closest('[data-cd-disc]') as HTMLElement
+        return {opacity:Number(css.opacity), filter:css.filter, fit:css.objectFit, hole:getComputedStyle(disc).maskImage.includes('radial-gradient'), bleed:Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1}
+      })
+      const [colored, gray]=await Promise.all([inkStyles(0),inkStyles(1)])
+      assert.deepEqual(colored,{opacity:.84,filter:'none',fit:'cover',hole:true,bleed:true})
+      assert.deepEqual(gray,{opacity:.84,filter:'grayscale(1)',fit:'cover',hole:true,bleed:true})
+      if (actualArt) await assertPrintedRims(page,archive)
+      assert.equal(await archive.getByRole('button',{name:/隐藏验收样本/}).count(),0)
+      assert.equal(await archive.evaluate(el=>el.scrollWidth>el.clientWidth),false)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet.png')})
+      const archivePrizes = actualArt ? [samples[0],samples[1],samples[5]] : [samples[0],samples[1]]
+      for (const title of archivePrizes) {
+        const source=archive.getByRole('button',{name:new RegExp(title)})
+        await source.scrollIntoViewIfNeeded()
+        const offset=await page.evaluate(()=>scrollY)
+        if(mobile)await source.tap();else await source.click()
+        const open=page.getByRole('dialog',{name:title+'勋章收藏卡',exact:true})
+        await open.waitFor()
+        const trayPrint = open.locator('[class*="inspectFlight"] [data-printed]')
+        await trayPrint.locator('[data-disc-art]').waitFor({state:'attached'})
+        assert.ok(await trayPrint.evaluate(el=>getComputedStyle(el).maskImage.includes('radial-gradient')),'the raised physical disc keeps the same actual hole')
+        await page.waitForTimeout(1050)
+        assert.doesNotMatch(await open.innerText(),/概率|已收藏/)
+        const fullArt = await open.locator('[class*="inspectReveal"] img').first().evaluate(el=>({filter:getComputedStyle(el).filter,mask:getComputedStyle(el).maskImage}))
+        assert.ok(!fullArt.filter.includes('grayscale') && fullArt.mask==='none','opening an unowned disc shows full-color original without the disc cutout')
+        if (actualArt && title===samples[5]) {
+          const animatedFoil = open.locator('[data-badge-museum-motion-foil]')
+          await animatedFoil.waitFor({state:'visible'})
+          await page.waitForTimeout(350)
+          const foilBounds = await animatedFoil.boundingBox()
+          assert.ok(foilBounds)
+          const region = { left:Math.floor(foilBounds.x + 1), top:Math.floor(foilBounds.y + 1), width:Math.floor(foilBounds.width - 2), height:Math.floor(foilBounds.height - 2) }
+          const sharp = (await import('sharp')).default
+          // Crop captured full frames in memory. Browser-side element cropping
+          // changes compositor viewports and would interrupt the live recording.
+          const frame = async () => sharp(await page.screenshot()).extract(region).raw().toBuffer()
+          const firstFrame = await frame()
+          await page.waitForTimeout(180)
+          assert.notDeepEqual(await frame(),firstFrame,'the launched GIF/foil area changes on screen, not just its markup')
+          if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet-gif.png')})
+        } else if(output)await page.screenshot({path:join(output,'cd-'+name+'-cabinet-art.png')})
+        if(mobile) await page.goBack()
+        else await page.keyboard.press('Escape')
+        await open.waitFor({state:'hidden'})
+        assert.ok(Math.abs((await page.evaluate(()=>scrollY))-offset)<3)
+        assert.ok(await source.evaluate(el=>document.activeElement===el))
+        assert.equal(posts,0,'cabinet browsing does not call the debit endpoint')
+      }
+      await stage.scrollIntoViewIfNeeded()
+      for(const nextTier of cdTiers) {
+        tier=nextTier
+        await stage.evaluate(element => {
+          element.removeAttribute('data-qa-rarity')
+          const trace = new Set<string>()
+          const phases = new MutationObserver(() => {
+            trace.add(element.getAttribute('data-stage') || '-')
+            element.setAttribute('data-qa-observed', [...trace].join(','))
+            if (element.getAttribute('data-stage') === 'RARITY_REVEAL' && element.getBoundingClientRect().height > 0) {
+              element.setAttribute('data-qa-rarity', 'seen')
+              phases.disconnect()
+            }
+          })
+          phases.observe(element,{attributes:true,attributeFilter:['data-stage']})
+        })
+        serverReady=false
+        await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+        await stage.getByText('正在确认执药结果').waitFor()
+        assert.equal(await stage.getAttribute('data-drawing'),null)
+        // The real mobile scroll can leave only a small edge of the stage
+        // visible after tapping transport. Settle the camera's actual viewport
+        // before releasing the server response to test the animated branch.
+        await stage.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}))
+        await page.waitForFunction(() => {
+          const box = document.querySelector('[data-stage]')?.getBoundingClientRect()
+          return box && box.top >= 0 && box.bottom <= innerHeight
+        })
+        serverReady=true
+        const final=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
+        await assertDrawCase(stage,first.title)
+        if (output && nextTier==='gold') {
+          await page.waitForFunction(()=>document.querySelector('[data-stage="CHARGING"] [data-draw-case-title]'))
+          await page.screenshot({path:join(output,'cd-'+name+'-mystery-first.png')})
+        }
+        await page.waitForFunction(()=>document.querySelector('[data-qa-rarity="seen"]'),undefined,{timeout:22000}).catch(async error => {
+          const state = await stage.evaluate(el => ({ history:el.getAttribute('data-qa-observed'), visible:el.getAttribute('data-animate'), drawing:el.getAttribute('data-drawing'), phase:el.getAttribute('data-stage'), bounds:el.getBoundingClientRect().toJSON(), docHidden:document.hidden }))
+          throw new Error(`No visible ${nextTier} rarity animation in ${name}: ${JSON.stringify(state)}`,{cause:error})
+        })
+        if (output) await page.screenshot({path:join(output,'cd-'+name+'-'+nextTier+'-charge.png')})
+        await final.waitFor()
+        await final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]').waitFor()
+        assert.ok(!(await final.innerText()).includes(testPrizes[cdTiers.indexOf(nextTier)].title), 'medal name remains visually absent')
+        if (nextTier==='gold') {
+          await final.getByText('No.00027',{exact:true}).waitFor()
+          const dialogFonts=await final.evaluate(el=>[el.querySelector('h2'),...el.querySelectorAll('button,[class*="resultMeta"] span')].filter(Boolean).map(node=>getComputedStyle(node!).fontFamily))
+          assert.ok(dialogFonts.length>2 && dialogFonts.every(font=>font===textFonts.pageFont),'the receipt uses the same site font')
+          const heads = await final.evaluate(el=> {
+            const b=el.getBoundingClientRect(), h=el.querySelector('h2')!.getBoundingClientRect()
+            return { width:b.width,height:b.height,cx:(b.left+b.right)/2,heading:(h.left+h.right)/2 }
+          })
+          assert.ok(heads.width<=361&&heads.height<470)
+          assert.ok(Math.abs(heads.cx-heads.heading)<2)
+          if(output)await page.screenshot({path:join(output,'cd-'+name+'-new-medal.png')})
+        }
+        await page.waitForTimeout(650)
+        await final.getByRole('button',{name:'关闭结果'}).click()
+        await page.waitForFunction(()=>document.querySelector('[data-stage="IDLE"]'))
+        await page.waitForTimeout(300)
+      }
+      for (const count of [5,10]) {
+        const before: number = posts
+        await page.getByRole('button',{name:`执药 ${count} 次`,exact:true}).click()
+        await page.getByRole('button',{name:'继续抽取',exact:true}).click()
+        await stage.scrollIntoViewIfNeeded()
+        const batch=stage.getByRole('region',{name:'逐盘揭晓实际抽奖结果'})
+        await batch.waitFor({timeout:20000}).catch(async (error) => {
+          const state = await stage.evaluate((element) => ({ stage: element.getAttribute('data-stage'), animate: element.getAttribute('data-animate'), drawing: element.getAttribute('data-drawing'), y: element.getBoundingClientRect().y }))
+          throw new Error(`Batch ${count} did not reveal in ${name}: ${JSON.stringify(state)}`, {cause:error})
+        })
+        assert.equal(await batch.getByRole('button',{name:/揭晓唱片/}).count(),count)
+        await batch.getByRole('button',{name:'揭晓唱片 4'}).click()
+        await page.waitForTimeout(690)
+        await batch.getByRole('button',{name:'全部揭晓'}).click()
+        await page.waitForTimeout(820)
+        if(output)await page.screenshot({path:join(output,'cd-'+name+'-batch'+count+'.png')})
+        await batch.getByRole('button',{name:'查看执药结果'}).click()
+        const result=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
+        assert.equal(await result.locator('.angel-gift-result-entry').count(),count)
+        await page.waitForTimeout(500)
+        await result.getByRole('button',{name:'关闭结果'}).click()
+        assert.equal(posts-before,1)
+      }
+
+      await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+      await page.getByRole('button',{name:'直接查看结果'}).click()
+      await page.getByRole('button',{name:'关闭结果'}).click()
+      await page.getByLabel('跳过动画',{exact:true}).check()
+      await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+      await page.getByRole('button',{name:'关闭结果'}).waitFor()
+      assert.equal(await stage.getAttribute('data-drawing'),null)
+      await page.getByRole('button',{name:'关闭结果'}).click()
+      await page.getByLabel('跳过动画',{exact:true}).uncheck()
+      await page.emulateMedia({reducedMotion:'reduce'})
+      skipFirst=true
+      await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+      await page.getByRole('alert').getByText(/尚未确认/).waitFor()
+      const settledPosts=posts
+      await page.getByRole('button',{name:'恢复上次结果',exact:true}).click()
+      await page.getByRole('button',{name:'关闭结果'}).click()
+      assert.equal(reads,1)
+      assert.equal(posts,settledPosts)
+      await page.getByRole('button',{name:/Recording Sessions II/}).click()
+      await stage.getByRole('button',{name:'查看奖品 独立第二期 · 74 挂号费'}).waitFor()
+      assert.equal(await stage.getByRole('button',{name:new RegExp(samples[0])}).count(),0)
+      await page.emulateMedia({reducedMotion:'no-preference'})
+      await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+      await page.waitForFunction(()=>document.querySelector('[data-stage][data-animate="true"]'))
+      await page.getByLabel('跳过动画',{exact:true}).uncheck()
+      serverReady=false
+      await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+      await stage.getByText('正在确认执药结果').waitFor()
+      await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+      serverReady=true
+      await assertDrawCase(stage,second.title)
+      assert.equal(await stage.getByText(first.title,{exact:true}).count(),0)
+      if (output) {
+        await page.waitForFunction(()=>document.querySelector('[data-stage="CHARGING"] [data-draw-case-title]'))
+        await page.screenshot({path:join(output,'cd-'+name+'-mystery-second.png')})
+      }
+      await page.getByRole('button',{name:'关闭结果'}).click()
+      assert.deepEqual(errors,[])
+      assert.ok(!requestedPaths.some(path=>/museum-signature|\.woff2\?.*cd/i.test(path)),'art-only previews do not fetch a separate presentation font')
+      const video=page.video()
+      await context.close()
+      if (output && video) await video.saveAs(join(output,'angel-gift-cd-'+name+'.webm'))
+      assert.equal(posts,10)
+      assert.equal(receipts.size,10)
+      assert.equal(totalCount,23)
+      assert.equal(balance,1839)
+      evidence.push({name,posts,reads,receiptCount:receipts.size,balance,totalCount,fixture:true,errors})
+      const adminContext = await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile})
+      try {
+        const admin = await adminContext.newPage()
+        const adminRequests:string[] = []
+        await adminContext.route(origin+'/**', async route => {
+          const path=new URL(route.request().url()).pathname
+          if (path==='/admin.js') return route.fulfill({body:bundle.adminJs,contentType:'application/javascript'})
+          if (path==='/admin.css') return route.fulfill({body:bundle.adminCss,contentType:'text/css'})
+          if (path==='/qa-custom-sleeve.svg' || path.startsWith('/qa-badge-')) return route.fulfill({body:sampleArt(0),contentType:'image/svg+xml'})
+          if (path.startsWith('/api/')) { adminRequests.push(route.request().method()+' '+path); return route.fulfill({status:404}) }
+          return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/admin.css"><body><div id="root"></div><script defer src="/admin.js"></script></body></html>'})
+        })
+        await admin.goto(origin+'/admin-cd-preview')
+        await admin.bringToFront()
+        for (const [index,title] of [first.title,longPreviewTitle].entries()) {
+          await admin.getByRole('button',{name:index===0?'预览第一期':'预览第二期',exact:true}).click()
+          await admin.locator('summary').filter({hasText:'CD 收藏架视觉配置'}).click()
+          const adminStage=admin.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+          await admin.locator('[data-preview-tier="white"]').click()
+          await adminStage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+          await assertDrawCase(adminStage,title)
+          if (index===1) {
+            assert.equal(await adminStage.getByText(first.title,{exact:true}).count(),0)
+            assert.equal(await adminStage.locator('[class*="mysteryBackdrop"]').count(),1)
+            await admin.waitForFunction(()=>document.querySelector('[data-stage="CHARGING"] [data-draw-case-title]'))
+            if (output) await admin.screenshot({path:join(output,'cd-'+name+'-admin-long-mystery.png')})
+          }
+          await admin.getByRole('region',{name:'模拟揭晓结果'}).waitFor()
+        }
+        assert.deepEqual(adminRequests,[],'admin playback never touches a production draw/write endpoint')
+      } finally { await adminContext.close() }
+    } finally { await browser.close() }
+  }
+  if (output && !screenshotOnly) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
+})
+
+async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
+  const caption = stage.locator('[data-draw-case-title]')
+  await caption.waitFor({state:'attached'})
+  assert.equal(await caption.textContent(),title,'the sealed case displays the selected campaign title, not the site title, shelf label or the prize')
+  const emblem = await caption.evaluate(el => {
+    const disc = el.parentElement?.querySelector('[data-draw-disc-mark]')
+    if (!disc) return null
+    const ink = getComputedStyle(disc), words = getComputedStyle(el)
+    return {round:ink.borderRadius, rings:ink.backgroundImage.includes('repeating-radial-gradient'), diffraction:ink.backgroundImage.includes('conic-gradient'),
+      openSpindle:ink.maskImage.includes('radial-gradient'), lines:words.webkitLineClamp, textAlign:words.textAlign, wrap:words.overflowWrap,
+      clipped:el.scrollHeight-el.clientHeight>1}
+  })
+  assert.deepEqual(emblem,{round:'50%',rings:true,diffraction:true,openSpindle:true,lines:title.length>22?'3':'2',textAlign:'center',wrap:'anywhere',clipped:false},
+    'the actual case cover renders a circular etched CD mark, clear spindle and compact responsive campaign-name layout')
+}
+
+async function assertPrintedRims(page: Page, archive: ReturnType<Page['locator']>) {
+  // Sample the shipped renderer with the real color/gray badge fixtures.
+  // A continuous white or silver halo would exceed the ring threshold;
+  // real highlights in the original artwork are not forbidden.
+  const firstRow = archive.locator('[data-cd-shelf-row]').first()
+  const sites = [0, 1].map(i=>firstRow.locator('[data-cd-disc]').nth(i))
+  for (const site of sites) {
+    await site.scrollIntoViewIfNeeded()
+    assert.equal(await site.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px')
+  }
+  const boxes = await Promise.all(sites.map(site=>site.boundingBox()))
+  const sharp = (await import('sharp')).default
+  const {data,info}=await sharp(await page.screenshot()).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+  for (const b of boxes) {
+    assert.ok(b && b.x>=0 && b.y>=0 && b.x+b.width<=info.width && b.y+b.height<=info.height)
+    let pale=0, sampled=0
+    for(const radius of [.91,.96]) for(let i=0;i<48;i++) {
+      const angle=i*Math.PI/24
+      const x=Math.floor(b.x+b.width*(.5+.5*radius*Math.cos(angle)))
+      const y=Math.floor(b.y+b.height*(.5+.5*radius*Math.sin(angle)))
+      const off=(y*info.width+x)*info.channels
+      const rgb=[data[off],data[off+1],data[off+2]]
+      if (Math.min(...rgb)>195 && Math.max(...rgb)-Math.min(...rgb)<45) pale++
+      sampled++
+    }
+    assert.ok(pale/sampled<=.12,`continuous pale outer disc rim: ${pale}/${sampled}`)
+  }
+}
+
+async function tapProjectedAlbum(page: Page, album: ReturnType<Page['locator']>) {
+  // A real tap targets the projected center during tilt/momentum. WebKit's
+  // locator.tap requires a static box, which is not a real UI requirement.
+  const readPoint = () => album.evaluate(el => {
+    let b = el.getBoundingClientRect()
+    if (b.top < 0 || b.bottom > innerHeight) {
+      el.scrollIntoView({block:'center',behavior:'instant'})
+      b = el.getBoundingClientRect()
+    }
+    const x = b.x + b.width / 2, y = b.y + b.height / 2
+    const hit = document.elementFromPoint(x,y)
+    return {x,y, matches: hit?.closest('[data-cd-index]') === el, selected: el.getAttribute('data-cd-index'), hit: hit?.outerHTML.slice(0,220), dimensions: [innerWidth,innerHeight]}
+  })
+  let point = await readPoint()
+  const deadline = Date.now() + 2000
+  while (!point.matches && Date.now() < deadline) {
+    await page.waitForTimeout(45)
+    point = await readPoint()
+  }
+  assert.ok(point.matches,`the selected CD’s projected center must really receive a tap: ${JSON.stringify(point)}`)
+  await page.touchscreen.tap(point.x,point.y)
+  return point.selected
+}
+
+async function captureIdleAndBrowse(page: Page, stage: ReturnType<Page['getByRole']>, mobile: boolean, name: string, out: string|undefined) {
+  await stage.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(520)
+  const album = stage.locator('[data-cd-index][data-active]')
+  const initialPosition=await album.getAttribute('data-cd-index')
+  const box = (await album.boundingBox())!
+  const x = box.x+box.width*.61, y=box.y+box.height*.49
+  if (mobile && name !== 'webkit') {
+    const cdp = await page.context().newCDPSession(page)
+    const point=(x:number,y:number)=>({x,y})
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(x,y)]})
+    for(let i=1;i<=12;i++) { await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(x-i*9,y)]});await page.waitForTimeout(12) }
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await cdp.detach()
+  } else if(!mobile) {
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x-150,y,{steps:12})
+    await page.mouse.up()
+  } else await stage.getByRole('button',{name:'下一张 CD'}).click()
+  await page.waitForTimeout(550)
+  assert.notEqual(await album.getAttribute('data-cd-index'),initialPosition,'drag or touch flips into next cover')
+  const current = mobile ? await tapProjectedAlbum(page,album) : await album.getAttribute('data-cd-index')
+  if (!mobile) await album.click()
+  await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
+  if(out)await page.screenshot({path:join(out,'cd-'+name+'-opened-case.png')})
+  const details = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
+  await details.waitFor()
+  assert.doesNotMatch(await details.innerText(),/概率|已收藏/)
+  await details.locator('[class*="inspectReveal"] img').first().waitFor({state:'attached'})
+  // Staying inside a modal for longer than an idle turnover must not move the rack.
+  await page.waitForTimeout(DEFAULT_CD_THEME.idleInterval + 180)
+  assert.equal(await album.getAttribute('data-cd-index'),current)
+  if(out)await page.screenshot({path:join(out,'cd-'+name+'-details.png')})
+  await page.keyboard.press('Escape')
+  await details.waitFor({state:'hidden'})
+  assert.equal(await album.getAttribute('data-cd-index'),current)
+}
