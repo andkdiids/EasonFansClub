@@ -332,7 +332,8 @@ export async function GET(request: Request) {
 
   const summaryOnly = new URL(request.url).searchParams.get('summary') === '1'
   const row = await prisma.postDraft.findUnique({ where: { userId: auth.user.id } })
-  return json({ ok: true, draftCount: row ? 1 : 0, ...(summaryOnly ? {} : { draft: row ? serializeDraft(row) : null }) })
+  const activeCount = summaryOnly ? await prisma.postDraftLifecycle.count({where:{userId:auth.user.id,state:{in:['ACTIVE','SUBMITTING']}}}) : 0
+  return json({ ok: true, draftCount: activeCount + (row ? 1 : 0), ...(summaryOnly ? {} : { draft: row ? serializeDraft(row) : null }) })
 }
 
 export async function PUT(request: Request) {
