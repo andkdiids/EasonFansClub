@@ -30,37 +30,97 @@ test('isolated Web containers accept only their own valid slots; parallel switch
     const sc = await slot(group.id, c, expired)
     const foreign = await slot(another.id, c)
     await db.webAccountContainer.update({ where: { id: group.id }, data: { activeSlotId: sa.id } })
+    const view = (generation: string) => ({ containerId: group.id, generation })
     const store = createWebAccountStore(db, async (tx, entry) => !(await tx.accountSecurityLog.findFirst({
       where: { userId: entry.userId, action: 'PASSWORD_RESET_SUCCEEDED', createdAt: { gt: entry.authenticatedAt } }, select: { id: true },
     })), () => now)
 
     assert.equal(await store.resolve(createWebAccountHandle().handle), null)
     assert.equal(await store.resolve(detached.handle), null)
-    assert.equal((await store.switch(fixture.handle, '1', foreign.id)).code, 'SLOT_NOT_AVAILABLE')
-    assert.equal((await store.switch(fixture.handle, '1', sc.id)).code, 'REAUTH_REQUIRED')
-    const pinned = await store.admitWrite(fixture.handle, '1')
+    assert.equal((await store.switch(fixture.handle, view('1'), foreign.id)).code, 'SLOT_NOT_AVAILABLE')
+    assert.equal((await store.switch(fixture.handle, view('1'), sc.id)).code, 'REAUTH_REQUIRED')
+    const pinned = await store.admitWrite(fixture.handle, view('1'))
     assert.equal(pinned.code, 'ADMITTED')
     assert.equal('actor' in pinned && pinned.actor?.userId, a)
 
-    const parallel = await Promise.all(Array.from({ length: 8 }, () => store.switch(fixture.handle, '1', sb.id)))
+    const parallel = await Promise.all(Array.from({ length: 8 }, () => store.switch(fixture.handle, view('1'), sb.id)))
     assert.equal(parallel.filter(result => result.code === 'SWITCHED').length, 1)
     assert.equal(parallel.filter(result => result.code === 'STALE_ACCOUNT_VIEW').length, 7)
     assert.deepEqual(await store.resolve(fixture.handle), { containerId: group.id, slotId: sb.id, userId: b, generation: 2 })
-    assert.equal((await store.admitWrite(fixture.handle, '1')).code, 'STALE_ACCOUNT_VIEW')
+    assert.equal((await store.admitWrite(fixture.handle, view('1'))).code, 'STALE_ACCOUNT_VIEW')
     assert.equal('actor' in pinned && pinned.actor?.userId, a)
-    assert.equal((await store.switch(fixture.handle, '2', sb.id)).code, 'SWITCHED')
+    assert.equal((await store.switch(fixture.handle, view('2'), sb.id)).code, 'SWITCHED')
     assert.equal((await store.resolve(fixture.handle))?.generation, 2)
     await db.accountSecurityLog.create({ data: { userId: b, action: 'PASSWORD_RESET_SUCCEEDED', createdAt: now } })
     assert.equal(await store.resolve(fixture.handle), null)
-    assert.equal((await store.switch(fixture.handle, '2', sb.id)).code, 'REAUTH_REQUIRED')
-    assert.equal((await store.switch(fixture.handle, '2', sa.id)).code, 'SWITCHED')
+    assert.equal((await store.switch(fixture.handle, view('2'), sb.id)).code, 'REAUTH_REQUIRED')
+    assert.equal((await store.switch(fixture.handle, view('2'), sa.id)).code, 'SWITCHED')
     assert.equal((await store.resolve(fixture.handle))?.userId, a)
     await db.webAccountContainer.update({ where: { id: group.id }, data: { activeSlotId: foreign.id } })
     assert.equal(await store.resolve(fixture.handle), null)
     await db.webAccountContainer.update({ where: { id: group.id }, data: { revokedAt: now } })
-    assert.equal((await store.switch(fixture.handle, '3', sa.id)).code, 'AUTH_REQUIRED')
+    assert.equal((await store.switch(fixture.handle, view('3'), sa.id)).code, 'AUTH_REQUIRED')
   } finally {
     await db.webAccountContainer.deleteMany({ where: { handleDigest: { in: [fixture.digest, detached.digest] } } })
+    await db.user.deleteMany({ where: { id: { in: [a, b, c] } } })
+    await db.$disconnect()
+  }
+})
+
+
+test('synthetic account lifecycle stays within one browser and expires without credential reuse', { skip: !isolated, timeout: 45_000 }, async () => {
+  const db = new PrismaClient({ datasources: { db: { url } } })
+  const start = new Date('2098-03-13T04:00:00.000Z').getTime()
+  let tick = start
+  const clock = () => new Date(tick)
+  const a = 'synthetic-web-lifecycle-a'
+  const b = 'synthetic-web-lifecycle-b'
+  const c = 'synthetic-web-lifecycle-c'
+  const receipts: Array<{ containerId: string }> = []
+  const login = (userId: string) => ({ userId, authenticatedAt: clock(), expiresAt: new Date(tick + 600_000) })
+  try {
+    await db.user.createMany({ data: [a, b, c].map(id => ({ id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'synthetic-only' })) })
+    const store = createWebAccountStore(db, async () => true, clock)
+    const group = await store.establish(login(a), 900)
+    assert.equal(group.code, 'ESTABLISHED')
+    if (group.code !== 'ESTABLISHED') throw new Error('fixture setup failed')
+    receipts.push(group.actor)
+    const view = (generation: number) => ({ containerId: group.actor.containerId, generation: String(generation) })
+    assert.equal((await store.admitWrite(group.handle, view(1))).code, 'ADMITTED')
+    const unrelated = await store.establish(login(c), 900)
+    if (unrelated.code !== 'ESTABLISHED') throw new Error('fixture setup failed')
+    receipts.push(unrelated.actor)
+    assert.equal((await store.admitWrite(unrelated.handle, view(1))).code, 'STALE_ACCOUNT_VIEW')
+    assert.equal((await store.remove(unrelated.handle, view(1), 'all')).code, 'STALE_ACCOUNT_VIEW')
+    const results = await Promise.all([b,c].map(userId => store.addOrReverify(group.handle, view(1), login(userId), 2)))
+    assert.equal(results.filter(x => x.code === 'SAVED').length, 1)
+    assert.equal(results.filter(x => x.code === 'STALE_ACCOUNT_VIEW').length, 1)
+    const active = results.find(x => x.code === 'SAVED')
+    if (!active || active.code !== 'SAVED') throw new Error('parallel fixture setup failed')
+    const notSaved = active.actor.userId === b ? c : b
+    assert.equal((await store.addOrReverify(group.handle, view(2), login(notSaved), 2)).code, 'LIMIT_REACHED')
+    tick += 100
+    const refreshed = await store.addOrReverify(group.handle, view(2), login(active.actor.userId), 2)
+    if (refreshed.code !== 'SAVED') throw new Error('expected already saved slot')
+    assert.equal(refreshed.actor.slotId, active.actor.slotId)
+    assert.equal(refreshed.actor.generation, 3)
+    const old = login(active.actor.userId)
+    tick += 100
+    const removed = await store.remove(group.handle, view(3), 'active')
+    assert.deepEqual(removed, { code: 'REMOVED', activeSlotId: null, generation: 4 })
+    assert.equal(await store.resolve(group.handle), null)
+    assert.equal((await store.addOrReverify(group.handle, view(4), login(notSaved), 2)).code, 'AUTH_REQUIRED')
+    assert.equal((await store.switch(group.handle, view(4), group.actor.slotId)).code, 'SWITCHED')
+    assert.equal((await store.addOrReverify(group.handle, view(5), old, 2)).code, 'REAUTH_REQUIRED')
+    tick += 1
+    assert.equal((await store.addOrReverify(group.handle, view(5), login(active.actor.userId), 2)).code, 'SAVED')
+    assert.equal((await store.remove(group.handle, view(6), 'all')).code, 'LOGGED_OUT')
+    assert.equal(await store.resolve(group.handle), null)
+    assert.equal((await store.resolve(unrelated.handle))?.userId, c)
+    tick = start + 900_000
+    assert.equal(await store.resolve(unrelated.handle), null)
+  } finally {
+    await db.webAccountContainer.deleteMany({ where: { id: { in: receipts.map(x => x.containerId) } } })
     await db.user.deleteMany({ where: { id: { in: [a, b, c] } } })
     await db.$disconnect()
   }

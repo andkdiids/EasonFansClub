@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
-import { approveWebAccountWrite, digestWebAccountHandle, parseWebAccountViewGeneration } from './web-account-session-fence'
+import { approveWebAccountWrite, createWebAccountHandle, digestWebAccountHandle, parseWebAccountViewGeneration } from './web-account-session-fence'
 
 const containerSelect = { id: true, activeSlotId: true, generation: true, expiresAt: true, revokedAt: true } as const
 const slotSelect = { id: true, userId: true, authenticatedAt: true, expiresAt: true, revokedAt: true } as const
@@ -25,6 +25,38 @@ function actorFor(container: Container, slot: Slot): WebAccountActor {
   return { containerId: container.id, slotId: slot.id, userId: slot.userId, generation: container.generation }
 }
 
+export type WebAccountView = Readonly<{ containerId: string; generation: string | null }>
+
+type VerifiedWebLogin = Readonly<{ userId: string; authenticatedAt: Date; expiresAt: Date }>
+
+const maxLifetimeSeconds = 90 * 86_400
+
+function boundedInteger(input: number, maximum: number) {
+  return Number.isSafeInteger(input) && input > 0 && input <= maximum
+}
+
+function loginIsCurrent(login: VerifiedWebLogin, now: Date) {
+  return Boolean(login.userId && login.authenticatedAt <= now && login.expiresAt > now &&
+    login.expiresAt.getTime() - login.authenticatedAt.getTime() <= maxLifetimeSeconds * 1000)
+}
+
+async function lockContainer(tx: Prisma.TransactionClient, digest: string) {
+  const rows = await tx.$queryRaw<Container[]>`
+    SELECT id, activeSlotId, generation, expiresAt, revokedAt FROM WebAccountContainer
+    WHERE handleDigest = ${digest} FOR UPDATE
+  `
+  return rows[0]
+}
+
+async function advanceContainer(tx: Prisma.TransactionClient, container: Container, activeSlotId: string | null, revokedAt?: Date) {
+  const updated = await tx.webAccountContainer.updateMany({
+    where: { id: container.id, generation: container.generation, revokedAt: null },
+    data: { activeSlotId, generation: { increment: 1 }, ...(revokedAt ? { revokedAt } : {}) },
+  })
+  if (updated.count !== 1) throw new Error('Web account transaction lost its container fence')
+}
+
+
 /** Not a route or an authentication fallback. Validators may throw on database outage. */
 export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccountSlotValidator, getNow = () => new Date()) {
   return {
@@ -41,20 +73,15 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
       }, { isolationLevel: 'RepeatableRead' })
     },
 
-    async switch(handle: string, generation: string | null, targetSlotId: string) {
+    async switch(handle: string, view: WebAccountView, targetSlotId: string) {
       const digest = digestWebAccountHandle(handle)
       if (!digest) return { code: 'AUTH_REQUIRED' as const }
-      if (parseWebAccountViewGeneration(generation) === null) return { code: 'STALE_ACCOUNT_VIEW' as const }
+      if (parseWebAccountViewGeneration(view.generation) === null) return { code: 'STALE_ACCOUNT_VIEW' as const }
       return db.$transaction(async (tx) => {
-        // Every future mutation of this group uses the same row lock before slot writes.
-        const rows = await tx.$queryRaw<Container[]>`
-          SELECT id, activeSlotId, generation, expiresAt, revokedAt FROM WebAccountContainer
-          WHERE handleDigest = ${digest} FOR UPDATE
-        `
-        const container = rows[0]
+        const container = await lockContainer(tx, digest)
         const now = getNow()
         if (!container || !validAt(container, now)) return { code: 'AUTH_REQUIRED' as const }
-        if (container.generation !== parseWebAccountViewGeneration(generation)) return { code: 'STALE_ACCOUNT_VIEW' as const }
+        if (container.id !== view.containerId || container.generation !== parseWebAccountViewGeneration(view.generation)) return { code: 'STALE_ACCOUNT_VIEW' as const }
         // Recovery from an expired current slot is allowed via another verified slot in the same group.
         const target = await findSlot(tx, container.id, targetSlotId)
         if (!target || target.revokedAt) return { code: 'SLOT_NOT_AVAILABLE' as const }
@@ -62,20 +89,107 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
         const actor = actorFor(container, target)
         if (target.id === container.activeSlotId) return { code: 'SWITCHED' as const, actor }
         if (container.generation >= maxGeneration) return { code: 'REAUTH_REQUIRED' as const }
-        const updated = await tx.webAccountContainer.updateMany({
-          where: { id: container.id, generation: container.generation, revokedAt: null },
-          data: { activeSlotId: target.id, generation: { increment: 1 } },
-        })
-        if (updated.count !== 1) return { code: 'STALE_ACCOUNT_VIEW' as const }
+        await advanceContainer(tx, container, target.id)
         await tx.webAccountSlot.update({ where: { id: target.id }, data: { lastUsedAt: now } })
         return { code: 'SWITCHED' as const, actor: { ...actor, generation: actor.generation + 1 } }
       }, { isolationLevel: 'ReadCommitted' })
     },
 
-    async admitWrite(handle: string, generation: string | null) {
+    /** Only call with proof obtained by the existing server-side authentication flow. */
+    async establish(login: VerifiedWebLogin, lifetimeSeconds: number) {
+      if (!boundedInteger(lifetimeSeconds, maxLifetimeSeconds)) throw new RangeError('Invalid Web account container lifetime')
+      const { handle, digest } = createWebAccountHandle()
+      return db.$transaction(async (tx) => {
+        const now = getNow()
+        if (!loginIsCurrent(login, now) || !(await validateSlot(tx, login))) return { code: 'REAUTH_REQUIRED' as const }
+        const expiresAt = new Date(now.getTime() + lifetimeSeconds * 1000)
+        const container = await tx.webAccountContainer.create({ data: { handleDigest: digest, expiresAt }, select: containerSelect })
+        const slot = await tx.webAccountSlot.create({
+          data: { ...login, containerId: container.id, lastUsedAt: now, expiresAt: new Date(Math.min(login.expiresAt.getTime(), expiresAt.getTime())) },
+          select: slotSelect,
+        })
+        await tx.webAccountContainer.update({ where: { id: container.id }, data: { activeSlotId: slot.id } })
+        return { code: 'ESTABLISHED' as const, handle, actor: actorFor(container, slot), expiresAt }
+      }, { isolationLevel: 'ReadCommitted' })
+    },
+
+    /** A new membership needs both current-account authentication and a fresh target login. */
+    async addOrReverify(handle: string, view: WebAccountView, login: VerifiedWebLogin, maxSlots = 5) {
+      if (!boundedInteger(maxSlots, 20)) throw new RangeError('Invalid Web account limit')
+      const digest = digestWebAccountHandle(handle)
+      if (!digest) return { code: 'AUTH_REQUIRED' as const }
+      const expected = parseWebAccountViewGeneration(view.generation)
+      if (expected === null) return { code: 'STALE_ACCOUNT_VIEW' as const }
+      return db.$transaction(async (tx) => {
+        const container = await lockContainer(tx, digest)
+        const now = getNow()
+        if (!container || !validAt(container, now)) return { code: 'AUTH_REQUIRED' as const }
+        if (container.id !== view.containerId || container.generation !== expected) return { code: 'STALE_ACCOUNT_VIEW' as const }
+        if (expected >= maxGeneration || !loginIsCurrent(login, now) || !(await validateSlot(tx, login))) return { code: 'REAUTH_REQUIRED' as const }
+        const current = await findSlot(tx, container.id, container.activeSlotId)
+        const oldTarget = await tx.webAccountSlot.findUnique({
+          where: { containerId_userId: { containerId: container.id, userId: login.userId } }, select: slotSelect,
+        })
+        const alreadySaved = Boolean(oldTarget && !oldTarget.revokedAt)
+        if (!alreadySaved && (!current || !validAt(current, now) || !(await validateSlot(tx, current)))) {
+          return { code: 'AUTH_REQUIRED' as const }
+        }
+        if (!alreadySaved && await tx.webAccountSlot.count({ where: { containerId: container.id, revokedAt: null } }) >= maxSlots) {
+          return { code: 'LIMIT_REACHED' as const }
+        }
+        // Delayed authentication cannot replace newer proof or resurrect a removed slot.
+        if (oldTarget && (oldTarget.authenticatedAt > login.authenticatedAt || (oldTarget.revokedAt && oldTarget.revokedAt >= login.authenticatedAt))) {
+          return { code: 'REAUTH_REQUIRED' as const }
+        }
+        const update = {
+          authenticatedAt: login.authenticatedAt,
+          expiresAt: new Date(Math.min(login.expiresAt.getTime(), container.expiresAt.getTime())),
+          lastUsedAt: now,
+          revokedAt: null,
+        }
+        const slot = await tx.webAccountSlot.upsert({
+          where: { containerId_userId: { containerId: container.id, userId: login.userId } },
+          create: { containerId: container.id, userId: login.userId, ...update }, update, select: slotSelect,
+        })
+        await advanceContainer(tx, container, slot.id)
+        return { code: 'SAVED' as const, actor: { ...actorFor(container, slot), generation: expected + 1 } }
+      }, { isolationLevel: 'ReadCommitted' })
+    },
+
+    /** Never implicitly switch to a different account on removal. */
+    async remove(handle: string, view: WebAccountView, targetSlotId: string) {
+      const digest = digestWebAccountHandle(handle)
+      if (!digest) return { code: 'AUTH_REQUIRED' as const }
+      const expected = parseWebAccountViewGeneration(view.generation)
+      if (expected === null) return { code: 'STALE_ACCOUNT_VIEW' as const }
+      return db.$transaction(async (tx) => {
+        const container = await lockContainer(tx, digest)
+        const now = getNow()
+        if (!container || !validAt(container, now)) return { code: 'AUTH_REQUIRED' as const }
+        if (container.id !== view.containerId || container.generation !== expected) return { code: 'STALE_ACCOUNT_VIEW' as const }
+        if (targetSlotId === 'all' || expected >= maxGeneration) {
+          // At the version bound revoke without allowing the generation to wrap.
+          await tx.webAccountContainer.update({ where: { id: container.id }, data: { revokedAt: now, activeSlotId: null } })
+          await tx.webAccountSlot.updateMany({ where: { containerId: container.id, revokedAt: null }, data: { revokedAt: now } })
+          return { code: 'LOGGED_OUT' as const }
+        }
+        const target = await findSlot(tx, container.id, targetSlotId === 'active' ? container.activeSlotId : targetSlotId)
+        if (!target || target.revokedAt) return { code: 'SLOT_NOT_AVAILABLE' as const }
+        await tx.webAccountSlot.update({ where: { id: target.id }, data: { revokedAt: now } })
+        const remaining = await tx.webAccountSlot.count({ where: { containerId: container.id, revokedAt: null } })
+        const activeSlotId = target.id === container.activeSlotId ? null : container.activeSlotId
+        await advanceContainer(tx, container, activeSlotId, remaining ? undefined : now)
+        return remaining ? { code: 'REMOVED' as const, generation: expected + 1, activeSlotId } : { code: 'LOGGED_OUT' as const }
+      }, { isolationLevel: 'ReadCommitted' })
+    },
+
+
+    async admitWrite(handle: string, view: WebAccountView) {
       const actor = await this.resolve(handle)
-      const verdict = approveWebAccountWrite(actor, generation)
-      if (verdict.code !== 'ADMITTED' || !actor) return { code: verdict.code }
+      if (!actor) return { code: 'AUTH_REQUIRED' as const }
+      if (actor.containerId !== view.containerId) return { code: 'STALE_ACCOUNT_VIEW' as const }
+      const verdict = approveWebAccountWrite(actor, view.generation)
+      if (verdict.code !== 'ADMITTED') return { code: verdict.code }
       return { code: 'ADMITTED' as const, actor }
     },
   }
