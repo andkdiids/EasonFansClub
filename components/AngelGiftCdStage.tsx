@@ -4,7 +4,7 @@ import Image from 'next/image'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
-import { BadgeMuseumPreview, useBadgeMuseumMotion } from '@/components/BadgeMuseumPreview'
+import { BadgeMuseumPreview, useBadgeMuseumMotion, type BadgeMuseumMotionStatus } from '@/components/BadgeMuseumPreview'
 import { createCdAudio } from './angel-gift-cd-audio'
 import css from './angelGiftCd.module.css'
 
@@ -56,6 +56,7 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
 
 export function CdPrizeDetails({ prize, onClose, admin = false }: { prize: CdPrize; onClose: () => void; admin?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
@@ -69,7 +70,8 @@ export function CdPrizeDetails({ prize, onClose, admin = false }: { prize: CdPri
     if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) onClose()
   }}>
     <button type="button" className={css.detailClose} onClick={onClose} aria-label="关闭奖品详情">×</button>
-    {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption={prize.type === 'BADGE'} showMotionStatus /> : <div className={css.detailArt}><CdPrizeArt prize={prize} /></div>}
+    {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption={prize.type === 'BADGE'} onMotionStatus={setMotionStatus} /> : <div className={css.detailArt}><CdPrizeArt prize={prize} /></div>}
+    {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
     <div className={css.detailBody}>
       <span className={css.label}>THE COLLECTION / 天使的礼物</span>
       {prize.type === 'BADGE' ? <h3 className={css.srOnly}>{prize.title}</h3> : <h3>{prize.title}</h3>}
@@ -292,6 +294,18 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     setMoment(key ? 'ACCELERATING' : 'RESTORING')
     if (key && reduced) complete.current()
   }, [key, reduced])
+
+  useEffect(() => {
+    if (!key || visible || reduced) return
+    const fallback = window.setTimeout(() => {
+      const bounds = stage.current?.getBoundingClientRect()
+      const offscreen = !bounds || bounds.bottom <= 0 || bounds.top >= (window.visualViewport?.height ?? window.innerHeight)
+      // A user may keep a draw button visible while the shelf is out of view.
+      // Do not wait for a non-rendering timeline before showing the committed result.
+      if (offscreen && !document.hidden) complete.current()
+    }, 190)
+    return () => window.clearTimeout(fallback)
+  }, [key, reduced, visible])
 
   useEffect(() => {
     let frame = 0

@@ -198,6 +198,7 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       assert.equal(await page.getByRole('alert').count(),0)
       assert.equal(await page.getByRole('dialog').count(),0)
       assert.equal(await page.locator('[data-stage=REWARD_EJECTING]').count(),0)
+      await page.getByRole('region',{name:'天使的礼物 CD 收藏架'}).scrollIntoViewIfNeeded()
       view.release()
       await page.locator('[data-stage=OPENING]').waitFor()
       if(evidence)await page.screenshot({path:join(evidence,'opening-'+name+'.png')})

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
 import styles from './badgeMuseumPreview.module.css'
 
-type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; showMotionStatus?: boolean }
+export type BadgeMuseumMotionStatus = 'static' | 'loading' | 'playing' | 'failed'
+type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -66,15 +67,16 @@ export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bou
     return () => { window.clearTimeout(deadline); controller.abort() }
   }, [id, allowed, admin, bounded])
   const motion = allowed && item && item.id === id && !item.failed ? item : null
+  const status: BadgeMuseumMotionStatus = !id || !allowed ? 'static' : item?.id === id && item.failed ? 'failed' : motion?.ready ? 'playing' : 'loading'
   return {
     motion,
-    status: !id || !allowed ? 'static' : item?.id === id && item.failed ? 'failed' : motion?.ready ? 'playing' : 'loading',
+    status,
     loaded: () => setItem(current => current && current.url === motion?.url ? { ...current, ready: true } : current),
     failed: () => setItem(current => current && current.url === motion?.url ? { ...current, failed: true } : current),
   }
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, showMotionStatus = false }: Props) {
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, onMotionStatus }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -99,7 +101,8 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   const [restore, setRestore] = useState(0)
   const [ready, setReady] = useState({card:false,badge:false})
   const [imageFailed, setImageFailed] = useState(false)
-  const { motion, loaded: motionLoaded, failed: motionFailed, status: motionStatus } = useBadgeMuseumMotion(motionBadgeId, adminMotion, showMotionStatus)
+  const { motion, loaded: motionLoaded, failed: motionFailed, status: motionStatus } = useBadgeMuseumMotion(motionBadgeId, adminMotion, Boolean(onMotionStatus))
+  useEffect(() => { onMotionStatus?.(motionStatus) }, [motionStatus, onMotionStatus])
 
   function redraw() {
     if (raf.current || document.hidden) return
@@ -340,6 +343,5 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
         </div>
       </div>
     </div>
-    {showMotionStatus && motionBadgeId && (motionStatus === 'loading' || motionStatus === 'failed') ? <figcaption className={styles.motionStatus} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</figcaption> : null}
   </figure>
 }
