@@ -5,7 +5,7 @@ import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/li
 import styles from './badgeMuseumPreview.module.css'
 
 export type BadgeMuseumMotionStatus = 'static' | 'loading' | 'playing' | 'failed'
-type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; bareArt?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void }
+type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; bareArt?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void; onBareTap?: () => void; onArtAspect?: (aspect: number) => void }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -76,7 +76,7 @@ export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bou
   }
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, bareArt = false, onMotionStatus }: Props) {
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, bareArt = false, onMotionStatus, onBareTap, onArtAspect }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -90,6 +90,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   const raf = useRef(0)
   const less = useRef(false)
   const drag = useRef<{ id: number; x:number; y:number; base:FoilPose } | null>(null)
+  const movedSinceDown = useRef(false)
   const inputUntil = useRef(0)
   const returningFromDrag = useRef(false)
   const releasePose = useRef<{ at: number; card: FoilPose; badge: FoilPose } | null>(null)
@@ -264,6 +265,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   function move(event:ReactPointerEvent<HTMLDivElement>) {
     const d=drag.current
     if(d && d.id===event.pointerId){
+      if(Math.hypot(event.clientX-d.x,event.clientY-d.y)>6)movedSinceDown.current=true
       target.current={pitch:clamp(d.base.pitch+(event.clientY-d.y)*.35,46),yaw:clamp(d.base.yaw+(event.clientX-d.x)*.46,62)}
     }else if(!d && !less.current && !returningFromDrag.current && performance.now()>=inputUntil.current && event.pointerType==='mouse' && (!sensorSeen.current||performance.now()-sensorSeen.current>450)){
       const b=event.currentTarget.getBoundingClientRect()
@@ -287,16 +289,22 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   return <figure className={styles.preview}>
     <div ref={stage} role="group" tabIndex={0}
       aria-label={`${name}浮雕收藏卡，拖动、倾斜手机或使用方向键旋转`}
-      className={styles.stage} data-bare-art={bareArt || undefined} data-serial-edition={serialEdition ? 'true' : undefined} onClick={()=>void requestSensorOnce()} onPointerMove={move}
+      className={styles.stage} data-bare-art={bareArt || undefined} data-serial-edition={serialEdition ? 'true' : undefined} data-badge-turnable={onBareTap ? '' : undefined} onClick={()=>{
+        void requestSensorOnce()
+        if(!movedSinceDown.current)onBareTap?.()
+        movedSinceDown.current=false
+      }} onPointerMove={move}
       onPointerDown={event=>{
         if(!event.isPrimary||event.button!==0)return
         event.currentTarget.setPointerCapture(event.pointerId)
         returningFromDrag.current=false
         releasePose.current=null
+        movedSinceDown.current=false
         drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,base:{...pose.current}}
       }}
       onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       onKeyDown={event=>{
+        if(onBareTap&&(event.key==='Enter'||event.key===' ')){event.preventDefault();onBareTap();return}
         const key={ArrowRight:[0,7],ArrowLeft:[0,-7],ArrowDown:[7,0],ArrowUp:[-7,0]}[event.key]
         if(!key)return
         event.preventDefault()
@@ -322,7 +330,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
         {!imageFailed ? <img src={imageUrl} alt="" className={styles.shadow} aria-hidden="true" draggable={false} /> : null}
         <div ref={art} className={styles.artArea}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed || motion?.ready === true} onError={()=>setImageFailed(true)} />
+          <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed || motion?.ready === true} onLoad={event=>{const img=event.currentTarget;if(!motion?.ready&&img.naturalHeight)onArtAspect?.(img.naturalWidth/img.naturalHeight)}} onError={()=>setImageFailed(true)} />
           {/* A plain image keeps its original alpha even when a source cannot be uploaded to WebGL. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {!ready.badge && !imageFailed && !motion?.ready ? <img src={imageUrl} alt="" className={styles.artFallback} aria-hidden="true" draggable={false} /> : null}
@@ -332,7 +340,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
             // eslint-disable-next-line @next/next/no-img-element
             <img key={motion.url} src={motion.url} alt={motion.ready ? name : ''} aria-hidden={!motion.ready} data-badge-museum-motion
               className={styles.art} style={{ visibility: motion.ready ? 'visible' : 'hidden' }} draggable={false} referrerPolicy="no-referrer"
-              onLoad={motionLoaded} onError={motionFailed} />
+              onLoad={event=>{const img=event.currentTarget;if(img.naturalHeight)onArtAspect?.(img.naturalWidth/img.naturalHeight);motionLoaded()}} onError={motionFailed} />
           )}
             {motion?.ready && (
               // Reuse the playing image and its per-frame alpha for the existing foil sweep.

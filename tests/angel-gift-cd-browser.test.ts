@@ -299,6 +299,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-open-wip.png')})
         const detail = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
         await detail.waitFor()
+        assert.equal(await stage.locator('[data-borrowed]').count(),1)
+        const slot=stage.locator('[data-borrowed]')
+        assert.equal(await slot.evaluate(el=>getComputedStyle(el).visibility),'hidden')
+        assert.ok(await slot.evaluate(el=>el.getBoundingClientRect().width>0),'the empty slot keeps its footprint')
+        assert.equal(await detail.locator('[data-inspect-lid] [class*="coverRule"]').count(),0)
         assert.equal(await detail.getByText('点击唱片，查看完整勋章',{exact:true}).count(),0)
         const reel = detail.locator('[data-inspect-reel]')
         await reel.and(detail.locator('[data-view="disc"]')).waitFor()
@@ -309,11 +314,12 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
         await verifyDiscMorph(detail, false)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
-        await detail.locator('[data-inspect-reel]').getByRole('button').click()
+        await returnFromBadge(detail.locator('[data-inspect-reel]'))
         await detail.locator('[data-view="disc"]').waitFor()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
         await detail.getByRole('button',{name:'关闭奖品详情'}).click()
         await detail.waitFor({state:'hidden'})
+        assert.equal(await stage.locator('[data-borrowed]').count(),0)
         await page.getByRole('button',{name:/Recording Sessions II/}).click()
         await stage.locator('[data-cd-index] [data-cd-spine-title]').first().filter({hasText:'Recording Sessions II'}).waitFor({state:'attached'})
         const nextTitle = await stage.locator('[data-cd-spine-title]').allTextContents()
@@ -716,12 +722,13 @@ async function verifyDiscMorph(dialog: import('playwright').Locator, reverse = t
   const style = await reel.evaluate(el => {
     const texture = el.firstElementChild!
     const computed = getComputedStyle(texture)
-    return { outer:computed.getPropertyValue('--ecfc-inspect-outer').trim(), hole:computed.getPropertyValue('--ecfc-inspect-hole').trim(), filter:computed.filter }
+    return { outer:computed.getPropertyValue('--ecfc-inspect-outer').trim(), hole:computed.getPropertyValue('--ecfc-inspect-hole').trim(), filter:computed.filter, mask:computed.maskImage }
   })
-  assert.deepEqual(style,{outer:'148%',hole:'-2%',filter:'none'})
+  assert.deepEqual(style,{outer:'148%',hole:'-2%',filter:'none',mask:'none'})
   assert.ok(await artwork.evaluate((element, previous)=>element === previous,image),'the same texture element survives the reveal')
+  assert.ok(await artwork.evaluate(el=>!(el as HTMLImageElement).currentSrc.includes('thumb-sm')),'expanded badge never uses the printed CD thumbnail')
   if(reverse) {
-    await button.click()
+    await returnFromBadge(reel)
     await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
     assert.ok(await artwork.evaluate((element, previous)=>element === previous,image),'the same texture element survives the return')
   }
@@ -777,7 +784,8 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after reveal')
   await visiblePalette()
   if(output) await page.screenshot({path:join(output,'v4-gif-'+name+'-badge.png')})
-  await toggle.click()
+  await verifyManualTurn(page,reel,name==='mobile')
+  await returnFromBadge(reel)
   await reel.and(details.locator('[data-view="disc"]')).waitFor()
   assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after closing back to disc')
   assert.equal(await gif.evaluate((el:HTMLImageElement)=>el.currentSrc),initial.src,'same GIF timeline URL')
@@ -787,4 +795,33 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await details.waitFor({state:'hidden'})
   assert.ok(Math.abs((await page.evaluate(()=>scrollY))-beforeClose)<3,'closing mid-morph restores page position')
   await node.dispose()
+}
+
+async function returnFromBadge(reel:import('playwright').Locator) {
+  const manual=reel.locator('[data-badge-turnable]')
+  if(await manual.count()) await manual.click()
+  else await reel.getByRole('button').click()
+}
+
+async function verifyManualTurn(page:Page,reel:import('playwright').Locator,mobile:boolean) {
+  const surface=reel.locator('[data-badge-turnable]')
+  const art=surface.locator('[class*="artArea"]')
+  const b=(await surface.boundingBox())!
+  const x=Math.round(b.x+b.width/2),y=Math.round(b.y+b.height/2)
+  const touch=mobile ? await page.context().newCDPSession(page) : null
+  if(touch) {
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+    await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+46,y:y-14}]})
+  } else {
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+46,y-14,{steps:6})
+  }
+  await page.waitForFunction(selector=>Math.abs(parseFloat((document.querySelector(selector) as HTMLElement)?.style.getPropertyValue('--badge-yaw')))>2,'[data-badge-turnable] [class*="artArea"]')
+  assert.ok(Math.abs(await art.evaluate(el=>parseFloat((el as HTMLElement).style.getPropertyValue('--badge-yaw'))))>2,'drag reaches the original medal renderer without using gyro')
+  if(touch) {
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await touch.detach()
+  } else await page.mouse.up()
+  assert.equal(await reel.getAttribute('data-view'),'badge','dragging does not collapse the medal')
 }
