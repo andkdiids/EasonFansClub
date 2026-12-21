@@ -487,6 +487,14 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           return {same:element===original,opacity:Number(getComputedStyle(element).opacity),holdsBacking:Boolean(backing)}
         },inAirTexture)
         assert.deepEqual(seated,{same:true,opacity:.84,holdsBacking:true},'no second fade or poster swap when seated')
+        const printFit=await reel.evaluate(el=>{
+          const art=el.querySelector<HTMLImageElement>('img:not([alt=""]):not([hidden])')!
+          const poster=el.closest('[data-inspect-tray]')!.querySelector<HTMLImageElement>('[data-disc-art]')!
+          const a=art.getBoundingClientRect(), b=poster.getBoundingClientRect()
+          return {ratio:a.width/b.width, dx:a.x+a.width/2-b.x-b.width/2, dy:a.y+a.height/2-b.y-b.height/2}
+        })
+        assert.ok(Math.abs(printFit.ratio-1)<.065 && Math.abs(printFit.dx)<3 && Math.abs(printFit.dy)<3,
+          'the still badge returns to the original centered full-bleed CD imprint: '+JSON.stringify(printFit))
         await inAirTexture.dispose()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
         await verifyDiscMorph(detail, false)
