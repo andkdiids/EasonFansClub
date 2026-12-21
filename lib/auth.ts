@@ -8,6 +8,7 @@ import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { isCompleteActiveUser } from '@/lib/users'
 import { authCookieName, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-cookie'
+import { hasPasswordInvalidation } from '@/lib/auth-password-invalidation'
 import { publicModerationUserName } from '@/lib/content-moderation'
 import { getEquippedBadgesForUser } from '@/lib/badge-service'
 import type { EquippedBadgeView } from '@/lib/badge-types'
@@ -52,13 +53,6 @@ const secret = new TextEncoder().encode(
 const currentUserCacheTtlMs = Number(process.env.AUTH_USER_CACHE_TTL_MS || (process.env.NODE_ENV === 'production' ? 5000 : 15000))
 const currentUserCache = new Map<string, { expiresAt: number; user: SessionUser | null; promise?: Promise<SessionUser | null> }>()
 
-const passwordInvalidatingActions = [
-  'PASSWORD_RESET_SUCCEEDED',
-  'PASSWORD_RESET_WITH_SECURITY_QUESTION',
-  'PASSWORD_CHANGED_WITH_CURRENT_PASSWORD',
-  'PASSWORD_RESET_BY_ADMIN',
-] as const
-
 async function hasPasswordInvalidationAfterSessionIssue(sessionUser: SessionUser) {
   const issuedAt = typeof sessionUser.sessionIssuedAtMs === 'number' && Number.isFinite(sessionUser.sessionIssuedAtMs)
     ? sessionUser.sessionIssuedAtMs
@@ -67,15 +61,7 @@ async function hasPasswordInvalidationAfterSessionIssue(sessionUser: SessionUser
       : null
   if (issuedAt === null) return false
 
-  const invalidation = await prisma.accountSecurityLog.findFirst({
-    where: {
-      userId: sessionUser.id,
-      action: { in: [...passwordInvalidatingActions] },
-      createdAt: { gt: new Date(issuedAt) },
-    },
-    select: { id: true },
-  })
-  return Boolean(invalidation)
+  return hasPasswordInvalidation(prisma, sessionUser.id, issuedAt)
 }
 
 export function invalidateCurrentUserCache(userId: string) {
