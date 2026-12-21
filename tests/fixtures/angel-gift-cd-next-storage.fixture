@@ -1,0 +1,45 @@
+import { createAngelGiftCdDelivery } from '@/lib/angel-gift-cd-delivery'
+const duration=12_000, rate=8000, samples=rate*duration/1000
+const wav=Buffer.alloc(44+samples*2)
+wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8)
+wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22)
+wav.writeUInt32LE(rate,24);wav.writeUInt32LE(rate*2,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34)
+wav.write('data',36);wav.writeUInt32LE(samples*2,40)
+for(let n=0;n<samples;n++)wav.writeInt16LE(Math.round(Math.sin(n*2*Math.PI*370/rate)*80),44+n*2)
+const clip={clipId:'synthetic',revision:'immutable',songId:'test-tone'}
+const asset={...clip,assetId:'loopback-only',assetVersion:'immutable-fixture',size:wav.length,contentType:'audio/wav'}
+const selection={campaignId:'synthetic-campaign',prizeId:'public-prize'}
+export function serve(request:Request,clipId?:string){
+  // Next normalizes its internal URL to localhost even on a listener bound
+  // explicitly to 127.0.0.1. Use only the fixture server's own bound origin.
+  const siteOrigin=process.env.ECFC_CD_TEST_LOOPBACK
+  const internal=new URL(request.url)
+  if(!siteOrigin||!/^http:\/\/127\.0\.0\.1:\d+$/.test(siteOrigin)||!['localhost','127.0.0.1'].includes(internal.hostname)
+    ||internal.protocol!=='http:'||new URL(siteOrigin).port!==internal.port)return new Response(null,{status:404})
+  const normalized=new Request(new URL(internal.pathname+internal.search,siteOrigin),request)
+  const delivery=createAngelGiftCdDelivery({
+    siteOrigin,enabled:()=>true,now:Date.now,
+    async currentViewer(candidate){
+      const scope=/(?:^|; )cd-fixture-scope=(group-[ab])(?:;|$)/.exec(candidate.headers.get('cookie')||'')?.[1]
+      return scope ? {id:'synthetic-viewer',sessionScope:scope} : null
+    },
+    async lookup(viewer,query){
+      if(query.by==='selection'&&(query.selection.campaignId!==selection.campaignId||query.selection.prizeId!==selection.prizeId))return null
+      return {viewerId:viewer.id,selection,asset,policy:{
+        viewerAllowed:viewer.sessionScope==='group-a',visibility:'BROWSABLE',
+        binding:{...clip,enabled:true,startMs:0,requestedMs:duration},
+        song:{id:clip.songId,published:true,title:'Synthetic',artist:'Fixture'},
+        rights:{...clip,evidenceRef:'synthetic-fixture-only',approved:true,revoked:false,scope:'ANGEL_GIFT_CD_PREVIEW',
+          viewerInScope:true,startsAtMs:1,expiresAtMs:Date.now()+150000,excerptStartMs:0,excerptEndMs:duration},
+        clip:{...clip,storage:'PRIVATE_PRECLIPPED',verified:true,sourceStartMs:0,playableDurationMs:duration},
+      }}
+    },
+    async statPrivateClip(){return asset},
+    async openPrivateClipSlice(_asset,slice){
+      return new ReadableStream({start(controller){
+        controller.enqueue(new Uint8Array(wav.subarray(slice.start,slice.end+1)));controller.close()
+      }})
+    },
+  })
+  return clipId ? delivery.stream(normalized,clipId) : delivery.preflight(normalized)
+}
