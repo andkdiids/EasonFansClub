@@ -729,19 +729,26 @@ dialog.inspectDialog[data-inspecting] {
   background:radial-gradient(ellipse at 53% 86%,#100907af,transparent 46%),
     radial-gradient(ellipse at 54% 48%,color-mix(in srgb,var(--receipt-tier) 17%,transparent),transparent 68%);pointer-events:none;}
 .resultJewel.inspectFlight {position:relative;left:auto;top:auto;inset:auto;width:clamp(105px,40vw,188px);
-  --inspect-center-shift:0px;--inspect-reward-scale:1.39;--hinge:1;transform:translateX(23%);}
-.resultJewel .mystery {transform:rotateX(-5deg) rotateY(-7deg);}
-.resultJewel .lid {animation:none;transform:translateZ(3px) rotateY(-122deg);transition:transform .27s cubic-bezier(.42,.04,.45,1);}
+  --inspect-center-shift:0px;--inspect-reward-scale:1.39;--hinge:1;transform:translateX(16%);isolation:isolate;}
+/* Keep case depth inside its own group; the live reel shares the tray pose but never the lid's depth sort. */
+.resultJewel .mystery,.resultReelPlane {transform:rotateX(-5deg) rotateY(-7deg);transform-style:preserve-3d;}
+.resultJewel .mystery {z-index:0;}
+.resultReelPlane {position:absolute;inset:0;z-index:2;pointer-events:none;}
+.resultJewel .lid {animation:none;transform:translateZ(3px) rotateY(145deg);transition:transform .27s cubic-bezier(.42,.04,.45,1);}
 .resultJewel[data-sealing] .lid {transform:translateZ(3px) rotateY(0deg);}
 .resultJewel[data-sealing]:has([data-returning-disc]) .lid {transition-delay:.89s;}
 .resultJewel[data-reduced] :is(.lid,.inspectReel,.inspectTexture,.inspectTexture>*) {transition:none;}
 .resultJewel .inspectReel[data-expanded] {transform:translate3d(-57%,-53%,45px) rotateX(5deg) rotateY(7deg);}
+.resultJewel:has(.inspectReel[data-expanded]) .disc[data-printed] {opacity:0;transform:translate3d(-46%,-59%,50px) rotateX(4deg) rotateY(7deg) scale(1.48);}
+.resultJewel:has(.inspectReel[data-returning-disc]) .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
+.resultJewel[data-sealing] .resultReelPlane {visibility:hidden;transition:visibility 0s .25s;}
+.resultJewel[data-sealing]:has([data-returning-disc]) .resultReelPlane {transition-delay:.89s;}
 .resultJewel .inspectToggle {margin:0;}
 .resultJewel .inspectToggle:focus-visible {outline:2px solid var(--receipt-tier);outline-offset:-6px;}
 .resultJewel .inspectTexture > .resultAwardHost {width:100%;height:100%;transform:scale(1.33);transition:transform .72s .1s ease-in-out;}
 .resultJewel .inspectReel[data-expanded] .inspectTexture > .resultAwardHost {transform:none;}
 .resultJewel .inspectReel[data-returning-disc] .inspectTexture > .resultAwardHost {transition:transform .42s ease-in-out;}
-.stageAwardHost,.resultAwardHost,[data-shared-award] {width:100%;aspect-ratio:1;display:grid;place-items:center;min-width:0;transform-origin:center;}
+.stageAwardHost,.resultAwardHost,.stageAwardHost > [data-shared-award],.resultAwardHost > [data-shared-award] {width:100%;aspect-ratio:1;display:grid;place-items:center;min-width:0;transform-origin:center;}
 .resultAwardHost [data-shared-award] {height:100%;}
 .stageAwardHost .art,.resultAwardHost .art {width:100%;height:100%;aspect-ratio:1;}
 .stageAwardHost .art {filter:drop-shadow(0 6px 14px #11091bba);}

@@ -324,20 +324,18 @@ export function CdResultJewel({ prize, index, title, theme, reduced, artHost, fr
   }, [expanded, reduced, sealing, view])
   return <div className={`${css.resultJewel} ${css.inspectFlight}`} data-result-disc="" data-reduced={reduced || undefined} data-expanded={expanded || undefined} data-sealing={sealing || undefined}
     style={{ '--sleeve': sleeveColor(prize, palette) } as CSSProperties}>
-    <Mystery theme={theme} browsing={{ prize, palette, cabinet: false, caseTitle: title }} showDiscTexture={isBadge && view !== 'disc'}
-      showDiscFoil inspection={
-        <div className={css.inspectReel} data-view={view} data-expanded={expanded || undefined} data-returning-disc={view === 'to-disc' || undefined}>
-          {isBadge ? <>
-            <div className={css.inspectTexture} data-native-print={view !== 'disc' || undefined}>
-              {artHost ? <div className={css.resultAwardHost} ref={artHost} /> : <CdPrizeArt prize={prize} play />}
-            </div>
-            <button type="button" className={css.inspectToggle} disabled={!!sealing || mounting || (view !== 'disc' && view !== 'badge')}
-              style={view === 'disc' || view === 'badge' ? undefined : { pointerEvents: 'none' }}
-              aria-label={expanded ? '恢复圆形唱片' : '查看完整勋章'}
-              onClick={() => setView(expanded ? reduced ? 'disc' : 'to-disc' : reduced ? 'badge' : 'to-badge')} />
-          </> : null}
+    <Mystery theme={theme} browsing={{ prize, palette, cabinet: false, caseTitle: title }} showDiscTexture={isBadge && view !== 'disc'} showDiscFoil />
+    {isBadge ? <div className={css.resultReelPlane} data-result-reel-plane="">
+      <div className={css.inspectReel} data-view={view} data-expanded={expanded || undefined} data-returning-disc={view === 'to-disc' || undefined}>
+        <div className={css.inspectTexture} data-native-print={view !== 'disc' || undefined}>
+          {artHost ? <div className={css.resultAwardHost} ref={artHost} /> : <CdPrizeArt prize={prize} play />}
         </div>
-      } />
+        <button type="button" className={css.inspectToggle} disabled={!!sealing || mounting || (view !== 'disc' && view !== 'badge')}
+          style={view === 'disc' || view === 'badge' ? undefined : { pointerEvents: 'none' }}
+          aria-label={expanded ? '恢复圆形唱片' : '查看完整勋章'}
+          onClick={() => setView(expanded ? reduced ? 'disc' : 'to-disc' : reduced ? 'badge' : 'to-badge')} />
+      </div>
+    </div> : null}
   </div>
 }
 

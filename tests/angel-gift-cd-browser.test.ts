@@ -10,6 +10,7 @@ const requireLocal = createRequire(join(process.cwd(), 'package.json'))
 const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
 const output = process.env.ANGEL_GIFT_CD_OUTPUT
 const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
+const receiptDepthOnly = process.env.ANGEL_GIFT_CD_RECEIPT_DEPTH_ONLY === '1'
 const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
 const origin = 'http://localhost:56328'
@@ -176,6 +177,81 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       })
       await page.goto(origin)
       await page.bringToFront()
+      if (receiptDepthOnly) {
+        const drawOne = page.getByRole('button', { name:'执药 1 次', exact:true })
+        const receipt = page.getByRole('dialog').filter({ has:page.getByRole('button',{name:'关闭结果'}) })
+        for (const [sample, kind] of [['blue','normal'],['gold','hidden']] as const) {
+          tier=sample
+          receiptMode=kind
+          const skipped=kind==='hidden'
+          const skipSwitch=page.getByLabel('跳过动画',{exact:true})
+          if(skipped) await skipSwitch.check()
+          else await skipSwitch.uncheck()
+          serverReady=skipped
+          await drawOne.click()
+          if(!skipped){
+            const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+            await stage.getByText('正在确认执药结果').waitFor()
+            await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+            serverReady=true
+            await assertDrawCase(stage,first.title)
+          }
+          await receipt.waitFor()
+          const expectedTier=kind==='hidden'?'hidden':sample
+          assert.equal(await receipt.getAttribute('data-rarity'),expectedTier)
+          if(!skipped){
+            await receipt.locator('[data-shared-award]').waitFor()
+            await verifyReceiptDepth(receipt)
+            if(output) await page.screenshot({path:join(output,'receipt-'+name+'-'+expectedTier+'-handoff.png')})
+          }
+          await receipt.locator('[data-result-disc] [data-view="disc"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          if(output) await page.screenshot({path:join(output,'receipt-'+name+'-'+expectedTier+'-round.png')})
+          await page.evaluate(()=>{
+            const root=document.documentElement, intervals:number[]=[], long:number[]=[]
+            const start=performance.now()
+            const observer=PerformanceObserver.supportedEntryTypes.includes('longtask')?new PerformanceObserver(list=>long.push(...list.getEntries().map(e=>e.duration))):null
+            observer?.observe({type:'longtask'})
+            const animation={
+              previous:0,
+              tick(t:number){
+                if(this.previous)intervals.push(t-this.previous)
+                this.previous=t
+                if(t-start<2200) {requestAnimationFrame((next)=>this.tick(next));return}
+                observer?.disconnect()
+                intervals.sort((a,b)=>a-b)
+                root.dataset.cdQaFrameProbe=JSON.stringify({sampleMs:t-start,samples:intervals.length,
+                  p95:intervals[Math.ceil(intervals.length*.95)-1],p99:intervals[Math.ceil(intervals.length*.99)-1],
+                  over33ms:intervals.filter(ms=>ms>33.5).length,longTasks:observer?long:null})
+              }
+            }
+            delete root.dataset.cdQaFrameProbe
+            requestAnimationFrame((first)=>animation.tick(first))
+          })
+          await receipt.getByRole('button',{name:'查看完整勋章',exact:true}).click()
+          await receipt.locator('[data-result-disc] [data-view="to-badge"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          await receipt.locator('[data-result-disc] [data-view="badge"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          if(output) await page.screenshot({path:join(output,'receipt-'+name+'-'+expectedTier+'-raised.png')})
+          await receipt.getByRole('button',{name:'恢复圆形唱片',exact:true}).click()
+          await receipt.locator('[data-result-disc] [data-returning-disc]').waitFor()
+          await verifyReceiptDepth(receipt)
+          await receipt.locator('[data-result-disc] [data-view="disc"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          await page.waitForFunction(()=>document.documentElement.dataset.cdQaFrameProbe)
+          const metrics=await page.locator('html').getAttribute('data-cd-qa-frame-probe')
+          evidence.push({name,tier:expectedTier,viewport:[width,height],geometry:'lid rear articulation; independent award stacking; round, outgoing, raised, retracting',rendererTiming:metrics?JSON.parse(metrics):null})
+          await receipt.getByRole('button',{name:'收下唱片',exact:true}).click()
+          await receipt.waitFor({state:'hidden'})
+        }
+        assert.equal(posts,2,'viewing and changing shape never sends an extra draw')
+        assert.deepEqual(errors,[])
+        const video=page.video()
+        await context.close()
+        if(output && video)await video.saveAs(join(output,'receipt-depth-'+name+'.webm'))
+        continue
+      }
       const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
       await stage.waitFor()
       await stage.locator('[data-cd-index][data-active]').waitFor()
@@ -865,6 +941,25 @@ async function verifyDiscMorph(dialog: import('playwright').Locator, reverse = t
     assert.ok(await artwork.evaluate((element, previous)=>element === previous,image),'the same texture element survives the return')
   }
   await image.dispose()
+}
+
+async function verifyReceiptDepth(receipt:import('playwright').Locator) {
+  const opticalDepth=await receipt.locator('[data-result-disc]').evaluate(root=>{
+    const lid=root.querySelector('[data-inspect-lid]')!
+    const shell=lid.parentElement!
+    const plane=root.querySelector('[data-result-reel-plane]')!
+    const reel=plane.firstElementChild!
+    const lidMatrix = new DOMMatrixReadOnly(getComputedStyle(lid).transform)
+    const freeEdge = lidMatrix.transformPoint(new DOMPoint((lid as HTMLElement).offsetWidth, 0))
+    const layer = getComputedStyle(plane), caseLayer = getComputedStyle(shell)
+    return {sameParent: plane.parentElement === shell.parentElement, reelInPlane: reel.parentElement === plane,
+      depth: freeEdge.z, awardZ:Number(layer.zIndex), caseZ:Number(caseLayer.zIndex), shellPose:caseLayer.transform,
+      awardPose:layer.transform}
+  })
+  assert.ok(opticalDepth.sameParent && opticalDepth.reelInPlane)
+  assert.ok(opticalDepth.depth < -40,'opened glass rotates away from the reward, not toward it')
+  assert.ok(opticalDepth.awardZ>opticalDepth.caseZ,'case and lid are always painted below the reward, including its overlap')
+  assert.equal(opticalDepth.awardPose,opticalDepth.shellPose,'independent surfaces retain the same tray pose')
 }
 
 async function makeAnimatedFixture() {
