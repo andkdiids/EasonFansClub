@@ -85,10 +85,11 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const [artAspect, setArtAspect] = useState(1)
   const interactiveBadge = Boolean(prize.badgeId && prize.image)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
-  const liveMotionPrint = interactiveBadge && motionStatus === 'playing' && !returningPrint
-  // For a still badge the physical disc always carries the exact shelf print.
-  // GIFs keep their one live texture while the same optical shell travels with it.
-  const nativePrint = !returningPrint && view !== 'opening' && (liveMotionPrint || !interactiveBadge && revealedPlate || view !== 'disc')
+  // Once the case has opened, one sharp badge plate serves both the round
+  // disc and the enlarged preview. The shell only supplies material and bleed.
+  const singleDiscPrint = interactiveBadge && view !== 'opening' && !returningPrint
+    && (!prize.motion || motionStatus === 'playing' || motionStatus === 'failed')
+  const nativePrint = !returningPrint && view !== 'opening' && (singleDiscPrint || revealedPlate || view !== 'disc')
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
   // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
   const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
@@ -171,12 +172,12 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     <div className={css.inspectFlight} data-inspect-flight="">
       {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} /></div> : null}
       <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil discInReel={interactiveBadge} inspection={
-        <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-still-disc={interactiveBadge && !liveMotionPrint || undefined} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge && !returningPrint) || undefined}>
-          <div className={css.inspectTexture} style={{'--disc-print-zoom':1.28*Math.max(artAspect,1/artAspect)} as CSSProperties} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
+        <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-single-disc={singleDiscPrint || undefined} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge && !returningPrint) || undefined}>
+          <div className={css.inspectTexture} style={{'--disc-print-zoom':(interactiveBadge && !prize.motion ? 1.28 / (.94 * .92) : 1.28)*Math.max(artAspect,1/artAspect)} as CSSProperties} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
             {view === 'opening' ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
           </div>
           {interactiveBadge ? <span className={css.disc + ' ' + css.inspectReturnShell} data-printed="" data-inspect-disc-shell="" aria-hidden="true">
-            <CdDiscInk prize={prize} cabinet={cabinet} backingOnly={liveMotionPrint} printSource={printSource} showFoil />
+            <CdDiscInk prize={prize} cabinet={cabinet} backingOnly={singleDiscPrint} printSource={printSource} showFoil />
             <DiscHub /><span className={css.discEtching} />
           </span> : null}
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}

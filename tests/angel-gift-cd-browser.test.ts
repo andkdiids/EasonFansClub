@@ -478,9 +478,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         assert.ok(lid.x >= 0 && lid.x + lid.width <= width, 'opened cover outside viewport: '+ JSON.stringify(lid))
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
         const originalDisc=reel.locator('[data-inspect-disc-shell]')
-        const originalPrint=await originalDisc.locator('[data-disc-art]').elementHandle()
+        const originalPrint=await reel.locator('[data-native-print]').elementHandle()
         assert.ok(originalPrint)
-        const stillStyle={style:'[data-disc-foil], [data-badge-museum-motion-foil] { visibility:hidden !important }'}
+        await originalDisc.locator('[data-disc-art]').evaluate(img=> (img as HTMLImageElement).decode())
+        await page.waitForTimeout(280)
+        const stillStyle={style:'[data-inspect-reel] :is([data-disc-foil],canvas,[data-badge-museum-motion-foil]) { visibility:hidden !important }'}
         const originalDiscPixels=await originalDisc.screenshot(stillStyle)
         const originalHole=await originalDisc.evaluate(el=>getComputedStyle(el).maskImage)
         assert.match(originalHole,/radial-gradient\(circle closest-side, rgba\(0, 0, 0, 0\)/,'an actual transparent center, not a painted dot')
@@ -491,14 +493,14 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const circularBeforeDescent=await reel.evaluate(el=>{
           const shell=el.querySelector('[data-inspect-disc-shell]')!
           const plate=el.querySelector('[data-native-print]')!
-          const ink=shell.querySelector('[data-cd-disc-ink]')!
+          const ink=shell.querySelector('[data-disc-art]')!
           const animations=[el,shell,plate,ink].flatMap(node=>node.getAnimations())
           const times=animations.map(animation=>animation.currentTime)
           try{
             const frames=[0,180,380,600,750,845,1000].map(ms=>{
               animations.forEach(animation=>{animation.currentTime=ms})
               const surface=getComputedStyle(shell),art=getComputedStyle(plate)
-              return {ring:Number(surface.opacity),badge:Number(art.opacity),ink:Number(getComputedStyle(ink).opacity),tuck:parseFloat(art.scale),
+              return {ring:Number(surface.opacity),badge:Number(art.opacity),ink:Number(getComputedStyle(ink).opacity),silver:surface.backgroundImage.includes('conic-gradient'),tuck:parseFloat(art.scale),
                 outer:parseFloat(art.getPropertyValue('--ecfc-inspect-outer')),
                 inner:parseFloat(art.getPropertyValue('--ecfc-inspect-hole'))}
             })
@@ -514,17 +516,17 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           'the outline visibly contracts through several distinct frames')
         assert.ok(start.tuck>early.tuck && early.tuck>mid.tuck && mid.tuck>late.tuck && late.tuck>round.tuck,
           'the badge itself moves inward, not just its opacity')
-        assert.ok([early,mid,late].every(f=>f.badge>.98 && f.ink<.02) && early.inner>start.inner,
-          'no replacement artwork during the visible shape change')
-        assert.ok(overlap.outer===100 && overlap.ring===1 && overlap.badge>.4 && overlap.badge<.6 && overlap.ink>.4 && overlap.ink<.6 && formed.ink===1,
-          'the original print blends in only once the circular edge is formed')
+        assert.ok(early.inner>start.inner && [early,mid,late,round,overlap,formed].every(f=>f.badge>=.83 && f.ink===0 && !f.silver),
+          'every sampled frame has only one readable artwork layer and no exposed silver face')
+        assert.ok(overlap.outer===100 && overlap.ring===1 && formed.ink===0,
+          'the completed CD keeps its original single artwork layer')
         assert.equal(circularBeforeDescent.radius,'100%','no medal frame outside the round edge')
         assert.equal(circularBeforeDescent.aperture,'29%','the print is cut around the hub before descending')
         assert.equal(circularBeforeDescent.opacity,1,'the circular shell is fully present while still raised')
         assert.equal(circularBeforeDescent.hole,originalHole,'the fully formed disc keeps the original center hole')
         await detail.locator('[data-view="disc"]').waitFor()
-        assert.equal(await originalDisc.locator('[data-disc-art]').evaluate((el,previous)=>el===previous,originalPrint),true,'the original printed layer physically returns to the tray')
-        assert.equal(await reel.locator('[data-native-print]').count(),0,'no alternate badge layer remains visible at rest')
+        assert.equal(await reel.locator('[data-native-print]').evaluate((el,previous)=>el===previous,originalPrint),true,'the same badge plate returns to the tray')
+        assert.equal(await originalDisc.locator('[data-disc-art]').evaluate(el=>getComputedStyle(el).opacity),'0','the printed fallback cannot double the artwork')
         const seatedDiscPixels=await originalDisc.screenshot(stillStyle)
         assert.ok(originalDiscPixels.equals(seatedDiscPixels),'the disc looks identical immediately before and after the badge preview')
         if(output){await writeFile(join(output,'disc-'+name+'-before.png'),originalDiscPixels);await writeFile(join(output,'disc-'+name+'-after.png'),seatedDiscPixels)}
@@ -1094,11 +1096,15 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await returnFromBadge(reel)
   const returning = reel.and(details.locator('[data-returning-disc]'))
   await returning.waitFor()
-  await page.waitForTimeout(230)
   const inAir=await returning.evaluate(el=>{
     const plate=el.querySelector('[data-native-print]')!
     const art=plate.querySelector('figure,.art')!
-    return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim(),artScale:new DOMMatrixReadOnly(getComputedStyle(art).transform).a}
+    const animations=[el,plate].flatMap(node=>node.getAnimations())
+    const times=animations.map(animation=>animation.currentTime)
+    try {
+      animations.forEach(animation=>{animation.currentTime=320})
+      return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim(),artScale:new DOMMatrixReadOnly(getComputedStyle(art).transform).a}
+    } finally {animations.forEach((animation,i)=>{animation.currentTime=times[i]})}
   })
   assert.ok(inAir.transform.every((value,index)=>Math.abs(value-raised[index])<.01),'the badge stays at the viewing position while its center hole forms')
   assert.ok(parseFloat(inAir.hole)>0,'the disc aperture starts forming before the reward moves toward the tray')

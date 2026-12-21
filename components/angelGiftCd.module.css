@@ -417,16 +417,14 @@ dialog.inspectDialog[data-inspecting] {
 .inspectDialog .inspectReturnShell {position:absolute;inset:0;width:100%;z-index:-1;display:block;pointer-events:none;
   opacity:1;transform:none;transition:opacity .22s ease;}
 .inspectDialog .inspectReel[data-expanded] .inspectReturnShell {opacity:0;transition:opacity .23s ease;}
-/* Contract the visible medal at full strength first. Reveal the optics as
-   the circle forms, but don't dissolve to the print until the rim has closed. */
+/* Shape the single sharp plate first. The optical shell never carries a
+   second readable print here, nor a bare silver face behind the contracting art. */
+.inspectDialog .inspectReel[data-single-disc] .inspectReturnShell {background:color-mix(in srgb,var(--sleeve,#554047) 56%,#1c141d);}
+.inspectDialog .inspectReel[data-single-disc] .inspectReturnShell .discEtching {opacity:.12;}
 .inspectDialog .inspectReel[data-returning-disc] :is(.inspectTexture,.inspectReturnShell) {scale:var(--ecfc-inspect-tuck);}
-.inspectDialog .inspectReel[data-returning-disc] .inspectReturnShell {opacity:1;transition:opacity .36s .38s ease-in-out;}
+.inspectDialog .inspectReel[data-returning-disc] .inspectReturnShell {opacity:1;transition:opacity .40s .32s ease-in-out;}
 .inspectDialog .inspectReel[data-returning-disc] .inspectTexture {
-  transition:--ecfc-inspect-hole .66s .03s ease-in-out,--ecfc-inspect-outer .72s cubic-bezier(.3,.1,.65,.94),filter .72s ease,opacity .25s .72s ease-in-out;}
-.inspectDialog .inspectReel[data-returning-disc][data-still-disc] .inspectTexture {opacity:0;}
-.inspectDialog .inspectReel[data-returning-disc][data-still-disc] .inspectReturnShell .discInk {
-  animation:inspectRestoreInk .25s .72s ease-in-out both;}
-@keyframes inspectRestoreInk {from {opacity:0;} to {opacity:1;}}
+  transition:--ecfc-inspect-hole .66s .03s ease-in-out,--ecfc-inspect-outer .72s cubic-bezier(.3,.1,.65,.94),filter .72s ease,opacity .45s .25s ease-in-out;}
 .inspectDialog[data-reduced] .inspectReturnShell {transition:none;}
 /* The expanded art already has its own alpha. Stop masking the settled badge so 3D detail is sampled from the original. */
 .inspectReel[data-view="badge"][data-expanded] .inspectTexture {mask-image:none;}
