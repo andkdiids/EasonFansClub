@@ -494,14 +494,26 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           const animations=[el,shell,plate].flatMap(node=>node.getAnimations())
           const times=animations.map(animation=>animation.currentTime)
           try{
-            animations.forEach(animation=>{animation.currentTime=400})
-            return {pose:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),opacity:Number(getComputedStyle(shell).opacity),
+            const frames=[0,125,250,360,520].map(ms=>{
+              animations.forEach(animation=>{animation.currentTime=ms})
+              const surface=getComputedStyle(shell),art=getComputedStyle(plate)
+              return {ring:Number(surface.opacity),badge:Number(art.opacity),
+                outer:parseFloat(art.getPropertyValue('--ecfc-inspect-outer')),
+                inner:parseFloat(art.getPropertyValue('--ecfc-inspect-hole'))}
+            })
+            return {frames,pose:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),opacity:Number(getComputedStyle(shell).opacity),
               radius:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-outer').trim(),
               aperture:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim(),
               hole:getComputedStyle(shell).maskImage}
           }finally{animations.forEach((animation,i)=>{animation.currentTime=times[i]})}
         })
         assert.ok(circularBeforeDescent.pose.every((value,i)=>Math.abs(value-raisedPose[i])<.01),'disc forms before the return movement')
+        const [start, early, mid, overlap, formed]=circularBeforeDescent.frames
+        assert.ok(start.outer>early.outer && early.outer>mid.outer && mid.outer>overlap.outer && overlap.outer>formed.outer,
+          'outer edge contracts through distinct intermediate frames, rather than snapping')
+        assert.ok(early.badge>.98 && early.ring<.02 && early.inner>start.inner,'the original art stays visible while its center opens')
+        assert.ok(overlap.ring>.4 && overlap.ring<.6 && overlap.badge>.4 && overlap.badge<.6,
+          'the disc and badge surfaces hand off across intermediate frames')
         assert.equal(circularBeforeDescent.radius,'100%','no medal frame outside the round edge')
         assert.equal(circularBeforeDescent.aperture,'29%','the print is cut around the hub before descending')
         assert.equal(circularBeforeDescent.opacity,1,'the circular shell is fully present while still raised')
