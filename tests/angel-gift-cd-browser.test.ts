@@ -480,7 +480,26 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
         const inAirTexture=await reel.locator('[data-native-print]').elementHandle()
         assert.ok(inAirTexture,'revealed badge has a live plate')
+        const raisedPose=await reel.evaluate(el=>Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()))
         await returnFromBadge(reel)
+        const circularBeforeDescent=await reel.evaluate(el=>{
+          const shell=el.querySelector('[data-inspect-disc-shell]')!
+          const plate=el.querySelector('[data-native-print]')!
+          const animations=[el,shell,plate].flatMap(node=>node.getAnimations())
+          const times=animations.map(animation=>animation.currentTime)
+          try{
+            animations.forEach(animation=>{animation.currentTime=400})
+            return {pose:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),opacity:Number(getComputedStyle(shell).opacity),
+              radius:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-outer').trim(),
+              aperture:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim(),
+              hole:getComputedStyle(shell).maskImage}
+          }finally{animations.forEach((animation,i)=>{animation.currentTime=times[i]})}
+        })
+        assert.ok(circularBeforeDescent.pose.every((value,i)=>Math.abs(value-raisedPose[i])<.01),'disc forms before the return movement')
+        assert.equal(circularBeforeDescent.radius,'100%','no medal frame outside the round edge')
+        assert.equal(circularBeforeDescent.aperture,'29%','the print is cut around the hub before descending')
+        assert.equal(circularBeforeDescent.opacity,1,'the circular shell is fully present while still raised')
+        assert.match(circularBeforeDescent.hole,/rgba\(0, 0, 0, 0\) 12\.2%, rgb\(0, 0, 0\) 12\.7%/,'the circular shell retains a real hole')
         await detail.locator('[data-view="disc"]').waitFor()
         const seated=await reel.locator('[data-native-print]').evaluate((element,original)=>{
           const backing=element.closest('[data-inspect-tray]')?.querySelector('[data-print-replaced]')

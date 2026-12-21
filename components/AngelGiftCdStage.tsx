@@ -174,6 +174,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
           <div className={css.inspectTexture} style={{'--disc-print-zoom':1.28*Math.max(artAspect,1/artAspect)} as CSSProperties} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
             {view === 'opening' ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
           </div>
+          {interactiveBadge && revealedPlate ? <span className={css.inspectReturnShell} data-inspect-disc-shell="" aria-hidden="true"><DiscHub /></span> : null}
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
             data-manual={interactiveBadge && view === 'badge' || undefined}
             disabled={closing || (view !== "disc" && view !== "badge") || (view === "disc" && preparingGif)}
