@@ -289,6 +289,29 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         assert.equal(metric.ink, look.ink)
         return dialog
       }
+      async function verifyReturn(details: ReturnType<typeof page.locator>) {
+        const recessOffset = await details.locator("[data-inspect-tray]").evaluate(el=>{
+          const recess = getComputedStyle(el, "::before")
+          const disc = getComputedStyle(el.querySelector("[data-printed]")!)
+          return Math.hypot(parseFloat(recess.left)-parseFloat(disc.left),parseFloat(recess.top)-parseFloat(disc.top))
+        })
+        assert.ok(recessOffset < .5, "the tray recess stays centered under the disc")
+        const lid = details.locator("[data-inspect-lid]")
+        const shadow = await lid.evaluate(el=>getComputedStyle(el).boxShadow)
+        assert.match(shadow, /inset/)
+        assert.equal(shadow.split(/\),/).length, 1, "transparent lid has no detached cast shadow")
+        await details.locator("button[class*=detailClose]").click()
+        const landing = details.locator("[data-inspect-landing] [data-disc-art]")
+        await landing.waitFor({state:"attached"})
+        const ink = await landing.evaluate(el=>{
+          const source = document.querySelector("[data-borrowed] [data-disc-art]")!
+          return {source:source.getAttribute("src"),returning:el.getAttribute("src"),
+            scale:getComputedStyle(source).transform,landingScale:getComputedStyle(el).transform}
+        })
+        assert.equal(ink.returning, ink.source, "final frame uses the exact on-shelf print")
+        assert.equal(ink.landingScale, ink.scale, "no new zoom at the shelf hand-off")
+        await details.waitFor({state:"hidden"})
+      }
       if (screenshotOnly) {
         const textAlignment = await stage.evaluate(el => {
           const fronts=[...el.querySelectorAll<SVGTextElement>('[data-cd-case-brand]')];
@@ -331,8 +354,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const cabinetSource = archive.locator('[data-cabinet-cd]').first()
         const cabinetInspect = await verifyCaseHandoff(cabinetSource, false)
         await cabinetInspect.locator('[data-view="disc"]').waitFor()
-        await cabinetInspect.locator('button[class*="detailClose"]').click()
-        await cabinetInspect.waitFor({state:'hidden'})
+        await verifyReturn(cabinetInspect)
         await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
         const firstCase = stage.locator('[data-cd-index][data-active]')
         await verifyCaseHandoff(firstCase, true)
@@ -372,13 +394,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
 
       const checkCabinet = await verifyCaseHandoff(page.locator("[data-cabinet-cd]").first(), false)
       await checkCabinet.locator("[data-view=disc]").waitFor()
-      await checkCabinet.locator("button[class*=detailClose]").click()
-      await checkCabinet.waitFor({state:"hidden"})
+      await verifyReturn(checkCabinet)
       await stage.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}))
       const checkRack = await verifyCaseHandoff(stage.locator("[data-cd-index][data-active]"), true)
       await checkRack.locator("[data-view=disc]").waitFor()
-      await checkRack.locator("button[class*=detailClose]").click()
-      await checkRack.waitFor({state:"hidden"})
+      await verifyReturn(checkRack)
       assert.equal(posts, 0, "both inspections are read-only")
       await stage.scrollIntoViewIfNeeded()
       const startIndex=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')

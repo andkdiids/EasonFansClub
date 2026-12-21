@@ -72,15 +72,18 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const complete = useRef(onClose)
   complete.current = onClose
   const timer = useRef(0)
+  const settleTimer = useRef(0)
   const initiated = useRef(false)
   const historyKey = useId()
   const [closing, setClosing] = useState(false)
   const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
   const [returningBadge, setReturningBadge] = useState(false)
+  const [returningPrint, setReturningPrint] = useState(false)
   const [artAspect, setArtAspect] = useState(1)
   const interactiveBadge = Boolean(prize.badgeId && prize.image)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
-  const nativePrint = view !== 'opening' && (motionStatus === 'playing' || view !== 'disc')
+  // Return to the exact captured shelf print before the case travels home.
+  const nativePrint = !returningPrint && view !== 'opening' && (motionStatus === 'playing' || view !== 'disc')
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
   // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
   const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
@@ -105,8 +108,11 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     if (initiated.current) return
     initiated.current = true
     if (!alreadyBack && history.state?.ecfcCdInspection === historyKey) history.back()
-    setReturningBadge(view === 'badge' || view === 'to-badge' || view === 'to-disc')
+    const needsMorph = view === 'badge' || view === 'to-badge' || view === 'to-disc'
+    setReturningBadge(needsMorph)
     setClosing(true)
+    if (!needsMorph || reduced) setReturningPrint(true)
+    else settleTimer.current = window.setTimeout(() => setReturningPrint(true), 940)
     timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 1840)
   }
   const closeAction = useRef(close)
@@ -131,6 +137,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     // Body position is restored even if a mobile browser adjusts it for a modal.
     return () => {
       window.clearTimeout(timer.current)
+      window.clearTimeout(settleTimer.current)
       window.removeEventListener('popstate', handleBack)
       if (dialog.open) dialog.close()
       if (Math.abs(window.scrollY - originalY) > 1) window.scrollTo(originalX, originalY)
@@ -144,8 +151,9 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   return <dialog ref={ref} className={css.inspectDialog} style={sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
-    <div className={css.inspectFlight}>
-      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil={view === "disc" && !nativePrint} inspection={
+    <div className={css.inspectFlight} data-inspect-flight="">
+      {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} /></div> : null}
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil={view === "disc" && !nativePrint && !closing} inspection={
         <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined}>
           <div className={css.inspectTexture} style={{'--disc-print-zoom':1.28*Math.max(artAspect,1/artAspect)} as CSSProperties} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
             {view === 'opening' ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
@@ -211,12 +219,12 @@ function SleeveImage({ prize }: { prize: CdPrize }) {
     : null
 }
 
-function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean }) {
+function JewelFront({ prize, palette, cabinet = false, hinged = false, printSource }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean; printSource?: string }) {
   return <span className={css.front} data-cd-case-front="" data-hinged={hinged || undefined} style={{ "--sleeve": sleeveColor(prize, palette) } as CSSProperties}>
     {!hinged ? <SleeveImage prize={prize} /> : null}
     {!hinged ? <span className={css.coverRule} /> : null}
     {!hinged ? <span className={css.pressedDisc} data-cd-disc="" aria-hidden="true">
-      <CdDiscInk prize={prize} cabinet={cabinet} />
+      <CdDiscInk prize={prize} cabinet={cabinet} printSource={printSource} />
       <DiscHub />
       <span className={css.discEtching} />
     </span> : null}
