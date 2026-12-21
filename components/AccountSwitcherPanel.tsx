@@ -2,25 +2,8 @@
 
 import { useRef, useState, type FormEvent } from 'react'
 import { SafeAvatar } from '@/components/SafeAvatar'
-import type { AvatarFramePublicInfo } from '@/lib/avatar-frame'
-import { createBrowserAccountTransport, type BrowserAccountAction, type BrowserAccountView } from '@/lib/web-account-browser'
-
-export type WebAccountRow = Readonly<{
-  slotId: string
-  uid: number
-  nickname: string
-  avatarUrl: string | null
-  frame: AvatarFramePublicInfo | null
-  current: boolean
-  status: 'VALID' | 'EXPIRED'
-}>
-
-export type AccountSwitcherSnapshot = Readonly<{
-  view: BrowserAccountView | null
-  accounts: readonly WebAccountRow[]
-  maxSlots: number
-}>
-
+import { createBrowserAccountTransport, type BrowserAccountAction } from '@/lib/web-account-browser'
+import type { AccountSwitcherSnapshot, WebAccountRow } from '@/lib/web-account-snapshot'
 type Options = Readonly<{
   snapshot: AccountSwitcherSnapshot
   beforeChange: (action: BrowserAccountAction['action']) => Promise<boolean>

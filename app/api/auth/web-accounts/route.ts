@@ -79,7 +79,11 @@ export async function GET(request: NextRequest) {
         && frame.AvatarFrame.status === 'ACTIVE' && (!frame.expiresAt || frame.expiresAt > now) ? frame.AvatarFrame : null
       return {
         slotId: id, uid: user.uid, nickname: getPublicUserDisplayName(user), avatarUrl: publicImageUrl(user.Profile?.avatarUrl),
-        frame: woreFrame ? { ...woreFrame, imageUrl: publicImageUrl(woreFrame.imageUrl) } : null,
+        frame: woreFrame ? {
+          frameId: woreFrame.id, name: woreFrame.name, imageUrl: publicImageUrl(woreFrame.imageUrl),
+          avatarScale: woreFrame.avatarScale, avatarOffsetX: woreFrame.avatarOffsetX,
+          avatarOffsetY: woreFrame.avatarOffsetY, frameScale: woreFrame.frameScale,
+        } : null,
         current: id === container.activeSlotId, status: isValid ? 'VALID' : 'EXPIRED',
         lastUsedAt: lastUsedAt.toISOString(),
       }

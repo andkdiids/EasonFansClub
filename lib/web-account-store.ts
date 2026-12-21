@@ -90,7 +90,7 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
               id: true, uid: true, nickname: true, username: true, usernameModerationStatus: true, nicknameModerationStatus: true,
               Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true } },
               EquippedAvatarFrame: { select: { status: true, userId: true, expiresAt: true, AvatarFrame: {
-                select: { imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true },
+                select: { id: true, name: true, imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true },
               } } },
             } },
           },
