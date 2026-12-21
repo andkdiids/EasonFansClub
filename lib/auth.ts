@@ -12,6 +12,8 @@ import { hasPasswordInvalidation } from '@/lib/auth-password-invalidation'
 import { publicModerationUserName } from '@/lib/content-moderation'
 import { getEquippedBadgesForUser } from '@/lib/badge-service'
 import type { EquippedBadgeView } from '@/lib/badge-types'
+import { getWebAccountRequestActor } from '@/lib/web-account-ingress'
+import { webAccountCookieName } from '@/lib/web-account-web-policy'
 
 export { authCookieName, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-cookie'
 
@@ -96,8 +98,7 @@ export async function verifySessionToken(token?: string) {
   }
 }
 
-async function getSessionUsersFromCookie() {
-  const cookieStore = await cookies()
+async function getLegacySessionUsersFromCookie(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   // Domain=.ecfc.fans and historical host-only cookies can coexist after a
   // host migration or an interrupted rolling refresh. Match middleware: test
   // every same-name cookie instead of trusting whichever one get() returns.
@@ -110,11 +111,26 @@ async function getSessionUsersFromCookie() {
   return users
 }
 
-export async function getSessionUserFromCookie() {
-  return (await getSessionUsersFromCookie())[0] || null
+const requestWebUser = new WeakMap<object, Promise<SessionUser | null>>()
+
+async function getWebCookieIdentity(cookieStore: Awaited<ReturnType<typeof cookies>>) {
+  const actor = getWebAccountRequestActor()
+  if (!actor) return cookieStore.has(webAccountCookieName) ? { user: null } : null
+  let user = requestWebUser.get(actor)
+  if (!user) {
+    user = getCurrentUserForSessionUser({ id: actor.userId } as SessionUser, false)
+    requestWebUser.set(actor, user)
+  }
+  return { user: await user }
 }
 
-async function getCurrentUserForSessionUser(sessionUser: SessionUser | null) {
+export async function getSessionUserFromCookie() {
+  const cookieStore = await cookies()
+  const enrolled = await getWebCookieIdentity(cookieStore)
+  return enrolled ? enrolled.user : (await getLegacySessionUsersFromCookie(cookieStore))[0] || null
+}
+
+async function getCurrentUserForSessionUser(sessionUser: SessionUser | null, useSharedCache = true) {
   if (!sessionUser) return null
 
   const now = Date.now()
@@ -131,7 +147,7 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null) {
     }
 
     const cached = currentUserCache.get(sessionUser.id)
-    if (cached && cached.expiresAt > now) {
+    if (useSharedCache && cached && cached.expiresAt > now) {
       if (cached.promise) return cached.promise
       return cached.user
     }
@@ -188,9 +204,9 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null) {
       }
     })
 
-    currentUserCache.set(sessionUser.id, { expiresAt: now + currentUserCacheTtlMs, user: null, promise: lookup })
+    if (useSharedCache) currentUserCache.set(sessionUser.id, { expiresAt: now + currentUserCacheTtlMs, user: null, promise: lookup })
     const currentUser = await lookup
-    currentUserCache.set(sessionUser.id, { expiresAt: Date.now() + currentUserCacheTtlMs, user: currentUser })
+    if (useSharedCache) currentUserCache.set(sessionUser.id, { expiresAt: Date.now() + currentUserCacheTtlMs, user: currentUser })
 
     return currentUser
   } catch (error) {
@@ -223,7 +239,10 @@ export async function getCurrentUserById(userId: string) {
 }
 
 export async function getCurrentUser() {
-  const sessionUsers = await getSessionUsersFromCookie()
+  const cookieStore = await cookies()
+  const enrolled = await getWebCookieIdentity(cookieStore)
+  if (enrolled) return enrolled.user
+  const sessionUsers = await getLegacySessionUsersFromCookie(cookieStore)
   for (const sessionUser of sessionUsers) {
     const user = await getCurrentUserForSessionUser(sessionUser)
     if (user) return user

@@ -5,6 +5,8 @@ import next from 'next'
 import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/dist/compiled/ws'
 import { authCookieName, getCurrentUserFromSessionToken } from './lib/auth'
 import { getClientIpFromHeaders } from './lib/client-ip'
+import { webAccountCookieValues, withWebAccountIngress } from './lib/web-account-ingress'
+import { isWebAccountRuntimeEnabled, webAccountStore } from './lib/web-account-runtime'
 import { hasValidRequestOrigin } from './lib/security'
 import { ensureRuntimeObservability } from './lib/runtime-observability'
 import { startGlobalPointsGrantWorker } from './lib/global-points-grant-worker'
@@ -189,6 +191,12 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
     return null
   }
 
+  // Enrolled sockets require a separate live identity check; never use a legacy cookie.
+  if (!mobileAttempted && webAccountCookieValues(request.headers.cookie).length > 0) {
+    rejectUpgrade(socket, 401, 'Unauthorized', url.pathname)
+    return null
+  }
+
   if (!tokens.length && !mobileAttempted) {
     rejectUpgrade(socket, 401, 'Unauthorized', url.pathname)
     return null
@@ -265,8 +273,9 @@ async function start() {
     ? startMobilePushWorker()
     : null
 
+  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled)
   const server = createServer((request, response) => {
-    void handle(request, response)
+    void dispatch(request, response)
   })
   const websocketServer = new WebSocketServer({
     noServer: true,

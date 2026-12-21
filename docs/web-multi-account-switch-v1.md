@@ -17,8 +17,9 @@ The integration must bind server-issued proof to the same validated login and pr
 
 ### Dormant Node request fence
 
-The HTTP wrapper is tested through a real loopback HTTP server but is not yet
-attached to the deployed Node server. A saved-account request cannot use a
+The HTTP wrapper is tested through a real loopback HTTP server and wired to
+the custom Node entry in the development branch. A single hard readiness gate
+keeps cookie issuance and enrolled admission disabled. A saved-account request cannot use a
 header as authority: the cookie resolves the actual actor and the page's group
 and generation only serve as preconditions. AsyncLocalStorage keeps the admitted
 actor stable even if a different request switches the container. Missing or
@@ -28,7 +29,11 @@ endpoint remains independently gated and checks its own authority. Slot
 validity has been moved out of the legacy credential adapter to avoid an auth
 import cycle.
 
-Before enabling: wire Node and both cookie readers to the same actor, verify
+Both Node cookie readers consult the admitted actor and bypass the shared
+user cache for that request; without scope, an enrolled cookie cannot fall
+back to the legacy JWT. Legacy-only sockets retain their existing handler.
+
+Before enabling: verify
 no-cache enforcement through Next and the reverse proxy, and add explicit
 top-level document bootstrap without giving API/RSC reads a bypass based on
 request headers. Audit legacy cookie-only mutation routes, both origins, static

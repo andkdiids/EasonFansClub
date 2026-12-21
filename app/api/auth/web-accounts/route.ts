@@ -6,18 +6,13 @@ import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, rateLimitResponse } from '@/lib/security'
 import { verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/lib/web-account-credentials'
-import { isCurrentWebAccountProof } from '@/lib/web-account-validity'
+import { isWebAccountRuntimeEnabled, webAccountStore as store } from '@/lib/web-account-runtime'
 import { parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
-import { createWebAccountStore } from '@/lib/web-account-store'
 import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountPolicy } from '@/lib/web-account-web-policy'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-// The transport must not issue a cookie until all HTTP, sockets and client
-// state isolation entry points recognize enrolled accounts. No env override yet.
-const identityRuntimeIntegrated = false
-const store = createWebAccountStore(prisma, isCurrentWebAccountProof)
 const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
 
 const statusByCode: Record<string, number> = {
@@ -67,7 +62,7 @@ function cookieHandle(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const policy = webAccountPolicy()
-  if (!identityRuntimeIntegrated || !policy.enabled) return reply('DISABLED')
+  if (!isWebAccountRuntimeEnabled()) return reply('DISABLED')
   const fetchSite = request.headers.get('sec-fetch-site')
   if (request.headers.has('authorization') || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) return reply('INVALID_ORIGIN')
   const cookie = cookieHandle(request)
@@ -98,7 +93,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const policy = webAccountPolicy()
-  if (!identityRuntimeIntegrated || !policy.enabled) return reply('DISABLED')
+  if (!isWebAccountRuntimeEnabled()) return reply('DISABLED')
   if (!sameOriginWebAccountMutation(request, process.env.NODE_ENV !== 'production')) return reply('INVALID_ORIGIN')
   try {
     const limit = await enforceApiRateLimit(request, null, { endpoint: '/api/auth/web-accounts', ip: { limit: 30, windowSeconds: 60 } })
