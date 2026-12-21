@@ -830,7 +830,7 @@ export function AngelGiftClient({ initialData }: Props) {
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
           <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div></div>
-          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} prizes={cdCabinet} onDetails={setCdPreview} />
+          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} />
         </section>
 
         </div></div><div className={styles.details}>

@@ -39,7 +39,7 @@ function sampleArt(i: number) {
     '<path d="M64 28c4 19 14 28 31 34-17 5-27 15-31 36-4-21-14-31-31-36 17-6 27-15 31-34Z" fill="#f0d6a7" stroke="#fff1cb" stroke-width="1.5"/><circle cx="64" cy="63" r="12" fill="#473132" stroke="#fff4ce"/>',
     '<path d="M37 67c8 24 39 31 53 1-16 10-24-2-18-30-27 1-38 13-35 29Z" fill="#eed1a9" stroke="#fff3d1"/><path d="m90 40 2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#fff7e5"/>',
   ]
-  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><radialGradient id="metal" cy=".3"><stop stop-color="'+ink+'"/><stop offset=".54" stop-color="#885c49"/><stop offset="1" stop-color="#2c2231"/></radialGradient><linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fde9b6"/><stop offset=".43" stop-color="#b8875e"/><stop offset=".7" stop-color="#ffdfb2"/><stop offset="1" stop-color="#a37750"/></linearGradient></defs><path d="M64 6 79 14 96 17 103 31 115 43 114 60 120 77 110 91 103 108 86 111 64 122 43 113 25 110 18 94 7 79 13 63 11 44 24 31 31 17 48 14Z" stroke="url(#gold)" stroke-width="3" fill="url(#metal)"/><circle cx="64" cy="64" r="49" fill="none" stroke="url(#gold)" stroke-width="1.3"/><circle cx="64" cy="64" r="43" fill="#201924" fill-opacity=".45" stroke="#f7ca98" stroke-dasharray="2 2"/>'+symbols[i % symbols.length]+'<text x="64" y="111" text-anchor="middle" font-size="7" letter-spacing="1.2" fill="#ffe6ba" font-family="serif">ECFC</text></svg>'
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><radialGradient id="metal" cy=".3"><stop stop-color="'+ink+'"/><stop offset=".54" stop-color="#885c49"/><stop offset="1" stop-color="#2c2231"/></radialGradient><linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fde9b6"/><stop offset=".43" stop-color="#b8875e"/><stop offset=".7" stop-color="#ffdfb2"/><stop offset="1" stop-color="#a37750"/></linearGradient></defs><path d="M64 6 79 14 96 17 103 31 115 43 114 60 120 77 110 91 103 108 86 111 64 122 43 113 25 110 18 94 7 79 13 63 11 44 24 31 31 17 48 14Z" stroke="url(#gold)" stroke-width="3" fill="url(#metal)"/><circle cx="64" cy="64" r="49" fill="none" stroke="url(#gold)" stroke-width="1.3"/><circle cx="64" cy="64" r="43" fill="#201924" fill-opacity=".45" stroke="#f7ca98" stroke-dasharray="2 2"/>'+symbols[i % symbols.length]+'</svg>'
 }
 
 async function build(round: ReturnType<typeof makeRound>, other: ReturnType<typeof makeRound>) {
@@ -185,6 +185,10 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         return faces.map(face=>({width:(face as HTMLElement).offsetWidth,height:(face as HTMLElement).offsetHeight,transform:getComputedStyle(face).transform}))
       })
       assert.equal(caseFaces.length,4,'jewel cases have four physical edge planes')
+      assert.ok(await stage.locator('[data-cd-index][data-active] [data-cd-case-brand]').evaluate(el=>el.textContent==='ECFC' && getComputedStyle(el).writingMode==='vertical-rl' && getComputedStyle(el).textOrientation==='upright'),'ECFC is on the front edge, printed vertically and separate from the disc')
+      const spines = stage.locator('[data-cd-index] [data-cd-spine-title]')
+      const initialSpines = await spines.allTextContents()
+      assert.ok(initialSpines.length > 2 && initialSpines.every(label => label === 'Recording Sessions I'), 'both physical edges use the campaign name, never the prize name')
       const rackDepth=await stage.locator('[data-cd-index]').evaluateAll(cases=>cases.map(el=>{
         const style=getComputedStyle(el)
         const edge=el.querySelector('[class*="jewelEdges"] > i:nth-child(2)') as HTMLElement
@@ -266,6 +270,13 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await detail.waitFor()
         await page.waitForTimeout(400)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
+        await detail.getByRole('button',{name:'关闭奖品详情'}).click()
+        await detail.waitFor({state:'hidden'})
+        await page.getByRole('button',{name:/Recording Sessions II/}).click()
+        await stage.locator('[data-cd-index] [data-cd-spine-title]').first().filter({hasText:'Recording Sessions II'}).waitFor({state:'attached'})
+        const nextTitle = await stage.locator('[data-cd-spine-title]').allTextContents()
+        assert.deepEqual(nextTitle,[second.title,second.title],'the next campaign owns both sides with no previous title')
+        assert.equal(posts,0,'browsing and switching do not draw')
         await context.close(); continue
       }
 

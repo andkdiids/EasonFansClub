@@ -28,10 +28,10 @@ const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, v
 const pad = (value: number) => String(value).padStart(2, '0')
 const tau = Math.PI * 2
 const swatches = ['#403a32', '#512d30', '#253c43', '#403348', '#383f31', '#5c4034']
-export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; cabinet: boolean; opener: HTMLElement; origin: { x: number; y: number; width: number; height: number } }
-export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, opener: HTMLElement, cabinet = false): CdInspectSelection {
+export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; caseTitle: string; cabinet: boolean; opener: HTMLElement; origin: { x: number; y: number; width: number; height: number } }
+export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, caseTitle: string, opener: HTMLElement, cabinet = false): CdInspectSelection {
   const origin = opener.getBoundingClientRect()
-  return { prize, index, theme, opener, cabinet, origin: { x: origin.x, y: origin.y, width: origin.width, height: origin.height } }
+  return { prize, index, theme, caseTitle, opener, cabinet, origin: { x: origin.x, y: origin.y, width: origin.width, height: origin.height } }
 }
 
 const Chop = ({ className }: { className?: string }) => <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -62,7 +62,7 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
 }
 
 export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean }) {
-  const { prize, origin, index, theme, opener, cabinet } = selection
+  const { prize, origin, index, theme, caseTitle, opener, cabinet } = selection
   const ref = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const savedFocus = useRef<HTMLElement | null>(null)
@@ -125,7 +125,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className={css.inspectFlight} aria-hidden="true">
-      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet }} />
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle }} />
     </div>
     <div className={css.inspectReveal}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
@@ -152,9 +152,11 @@ function CdDiscInk({ prize, cabinet = false }: { prize: CdPrize; cabinet?: boole
   </span>
 }
 
-function JewelEdges({ lid = false }: { lid?: boolean }) {
+function JewelEdges({ lid = false, caseTitle }: { lid?: boolean; caseTitle?: string }) {
   return <span className={css.jewelEdges} data-lid-edge={lid || undefined} aria-hidden="true">
-    <i /><i /><i /><i />
+    <i>{caseTitle ? <span className={css.sideStamp} data-cd-spine-title="">{caseTitle}</span> : null}</i>
+    <i>{caseTitle ? <span className={css.sideStamp} data-cd-spine-title="">{caseTitle}</span> : null}</i>
+    <i /><i />
   </span>
 }
 
@@ -172,12 +174,12 @@ function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize
       <DiscHub />
       <span className={css.discEtching} />
     </span> : null}
-    <span className={css.spine}>{prize.series && prize.series !== prize.title ? prize.series : ''}</span>
+    <span className={css.spine} aria-hidden="true"><span className={css.caseBrand} data-cd-case-brand="">ECFC</span></span>
     <span className={css.glass} />
   </span>
 }
 
-export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPrize[]; theme: CdShelfTheme; onDetails: (selection: CdInspectSelection) => void }) {
+export function AngelGiftCdCabinet({ prizes, theme, title, onDetails }: { prizes: CdPrize[]; theme: CdShelfTheme; title: string; onDetails: (selection: CdInspectSelection) => void }) {
   const cabinetRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(3)
   useEffect(() => {
@@ -205,8 +207,8 @@ export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPri
         const i = rowIndex * columns + local
         return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i}
           aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡` : `查看唱片 ${prize.title}`}
-          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, event.currentTarget, true))}>
-          <JewelEdges /><JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
+          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, title, event.currentTarget, true))}>
+          <JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
         </button>
       })}
     </div>) : <div className={css.archiveEmpty}>本期暂无可陈列唱片</div>}
@@ -219,12 +221,12 @@ function DrawDiscMark() {
 
 type MysteryProps = { theme: CdShelfTheme } & (
   { title: string; browsing?: never } |
-  { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean } }
+  { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean; caseTitle: string } }
 )
 
 function Mystery({ title, theme, browsing }: MysteryProps) {
   return <div className={css.mystery}>
-    <div className={css.tray}><JewelEdges /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}<DiscHub /></div></div>
+    <div className={css.tray}><JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}<DiscHub /></div></div>
     <div className={css.lid} data-inspect-lid={Boolean(browsing) || undefined}>
       <JewelEdges lid />
       {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : <>
@@ -667,9 +669,9 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
               goal.current = position.current
               manualUntil.current = performance.now() + 3900
               if (sound && !reduced) { audio.prepare(); audio.open() }
-              onDetails(createCdInspectSelection(prize, i, theme, source))
+              onDetails(createCdInspectSelection(prize, i, theme, title, source))
             }}
-          ><JewelEdges /><JewelFront prize={prize} palette={swatches[i % swatches.length]} /></button>
+          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} /></button>
         })}
         {!ordered.length ? <div className={css.empty}><Chop /><span>本期暂无可展示藏品</span></div> : null}
       </div>
