@@ -357,16 +357,21 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   const openBeforeDrag = useRef(false)
   const transport = useCdDeckTray<CdPrize>(deckEnabled, reducedMotion)
   const canLoad = (prize: CdPrize) => prize.type === 'BADGE' && Boolean(prize.image)
+  function loadDisc(prize: CdPrize, trusted: boolean, from?: {x:number;y:number}) {
+    if (!canLoad(prize)) return
+    const serial = transport.load(prize, from)
+    if (serial !== undefined) cdAudio.acceptedLoad(serial, trusted && audible)
+  }
   const gestures = useAngelGiftCdDrag<CdPrize>({
     target: deckTarget,
     enabled: deckEnabled,
     onArm: () => { openBeforeDrag.current = deckOpen; setDeckOpen(true) },
     onCancel: () => setDeckOpen(openBeforeDrag.current),
-    onDrop: (prize, point) => { if(canLoad(prize)) transport.load(prize, point) },
+    onDrop: (prize, point, trusted) => loadDisc(prize, trusted, point),
   })
   const deck: CdDeckInteraction | undefined = deckEnabled ? {
     dragging: !!gestures.drag, canLoad, begin:gestures.begin, preventDragClick:gestures.preventDragClick,
-    load:(prize) => { if(canLoad(prize)){setDeckOpen(true);transport.load(prize)} },
+    load:(prize, trusted) => { if(canLoad(prize)){setDeckOpen(true);loadDisc(prize, trusted)} },
   } : undefined
   const deckOwner = useRef(data.user?.id)
   const cancelDeckDrag=gestures.cancel
@@ -376,17 +381,19 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     const changed = deckOwner.current !== data.user?.id
     deckOwner.current = data.user?.id
     if (changed || transport.tray || deckOpen) {
+      cdAudio.stopTransport()
       cancelDeckDrag()
       resetDeck()
       setDeckOpen(false)
     }
-  }, [cancelDeckDrag, data.user?.id, deckEnabled, deckOpen, resetDeck, transport.tray])
+  }, [cancelDeckDrag, cdAudio, data.user?.id, deckEnabled, deckOpen, resetDeck, transport.tray])
   const loaded = transport.tray
   const deckSurface = deck ? <>
     <AngelGiftCdDeck expanded={deckOpen} onExpandedChange={open=>{gestures.cancel();setDeckOpen(open)}}
       dropTargetRef={deckTarget} dropState={gestures.drag ? gestures.drag.over ? 'over' : 'armed' : 'idle'} reduced={reducedMotion}
       tray={loaded ? { serial:loaded.serial, title:loaded.disc.title, phase:loaded.phase, from:loaded.from, face:<CdDeckDisc prize={loaded.disc} /> } : undefined}
-      onEject={transport.eject} />
+      onPlaybackStarted={cdAudio.stopTransport}
+      onEject={()=>{cdAudio.stopTransport(loaded?.serial);transport.eject()}} />
     {gestures.drag ? <div ref={gestures.ghost} className={cdStyles.deckGhost} data-deck-ghost="" aria-hidden="true"><CdDeckDisc prize={gestures.drag.disc} /></div> : null}
   </> : null
   const [recycleBusyByCampaign, setRecycleBusyByCampaign] = useState<Record<string, boolean>>({})
@@ -446,6 +453,12 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   }, [awardHost, awardId])
   const cdTheme = campaign?.cdShelf?.theme ?? DEFAULT_CD_THEME
   const audible = cdSound && cdTheme.sound
+  useEffect(() => {
+    if (!audible) cdAudio.stopTransport()
+    const hidden = () => { if (document.hidden) cdAudio.stopTransport() }
+    document.addEventListener('visibilitychange', hidden)
+    return () => document.removeEventListener('visibilitychange', hidden)
+  }, [audible, cdAudio])
   const cdPrizes = useMemo(() => campaign?.cdShelf?.prizes ?? (campaign?.prizes || []).filter((prize) =>
     isVisibleCdPrize({ ...prize, type: prize.type || (prize.badge ? 'BADGE' : 'POINTS') }),
   ).map((prize) => ({

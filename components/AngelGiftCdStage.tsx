@@ -36,7 +36,7 @@ export type CdDeckInteraction = {
   canLoad: (prize: CdPrize) => boolean
   begin: (event: PointerEvent<HTMLElement>, prize: CdPrize, onLift?: () => void, onRollback?: () => void) => void
   preventDragClick: (event: MouseEvent<HTMLElement>) => void
-  load: (prize: CdPrize) => void
+  load: (prize: CdPrize, trusted: boolean) => void
 }
 export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; caseTitle: string; cabinet: boolean; opener: HTMLElement; printSource?: string; origin: { x: number; y: number; width: number; height: number } }
 export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, caseTitle: string, opener: HTMLElement, cabinet = false): CdInspectSelection {
@@ -199,7 +199,7 @@ function CdLoadButton({ deck, prize, blocked, onLift, onRollback }: { deck:CdDec
   return <button type="button" className={css.deckLoadQuick} data-cd-load-quick=""
     aria-label="装入唱片机" aria-disabled={blocked || undefined}
     onPointerDown={event=>{if(!blocked) deck.begin(event,prize,onLift,onRollback)}} onClickCapture={deck.preventDragClick}
-    onClick={()=>{if(!blocked){onLift();deck.load(prize)}}}>
+    onClick={event=>{if(!blocked){onLift();deck.load(prize,event.nativeEvent.isTrusted)}}}>
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
       <circle cx="12" cy="12" r="8.3"/><circle cx="12" cy="12" r="1.75"/><path d="M15.4 6.9a5.1 5.1 0 0 1 2.1 3.1M8.6 17.1a5.1 5.1 0 0 1-2.1-3.1" strokeLinecap="round"/>
     </svg>
