@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type MouseEvent, type ReactNode } from 'react'
 import { toImageVariantUrl } from '@/lib/image-variants'
 import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
@@ -22,12 +22,17 @@ type Props = {
   sound: boolean
   onComplete: () => void
   onDetails?: (selection: CdInspectSelection) => void
+  deck?: CdDeckInteraction
 }
 const ease = (value: number) => 1 - (1 - value) ** 3
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
 const pad = (value: number) => String(value).padStart(2, '0')
 const tau = Math.PI * 2
 const swatches = ['#403a32', '#512d30', '#253c43', '#403348', '#383f31', '#5c4034']
+export type CdDeckInteraction = {
+  begin: (event: PointerEvent<HTMLButtonElement>, prize: CdPrize) => void
+  preventDragClick: (event: MouseEvent<HTMLButtonElement>) => void
+}
 export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; caseTitle: string; cabinet: boolean; opener: HTMLElement; origin: { x: number; y: number; width: number; height: number } }
 export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, caseTitle: string, opener: HTMLElement, cabinet = false): CdInspectSelection {
   const origin = opener.getBoundingClientRect()
@@ -61,7 +66,7 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
   </span>
 }
 
-export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean }) {
+export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false, deck, overlay }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean; deck?: CdDeckInteraction; overlay?: ReactNode }) {
   const { prize, origin, index, theme, caseTitle, opener, cabinet } = selection
   const ref = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -144,6 +149,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
           </div>
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
             disabled={closing || (view !== "disc" && view !== "badge") || (view === "disc" && preparingGif)}
+            onPointerDown={deck ? event => deck.begin(event,prize) : undefined} onClickCapture={deck?.preventDragClick}
             onClick={() => setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))} />
         </div>} />
     </div>
@@ -155,7 +161,12 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
       </> : null}
     </div>
+    {overlay}
   </dialog>
+}
+
+export function CdDeckDisc({ prize }: { prize: CdPrize }) {
+  return <span className={css.deckDisc} data-deck-disc="" aria-hidden="true"><CdDiscInk prize={prize} /><DiscHub /></span>
 }
 
 function CdDiscInk({ prize, cabinet = false }: { prize: CdPrize; cabinet?: boolean }) {
@@ -201,7 +212,7 @@ function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize
   </span>
 }
 
-export function AngelGiftCdCabinet({ prizes, theme, title, onDetails }: { prizes: CdPrize[]; theme: CdShelfTheme; title: string; onDetails: (selection: CdInspectSelection) => void }) {
+export function AngelGiftCdCabinet({ prizes, theme, title, onDetails, deck }: { prizes: CdPrize[]; theme: CdShelfTheme; title: string; onDetails: (selection: CdInspectSelection) => void; deck?: CdDeckInteraction }) {
   const cabinetRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(3)
   useEffect(() => {
@@ -229,6 +240,7 @@ export function AngelGiftCdCabinet({ prizes, theme, title, onDetails }: { prizes
         const i = rowIndex * columns + local
         return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i}
           aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡` : `查看唱片 ${prize.title}`}
+          onPointerDown={deck ? event=>deck.begin(event,prize) : undefined} onClickCapture={deck?.preventDragClick}
           onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, title, event.currentTarget, true))}>
           <JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
         </button>
@@ -366,7 +378,7 @@ function SceneParticles({ canvas, active, time, strength, tier, theme, visible }
   ctx.globalAlpha = 1
 }
 
-export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, paused = false, reduced = false, admin = false, audio, sound, onComplete, onDetails }: Props) {
+export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, paused = false, reduced = false, admin = false, audio, sound, onComplete, onDetails, deck }: Props) {
   const ordered = useMemo(() => sortCdPrizes(prizes), [prizes])
   const stage = useRef<HTMLElement>(null)
   const transport = useRef<HTMLDivElement>(null)
@@ -686,6 +698,10 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
             style={{ '--initial-x': `${offset * 25}%`, '--initial-y': `${-Math.abs(offset) * 8}%`, '--initial-z': `${-Math.abs(offset) * 49}px`, '--initial-roll': `${Math.sign(offset) * Math.min(62, Math.abs(offset) * 28)}deg`, zIndex: 90 - Math.abs(offset) * 13 } as CSSProperties}
             ref={(node) => { if (node) slots.current.set(prize.id, node); else slots.current.delete(prize.id) }}
             aria-label={`查看奖品 ${prize.title}`}
+            onPointerDown={deck && i === index ? event=>{
+              if(!(event.target instanceof Element) || !event.target.closest("[data-cd-rack-grip]")) return
+              event.stopPropagation(); deck.begin(event,prize)
+            } : undefined} onClickCapture={deck?.preventDragClick}
             onClick={(event) => {
               if (blockClick.current || !onDetails) return
               const source = event.currentTarget
@@ -694,7 +710,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
               if (sound && !reduced) { audio.prepare(); audio.open() }
               onDetails(createCdInspectSelection(prize, i, theme, title, source))
             }}
-          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} /></button>
+          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} />{deck && i === index ? <span className={css.deckGrip} data-cd-rack-grip="" aria-hidden="true"><i/><i/><i/></span> : null}</button>
         })}
         {!ordered.length ? <div className={css.empty}><Chop /><span>本期暂无可展示藏品</span></div> : null}
       </div>

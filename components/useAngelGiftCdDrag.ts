@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type R
 
 type DeckDragOptions<Disc> = {
   target: RefObject<HTMLElement | null>
+  enabled?: boolean
   onDrop: (disc: Disc) => void
   onArm: () => void
   onCancel?: () => void
@@ -73,9 +74,11 @@ export function useAngelGiftCdDrag<Disc>(options: DeckDragOptions<Disc>) {
   api.current={ finish, activate, inside, moveGhost }
 
   useEffect(()=>{
+    if(options.enabled===false)return
     function move(event:globalThis.PointerEvent) {
       const item=pending.current
       if(!item||item.pointer!==event.pointerId) return
+      if(!item.source.isConnected){api.current.finish(false);return}
       item.x=event.clientX;item.y=event.clientY
       if(!item.active){
         const slipped=Math.hypot(item.x-item.startX,item.y-item.startY)>8
@@ -117,10 +120,10 @@ export function useAngelGiftCdDrag<Disc>(options: DeckDragOptions<Disc>) {
       window.cancelAnimationFrame(frame.current)
       pending.current=null
     }
-  },[])
+  },[options.enabled])
 
   function begin(event:PointerEvent<HTMLElement>, disc:Disc) {
-    if(!event.isPrimary || event.button!==0 || pending.current) return
+    if(latest.current.enabled===false || !event.isPrimary || event.button!==0 || pending.current) return
     suppress.current=null
     const item:Pending<Disc>={disc,pointer:event.pointerId,source:event.currentTarget,startX:event.clientX,startY:event.clientY,
       x:event.clientX,y:event.clientY,hold:event.pointerType!=='mouse',active:false,timer:0,over:false}

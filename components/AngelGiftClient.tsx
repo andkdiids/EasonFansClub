@@ -3,8 +3,10 @@
 import Image from 'next/image'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { AngelGiftCdCabinet, AngelGiftCdStage, CdPrizeArt, CdPrizeDetails, type CdInspectSelection } from '@/components/AngelGiftCdStage'
+import { AngelGiftCdCabinet, AngelGiftCdStage, CdDeckDisc, CdPrizeArt, CdPrizeDetails, type CdInspectSelection } from '@/components/AngelGiftCdStage'
 import { createCdAudio } from '@/components/angel-gift-cd-audio'
+import AngelGiftCdDeck from './AngelGiftCdDeck'
+import { useAngelGiftCdDrag } from './useAngelGiftCdDrag'
 import { DEFAULT_CD_THEME, isVisibleCdPrize, cdTierLabel, type CdPrize } from '@/lib/angel-gift-cd'
 import cdStyles from './angelGiftCd.module.css'
 
@@ -24,7 +26,7 @@ import { ALLOWED_PHARMACY_DRAW_COUNTS, calculateAvailablePharmacyDraws, type Pha
 import { getAngelGiftDrawConfirmationStorageKey, getAngelGiftShanghaiDateKey, shouldConfirmAngelGiftDraw } from '@/lib/angel-gift-draw-confirmation'
 import { createUUID } from '@/lib/utils/uuid'
 
-type Props = { initialData: PharmacyPageData }
+type Props = { initialData: PharmacyPageData; isolatedDeckPreview?: boolean }
 
 const statusLabels: Record<string, string> = {
   DRAFT: '准备中',
@@ -268,12 +270,31 @@ function RecycleAllConfirmationModal({ recyclableCount, recyclableTypeCount, rew
   )
 }
 
-export function AngelGiftClient({ initialData }: Props) {
+export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Props) {
   const [data, setData] = useState(initialData)
   const [selectedCampaignId, setSelectedCampaignId] = useState(initialData.campaign?.id || '')
   const [campaignLoading, setCampaignLoading] = useState(false)
   const [drawPhases, setDrawPhases] = useState<Record<string, GiftPhase | undefined>>({})
   const [cdPreview, setCdPreview] = useState<CdInspectSelection | null>(null)
+  const [deckOpen, setDeckOpen] = useState(false)
+  const [trayPrize, setTrayPrize] = useState<CdPrize | null>(null)
+  const deckTarget = useRef<HTMLDivElement>(null)
+  const preDragOpen = useRef(false)
+  // No runtime route or query parameter enables this; the isolated harness opts in explicitly.
+  const gesture = useAngelGiftCdDrag<CdPrize>({
+    enabled: isolatedDeckPreview,
+    target: deckTarget,
+    onArm: () => { preDragOpen.current=deckOpen; setDeckOpen(true) },
+    onCancel: () => setDeckOpen(preDragOpen.current),
+    onDrop: setTrayPrize,
+  })
+  const deck = isolatedDeckPreview ? gesture : undefined
+  const deckSurface = deck ? <>
+    <AngelGiftCdDeck expanded={deckOpen} onExpandedChange={setDeckOpen} dropTargetRef={deckTarget}
+      dropState={deck.drag ? deck.drag.over ? 'over' : 'armed' : 'idle'}
+      loadedDisc={trayPrize ? <CdDeckDisc prize={trayPrize} /> : null} onEject={()=>setTrayPrize(null)} />
+    {deck.drag ? <div ref={deck.ghost} className={cdStyles.deckGhost} data-deck-ghost="" aria-hidden="true"><CdDeckDisc prize={deck.drag.disc} /></div> : null}
+  </> : null
   const [cdSound, setCdSound] = useState(false)
   const [cdAudio] = useState(createCdAudio)
   useEffect(() => {
@@ -809,7 +830,7 @@ export function AngelGiftClient({ initialData }: Props) {
         <div className={styles.layout}><div className={styles.main}>
         <section className={`angel-gift-pharmacy-box ${cdStyles.cdPharmacy}`} aria-label="E院药房">
           <AngelGiftCdStage key={campaign.id} title={campaign.title} theme={cdTheme} prizes={cdPrizes} draw={phase === 'revealing' ? cdDraw : null}
-            waiting={phase === 'waiting'} paused={Boolean(cdPreview || result && !phase || drawConfirmation || recycleAllConfirm)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={revealResults} onDetails={setCdPreview} />
+            waiting={phase === 'waiting'} paused={Boolean(cdPreview || result && !phase || drawConfirmation || recycleAllConfirm)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={revealResults} onDetails={setCdPreview} deck={deck} />
           <div className="angel-gift-box-phase" aria-live="polite">{phase ? phaseLabels[phase] : ''}</div>
           <div className="angel-gift-draw-actions" aria-label="执药次数">
             <DrawControl count={1} disabled={!canRequestDraw(1)} waiting={campaignIsDrawing} recovery={pendingDrawCount === 1} onClick={() => requestDraw(1)} />
@@ -830,7 +851,7 @@ export function AngelGiftClient({ initialData }: Props) {
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
           <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div></div>
-          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} />
+          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} />
         </section>
 
         </div></div><div className={styles.details}>
@@ -839,7 +860,7 @@ export function AngelGiftClient({ initialData }: Props) {
         {data.isAuthenticated ? <section className="angel-gift-panel angel-gift-history-panel" aria-labelledby="angel-gift-history-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-history-title">执药记录</h2></div></div>{data.history.length ? <div className="angel-gift-history-list">{data.history.map((item) => <div className="angel-gift-history-row" key={`${item.kind}-${item.id}`}><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time><span>{item.kind === 'DRAW' ? `−${item.drawCost || 0} 挂号费` : `余药 ×${item.quantity || 0}`}</span><strong aria-label={item.badgeName || undefined}>{item.badgeName ? (item.isDuplicate ? '余药' : '勋章已收录') : item.result || '—'}</strong>{item.kind === 'RECYCLE' ? <em>+{item.rewardAmount || 0} 挂号费</em> : null}</div>)}</div> : <p className="angel-gift-empty">还没有本期执药记录。</p>}{data.historyHasMore ? <button type="button" className="angel-gift-more-button" disabled={historyBusy} onClick={() => void loadMoreHistory()}>{historyBusy ? '加载中…' : '加载更多记录'}</button> : null}</section> : null}
       </div></> : campaignLoading ? <p className="angel-gift-campaign-loading" role="status" aria-live="polite">正在加载所选主题的奖池与参与记录…</p> : <>{upcomingPreview}<section className="angel-gift-empty-state"><h2>药房尚未开出本期处方</h2><p>当前暂无正在进行的主题，待开始主题仅作为下期预告展示。</p></section></>}
 
-      {cdPreview ? <CdPrizeDetails selection={cdPreview} reduced={reducedMotion} onClose={() => setCdPreview(null)} /> : null}
+      {cdPreview ? <CdPrizeDetails selection={cdPreview} reduced={reducedMotion} onClose={() => setCdPreview(null)} deck={deck} overlay={deckSurface} /> : deckSurface}
       {drawConfirmation ? <DrawConfirmationModal drawCount={drawConfirmation} campaignComplete={campaignComplete} cost={campaign?.drawCost || 0} onCancel={cancelDrawConfirmation} onConfirm={confirmDraw} /> : null}
       {recycleAllConfirm ? <RecycleAllConfirmationModal recyclableCount={data.duplicate.recyclableCount} recyclableTypeCount={data.duplicate.recyclableTypeCount} rewardAmount={data.duplicate.recyclableReward} onCancel={() => setRecycleAllConfirm(false)} onConfirm={() => { setRecycleAllConfirm(false); void recycleAll() }} /> : null}
       {result && campaign && !phase ? <ResultModal draws={result} duplicateTotal={data.duplicate.total} duplicateRequired={data.duplicate.required} cost={campaign.drawCost || result[0].drawCost} onClose={() => dismissResult()} onContinue={() => dismissResult(true)} /> : null}

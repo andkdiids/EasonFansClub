@@ -11,6 +11,7 @@ const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
 const output = process.env.ANGEL_GIFT_CD_OUTPUT
 const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
 const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
+const deckOnly = process.env.ANGEL_GIFT_CD_INTEGRATED_DECK === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
 const origin = 'http://localhost:56328'
 const now = '2026-12-21T09:00:00.000+08:00'
@@ -70,7 +71,7 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
     createRoot(document.getElementById('root')).render(<AdminFixture />)
   `
   const bundled = await esbuild.build({
-    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
+    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} isolatedDeckPreview={"+JSON.stringify(deckOnly)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
     write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
@@ -239,6 +240,15 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const spread = await stage.locator('[data-cd-track]').evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--rack-spread')))
       assert.ok(spread > 1 && spread >= (mobile ? 1.08 : 1.5),'the upper CD fan gains intentional room without creating a page overflow')
       if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
+      if (deckOnly) {
+        await verifyIntegratedDeck(page,stage,mobile)
+        assert.equal(posts,0)
+        assert.deepEqual(errors,[])
+        assert.ok(!requestedPaths.some(path=>path.includes('music') || path.includes('.mp3') || path.startsWith('/audio')),'no audio source')
+        await context.close()
+        continue
+      }
+      assert.equal(await page.locator('[data-cd-deck]').count(),0,'production default has no preview deck')
       if (motionOnly) {
         const source = page.locator('[data-cabinet-cd]').filter({has:page.locator('[data-disc-art][src*="qa-badge-5"]')}).first()
         await source.scrollIntoViewIfNeeded()
@@ -577,7 +587,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       } finally { await adminContext.close() }
     } finally { await browser.close() }
   }
-  if (output && !(screenshotOnly || motionOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
+  if (output && !(screenshotOnly || motionOnly || deckOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
 
 async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
@@ -775,4 +785,58 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await details.waitFor({state:'hidden'})
   assert.ok(Math.abs((await page.evaluate(()=>scrollY))-beforeClose)<3,'closing mid-morph restores page position')
   await node.dispose()
+}
+
+async function verifyIntegratedDeck(page:Page,stage:import('playwright').Locator,mobile:boolean) {
+  const deck=page.locator('[data-cd-deck]')
+  const target=deck.locator('[data-cd-drop-target]')
+  const dialog=page.locator('dialog[open][data-inspecting]')
+  const cabinet=page.locator('[data-cabinet-cd]').first()
+
+  async function dragFrom(source:import('playwright').Locator) {
+    await source.waitFor()
+    const sourceBox=(await source.boundingBox())!
+    const sx=Math.round(sourceBox.x+sourceBox.width/2),sy=Math.round(sourceBox.y+sourceBox.height/2)
+    const touch=mobile ? await page.context().newCDPSession(page) : undefined
+    if(touch) await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:sx,y:sy}]})
+    else {await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx-10,sy)}
+    try {
+      await target.and(page.locator('[data-drop-state="armed"]')).waitFor()
+      await page.locator('[data-deck-ghost]').waitFor()
+      const bound=(await target.boundingBox())!
+      const x=Math.round(bound.x+bound.width/2),y=Math.round(bound.y+bound.height/2)
+      if(touch) await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y}]})
+      else await page.mouse.move(x,y,{steps:8})
+      await target.and(page.locator('[data-drop-state="over"]')).waitFor()
+      if(touch) await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      else await page.mouse.up()
+      await target.locator('[data-deck-disc]').waitFor()
+      await page.locator('[data-deck-ghost]').waitFor({state:'hidden'})
+      assert.equal(await target.getAttribute('data-loaded'),'true')
+    } finally { await touch?.detach() }
+  }
+
+  await cabinet.scrollIntoViewIfNeeded()
+  await dragFrom(cabinet)
+  assert.equal(await dialog.count(),0,'completed drag does not open cabinet item')
+  await deck.locator('footer button').click()
+  if(mobile)await cabinet.tap();else await cabinet.click()
+  await dialog.waitFor()
+  const reel=dialog.locator('[data-inspect-reel]')
+  await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+  await dragFrom(reel.getByRole('button'))
+  assert.equal(await reel.getAttribute('data-view'),'disc','drag does not open the medal')
+  assert.equal(await dialog.locator('[data-cd-drop-target] [data-deck-disc]').count(),1,'deck is within the native dialog top layer')
+  await dialog.locator('[data-cd-deck] footer button').click()
+  await reel.getByRole('button').click()
+  await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
+  await dragFrom(reel.getByRole('button'))
+  assert.equal(await reel.getAttribute('data-view'),'badge','drag does not trigger reverse click')
+  await dialog.locator('[data-cd-deck] footer button').click()
+  await dialog.locator('button').filter({hasText:'×'}).click()
+  await dialog.waitFor({state:'hidden'})
+  await stage.scrollIntoViewIfNeeded()
+  const grip=stage.locator('[data-cd-rack-grip]')
+  await dragFrom(grip)
+  assert.equal(await dialog.count(),0,'dragging from rack grip does not open preview')
 }
