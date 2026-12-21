@@ -345,6 +345,8 @@ const drawSelect = {
   badgeMotion: true,
   badgeSerial: true,
   animationRarity: true,
+  isHiddenBadge: true,
+  Prize: { select: { type: true, isHidden: true, badgeId: true } },
   rarity: true,
   rewardAmount: true,
   configuredWeight: true,
@@ -370,6 +372,7 @@ export type PharmacyDrawView = {
   prizeName: string
   badge: { id: string; name: string; imageUrl: string | null; rarity: string | null; motion?: boolean; serial?: string | null } | null
   animationRarity?: CdTier
+  isHiddenBadge?: boolean
   rewardAmount: number | null
   configuredWeight: number
   calculatedProbability: number
@@ -382,6 +385,17 @@ export type PharmacyDrawView = {
   drawAt: string
 }
 
+function drawIsHiddenBadge(row: DrawRow): boolean | undefined {
+  if (row.prizeType !== 'BADGE' || !row.badgeId) return undefined
+  // New draws preserve the flag at commit. Historical draws can only use the
+  // exact linked prize if it still represents the same badge and type.
+  return row.isHiddenBadge ?? (
+    row.Prize?.type === 'BADGE' && row.Prize.badgeId === row.badgeId
+      ? row.Prize.isHidden
+      : undefined
+  )
+}
+
 function serializeDraw(row: DrawRow): PharmacyDrawView {
   return {
     id: row.id,
@@ -392,6 +406,7 @@ function serializeDraw(row: DrawRow): PharmacyDrawView {
     prizeName: row.prizeName,
     badge: row.badgeId && row.badgeName ? { id: row.badgeId, name: row.badgeName, imageUrl: publicImageUrl(row.badgeIconUrl), rarity: row.rarity, motion: row.badgeMotion, serial: row.badgeSerial } : null,
     animationRarity: isCdTier(row.animationRarity) ? row.animationRarity : 'white',
+    isHiddenBadge: drawIsHiddenBadge(row),
     rewardAmount: row.rewardAmount,
     configuredWeight: row.configuredWeight,
     calculatedProbability: decimalToNumber(row.calculatedProbability),
@@ -644,6 +659,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
           rarity: selected.Badge?.rarity || null,
           badgeMotion: Boolean(selected.Badge?.motionAssetId),
           animationRarity: cdVisual.sleeves[selected.id]?.rarity ?? 'white',
+          isHiddenBadge: isBadge ? selected.isHidden : null,
           rewardAmount: selected.type === 'POINTS' ? expectedReward : null,
           configuredWeight: selected.weight,
           calculatedProbability: probability.toFixed(6),
@@ -970,6 +986,7 @@ export type PharmacyHistoryItem = {
   resultType?: PharmacyDrawResultType
   rewardAmount?: number | null
   badgeName?: string | null
+  isHiddenBadge?: boolean
   isNewBadge?: boolean
   isDuplicate?: boolean
   quantity?: number
@@ -1081,7 +1098,7 @@ export async function getPharmacyHistoryPage(userId: string, campaignId: string,
     prisma.pharmacyRecycleLog.findMany({ where: { userId, campaignId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: visibleCount + 1 }),
   ])
   const items: PharmacyHistoryItem[] = [
-    ...draws.slice(0, visibleCount + 1).map((draw) => ({ id: draw.id, kind: 'DRAW' as const, createdAt: draw.drawAt.toISOString(), drawCost: draw.drawCost, result: draw.isNewBadge ? `${draw.prizeName} · 新药` : draw.isDuplicate ? `${draw.prizeName} · 余药 +1` : draw.resultType === 'POINTS_REWARD' ? `药房找零 +${draw.rewardAmount || 0}` : draw.prizeName, resultType: draw.resultType, rewardAmount: draw.rewardAmount, badgeName: draw.badgeName, isNewBadge: draw.isNewBadge, isDuplicate: draw.isDuplicate, balanceAfter: draw.balanceAfter })),
+    ...draws.slice(0, visibleCount + 1).map((draw) => ({ id: draw.id, kind: 'DRAW' as const, createdAt: draw.drawAt.toISOString(), drawCost: draw.drawCost, result: draw.isNewBadge ? `${draw.prizeName} · 新药` : draw.isDuplicate ? `${draw.prizeName} · 余药 +1` : draw.resultType === 'POINTS_REWARD' ? `药房找零 +${draw.rewardAmount || 0}` : draw.prizeName, resultType: draw.resultType, rewardAmount: draw.rewardAmount, badgeName: draw.badgeName, isHiddenBadge: drawIsHiddenBadge(draw), isNewBadge: draw.isNewBadge, isDuplicate: draw.isDuplicate, balanceAfter: draw.balanceAfter })),
     ...recycles.slice(0, visibleCount + 1).map((recycle) => ({ id: recycle.id, kind: 'RECYCLE' as const, createdAt: recycle.createdAt.toISOString(), result: `余药 ×${recycle.requiredCount}`, quantity: recycle.requiredCount, rewardAmount: recycle.rewardAmount, balanceAfter: recycle.balanceAfter })),
   ].sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime() || right.id.localeCompare(left.id))
   const skip = (page - 1) * pageSize
@@ -1161,6 +1178,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
       image: badge.imageUrl,
       badgeId: badge.id,
       motion: visibleBadge?.motion,
+      isHiddenBadge: visibleBadge?.isHidden && !visibleBadge.isReward ? true : undefined,
       series: visibleBadge?.series,
       owned: userId ? Boolean(badge.obtainedAt) : null,
       probability: prize?.probability ?? null,
