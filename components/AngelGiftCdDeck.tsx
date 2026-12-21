@@ -16,6 +16,7 @@ type DeckProps = {
   reduced?: boolean
   playback?: CdDeckPlayback
   onEject: () => void
+  onPlaybackStarted?: (serial: number) => void
 }
 
 const motionTimes = { loading: 460, ejecting: 345 }
@@ -40,6 +41,7 @@ export function useCdDeckTray<T>(active: boolean, reduced: boolean) {
     if (!active) return
     const serial = ++sequence.current
     setTray({ serial, disc, from, phase: reduced || document.hidden ? 'seated' : 'loading' })
+    return serial
   }
   const eject = () => {
     if (!active) return
@@ -56,7 +58,7 @@ function TrayMark({ eject = false }: { eject?: boolean }) {
   </svg>
 }
 
-export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTargetRef, dropState = 'idle', tray, reduced, onEject, playback }: DeckProps) {
+export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTargetRef, dropState = 'idle', tray, reduced, onEject, playback, onPlaybackStarted }: DeckProps) {
   const id = useId()
   const seat = useRef<HTMLDivElement>(null)
   const motion = useRef<HTMLDivElement>(null)
@@ -69,6 +71,9 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
   const issued = useRef<number | null>(null)
   const [cancelled, setCancelled] = useState<number | null>(null)
   const state = player?.state
+  useEffect(() => {
+    if (state === 'playing' && serial !== undefined) onPlaybackStarted?.(serial)
+  }, [onPlaybackStarted, serial, state])
   const [cueSerial, setCueSerial] = useState<number | null>(null)
   const firstPlay = cueSerial !== serial && state === 'ready' && (armed === serial || player?.autoplay && expanded && cancelled !== serial)
   const spinning = !reduced && (state === 'playing' || firstPlay)
