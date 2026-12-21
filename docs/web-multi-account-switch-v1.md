@@ -52,3 +52,18 @@ generation must not be read from mutable shared state right before an earlier
 interaction sends its request. Cross-tab messages carry only an invalidation
 signal and never carry credentials, account data or the view. No UI consumes
 this transport yet. Add browser lifecycle and cached-content checks before use.
+
+### Dormant account settings UI
+
+AccountSwitcherPanel receives an initial snapshot and required callbacks to
+preserve drafts, reload identity and reconcile uncertain outcomes. Management
+actions disable immediately while in flight. Sending a password clears the
+input and keeps it only in the in-flight submission. No component is mounted
+in existing application routes, no entry is enabled, and no shared avatar
+identity or full account credentials are used for saved account rows.
+
+Before mounting, translate validated management response data to the panel
+snapshot, validate current UID and rendering context, and implement full
+navigation/reconciliation, draft and private-cache cleanup. Use the current
+settings menu before its legacy sign-out entry, remaining hidden if the
+runtime gates are closed.
