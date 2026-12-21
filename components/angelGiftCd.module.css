@@ -354,6 +354,7 @@ dialog.inspectDialog[data-inspecting] {
 
 @property --ecfc-inspect-outer {syntax:"<percentage>";inherits:false;initial-value:100%;}
 @property --ecfc-inspect-hole {syntax:"<percentage>";inherits:false;initial-value:31%;}
+@property --ecfc-inspect-return-fit {syntax:"<number>";inherits:true;initial-value:0;}
 .inspectFlight {position:absolute;left:50%;top:49%;width:min(48vw,216px);aspect-ratio:1.13;perspective:560px;pointer-events:none;}
 .inspectDialog[open] .inspectFlight {animation:inspectFly .68s cubic-bezier(.28,.14,.27,1) both;}
 .inspectFlight .disc[data-printed] {top:50%;left:54%;width:78%;z-index:1;transform:translate3d(-50%,-50%,0);transition:opacity .44s .12s ease,transform .86s cubic-bezier(.26,.7,.22,1);}
@@ -391,6 +392,18 @@ dialog.inspectDialog[data-inspecting] {
 .inspectReel[data-returning-disc] {transition:transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 .inspectReel[data-returning-disc] .inspectTexture {transition:--ecfc-inspect-hole .38s ease-in-out,--ecfc-inspect-outer .42s ease-in-out,filter .42s ease,opacity .22s ease;}
 .inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {transition:transform .42s ease-in-out;}
+/* Keep the badge at its original scale while the hole forms. During seating, lerp
+   the final onscreen scale rather than multiplying two independently eased zooms. */
+.inspectDialog .inspectReel {--ecfc-inspect-return-fit:0;}
+.inspectDialog .inspectReel[data-returning-disc] {--ecfc-inspect-return-fit:1;
+  transition:transform .42s .46s cubic-bezier(.26,.7,.22,1),--ecfc-inspect-return-fit .42s .46s cubic-bezier(.26,.7,.22,1);}
+.inspectDialog .inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {
+  --tray-fit:calc(1 / var(--inspect-reward-scale,1.82));
+  --flight-fit:calc(1 + (var(--tray-fit) - 1) * var(--ecfc-inspect-return-fit));
+  --screen-fit:calc(1 + (var(--disc-print-zoom,1.48) * var(--tray-fit) - 1) * var(--ecfc-inspect-return-fit));
+  transform:scale(calc(var(--screen-fit) / var(--flight-fit)));
+  transition:none;
+}
 .inspectFlight .tray:has(.inspectReel[data-returning-disc]) .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 /* The expanded art already has its own alpha. Stop masking the settled badge so 3D detail is sampled from the original. */
 .inspectReel[data-view="badge"][data-expanded] .inspectTexture {mask-image:none;}

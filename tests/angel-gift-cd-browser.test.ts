@@ -1046,10 +1046,26 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await page.waitForTimeout(230)
   const inAir=await returning.evaluate(el=>{
     const plate=el.querySelector('[data-native-print]')!
-    return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim()}
+    const art=plate.querySelector('figure,.art')!
+    return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim(),artScale:new DOMMatrixReadOnly(getComputedStyle(art).transform).a}
   })
   assert.ok(inAir.transform.every((value,index)=>Math.abs(value-raised[index])<.01),'the badge stays at the viewing position while its center hole forms')
   assert.ok(parseFloat(inAir.hole)>0,'the disc aperture starts forming before the reward moves toward the tray')
+  assert.ok(Math.abs(inAir.artScale-1)<.02,'the disc art must not enlarge in the air: '+inAir.artScale)
+  const scalePath=await returning.evaluate(el=>{
+    const art=el.querySelector('[data-native-print] > :is(figure,.art)')!
+    const animations=el.getAnimations()
+    const previous=animations.map(animation=>animation.currentTime)
+    const result=[0,120,230,460,535,595,675,755,880].map(ms=>{
+      for(const animation of animations)animation.currentTime=ms
+      const parent=new DOMMatrixReadOnly(getComputedStyle(el).transform)
+      const child=new DOMMatrixReadOnly(getComputedStyle(art).transform)
+      return Math.hypot(parent.m11,parent.m12,parent.m13)*child.a
+    })
+    animations.forEach((animation,index)=>{animation.currentTime=previous[index]})
+    return result
+  })
+  assert.ok(Math.max(...scalePath)<=Math.max(scalePath[0],scalePath.at(-1)!)+.015,'no transient zoom above the two intended poses: '+JSON.stringify(scalePath))
   await reel.and(details.locator('[data-view="disc"]')).waitFor()
   assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after closing back to disc')
   assert.equal(await gif.evaluate((el:HTMLImageElement)=>el.currentSrc),initial.src,'same GIF timeline URL')
