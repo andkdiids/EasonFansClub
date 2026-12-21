@@ -185,6 +185,12 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         return faces.map(face=>({width:(face as HTMLElement).offsetWidth,height:(face as HTMLElement).offsetHeight,transform:getComputedStyle(face).transform}))
       })
       assert.equal(caseFaces.length,4,'jewel cases have four physical edge planes')
+      const rackDepth=await stage.locator('[data-cd-index]').evaluateAll(cases=>cases.map(el=>{
+        const style=getComputedStyle(el)
+        const edge=el.querySelector('[class*="jewelEdges"] > i:nth-child(2)') as HTMLElement
+        return {flat:style.filter!=='none' || Number(style.opacity)!==1 || style.transformStyle!=='preserve-3d', edgeWidth:edge.offsetWidth}
+      }))
+      assert.ok(rackDepth.every(item=>!item.flat && item.edgeWidth>=12),'moving edge cases retain 3D depth without flattening filters')
       assert.ok(caseFaces.every(face=>Math.min(face.width,face.height)>=5 && face.transform.startsWith('matrix3d')),'depth is modeled on each edge, not painted on the front')
       assert.equal(await stage.locator('[data-cd-index][data-active] [class*="opticalHub"]').count(),1,'the central optical hub is independent of the badge print')
       assert.ok(!requestedPaths.some(path=>path.endsWith('/motion') || path.endsWith('.gif')),'closed discs can load still posters, never the GIF')
@@ -230,6 +236,18 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           await page.waitForFunction(old=>document.querySelector('[data-cd-index][data-active]')?.getAttribute('data-cd-index')!==old,active)
         }
         await page.waitForTimeout(350)
+        const visibleDepth=await stage.locator('[data-cd-index]').evaluateAll(cases=>{
+          const active=Number(cases.find(el=>el.hasAttribute('data-active'))?.getAttribute('data-cd-index'))
+          return [-1,1].map(side=>{
+            const el=cases.find(node=>Number(node.getAttribute('data-cd-index'))===active+side)
+            if (!el) return null
+            const m=new DOMMatrixReadOnly(getComputedStyle(el).transform)
+            const edge=el.querySelector('[class*="jewelEdges"] > i:nth-child('+(side<0?1:2)+')') as HTMLElement
+            return {turn:m.m13, thickness:edge.offsetWidth}
+          })
+        })
+        assert.ok(visibleDepth.every(side=>side && Math.abs(side.turn)>.15 && side.thickness>=12),'both neighboring cases keep depth as the rack moves')
+        if(output) await stage.screenshot({path:join(output,'cd-'+name+'-turned-rack.png')})
         const archive = page.getByRole('region',{name:'本期药柜'})
         await archive.scrollIntoViewIfNeeded()
         await archive.locator('[data-cabinet-cd]').first().locator('[data-disc-art]').evaluate((el:HTMLImageElement) => el.decode())

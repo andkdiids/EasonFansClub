@@ -547,8 +547,12 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
         const pitch = -10 - Math.min(depth, 4) * 6 - (active ? 12 * flutter : 0)
         node.style.transform = `translate3d(calc(${x}% * var(--rack-spread)), ${y}%, ${z}px) rotateX(${pitch + drift}deg) rotateY(${rotateY}deg) rotateZ(${sign * Math.min(depth, 4) * -3}deg)`
         node.style.zIndex = String(90 - Math.round(depth * 13))
-        node.style.opacity = String(clamp(1 - depth * .095) * (1 - separation * .48))
-        node.style.filter = `brightness(${Math.max(.53, 1 - depth * .12)})`
+        // Opacity and filters on the case itself flatten its 3D descendants.
+        // Apply lighting to the individual faces, not to their shared 3D parent.
+        node.style.setProperty('--case-opacity', String(clamp(1 - depth * .075) * (1 - separation * .48)))
+        node.style.setProperty('--case-brightness', String(Math.max(.64, 1 - depth * .105)))
+        node.style.setProperty('--shadow-width', String(1 + Math.abs(Math.sin(rotateY * Math.PI / 180)) * .28))
+        node.style.setProperty('--shadow-shift', `${sign * depth * 1.4}%`)
       })
       cam?.setProperty('--push', String(1 + lift * .12))
       cam?.setProperty('--shade', String(drawDim))
