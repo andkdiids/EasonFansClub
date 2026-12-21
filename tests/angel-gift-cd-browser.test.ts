@@ -10,6 +10,7 @@ const requireLocal = createRequire(join(process.cwd(), 'package.json'))
 const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
 const output = process.env.ANGEL_GIFT_CD_OUTPUT
 const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
+const deckOnly = process.env.ANGEL_GIFT_CD_INTEGRATED_DECK === '1'
 const receiptDepthOnly = process.env.ANGEL_GIFT_CD_RECEIPT_DEPTH_ONLY === '1'
 const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
@@ -71,7 +72,7 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
     createRoot(document.getElementById('root')).render(<AdminFixture />)
   `
   const bundled = await esbuild.build({
-    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
+    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} isolatedDeckPreview={"+JSON.stringify(deckOnly)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
     write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
@@ -95,6 +96,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
   if (output) await mkdir(output,{recursive:true})
   const generatedGif = motionOnly ? await makeAnimatedFixture() : null
   const first=makeRound(testPrizes), second=makeRound([{id:'p-other',title:'独立第二期 · 74 挂号费',type:'POINTS',rewardAmount:74,probability:100}],'r2','Recording Sessions II')
+  if (deckOnly) first.cdShelf.theme = { ...first.cdShelf.theme, idleInterval: 30000 }
   const bundle=await build(first, second)
   const evidence: Record<string, unknown>[] = []
   const targets: {name:string; engine:BrowserType; channel?:string; width:number; height:number; mobile:boolean; record:boolean}[] = [
@@ -177,6 +179,17 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       })
       await page.goto(origin)
       await page.bringToFront()
+      if (deckOnly) {
+        await verifyIntegratedTransport(page, mobile, name)
+        assert.equal(posts,1,'only the isolated receipt setup draws, never the transport')
+        assert.deepEqual(errors,[])
+        assert.ok(!requestedPaths.some(path=>/\/(?:music|audio)(?:\/|$)|\.(?:mp3|wav|m4a)$/.test(path)),'mechanical preview makes no audio requests')
+        const video=page.video()
+        await context.close()
+        if(output && video) await video.saveAs(join(output,'cd-transport-'+name+'.webm'))
+        continue
+      }
+      assert.equal(await page.locator('[data-cd-deck]').count(),0,'default site does not expose the isolated transport')
       if (receiptDepthOnly) {
         const drawOne = page.getByRole('button', { name:'执药 1 次', exact:true })
         const receipt = page.getByRole('dialog').filter({ has:page.getByRole('button',{name:'关闭结果'}) })
@@ -803,7 +816,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       } finally { await adminContext.close() }
     } finally { await browser.close() }
   }
-  if (output && !(screenshotOnly || motionOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
+  if (output && !(screenshotOnly || motionOnly || deckOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
 
 async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
@@ -1070,4 +1083,103 @@ async function verifyManualTurn(page:Page,reel:import('playwright').Locator,mobi
     await touch.detach()
   } else await page.mouse.up()
   assert.equal(await reel.getAttribute('data-view'),'badge','dragging does not collapse the medal')
+}
+
+async function verifyIntegratedTransport(page:Page,mobile:boolean,name:string) {
+  const deck=page.locator('[data-cd-deck]')
+  const tray=deck.locator('[data-cd-drop-target]')
+  const latch=deck.getByRole('button',{name:'收起唱片机',exact:true})
+  const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+  const dialog=page.locator('dialog[open][data-inspecting]')
+  const cabinet=page.locator('[data-cabinet-cd]').first()
+  const touch=mobile?await page.context().newCDPSession(page):undefined
+  async function take(source:import('playwright').Locator,complete=true) {
+    await source.scrollIntoViewIfNeeded()
+    const box=(await source.boundingBox())!
+    const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2)
+    if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+    else {await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+10,y)}
+    await tray.and(page.locator('[data-drop-state="armed"]')).waitFor()
+    await page.locator('[data-deck-ghost]').waitFor()
+    if(!complete) {
+      if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
+      else {await page.keyboard.press('Escape');await page.mouse.up()}
+      await page.locator('[data-deck-ghost]').waitFor({state:'hidden'})
+      return
+    }
+    const m=(await tray.boundingBox())!
+    const mx=Math.round(m.x+m.width*.48),my=Math.round(m.y+m.height*.5)
+    if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:mx,y:my}]})
+    else await page.mouse.move(mx,my,{steps:7})
+    await tray.and(page.locator('[data-drop-state="over"]')).waitFor()
+    if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    else await page.mouse.up()
+    await tray.and(page.locator('[data-transport="loading"]')).waitFor()
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    await page.locator('[data-deck-ghost]').waitFor({state:'hidden'})
+  }
+  try {
+    await deck.waitFor()
+    assert.equal(await deck.getAttribute('data-compact'),'empty')
+    await stage.scrollIntoViewIfNeeded()
+    await take(stage.locator('[data-cd-rack-grip]'),false)
+    await deck.and(page.locator('[data-compact="empty"]')).waitFor()
+    assert.equal(await dialog.count(),0,'cancelling does not open the source')
+    await take(stage.locator('[data-cd-rack-grip]'))
+    assert.equal(await dialog.count(),0,'rack drag never clicks the case')
+    if(output)await page.screenshot({path:join(output,'cd-transport-'+name+'-seated.png')})
+    await latch.click()
+    await deck.and(page.locator('[data-compact="mini"]')).waitFor()
+    await cabinet.scrollIntoViewIfNeeded()
+    if(touch){
+      const box=(await cabinet.boundingBox())!
+      const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2)
+      await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+      await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-98}]})
+      await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      assert.equal(await page.locator('[data-deck-ghost]').count(),0,'ordinary vertical motion does not start a long hold')
+    }
+    await take(cabinet)
+    assert.equal(await dialog.count(),0,'cabinet drag never clicks through')
+    await latch.click()
+    await cabinet.click()
+    await dialog.waitFor()
+    const reel=dialog.locator('[data-inspect-reel]')
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    await take(reel.getByRole('button'))
+    assert.equal(await reel.getAttribute('data-view'),'disc','round-disc drag leaves preview selected')
+    assert.equal(await dialog.locator('[data-cd-deck]').count(),1,'deck remains on native dialog top layer')
+    await reel.getByRole('button').click()
+    await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
+    const detailQuick=dialog.getByRole('button',{name:'装入唱片机',exact:true})
+    await take(detailQuick,false)
+    await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
+    await take(touch ? reel.locator('[data-turnable="true"]') : detailQuick)
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    await dialog.getByRole('button',{name:'关闭奖品详情'}).click()
+    await dialog.waitFor({state:'hidden'})
+    await latch.click()
+    await page.getByLabel('跳过动画',{exact:true}).check()
+    await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+    const receipt=page.locator('[data-collection-receipt]')
+    await receipt.waitFor()
+    await receipt.getByRole('button',{name:'装入唱片机',exact:true}).press('Enter')
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    assert.equal(await receipt.locator('[data-cd-deck]').count(),1,'receipt is a read-only source and keeps controls in its focus context')
+    const footer=(await receipt.getByRole('button',{name:'返回唱片柜',exact:true}).boundingBox())!
+    const drawer=(await deck.getByRole('region',{name:'唱片机托盘'}).boundingBox())!
+    assert.ok(footer.x+footer.width<=drawer.x||footer.y+footer.height<=drawer.y, 'transport does not cover the receipt action')
+    if(output)await page.screenshot({path:join(output,'cd-transport-'+name+'-receipt.png')})
+    await receipt.getByRole('button',{name:'关闭结果',exact:true}).click()
+    await receipt.waitFor({state:'hidden'})
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    await deck.getByRole('button',{name:'退出唱片',exact:true}).click()
+    await tray.and(page.locator('[data-transport="ejecting"]')).waitFor()
+    await tray.and(page.locator('[data-transport="empty"]')).waitFor()
+    await latch.click()
+    await deck.and(page.locator('[data-compact="empty"]')).waitFor()
+    assert.equal(await page.locator('audio,video').count(),0)
+  } finally {
+    await touch?.detach()
+  }
 }
