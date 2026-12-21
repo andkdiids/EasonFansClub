@@ -253,6 +253,42 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await context.close()
         continue
       }
+      async function verifyCaseHandoff(source: ReturnType<typeof stage.locator>, projected: boolean) {
+        if (!projected) await source.scrollIntoViewIfNeeded()
+        await source.locator('[data-disc-art]').evaluate((node: HTMLImageElement) => node.decode())
+        const look = await source.evaluate(el => {
+          const front = el.querySelector<HTMLElement>('[data-cd-case-front]')!
+          return {color: getComputedStyle(front).getPropertyValue('--sleeve').trim(),
+            background: getComputedStyle(front).backgroundImage,
+            ink: el.querySelector('[data-disc-art]')?.getAttribute('src')}
+        })
+        if (projected && mobile) await tapProjectedAlbum(page, source); else await source.click()
+        const dialog = page.locator('dialog[data-inspecting][open]')
+        await dialog.waitFor()
+        const metric = await dialog.evaluate(el => {
+          const tray = el.querySelector<HTMLElement>('[data-inspect-tray]')!
+          const flight = tray.closest('[class*="inspectFlight"]') as HTMLElement
+          const animation = flight.getAnimations()[0]
+          if (!animation) throw Error('missing flight animation')
+          const now = animation.currentTime
+          const path = [0, 170, 340, 680].map(ms => {
+            animation.currentTime = ms
+            const box = flight.getBoundingClientRect()
+            return [box.x + box.width / 2, box.y + box.height / 2, box.width]
+          })
+          animation.currentTime = now
+          const opener = document.querySelector('[data-borrowed] [data-cd-case-front]')!.getBoundingClientRect()
+          const startError = Math.hypot(path[0][0] - opener.x - opener.width / 2, path[0][1] - opener.y - opener.height / 2)
+          return {startError, distances: path.map(point => Math.hypot(point[0] - path[3][0], point[1] - path[3][1], point[2] - path[3][2])), color: getComputedStyle(tray).getPropertyValue('--sleeve').trim(),
+            background: getComputedStyle(tray).backgroundImage, ink: tray.querySelector('[data-disc-art]')?.getAttribute('src')}
+        })
+        assert.ok(metric.startError < 9, 'first frame must be at the actual case: '+JSON.stringify(metric))
+        assert.ok(metric.distances[0] > 2 && metric.distances[0] > metric.distances[1] && metric.distances[1] > metric.distances[2], JSON.stringify(metric))
+        assert.equal(metric.color, look.color)
+        assert.equal(metric.background, look.background)
+        assert.equal(metric.ink, look.ink)
+        return dialog
+      }
       if (screenshotOnly) {
         const textAlignment = await stage.evaluate(el => {
           const fronts=[...el.querySelectorAll<SVGTextElement>('[data-cd-case-brand]')];
@@ -292,8 +328,14 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           await archive.locator('[data-cd-shelf-row]').first().screenshot({path:join(output,'cd-'+name+'-disc-edge-detail.png')})
         }
         await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+        const cabinetSource = archive.locator('[data-cabinet-cd]').first()
+        const cabinetInspect = await verifyCaseHandoff(cabinetSource, false)
+        await cabinetInspect.locator('[data-view="disc"]').waitFor()
+        await cabinetInspect.locator('button[class*="detailClose"]').click()
+        await cabinetInspect.waitFor({state:'hidden'})
+        await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
         const firstCase = stage.locator('[data-cd-index][data-active]')
-        if (mobile) await tapProjectedAlbum(page,firstCase); else await firstCase.click()
+        await verifyCaseHandoff(firstCase, true)
         await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
         await page.waitForTimeout(565)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-open-wip.png')})
@@ -328,6 +370,16 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await context.close(); continue
       }
 
+      const checkCabinet = await verifyCaseHandoff(page.locator("[data-cabinet-cd]").first(), false)
+      await checkCabinet.locator("[data-view=disc]").waitFor()
+      await checkCabinet.locator("button[class*=detailClose]").click()
+      await checkCabinet.waitFor({state:"hidden"})
+      await stage.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}))
+      const checkRack = await verifyCaseHandoff(stage.locator("[data-cd-index][data-active]"), true)
+      await checkRack.locator("[data-view=disc]").waitFor()
+      await checkRack.locator("button[class*=detailClose]").click()
+      await checkRack.waitFor({state:"hidden"})
+      assert.equal(posts, 0, "both inspections are read-only")
       await stage.scrollIntoViewIfNeeded()
       const startIndex=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
       // No wheel, swipe or button action: a visible rack must actually turn itself.
