@@ -689,3 +689,129 @@ dialog.inspectDialog[data-inspecting] {
 .jewelEdges > i:nth-child(-n+2) {backface-visibility:hidden;}
 .spine .caseBrand {position:absolute;top:5%;left:0;display:block;width:100%;height:34%;overflow:hidden;pointer-events:none;}
 .caseBrand text {writing-mode:horizontal-tb;text-orientation:mixed;font-style:normal;fill:#fae2bb;font-size:7px;font-weight:750;letter-spacing:0;}
+
+/* Collection receipts reuse the physical case and the inspection reel. */
+.collectionBackdrop:global(.angel-gift-modal-backdrop) {
+  padding:clamp(8px,2vw,22px);
+  background:rgba(15,9,10,.78);
+  backdrop-filter:none;
+  animation:collectionSettle .38s ease both;
+}
+@keyframes collectionSettle { from { background:rgba(15,9,10,.32); } }
+.collectionReceipt:global(.angel-gift-result-modal) {
+  --receipt-tier:#f8e9d6;
+  position:relative; isolation:isolate;
+  width:min(470px,100%); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain;
+  display:grid; justify-items:stretch; gap:9px; margin:auto;
+  padding:clamp(16px,4vw,27px); color:#fae8d3;
+  background:radial-gradient(ellipse at 52% 32%,color-mix(in srgb,var(--receipt-tier) 14%,transparent),transparent 52%),
+    repeating-linear-gradient(3deg,#ffdcaf03 0 1px,transparent 2px 9px),linear-gradient(145deg,#392821,#281b17 58%,#201514);
+  border:1px solid #bd97787a; border-radius:8px;
+  box-shadow:0 1px 0 #edc49e55 inset,0 0 0 4px #120e0c48 inset,0 20px 55px #070402b3;
+  color-scheme:dark;
+}
+.collectionReceipt[data-batch]:global(.angel-gift-result-modal) {width:min(590px,100%);}
+.collectionReceipt[data-rarity=hidden]:global(.angel-gift-result-modal) {
+  background:radial-gradient(ellipse at 53% 38%,#9a703639,transparent 53%),
+    linear-gradient(107deg,transparent 28%,#97796419 32%,#74688f17 40%,#457d7712 48%,transparent 57%),
+    repeating-linear-gradient(3deg,#ffd89404 0 1px,transparent 2px 9px),linear-gradient(135deg,#28201b,#100d0d 55%,#24190f);
+  border-color:#b88b52a8;
+}
+.collectionHeader {text-align:center;display:grid;gap:4px;justify-items:center;padding-inline:30px;}
+.collectionHeader p {margin:0;color:#dbc1a8;font-size:12px;line-height:1.35;}
+.collectionHeader p:first-child {font-size:10px;letter-spacing:.055em;opacity:.83;}
+.collectionHeader p:first-child span {margin-inline:4px;opacity:.7;}
+.collectionHeader h2 {margin:0;color:#fcebd8;font-size:clamp(22px,5.6vw,30px);line-height:1.23;font-weight:720;letter-spacing:.02em;}
+.collectionClose {position:absolute;z-index:5;top:12px;right:12px;width:34px;height:34px;display:grid;place-items:center;padding:0;
+  color:#fae5d1;background:#1f1512b0;border:1px solid #e8bf9952;border-radius:50%;font-size:22px;line-height:1;cursor:pointer;}
+.collectionShowcase {position:relative;display:grid;place-items:center;min-width:0;min-height:clamp(126px,38vw,196px);isolation:isolate;}
+.collectionShowcase::before {content:'';position:absolute;inset:20% 2% 0;
+  background:radial-gradient(ellipse at 53% 86%,#100907af,transparent 46%),
+    radial-gradient(ellipse at 54% 48%,color-mix(in srgb,var(--receipt-tier) 17%,transparent),transparent 68%);pointer-events:none;}
+.resultJewel.inspectFlight {position:relative;left:auto;top:auto;inset:auto;width:clamp(105px,40vw,188px);
+  --inspect-center-shift:0px;--inspect-reward-scale:1.39;--hinge:1;transform:translateX(16%);isolation:isolate;}
+/* Keep case depth inside its own group; the live reel shares the tray pose but never the lid's depth sort. */
+.resultJewel .mystery,.resultReelPlane {transform:rotateX(-5deg) rotateY(-7deg);transform-style:preserve-3d;}
+.resultJewel .mystery {z-index:0;}
+.resultReelPlane {position:absolute;inset:0;z-index:2;pointer-events:none;}
+.resultJewel .lid {animation:none;transform:translateZ(3px) rotateY(145deg);transition:transform .27s cubic-bezier(.42,.04,.45,1);}
+.resultJewel[data-sealing] .lid {transform:translateZ(3px) rotateY(0deg);}
+.resultJewel[data-sealing]:has([data-returning-disc]) .lid {transition-delay:.89s;}
+.resultJewel[data-reduced] :is(.lid,.inspectReel,.inspectTexture,.inspectTexture>*) {transition:none;}
+.resultJewel .inspectReel[data-expanded] {transform:translate3d(-57%,-53%,45px) rotateX(5deg) rotateY(7deg);}
+.resultJewel:has(.inspectReel[data-expanded]) .disc[data-printed] {opacity:0;transform:translate3d(-46%,-59%,50px) rotateX(4deg) rotateY(7deg) scale(1.48);}
+.resultJewel:has(.inspectReel[data-returning-disc]) .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
+.resultJewel[data-sealing] .resultReelPlane {visibility:hidden;transition:visibility 0s .25s;}
+.resultJewel[data-sealing]:has([data-returning-disc]) .resultReelPlane {transition-delay:.89s;}
+.resultJewel .inspectToggle {margin:0;}
+.resultJewel .inspectToggle:focus-visible {outline:2px solid var(--receipt-tier);outline-offset:-6px;}
+.resultJewel .inspectTexture > .resultAwardHost {width:100%;height:100%;transform:scale(1.33);transition:transform .72s .1s ease-in-out;}
+.resultJewel .inspectReel[data-expanded] .inspectTexture > .resultAwardHost {transform:none;}
+.resultJewel .inspectReel[data-returning-disc] .inspectTexture > .resultAwardHost {transition:transform .42s ease-in-out;}
+.stageAwardHost,.resultAwardHost,.stageAwardHost > [data-shared-award],.resultAwardHost > [data-shared-award] {width:100%;aspect-ratio:1;display:grid;place-items:center;min-width:0;transform-origin:center;}
+.resultAwardHost [data-shared-award] {height:100%;}
+.stageAwardHost .art,.resultAwardHost .art {width:100%;height:100%;aspect-ratio:1;}
+.stageAwardHost .art {filter:drop-shadow(0 6px 14px #11091bba);}
+.collectionMeta {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 7px;text-align:center;min-height:34px;line-height:1.25;}
+.collectionMeta strong {font-size:15px;font-weight:700;overflow-wrap:anywhere;}
+.collectionMeta p {flex-basis:100%;margin:0;color:#dbc1a8;font-size:11px;}
+.collectionTier {display:inline-flex;padding:2px 7px;border:1px solid color-mix(in srgb,var(--receipt-tier) 49%,transparent);border-radius:3px;
+  background:color-mix(in srgb,var(--receipt-tier) 10%,transparent);color:var(--receipt-tier);font-size:11px;font-weight:700;}
+.collectionSerial {color:#e5c6a8;font-size:10px;font-variant-numeric:tabular-nums;}
+.collectionGrid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;padding:9px 2px 4px;margin:0;
+  border-top:1px solid #bb916b48;max-height:min(220px,32dvh);overflow:auto;overscroll-behavior:contain;scrollbar-color:#b98b63 #261913;}
+.collectionEntry:global(.angel-gift-result-entry) {min-width:0;width:100%;display:grid;align-content:start;justify-items:center;gap:2px;margin:0;padding:5px 3px 4px;
+  background:transparent;border:1px solid transparent;border-radius:4px;color:#f1ddc9;text-align:center;cursor:pointer;overflow:hidden;}
+.collectionEntry:hover,.collectionEntry[aria-pressed=true] {background:#150f0c72;border-color:color-mix(in srgb,var(--receipt-tier) 74%,transparent);}
+.collectionEntry strong {font-size:10px;line-height:1.2;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.collectionEntry > span:last-child {font-size:9px;color:var(--receipt-tier);line-height:1.2;}
+.resultCaseFace {width:min(100%,72px);aspect-ratio:1.13;position:relative;display:block;perspective:150px;transform-style:preserve-3d;--jewel-depth:5px;}
+.resultCaseFace .front {transform:rotateX(-9deg) rotateY(-7deg);box-shadow:0 4px 4px #0a070598;}
+.collectionLedger:global(.angel-gift-result-balance) {margin:0;display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:7px 9px;
+  border:1px dashed #ca9c754f;border-radius:4px;background:linear-gradient(130deg,#a7744f22,#7f533818);color:#dabba0;
+  font-size:11px;line-height:1.2;text-align:left;}
+.collectionLedger dd {margin:0;text-align:right;color:#f5d8b9;font-variant-numeric:tabular-nums;font-weight:650;}
+.collectionActions {display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.collectionActions button {min-height:42px;border-radius:5px;border:1px solid #aa805c90;background:#221713;color:#f9e1c8;font-size:13px;font-weight:700;cursor:pointer;}
+.collectionActions button:first-child {color:#28180f;background:linear-gradient(155deg,#e8bb88,#b88554);border-color:#e6b078;}
+.collectionActions button:hover {filter:brightness(1.11);}
+.collectionActions button:disabled {cursor:default;}
+.collectionClose:focus-visible,.collectionEntry:focus-visible,.collectionActions button:focus-visible {outline:2px solid var(--receipt-tier);outline-offset:2px;}
+.collectionBackdrop[data-from-stage] :is(.collectionHeader,.collectionMeta,.collectionLedger,.collectionActions,.collectionClose) {animation:receiptWords .41s .15s ease both;}
+@keyframes receiptWords {from {opacity:0;transform:translateY(5px);}}
+.collectionBackdrop[data-sealing] :is(.collectionHeader,.collectionMeta,.collectionLedger,.collectionActions) {opacity:.66;transition:opacity .25s ease;}
+.stage[data-hidden-draw] .lens {background:radial-gradient(ellipse at 52% 48%,#e3a95280,transparent 42%),
+  conic-gradient(from -44deg at 52% 45%,transparent,#c6a15c66,transparent 24%,#55476a70,transparent 45%,#d5a44452,transparent 75%);
+  opacity:var(--ink,0);}
+.stage[data-hidden-draw] .flyingCase .mysteryCover,.batchCard[data-tier=hidden] {background:linear-gradient(120deg,#080606,#2a1d11 56%,#100b0b);}
+.stage[data-hidden-draw] .flyingCase .drawDiscMark {box-shadow:0 0 18px #e2b262ae;}
+.batchCard[data-tier=hidden],.collectionEntry[data-rarity=hidden][aria-pressed=true] {border-color:#e5b76e;}
+.collectionReceipt[data-rarity=hidden] .resultJewel .discEtching {background:conic-gradient(from 19deg,transparent,#e7b26888,transparent 32%,#637c8b6b,transparent 57%,#b38db878,transparent 86%);}
+@media(max-width:420px) {
+  .collectionReceipt:global(.angel-gift-result-modal) {gap:7px;}
+  .collectionGrid {gap:3px;}
+}
+@media(max-width:365px) {
+  .collectionGrid {grid-template-columns:repeat(4,minmax(0,1fr));}
+  .collectionReceipt:global(.angel-gift-result-modal) {max-height:calc(100dvh - 16px);}
+}
+@media(prefers-reduced-motion:reduce) {
+  .collectionBackdrop,.collectionBackdrop[data-from-stage] :is(.collectionHeader,.collectionMeta,.collectionLedger,.collectionActions,.collectionClose) {animation:none;}
+}
+
+.resultJewel:has([data-disc-motion-ready]) .inspectTexture {opacity:.84;}
+.resultJewel:has([data-disc-motion-ready]) .inspectReel[data-expanded] .inspectTexture {opacity:1;}
+.resultJewel:has([data-disc-motion-ready]) :is(.printedBadge,[data-disc-foil]) {opacity:0;}
+
+/* On a hidden reveal the flying print opens outward from its physical aperture;
+   the original badge is not recolored by the sleeve or holographic lighting. */
+.stage[data-hidden-draw] .flyingPrize > :is(.stageAwardHost,.art) {
+  --hidden-hole:clamp(0%,calc((1 - var(--award,0) * 1.58) * 23%),23%);
+  --hidden-radius:clamp(42%,calc(34% + var(--award,0) * 133%),170%);
+  mask-image:radial-gradient(circle closest-side,transparent 0 var(--hidden-hole),#000 calc(var(--hidden-hole) + .2%),#000 calc(var(--hidden-radius) - 1%),transparent var(--hidden-radius));
+}
+
+.batchCard[data-tier=hidden] .miniDisc {box-shadow:0 0 10px #d1ad6caa,0 0 18px #f3c4757a;}
+.collectionReceipt[data-rarity=hidden] .resultJewel .discEtching {animation:collectionLaser 5.8s ease-in-out infinite alternate;}
+@keyframes collectionLaser {from {transform:rotate(-12deg);opacity:.68;} to {transform:rotate(25deg);opacity:.88;}}
+@media(prefers-reduced-motion:reduce) {.collectionReceipt[data-rarity=hidden] .resultJewel .discEtching {animation:none;}}

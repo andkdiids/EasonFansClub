@@ -4064,6 +4064,7 @@ model PharmacyDraw {
   badgeMotion           Boolean                @default(false)
   badgeSerial           String?                @db.VarChar(64)
   animationRarity       String?                @db.VarChar(8)
+  isHiddenBadge         Boolean?
   rarity                BadgeRarity?
   rewardAmount          Int?
   configuredWeight      Int

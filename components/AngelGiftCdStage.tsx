@@ -3,7 +3,7 @@
 import Image from 'next/image'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { toImageVariantUrl } from '@/lib/image-variants'
-import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
+import { cdPrizeTierLabel, cdRevealStyle, cdTiming, isHiddenCdBadge, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
 import { BadgeMuseumPreview, useBadgeMuseumMotion, type BadgeMuseumMotionStatus } from '@/components/BadgeMuseumPreview'
 import { createCdAudio } from './angel-gift-cd-audio'
@@ -23,6 +23,7 @@ type Props = {
   onComplete: () => void
   onDetails?: (selection: CdInspectSelection) => void
   borrowedId?: string
+  attachAward?: (node: HTMLDivElement | null) => void
 }
 const ease = (value: number) => 1 - (1 - value) ** 3
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
@@ -52,7 +53,7 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
   const [imageError, setImageError] = useState('')
   const image = prize.image && prize.image !== imageError ? prize.image : null
   const mask = image && prize.badgeId ? getMuseumFoilMask(image) || image : null
-  return <span className={`${css.art} ${className}`} data-cd-prize-type={prize.type}>
+  return <span className={`${css.art} ${className}`} data-cd-prize-type={prize.type} data-disc-motion-ready={motion?.ready || undefined}>
     {image || motion ? <>
       {image ? <Image src={image} alt="" fill sizes="(max-width: 480px) 155px, 240px" unoptimized draggable={false} onError={() => setImageError(prize.image || '')} className={motion?.ready || waitForGif && prize.motion ? css.hiddenPoster : undefined} /> : null}
       {motion ? <Image key={motion.url} src={motion.url} alt="" fill sizes="(max-width: 480px) 155px, 240px" unoptimized draggable={false} onLoad={loaded} onError={failed} className={motion.ready ? undefined : css.hiddenPoster} /> : null}
@@ -295,8 +296,51 @@ function Mystery({ title, theme, browsing, inspection, showDiscTexture, showDisc
   </div>
 }
 
+export function CdResultCaseFace({ prize, index, title }: { prize: CdPrize; index: number; title: string }) {
+  return <span className={css.resultCaseFace} aria-hidden="true"><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[index % swatches.length]} /></span>
+}
+
+/** Receipt cases share the preview's optical tray, lid, ink, masking and reverse-morph timing. */
+export function CdResultJewel({ prize, index, title, theme, reduced, artHost, fromStage, sealing }: {
+  prize: CdPrize; index: number; title: string; theme: CdShelfTheme; reduced: boolean
+  artHost?: (node: HTMLDivElement | null) => void; fromStage?: boolean; sealing?: boolean
+}) {
+  const [view, setView] = useState<'disc' | 'to-badge' | 'badge' | 'to-disc'>(() => fromStage && prize.type === 'BADGE' && !!prize.image && !reduced ? 'badge' : 'disc')
+  const [mounting, setMounting] = useState(view === 'badge')
+  const expanded = view === 'badge' || view === 'to-badge'
+  const isBadge = prize.type === 'BADGE' && !!prize.image
+  const palette = swatches[index % swatches.length]
+  useEffect(() => {
+    if (!mounting || sealing) return
+    const timer = window.setTimeout(() => { setMounting(false); setView('to-disc') }, 460)
+    return () => window.clearTimeout(timer)
+  }, [mounting, sealing])
+  useEffect(() => {
+    if (sealing && expanded) { setMounting(false); setView(reduced ? 'disc' : 'to-disc'); return }
+    const target = view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
+    if (!target) return
+    const timer = window.setTimeout(() => setView(target), reduced ? 0 : 940)
+    return () => window.clearTimeout(timer)
+  }, [expanded, reduced, sealing, view])
+  return <div className={`${css.resultJewel} ${css.inspectFlight}`} data-result-disc="" data-reduced={reduced || undefined} data-expanded={expanded || undefined} data-sealing={sealing || undefined}
+    style={{ '--sleeve': sleeveColor(prize, palette) } as CSSProperties}>
+    <Mystery theme={theme} browsing={{ prize, palette, cabinet: false, caseTitle: title }} showDiscTexture={isBadge && view !== 'disc'} showDiscFoil />
+    {isBadge ? <div className={css.resultReelPlane} data-result-reel-plane="">
+      <div className={css.inspectReel} data-view={view} data-expanded={expanded || undefined} data-returning-disc={view === 'to-disc' || undefined}>
+        <div className={css.inspectTexture} data-native-print={view !== 'disc' || undefined}>
+          {artHost ? <div className={css.resultAwardHost} ref={artHost} /> : <CdPrizeArt prize={prize} play />}
+        </div>
+        <button type="button" className={css.inspectToggle} disabled={!!sealing || mounting || (view !== 'disc' && view !== 'badge')}
+          style={view === 'disc' || view === 'badge' ? undefined : { pointerEvents: 'none' }}
+          aria-label={expanded ? '恢复圆形唱片' : '查看完整勋章'}
+          onClick={() => setView(expanded ? reduced ? 'disc' : 'to-disc' : reduced ? 'badge' : 'to-badge')} />
+      </div>
+    </div> : null}
+  </div>
+}
+
 function batchStyle(prize: CdPrize, theme: CdShelfTheme): CSSProperties {
-  return { '--batch-ink': theme.tiers[prize.rarity ?? 'white'].color } as CSSProperties
+  return { '--batch-ink': isHiddenCdBadge(prize) ? '#ffd48e' : theme.tiers[prize.rarity ?? 'white'].color } as CSSProperties
 }
 
 function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: readonly CdPrize[]; theme: CdShelfTheme; admin: boolean; sound: boolean; audio: Props['audio']; onComplete: () => void }) {
@@ -306,11 +350,11 @@ function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: r
   function reveal(index: number) {
     if (open.includes(index)) return
     setOpen((current) => current.includes(index) ? current : [...current, index])
-    if (sound) { audio.open(); audio.reveal(draw[index].rarity ?? 'white') }
+    if (sound) { audio.open(); audio.reveal(isHiddenCdBadge(draw[index]) ? 'gold' : draw[index].rarity ?? 'white') }
   }
   useEffect(() => {
     if (!auto || pending < 0) return
-    const timer = window.setTimeout(() => reveal(pending), draw[pending].rarity === 'gold' ? 550 : 295)
+    const timer = window.setTimeout(() => reveal(pending), (isHiddenCdBadge(draw[pending]) || draw[pending].rarity === 'gold') ? 550 : 295)
     return () => window.clearTimeout(timer)
     // The next pending slot drives the shared reveal queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -320,9 +364,9 @@ function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: r
     <div className={css.batchGrid} data-size={draw.length}>
       {draw.map((prize, index) => {
         const revealed = open.includes(index)
-        return <button type="button" key={prize.id} className={css.batchCard} data-revealed={revealed || undefined} data-tier={revealed ? prize.rarity ?? 'white' : undefined} style={revealed ? batchStyle(prize, theme) : undefined} aria-label={revealed ? prize.title : `揭晓唱片 ${index + 1}`} onClick={() => reveal(index)}>
+        return <button type="button" key={prize.id} className={css.batchCard} data-revealed={revealed || undefined} data-tier={revealed ? isHiddenCdBadge(prize) ? 'hidden' : prize.rarity ?? 'white' : undefined} style={revealed ? batchStyle(prize, theme) : undefined} aria-label={revealed ? prize.title : `揭晓唱片 ${index + 1}`} onClick={() => reveal(index)}>
           <span className={css.batchNumber}>{pad(index + 1)}</span>
-          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdTierLabel[prize.rarity ?? 'white']}</span></> : <DrawDiscMark />}
+          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdPrizeTierLabel(prize)}</span></> : <DrawDiscMark />}
         </button>
       })}
     </div>
@@ -398,7 +442,7 @@ function SceneParticles({ canvas, active, time, strength, tier, theme, visible }
   ctx.globalAlpha = 1
 }
 
-export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, paused = false, reduced = false, admin = false, audio, sound, onComplete, onDetails, borrowedId }: Props) {
+export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, paused = false, reduced = false, admin = false, audio, sound, onComplete, onDetails, borrowedId, attachAward }: Props) {
   const ordered = useMemo(() => sortCdPrizes(prizes), [prizes])
   const stage = useRef<HTMLElement>(null)
   const transport = useRef<HTMLDivElement>(null)
@@ -428,7 +472,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
   const pointer = useRef<{ id: number; x: number; y: number; start: number; last: number; stamp: number; velocity: number; stepPx: number; axis?: 'x' | 'y' } | null>(null)
   const timeline = useRef({ key: '', elapsed: 0, step: '', completed: false, tick: 0 })
   const key = draw?.map((entry) => entry.id).join('/') || ''
-  const tier = draw ? cdHighestTier(draw) : 'white'
+  const { hidden, tier } = cdRevealStyle(draw)
   const timing = useMemo(() => cdTiming(theme, tier), [theme, tier])
   const max = Math.max(0, ordered.length - 1)
 
@@ -628,8 +672,8 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
       j?.setProperty('--case-fade', String(1 - shown * .80))
       a?.setProperty('--award', String(shown))
       a?.setProperty('--award-opacity', String(clamp(shown * 2.5)))
-      if (c && !reduced) SceneParticles({ canvas: c, active, time: active ? seconds : (now - initial) / 1000, strength: active ? Math.max(ink * .91, charge * .58) : 0, tier, theme, visible })
-      if (visible && !resultReady && (!reduced || active)) frame = requestAnimationFrame(renderSafely)
+      if (c && !reduced && !paused) SceneParticles({ canvas: c, active, time: active ? seconds : (now - initial) / 1000, strength: active ? Math.max(ink * .91, charge * .58) : 0, tier, theme, visible })
+      if (visible && !resultReady && !paused && (!reduced || active)) frame = requestAnimationFrame(renderSafely)
     }
     function renderSafely(now: number) {
       try { render(now) }
@@ -700,7 +744,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
   const stageStyle = { '--light': theme.light, '--background': theme.background, '--accent': theme.accent, '--brightness': theme.brightness, '--cover-size': theme.coverSize, '--tier': theme.tiers[tier].color } as CSSProperties
   const drawRunning = Boolean(key)
   const showControls = !drawRunning && !waiting && !paused
-  return <section ref={stage} className={css.stage} style={stageStyle} aria-label="天使的礼物 CD 收藏架" data-stage={moment} data-material={material} data-animate={visible && !reduced} data-drawing={drawRunning || undefined}>
+  return <section ref={stage} className={css.stage} style={stageStyle} aria-label="天使的礼物 CD 收藏架" data-stage={moment} data-material={material} data-animate={visible && !reduced && !paused} data-hidden-draw={hidden || undefined} data-drawing={drawRunning || undefined}>
     <div className={css.chamber} ref={camera}>
       {theme.backgroundImage ? <Image className={css.chamberImage} src={theme.backgroundImage} alt="" fill sizes="(max-width: 650px) 100vw, 680px" unoptimized /> : null}
       <div className={css.arch} />
@@ -741,7 +785,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     <canvas className={css.particles} ref={canvas} aria-hidden="true" />
     {drawRunning ? <>
       <div className={css.flyingCase} ref={jewel} aria-hidden="true"><Mystery theme={theme} title={title} /></div>
-      <div className={css.flyingPrize} ref={award} aria-hidden="true">{solo && draw?.[0] ? <><CdPrizeArt prize={draw[0]} admin={admin} play={visible && !reduced} /><span>{cdTierLabel[tier]}{draw[0].type === 'BADGE' ? '' : ' · ' + draw[0].title}</span></> : null}
+      <div className={css.flyingPrize} ref={award} aria-hidden="true">{solo && draw?.[0] ? <>{attachAward ? <div ref={attachAward} className={css.stageAwardHost} /> : <CdPrizeArt prize={draw[0]} admin={admin} play={visible && !reduced} />}<span>{cdPrizeTierLabel(draw[0])}{draw[0].type === 'BADGE' ? '' : ' · ' + draw[0].title}</span></> : null}
         {visibleDraw && draw && draw.length > 1 && !batch ? <div className={css.fan} data-fan-size={draw.length}>
           {draw.map((prize, i) => <span key={prize.id} style={{ '--fan-index': (i % 5) - 2, '--fan-row': Math.floor(i / 5), '--fan-delay': `${i * 23}ms` } as CSSProperties}><DrawDiscMark /></span>)}
         </div> : null}
