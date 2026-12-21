@@ -1,24 +1,10 @@
 import type { Prisma } from '@prisma/client'
 import { verifySessionToken } from './auth'
-import { hasPasswordInvalidation } from './auth-password-invalidation'
 import { authenticateLoginCredentials, consumeLoginRateLimit, parseLoginCredentials, recordLoginSecurityEvent } from './auth-credentials'
-import { isCompleteActiveUser } from './users'
+import { isCurrentWebAccountProof } from './web-account-validity'
 import { sameOriginWebAccountMutation, webAccountPolicy } from './web-account-web-policy'
 
 const isAdmin = (role: string) => role === 'ADMIN' || role === 'SUPER_ADMIN'
-
-export async function isCurrentWebAccountProof(
-  tx: Prisma.TransactionClient,
-  authentication: { userId: string; authenticatedAt: Date },
-) {
-  const time = authentication.authenticatedAt.getTime()
-  if (!Number.isFinite(time) || time > Date.now()) return false
-  const account = await tx.user.findUnique({
-    where: { id: authentication.userId },
-    select: { uid: true, status: true, isDeleted: true, Profile: { select: { userId: true } } },
-  })
-  return Boolean(account && isCompleteActiveUser(account) && !(await hasPasswordInvalidation(tx, authentication.userId, time, true)))
-}
 
 /** Share the original login risk buckets and parser. Never return password or account fields. */
 export async function verifyWebAccountCredentials(request: Request, body: unknown) {

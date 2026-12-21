@@ -14,3 +14,24 @@ Do not enable the feature from a partial integration. The existing Web JWT and m
 The internal store owns establishment, slot replacement, switching and scoped revocation; it is not exposed from a route. Database tests exercise separate synthetic browser containers, one successful concurrent switch or add, independent logout, and revoked-slot replay rejection. Mutations require the browser group ID **and** its exact generation; a generation alone can repeat after a new browser session. This pair is only a view precondition and must never substitute for authentication, be accepted from the query string, or contain the opaque cookie value.
 
 The integration must bind server-issued proof to the same validated login and preserve original authentication time. For fresh credentials, capture the authentication start time before checking credentials, then re-check durable revocation and current eligibility when saving. An existing legacy login may be adopted only after it is fully validated and its remaining original expiry is known; no storage migration should extend a legacy login or silently enroll from a request that carries only a UID. Private role decisions must use the current user's permission state and must never be authorized by an inactive account.
+
+### Dormant Node request fence
+
+The HTTP wrapper is tested through a real loopback HTTP server but is not yet
+attached to the deployed Node server. A saved-account request cannot use a
+header as authority: the cookie resolves the actual actor and the page's group
+and generation only serve as preconditions. AsyncLocalStorage keeps the admitted
+actor stable even if a different request switches the container. Missing or
+repeated group cookies and stale tab assertions fail closed (including an old
+tab's assertion after re-entering the legacy flow). The explicit management
+endpoint remains independently gated and checks its own authority. Slot
+validity has been moved out of the legacy credential adapter to avoid an auth
+import cycle.
+
+Before enabling: wire Node and both cookie readers to the same actor, verify
+no-cache enforcement through Next and the reverse proxy, and add explicit
+top-level document bootstrap without giving API/RSC reads a bypass based on
+request headers. Audit legacy cookie-only mutation routes, both origins, static
+assets, auth/middleware redirects, and realtime cancellation. Test the production
+server entry in a standalone isolated browser/database run. Keep management
+hard-disabled until the UI and release gates pass.
