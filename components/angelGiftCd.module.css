@@ -731,7 +731,7 @@ dialog.inspectDialog[data-inspecting] {
 .resultJewel.inspectFlight {position:relative;left:auto;top:auto;inset:auto;width:clamp(105px,40vw,188px);
   --inspect-center-shift:0px;--inspect-reward-scale:1.39;--hinge:1;transform:translateX(23%);}
 .resultJewel .mystery {transform:rotateX(-5deg) rotateY(-7deg);}
-.resultJewel .lid {animation:none;transform:translateZ(3px) rotateY(-138deg);transition:transform .27s cubic-bezier(.42,.04,.45,1);}
+.resultJewel .lid {animation:none;transform:translateZ(3px) rotateY(-122deg);transition:transform .27s cubic-bezier(.42,.04,.45,1);}
 .resultJewel[data-sealing] .lid {transform:translateZ(3px) rotateY(0deg);}
 .resultJewel[data-sealing]:has([data-returning-disc]) .lid {transition-delay:.89s;}
 .resultJewel[data-reduced] :is(.lid,.inspectReel,.inspectTexture,.inspectTexture>*) {transition:none;}

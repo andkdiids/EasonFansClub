@@ -392,7 +392,7 @@ export function AngelGiftClient({ initialData }: Props) {
     if (!node || !awardHost) return
     node.append(awardHost)
     const prior = previousAward.current
-    if (!prior || prior.id !== awardId || reducedRef.current) return
+    if (!prior || prior.id !== awardId || reducedRef.current || typeof awardHost.animate !== 'function') return
     const first = prior.rect
     const last = awardHost.getBoundingClientRect()
     if (!last.width || !last.height) return
