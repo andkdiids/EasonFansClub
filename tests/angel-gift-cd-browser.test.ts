@@ -491,13 +491,14 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const circularBeforeDescent=await reel.evaluate(el=>{
           const shell=el.querySelector('[data-inspect-disc-shell]')!
           const plate=el.querySelector('[data-native-print]')!
-          const animations=[el,shell,plate].flatMap(node=>node.getAnimations())
+          const ink=shell.querySelector('[data-cd-disc-ink]')!
+          const animations=[el,shell,plate,ink].flatMap(node=>node.getAnimations())
           const times=animations.map(animation=>animation.currentTime)
           try{
-            const frames=[0,125,250,360,520].map(ms=>{
+            const frames=[0,180,380,600,750,845,1000].map(ms=>{
               animations.forEach(animation=>{animation.currentTime=ms})
               const surface=getComputedStyle(shell),art=getComputedStyle(plate)
-              return {ring:Number(surface.opacity),badge:Number(art.opacity),
+              return {ring:Number(surface.opacity),badge:Number(art.opacity),ink:Number(getComputedStyle(ink).opacity),tuck:parseFloat(art.scale),
                 outer:parseFloat(art.getPropertyValue('--ecfc-inspect-outer')),
                 inner:parseFloat(art.getPropertyValue('--ecfc-inspect-hole'))}
             })
@@ -508,12 +509,15 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           }finally{animations.forEach((animation,i)=>{animation.currentTime=times[i]})}
         })
         assert.ok(circularBeforeDescent.pose.every((value,i)=>Math.abs(value-raisedPose[i])<.01),'disc forms before the return movement')
-        const [start, early, mid, overlap, formed]=circularBeforeDescent.frames
-        assert.ok(start.outer>early.outer && early.outer>mid.outer && mid.outer>overlap.outer && overlap.outer>formed.outer,
-          'outer edge contracts through distinct intermediate frames, rather than snapping')
-        assert.ok(early.badge>.98 && early.ring<.02 && early.inner>start.inner,'the original art stays visible while its center opens')
-        assert.ok(overlap.ring>.4 && overlap.ring<.6 && overlap.badge>.4 && overlap.badge<.6,
-          'the disc and badge surfaces hand off across intermediate frames')
+        const [start, early, mid, late, round, overlap, formed]=circularBeforeDescent.frames
+        assert.ok(start.outer>early.outer && early.outer>mid.outer && mid.outer>late.outer && late.outer>round.outer && round.outer===100,
+          'the outline visibly contracts through several distinct frames')
+        assert.ok(start.tuck>early.tuck && early.tuck>mid.tuck && mid.tuck>late.tuck && late.tuck>round.tuck,
+          'the badge itself moves inward, not just its opacity')
+        assert.ok([early,mid,late].every(f=>f.badge>.98 && f.ink<.02) && early.inner>start.inner,
+          'no replacement artwork during the visible shape change')
+        assert.ok(overlap.outer===100 && overlap.ring===1 && overlap.badge>.4 && overlap.badge<.6 && overlap.ink>.4 && overlap.ink<.6 && formed.ink===1,
+          'the original print blends in only once the circular edge is formed')
         assert.equal(circularBeforeDescent.radius,'100%','no medal frame outside the round edge')
         assert.equal(circularBeforeDescent.aperture,'29%','the print is cut around the hub before descending')
         assert.equal(circularBeforeDescent.opacity,1,'the circular shell is fully present while still raised')
@@ -1103,11 +1107,12 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
     const art=el.querySelector('[data-native-print] > :is(figure,.art)')!
     const animations=el.getAnimations()
     const previous=animations.map(animation=>animation.currentTime)
-    const result=[0,120,230,460,535,595,675,755,880].map(ms=>{
+    const result=[0,120,230,460,750,1000,1110,1230,1400].map(ms=>{
       for(const animation of animations)animation.currentTime=ms
       const parent=new DOMMatrixReadOnly(getComputedStyle(el).transform)
       const child=new DOMMatrixReadOnly(getComputedStyle(art).transform)
-      return Math.hypot(parent.m11,parent.m12,parent.m13)*child.a
+      const tuck=Number(getComputedStyle(art.parentElement!).scale)||1
+      return Math.hypot(parent.m11,parent.m12,parent.m13)*child.a*tuck
     })
     animations.forEach((animation,index)=>{animation.currentTime=previous[index]})
     return result

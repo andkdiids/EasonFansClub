@@ -95,7 +95,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   useEffect(() => {
     const next = view === 'opening' ? 'disc' : view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
     if (closing || !next) return
-    const timeout = window.setTimeout(() => setView(next), reduced ? 0 : view === 'opening' ? 1140 : 940)
+    const timeout = window.setTimeout(() => setView(next), reduced ? 0 : view === 'opening' ? 1140 : view === 'to-disc' ? 1460 : 940)
     return () => window.clearTimeout(timeout)
   }, [view, closing, reduced])
   const [sourceStyle] = useState<CSSProperties>(() => {
@@ -129,8 +129,8 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     }
     setClosing(true)
     if (!needsMorph || reduced) setReturningPrint(true)
-    else settleTimer.current = window.setTimeout(() => setReturningPrint(true), 940)
-    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 1840)
+    else settleTimer.current = window.setTimeout(() => setReturningPrint(true), 1460)
+    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 2360)
   }
   const closeAction = useRef(close)
   closeAction.current = close
