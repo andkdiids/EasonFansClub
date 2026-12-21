@@ -354,8 +354,8 @@ dialog.inspectDialog[data-inspecting] {
 
 @property --ecfc-inspect-outer {syntax:"<percentage>";inherits:false;initial-value:100%;}
 @property --ecfc-inspect-hole {syntax:"<percentage>";inherits:false;initial-value:31%;}
-@property --ecfc-inspect-return-fit {syntax:"<number>";inherits:true;initial-value:0;}
-@property --ecfc-inspect-tuck {syntax:"<number>";inherits:true;initial-value:1;}
+@property --ecfc-inspect-morph {syntax:"<number>";inherits:true;initial-value:0;}
+@property --ecfc-inspect-ready {syntax:"<number>";inherits:false;initial-value:0;}
 .inspectFlight {position:absolute;left:50%;top:49%;width:min(48vw,216px);aspect-ratio:1.13;perspective:560px;pointer-events:none;}
 .inspectDialog[open] .inspectFlight {animation:inspectFly .68s cubic-bezier(.28,.14,.27,1) both;}
 .inspectFlight .tray > .disc[data-printed] {top:50%;left:54%;width:78%;z-index:1;transform:translate3d(-50%,-50%,0);transition:opacity .44s .12s ease,transform .86s cubic-bezier(.26,.7,.22,1);}
@@ -393,39 +393,48 @@ dialog.inspectDialog[data-inspecting] {
 .inspectReel[data-returning-disc] {transition:transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 .inspectReel[data-returning-disc] .inspectTexture {transition:--ecfc-inspect-hole .38s ease-in-out,--ecfc-inspect-outer .42s ease-in-out,filter .42s ease,opacity .22s ease;}
 .inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {transition:transform .42s ease-in-out;}
-/* Keep the badge at its original scale while the hole forms. During seating, lerp
-   the final onscreen scale rather than multiplying two independently eased zooms. */
-.inspectDialog .inspectReel {--ecfc-inspect-return-fit:0;}
-.inspectDialog .inspectReel[data-returning-disc] {--ecfc-inspect-return-fit:1;
-  animation:inspectTuck 1.40s linear both;
-  transition:transform .38s 1.02s cubic-bezier(.26,.7,.22,1),--ecfc-inspect-return-fit .38s 1.02s cubic-bezier(.26,.7,.22,1);}
-@keyframes inspectTuck {
-  0% {--ecfc-inspect-tuck:1;animation-timing-function:cubic-bezier(.25,.08,.56,.94);}
-  55%,72.857143% {--ecfc-inspect-tuck:.76;animation-timing-function:cubic-bezier(.26,.7,.22,1);}
-  100% {--ecfc-inspect-tuck:1;}
+/* One timeline for the same artwork in both directions. The short round
+   tail next to the tray is also the opening lead-in; there is no separate tuck. */
+.inspectDialog .inspectReel {
+  --ecfc-inspect-morph:0;
+  --morph-p:var(--ecfc-inspect-morph);
+  --shape-p:clamp(0,calc((var(--morph-p) - .09) / .91),1);
+  --preview-fit:max(var(--inspect-reward-scale,1.82),min(2.55,calc(var(--disc-print-zoom,1.48) * 1.10)));
+  width:calc(78% * var(--preview-fit));
+  --tray-fit:calc(1 / var(--preview-fit));
+  --reel-fit:calc(var(--tray-fit) + (1 - var(--tray-fit)) * var(--morph-p));
+  transition:--ecfc-inspect-morph 1s cubic-bezier(.4,0,.6,1);
+  transform:translate3d(calc(-50% - var(--inspect-center-shift,0px) * var(--morph-p)),
+    calc(-50% - 5% * var(--morph-p)),calc(1px + 51px * var(--morph-p)))
+    rotateX(calc(4deg * var(--morph-p))) rotateY(calc(7deg * var(--morph-p))) scale(var(--reel-fit));
 }
-.inspectDialog .inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {
-  --tray-fit:calc(1 / var(--inspect-reward-scale,1.82));
-  --flight-fit:calc(1 + (var(--tray-fit) - 1) * var(--ecfc-inspect-return-fit));
-  --screen-fit:calc(1 + (var(--disc-print-zoom,1.48) * var(--tray-fit) - 1) * var(--ecfc-inspect-return-fit));
-  transform:scale(calc(var(--screen-fit) / var(--flight-fit)));
+.inspectDialog .inspectReel[data-expanded] {--ecfc-inspect-morph:1;}
+.inspectDialog .inspectReel .inspectTexture {
+  --ecfc-inspect-hole:calc(29% - 31% * var(--shape-p));
+  --ecfc-inspect-outer:calc(100% + 48% * var(--shape-p));
+  opacity:calc(var(--ecfc-inspect-ready) * (.84 + .16 * var(--morph-p)));
+  transition:--ecfc-inspect-ready .22s ease;
+}
+.inspectDialog .inspectReel[data-unowned] .inspectTexture {filter:grayscale(calc(1 - var(--morph-p)));}
+.inspectDialog .inspectTexture[data-native-print] {--ecfc-inspect-ready:1;}
+.inspectDialog .inspectTexture > :is(figure,.art) {
+  --disc-fit:calc(var(--disc-print-zoom,1.48) * var(--tray-fit));
+  --screen-fit:calc(var(--disc-fit) + (1 - var(--disc-fit)) * var(--morph-p));
+  transform:scale(calc(var(--screen-fit) / var(--reel-fit)));
   transition:none;
 }
 .inspectFlight .tray:has(.inspectReel[data-returning-disc]) > .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 /* The original printed disc lives in the reel in both resting poses. Swap
    representations only while the disc is held above the tray, never upon landing. */
-.inspectDialog .inspectReturnShell {position:absolute;inset:0;width:100%;z-index:-1;display:block;pointer-events:none;
-  opacity:1;transform:none;transition:opacity .22s ease;}
-.inspectDialog .inspectReel[data-expanded] .inspectReturnShell {opacity:0;transition:opacity .23s ease;}
-/* Shape the single sharp plate first. The optical shell never carries a
-   second readable print here, nor a bare silver face behind the contracting art. */
-.inspectDialog .inspectReel[data-single-disc] .inspectReturnShell {background:color-mix(in srgb,var(--sleeve,#554047) 56%,#1c141d);}
+.inspectDialog .inspectReel .inspectReturnShell {position:absolute;inset:0;width:100%;z-index:-1;display:block;pointer-events:none;
+  opacity:clamp(0,calc(1 - var(--morph-p) / .11),1);transform:none;transition:none;}
+/* Tray shadows belong to the tray, not the object being enlarged. A transparent
+   edge removes the dark outline while preserving the printed surface and hub. */
+.inspectDialog .inspectReel[data-single-disc] .inspectReturnShell {
+  background:radial-gradient(circle closest-side,color-mix(in srgb,var(--sleeve,#554047) 56%,#1c141d) 84%,transparent 100%);
+  box-shadow:none;
+}
 .inspectDialog .inspectReel[data-single-disc] .inspectReturnShell .discEtching {opacity:.12;}
-.inspectDialog .inspectReel[data-returning-disc] :is(.inspectTexture,.inspectReturnShell) {scale:var(--ecfc-inspect-tuck);}
-.inspectDialog .inspectReel[data-returning-disc] .inspectReturnShell {opacity:1;transition:opacity .40s .32s ease-in-out;}
-.inspectDialog .inspectReel[data-returning-disc] .inspectTexture {
-  transition:--ecfc-inspect-hole .66s .03s ease-in-out,--ecfc-inspect-outer .72s cubic-bezier(.3,.1,.65,.94),filter .72s ease,opacity .45s .25s ease-in-out;}
-.inspectDialog[data-reduced] .inspectReturnShell {transition:none;}
 /* The expanded art already has its own alpha. Stop masking the settled badge so 3D detail is sampled from the original. */
 .inspectReel[data-view="badge"][data-expanded] .inspectTexture {mask-image:none;}
 .inspectReel > .inspectToggle {position:absolute;inset:0;appearance:none;padding:0;border:0;background:transparent!important;box-shadow:none!important;pointer-events:auto;clip-path:circle(50%);cursor:pointer;border-radius:50%;}
@@ -441,7 +450,7 @@ dialog.inspectDialog[data-inspecting] {
 .peekMotion {top:calc(49% + min(24vw,108px) + 34px);width:max-content;max-width:90%;color:#f1dbc7;font-size:11px;}
 .inspectMeta {top:calc(49% + min(38vw,171px));font-size:14px;color:#fff0df;}
 .inspectDialog[data-closing] {--inspect-close-delay:0s;}
-.inspectDialog[data-returning-badge] {--inspect-close-delay:1.46s;}
+.inspectDialog[data-returning-badge] {--inspect-close-delay:1.06s;}
 .inspectDialog[data-closing]::backdrop {animation:inspectBrighten .44s calc(var(--inspect-close-delay) + .34s) ease both;}
 .inspectDialog[data-closing] .inspectFlight {animation:inspectFlyBack .52s calc(var(--inspect-close-delay) + .34s) cubic-bezier(.5,.06,.55,1) both;}
 .inspectDialog[data-closing] .lid {animation:inspectCloseHinge .34s var(--inspect-close-delay) ease both;}
