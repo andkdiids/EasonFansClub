@@ -1,0 +1,175 @@
+'use client'
+
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import css from './angelGiftCdDeck.module.css'
+
+export type CdDeckPoint = { x: number; y: number }
+export type CdDeckPhase = 'loading' | 'seated' | 'ejecting'
+export type CdDeckTray<T> = { serial: number; disc: T; phase: CdDeckPhase; from?: CdDeckPoint }
+export type CdDeckPlayback = { serial: number; title?: string; autoplay?: boolean; state: 'ready' | 'playing' | 'paused'; levels?: readonly number[]; requestPlay: (serial: number) => void; requestPause: (serial: number) => void }
+type DeckProps = {
+  expanded: boolean
+  onExpandedChange: (expanded: boolean) => void
+  dropTargetRef?: Ref<HTMLDivElement>
+  dropState?: 'idle' | 'armed' | 'over'
+  tray?: { serial: number; title: string; phase: CdDeckPhase; from?: CdDeckPoint; face: ReactNode }
+  reduced?: boolean
+  playback?: CdDeckPlayback
+  onEject: () => void
+}
+
+const motionTimes = { loading: 460, ejecting: 345 }
+
+/** Mechanics only. Its state is deliberately never a playback state. */
+export function useCdDeckTray<T>(active: boolean, reduced: boolean) {
+  const sequence = useRef(0)
+  const [tray, setTray] = useState<CdDeckTray<T> | null>(null)
+  useEffect(() => { if (!active) setTray(null) }, [active])
+  useEffect(() => {
+    if (!tray || !active || tray.phase === 'seated') return
+    const finish = () => setTray(current => {
+      if (current?.serial !== tray.serial || current.phase !== tray.phase) return current
+      return tray.phase === 'ejecting' ? null : { serial: tray.serial, disc: tray.disc, phase: 'seated' }
+    })
+    const hidden = () => { if (document.hidden) finish() }
+    const timer = window.setTimeout(finish, reduced || document.hidden ? 0 : motionTimes[tray.phase])
+    document.addEventListener('visibilitychange', hidden)
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', hidden) }
+  }, [active, reduced, tray])
+  const load = (disc: T, from?: CdDeckPoint) => {
+    if (!active) return
+    const serial = ++sequence.current
+    setTray({ serial, disc, from, phase: reduced || document.hidden ? 'seated' : 'loading' })
+  }
+  const eject = () => {
+    if (!active) return
+    const serial = ++sequence.current
+    setTray(current => current ? reduced || document.hidden ? null : { ...current, serial, from: undefined, phase: 'ejecting' } : null)
+  }
+  const reset = useCallback(() => setTray(null), [])
+  return { tray: active ? tray : null, load, eject, reset }
+}
+
+function TrayMark({ eject = false }: { eject?: boolean }) {
+  return <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
+    {eject ? <><path d="M5 13h14l-7-7zM5 17.5h14" strokeLinejoin="round" /></> : <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2" /><path d="M14.5 6.8a5.8 5.8 0 0 1 2.7 2.7M9.5 17.2a5.8 5.8 0 0 1-2.7-2.7" strokeLinecap="round" /></>}
+  </svg>
+}
+
+export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTargetRef, dropState = 'idle', tray, reduced, onEject, playback }: DeckProps) {
+  const id = useId()
+  const seat = useRef<HTMLDivElement>(null)
+  const motion = useRef<HTMLDivElement>(null)
+  const rotor = useRef<HTMLDivElement>(null)
+  const phase = tray?.phase ?? 'empty'
+  const serial = tray?.serial
+  const from = tray?.from
+  const player = phase === 'seated' && playback && playback.serial === serial ? playback : undefined
+  const [armed, setArmed] = useState<number | null>(null)
+  const issued = useRef<number | null>(null)
+  const [cancelled, setCancelled] = useState<number | null>(null)
+  const state = player?.state
+  const [cueSerial, setCueSerial] = useState<number | null>(null)
+  const firstPlay = cueSerial !== serial && state === 'ready' && (armed === serial || player?.autoplay && expanded && cancelled !== serial)
+  const spinning = !reduced && (state === 'playing' || firstPlay)
+  // The authorized adapter owns audio; this cue only acknowledges mechanical readiness.
+  const cue = player?.requestPlay
+  useLayoutEffect(() => {
+    if (!firstPlay || serial === undefined || issued.current === serial || !cue || !expanded) return
+    let frame = 0
+    let frames = 0
+    const cancel = () => { setArmed(null); setCancelled(serial) }
+    const tick = () => {
+      if (document.hidden) { cancel(); return }
+      const node = rotor.current
+      const pose = node ? getComputedStyle(node).transform : 'none'
+      const rotated = pose !== 'none' && pose !== 'matrix(1, 0, 0, 1, 0, 0)'
+      if (++frames < 2 || !reduced && !rotated) {
+        if (frames < 30) frame = requestAnimationFrame(tick)
+        else cancel()
+        return
+      }
+      issued.current = serial
+      setCueSerial(serial)
+      cue(serial)
+    }
+    frame = requestAnimationFrame(tick)
+    const hide = () => { if (document.hidden) cancel() }
+    document.addEventListener('visibilitychange', hide)
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('visibilitychange', hide) }
+  }, [firstPlay, serial, cue, expanded, reduced])
+  const toggle = () => {
+    if (!player) return
+    if (state === 'playing') { setArmed(null); player.requestPause(player.serial) }
+    else if (state === 'paused') player.requestPlay(player.serial)
+    else if (issued.current === player.serial) player.requestPlay(player.serial)
+    else setArmed(player.serial)
+  }
+  useLayoutEffect(() => {
+    if (!expanded || phase === 'empty' || phase === 'seated' || reduced || document.hidden) return
+    const node = motion.current
+    const box = seat.current?.getBoundingClientRect()
+    if (!node || !box || !box.width || typeof node.animate !== 'function') return
+    const startX = from ? from.x - (box.left + box.width / 2) : 0
+    const startY = from ? from.y - (box.top + box.height / 2) : -Math.min(78, box.height * .63)
+    const frames = phase === 'loading' ? [
+      { transform: `translate3d(${startX}px,${startY}px,26px) rotateX(18deg) scale(.76)`, opacity: .86 },
+      { transform: 'translate3d(0,-5px,8px) rotateX(6deg) scale(.95)', opacity: 1, offset: .76 },
+      { transform: 'none', opacity: 1 },
+    ] : [
+      { transform: 'none', opacity: 1 },
+      { transform: 'translate3d(0,8px,14px) rotateX(13deg) scale(.92)', opacity: 1, offset: .44 },
+      { transform: 'translate3d(0,60px,33px) rotateX(16deg) scale(.74)', opacity: 0 },
+    ]
+    const run = node.animate(frames, { duration: motionTimes[phase] - 35, easing: 'cubic-bezier(.18,.68,.27,1)', fill: 'both' })
+    const hidden = () => { if (document.hidden) run.cancel() }
+    document.addEventListener('visibilitychange', hidden)
+    return () => { run.cancel(); document.removeEventListener('visibilitychange', hidden) }
+  }, [expanded, from, phase, reduced, serial])
+
+  const status = dropState === 'over' ? '可放入' : dropState === 'armed' ? '等待唱片' :
+    phase === 'loading' ? '正在装入' : phase === 'ejecting' ? '正在退碟' : phase === 'seated' ? '已装入' : '空载'
+  return <aside className={css.deck} data-cd-deck="" data-expanded={expanded || undefined} data-compact={!expanded ? tray ? 'mini' : 'empty' : undefined} aria-label="CD 唱片机">
+    <button type="button" className={css.compact} aria-expanded={expanded} aria-controls={id} aria-label={expanded ? '收起唱片机' : '展开唱片机'}
+      onClick={() => onExpandedChange(!expanded)}>
+      {tray && !expanded ? <><span className={css.miniDisc}><span className={css.rotor} data-spinning={spinning || undefined}>{tray.face}</span></span><span className={css.miniTitle}>{player?.title || status}</span></> : <><TrayMark /><span>CD</span></>}
+      <i aria-hidden="true" />
+    </button>
+    <section id={id} className={css.chassis} aria-label="唱片机托盘" hidden={!expanded}>
+      <header className={css.header}>
+        <strong>唱片机</strong>
+        <div className={css.indicator} data-armed={dropState !== 'idle' || undefined} data-seated={phase === 'seated' || undefined}><i aria-hidden="true" />{status}</div>
+      </header>
+      <div className={css.drawer} data-cd-drop-target="" data-drop-state={dropState} data-transport={phase} data-loaded={phase === 'seated' || undefined}>
+        <div ref={dropTargetRef} className={css.well} data-cd-well="" aria-hidden="true">
+          <i className={css.guide} /><i className={css.spindle} data-cd-spindle="" /><i className={css.spindleMark} />
+          <div ref={seat} className={css.loadedDisc}>
+            {expanded && tray ? <div key={tray.serial} ref={motion} className={css.trayDisc} data-tray-disc=""><div ref={rotor} className={css.rotor} data-spinning={spinning || undefined}>{tray.face}</div></div> : null}
+          </div>
+        </div>
+        <span className={css.windowReflection} aria-hidden="true" />
+        <div className={css.meter} data-cd-levels="" role="img" aria-label="音量声纹">
+          {Array.from({ length: 5 }, (_, i) => {
+            const sample = state === 'playing' && expanded ? player?.levels?.[i] ?? 0 : 0
+            return <meter key={i} min={0} max={1} value={Number.isFinite(sample) ? Math.min(1, Math.max(0, sample)) : 0} aria-hidden="true" />
+          })}
+        </div>
+      </div>
+      <footer className={css.controls}>
+        <div className={css.readout} data-cd-readout="" aria-live="polite">
+          {player?.title ? <strong title={player.title}>{player.title}</strong> : null}
+          <span>{dropState === 'over' ? '松手放入' : dropState === 'armed' ? '拖到唱盘上方' : state === 'playing' ? '正在播放' :
+            state === 'paused' ? '已暂停' : phase === 'loading' ? '唱片正在落座' : phase === 'ejecting' ? '唱片正在退出' :
+            player ? '可以试听' : phase === 'seated' ? '试听尚未启用' : '等待放入唱片'}</span>
+        </div>
+        <button type="button" aria-label={state === 'playing' ? '暂停播放' : '播放唱片'} className={css.eject}
+          disabled={!player || firstPlay} onClick={toggle}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            {state === 'playing' ? <path d="M7 5h3v14H7zM14 5h3v14h-3z" /> : <path d="M8 5.5v13l11-6.5z" />}
+          </svg>
+        </button>
+        <button type="button" aria-label="退出唱片" className={css.eject} disabled={!tray || phase==='ejecting'} onClick={() => { setArmed(null); setCancelled(serial ?? null); onEject() }}><TrayMark eject /></button>
+      </footer>
+    </section>
+  </aside>
+}
