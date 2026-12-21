@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { accountViewHeaders, createBrowserAccountTransport, openBrowserAccountInvalidation, readBrowserAccountView } from '../lib/web-account-browser'
+
+const oldView = { containerId: 'example-group', generation: '1' }
+
+test('Web account action keeps its page identity and is never replayed after a connection loss', async () => {
+  let finish!: (value: Response) => void
+  const calls: unknown[] = []
+  const client = createBrowserAccountTransport(async (_input, init) => {
+    calls.push(JSON.parse(String(init?.body)))
+    return new Promise((resolve) => { finish = resolve })
+  })
+  const view = { ...oldView }
+  const sent = client.change({ action: 'switch', slotId: 'target' }, view)
+  view.generation = '2'
+  assert.equal((await client.change({ action: 'switch', slotId: 'target' }, view)).code, 'IN_PROGRESS')
+  finish(new Response('socket terminated', { status: 502 }))
+  assert.equal((await sent).code, 'OUTCOME_UNKNOWN')
+  assert.equal((await client.change({ action: 'switch', slotId: 'target' }, view)).code, 'STALE_ACCOUNT_VIEW')
+  assert.deepEqual(calls, [{ action: 'switch', slotId: 'target', ...oldView }])
+})
+
+test('browser request fence accepts only validated group and generation; success invalidates that transport', async () => {
+  assert.equal(readBrowserAccountView({ ...oldView, generation: '01' }), null)
+  assert.equal(readBrowserAccountView({ ...oldView, generation: '2147483648' }), null)
+  assert.equal(accountViewHeaders(oldView, { 'x-ecfc-account-generation': '2' }).get('x-ecfc-account-generation'), '1')
+  const client = createBrowserAccountTransport(async (endpoint, init) => {
+    assert.equal(endpoint, '/api/auth/web-accounts')
+    assert.equal(init?.cache, 'no-store')
+    assert.equal(init?.credentials, 'same-origin')
+    assert.equal(init?.redirect, 'error')
+    return Response.json({ ok: true, code: 'SWITCHED' })
+  })
+  assert.equal((await client.change({ action: 'switch', slotId: 'target' }, oldView)).code, 'SWITCHED')
+  assert.equal((await client.change({ action: 'switch', slotId: 'target' }, oldView)).code, 'STALE_ACCOUNT_VIEW')
+})
+
+test('tab invalidation broadcasts only a fixed signal without session, account or view data', async () => {
+  const listener = new BroadcastChannel('ecfc:web-account-invalidation:v1')
+  const timeout = AbortSignal.timeout(2_000)
+  const sender = openBrowserAccountInvalidation(() => assert.fail('sender cannot receive its own message'))
+  assert.ok(sender)
+  try {
+    const result = new Promise<unknown>((resolve, reject) => {
+      listener.onmessage = (event) => resolve(event.data)
+      timeout.addEventListener('abort', () => reject(timeout.reason), { once: true })
+    })
+    sender.notify()
+    assert.equal(await result, 'account-view-changed')
+  } finally {
+    sender.close()
+    listener.close()
+  }
+})

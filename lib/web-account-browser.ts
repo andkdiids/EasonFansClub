@@ -1,0 +1,110 @@
+export type BrowserAccountView = Readonly<{ containerId: string; generation: string }>
+type LoginProof = Readonly<{ identifierType: 'phone' | 'email'; identifier: string; phoneCountry?: string; password: string }>
+
+export type BrowserAccountAction =
+  | { action: 'establish' }
+  | { action: 'switch' | 'remove'; slotId: string }
+  | { action: 'add'; login: LoginProof }
+  | { action: 'reverify'; slotId: string; login: LoginProof }
+  | { action: 'logout-active' }
+  | { action: 'logout-all'; confirmed: true }
+
+const endpoint = '/api/auth/web-accounts'
+const transitionChannel = 'ecfc:web-account-invalidation:v1'
+const transitionNotice = 'account-view-changed'
+const idFormat = /^[a-z0-9_-]{1,80}$/i
+const validGeneration = /^[1-9][0-9]{0,9}$/
+const mutationSuccess = new Set(['ESTABLISHED', 'SWITCHED', 'SAVED', 'REMOVED', 'LOGGED_OUT'])
+
+export function readBrowserAccountView(value: unknown): BrowserAccountView | null {
+  if (!value || typeof value !== 'object') return null
+  const view = value as Partial<BrowserAccountView>
+  if (typeof view.containerId !== 'string' || !idFormat.test(view.containerId)
+    || typeof view.generation !== 'string' || !validGeneration.test(view.generation)
+    || Number(view.generation) > 2_147_483_647) return null
+  return Object.freeze({ containerId: view.containerId, generation: view.generation })
+}
+
+/** Bind a business request to the immutable view captured at the start of the interaction. */
+export function accountViewHeaders(view: BrowserAccountView, initial?: HeadersInit) {
+  const captured = readBrowserAccountView(view)
+  if (!captured) throw new TypeError('Invalid Web account view')
+  const headers = new Headers(initial)
+  headers.set('x-ecfc-account-container', captured.containerId)
+  headers.set('x-ecfc-account-generation', captured.generation)
+  return headers
+}
+
+type TransportResult = Readonly<{ ok: boolean; code: string; data?: unknown }>
+
+function outcome(response: Response, value: unknown): TransportResult {
+  if (!value || typeof value !== 'object') return { ok: false, code: 'IDENTITY_UNAVAILABLE' }
+  const reply = value as { ok?: unknown; code?: unknown; data?: unknown }
+  if (typeof reply.code !== 'string' || !/^[A-Z_]{2,40}$/.test(reply.code)) return { ok: false, code: 'IDENTITY_UNAVAILABLE' }
+  return { ok: response.ok && reply.ok === true, code: reply.code, data: reply.data }
+}
+
+export function createBrowserAccountTransport(send: typeof fetch = fetch) {
+  let pending = false
+  let invalidated = false
+  return {
+    async list(): Promise<TransportResult> {
+      try {
+        const res = await send(endpoint, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' })
+        return outcome(res, await res.json())
+      } catch { return { ok: false, code: 'IDENTITY_UNAVAILABLE' } }
+    },
+
+    async change(action: BrowserAccountAction, view?: BrowserAccountView): Promise<TransportResult> {
+      if (pending) return { ok: false, code: 'IN_PROGRESS' }
+      if (invalidated) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
+      const captured = readBrowserAccountView(view)
+      if (action.action !== 'establish' && !captured) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
+      if (action.action === 'establish' && captured) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
+      pending = true
+      const proof = action.action === 'add' || action.action === 'reverify' ? action.login : null
+      const body = {
+        action: action.action,
+        ...(captured ?? {}),
+        ...('slotId' in action ? { slotId: action.slotId } : {}),
+        ...(proof ? { identifierType: proof.identifierType, identifier: proof.identifier, phoneCountry: proof.phoneCountry, password: proof.password } : {}),
+        ...(action.action === 'logout-all' ? { confirmed: action.confirmed } : {}),
+      }
+      try {
+        const res = await send(endpoint, {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        })
+        const result = outcome(res, await res.json())
+        if (res.status >= 500) {
+          invalidated = true
+          return { ok: false, code: 'OUTCOME_UNKNOWN' }
+        }
+        if ((result.ok && mutationSuccess.has(result.code)) || result.code === 'STALE_ACCOUNT_VIEW'
+          || result.code === 'IDENTITY_UNAVAILABLE') invalidated = true
+        // A successful HTTP envelope without a known transition is not proof
+        // of an identity change. Reconcile server state before trying again.
+        if (result.ok && !mutationSuccess.has(result.code)) {
+          invalidated = true
+          return { ok: false, code: 'OUTCOME_UNKNOWN' }
+        }
+        return result
+      } catch {
+        // The server may have committed a switch before transport failed.
+        // Never silently replay the action or adopt a newly observed identity.
+        invalidated = true
+        return { ok: false, code: 'OUTCOME_UNKNOWN' }
+      } finally { pending = false }
+    },
+  }
+}
+
+/** Cross-tab listeners only invalidate; always reacquire identity from the server. */
+export function openBrowserAccountInvalidation(onInvalidate: () => void) {
+  if (typeof BroadcastChannel === 'undefined') return null
+  const channel = new BroadcastChannel(transitionChannel)
+  channel.onmessage = (event) => {
+    if (event.data === transitionNotice) onInvalidate()
+  }
+  return { notify: () => channel.postMessage(transitionNotice), close: () => channel.close() }
+}

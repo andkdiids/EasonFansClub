@@ -40,3 +40,15 @@ request headers. Audit legacy cookie-only mutation routes, both origins, static
 assets, auth/middleware redirects, and realtime cancellation. Test the production
 server entry in a standalone isolated browser/database run. Keep management
 hard-disabled until the UI and release gates pass.
+
+### Dormant browser transport
+
+Management requests do not carry credentials anywhere other than the original
+same-origin JSON POST and the browser-managed HttpOnly cookie. The adapter
+does not replay failed mutations; a lost response, unexpected server response
+or generation conflict requires explicit state reconciliation. Nonsecret
+account-view values must be captured per page or interaction; the current
+generation must not be read from mutable shared state right before an earlier
+interaction sends its request. Cross-tab messages carry only an invalidation
+signal and never carry credentials, account data or the view. No UI consumes
+this transport yet. Add browser lifecycle and cached-content checks before use.
