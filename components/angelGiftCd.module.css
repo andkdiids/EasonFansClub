@@ -406,13 +406,15 @@ dialog.inspectDialog[data-inspecting] {
 }
 /* Align only the still artwork to the physical CD center. The aperture and
    the reel do not move; the same offset is present before and after preview. */
+.inspectDialog .inspectTexture[data-static-print] {--cd-seated-art-y:.8%;}
+@media (max-width:600px) {.inspectDialog .inspectTexture[data-static-print] {--cd-seated-art-y:2.4%;}}
 .inspectDialog .inspectTexture[data-static-print] > figure {
-  translate:0 .8%;
+  translate:0 var(--cd-seated-art-y);
   transition:transform .72s .1s ease-in-out,translate .72s .1s ease-in-out;
 }
 .inspectDialog .inspectReel[data-expanded] .inspectTexture[data-static-print] > figure {translate:0 0;}
 .inspectDialog .inspectReel[data-returning-disc] .inspectTexture[data-static-print] > figure {
-  translate:0 calc(.8% * var(--ecfc-inspect-return-fit));transition:none;
+  translate:0 calc(var(--cd-seated-art-y) * var(--ecfc-inspect-return-fit));transition:none;
 }
 .inspectFlight .tray:has(.inspectReel[data-returning-disc]) .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 /* The expanded art already has its own alpha. Stop masking the settled badge so 3D detail is sampled from the original. */

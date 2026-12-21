@@ -499,8 +499,8 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           const a=art.getBoundingClientRect(), b=poster.getBoundingClientRect()
           return {ratio:a.width/b.width, dx:a.x+a.width/2-b.x-b.width/2, dy:a.y+a.height/2-b.y-b.height/2}
         })
-        assert.ok(Math.abs(printFit.ratio-1)<.065 && Math.abs(printFit.dx)<3 && Math.abs(printFit.dy)<3,
-          'the still badge returns to the original centered full-bleed CD imprint: '+JSON.stringify(printFit))
+        assert.ok(Math.abs(printFit.ratio-1)<.065 && Math.abs(printFit.dx)<3 && Math.abs(printFit.dy)<(width<=600?5:3),
+          'the still badge returns to the full-bleed imprint with the intentional mobile offset: '+JSON.stringify(printFit))
         assert.deepEqual(await discFace.boundingBox(),beforeBounds,'the disc returns to the exact same position')
         const afterFace=await discFace.screenshot(freezeFoil)
         if(output){await writeFile(join(output,'disc-'+name+'-before.png'),beforeFace);await writeFile(join(output,'disc-'+name+'-after.png'),afterFace)}
