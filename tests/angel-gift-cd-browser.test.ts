@@ -476,8 +476,16 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
         await verifyDiscMorph(detail, false)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
-        await returnFromBadge(detail.locator('[data-inspect-reel]'))
+        const inAirTexture=await reel.locator('[data-native-print]').elementHandle()
+        assert.ok(inAirTexture,'revealed badge has a live plate')
+        await returnFromBadge(reel)
         await detail.locator('[data-view="disc"]').waitFor()
+        const seated=await reel.locator('[data-native-print]').evaluate((element,original)=>{
+          const backing=element.closest('[data-inspect-tray]')?.querySelector('[data-print-replaced]')
+          return {same:element===original,opacity:Number(getComputedStyle(element).opacity),holdsBacking:Boolean(backing)}
+        },inAirTexture)
+        assert.deepEqual(seated,{same:true,opacity:.84,holdsBacking:true},'no second fade or poster swap when seated')
+        await inAirTexture.dispose()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
         await verifyReturn(detail)
         assert.equal(await stage.locator('[data-borrowed]').count(),0)

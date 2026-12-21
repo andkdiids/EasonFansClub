@@ -80,12 +80,14 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
   const [returningBadge, setReturningBadge] = useState(false)
   const [returningPrint, setReturningPrint] = useState(false)
+  const [revealedPlate, setRevealedPlate] = useState(false)
   const [landingStyle, setLandingStyle] = useState<CSSProperties>()
   const [artAspect, setArtAspect] = useState(1)
   const interactiveBadge = Boolean(prize.badgeId && prize.image)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   // Return to the exact captured shelf print before the case travels home.
-  const nativePrint = !returningPrint && view !== 'opening' && (motionStatus === 'playing' || view !== 'disc')
+  // Keep one plate across seating instead of fading back to the shelf poster mid-preview.
+  const nativePrint = !returningPrint && view !== 'opening' && (motionStatus === 'playing' || revealedPlate || view !== 'disc')
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
   // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
   const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
@@ -175,7 +177,10 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
             data-manual={interactiveBadge && view === 'badge' || undefined}
             disabled={closing || (view !== "disc" && view !== "badge") || (view === "disc" && preparingGif)}
-            onClick={() => setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))} />
+            onClick={() => {
+              if (view === "disc") setRevealedPlate(true)
+              setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))
+            }} />
         </div>} />
     </div>
     <div className={css.inspectControls}>
