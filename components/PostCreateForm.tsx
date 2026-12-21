@@ -636,13 +636,23 @@ export function PostCreateForm({
     setDraftStatus('已另存为本机草稿，可在草稿箱打开')
   }
 
-  async function saveDraftNow(exitAfterSave = false) {
-    if (explicitSaveRef.current || submitGuard.current || draftExitedAfterSaveRef.current) return
+  async function saveDraftNow(exitAfterSave = false, accountTransitionOwner: string | null = null): Promise<boolean> {
+    if (explicitSaveRef.current || submitGuard.current || draftExitedAfterSaveRef.current) return false
     if (draftConflictRef.current) {
       setShowDraftConflict(true)
       setDraftStatus('请先处理另一台设备产生的草稿冲突')
-      return
+      return false
     }
+    // An account transition must never resurrect a deleted draft or leave
+    // original-account media waiting for a later upload under a new identity.
+    const accountTransitionBlocked = () => !mountedRef.current || !draftReady ||
+      accountTransitionOwner !== userId || remoteDeletedRef.current || draftPublishedRef.current ||
+      editorMediaBusyRef.current || Boolean(videosUploaderRef.current?.hasLocalOnlyVideo()) ||
+      Boolean(imagesUploaderRef.current?.getUploadState().blocked) ||
+      Boolean(imagesUploaderRef.current?.getUploadState().pendingCount)
+    if (accountTransitionOwner !== null && (exitAfterSave || accountTransitionBlocked())) return false
+    const transitionPayloadKey = accountTransitionOwner !== null
+      ? postDraftPayloadKey(currentPayloadRef.current) : null
     explicitSaveRef.current = true
     setIsExplicitSaving(true)
     try {
@@ -652,15 +662,15 @@ export function PostCreateForm({
           setDraftStatus('正在等待媒体上传完成，可在后台继续处理视频…')
           await new Promise<void>(resolve => window.setTimeout(resolve, 160))
         }
-        if (!mountedRef.current) return
+        if (!mountedRef.current) return false
         const uploadState=imagesUploaderRef.current?.getUploadState()
         if (uploadState?.blocked || editorMediaBusyRef.current || videosUploaderRef.current?.hasLocalOnlyVideo()) {
           setDraftStatus(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存草稿。':'图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
-          return
+          return false
         }
       }
       const payload = currentPayloadRef.current
-      if (!hasMeaningfulPostDraftContent(payload)) return
+      if (!hasMeaningfulPostDraftContent(payload)) return false
       if (remoteDeletedRef.current) {
         remoteDeletedRef.current = false
         setDraftDeleted(false)
@@ -671,10 +681,11 @@ export function PostCreateForm({
       }
       persistLocal(payload)
       if (saveInFlightRef.current) await saveInFlightRef.current
-      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current) return
+      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current) return false
       const latest = currentPayloadRef.current
-      if (!hasMeaningfulPostDraftContent(latest)) return
+      if (!hasMeaningfulPostDraftContent(latest)) return false
       const key = postDraftPayloadKey(latest)
+      if (transitionPayloadKey !== null && (accountTransitionBlocked() || transitionPayloadKey !== key)) return false
       setDraftStatus('正在保存…')
       explicitCloudAckRef.current = null
       await saveServerDraftRef.current(latest, true)
@@ -684,9 +695,10 @@ export function PostCreateForm({
         explicitCloudAckRef.current !== key || postDraftPayloadKey(currentPayloadRef.current) !== key) {
         if (explicitCloudAckRef.current === key && postDraftPayloadKey(currentPayloadRef.current) !== key)
           setDraftStatus('保存期间内容已变化。新内容已保留，请重新保存。')
-        return
+        return false
       }
       setDraftStatus('草稿已保存')
+      if (transitionPayloadKey !== null && accountTransitionBlocked()) return false
       if (exitAfterSave) {
         draftExitedAfterSaveRef.current = true
         queuedSaveRef.current = null
@@ -695,6 +707,7 @@ export function PostCreateForm({
         catch { /* storage not necessary for the cloud save */ }
         router.replace(destination.route, { scroll: !destination.restoreScroll })
       }
+      return true
     } finally {
       explicitSaveRef.current = false
       if (mountedRef.current) setIsExplicitSaving(false)
