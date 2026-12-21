@@ -8,6 +8,7 @@ import { chromium } from 'playwright'
 const fixtureFiles = [
   'components/music/MusicPlayerProvider.tsx', 'components/music/MusicMiniPlayer.tsx', 'components/music/MusicCover.tsx',
   'components/AngelGiftCdDeck.tsx', 'components/angelGiftCdDeck.module.css',
+  'components/angel-gift-cd-audio.ts', 'lib/angel-gift-cd-mechanical-cue.ts',
   'lib/angel-gift-cd-player-bridge.ts', 'lib/angel-gift-audio-ownership.ts', 'lib/angel-gift-cd-preview.ts',
   'lib/angel-gift-cd-delivery.ts', 'lib/protected-audio.ts', 'lib/guess-song-storage.ts', 'lib/music-browser-playback.ts',
   'lib/utils/uuid.ts', 'lib/music-playback.ts', 'lib/image-variants.ts', 'lib/images.ts', 'lib/media-url.ts', 'types/music-cassette.ts',
@@ -75,13 +76,16 @@ test('real Next App Router fixture: CD ownership persists across Link then inval
   timeout:180_000,
 },async t=>{
   const root=await realpath(process.cwd())
-  const scratch=await mkdtemp(path.join(root,'.ecfc-cd-next-qa-'))
+  const dependencyRoot=await realpath(path.join(root,'node_modules'))
+  // Keep the isolated Next app on the same volume as its dependencies on Windows.
+  const scratchRoot=process.platform==='win32' ? path.dirname(dependencyRoot) : root
+  const scratch=await mkdtemp(path.join(scratchRoot,'.ecfc-cd-next-qa-'))
   const dependencies=path.join(scratch,'node_modules')
   let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined
   let child:ReturnType<typeof fork>|undefined
   let buildLog=''
   try{
-    await symlink(path.join(root,'node_modules'),dependencies,process.platform==='win32'?'junction':'dir')
+    await symlink(dependencyRoot,dependencies,process.platform==='win32'?'junction':'dir')
     for(const name of fixtureFiles){
       await mkdir(path.dirname(path.join(scratch,name)),{recursive:true})
       await cp(path.join(root,name),path.join(scratch,name))
@@ -125,6 +129,22 @@ test('real Next App Router fixture: CD ownership persists across Link then inval
       requests.push(url)
       return new URL(url).origin===address?route.continue():route.abort()
     })
+    await context.addInitScript(()=>{
+      const events: {kind:string;at:number;position?:number;delay?:number}[]=[]
+      Object.assign(window,{cdCueProof:events})
+      const start=AudioBufferSourceNode.prototype.start
+      const stop=AudioBufferSourceNode.prototype.stop
+      AudioBufferSourceNode.prototype.start=function(when=0,offset=0,duration?:number) {
+        if (Math.abs((this.buffer?.duration??0)-2.05)<.002)
+          events.push({kind:'cue-start',at:performance.now()})
+        return duration===undefined ? start.call(this,when,offset) : start.call(this,when,offset,duration)
+      }
+      AudioBufferSourceNode.prototype.stop=function(when=0) {
+        if (Math.abs((this.buffer?.duration??0)-2.05)<.002)
+          events.push({kind:'cue-stop',at:performance.now(),delay:when-this.context.currentTime})
+        return stop.call(this,when)
+      }
+    })
     const page=await context.newPage()
     page.setDefaultTimeout(35_000)
     const errors:string[]=[]
@@ -155,6 +175,13 @@ test('real Next App Router fixture: CD ownership persists across Link then inval
       const value=(window as unknown as {cdProof:()=>Proof}).cdProof()
       return value.owner==='playing' && value.elapsed>.08
     })
+    const cueEvents=()=>page.evaluate(()=>(window as unknown as {cdCueProof:{kind:string;at:number;position?:number;delay?:number}[]}).cdCueProof)
+    await page.waitForFunction(()=> (window as unknown as {cdCueProof:{kind:string}[]}).cdCueProof.some(event=>event.kind==='cue-stop'))
+    const trace=await cueEvents()
+    assert.deepEqual(trace.map(event=>event.kind),['cue-start','media-playing','cue-stop'])
+    assert.ok(trace[0].at<trace[1].at,'the mechanical loading sound starts before audio')
+    assert.ok((trace[1].position??Infinity)<.2,'mechanical sound does not consume the preview clock')
+    assert.ok((trace[2].delay??Infinity)<=.05,'cue fades within 50ms of real playback')
     const before=await proof()
     assert.equal(before.sameElement,true)
     assert.equal(before.scope,'group-a:1')
@@ -197,6 +224,6 @@ test('real Next App Router fixture: CD ownership persists across Link then inval
       await exit
       clearTimeout(timeout)
     }
-    await removeScratch(root,scratch,dependencies)
+    await removeScratch(scratchRoot,scratch,dependencies)
   }
 })

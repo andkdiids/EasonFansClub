@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { MusicPlayerProvider, useMusicPlayer } from '@/components/music/MusicPlayerProvider'
 import AngelGiftCdDeck, { useCdDeckTray } from '@/components/AngelGiftCdDeck'
+import { createCdAudio } from '@/components/angel-gift-cd-audio'
 import { createCdPlayerBridge } from '@/lib/angel-gift-cd-player-bridge'
 
 type Bridge = ReturnType<typeof createCdPlayerBridge>
@@ -12,6 +13,7 @@ type Scope = {viewerId:string;containerId:string;generation:string}
 type ProbeWindow = Window & {
   cdProof?: () => {scope:string; path:string; owner:string; paused:boolean; elapsed:number; assigned:boolean; sameElement:boolean},
   firstAudio?:HTMLAudioElement,
+  cdCueProof?:{kind:string;at:number;position?:number;delay?:number}[],
   departedAudio?:HTMLAudioElement,
 }
 export function FixturePlayer({scope,children}:{scope:Scope;children:ReactNode}) {
@@ -19,6 +21,8 @@ export function FixturePlayer({scope,children}:{scope:Scope;children:ReactNode})
   const owner = {
     owns:(audio:HTMLAudioElement)=>owned.current?.audio===audio,
     onEvent:(audio:HTMLAudioElement,event:string)=>{
+      if(event==='playing' && audio.currentSrc.includes('/cd-preview/'))
+        (window as ProbeWindow).cdCueProof?.push({kind:'media-playing',at:performance.now(),position:audio.currentTime})
       if (event==='playing'||event==='pause'||event==='ended'||event==='error') owned.current?.bridge.onMediaEvent(audio,event)
     },
   }
@@ -33,6 +37,8 @@ function Surface({scope,owned,children}:{scope:Scope;owned:React.MutableRefObjec
   const [ready,setReady]=useState<number|null>(null)
   const [expanded,setExpanded]=useState(true)
   const tray=useCdDeckTray(true,false)
+  const [mechanical]=useState(createCdAudio)
+  useEffect(()=>mechanical.close,[mechanical])
   const path=usePathname()
   const router=useRouter()
   if (!bridge.current) {
@@ -86,7 +92,7 @@ function Surface({scope,owned,children}:{scope:Scope;owned:React.MutableRefObjec
   return <main>
     <nav><Link href="/angel-gift">Gift</Link> <Link href="/easmusic">EasMUSIC</Link></nav>
     <div id="route">{path}</div><div id="scope">{scope.containerId}:{scope.generation}</div>
-    <button id="fixture-insert" onClick={()=>tray.load('synthetic')}>Insert test disc</button>
+    <button id="fixture-insert" onClick={()=>{const serial=tray.load('synthetic');if(serial!==undefined)mechanical.acceptedLoad(serial,true)}}>Insert test disc</button>
     <button id="fixture-reauthorize" onClick={()=>router.refresh()}>Refresh fixture identity</button>
     {children}
     <AngelGiftCdDeck expanded={expanded} onExpandedChange={setExpanded}
@@ -94,6 +100,7 @@ function Surface({scope,owned,children}:{scope:Scope;owned:React.MutableRefObjec
         face:<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="#926e52"/></svg>}:undefined}
       playback={serial&&ready===serial?{serial,autoplay:true,title:'Synthetic',state:state==='playing'?'playing':
         state==='blocked'||state==='paused'?'paused':'ready',requestPlay:cue,requestPause:value=>driver.pause(value)}:undefined}
-      onEject={()=>{if(serial)driver.eject(serial);tray.eject()}} />
+      onPlaybackStarted={mechanical.stopTransport}
+      onEject={()=>{mechanical.stopTransport(serial);if(serial)driver.eject(serial);tray.eject()}} />
   </main>
 }
