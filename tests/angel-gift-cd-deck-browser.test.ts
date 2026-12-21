@@ -22,14 +22,32 @@ test('floating CD deck exposes physical states without audio or draw side effect
       const [expanded, setExpanded]=useState(false)
       const transport=useCdDeckTray(true,false)
       const [clicks, setClicks]=useState(0)
+      const [play, setPlay]=useState(null)
+      const [requests, setRequests]=useState([])
+      const [supported, setSupported]=useState(false)
       const target=useRef(null)
+      const serial=transport.tray?.serial
       const gesture=useAngelGiftCdDrag({target,onArm:()=>setExpanded(true),onDrop:transport.load})
       return <>
         <button id="source" onPointerDown={event=>gesture.begin(event,'fixture-disc')} onClickCapture={gesture.preventDragClick} onClick={()=>setClicks(clicks+1)}>Disc</button>
         <output id="clicks">{clicks}</output>
+        <output id="cues">{JSON.stringify(requests)}</output>
+        <button id="allow" onClick={()=>setSupported(true)}>Enable test-only playback</button>
+        <button id="load-and-replace" onClick={()=>{transport.load("superseded");setTimeout(()=>transport.load("retained"),80)}}>Replace pending</button>
         <button id="replace" onClick={()=>transport.load('replacement-disc')}>Replace via keyboard</button>
         {gesture.drag && <div ref={gesture.ghost} id="ghost" style={{position:'fixed',left:0,top:0,pointerEvents:'none',zIndex:60}}>Disc moving</div>}
         <AngelGiftCdDeck expanded={expanded} onExpandedChange={setExpanded} dropTargetRef={target} dropState={gesture.drag ? gesture.drag.over ? 'over' : 'armed' : 'idle'}
+          playback={supported && serial ? { serial, title: '測試曲目', autoplay: true, state: play?.serial === serial ? play.state : 'ready',
+            levels: [0.14, 0.65, 0.9, 0.42, 0.21],
+            requestPlay: value => {
+              const rotor=document.querySelector('[data-tray-disc] [data-spinning]')
+              const matrix=rotor && getComputedStyle(rotor).transform
+              setRequests(previous=>[...previous,{ serial:value, phase:transport.tray?.phase, spinning:!!rotor, matrix }])
+              setPlay({serial:value,state:'playing'})
+            },
+            requestPause: value=>setPlay({serial:value,state:'paused'})
+          } : undefined}
+          reduced={matchMedia('(prefers-reduced-motion: reduce)').matches}
           tray={transport.tray ? {serial:transport.tray.serial, title:transport.tray.disc, phase:transport.tray.phase, from:transport.tray.from,
             face:<svg viewBox="0 0 100 100" width="100%" height="100%" aria-label="fixture disc">
             <path fill="#926e52" fillRule="evenodd" d="M50 2a48 48 0 1 1 0 96 48 48 0 1 1 0-96Zm0 42a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z"/>
@@ -45,7 +63,7 @@ test('floating CD deck exposes physical states without audio or draw side effect
   if(output) await mkdir(output,{recursive:true})
   try{
     for(const [width,height] of [[1280,800],[390,844],[320,568],[740,390]]){
-      const context=await browser.newContext({viewport:{width,height},hasTouch:width===390,reducedMotion:'reduce'})
+      const context=await browser.newContext({viewport:{width,height},hasTouch:width===390,reducedMotion:width===390?'reduce':'no-preference'})
       const requests:string[]=[]
       const errors:string[]=[]
       await context.route('**/*',route=>{
@@ -102,12 +120,15 @@ test('floating CD deck exposes physical states without audio or draw side effect
       await launch.click()
       assert.equal(await target.getAttribute('data-loaded'),'true','folding does not clear visual tray state')
       if(output && width===1280) await page.screenshot({path:join(output,'cd-deck-pc-loaded.png')})
-      await deck.locator('footer button').click()
+      await deck.getByRole('button',{name:'退出唱片'}).click()
       await target.and(page.locator('[data-transport="ejecting"]')).waitFor()
       await page.locator('#replace').press('Enter')
       await target.and(page.locator('[data-transport="seated"]')).waitFor()
-      assert.equal(await target.getByRole('status').innerText(),'replacement-disc','an old eject timer cannot drop a replacement')
-      await deck.locator('footer button').click()
+      assert.equal(await deck.locator('[data-cd-readout]').innerText(),'试听尚未启用','preview has no playback or title without an adapter')
+      assert.equal(await deck.getByRole('button',{name:'播放唱片'}).isDisabled(),true)
+      assert.equal(await page.locator('#cues').innerText(),'[]')
+      assert.equal(await target.locator('meter').evaluateAll(nodes=>nodes.every(node=>node instanceof HTMLMeterElement && node.value===0)),true)
+      await deck.getByRole('button',{name:'退出唱片'}).click()
       await target.and(page.locator('[data-transport="empty"]')).waitFor()
       if(width===390) {
         const touch=await context.newCDPSession(page)
@@ -119,9 +140,30 @@ test('floating CD deck exposes physical states without audio or draw side effect
         await target.and(page.locator('[data-transport="seated"]')).waitFor()
         assert.equal(await target.getAttribute('data-loaded'),'true')
         assert.equal(await page.locator('#clicks').innerText(),'1','touch release does not open the original disc')
-        await deck.locator('footer button').click()
+        await deck.getByRole('button',{name:'退出唱片'}).click()
         await touch.detach()
       }
+      await page.locator('#allow').click()
+      await page.locator('#replace').press('Enter')
+      await target.and(page.locator('[data-transport="loading"]')).waitFor()
+      await deck.getByRole('button',{name:'退出唱片'}).dispatchEvent('click')
+      await target.and(page.locator('[data-transport="empty"]')).waitFor()
+      assert.equal(await page.locator('#cues').innerText(),'[]','removing a loading disc must not request playback')
+      await page.locator('#load-and-replace').click()
+      await deck.getByRole('button',{name:'暂停播放'}).waitFor({timeout:3000})
+      const cues=JSON.parse(await page.locator('#cues').innerText())
+      assert.equal(cues.length,1,'superseded disc may not request playback')
+      assert.equal(cues[0].phase,'seated')
+      assert.equal(cues[0].spinning,width!==390,'reduced motion waits for a paint without spinning')
+      if(width!==390) assert.notEqual(cues[0].matrix,'matrix(1, 0, 0, 1, 0, 0)','spin really advanced before cue')
+      assert.equal(await target.getByText('測試曲目').count(),0,'track text is not in the CD window')
+      assert.match(await deck.locator('[data-cd-readout]').innerText(),/測試曲目/)
+      assert.equal(await target.locator('meter').evaluateAll(nodes=>nodes.some(node=>node instanceof HTMLMeterElement && node.value>0)),true)
+      if(output && (width===1280||width===390)) await page.screenshot({path:join(output,'cd-deck-level-test-'+width+'.png')})
+      await deck.getByRole('button',{name:'暂停播放'}).press('Enter')
+      assert.equal(await target.locator('meter').evaluateAll(nodes=>nodes.every(node=>node instanceof HTMLMeterElement && node.value===0)),true)
+      await deck.getByRole('button',{name:'播放唱片'}).press('Enter')
+      await deck.getByRole('button',{name:'暂停播放'}).waitFor()
       assert.equal(await page.locator('audio,video').count(),0)
       assert.ok(!requests.some(url=>/api\/|\/music|\.mp3/.test(url)))
       assert.deepEqual(errors,[])
