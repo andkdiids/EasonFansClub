@@ -1,11 +1,12 @@
 'use client'
 
 import Image from 'next/image'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { AngelGiftCdCabinet, AngelGiftCdStage, CdPrizeArt, CdPrizeDetails, type CdInspectSelection } from '@/components/AngelGiftCdStage'
+import { AngelGiftCdCabinet, AngelGiftCdStage, CdPrizeArt, CdPrizeDetails, CdResultCaseFace, CdResultJewel, type CdInspectSelection } from '@/components/AngelGiftCdStage'
 import { createCdAudio } from '@/components/angel-gift-cd-audio'
-import { DEFAULT_CD_THEME, isVisibleCdPrize, cdTierLabel, type CdPrize } from '@/lib/angel-gift-cd'
+import { DEFAULT_CD_THEME, isVisibleCdPrize, isHiddenCdBadge, cdPrizeTierLabel, type CdPrize, type CdShelfTheme } from '@/lib/angel-gift-cd'
 import cdStyles from './angelGiftCd.module.css'
 
 type GiftPhase = 'waiting' | 'revealing'
@@ -15,7 +16,7 @@ function toCdDraw(draw: PharmacyDrawView): CdPrize {
   return {
     id: draw.id, title: draw.prizeName, type: draw.prizeType, rewardAmount: draw.rewardAmount,
     image: draw.badge?.imageUrl, badgeId: draw.badge?.id, motion: draw.badge?.motion, serial: draw.badge?.serial,
-    rarity: draw.animationRarity ?? 'white',
+    rarity: draw.animationRarity ?? 'white', isHiddenBadge: ('isHiddenBadge' in draw && draw.isHiddenBadge === true) || undefined,
   }
 }
 import styles from './angelGiftV3.module.css'
@@ -117,60 +118,121 @@ function errorMessage(payload: unknown, fallback: string) {
   return fallback
 }
 
-function ResultModal({ draws, duplicateTotal, duplicateRequired, cost, onClose, onContinue }: { draws: PharmacyDrawView[]; duplicateTotal: number; duplicateRequired: number | null; cost: number; onClose: () => void; onContinue: () => void }) {
+function ResultModal({ draws, cdDraws, duplicateTotal, duplicateRequired, theme, themeTitle, reduced, fromStage, attachAward, onClose, onContinue }: {
+  draws: PharmacyDrawView[]; cdDraws: CdPrize[]; duplicateTotal: number; duplicateRequired: number | null
+  theme: CdShelfTheme; themeTitle: string; reduced: boolean; fromStage: boolean
+  attachAward?: (node: HTMLDivElement | null) => void; onClose: () => void; onContinue: () => void
+}) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const [selected, setSelected] = useState(0)
+  const [sealing, setSealing] = useState(false)
+  const leaving = useRef(false)
+  const handlers = useRef({ onClose, onContinue })
+  handlers.current = { onClose, onContinue }
+
+  function finish(continueBrowsing = false, collect = false) {
+    if (leaving.current) return
+    leaving.current = true
+    if (!collect || reduced) {
+      if (continueBrowsing) handlers.current.onContinue()
+      else handlers.current.onClose()
+      return
+    }
+    const expanded = !!dialogRef.current?.querySelector('[data-result-disc][data-expanded], [data-result-disc] [data-returning-disc]')
+    setSealing(true)
+    closeTimer.current = window.setTimeout(() => handlers.current.onClose(), expanded ? 1200 : 300)
+  }
+  const finishRef = useRef(finish)
+  finishRef.current = finish
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     closeRef.current?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        finishRef.current()
+      }
       if (event.key === 'Tab' && dialogRef.current) {
-        const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>('button, a, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((element) => !element.hasAttribute('disabled'))
+        const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), [tabindex]:not([tabindex="-1"])')]
         const first = focusable[0]
-        const last = focusable[focusable.length - 1]
+        const last = focusable.at(-1)
         if (first && last && ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last))) {
           event.preventDefault()
-          const target = event.shiftKey ? last : first
-          target.focus()
+          ;(event.shiftKey ? last : first).focus({ preventScroll: true })
         }
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => {
+      window.clearTimeout(closeTimer.current)
       document.removeEventListener('keydown', onKeyDown)
-      previous?.focus({ preventScroll: true })
+      // The initiating draw control is disabled until the receipt is cleared.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        if (previous?.isConnected && !previous.matches(':disabled')) previous.focus({ preventScroll: true })
+        else document.querySelector<HTMLButtonElement>('.angel-gift-draw-option:not(:disabled)')?.focus({ preventScroll: true })
+      })
     }
-  }, [onClose])
+  }, [])
 
-  const firstDraw = draws[0]
-  const lastDraw = draws[draws.length - 1]
+  const first = draws[0]
+  const last = draws[draws.length - 1]
+  const active = draws[selected]
+  const prize = cdDraws[selected]
   const isBatch = draws.length > 1
-  const title = isBatch ? `本次执药结果 · ${draws.length} 次` : firstDraw.isNewBadge ? '新药入柜' : firstDraw.isDuplicate ? '这味药，你已经有了。' : firstDraw.prizeType === 'POINTS' ? '药房找零' : '请接收你的药'
-  const renderDraw = (draw: PharmacyDrawView) => {
-    const isNew = draw.isNewBadge
-    const isDuplicate = draw.isDuplicate
-    const isPoints = draw.prizeType === 'POINTS'
-    return <div className="angel-gift-result-entry" key={draw.id} aria-label={draw.prizeName}>
-      {draw.badge ? <div className={cdStyles.resultMedal} data-rarity={draw.animationRarity ?? 'white'}>
-        <CdPrizeArt prize={toCdDraw(draw)} className={cdStyles.resultArt} play={!isBatch} />
-        <div className={cdStyles.resultMeta}><strong>{cdTierLabel[draw.animationRarity ?? 'white']}</strong>{draw.badge.serial ? <span>{draw.badge.serial}</span> : null}</div>
-      </div> : <div className="angel-gift-result-text"><strong>{draw.prizeName}</strong><span>{cdTierLabel[draw.animationRarity ?? 'white']}</span></div>}
-      {isNew ? <p className="angel-gift-result-copy">已收入你的勋章药柜。</p> : null}
-      {isDuplicate ? <div className="angel-gift-result-copy"><strong>余药 +1</strong><span>当前余药 {duplicateTotal} / {duplicateRequired || '—'}</span><small>{duplicateRequired ? `集齐 ${duplicateRequired} 份余药，可前往药房回收。` : '本期未开启余药回收。'}</small></div> : null}
-      {isPoints ? <div className="angel-gift-points-result"><strong>+{formatFee(draw.rewardAmount || 0)} 挂号费</strong>{(draw.rewardAmount || 0) >= cost ? <span>这次的药，算药房请你的。</span> : null}</div> : null}
-    </div>
-  }
+  const hidden = isHiddenCdBadge(prize)
+  const activeTier = hidden ? 'hidden' : prize.rarity ?? 'white'
+  const newHidden = draws.some((draw, i) => draw.isNewBadge && isHiddenCdBadge(cdDraws[i]))
+  const containsNew = draws.some(draw => draw.isNewBadge)
+  const title = newHidden ? '隐藏唱片入柜' : isBatch ? `本次执药结果 · ${draws.length} 次` : first.isNewBadge ? '新药入柜' : first.isDuplicate ? '这味药，你已经有了。' : first.prizeType === 'POINTS' ? '药房找零' : '请接收你的药'
+  const subtitle = newHidden ? '你发现了一张隐藏唱片' : !isBatch && containsNew ? '你的唱片收藏又多了一张' : ''
+  const spend = draws.reduce((sum, draw) => sum + draw.drawCost, 0)
+  const tierTint = hidden ? '#ebbe78' : theme.tiers[prize.rarity ?? 'white'].color
+
   return (
-    <div className={`angel-gift-modal-backdrop ${cdStyles.resultBackdrop}`} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div ref={dialogRef} className={`angel-gift-result-modal ${cdStyles.resultCard}`} data-batch={isBatch || undefined} role="dialog" aria-modal="true" aria-labelledby="angel-gift-result-title">
-        <span aria-hidden="true" className={cdStyles.resultOrnament} />
-        <button ref={closeRef} type="button" className="angel-gift-modal-close" onClick={onClose} aria-label="关闭结果">×</button>
-        <p className="angel-gift-modal-kicker">执药记录 · {formatDate(firstDraw.drawAt)}</p>
-        <h2 id="angel-gift-result-title">{title}</h2>
-        {isBatch ? <div className="angel-gift-batch-results">{draws.map(renderDraw)}</div> : renderDraw(firstDraw)}
-        <div className="angel-gift-result-balance"><span>本次执药</span><strong>−{formatFee(lastDraw.drawCost * draws.length)} 挂号费</strong><span>当前挂号费</span><strong>{formatFee(lastDraw.balanceAfter)}</strong></div>
-        <div className="angel-gift-modal-actions"><button type="button" className="angel-gift-button secondary" onClick={onClose}>{firstDraw.isNewBadge ? '收下' : '知道了'}</button><button type="button" className="angel-gift-button primary" onClick={onContinue}>返回药房</button></div>
+    <div className={`angel-gift-modal-backdrop ${cdStyles.collectionBackdrop}`} role="presentation" data-from-stage={fromStage || undefined} data-sealing={sealing || undefined}
+      onMouseDown={(event) => { if (event.target === event.currentTarget) finish() }}>
+      <div ref={dialogRef} className={`angel-gift-result-modal ${cdStyles.collectionReceipt}`} data-collection-receipt="" data-batch={isBatch || undefined}
+        data-rarity={activeTier} role="dialog" aria-modal="true" aria-labelledby="angel-gift-result-title" style={{ '--receipt-tier': tierTint } as CSSProperties}>
+        <button ref={closeRef} type="button" className={cdStyles.collectionClose} onClick={() => finish()} aria-label="关闭结果">×</button>
+        <header className={cdStyles.collectionHeader}>
+          <p>执药记录 <span aria-hidden="true">/</span> <time dateTime={first.drawAt}>{formatDate(first.drawAt)}</time></p>
+          <h2 id="angel-gift-result-title">{title}</h2>
+          {subtitle ? <p>{subtitle}</p> : null}
+        </header>
+        <div className={isBatch ? cdStyles.collectionShowcase : `angel-gift-result-entry ${cdStyles.collectionShowcase}`}>
+          <CdResultJewel key={active.id} prize={prize} index={selected} theme={theme} title={themeTitle} reduced={reduced}
+            fromStage={!isBatch && fromStage} sealing={sealing} artHost={isBatch ? undefined : attachAward} />
+        </div>
+        <div className={cdStyles.collectionMeta} aria-live="polite">
+          <strong>{active.prizeName}</strong>
+          <span className={cdStyles.collectionTier}>{cdPrizeTierLabel(prize)}</span>
+          {active.badge?.serial ? <span className={cdStyles.collectionSerial}>{active.badge.serial}</span> : null}
+          {active.isNewBadge ? <p>已收入你的唱片收藏柜</p> : null}
+          {active.isDuplicate ? <p>余药 +1 · 当前余药 {duplicateTotal}{duplicateRequired ? ` / ${duplicateRequired}，集齐后可前往药房回收。` : ' · 本期未开启余药回收。'}</p> : null}
+          {active.prizeType === 'POINTS' ? <p>+{formatFee(active.rewardAmount || 0)} 挂号费</p> : null}
+        </div>
+        {isBatch ? <div className={cdStyles.collectionGrid} aria-label="本次执药唱片">
+          {draws.map((draw, i) => {
+            const disc = cdDraws[i]
+            return <button className={`angel-gift-result-entry ${cdStyles.collectionEntry}`} type="button" key={draw.id} aria-label={draw.prizeName}
+              aria-pressed={selected === i} disabled={sealing} data-rarity={isHiddenCdBadge(disc) ? 'hidden' : disc.rarity ?? 'white'}
+              style={{ '--receipt-tier': isHiddenCdBadge(disc) ? '#ebbe78' : theme.tiers[disc.rarity ?? 'white'].color } as CSSProperties} onClick={() => setSelected(i)}>
+              <CdResultCaseFace prize={disc} index={i} title={themeTitle} />
+              <strong>{draw.prizeName}</strong><span>{cdPrizeTierLabel(disc)}</span>
+            </button>
+          })}
+        </div> : null}
+        <dl className={`angel-gift-result-balance ${cdStyles.collectionLedger}`}>
+          <dt>本次执药</dt><dd>−{formatFee(spend)} 挂号费</dd>
+          <dt>当前挂号费</dt><dd>{formatFee(last.balanceAfter)}</dd>
+        </dl>
+        <footer className={cdStyles.collectionActions}>
+          <button type="button" disabled={sealing} onClick={() => finish(false, true)}>{isBatch ? '全部收下' : '收下唱片'}</button>
+          <button type="button" disabled={sealing} onClick={() => finish(true)}>返回唱片柜</button>
+        </footer>
       </div>
     </div>
   )
@@ -307,6 +369,39 @@ export function AngelGiftClient({ initialData }: Props) {
   const campaign = data.campaign?.id === selectedCampaignId ? data.campaign : null
   const result = campaign ? resultsByCampaign[campaign.id] || null : null
   const cdDraw = useMemo(() => result?.map(toCdDraw) || null, [result])
+
+  // Move the host, not the React artwork: a playing GIF survives the flight into its receipt.
+  const awardId = cdDraw?.length === 1 ? cdDraw[0].id : null
+  const awardHost = useMemo(() => {
+    if (!awardId || typeof document === 'undefined') return null
+    const host = document.createElement('div')
+    host.dataset.sharedAward = awardId
+    return host
+  }, [awardId])
+  const previousAward = useRef<{ id: string; rect: DOMRect } | null>(null)
+  const awardTransition = useRef<Animation | null>(null)
+  useEffect(() => () => { awardTransition.current?.cancel(); awardHost?.remove() }, [awardHost])
+  const attachStageAward = useCallback((node: HTMLDivElement | null) => {
+    if (!node || !awardHost) return
+    awardTransition.current?.cancel()
+    node.append(awardHost)
+  }, [awardHost])
+  const reducedRef = useRef(reducedMotion)
+  reducedRef.current = reducedMotion
+  const attachReceiptAward = useCallback((node: HTMLDivElement | null) => {
+    if (!node || !awardHost) return
+    node.append(awardHost)
+    const prior = previousAward.current
+    if (!prior || prior.id !== awardId || reducedRef.current) return
+    const first = prior.rect
+    const last = awardHost.getBoundingClientRect()
+    if (!last.width || !last.height) return
+    awardTransition.current?.cancel()
+    awardTransition.current = awardHost.animate([
+      { transform: `translate(${first.left + first.width / 2 - last.left - last.width / 2}px,${first.top + first.height / 2 - last.top - last.height / 2}px) scale(${first.width / last.width})` },
+      { transform: 'none' },
+    ], { duration: 380, easing: 'cubic-bezier(.22,.7,.28,1)' })
+  }, [awardHost, awardId])
   const cdTheme = campaign?.cdShelf?.theme ?? DEFAULT_CD_THEME
   const audible = cdSound && cdTheme.sound
   const cdPrizes = useMemo(() => campaign?.cdShelf?.prizes ?? (campaign?.prizes || []).filter((prize) =>
@@ -351,8 +446,10 @@ export function AngelGiftClient({ initialData }: Props) {
   const campaignIsDrawing = Boolean(phase)
   const revealResults = useCallback(() => {
     if (!activeCampaignId) return
+    const rect = awardHost?.getBoundingClientRect()
+    previousAward.current = awardId && rect && rect.width > 0 ? { id: awardId, rect } : null
     setDrawPhases((current) => current[activeCampaignId] === 'revealing' ? { ...current, [activeCampaignId]: undefined } : current)
-  }, [activeCampaignId])
+  }, [activeCampaignId, awardHost, awardId])
 
   useEffect(() => {
     if (phase !== 'revealing') return
@@ -809,7 +906,7 @@ export function AngelGiftClient({ initialData }: Props) {
         <div className={styles.layout}><div className={styles.main}>
         <section className={`angel-gift-pharmacy-box ${cdStyles.cdPharmacy}`} aria-label="E院药房">
           <AngelGiftCdStage key={campaign.id} title={campaign.title} theme={cdTheme} prizes={cdPrizes} draw={phase === 'revealing' ? cdDraw : null}
-            waiting={phase === 'waiting'} paused={Boolean(cdPreview || result && !phase || drawConfirmation || recycleAllConfirm)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={revealResults} onDetails={setCdPreview} borrowedId={cdPreview && !cdPreview.cabinet ? cdPreview.prize.id : undefined} />
+            waiting={phase === 'waiting'} paused={Boolean(cdPreview || result && !phase || drawConfirmation || recycleAllConfirm)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={revealResults} attachAward={awardHost && awardId ? attachStageAward : undefined} onDetails={setCdPreview} borrowedId={cdPreview && !cdPreview.cabinet ? cdPreview.prize.id : undefined} />
           <div className="angel-gift-box-phase" aria-live="polite">{phase ? phaseLabels[phase] : ''}</div>
           <div className="angel-gift-draw-actions" aria-label="执药次数">
             <DrawControl count={1} disabled={!canRequestDraw(1)} waiting={campaignIsDrawing} recovery={pendingDrawCount === 1} onClick={() => requestDraw(1)} />
@@ -836,13 +933,18 @@ export function AngelGiftClient({ initialData }: Props) {
         </div></div><div className={styles.details}>
         <section className="angel-gift-panel angel-gift-duplicate-panel" aria-labelledby="angel-gift-duplicate-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-duplicate-title">余药</h2></div><strong>{data.duplicate.total} <em>/ {required || '—'}</em></strong></div><p>{campaign.duplicateRecycleEnabled && required ? data.duplicate.total < required ? `还差 ${required - data.duplicate.total} 份` : `已集齐 ${required} 份，可以回收。` : '本期未开启余药回收。'}</p>{data.duplicate.byBadge.length ? <div className="angel-gift-duplicate-items">{data.duplicate.byBadge.map((entry) => <span key={entry.badgeId} aria-label={entry.badgeName}>{entry.imageUrl ? <Image src={entry.imageUrl} alt="" width={22} height={22} unoptimized /> : null}×{entry.quantity}</span>)}</div> : null}<div className="angel-gift-recycle-all"><p>{data.duplicate.recyclableCount > 0 ? `共 ${data.duplicate.recyclableCount} 枚可回收 · 可获得 ${formatFee(data.duplicate.recyclableReward)} 挂号费` : '暂无可回收余药'}</p><button type="button" className="angel-gift-button primary" disabled={!canRecycleAll} onClick={() => setRecycleAllConfirm(true)}>{recycleBusy ? '回收中…' : '一键回收'}</button></div>{recycleSuccess ? <p className="angel-gift-recycle-success" role="status">{recycleSuccess}</p> : null}<button type="button" className="angel-gift-button secondary" disabled={!canRecycle} onClick={() => void recycle()}>{recycleBusy ? '回收中…' : required ? '回收余药' : '暂不回收'}</button></section>
 
-        {data.isAuthenticated ? <section className="angel-gift-panel angel-gift-history-panel" aria-labelledby="angel-gift-history-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-history-title">执药记录</h2></div></div>{data.history.length ? <div className="angel-gift-history-list">{data.history.map((item) => <div className="angel-gift-history-row" key={`${item.kind}-${item.id}`}><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time><span>{item.kind === 'DRAW' ? `−${item.drawCost || 0} 挂号费` : `余药 ×${item.quantity || 0}`}</span><strong aria-label={item.badgeName || undefined}>{item.badgeName ? (item.isDuplicate ? '余药' : '勋章已收录') : item.result || '—'}</strong>{item.kind === 'RECYCLE' ? <em>+{item.rewardAmount || 0} 挂号费</em> : null}</div>)}</div> : <p className="angel-gift-empty">还没有本期执药记录。</p>}{data.historyHasMore ? <button type="button" className="angel-gift-more-button" disabled={historyBusy} onClick={() => void loadMoreHistory()}>{historyBusy ? '加载中…' : '加载更多记录'}</button> : null}</section> : null}
+        {data.isAuthenticated ? <section className="angel-gift-panel angel-gift-history-panel" aria-labelledby="angel-gift-history-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-history-title">执药记录</h2></div></div>{data.history.length ? <div className="angel-gift-history-list">{data.history.map((item) => <div className="angel-gift-history-row" key={`${item.kind}-${item.id}`}><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time><span>{item.kind === 'DRAW' ? `−${item.drawCost || 0} 挂号费` : `余药 ×${item.quantity || 0}`}</span><strong aria-label={item.badgeName || undefined}>{item.badgeName ? (('isHiddenBadge' in item && item.isHiddenBadge === true) ? (item.isDuplicate ? '隐藏款 · 余药' : '隐藏款已收藏') : item.isDuplicate ? '余药' : '勋章已收录') : item.result || '—'}</strong>{item.kind === 'RECYCLE' ? <em>+{item.rewardAmount || 0} 挂号费</em> : null}</div>)}</div> : <p className="angel-gift-empty">还没有本期执药记录。</p>}{data.historyHasMore ? <button type="button" className="angel-gift-more-button" disabled={historyBusy} onClick={() => void loadMoreHistory()}>{historyBusy ? '加载中…' : '加载更多记录'}</button> : null}</section> : null}
       </div></> : campaignLoading ? <p className="angel-gift-campaign-loading" role="status" aria-live="polite">正在加载所选主题的奖池与参与记录…</p> : <>{upcomingPreview}<section className="angel-gift-empty-state"><h2>药房尚未开出本期处方</h2><p>当前暂无正在进行的主题，待开始主题仅作为下期预告展示。</p></section></>}
 
       {cdPreview ? <CdPrizeDetails selection={cdPreview} reduced={reducedMotion} onClose={() => setCdPreview(null)} /> : null}
       {drawConfirmation ? <DrawConfirmationModal drawCount={drawConfirmation} campaignComplete={campaignComplete} cost={campaign?.drawCost || 0} onCancel={cancelDrawConfirmation} onConfirm={confirmDraw} /> : null}
       {recycleAllConfirm ? <RecycleAllConfirmationModal recyclableCount={data.duplicate.recyclableCount} recyclableTypeCount={data.duplicate.recyclableTypeCount} rewardAmount={data.duplicate.recyclableReward} onCancel={() => setRecycleAllConfirm(false)} onConfirm={() => { setRecycleAllConfirm(false); void recycleAll() }} /> : null}
-      {result && campaign && !phase ? <ResultModal draws={result} duplicateTotal={data.duplicate.total} duplicateRequired={data.duplicate.required} cost={campaign.drawCost || result[0].drawCost} onClose={() => dismissResult()} onContinue={() => dismissResult(true)} /> : null}
+
+      {awardHost && awardId && cdDraw?.[0] ? createPortal(<CdPrizeArt prize={cdDraw[0]} play />, awardHost, awardId) : null}
+      {result && campaign && cdDraw && !phase ? <ResultModal key={result[0].id} draws={result} cdDraws={cdDraw} duplicateTotal={data.duplicate.total}
+        duplicateRequired={data.duplicate.required} theme={cdTheme} themeTitle={campaign.title} reduced={reducedMotion}
+        fromStage={awardId !== null && previousAward.current?.id === awardId} attachAward={awardHost && awardId ? attachReceiptAward : undefined}
+        onClose={() => dismissResult()} onContinue={() => dismissResult(true)} /> : null}
     </section>
   )
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cdHighestTier, cdTiming, DEFAULT_CD_THEME, isVisibleCdPrize, parseCdVisual, readCdVisual, sortCdPrizes, type CdPrize } from '../lib/angel-gift-cd'
+import { cdHighestTier, cdPrizeTierLabel, cdRevealStyle, cdTiming, DEFAULT_CD_THEME, isHiddenCdBadge, isVisibleCdPrize, parseCdVisual, readCdVisual, sortCdPrizes, type CdPrize } from '../lib/angel-gift-cd'
 
 test('default CD visual is backwards compatible and independent of pricing/odds', () => {
   assert.deepEqual(readCdVisual(null).theme,DEFAULT_CD_THEME)
@@ -47,4 +47,19 @@ test('CD shelf never reveals hidden badges; visual order and highest tier do not
     if(tier==='gold')assert.ok(timing.reveal-timing.warm>.8&&timing.end>=5&&timing.end<=6)
     else assert.ok(timing.end>=3.8&&timing.end<=4.5)
   }
+})
+
+test('an authoritative hidden receipt changes presentation only and leaves every actual award tier/order untouched', () => {
+  const white: CdPrize = { id:'white-hidden', title:'Sample A', type:'BADGE', rarity:'white', isHiddenBadge:true }
+  const purple: CdPrize = { id:'purple', title:'Sample B', type:'BADGE', rarity:'purple' }
+  const points: CdPrize = { id:'points', title:'Hidden words are not authority', type:'POINTS', rarity:'blue', isHiddenBadge:true }
+  assert.equal(isHiddenCdBadge(white),true)
+  assert.equal(isHiddenCdBadge(points),false)
+  assert.equal(cdPrizeTierLabel(white),'隐藏款')
+  assert.equal(cdPrizeTierLabel(purple),'史诗')
+  assert.equal(cdPrizeTierLabel(points),'稀有')
+  assert.deepEqual(cdRevealStyle([purple,white,points]),{hidden:true,tier:'gold'})
+  assert.deepEqual(cdRevealStyle([purple,points]),{hidden:false,tier:'purple'})
+  assert.equal(white.rarity,'white')
+  assert.equal(purple.rarity,'purple')
 })

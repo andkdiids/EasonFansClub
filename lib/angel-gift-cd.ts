@@ -48,6 +48,17 @@ export type CdPrize = {
   owned?: boolean | null
   sleeve?: CdSleeve
   rarity?: CdTier
+  isHiddenBadge?: boolean
+}
+export function isHiddenCdBadge(prize: CdPrize) {
+  return prize.type === 'BADGE' && prize.isHiddenBadge === true
+}
+export function cdPrizeTierLabel(prize: CdPrize) {
+  return isHiddenCdBadge(prize) ? '隐藏款' : cdTierLabel[prize.rarity ?? 'white']
+}
+export function cdRevealStyle(draw: readonly CdPrize[] | null | undefined): { hidden: boolean; tier: CdTier } {
+  const hidden = draw?.some(isHiddenCdBadge) ?? false
+  return { hidden, tier: hidden ? 'gold' : cdHighestTier(draw ?? []) }
 }
 export const DEFAULT_CD_SLEEVE: CdSleeve = { rarity: 'white', background: '', spine: '', album: '', song: '', order: 0 }
 export const DEFAULT_CD_THEME: CdShelfTheme = {

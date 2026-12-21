@@ -115,6 +115,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       let serverReady = true, skipFirst = false, posts = 0, reads = 0, active = first, tier:CdTier='white'
       const receipts = new Map()
       const requestedPaths: string[]=[]
+      let receiptMode: 'normal' | 'hidden' | 'duplicate' = 'normal'
       let balance=2000
       let totalCount=0
       if(generatedGif)await context.route('https://cd-test.invalid/**',async route=>{
@@ -133,6 +134,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           if (actualArt && output && i < 5) return route.fulfill({contentType:'image/png',path:join(output,'actual-badge-'+i+'.png')})
           return route.fulfill({contentType:'image/svg+xml',body:sampleArt(i)})
         }
+        if (p==='/qa-hidden-protected.svg') return route.fulfill({contentType:'image/svg+xml',body:sampleArt(6)})
         if (p==='/api/badges/badge5/motion') return route.fulfill({json:{url:'https://cd-test.invalid/qa-motion.gif'}})
         if (p.startsWith('/badge-foil/') || p.startsWith('/fonts/')) {
           try { return route.fulfill({path:join('public',p)}) } catch { return route.fulfill({status:404}) }
@@ -154,10 +156,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           if (!receipts.has(request.idempotencyKey)) {
             const draws=Array.from({length:request.drawCount},(_,i)=>{
               const prize=active.cdShelf.prizes[(request.drawCount===1?cdTiers.indexOf(tier):i)%active.cdShelf.prizes.length]
+              const protectedBadge=receiptMode!=='normal' && (request.drawCount===1 || i===1 || i===4)
               const actualTier=request.drawCount===1?tier:cdTiers[i%cdTiers.length]
-              const result={ id:request.idempotencyKey+'-'+i, campaignId:active.id, drawCost:7, prizeType:prize.type,prizeName:prize.title, rewardAmount:prize.rewardAmount ?? null,
-                badge:prize.badgeId?{id:prize.badgeId,name:prize.title,imageUrl:prize.image,rarity:'RARE',motion:prize.motion,serial:actualTier==='gold'?'No.00027':null}:null,
-                animationRarity:actualTier,drawAt:now,balanceAfter:balance-7*(i+1),isNewBadge:!!prize.badgeId,
+              const result={ id:request.idempotencyKey+'-'+i, campaignId:active.id, drawCost:7, prizeType:prize.type,prizeName:protectedBadge?'隐藏唱片验收样本 '+(i+1):prize.title, rewardAmount:prize.rewardAmount ?? null,
+                badge:prize.badgeId?{id:prize.badgeId,name:prize.title,imageUrl:protectedBadge?'/qa-hidden-protected.svg':prize.image,rarity:'RARE',motion:prize.motion,serial:actualTier==='gold'?'No.00027':null}:null,
+                animationRarity:actualTier,drawAt:now,balanceAfter:balance-7*(i+1),isNewBadge:!!prize.badgeId && receiptMode!=='duplicate',isDuplicate:receiptMode==='duplicate',isHiddenBadge:protectedBadge,
               }
               return result
             })
@@ -543,9 +546,34 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           throw new Error(`No visible ${nextTier} rarity animation in ${name}: ${JSON.stringify(state)}`,{cause:error})
         })
         if (output) await page.screenshot({path:join(output,'cd-'+name+'-'+nextTier+'-charge.png')})
+        const awardNode=await stage.locator('[data-shared-award] [data-cd-prize-type]').elementHandle()
+        await awardNode?.evaluate(node=>{
+          const host=node.parentElement!
+          let prior:DOMRect|undefined
+          const frame=setInterval(()=>{
+            if(host.closest('[data-collection-receipt]')){
+              const result=host.getBoundingClientRect()
+              if(prior) host.dataset.qaHandoffDelta=String(Math.hypot(result.x+result.width/2-prior.x-prior.width/2,result.y+result.height/2-prior.y-prior.height/2))
+              clearInterval(frame)
+              return
+            }
+            prior=host.getBoundingClientRect()
+          },16)
+          setTimeout(()=>clearInterval(frame),2400)
+        })
         await final.waitFor()
-        await final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]').waitFor()
-        assert.ok(!(await final.innerText()).includes(testPrizes[cdTiers.indexOf(nextTier)].title), 'medal name remains visually absent')
+        const finalArt=final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]')
+        await finalArt.waitFor()
+        assert.ok(awardNode && await finalArt.evaluate((node,before)=>node===before,awardNode),'the reveal and receipt retain the same live artwork node')
+        await awardNode?.dispose()
+        const flightDelta=await final.locator('[data-shared-award]').getAttribute('data-qa-handoff-delta')
+        if(flightDelta) assert.ok(Number(flightDelta)<90,'the first receipt frame starts near the exact reveal position rather than jumping across the page')
+        assert.equal(await final.locator('[data-shared-award] [data-cd-prize-type]').count(),1)
+        assert.ok((await final.innerText()).includes(testPrizes[cdTiers.indexOf(nextTier)].title),'receipt names the actual awarded badge')
+        await final.getByText('已收入你的唱片收藏柜',{exact:true}).waitFor()
+        await final.getByRole('button',{name:'查看完整勋章'}).waitFor()
+        await final.locator('[data-result-disc] [data-view="disc"]').waitFor()
+        if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-'+nextTier+'.png')})
         if (nextTier==='gold') {
           await final.getByText('No.00027',{exact:true}).waitFor()
           const dialogFonts=await final.evaluate(el=>[el.querySelector('h2'),...el.querySelectorAll('button,[class*="resultMeta"] span')].filter(Boolean).map(node=>getComputedStyle(node!).fontFamily))
@@ -554,7 +582,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
             const b=el.getBoundingClientRect(), h=el.querySelector('h2')!.getBoundingClientRect()
             return { width:b.width,height:b.height,cx:(b.left+b.right)/2,heading:(h.left+h.right)/2 }
           })
-          assert.ok(heads.width<=361&&heads.height<470)
+          assert.ok(heads.width<=471&&heads.height<545)
           assert.ok(Math.abs(heads.cx-heads.heading)<2)
           if(output)await page.screenshot({path:join(output,'cd-'+name+'-new-medal.png')})
         }
@@ -563,7 +591,9 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await page.waitForFunction(()=>document.querySelector('[data-stage="IDLE"]'))
         await page.waitForTimeout(300)
       }
+      assert.ok(!requestedPaths.includes('/qa-hidden-protected.svg'),'locked cover never loads before a confirmed award')
       for (const count of [5,10]) {
+        receiptMode='hidden'
         const before: number = posts
         await page.getByRole('button',{name:`执药 ${count} 次`,exact:true}).click()
         await page.getByRole('button',{name:'继续抽取',exact:true}).click()
@@ -573,6 +603,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           const state = await stage.evaluate((element) => ({ stage: element.getAttribute('data-stage'), animate: element.getAttribute('data-animate'), drawing: element.getAttribute('data-drawing'), y: element.getBoundingClientRect().y }))
           throw new Error(`Batch ${count} did not reveal in ${name}: ${JSON.stringify(state)}`, {cause:error})
         })
+        assert.equal(await stage.getAttribute('data-hidden-draw'),'true','a mixed confirmed draw uses hidden scene priority')
         assert.equal(await batch.getByRole('button',{name:/揭晓唱片/}).count(),count)
         await batch.getByRole('button',{name:'揭晓唱片 4'}).click()
         await page.waitForTimeout(690)
@@ -582,14 +613,43 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await batch.getByRole('button',{name:'查看执药结果'}).click()
         const result=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
         assert.equal(await result.locator('.angel-gift-result-entry').count(),count)
+        assert.equal(await result.locator('.angel-gift-result-entry[data-rarity="hidden"]').count(),2)
+        await result.getByRole('button',{name:'隐藏唱片验收样本 2',exact:true}).click()
+        assert.equal(await result.getAttribute('data-rarity'),'hidden')
+        await result.getByRole('button',{name:'查看完整勋章'}).click()
+        await result.getByRole('button',{name:'恢复圆形唱片'}).waitFor()
+        await result.getByRole('button',{name:'恢复圆形唱片'}).click({timeout:3000})
+        assert.match(await result.innerText(),new RegExp('−'+7*count+' 挂号费'))
+        if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-batch'+count+'.png')})
         await page.waitForTimeout(500)
         await result.getByRole('button',{name:'关闭结果'}).click()
         assert.equal(posts-before,1)
       }
 
+      receiptMode='hidden'
+      tier='white'
+      await page.getByLabel('跳过动画',{exact:true}).check()
+      await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+      const hiddenSingle=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
+      await hiddenSingle.getByRole('heading',{name:'隐藏唱片入柜',exact:true}).waitFor()
+      await hiddenSingle.getByText('你发现了一张隐藏唱片',{exact:true}).waitFor()
+      assert.doesNotMatch(await hiddenSingle.innerText(),/普通/)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-hidden.png')})
+      await hiddenSingle.getByRole('button',{name:'返回唱片柜'}).click()
+      await hiddenSingle.waitFor({state:'hidden'})
+      await page.getByLabel('跳过动画',{exact:true}).uncheck()
+      receiptMode='duplicate'
+      tier='white'
       await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
       await page.getByRole('button',{name:'直接查看结果'}).click()
-      await page.getByRole('button',{name:'关闭结果'}).click()
+      const duplicate=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
+      await duplicate.getByText('隐藏款',{exact:true}).waitFor()
+      assert.match(await duplicate.innerText(),/余药 \+1/)
+      assert.doesNotMatch(await duplicate.innerText(),/已收入|隐藏唱片入柜/)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-hidden-duplicate.png')})
+      await duplicate.getByRole('button',{name:'收下唱片',exact:true}).click()
+      await duplicate.waitFor({state:'hidden'})
+      receiptMode='normal'
       await page.getByLabel('跳过动画',{exact:true}).check()
       await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
       await page.getByRole('button',{name:'关闭结果'}).waitFor()
