@@ -371,7 +371,8 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       async function verifyReturn(details: ReturnType<typeof page.locator>) {
         const recessOffset = await details.locator("[data-inspect-tray]").evaluate(el=>{
           const recess = getComputedStyle(el, "::before")
-          const disc = getComputedStyle(el.querySelector("[data-printed]")!)
+          const surface=el.querySelector("[data-printed]")!
+          const disc = getComputedStyle(surface.closest("[data-inspect-reel]") ?? surface)
           return Math.hypot(parseFloat(recess.left)-parseFloat(disc.left),parseFloat(recess.top)-parseFloat(disc.top))
         })
         assert.ok(recessOffset < .5, "the tray recess stays centered under the disc")
@@ -476,10 +477,15 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const lid = (await detail.locator('[data-inspect-lid]').boundingBox())!
         assert.ok(lid.x >= 0 && lid.x + lid.width <= width, 'opened cover outside viewport: '+ JSON.stringify(lid))
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
+        const originalDisc=reel.locator('[data-inspect-disc-shell]')
+        const originalPrint=await originalDisc.locator('[data-disc-art]').elementHandle()
+        assert.ok(originalPrint)
+        const stillStyle={style:'[data-disc-foil], [data-badge-museum-motion-foil] { visibility:hidden !important }'}
+        const originalDiscPixels=await originalDisc.screenshot(stillStyle)
+        const originalHole=await originalDisc.evaluate(el=>getComputedStyle(el).maskImage)
+        assert.match(originalHole,/radial-gradient\(circle closest-side, rgba\(0, 0, 0, 0\)/,'an actual transparent center, not a painted dot')
         await verifyDiscMorph(detail, false)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
-        const inAirTexture=await reel.locator('[data-native-print]').elementHandle()
-        assert.ok(inAirTexture,'revealed badge has a live plate')
         const raisedPose=await reel.evaluate(el=>Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()))
         await returnFromBadge(reel)
         const circularBeforeDescent=await reel.evaluate(el=>{
@@ -499,14 +505,14 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         assert.equal(circularBeforeDescent.radius,'100%','no medal frame outside the round edge')
         assert.equal(circularBeforeDescent.aperture,'29%','the print is cut around the hub before descending')
         assert.equal(circularBeforeDescent.opacity,1,'the circular shell is fully present while still raised')
-        assert.match(circularBeforeDescent.hole,/rgba\(0, 0, 0, 0\) 12\.2%, rgb\(0, 0, 0\) 12\.7%/,'the circular shell retains a real hole')
+        assert.equal(circularBeforeDescent.hole,originalHole,'the fully formed disc keeps the original center hole')
         await detail.locator('[data-view="disc"]').waitFor()
-        const seated=await reel.locator('[data-native-print]').evaluate((element,original)=>{
-          const backing=element.closest('[data-inspect-tray]')?.querySelector('[data-print-replaced]')
-          return {same:element===original,opacity:Number(getComputedStyle(element).opacity),holdsBacking:Boolean(backing)}
-        },inAirTexture)
-        assert.deepEqual(seated,{same:true,opacity:.84,holdsBacking:true},'no second fade or poster swap when seated')
-        await inAirTexture.dispose()
+        assert.equal(await originalDisc.locator('[data-disc-art]').evaluate((el,previous)=>el===previous,originalPrint),true,'the original printed layer physically returns to the tray')
+        assert.equal(await reel.locator('[data-native-print]').count(),0,'no alternate badge layer remains visible at rest')
+        const seatedDiscPixels=await originalDisc.screenshot(stillStyle)
+        assert.ok(originalDiscPixels.equals(seatedDiscPixels),'the disc looks identical immediately before and after the badge preview')
+        if(output){await writeFile(join(output,'disc-'+name+'-before.png'),originalDiscPixels);await writeFile(join(output,'disc-'+name+'-after.png'),seatedDiscPixels)}
+        await originalPrint.dispose()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
         await verifyReturn(detail)
         assert.equal(await stage.locator('[data-borrowed]').count(),0)

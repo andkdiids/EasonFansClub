@@ -357,8 +357,8 @@ dialog.inspectDialog[data-inspecting] {
 @property --ecfc-inspect-return-fit {syntax:"<number>";inherits:true;initial-value:0;}
 .inspectFlight {position:absolute;left:50%;top:49%;width:min(48vw,216px);aspect-ratio:1.13;perspective:560px;pointer-events:none;}
 .inspectDialog[open] .inspectFlight {animation:inspectFly .68s cubic-bezier(.28,.14,.27,1) both;}
-.inspectFlight .disc[data-printed] {top:50%;left:54%;width:78%;z-index:1;transform:translate3d(-50%,-50%,0);transition:opacity .44s .12s ease,transform .86s cubic-bezier(.26,.7,.22,1);}
-.inspectFlight .tray:has(.inspectReel[data-expanded]) .disc {opacity:0;transform:translate3d(calc(-46% - var(--inspect-center-shift,0px)),-59%,50px) rotateX(4deg) rotateY(7deg) scale(1.48);}
+.inspectFlight .tray > .disc[data-printed] {top:50%;left:54%;width:78%;z-index:1;transform:translate3d(-50%,-50%,0);transition:opacity .44s .12s ease,transform .86s cubic-bezier(.26,.7,.22,1);}
+.inspectFlight .tray:has(.inspectReel[data-expanded]) > .disc {opacity:0;transform:translate3d(calc(-46% - var(--inspect-center-shift,0px)),-59%,50px) rotateX(4deg) rotateY(7deg) scale(1.48);}
 .inspectFlight .mystery {transform:rotateX(-4deg) rotateY(-7deg);}
 .inspectDialog[open]:not([data-reduced]) .inspectFlight .mystery {animation:inspectCaseTilt .68s cubic-bezier(.28,.14,.27,1) both;}
 .inspectDialog[data-closing]:not([data-reduced]) .inspectFlight .mystery {animation:inspectCaseTilt .52s calc(var(--inspect-close-delay) + .34s) cubic-bezier(.5,.06,.55,1) reverse both;}
@@ -404,22 +404,18 @@ dialog.inspectDialog[data-inspecting] {
   transform:scale(calc(var(--screen-fit) / var(--flight-fit)));
   transition:none;
 }
-.inspectFlight .tray:has(.inspectReel[data-returning-disc]) .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
-/* Form and hold a complete physical disc before moving it. The shell travels
-   with the live plate, so it cannot be left behind or pop in at the tray. */
-.inspectDialog .inspectReturnShell {position:absolute;inset:0;z-index:-1;display:block;border-radius:50%;pointer-events:none;opacity:0;
-  box-shadow:inset 0 0 0 1px #f5ded8a6,inset 0 0 0 2px #38293671;
-  background:radial-gradient(circle closest-side,transparent 0 12.7%,#d9d3e2aa 16%,#d9d3e233 23%,#2a222840 29%,#312632d9 33%,#3a2a31 97%,#d8bed1 100%);
-  mask-image:radial-gradient(circle closest-side,transparent 0 12.2%,#000 12.7%,#000 99.5%,transparent 100%);
-  transition:opacity .16s ease;}
+.inspectFlight .tray:has(.inspectReel[data-returning-disc]) > .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
+/* The original printed disc lives in the reel in both resting poses. Swap
+   representations only while the disc is held above the tray, never upon landing. */
+.inspectDialog .inspectReturnShell {position:absolute;inset:0;width:100%;z-index:-1;display:block;pointer-events:none;
+  opacity:1;transform:none;transition:opacity .22s ease;}
+.inspectDialog .inspectReel[data-expanded] .inspectReturnShell {opacity:0;transition:opacity .23s ease;}
 .inspectDialog .inspectReel[data-returning-disc] .inspectReturnShell {opacity:1;transition:opacity .18s .15s ease-in-out;}
-.inspectDialog .inspectReel[data-view="disc"]:has([data-native-print]) .inspectReturnShell {opacity:1;}
 .inspectDialog .inspectReel[data-returning-disc] .inspectTexture {
   transition:--ecfc-inspect-hole .32s ease-in-out,--ecfc-inspect-outer .34s ease-in-out,filter .34s ease,opacity .22s ease;}
-.inspectDialog .tray:has(.inspectReturnShell):has(.inspectReel[data-returning-disc]) > .disc[data-printed],
-.inspectDialog .tray:has(.inspectReturnShell):has(.inspectReel[data-view="disc"] [data-native-print]) > .disc[data-printed] {opacity:0;transition:opacity .16s ease;}
-.inspectDialog[data-reduced] .inspectReturnShell,
-.inspectDialog[data-reduced] .tray > .disc[data-printed] {transition:none;}
+.inspectDialog .inspectReel[data-returning-disc][data-still-disc] .inspectTexture {
+  opacity:0;transition:--ecfc-inspect-hole .32s ease-in-out,--ecfc-inspect-outer .34s ease-in-out,filter .34s ease,opacity .18s .15s ease-in-out;}
+.inspectDialog[data-reduced] .inspectReturnShell {transition:none;}
 /* The expanded art already has its own alpha. Stop masking the settled badge so 3D detail is sampled from the original. */
 .inspectReel[data-view="badge"][data-expanded] .inspectTexture {mask-image:none;}
 .inspectReel > .inspectToggle {position:absolute;inset:0;appearance:none;padding:0;border:0;background:transparent!important;box-shadow:none!important;pointer-events:auto;clip-path:circle(50%);cursor:pointer;border-radius:50%;}
