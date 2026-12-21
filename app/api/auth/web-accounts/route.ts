@@ -1,0 +1,177 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { authCookieName, getSessionCookieDeletionOptions } from '@/lib/auth-cookie'
+import { appendLegacyHostCookieDeletion } from '@/lib/auth-session-cookie'
+import { getPublicUserDisplayName } from '@/lib/friend-display'
+import { publicImageUrl } from '@/lib/images'
+import { prisma } from '@/lib/prisma'
+import { enforceApiRateLimit, rateLimitResponse } from '@/lib/security'
+import { isCurrentWebAccountProof, verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/lib/web-account-credentials'
+import { parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
+import { createWebAccountStore } from '@/lib/web-account-store'
+import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountPolicy } from '@/lib/web-account-web-policy'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
+// The transport must not issue a cookie until all HTTP, sockets and client
+// state isolation entry points recognize enrolled accounts. No env override yet.
+const identityRuntimeIntegrated = false
+const store = createWebAccountStore(prisma, isCurrentWebAccountProof)
+const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
+
+const statusByCode: Record<string, number> = {
+  DISABLED: 404, AUTH_REQUIRED: 401, REAUTH_REQUIRED: 401, INVALID_CREDENTIALS: 401, INVALID_ORIGIN: 403,
+  INVALID_INPUT: 400, STALE_ACCOUNT_VIEW: 409, LIMIT_REACHED: 409, SLOT_NOT_AVAILABLE: 404,
+  IDENTITY_UNAVAILABLE: 503,
+}
+
+function reply(code: string, data?: unknown) {
+  const status = statusByCode[code] ?? 200
+  return NextResponse.json({ ok: status < 400, code, ...(data === undefined ? {} : { data }) }, { status, headers: privateHeaders })
+}
+
+function normalizedId(value: unknown) {
+  return typeof value === 'string' && /^[a-z0-9_-]{1,80}$/i.test(value) ? value : null
+}
+
+async function boundedJson(request: NextRequest) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '') || !request.body) return null
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let bytes = 0
+  let source = ''
+  try {
+    while (true) {
+      const read = await reader.read()
+      if (read.done) break
+      bytes += read.value.byteLength
+      if (bytes > 8192) { await reader.cancel(); return null }
+      source += decoder.decode(read.value, { stream: true })
+    }
+    const value: unknown = JSON.parse(source + decoder.decode())
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+  } catch {
+    return null
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+function cookieHandle(request: NextRequest) {
+  const tokens = request.cookies.getAll(webAccountCookieName)
+  if (tokens.length === 0) return { handle: null, invalid: false }
+  if (tokens.length !== 1 || !tokens[0].value) return { handle: null, invalid: true }
+  return { handle: tokens[0].value, invalid: false }
+}
+
+export async function GET(request: NextRequest) {
+  const policy = webAccountPolicy()
+  if (!identityRuntimeIntegrated || !policy.enabled) return reply('DISABLED')
+  const fetchSite = request.headers.get('sec-fetch-site')
+  if (request.headers.has('authorization') || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) return reply('INVALID_ORIGIN')
+  const cookie = cookieHandle(request)
+  if (cookie.invalid) return reply('AUTH_REQUIRED')
+  if (!cookie.handle) return reply('NOT_ENROLLED', { maxSlots: policy.maxSlots })
+  try {
+    const state = await store.list(cookie.handle)
+    if (!state) return reply('AUTH_REQUIRED')
+    const { container, slots } = state
+    const now = new Date()
+    const accounts = slots.map(({ user, id, isValid, lastUsedAt }) => {
+      const frame = user.EquippedAvatarFrame
+      const woreFrame = frame && frame.userId === user.id && frame.status === 'ACTIVE'
+        && frame.AvatarFrame.status === 'ACTIVE' && (!frame.expiresAt || frame.expiresAt > now) ? frame.AvatarFrame : null
+      return {
+        slotId: id, uid: user.uid, nickname: getPublicUserDisplayName(user), avatarUrl: publicImageUrl(user.Profile?.avatarUrl),
+        frame: woreFrame ? { ...woreFrame, imageUrl: publicImageUrl(woreFrame.imageUrl) } : null,
+        current: id === container.activeSlotId, status: isValid ? 'VALID' : 'EXPIRED',
+        lastUsedAt: lastUsedAt.toISOString(),
+      }
+    })
+    return reply('OK', { view: { containerId: container.id, generation: String(container.generation) }, accounts, maxSlots: policy.maxSlots })
+  } catch (error) {
+    console.warn('[web-account.list]', { name: error instanceof Error ? error.name : 'Unknown' })
+    return reply('IDENTITY_UNAVAILABLE')
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const policy = webAccountPolicy()
+  if (!identityRuntimeIntegrated || !policy.enabled) return reply('DISABLED')
+  if (!sameOriginWebAccountMutation(request, process.env.NODE_ENV !== 'production')) return reply('INVALID_ORIGIN')
+  try {
+    const limit = await enforceApiRateLimit(request, null, { endpoint: '/api/auth/web-accounts', ip: { limit: 30, windowSeconds: 60 } })
+    if (limit) {
+      limit.headers.set('Cache-Control', privateHeaders['Cache-Control'])
+      return limit
+    }
+    const body = await boundedJson(request)
+    if (!body) return reply('INVALID_INPUT')
+    const cookie = cookieHandle(request)
+    if (cookie.invalid) return reply('AUTH_REQUIRED')
+    const handle = cookie.handle
+    if (body.action === 'establish') {
+      if (handle) return reply('STALE_ACCOUNT_VIEW')
+      const sessionCookies = request.cookies.getAll(authCookieName)
+      const login = await prisma.$transaction(async (tx) => {
+        for (const cookie of sessionCookies.slice(0, 3)) {
+          const proof = await webAccountProofFromLegacyCookie(cookie.value, tx)
+          if (proof) return proof
+        }
+        return null
+      })
+      if (!login) return reply('REAUTH_REQUIRED')
+      const result = await store.establish(login, policy.memberSeconds)
+      if (result.code !== 'ESTABLISHED') return reply(result.code)
+      const view = { containerId: result.actor.containerId, generation: String(result.actor.generation) }
+      const response = reply(result.code, { view })
+      response.cookies.set(webAccountCookieName, result.handle, webAccountCookieOptions(result.expiresAt))
+      response.cookies.set(authCookieName, '', getSessionCookieDeletionOptions(request))
+      if (getSessionCookieDeletionOptions(request).domain) appendLegacyHostCookieDeletion(response, request)
+      return response
+    }
+    if (!handle) return reply('AUTH_REQUIRED')
+    const containerId = normalizedId(body.containerId)
+    const generation = typeof body.generation === 'string' ? body.generation : null
+    if (!containerId || parseWebAccountViewGeneration(generation) === null) return reply('STALE_ACCOUNT_VIEW')
+    const view = { containerId, generation }
+    const slotId = normalizedId(body.slotId)
+    if (body.action === 'switch') {
+      if (!slotId || ['active', 'all'].includes(slotId)) return reply('INVALID_INPUT')
+      const result = await store.switch(handle, view, slotId)
+      return result.code === 'SWITCHED' ? reply(result.code, { view: { containerId, generation: String(result.actor.generation) } }) : reply(result.code)
+    }
+    if (body.action === 'add' || body.action === 'reverify') {
+      if (body.action === 'reverify' && (!slotId || ['active', 'all'].includes(slotId))) return reply('INVALID_INPUT')
+      const proof = await verifyWebAccountCredentials(request, body)
+      if (proof.code === 'RATE_LIMITED') {
+        const response = rateLimitResponse(proof.limit, '登入嘗試過於頻繁，請稍後再試')
+        response.headers.set('Cache-Control', privateHeaders['Cache-Control'])
+        return response
+      }
+      if (proof.code === 'INVALID_INPUT') return reply(proof.code, { errors: proof.errors, message: proof.message })
+      if (proof.code !== 'VERIFIED') return reply(proof.code)
+      const result = await store.addOrReverify(handle, view, proof.login, policy.maxSlots, body.action === 'reverify' ? slotId! : undefined)
+      return result.code === 'SAVED' ? reply(result.code, { view: { containerId, generation: String(result.actor.generation) } }) : reply(result.code)
+    }
+    if (body.action === 'remove' || body.action === 'logout-active' || body.action === 'logout-all') {
+      if (body.action === 'remove' && (!slotId || ['active', 'all'].includes(slotId))) return reply('INVALID_INPUT')
+      if (body.action === 'logout-all' && body.confirmed !== true) return reply('INVALID_INPUT')
+      const target = body.action === 'logout-all' ? 'all' : body.action === 'logout-active' ? 'active' : slotId!
+      const result = await store.remove(handle, view, target)
+      const response = result.code === 'REMOVED'
+        ? reply(result.code, { view: { containerId, generation: String(result.generation) }, hasActiveAccount: Boolean(result.activeSlotId) })
+        : reply(result.code)
+      if (result.code === 'LOGGED_OUT') {
+        response.cookies.set(webAccountCookieName, '', webAccountCookieOptions(new Date(0)))
+        response.cookies.set(authCookieName, '', getSessionCookieDeletionOptions(request))
+        if (getSessionCookieDeletionOptions(request).domain) appendLegacyHostCookieDeletion(response, request)
+      }
+      return response
+    }
+    return reply('INVALID_INPUT')
+  } catch (error) {
+    console.warn('[web-account.manage]', { name: error instanceof Error ? error.name : 'Unknown' })
+    return reply('IDENTITY_UNAVAILABLE')
+  }
+}

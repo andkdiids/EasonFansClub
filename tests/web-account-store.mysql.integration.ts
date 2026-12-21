@@ -97,6 +97,10 @@ test('synthetic account lifecycle stays within one browser and expires without c
     assert.equal(results.filter(x => x.code === 'STALE_ACCOUNT_VIEW').length, 1)
     const active = results.find(x => x.code === 'SAVED')
     if (!active || active.code !== 'SAVED') throw new Error('parallel fixture setup failed')
+    const state = await store.list(group.handle)
+    assert.equal(state?.container.activeSlotId, active.actor.slotId)
+    assert.deepEqual(state?.slots.map(x => [x.user.id, x.isValid]), [[active.actor.userId, true], [a, true]])
+    assert.equal((await store.addOrReverify(group.handle, view(2), login(a), 2, active.actor.slotId)).code, 'SLOT_NOT_AVAILABLE')
     const notSaved = active.actor.userId === b ? c : b
     assert.equal((await store.addOrReverify(group.handle, view(2), login(notSaved), 2)).code, 'LIMIT_REACHED')
     tick += 100

@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { NextRequest } from 'next/server'
+import { GET, POST } from '../app/api/auth/web-accounts/route'
+
+test('nonintegrated multi-account route does not expose a session or return set-cookie even if flag is set', async () => {
+  const before = process.env.WEB_MULTI_ACCOUNT_V1
+  process.env.WEB_MULTI_ACCOUNT_V1 = '1'
+  try {
+    const url = 'https://ecfc.fans/api/auth/web-accounts'
+    const request = new NextRequest(url, { method: 'POST', body: JSON.stringify({ action: 'establish' }),
+      headers: { origin: 'https://ecfc.fans', 'content-type': 'application/json' } })
+    for (const response of [await GET(new NextRequest(url)), await POST(request)]) {
+      assert.equal(response.status, 404)
+      assert.deepEqual(await response.json(), { ok: false, code: 'DISABLED' })
+      assert.equal(response.headers.get('set-cookie'), null)
+      assert.match(response.headers.get('cache-control') ?? '', /no-store/)
+    }
+  } finally {
+    if (before === undefined) delete process.env.WEB_MULTI_ACCOUNT_V1
+    else process.env.WEB_MULTI_ACCOUNT_V1 = before
+  }
+})

@@ -73,6 +73,40 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
       }, { isolationLevel: 'RepeatableRead' })
     },
 
+    async list(handle: string) {
+      const digest = digestWebAccountHandle(handle)
+      if (!digest) return null
+      return db.$transaction(async (tx) => {
+        const container = await tx.webAccountContainer.findUnique({ where: { handleDigest: digest }, select: containerSelect })
+        const now = getNow()
+        if (!container || !validAt(container, now)) return null
+        const saved = await tx.webAccountSlot.findMany({
+          where: { containerId: container.id, revokedAt: null },
+          orderBy: [{ lastUsedAt: 'desc' }, { id: 'asc' }],
+          take: 20,
+          select: {
+            ...slotSelect, lastUsedAt: true,
+            user: { select: {
+              id: true, uid: true, nickname: true, username: true, usernameModerationStatus: true, nicknameModerationStatus: true,
+              Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true } },
+              EquippedAvatarFrame: { select: { status: true, userId: true, expiresAt: true, AvatarFrame: {
+                select: { imageUrl: true, status: true, avatarScale: true, avatarOffsetX: true, avatarOffsetY: true, frameScale: true },
+              } } },
+            } },
+          },
+        })
+        const slots = []
+        // Bounded by capacity; use the same snapshot as the represented active slot.
+        for (const slot of saved) {
+          const isValid = validAt(slot, now) && await validateSlot(tx, slot)
+          slots.push({ ...slot, isValid })
+        }
+        slots.sort((a, b) => Number(b.id === container.activeSlotId) - Number(a.id === container.activeSlotId))
+        return { container, slots }
+      }, { isolationLevel: 'RepeatableRead' })
+    },
+
+
     async switch(handle: string, view: WebAccountView, targetSlotId: string) {
       const digest = digestWebAccountHandle(handle)
       if (!digest) return { code: 'AUTH_REQUIRED' as const }
@@ -114,7 +148,7 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
     },
 
     /** A new membership needs both current-account authentication and a fresh target login. */
-    async addOrReverify(handle: string, view: WebAccountView, login: VerifiedWebLogin, maxSlots = 5) {
+    async addOrReverify(handle: string, view: WebAccountView, login: VerifiedWebLogin, maxSlots = 5, reverifySlotId?: string) {
       if (!boundedInteger(maxSlots, 20)) throw new RangeError('Invalid Web account limit')
       const digest = digestWebAccountHandle(handle)
       if (!digest) return { code: 'AUTH_REQUIRED' as const }
@@ -131,6 +165,7 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
           where: { containerId_userId: { containerId: container.id, userId: login.userId } }, select: slotSelect,
         })
         const alreadySaved = Boolean(oldTarget && !oldTarget.revokedAt)
+        if (reverifySlotId && (!alreadySaved || oldTarget?.id !== reverifySlotId)) return { code: 'SLOT_NOT_AVAILABLE' as const }
         if (!alreadySaved && (!current || !validAt(current, now) || !(await validateSlot(tx, current)))) {
           return { code: 'AUTH_REQUIRED' as const }
         }
