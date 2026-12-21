@@ -149,7 +149,6 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     </div>
     <div className={css.inspectControls}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
-      {view === "disc" && !closing && !preparingGif ? <span className={css.inspectHint}>点击唱片，查看完整勋章</span> : null}
       {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
       {view === "badge" && !closing ? <>
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
@@ -174,10 +173,14 @@ function CdDiscInk({ prize, cabinet = false }: { prize: CdPrize; cabinet?: boole
   </span>
 }
 
+function spineTitleLength(title: string) {
+  return Array.from(title).reduce((length, character) => length + (character.codePointAt(0)! > 255 ? 2 : 1), 0)
+}
+
 function JewelEdges({ lid = false, caseTitle }: { lid?: boolean; caseTitle?: string }) {
   return <span className={css.jewelEdges} data-lid-edge={lid || undefined} aria-hidden="true">
-    <i>{caseTitle ? <span className={css.sideStamp} data-cd-spine-title="">{caseTitle}</span> : null}</i>
-    <i>{caseTitle ? <span className={css.sideStamp} data-cd-spine-title="">{caseTitle}</span> : null}</i>
+    <i>{caseTitle ? <svg className={css.sideStamp} viewBox="0 0 14 164" preserveAspectRatio="none" aria-hidden="true"><text data-cd-spine-title="" x="7" y="82" dominantBaseline="central" textAnchor="middle" transform="rotate(90 7 82)" textLength={spineTitleLength(caseTitle) > 27 ? 138 : undefined} lengthAdjust="spacingAndGlyphs">{caseTitle}</text></svg> : null}</i>
+    <i>{caseTitle ? <svg className={css.sideStamp} viewBox="0 0 14 164" preserveAspectRatio="none" aria-hidden="true"><text data-cd-spine-title="" x="7" y="82" dominantBaseline="central" textAnchor="middle" transform="rotate(90 7 82)" textLength={spineTitleLength(caseTitle) > 27 ? 138 : undefined} lengthAdjust="spacingAndGlyphs">{caseTitle}</text></svg> : null}</i>
     <i /><i />
   </span>
 }
@@ -196,7 +199,7 @@ function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize
       <DiscHub />
       <span className={css.discEtching} />
     </span> : null}
-    <span className={css.spine} aria-hidden="true"><span className={css.caseBrand} data-cd-case-brand="">ECFC</span></span>
+    <span className={css.spine} aria-hidden="true"><svg className={css.caseBrand} viewBox="0 0 12 37" aria-hidden="true"><text data-cd-case-brand="" x="6" y="7" textAnchor="middle"><tspan x="6">E</tspan><tspan x="6" dy="8">C</tspan><tspan x="6" dy="8">F</tspan><tspan x="6" dy="8">C</tspan></text></svg></span>
     <span className={css.glass} />
   </span>
 }

@@ -191,7 +191,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         return faces.map(face=>({width:(face as HTMLElement).offsetWidth,height:(face as HTMLElement).offsetHeight,transform:getComputedStyle(face).transform}))
       })
       assert.equal(caseFaces.length,4,'jewel cases have four physical edge planes')
-      assert.ok(await stage.locator('[data-cd-index][data-active] [data-cd-case-brand]').evaluate(el=>el.textContent==='ECFC' && getComputedStyle(el).writingMode==='vertical-rl' && getComputedStyle(el).textOrientation==='upright'),'ECFC is on the front edge, printed vertically and separate from the disc')
+      assert.ok(await stage.locator('[data-cd-index][data-active] [data-cd-case-brand]').evaluate(el=>el.textContent==='ECFC' && [...el.querySelectorAll('tspan')].map(line=>line.getAttribute('x')).join(',')==='6,6,6,6'),'ECFC is on the front edge, printed vertically and separate from the disc')
       const spines = stage.locator('[data-cd-index] [data-cd-spine-title]')
       const initialSpines = await spines.allTextContents()
       assert.ok(initialSpines.length > 2 && initialSpines.every(label => label === 'Recording Sessions I'), 'both physical edges use the campaign name, never the prize name')
@@ -254,6 +254,17 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         continue
       }
       if (screenshotOnly) {
+        const textAlignment = await stage.evaluate(el => {
+          const fronts=[...el.querySelectorAll<SVGTextElement>('[data-cd-case-brand]')];
+          const sides=[...el.querySelectorAll<SVGTextElement>('[data-cd-spine-title]')];
+          return {
+            front:fronts.map(node=>{const b=node.getBBox();return Math.abs(b.x+b.width/2-6)}),
+            side:sides.map(node=>{const b=node.getBBox();return [Math.abs(b.x+b.width/2-7),Math.abs(b.y+b.height/2-82),b.width]}),
+          };
+        });
+        assert.ok(textAlignment.front.length && textAlignment.front.every(x=>x<.9),'ECFC horizontally centered on the front strip')
+        assert.ok(textAlignment.side.length && textAlignment.side.every(([y,x,w])=>x<1.6&&y<1.1&&w<=156),'theme ink centered on both physical side planes')
+
         for(let i=0; i<2; i++) {
           const active=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
           await stage.getByRole('button',{name:'下一张 CD'}).click()
@@ -282,12 +293,13 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         }
         await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
         const firstCase = stage.locator('[data-cd-index][data-active]')
-        if (mobile) await firstCase.tap(); else await firstCase.click()
+        if (mobile) await tapProjectedAlbum(page,firstCase); else await firstCase.click()
         await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
         await page.waitForTimeout(565)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-open-wip.png')})
         const detail = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
         await detail.waitFor()
+        assert.equal(await detail.getByText('点击唱片，查看完整勋章',{exact:true}).count(),0)
         const reel = detail.locator('[data-inspect-reel]')
         await reel.and(detail.locator('[data-view="disc"]')).waitFor()
         if (!mobile) await page.waitForTimeout(10_100)
