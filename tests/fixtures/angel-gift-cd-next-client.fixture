@@ -1,0 +1,99 @@
+'use client'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import Link from 'next/link'
+import { usePathname, useRouter } from 'next/navigation'
+import { MusicPlayerProvider, useMusicPlayer } from '@/components/music/MusicPlayerProvider'
+import AngelGiftCdDeck, { useCdDeckTray } from '@/components/AngelGiftCdDeck'
+import { createCdPlayerBridge } from '@/lib/angel-gift-cd-player-bridge'
+
+type Bridge = ReturnType<typeof createCdPlayerBridge>
+const target = { campaignId:'synthetic-campaign', prizeId:'public-prize' }
+type Scope = {viewerId:string;containerId:string;generation:string}
+type ProbeWindow = Window & {
+  cdProof?: () => {scope:string; path:string; owner:string; paused:boolean; elapsed:number; assigned:boolean; sameElement:boolean},
+  firstAudio?:HTMLAudioElement,
+  departedAudio?:HTMLAudioElement,
+}
+export function FixturePlayer({scope,children}:{scope:Scope;children:ReactNode}) {
+  const owned = useRef<{audio:HTMLAudioElement;bridge:Bridge}|null>(null)
+  const owner = {
+    owns:(audio:HTMLAudioElement)=>owned.current?.audio===audio,
+    onEvent:(audio:HTMLAudioElement,event:string)=>{
+      if (event==='playing'||event==='pause'||event==='ended'||event==='error') owned.current?.bridge.onMediaEvent(audio,event)
+    },
+  }
+  return <MusicPlayerProvider ownedMediaObserver={owner}><Surface scope={scope} owned={owned}>{children}</Surface></MusicPlayerProvider>
+}
+function Surface({scope,owned,children}:{scope:Scope;owned:React.MutableRefObject<{audio:HTMLAudioElement;bridge:Bridge}|null>;children:ReactNode}){
+  const music=useMusicPlayer()
+  const current=useRef(music)
+  current.current=music
+  const bridge=useRef<Bridge|null>(null)
+  const [state,setState]=useState('empty')
+  const [ready,setReady]=useState<number|null>(null)
+  const [expanded,setExpanded]=useState(true)
+  const tray=useCdDeckTray(true,false)
+  const path=usePathname()
+  const router=useRouter()
+  if (!bridge.current) {
+    bridge.current=createCdPlayerBridge({
+      audio:()=>current.current.audioRef.current,origin:()=>location.origin,now:()=>Date.now(),
+      resolve:async(_selection,signal)=>{
+        const response=await fetch('/api/angel-gift/cd-preview',{method:'POST',signal,cache:'no-store',
+          headers:{'content-type':'application/json'},body:JSON.stringify(target)})
+        return response.ok ? (await response.json()).preview : null
+      },
+      beforeMediaChange:lease=>{const audio=current.current.audioRef.current
+        owned.current=lease.kind==='cd'&&audio ? {audio,bridge:bridge.current!} : null},
+      change:snapshot=>setState(snapshot.state),
+    })
+    bridge.current.syncIdentity(scope)
+  }
+  const driver=bridge.current
+  useLayoutEffect(()=>()=> {
+    const probe=window as ProbeWindow
+    const audio=current.current.audioRef.current
+    if(audio)probe.departedAudio=audio
+    driver.invalidateIdentity()
+    owned.current=null
+  },[driver,owned])
+  const serial=tray.tray?.serial
+  useEffect(()=>{
+    if(!serial)return
+    let valid=true
+    void driver.preflight({...target,serial}).then(ok=>{if(valid&&ok)setReady(serial)})
+    return()=>{valid=false;driver.cancelPending(serial)}
+  },[driver,serial])
+  useEffect(()=>{
+    const probe=window as ProbeWindow
+    const frame=requestAnimationFrame(()=>{
+      const audio=current.current.audioRef.current
+      if(audio&&!probe.firstAudio)probe.firstAudio=audio
+    })
+    probe.cdProof=()=>{
+      const audio=current.current.audioRef.current
+      return {scope:scope.containerId+':'+scope.generation,path,owner:driver.activeSnapshot().state,
+        paused:audio?.paused??true,elapsed:audio?.currentTime??0,assigned:Boolean(audio?.hasAttribute('src')),
+        sameElement:Boolean(audio&&audio===probe.firstAudio)}
+    }
+    return ()=>cancelAnimationFrame(frame)
+  },[driver,path,scope.containerId,scope.generation])
+  const cue=useCallback((value:number)=>{
+    const playing=driver.activeSnapshot()
+    if(playing.serial===value&&(playing.state==='blocked'||playing.state==='paused')) {void driver.resume(value);return}
+    void driver.commitCdAfterSeatedAndSpinning(value)
+  },[driver])
+  return <main>
+    <nav><Link href="/angel-gift">Gift</Link> <Link href="/easmusic">EasMUSIC</Link></nav>
+    <div id="route">{path}</div><div id="scope">{scope.containerId}:{scope.generation}</div>
+    <button id="fixture-insert" onClick={()=>tray.load('synthetic')}>Insert test disc</button>
+    <button id="fixture-reauthorize" onClick={()=>router.refresh()}>Refresh fixture identity</button>
+    {children}
+    <AngelGiftCdDeck expanded={expanded} onExpandedChange={setExpanded}
+      tray={tray.tray?{serial:tray.tray.serial,phase:tray.tray.phase,title:'Synthetic disc',
+        face:<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="#926e52"/></svg>}:undefined}
+      playback={serial&&ready===serial?{serial,autoplay:true,title:'Synthetic',state:state==='playing'?'playing':
+        state==='blocked'||state==='paused'?'paused':'ready',requestPlay:cue,requestPause:value=>driver.pause(value)}:undefined}
+      onEject={()=>{if(serial)driver.eject(serial);tray.eject()}} />
+  </main>
+}
