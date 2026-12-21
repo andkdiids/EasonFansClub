@@ -74,14 +74,16 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const [closing, setClosing] = useState(false)
   const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
   const [returningBadge, setReturningBadge] = useState(false)
+  const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
+  // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
+  const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
   useEffect(() => {
     const next = view === 'opening' ? 'disc' : view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
     if (closing || !next) return
     const timeout = window.setTimeout(() => setView(next), reduced ? 0 : view === 'opening' ? 1080 : 940)
     return () => window.clearTimeout(timeout)
   }, [view, closing, reduced])
-  const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   const [sourceStyle, setSourceStyle] = useState<CSSProperties>({})
 
   function close(alreadyBack = false) {
@@ -141,13 +143,13 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
             {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
           </div>
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
-            disabled={closing || (view !== "disc" && view !== "badge")}
+            disabled={closing || (view !== "disc" && view !== "badge") || (view === "disc" && preparingGif)}
             onClick={() => setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))} />
         </div>} />
     </div>
     <div className={css.inspectControls}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
-      {view === "disc" && !closing ? <span className={css.inspectHint}>点击唱片，查看完整勋章</span> : null}
+      {view === "disc" && !closing && !preparingGif ? <span className={css.inspectHint}>点击唱片，查看完整勋章</span> : null}
       {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
       {view === "badge" && !closing ? <>
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
