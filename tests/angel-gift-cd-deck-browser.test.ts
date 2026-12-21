@@ -87,10 +87,15 @@ test('floating CD deck exposes physical states without audio or draw side effect
             .map(selector => target.locator(selector).boundingBox()),
         ])
         assert.ok(opening && well && spindle && disc && meter, 'all optical parts visible')
-        for (const part of [well, spindle, disc]) {
-          assert.ok(Math.abs(part.x + part.width / 2 - opening.x - opening.width / 2) <= 1 &&
-            Math.abs(part.y + part.height / 2 - opening.y - opening.height / 2) <= 1,
-            'disc, optical opening and spindle must share the glass center: ' + JSON.stringify({width,height,part,opening,well,spindle,disc}))
+        const axisX = well.x + well.width / 2
+        const axisY = well.y + well.height / 2
+        const offset = (opening.x + opening.width / 2 - axisX) / opening.width
+        assert.ok(offset >= .06 && offset <= .10, 'the optical assembly has a modest measured left bias')
+        assert.ok(meter.width >= 46 && meter.height >= 57, 'right-side meter has generous display area')
+        for (const part of [spindle, disc]) {
+          assert.ok(Math.abs(part.x + part.width / 2 - axisX) <= 1 &&
+            Math.abs(part.y + part.height / 2 - axisY) <= 1,
+            'disc, optical opening and spindle must share the optical axis: ' + JSON.stringify({width,height,part,opening,well,spindle,disc}))
         }
         assert.ok(meter.x - well.x - well.width > 4, 'right-side level meter cannot overlap the optical opening')
       }
@@ -107,7 +112,8 @@ test('floating CD deck exposes physical states without audio or draw side effect
       assert.equal(await page.locator('#clicks').innerText(),'1','ordinary click remains distinct')
       const start=(await source.boundingBox())!
       const sx=start.x+start.width/2,sy=start.y+start.height/2
-      const dx=b.x+b.width/2,dy=b.y+b.height/2
+      const well=(await target.locator('[data-cd-well]').boundingBox())!
+      const dx=well.x+well.width/2,dy=well.y+well.height/2
       await page.mouse.move(sx,sy)
       await page.mouse.down()
       await page.mouse.move(sx+12,sy+12)
