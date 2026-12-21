@@ -347,27 +347,46 @@ dialog.inspectDialog[data-inspecting] {
 }
 .inspectDialog::backdrop {background:#150e19df;animation:inspectDim .58s ease both;}
 .inspectDialog[data-closing]::backdrop {animation:inspectBrighten .48s .37s ease both;}
+
+@property --ecfc-inspect-outer {syntax:"<percentage>";inherits:false;initial-value:100%;}
+@property --ecfc-inspect-hole {syntax:"<percentage>";inherits:false;initial-value:31%;}
 .inspectFlight {position:absolute;left:50%;top:49%;width:min(48vw,216px);aspect-ratio:1.13;perspective:560px;pointer-events:none;
-  animation:inspectFly .54s cubic-bezier(.18,.66,.23,1) both, inspectCaseShade .34s .94s ease both;
-}
+  animation:inspectFly .54s cubic-bezier(.18,.66,.23,1) both;}
+.inspectFlight .disc[data-printed] {background:conic-gradient(from 23deg,#685264,#4e6172,#795267,#75614d,#685264);z-index:1;transform:translateZ(0);transition:opacity .44s .12s ease,transform .86s cubic-bezier(.26,.7,.22,1);}
+.inspectFlight .tray:has(.inspectReel[data-expanded]) .disc {opacity:0;transform:translate3d(4%,-9%,50px) rotateX(4deg) rotateY(7deg) scale(1.48);}
 .inspectFlight .mystery {transform:rotateX(-4deg) rotateY(-7deg);}
-.inspectFlight .lid {animation:inspectHinge .62s .42s cubic-bezier(.25,.65,.24,1) both;}
+.inspectFlight .lid {pointer-events:auto;animation:inspectHinge .62s .42s cubic-bezier(.25,.65,.24,1) both;}
 .inspectFlight .tray {box-shadow:0 3px 0 #17101b,0 10px 32px #120716a0,inset 0 0 0 3px #fff3;}
-.inspectFlight .disc {animation:inspectDisc .62s .53s cubic-bezier(.19,.6,.21,1) both;}
-.inspectReveal {position:absolute;z-index:2;left:50%;top:49%;display:grid;justify-items:center;grid-template-columns:minmax(0,1fr);
-  width:min(calc(100% - 28px),392px);padding:8px 15px 8px;transform-origin:center 55%;
-  animation:inspectMedal .49s .80s cubic-bezier(.2,.7,.24,1) both;}
-.inspectReveal .detailClose {position:absolute;top:-16px;right:2px;}
-.peekMotion {position:relative;display:block;max-width:92%;padding:4px 9px;margin:4px auto;color:#f1dbc7;font-size:11px;}
-.inspectMeta {display:flex;justify-content:center;flex-wrap:wrap;align-items:center;gap:6px;text-align:center;margin:4px 0;color:#ead3c0;font-weight:500;font-size:11px;line-height:1.2;}
-.inspectMeta > span {border:1px solid #e1b7844d;border-radius:10px;padding:4px 8px;background:#2b1b2ad4;}
-.inspectMeta > strong {width:100%;font-size:14px;font-weight:700;color:#fff0df;}
-.inspectDialog[data-closing] .inspectReveal {pointer-events:none;animation:inspectTuck .34s ease-in both;}
-.inspectDialog[data-closing] .inspectFlight {animation:inspectFlyBack .43s .47s cubic-bezier(.5,.06,.55,1) both, inspectCaseBright .34s ease both;}
-.inspectDialog[data-closing] .lid {animation:inspectCloseHinge .34s .23s ease both;}
-.inspectDialog[data-closing] .disc {animation:inspectDiscBack .35s .07s ease both;}
-.inspectDialog[data-reduced] .inspectFlight {display:none;}
-.inspectDialog[data-reduced] .inspectReveal {transform:translate(-50%,-50%);animation:none;}
+.inspectReel {position:absolute;z-index:2;top:5%;left:12%;width:76%;aspect-ratio:1;
+  transform:translateZ(1px);transition:transform .9s cubic-bezier(.26,.7,.22,1);}
+.inspectReel[data-expanded] {z-index:3;transform:translate3d(4%,-9%,52px) rotateX(4deg) rotateY(7deg) scale(1.82);}
+.inspectTexture {position:absolute;inset:0;display:grid;place-items:center;
+  --ecfc-inspect-hole:32%;--ecfc-inspect-outer:100%;
+  mask-image:radial-gradient(circle closest-side,transparent 0 var(--ecfc-inspect-hole),#000 calc(var(--ecfc-inspect-hole) + 1.1%),#000 calc(var(--ecfc-inspect-outer) - 1%),transparent var(--ecfc-inspect-outer));
+  transition:--ecfc-inspect-hole .68s .12s ease-in-out,--ecfc-inspect-outer .72s .1s ease-in-out,filter .7s ease;}
+.inspectTexture > figure[data-bare-art],.inspectTexture > .art {width:100%;height:100%;margin:0;max-width:none;min-width:0;aspect-ratio:1;}
+.inspectTexture > :is(figure[data-bare-art],.art) {transform:scale(1.24);transition:transform .72s .1s ease-in-out;}
+.inspectReel[data-expanded] .inspectTexture > :is(figure[data-bare-art],.art) {transform:none;}
+.inspectTexture[data-grayscale] {filter:grayscale(1);}
+.inspectReel[data-expanded] .inspectTexture {--ecfc-inspect-hole:-2%;--ecfc-inspect-outer:148%;}
+.inspectReel > .inspectToggle {position:absolute;inset:0;appearance:none;padding:0;border:0;background:transparent!important;box-shadow:none!important;pointer-events:auto;clip-path:circle(50%);cursor:pointer;border-radius:50%;}
+.inspectReel[data-expanded] .inspectToggle {clip-path:none;border-radius:4px;}
+.inspectToggle:focus-visible {outline:2px solid #fff1ce;outline-offset:-6px;}
+.inspectToggle:disabled {pointer-events:none;}
+.inspectControls {position:absolute;inset:0;pointer-events:none;}
+.inspectControls .detailClose {pointer-events:auto;top:22px;right:22px;}
+.inspectHint,.peekMotion,.inspectMeta {position:absolute;left:50%;top:calc(49% + min(24vw,108px) + 12px);transform:translateX(-50%);text-align:center;}
+.inspectHint {font-size:11px;white-space:nowrap;color:#f6e4cc;}
+.peekMotion {top:calc(49% + min(24vw,108px) + 34px);width:max-content;max-width:90%;color:#f1dbc7;font-size:11px;}
+.inspectMeta {top:calc(49% + min(38vw,171px));font-size:14px;color:#fff0df;}
+.inspectDialog[data-closing] {--inspect-close-delay:0s;}
+.inspectDialog[data-returning-badge] {--inspect-close-delay:.94s;}
+.inspectDialog[data-closing]::backdrop {animation:inspectBrighten .44s calc(var(--inspect-close-delay) + .34s) ease both;}
+.inspectDialog[data-closing] .inspectFlight {animation:inspectFlyBack .43s calc(var(--inspect-close-delay) + .34s) cubic-bezier(.5,.06,.55,1) both;}
+.inspectDialog[data-closing] .lid {animation:inspectCloseHinge .34s var(--inspect-close-delay) ease both;}
+.inspectDialog[data-reduced] .inspectFlight {transform:translate(-50%,-50%);animation:none;}
+.inspectDialog[data-reduced] .lid {animation:none;transform:translateZ(3px) rotateY(-137deg);}
+.inspectDialog[data-reduced] :is(.inspectReel,.inspectTexture,.inspectTexture > *, .disc) {transition:none;}
 .inspectDialog[data-reduced]::backdrop {animation:none;}
 @keyframes inspectDim {from{background:#150e1900;}to{background:#150e19df;}}
 @keyframes inspectBrighten {from{background:#150e19df;}to{background:#150e1900;}}
@@ -381,12 +400,6 @@ dialog.inspectDialog[data-inspecting] {
 }
 @keyframes inspectHinge {from{transform:translateZ(3px) rotateY(0deg);}to{transform:translateZ(3px) rotateY(-137deg);}}
 @keyframes inspectCloseHinge {from{transform:translateZ(3px) rotateY(-137deg);}to{transform:translateZ(3px) rotateY(0deg);}}
-@keyframes inspectDisc {from{transform:translate3d(0,0,0) rotateZ(0deg);}to{transform:translate3d(13%,-23%,63px) rotateZ(145deg);}}
-@keyframes inspectDiscBack {from{transform:translate3d(13%,-23%,63px) rotateZ(145deg);}to{transform:translate3d(0,0,0) rotateZ(206deg);}}
-@keyframes inspectCaseShade {from{opacity:1;}to{opacity:.20;}}
-@keyframes inspectCaseBright {from{opacity:.20;}to{opacity:1;}}
-@keyframes inspectMedal {from{transform:translate(-29%,-36%) scale(.40);opacity:0;}to{transform:translate(-50%,-50%) scale(1);opacity:1;}}
-@keyframes inspectTuck {from{transform:translate(-50%,-50%) scale(1);opacity:1;}to{transform:translate(-29%,-36%) scale(.40);opacity:0;}}
 .lid > .mysteryBackdrop {z-index:0;}
 .mysteryCover {position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:7%;padding:9% 11%;z-index:1;backface-visibility:hidden;}
 .mysteryBackdrop + .mysteryCover {background:linear-gradient(0deg,#150f20bc,transparent 69%),radial-gradient(ellipse at center,#1a12244d,#130b1ba6);}

@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { toImageVariantUrl } from '@/lib/image-variants'
 import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
@@ -72,6 +72,15 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const initiated = useRef(false)
   const historyKey = useId()
   const [closing, setClosing] = useState(false)
+  const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
+  const [returningBadge, setReturningBadge] = useState(false)
+  const expanded = !closing && (view === 'to-badge' || view === 'badge')
+  useEffect(() => {
+    const next = view === 'opening' ? 'disc' : view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
+    if (closing || !next) return
+    const timeout = window.setTimeout(() => setView(next), reduced ? 0 : view === 'opening' ? 1080 : 940)
+    return () => window.clearTimeout(timeout)
+  }, [view, closing, reduced])
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   const [sourceStyle, setSourceStyle] = useState<CSSProperties>({})
 
@@ -79,8 +88,9 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     if (initiated.current) return
     initiated.current = true
     if (!alreadyBack && history.state?.ecfcCdInspection === historyKey) history.back()
+    setReturningBadge(view === 'badge' || view === 'to-badge' || view === 'to-disc')
     setClosing(true)
-    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : 920)
+    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 800 : 1740)
   }
   const closeAction = useRef(close)
   closeAction.current = close
@@ -121,17 +131,27 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     }
   }, [historyKey, opener, origin, theme.light])
 
-  return <dialog ref={ref} className={css.inspectDialog} style={sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-reduced={reduced || undefined}
+  return <dialog ref={ref} className={css.inspectDialog} style={sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
-    <div className={css.inspectFlight} aria-hidden="true">
-      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle }} />
+    <div className={css.inspectFlight}>
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle }} inspection={
+        <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined}>
+          <div className={css.inspectTexture} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
+            {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
+          </div>
+          <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
+            disabled={closing || (view !== "disc" && view !== "badge")}
+            onClick={() => setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))} />
+        </div>} />
     </div>
-    <div className={css.inspectReveal}>
+    <div className={css.inspectControls}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
-      {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} /> : <div className={css.detailArt}><CdPrizeArt prize={prize} play={prize.motion} admin={admin} /></div>}
+      {view === "disc" && !closing ? <span className={css.inspectHint}>点击唱片，查看完整勋章</span> : null}
       {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
+      {view === "badge" && !closing ? <>
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
+      </> : null}
     </div>
   </dialog>
 }
@@ -219,14 +239,15 @@ function DrawDiscMark() {
   return <span className={css.drawDiscMark} data-draw-disc-mark="" aria-hidden="true" />
 }
 
-type MysteryProps = { theme: CdShelfTheme } & (
+type MysteryProps = {
+  inspection?: ReactNode; theme: CdShelfTheme } & (
   { title: string; browsing?: never } |
   { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean; caseTitle: string } }
 )
 
-function Mystery({ title, theme, browsing }: MysteryProps) {
+function Mystery({ title, theme, browsing, inspection }: MysteryProps) {
   return <div className={css.mystery}>
-    <div className={css.tray}><JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}<DiscHub /></div></div>
+    <div className={css.tray}><JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing && !inspection ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}<DiscHub /></div>{inspection}</div>
     <div className={css.lid} data-inspect-lid={Boolean(browsing) || undefined}>
       <JewelEdges lid />
       {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : <>
