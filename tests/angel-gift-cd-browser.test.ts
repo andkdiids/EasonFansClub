@@ -10,6 +10,7 @@ const requireLocal = createRequire(join(process.cwd(), 'package.json'))
 const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
 const output = process.env.ANGEL_GIFT_CD_OUTPUT
 const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
+const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
 const origin = 'http://localhost:56328'
 const now = '2026-12-21T09:00:00.000+08:00'
@@ -19,7 +20,7 @@ const samples = actualArt ? ['抱拥这分钟', '不来也不去', '超错', '�
 
 const testPrizes: CdPrize[] = samples.map((title, i) => ({
   id:'p'+i, title, type:'BADGE', image:'/qa-badge-'+i+'.svg', badgeId:'badge'+i,
-  probability:12.5, owned:i===0, motion:actualArt&&i===5, series: i===0 ? 'Recording Sessions I' : undefined, sleeve:{...DEFAULT_CD_SLEEVE, order:i},
+  probability:12.5, owned:i===0 || motionOnly && i===5, motion:(actualArt||motionOnly)&&i===5, series: i===0 ? 'Recording Sessions I' : undefined, sleeve:{...DEFAULT_CD_SLEEVE, order:i},
 }))
 testPrizes.push({ id:'fee',title:'挂号费 × 27',type:'POINTS',rewardAmount:27,probability:25,sleeve:{...DEFAULT_CD_SLEEVE,order:100} })
 const extra: CdPrize = { id:'hidden',title:'隐藏验收样本',type:'BADGE',badgeId:'hidden-badge',image:'/hidden-must-not-read.svg' }
@@ -39,7 +40,7 @@ function sampleArt(i: number) {
     '<path d="M64 28c4 19 14 28 31 34-17 5-27 15-31 36-4-21-14-31-31-36 17-6 27-15 31-34Z" fill="#f0d6a7" stroke="#fff1cb" stroke-width="1.5"/><circle cx="64" cy="63" r="12" fill="#473132" stroke="#fff4ce"/>',
     '<path d="M37 67c8 24 39 31 53 1-16 10-24-2-18-30-27 1-38 13-35 29Z" fill="#eed1a9" stroke="#fff3d1"/><path d="m90 40 2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#fff7e5"/>',
   ]
-  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><radialGradient id="metal" cy=".3"><stop stop-color="'+ink+'"/><stop offset=".54" stop-color="#885c49"/><stop offset="1" stop-color="#2c2231"/></radialGradient><linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fde9b6"/><stop offset=".43" stop-color="#b8875e"/><stop offset=".7" stop-color="#ffdfb2"/><stop offset="1" stop-color="#a37750"/></linearGradient></defs><path d="M64 6 79 14 96 17 103 31 115 43 114 60 120 77 110 91 103 108 86 111 64 122 43 113 25 110 18 94 7 79 13 63 11 44 24 31 31 17 48 14Z" stroke="url(#gold)" stroke-width="3" fill="url(#metal)"/><circle cx="64" cy="64" r="49" fill="none" stroke="url(#gold)" stroke-width="1.3"/><circle cx="64" cy="64" r="43" fill="#201924" fill-opacity=".45" stroke="#f7ca98" stroke-dasharray="2 2"/>'+symbols[i % symbols.length]+'<text x="64" y="111" text-anchor="middle" font-size="7" letter-spacing="1.2" fill="#ffe6ba" font-family="serif">ECFC</text></svg>'
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><radialGradient id="metal" cy=".3"><stop stop-color="'+ink+'"/><stop offset=".54" stop-color="#885c49"/><stop offset="1" stop-color="#2c2231"/></radialGradient><linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fde9b6"/><stop offset=".43" stop-color="#b8875e"/><stop offset=".7" stop-color="#ffdfb2"/><stop offset="1" stop-color="#a37750"/></linearGradient></defs><path d="M64 6 79 14 96 17 103 31 115 43 114 60 120 77 110 91 103 108 86 111 64 122 43 113 25 110 18 94 7 79 13 63 11 44 24 31 31 17 48 14Z" stroke="url(#gold)" stroke-width="3" fill="url(#metal)"/><circle cx="64" cy="64" r="49" fill="none" stroke="url(#gold)" stroke-width="1.3"/><circle cx="64" cy="64" r="43" fill="#201924" fill-opacity=".45" stroke="#f7ca98" stroke-dasharray="2 2"/>'+symbols[i % symbols.length]+'</svg>'
 }
 
 async function build(round: ReturnType<typeof makeRound>, other: ReturnType<typeof makeRound>) {
@@ -91,6 +92,7 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
 
 test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, recovery and scope', {skip:!enabled, timeout:420000}, async () => {
   if (output) await mkdir(output,{recursive:true})
+  const generatedGif = motionOnly ? await makeAnimatedFixture() : null
   const first=makeRound(testPrizes), second=makeRound([{id:'p-other',title:'独立第二期 · 74 挂号费',type:'POINTS',rewardAmount:74,probability:100}],'r2','Recording Sessions II')
   const bundle=await build(first, second)
   const evidence: Record<string, unknown>[] = []
@@ -115,7 +117,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const requestedPaths: string[]=[]
       let balance=2000
       let totalCount=0
-      if(actualArt&&output)await context.route('https://cd-test.invalid/**',(route)=>route.fulfill({path:join(output,'qa-motion.gif'),contentType:'image/gif'}))
+      if(generatedGif)await context.route('https://cd-test.invalid/**',async route=>{
+        await new Promise(resolve=>setTimeout(resolve,1900))
+        return route.fulfill({body:generatedGif,contentType:'image/gif'})
+      })
+      else if(actualArt&&output)await context.route('https://cd-test.invalid/**',(route)=>route.fulfill({path:join(output,'qa-motion.gif'),contentType:'image/gif'}))
       await context.route(origin+'/**',async (route) => {
         const url = new URL(route.request().url())
         const p = url.pathname
@@ -180,6 +186,23 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const print = getComputedStyle(el)
         return { radius:style.borderRadius, hole:style.maskImage.includes('radial-gradient'), noWhiteRim:style.borderTopWidth==='0px', backing:(el.parentElement?.querySelectorAll('img').length ?? 0) === 2, bleed:print.transform!=='none' && Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1 }
       }),{radius:'50%',hole:true,noWhiteRim:true,backing:true,bleed:true},'the upper print reaches the rim over a matching bleed layer, without a white border or blocked spindle')
+      const caseFaces=await stage.locator('[data-cd-index][data-active]').evaluate(el=>{
+        const faces=[...el.querySelectorAll('[class*="jewelEdges"] > i')]
+        return faces.map(face=>({width:(face as HTMLElement).offsetWidth,height:(face as HTMLElement).offsetHeight,transform:getComputedStyle(face).transform}))
+      })
+      assert.equal(caseFaces.length,4,'jewel cases have four physical edge planes')
+      assert.ok(await stage.locator('[data-cd-index][data-active] [data-cd-case-brand]').evaluate(el=>el.textContent==='ECFC' && [...el.querySelectorAll('tspan')].map(line=>line.getAttribute('x')).join(',')==='6,6,6,6'),'ECFC is on the front edge, printed vertically and separate from the disc')
+      const spines = stage.locator('[data-cd-index] [data-cd-spine-title]')
+      const initialSpines = await spines.allTextContents()
+      assert.ok(initialSpines.length > 2 && initialSpines.every(label => label === 'Recording Sessions I'), 'both physical edges use the campaign name, never the prize name')
+      const rackDepth=await stage.locator('[data-cd-index]').evaluateAll(cases=>cases.map(el=>{
+        const style=getComputedStyle(el)
+        const edge=el.querySelector('[class*="jewelEdges"] > i:nth-child(2)') as HTMLElement
+        return {flat:style.filter!=='none' || Number(style.opacity)!==1 || style.transformStyle!=='preserve-3d', edgeWidth:edge.offsetWidth}
+      }))
+      assert.ok(rackDepth.every(item=>!item.flat && item.edgeWidth>=12),'moving edge cases retain 3D depth without flattening filters')
+      assert.ok(caseFaces.every(face=>Math.min(face.width,face.height)>=5 && face.transform.startsWith('matrix3d')),'depth is modeled on each edge, not painted on the front')
+      assert.equal(await stage.locator('[data-cd-index][data-active] [class*="opticalHub"]').count(),1,'the central optical hub is independent of the badge print')
       assert.ok(!requestedPaths.some(path=>path.endsWith('/motion') || path.endsWith('.gif')),'closed discs can load still posters, never the GIF')
       assert.doesNotMatch(await page.locator('.angel-gift-page').innerText(),/概率|已收藏|PRIVATE PRESS|THE SEALED|RECORDING ARCHIVE/i)
       await page.waitForTimeout(360)
@@ -216,13 +239,50 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const spread = await stage.locator('[data-cd-track]').evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--rack-spread')))
       assert.ok(spread > 1 && spread >= (mobile ? 1.08 : 1.5),'the upper CD fan gains intentional room without creating a page overflow')
       if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
+      if (motionOnly) {
+        const source = page.locator('[data-cabinet-cd]').filter({has:page.locator('[data-disc-art][src*="qa-badge-5"]')}).first()
+        await source.scrollIntoViewIfNeeded()
+        if(mobile) await source.tap(); else await source.click()
+        const details = page.locator('dialog[data-inspecting]')
+        try { await verifyAnimatedDisc(page,details,name) } catch (error) {
+          if(output) await page.screenshot({path:join(output,'v4-gif-'+name+'-failure.png')})
+          assert.deepEqual(errors,[],'unexpected preview render error')
+          throw error
+        }
+        assert.equal(posts,0,'GIF preview never invokes a draw')
+        await context.close()
+        continue
+      }
       if (screenshotOnly) {
+        const textAlignment = await stage.evaluate(el => {
+          const fronts=[...el.querySelectorAll<SVGTextElement>('[data-cd-case-brand]')];
+          const sides=[...el.querySelectorAll<SVGTextElement>('[data-cd-spine-title]')];
+          return {
+            front:fronts.map(node=>{const b=node.getBBox();return Math.abs(b.x+b.width/2-6)}),
+            side:sides.map(node=>{const b=node.getBBox();return [Math.abs(b.x+b.width/2-7),Math.abs(b.y+b.height/2-82),b.width]}),
+          };
+        });
+        assert.ok(textAlignment.front.length && textAlignment.front.every(x=>x<.9),'ECFC horizontally centered on the front strip')
+        assert.ok(textAlignment.side.length && textAlignment.side.every(([y,x,w])=>x<1.6&&y<1.1&&w<=156),'theme ink centered on both physical side planes')
+
         for(let i=0; i<2; i++) {
           const active=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
           await stage.getByRole('button',{name:'下一张 CD'}).click()
           await page.waitForFunction(old=>document.querySelector('[data-cd-index][data-active]')?.getAttribute('data-cd-index')!==old,active)
         }
         await page.waitForTimeout(350)
+        const visibleDepth=await stage.locator('[data-cd-index]').evaluateAll(cases=>{
+          const active=Number(cases.find(el=>el.hasAttribute('data-active'))?.getAttribute('data-cd-index'))
+          return [-1,1].map(side=>{
+            const el=cases.find(node=>Number(node.getAttribute('data-cd-index'))===active+side)
+            if (!el) return null
+            const m=new DOMMatrixReadOnly(getComputedStyle(el).transform)
+            const edge=el.querySelector('[class*="jewelEdges"] > i:nth-child('+(side<0?1:2)+')') as HTMLElement
+            return {turn:m.m13, thickness:edge.offsetWidth}
+          })
+        })
+        assert.ok(visibleDepth.every(side=>side && Math.abs(side.turn)>.15 && side.thickness>=12),'both neighboring cases keep depth as the rack moves')
+        if(output) await stage.screenshot({path:join(output,'cd-'+name+'-turned-rack.png')})
         const archive = page.getByRole('region',{name:'本期药柜'})
         await archive.scrollIntoViewIfNeeded()
         await archive.locator('[data-cabinet-cd]').first().locator('[data-disc-art]').evaluate((el:HTMLImageElement) => el.decode())
@@ -233,14 +293,32 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         }
         await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
         const firstCase = stage.locator('[data-cd-index][data-active]')
-        if (mobile) await firstCase.tap(); else await firstCase.click()
+        if (mobile) await tapProjectedAlbum(page,firstCase); else await firstCase.click()
         await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
         await page.waitForTimeout(565)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-open-wip.png')})
         const detail = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
         await detail.waitFor()
-        await page.waitForTimeout(400)
+        assert.equal(await detail.getByText('点击唱片，查看完整勋章',{exact:true}).count(),0)
+        const reel = detail.locator('[data-inspect-reel]')
+        await reel.and(detail.locator('[data-view="disc"]')).waitFor()
+        if (!mobile) await page.waitForTimeout(10_100)
+        assert.equal(await reel.getAttribute('data-view'),'disc','opening never auto-reveals the badge')
+        const lid = (await detail.locator('[data-inspect-lid]').boundingBox())!
+        assert.ok(lid.x >= 0 && lid.x + lid.width <= width, 'opened cover outside viewport: '+ JSON.stringify(lid))
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
+        await verifyDiscMorph(detail, false)
+        if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
+        await detail.locator('[data-inspect-reel]').getByRole('button').click()
+        await detail.locator('[data-view="disc"]').waitFor()
+        if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
+        await detail.getByRole('button',{name:'关闭奖品详情'}).click()
+        await detail.waitFor({state:'hidden'})
+        await page.getByRole('button',{name:/Recording Sessions II/}).click()
+        await stage.locator('[data-cd-index] [data-cd-spine-title]').first().filter({hasText:'Recording Sessions II'}).waitFor({state:'attached'})
+        const nextTitle = await stage.locator('[data-cd-spine-title]').allTextContents()
+        assert.deepEqual(nextTitle,[second.title,second.title],'the next campaign owns both sides with no previous title')
+        assert.equal(posts,0,'browsing and switching do not draw')
         await context.close(); continue
       }
 
@@ -319,12 +397,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const open=page.getByRole('dialog',{name:title+'勋章收藏卡',exact:true})
         await open.waitFor()
         const trayPrint = open.locator('[class*="inspectFlight"] [data-printed]')
-        await trayPrint.locator('[data-disc-art]').waitFor({state:'attached'})
+        await open.locator('[data-inspect-reel] img').first().waitFor({state:'attached'})
         assert.ok(await trayPrint.evaluate(el=>getComputedStyle(el).maskImage.includes('radial-gradient')),'the raised physical disc keeps the same actual hole')
         await page.waitForTimeout(1050)
         assert.doesNotMatch(await open.innerText(),/概率|已收藏/)
-        const fullArt = await open.locator('[class*="inspectReveal"] img').first().evaluate(el=>({filter:getComputedStyle(el).filter,mask:getComputedStyle(el).maskImage}))
-        assert.ok(!fullArt.filter.includes('grayscale') && fullArt.mask==='none','opening an unowned disc shows full-color original without the disc cutout')
+        await verifyDiscMorph(open, false)
         if (actualArt && title===samples[5]) {
           const animatedFoil = open.locator('[data-badge-museum-motion-foil]')
           await animatedFoil.waitFor({state:'visible'})
@@ -512,7 +589,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       } finally { await adminContext.close() }
     } finally { await browser.close() }
   }
-  if (output && !screenshotOnly) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
+  if (output && !(screenshotOnly || motionOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
 
 async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
@@ -613,12 +690,101 @@ async function captureIdleAndBrowse(page: Page, stage: ReturnType<Page['getByRol
   const details = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
   await details.waitFor()
   assert.doesNotMatch(await details.innerText(),/概率|已收藏/)
-  await details.locator('[class*="inspectReveal"] img').first().waitFor({state:'attached'})
+  await details.locator('[data-inspect-reel] img').first().waitFor({state:'attached'})
   // Staying inside a modal for longer than an idle turnover must not move the rack.
   await page.waitForTimeout(DEFAULT_CD_THEME.idleInterval + 180)
   assert.equal(await album.getAttribute('data-cd-index'),current)
+  await verifyDiscMorph(details)
   if(out)await page.screenshot({path:join(out,'cd-'+name+'-details.png')})
   await page.keyboard.press('Escape')
   await details.waitFor({state:'hidden'})
   assert.equal(await album.getAttribute('data-cd-index'),current)
+}
+
+async function verifyDiscMorph(dialog: import('playwright').Locator, reverse = true) {
+  const reel = dialog.locator('[data-inspect-reel]')
+  await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+  const button = reel.getByRole('button')
+  assert.equal(await button.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','click target must not cover disc print')
+  const activeGif = reel.locator('img[data-badge-museum-motion][aria-hidden="false"]')
+  const artwork = await activeGif.count() ? activeGif : reel.locator('img:not([aria-hidden="true"]):not([hidden])').first()
+  await artwork.evaluate((el:HTMLImageElement)=>el.decode())
+  const image = await artwork.elementHandle()
+  assert.ok(image)
+  await button.click()
+  await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
+  const style = await reel.evaluate(el => {
+    const texture = el.firstElementChild!
+    const computed = getComputedStyle(texture)
+    return { outer:computed.getPropertyValue('--ecfc-inspect-outer').trim(), hole:computed.getPropertyValue('--ecfc-inspect-hole').trim(), filter:computed.filter }
+  })
+  assert.deepEqual(style,{outer:'148%',hole:'-2%',filter:'none'})
+  assert.ok(await artwork.evaluate((element, previous)=>element === previous,image),'the same texture element survives the reveal')
+  if(reverse) {
+    await button.click()
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    assert.ok(await artwork.evaluate((element, previous)=>element === previous,image),'the same texture element survives the return')
+  }
+  await image.dispose()
+}
+
+async function makeAnimatedFixture() {
+  const sharp=(await import('sharp')).default
+  const width=96,pageHeight=61,pages=3,height=pageHeight*pages
+  const rgba=new Uint8Array(width*height*4)
+  for(let frame=0;frame<pages;frame++) for(let y=0;y<pageHeight;y++) for(let x=0;x<width;x++) {
+    if ((x-47)**2/2050+(y-29)**2/785>1 || (x<19&&y<17+frame*4)) continue
+    const p=(width*(frame*pageHeight+y)+x)*4
+    rgba.set([frame===0?245:18,frame===1?245:18,frame===2?245:18,255],p)
+  }
+  return sharp(rgba,{raw:{width,height,channels:4,pageHeight}}).gif({delay:[180,220,160],loop:0}).toBuffer()
+}
+
+async function verifyAnimatedDisc(page:Page, details:import('playwright').Locator,name:string) {
+  const reel=details.locator('[data-inspect-reel]')
+  const gif=reel.locator('img[data-badge-museum-motion][aria-hidden="false"]')
+  await reel.and(details.locator('[data-view="disc"]')).waitFor()
+  const toggle=reel.locator('button')
+  assert.equal(await toggle.isEnabled(),false,'settled case waits for the pending GIF before allowing the morph')
+  await gif.waitFor()
+  await details.locator('[data-badge-museum-motion-foil]').waitFor()
+  await reel.and(details.locator('[data-view="disc"]')).waitFor()
+  const node=await gif.elementHandle()
+  assert.ok(node)
+  const initial=await gif.evaluate((el:HTMLImageElement)=>({src:el.currentSrc,w:el.naturalWidth,h:el.naturalHeight}))
+  assert.deepEqual([initial.w,initial.h],[96,61])
+  const sharp=(await import('sharp')).default
+  async function visiblePalette() {
+    const bounds=(await reel.boundingBox())!
+    const region={left:Math.round(bounds.x+bounds.width*.68),top:Math.round(bounds.y+bounds.height*.46),width:Math.round(bounds.width*.08),height:Math.round(bounds.height*.09)}
+    const seen=new Set<number>()
+    for(let i=0;i<8;i++){
+      const {data,info}=await sharp(await page.screenshot()).extract(region).removeAlpha().raw().toBuffer({resolveWithObject:true})
+      const colors=[0,0,0]
+      for(let i=0;i<data.length;i+=info.channels) for(let c=0;c<3;c++) if(data[i+c]>100&&data[i+c]>data[i+(c+1)%3]+32&&data[i+c]>data[i+(c+2)%3]+32) colors[c]++
+      const c=colors.findIndex(n=>n>12)
+      if(c>=0)seen.add(c)
+      if(seen.size>=2)break
+      await page.waitForTimeout(128)
+    }
+    assert.ok(seen.size>=2,'the browser composites distinct GIF frames in this shape, not a thumbnail')
+  }
+  await visiblePalette()
+  await details.locator('[data-inspect-lid]').dispatchEvent('click')
+  assert.equal(await reel.getAttribute('data-view'),'disc','the lid does not reveal a badge')
+  await toggle.click()
+  await reel.and(details.locator('[data-view="badge"]')).waitFor()
+  assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after reveal')
+  await visiblePalette()
+  if(output) await page.screenshot({path:join(output,'v4-gif-'+name+'-badge.png')})
+  await toggle.click()
+  await reel.and(details.locator('[data-view="disc"]')).waitFor()
+  assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after closing back to disc')
+  assert.equal(await gif.evaluate((el:HTMLImageElement)=>el.currentSrc),initial.src,'same GIF timeline URL')
+  const beforeClose=await page.evaluate(()=>scrollY)
+  await toggle.click()
+  await page.keyboard.press('Escape')
+  await details.waitFor({state:'hidden'})
+  assert.ok(Math.abs((await page.evaluate(()=>scrollY))-beforeClose)<3,'closing mid-morph restores page position')
+  await node.dispose()
 }
