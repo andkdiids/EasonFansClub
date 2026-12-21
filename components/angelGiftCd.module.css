@@ -362,7 +362,8 @@ dialog.inspectDialog[data-inspecting] {
 .inspectDialog[open]:not([data-reduced]) .inspectFlight .mystery {animation:inspectCaseTilt .68s cubic-bezier(.28,.14,.27,1) both;}
 .inspectDialog[data-closing]:not([data-reduced]) .inspectFlight .mystery {animation:inspectCaseTilt .52s calc(var(--inspect-close-delay) + .34s) cubic-bezier(.5,.06,.55,1) reverse both;}
 .inspectLanding {position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;
-  animation:inspectLandingInk .24s calc(var(--inspect-close-delay) + .56s) ease-in-out both;}
+  /* Finish the print hand-off while sealing, before the case starts to move. */
+  animation:inspectLandingInk .14s calc(var(--inspect-close-delay) + .20s) ease-in-out both;}
 .inspectLanding > .front {transform:none;}
 .inspectFlight .discEtching {mix-blend-mode:normal;}
 @keyframes inspectCaseTilt {from {transform:rotateX(0deg) rotateY(0deg);} to {transform:rotateX(-4deg) rotateY(-7deg);}}
@@ -423,7 +424,8 @@ dialog.inspectDialog[data-inspecting] {
 }
 @keyframes inspectFlyBack {
   from{transform:translate(calc(-50% + var(--inspect-center-shift,0px)),-50%) scale(var(--inspect-case-scale,1.04)) rotateY(2deg);}
-  to{transform:translate(calc(-50% + var(--from-x,0px)),calc(-50% + var(--from-y,20px))) scale(var(--from-scale-x),var(--from-scale-y));}
+  to{transform:translate(calc(-50% + var(--return-x,var(--from-x,0px))),calc(-50% + var(--return-y,var(--from-y,20px))))
+    scale(var(--return-scale-x,var(--from-scale-x)),var(--return-scale-y,var(--from-scale-y)));}
 }
 @keyframes inspectHinge {from{transform:translateZ(3px) rotateY(0deg);}to{transform:translateZ(3px) rotateY(-137deg);}}
 @keyframes inspectCloseHinge {from{transform:translateZ(3px) rotateY(-137deg);}to{transform:translateZ(3px) rotateY(0deg);}}

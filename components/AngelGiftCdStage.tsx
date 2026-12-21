@@ -80,6 +80,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
   const [returningBadge, setReturningBadge] = useState(false)
   const [returningPrint, setReturningPrint] = useState(false)
+  const [landingStyle, setLandingStyle] = useState<CSSProperties>()
   const [artAspect, setArtAspect] = useState(1)
   const interactiveBadge = Boolean(prize.badgeId && prize.image)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
@@ -111,6 +112,18 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     if (!alreadyBack && history.state?.ecfcCdInspection === historyKey) history.back()
     const needsMorph = view === 'badge' || view === 'to-badge' || view === 'to-disc'
     setReturningBadge(needsMorph)
+    // The live slot can reflow while the dialog is open. The opening snapshot is not a landing target.
+    const face = opener.querySelector('[data-cd-case-front]') ?? opener
+    const destination = face.isConnected ? face.getBoundingClientRect() : null
+    if (destination && destination.width > 0 && destination.height > 0) {
+      const width = Math.min(216, window.innerWidth * .48)
+      setLandingStyle({
+        '--return-x': 'calc(' + (destination.x + destination.width / 2) + 'px - 50vw)',
+        '--return-y': 'calc(' + (destination.y + destination.height / 2) + 'px - 49dvh)',
+        '--return-scale-x': Math.max(.05, destination.width / width),
+        '--return-scale-y': Math.max(.05, destination.height / (width / 1.13)),
+      } as CSSProperties)
+    }
     setClosing(true)
     if (!needsMorph || reduced) setReturningPrint(true)
     else settleTimer.current = window.setTimeout(() => setReturningPrint(true), 940)
@@ -149,7 +162,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     }
   }, [historyKey, opener])
 
-  return <dialog ref={ref} className={css.inspectDialog} style={sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
+  return <dialog ref={ref} className={css.inspectDialog} style={landingStyle ? { ...sourceStyle, ...landingStyle } : sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className={css.inspectFlight} data-inspect-flight="">

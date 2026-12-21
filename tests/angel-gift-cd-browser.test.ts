@@ -379,16 +379,35 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const shadow = await lid.evaluate(el=>getComputedStyle(el).boxShadow)
         assert.match(shadow, /inset/)
         assert.equal(shadow.split(/\),/).length, 1, "transparent lid has no detached cast shadow")
+        // Force real slot reflow while the case is out; the outgoing case must not land at its old size.
+        await page.locator('[data-borrowed] [data-cd-case-front]').evaluate((el:HTMLElement)=>{ el.style.width='87%';el.style.height='91%' })
         await details.locator("button[class*=detailClose]").click()
         const landing = details.locator("[data-inspect-landing] [data-disc-art]")
         await landing.waitFor({state:"attached"})
         const ink = await landing.evaluate(el=>{
           const source = document.querySelector("[data-borrowed] [data-disc-art]")!
+          const sourceFace=source.closest('[data-cd-case-front]')!.getBoundingClientRect()
+          const clone=el.closest('[data-inspect-landing]') as HTMLElement
+          const flight=clone.parentElement!
+          const fly=flight.getAnimations()[0]
+          const reveal=clone.getAnimations()[0]
+          if (!fly || !reveal) throw Error('missing return flight')
+          const beforeFlight=fly.effect!.getTiming().delay
+          const originalFlyTime=fly.currentTime, originalRevealTime=reveal.currentTime
+          reveal.currentTime=beforeFlight
+          const opacityBeforeFlight=Number(getComputedStyle(clone).opacity)
+          fly.currentTime=fly.effect!.getComputedTiming().endTime
+          const cloneFace=el.closest('[data-cd-case-front]')!.getBoundingClientRect()
+          fly.currentTime=originalFlyTime;reveal.currentTime=originalRevealTime
           return {source:source.getAttribute("src"),returning:el.getAttribute("src"),
-            scale:getComputedStyle(source).transform,landingScale:getComputedStyle(el).transform}
+            scale:getComputedStyle(source).transform,landingScale:getComputedStyle(el).transform,opacityBeforeFlight,
+            sizeError:Math.max(Math.abs(sourceFace.width-cloneFace.width),Math.abs(sourceFace.height-cloneFace.height)),
+            positionError:Math.max(Math.abs(sourceFace.x-cloneFace.x),Math.abs(sourceFace.y-cloneFace.y))}
         })
         assert.equal(ink.returning, ink.source, "final frame uses the exact on-shelf print")
         assert.equal(ink.landingScale, ink.scale, "no new zoom at the shelf hand-off")
+        assert.ok(ink.opacityBeforeFlight>.99, 'same print must already be settled before return movement')
+        assert.ok(ink.sizeError<2 && ink.positionError<2,'single-pose landing matches live slot: '+JSON.stringify(ink))
         await details.waitFor({state:"hidden"})
       }
       if (screenshotOnly) {
@@ -460,8 +479,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await returnFromBadge(detail.locator('[data-inspect-reel]'))
         await detail.locator('[data-view="disc"]').waitFor()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
-        await detail.getByRole('button',{name:'关闭奖品详情'}).click()
-        await detail.waitFor({state:'hidden'})
+        await verifyReturn(detail)
         assert.equal(await stage.locator('[data-borrowed]').count(),0)
         await page.getByRole('button',{name:/Recording Sessions II/}).click()
         await stage.locator('[data-cd-index] [data-cd-spine-title]').first().filter({hasText:'Recording Sessions II'}).waitFor({state:'attached'})
