@@ -1,0 +1,120 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import { chromium } from 'playwright'
+
+const localRequire=createRequire(import.meta.url)
+const output=process.env.ANGEL_GIFT_CD_DECK_OUTPUT
+
+test('floating CD deck exposes physical states without audio or draw side effects', {
+  skip: process.env.ANGEL_GIFT_CD_DECK_BROWSER !== '1',
+  timeout: 90000,
+}, async () => {
+  const esbuild=createRequire(localRequire.resolve('tsx/package.json'))('esbuild') as { build(input:Record<string, unknown>): Promise<{outputFiles:{path:string;text:string}[]}> }
+  const entry=`
+    import { useRef, useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import AngelGiftCdDeck from './components/AngelGiftCdDeck'
+    import { useAngelGiftCdDrag } from './components/useAngelGiftCdDrag'
+    function Fixture() {
+      const [expanded, setExpanded]=useState(false)
+      const [loaded, setLoaded]=useState(false)
+      const [clicks, setClicks]=useState(0)
+      const target=useRef(null)
+      const gesture=useAngelGiftCdDrag({target,onArm:()=>setExpanded(true),onDrop:()=>setLoaded(true)})
+      return <>
+        <button id="source" onPointerDown={event=>gesture.begin(event,'fixture-disc')} onClickCapture={gesture.preventDragClick} onClick={()=>setClicks(clicks+1)}>Disc</button>
+        <output id="clicks">{clicks}</output>
+        {gesture.drag && <div ref={gesture.ghost} id="ghost" style={{position:'fixed',left:0,top:0,pointerEvents:'none',zIndex:60}}>Disc moving</div>}
+        <AngelGiftCdDeck expanded={expanded} onExpandedChange={setExpanded} dropTargetRef={target} dropState={gesture.drag ? gesture.drag.over ? 'over' : 'armed' : 'idle'}
+          loadedDisc={loaded ? <svg viewBox="0 0 100 100" width="100" height="100" aria-label="fixture disc">
+            <path fill="#926e52" fillRule="evenodd" d="M50 2a48 48 0 1 1 0 96 48 48 0 1 1 0-96Zm0 42a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z"/>
+          </svg> : undefined} onEject={()=>setLoaded(false)} />
+      </>
+    }
+    createRoot(document.querySelector('main')).render(<Fixture />)
+  `
+  const assets=await esbuild.build({stdin:{contents:entry,loader:'tsx',resolveDir:process.cwd()},outdir:'cd-deck-fixture',write:false,bundle:true,
+    jsx:'automatic',platform:'browser',loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'}})
+  const origin='https://cd-deck-fixture.invalid'
+  const browser=await chromium.launch({channel:process.env.ANGEL_GIFT_CHROMIUM_CHANNEL})
+  if(output) await mkdir(output,{recursive:true})
+  try{
+    for(const [width,height] of [[1280,800],[390,844],[320,568],[740,390]]){
+      const context=await browser.newContext({viewport:{width,height},hasTouch:width===390,reducedMotion:'reduce'})
+      const requests:string[]=[]
+      const errors:string[]=[]
+      await context.route('**/*',route=>{
+        const req=route.request()
+        requests.push(req.url())
+        const file=assets.outputFiles.find(entry=>req.url().endsWith(entry.path.split(/[\\/]/).at(-1)!))
+        if(file) return route.fulfill({body:file.text,contentType:file.path.endsWith('.css')?'text/css':'application/javascript'})
+        if(req.url()!==origin+'/') return route.fulfill({status:404})
+        const css=assets.outputFiles.find(entry=>entry.path.endsWith('.css'))!.path.split(/[\\/]/).at(-1)
+        const js=assets.outputFiles.find(entry=>entry.path.endsWith('.js'))!.path.split(/[\\/]/).at(-1)
+        return route.fulfill({contentType:'text/html',body:'<!doctype html><link rel="stylesheet" href="/'+css+'"><style>:root{--mobile-bottom-nav-total:62px;font-family:system-ui;background:#231927;color:white}main{min-height:140vh}</style><main></main><script src="/'+js+'" defer></script>'})
+      })
+      const page=await context.newPage()
+      page.on('pageerror',error=>errors.push(error.message))
+      await page.goto(origin)
+      const deck=page.locator('[data-cd-deck]')
+      const target=deck.locator('[data-cd-drop-target]')
+      const launch=deck.locator('button[aria-expanded]')
+      await launch.waitFor()
+      assert.equal(await target.isVisible(),false)
+      await launch.click()
+      await target.waitFor({state:'visible'})
+      const b=(await target.boundingBox())!
+      assert.ok(b.x>=0&&b.y>=0&&b.x+b.width<=width&&b.y+b.height<height)
+      if(width<768) assert.ok(b.y+b.height<height-62,'tray stays above mobile navigation')
+      const source=page.locator('#source')
+      await source.click()
+      assert.equal(await page.locator('#clicks').innerText(),'1','ordinary click remains distinct')
+      const start=(await source.boundingBox())!
+      const sx=start.x+start.width/2,sy=start.y+start.height/2
+      const dx=b.x+b.width/2,dy=b.y+b.height/2
+      await page.mouse.move(sx,sy)
+      await page.mouse.down()
+      await page.mouse.move(sx+12,sy+12)
+      assert.equal(await target.getAttribute('data-drop-state'),'armed')
+      await page.mouse.move(dx,dy,{steps:5})
+      assert.equal(await target.getAttribute('data-drop-state'),'over')
+      if(output && width===390) await page.screenshot({path:join(output,'cd-deck-phone-armed.png')})
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      assert.equal(await target.getAttribute('data-loaded'),null,'cancel does not load')
+      assert.equal(await page.locator('#ghost').count(),0)
+      await page.mouse.move(sx,sy)
+      await page.mouse.down()
+      await page.mouse.move(dx,dy,{steps:8})
+      await page.mouse.up()
+      assert.equal(await page.locator('#clicks').innerText(),'1','completed drop does not become a click')
+      assert.equal(await target.getAttribute('data-loaded'),'true')
+      await launch.click()
+      assert.equal(await target.isVisible(),false)
+      await launch.click()
+      assert.equal(await target.getAttribute('data-loaded'),'true','folding does not clear visual tray state')
+      if(output && width===1280) await page.screenshot({path:join(output,'cd-deck-pc-loaded.png')})
+      await deck.locator('footer button').click()
+      assert.equal(await target.getAttribute('data-loaded'),null)
+      if(width===390) {
+        const touch=await context.newCDPSession(page)
+        await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:sx,y:sy}]})
+        await target.locator('xpath=self::*[@data-drop-state="armed"]').waitFor()
+        await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:dx,y:dy}]})
+        assert.equal(await target.getAttribute('data-drop-state'),'over','touch hold activates the tray')
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+        assert.equal(await target.getAttribute('data-loaded'),'true')
+        assert.equal(await page.locator('#clicks').innerText(),'1','touch release does not open the original disc')
+        await deck.locator('footer button').click()
+        await touch.detach()
+      }
+      assert.equal(await page.locator('audio,video').count(),0)
+      assert.ok(!requests.some(url=>/api\/|\/music|\.mp3/.test(url)))
+      assert.deepEqual(errors,[])
+      await context.close()
+    }
+  } finally {await browser.close()}
+})
