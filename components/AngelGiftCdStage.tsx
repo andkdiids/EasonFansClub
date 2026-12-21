@@ -84,11 +84,14 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const interactiveBadge = Boolean(prize.badgeId && prize.image)
   // Bare museum art occupies 94% of its stage, then 92% of the art well.
   // Match the original print's full-bleed 1.28 scale when the still badge seats.
-  const discPrintZoom = (interactiveBadge && !prize.motion ? 1.28 / (.94 * .92) : 1.28) * Math.max(artAspect, 1 / artAspect)
+  const staticBadge = interactiveBadge && !prize.motion
+  const discPrintZoom = (staticBadge ? 1.28 / (.94 * .92) : 1.28) * Math.max(artAspect, 1 / artAspect)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   // Return to the exact captured shelf print before the case travels home.
   // Keep one plate across seating instead of fading back to the shelf poster mid-preview.
-  const nativePrint = view !== 'opening' && (motionStatus === 'playing' || revealedPlate || view !== 'disc')
+  // Mount a still print behind the closed lid. The first open disc and the
+  // returned disc now use the same cropped pixels, not poster vs. museum art.
+  const nativePrint = staticBadge || (view !== 'opening' && (motionStatus === 'playing' || revealedPlate || view !== 'disc'))
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
   // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
   const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
@@ -169,8 +172,8 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
       {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} /></div> : null}
       <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil inspection={
         <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge) || undefined}>
-          <div className={css.inspectTexture} style={{'--disc-print-zoom':discPrintZoom} as CSSProperties} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
-            {view === 'opening' ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
+          <div className={css.inspectTexture} style={{'--disc-print-zoom':discPrintZoom} as CSSProperties} data-static-print={staticBadge || undefined} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
+            {view === 'opening' && !staticBadge ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
           </div>
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
             data-manual={interactiveBadge && view === 'badge' || undefined}

@@ -476,6 +476,12 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const lid = (await detail.locator('[data-inspect-lid]').boundingBox())!
         assert.ok(lid.x >= 0 && lid.x + lid.width <= width, 'opened cover outside viewport: '+ JSON.stringify(lid))
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
+        const discFace = detail.locator('[data-inspect-tray] [data-cd-disc-ink]')
+        const freezeFoil = {style:'[data-inspect-tray] :is([data-disc-foil],canvas,[data-badge-museum-motion-foil]) {visibility:hidden!important}'}
+        await reel.locator('img:not([alt=""]):not([hidden])').first().evaluate((img:HTMLImageElement)=>img.decode())
+        await page.waitForTimeout(260)
+        const beforeBounds=await discFace.boundingBox()
+        const beforeFace=await discFace.screenshot(freezeFoil)
         await verifyDiscMorph(detail, false)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
         const inAirTexture=await reel.locator('[data-native-print]').elementHandle()
@@ -495,6 +501,21 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         })
         assert.ok(Math.abs(printFit.ratio-1)<.065 && Math.abs(printFit.dx)<3 && Math.abs(printFit.dy)<3,
           'the still badge returns to the original centered full-bleed CD imprint: '+JSON.stringify(printFit))
+        assert.deepEqual(await discFace.boundingBox(),beforeBounds,'the disc returns to the exact same position')
+        const afterFace=await discFace.screenshot(freezeFoil)
+        if(output){await writeFile(join(output,'disc-'+name+'-before.png'),beforeFace);await writeFile(join(output,'disc-'+name+'-after.png'),afterFace)}
+        const sharp=requireLocal('sharp') as typeof import('sharp')
+        const frames=await Promise.all([beforeFace,afterFace].map(png=>sharp(png).removeAlpha().raw().toBuffer({resolveWithObject:true})))
+        const [beforeRaster,afterRaster]=frames
+        assert.deepEqual(afterRaster.info,beforeRaster.info,'seating never changes the physical disc bounds')
+        const {width:discWidth,height:discHeight,channels}=beforeRaster.info
+        const lowerEdge=Math.floor(discHeight*.81)*discWidth*channels
+        // Browser subpixel compositing may vary by a few values on desktop.
+        // A badge outline emerging below the disc changes a band of pixels.
+        const bottomDelta=afterRaster.data.subarray(lowerEdge).reduce((sum,value,i)=>sum+Math.abs(value-beforeRaster.data[lowerEdge+i]),0)
+        assert.ok(bottomDelta/(afterRaster.data.length-lowerEdge)<.45,'no visible badge outline appears at the bottom after seating')
+        const delta=afterRaster.data.reduce((sum,value,i)=>sum+Math.abs(value-beforeRaster.data[i]),0)
+        assert.ok(delta/afterRaster.data.length<1,'the rest of the disc stays visually aligned, allowing live reflections')
         await inAirTexture.dispose()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
         await verifyDiscMorph(detail, false)
