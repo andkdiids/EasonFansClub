@@ -209,8 +209,8 @@
 .printedBadge {transform:scale(1.28);opacity:.84;}
 .discInk [data-disc-foil] {mask-size:cover;transform:scale(1.28);}
 .inspectFlight .printedBadge {transition:opacity .22s ease;}
-.inspectFlight [data-print-replaced] .printedBadge {opacity:0;}
-.inspectDialog:not([data-closing]) .tray:has(.inspectReel[data-view="disc"]) [data-print-replaced] .printedBadge {transition-delay:.18s;}
+.inspectFlight [data-print-replaced] :is(.printedBadge,[data-disc-foil]),.inspectDialog[data-closing] [data-disc-foil] {opacity:0;}
+.inspectFlight [data-disc-foil] {transition:opacity .22s ease;}
 .printBleed {transform:scale(1.72);filter:blur(8px);opacity:.72;}
 .discInk[data-unowned] .discPrintLayer {background:#29272a;}
 .discInk[data-unowned] .printedBadge {filter:grayscale(1);}
@@ -377,8 +377,8 @@ dialog.inspectDialog[data-inspecting] {
   transform:translate3d(-50%,-50%,1px) scale(calc(1 / var(--inspect-reward-scale,1.82)));transition:transform .9s cubic-bezier(.26,.7,.22,1);}
 .inspectReel[data-expanded] {z-index:3;transform:translate3d(calc(-50% - var(--inspect-center-shift,0px)), -55%,52px) rotateX(4deg) rotateY(7deg);}
 .inspectTexture {position:absolute;inset:0;display:grid;place-items:center;opacity:0;
-  --ecfc-inspect-hole:32%;--ecfc-inspect-outer:100%;
-  mask-image:radial-gradient(circle closest-side,transparent 0 var(--ecfc-inspect-hole),#000 calc(var(--ecfc-inspect-hole) + 1.1%),#000 calc(var(--ecfc-inspect-outer) - 1%),transparent var(--ecfc-inspect-outer));
+  --ecfc-inspect-hole:29%;--ecfc-inspect-outer:100%;
+  mask-image:radial-gradient(circle closest-side,transparent 0 var(--ecfc-inspect-hole),#000 calc(var(--ecfc-inspect-hole) + 2%),#000 calc(var(--ecfc-inspect-outer) - 1%),transparent var(--ecfc-inspect-outer));
   transition:--ecfc-inspect-hole .68s .12s ease-in-out,--ecfc-inspect-outer .72s .1s ease-in-out,filter .7s ease,opacity .22s ease;}
 .inspectTexture > figure,.inspectTexture > .art {width:100%;height:100%;margin:0;max-width:none;min-width:0;aspect-ratio:1;}
 .inspectTexture > :is(figure,.art) {transform:scale(var(--disc-print-zoom,1.48));transition:transform .72s .1s ease-in-out;}
@@ -386,6 +386,11 @@ dialog.inspectDialog[data-inspecting] {
 .inspectTexture[data-grayscale] {filter:grayscale(1);}
 .inspectTexture[data-native-print] {opacity:.84;}
 .inspectReel[data-expanded] .inspectTexture {--ecfc-inspect-hole:-2%;--ecfc-inspect-outer:148%;opacity:1;}
+/* Finish the circular cut and center hole in the air; only then approach the tray. */
+.inspectReel[data-returning-disc] {transition:transform .42s .46s cubic-bezier(.26,.7,.22,1);}
+.inspectReel[data-returning-disc] .inspectTexture {transition:--ecfc-inspect-hole .38s ease-in-out,--ecfc-inspect-outer .42s ease-in-out,filter .42s ease,opacity .22s ease;}
+.inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {transition:transform .42s ease-in-out;}
+.inspectFlight .tray:has(.inspectReel[data-returning-disc]) .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 /* The expanded art already has its own alpha. Stop masking the settled badge so 3D detail is sampled from the original. */
 .inspectReel[data-view="badge"][data-expanded] .inspectTexture {mask-image:none;}
 .inspectReel > .inspectToggle {position:absolute;inset:0;appearance:none;padding:0;border:0;background:transparent!important;box-shadow:none!important;pointer-events:auto;clip-path:circle(50%);cursor:pointer;border-radius:50%;}

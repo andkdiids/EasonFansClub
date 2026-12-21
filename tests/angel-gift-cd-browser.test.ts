@@ -825,7 +825,16 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await reel.and(details.locator('[data-view="disc"]')).waitFor()
   const toggle=reel.locator('button')
   assert.equal(await toggle.isEnabled(),false,'settled case waits for the pending GIF before allowing the morph')
+  assert.equal(await reel.locator('[data-native-print]').count(),0,'settled hinge retains the printed disc until the GIF is ready')
   await gif.waitFor()
+  const handoff=await details.evaluate(dialog=>{
+    const outgoing=dialog.querySelector('[data-inspect-tray] [data-print-replaced] [data-disc-art]')
+    const incoming=dialog.querySelector('[data-native-print]')
+    if(!outgoing||!incoming)return null
+    const from=getComputedStyle(outgoing),to=getComputedStyle(incoming)
+    return {outgoingDuration:from.transitionDuration,incomingDuration:to.transitionDuration.split(', ').at(-1),outgoingDelay:from.transitionDelay,inner:to.getPropertyValue('--ecfc-inspect-hole').trim()}
+  })
+  assert.deepEqual(handoff,{outgoingDuration:'0.22s',incomingDuration:'0.22s',outgoingDelay:'0s',inner:'29%'},'same-aperture disc layers use one synchronized handoff')
   await details.locator('[data-badge-museum-motion-foil]').waitFor()
   await reel.and(details.locator('[data-view="disc"]')).waitFor()
   const node=await gif.elementHandle()
@@ -857,7 +866,17 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await visiblePalette()
   if(output) await page.screenshot({path:join(output,'v4-gif-'+name+'-badge.png')})
   await verifyManualTurn(page,reel,name==='mobile')
+  const raised = await reel.evaluate(el=>Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()))
   await returnFromBadge(reel)
+  const returning = reel.and(details.locator('[data-returning-disc]'))
+  await returning.waitFor()
+  await page.waitForTimeout(230)
+  const inAir=await returning.evaluate(el=>{
+    const plate=el.querySelector('[data-native-print]')!
+    return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim()}
+  })
+  assert.ok(inAir.transform.every((value,index)=>Math.abs(value-raised[index])<.01),'the badge stays at the viewing position while its center hole forms')
+  assert.ok(parseFloat(inAir.hole)>0,'the disc aperture starts forming before the reward moves toward the tray')
   await reel.and(details.locator('[data-view="disc"]')).waitFor()
   assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after closing back to disc')
   assert.equal(await gif.evaluate((el:HTMLImageElement)=>el.currentSrc),initial.src,'same GIF timeline URL')
