@@ -107,10 +107,19 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
 
   const targetOnly=process.env.ANGEL_GIFT_CD_TARGET
   for (const {name,engine,channel,width,height,mobile,record} of targets.filter(target=>!targetOnly||target.name===targetOnly)) {
-    const browser=await engine.launch({channel})
+    const browser=await engine.launch({channel,...(deckOnly && engine===chromium ? {args:['--mute-audio']} : {})})
     try {
       const context=await browser.newContext({ viewport:{width,height}, isMobile:mobile, hasTouch:mobile,deviceScaleFactor:1, colorScheme:mobile?'light':'dark',
         ...(output && record && !screenshotOnly ? { recordVideo:{dir:output,size:{width,height}} } : {}) })
+      if (deckOnly && engine===chromium) await context.addInitScript(() => {
+        const probe = window as typeof window & { fixtureMechanicalStarts?: number }
+        probe.fixtureMechanicalStarts=0
+        const original=AudioBufferSourceNode.prototype.start
+        AudioBufferSourceNode.prototype.start=function(this:AudioBufferSourceNode,...args:Parameters<AudioBufferSourceNode['start']>){
+          if(this.buffer&&Math.abs(this.buffer.duration-2.05)<.002) probe.fixtureMechanicalStarts=(probe.fixtureMechanicalStarts||0)+1
+          return original.apply(this,args)
+        }
+      })
       const page=await context.newPage()
       const errors:string[]=[]
       page.on('pageerror', (error) => errors.push(error.message))
@@ -1093,6 +1102,7 @@ async function verifyIntegratedTransport(page:Page,mobile:boolean,name:string) {
   const dialog=page.locator('dialog[open][data-inspecting]')
   const cabinet=page.locator('[data-cabinet-cd]').first()
   const touch=mobile?await page.context().newCDPSession(page):undefined
+  const cueCount=()=>page.evaluate(()=>(window as typeof window & { fixtureMechanicalStarts?:number }).fixtureMechanicalStarts || 0)
   async function take(source:import('playwright').Locator,complete=true) {
     await source.scrollIntoViewIfNeeded()
     const box=(await source.boundingBox())!
@@ -1120,16 +1130,20 @@ async function verifyIntegratedTransport(page:Page,mobile:boolean,name:string) {
   }
   try {
     await deck.waitFor()
+    if(name!=='webkit') await page.getByLabel('音效',{exact:true}).check()
     assert.equal(await deck.getAttribute('data-compact'),'empty')
     await stage.scrollIntoViewIfNeeded()
     await take(stage.locator('[data-cd-rack-grip]'),false)
     await deck.and(page.locator('[data-compact="empty"]')).waitFor()
     assert.equal(await dialog.count(),0,'cancelling does not open the source')
+    assert.equal(await cueCount(),0,'cancelling a lift is silent')
     await take(stage.locator('[data-cd-rack-grip]'))
     assert.equal(await dialog.count(),0,'rack drag never clicks the case')
+    if(name!=='webkit') assert.equal(await cueCount(),1,'trusted valid drop starts exactly one mechanical cue')
     if(output)await page.screenshot({path:join(output,'cd-transport-'+name+'-seated.png')})
     await latch.click()
     await deck.and(page.locator('[data-compact="mini"]')).waitFor()
+    if(name!=='webkit') assert.equal(await cueCount(),1,'collapse does not repeat the load cue')
     await cabinet.scrollIntoViewIfNeeded()
     if(touch){
       const box=(await cabinet.boundingBox())!
@@ -1163,7 +1177,12 @@ async function verifyIntegratedTransport(page:Page,mobile:boolean,name:string) {
     await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
     const receipt=page.locator('[data-collection-receipt]')
     await receipt.waitFor()
+    const beforeQuick=await cueCount()
+    await receipt.locator('[data-cd-load-quick]').dispatchEvent('click')
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    assert.equal(await cueCount(),beforeQuick,'untrusted synthetic click never plays sound')
     await receipt.getByRole('button',{name:'装入唱片机',exact:true}).press('Enter')
+    if(name!=='webkit') assert.equal(await cueCount(),beforeQuick+1,'trusted keyboard insertion plays one cue')
     await tray.and(page.locator('[data-transport="seated"]')).waitFor()
     assert.equal(await receipt.locator('[data-cd-deck]').count(),1,'receipt is a read-only source and keeps controls in its focus context')
     const footer=(await receipt.getByRole('button',{name:'返回唱片柜',exact:true}).boundingBox())!

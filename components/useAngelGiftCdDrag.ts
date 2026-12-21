@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type Pointer
 type DeckDragOptions<Disc> = {
   target: RefObject<HTMLElement | null>
   enabled?: boolean
-  onDrop: (disc: Disc, point: {x:number;y:number}) => void
+  onDrop: (disc: Disc, point: {x:number;y:number}, trusted: boolean) => void
   onArm: () => void
   onCancel?: () => void
 }
@@ -59,7 +59,7 @@ export function useAngelGiftCdDrag<Disc>(options: DeckDragOptions<Disc>) {
     const rect=target?.getBoundingClientRect()
     return Boolean(rect && rect.width && rect.height && item.x>=rect.left && item.x<=rect.right && item.y>=rect.top && item.y<=rect.bottom)
   }
-  function finish(drop: boolean) {
+  function finish(drop: boolean, trusted = false) {
     const item=pending.current
     if(!item) return
     pending.current=null
@@ -70,7 +70,7 @@ export function useAngelGiftCdDrag<Disc>(options: DeckDragOptions<Disc>) {
     suppress.current={element:item.source,deadline:performance.now()+500}
     try {if(item.source.hasPointerCapture(item.pointer)) item.source.releasePointerCapture(item.pointer)} catch { /* capture gone */ }
     setDrag(null)
-    if(drop && inside(item)) latest.current.onDrop(item.disc,{x:item.x,y:item.y})
+    if(drop && inside(item)) latest.current.onDrop(item.disc,{x:item.x,y:item.y},trusted)
     else {latest.current.onCancel?.();item.onRollback?.()}
   }
   const api=useRef({ finish, activate, inside, moveGhost })
@@ -97,7 +97,7 @@ export function useAngelGiftCdDrag<Disc>(options: DeckDragOptions<Disc>) {
       const item=pending.current
       if(item?.pointer!==event.pointerId) return
       item.x=event.clientX;item.y=event.clientY
-      api.current.finish(event.type==='pointerup')
+      api.current.finish(event.type==='pointerup',event.isTrusted)
     }
     function escape(event:KeyboardEvent) {
       if(event.key!=='Escape'||!pending.current?.active)return
