@@ -239,10 +239,21 @@ const MINI_PLAYER_STORAGE_KEY = 'easmusic:mini-player-ui'
 
 const MusicPlayerContext = createContext<PlayerContextValue | null>(null)
 
-export function MusicPlayerProvider({ children }: Readonly<{ children: React.ReactNode }>) {
+type OwnedMediaObserver = Readonly<{
+  owns(audio: HTMLAudioElement): boolean
+  onEvent(audio: HTMLAudioElement, event: 'timeupdate' | 'loadedmetadata' | 'playing' | 'pause' | 'ended' | 'error'): void
+}>
+
+export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
+  children: React.ReactNode
+  // Explicit opt-in seam only; no production caller passes an observer.
+  ownedMediaObserver?: OwnedMediaObserver
+}>) {
   const pathname = usePathname()
   const isImmersiveGameRoute = /^\/games\/[^/]+\/play(?:\/|$)/.test(pathname || '')
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const ownedMediaObserverRef = useRef(ownedMediaObserver)
+  ownedMediaObserverRef.current = ownedMediaObserver
   const analysisRef = useRef<AudioAnalysis | null>(null)
   const queueRef = useRef<MusicPreviewTrack[]>([])
   const playbackCacheRef = useRef(new Map<string, Promise<PlaybackResolution>>())
@@ -511,7 +522,7 @@ export function MusicPlayerProvider({ children }: Readonly<{ children: React.Rea
 
   function beginListeningSegment(audio: HTMLAudioElement) {
     const userId = listeningUserIdRef.current
-    if (!userId || audio !== audioRef.current || audio.paused) return
+    if (!userId || audio !== audioRef.current || audio.paused || ownedMediaObserverRef.current?.owns(audio)) return
     const existing = listeningSegmentRef.current
     if (existing?.userId === userId) return
     if (existing) flushListeningSegment(true)
@@ -764,6 +775,12 @@ export function MusicPlayerProvider({ children }: Readonly<{ children: React.Rea
 
   useEffect(() => {
     const bindAudioElement = (audio: HTMLAudioElement) => {
+      function forwardOwnedMedia(event: Parameters<OwnedMediaObserver['onEvent']>[1]) {
+        const observer = ownedMediaObserverRef.current
+        if (!observer?.owns(audio)) return false
+        observer.onEvent(audio, event)
+        return true
+      }
       const advanceQueue = () => {
         const currentTrack = trackRef.current
         if (currentTrack?.id && autoAdvancedTrackRef.current === currentTrack.id) return
@@ -777,6 +794,7 @@ export function MusicPlayerProvider({ children }: Readonly<{ children: React.Rea
       }
       const onTimeUpdate = () => {
         if (audio !== audioRef.current) return
+        if (forwardOwnedMedia('timeupdate')) return
         const cappedTime = fullPlaybackRef.current ? audio.currentTime : Math.min(audio.currentTime, durationRef.current)
         setElapsed(cappedTime)
         if (!fullPlaybackRef.current && audio.currentTime >= durationRef.current) {
@@ -787,12 +805,14 @@ export function MusicPlayerProvider({ children }: Readonly<{ children: React.Rea
         }
       }
       const onLoadedMetadata = () => {
+        if (audio === audioRef.current && forwardOwnedMedia('loadedmetadata')) return
         if (audio !== audioRef.current || !fullPlaybackRef.current || !Number.isFinite(audio.duration) || audio.duration <= 0) return
         durationRef.current = audio.duration
         setDuration(audio.duration)
       }
       const onPlaying = () => {
         if (audio !== audioRef.current) return
+        if (forwardOwnedMedia('playing')) return
         clearLoadingTimeout()
         setPlaying(true)
         setLoading(false)
@@ -803,12 +823,14 @@ export function MusicPlayerProvider({ children }: Readonly<{ children: React.Rea
       }
       const onPause = () => {
         if (audio !== audioRef.current) return
+        if (forwardOwnedMedia('pause')) return
         flushListeningRef.current(true)
         setPlaying(false)
         reportAudioAnalysisMode('idle')
       }
       const onEnded = () => {
         if (audio !== audioRef.current) return
+        if (forwardOwnedMedia('ended')) return
         flushListeningRef.current(true)
         setElapsed(fullPlaybackRef.current && Number.isFinite(audio.duration) ? audio.duration : durationRef.current)
         setPlaying(false)
@@ -818,6 +840,7 @@ export function MusicPlayerProvider({ children }: Readonly<{ children: React.Rea
       }
       const onError = () => {
         if (audio !== audioRef.current) return
+        if (forwardOwnedMedia('error')) return
         flushListeningRef.current(true)
         clearLoadingTimeout()
         setLoading(false)
