@@ -486,12 +486,14 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const originalDiscPixels=await originalDisc.screenshot(stillStyle)
         const originalHole=await originalDisc.evaluate(el=>getComputedStyle(el).maskImage)
         assert.match(originalHole,/radial-gradient\(circle closest-side, rgba\(0, 0, 0, 0\)/,'an actual transparent center, not a painted dot')
-        await reel.getByRole('button').click()
+        const liveFrames=await observeDiscClick(reel)
         const openingFrames=await sampleDiscMorph(reel)
+        assertSmoothClick(await liveFrames())
         await reel.and(detail.locator('[data-view="badge"]')).waitFor()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
-        await returnFromBadge(reel)
+        const liveReturn=await observeDiscClick(reel,true)
         const closingFrames=await sampleDiscMorph(reel)
+        assertSmoothClick(await liveReturn(),true)
         assertReversibleMorph(openingFrames, closingFrames)
         await detail.locator('[data-view="disc"]').waitFor()
         assert.equal(await reel.locator('[data-native-print]').evaluate((el,previous)=>el===previous,originalPrint),true,'the same badge plate returns to the tray')
@@ -1075,49 +1077,83 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await node.dispose()
 }
 
+type DiscFrame = { t:number; y:number; w:number; changed:boolean }
+async function observeDiscClick(reel:import('playwright').Locator, reverse=false) {
+  await reel.evaluate(el=>{
+    const node=el as HTMLElement & { discFrames: DiscFrame[]; discClock:number }
+    const start=node.hasAttribute('data-expanded')
+    const {y,width:w,height}=node.getBoundingClientRect()
+    node.discFrames=[{t:performance.now(),y:y+height/2,w,changed:false}]
+    node.discClock=window.setInterval(()=>{
+      const {y,width:w,height}=node.getBoundingClientRect()
+      node.discFrames.push({t:performance.now(),y:y+height/2,w,changed:node.hasAttribute('data-expanded')!==start})
+      if(node.discFrames.length>=200)clearInterval(node.discClock)
+    },12)
+  })
+  if(reverse) await returnFromBadge(reel)
+  else await reel.getByRole('button').click()
+  return async ()=>{
+    await reel.page().waitForTimeout(145)
+    return reel.evaluate(el=>{
+      const node=el as HTMLElement & { discFrames: DiscFrame[]; discClock:number }
+      clearInterval(node.discClock)
+      return node.discFrames
+    })
+  }
+}
+
+function assertSmoothClick(frames:DiscFrame[], reverse=false) {
+  const change=frames.findIndex(frame=>frame.changed)
+  assert.ok(change>0,'the capture includes the frames before and after the click')
+  const start=frames[change-1],first=frames[change]
+  assert.ok(Math.abs(first.y-start.y)<4,'click never jumps to a different vertical position: '+JSON.stringify(frames))
+  assert.ok(Math.abs(first.w-start.w)<7,'first frame preserves the starting size')
+  const inMotion=frames.find(f=>f.t-first.t>=75)
+  assert.ok(inMotion && (inMotion.w-start.w)*(reverse?-1:1)>1, 'movement and scaling start without a separate hold')
+}
 async function sampleDiscMorph(reel:import('playwright').Locator) {
   return reel.evaluate(el=>{
     const plate=el.querySelector('[data-native-print]')!
     const art=plate.querySelector('figure,.art')!
     const shell=el.querySelector('[data-inspect-disc-shell]')!
     const ink=shell.querySelector('[data-disc-art]')!
-    const transition=el.getAnimations().find((animation):animation is CSSTransition=>
-      animation instanceof CSSTransition && animation.transitionProperty==='--ecfc-inspect-morph')
-    if(!transition) throw new Error('Missing shared CD transition')
-    const time=transition.currentTime
+    const transitions=el.getAnimations().filter((animation):animation is CSSTransition=>
+      animation instanceof CSSTransition && ['--ecfc-inspect-morph','transform'].includes(animation.transitionProperty))
+    if(transitions.length!==2) throw new Error('Missing synchronized reel transitions')
+    const times=transitions.map(transition=>transition.currentTime)
     try {
-      return [20,120,250,380,500,620,750,880,980].map(ms=>{
-        transition.currentTime=ms
+      return [16,82,205,328,410,492,615,738,804].map(ms=>{
+        transitions.forEach(transition=>{transition.currentTime=ms})
         const badge=getComputedStyle(plate),surface=getComputedStyle(shell)
         const parent=new DOMMatrixReadOnly(getComputedStyle(el).transform)
         const child=new DOMMatrixReadOnly(getComputedStyle(art).transform)
         return {
-          z:parent.m43, scale:Math.hypot(parent.m11,parent.m12,parent.m13)*child.a,
+          x:parent.m41,y:parent.m42, scale:Math.hypot(parent.m11,parent.m12,parent.m13)*child.a,
           radius:parseFloat(badge.getPropertyValue('--ecfc-inspect-outer')),
           hole:parseFloat(badge.getPropertyValue('--ecfc-inspect-hole')),
           shell:Number(surface.opacity), ink:Number(getComputedStyle(ink).opacity),
           shadow:surface.boxShadow,
         }
       })
-    } finally {transition.currentTime=time}
+    } finally {transitions.forEach((transition,i)=>{transition.currentTime=times[i]})}
   })
 }
 
 function assertReversibleMorph(opening:Awaited<ReturnType<typeof sampleDiscMorph>>,closing:typeof opening) {
   for(const [i,frame] of opening.entries()) {
     const reverse=closing[closing.length-1-i]
-    for(const key of ['z','scale','radius','hole','shell'] as const) {
+    for(const key of ['x','y','scale','radius','hole','shell'] as const) {
       assert.ok(Math.abs(frame[key]-reverse[key])<.03, 'same trajectory in both directions: '+key+' at '+i)
     }
     assert.equal(frame.ink,0,'no second artwork layer')
     assert.equal(reverse.ink,0)
     assert.equal(frame.shadow,'none','no dark rim shadow travels with the badge')
     assert.equal(reverse.shadow,'none')
-    if(frame.radius>103) assert.equal(frame.shell,0,'no circular backing stays behind the expanded outline')
+    if(frame.radius>107) assert.equal(frame.shell,0,'no circular backing stays behind the expanded outline')
   }
-  assert.ok(opening[2].z>opening[1].z && opening[2].scale>opening[1].scale && opening[2].radius>opening[1].radius,
+  assert.ok(opening[2].scale>opening[1].scale && opening[2].radius>opening[1].radius,
     'movement, visible scaling and outline expansion happen together')
-  assert.ok(closing[7].radius===100 && closing[7].hole===29 && closing[7].z>1,
+  assert.ok(closing[8].radius===100 && closing[8].hole===29 && closing[8].scale<closing[0].scale,
     'the disc is already round before the final tray contact')
 }
 

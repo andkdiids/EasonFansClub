@@ -73,13 +73,11 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const complete = useRef(onClose)
   complete.current = onClose
   const timer = useRef(0)
-  const settleTimer = useRef(0)
   const initiated = useRef(false)
   const historyKey = useId()
   const [closing, setClosing] = useState(false)
   const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
   const [returningBadge, setReturningBadge] = useState(false)
-  const [returningPrint, setReturningPrint] = useState(false)
   const [revealedPlate, setRevealedPlate] = useState(false)
   const [landingStyle, setLandingStyle] = useState<CSSProperties>()
   const [artAspect, setArtAspect] = useState(1)
@@ -87,16 +85,16 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   // Once the case has opened, one sharp badge plate serves both the round
   // disc and the enlarged preview. The shell only supplies material and bleed.
-  const singleDiscPrint = interactiveBadge && view !== 'opening' && !returningPrint
+  const singleDiscPrint = interactiveBadge && view !== 'opening'
     && (!prize.motion || motionStatus === 'playing' || motionStatus === 'failed')
-  const nativePrint = !returningPrint && view !== 'opening' && (singleDiscPrint || revealedPlate || view !== 'disc')
+  const nativePrint = view !== 'opening' && (singleDiscPrint || revealedPlate || view !== 'disc')
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
   // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
   const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
   useEffect(() => {
     const next = view === 'opening' ? 'disc' : view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
     if (closing || !next) return
-    const timeout = window.setTimeout(() => setView(next), reduced ? 0 : view === 'opening' ? 1140 : 1060)
+    const timeout = window.setTimeout(() => setView(next), reduced ? 0 : view === 'opening' ? 1140 : 880)
     return () => window.clearTimeout(timeout)
   }, [view, closing, reduced])
   const [sourceStyle] = useState<CSSProperties>(() => {
@@ -129,9 +127,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
       } as CSSProperties)
     }
     setClosing(true)
-    if (!needsMorph || reduced) setReturningPrint(true)
-    else settleTimer.current = window.setTimeout(() => setReturningPrint(true), 1060)
-    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 1960)
+    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 1780)
   }
   const closeAction = useRef(close)
   closeAction.current = close
@@ -155,7 +151,6 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     // Body position is restored even if a mobile browser adjusts it for a modal.
     return () => {
       window.clearTimeout(timer.current)
-      window.clearTimeout(settleTimer.current)
       window.removeEventListener('popstate', handleBack)
       if (dialog.open) dialog.close()
       if (Math.abs(window.scrollY - originalY) > 1) window.scrollTo(originalX, originalY)
@@ -172,7 +167,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     <div className={css.inspectFlight} data-inspect-flight="">
       {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} /></div> : null}
       <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil discInReel={interactiveBadge} inspection={
-        <div className={css.inspectReel} style={{'--disc-print-zoom':(interactiveBadge && !prize.motion ? 1.28 / (.94 * .92) : 1.28)*Math.max(artAspect,1/artAspect)} as CSSProperties} data-unowned={cabinet && !prize.owned && prize.type === "BADGE" || undefined} data-inspect-reel="" data-view={view} data-single-disc={singleDiscPrint || undefined} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge && !returningPrint) || undefined}>
+        <div className={css.inspectReel} style={{'--disc-print-zoom':(interactiveBadge && !prize.motion ? 1.28 / (.94 * .92) : 1.28)*Math.max(artAspect,1/artAspect)} as CSSProperties} data-unowned={cabinet && !prize.owned && prize.type === "BADGE" || undefined} data-inspect-reel="" data-view={view} data-single-disc={singleDiscPrint || undefined} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge) || undefined}>
           <div className={css.inspectTexture} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined}>
             {view === 'opening' ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
           </div>

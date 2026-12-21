@@ -393,26 +393,30 @@ dialog.inspectDialog[data-inspecting] {
 .inspectReel[data-returning-disc] {transition:transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 .inspectReel[data-returning-disc] .inspectTexture {transition:--ecfc-inspect-hole .38s ease-in-out,--ecfc-inspect-outer .42s ease-in-out,filter .42s ease,opacity .22s ease;}
 .inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {transition:transform .42s ease-in-out;}
-/* One timeline for the same artwork in both directions. The short round
-   tail next to the tray is also the opening lead-in; there is no separate tuck. */
+/* Keep the reel in the same stacking plane as the seated print. Animate
+   its visible position and magnification together, without a camera-lift
+   keyframe or a depth/stacking change on the click. */
 .inspectDialog .inspectReel {
   --ecfc-inspect-morph:0;
   --morph-p:var(--ecfc-inspect-morph);
-  --shape-p:clamp(0,calc((var(--morph-p) - .09) / .91),1);
+  --shape-p:clamp(0,calc((var(--morph-p) - .035) / .965),1);
   --preview-fit:max(var(--inspect-reward-scale,1.82),min(2.55,calc(var(--disc-print-zoom,1.48) * 1.10)));
   width:calc(78% * var(--preview-fit));
   --tray-fit:calc(1 / var(--preview-fit));
   --reel-fit:calc(var(--tray-fit) + (1 - var(--tray-fit)) * var(--morph-p));
-  transition:--ecfc-inspect-morph 1s cubic-bezier(.4,0,.6,1);
-  transform:translate3d(calc(-50% - var(--inspect-center-shift,0px) * var(--morph-p)),
-    calc(-50% - 5% * var(--morph-p)),calc(1px + 51px * var(--morph-p)))
-    rotateX(calc(4deg * var(--morph-p))) rotateY(calc(7deg * var(--morph-p))) scale(var(--reel-fit));
+  --preview-curve:cubic-bezier(.34,.22,.66,.78);
+  z-index:2;
+  transition:transform .82s var(--preview-curve),--ecfc-inspect-morph .82s var(--preview-curve);
+  transform:translate3d(-50%,-50%,1px) scale(var(--tray-fit));
 }
-.inspectDialog .inspectReel[data-expanded] {--ecfc-inspect-morph:1;}
+.inspectDialog .inspectReel[data-expanded] {
+  --ecfc-inspect-morph:1;
+  transform:translate3d(calc(-50% - var(--inspect-center-shift,0px)),-50%,1px) scale(1);
+}
 .inspectDialog .inspectReel .inspectTexture {
   --ecfc-inspect-hole:calc(29% - 31% * var(--shape-p));
   --ecfc-inspect-outer:calc(100% + 48% * var(--shape-p));
-  opacity:calc(var(--ecfc-inspect-ready) * (.84 + .16 * var(--morph-p)));
+  opacity:var(--ecfc-inspect-ready);
   transition:--ecfc-inspect-ready .22s ease;
 }
 .inspectDialog .inspectReel[data-unowned] .inspectTexture {filter:grayscale(calc(1 - var(--morph-p)));}
@@ -427,7 +431,7 @@ dialog.inspectDialog[data-inspecting] {
 /* The original printed disc lives in the reel in both resting poses. Swap
    representations only while the disc is held above the tray, never upon landing. */
 .inspectDialog .inspectReel .inspectReturnShell {position:absolute;inset:0;width:100%;z-index:-1;display:block;pointer-events:none;
-  opacity:clamp(0,calc(1 - var(--morph-p) / .11),1);transform:none;transition:none;}
+  opacity:clamp(0,calc(1 - var(--morph-p) / .16),1);transform:none;transition:none;}
 /* Tray shadows belong to the tray, not the object being enlarged. A transparent
    edge removes the dark outline while preserving the printed surface and hub. */
 .inspectDialog .inspectReel[data-single-disc] .inspectReturnShell {
@@ -450,7 +454,7 @@ dialog.inspectDialog[data-inspecting] {
 .peekMotion {top:calc(49% + min(24vw,108px) + 34px);width:max-content;max-width:90%;color:#f1dbc7;font-size:11px;}
 .inspectMeta {top:calc(49% + min(38vw,171px));font-size:14px;color:#fff0df;}
 .inspectDialog[data-closing] {--inspect-close-delay:0s;}
-.inspectDialog[data-returning-badge] {--inspect-close-delay:1.06s;}
+.inspectDialog[data-returning-badge] {--inspect-close-delay:.88s;}
 .inspectDialog[data-closing]::backdrop {animation:inspectBrighten .44s calc(var(--inspect-close-delay) + .34s) ease both;}
 .inspectDialog[data-closing] .inspectFlight {animation:inspectFlyBack .52s calc(var(--inspect-close-delay) + .34s) cubic-bezier(.5,.06,.55,1) both;}
 .inspectDialog[data-closing] .lid {animation:inspectCloseHinge .34s var(--inspect-close-delay) ease both;}
