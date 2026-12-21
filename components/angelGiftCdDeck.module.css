@@ -27,8 +27,8 @@
 .indicator i {background:#806b5e;box-shadow:none;}
 .indicator[data-armed] i {background:#ffca89;box-shadow:0 0 7px #f5ae7fb0;}
 .drawer {
-  position:relative;isolation:isolate;display:grid;grid-template-columns:1fr auto;align-items:center;overflow:hidden;min-height:122px;aspect-ratio:2.05;
-  background:radial-gradient(ellipse at 43% 52%,#382d3a,#1b151f 64%,#08070c);border:2px solid #8a7370;border-top-color:#c7a891;
+  position:relative;isolation:isolate;display:grid;place-items:center;overflow:hidden;min-height:122px;aspect-ratio:2.05;
+  background:radial-gradient(ellipse at 50% 50%,#382d3a,#1b151f 64%,#08070c);border:2px solid #8a7370;border-top-color:#c7a891;
   box-shadow:inset 0 4px 13px #07050a,inset 0 0 0 2px #251a1d,0 2px 4px #160c0e;border-radius:5px;
 }
 .drawer[data-drop-state='over'] {border-color:#ffcb8d;box-shadow:inset 0 0 18px #c57f4540,0 0 12px #edb0755a;}
@@ -47,7 +47,7 @@
   z-index:1;position:absolute;inset:1px;pointer-events:none;border:1px solid #fff2e31b;border-radius:inherit;
   background:linear-gradient(141deg,#fff5e81c,transparent 28% 53%,#fff4da14 55% 63%,transparent 66%),linear-gradient(0deg,#1d131656,transparent 30%);
 }
-.meter {display:flex;align-items:center;justify-content:center;gap:3px;width:36px;height:52px;margin:0 7px 0 3px;border:1px solid #ad8c765b;border-radius:4px;background:#101012;}
+.meter {position:absolute;right:7px;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;gap:3px;width:36px;height:52px;box-sizing:border-box;border:1px solid #ad8c765b;border-radius:4px;background:#101012;}
 .meter meter {appearance:none;writing-mode:vertical-lr;direction:rtl;width:3px;height:34px;}
 .meter meter::-webkit-meter-bar {background:#594137;border:0;}
 .meter meter::-webkit-meter-optimum-value {background:linear-gradient(#ffeeb8,#b0744b);}
@@ -57,6 +57,7 @@
   background:#1c1515;border:1px solid #a38673a0;border-radius:4px;box-shadow:inset 0 1px 4px #090808;color:#e9c297;font-size:9px;line-height:1.3;}
 .readout strong {font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff0d5;}
 .rotor {display:block;position:relative;width:100%;height:100%;transform-origin:center;animation:deckSpin 6s linear infinite;animation-play-state:paused;}
+.rotor > svg {display:block;}
 .rotor[data-spinning] {animation-play-state:running;}
 @keyframes deckSpin {from{transform:rotate(0deg)} to{transform:rotate(360deg)}}
 .controls .eject {
@@ -78,7 +79,7 @@
 .miniDisc {position:relative;display:grid;width:31px;aspect-ratio:1;place-items:center;}
 .miniTitle {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em;}
 .controls .eject:disabled {opacity:.42;cursor:default;}
-.loadedDisc .trayDisc {width:100%;height:100%;display:grid;place-items:center;transform-origin:center;pointer-events:none;}
+.loadedDisc .trayDisc {width:100%;height:100%;display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;transform-origin:center;pointer-events:none;}
 .drawer {perspective:320px;}
 .well {transform-style:preserve-3d;transition:transform .31s ease,box-shadow .31s ease;}
 .drawer[data-drop-state=armed] .well,.drawer[data-drop-state=over] .well,.drawer[data-transport=ejecting] .well {

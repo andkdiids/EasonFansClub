@@ -81,6 +81,19 @@ test('floating CD deck exposes physical states without audio or draw side effect
       await page.goto(origin)
       const deck=page.locator('[data-cd-deck]')
       const target=deck.locator('[data-cd-drop-target]')
+      const assertOptics = async () => {
+        const [opening, well, spindle, disc, meter] = await Promise.all([
+          target.boundingBox(), ...['[data-cd-well]','[data-cd-spindle]','[data-tray-disc] svg','[data-cd-levels]']
+            .map(selector => target.locator(selector).boundingBox()),
+        ])
+        assert.ok(opening && well && spindle && disc && meter, 'all optical parts visible')
+        for (const part of [well, spindle, disc]) {
+          assert.ok(Math.abs(part.x + part.width / 2 - opening.x - opening.width / 2) <= 1 &&
+            Math.abs(part.y + part.height / 2 - opening.y - opening.height / 2) <= 1,
+            'disc, optical opening and spindle must share the glass center: ' + JSON.stringify({width,height,part,opening,well,spindle,disc}))
+        }
+        assert.ok(meter.x - well.x - well.width > 4, 'right-side level meter cannot overlap the optical opening')
+      }
       const launch=deck.locator('button[aria-expanded]')
       await launch.waitFor()
       assert.equal(await target.isVisible(),false)
@@ -114,9 +127,11 @@ test('floating CD deck exposes physical states without audio or draw side effect
       await target.and(page.locator('[data-transport="loading"]')).waitFor()
       await target.and(page.locator('[data-transport="seated"]')).waitFor()
       assert.equal(await target.getAttribute('data-loaded'),'true')
+      await assertOptics()
       await launch.click()
       assert.equal(await target.isVisible(),false)
       assert.equal(await deck.getAttribute('data-compact'),'mini')
+      assert.ok(await launch.locator('svg').evaluate(node=>{ const slot=node.parentElement!.parentElement!.getBoundingClientRect(), disc=node.getBoundingClientRect(); return Math.abs(slot.x+slot.width/2-disc.x-disc.width/2)<=1 && Math.abs(slot.y+slot.height/2-disc.y-disc.height/2)<=1 }), 'mini-player disc centers in own slot')
       await launch.click()
       assert.equal(await target.getAttribute('data-loaded'),'true','folding does not clear visual tray state')
       if(output && width===1280) await page.screenshot({path:join(output,'cd-deck-pc-loaded.png')})
@@ -159,9 +174,11 @@ test('floating CD deck exposes physical states without audio or draw side effect
       assert.equal(await target.getByText('測試曲目').count(),0,'track text is not in the CD window')
       assert.match(await deck.locator('[data-cd-readout]').innerText(),/測試曲目/)
       assert.equal(await target.locator('meter').evaluateAll(nodes=>nodes.some(node=>node instanceof HTMLMeterElement && node.value>0)),true)
+      await assertOptics()
       if(output && (width===1280||width===390)) await page.screenshot({path:join(output,'cd-deck-level-test-'+width+'.png')})
       await deck.getByRole('button',{name:'暂停播放'}).press('Enter')
       assert.equal(await target.locator('meter').evaluateAll(nodes=>nodes.every(node=>node instanceof HTMLMeterElement && node.value===0)),true)
+      await assertOptics()
       await deck.getByRole('button',{name:'播放唱片'}).press('Enter')
       await deck.getByRole('button',{name:'暂停播放'}).waitFor()
       assert.equal(await page.locator('audio,video').count(),0)

@@ -141,8 +141,8 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
         <div className={css.indicator} data-armed={dropState !== 'idle' || undefined} data-seated={phase === 'seated' || undefined}><i aria-hidden="true" />{status}</div>
       </header>
       <div ref={dropTargetRef} className={css.drawer} data-cd-drop-target="" data-drop-state={dropState} data-transport={phase} data-loaded={phase === 'seated' || undefined}>
-        <div className={css.well} aria-hidden="true">
-          <i className={css.guide} /><i className={css.spindle} /><i className={css.spindleMark} />
+        <div className={css.well} data-cd-well="" aria-hidden="true">
+          <i className={css.guide} /><i className={css.spindle} data-cd-spindle="" /><i className={css.spindleMark} />
           <div ref={seat} className={css.loadedDisc}>
             {expanded && tray ? <div key={tray.serial} ref={motion} className={css.trayDisc} data-tray-disc=""><div ref={rotor} className={css.rotor} data-spinning={spinning || undefined}>{tray.face}</div></div> : null}
           </div>
