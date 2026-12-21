@@ -393,10 +393,12 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           const reveal=clone.getAnimations()[0]
           if (!fly || !reveal) throw Error('missing return flight')
           const beforeFlight=fly.effect!.getTiming().delay
+          const flightEnd=fly.effect!.getComputedTiming().endTime
+          if (beforeFlight === undefined || flightEnd === undefined) throw Error("missing return flight timing")
           const originalFlyTime=fly.currentTime, originalRevealTime=reveal.currentTime
           reveal.currentTime=beforeFlight
           const opacityBeforeFlight=Number(getComputedStyle(clone).opacity)
-          fly.currentTime=fly.effect!.getComputedTiming().endTime
+          fly.currentTime=flightEnd
           const cloneFace=el.closest('[data-cd-case-front]')!.getBoundingClientRect()
           fly.currentTime=originalFlyTime;reveal.currentTime=originalRevealTime
           return {source:source.getAttribute("src"),returning:el.getAttribute("src"),
