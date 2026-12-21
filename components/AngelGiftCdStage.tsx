@@ -145,7 +145,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className={css.inspectFlight}>
-      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} inspection={
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil={view === "disc" && !nativePrint} inspection={
         <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined}>
           <div className={css.inspectTexture} style={{'--disc-print-zoom':1.28*Math.max(artAspect,1/artAspect)} as CSSProperties} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}>
             {view === 'opening' ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
@@ -166,7 +166,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   </dialog>
 }
 
-function CdDiscInk({ prize, cabinet = false, backingOnly = false, printSource }: { prize: CdPrize; cabinet?: boolean; backingOnly?: boolean; printSource?: string }) {
+function CdDiscInk({ prize, cabinet = false, backingOnly = false, printSource, showFoil = false }: { prize: CdPrize; cabinet?: boolean; backingOnly?: boolean; printSource?: string; showFoil?: boolean }) {
   const [failed, setFailed] = useState<string[]>([])
   // Badge.iconUrl is the public still poster (last valid frame for a dynamic
   // badge). Never request the separate original GIF for a closed case.
@@ -174,10 +174,12 @@ function CdDiscInk({ prize, cabinet = false, backingOnly = false, printSource }:
   const thumb = printSource ?? toImageVariantUrl(source, 'thumb-sm')
   const artwork = thumb && !failed.includes(thumb) ? thumb : source && !failed.includes(source) ? source : null
   const grayscale = cabinet && prize.type === 'BADGE' && !prize.owned
+  const foilMask = showFoil && !grayscale && source && prize.badgeId ? getMuseumFoilMask(source) : undefined
   return <span className={css.discInk} data-cd-disc-ink="" data-print-replaced={backingOnly || undefined} data-unowned={grayscale || undefined}>
     {artwork ? <span className={css.discPrintLayer}>
       <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printBleed} unoptimized loading={printSource ? "eager" : "lazy"} draggable={false} aria-hidden="true" />
       <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printedBadge} data-disc-art="" unoptimized loading={printSource ? "eager" : "lazy"} draggable={false} onError={() => setFailed(current => current.includes(artwork) ? current : [...current, artwork])} />
+      {foilMask ? <span className={css.foil} data-disc-foil="" style={{ maskImage: "url(" + JSON.stringify(foilMask) + ")" }} /> : null}
     </span> : backingOnly ? null : <Chop />}
   </span>
 }
@@ -264,14 +266,14 @@ function DrawDiscMark() {
 }
 
 type MysteryProps = {
-  inspection?: ReactNode; showDiscTexture?: boolean; theme: CdShelfTheme } & (
+  inspection?: ReactNode; showDiscTexture?: boolean; showDiscFoil?: boolean; theme: CdShelfTheme } & (
   { title: string; browsing?: never } |
   { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean; caseTitle: string; printSource?: string } }
 )
 
-function Mystery({ title, theme, browsing, inspection, showDiscTexture }: MysteryProps) {
+function Mystery({ title, theme, browsing, inspection, showDiscTexture, showDiscFoil }: MysteryProps) {
   return <div className={css.mystery}>
-    <div className={css.tray} data-inspect-tray={Boolean(browsing) || undefined}>{browsing ? <SleeveImage prize={browsing.prize} /> : null}<JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} backingOnly={showDiscTexture} printSource={browsing.printSource} /> : null}<DiscHub />{browsing ? <span className={css.discEtching} /> : null}</div>{inspection}</div>
+    <div className={css.tray} data-inspect-tray={Boolean(browsing) || undefined}>{browsing ? <SleeveImage prize={browsing.prize} /> : null}<JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} backingOnly={showDiscTexture} printSource={browsing.printSource} showFoil={showDiscFoil} /> : null}<DiscHub />{browsing ? <span className={css.discEtching} /> : null}</div>{inspection}</div>
     <div className={css.lid} data-inspect-lid={Boolean(browsing) || undefined}>
       <JewelEdges lid />
       {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : <>
