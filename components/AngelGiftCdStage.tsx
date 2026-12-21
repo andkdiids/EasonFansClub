@@ -152,6 +152,16 @@ function CdDiscInk({ prize, cabinet = false }: { prize: CdPrize; cabinet?: boole
   </span>
 }
 
+function JewelEdges({ lid = false }: { lid?: boolean }) {
+  return <span className={css.jewelEdges} data-lid-edge={lid || undefined} aria-hidden="true">
+    <i /><i /><i /><i />
+  </span>
+}
+
+function DiscHub() {
+  return <span className={css.opticalHub} aria-hidden="true" />
+}
+
 function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean }) {
   const background = prize.sleeve?.background
   return <span className={css.front} data-hinged={hinged || undefined} style={{ '--sleeve': background?.startsWith('#') ? background : palette } as CSSProperties}>
@@ -159,7 +169,7 @@ function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize
     <span className={css.coverRule} />
     {!hinged ? <span className={css.pressedDisc} data-cd-disc="" aria-hidden="true">
       <CdDiscInk prize={prize} cabinet={cabinet} />
-      <span className={css.discStamp} />
+      <DiscHub />
       <span className={css.discEtching} />
     </span> : null}
     <span className={css.spine}>{prize.series && prize.series !== prize.title ? prize.series : ''}</span>
@@ -196,7 +206,7 @@ export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPri
         return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i}
           aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡` : `查看唱片 ${prize.title}`}
           onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, event.currentTarget, true))}>
-          <JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
+          <JewelEdges /><JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
         </button>
       })}
     </div>) : <div className={css.archiveEmpty}>本期暂无可陈列唱片</div>}
@@ -214,8 +224,9 @@ type MysteryProps = { theme: CdShelfTheme } & (
 
 function Mystery({ title, theme, browsing }: MysteryProps) {
   return <div className={css.mystery}>
-    <div className={css.tray}><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}</div></div>
-    <div className={css.lid}>
+    <div className={css.tray}><JewelEdges /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}<DiscHub /></div></div>
+    <div className={css.lid} data-inspect-lid={Boolean(browsing) || undefined}>
+      <JewelEdges lid />
       {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : <>
         {theme.mysteryCover ? <Image className={css.mysteryBackdrop} src={theme.mysteryCover} alt="" fill sizes="220px" unoptimized /> : null}
         <div className={css.mysteryCover}>
@@ -654,7 +665,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
               if (sound && !reduced) { audio.prepare(); audio.open() }
               onDetails(createCdInspectSelection(prize, i, theme, source))
             }}
-          ><JewelFront prize={prize} palette={swatches[i % swatches.length]} /></button>
+          ><JewelEdges /><JewelFront prize={prize} palette={swatches[i % swatches.length]} /></button>
         })}
         {!ordered.length ? <div className={css.empty}><Chop /><span>本期暂无可展示藏品</span></div> : null}
       </div>

@@ -180,6 +180,13 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const print = getComputedStyle(el)
         return { radius:style.borderRadius, hole:style.maskImage.includes('radial-gradient'), noWhiteRim:style.borderTopWidth==='0px', backing:(el.parentElement?.querySelectorAll('img').length ?? 0) === 2, bleed:print.transform!=='none' && Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1 }
       }),{radius:'50%',hole:true,noWhiteRim:true,backing:true,bleed:true},'the upper print reaches the rim over a matching bleed layer, without a white border or blocked spindle')
+      const caseFaces=await stage.locator('[data-cd-index][data-active]').evaluate(el=>{
+        const faces=[...el.querySelectorAll('[class*="jewelEdges"] > i')]
+        return faces.map(face=>({width:(face as HTMLElement).offsetWidth,height:(face as HTMLElement).offsetHeight,transform:getComputedStyle(face).transform}))
+      })
+      assert.equal(caseFaces.length,4,'jewel cases have four physical edge planes')
+      assert.ok(caseFaces.every(face=>Math.min(face.width,face.height)>=5 && face.transform.startsWith('matrix3d')),'depth is modeled on each edge, not painted on the front')
+      assert.equal(await stage.locator('[data-cd-index][data-active] [class*="opticalHub"]').count(),1,'the central optical hub is independent of the badge print')
       assert.ok(!requestedPaths.some(path=>path.endsWith('/motion') || path.endsWith('.gif')),'closed discs can load still posters, never the GIF')
       assert.doesNotMatch(await page.locator('.angel-gift-page').innerText(),/概率|已收藏|PRIVATE PRESS|THE SEALED|RECORDING ARCHIVE/i)
       await page.waitForTimeout(360)
