@@ -341,8 +341,10 @@ async function start() {
     if(dev||hostname!=='127.0.0.1'||db.searchParams.get('connection_limit')!=='4'||db.searchParams.get('pool_timeout')!=='2'||!isWebAccountSessionSupported())throw Error('Packet runtime bootstrap required')
     const packet=createPacketHttpServer(dispatch,releaseSha(),isDeploymentDbMaintenanceHeld)
     for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>{
-      packet.close(()=>process.exit(0))
-      setTimeout(()=>process.exit(1),25000).unref()
+      void packet.drain().then(drained=>{
+        if(!drained)console.error('[packet-http] drain timed out before all dispatches settled')
+        process.exit(drained?0:1)
+      })
     })
     packet.on('error',()=>{console.error('[packet-http] listener failed');process.exitCode=1})
     packet.listen(port,'127.0.0.1',()=>console.info('[packet-http] ready on loopback',port,releaseSha()))

@@ -651,6 +651,11 @@ packet_http_stop() {
   sudo -n systemctl stop ecfc-packet-http.service || return 1
   [ "$(systemctl show ecfc-packet-http.service -p MainPID --value)" = 0 ] || return 1
   [ "$(systemctl show ecfc-packet-http.service -p ActiveState --value)" = inactive ] || return 1
+  # systemctl stop can succeed even after SIGKILL or non-zero process exit.
+  # Only CLD_EXITED (1), exit status 0 and successful unit result prove drain.
+  [ "$(systemctl show ecfc-packet-http.service -p ExecMainCode --value)" = 1 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p ExecMainStatus --value)" = 0 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p Result --value)" = success ] || return 1
   packet_http_stopped=true
   echo "PACKET_HTTP_DRAINED=YES"
 }
@@ -658,6 +663,7 @@ packet_http_stop() {
 packet_http_start() {
   local sha="$1" attempt response pid
   [ "${packet_http_managed}" = true ] || return 0
+  packet_http_stopped=false
   if ! sudo -n systemctl start ecfc-packet-http.service; then
     packet_http_stop || true
     return 1

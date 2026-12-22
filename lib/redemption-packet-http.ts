@@ -17,6 +17,9 @@ export function boundedPacketDatabaseUrl(raw:string) {
 type Dispatch=(request:IncomingMessage,response:ServerResponse)=>void|Promise<void>
 export function createPacketHttpServer(dispatch:Dispatch,release:string,isHeld:()=>boolean) {
   let active=0
+  let draining=false
+  let onDispatchSettled:()=>void=()=>{}
+  let drainPromise:Promise<boolean>|undefined
   const ref=createServer({maxHeaderSize:16*1024,headersTimeout:5000,requestTimeout:8000,connectionsCheckingInterval:1000,keepAliveTimeout:2000},async(request,response)=>{
     const target=request.url??''
     if(request.method==='GET'&&target==='/healthz'){json(response,200,{ok:true,service:'redemption-packet-http',release});return}
@@ -25,15 +28,35 @@ export function createPacketHttpServer(dispatch:Dispatch,release:string,isHeld:(
     const length=request.headers['content-length']
     if(request.headers['transfer-encoding']||(request.method==='POST'&&length==null)){json(response,411,{ok:false},{Connection:'close'});return}
     if((length!=null&&Number(length)>8192)||(request.method==='GET'&&Number(length??0)>0)){json(response,413,{ok:false},{Connection:'close'});return}
-    if(isHeld()||active>=12){json(response,503,busy,{'Retry-After':'3',Connection:'close'});return}
+    if(draining||isHeld()||active>=12){json(response,503,busy,{'Retry-After':'3',Connection:'close'});return}
     active++
     // Never free admission on client disconnect while a receipt may still be committed.
     try { await dispatch(request,response) }
     catch { if(!response.headersSent)json(response,503,busy,{'Retry-After':'3',Connection:'close'});else response.destroy() }
-    finally { active-- }
+    finally { active--;onDispatchSettled() }
   })
   ref.maxConnections=96
   ref.on('upgrade',(_request,socket)=>socket.destroy())
   ref.on('checkContinue',(_request,response)=>json(response,417,{ok:false},{Connection:'close'}))
-  return ref
+  return Object.assign(ref,{
+    drain(timeoutMs=25000):Promise<boolean>{
+      if(drainPromise)return drainPromise
+      draining=true
+      drainPromise=new Promise<boolean>(resolve=>{
+        let socketClosed=false,settled=false
+        const complete=(success:boolean)=>{
+          if(settled)return
+          settled=true;clearTimeout(timeout);resolve(success)
+        }
+        const timeout=setTimeout(()=>complete(false),timeoutMs)
+        // Socket closure alone is not proof: an abandoned request can still
+        // be committing or verifying its receipt inside the original actor.
+        const check=()=>{if(socketClosed&&active===0)complete(true)}
+        onDispatchSettled=check
+        ref.close(error=>{if(error){complete(false);return}socketClosed=true;check()})
+        ref.closeIdleConnections()
+      })
+      return drainPromise
+    }
+  })
 }

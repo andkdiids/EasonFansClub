@@ -66,3 +66,36 @@ test('deployment drains before DB migration and keeps packet runtime off until e
   const server=readFileSync('server.ts','utf8')
   assert.ok(server.indexOf("if(process.env.REDEMPTION_PACKET_HTTP_RUNTIME==='1')")<server.indexOf('const stopGlobalPointsGrantWorker'))
 })
+
+test('graceful drain waits for an abandoned request to finish the original dispatch',async()=>{
+  let entered!:()=>void,release!:()=>void
+  const inside=new Promise<void>(r=>{entered=r}),gate=new Promise<void>(r=>{release=r})
+  const runtime=createPacketHttpServer(async(_req,res)=>{entered();await gate;res.end('settled')},'2'.repeat(40),()=>false)
+  runtime.listen(0,'127.0.0.1');await once(runtime,'listening')
+  const addr=runtime.address();assert.ok(addr&&typeof addr!=='string')
+  const controller=new AbortController()
+  const call=fetch('http://127.0.0.1:'+addr.port+packetHttpPath,{method:'POST',body:'{}',signal:controller.signal}).catch(()=>null)
+  try{
+    await inside
+    controller.abort();await call
+    let drained=false
+    const stopping=runtime.drain(3000).then(result=>{drained=result;return result})
+    // The client has abandoned its response but its dispatch remains active.
+    await new Promise(r=>setTimeout(r,50))
+    assert.equal(drained,false)
+    release();assert.equal(await stopping,true)
+  }finally{release();runtime.closeAllConnections()}
+})
+test('drain timeout is an explicit failure while dispatch is unresolved',async()=>{
+  let entered!:()=>void,release!:()=>void
+  const inside=new Promise<void>(r=>{entered=r}),gate=new Promise<void>(r=>{release=r})
+  const runtime=createPacketHttpServer(async(_req,res)=>{entered();await gate;res.end()},'3'.repeat(40),()=>false)
+  runtime.listen(0,'127.0.0.1');await once(runtime,'listening')
+  const addr=runtime.address();assert.ok(addr&&typeof addr!=='string')
+  const c=new AbortController()
+  const call=fetch('http://127.0.0.1:'+addr.port+packetHttpPath,{method:'POST',body:'{}',signal:c.signal}).catch(()=>null)
+  try{
+    await inside;c.abort();await call
+    assert.equal(await runtime.drain(20),false)
+  }finally{release();runtime.closeAllConnections()}
+})

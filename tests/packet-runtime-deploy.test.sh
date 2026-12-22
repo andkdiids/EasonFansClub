@@ -6,6 +6,7 @@ packet_http_stopped=false
 current_link=/synthetic/current
 state=active
 good=1
+clean=1
 expected="$(printf 'a%.0s' {1..40})"
 sudo() {
   [[ "$1 $2" = '-n systemctl' && "$4" = ecfc-packet-http.service ]] || return 1
@@ -21,6 +22,9 @@ systemctl(){
       case "$3 $4" in
         '-p MainPID') if [ "$state" = active ]; then echo 12345; else echo 0; fi;;
         '-p ActiveState') echo "$state";;
+        '-p ExecMainCode') if [ "$clean" = 1 ]; then echo 1;else echo 2;fi;;
+        '-p ExecMainStatus') if [ "$clean" = 1 ]; then echo 0;else echo 9;fi;;
+        '-p Result') if [ "$clean" = 1 ];then echo success;else echo timeout;fi;;
         *) return 1;;
       esac;;
     is-active) [ "$state" = active ];;
@@ -45,4 +49,7 @@ if packet_http_start "$expected"; then exit 1; fi
 good=1
 packet_http_start "$expected"
 [ "$state" = active ] && [ "$packet_http_stopped" = false ]
+clean=0
+if packet_http_stop;then echo "accepted an unclean stop" >&2;exit 1;fi
+[ "$packet_http_stopped" = false ]
 echo "packet deployment transition and verified rollback helper PASS"
