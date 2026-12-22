@@ -21,7 +21,7 @@ async function main(){
   }
   if(process.env.WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1!=='1'||!['0','1'].includes(process.env.WEB_MULTI_ACCOUNT_V1??''))throw Error('Explicit Web account policy required')
   process.env.DATABASE_URL=boundedPacketDatabaseUrl(raw)
-  process.env.NODE_ENV='production'
+  Object.assign(process.env,{NODE_ENV:'production'})
   process.env.DEPLOY_SHA=release
   process.env.HOST='127.0.0.1'
   process.env.PORT=String(port)
