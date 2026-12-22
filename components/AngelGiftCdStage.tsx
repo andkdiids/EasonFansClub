@@ -275,11 +275,12 @@ function SleeveImage({ prize }: { prize: CdPrize }) {
     : null
 }
 
-function JewelFront({ prize, palette, cabinet = false, hinged = false, printSource }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean; printSource?: string }) {
+function JewelFront({ prize, palette, cabinet = false, hinged = false, printSource, emptyDisc = false }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean; printSource?: string; emptyDisc?: boolean }) {
   return <span className={css.front} data-cd-case-front="" data-hinged={hinged || undefined} style={{ "--sleeve": sleeveColor(prize, palette) } as CSSProperties}>
     {!hinged ? <SleeveImage prize={prize} /> : null}
     {!hinged ? <span className={css.coverRule} /> : null}
-    {!hinged ? <span className={css.pressedDisc} data-cd-disc="" aria-hidden="true">
+    {!hinged && emptyDisc ? <span className={css.emptyDiscSeat} data-cd-empty-tray="" aria-hidden="true"><span className={css.trayHub}/></span> : null}
+    {!hinged && !emptyDisc ? <span className={css.pressedDisc} data-cd-disc="" aria-hidden="true">
       <CdDiscInk prize={prize} cabinet={cabinet} printSource={printSource} />
       <DiscHub />
       <span className={css.discEtching} />
@@ -289,7 +290,7 @@ function JewelFront({ prize, palette, cabinet = false, hinged = false, printSour
   </span>
 }
 
-export function AngelGiftCdCabinet({ prizes, theme, title, onDetails, borrowedId, deck }: { prizes: CdPrize[]; theme: CdShelfTheme; title: string; onDetails: (selection: CdInspectSelection) => void; borrowedId?: string; deck?: CdDeckInteraction }) {
+export function AngelGiftCdCabinet({ prizes, theme, title, onDetails, borrowedId, loadedBadgeId, deck }: { prizes: CdPrize[]; theme: CdShelfTheme; title: string; onDetails: (selection: CdInspectSelection) => void; borrowedId?: string; loadedBadgeId?: string | null; deck?: CdDeckInteraction }) {
   const cabinetRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(3)
   useEffect(() => {
@@ -315,11 +316,13 @@ export function AngelGiftCdCabinet({ prizes, theme, title, onDetails, borrowedId
     {rows.length ? rows.map((row, rowIndex) => <div className={css.archiveShelf} data-cd-shelf-row={rowIndex} key={row[0].id}>
       {row.map((prize, local) => {
         const i = rowIndex * columns + local
+        const empty = !!loadedBadgeId && prize.type === 'BADGE' && prize.badgeId === loadedBadgeId
         return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i} data-borrowed={borrowedId === prize.id || undefined}
-          aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡` : `查看唱片 ${prize.title}`}
-          onPointerDown={deck?.canLoad(prize) ? event=>deck.begin(event,prize) : undefined} onClickCapture={deck?.preventDragClick}
-          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, title, event.currentTarget, true))}>
-          <JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
+          aria-label={empty ? `${prize.title}（唱片在播放器中）` : prize.type === 'BADGE' ? `查看${prize.title}勋章卡` : `查看唱片 ${prize.title}`}
+          aria-disabled={empty || undefined} data-disc-in-player={empty || undefined}
+          onPointerDown={!empty && deck?.canLoad(prize) ? event=>deck.begin(event,prize) : undefined} onClickCapture={deck?.preventDragClick}
+          onClick={(event) => { if (!empty) onDetails(createCdInspectSelection(prize, i, theme, title, event.currentTarget, true)) }}>
+          <JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet emptyDisc={empty} />
         </button>
       })}
     </div>) : <div className={css.archiveEmpty}>本期暂无可陈列唱片</div>}
@@ -847,7 +850,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
               if (sound && !reduced) { audio.prepare(); audio.open() }
               onDetails(createCdInspectSelection(prize, i, theme, title, source))
             }}
-          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} />{deck?.canLoad(prize) && i === index ? <span className={css.deckGrip} data-cd-rack-grip="" aria-hidden="true"><i/><i/><i/></span> : null}</button>
+          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} />{deck?.canLoad(prize) && i === index ? <span className={css.deckGrip} data-cd-rack-grip="" aria-hidden="true" /> : null}</button>
         })}
         {!ordered.length ? <div className={css.empty}><Chop /><span>本期暂无可展示藏品</span></div> : null}
       </div>

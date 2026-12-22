@@ -945,7 +945,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
     setExternalPlaying(false)
     const generation = ++prepareGenerationRef.current
     audio.muted = muted
-    if (!displaced && !ownedMediaObserverRef.current?.owns(audio) && trackRef.current?.id === nextTrack.id && audio.currentSrc) {
+    if (!displaced && !ownedMediaObserverRef.current?.owns(audio) && trackRef.current?.id === nextTrack.id && audio.hasAttribute('src') && audio.currentSrc) {
       if (audio.paused) {
         if (audio.ended || ended) {
           audio.currentTime = 0
@@ -1068,7 +1068,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
     // Resuming an already resolved source stays on the click path. This also
     // lets a second click recover from a browser NotAllowedError without a
     // second playback API request.
-    if (!ownedMediaObserverRef.current?.owns(audio) && trackRef.current?.id === nextTrack.id && audio.currentSrc) {
+    if (!ownedMediaObserverRef.current?.owns(audio) && trackRef.current?.id === nextTrack.id && audio.hasAttribute('src') && audio.currentSrc) {
       primeAudioAnalysisForGesture(audio)
       await playResolvedTrack(nextTrack, queue)
       return

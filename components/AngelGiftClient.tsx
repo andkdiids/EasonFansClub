@@ -365,7 +365,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     if (!canLoad(prize)) return
     if(cdHost){
       const campaignId=data.campaign?.id
-      if(campaignId)void cdHost.requestLoad(campaignId,prize,trusted&&audible,from).then(ok=>{if(!ok)setError('这张唱片暂未收录可用歌曲')})
+      if(campaignId)void cdHost.requestLoad(campaignId,prize,trusted,from).then(ok=>{if(ok===false)setError('这张唱片暂未收录可用歌曲')})
       return
     }
     const serial = transport.load(prize, from)
@@ -401,7 +401,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     <AngelGiftCdDeck expanded={deckOpen} onExpandedChange={open=>{gestures.cancel();setDeckOpen(open)}}
       dropTargetRef={deckTarget} dropState={gestures.drag ? gestures.drag.over ? 'over' : 'armed' : 'idle'} reduced={reducedMotion}
       tray={loaded ? { serial:loaded.serial, title:loaded.disc.title, phase:loaded.phase, from:loaded.from, face:<CdDeckDisc prize={loaded.disc} /> } : undefined}
-      playback={cdHost?.playback}
+      playback={cdHost?.playback} loadingAudio={cdHost?.loadingAudio}
       onPlaybackStarted={cdHost?.cue.stopTransport??cdAudio.stopTransport}
       onEject={cdHost?.eject??(()=>{cdAudio.stopTransport(loaded?.serial);transport.eject()})} />
     {gestures.drag ? <div ref={gestures.ghost} className={cdStyles.deckGhost} data-deck-ghost="" aria-hidden="true"><CdDeckDisc prize={gestures.drag.disc} /></div> : null}
@@ -997,7 +997,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
           <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div></div>
-          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} borrowedId={cdPreview?.cabinet ? cdPreview.prize.id : undefined} />
+          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} loadedBadgeId={loaded?.disc.badgeId} borrowedId={cdPreview?.cabinet ? cdPreview.prize.id : undefined} />
         </section>
 
         </div></div><div className={styles.details}>
