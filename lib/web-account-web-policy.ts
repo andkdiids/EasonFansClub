@@ -18,10 +18,19 @@ export function webAccountPolicy(env: Readonly<Record<string, string | undefined
   return { enabled: env.WEB_MULTI_ACCOUNT_V1 === '1', maxSlots: bounded(env.WEB_ACCOUNT_MAX_SLOTS, 5, 20), memberSeconds, adminSeconds }
 }
 
+export const webAccountBrowserLifetimeSeconds = 400 * day
+export function webAccountRenewalPolicy(env: Readonly<Record<string,string|undefined>>=process.env) {
+  const {memberSeconds}=webAccountPolicy(env)
+  // Browser metadata has a bounded lifetime separate from each credential.
+  // A current member can renew only up to the original authentication horizon.
+  const absoluteSeconds=Math.max(memberSeconds,bounded(env.WEB_ACCOUNT_MEMBER_ABSOLUTE_SECONDS,90*day,90*day))
+  return {memberSeconds,absoluteSeconds,renewWithinSeconds:Math.max(1,Math.floor(memberSeconds/2)),retentionSeconds:90*day,browserSeconds:webAccountBrowserLifetimeSeconds}
+}
+
 /** Scope each browser container to the exact site that issued the host-only secure cookie. */
 export function webAccountCookieOptions(expiresAt: Date, now = new Date()) {
   const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000))
-  if (!Number.isFinite(maxAge) || maxAge > 90 * day) throw new RangeError('Invalid Web account cookie expiry')
+  if (!Number.isFinite(maxAge) || maxAge > webAccountBrowserLifetimeSeconds) throw new RangeError('Invalid Web account cookie expiry')
   return { secure: true, httpOnly: true, sameSite: 'lax' as const, path: '/', maxAge, expires: expiresAt }
 }
 

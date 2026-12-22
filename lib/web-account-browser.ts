@@ -116,7 +116,7 @@ export function openBrowserAccountInvalidation(onInvalidate: () => void) {
  * A network/temporary server failure is not a logout or an invalidation.
  */
 export async function probeWebAccountDocument(
-  identity: Readonly<{ ownerId: string; view: BrowserAccountView | null }>,
+  identity: Readonly<{ ownerId: string; view: BrowserAccountView | null; legacyVersion?:string }>,
   send: typeof fetch = fetch,
 ): Promise<'current' | 'changed' | 'unknown'> {
   const view = readBrowserAccountView(identity.view)
@@ -124,10 +124,23 @@ export async function probeWebAccountDocument(
   try {
     const response = await send(endpoint, {
       method: 'HEAD', cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-      headers: view ? accountViewHeaders(view) : { 'x-ecfc-account-legacy-owner': identity.ownerId },
+      headers: view ? accountViewHeaders(view) : { 'x-ecfc-account-legacy-owner': identity.ownerId,...(identity.legacyVersion?{'x-ecfc-account-legacy-session':identity.legacyVersion}:{}) },
     })
     if (response.status === 204) return 'current'
     if (response.status === 401 || response.status === 409) return 'changed'
     return 'unknown'
   } catch { return 'unknown' }
+}
+/** Renewal is a bounded server-side write, never a re-login or identity switch. */
+export async function renewBrowserAccount(view:BrowserAccountView,send:typeof fetch=fetch):Promise<'current'|'changed'|'unknown'>{
+  const captured=readBrowserAccountView(view)
+  if(!captured)return 'unknown'
+  try{
+    const result=await send(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+      headers:accountViewHeaders(captured,{'content-type':'application/json'}),body:JSON.stringify({action:'renew',...captured})})
+    if(result.status===401||result.status===409)return 'changed'
+    if(!result.ok)return 'unknown'
+    const value=await result.json()
+    return value?.ok===true&&['RENEWED','UNCHANGED'].includes(value.code)?'current':'unknown'
+  }catch{return 'unknown'}
 }

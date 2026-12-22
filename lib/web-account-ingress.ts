@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash } from 'node:crypto'
 import type { LegacyAccountActor } from './web-account-legacy-view'
 import { authCookieName, authCookieDomain } from './auth-cookie'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { WebAccountActor, WebAccountRecoveryView } from './web-account-store'
+import type { WebAccountActor, WebAccountRecoveryView, WebAccountDocumentAdmission } from './web-account-store'
 import { parseWebAccountViewGeneration } from './web-account-session-fence'
-import { webAccountCookieName, webAccountFenceCookieName } from './web-account-web-policy'
+import { sameOriginWebAccountMutation, webAccountCookieName, webAccountFenceCookieName } from './web-account-web-policy'
 import { readWebAccountMediaReadView, stripWebAccountMediaReadView } from './web-account-media-view'
 import type { WebAccountDocumentPaths } from './web-account-document-paths'
 import { issueWebAccountEdgeAdmission, webAccountAdmissionHeader, isCanonicalWebAccountPath } from './web-account-edge-admission'
@@ -90,12 +91,38 @@ function isIndependentLegacyAuthFlow(path: string|undefined,method: string|undef
   return false
 }
 
+const invalidRecoveryPath='/api/auth/web-accounts/recover-invalid'
+const invalidRecoveryView=(handle:string)=>createHash('sha256').update('ecfc:invalid-group-recovery:v1:'+handle).digest('hex')
+function invalidGroupDocument(response:ServerResponse,handle:string){
+  const digest=invalidRecoveryView(handle)
+  // A read must never clear an opaque cookie: a delayed document response
+  // could arrive after another tab has completed a new login. Require the
+  // user to proceed from this exact expired group instead.
+  response.writeHead(401,{'cache-control':'private, no-store','content-type':'text/html; charset=utf-8','referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+  response.end('<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录已过期</title><style>body{margin:0;background:#f5f5f5;color:#222;font:16px system-ui;display:grid;min-height:100dvh;place-items:center}main{padding:32px;max-width:360px}button{padding:12px 24px;font:inherit;background:#164e63;color:white;border:0;border-radius:8px;cursor:pointer}@media(prefers-color-scheme:dark){body{background:#171717;color:#eee}}</style></head><body><main><h1>登录已过期</h1><p>请重新登录后继续使用私家E院。</p><form method="post" action="'+invalidRecoveryPath+'"><input type="hidden" name="view" value="'+digest+'"><button type="submit">重新登录</button></form></main></body></html>')
+}
+async function invalidRecoveryMatches(request:IncomingMessage,handle:string){
+  if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(String(request.headers['content-type']??'')))return false
+  const headers=new Headers()
+  for(const name of ['origin','referer','sec-fetch-site','authorization','x-forwarded-host','x-forwarded-proto']){const value=request.headers[name];if(typeof value==='string')headers.set(name,value)}
+  try{
+    const host=request.headers.host
+    if(!host||!sameOriginWebAccountMutation(new Request('http://'+host+invalidRecoveryPath,{method:'POST',headers}),process.env.NODE_ENV!=='production'))return false
+  }catch{return false}
+  let body=''
+  for await(const chunk of request){body+=String(chunk);if(body.length>256)return false}
+  const params=new URLSearchParams(body)
+  return params.getAll('view').length===1&&params.get('view')===invalidRecoveryView(handle)
+}
+
 export function withWebAccountIngress(
   handle: Handler, resolve: Resolver, enabled: () => boolean,
   edgeSecret?: () => string | undefined,
   resolveRecovery?: (handle: string) => Promise<WebAccountRecoveryView | null>,
   paths?: WebAccountDocumentPaths,
   resolveLegacy?: (tokens: string[],request:IncomingMessage) => Promise<LegacyAccountActor | null>,
+  resolveDocument?: (handle:string)=>Promise<WebAccountDocumentAdmission>,
+  enrollmentEnabled:()=>boolean=enabled,
 ): Handler {
   return async (request, response) => {
     // Never trust an admission header supplied by a client, even on legacy traffic.
@@ -156,6 +183,17 @@ export function withWebAccountIngress(
       return handle(request, response)
     }
     if (handles.length !== 1 || !handles[0]) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
+    if(path===invalidRecoveryPath&&request.method==='POST'){
+      if(!enabled()||!resolveDocument||!(await invalidRecoveryMatches(request,handles[0])))return finish(response,409,'STALE_ACCOUNT_VIEW')
+      try{
+        const result=await resolveDocument(handles[0])
+        if(result.kind!=='invalid'){response.setHeader('location','/settings/accounts');return finish(response,303,'WEB_ACCOUNT_SELECT_REQUIRED')}
+        response.setHeader('Set-Cookie',webAccountCookieName+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0')
+        response.setHeader('location','/login')
+        return finish(response,303,'WEB_ACCOUNT_REAUTH_REQUIRED')
+      }catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+    }
+
 
     if (path === '/api/auth/web-accounts' && (request.method === 'GET' || request.method === 'HEAD' || request.method === 'POST')) {
       return handle(request, response)
@@ -177,7 +215,8 @@ export function withWebAccountIngress(
     const attachEdgeProof = async (kind?: 'asset') => {
       if (!edgeSecret) return true
       try {
-        const token = await issueWebAccountEdgeAdmission({ method: request.method ?? '', pathname: path ?? '', cookie: handles[0], kind }, edgeSecret())
+        const proofKind=enrollmentEnabled()?kind:kind==='asset'?'existing-asset':'existing'
+        const token = await issueWebAccountEdgeAdmission({ method: request.method ?? '', pathname: path ?? '', cookie: handles[0], kind:proofKind }, edgeSecret())
         if (!token) return false
         request.headers[webAccountAdmissionHeader] = token
         return true
@@ -188,12 +227,6 @@ export function withWebAccountIngress(
       return handle(request, response)
     }
 
-    let actor: WebAccountActor | null
-    try {
-      actor = await resolve(handles[0])
-    } catch {
-      return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
-    }
     // Default to a fence even for document/RSC reads; only the framework's
     // explicit new-document bootstrap may issue a page view later. Header
     // claims never imply a fresh document or an authenticated actor.
@@ -205,9 +238,20 @@ export function withWebAccountIngress(
     const noView = assertion === undefined && container === undefined
     const isUnassertedSettingsDocument = noView && isAccountSettingsDocument(request)
     const isUnassertedPage = noView && (isUnassertedSettingsDocument || Boolean(paths && isAccountPageDocument(request, paths)))
+    let actor:WebAccountActor|null=null
     let recovery: WebAccountRecoveryView | null = null
+    try {
+      if(isUnassertedPage&&resolveDocument){
+        const result=await resolveDocument(handles[0])
+        if(result.kind==='invalid'){
+          return invalidGroupDocument(response,handles[0])
+        }
+        if(result.kind==='active')actor=result.actor
+        else recovery=result.view
+      }else actor=await resolve(handles[0])
+    }catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
     if (!actor) {
-      if (isUnassertedPage && resolveRecovery) {
+      if (!recovery&&isUnassertedPage && resolveRecovery&&!resolveDocument) {
         try { recovery = await resolveRecovery(handles[0]) } catch { return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE') }
       }
       if (!recovery) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')

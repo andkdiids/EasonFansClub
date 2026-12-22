@@ -3,6 +3,8 @@ import test from 'node:test'
 import { PrismaClient } from '@prisma/client'
 import { createWebAccountHandle, deriveWebAccountEnrollmentHandle, digestWebAccountHandle } from '../lib/web-account-session-fence'
 import { createWebAccountStore } from '../lib/web-account-store'
+import { isCurrentWebAccountProof,mayRenewWebAccountSlot,webAccountCredentialLifetime } from '../lib/web-account-validity'
+import { defaultWebAccountAdminConfig,getWebAccountAdminConfig,saveWebAccountAdminConfig } from '../lib/web-account-admin-config'
 
 const url = process.env.WEB_ACCOUNT_TEST_DATABASE_URL
 const parsed = url ? new URL(url) : null
@@ -36,6 +38,9 @@ test('isolated Web containers accept only their own valid slots; parallel switch
     })), () => now)
 
     assert.equal(await store.resolve(createWebAccountHandle().handle), null)
+    assert.deepEqual(await store.resolveDocument(createWebAccountHandle().handle),{kind:'invalid'})
+    assert.deepEqual(await store.resolveDocument(fixture.handle),{kind:'active',actor:{containerId:group.id,slotId:sa.id,userId:a,generation:1}})
+    assert.deepEqual(await store.resolveDocument(detached.handle),{kind:'recovery',view:{containerId:another.id,generation:1}})
     assert.equal(await store.resolve(detached.handle), null)
     assert.deepEqual(await store.resolveRecovery(detached.handle), { containerId: another.id, generation: another.generation })
     assert.equal(await store.resolveRecovery(fixture.handle), null)
@@ -57,6 +62,7 @@ test('isolated Web containers accept only their own valid slots; parallel switch
     await db.accountSecurityLog.create({ data: { userId: b, action: 'PASSWORD_RESET_SUCCEEDED', createdAt: now } })
     assert.equal(await store.resolve(fixture.handle), null)
     assert.deepEqual(await store.resolveRecovery(fixture.handle), { containerId: group.id, generation: 2 })
+    assert.deepEqual(await store.resolveDocument(fixture.handle),{kind:'recovery',view:{containerId:group.id,generation:2}})
     assert.equal((await store.switch(fixture.handle, view('2'), sb.id)).code, 'REAUTH_REQUIRED')
     assert.equal((await store.switch(fixture.handle, view('2'), sa.id)).code, 'SWITCHED')
     assert.equal((await store.resolve(fixture.handle))?.userId, a)
@@ -64,6 +70,7 @@ test('isolated Web containers accept only their own valid slots; parallel switch
     assert.equal(await store.resolve(fixture.handle), null)
     await db.webAccountContainer.update({ where: { id: group.id }, data: { revokedAt: now } })
     assert.equal(await store.resolveRecovery(fixture.handle), null)
+    assert.deepEqual(await store.resolveDocument(fixture.handle),{kind:'invalid'})
     assert.equal((await store.switch(fixture.handle, view('3'), sa.id)).code, 'AUTH_REQUIRED')
   } finally {
     await db.webAccountContainer.deleteMany({ where: { handleDigest: { in: [fixture.digest, detached.digest] } } })
@@ -130,6 +137,7 @@ test('synthetic account lifecycle stays within one browser and expires without c
     tick = start + 900_000
     assert.equal(await store.resolve(unrelated.handle), null)
     assert.equal(await store.resolveRecovery(unrelated.handle), null)
+    assert.deepEqual(await store.resolveDocument(unrelated.handle),{kind:'invalid'})
   } finally {
     await db.webAccountContainer.deleteMany({ where: { id: { in: receipts.map(x => x.containerId) } } })
     await db.user.deleteMany({ where: { id: { in: [a, b, c] } } })
@@ -161,4 +169,115 @@ test('eight simultaneous enrollment attempts converge into one browser group, an
     assert.equal((await store.establish(proof,900,handle)).code,'STALE_ACCOUNT_VIEW')
     assert.equal(await store.resolve(handle),null)
   }finally{await db.webAccountContainer.deleteMany({where:{handleDigest:digest}});await db.user.deleteMany({where:{id:{in:[a,b]}}});await db.$disconnect()}
+})
+
+
+test('member renewal is bounded, single-winner, active-slot-only and never revives expired sessions', {skip:!isolated,timeout:45000},async()=>{
+  const db=new PrismaClient({datasources:{db:{url}}})
+  const day=86400000, start=new Date('2098-05-01T00:00:00Z').getTime()
+  let tick=start
+  const clock=()=>new Date(tick)
+  const a='synthetic-renew-a',b='synthetic-renew-b',admin='synthetic-renew-admin'
+  const policy={memberSeconds:30*86400,absoluteSeconds:90*86400,renewWithinSeconds:15*86400,retentionSeconds:90*86400,browserSeconds:400*86400}
+  const login=(userId:string,days=30)=>({userId,authenticatedAt:clock(),expiresAt:new Date(tick+days*day)})
+  let containerId:string|undefined
+  try{
+    await db.user.createMany({data:[a,b,admin].map(id=>({id,username:id,usernameNormalized:id,nickname:id,passwordHash:'synthetic-only'}))})
+    const store=createWebAccountStore(db,async()=>true,clock)
+    const group=await store.establish(login(a),policy.retentionSeconds,undefined,policy.browserSeconds)
+    if(group.code!=='ESTABLISHED')throw Error('fixture failed')
+    containerId=group.actor.containerId
+    assert.equal(group.cookieExpiresAt.getTime(),start+400*day)
+    const view=(generation:number)=>({containerId:containerId!,generation:String(generation)})
+    const canRenew=async(_tx:unknown,slot:{userId:string})=>slot.userId!==admin
+    assert.equal((await store.renewActive(group.handle,view(1),policy,canRenew)).code,'UNCHANGED')
+    tick=start+20*day
+    const concurrent=await Promise.all(Array.from({length:8},()=>store.renewActive(group.handle,view(1),policy,canRenew)))
+    assert.equal(concurrent.filter(x=>x.code==='RENEWED').length,1);assert.equal(concurrent.filter(x=>x.code==='UNCHANGED').length,7)
+    assert.equal(await db.accountSecurityLog.count({where:{userId:a,action:'WEB_ACCOUNT_RENEW'}}),1)
+    const aSlot=await db.webAccountSlot.findUniqueOrThrow({where:{id:group.actor.slotId}})
+    assert.equal(aSlot.expiresAt.getTime(),start+50*day);assert.equal(aSlot.authenticatedAt.getTime(),start)
+    assert.equal((await store.resolve(group.handle))?.generation,1)
+    tick=start+25*day
+    const added=await store.addOrReverify(group.handle,view(1),login(b),5,undefined,policy)
+    if(added.code!=='SAVED')throw Error('fixture b failed')
+    assert.equal((await store.renewActive(group.handle,view(1),policy,canRenew)).code,'STALE_ACCOUNT_VIEW')
+    tick=start+41*day
+    assert.equal((await store.renewActive(group.handle,view(2),policy,canRenew)).code,'RENEWED')
+    assert.equal((await db.webAccountSlot.findUniqueOrThrow({where:{id:group.actor.slotId}})).expiresAt.getTime(),start+50*day)
+    assert.equal((await db.webAccountSlot.findUniqueOrThrow({where:{id:added.actor.slotId}})).expiresAt.getTime(),start+71*day)
+    assert.equal((await store.switch(group.handle,view(2),group.actor.slotId)).code,'SWITCHED')
+    assert.equal((await store.renewActive(group.handle,view(3),policy,canRenew)).code,'RENEWED')
+    tick=start+60*day
+    assert.equal((await store.renewActive(group.handle,view(3),policy,canRenew)).code,'RENEWED')
+    tick=start+80*day
+    assert.equal((await store.renewActive(group.handle,view(3),policy,canRenew)).code,'UNCHANGED')
+    assert.equal((await db.webAccountSlot.findUniqueOrThrow({where:{id:group.actor.slotId}})).expiresAt.getTime(),start+90*day)
+    const adm=await store.addOrReverify(group.handle,view(3),login(admin,1),5,undefined,policy)
+    if(adm.code!=='SAVED')throw Error('fixture administrator failed')
+    assert.equal((await store.renewActive(group.handle,view(4),policy,canRenew)).code,'UNCHANGED')
+    tick=start+81*day
+    assert.equal((await store.renewActive(group.handle,view(4),policy,canRenew)).code,'REAUTH_REQUIRED')
+    assert.deepEqual(await store.resolveDocument(group.handle),{kind:'recovery',view:{containerId,generation:4}})
+    assert.equal((await store.switch(group.handle,view(4),group.actor.slotId)).code,'SWITCHED')
+    tick=start+90*day
+    assert.equal((await store.renewActive(group.handle,view(5),policy,canRenew)).code,'REAUTH_REQUIRED')
+    const renewed=await store.addOrReverify(group.handle,view(5),login(b),5,added.actor.slotId,policy)
+    if(renewed.code!=='SAVED')throw Error('re verification failed')
+    assert.equal((await db.webAccountSlot.findUniqueOrThrow({where:{id:added.actor.slotId}})).expiresAt.getTime(),start+120*day)
+    assert.ok((await db.webAccountContainer.findUniqueOrThrow({where:{id:containerId}})).expiresAt.getTime()>start+90*day)
+    assert.equal((await store.remove(group.handle,view(6),'all')).code,'LOGGED_OUT')
+    assert.equal(await db.accountSecurityLog.count({where:{userId:{in:[a,b,admin]},action:'WEB_ACCOUNT_LOGOUT_ALL'}}),3)
+  }finally{if(containerId)await db.webAccountContainer.delete({where:{id:containerId}});await db.user.deleteMany({where:{id:{in:[a,b,admin]}}});await db.$disconnect()}
+})
+
+
+test('real member privileges, administrator role mutation and password revocation cannot inherit a prior saved login', {skip:!isolated,timeout:45000},async()=>{
+  const db=new PrismaClient({datasources:{db:{url}}})
+  const userId='synthetic-auth-role-change',adminId='synthetic-auth-role-admin'
+  const recent=new Date(Date.now()-60_000)
+  const proof={userId,authenticatedAt:recent,expiresAt:new Date(Date.now()+3600_000)}
+  const priorAdminProof={userId:adminId,authenticatedAt:recent}
+  let containerId:string|undefined
+  try{
+    for(const [id,uid,role] of [[userId,990001,'USER'],[adminId,990002,'ADMIN']] as const) await db.user.create({data:{id,uid,username:id,usernameNormalized:id,nickname:id,passwordHash:'synthetic-only',role,Profile:{create:{displayName:id}}}})
+    const store=createWebAccountStore(db,isCurrentWebAccountProof)
+    const group=await store.establish(proof,36000)
+    if(group.code!=='ESTABLISHED')throw Error('fixture membership failed')
+    containerId=group.actor.containerId
+    assert.equal(await db.$transaction(tx=>mayRenewWebAccountSlot(tx,proof)),true)
+    assert.equal(await db.$transaction(tx=>mayRenewWebAccountSlot(tx,priorAdminProof)),false)
+    assert.ok((await webAccountCredentialLifetime(db,userId))!>=(await webAccountCredentialLifetime(db,adminId))!)
+    assert.equal(await db.$transaction(tx=>isCurrentWebAccountProof(tx,priorAdminProof)),true)
+    await db.user.update({where:{id:userId},data:{role:'ADMIN'}})
+    await db.adminAction.create({data:{action:'UPDATE_USER_ROLE',targetUserId:userId,adminId,createdAt:new Date()}})
+    assert.equal(await store.resolve(group.handle),null)
+    assert.deepEqual(await store.resolveDocument(group.handle),{kind:'recovery',view:{containerId,generation:1}})
+    assert.equal(await db.$transaction(tx=>mayRenewWebAccountSlot(tx,proof)),false)
+    await db.accountSecurityLog.create({data:{userId:adminId,action:'PASSWORD_RESET_SUCCEEDED',createdAt:new Date()}})
+    assert.equal(await db.$transaction(tx=>isCurrentWebAccountProof(tx,priorAdminProof)),false)
+  }finally{
+    if(containerId)await db.webAccountContainer.delete({where:{id:containerId}})
+    await db.adminAction.deleteMany({where:{targetUserId:userId,adminId}})
+    await db.user.deleteMany({where:{id:{in:[userId,adminId]}}});await db.$disconnect()
+  }
+})
+
+
+test('admin policy optimistic write is persistent and stale revision cannot overwrite it', {skip:!isolated,timeout:45000},async()=>{
+  const db=new PrismaClient({datasources:{db:{url}}})
+  const key='security.webMultiAccountV1'
+  try{
+    const original=await getWebAccountAdminConfig(db)
+    assert.equal(original.revision,null)
+    const initial={...defaultWebAccountAdminConfig(),enabled:false,maxSlots:3}
+    assert.equal(await saveWebAccountAdminConfig(db,initial,null),true)
+    const saved=await getWebAccountAdminConfig(db)
+    assert.deepEqual(saved.config,initial);assert.ok(saved.revision)
+    const changes=[{...initial,maxSlots:4},{...initial,maxSlots:5}]
+    const parallel=await Promise.all(changes.map(config=>saveWebAccountAdminConfig(db,config,saved.revision)))
+    assert.equal(parallel.filter(Boolean).length,1)
+    assert.deepEqual((await getWebAccountAdminConfig(db)).config,changes[parallel.indexOf(true)])
+    assert.equal(await saveWebAccountAdminConfig(db,initial,saved.revision),false)
+  }finally{await db.siteSetting.deleteMany({where:{key}});await db.$disconnect()}
 })

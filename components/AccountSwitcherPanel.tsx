@@ -123,6 +123,7 @@ export function AccountSwitcherPanel({ snapshot, ownerId, autoEstablish = false,
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{row.nickname}</span>
                     <span className="block text-xs opacity-70">UID {String(row.uid).padStart(5, '0')}</span>
+                    {manage&&row.lastUsedAt&&<span className="block text-xs opacity-60">最近使用 {new Date(row.lastUsedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span>}
                   </span>
                   <span className="shrink-0 text-right text-xs font-medium opacity-80">
                     {row.current && <span className="block">✓ 目前帳號</span>}
@@ -134,7 +135,7 @@ export function AccountSwitcherPanel({ snapshot, ownerId, autoEstablish = false,
             ))}
           </ul>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={actionClass} disabled={working || !ownerId || accounts.length >= snapshot.maxSlots} onClick={() => { setLogin('add'); setConfirm(null) }}>＋ 添加帳號</button>
+            <button type="button" className={actionClass} disabled={working || !ownerId || snapshot.canAdd===false || accounts.length >= snapshot.maxSlots} onClick={() => { setLogin('add'); setConfirm(null) }}>＋ 添加帳號</button>
             {manage && accounts.some((row) => row.current) && <button type="button" disabled={working} className={actionClass} onClick={() => { setConfirm('current'); setLogin(null) }}>退出目前帳號</button>}
             {manage && <button type="button" disabled={working} className={actionClass} onClick={() => { setConfirm('all'); setLogin(null) }}>退出全部帳號</button>}
           </div>

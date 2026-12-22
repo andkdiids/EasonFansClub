@@ -1,7 +1,10 @@
 import type { NextConfig } from 'next'
 import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare'
+import { isIsolatedWebAccountQa } from './lib/web-account-qa-env'
 
+const isolatedWebAccountQa = isIsolatedWebAccountQa()
 const nextConfig: NextConfig = {
+  ...(isolatedWebAccountQa?{distDir:'.next-web-account-isolated-qa'}:{}),
   // These checks run as separate required gates in Unified Release CI.
   // Avoid repeating both inside the memory-limited production build process.
   eslint: {
@@ -65,6 +68,6 @@ const nextConfig: NextConfig = {
 
 export default nextConfig
 
-if (process.env.NODE_ENV === 'development') {
+if (process.env.NODE_ENV === 'development' && !isolatedWebAccountQa) {
   initOpenNextCloudflareForDev()
 }

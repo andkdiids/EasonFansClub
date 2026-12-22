@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { webAccountCookieName, webAccountCookieOptions, sameOriginWebAccountMutation, webAccountPolicy } from '../lib/web-account-web-policy'
+import { webAccountCookieName, webAccountCookieOptions, sameOriginWebAccountMutation, webAccountPolicy,webAccountRenewalPolicy } from '../lib/web-account-web-policy'
 
 const day = 86_400
 const now = new Date('2026-12-21T00:00:00Z')
@@ -37,4 +37,12 @@ test('mutations require exact web origin, never transit a native or sibling iden
   assert.equal(sameOriginWebAccountMutation(req('http://localhost:3000/api', {
     origin: 'https://media.ecfc.fans', 'x-forwarded-host': 'media.ecfc.fans', 'x-forwarded-proto': 'https',
   })), false)
+})
+
+test('default member renewal remains bounded to the original 90-day proof; opaque browser pointer is not session authority',()=>{
+  assert.deepEqual(webAccountRenewalPolicy({}),{memberSeconds:30*day,absoluteSeconds:90*day,renewWithinSeconds:15*day,retentionSeconds:90*day,browserSeconds:400*day})
+  assert.equal(webAccountRenewalPolicy({WEB_ACCOUNT_MEMBER_ABSOLUTE_SECONDS:'999999999'}).absoluteSeconds,90*day)
+  assert.equal(webAccountRenewalPolicy({WEB_ACCOUNT_MEMBER_SECONDS:'3600',WEB_ACCOUNT_MEMBER_ABSOLUTE_SECONDS:'1800'}).absoluteSeconds,3600)
+  assert.equal(webAccountCookieOptions(new Date(now.getTime()+400*day*1000),now).maxAge,400*day)
+  assert.throws(()=>webAccountCookieOptions(new Date(now.getTime()+401*day*1000),now),RangeError)
 })

@@ -7,7 +7,7 @@ const audience = 'ecfc-verified-edge-admission-v1'
 const encoder = new TextEncoder()
 const maxAgeSeconds = 15
 
-type Admission = Readonly<{ method: string; pathname: string; cookie: string; kind?: 'asset' }>
+type Admission = Readonly<{ method: string; pathname: string; cookie: string; kind?: 'asset'|'existing'|'existing-asset' }>
 
 function signingKey(secret?: string) {
   if (!secret || secret === 'dev-secret-change-before-production') return null
@@ -37,7 +37,7 @@ export function isCanonicalWebAccountPath(pathname: string) {
 /** Fail closed for missing or noncanonical paths. Never contain a UID or raw cookie. */
 function validAdmission(input: Admission) {
   return /^[A-Z]{3,8}$/.test(input.method) && isCanonicalWebAccountPath(input.pathname) &&
-    (!input.kind || ['GET','HEAD'].includes(input.method)) && /^[A-Za-z0-9_-]{43}$/.test(input.cookie)
+    (!['asset','existing-asset'].includes(input.kind??'') || ['GET','HEAD'].includes(input.method)) && /^[A-Za-z0-9_-]{43}$/.test(input.cookie)
 }
 
 export async function issueWebAccountEdgeAdmission(input: Admission, secret?: string) {

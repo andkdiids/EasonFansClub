@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { accountViewHeaders, createBrowserAccountTransport, openBrowserAccountInvalidation, probeWebAccountDocument, readBrowserAccountView } from '../lib/web-account-browser'
+import { accountViewHeaders, createBrowserAccountTransport, openBrowserAccountInvalidation, probeWebAccountDocument, renewBrowserAccount, readBrowserAccountView } from '../lib/web-account-browser'
 
 const oldView = { containerId: 'example-group', generation: '1' }
 
@@ -88,4 +88,19 @@ test('background identity probe distinguishes current, changed and transient err
     return new Response(null, { status: 204 })
   })
   assert.equal(await probeWebAccountDocument({ ownerId: 'fixture-a', view: oldView }, async () => { throw Error('network offline') }), 'unknown')
+})
+test('foreground renewal binds the existing account view and returns no new account or retry',async()=>{
+  let attempts=0
+  const send:typeof fetch=async(_input,init)=>{
+    attempts++;assert.equal(init?.method,'POST');assert.equal(new Headers(init?.headers).get('x-ecfc-account-container'),oldView.containerId)
+    assert.deepEqual(JSON.parse(String(init?.body)),{action:'renew',...oldView})
+    return new Response(JSON.stringify({ok:true,code:'RENEWED'}),{status:200})
+  }
+  assert.equal(await renewBrowserAccount(oldView,send),'current');assert.equal(attempts,1)
+  assert.equal(await renewBrowserAccount(oldView,async()=>new Response(null,{status:409})),'changed')
+  assert.equal(await renewBrowserAccount(oldView,async()=>new Response(null,{status:503})),'unknown')
+  assert.equal(await renewBrowserAccount(oldView,async()=>{throw Error('offline')}),'unknown')
+  await probeWebAccountDocument({ownerId:'fixture-a',view:null,legacyVersion:'a'.repeat(64)},async(_input,init)=>{
+    assert.equal(new Headers(init?.headers).get('x-ecfc-account-legacy-session'),'a'.repeat(64));return new Response(null,{status:204})
+  })
 })

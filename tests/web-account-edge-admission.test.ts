@@ -138,6 +138,15 @@ test('Edge middleware only accepts the short-lived Node proof, and strips it fro
     assert.equal((await middleware(make(assetProof))).status,401)
     process.env.WEB_MULTI_ACCOUNT_V1 = '0'
     assert.equal((await middleware(make(token))).status, 401)
+    const existing=await issueWebAccountEdgeAdmission({...payload,kind:'existing'},secret)
+    assert.ok(existing);assert.equal((await middleware(make(existing))).status,200)
+    const existingAsset=await issueWebAccountEdgeAdmission({...payload,pathname:assetPath,kind:'existing-asset'},secret)
+    assert.ok(existingAsset);assert.equal((await middleware(make(existingAsset))).status,401)
+    assert.equal((await middleware(new NextRequest('https://ecfc.fans'+assetPath,{headers:{cookie:webAccountCookieName+'='+cookie,[webAccountAdmissionHeader]:existingAsset}}))).status,200)
+    const write=await issueWebAccountEdgeAdmission({...payload,method:'POST',pathname:'/api/private',kind:'existing'},secret)
+    assert.ok(write)
+    assert.equal(await verifyWebAccountEdgeAdmission(write,{...payload,method:'POST',pathname:'/api/private',kind:'existing'},secret),true)
+    assert.equal(await verifyWebAccountEdgeAdmission(write,{...payload,method:'POST',pathname:'/api/private'},secret),false)
   } finally {
     if (previousSecret === undefined) delete process.env.JWT_SECRET
     else process.env.JWT_SECRET = previousSecret
@@ -193,4 +202,80 @@ test('actual app page and asset catalog denies handlers, uploads, unlisted files
   assert.ok(matcher('/admin/users/synthetic'))
   assert.equal(matcher('/api/auth/me'),false)
   assert.equal(matcher('/uploads/site/synthetic'),false)
+})
+
+
+test('new document distinguishes revoked group, recoverable slot and database outage without clearing on stale requests', async () => {
+  const active = {userId:'fixture-owner',slotId:'fixture-slot',containerId:'fixture-group',generation:2}
+  const recovery = {containerId:active.containerId,generation:3}
+  let status: 'active'|'recovery'|'invalid'|'outage' = 'active'
+  let calls=0
+  const handler=withWebAccountIngress(async (_req,res)=>{
+    res.end(JSON.stringify({actor:getWebAccountRequestActor()??null,recovery:getWebAccountRecoveryView()??null}))
+  },async()=>null,()=>true,undefined,undefined,loadWebAccountDocumentPaths(process.cwd(),true),undefined,async()=> {
+    calls++
+    if(status==='outage')throw new Error('synthetic DB unavailable')
+    return status==='active'?{kind:'active',actor:active}:status==='recovery'?{kind:'recovery',view:recovery}:{kind:'invalid'}
+  })
+  const server=createServer((req,res)=>{void handler(req,res)})
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string')
+  const nav={accept:'text/html','sec-fetch-mode':'navigate','sec-fetch-dest':'document'}
+  const call=(path:string,headers:Record<string,string>={},method='GET',form?:string) => new Promise<{status:number;headers:import('node:http').IncomingHttpHeaders;body:Record<string,unknown>;html?:string}>((resolve,reject)=>{
+    const req=requestHttp({host:'127.0.0.1',port:addr.port,path,method,headers:{cookie:webAccountCookieName+'='+cookie,...headers}},res=>{
+      let data='';res.setEncoding('utf8');res.on('data',chunk=>data+=String(chunk));res.on('end',()=>resolve({status:res.statusCode??0,headers:res.headers,body:res.headers['content-type']?.includes('json')||!res.headers['content-type']?JSON.parse(data):{},...(res.headers['content-type']?.includes('html')?{html:data}:{})}))
+    });req.on('error',reject);req.end(form)
+  })
+  try{
+    assert.deepEqual((await call('/profile',nav)).body,{actor:active,recovery:null})
+    status='recovery'
+    const recover=await call('/settings/accounts',nav)
+    assert.equal(recover.status,200);assert.deepEqual(recover.body,{actor:null,recovery});assert.equal(recover.headers['set-cookie'],undefined)
+    assert.equal((await call('/profile',nav)).headers.location,'/settings/accounts')
+    status='outage'
+    const outage=await call('/profile',nav)
+    assert.equal(outage.status,503);assert.equal(outage.headers['set-cookie'],undefined)
+    status='invalid'
+    const invalid=await call('/profile',nav)
+    assert.equal(invalid.status,401);assert.equal(invalid.headers['set-cookie'],undefined)
+    const form=invalid.html?.match(/name="view" value="([a-f0-9]{64})"/)?.[1]
+    assert.ok(form);assert.ok(!invalid.html?.includes(cookie))
+    const origin='http://127.0.0.1:'+addr.port
+    const formHeaders={origin,'sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}
+    const action='/api/auth/web-accounts/recover-invalid'
+    assert.equal((await call(action,{...formHeaders,origin:'https://other.example'},'POST','view='+form)).status,409)
+    assert.equal((await call(action,formHeaders,'POST','view='+'a'.repeat(64))).status,409)
+    status='active'
+    const replacement=await call(action,formHeaders,'POST','view='+form)
+    assert.equal(replacement.status,303);assert.equal(replacement.headers.location,'/settings/accounts');assert.equal(replacement.headers['set-cookie'],undefined)
+    status='outage'
+    assert.equal((await call(action,formHeaders,'POST','view='+form)).status,503)
+    status='invalid'
+    const cleared=await call(action,formHeaders,'POST','view='+form)
+    assert.equal(cleared.status,303);assert.equal(cleared.headers.location,'/login')
+    assert.deepEqual(cleared.headers['set-cookie'],[webAccountCookieName+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0'])
+    const before=calls
+    for(const [path,headers,method] of [['/api/private',nav,'GET'],['/profile',{...nav,rsc:'1'},'GET'],['/profile',nav,'POST']] as const){
+      const stale=await call(path,headers,method);assert.equal(stale.status,401);assert.equal(stale.headers['set-cookie'],undefined)
+    }
+    assert.equal(calls,before)
+  }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))}
+})
+
+test('Node continues existing group admission during enrollment pause with a distinct proof',async()=>{
+  const actor={userId:'fixture-existing',slotId:'fixture-slot',containerId:'fixture-group',generation:5}
+  const handler=withWebAccountIngress(async(req,res)=>{
+    const proof=req.headers[webAccountAdmissionHeader]
+    const valid=typeof proof==='string'&&await verifyWebAccountEdgeAdmission(proof,{cookie,method:req.method??'',pathname:req.url??'',kind:'existing'},secret)
+    res.end(JSON.stringify({valid,actor:getWebAccountRequestActor()}))
+  },async()=>actor,()=>true,()=>secret,undefined,undefined,undefined,undefined,()=>false)
+  const server=createServer((req,res)=>{void handler(req,res)})
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string')
+  try{
+    const result=await fetch('http://127.0.0.1:'+addr.port+'/api/private',{method:'POST',headers:{cookie:webAccountCookieName+'='+cookie,'x-ecfc-account-container':actor.containerId,'x-ecfc-account-generation':'5'}})
+    assert.equal(result.status,200);assert.deepEqual(await result.json(),{valid:true,actor})
+    const rejected=await fetch('http://127.0.0.1:'+addr.port+'/api/private',{method:'POST',headers:{cookie:webAccountCookieName+'='+cookie,'x-ecfc-account-container':actor.containerId,'x-ecfc-account-generation':'4'}})
+    assert.equal(rejected.status,409)
+  }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))}
 })

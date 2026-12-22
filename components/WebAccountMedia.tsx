@@ -22,13 +22,13 @@ export const AccountMediaImage=forwardRef<HTMLImageElement,ImgHTMLAttributes<HTM
   return <img {...props} ref={ref} alt={alt??''} src={typeof src==='string'?pinned:src}/>
 })
 export const AccountMediaVideo=forwardRef<HTMLVideoElement,VideoHTMLAttributes<HTMLVideoElement>>(function AccountMediaVideo({src,poster,...props},ref){
-  const pinned=useAccountMediaURL(src)
+  const pinned=useAccountMediaURL(typeof src==='string'?src:undefined)
   const cover=useAccountMediaURL(poster)
-  return <video {...props} ref={ref} src={pinned} poster={cover}/>
+  return <video {...props} ref={ref} src={typeof src==='string'?pinned:src} poster={cover}/>
 })
 export const AccountMediaAudio=forwardRef<HTMLAudioElement,AudioHTMLAttributes<HTMLAudioElement>>(function AccountMediaAudio({src,...props},ref){
-  const pinned=useAccountMediaURL(src)
-  return <audio {...props} ref={ref} src={pinned}/>
+  const pinned=useAccountMediaURL(typeof src==='string'?src:undefined)
+  return <audio {...props} ref={ref} src={typeof src==='string'?pinned:src}/>
 })
 export const AccountMediaLink=forwardRef<HTMLAnchorElement,AnchorHTMLAttributes<HTMLAnchorElement>>(function AccountMediaLink({href,...props},ref){
   const pinned=useAccountMediaURL(href)

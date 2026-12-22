@@ -9,12 +9,14 @@ export type WebAccountRow = Readonly<{
   frame: AvatarFramePublicInfo | null
   current: boolean
   status: 'VALID' | 'EXPIRED'
+  lastUsedAt?:string
 }>
 
 export type AccountSwitcherSnapshot = Readonly<{
   view: BrowserAccountView | null
   accounts: readonly WebAccountRow[]
   maxSlots: number
+  canAdd?:boolean
 }>
 
 const id = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9_-]{1,80}$/i.test(v)
@@ -61,9 +63,9 @@ export function parseAccountSwitcherSnapshot(reply: Readonly<{ code: string; ok:
     seenUsers.add(row.uid)
     active ||= row.current
     accounts.push({ slotId: row.slotId, uid: row.uid, nickname: row.nickname, avatarUrl: safeImage(row.avatarUrl),
-      frame: frameOf(row.frame), current: row.current, status: row.status })
+      frame: frameOf(row.frame), current: row.current, status: row.status,...(typeof row.lastUsedAt==='string'&&Number.isFinite(Date.parse(row.lastUsedAt))?{lastUsedAt:row.lastUsedAt}:{}) })
   }
-  return { view, accounts, maxSlots: data.maxSlots }
+  return { view, accounts, maxSlots: data.maxSlots,...(typeof data.canAdd==='boolean'?{canAdd:data.canAdd}:{}) }
 }
 
 /** A settings document never adopts a newly observed actor without a new document. */

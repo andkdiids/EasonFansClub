@@ -11,7 +11,7 @@ import { deriveWebAccountEnrollmentHandle } from './lib/web-account-session-fenc
 import { webAccountFenceCookieName } from './lib/web-account-web-policy'
 import { admitWebAccountSocketMessage, attachWebAccountSocketFence, attachLegacyAccountSocketFence, authorizeWebAccountSocketLease, readLegacyAccountSocketProtocol, readWebAccountSocketProtocol, sendWebAccountSocketFrame, type WebAccountSocketLease, type LegacyAccountSocketLease } from './lib/web-account-socket-fence'
 import { loadWebAccountDocumentPaths } from './lib/web-account-document-paths'
-import { isWebAccountRuntimeEnabled, webAccountStore } from './lib/web-account-runtime'
+import { isWebAccountRuntimeEnabled,isWebAccountSessionSupported, webAccountStore } from './lib/web-account-runtime'
 import { hasValidRequestOrigin } from './lib/security'
 import { ensureRuntimeObservability } from './lib/runtime-observability'
 import { startGlobalPointsGrantWorker } from './lib/global-points-grant-worker'
@@ -201,7 +201,7 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
   const accountHandles = webAccountCookieValues(request.headers.cookie)
   const accountProtocol = readWebAccountSocketProtocol(request.headers['sec-websocket-protocol'])
   if (accountHandles.length) {
-    if (!isWebAccountRuntimeEnabled() || accountHandles.length !== 1 || !accountHandles[0] || request.headers.authorization !== undefined || !accountProtocol) {
+    if (!isWebAccountSessionSupported() || accountHandles.length !== 1 || !accountHandles[0] || request.headers.authorization !== undefined || !accountProtocol) {
       rejectUpgrade(socket, 401, 'Unauthorized', url.pathname)
       return null
     }
@@ -225,7 +225,7 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
   const rawProtocols = request.headers['sec-websocket-protocol']
   const legacyProtocol = readLegacyAccountSocketProtocol(rawProtocols)
   const markedBrowser = cookieValues(request,webAccountFenceCookieName).length>0
-  if ((legacyProtocol && (mobileAttempted||!isWebAccountRuntimeEnabled())) || (isWebAccountRuntimeEnabled()&&markedBrowser&&!legacyProtocol&&!mobileAttempted) || (!legacyProtocol&&typeof rawProtocols==='string'&&rawProtocols.toLowerCase().includes('ecfc-legacy-view-v1.'))) {
+  if ((legacyProtocol && (mobileAttempted||!isWebAccountSessionSupported())) || (isWebAccountSessionSupported()&&markedBrowser&&!legacyProtocol&&!mobileAttempted) || (!legacyProtocol&&typeof rawProtocols==='string'&&rawProtocols.toLowerCase().includes('ecfc-legacy-view-v1.'))) {
     rejectUpgrade(socket,401,'Unauthorized',url.pathname);return null
   }
   if (accountProtocol || (typeof rawProtocols === 'string' && rawProtocols.toLowerCase().includes('ecfc-account-view-v1.'))) {
@@ -281,7 +281,7 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
       return null
     }
     let legacyAccountLease:LegacyAccountSocketLease|undefined
-    if(isWebAccountRuntimeEnabled()&&authenticatedToken){
+    if(isWebAccountSessionSupported()&&authenticatedToken){
       const claims=await verifySessionToken(authenticatedToken)
       const view=legacyAccountViewFromTokenClaims(claims), issued=legacyAccountIssuedAt(claims)
       const origin=new URL(firstHeader(request.headers.origin)||requestUrl(request).origin).origin
@@ -345,8 +345,8 @@ async function start() {
     ? startMobilePushWorker()
     : null
 
-  const accountDocumentPaths = isWebAccountRuntimeEnabled() ? loadWebAccountDocumentPaths(process.cwd(), dev) : undefined
-  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery, accountDocumentPaths, resolveLegacyAccountView)
+  const accountDocumentPaths = isWebAccountSessionSupported() ? loadWebAccountDocumentPaths(process.cwd(), dev) : undefined
+  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountSessionSupported, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery, accountDocumentPaths, resolveLegacyAccountView, webAccountStore.resolveDocument,isWebAccountRuntimeEnabled)
   const server = createServer((request, response) => {
     void dispatch(request, response)
   })

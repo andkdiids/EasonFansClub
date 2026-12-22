@@ -2,16 +2,16 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
-import { openBrowserAccountInvalidation, probeWebAccountDocument, type BrowserAccountView } from '@/lib/web-account-browser'
+import { openBrowserAccountInvalidation, probeWebAccountDocument, renewBrowserAccount, type BrowserAccountView } from '@/lib/web-account-browser'
 import { webAccountDocumentDraftGuard } from '@/lib/web-account-draft-guard'
 import { listenForOtherDocumentDrafts } from '@/lib/web-account-cross-tab-draft'
 
-type Props = Readonly<{ ownerId: string; view: BrowserAccountView | null; children: ReactNode }>
+type Props = Readonly<{ ownerId: string; view: BrowserAccountView | null; legacyVersion?:string; children: ReactNode }>
 
 /** Only mounted when the complete runtime is enabled. A broadcast is an
  * invalidation hint, never proof of a new identity; revalidate on the server. */
-export function WebAccountDocumentBoundary({ ownerId, view, children }: Props) {
-  const [identity] = useState(() => ({ ownerId, view }))
+export function WebAccountDocumentBoundary({ ownerId, view, legacyVersion,children }: Props) {
+  const [identity] = useState(() => ({ ownerId, view,legacyVersion }))
   const [retired, setRetired] = useState<null | 'clean' | 'preserve'>(null)
   const retiredRef = useRef(false)
 
@@ -20,12 +20,20 @@ export function WebAccountDocumentBoundary({ ownerId, view, children }: Props) {
     let pending = false
     let queued = false
     let timer: number | undefined
+    let lastRenewal=0
     async function verify() {
       if (stopped || retiredRef.current) return
       if (pending) { queued = true; return }
       pending = true
       try {
-        const status = await probeWebAccountDocument(identity)
+        let status = await probeWebAccountDocument(identity)
+        if(status==='current'&&identity.view&&document.visibilityState==='visible'&&Date.now()-lastRenewal>=3600000&&!stopped&&!retiredRef.current){
+          // A single foreground attempt per hour/document; the server's
+          // transaction also serialises racing tabs. Never renew inactive slots.
+          lastRenewal=Date.now()
+          const renewal=await renewBrowserAccount(identity.view)
+          if(renewal==='changed')status='changed'
+        }
         if (stopped || retiredRef.current || status !== 'changed') return
         retiredRef.current = true
         stopDraftListener?.()
@@ -60,11 +68,13 @@ export function WebAccountDocumentBoundary({ ownerId, view, children }: Props) {
     window.addEventListener('online', resumed)
     document.addEventListener('visibilitychange', resumed)
     void verify()
+    const foregroundRenewal=window.setInterval(()=>{if(document.visibilityState==='visible'&&identity.view)void verify()},3600000)
     return () => {
       stopped = true
       channel?.close()
       stopDraftListener?.()
       window.clearTimeout(timer)
+      window.clearInterval(foregroundRenewal)
       window.removeEventListener('focus', resumed)
       window.removeEventListener('pageshow', pageRestored)
       window.removeEventListener('online', resumed)

@@ -6,12 +6,14 @@ import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, rateLimitResponse } from '@/lib/security'
 import { verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/lib/web-account-credentials'
-import { isWebAccountRuntimeEnabled, webAccountStore as store } from '@/lib/web-account-runtime'
+import { getWebAccountAdminConfig,renewalFromAdminConfig } from '@/lib/web-account-admin-config'
+import { mayRenewWebAccountSlot } from '@/lib/web-account-validity'
+import { isWebAccountRuntimeEnabled,isWebAccountSessionSupported, webAccountStore as store } from '@/lib/web-account-runtime'
 import { getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
 import { legacyAccountViewFromIssue } from '@/lib/web-account-legacy-view'
 import { revokeWebAccountSockets, revokeLegacyAccountSockets } from '@/lib/web-account-socket-fence'
-import { deriveWebAccountEnrollmentHandle, parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
-import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountFenceCookieName, webAccountFenceCookieOptions, webAccountPolicy } from '@/lib/web-account-web-policy'
+import { deriveWebAccountEnrollmentHandle, digestWebAccountHandle,parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
+import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountFenceCookieName, webAccountFenceCookieOptions } from '@/lib/web-account-web-policy'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -63,11 +65,11 @@ function cookieHandle(request: NextRequest) {
   return { handle: tokens[0].value, invalid: false }
 }
 
-async function validatedLegacyProof(request: NextRequest) {
+async function validatedLegacyProof(request: NextRequest,configured?:{memberSeconds:number;adminSeconds:number}) {
   const sessionCookies = request.cookies.getAll(authCookieName)
   return prisma.$transaction(async (tx) => {
     for (const cookie of sessionCookies.slice(0, 3)) {
-      const proof = await webAccountProofFromLegacyCookie(cookie.value, tx)
+      const proof = await webAccountProofFromLegacyCookie(cookie.value, tx,configured)
       if (proof) return proof
     }
     return null
@@ -77,7 +79,7 @@ async function validatedLegacyProof(request: NextRequest) {
 // Minimal focus/resume probe. No saved-account metadata and no mutation.
 export async function HEAD(request: NextRequest) {
   const result = (status: number) => new NextResponse(null, { status, headers: privateHeaders })
-  if (!isWebAccountRuntimeEnabled()) return result(404)
+  if (!isWebAccountSessionSupported()) return result(404)
   const fetchSite = request.headers.get('sec-fetch-site')
   if (request.headers.has('authorization') || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) return result(403)
   const cookie = cookieHandle(request)
@@ -93,14 +95,18 @@ export async function HEAD(request: NextRequest) {
       return actor.containerId === container && actor.generation === parseWebAccountViewGeneration(generation) ? result(204) : result(409)
     }
     if (container !== null || generation !== null || !normalizedId(legacyOwner)) return result(409)
+    const legacyVersion=request.headers.get('x-ecfc-account-legacy-session')
+    if(legacyVersion!==null){
+      const pinned=getLegacyAccountRequestActor()
+      return pinned&&pinned.user.id===legacyOwner&&pinned.view.sessionVersion===legacyVersion?result(204):result(409)
+    }
     const proof = await validatedLegacyProof(request)
     if (!proof) return result(401)
     return proof.userId === legacyOwner ? result(204) : result(409)
   } catch { return result(503) }
 }
 export async function GET(request: NextRequest) {
-  const policy = webAccountPolicy()
-  if (!isWebAccountRuntimeEnabled()) return reply('DISABLED')
+  if (!isWebAccountSessionSupported()) return reply('DISABLED')
   const fetchSite = request.headers.get('sec-fetch-site')
   if (request.headers.has('authorization') || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) return reply('INVALID_ORIGIN')
   const cookie = cookieHandle(request)
@@ -108,9 +114,12 @@ export async function GET(request: NextRequest) {
   const assertedContainer = request.headers.get('x-ecfc-account-container')
   const assertedGeneration = request.headers.get('x-ecfc-account-generation')
   try {
+    const {config:policy}=await getWebAccountAdminConfig()
+    const canAdd=isWebAccountRuntimeEnabled()&&policy.enabled
     if (!cookie.handle) {
+      if(!canAdd)return reply('DISABLED')
       if (assertedContainer !== null || assertedGeneration !== null) return reply('STALE_ACCOUNT_VIEW')
-      const proof = await validatedLegacyProof(request)
+      const proof = await validatedLegacyProof(request,policy)
       return proof ? reply('NOT_ENROLLED', { maxSlots: policy.maxSlots, ownerId: proof.userId }) : reply('REAUTH_REQUIRED')
     }
     // Account metadata is private. An old page may not inspect a replacement
@@ -136,7 +145,7 @@ export async function GET(request: NextRequest) {
         lastUsedAt: lastUsedAt.toISOString(),
       }
     })
-    return reply('OK', { view: { containerId: container.id, generation: String(container.generation) }, accounts, maxSlots: policy.maxSlots })
+    return reply('OK', { view: { containerId: container.id, generation: String(container.generation) }, accounts, maxSlots: policy.maxSlots,canAdd })
   } catch (error) {
     console.warn('[web-account.list]', { name: error instanceof Error ? error.name : 'Unknown' })
     return reply('IDENTITY_UNAVAILABLE')
@@ -144,8 +153,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const policy = webAccountPolicy()
-  if (!isWebAccountRuntimeEnabled()) return reply('DISABLED')
+  if (!isWebAccountSessionSupported()) return reply('DISABLED')
   if (!sameOriginWebAccountMutation(request, process.env.NODE_ENV !== 'production')) return reply('INVALID_ORIGIN')
   try {
     const limit = await enforceApiRateLimit(request, null, { endpoint: '/api/auth/web-accounts', ip: { limit: 30, windowSeconds: 60 } })
@@ -155,14 +163,17 @@ export async function POST(request: NextRequest) {
     }
     const body = await boundedJson(request)
     if (!body) return reply('INVALID_INPUT')
+    const {config:policy}=await getWebAccountAdminConfig()
+    const canAdd=isWebAccountRuntimeEnabled()&&policy.enabled
     const cookie = cookieHandle(request)
     if (cookie.invalid) return reply('AUTH_REQUIRED')
     const handle = cookie.handle
     if (body.action === 'establish') {
+      if(!canAdd)return reply('DISABLED')
       if (handle) return reply('STALE_ACCOUNT_VIEW')
       const expectedUserId = normalizedId(body.expectedUserId)
       if (!expectedUserId) return reply('STALE_ACCOUNT_VIEW')
-      const login = await validatedLegacyProof(request)
+      const login = await validatedLegacyProof(request,policy)
       if (!login) return reply('REAUTH_REQUIRED')
       if (login.userId !== expectedUserId) return reply('STALE_ACCOUNT_VIEW')
       const legacyActor=getLegacyAccountRequestActor()
@@ -175,13 +186,14 @@ export async function POST(request: NextRequest) {
       const site = new URL(request.headers.get('origin') ?? request.headers.get('referer') ?? request.url).origin
       const stableHandle = deriveWebAccountEnrollmentHandle(login, site, process.env.JWT_SECRET)
       if(!stableHandle)return reply('IDENTITY_UNAVAILABLE')
-      const result = await store.establish(login, policy.memberSeconds, stableHandle)
+      const renewal=renewalFromAdminConfig(policy)
+      const result = await store.establish(login, renewal.retentionSeconds, stableHandle,renewal.browserSeconds)
       if (result.code !== 'ESTABLISHED') return reply(result.code)
       const originalView=legacyAccountViewFromIssue(login.userId,login.authenticatedAt)
       if(originalView)revokeLegacyAccountSockets(originalView,site)
       const view = { containerId: result.actor.containerId, generation: String(result.actor.generation) }
       const response = reply(result.code, { view })
-      response.cookies.set(webAccountCookieName, result.handle, webAccountCookieOptions(result.expiresAt))
+      response.cookies.set(webAccountCookieName, result.handle, webAccountCookieOptions(result.cookieExpiresAt))
       response.cookies.set(webAccountFenceCookieName,'1',webAccountFenceCookieOptions())
       response.cookies.set(authCookieName, '', getSessionCookieDeletionOptions(request))
       if (getSessionCookieDeletionOptions(request).domain) appendLegacyHostCookieDeletion(response, request)
@@ -193,15 +205,27 @@ export async function POST(request: NextRequest) {
     if (!containerId || parseWebAccountViewGeneration(generation) === null) return reply('STALE_ACCOUNT_VIEW')
     const view = { containerId, generation }
     const slotId = normalizedId(body.slotId)
+    if(body.action==='renew'){
+      const result=await store.renewActive(handle,view,renewalFromAdminConfig(policy),policy.renewEnabled?mayRenewWebAccountSlot:async()=>false)
+      // Never emit a Set-Cookie for an asynchronous renewal. The browser's
+      // bounded opaque pointer is stable; the authenticated slot is extended
+      // transactionally on the server only.
+      return reply(result.code)
+    }
     if (body.action === 'switch') {
       if (!slotId || ['active', 'all'].includes(slotId)) return reply('INVALID_INPUT')
+      const digest=digestWebAccountHandle(handle)
+      if(!digest)return reply('AUTH_REQUIRED')
+      const switchLimit=await enforceApiRateLimit(request,null,{endpoint:'/api/auth/web-accounts/switch',ip:{limit:30,windowSeconds:60},account:{key:digest,limit:policy.switchesPerMinute,windowSeconds:60}})
+      if(switchLimit){switchLimit.headers.set('Cache-Control',privateHeaders['Cache-Control']);return switchLimit}
       const result = await store.switch(handle, view, slotId)
       if (result.code === 'SWITCHED') revokeWebAccountSockets(containerId, result.actor.generation)
       return result.code === 'SWITCHED' ? reply(result.code, { view: { containerId, generation: String(result.actor.generation) } }) : reply(result.code)
     }
     if (body.action === 'add' || body.action === 'reverify') {
+      if(body.action==='add'&&!canAdd)return reply('DISABLED')
       if (body.action === 'reverify' && (!slotId || ['active', 'all'].includes(slotId))) return reply('INVALID_INPUT')
-      const proof = await verifyWebAccountCredentials(request, body)
+      const proof = await verifyWebAccountCredentials(request, body,body.action==='reverify',policy)
       if (proof.code === 'RATE_LIMITED') {
         const response = rateLimitResponse(proof.limit, '登入嘗試過於頻繁，請稍後再試')
         response.headers.set('Cache-Control', privateHeaders['Cache-Control'])
@@ -209,7 +233,7 @@ export async function POST(request: NextRequest) {
       }
       if (proof.code === 'INVALID_INPUT') return reply(proof.code, { errors: proof.errors, message: proof.message })
       if (proof.code !== 'VERIFIED') return reply(proof.code)
-      const result = await store.addOrReverify(handle, view, proof.login, policy.maxSlots, body.action === 'reverify' ? slotId! : undefined)
+      const result = await store.addOrReverify(handle, view, proof.login, policy.maxSlots, body.action === 'reverify' ? slotId! : undefined,renewalFromAdminConfig(policy))
       if (result.code === 'SAVED') revokeWebAccountSockets(containerId, result.actor.generation)
       return result.code === 'SAVED' ? reply(result.code, { view: { containerId, generation: String(result.actor.generation) } }) : reply(result.code)
     }
