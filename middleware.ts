@@ -4,6 +4,8 @@ import { authCookieName, getSessionCookieOptions, SESSION_MAX_AGE_SECONDS } from
 import { buildPublicAbsoluteUrl, getPublicOrigin, isLocalHostname, safeInternalPath } from '@/lib/url-safety'
 import { isCrossSiteRequest, isStateChangingMethod } from '@/lib/csrf'
 import { builtinDecorationAssets, siteDecorationEndpoint } from '@/lib/site-decoration'
+import { webAccountCookieName, webAccountPolicy } from '@/lib/web-account-web-policy'
+import { verifyWebAccountEdgeAdmission, webAccountAdmissionHeader } from '@/lib/web-account-edge-admission'
 const noStoreValue = 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'
 const immutableCacheValue = 'public, max-age=31536000, immutable'
 const publicFontCacheValue = 'public, max-age=3600, must-revalidate'
@@ -611,6 +613,22 @@ export async function middleware(request: NextRequest) {
     return withNoStoreHeaders(response)
   }
 
+  // A Web account container is not the old JWT and must not fall back to it.
+  // The custom Node server resolves its opaque cookie and fences each request;
+  // Edge accepts only its short-lived cryptographic admission proof.
+  // Management requests perform their own full cookie/view validation.
+  const webAccounts = request.cookies.getAll(webAccountCookieName)
+  if (webAccounts.length && pathname !== '/api/auth/web-accounts') {
+    const admitted = webAccounts.length === 1 && webAccountPolicy().enabled &&
+      !request.headers.has('authorization') &&
+      await verifyWebAccountEdgeAdmission(request.headers.get(webAccountAdmissionHeader), {
+        method: request.method, pathname, cookie: webAccounts[0].value,
+      }, process.env.JWT_SECRET)
+    if (!admitted) return unauthorizedApiResponse()
+    const clean = new Headers(request.headers)
+    clean.delete(webAccountAdmissionHeader)
+    return withNoStoreHeaders(NextResponse.next({ request: { headers: clean } }))
+  }
   if (guessSongMediaGatewayPaths.has(pathname)) {
     return NextResponse.next()
   }

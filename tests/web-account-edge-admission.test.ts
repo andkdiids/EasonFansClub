@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createServer, request as requestHttp } from 'node:http'
+import { NextRequest } from 'next/server'
+import { issueWebAccountEdgeAdmission, verifyWebAccountEdgeAdmission, webAccountAdmissionHeader } from '../lib/web-account-edge-admission'
+import { withWebAccountIngress, getWebAccountRequestActor } from '../lib/web-account-ingress'
+import { createWebAccountHandle } from '../lib/web-account-session-fence'
+import { webAccountCookieName } from '../lib/web-account-web-policy'
+import { middleware } from '../middleware'
+
+const secret = 'isolated-test-secret-for-edge-admission-2026'
+const cookie = createWebAccountHandle().handle
+const payload = { cookie, method: 'GET', pathname: '/settings/accounts' }
+
+test('internal admission proof binds the resolved cookie, path and method without raw credential exposure', async () => {
+  const token = await issueWebAccountEdgeAdmission(payload, secret)
+  assert.ok(token)
+  assert.ok(await verifyWebAccountEdgeAdmission(token, payload, secret))
+  assert.equal(await verifyWebAccountEdgeAdmission(token, { ...payload, method: 'POST' }, secret), false)
+  assert.equal(await verifyWebAccountEdgeAdmission(token, { ...payload, pathname: '/api/private' }, secret), false)
+  assert.equal(await verifyWebAccountEdgeAdmission(token, { ...payload, cookie: createWebAccountHandle().handle }, secret), false)
+  assert.equal(await verifyWebAccountEdgeAdmission(token, payload, 'different-key'), false)
+  assert.equal(await issueWebAccountEdgeAdmission(payload, undefined), null)
+  assert.equal(await issueWebAccountEdgeAdmission({ ...payload, pathname: '/_next/static/../api/private' }, secret), null)
+  const body = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+  assert.equal(JSON.stringify(body).includes(cookie), false)
+  assert.equal(body.userId, undefined)
+})
+
+test('real HTTP ingress admits only the exact settings document, protected view requests and canonical public assets', async () => {
+  const a = { userId: 'fixture-a', slotId: 'a', containerId: 'group-a', generation: 3 }
+  const handler = withWebAccountIngress(async (req, res) => {
+    const proof = req.headers[webAccountAdmissionHeader]
+    const signed = typeof proof === 'string' &&
+      await verifyWebAccountEdgeAdmission(proof, { cookie, method: req.method ?? '', pathname: req.url?.split('?')[0] ?? '' }, secret)
+    res.end(JSON.stringify({ signed, userId: getWebAccountRequestActor()?.userId ?? null, rawHeader: proof === 'forged' }))
+  }, async (value) => value === cookie ? a : null, () => true, () => secret)
+  const server = createServer((req, res) => { void handler(req, res) })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const addr = server.address()
+  assert.ok(addr && typeof addr !== 'string')
+  const nav = { accept: 'text/html,application/xhtml+xml', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+  const call = (path: string, headers: Record<string, string> = {}, method = 'GET', c: string | null = cookie) =>
+    new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+      const req = requestHttp({ host: '127.0.0.1', port: addr.port, path, method, headers: {
+        ...(c ? { cookie: webAccountCookieName + '=' + c } : {}), ...headers,
+      } }, res => {
+        let data = ''; res.setEncoding('utf8')
+        res.on('data', (chunk) => { data += String(chunk) })
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(data) }))
+      })
+      req.on('error', reject); req.end()
+    })
+  try {
+    const doc = await call('/settings/accounts', { ...nav, [webAccountAdmissionHeader]: 'forged' })
+    assert.deepEqual(doc, { status: 200, body: { signed: true, userId: a.userId, rawHeader: false } })
+    assert.equal((await call('/settings/accounts', { ...nav, rsc: '1' })).status, 409)
+    assert.equal((await call('/settings/accounts?_rsc=123', nav)).status, 409)
+    assert.equal((await call('/settings/accounts', nav, 'POST')).status, 409)
+    assert.equal((await call('/api/private', nav)).status, 409)
+    assert.equal((await call('/settings/accounts', nav, 'GET', createWebAccountHandle().handle)).status, 401)
+    assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '2' })).status, 409)
+    assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '3' })).body.signed, true)
+    assert.deepEqual((await call('/_next/static/chunks/a.js')).body, { signed: false, userId: null, rawHeader: false })
+    assert.equal((await call('/_next/static/../api/private')).status, 409)
+    assert.equal((await call('/_next/image')).status, 409)
+    assert.equal((await call('/api/private', { [webAccountAdmissionHeader]: 'forged' }, 'GET', null)).body.rawHeader, false)
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+test('Edge middleware only accepts the short-lived Node proof, and strips it from downstream headers', async () => {
+  const previousSecret = process.env.JWT_SECRET
+  const previousFlag = process.env.WEB_MULTI_ACCOUNT_V1
+  process.env.JWT_SECRET = secret
+  process.env.WEB_MULTI_ACCOUNT_V1 = '1'
+  try {
+    const token = await issueWebAccountEdgeAdmission(payload, secret)
+    assert.ok(token)
+    const url = 'https://ecfc.fans/settings/accounts'
+    const make = (value?: string) => new NextRequest(url, { headers: {
+      cookie: webAccountCookieName + '=' + cookie, ...(value ? { [webAccountAdmissionHeader]: value } : {}),
+    } })
+    assert.equal((await middleware(make())).status, 401)
+    assert.equal((await middleware(make('forged'))).status, 401)
+    const response = await middleware(make(token))
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('x-middleware-next'), '1')
+    assert.equal(response.headers.get('x-middleware-request-' + webAccountAdmissionHeader), null)
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/)
+    process.env.WEB_MULTI_ACCOUNT_V1 = '0'
+    assert.equal((await middleware(make(token))).status, 401)
+  } finally {
+    if (previousSecret === undefined) delete process.env.JWT_SECRET
+    else process.env.JWT_SECRET = previousSecret
+    if (previousFlag === undefined) delete process.env.WEB_MULTI_ACCOUNT_V1
+    else process.env.WEB_MULTI_ACCOUNT_V1 = previousFlag
+  }
+})
