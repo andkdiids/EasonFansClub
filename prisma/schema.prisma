@@ -5338,6 +5338,7 @@ model Task {
 model User {
   webAccountSlots WebAccountSlot[]
   PostDraftLifecycle PostDraftLifecycle[]
+  PostDraftLifecycleEnrollment PostDraftLifecycleEnrollment?
   ShunItemPackPurchase ShunItemPackPurchase[]
   ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")
   ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")
@@ -8695,4 +8696,11 @@ model PostDraftLifecycle {
   User       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, state, updatedAt, id])
+}
+
+// Explicit per-account consent; no enrollment is created from a read or an upgrade.
+model PostDraftLifecycleEnrollment {
+  userId String @id
+  enrolledAt DateTime @default(now())
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

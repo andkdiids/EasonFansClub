@@ -128,9 +128,9 @@ function proxyAdmission(port:number,host:string,origin:string,forwardedHost?:str
     });request.on('error',reject);request.end(payload)
   })
 }
-async function call(page:Page,path:string,init?:{method:string;body?:unknown}){
+async function call(page:Page,path:string,init?:{method:string;body?:unknown;headers?:Record<string,string>}){
   return page.evaluate(async({path,init})=>{
-    const response=await fetch(path,{cache:'no-store',credentials:'same-origin',...(init?{method:init.method,headers:{'content-type':'application/json'},body:JSON.stringify(init.body)}:{})})
+    const response=await fetch(path,{cache:'no-store',credentials:'same-origin',...(init?{method:init.method,headers:{'content-type':'application/json',...init.headers},body:JSON.stringify(init.body)}:{})})
     return {status:response.status,body:await response.json().catch(()=>null)}
   },{path,init})
 }
@@ -159,10 +159,10 @@ async function measureIdentity(page:Page,ownerId:string){
   const percentile=(q:number)=>Math.round(times[Math.max(0,Math.ceil(times.length*q)-1)]*10)/10
   return {samples:times.length,p50:percentile(.5),p95:percentile(.95),p99:percentile(.99)}
 }
-async function assertPrivate(page:Page,own:typeof a|typeof b,other:typeof a|typeof b){
-  const me=await call(page,'/api/auth/me'),draft=await call(page,'/api/posts/draft'),notices=await call(page,'/api/notifications?pageSize=20'),admin=await call(page,'/api/admin/security-settings/web-accounts'),checkin=await call(page,'/api/checkin')
+async function assertPrivate(page:Page,own:typeof a|typeof b,other:typeof a|typeof b,enrolled=false){
+  const me=await call(page,'/api/auth/me'),draft=await call(page,'/api/posts/draft',enrolled?{method:'GET',headers:{'x-post-draft-lifecycle':'2'}}:undefined),notices=await call(page,'/api/notifications?pageSize=20'),admin=await call(page,'/api/admin/security-settings/web-accounts'),checkin=await call(page,'/api/checkin')
   assert.equal(me.status,200);assert.equal(me.body?.user?.id,own.id)
-  assert.equal(draft.status,200);assert.equal(draft.body?.draft?.title,own.id+'-draft')
+  assert.equal(draft.status,200);assert.equal((enrolled?draft.body?.legacyDraft:draft.body?.draft)?.title,own.id+'-draft')
   assert.equal(notices.status,200);assert.ok(JSON.stringify(notices.body).includes(own.id+'-notice'));assert.ok(!JSON.stringify(notices.body).includes(other.id+'-notice'))
   assert.equal(admin.status,own.role==='SUPER_ADMIN'?200:403)
   assert.equal(checkin.status,200);assert.equal(checkin.body?.points,own.points)
@@ -346,6 +346,15 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const exactDraftPath=draftQaPath+'?id='+draftQaId
     const nativeDraftRequest=(method:string,path=exactDraftPath,data?:unknown)=>fetch(backendOrigin+path,{method,headers:{...nativeHeaders,...lifecycleHeaders},...(data!==undefined?{body:JSON.stringify(data)}:{})})
     if(draftLifecycleQa){
+      assert.equal((await nativeDraftRequest('GET',draftQaPath)).status,404)
+      await page.goto(origin+'/drafts',{waitUntil:'domcontentloaded',timeout:120000})
+      page.once('dialog',dialog=>dialog.accept())
+      const enroll=page.waitForResponse(res=>res.url()===origin+draftQaPath&&res.request().method()==='POST')
+      await page.getByRole('button',{name:'啟用新版草稿箱'}).click()
+      assert.equal((await enroll).status(),200)
+      await page.getByRole('region',{name:'草稿箱管理'}).waitFor({timeout:30000})
+      await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,a.id)
       const created=await nativeDraftRequest('PUT',draftQaPath,draftQaBody)
       assert.equal(created.status,200,'native draft: '+await created.clone().text())
       const visible=await context.request.get(origin+exactDraftPath,{headers:{...lifecycleHeaders,cookie:webAccountCookieName+'='+groupCookie.value,'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation}})
@@ -389,6 +398,8 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal((await db.postDraft.findUnique({where:{userId:b.id}}))?.title,b.id+'-draft')
     if(draftLifecycleQa){
       const currentHeaders={...lifecycleHeaders,cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1],origin}
+      assert.equal((await context.request.get(origin+draftQaPath,{headers:currentHeaders})).status(),404)
+      assert.equal((await context.request.post(origin+draftQaPath,{headers:currentHeaders,data:{confirm:'ENABLE_V2'}})).status(),200)
       const invisible=await context.request.get(origin+exactDraftPath,{headers:currentHeaders})
       assert.equal(invisible.status(),200);assert.deepEqual((await invisible.json()).drafts,[])
       const staleDelete=await context.request.delete(origin+draftQaPath,{headers:{...staleHeaders,...lifecycleHeaders},data:{drafts:[{id:draftQaId,version:1}]}})
@@ -399,7 +410,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     }
     await page.locator('section[aria-labelledby="web-account-heading"]').getByRole('button').filter({hasText:a.name}).first().click()
     await waitIdentity(page,a.id);await waitIdentity(other,a.id)
-    await assertPrivate(page,a,b)
+    await assertPrivate(page,a,b,draftLifecycleQa)
     assert.equal(await db.webAccountSlot.count({where:{containerId,revokedAt:null}}),2)
     await page.reload({waitUntil:'domcontentloaded'});await waitIdentity(page,a.id)
     const versionAfter=await page.locator('html').getAttribute('data-ecfc-account-scope');assert.ok(versionAfter?.startsWith(containerId+':'))

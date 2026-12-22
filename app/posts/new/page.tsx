@@ -1,4 +1,4 @@
-import { draftLifecycleEnabled } from '@/lib/post-draft-lifecycle-v2'
+import { draftLifecycleEnabled, draftLifecycleOwnerEnrolled } from '@/lib/post-draft-lifecycle-v2'
 import { redirect } from 'next/navigation'
 import { PostCreateForm } from '@/components/PostCreateForm'
 import { getCurrentUser } from '@/lib/auth'
@@ -23,8 +23,8 @@ export default async function NewPostPage({ searchParams }: { searchParams: Prom
   const user = await getCurrentUser()
   if (!user) redirect('/login')
 
-  const lifecycleWrites = draftLifecycleEnabled()
-  const lifecycle = lifecycleWrites || !!await prisma.postDraftLifecycle.findFirst({where:{userId:user.id},select:{id:true}})
+  const lifecycle = await draftLifecycleOwnerEnrolled(prisma,user.id)
+  const lifecycleWrites = lifecycle && draftLifecycleEnabled()
   const canPostAnnouncement = await hasAdminPermission(user, 'post_manage')
   const initialScheduleNow = new Date().toISOString()
   const boardRows = await prisma.board.findMany({

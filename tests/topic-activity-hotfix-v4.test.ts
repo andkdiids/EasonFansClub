@@ -243,6 +243,15 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const lifecycleSql = read('prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(lifecycleSql).digest('hex'), '4b0c16046b4f0ec407803595a2f9de336af227a7612dbb725aaa20ed58d07867')
   comparableBlocks.delete('PostDraftLifecycle')
+  const enrollmentField = 'PostDraftLifecycleEnrollment PostDraftLifecycleEnrollment?'
+  assert.equal(comparableBlocks.get('User')!.filter(field=>field===enrollmentField).length,1)
+  comparableBlocks.set('User', comparableBlocks.get('User')!.filter(field=>field!==enrollmentField))
+  assert.deepEqual(comparableBlocks.get('PostDraftLifecycleEnrollment'), [
+    'userId String @id', 'enrolledAt DateTime @default(now())', 'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+  ])
+  comparableBlocks.delete('PostDraftLifecycleEnrollment')
+  const enrollmentSql = read('prisma/migrations/20261223090000_post_draft_lifecycle_enrollment/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(enrollmentSql).digest('hex'), '3668a01080a7faeff4e2a1b3daadf2c0799e7e506f95300109accd68cda6c05b')
   // Composer media order is exactly two nullable JSON additions; the original schema checks still apply to everything else.
   for (const model of ['WebPostVideoSubmission', 'PostDraft']) {
     const fields = comparableBlocks.get(model)!
