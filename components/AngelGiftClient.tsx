@@ -935,13 +935,12 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
 
   return (
     <section className={`angel-gift-page ${styles.editorial}`} aria-labelledby="angel-gift-title">
-      <header className="angel-gift-heading">
-        <h1 id="angel-gift-title">天使的礼物</h1>
-      </header>
+      <h1 id="angel-gift-title" className={styles.visuallyHidden}>天使的礼物</h1>
 
       {!data.isAuthenticated ? <div className="angel-gift-login-note"><span>登录后才能执药、收藏勋章并保留余药。</span><Link href="/login?redirect=%2Fangel-gift">登录后进入药房 →</Link></div> : null}
       <section className="angel-gift-campaign-selector" aria-labelledby="angel-gift-campaign-selector-title" aria-busy={campaignLoading}>
-        <div className="angel-gift-campaign-selector-heading"><div><h2 id="angel-gift-campaign-selector-title">正在进行的主题</h2></div>{campaignLoading ? <span className="angel-gift-campaign-loading" role="status" aria-live="polite">正在读取所选主题…</span> : null}</div>
+        <h2 id="angel-gift-campaign-selector-title" className={styles.visuallyHidden}>正在进行的主题</h2>
+        {campaignLoading ? <div className="angel-gift-campaign-selector-heading"><span className="angel-gift-campaign-loading" role="status" aria-live="polite">正在读取所选主题…</span></div> : null}
         {data.campaignOptions.length ? <div className={`angel-gift-campaign-grid ${data.campaignOptions.length > 1 ? styles.multiRound : ''}`}>
           {data.campaignOptions.map((option) => {
             const selected = selectedCampaignId === option.id

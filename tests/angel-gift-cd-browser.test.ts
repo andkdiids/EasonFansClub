@@ -11,6 +11,7 @@ const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
 const output = process.env.ANGEL_GIFT_CD_OUTPUT
 const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
 const deckOnly = process.env.ANGEL_GIFT_CD_INTEGRATED_DECK === '1'
+const topOnly = process.env.ANGEL_GIFT_CD_CLEAN_TOP === '1'
 const receiptDepthOnly = process.env.ANGEL_GIFT_CD_RECEIPT_DEPTH_ONLY === '1'
 const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
@@ -188,6 +189,22 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       })
       await page.goto(origin)
       await page.bringToFront()
+      if (topOnly) {
+        const firstCard=page.locator('.angel-gift-campaign-card').first()
+        await firstCard.waitFor()
+        assert.equal(await page.locator('.angel-gift-heading').count(),0,'no visual page title wrapper or divider')
+        assert.equal(await page.locator('.angel-gift-campaign-selector-heading').count(),0,'no idle heading or reserved gap')
+        for(const selector of ['#angel-gift-title','#angel-gift-campaign-selector-title']){
+          const label=await page.locator(selector).boundingBox();assert.ok(label&&label.width<=1&&label.height<=1,'screen-reader label takes no flow space')
+        }
+        const start=await page.locator('.angel-gift-page').boundingBox(),card=await firstCard.boundingBox()
+        assert.ok(start&&card&&Math.abs(card.y-start.y)<=3,'theme card begins immediately within page content')
+        const radii=await page.locator('.angel-gift-campaign-card,.angel-gift-upcoming-card,.angel-gift-pharmacy-box,.angel-gift-panel').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).borderTopLeftRadius))
+        assert.ok(radii.length>=3&&radii.every(radius=>radius==='12px'),'all outer card corners are consistent: '+JSON.stringify(radii))
+        assert.equal(posts,0)
+        assert.deepEqual(errors,[])
+        await context.close();continue
+      }
       if (deckOnly) {
         await verifyIntegratedTransport(page, mobile, name)
         assert.equal(posts,1,'only the isolated receipt setup draws, never the transport')
@@ -891,7 +908,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       } finally { await adminContext.close() }
     } finally { await browser.close() }
   }
-  if (output && !(screenshotOnly || motionOnly || deckOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
+  if (output && !(screenshotOnly || motionOnly || deckOnly || topOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
 
 async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
