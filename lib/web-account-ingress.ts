@@ -77,6 +77,11 @@ export function withWebAccountIngress(
     if (path === '/api/auth/web-accounts' && (request.method === 'GET' || request.method === 'HEAD' || request.method === 'POST')) {
       return handle(request, response)
     }
+    // Once enrolled, legacy login/register/logout cannot replace the group
+    // or pretend to log out while other sessions remain. Use management only.
+    if (request.method === 'POST' && path && ['/api/auth/login', '/api/auth/register', '/api/auth/logout'].includes(path)) {
+      return finish(response, 409, 'WEB_ACCOUNT_MANAGEMENT_REQUIRED')
+    }
     if (!enabled() || request.headers.authorization !== undefined) {
       return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
     }

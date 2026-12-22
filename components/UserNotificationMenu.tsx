@@ -1,6 +1,7 @@
 'use client'
 
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+import { openWebAccountLogoutSelection } from '@/lib/web-account-logout'
 
 import Link from 'next/link'
 import { useState } from 'react'
@@ -35,6 +36,7 @@ export function UserNotificationMenu({
   const [loggingOut, setLoggingOut] = useState(false)
 
   async function handleLogout() {
+    if (openWebAccountLogoutSelection()) return
       if (loggingOut) return
 
   setLoggingOut(true)

@@ -2,6 +2,7 @@
 import { DecorationSlot } from '@/components/decorations/DecorationSlot'
 
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+import { openWebAccountLogoutSelection } from '@/lib/web-account-logout'
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -41,6 +42,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
   }, [menuOpen])
 
   async function logout() {
+    if (openWebAccountLogoutSelection()) return
     if ((await fetch('/api/auth/logout', { method: 'POST' })).ok) {
       await clearNavigationCache()
       if ('BroadcastChannel' in window) {

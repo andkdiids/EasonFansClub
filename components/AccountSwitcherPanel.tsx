@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { createBrowserAccountTransport, type BrowserAccountAction } from '@/lib/web-account-browser'
 import type { AccountSwitcherSnapshot, WebAccountRow } from '@/lib/web-account-snapshot'
@@ -35,6 +35,9 @@ export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdenti
   const [login, setLogin] = useState<'add' | WebAccountRow | null>(null)
   const [identifierType, setIdentifierType] = useState<'email' | 'phone'>('email')
   const [confirm, setConfirm] = useState<WebAccountRow | 'all' | 'current' | null>(null)
+  useEffect(() => {
+    if (window.location.hash === '#logout') setManage(true)
+  }, [])
   const locked = useRef(false)
   const accounts = [...snapshot.accounts].sort((a, b) => Number(b.current) - Number(a.current))
 

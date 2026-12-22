@@ -65,6 +65,12 @@ test('real HTTP ingress admits only the exact settings document, protected view 
     assert.equal((await call('/_next/static/../api/private')).status, 409)
     assert.equal((await call('/_next/image')).status, 409)
     assert.equal((await call('/api/private', { [webAccountAdmissionHeader]: 'forged' }, 'GET', null)).body.rawHeader, false)
+    for (const path of ['/api/auth/login', '/api/auth/register', '/api/auth/logout']) {
+      const managed = await call(path, { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '3' }, 'POST')
+      assert.equal(managed.status, 409)
+      assert.equal(managed.body.code, 'WEB_ACCOUNT_MANAGEMENT_REQUIRED')
+      assert.equal((await call(path, {}, 'POST', null)).status, 200)
+    }
   } finally {
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))

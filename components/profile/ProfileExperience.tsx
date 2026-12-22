@@ -2,6 +2,7 @@
 
 import { PROFILE_VIDEO_BATCH_SIZE, type ProfileVideoStatus } from '@/lib/profile-video-status'
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+import { openWebAccountLogoutSelection } from '@/lib/web-account-logout'
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
@@ -648,6 +649,7 @@ function MoreMenu({ isSelf, uid, userId, onClose, webAccountSettingsEnabled }: {
   const [logoutFailed, setLogoutFailed] = useState(false)
   const logoutPending = useRef(false)
   async function logout() {
+    if (openWebAccountLogoutSelection()) return
     if (!isSelf || logoutPending.current) return
     logoutPending.current = true
     setLoggingOut(true)

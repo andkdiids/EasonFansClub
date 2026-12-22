@@ -82,7 +82,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const themeInit = `(function(){try{var t=localStorage.getItem('ecfc-theme');if(t!=='day'&&t!=='midnight')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'day';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t==='midnight'?'dark':'light'}catch(e){}})()`
   const recovery = getWebAccountRecoveryView()
   if (recovery) return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="zh-CN" suppressHydrationWarning data-ecfc-account-view="1">
       <head><script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap({ containerId: recovery.containerId, generation: String(recovery.generation) }) }} /><script dangerouslySetInnerHTML={{ __html: themeInit }} /></head>
       <body>{children}</body>
     </html>
@@ -153,7 +153,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         {sessionUser && shunItemsFeatureEnabled() && <ShunDropToast key={sessionUser.id} userId={sessionUser.id} />}
   </>
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="zh-CN" suppressHydrationWarning data-ecfc-account-view={documentView ? "1" : undefined}>
       <head>
         {documentView && <script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap(documentView) }} />}
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
