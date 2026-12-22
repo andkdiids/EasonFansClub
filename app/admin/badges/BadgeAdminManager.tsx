@@ -3,6 +3,7 @@
 import { BadgeGifArtworkAdmin } from './BadgeGifArtworkAdmin'
 
 import { BadgeSerialConfig } from './BadgeSerialConfig'
+import { BadgeCdMusicConfig } from './BadgeCdMusicConfig'
 import { adminUserMatchLabels, type AdminUserSearchMatch } from '@/lib/admin-user-search'
 import { readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 
@@ -283,6 +284,18 @@ const MuseumMaterialPreview = dynamic(() => import('@/components/BadgeMuseumPrev
 export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtworkEnabled = false }: { initialBadges: AdminBadge[]; ruleTools?: React.ReactNode; adminKey: string; gifArtworkEnabled?: boolean }) {
   const [badges, setBadges] = useState(initialBadges)
   const [draft, setDraft] = useState<BadgeDraft | null>(null)
+  const [cdMusicFilter,setCdMusicFilter]=useState('')
+  const [cdMusicRows,setCdMusicRows]=useState<Record<string,{title:string;status:string}>|null>(null)
+  useEffect(()=>{
+    if(draft)return
+    const abort=new AbortController()
+    fetch('/api/admin/badges/cd-music',{cache:'no-store',signal:abort.signal}).then(async r=>{
+      if(!r.ok)throw Error('read failed')
+      const data=await r.json() as {bindings:{badgeId:string;title:string;status:string}[]}
+      if(!abort.signal.aborted)setCdMusicRows(Object.fromEntries(data.bindings.map(b=>[b.badgeId,b])))
+    }).catch(()=>{if(!abort.signal.aborted)setCdMusicRows(null)})
+    return()=>abort.abort()
+  },[draft])
   const [filters, setFilters] = useState<BadgeWorkspaceFilters>({ ...EMPTY_BADGE_FILTERS })
   const [pageNumber, setPageNumber] = useState(1)
   const [view, setView] = useState<'cards' | 'table'>('cards')
@@ -424,7 +437,8 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
     setShowMaterial(false)
     requestAnimationFrame(() => window.scrollTo({ top: sourceScroll.current, behavior: 'instant' }))
   }
-  const visibleBadges = useMemo(() => filterBadgeWorkspace(section === 'rules' ? badges.filter((badge) => badge.rule || badge.grantType === 'AUTO') : badges, filters), [badges, filters, section])
+  const visibleBadges = useMemo(() => filterBadgeWorkspace(section === 'rules' ? badges.filter((badge) => badge.rule || badge.grantType === 'AUTO') : badges, filters)
+    .filter(badge=>!cdMusicFilter||!cdMusicRows||(cdMusicFilter==='bound'?Boolean(cdMusicRows[badge.id]):(cdMusicRows[badge.id]?.status??'unbound')===cdMusicFilter)), [badges, filters, section,cdMusicFilter,cdMusicRows])
   const { rows, page, pageCount, first, last } = useMemo(() => paginateBadgeWorkspace(visibleBadges, pageNumber, pageSize), [visibleBadges, pageNumber, pageSize])
   const pageLinks = [...new Set([1, pageCount, page - 1, page, page + 1])].filter((number) => number > 0 && number <= pageCount).sort((a, b) => a - b)
   function selectSection(next: typeof section) {
@@ -975,7 +989,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 grow text-xs font-semibold text-slate-600 dark:text-slate-300">搜索勋章<input aria-label="搜索勋章" disabled={!workspaceRestored} value={filters.query} onChange={(event) => changeFilters({ query: event.target.value })} placeholder="勋章名称或编号" className="admin-badge-input" /></label>
           <button type="button" aria-expanded={showFilters} onClick={() => setShowFilters((current) => !current)} className="admin-badge-list-button">{showFilters ? '收起筛选' : '更多筛选'}</button>
-          <button type="button" onClick={() => changeFilters(EMPTY_BADGE_FILTERS)} className="admin-badge-list-button">重置</button>
+          <button type="button" onClick={() => {changeFilters(EMPTY_BADGE_FILTERS);setCdMusicFilter('')}} className="admin-badge-list-button">重置</button>
           <div className="badge-workspace-switch" aria-label="切换视图">
             <button type="button" aria-pressed={view === 'cards'} onClick={() => setView('cards')}>卡片</button>
             <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>表格</button>
@@ -986,6 +1000,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
           <label className="text-xs font-semibold">所属系列<select value={filters.seriesId} onChange={(event) => changeFilters({ seriesId: event.target.value })} className="admin-badge-input"><option value="">全部系列</option>{series.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label className="text-xs font-semibold">发放方式<select value={filters.grantType} onChange={(event) => changeFilters({ grantType: event.target.value })} className="admin-badge-input"><option value="">所有方式</option>{Object.entries(BADGE_GRANT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="text-xs font-semibold">勋章类型<select aria-label="勋章类型" value={filters.availability} onChange={(event) => changeFilters({ availability: event.target.value })} className="admin-badge-input"><option value="">全部类型</option><option value="PERMANENT">无活动期限</option><option value="LIMITED">限定</option><option value="UPCOMING">即将开放</option><option value="AVAILABLE">开放中</option><option value="ENDED">已结束</option></select></label>
+          <label className="text-xs font-semibold">唱片音乐<select value={cdMusicFilter} disabled={!cdMusicRows} onChange={e=>{setCdMusicFilter(e.target.value);setPageNumber(1)}} className="admin-badge-input"><option value="">全部状态</option><option value="bound">已绑定</option><option value="unbound">未绑定</option><option value="ready">片段已生成</option><option value="disabled">已禁用</option><option value="unavailable">暂无试听</option></select></label>
           <label className="text-xs font-semibold">排序<select value={filters.order} onChange={(event) => changeFilters({ order: event.target.value as BadgeWorkspaceFilters['order'] })} className="admin-badge-input"><option value="sortOrder">展示顺序</option><option value="ownerCount">获得人数</option><option value="rate">获得率</option><option value="createdAt">最近创建</option></select></label>
           <label className="text-xs font-semibold">可见性<select value={filters.visibility} onChange={(event) => changeFilters({ visibility: event.target.value })} className="admin-badge-input"><option value="">全部</option>{Object.entries(BADGE_VISIBILITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label className="text-xs font-semibold">稀有度<select value={filters.rarity} onChange={(event) => changeFilters({ rarity: event.target.value })} className="admin-badge-input"><option value="">全部</option>{Object.entries(BADGE_RARITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -1095,6 +1110,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
             </div>
           ) : null}
           <div className="md:col-span-2"><BadgeSerialConfig key={draft.id || 'new'} badgeId={draft.id} /></div>
+          <div className="md:col-span-2"><BadgeCdMusicConfig key={draft.id || 'new'} badgeId={draft.id} /></div>
           {draft.grantType === 'AUTO' && !draft.legacyAuto ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-100 bg-white p-3 md:col-span-2"><div><p className="text-xs font-black text-violet-800">规则操作</p><p className="mt-1 text-[11px] font-bold text-slate-500">预览只读；补发只处理符合条件且尚未拥有的用户，且需要先保存。限定勋章只按可证明的限定期数据扫描。</p>{getAutoRuleError(draft) ? <p className="mt-1 text-xs font-black text-red-600">{getAutoRuleError(draft)}</p> : null}{savedDraftBackfill ? <p className="mt-1 text-[11px] font-bold text-slate-500">{savedDraftBackfill.reason}</p> : null}</div><div className="flex flex-wrap gap-2"><button type="button" aria-label="预览已保存规则" title="预览已保存规则" disabled={busy || !draft.id || Boolean(getAutoRuleError(draft))} onClick={previewSavedDraft} className="admin-badge-list-button disabled:opacity-50">{draft.id ? '预览达标用户' : '保存后预览'}</button><button type="button" disabled={busy || !draft.id || !draft.ruleEnabled || Boolean(getAutoRuleError(draft)) || !savedDraftBackfill || savedDraftBackfill.disabled} onClick={backfillSavedDraft} className="admin-badge-list-button disabled:opacity-50">{draft.id ? savedDraftBackfill?.label || '暂不可扫描' : '保存后扫描'}</button></div></div> : null}
         </div></details>
         <details open={formSections.display} onToggle={(event) => { const open = event.currentTarget.open; setFormSections((current) => current.display === open ? current : { ...current, display: open }) }} className="mt-4 rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3"><summary className="cursor-pointer list-none text-sm font-black text-brand-950">展示设置与状态</summary><p className="mt-1 text-[11px] font-bold text-slate-500">勋章动画、昵称闪光、PNG、可佩戴和启用状态只影响展示与可用性，不改变历史获得记录。</p>
@@ -1138,7 +1154,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
               <div className="flex min-w-0 items-center gap-3" role={cell}>
                 {isTable && section === 'inventory' ? <input type="checkbox" disabled={busy} aria-label={`选择 ${badge.name}`} checked={selectedBadges.includes(badge.id)} onChange={(event) => { const checked = event.target.checked; setSelectedBadges((previous) => checked ? [...previous, badge.id] : previous.filter((id) => id !== badge.id)) }} /> : null}
                 <div className="badge-workspace-art">{badge.iconUrl ? <img src={badge.iconUrl} alt="" loading="lazy" decoding="async" className="h-12 w-12 object-contain" /> : <span aria-hidden="true">—</span>}</div>
-                <div className="min-w-0"><h3 className="break-words text-sm font-bold">{badge.name}</h3>{isTable ? <p className="break-all text-xs text-slate-500 dark:text-slate-400">{badge.code}</p> : owners}</div>{isTable ? null : status}
+                <div className="min-w-0"><h3 className="break-words text-sm font-bold">{badge.name}</h3>{cdMusicRows?.[badge.id]&&<p className="truncate text-xs text-slate-500" title={cdMusicRows[badge.id].title}>{cdMusicRows[badge.id].title} · {({ready:'片段已生成',disabled:'试听已禁用',unavailable:'暂无试听'} as Record<string,string>)[cdMusicRows[badge.id].status]}</p>}{isTable ? <p className="break-all text-xs text-slate-500 dark:text-slate-400">{badge.code}</p> : owners}</div>{isTable ? null : status}
               </div>
               {isTable ? <>
               <div className="min-w-0 text-xs text-slate-600 dark:text-slate-300" role={cell}><p>{badge.series?.name || '未分系列'}</p><p>{isLimitedBadge(badge) ? '限定勋章' : '普通勋章'} · {BADGE_GRANT_TYPE_LABELS[badge.grantType]}</p></div>
@@ -1157,7 +1173,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
               </div>
             </article>
           })}
-        </div> : <div className="badge-workspace-panel p-9 text-center text-sm text-slate-500 dark:text-slate-400"><p>没有符合条件的勋章。</p><button type="button" onClick={() => changeFilters(EMPTY_BADGE_FILTERS)} className="mt-2 text-blue-700 dark:text-blue-300">清除筛选</button></div>}
+        </div> : <div className="badge-workspace-panel p-9 text-center text-sm text-slate-500 dark:text-slate-400"><p>没有符合条件的勋章。</p><button type="button" onClick={() => {changeFilters(EMPTY_BADGE_FILTERS);setCdMusicFilter('')}} className="mt-2 text-blue-700 dark:text-blue-300">清除筛选</button></div>}
         </div>
         <nav className="badge-compact-pagination" aria-label="勋章分页">
           <span className="text-sm tabular-nums">共 {visibleBadges.length} 枚{rows.length ? ` · 当前 ${first}–${last} 枚` : ''}</span>

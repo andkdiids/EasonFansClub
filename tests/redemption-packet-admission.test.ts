@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -97,4 +98,25 @@ test('does not start a stale waiter even when active microtasks release before d
   await assert.rejects(expired, { name: 'RedemptionPacketAdmissionBusyError', reason: 'wait-timeout' })
   await active
   assert.equal(await admission.run('b', () => 'next claim'), 'next claim')
+})
+
+test('queued readers and claims keep their own request store across release and rejection', async () => {
+  const sessions = new AsyncLocalStorage<number>()
+  for (const samePacket of [false, true]) {
+    const admission = new RedemptionPacketAdmission({ maxConcurrent: 1, maxQueuedPerPacket: 32 })
+    const jobs = Array.from({ length: 20 }, (_, index) => sessions.run(index, () =>
+      admission.run(samePacket ? 'packet' : String(index), async () => {
+        assert.equal(sessions.getStore(), index)
+        await Promise.resolve()
+        assert.equal(sessions.getStore(), index)
+        if (index === 5) throw new Error('expected rejection')
+        return index
+      }).catch((error: Error) => {
+        assert.equal(error.message, 'expected rejection')
+        assert.equal(index, 5)
+        return index
+      }),
+    ))
+    assert.deepEqual(await Promise.all(jobs), Array.from({ length: 20 }, (_, index) => index))
+  }
 })

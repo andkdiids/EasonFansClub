@@ -13,6 +13,7 @@ import { lockShunItemUsers, postShunItemMovement } from '@/lib/shun-item-invento
 import { parseRewardSnapshot, type RedemptionRewardSnapshot } from '@/lib/redemption-reward'
 import { redemptionPacketAdmission } from '@/lib/redemption-packet-admission'
 import { feasiblePacketAmountRange, generatePacketAllocation, validatePacketAllocation, type PacketAllocationMode } from '@/lib/redemption-packet-allocation'
+import { publicImageUrl } from '@/lib/images'
 import { canEndPacketEarly, createShuffledPacketAmounts, packetBudgetValid, packetDraw, packetNoExpiryTimestamp, packetState } from '@/lib/redemption-packet-domain'
 
 import { parseCombinedPacketConfig, type CombinedPacketConfig } from '@/lib/redemption-packet-combined-config'
@@ -123,6 +124,18 @@ function mixedPrize(raw: Prisma.JsonValue | null) {
   const badge = parseRewardSnapshot(raw.badge ?? null)
   if(!badge || badge.type!=='BADGE' || !validInt(raw.badgeSlot,100000) || !validInt(raw.min,2147483647) || !validInt(raw.max,2147483647) || raw.max < raw.min)throw err('红包奖品暂不可用',409)
   return {badge,slot:raw.badgeSlot,min:raw.min,max:raw.max}
+}
+
+function publicClaimReward(raw: Prisma.JsonValue | null) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  if (isCombinedPacketReward(raw)) return raw
+  const frame = raw.avatarFrame
+  return {
+    type: raw.type, badgeName: raw.badgeName, badgeConverted: raw.badgeConverted,
+    badgeAlreadyOwned: raw.badgeAlreadyOwned, frameAlreadyOwned: raw.frameAlreadyOwned,
+    avatarFrame: frame && typeof frame === 'object' && !Array.isArray(frame) ? { name: frame.name } : undefined,
+    code: raw.code, quantity: raw.quantity,
+  }
 }
 
 function claimBadgeLabel(raw: Prisma.JsonValue | null) {
@@ -471,7 +484,7 @@ export async function readOwnedPacketClaimDetails(userId: string, receiptId: str
 }
 
 async function packetClaimDetailsFor(packet: RedemptionPacket, userId: string, before: number | null, personalCursor?: string | null) {
-  const base = { ...present(packet), records: [], nextBefore: null, nextCursor: null, luckySlot: null, luckyWinner: null }
+  const base = { ...present(packet), ...(packet.showRemaining ? {totalSlots:packet.totalSlots,claimedSlots:packet.claimedSlots} : {}), records: [], nextBefore: null, nextCursor: null, luckySlot: null, luckyWinner: null }
   if (!packet.showClaims) return base
   const where = { packetId: packet.id, status: 'GRANTED' }
   const combined = isCombinedPacketReward(packet.fixedReward)
@@ -499,12 +512,13 @@ async function packetClaimDetailsFor(packet: RedemptionPacket, userId: string, b
   }
   const ids=[...new Set([...page.map(row=>row.userId),...(winner?[winner.userId]:[])])]
   const people=ids.length ? await prisma.user.findMany({
-    where:{id:{in:ids},status:'ACTIVE',isDeleted:false},select:{id:true,nickname:true,nicknameModerationStatus:true,nicknameViolationDisplay:true},
+    where:{id:{in:ids},status:'ACTIVE',isDeleted:false},select:{id:true,nickname:true,avatarUrl:true,nicknameModerationStatus:true,nicknameViolationDisplay:true},
   }) : []
+  const avatars=new Map(people.map(person=>[person.id,publicImageUrl(person.avatarUrl)]))
   const names=new Map(people.map(person=>[person.id,getPublicUserDisplayName(person)]))
   return {...base,records:page.map(({userId:claimant,rewardSnapshot,priorityKey,groupLucky,rewardGroupKey,detailLucky,...row})=>({
       ...row,...claimBadgeLabel(rewardSnapshot),
-      ...(isCombinedPacketReward(rewardSnapshot) ? {reward:rewardSnapshot} : {}),
+      reward:publicClaimReward(rewardSnapshot),avatarUrl:avatars.get(claimant)??null,
       ...(combined ? {isLucky: detailLucky === undefined ? legacyDetailLucky({...row,userId:claimant,rewardSnapshot,groupLucky,rewardGroupKey},keys) : Boolean(detailLucky)}
         : isCombinedPacketReward(rewardSnapshot) ? {isLucky:Boolean(groupLucky)} : {}),
       nickname:names.get(claimant)||'一位院友',

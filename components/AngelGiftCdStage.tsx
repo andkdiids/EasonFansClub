@@ -1,9 +1,9 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type MouseEvent, type ReactNode } from 'react'
 import { toImageVariantUrl } from '@/lib/image-variants'
-import { cdHighestTier, cdTierLabel, cdTiming, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
+import { cdPrizeTierLabel, cdRevealStyle, cdTiming, isHiddenCdBadge, sortCdPrizes, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
 import { BadgeMuseumPreview, useBadgeMuseumMotion, type BadgeMuseumMotionStatus } from '@/components/BadgeMuseumPreview'
 import { createCdAudio } from './angel-gift-cd-audio'
@@ -22,16 +22,29 @@ type Props = {
   sound: boolean
   onComplete: () => void
   onDetails?: (selection: CdInspectSelection) => void
+  borrowedId?: string
+  attachAward?: (node: HTMLDivElement | null) => void
+  deck?: CdDeckInteraction
 }
 const ease = (value: number) => 1 - (1 - value) ** 3
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
 const pad = (value: number) => String(value).padStart(2, '0')
 const tau = Math.PI * 2
 const swatches = ['#403a32', '#512d30', '#253c43', '#403348', '#383f31', '#5c4034']
-export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; cabinet: boolean; opener: HTMLElement; origin: { x: number; y: number; width: number; height: number } }
-export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, opener: HTMLElement, cabinet = false): CdInspectSelection {
-  const origin = opener.getBoundingClientRect()
-  return { prize, index, theme, opener, cabinet, origin: { x: origin.x, y: origin.y, width: origin.width, height: origin.height } }
+export type CdDeckInteraction = {
+  dragging: boolean
+  canLoad: (prize: CdPrize) => boolean
+  canQuickPlay?: (prize:CdPrize)=>boolean
+  begin: (event: PointerEvent<HTMLElement>, prize: CdPrize, onLift?: () => void, onRollback?: () => void) => void
+  preventDragClick: (event: MouseEvent<HTMLElement>) => void
+  load: (prize: CdPrize, trusted: boolean) => void
+}
+export type CdInspectSelection = { prize: CdPrize; index: number; theme: CdShelfTheme; caseTitle: string; cabinet: boolean; opener: HTMLElement; printSource?: string; origin: { x: number; y: number; width: number; height: number } }
+export function createCdInspectSelection(prize: CdPrize, index: number, theme: CdShelfTheme, caseTitle: string, opener: HTMLElement, cabinet = false): CdInspectSelection {
+  const origin = (opener.querySelector('[data-cd-case-front]') ?? opener).getBoundingClientRect()
+  const print = opener.querySelector<HTMLImageElement>("[data-disc-art]")
+  const printSource = print?.naturalWidth ? print.getAttribute("src") || undefined : undefined
+  return { prize, index, theme, caseTitle, opener, cabinet, printSource, origin: { x: origin.x, y: origin.y, width: origin.width, height: origin.height } }
 }
 
 const Chop = ({ className }: { className?: string }) => <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -49,7 +62,7 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
   const [imageError, setImageError] = useState('')
   const image = prize.image && prize.image !== imageError ? prize.image : null
   const mask = image && prize.badgeId ? getMuseumFoilMask(image) || image : null
-  return <span className={`${css.art} ${className}`} data-cd-prize-type={prize.type}>
+  return <span className={`${css.art} ${className}`} data-cd-prize-type={prize.type} data-disc-motion-ready={motion?.ready || undefined}>
     {image || motion ? <>
       {image ? <Image src={image} alt="" fill sizes="(max-width: 480px) 155px, 240px" unoptimized draggable={false} onError={() => setImageError(prize.image || '')} className={motion?.ready || waitForGif && prize.motion ? css.hiddenPoster : undefined} /> : null}
       {motion ? <Image key={motion.url} src={motion.url} alt="" fill sizes="(max-width: 480px) 155px, 240px" unoptimized draggable={false} onLoad={loaded} onError={failed} className={motion.ready ? undefined : css.hiddenPoster} /> : null}
@@ -61,8 +74,8 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
   </span>
 }
 
-export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean }) {
-  const { prize, origin, index, theme, opener, cabinet } = selection
+export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false, deck, overlay }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean; deck?: CdDeckInteraction; overlay?: ReactNode }) {
+  const { prize, origin, index, theme, caseTitle, opener, cabinet, printSource } = selection
   const ref = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const savedFocus = useRef<HTMLElement | null>(null)
@@ -72,34 +85,71 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const initiated = useRef(false)
   const historyKey = useId()
   const [closing, setClosing] = useState(false)
+  const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
+  const [returningBadge, setReturningBadge] = useState(false)
+  const [revealedPlate, setRevealedPlate] = useState(false)
+  const [landingStyle, setLandingStyle] = useState<CSSProperties>()
+  const [artAspect, setArtAspect] = useState(1)
+  const interactiveBadge = Boolean(prize.badgeId && prize.image)
+  // Bare museum art occupies 94% of its stage, then 92% of the art well.
+  // Match the original print's full-bleed 1.28 scale when the still badge seats.
+  const staticBadge = interactiveBadge && !prize.motion
+  const discPrintZoom = (staticBadge ? 1.28 / (.94 * .92) : 1.28) * Math.max(artAspect, 1 / artAspect)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
-  const [sourceStyle, setSourceStyle] = useState<CSSProperties>({})
+  // Return to the exact captured shelf print before the case travels home.
+  // Keep one plate across seating instead of fading back to the shelf poster mid-preview.
+  // Mount a still print behind the closed lid. The first open disc and the
+  // returned disc now use the same cropped pixels, not poster vs. museum art.
+  const nativePrint = staticBadge || (view !== 'opening' && (motionStatus === 'playing' || revealedPlate || view !== 'disc'))
+  const expanded = !closing && (view === 'to-badge' || view === 'badge')
+  // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
+  const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
+  useEffect(() => {
+    const next = view === 'opening' ? 'disc' : view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
+    if (closing || !next) return
+    const timeout = window.setTimeout(() => setView(next), reduced ? 0 : view === 'opening' ? 1140 : 940)
+    return () => window.clearTimeout(timeout)
+  }, [view, closing, reduced])
+  const [sourceStyle] = useState<CSSProperties>(() => {
+    const width = Math.min(216, window.innerWidth * .48)
+    return {
+      "--from-x": "calc(" + (origin.x + origin.width / 2) + "px - 50vw)",
+      "--from-y": "calc(" + (origin.y + origin.height / 2) + "px - 49dvh)",
+      "--from-scale-x": Math.max(.05, origin.width / width),
+      "--from-scale-y": Math.max(.05, origin.height / (width / 1.13)),
+      "--sleeve": sleeveColor(prize, swatches[index % swatches.length]),
+    } as CSSProperties
+  })
 
   function close(alreadyBack = false) {
     if (initiated.current) return
     initiated.current = true
     if (!alreadyBack && history.state?.ecfcCdInspection === historyKey) history.back()
+    const needsMorph = view === 'badge' || view === 'to-badge' || view === 'to-disc'
+    setReturningBadge(needsMorph)
+    // The live slot can reflow while the dialog is open. The opening snapshot is not a landing target.
+    const face = opener.querySelector('[data-cd-case-front]') ?? opener
+    const destination = face.isConnected ? face.getBoundingClientRect() : null
+    if (destination && destination.width > 0 && destination.height > 0) {
+      const width = Math.min(216, window.innerWidth * .48)
+      setLandingStyle({
+        '--return-x': 'calc(' + (destination.x + destination.width / 2) + 'px - 50vw)',
+        '--return-y': 'calc(' + (destination.y + destination.height / 2) + 'px - 49dvh)',
+        '--return-scale-x': Math.max(.05, destination.width / width),
+        '--return-scale-y': Math.max(.05, destination.height / (width / 1.13)),
+      } as CSSProperties)
+    }
     setClosing(true)
-    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : 920)
+    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 1840)
   }
   const closeAction = useRef(close)
   closeAction.current = close
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog) return
     savedFocus.current = opener.isConnected ? opener : document.activeElement as HTMLElement | null
-    const size = () => {
-      const w = window.innerWidth, h = window.innerHeight, box = Math.min(216, w * .48)
-      setSourceStyle({
-        '--from-x': `${origin.x + origin.width / 2 - w / 2}px`,
-        '--from-y': `${origin.y + origin.height / 2 - h * .49}px`,
-        '--from-scale': clamp(origin.width / box, .22, 1.12),
-        '--inspect-light': theme.light,
-      } as CSSProperties)
-    }
     const originalX = window.scrollX, originalY = window.scrollY
-    size()
     dialog.showModal()
     closeRef.current?.focus({ preventScroll: true })
     const handleBack = () => {
@@ -117,57 +167,129 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
       window.removeEventListener('popstate', handleBack)
       if (dialog.open) dialog.close()
       if (Math.abs(window.scrollY - originalY) > 1) window.scrollTo(originalX, originalY)
-      savedFocus.current?.focus({ preventScroll: true })
+      const source = savedFocus.current
+      if (source?.isConnected) window.requestAnimationFrame(() => {
+        if (source.isConnected && document.activeElement === document.body) source.focus({ preventScroll: true })
+      })
     }
-  }, [historyKey, opener, origin, theme.light])
+  }, [historyKey, opener])
 
-  return <dialog ref={ref} className={css.inspectDialog} style={sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-reduced={reduced || undefined}
+  return <dialog ref={ref} className={css.inspectDialog} style={landingStyle ? { ...sourceStyle, ...landingStyle } : sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
-    <div className={css.inspectFlight} aria-hidden="true">
-      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet }} />
+    <div className={css.inspectFlight} data-inspect-flight="">
+      {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} /></div> : null}
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil inspection={
+        <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge) || undefined}>
+          <div className={css.inspectTexture} style={{'--disc-print-zoom':discPrintZoom} as CSSProperties} data-static-print={staticBadge || undefined} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}
+            onPointerDownCapture={deck?.canLoad(prize) && view === 'badge' ? event => {
+              if(event.pointerType === 'mouse' && !event.altKey) return
+              deck.begin(event,prize,()=>setView(reduced ? 'disc' : 'to-disc'),()=>setView(reduced ? 'badge' : 'to-badge'))
+            } : undefined}
+            onClickCapture={deck?.preventDragClick}>
+            {view === 'opening' && !staticBadge ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
+          </div>
+          <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
+            data-manual={interactiveBadge && view === 'badge' || undefined}
+            disabled={closing || (view !== "disc" && view !== "badge") || (view === "disc" && preparingGif)}
+            onPointerDown={deck?.canLoad(prize) && view === 'disc' ? event => deck.begin(event,prize) : undefined}
+            onClickCapture={deck?.preventDragClick}
+            onClick={() => {
+              if (view === "disc") setRevealedPlate(true)
+              setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))
+            }} />
+        </div>} />
     </div>
-    <div className={css.inspectReveal}>
+    <div className={css.inspectControls}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
-      {prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} /> : <div className={css.detailArt}><CdPrizeArt prize={prize} play={prize.motion} admin={admin} /></div>}
       {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
+      {view === "badge" && !closing ? <>
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
+      </> : null}
+      {deck&&(deck.canQuickPlay?.(prize)??deck.canLoad(prize)) ? <CdLoadButton deck={deck} prize={prize}
+        blocked={closing || (view !== 'disc' && view !== 'badge') || preparingGif}
+        onLift={() => { if(view === 'badge') setView(reduced ? 'disc' : 'to-disc') }}
+        onRollback={view === 'badge' ? () => setView(reduced ? 'badge' : 'to-badge') : undefined} /> : null}
     </div>
+    {overlay}
   </dialog>
 }
 
-function CdDiscInk({ prize, cabinet = false }: { prize: CdPrize; cabinet?: boolean }) {
+function CdLoadButton({ deck, prize, blocked, onLift, onRollback }: { deck:CdDeckInteraction; prize:CdPrize; blocked:boolean; onLift:()=>void; onRollback?:()=>void }) {
+  return <button type="button" className={css.deckLoadQuick} data-cd-load-quick=""
+    aria-label="装入唱片机" aria-disabled={blocked || undefined}
+    onPointerDown={event=>{if(!blocked) deck.begin(event,prize,onLift,onRollback)}} onClickCapture={deck.preventDragClick}
+    onClick={event=>{if(!blocked){onLift();deck.load(prize,event.nativeEvent.isTrusted)}}}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.3"/><circle cx="12" cy="12" r="1.75"/><path d="M15.4 6.9a5.1 5.1 0 0 1 2.1 3.1M8.6 17.1a5.1 5.1 0 0 1-2.1-3.1" strokeLinecap="round"/>
+    </svg>
+  </button>
+}
+
+export function CdDeckDisc({ prize }: { prize: CdPrize }) {
+  return <span className={css.deckDisc} data-deck-disc="" aria-hidden="true"><CdDiscInk prize={prize} /><DiscHub /></span>
+}
+
+function CdDiscInk({ prize, cabinet = false, backingOnly = false, printSource, showFoil = false }: { prize: CdPrize; cabinet?: boolean; backingOnly?: boolean; printSource?: string; showFoil?: boolean }) {
   const [failed, setFailed] = useState<string[]>([])
   // Badge.iconUrl is the public still poster (last valid frame for a dynamic
   // badge). Never request the separate original GIF for a closed case.
   const source = prize.image && !/\.gif(?:[?#]|$)/i.test(prize.image) ? prize.image : null
-  const thumb = toImageVariantUrl(source, 'thumb-sm')
+  const thumb = printSource ?? toImageVariantUrl(source, 'thumb-sm')
   const artwork = thumb && !failed.includes(thumb) ? thumb : source && !failed.includes(source) ? source : null
   const grayscale = cabinet && prize.type === 'BADGE' && !prize.owned
-  return <span className={css.discInk} data-cd-disc-ink="" data-unowned={grayscale || undefined}>
+  const foilMask = showFoil && !grayscale && source && prize.badgeId ? getMuseumFoilMask(source) : undefined
+  return <span className={css.discInk} data-cd-disc-ink="" data-print-replaced={backingOnly || undefined} data-unowned={grayscale || undefined}>
     {artwork ? <span className={css.discPrintLayer}>
-      <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printBleed} unoptimized loading="lazy" draggable={false} aria-hidden="true" />
-      <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printedBadge} data-disc-art="" unoptimized loading="lazy" draggable={false} onError={() => setFailed(current => current.includes(artwork) ? current : [...current, artwork])} />
-    </span> : <Chop />}
+      <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printBleed} unoptimized loading={printSource ? "eager" : "lazy"} draggable={false} aria-hidden="true" />
+      <Image src={artwork} alt="" fill sizes="(max-width: 480px) 145px, 170px" className={css.printedBadge} data-disc-art="" unoptimized loading={printSource ? "eager" : "lazy"} draggable={false} onError={() => setFailed(current => current.includes(artwork) ? current : [...current, artwork])} />
+      {foilMask ? <span className={css.foil} data-disc-foil="" style={{ maskImage: "url(" + JSON.stringify(foilMask) + ")" }} /> : null}
+    </span> : backingOnly ? null : <Chop />}
   </span>
 }
 
-function JewelFront({ prize, palette, cabinet = false, hinged = false }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean }) {
+function spineTitleLength(title: string) {
+  return Array.from(title).reduce((length, character) => length + (character.codePointAt(0)! > 255 ? 2 : 1), 0)
+}
+
+function JewelEdges({ lid = false, caseTitle }: { lid?: boolean; caseTitle?: string }) {
+  return <span className={css.jewelEdges} data-lid-edge={lid || undefined} aria-hidden="true">
+    <i>{caseTitle ? <svg className={css.sideStamp} viewBox="0 0 14 164" preserveAspectRatio="none" aria-hidden="true"><text data-cd-spine-title="" x="7" y="82" dominantBaseline="central" textAnchor="middle" transform="rotate(90 7 82)" textLength={spineTitleLength(caseTitle) > 27 ? 138 : undefined} lengthAdjust="spacingAndGlyphs">{caseTitle}</text></svg> : null}</i>
+    <i>{caseTitle ? <svg className={css.sideStamp} viewBox="0 0 14 164" preserveAspectRatio="none" aria-hidden="true"><text data-cd-spine-title="" x="7" y="82" dominantBaseline="central" textAnchor="middle" transform="rotate(90 7 82)" textLength={spineTitleLength(caseTitle) > 27 ? 138 : undefined} lengthAdjust="spacingAndGlyphs">{caseTitle}</text></svg> : null}</i>
+    <i /><i />
+  </span>
+}
+
+function DiscHub() {
+  return <span className={css.opticalHub} aria-hidden="true" />
+}
+
+function sleeveColor(prize: CdPrize, palette: string) {
+  return prize.sleeve?.background?.startsWith("#") ? prize.sleeve.background : palette
+}
+
+function SleeveImage({ prize }: { prize: CdPrize }) {
   const background = prize.sleeve?.background
-  return <span className={css.front} data-hinged={hinged || undefined} style={{ '--sleeve': background?.startsWith('#') ? background : palette } as CSSProperties}>
-    {!hinged && background && !background.startsWith('#') && !/\.gif(?:[?#]|$)/i.test(background) ? <Image src={background} alt="" fill sizes="180px" className={css.sleeveImage} unoptimized draggable={false} loading="lazy" /> : null}
-    <span className={css.coverRule} />
+  return background && !background.startsWith("#") && !/\.gif(?:[?#]|$)/i.test(background)
+    ? <Image src={background} alt="" fill sizes="180px" className={css.sleeveImage} unoptimized draggable={false} loading="lazy" />
+    : null
+}
+
+function JewelFront({ prize, palette, cabinet = false, hinged = false, printSource }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean; printSource?: string }) {
+  return <span className={css.front} data-cd-case-front="" data-hinged={hinged || undefined} style={{ "--sleeve": sleeveColor(prize, palette) } as CSSProperties}>
+    {!hinged ? <SleeveImage prize={prize} /> : null}
+    {!hinged ? <span className={css.coverRule} /> : null}
     {!hinged ? <span className={css.pressedDisc} data-cd-disc="" aria-hidden="true">
-      <CdDiscInk prize={prize} cabinet={cabinet} />
-      <span className={css.discStamp} />
+      <CdDiscInk prize={prize} cabinet={cabinet} printSource={printSource} />
+      <DiscHub />
       <span className={css.discEtching} />
     </span> : null}
-    <span className={css.spine}>{prize.series && prize.series !== prize.title ? prize.series : ''}</span>
+    <span className={css.spine} aria-hidden="true"><svg className={css.caseBrand} viewBox="0 0 12 37" aria-hidden="true"><text data-cd-case-brand="" x="6" y="7" textAnchor="middle"><tspan x="6">E</tspan><tspan x="6" dy="8">C</tspan><tspan x="6" dy="8">F</tspan><tspan x="6" dy="8">C</tspan></text></svg></span>
     <span className={css.glass} />
   </span>
 }
 
-export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPrize[]; theme: CdShelfTheme; onDetails: (selection: CdInspectSelection) => void }) {
+export function AngelGiftCdCabinet({ prizes, theme, title, onDetails, borrowedId, deck }: { prizes: CdPrize[]; theme: CdShelfTheme; title: string; onDetails: (selection: CdInspectSelection) => void; borrowedId?: string; deck?: CdDeckInteraction }) {
   const cabinetRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(3)
   useEffect(() => {
@@ -193,10 +315,11 @@ export function AngelGiftCdCabinet({ prizes, theme, onDetails }: { prizes: CdPri
     {rows.length ? rows.map((row, rowIndex) => <div className={css.archiveShelf} data-cd-shelf-row={rowIndex} key={row[0].id}>
       {row.map((prize, local) => {
         const i = rowIndex * columns + local
-        return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i}
+        return <button key={prize.id} type="button" className={css.archiveCase} data-cabinet-cd={i} data-borrowed={borrowedId === prize.id || undefined}
           aria-label={prize.type === 'BADGE' ? `查看${prize.title}勋章卡` : `查看唱片 ${prize.title}`}
-          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, event.currentTarget, true))}>
-          <JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
+          onPointerDown={deck?.canLoad(prize) ? event=>deck.begin(event,prize) : undefined} onClickCapture={deck?.preventDragClick}
+          onClick={(event) => onDetails(createCdInspectSelection(prize, i, theme, title, event.currentTarget, true))}>
+          <JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} cabinet />
         </button>
       })}
     </div>) : <div className={css.archiveEmpty}>本期暂无可陈列唱片</div>}
@@ -207,15 +330,17 @@ function DrawDiscMark() {
   return <span className={css.drawDiscMark} data-draw-disc-mark="" aria-hidden="true" />
 }
 
-type MysteryProps = { theme: CdShelfTheme } & (
+type MysteryProps = {
+  inspection?: ReactNode; showDiscTexture?: boolean; showDiscFoil?: boolean; theme: CdShelfTheme } & (
   { title: string; browsing?: never } |
-  { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean } }
+  { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean; caseTitle: string; printSource?: string } }
 )
 
-function Mystery({ title, theme, browsing }: MysteryProps) {
+function Mystery({ title, theme, browsing, inspection, showDiscTexture, showDiscFoil }: MysteryProps) {
   return <div className={css.mystery}>
-    <div className={css.tray}><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} /> : null}</div></div>
-    <div className={css.lid}>
+    <div className={css.tray} data-inspect-tray={Boolean(browsing) || undefined}>{browsing ? <SleeveImage prize={browsing.prize} /> : null}<JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} backingOnly={showDiscTexture} printSource={browsing.printSource} showFoil={showDiscFoil} /> : null}<DiscHub />{browsing ? <span className={css.discEtching} /> : null}</div>{inspection}</div>
+    <div className={css.lid} data-inspect-lid={Boolean(browsing) || undefined}>
+      <JewelEdges lid />
       {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : <>
         {theme.mysteryCover ? <Image className={css.mysteryBackdrop} src={theme.mysteryCover} alt="" fill sizes="220px" unoptimized /> : null}
         <div className={css.mysteryCover}>
@@ -227,8 +352,57 @@ function Mystery({ title, theme, browsing }: MysteryProps) {
   </div>
 }
 
+export function CdResultCaseFace({ prize, index, title }: { prize: CdPrize; index: number; title: string }) {
+  return <span className={css.resultCaseFace} aria-hidden="true"><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[index % swatches.length]} /></span>
+}
+
+/** Receipt cases share the preview's optical tray, lid, ink, masking and reverse-morph timing. */
+export function CdResultJewel({ prize, index, title, theme, reduced, artHost, fromStage, sealing, deck }: {
+  prize: CdPrize; index: number; title: string; theme: CdShelfTheme; reduced: boolean
+  artHost?: (node: HTMLDivElement | null) => void; fromStage?: boolean; sealing?: boolean; deck?: CdDeckInteraction
+}) {
+  const [view, setView] = useState<'disc' | 'to-badge' | 'badge' | 'to-disc'>(() => fromStage && prize.type === 'BADGE' && !!prize.image && !reduced ? 'badge' : 'disc')
+  const [mounting, setMounting] = useState(view === 'badge')
+  const expanded = view === 'badge' || view === 'to-badge'
+  const isBadge = prize.type === 'BADGE' && !!prize.image
+  const palette = swatches[index % swatches.length]
+  const canLoad = deck?.canLoad(prize) ?? false
+  const transitioning = !!sealing || mounting || (view !== 'disc' && view !== 'badge')
+  const fold = () => { if(view === 'badge') setView(reduced ? 'disc' : 'to-disc') }
+  const restoreBadge = view === 'badge' ? () => setView(reduced ? 'badge' : 'to-badge') : undefined
+  useEffect(() => {
+    if (!mounting || sealing) return
+    const timer = window.setTimeout(() => { setMounting(false); setView('to-disc') }, 460)
+    return () => window.clearTimeout(timer)
+  }, [mounting, sealing])
+  useEffect(() => {
+    if (sealing && expanded) { setMounting(false); setView(reduced ? 'disc' : 'to-disc'); return }
+    const target = view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
+    if (!target) return
+    const timer = window.setTimeout(() => setView(target), reduced ? 0 : 940)
+    return () => window.clearTimeout(timer)
+  }, [expanded, reduced, sealing, view])
+  return <div className={`${css.resultJewel} ${css.inspectFlight}`} data-result-disc="" data-reduced={reduced || undefined} data-expanded={expanded || undefined} data-sealing={sealing || undefined}
+    style={{ '--sleeve': sleeveColor(prize, palette) } as CSSProperties}>
+    <Mystery theme={theme} browsing={{ prize, palette, cabinet: false, caseTitle: title }} showDiscTexture={isBadge && view !== 'disc'} showDiscFoil />
+    {isBadge ? <div className={css.resultReelPlane} data-result-reel-plane="">
+      <div className={css.inspectReel} data-view={view} data-expanded={expanded || undefined} data-returning-disc={view === 'to-disc' || undefined}>
+        <div className={css.inspectTexture} data-native-print={view !== 'disc' || undefined}>
+          {artHost ? <div className={css.resultAwardHost} ref={artHost} /> : <CdPrizeArt prize={prize} play />}
+        </div>
+        <button type="button" className={css.inspectToggle} disabled={!canLoad && transitioning} aria-disabled={canLoad && transitioning || undefined}
+          style={view === 'disc' || view === 'badge' ? undefined : { pointerEvents: 'none' }}
+          aria-label={expanded ? '恢复圆形唱片' : '查看完整勋章'}
+          onPointerDown={canLoad && !transitioning ? event => deck?.begin(event,prize,fold,restoreBadge) : undefined} onClickCapture={deck?.preventDragClick}
+          onClick={() => {if(!transitioning)setView(expanded ? reduced ? 'disc' : 'to-disc' : reduced ? 'badge' : 'to-badge')}} />
+      </div>
+    </div> : null}
+    {deck && (deck.canQuickPlay?.(prize)??canLoad) ? <CdLoadButton deck={deck} prize={prize} blocked={transitioning} onLift={fold} onRollback={restoreBadge} /> : null}
+  </div>
+}
+
 function batchStyle(prize: CdPrize, theme: CdShelfTheme): CSSProperties {
-  return { '--batch-ink': theme.tiers[prize.rarity ?? 'white'].color } as CSSProperties
+  return { '--batch-ink': isHiddenCdBadge(prize) ? '#ffd48e' : theme.tiers[prize.rarity ?? 'white'].color } as CSSProperties
 }
 
 function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: readonly CdPrize[]; theme: CdShelfTheme; admin: boolean; sound: boolean; audio: Props['audio']; onComplete: () => void }) {
@@ -238,11 +412,11 @@ function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: r
   function reveal(index: number) {
     if (open.includes(index)) return
     setOpen((current) => current.includes(index) ? current : [...current, index])
-    if (sound) { audio.open(); audio.reveal(draw[index].rarity ?? 'white') }
+    if (sound) { audio.open(); audio.reveal(isHiddenCdBadge(draw[index]) ? 'gold' : draw[index].rarity ?? 'white') }
   }
   useEffect(() => {
     if (!auto || pending < 0) return
-    const timer = window.setTimeout(() => reveal(pending), draw[pending].rarity === 'gold' ? 550 : 295)
+    const timer = window.setTimeout(() => reveal(pending), (isHiddenCdBadge(draw[pending]) || draw[pending].rarity === 'gold') ? 550 : 295)
     return () => window.clearTimeout(timer)
     // The next pending slot drives the shared reveal queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -252,9 +426,9 @@ function BatchReveal({ draw, theme, admin, sound, audio, onComplete }: { draw: r
     <div className={css.batchGrid} data-size={draw.length}>
       {draw.map((prize, index) => {
         const revealed = open.includes(index)
-        return <button type="button" key={prize.id} className={css.batchCard} data-revealed={revealed || undefined} data-tier={revealed ? prize.rarity ?? 'white' : undefined} style={revealed ? batchStyle(prize, theme) : undefined} aria-label={revealed ? prize.title : `揭晓唱片 ${index + 1}`} onClick={() => reveal(index)}>
+        return <button type="button" key={prize.id} className={css.batchCard} data-revealed={revealed || undefined} data-tier={revealed ? isHiddenCdBadge(prize) ? 'hidden' : prize.rarity ?? 'white' : undefined} style={revealed ? batchStyle(prize, theme) : undefined} aria-label={revealed ? prize.title : `揭晓唱片 ${index + 1}`} onClick={() => reveal(index)}>
           <span className={css.batchNumber}>{pad(index + 1)}</span>
-          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdTierLabel[prize.rarity ?? 'white']}</span></> : <DrawDiscMark />}
+          {revealed ? <><span className={css.miniDisc} /><CdPrizeArt prize={prize} admin={admin} play={index === open.at(-1)} />{prize.type !== 'BADGE' ? <strong>{prize.title}</strong> : null}<span className={css.miniTier}>{cdPrizeTierLabel(prize)}</span></> : <DrawDiscMark />}
         </button>
       })}
     </div>
@@ -330,7 +504,7 @@ function SceneParticles({ canvas, active, time, strength, tier, theme, visible }
   ctx.globalAlpha = 1
 }
 
-export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, paused = false, reduced = false, admin = false, audio, sound, onComplete, onDetails }: Props) {
+export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, paused = false, reduced = false, admin = false, audio, sound, onComplete, onDetails, borrowedId, attachAward, deck }: Props) {
   const ordered = useMemo(() => sortCdPrizes(prizes), [prizes])
   const stage = useRef<HTMLElement>(null)
   const transport = useRef<HTMLDivElement>(null)
@@ -354,13 +528,15 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
   const position = useRef(0)
   const goal = useRef(0)
   const manualUntil = useRef(0)
+  const deckDragging = useRef(false)
+  deckDragging.current = deck?.dragging ?? false
   const blockClick = useRef(false)
   const complete = useRef(onComplete)
   complete.current = onComplete
-  const pointer = useRef<{ id: number; x: number; y: number; start: number; last: number; stamp: number; velocity: number; axis?: 'x' | 'y' } | null>(null)
+  const pointer = useRef<{ id: number; x: number; y: number; start: number; last: number; stamp: number; velocity: number; stepPx: number; axis?: 'x' | 'y' } | null>(null)
   const timeline = useRef({ key: '', elapsed: 0, step: '', completed: false, tick: 0 })
   const key = draw?.map((entry) => entry.id).join('/') || ''
-  const tier = draw ? cdHighestTier(draw) : 'white'
+  const { hidden, tier } = cdRevealStyle(draw)
   const timing = useMemo(() => cdTiming(theme, tier), [theme, tier])
   const max = Math.max(0, ordered.length - 1)
 
@@ -435,6 +611,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     let nextIdle = 0
     const initial = performance.now()
     const nodes = slots.current
+    const previousRackPose = new WeakMap<HTMLButtonElement, string>()
     const transportStyle = transport.current?.style
     const styles = lens.current?.style
     const cam = camera.current?.style
@@ -502,7 +679,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
           if (draw && draw.length > 1) setBatch(true)
           else complete.current()
         }
-      } else if (visible && foreground && !reduced && ordered.length > 1 && !waiting && !paused && !focusLock && !pointer.current && now >= manualUntil.current) {
+      } else if (visible && foreground && !reduced && ordered.length > 1 && !waiting && !paused && !focusLock && !pointer.current && !deckDragging.current && now >= manualUntil.current) {
         if (!nextIdle) nextIdle = now + theme.idleInterval
         transportStyle?.setProperty('--progress', String(clamp(1 - (nextIdle - now) / theme.idleInterval)))
         if (now >= nextIdle) {
@@ -534,10 +711,19 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
         const z = -depth * 41
         const rotateY = sign * Math.min(56, depth * 24 + separation * 17)
         const pitch = -10 - Math.min(depth, 4) * 6 - (active ? 12 * flutter : 0)
+        // No redundant DOM writes while the shelf is stationary; particles and input remain display-rate.
+        const poseKey = [offset, separation, pitch + drift].join(":")
+        if (previousRackPose.get(node) === poseKey) return
+        previousRackPose.set(node,poseKey)
         node.style.transform = `translate3d(calc(${x}% * var(--rack-spread)), ${y}%, ${z}px) rotateX(${pitch + drift}deg) rotateY(${rotateY}deg) rotateZ(${sign * Math.min(depth, 4) * -3}deg)`
-        node.style.zIndex = String(90 - Math.round(depth * 13))
-        node.style.opacity = String(clamp(1 - depth * .095) * (1 - separation * .48))
-        node.style.filter = `brightness(${Math.max(.53, 1 - depth * .12)})`
+        const layer = String(90 - Math.round(depth * 13))
+        if (node.style.zIndex !== layer) node.style.zIndex = layer
+        // Opacity and filters on the case itself flatten its 3D descendants.
+        // Apply lighting to the individual faces, not to their shared 3D parent.
+        node.style.setProperty('--case-opacity', String(clamp(1 - depth * .075) * (1 - separation * .48)))
+        node.style.setProperty('--case-brightness', String(Math.max(.64, 1 - depth * .105)))
+        node.style.setProperty('--shadow-width', String(1 + Math.abs(Math.sin(rotateY * Math.PI / 180)) * .28))
+        node.style.setProperty('--shadow-shift', `${sign * depth * 1.4}%`)
       })
       cam?.setProperty('--push', String(1 + lift * .12))
       cam?.setProperty('--shade', String(drawDim))
@@ -550,8 +736,8 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
       j?.setProperty('--case-fade', String(1 - shown * .80))
       a?.setProperty('--award', String(shown))
       a?.setProperty('--award-opacity', String(clamp(shown * 2.5)))
-      if (c && !reduced) SceneParticles({ canvas: c, active, time: active ? seconds : (now - initial) / 1000, strength: active ? Math.max(ink * .91, charge * .58) : 0, tier, theme, visible })
-      if (visible && !resultReady && (!reduced || active)) frame = requestAnimationFrame(renderSafely)
+      if (c && !reduced && !paused) SceneParticles({ canvas: c, active, time: active ? seconds : (now - initial) / 1000, strength: active ? Math.max(ink * .91, charge * .58) : 0, tier, theme, visible })
+      if (visible && !resultReady && !paused && (!reduced || active)) frame = requestAnimationFrame(renderSafely)
     }
     function renderSafely(now: number) {
       try { render(now) }
@@ -578,7 +764,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     // Hold the projection under the pointer. The previous glide may still
     // be settling when a touch starts on a neighboring CD.
     goal.current = position.current
-    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: position.current, last: event.clientX, stamp: performance.now(), velocity: 0 }
+    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: position.current, last: event.clientX, stamp: performance.now(), velocity: 0, stepPx: Math.max(1,event.currentTarget.clientWidth * .22) }
   }
   function move(event: PointerEvent<HTMLDivElement>) {
     const state = pointer.current
@@ -600,7 +786,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     state.velocity = now - state.stamp > 90 ? 0 : (event.clientX - state.last) / Math.max(10, now - state.stamp)
     state.stamp = now; state.last = event.clientX
     manualUntil.current = now + 3900
-    goal.current = clamp(state.start - dx / (event.currentTarget.clientWidth * .22), 0, max)
+    goal.current = clamp(state.start - dx / state.stepPx, 0, max)
     if (reduced) { position.current = goal.current; indexRef.current = Math.round(goal.current); setIndex(indexRef.current) }
   }
   function release(event: PointerEvent<HTMLDivElement>, cancelled = false) {
@@ -622,7 +808,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
   const stageStyle = { '--light': theme.light, '--background': theme.background, '--accent': theme.accent, '--brightness': theme.brightness, '--cover-size': theme.coverSize, '--tier': theme.tiers[tier].color } as CSSProperties
   const drawRunning = Boolean(key)
   const showControls = !drawRunning && !waiting && !paused
-  return <section ref={stage} className={css.stage} style={stageStyle} aria-label="天使的礼物 CD 收藏架" data-stage={moment} data-material={material} data-animate={visible && !reduced} data-drawing={drawRunning || undefined}>
+  return <section ref={stage} className={css.stage} style={stageStyle} aria-label="天使的礼物 CD 收藏架" data-stage={moment} data-material={material} data-animate={visible && !reduced && !paused} data-hidden-draw={hidden || undefined} data-drawing={drawRunning || undefined}>
     <div className={css.chamber} ref={camera}>
       {theme.backgroundImage ? <Image className={css.chamberImage} src={theme.backgroundImage} alt="" fill sizes="(max-width: 650px) 100vw, 680px" unoptimized /> : null}
       <div className={css.arch} />
@@ -642,19 +828,26 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
         {displayed.map((prize, local) => {
           const i = rangeStart + local, offset = i - index
           return <button type="button" key={prize.id} data-cd-index={i} className={css.album} disabled={!showControls} tabIndex={i === index && showControls ? 0 : -1}
-            data-active={i === index || undefined}
+            data-active={i === index || undefined} data-borrowed={borrowedId === prize.id || undefined}
             style={{ '--initial-x': `${offset * 25}%`, '--initial-y': `${-Math.abs(offset) * 8}%`, '--initial-z': `${-Math.abs(offset) * 49}px`, '--initial-roll': `${Math.sign(offset) * Math.min(62, Math.abs(offset) * 28)}deg`, zIndex: 90 - Math.abs(offset) * 13 } as CSSProperties}
             ref={(node) => { if (node) slots.current.set(prize.id, node); else slots.current.delete(prize.id) }}
             aria-label={`查看奖品 ${prize.title}`}
+            onPointerDown={deck?.canLoad(prize) && i === index ? event=>{
+              if(!(event.target instanceof Element) || !event.target.closest('[data-cd-rack-grip]'))return
+              event.stopPropagation()
+              goal.current = position.current
+              manualUntil.current = performance.now() + 4500
+              deck.begin(event,prize)
+            } : undefined} onClickCapture={deck?.preventDragClick}
             onClick={(event) => {
               if (blockClick.current || !onDetails) return
               const source = event.currentTarget
               goal.current = position.current
               manualUntil.current = performance.now() + 3900
               if (sound && !reduced) { audio.prepare(); audio.open() }
-              onDetails(createCdInspectSelection(prize, i, theme, source))
+              onDetails(createCdInspectSelection(prize, i, theme, title, source))
             }}
-          ><JewelFront prize={prize} palette={swatches[i % swatches.length]} /></button>
+          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} />{deck?.canLoad(prize) && i === index ? <span className={css.deckGrip} data-cd-rack-grip="" aria-hidden="true"><i/><i/><i/></span> : null}</button>
         })}
         {!ordered.length ? <div className={css.empty}><Chop /><span>本期暂无可展示藏品</span></div> : null}
       </div>
@@ -663,7 +856,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
     <canvas className={css.particles} ref={canvas} aria-hidden="true" />
     {drawRunning ? <>
       <div className={css.flyingCase} ref={jewel} aria-hidden="true"><Mystery theme={theme} title={title} /></div>
-      <div className={css.flyingPrize} ref={award} aria-hidden="true">{solo && draw?.[0] ? <><CdPrizeArt prize={draw[0]} admin={admin} play={visible && !reduced} /><span>{cdTierLabel[tier]}{draw[0].type === 'BADGE' ? '' : ' · ' + draw[0].title}</span></> : null}
+      <div className={css.flyingPrize} ref={award} aria-hidden="true">{solo && draw?.[0] ? <>{attachAward ? <div ref={attachAward} className={css.stageAwardHost} /> : <CdPrizeArt prize={draw[0]} admin={admin} play={visible && !reduced} />}<span>{cdPrizeTierLabel(draw[0])}{draw[0].type === 'BADGE' ? '' : ' · ' + draw[0].title}</span></> : null}
         {visibleDraw && draw && draw.length > 1 && !batch ? <div className={css.fan} data-fan-size={draw.length}>
           {draw.map((prize, i) => <span key={prize.id} style={{ '--fan-index': (i % 5) - 2, '--fan-row': Math.floor(i / 5), '--fan-delay': `${i * 23}ms` } as CSSProperties}><DrawDiscMark /></span>)}
         </div> : null}

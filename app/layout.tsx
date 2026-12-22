@@ -9,6 +9,10 @@ import { NotificationProvider } from '@/components/NotificationProvider'
 import { NotificationToast } from '@/components/NotificationToast'
 import { PerformanceAudit } from '@/components/PerformanceAudit'
 import { MusicPlayerProvider } from '@/components/music/MusicPlayerProvider'
+import { CdMusicRoot } from '@/components/CdMusicRoot'
+import { cookies } from 'next/headers'
+import { authCookieName } from '@/lib/auth-cookie'
+import { createHash } from 'node:crypto'
 import { VirtualKeyboardManager } from '@/components/VirtualKeyboardManager'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { getCurrentUser, getSessionUserFromCookie, isAuthServiceUnavailableError } from '@/lib/auth'
@@ -102,6 +106,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     : emptyUnreadSummary
   const ecenterFeatures = sessionUser ? await getEcenterFeaturesForUser(Boolean(canAccessAdmin), sessionUser.id) : []
   const logoUrl = publicImageUrl(appearance?.images.navLogoUrl || appearance?.images.logoUrl)
+  const cdEnabled=process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'&&Boolean(sessionUser)
+  const cdScope=cdEnabled?createHash('sha256').update((await cookies()).getAll(authCookieName).map(c=>c.value).join('\n')).digest('hex'):''
   const shellUser = sessionUser ? {
     id: sessionUser.id,
     uid: sessionUser.uid,
@@ -125,11 +131,13 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <NotificationProvider userId={sessionUser?.id || null} initialSummary={unreadSummary}>
           <DecorationProvider key={sessionUser?.id ?? "guest"} viewerId={sessionUser?.id ?? null} initial={decoration} personalPreference={decorationControls} sitewide>
           <DecorationSnow />
-          <MusicPlayerProvider>
+          {cdEnabled&&sessionUser?<CdMusicRoot key={sessionUser.id+':'+cdScope} viewerId={sessionUser.id} scope={cdScope}>
+            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>{children}</AppShell>
+          </CdMusicRoot>:<MusicPlayerProvider>
             <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>
               {children}
             </AppShell>
-          </MusicPlayerProvider>
+          </MusicPlayerProvider>}
           </DecorationProvider>
         </NotificationProvider>
         <NotificationToast enabled={Boolean(sessionUser)} />

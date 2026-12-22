@@ -133,5 +133,38 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     assert.equal(ownedPage.campaign?.cdCabinet?.find(x=>x.badgeId===collectionReward.id)?.probability,null)
     const otherPage=await getPharmacyPageData(noPoints.id,active.id)
     assert.deepEqual(otherPage.campaign?.cdCabinet?.map(x=>x.badgeId),[visible.id],'one account cannot see another account’s revealed cabinet rewards')
+    assert.equal(ownedPage.campaign?.cdCabinet?.find(x=>x.badgeId===hidden.id)?.isHiddenBadge,true)
+    assert.equal(ownedPage.campaign?.cdCabinet?.find(x=>x.badgeId===collectionReward.id)?.isHiddenBadge,undefined)
+    assert.doesNotMatch(JSON.stringify(otherPage),/do not leak|hidden-cd.png|Invisible CD/)
+
+    const hiddenRound=await prisma.pharmacyCampaign.create({data:{
+      title:'hidden receipt QA',status:'ACTIVE',drawCost:7,...window,
+      PharmacyPrize:{create:{type:'BADGE',badgeId:hidden.id,weight:100,isHidden:true}},
+    },include:{PharmacyPrize:true}})
+    const hiddenUser=await seed(200)
+    const receipts=[]
+    for (const drawCount of [1,5,10]) {
+      const hreq={userId:hiddenUser.id,campaignId:hiddenRound.id,drawCount,idempotencyKey:randomUUID(),now}
+      const outcome=await executePharmacyDraws(hreq)
+      assert.equal(outcome.draws.length,drawCount)
+      assert.ok(outcome.draws.every(row=>row.isHiddenBadge===true && row.animationRarity==='white'))
+      assert.equal(outcome.draws.filter(row=>row.isNewBadge).length,drawCount===1 ? 1 : 0)
+      assert.equal(outcome.draws.filter(row=>row.isDuplicate).length,drawCount===1 ? 0 : drawCount)
+      assert.deepEqual((await readCommittedPharmacyDraw(hreq))?.draws,outcome.draws)
+      assert.deepEqual((await executePharmacyDraws(hreq)).draws,outcome.draws)
+      assert.equal(await readCommittedPharmacyDraw({...hreq,userId:noPoints.id}),null)
+      receipts.push({req:hreq,draws:outcome.draws})
+    }
+    assert.equal((await getPharmacyHistoryPage(hiddenUser.id,hiddenRound.id,{pageSize:50})).items.filter(row=>row.isHiddenBadge===true).length,16)
+    assert.equal(await prisma.pointLog.count({where:{userId:hiddenUser.id,action:'PHARMACY_DRAW_COST'}}),16)
+    assert.equal(await prisma.userBadge.count({where:{userId:hiddenUser.id,badgeId:hidden.id}}),1)
+
+    const linkedHiddenPrize=hiddenRound.PharmacyPrize[0]
+    const legacy=receipts[0]
+    await prisma.pharmacyDraw.update({where:{id:legacy.draws[0].id},data:{isHiddenBadge:null}})
+    assert.equal((await readCommittedPharmacyDraw(legacy.req))?.draws[0].isHiddenBadge,true,'legacy receipt resolves its exact linked configured badge')
+    await prisma.pharmacyPrize.update({where:{id:linkedHiddenPrize.id},data:{badgeId:visible.id,isHidden:false}})
+    assert.equal((await readCommittedPharmacyDraw(legacy.req))?.draws[0].isHiddenBadge,undefined,'legacy receipt cannot inherit another badge configuration')
+    assert.deepEqual((await readCommittedPharmacyDraw(receipts[1].req))?.draws,receipts[1].draws,'new receipts preserve the committed flag through prize edits')
   }finally{await prisma.$disconnect()}
 })

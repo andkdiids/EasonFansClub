@@ -10,6 +10,9 @@ const requireLocal = createRequire(join(process.cwd(), 'package.json'))
 const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
 const output = process.env.ANGEL_GIFT_CD_OUTPUT
 const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
+const deckOnly = process.env.ANGEL_GIFT_CD_INTEGRATED_DECK === '1'
+const receiptDepthOnly = process.env.ANGEL_GIFT_CD_RECEIPT_DEPTH_ONLY === '1'
+const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
 const origin = 'http://localhost:56328'
 const now = '2026-12-21T09:00:00.000+08:00'
@@ -19,7 +22,7 @@ const samples = actualArt ? ['抱拥这分钟', '不来也不去', '超错', '�
 
 const testPrizes: CdPrize[] = samples.map((title, i) => ({
   id:'p'+i, title, type:'BADGE', image:'/qa-badge-'+i+'.svg', badgeId:'badge'+i,
-  probability:12.5, owned:i===0, motion:actualArt&&i===5, series: i===0 ? 'Recording Sessions I' : undefined, sleeve:{...DEFAULT_CD_SLEEVE, order:i},
+  probability:12.5, owned:i===0 || motionOnly && i===5, motion:(actualArt||motionOnly)&&i===5, series: i===0 ? 'Recording Sessions I' : undefined, sleeve:{...DEFAULT_CD_SLEEVE, order:i},
 }))
 testPrizes.push({ id:'fee',title:'挂号费 × 27',type:'POINTS',rewardAmount:27,probability:25,sleeve:{...DEFAULT_CD_SLEEVE,order:100} })
 const extra: CdPrize = { id:'hidden',title:'隐藏验收样本',type:'BADGE',badgeId:'hidden-badge',image:'/hidden-must-not-read.svg' }
@@ -39,7 +42,7 @@ function sampleArt(i: number) {
     '<path d="M64 28c4 19 14 28 31 34-17 5-27 15-31 36-4-21-14-31-31-36 17-6 27-15 31-34Z" fill="#f0d6a7" stroke="#fff1cb" stroke-width="1.5"/><circle cx="64" cy="63" r="12" fill="#473132" stroke="#fff4ce"/>',
     '<path d="M37 67c8 24 39 31 53 1-16 10-24-2-18-30-27 1-38 13-35 29Z" fill="#eed1a9" stroke="#fff3d1"/><path d="m90 40 2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#fff7e5"/>',
   ]
-  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><radialGradient id="metal" cy=".3"><stop stop-color="'+ink+'"/><stop offset=".54" stop-color="#885c49"/><stop offset="1" stop-color="#2c2231"/></radialGradient><linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fde9b6"/><stop offset=".43" stop-color="#b8875e"/><stop offset=".7" stop-color="#ffdfb2"/><stop offset="1" stop-color="#a37750"/></linearGradient></defs><path d="M64 6 79 14 96 17 103 31 115 43 114 60 120 77 110 91 103 108 86 111 64 122 43 113 25 110 18 94 7 79 13 63 11 44 24 31 31 17 48 14Z" stroke="url(#gold)" stroke-width="3" fill="url(#metal)"/><circle cx="64" cy="64" r="49" fill="none" stroke="url(#gold)" stroke-width="1.3"/><circle cx="64" cy="64" r="43" fill="#201924" fill-opacity=".45" stroke="#f7ca98" stroke-dasharray="2 2"/>'+symbols[i % symbols.length]+'<text x="64" y="111" text-anchor="middle" font-size="7" letter-spacing="1.2" fill="#ffe6ba" font-family="serif">ECFC</text></svg>'
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><radialGradient id="metal" cy=".3"><stop stop-color="'+ink+'"/><stop offset=".54" stop-color="#885c49"/><stop offset="1" stop-color="#2c2231"/></radialGradient><linearGradient id="gold" x2="1" y2="1"><stop stop-color="#fde9b6"/><stop offset=".43" stop-color="#b8875e"/><stop offset=".7" stop-color="#ffdfb2"/><stop offset="1" stop-color="#a37750"/></linearGradient></defs><path d="M64 6 79 14 96 17 103 31 115 43 114 60 120 77 110 91 103 108 86 111 64 122 43 113 25 110 18 94 7 79 13 63 11 44 24 31 31 17 48 14Z" stroke="url(#gold)" stroke-width="3" fill="url(#metal)"/><circle cx="64" cy="64" r="49" fill="none" stroke="url(#gold)" stroke-width="1.3"/><circle cx="64" cy="64" r="43" fill="#201924" fill-opacity=".45" stroke="#f7ca98" stroke-dasharray="2 2"/>'+symbols[i % symbols.length]+'</svg>'
 }
 
 async function build(round: ReturnType<typeof makeRound>, other: ReturnType<typeof makeRound>) {
@@ -69,7 +72,7 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
     createRoot(document.getElementById('root')).render(<AdminFixture />)
   `
   const bundled = await esbuild.build({
-    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
+    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} isolatedDeckPreview={"+JSON.stringify(deckOnly)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
     write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
@@ -91,7 +94,9 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
 
 test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, recovery and scope', {skip:!enabled, timeout:420000}, async () => {
   if (output) await mkdir(output,{recursive:true})
+  const generatedGif = motionOnly ? await makeAnimatedFixture() : null
   const first=makeRound(testPrizes), second=makeRound([{id:'p-other',title:'独立第二期 · 74 挂号费',type:'POINTS',rewardAmount:74,probability:100}],'r2','Recording Sessions II')
+  if (deckOnly) first.cdShelf.theme = { ...first.cdShelf.theme, idleInterval: 30000 }
   const bundle=await build(first, second)
   const evidence: Record<string, unknown>[] = []
   const targets: {name:string; engine:BrowserType; channel?:string; width:number; height:number; mobile:boolean; record:boolean}[] = [
@@ -102,10 +107,19 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
 
   const targetOnly=process.env.ANGEL_GIFT_CD_TARGET
   for (const {name,engine,channel,width,height,mobile,record} of targets.filter(target=>!targetOnly||target.name===targetOnly)) {
-    const browser=await engine.launch({channel})
+    const browser=await engine.launch({channel,...(deckOnly && engine===chromium ? {args:['--mute-audio']} : {})})
     try {
       const context=await browser.newContext({ viewport:{width,height}, isMobile:mobile, hasTouch:mobile,deviceScaleFactor:1, colorScheme:mobile?'light':'dark',
         ...(output && record && !screenshotOnly ? { recordVideo:{dir:output,size:{width,height}} } : {}) })
+      if (deckOnly && engine===chromium) await context.addInitScript(() => {
+        const probe = window as typeof window & { fixtureMechanicalStarts?: number }
+        probe.fixtureMechanicalStarts=0
+        const original=AudioBufferSourceNode.prototype.start
+        AudioBufferSourceNode.prototype.start=function(this:AudioBufferSourceNode,...args:Parameters<AudioBufferSourceNode['start']>){
+          if(this.buffer&&Math.abs(this.buffer.duration-2.05)<.002) probe.fixtureMechanicalStarts=(probe.fixtureMechanicalStarts||0)+1
+          return original.apply(this,args)
+        }
+      })
       const page=await context.newPage()
       const errors:string[]=[]
       page.on('pageerror', (error) => errors.push(error.message))
@@ -113,9 +127,14 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       let serverReady = true, skipFirst = false, posts = 0, reads = 0, active = first, tier:CdTier='white'
       const receipts = new Map()
       const requestedPaths: string[]=[]
+      let receiptMode: 'normal' | 'hidden' | 'duplicate' = 'normal'
       let balance=2000
       let totalCount=0
-      if(actualArt&&output)await context.route('https://cd-test.invalid/**',(route)=>route.fulfill({path:join(output,'qa-motion.gif'),contentType:'image/gif'}))
+      if(generatedGif)await context.route('https://cd-test.invalid/**',async route=>{
+        await new Promise(resolve=>setTimeout(resolve,1900))
+        return route.fulfill({body:generatedGif,contentType:'image/gif'})
+      })
+      else if(actualArt&&output)await context.route('https://cd-test.invalid/**',(route)=>route.fulfill({path:join(output,'qa-motion.gif'),contentType:'image/gif'}))
       await context.route(origin+'/**',async (route) => {
         const url = new URL(route.request().url())
         const p = url.pathname
@@ -127,6 +146,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           if (actualArt && output && i < 5) return route.fulfill({contentType:'image/png',path:join(output,'actual-badge-'+i+'.png')})
           return route.fulfill({contentType:'image/svg+xml',body:sampleArt(i)})
         }
+        if (p==='/qa-hidden-protected.svg') return route.fulfill({contentType:'image/svg+xml',body:sampleArt(6)})
         if (p==='/api/badges/badge5/motion') return route.fulfill({json:{url:'https://cd-test.invalid/qa-motion.gif'}})
         if (p.startsWith('/badge-foil/') || p.startsWith('/fonts/')) {
           try { return route.fulfill({path:join('public',p)}) } catch { return route.fulfill({status:404}) }
@@ -148,10 +168,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           if (!receipts.has(request.idempotencyKey)) {
             const draws=Array.from({length:request.drawCount},(_,i)=>{
               const prize=active.cdShelf.prizes[(request.drawCount===1?cdTiers.indexOf(tier):i)%active.cdShelf.prizes.length]
+              const protectedBadge=receiptMode!=='normal' && (request.drawCount===1 || i===1 || i===4)
               const actualTier=request.drawCount===1?tier:cdTiers[i%cdTiers.length]
-              const result={ id:request.idempotencyKey+'-'+i, campaignId:active.id, drawCost:7, prizeType:prize.type,prizeName:prize.title, rewardAmount:prize.rewardAmount ?? null,
-                badge:prize.badgeId?{id:prize.badgeId,name:prize.title,imageUrl:prize.image,rarity:'RARE',motion:prize.motion,serial:actualTier==='gold'?'No.00027':null}:null,
-                animationRarity:actualTier,drawAt:now,balanceAfter:balance-7*(i+1),isNewBadge:!!prize.badgeId,
+              const result={ id:request.idempotencyKey+'-'+i, campaignId:active.id, drawCost:7, prizeType:prize.type,prizeName:protectedBadge?'隐藏唱片验收样本 '+(i+1):prize.title, rewardAmount:prize.rewardAmount ?? null,
+                badge:prize.badgeId?{id:prize.badgeId,name:prize.title,imageUrl:protectedBadge?'/qa-hidden-protected.svg':prize.image,rarity:'RARE',motion:prize.motion,serial:actualTier==='gold'?'No.00027':null}:null,
+                animationRarity:actualTier,drawAt:now,balanceAfter:balance-7*(i+1),isNewBadge:!!prize.badgeId && receiptMode!=='duplicate',isDuplicate:receiptMode==='duplicate',isHiddenBadge:protectedBadge,
               }
               return result
             })
@@ -167,6 +188,92 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       })
       await page.goto(origin)
       await page.bringToFront()
+      if (deckOnly) {
+        await verifyIntegratedTransport(page, mobile, name)
+        assert.equal(posts,1,'only the isolated receipt setup draws, never the transport')
+        assert.deepEqual(errors,[])
+        assert.ok(!requestedPaths.some(path=>/\/(?:music|audio)(?:\/|$)|\.(?:mp3|wav|m4a)$/.test(path)),'mechanical preview makes no audio requests')
+        const video=page.video()
+        await context.close()
+        if(output && video) await video.saveAs(join(output,'cd-transport-'+name+'.webm'))
+        continue
+      }
+      assert.equal(await page.locator('[data-cd-deck]').count(),0,'default site does not expose the isolated transport')
+      if (receiptDepthOnly) {
+        const drawOne = page.getByRole('button', { name:'执药 1 次', exact:true })
+        const receipt = page.getByRole('dialog').filter({ has:page.getByRole('button',{name:'关闭结果'}) })
+        for (const [sample, kind] of [['blue','normal'],['gold','hidden']] as const) {
+          tier=sample
+          receiptMode=kind
+          const skipped=kind==='hidden'
+          const skipSwitch=page.getByLabel('跳过动画',{exact:true})
+          if(skipped) await skipSwitch.check()
+          else await skipSwitch.uncheck()
+          serverReady=skipped
+          await drawOne.click()
+          if(!skipped){
+            const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+            await stage.getByText('正在确认执药结果').waitFor()
+            await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+            serverReady=true
+            await assertDrawCase(stage,first.title)
+          }
+          await receipt.waitFor()
+          const expectedTier=kind==='hidden'?'hidden':sample
+          assert.equal(await receipt.getAttribute('data-rarity'),expectedTier)
+          if(!skipped){
+            await receipt.locator('[data-shared-award]').waitFor()
+            await verifyReceiptDepth(receipt)
+            if(output) await page.screenshot({path:join(output,'receipt-'+name+'-'+expectedTier+'-handoff.png')})
+          }
+          await receipt.locator('[data-result-disc] [data-view="disc"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          if(output) await page.screenshot({path:join(output,'receipt-'+name+'-'+expectedTier+'-round.png')})
+          await page.evaluate(()=>{
+            const root=document.documentElement, intervals:number[]=[], long:number[]=[]
+            const start=performance.now()
+            const observer=PerformanceObserver.supportedEntryTypes.includes('longtask')?new PerformanceObserver(list=>long.push(...list.getEntries().map(e=>e.duration))):null
+            observer?.observe({type:'longtask'})
+            const animation={
+              previous:0,
+              tick(t:number){
+                if(this.previous)intervals.push(t-this.previous)
+                this.previous=t
+                if(t-start<2200) {requestAnimationFrame((next)=>this.tick(next));return}
+                observer?.disconnect()
+                intervals.sort((a,b)=>a-b)
+                root.dataset.cdQaFrameProbe=JSON.stringify({sampleMs:t-start,samples:intervals.length,
+                  p95:intervals[Math.ceil(intervals.length*.95)-1],p99:intervals[Math.ceil(intervals.length*.99)-1],
+                  over33ms:intervals.filter(ms=>ms>33.5).length,longTasks:observer?long:null})
+              }
+            }
+            delete root.dataset.cdQaFrameProbe
+            requestAnimationFrame((first)=>animation.tick(first))
+          })
+          await receipt.getByRole('button',{name:'查看完整勋章',exact:true}).click()
+          await receipt.locator('[data-result-disc] [data-view="to-badge"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          await receipt.locator('[data-result-disc] [data-view="badge"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          if(output) await page.screenshot({path:join(output,'receipt-'+name+'-'+expectedTier+'-raised.png')})
+          await receipt.getByRole('button',{name:'恢复圆形唱片',exact:true}).click()
+          await receipt.locator('[data-result-disc] [data-returning-disc]').waitFor()
+          await verifyReceiptDepth(receipt)
+          await receipt.locator('[data-result-disc] [data-view="disc"]').waitFor()
+          await verifyReceiptDepth(receipt)
+          await page.waitForFunction(()=>document.documentElement.dataset.cdQaFrameProbe)
+          const metrics=await page.locator('html').getAttribute('data-cd-qa-frame-probe')
+          evidence.push({name,tier:expectedTier,viewport:[width,height],geometry:'lid rear articulation; independent award stacking; round, outgoing, raised, retracting',rendererTiming:metrics?JSON.parse(metrics):null})
+          await receipt.getByRole('button',{name:'收下唱片',exact:true}).click()
+          await receipt.waitFor({state:'hidden'})
+        }
+        assert.equal(posts,2,'viewing and changing shape never sends an extra draw')
+        assert.deepEqual(errors,[])
+        const video=page.video()
+        await context.close()
+        if(output && video)await video.saveAs(join(output,'receipt-depth-'+name+'.webm'))
+        continue
+      }
       const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
       await stage.waitFor()
       await stage.locator('[data-cd-index][data-active]').waitFor()
@@ -180,6 +287,23 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const print = getComputedStyle(el)
         return { radius:style.borderRadius, hole:style.maskImage.includes('radial-gradient'), noWhiteRim:style.borderTopWidth==='0px', backing:(el.parentElement?.querySelectorAll('img').length ?? 0) === 2, bleed:print.transform!=='none' && Math.abs(disc.clientWidth - (el.parentElement?.clientWidth ?? 0)) <= 1 }
       }),{radius:'50%',hole:true,noWhiteRim:true,backing:true,bleed:true},'the upper print reaches the rim over a matching bleed layer, without a white border or blocked spindle')
+      const caseFaces=await stage.locator('[data-cd-index][data-active]').evaluate(el=>{
+        const faces=[...el.querySelectorAll('[class*="jewelEdges"] > i')]
+        return faces.map(face=>({width:(face as HTMLElement).offsetWidth,height:(face as HTMLElement).offsetHeight,transform:getComputedStyle(face).transform}))
+      })
+      assert.equal(caseFaces.length,4,'jewel cases have four physical edge planes')
+      assert.ok(await stage.locator('[data-cd-index][data-active] [data-cd-case-brand]').evaluate(el=>el.textContent==='ECFC' && [...el.querySelectorAll('tspan')].map(line=>line.getAttribute('x')).join(',')==='6,6,6,6'),'ECFC is on the front edge, printed vertically and separate from the disc')
+      const spines = stage.locator('[data-cd-index] [data-cd-spine-title]')
+      const initialSpines = await spines.allTextContents()
+      assert.ok(initialSpines.length > 2 && initialSpines.every(label => label === 'Recording Sessions I'), 'both physical edges use the campaign name, never the prize name')
+      const rackDepth=await stage.locator('[data-cd-index]').evaluateAll(cases=>cases.map(el=>{
+        const style=getComputedStyle(el)
+        const edge=el.querySelector('[class*="jewelEdges"] > i:nth-child(2)') as HTMLElement
+        return {flat:style.filter!=='none' || Number(style.opacity)!==1 || style.transformStyle!=='preserve-3d', edgeWidth:edge.offsetWidth}
+      }))
+      assert.ok(rackDepth.every(item=>!item.flat && item.edgeWidth>=12),'moving edge cases retain 3D depth without flattening filters')
+      assert.ok(caseFaces.every(face=>Math.min(face.width,face.height)>=5 && face.transform.startsWith('matrix3d')),'depth is modeled on each edge, not painted on the front')
+      assert.equal(await stage.locator('[data-cd-index][data-active] [class*="opticalHub"]').count(),1,'the central optical hub is independent of the badge print')
       assert.ok(!requestedPaths.some(path=>path.endsWith('/motion') || path.endsWith('.gif')),'closed discs can load still posters, never the GIF')
       assert.doesNotMatch(await page.locator('.angel-gift-page').innerText(),/概率|已收藏|PRIVATE PRESS|THE SEALED|RECORDING ARCHIVE/i)
       await page.waitForTimeout(360)
@@ -216,13 +340,130 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const spread = await stage.locator('[data-cd-track]').evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--rack-spread')))
       assert.ok(spread > 1 && spread >= (mobile ? 1.08 : 1.5),'the upper CD fan gains intentional room without creating a page overflow')
       if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
+      if (motionOnly) {
+        const source = page.locator('[data-cabinet-cd]').filter({has:page.locator('[data-disc-art][src*="qa-badge-5"]')}).first()
+        await source.scrollIntoViewIfNeeded()
+        if(mobile) await source.tap(); else await source.click()
+        const details = page.locator('dialog[data-inspecting]')
+        try { await verifyAnimatedDisc(page,details,name) } catch (error) {
+          if(output) await page.screenshot({path:join(output,'v4-gif-'+name+'-failure.png')})
+          assert.deepEqual(errors,[],'unexpected preview render error')
+          throw error
+        }
+        assert.equal(posts,0,'GIF preview never invokes a draw')
+        await context.close()
+        continue
+      }
+      async function verifyCaseHandoff(source: ReturnType<typeof stage.locator>, projected: boolean) {
+        if (!projected) await source.scrollIntoViewIfNeeded()
+        await source.locator('[data-disc-art]').evaluate((node: HTMLImageElement) => node.decode())
+        const look = await source.evaluate(el => {
+          const front = el.querySelector<HTMLElement>('[data-cd-case-front]')!
+          return {color: getComputedStyle(front).getPropertyValue('--sleeve').trim(),
+            background: getComputedStyle(front).backgroundImage,
+            ink: el.querySelector('[data-disc-art]')?.getAttribute('src')}
+        })
+        if (projected && mobile) await tapProjectedAlbum(page, source); else await source.click()
+        const dialog = page.locator('dialog[data-inspecting][open]')
+        await dialog.waitFor()
+        const metric = await dialog.evaluate(el => {
+          const tray = el.querySelector<HTMLElement>('[data-inspect-tray]')!
+          const flight = tray.closest('[class*="inspectFlight"]') as HTMLElement
+          const animation = flight.getAnimations()[0]
+          if (!animation) throw Error('missing flight animation')
+          const now = animation.currentTime
+          const path = [0, 170, 340, 680].map(ms => {
+            animation.currentTime = ms
+            const box = flight.getBoundingClientRect()
+            return [box.x + box.width / 2, box.y + box.height / 2, box.width]
+          })
+          animation.currentTime = now
+          const opener = document.querySelector('[data-borrowed] [data-cd-case-front]')!.getBoundingClientRect()
+          const startError = Math.hypot(path[0][0] - opener.x - opener.width / 2, path[0][1] - opener.y - opener.height / 2)
+          return {startError, distances: path.map(point => Math.hypot(point[0] - path[3][0], point[1] - path[3][1], point[2] - path[3][2])), color: getComputedStyle(tray).getPropertyValue('--sleeve').trim(),
+            background: getComputedStyle(tray).backgroundImage, ink: tray.querySelector('[data-disc-art]')?.getAttribute('src')}
+        })
+        assert.ok(metric.startError < 9, 'first frame must be at the actual case: '+JSON.stringify(metric))
+        assert.ok(metric.distances[0] > 2 && metric.distances[0] > metric.distances[1] && metric.distances[1] > metric.distances[2], JSON.stringify(metric))
+        assert.equal(metric.color, look.color)
+        assert.equal(metric.background, look.background)
+        assert.equal(metric.ink, look.ink)
+        return dialog
+      }
+      async function verifyReturn(details: ReturnType<typeof page.locator>) {
+        const recessOffset = await details.locator("[data-inspect-tray]").evaluate(el=>{
+          const recess = getComputedStyle(el, "::before")
+          const disc = getComputedStyle(el.querySelector("[data-printed]")!)
+          return Math.hypot(parseFloat(recess.left)-parseFloat(disc.left),parseFloat(recess.top)-parseFloat(disc.top))
+        })
+        assert.ok(recessOffset < .5, "the tray recess stays centered under the disc")
+        const lid = details.locator("[data-inspect-lid]")
+        const shadow = await lid.evaluate(el=>getComputedStyle(el).boxShadow)
+        assert.match(shadow, /inset/)
+        assert.equal(shadow.split(/\),/).length, 1, "transparent lid has no detached cast shadow")
+        // Force real slot reflow while the case is out; the outgoing case must not land at its old size.
+        await page.locator('[data-borrowed] [data-cd-case-front]').evaluate((el:HTMLElement)=>{ el.style.width='87%';el.style.height='91%' })
+        await details.locator("button[class*=detailClose]").click()
+        const landing = details.locator("[data-inspect-landing] [data-disc-art]")
+        await landing.waitFor({state:"attached"})
+        const ink = await landing.evaluate(el=>{
+          const source = document.querySelector("[data-borrowed] [data-disc-art]")!
+          const sourceFace=source.closest('[data-cd-case-front]')!.getBoundingClientRect()
+          const clone=el.closest('[data-inspect-landing]') as HTMLElement
+          const flight=clone.parentElement!
+          const fly=flight.getAnimations()[0]
+          const reveal=clone.getAnimations()[0]
+          if (!fly || !reveal) throw Error('missing return flight')
+          const beforeFlight=fly.effect!.getTiming().delay
+          const flightEnd=fly.effect!.getComputedTiming().endTime
+          if (beforeFlight === undefined || flightEnd === undefined) throw Error("missing return flight timing")
+          const originalFlyTime=fly.currentTime, originalRevealTime=reveal.currentTime
+          reveal.currentTime=beforeFlight
+          const opacityBeforeFlight=Number(getComputedStyle(clone).opacity)
+          fly.currentTime=flightEnd
+          const cloneFace=el.closest('[data-cd-case-front]')!.getBoundingClientRect()
+          fly.currentTime=originalFlyTime;reveal.currentTime=originalRevealTime
+          return {source:source.getAttribute("src"),returning:el.getAttribute("src"),
+            scale:getComputedStyle(source).transform,landingScale:getComputedStyle(el).transform,opacityBeforeFlight,
+            sizeError:Math.max(Math.abs(sourceFace.width-cloneFace.width),Math.abs(sourceFace.height-cloneFace.height)),
+            positionError:Math.max(Math.abs(sourceFace.x-cloneFace.x),Math.abs(sourceFace.y-cloneFace.y))}
+        })
+        assert.equal(ink.returning, ink.source, "final frame uses the exact on-shelf print")
+        assert.equal(ink.landingScale, ink.scale, "no new zoom at the shelf hand-off")
+        assert.ok(ink.opacityBeforeFlight>.99, 'same print must already be settled before return movement')
+        assert.ok(ink.sizeError<2 && ink.positionError<2,'single-pose landing matches live slot: '+JSON.stringify(ink))
+        await details.waitFor({state:"hidden"})
+      }
       if (screenshotOnly) {
+        const textAlignment = await stage.evaluate(el => {
+          const fronts=[...el.querySelectorAll<SVGTextElement>('[data-cd-case-brand]')];
+          const sides=[...el.querySelectorAll<SVGTextElement>('[data-cd-spine-title]')];
+          return {
+            front:fronts.map(node=>{const b=node.getBBox();return Math.abs(b.x+b.width/2-6)}),
+            side:sides.map(node=>{const b=node.getBBox();return [Math.abs(b.x+b.width/2-7),Math.abs(b.y+b.height/2-82),b.width]}),
+          };
+        });
+        assert.ok(textAlignment.front.length && textAlignment.front.every(x=>x<.9),'ECFC horizontally centered on the front strip')
+        assert.ok(textAlignment.side.length && textAlignment.side.every(([y,x,w])=>x<1.6&&y<1.1&&w<=156),'theme ink centered on both physical side planes')
+
         for(let i=0; i<2; i++) {
           const active=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
           await stage.getByRole('button',{name:'下一张 CD'}).click()
           await page.waitForFunction(old=>document.querySelector('[data-cd-index][data-active]')?.getAttribute('data-cd-index')!==old,active)
         }
         await page.waitForTimeout(350)
+        const visibleDepth=await stage.locator('[data-cd-index]').evaluateAll(cases=>{
+          const active=Number(cases.find(el=>el.hasAttribute('data-active'))?.getAttribute('data-cd-index'))
+          return [-1,1].map(side=>{
+            const el=cases.find(node=>Number(node.getAttribute('data-cd-index'))===active+side)
+            if (!el) return null
+            const m=new DOMMatrixReadOnly(getComputedStyle(el).transform)
+            const edge=el.querySelector('[class*="jewelEdges"] > i:nth-child('+(side<0?1:2)+')') as HTMLElement
+            return {turn:m.m13, thickness:edge.offsetWidth}
+          })
+        })
+        assert.ok(visibleDepth.every(side=>side && Math.abs(side.turn)>.15 && side.thickness>=12),'both neighboring cases keep depth as the rack moves')
+        if(output) await stage.screenshot({path:join(output,'cd-'+name+'-turned-rack.png')})
         const archive = page.getByRole('region',{name:'本期药柜'})
         await archive.scrollIntoViewIfNeeded()
         await archive.locator('[data-cabinet-cd]').first().locator('[data-disc-art]').evaluate((el:HTMLImageElement) => el.decode())
@@ -232,18 +473,100 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           await archive.locator('[data-cd-shelf-row]').first().screenshot({path:join(output,'cd-'+name+'-disc-edge-detail.png')})
         }
         await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+        const cabinetSource = archive.locator('[data-cabinet-cd]').first()
+        const cabinetInspect = await verifyCaseHandoff(cabinetSource, false)
+        await cabinetInspect.locator('[data-view="disc"]').waitFor()
+        await verifyReturn(cabinetInspect)
+        await stage.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
         const firstCase = stage.locator('[data-cd-index][data-active]')
-        if (mobile) await firstCase.tap(); else await firstCase.click()
+        await verifyCaseHandoff(firstCase, true)
         await page.waitForFunction(() => document.querySelector('dialog[data-inspecting]') !== null)
         await page.waitForTimeout(565)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-open-wip.png')})
         const detail = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
         await detail.waitFor()
-        await page.waitForTimeout(400)
+        assert.equal(await stage.locator('[data-borrowed]').count(),1)
+        const slot=stage.locator('[data-borrowed]')
+        assert.equal(await slot.evaluate(el=>getComputedStyle(el).visibility),'hidden')
+        assert.ok(await slot.evaluate(el=>el.getBoundingClientRect().width>0),'the empty slot keeps its footprint')
+        assert.equal(await detail.locator('[data-inspect-lid] [class*="coverRule"]').count(),0)
+        assert.equal(await detail.getByText('点击唱片，查看完整勋章',{exact:true}).count(),0)
+        const reel = detail.locator('[data-inspect-reel]')
+        await reel.and(detail.locator('[data-view="disc"]')).waitFor()
+        if (!mobile) await page.waitForTimeout(10_100)
+        assert.equal(await reel.getAttribute('data-view'),'disc','opening never auto-reveals the badge')
+        const lid = (await detail.locator('[data-inspect-lid]').boundingBox())!
+        assert.ok(lid.x >= 0 && lid.x + lid.width <= width, 'opened cover outside viewport: '+ JSON.stringify(lid))
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
+        const discFace = detail.locator('[data-inspect-tray] [data-cd-disc-ink]')
+        const freezeFoil = {style:'[data-inspect-tray] :is([data-disc-foil],canvas,[data-badge-museum-motion-foil]) {visibility:hidden!important}'}
+        await reel.locator('img:not([alt=""]):not([hidden])').first().evaluate((img:HTMLImageElement)=>img.decode())
+        await page.waitForTimeout(260)
+        const beforeBounds=await discFace.boundingBox()
+        const beforeFace=await discFace.screenshot(freezeFoil)
+        await verifyDiscMorph(detail, false)
+        if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
+        const inAirTexture=await reel.locator('[data-native-print]').elementHandle()
+        assert.ok(inAirTexture,'revealed badge has a live plate')
+        await returnFromBadge(reel)
+        await detail.locator('[data-view="disc"]').waitFor()
+        const seated=await reel.locator('[data-native-print]').evaluate((element,original)=>{
+          const backing=element.closest('[data-inspect-tray]')?.querySelector('[data-print-replaced]')
+          return {same:element===original,opacity:Number(getComputedStyle(element).opacity),holdsBacking:Boolean(backing)}
+        },inAirTexture)
+        assert.deepEqual(seated,{same:true,opacity:.84,holdsBacking:true},'no second fade or poster swap when seated')
+        const printFit=await reel.evaluate(el=>{
+          const art=el.querySelector<HTMLImageElement>('img:not([alt=""]):not([hidden])')!
+          const poster=el.closest('[data-inspect-tray]')!.querySelector<HTMLImageElement>('[data-disc-art]')!
+          const a=art.getBoundingClientRect(), b=poster.getBoundingClientRect()
+          return {ratio:a.width/b.width, dx:a.x+a.width/2-b.x-b.width/2, dy:a.y+a.height/2-b.y-b.height/2}
+        })
+        assert.ok(Math.abs(printFit.ratio-1)<.065 && Math.abs(printFit.dx)<3 && Math.abs(printFit.dy)<(width<=600?5:3),
+          'the still badge returns to the full-bleed imprint with the intentional mobile offset: '+JSON.stringify(printFit))
+        assert.deepEqual(await discFace.boundingBox(),beforeBounds,'the disc returns to the exact same position')
+        const afterFace=await discFace.screenshot(freezeFoil)
+        if(output){await writeFile(join(output,'disc-'+name+'-before.png'),beforeFace);await writeFile(join(output,'disc-'+name+'-after.png'),afterFace)}
+        const sharp=(await import('sharp')).default
+        const frames=await Promise.all([beforeFace,afterFace].map(png=>sharp(png).removeAlpha().raw().toBuffer({resolveWithObject:true})))
+        const [beforeRaster,afterRaster]=frames
+        assert.deepEqual(afterRaster.info,beforeRaster.info,'seating never changes the physical disc bounds')
+        const {width:discWidth,height:discHeight,channels}=beforeRaster.info
+        const lowerEdge=Math.floor(discHeight*.81)*discWidth*channels
+        // Browser subpixel compositing may vary by a few values on desktop.
+        // A badge outline emerging below the disc changes a band of pixels.
+        const bottomDelta=afterRaster.data.subarray(lowerEdge).reduce((sum,value,i)=>sum+Math.abs(value-beforeRaster.data[lowerEdge+i]),0)
+        assert.ok(bottomDelta/(afterRaster.data.length-lowerEdge)<.45,'no visible badge outline appears at the bottom after seating')
+        const delta=afterRaster.data.reduce((sum,value,i)=>sum+Math.abs(value-beforeRaster.data[i]),0)
+        assert.ok(delta/afterRaster.data.length<1,'the rest of the disc stays visually aligned, allowing live reflections')
+        await inAirTexture.dispose()
+        if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
+        await verifyDiscMorph(detail, false)
+        const closePlate=await reel.locator('[data-native-print]').elementHandle()
+        assert.ok(closePlate)
+        await page.keyboard.press('Escape')
+        await detail.locator('[data-inspect-landing]').waitFor({state:'attached'})
+        await page.waitForTimeout(1020)
+        assert.ok(await reel.locator('[data-native-print]').evaluate((element,original)=>element===original,closePlate),
+          'direct close must keep the same plate as the lid starts closing')
+        await closePlate.dispose()
+        await detail.waitFor({state:'hidden'})
+        assert.equal(await stage.locator('[data-borrowed]').count(),0)
+        await page.getByRole('button',{name:/Recording Sessions II/}).click()
+        await stage.locator('[data-cd-index] [data-cd-spine-title]').first().filter({hasText:'Recording Sessions II'}).waitFor({state:'attached'})
+        const nextTitle = await stage.locator('[data-cd-spine-title]').allTextContents()
+        assert.deepEqual(nextTitle,[second.title,second.title],'the next campaign owns both sides with no previous title')
+        assert.equal(posts,0,'browsing and switching do not draw')
         await context.close(); continue
       }
 
+      const checkCabinet = await verifyCaseHandoff(page.locator("[data-cabinet-cd]").first(), false)
+      await checkCabinet.locator("[data-view=disc]").waitFor()
+      await verifyReturn(checkCabinet)
+      await stage.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}))
+      const checkRack = await verifyCaseHandoff(stage.locator("[data-cd-index][data-active]"), true)
+      await checkRack.locator("[data-view=disc]").waitFor()
+      await verifyReturn(checkRack)
+      assert.equal(posts, 0, "both inspections are read-only")
       await stage.scrollIntoViewIfNeeded()
       const startIndex=await stage.locator('[data-cd-index][data-active]').getAttribute('data-cd-index')
       // No wheel, swipe or button action: a visible rack must actually turn itself.
@@ -319,12 +642,11 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const open=page.getByRole('dialog',{name:title+'勋章收藏卡',exact:true})
         await open.waitFor()
         const trayPrint = open.locator('[class*="inspectFlight"] [data-printed]')
-        await trayPrint.locator('[data-disc-art]').waitFor({state:'attached'})
+        await open.locator('[data-inspect-reel] img').first().waitFor({state:'attached'})
         assert.ok(await trayPrint.evaluate(el=>getComputedStyle(el).maskImage.includes('radial-gradient')),'the raised physical disc keeps the same actual hole')
         await page.waitForTimeout(1050)
         assert.doesNotMatch(await open.innerText(),/概率|已收藏/)
-        const fullArt = await open.locator('[class*="inspectReveal"] img').first().evaluate(el=>({filter:getComputedStyle(el).filter,mask:getComputedStyle(el).maskImage}))
-        assert.ok(!fullArt.filter.includes('grayscale') && fullArt.mask==='none','opening an unowned disc shows full-color original without the disc cutout')
+        await verifyDiscMorph(open, false)
         if (actualArt && title===samples[5]) {
           const animatedFoil = open.locator('[data-badge-museum-motion-foil]')
           await animatedFoil.waitFor({state:'visible'})
@@ -388,9 +710,34 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           throw new Error(`No visible ${nextTier} rarity animation in ${name}: ${JSON.stringify(state)}`,{cause:error})
         })
         if (output) await page.screenshot({path:join(output,'cd-'+name+'-'+nextTier+'-charge.png')})
+        const awardNode=await stage.locator('[data-shared-award] [data-cd-prize-type]').elementHandle()
+        await awardNode?.evaluate(node=>{
+          const host=node.parentElement!
+          let prior:DOMRect|undefined
+          const frame=setInterval(()=>{
+            if(host.closest('[data-collection-receipt]')){
+              const result=host.getBoundingClientRect()
+              if(prior) host.dataset.qaHandoffDelta=String(Math.hypot(result.x+result.width/2-prior.x-prior.width/2,result.y+result.height/2-prior.y-prior.height/2))
+              clearInterval(frame)
+              return
+            }
+            prior=host.getBoundingClientRect()
+          },16)
+          setTimeout(()=>clearInterval(frame),2400)
+        })
         await final.waitFor()
-        await final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]').waitFor()
-        assert.ok(!(await final.innerText()).includes(testPrizes[cdTiers.indexOf(nextTier)].title), 'medal name remains visually absent')
+        const finalArt=final.locator('.angel-gift-result-entry [data-cd-prize-type="BADGE"]')
+        await finalArt.waitFor()
+        assert.ok(awardNode && await finalArt.evaluate((node,before)=>node===before,awardNode),'the reveal and receipt retain the same live artwork node')
+        await awardNode?.dispose()
+        const flightDelta=await final.locator('[data-shared-award]').getAttribute('data-qa-handoff-delta')
+        if(flightDelta) assert.ok(Number(flightDelta)<90,'the first receipt frame starts near the exact reveal position rather than jumping across the page')
+        assert.equal(await final.locator('[data-shared-award] [data-cd-prize-type]').count(),1)
+        assert.ok((await final.innerText()).includes(testPrizes[cdTiers.indexOf(nextTier)].title),'receipt names the actual awarded badge')
+        await final.getByText('已收入你的唱片收藏柜',{exact:true}).waitFor()
+        await final.getByRole('button',{name:'查看完整勋章'}).waitFor()
+        await final.locator('[data-result-disc] [data-view="disc"]').waitFor()
+        if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-'+nextTier+'.png')})
         if (nextTier==='gold') {
           await final.getByText('No.00027',{exact:true}).waitFor()
           const dialogFonts=await final.evaluate(el=>[el.querySelector('h2'),...el.querySelectorAll('button,[class*="resultMeta"] span')].filter(Boolean).map(node=>getComputedStyle(node!).fontFamily))
@@ -399,7 +746,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
             const b=el.getBoundingClientRect(), h=el.querySelector('h2')!.getBoundingClientRect()
             return { width:b.width,height:b.height,cx:(b.left+b.right)/2,heading:(h.left+h.right)/2 }
           })
-          assert.ok(heads.width<=361&&heads.height<470)
+          assert.ok(heads.width<=471&&heads.height<545)
           assert.ok(Math.abs(heads.cx-heads.heading)<2)
           if(output)await page.screenshot({path:join(output,'cd-'+name+'-new-medal.png')})
         }
@@ -408,7 +755,9 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await page.waitForFunction(()=>document.querySelector('[data-stage="IDLE"]'))
         await page.waitForTimeout(300)
       }
+      assert.ok(!requestedPaths.includes('/qa-hidden-protected.svg'),'locked cover never loads before a confirmed award')
       for (const count of [5,10]) {
+        receiptMode='hidden'
         const before: number = posts
         await page.getByRole('button',{name:`执药 ${count} 次`,exact:true}).click()
         await page.getByRole('button',{name:'继续抽取',exact:true}).click()
@@ -418,6 +767,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           const state = await stage.evaluate((element) => ({ stage: element.getAttribute('data-stage'), animate: element.getAttribute('data-animate'), drawing: element.getAttribute('data-drawing'), y: element.getBoundingClientRect().y }))
           throw new Error(`Batch ${count} did not reveal in ${name}: ${JSON.stringify(state)}`, {cause:error})
         })
+        assert.equal(await stage.getAttribute('data-hidden-draw'),'true','a mixed confirmed draw uses hidden scene priority')
         assert.equal(await batch.getByRole('button',{name:/揭晓唱片/}).count(),count)
         await batch.getByRole('button',{name:'揭晓唱片 4'}).click()
         await page.waitForTimeout(690)
@@ -427,14 +777,43 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         await batch.getByRole('button',{name:'查看执药结果'}).click()
         const result=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
         assert.equal(await result.locator('.angel-gift-result-entry').count(),count)
+        assert.equal(await result.locator('.angel-gift-result-entry[data-rarity="hidden"]').count(),2)
+        await result.getByRole('button',{name:'隐藏唱片验收样本 2',exact:true}).click()
+        assert.equal(await result.getAttribute('data-rarity'),'hidden')
+        await result.getByRole('button',{name:'查看完整勋章'}).click()
+        await result.getByRole('button',{name:'恢复圆形唱片'}).waitFor()
+        await result.getByRole('button',{name:'恢复圆形唱片'}).click({timeout:3000})
+        assert.match(await result.innerText(),new RegExp('−'+7*count+' 挂号费'))
+        if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-batch'+count+'.png')})
         await page.waitForTimeout(500)
         await result.getByRole('button',{name:'关闭结果'}).click()
         assert.equal(posts-before,1)
       }
 
+      receiptMode='hidden'
+      tier='white'
+      await page.getByLabel('跳过动画',{exact:true}).check()
+      await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+      const hiddenSingle=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
+      await hiddenSingle.getByRole('heading',{name:'隐藏唱片入柜',exact:true}).waitFor()
+      await hiddenSingle.getByText('你发现了一张隐藏唱片',{exact:true}).waitFor()
+      assert.doesNotMatch(await hiddenSingle.innerText(),/普通/)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-hidden.png')})
+      await hiddenSingle.getByRole('button',{name:'返回唱片柜'}).click()
+      await hiddenSingle.waitFor({state:'hidden'})
+      await page.getByLabel('跳过动画',{exact:true}).uncheck()
+      receiptMode='duplicate'
+      tier='white'
       await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
       await page.getByRole('button',{name:'直接查看结果'}).click()
-      await page.getByRole('button',{name:'关闭结果'}).click()
+      const duplicate=page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭结果'})})
+      await duplicate.getByText('隐藏款',{exact:true}).waitFor()
+      assert.match(await duplicate.innerText(),/余药 \+1/)
+      assert.doesNotMatch(await duplicate.innerText(),/已收入|隐藏唱片入柜/)
+      if(output)await page.screenshot({path:join(output,'cd-'+name+'-receipt-hidden-duplicate.png')})
+      await duplicate.getByRole('button',{name:'收下唱片',exact:true}).click()
+      await duplicate.waitFor({state:'hidden'})
+      receiptMode='normal'
       await page.getByLabel('跳过动画',{exact:true}).check()
       await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
       await page.getByRole('button',{name:'关闭结果'}).waitFor()
@@ -474,10 +853,10 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const video=page.video()
       await context.close()
       if (output && video) await video.saveAs(join(output,'angel-gift-cd-'+name+'.webm'))
-      assert.equal(posts,10)
-      assert.equal(receipts.size,10)
-      assert.equal(totalCount,23)
-      assert.equal(balance,1839)
+      assert.equal(posts,11)
+      assert.equal(receipts.size,11)
+      assert.equal(totalCount,24)
+      assert.equal(balance,1832)
       evidence.push({name,posts,reads,receiptCount:receipts.size,balance,totalCount,fixture:true,errors})
       const adminContext = await browser.newContext({viewport:{width,height},isMobile:mobile,hasTouch:mobile})
       try {
@@ -512,7 +891,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       } finally { await adminContext.close() }
     } finally { await browser.close() }
   }
-  if (output && !screenshotOnly) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
+  if (output && !(screenshotOnly || motionOnly || deckOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
 
 async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
@@ -613,12 +992,295 @@ async function captureIdleAndBrowse(page: Page, stage: ReturnType<Page['getByRol
   const details = page.getByRole('dialog').filter({has:page.getByRole('button',{name:'关闭奖品详情'})})
   await details.waitFor()
   assert.doesNotMatch(await details.innerText(),/概率|已收藏/)
-  await details.locator('[class*="inspectReveal"] img').first().waitFor({state:'attached'})
+  await details.locator('[data-inspect-reel] img').first().waitFor({state:'attached'})
   // Staying inside a modal for longer than an idle turnover must not move the rack.
   await page.waitForTimeout(DEFAULT_CD_THEME.idleInterval + 180)
   assert.equal(await album.getAttribute('data-cd-index'),current)
+  await verifyDiscMorph(details)
   if(out)await page.screenshot({path:join(out,'cd-'+name+'-details.png')})
   await page.keyboard.press('Escape')
   await details.waitFor({state:'hidden'})
   assert.equal(await album.getAttribute('data-cd-index'),current)
+}
+
+async function verifyDiscMorph(dialog: import('playwright').Locator, reverse = true) {
+  const reel = dialog.locator('[data-inspect-reel]')
+  await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+  const button = reel.getByRole('button')
+  assert.equal(await button.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','click target must not cover disc print')
+  const activeGif = reel.locator('img[data-badge-museum-motion][aria-hidden="false"]')
+  const artwork = await activeGif.count() ? activeGif : reel.locator('img:not([aria-hidden="true"]):not([hidden])').first()
+  await artwork.evaluate((el:HTMLImageElement)=>el.decode())
+  const image = await artwork.elementHandle()
+  assert.ok(image)
+  await button.click()
+  await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
+  const style = await reel.evaluate(el => {
+    const texture = el.firstElementChild!
+    const computed = getComputedStyle(texture)
+    return { outer:computed.getPropertyValue('--ecfc-inspect-outer').trim(), hole:computed.getPropertyValue('--ecfc-inspect-hole').trim(), filter:computed.filter, mask:computed.maskImage }
+  })
+  assert.deepEqual(style,{outer:'148%',hole:'-2%',filter:'none',mask:'none'})
+  assert.ok(await artwork.evaluate((element, previous)=>element === previous,image),'the same texture element survives the reveal')
+  assert.ok(await artwork.evaluate(el=>!(el as HTMLImageElement).currentSrc.includes('thumb-sm')),'expanded badge never uses the printed CD thumbnail')
+  if(reverse) {
+    await returnFromBadge(reel)
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    assert.ok(await artwork.evaluate((element, previous)=>element === previous,image),'the same texture element survives the return')
+  }
+  await image.dispose()
+}
+
+async function verifyReceiptDepth(receipt:import('playwright').Locator) {
+  const opticalDepth=await receipt.locator('[data-result-disc]').evaluate(root=>{
+    const lid=root.querySelector('[data-inspect-lid]')!
+    const shell=lid.parentElement!
+    const plane=root.querySelector('[data-result-reel-plane]')!
+    const reel=plane.firstElementChild!
+    const lidMatrix = new DOMMatrixReadOnly(getComputedStyle(lid).transform)
+    const freeEdge = lidMatrix.transformPoint(new DOMPoint((lid as HTMLElement).offsetWidth, 0))
+    const layer = getComputedStyle(plane), caseLayer = getComputedStyle(shell)
+    return {sameParent: plane.parentElement === shell.parentElement, reelInPlane: reel.parentElement === plane,
+      depth: freeEdge.z, awardZ:Number(layer.zIndex), caseZ:Number(caseLayer.zIndex), shellPose:caseLayer.transform,
+      awardPose:layer.transform}
+  })
+  assert.ok(opticalDepth.sameParent && opticalDepth.reelInPlane)
+  assert.ok(opticalDepth.depth < -40,'opened glass rotates away from the reward, not toward it')
+  assert.ok(opticalDepth.awardZ>opticalDepth.caseZ,'case and lid are always painted below the reward, including its overlap')
+  assert.equal(opticalDepth.awardPose,opticalDepth.shellPose,'independent surfaces retain the same tray pose')
+}
+
+async function makeAnimatedFixture() {
+  const sharp=(await import('sharp')).default
+  const width=96,pageHeight=61,pages=3,height=pageHeight*pages
+  const rgba=new Uint8Array(width*height*4)
+  for(let frame=0;frame<pages;frame++) for(let y=0;y<pageHeight;y++) for(let x=0;x<width;x++) {
+    if ((x-47)**2/2050+(y-29)**2/785>1 || (x<19&&y<17+frame*4)) continue
+    const p=(width*(frame*pageHeight+y)+x)*4
+    rgba.set([frame===0?245:18,frame===1?245:18,frame===2?245:18,255],p)
+  }
+  return sharp(rgba,{raw:{width,height,channels:4,pageHeight}}).gif({delay:[180,220,160],loop:0}).toBuffer()
+}
+
+async function verifyAnimatedDisc(page:Page, details:import('playwright').Locator,name:string) {
+  const reel=details.locator('[data-inspect-reel]')
+  const gif=reel.locator('img[data-badge-museum-motion][aria-hidden="false"]')
+  await reel.and(details.locator('[data-view="disc"]')).waitFor()
+  const toggle=reel.locator('button')
+  assert.equal(await toggle.isEnabled(),false,'settled case waits for the pending GIF before allowing the morph')
+  assert.equal(await reel.locator('[data-native-print]').count(),0,'settled hinge retains the printed disc until the GIF is ready')
+  await gif.waitFor()
+  const handoff=await details.evaluate(dialog=>{
+    const outgoing=dialog.querySelector('[data-inspect-tray] [data-print-replaced] [data-disc-art]')
+    const incoming=dialog.querySelector('[data-native-print]')
+    if(!outgoing||!incoming)return null
+    const from=getComputedStyle(outgoing),to=getComputedStyle(incoming)
+    return {outgoingDuration:from.transitionDuration,incomingDuration:to.transitionDuration.split(', ').at(-1),outgoingDelay:from.transitionDelay,inner:to.getPropertyValue('--ecfc-inspect-hole').trim()}
+  })
+  assert.deepEqual(handoff,{outgoingDuration:'0.22s',incomingDuration:'0.22s',outgoingDelay:'0s',inner:'29%'},'same-aperture disc layers use one synchronized handoff')
+  await details.locator('[data-badge-museum-motion-foil]').waitFor()
+  await reel.and(details.locator('[data-view="disc"]')).waitFor()
+  const node=await gif.elementHandle()
+  assert.ok(node)
+  const initial=await gif.evaluate((el:HTMLImageElement)=>({src:el.currentSrc,w:el.naturalWidth,h:el.naturalHeight}))
+  assert.deepEqual([initial.w,initial.h],[96,61])
+  const sharp=(await import('sharp')).default
+  async function visiblePalette() {
+    const bounds=(await reel.boundingBox())!
+    const region={left:Math.round(bounds.x+bounds.width*.68),top:Math.round(bounds.y+bounds.height*.46),width:Math.round(bounds.width*.08),height:Math.round(bounds.height*.09)}
+    const seen=new Set<number>()
+    for(let i=0;i<8;i++){
+      const {data,info}=await sharp(await page.screenshot()).extract(region).removeAlpha().raw().toBuffer({resolveWithObject:true})
+      const colors=[0,0,0]
+      for(let i=0;i<data.length;i+=info.channels) for(let c=0;c<3;c++) if(data[i+c]>100&&data[i+c]>data[i+(c+1)%3]+32&&data[i+c]>data[i+(c+2)%3]+32) colors[c]++
+      const c=colors.findIndex(n=>n>12)
+      if(c>=0)seen.add(c)
+      if(seen.size>=2)break
+      await page.waitForTimeout(128)
+    }
+    assert.ok(seen.size>=2,'the browser composites distinct GIF frames in this shape, not a thumbnail')
+  }
+  await visiblePalette()
+  await details.locator('[data-inspect-lid]').dispatchEvent('click')
+  assert.equal(await reel.getAttribute('data-view'),'disc','the lid does not reveal a badge')
+  await toggle.click()
+  await reel.and(details.locator('[data-view="badge"]')).waitFor()
+  assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after reveal')
+  await visiblePalette()
+  if(output) await page.screenshot({path:join(output,'v4-gif-'+name+'-badge.png')})
+  await verifyManualTurn(page,reel,name==='mobile')
+  const raised = await reel.evaluate(el=>Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()))
+  await returnFromBadge(reel)
+  const returning = reel.and(details.locator('[data-returning-disc]'))
+  await returning.waitFor()
+  await page.waitForTimeout(230)
+  const inAir=await returning.evaluate(el=>{
+    const plate=el.querySelector('[data-native-print]')!
+    const art=plate.querySelector('figure,.art')!
+    return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim(),artScale:new DOMMatrixReadOnly(getComputedStyle(art).transform).a}
+  })
+  assert.ok(inAir.transform.every((value,index)=>Math.abs(value-raised[index])<.01),'the badge stays at the viewing position while its center hole forms')
+  assert.ok(parseFloat(inAir.hole)>0,'the disc aperture starts forming before the reward moves toward the tray')
+  assert.ok(Math.abs(inAir.artScale-1)<.02,'the disc art must not enlarge in the air: '+inAir.artScale)
+  const scalePath=await returning.evaluate(el=>{
+    const art=el.querySelector('[data-native-print] > :is(figure,.art)')!
+    const animations=el.getAnimations()
+    const previous=animations.map(animation=>animation.currentTime)
+    const result=[0,120,230,460,535,595,675,755,880].map(ms=>{
+      for(const animation of animations)animation.currentTime=ms
+      const parent=new DOMMatrixReadOnly(getComputedStyle(el).transform)
+      const child=new DOMMatrixReadOnly(getComputedStyle(art).transform)
+      return Math.hypot(parent.m11,parent.m12,parent.m13)*child.a
+    })
+    animations.forEach((animation,index)=>{animation.currentTime=previous[index]})
+    return result
+  })
+  assert.ok(Math.max(...scalePath)<=Math.max(scalePath[0],scalePath.at(-1)!)+.015,'no transient zoom above the two intended poses: '+JSON.stringify(scalePath))
+  await reel.and(details.locator('[data-view="disc"]')).waitFor()
+  assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after closing back to disc')
+  assert.equal(await gif.evaluate((el:HTMLImageElement)=>el.currentSrc),initial.src,'same GIF timeline URL')
+  const beforeClose=await page.evaluate(()=>scrollY)
+  await toggle.click()
+  await page.keyboard.press('Escape')
+  await details.waitFor({state:'hidden'})
+  assert.ok(Math.abs((await page.evaluate(()=>scrollY))-beforeClose)<3,'closing mid-morph restores page position')
+  await node.dispose()
+}
+
+async function returnFromBadge(reel:import('playwright').Locator) {
+  const manual=reel.locator('[data-badge-turnable]')
+  if(await manual.count()) await manual.click()
+  else await reel.getByRole('button').click()
+}
+
+async function verifyManualTurn(page:Page,reel:import('playwright').Locator,mobile:boolean) {
+  const surface=reel.locator('[data-badge-turnable]')
+  const art=surface.locator('[class*="artArea"]')
+  const b=(await surface.boundingBox())!
+  const x=Math.round(b.x+b.width/2),y=Math.round(b.y+b.height/2)
+  const touch=mobile ? await page.context().newCDPSession(page) : null
+  if(touch) {
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+    await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+46,y:y-14}]})
+  } else {
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+46,y-14,{steps:6})
+  }
+  await page.waitForFunction(selector=>Math.abs(parseFloat((document.querySelector(selector) as HTMLElement)?.style.getPropertyValue('--badge-yaw')))>2,'[data-badge-turnable] [class*="artArea"]')
+  assert.ok(Math.abs(await art.evaluate(el=>parseFloat((el as HTMLElement).style.getPropertyValue('--badge-yaw'))))>2,'drag reaches the original medal renderer without using gyro')
+  if(touch) {
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await touch.detach()
+  } else await page.mouse.up()
+  assert.equal(await reel.getAttribute('data-view'),'badge','dragging does not collapse the medal')
+}
+
+async function verifyIntegratedTransport(page:Page,mobile:boolean,name:string) {
+  const deck=page.locator('[data-cd-deck]')
+  const tray=deck.locator('[data-cd-drop-target]')
+  const latch=deck.getByRole('button',{name:'收起唱片机',exact:true})
+  const stage=page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+  const dialog=page.locator('dialog[open][data-inspecting]')
+  const cabinet=page.locator('[data-cabinet-cd]').first()
+  const touch=mobile?await page.context().newCDPSession(page):undefined
+  const cueCount=()=>page.evaluate(()=>(window as typeof window & { fixtureMechanicalStarts?:number }).fixtureMechanicalStarts || 0)
+  async function take(source:import('playwright').Locator,complete=true) {
+    await source.scrollIntoViewIfNeeded()
+    const box=(await source.boundingBox())!
+    const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2)
+    if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+    else {await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+10,y)}
+    await tray.and(page.locator('[data-drop-state="armed"]')).waitFor()
+    await page.locator('[data-deck-ghost]').waitFor()
+    if(!complete) {
+      if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
+      else {await page.keyboard.press('Escape');await page.mouse.up()}
+      await page.locator('[data-deck-ghost]').waitFor({state:'hidden'})
+      return
+    }
+    const m=(await tray.boundingBox())!
+    const mx=Math.round(m.x+m.width*.48),my=Math.round(m.y+m.height*.5)
+    if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:mx,y:my}]})
+    else await page.mouse.move(mx,my,{steps:7})
+    await tray.and(page.locator('[data-drop-state="over"]')).waitFor()
+    if(touch)await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    else await page.mouse.up()
+    await tray.and(page.locator('[data-transport="loading"]')).waitFor()
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    await page.locator('[data-deck-ghost]').waitFor({state:'hidden'})
+  }
+  try {
+    await deck.waitFor()
+    if(name!=='webkit') await page.getByLabel('音效',{exact:true}).check()
+    assert.equal(await deck.getAttribute('data-compact'),'empty')
+    await stage.scrollIntoViewIfNeeded()
+    await take(stage.locator('[data-cd-rack-grip]'),false)
+    await deck.and(page.locator('[data-compact="empty"]')).waitFor()
+    assert.equal(await dialog.count(),0,'cancelling does not open the source')
+    assert.equal(await cueCount(),0,'cancelling a lift is silent')
+    await take(stage.locator('[data-cd-rack-grip]'))
+    assert.equal(await dialog.count(),0,'rack drag never clicks the case')
+    if(name!=='webkit') assert.equal(await cueCount(),1,'trusted valid drop starts exactly one mechanical cue')
+    if(output)await page.screenshot({path:join(output,'cd-transport-'+name+'-seated.png')})
+    await latch.click()
+    await deck.and(page.locator('[data-compact="mini"]')).waitFor()
+    if(name!=='webkit') assert.equal(await cueCount(),1,'collapse does not repeat the load cue')
+    await cabinet.scrollIntoViewIfNeeded()
+    if(touch){
+      const box=(await cabinet.boundingBox())!
+      const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2)
+      await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+      await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-98}]})
+      await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      assert.equal(await page.locator('[data-deck-ghost]').count(),0,'ordinary vertical motion does not start a long hold')
+    }
+    await take(cabinet)
+    assert.equal(await dialog.count(),0,'cabinet drag never clicks through')
+    await latch.click()
+    await cabinet.click()
+    await dialog.waitFor()
+    const reel=dialog.locator('[data-inspect-reel]')
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    await take(reel.getByRole('button'))
+    assert.equal(await reel.getAttribute('data-view'),'disc','round-disc drag leaves preview selected')
+    assert.equal(await dialog.locator('[data-cd-deck]').count(),1,'deck remains on native dialog top layer')
+    await reel.getByRole('button').click()
+    await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
+    const detailQuick=dialog.getByRole('button',{name:'装入唱片机',exact:true})
+    await take(detailQuick,false)
+    await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
+    await take(touch ? reel.locator('[data-turnable="true"]') : detailQuick)
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    await dialog.getByRole('button',{name:'关闭奖品详情'}).click()
+    await dialog.waitFor({state:'hidden'})
+    await latch.click()
+    await page.getByLabel('跳过动画',{exact:true}).check()
+    await page.getByRole('button',{name:'执药 1 次',exact:true}).click()
+    const receipt=page.locator('[data-collection-receipt]')
+    await receipt.waitFor()
+    const beforeQuick=await cueCount()
+    await receipt.locator('[data-cd-load-quick]').dispatchEvent('click')
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    assert.equal(await cueCount(),beforeQuick,'untrusted synthetic click never plays sound')
+    await receipt.getByRole('button',{name:'装入唱片机',exact:true}).press('Enter')
+    if(name!=='webkit') assert.equal(await cueCount(),beforeQuick+1,'trusted keyboard insertion plays one cue')
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    assert.equal(await receipt.locator('[data-cd-deck]').count(),1,'receipt is a read-only source and keeps controls in its focus context')
+    const footer=(await receipt.getByRole('button',{name:'返回唱片柜',exact:true}).boundingBox())!
+    const drawer=(await deck.getByRole('region',{name:'唱片机托盘'}).boundingBox())!
+    assert.ok(footer.x+footer.width<=drawer.x||footer.y+footer.height<=drawer.y, 'transport does not cover the receipt action')
+    if(output)await page.screenshot({path:join(output,'cd-transport-'+name+'-receipt.png')})
+    await receipt.getByRole('button',{name:'关闭结果',exact:true}).click()
+    await receipt.waitFor({state:'hidden'})
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    await deck.getByRole('button',{name:'退出唱片',exact:true}).click()
+    await tray.and(page.locator('[data-transport="ejecting"]')).waitFor()
+    await tray.and(page.locator('[data-transport="empty"]')).waitFor()
+    await latch.click()
+    await deck.and(page.locator('[data-compact="empty"]')).waitFor()
+    assert.equal(await page.locator('audio,video').count(),0)
+  } finally {
+    await touch?.detach()
+  }
 }

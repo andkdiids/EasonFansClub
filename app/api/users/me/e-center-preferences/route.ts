@@ -36,6 +36,29 @@ function serializeFeatures(features: Awaited<ReturnType<typeof getEcenterFeature
   }))
 }
 
+// One bounded projection per visible directory, never expose a password, name or unclaimed prize.
+async function centerFeatures(state: Awaited<ReturnType<typeof getEcenterFeatureEditorState>>, userId: string) {
+  const features = serializeFeatures(state)
+  if (!features.some(f => f.featureKey === 'PASSWORD_PACKET' && f.isEnabled && f.showInCenter && !f.hidden)) return features
+  const now = new Date()
+  try {
+    const [row] = await prisma.$queryRaw<{ phase: number | bigint | null }[]>`
+      SELECT MAX(CASE
+        WHEN status = 'ACTIVE' AND startsAt <= ${now} AND endsAt > ${now} AND claimedSlots < totalSlots THEN 3
+        WHEN status = 'ACTIVE' AND startsAt > ${now} AND endsAt > ${now} THEN 2
+        ELSE 1 END) AS phase
+      FROM RedemptionPacket p
+      WHERE p.status IN ('ACTIVE','ENDED') AND
+        (p.publicClaim = 1 OR EXISTS (SELECT 1 FROM RedemptionPacketEligibleUser e
+          WHERE e.packetId = p.id AND e.userId = ${userId}))`
+    const packetStatus = ['NONE','ENDED','SCHEDULED','ACTIVE'][Number(row.phase)]
+    return features.map(f => f.featureKey === 'PASSWORD_PACKET' ? { ...f, packetStatus } : f)
+  } catch {
+    // A failed optional status read must not take down the whole directory.
+    return features
+  }
+}
+
 async function canAccessAdmin(user: SessionUser | null) {
   if (!user) return false
   return hasAdminPermission(user).catch(() => false)
@@ -46,7 +69,7 @@ export async function GET(request: Request) {
   if (!guard.user) return guard.response
 
   const state = await getEcenterFeatureEditorState(guard.user.id, await canAccessAdmin(guard.user))
-  return NextResponse.json({ features: serializeFeatures(state) }, {
+  return NextResponse.json({ features: await centerFeatures(state, guard.user.id) }, {
     headers: { 'Cache-Control': 'no-store, max-age=0' },
   })
 }
@@ -82,7 +105,7 @@ export async function PATCH(request: Request) {
     const state = await getEcenterFeatureEditorState(guard.user.id, await canAccessAdmin(guard.user))
     return NextResponse.json({
       message: reset ? 'E院中心已恢复默认顺序' : 'E院中心设置已保存',
-      features: serializeFeatures(state),
+      features: await centerFeatures(state, guard.user.id),
     }, { headers: { 'Cache-Control': 'no-store, max-age=0' } })
   } catch (error) {
     console.error('[user.ecenter-preferences.update]', error)

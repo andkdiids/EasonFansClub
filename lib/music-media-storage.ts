@@ -81,3 +81,20 @@ export async function uploadMusicMedia(params: {
   }
   return buildMusicMediaPublicUrl(key)
 }
+
+/** Read only the versioned public preview object, not a private source. */
+export async function downloadMusicPreviewObject(key:string) {
+  if(!/^music-preview\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_-]{1,80}\.mp3$/.test(key))
+    throw new MusicMediaStorageError('Invalid preview key')
+  const config=getConfig()
+  const client=new COS({SecretId:config.secretId,SecretKey:config.secretKey})
+  const params={Bucket:config.bucket,Region:config.region,Key:key}
+  const meta=await client.headObject(params)
+  const length=Number(meta.headers?.['content-length'])
+  if(!Number.isSafeInteger(length)||length<1||length>16*1024*1024)throw new MusicMediaStorageError('Preview unavailable')
+  const result=await client.getObject(params)
+  if(!Buffer.isBuffer(result.Body)&&typeof result.Body!=='string')throw new MusicMediaStorageError('Preview body unavailable')
+  const body=Buffer.isBuffer(result.Body)?result.Body:Buffer.from(result.Body)
+  if(body.length!==length)throw new MusicMediaStorageError('Preview size changed')
+  return body
+}
