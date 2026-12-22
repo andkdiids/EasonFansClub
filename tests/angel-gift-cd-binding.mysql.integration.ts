@@ -52,6 +52,8 @@ test('Isolated MySQL CD binding: versioned source, hidden eligibility and revoca
   const flag=process.env.ANGEL_GIFT_CD_MUSIC_ENABLED
   process.env.ANGEL_GIFT_CD_MUSIC_ENABLED='1'
   try {
+    const balance=(await prisma.user.findUniqueOrThrow({where:{id:other.id},select:{points:true}})).points
+    const ledgerCount=await prisma.pointLog.count({where:{userId:other.id}})
     const priorSecret=process.env.MOBILE_ACCESS_TOKEN_SECRET
     process.env.MOBILE_ACCESS_TOKEN_SECRET='isolated-cd-preview-route-fixture-only-0123456789'
     const mobileSession=await prisma.mobileAuthSession.create({data:{userId:other.id,refreshTokenHash:'isolated-cd-route-'+randomUUID(),expiresAt:new Date(Date.now()+60000)}})
@@ -81,14 +83,18 @@ test('Isolated MySQL CD binding: versioned source, hidden eligibility and revoca
     assert.deepEqual(preview.history,[])
     assert.ok(!JSON.stringify(preview).includes(hiddenBadge.id)&&!JSON.stringify(preview).includes(privateBadge.id))
     assert.equal(preview.campaign?.prizePoolValid,false)
-    const balance=(await prisma.user.findUniqueOrThrow({where:{id:other.id},select:{points:true}})).points
     for(const drawCount of [1,5,10]) await assert.rejects(executePharmacyDraws({userId:other.id,campaignId:campaign.id,idempotencyKey:'preview-denial-'+drawCount,drawCount}),{code:'CAMPAIGN_NOT_STARTED'})
     assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:campaign.id}}),0)
     assert.equal((await prisma.user.findUniqueOrThrow({where:{id:other.id},select:{points:true}})).points,balance)
+    assert.equal(await prisma.pointLog.count({where:{userId:other.id}}),ledgerCount)
     const later=await prisma.pharmacyCampaign.create({data:{title:'Not announced yet',status:'SCHEDULED',startsAt:new Date(Date.now()+600_000),drawCost:7}})
     const laterPrize=await prisma.pharmacyPrize.create({data:{campaignId:later.id,type:'BADGE',badgeId:badge.id,enabled:true,weight:1}})
     await assert.rejects(getPharmacyPageData(other.id,later.id),{code:'CAMPAIGN_NOT_FOUND'})
     assert.equal(await resolveLiveCdGrant(viewer(other.id),{by:'selection',selection:{campaignId:later.id,prizeId:laterPrize.id}}),null)
+    // Remove only the extra synthesized later-round fixture: once this round opens,
+    // later would become announced and independently allow this same public badge.
+    await prisma.pharmacyPrize.delete({where:{id:laterPrize.id}})
+    await prisma.pharmacyCampaign.delete({where:{id:later.id}})
     await prisma.pharmacyPrize.update({where:{id:prize.id},data:{isHidden:true}})
     await prisma.userBadge.create({data:{userId:owner.id,badgeId:badge.id,status:'ACTIVE'}})
     assert.equal(await resolveLiveCdGrant(viewer(owner.id),select),null,'future hidden forbidden even to owners')
