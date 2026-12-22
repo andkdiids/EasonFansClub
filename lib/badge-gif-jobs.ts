@@ -130,3 +130,9 @@ export async function closeAbandonedBadgeGifJob(now = new Date()) {
   })
   return changed.count === 1
 }
+
+/** The detail derivative is optional and is only published for a public target. */
+export async function canPublishBadgeGifDetailPoster(badgeId: string | null) {
+  if (!badgeId) return false
+  return Boolean(await prisma.badge.findFirst({ where: { id: badgeId, isEnabled: true, isActive: true, visibility: 'PUBLIC' }, select: { id: true } }))
+}
