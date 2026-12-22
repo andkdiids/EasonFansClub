@@ -27,12 +27,14 @@ export function useFrameCloudDraft(input:{viewerUid?:number;projectId?:string;do
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[title,setTitle]=useState('未命名头像框'),[description,setDescription]=useState(''),[cloud,setCloud]=useState<CloudProject>(),[accepted,setAccepted]=useState(false),[submitted,setSubmitted]=useState(false)
  const [savedAt,setSavedAt]=useState<number>(),[operation,setOperation]=useState<'save'|'submit'|'copy'>(),[reviewStatus,setReviewStatus]=useState<string>()
  const lastSaved=useRef<number|undefined>(undefined)
+ const lastAccountFingerprint=useRef<string|null>(null),discardedForAccountSwitch=useRef(false)
+ const accountFingerprintFor=(value:LocalDraft)=>JSON.stringify({...value,savedAt:undefined})
  const requestKey=useRef(''),assetIds=useRef<Record<string,string>>({}),submission=useRef<SubmissionIntent|undefined>(undefined),running=useRef(false)
  const localKey=`avatar-frame:${viewerUid??'guest'}:${projectId??'new'}`
  const snapshot=useCallback((extra:Partial<LocalDraft>={}):LocalDraft=>({tool:'avatar-frame',version:1,document:doc,sources,sourceNames,sourceKinds,title,description,cloud,assetIds:assetIds.current,requestKey:requestKey.current,submission:submission.current,submitted,savedAt:lastSaved.current,...extra}),[doc,sources,sourceNames,sourceKinds,title,description,cloud,submitted])
- const persist=useCallback(async (key:string, draft:LocalDraft, notify=true)=>{const timestamp=Date.now();const ok=await writeStudioDraft(key,{...draft,savedAt:timestamp});if(ok&&notify){lastSaved.current=timestamp;setSavedAt(timestamp)}return ok},[])
+ const persist=useCallback(async (key:string, draft:LocalDraft, notify=true)=>{const timestamp=Date.now();const ok=await writeStudioDraft(key,{...draft,savedAt:timestamp});if(ok&&notify){lastSaved.current=timestamp;lastAccountFingerprint.current=accountFingerprintFor(draft);setSavedAt(timestamp)}return ok},[])
  async function saveLocal(){if(!viewerUid){setMessage('请登录后保存草稿；当前作品可直接导出。');return false}const ok=await persist(localKey,snapshot());setMessage(ok?'草稿已保存到本机':'已尝试备用存储，请勿清理浏览器数据。');return ok}
- useEffect(()=>{let live=true;setReady(false);setCloud(undefined);setReviewStatus(undefined);lastSaved.current=undefined;setSavedAt(undefined);setSubmitted(false);setAccepted(false);setTitle('未命名头像框');setDescription('');assetIds.current={};submission.current=undefined;requestKey.current=crypto.randomUUID();setDoc(emptyFrameDocument());setSources({});setSourceNames({});setSourceKinds({});void(async()=>{
+ useEffect(()=>{let live=true;discardedForAccountSwitch.current=false;lastAccountFingerprint.current=null;setReady(false);setCloud(undefined);setReviewStatus(undefined);lastSaved.current=undefined;setSavedAt(undefined);setSubmitted(false);setAccepted(false);setTitle('未命名头像框');setDescription('');assetIds.current={};submission.current=undefined;requestKey.current=crypto.randomUUID();setDoc(emptyFrameDocument());setSources({});setSourceNames({});setSourceKinds({});void(async()=>{
   try{
    if(!viewerUid)return
    const local=await readStudioDraft<LocalDraft>(localKey);if(!live)return
@@ -49,7 +51,7 @@ export function useFrameCloudDraft(input:{viewerUid?:number;projectId?:string;do
   }catch(error){if(live)setMessage(error instanceof Error?error.message:'草稿恢复失败')}
   finally{if(live)setReady(true)}
  })();return()=>{live=false}},[localKey,projectId,viewerUid,setDoc,setSources,setSourceNames,setSourceKinds,setMessage])
- useEffect(()=>{if(!ready||!viewerUid||busy||(!doc.layers.length&&!cloud&&title==='未命名头像框'&&!description&&!lastSaved.current))return;const timer=setTimeout(()=>{void persist(localKey,snapshot())},900);return()=>clearTimeout(timer)},[ready,viewerUid,busy,doc.layers.length,cloud,title,description,localKey,snapshot,persist])
+ useEffect(()=>{if(discardedForAccountSwitch.current||!ready||!viewerUid||busy||(!doc.layers.length&&!cloud&&title==='未命名头像框'&&!description&&!lastSaved.current))return;const timer=setTimeout(()=>{if(!discardedForAccountSwitch.current)void persist(localKey,snapshot())},900);return()=>clearTimeout(timer)},[ready,viewerUid,busy,doc.layers.length,cloud,title,description,localKey,snapshot,persist])
  const cloudId=cloud?.id, cloudVersion=cloud?.version
  useEffect(()=>{
   if(!ready||!viewerUid||!cloudId)return
@@ -82,5 +84,8 @@ export function useFrameCloudDraft(input:{viewerUid?:number;projectId?:string;do
   const result=await jsonRequest('/api/studio/avatar-frame/submit',submission.current)
   setSubmitted(true);setReviewStatus(result.submission.status);await persist(localKey,snapshot({cloud:{id:submission.current.projectId,version:submission.current.expectedVersion},submitted:true}));setMessage(`已提交审核，状态：${result.submission.status==='APPROVED'?'审核通过':'待审核'}。可在我的创作查看进度。`)
  })}
- return {ready,busy,title,setTitle,description,setDescription,cloud,accepted,setAccepted,submitted,declaration,savedAt,operation,reviewStatus,pendingSubmission:Boolean(submission.current&&!submitted),saveLocal,submit,saveCloud:()=>act('save',async()=>{await saveCloud();setMessage('云草稿已保存，可在我的创作继续编辑。')}),newCopy:()=>{void act('copy',async()=>{const key=crypto.randomUUID();if(viewerUid&&projectId){const saved=await writeStudioDraft(`avatar-frame:${viewerUid}:new`,snapshot({cloud:undefined,requestKey:key,submission:undefined,submitted:false}));if(!saved)throw Error('当前浏览器无法安全另存，请先下载PNG保留作品。');router.push('/studio/avatar-frame');return}submission.current=undefined;requestKey.current=key;setCloud(undefined);setReviewStatus(undefined);setSubmitted(false);setMessage('当前内容已保留为新草稿，请保存到云端。')})}}
+ const accountDraftFingerprint=()=>accountFingerprintFor(snapshot())
+ const accountDraftPersisted=()=>lastAccountFingerprint.current===accountDraftFingerprint()
+ const discardAccountChanges=()=>{discardedForAccountSwitch.current=true;return true}
+ return {ready,busy,accountDraftFingerprint,accountDraftPersisted,discardAccountChanges,title,setTitle,description,setDescription,cloud,accepted,setAccepted,submitted,declaration,savedAt,operation,reviewStatus,pendingSubmission:Boolean(submission.current&&!submitted),saveLocal,submit,saveCloud:()=>act('save',async()=>{await saveCloud();setMessage('云草稿已保存，可在我的创作继续编辑。')}),newCopy:()=>{void act('copy',async()=>{const key=crypto.randomUUID();if(viewerUid&&projectId){const saved=await writeStudioDraft(`avatar-frame:${viewerUid}:new`,snapshot({cloud:undefined,requestKey:key,submission:undefined,submitted:false}));if(!saved)throw Error('当前浏览器无法安全另存，请先下载PNG保留作品。');router.push('/studio/avatar-frame');return}submission.current=undefined;requestKey.current=key;setCloud(undefined);setReviewStatus(undefined);setSubmitted(false);setMessage('当前内容已保留为新草稿，请保存到云端。')})}}
 }

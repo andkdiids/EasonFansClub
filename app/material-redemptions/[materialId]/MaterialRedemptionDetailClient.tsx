@@ -51,7 +51,7 @@ function activityMaterialStatusLabel(status: string) {
   return '待核销'
 }
 
-export function MaterialRedemptionDetailClient({ materialId }: { materialId: string }) {
+export function MaterialRedemptionDetailClient({ materialId,viewerId }: { materialId: string;viewerId:string|null }) {
   const [material, setMaterial] = useState<MaterialDetail | null>(null)
   const [quantity, setQuantity] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -60,11 +60,12 @@ export function MaterialRedemptionDetailClient({ materialId }: { materialId: str
   const [message, setMessage] = useState('')
   const [retry, setRetry] = useState(0)
   const [exchangeError, setExchangeError] = useState('')
+  const [legacyAmbiguous,setLegacyAmbiguous]=useState(false)
   const [pending, setPending] = useState<{ idempotencyKey: string; quantity: number } | null>(null)
   const [success, setSuccess] = useState<{ id: string; totalCost: number; quantity: number } | null>(null)
   const lock = useRef(false)
   const dialogRef = useRef<HTMLDivElement>(null)
-  const storageKey = 'ecfc:material-exchange:v3:' + materialId
+  const storageKey = viewerId?'ecfc:material-exchange:v4:' + encodeURIComponent(viewerId)+':'+materialId:null
 
   const readDetail = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch('/api/material-redemptions/' + materialId, { cache: 'no-store', signal })
@@ -80,14 +81,32 @@ export function MaterialRedemptionDetailClient({ materialId }: { materialId: str
     setExchangeError('')
     setSuccess(null)
     setPending(null)
+    setLegacyAmbiguous(false)
     setConfirmOpen(false)
     setQuantity(1)
     try {
-      const saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null') as { idempotencyKey?: unknown; quantity?: unknown } | null
+      const saved = JSON.parse((storageKey?sessionStorage.getItem(storageKey):null) || 'null') as { idempotencyKey?: unknown; quantity?: unknown } | null
       if (typeof saved?.idempotencyKey === 'string' && saved.idempotencyKey.startsWith('material-' + materialId + '-') &&
           typeof saved.quantity === 'number' && Number.isSafeInteger(saved.quantity) && saved.quantity > 0) {
         setPending({ idempotencyKey: saved.idempotencyKey, quantity: saved.quantity })
         setQuantity(saved.quantity)
+      }
+      else if(storageKey){
+        const legacyKey='ecfc:material-exchange:v3:'+materialId
+        const old=JSON.parse(sessionStorage.getItem(legacyKey)||'null')
+        if(typeof old?.idempotencyKey==='string'&&old.idempotencyKey.startsWith('material-'+materialId+'-')){
+          // Historical unscoped intents are not transferred to this account.
+          // Only a server-confirmed receipt proves that this account owns one.
+          setLegacyAmbiguous(true)
+          void fetch('/api/material-redemptions/'+materialId+'/exchange',{cache:'no-store',signal:abort.signal,headers:{'Idempotency-Key':old.idempotencyKey}})
+            .then(async response=>response.ok?await response.json():null)
+            .then(data=>{
+              if(abort.signal.aborted||!data?.order)return
+              if(['SUCCESS','REDEEMED'].includes(data.order.status))setSuccess(data.order)
+              if(sessionStorage.getItem(legacyKey)&&JSON.parse(sessionStorage.getItem(legacyKey)!).idempotencyKey===old.idempotencyKey)sessionStorage.removeItem(legacyKey)
+              setLegacyAmbiguous(false)
+            }).catch(()=>undefined)
+        }
       }
     } catch { /* storage is optional; retries in this view still reuse the same key */ }
     void readDetail(abort.signal)
@@ -116,7 +135,7 @@ export function MaterialRedemptionDetailClient({ materialId }: { materialId: str
   }, [confirmOpen])
 
   async function exchange() {
-    if (!material || lock.current || success) return
+    if (!viewerId || !storageKey || !material || lock.current || success || legacyAmbiguous) return
     lock.current = true
     setBusy(true)
     setExchangeError('')
@@ -157,7 +176,7 @@ export function MaterialRedemptionDetailClient({ materialId }: { materialId: str
   if (!material || message) return <main className={`site-page-main ${styles.page} ${styles.narrow}`}><section className={styles.state} role="alert"><p>{message || '物料不存在'}</p><button type="button" className={styles.secondary} onClick={() => setRetry(x => x + 1)}>重新加载</button></section></main>
   const balanceQuantity = material.cost > 0 && material.currentBalance !== undefined ? Math.floor(material.currentBalance / material.cost) : material.perUserLimit
   const maxQuantity = Math.max(1, Math.min(material.perUserLimit, material.eligibility?.remainingUserQuota || material.perUserLimit, material.stockRemaining, Math.max(1, balanceQuantity)))
-  const canExchange = !material.isActivityBound && Boolean(material.eligibility?.canExchange && maxQuantity > 0)
+  const canExchange = !legacyAmbiguous && !material.isActivityBound && Boolean(material.eligibility?.canExchange && maxQuantity > 0)
   const attemptQuantity = pending?.quantity ?? quantity
   const expectedCost = material.cost * attemptQuantity
   const activity = material.linkedActivity
@@ -170,6 +189,7 @@ export function MaterialRedemptionDetailClient({ materialId }: { materialId: str
         <Link href="/material-redemptions" className="text-sm font-black text-brand-700">← 返回物料列表</Link>
         <ShareButton data={shareCardData} label="分享" ariaLabel={`分享物料：${material.title}`} triggerClassName="inline-flex min-h-10 items-center border border-brand-700 px-4 text-sm font-black text-brand-700 hover:bg-sky-50" messageClassName="text-xs font-black text-emerald-700" />
       </div>
+      {legacyAmbiguous&&<section className={styles.state} role="status"><p>此浏览器有旧版未确认兑换记录。请先核对当前账号的兑换记录，再开始新兑换。</p><button type="button" className={styles.secondary} onClick={()=>setLegacyAmbiguous(false)}>已核对，开始新兑换</button></section>}
       <section className={styles.detailGrid}>
         <div className={styles.detailCover}>{material.coverImageUrl ? <img src={material.coverImageUrl} alt={material.title} decoding="async" /> : <span className={styles.placeholder} aria-hidden="true">E</span>}</div>
         <div className={styles.detailInfo}>

@@ -26,7 +26,7 @@ export const streamPath = endpoint + '/clip-fixture/audio?revision=revision-blue
 export const selection = { campaignId: 'campaign-fixture', prizeId: 'prize-fixture' }
 export const authorized = { cookie: 'fixture-user=viewer-a' }
 
-export async function cdDeliveryFixture(t: TestContext, options: { durationMs?: number; initialNow?:number; validMs?:number; staticResponse?: (request: Request) => Response | undefined } = {}) {
+export async function cdDeliveryFixture(t: TestContext, options: { durationMs?: number; initialNow?:number; validMs?:number; staticResponse?: (request: Request) => Response | undefined; canonicalizeRequest?: (request: Request) => Request } = {}) {
   const durationMs = options.durationMs ?? 1000
   const audio = syntheticWave(durationMs)
   let origin = ''
@@ -52,7 +52,8 @@ export async function cdDeliveryFixture(t: TestContext, options: { durationMs?: 
     for (const [key, value] of Object.entries(incoming.headers)) if (typeof value === 'string') headers.set(key, value)
     const requestOptions: RequestInit & { duplex?: 'half' } = { method: incoming.method, headers, signal: abort.signal }
     if (incoming.method === 'POST') { requestOptions.body = Readable.toWeb(incoming) as ReadableStream; requestOptions.duplex = 'half' }
-    const request = new Request(new URL(incoming.url || '/', origin), requestOptions)
+    const originalRequest = new Request(new URL(incoming.url || '/', origin), requestOptions)
+    const request = options.canonicalizeRequest?.(originalRequest) ?? originalRequest
     try {
       const staticResponse = options.staticResponse?.(request)
       const r = staticResponse ?? (incoming.url?.split('?')[0] === endpoint ? await delivery.preflight(request) : await delivery.stream(request, clip.clipId))

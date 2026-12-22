@@ -3840,6 +3840,42 @@ model MobileAuthSession {
   @@index([expiresAt])
 }
 
+/// A browser-only account group. Never a source of account roles or privileges.
+model WebAccountContainer {
+  id           String           @id @default(cuid())
+  handleDigest String           @unique @db.Char(64)
+  /// This pointer is accepted only after matching the slot's containerId.
+  activeSlotId String?
+  generation   Int              @default(1)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  slots        WebAccountSlot[]
+
+  @@index([expiresAt])
+}
+
+/// One past successful Web authentication owned by exactly one browser group.
+model WebAccountSlot {
+  id              String              @id @default(cuid())
+  containerId     String
+  userId          String
+  /// Original successful authentication time; a renewal must not advance it.
+  authenticatedAt DateTime
+  expiresAt       DateTime
+  lastUsedAt      DateTime
+  createdAt       DateTime            @default(now())
+  revokedAt       DateTime?
+  container       WebAccountContainer @relation(fields: [containerId], references: [id], onDelete: Cascade)
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([containerId, userId])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+
 model BetaInviteCode {
   id              String                 @id @default(cuid())
   codeHash        String                 @unique @db.VarChar(64)
@@ -5285,6 +5321,7 @@ model Task {
 }
 
 model User {
+  webAccountSlots WebAccountSlot[]
   ShunItemPackPurchase ShunItemPackPurchase[]
   ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")
   ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")

@@ -1,4 +1,5 @@
 'use client'
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import { createContext,useContext,useEffect,useLayoutEffect,useRef,useState,useCallback,type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
 import { MusicPlayerProvider,useMusicPlayer } from './music/MusicPlayerProvider'
@@ -36,7 +37,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   const pendingRef=useRef<number|null>(null)
   const transport=useCdDeckTray<CdPrize>(true,false)
   if(!bridge.current)bridge.current=createCdPlayerBridge({
-    audio:()=>current.current.audioRef.current,origin:()=>location.origin,now:()=>Date.now(),
+    audio:()=>current.current.audioRef.current,origin:()=>location.origin,now:()=>Date.now(),mediaSource:pinCurrentDocumentAudioURL,
     resolve:async(candidate,signal)=>{
       const response=await fetch('/api/angel-gift/cd-preview',{method:'POST',cache:'no-store',signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:candidate.campaignId,prizeId:candidate.prizeId})})
@@ -79,6 +80,28 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
       cue.close()
     }
   },[driver,scope,viewerId,legacy,owned,cue,setLoading,restoreConfirmed])
+  const resetTray=transport.reset
+  const retired=useRef(false)
+  useEffect(()=>{
+    const retire=()=>{
+      retired.current=true
+      latest.current=++seq.current
+      setLoading(null)
+      selection.current=null
+      activeDisc.current=null
+      played.current=null
+      driver.invalidateIdentity()
+      cue.stopTransport()
+      owned.current=null
+      setReady(null)
+      resetTray()
+      setExpanded(false)
+      setProgress({elapsed:0,duration:0})
+      levelBins.current=null
+    }
+    window.addEventListener('ecfc:account-view-invalidated',retire)
+    return()=>window.removeEventListener('ecfc:account-view-invalidated',retire)
+  },[driver,cue,owned,resetTray,setLoading])
   useEffect(()=>{
     if(state.state==='playing'){played.current=state.serial;cue.stopTransport(state.serial??undefined)}
     if(state.state==='empty'){const audio=current.current.audioRef.current;if(audio&&legacyVolume.current!==null)audio.volume=legacyVolume.current;legacyVolume.current=null;owned.current=null;current.current.releaseExternalMedia?.()}
@@ -90,7 +113,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
     return()=>document.removeEventListener('visibilitychange',hidden)
   },[music.muted,cue])
   const requestLoad=async(campaignId:string,prize:CdPrize,audible:boolean,from?:CdDeckPoint)=>{
-    if(!prize.badgeId)return false
+    if(retired.current||!prize.badgeId)return false
     current.current.prepareExternalMedia?.()
     const serial=++seq.current;latest.current=serial
     // Seat the visible disc immediately. The previous authorized lease stays
@@ -108,6 +131,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
     return true
   }
   const requestPlay=(serial:number)=>{
+    if(retired.current)return
     if(state.state==='empty'&&selection.current){void requestLoad(selection.current.campaignId,selection.current.prize,false);return}
     if(state.serial===serial){
       if(state.state==='paused'||state.state==='blocked'||state.state==='error'){void driver.resume(serial);return}

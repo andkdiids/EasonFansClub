@@ -5,6 +5,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { usePrivateEditorAccountDraft } from '@/lib/web-account-local-editor-draft'
 import { ImageEditor } from '@/components/ImageEditor'
 import {
   formatSalonSession,
@@ -34,7 +35,7 @@ const WATERMARK_POSITION_LABELS: Record<SalonWatermarkPosition, string> = {
 
 type PreviewFile = { file: File; url: string }
 
-export function SalonUploadForm({ options, watermarkText }: Readonly<{ options: SalonOptions; watermarkText: string }>) {
+export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ options: SalonOptions; watermarkText: string;viewerId:string }>) {
   const router = useRouter()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [category, setCategory] = useState<SalonCategoryValue>('CONCERT')
@@ -59,6 +60,18 @@ export function SalonUploadForm({ options, watermarkText }: Readonly<{ options: 
   const hint = useMemo(() => categoryConfig.hint, [categoryConfig])
   const filesRef = useRef(files)
   filesRef.current = files
+
+  const localDraft=usePrivateEditorAccountDraft({ownerId:viewerId,key:'salon-upload',data:{category,tourId,sessionId,title,content,files:files.map(item=>item.file),watermarkEnabled,watermarkOpacity,watermarkPosition},
+    dirty:category!=='CONCERT'||Boolean(tourId||sessionId||title||content||files.length||watermarkEnabled),
+    busy:submitting||editingIndex!==null,
+    fingerprint:JSON.stringify([category,tourId,sessionId,title,content,files.map(item=>item.url),watermarkEnabled,watermarkOpacity,watermarkPosition]),
+    restore:data=>{
+      if(!data||!SALON_CATEGORIES.includes(data.category)||typeof data.title!=='string'||typeof data.content!=='string'||!Array.isArray(data.files)||data.files.some(file=>!(file instanceof File))||!validateSalonFiles(data.files,0).ok)return false
+      setCategory(data.category);setTourId(data.tourId);setSessionId(data.sessionId);setTitle(data.title);setContent(data.content)
+      setFiles(data.files.map(file=>({file,url:URL.createObjectURL(file)})))
+      setWatermarkEnabled(Boolean(data.watermarkEnabled));setWatermarkOpacity(data.watermarkOpacity);setWatermarkPosition(data.watermarkPosition)
+      setMessage('已恢复当前账号的本机投稿草稿。');return true
+    }})
 
   useEffect(() => () => filesRef.current.forEach((item) => URL.revokeObjectURL(item.url)), [])
 
@@ -106,7 +119,7 @@ export function SalonUploadForm({ options, watermarkText }: Readonly<{ options: 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) return
+    if (submitting||!localDraft.ready) return
     if (requiresConcert && !sessionId) { setError('请选择演唱会和场次'); return }
     if (!files.length) { setError('请至少选择一张图片'); return }
     setSubmitting(true)
@@ -131,6 +144,7 @@ export function SalonUploadForm({ options, watermarkText }: Readonly<{ options: 
       const data = await response.json().catch(() => null) as { ok?: boolean; postId?: string; message?: string } | null
       if (response.status === 401) { window.location.href = `/login?redirect=${encodeURIComponent('/salon/upload')}`; return }
       if (!response.ok || !data?.ok) throw new Error(data?.message || '投稿失败，请稍后重试')
+      await localDraft.finish()
       setMessage(data.message || '投稿成功，作品将在审核通过后公开显示。')
       window.setTimeout(() => router.push('/salon/mine'), 650)
     } catch (caught) {
@@ -164,7 +178,7 @@ export function SalonUploadForm({ options, watermarkText }: Readonly<{ options: 
     </section>
     {error ? <p className="salon-form-error" role="alert">{error}</p> : null}
     {message ? <p className="salon-form-success" role="status">{message}</p> : null}
-    <div className="salon-upload-submit"><button type="submit" className="salon-primary-button" disabled={submitting}>{submitting ? '提交中…' : '提交审核'}</button><span>投稿后默认进入审核中，审核通过后才会公开。</span></div>
+    <div className="salon-upload-submit"><button type="submit" className="salon-primary-button" disabled={submitting||!localDraft.ready}>{submitting ? '提交中…' : '提交审核'}</button><span>投稿后默认进入审核中，审核通过后才会公开。</span></div>
     {editingIndex !== null && files[editingIndex] ? <ImageEditor file={files[editingIndex].file} onCancel={() => setEditingIndex(null)} onComplete={(editedFile) => completeFileEdit(editingIndex, editedFile)} /> : null}
   </form>
 }

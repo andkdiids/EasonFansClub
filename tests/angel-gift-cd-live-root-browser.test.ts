@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { chromium } from 'playwright'
+import { readWebAccountMediaReadView, stripWebAccountMediaReadView } from '../lib/web-account-media-view'
 import { cdDeliveryFixture,syntheticWave } from './fixtures/angel-gift-cd-loopback'
 const require=createRequire(import.meta.url)
 const entry=`
@@ -15,13 +16,15 @@ import {createCdAudio} from './components/angel-gift-cd-audio'
 import {usePathname} from 'next/navigation'
 const prize={id:'prize-fixture',badgeId:'fixture-badge',type:'BADGE',title:'Synthetic disc',image:'/fixture.svg'}
 const legacy={id:'fixture-legacy',title:'Synthetic legacy',artist:'Fixture',previewDuration:8,previewUrl:'/fixture-legacy.wav',canAnalyzeAudio:true}
+const privateLegacy={...legacy,id:'fixture-private',previewUrl:'/api/music/songs/fixture/playback/audio'}
 function Test(){
  const cd=useCdMusicHost(),music=useMusicPlayer(),path=usePathname()
  const [audio]=useState(createCdAudio)
- window.cdRootProof=()=>({source:music.audioRef.current?.currentSrc,paused:music.audioRef.current?.paused,time:music.audioRef.current?.currentTime,volume:music.audioRef.current?.volume,muted:music.muted,
+ window.cdRootProof=()=>({source:music.audioRef.current?.currentSrc,hasSource:music.audioRef.current?.hasAttribute('src'),networkState:music.audioRef.current?.networkState,paused:music.audioRef.current?.paused,time:music.audioRef.current?.currentTime,volume:music.audioRef.current?.volume,muted:music.muted,
    same:window.firstAudio===music.audioRef.current, tray:cd.transport.tray?.phase,disc:cd.transport.tray?.disc.badgeId,pending:cd.loadingAudio,state:cd.playback?.state, legacy:music.playing})
  useEffect(()=>{requestAnimationFrame(()=>{window.firstAudio=music.audioRef.current})},[])
  return <><button id="legacy" onClick={()=>void music.playTrack(legacy)}>Play legacy</button>
+ <button id="private-legacy" onClick={()=>void music.playTrack(privateLegacy)}>Play protected legacy</button>
  <button id="insert" onClick={()=>{cd.setExpanded(true);void cd.requestLoad('campaign-fixture',prize,true)}}>Insert</button>
  <button id="replace" onClick={()=>{cd.setExpanded(true);void cd.requestLoad('campaign-fixture',{...prize,id:'replacement',playbackPrizeId:'prize-fixture',badgeId:'replacement-badge',title:'Replacement disc'},true)}}>Replace disc</button>
  <button id="invalid" onClick={()=>void cd.requestLoad('campaign-fixture',{...prize,id:'missing',badgeId:'missing-badge',title:'Unavailable disc'},false)}>Unavailable disc</button>
@@ -37,7 +40,7 @@ function FixtureApp(){
 }
 createRoot(document.getElementById('root')).render(<FixtureApp/>)
 `
-type Proof={source:string;paused:boolean;time:number;same:boolean;tray:string;disc?:string;pending:boolean;volume:number;muted:boolean;state:string;legacy:boolean}
+type Proof={source:string;hasSource:boolean;networkState:number;paused:boolean;time:number;same:boolean;tray:string;disc?:string;pending:boolean;volume:number;muted:boolean;state:string;legacy:boolean}
 type Setup={onResolve(options:{filter:RegExp},fn:(args:{path:string})=>{path:string;namespace:string}):void;onLoad(options:{filter:RegExp;namespace:string},fn:(args:{path:string})=>{contents:string;loader:string;resolveDir:string}):void}
 test('Production CD root: authentic playback, unavailable disc isolation, route persistence and legacy takeover',{skip:process.env.ANGEL_GIFT_CD_LIVE_ROOT_BROWSER!=='1',timeout:60000},async t=>{
  const esbuild=createRequire(require.resolve('tsx/package.json'))('esbuild') as {build(options:Record<string,unknown>):Promise<{outputFiles:{path:string;text:string}[]}>}
@@ -50,17 +53,22 @@ test('Production CD root: authentic playback, unavailable disc isolation, route 
         'import {useSyncExternalStore} from "react"; const sub=change=>{window.addEventListener("fixture-route",change);return ()=>window.removeEventListener("fixture-route",change)}; export const usePathname=()=>useSyncExternalStore(sub,()=>location.pathname); export const useRouter=()=>({refresh(){},push(){}}); export const useSearchParams=()=>new URLSearchParams();'
         :'export default function Stub(){return null}',loader:'js',resolveDir:process.cwd()}))
     }}]})
- const fixture=await cdDeliveryFixture(t,{durationMs:9000,initialNow:Date.now(),validMs:120000,staticResponse(req){
+ const fixture=await cdDeliveryFixture(t,{durationMs:9000,initialNow:Date.now(),validMs:120000,canonicalizeRequest(req){
+  const url=new URL(req.url);const raw=url.pathname+url.search;const media=readWebAccountMediaReadView(raw)
+  if(!media.present)return req
+  assert.deepEqual(media.view,{containerId:'group-fixture',generation:'7'})
+  return new Request(new URL(stripWebAccountMediaReadView(raw),url.origin),{method:req.method,headers:req.headers,signal:req.signal})
+ },staticResponse(req){
   const path=new URL(req.url).pathname
   if(path==='/fixture.svg')return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><circle cx="50" cy="50" r="45" fill="#c89866"/></svg>',{headers:{'Content-Type':'image/svg+xml'}})
-  if(path==='/fixture-legacy.wav')return new Response(new Uint8Array(syntheticWave(8000,440)),{headers:{'Content-Type':'audio/wav'}})
+  if(path==='/fixture-legacy.wav'||path==='/api/music/songs/fixture/playback/audio')return new Response(new Uint8Array(syntheticWave(8000,440)),{headers:{'Content-Type':'audio/wav'}})
   if(path==='/api/auth/me')return Response.json({user:null})
   const asset=built.outputFiles.find(a=>'/'+a.path.split(/[\\/]/).at(-1)===path)
   if(asset)return new Response(asset.text,{headers:{'Content-Type':path.endsWith('.css')?'text/css':'application/javascript'}})
   if(path!=='/')return undefined
   const js=built.outputFiles.find(a=>a.path.endsWith('.js'))!.path.split(/[\\/]/).at(-1)
   const css=built.outputFiles.find(a=>a.path.endsWith('.css'))!.path.split(/[\\/]/).at(-1)
-  return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/'+css+'"><main id="root"></main><script src="/'+js+'"></script>',{headers:{'Content-Type':'text/html'}})
+  return new Response('<!doctype html><html'+(process.env.WEB_ACCOUNT_CD_MEDIA_QA==='1'?' data-ecfc-account-scope="group-fixture:7"':'')+'><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/'+css+'"><main id="root"></main><script src="/'+js+'"></script>',{headers:{'Content-Type':'text/html'}})
  }})
  const address=fixture.url('/')
  const browser=await chromium.launch({args:['--mute-audio']})
@@ -102,6 +110,7 @@ test('Production CD root: authentic playback, unavailable disc isolation, route 
   }finally{releaseFirst()}
   await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.state==='playing'&&p.time>.1})
   const before=await proof();assert.equal(before.same,true);assert.equal(before.tray,'seated');assert.match(before.source,/cd-preview/);assert.equal(before.legacy,false)
+  if(process.env.WEB_ACCOUNT_CD_MEDIA_QA==='1'){const params=new URL(before.source).searchParams;assert.equal(params.get('ecfcAccountView'),'group-fixture');assert.equal(params.get('ecfcAccountGeneration'),'7')}
   const deck=page.locator('[data-cd-deck]')
   if(await deck.getAttribute('data-expanded')!=='true')await deck.getByRole('button',{name:'展开唱片机'}).click()
   const rail=deck.locator('[data-cd-volume-rail]')
@@ -168,6 +177,11 @@ test('Production CD root: authentic playback, unavailable disc isolation, route 
   await page.locator('#legacy').click()
   await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.legacy&&!p.paused&&p.source.endsWith('/fixture-legacy.wav')}).catch(async err=>{throw new Error(JSON.stringify({proof:await proof(),errors,body:(await page.locator('body').innerText()).slice(-500)}),{cause:err})})
   assert.equal((await proof()).same,true)
+  if(process.env.WEB_ACCOUNT_CD_MEDIA_QA==='1'){
+    await page.locator('#private-legacy').click()
+    await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.legacy&&!p.paused&&p.source.includes('/playback/audio')})
+    const params=new URL((await proof()).source).searchParams;assert.equal(params.get('ecfcAccountView'),'group-fixture');assert.equal(params.get('ecfcAccountGeneration'),'7')
+  }
   await page.locator('#insert').click()
   await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.state==='playing'&&p.time>.1})
   await page.locator('#identity').click()
@@ -175,6 +189,19 @@ test('Production CD root: authentic playback, unavailable disc isolation, route 
     const p=window as unknown as {departedAudio?:HTMLAudioElement;cdRootProof?:()=>Proof}
     return p.departedAudio?.paused===true&&!p.departedAudio.hasAttribute('src')&&!p.cdRootProof?.().source
   })
+  await page.locator('#insert').click()
+  await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.state==='playing'&&p.time>.1})
+  let releaseRetired:()=>void=()=>{}
+  gate=new Promise<void>(resolve=>{releaseRetired=resolve})
+  await page.locator('#replace').click()
+  try{
+    await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.pending&&p.tray==='seated'})
+    await page.evaluate(()=>window.dispatchEvent(new Event('ecfc:account-view-invalidated')))
+  }finally{releaseRetired()}
+  await page.waitForTimeout(500)
+  const retired=await proof()
+  assert.equal(retired.paused,true,JSON.stringify({retired,errors}))
+  assert.ok(!retired.state&&!retired.tray&&!retired.pending&&!retired.hasSource&&retired.networkState===0,JSON.stringify({retired,errors}))
   assert.equal(errors.length,0,errors.join('\n'))
  }finally{await browser.close()}
 })

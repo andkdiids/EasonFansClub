@@ -11,5 +11,5 @@ export function generateMetadata(): Metadata {
 
 export default async function StudioProjectsPage() {
   const sessionUser = await getSessionUserFromCookie()
-  return <StudioProjects isAuthenticated={Boolean(sessionUser)} />
+  return <StudioProjects isAuthenticated={Boolean(sessionUser)} viewerId={sessionUser?.id??null} />
 }

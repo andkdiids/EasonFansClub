@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage, AccountMediaLink } from '@/components/WebAccountMedia'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent, type WheelEvent } from 'react'
 import { publicImageVariantUrl } from '@/lib/image-variants'
@@ -571,8 +572,8 @@ export function ImageViewer({
             <button type="button" disabled={safeCurrentIndex === 0} onClick={(event) => { event.stopPropagation(); goTo(safeCurrentIndex - 1) }} aria-label="上一张图片" className="grid h-10 w-10 place-items-center border border-white/20 text-xl disabled:opacity-40">‹</button>
             <button type="button" disabled={safeCurrentIndex === viewerItems.length - 1} onClick={(event) => { event.stopPropagation(); goTo(safeCurrentIndex + 1) }} aria-label="下一张图片" className="grid h-10 w-10 place-items-center border border-white/20 text-xl disabled:opacity-40">›</button>
           </> : null}
-          {activeItem.originalUrl ? <a href={activeItem.originalUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center border border-white/20 px-3 text-xs font-black text-white no-underline" onClick={(event) => event.stopPropagation()}>查看原图</a> : null}
-          {activeItem.downloadUrl ? <a href={activeItem.downloadUrl} download className="inline-flex min-h-10 items-center border border-white/20 px-3 text-xs font-black text-white no-underline" onClick={(event) => event.stopPropagation()}>下载原图</a> : null}
+          {activeItem.originalUrl ? <AccountMediaLink href={activeItem.originalUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center border border-white/20 px-3 text-xs font-black text-white no-underline" onClick={(event) => event.stopPropagation()}>查看原图</AccountMediaLink> : null}
+          {activeItem.downloadUrl ? <AccountMediaLink href={activeItem.downloadUrl} download className="inline-flex min-h-10 items-center border border-white/20 px-3 text-xs font-black text-white no-underline" onClick={(event) => event.stopPropagation()}>下载原图</AccountMediaLink> : null}
           <button type="button" onClick={() => { applyTransform(zoomRef.current - IMAGE_VIEWER_ZOOM_STEP); restartAutoPlayTimer() }} aria-label="缩小图片" className="grid h-10 w-10 place-items-center border border-white/20 text-xl">−</button>
           <button type="button" onClick={() => { applyTransform(1); restartAutoPlayTimer() }} aria-label="恢复适配缩放" className="min-w-16 border border-white/20 px-3 py-2 text-xs font-black" aria-live="polite">{Math.round(zoom * 100)}%</button>
           <button type="button" onClick={() => { applyTransform(zoomRef.current + IMAGE_VIEWER_ZOOM_STEP); restartAutoPlayTimer() }} aria-label="放大图片" className="grid h-10 w-10 place-items-center border border-white/20 text-xl">+</button>
@@ -599,8 +600,7 @@ export function ImageViewer({
           {imageState === 'error' ? <div className="pointer-events-none absolute inset-0 grid place-items-center" role="alert"><span className="rounded-full bg-black/70 px-4 py-3 text-sm font-bold text-white">图片加载失败</span></div> : null}
           {/* The full-screen image renders the same effective public URL that
               loads inline, unless the caller explicitly supplied an original. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
+          <AccountMediaImage
             key={`${safeCurrentIndex}:${renderOriginalSrc}`}
             data-image-viewer-image="true"
             data-zoom={zoom}
@@ -640,8 +640,7 @@ export function ImageViewer({
         />
       ) : (
         <button type="button" onClick={(event) => { event.stopPropagation(); openViewer() }} className={buttonClassName} aria-label={`查看大图：${alt}`} aria-haspopup="dialog">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
+          <AccountMediaImage
             src={renderPreviewSrc}
             alt={alt}
             draggable={false}

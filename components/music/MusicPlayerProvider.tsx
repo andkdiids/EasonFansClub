@@ -1,5 +1,6 @@
 'use client'
 
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { usePathname } from 'next/navigation'
 import { MusicMiniPlayer } from '@/components/music/MusicMiniPlayer'
@@ -864,6 +865,26 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
       const onPauseAll = () => {
         if (audio === audioRef.current) audio.pause()
       }
+      const retireAccountView = () => {
+        if (audio !== audioRef.current) return
+        prepareGenerationRef.current += 1
+        clearLoadingTimeout()
+        // Accounting remains tied to the old document; never restart or
+        // continue an old account's source under the replacement identity.
+        audio.pause()
+        audio.removeAttribute('src')
+        audio.load()
+        fullPlaybackRef.current = false
+        canAnalyzeAudioRef.current = false
+        setCanAnalyzeAudio(false)
+        setPlaying(false)
+        setLoading(false)
+        setEnded(false)
+        setError(null)
+        setElapsed(0)
+        setTrack(null)
+      }
+      window.addEventListener('ecfc:account-view-invalidated', retireAccountView)
       audio.addEventListener('timeupdate', onTimeUpdate)
       audio.addEventListener('loadedmetadata', onLoadedMetadata)
       audio.addEventListener('playing', onPlaying)
@@ -874,6 +895,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
       audioBindingRef.current = {
         audio,
         dispose: () => {
+          window.removeEventListener('ecfc:account-view-invalidated', retireAccountView)
           window.removeEventListener('easmusic:pause-all', onPauseAll)
           audio.removeEventListener('timeupdate', onTimeUpdate)
           audio.removeEventListener('loadedmetadata', onLoadedMetadata)
@@ -973,10 +995,11 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
     setDuration(nextDuration)
     setLoading(true)
     startLoadingTimeout()
-    audio = prepareAudioSource(audio, nextTrack.previewUrl, nextTrack.canAnalyzeAudio === true)
+    const mediaUrl = pinCurrentDocumentAudioURL(nextTrack.previewUrl)
+    audio = prepareAudioSource(audio, mediaUrl, nextTrack.canAnalyzeAudio === true)
     if (prepareGenerationRef.current !== generation || audioRef.current !== audio) return
     audio.muted = muted
-    audio.src = nextTrack.previewUrl
+    audio.src = mediaUrl
     audio.load()
     const resumeAt=suspendedLegacy.current?.id===nextTrack.id?suspendedLegacy.current.position:0
     suspendedLegacy.current=null
@@ -1017,9 +1040,10 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
       : Math.max(1, Math.min(60, nextTrack.previewDuration || 60))
     durationRef.current = preparedDuration
     setDuration(preparedDuration)
-    audio = prepareAudioSource(audio, nextTrack.previewUrl, nextTrack.canAnalyzeAudio === true)
+    const mediaUrl = pinCurrentDocumentAudioURL(nextTrack.previewUrl)
+    audio = prepareAudioSource(audio, mediaUrl, nextTrack.canAnalyzeAudio === true)
     if (prepareGenerationRef.current !== generation || audioRef.current !== audio) return
-    audio.src = nextTrack.previewUrl
+    audio.src = mediaUrl
     audio.currentTime = 0
     audio.load()
     const intendedMuted = muted

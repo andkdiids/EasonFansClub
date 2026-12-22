@@ -1,4 +1,7 @@
 import type { ReactNode } from 'react'
+import { getWebAccountAdminConfig } from '@/lib/web-account-admin-config'
+import { getWebAccountRequestActor } from '@/lib/web-account-ingress'
+import { isWebAccountRuntimeEnabled } from '@/lib/web-account-runtime'
 import { ProfileExperience, type ProfileExperienceProfile, type ProfileExperienceRelationship, type ProfileTabKey } from '@/components/profile/ProfileExperience'
 import type { GrowthSummary } from '@/lib/growth'
 import type { ProfileRecentMessage, ProfileRecordPagination, ProfileWallVisibility } from '@/lib/profile-page'
@@ -55,7 +58,7 @@ export type ProfilePageSurfaceRelationship = {
  * 版式与 App 对齐：整幅背景 + 沉浸式资料区 + 三个一级板块（作品 / 收藏馆 / 留言墙）。
  * 数据仍由各自页面注入，组件本身不发服务端请求；各板块内部按需加载。
  */
-export function ProfilePageSurface({
+export async function ProfilePageSurface({
   profile,
   growth,
   relationship,
@@ -148,6 +151,7 @@ export function ProfilePageSurface({
       initialBackgroundLikeListOpen={initialBackgroundLikeListOpen}
       remarkEditor={remarkEditor}
       canEditProfile={relationship.isSelf}
+      webAccountSettingsEnabled={relationship.isSelf && (Boolean(getWebAccountRequestActor())||(isWebAccountRuntimeEnabled()&&(await getWebAccountAdminConfig().catch(()=>null))?.config.enabled===true))}
     />
   )
 }

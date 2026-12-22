@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaVideo } from '@/components/WebAccountMedia'
 import { useEffect, useRef, useState } from 'react'
 
 let playing: HTMLVideoElement | null = null
@@ -21,8 +22,11 @@ export function PostVideoPlayer({ source, poster, active, reportSize, startMuted
     }
     if (!active) { pause(); return }
     document.addEventListener('visibilitychange', onVisibility)
+    const retire = () => {pause();player?.removeAttribute('src');player?.load()}
+    window.addEventListener('ecfc:account-view-invalidated',retire)
     window.addEventListener('pagehide', pause)
     return () => {
+      window.removeEventListener('ecfc:account-view-invalidated',retire)
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', pause)
       pause()
@@ -30,7 +34,7 @@ export function PostVideoPlayer({ source, poster, active, reportSize, startMuted
   }, [active, source])
 
   return <div className="relative grid w-full place-items-center bg-black" data-post-video-player="">
-    <video ref={ref} controls={active} playsInline preload="none" muted={startMuted} autoPlay={active && startMuted} poster={poster} src={active ? source : undefined}
+    <AccountMediaVideo ref={ref} controls={active} playsInline preload="none" muted={startMuted} autoPlay={active && startMuted} poster={poster} src={active ? source : undefined}
       className="block h-auto max-h-[75dvh] w-full object-contain" aria-label="帖子视频"
       onLoadedMetadata={event => {
         const media = event.currentTarget

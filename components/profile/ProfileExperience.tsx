@@ -2,6 +2,7 @@
 
 import { PROFILE_VIDEO_BATCH_SIZE, type ProfileVideoStatus } from '@/lib/profile-video-status'
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+import { openWebAccountLogoutSelection } from '@/lib/web-account-logout'
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
@@ -160,6 +161,7 @@ export function ProfileExperience({
   initialBackgroundLikeListOpen = false,
   remarkEditor,
   canEditProfile,
+  webAccountSettingsEnabled = false,
 }: {
   profile: ProfileExperienceProfile
   growth: GrowthSummary
@@ -174,6 +176,7 @@ export function ProfileExperience({
   initialBackgroundLikeListOpen?: boolean
   remarkEditor?: ReactNode
   canEditProfile: boolean
+  webAccountSettingsEnabled?: boolean
 }) {
   const { isSelf, isFriend, isBlocked, hasViewer, friendStatus } = relationship
   // 双向关注：followsViewer = 对方已关注我（用于「回关」按钮态）。
@@ -603,6 +606,7 @@ export function ProfileExperience({
           isSelf={isSelf}
           uid={formatUid(profile.uid)}
           userId={profile.id}
+          webAccountSettingsEnabled={webAccountSettingsEnabled}
           onClose={() => setMoreOpen(false)}
         />
       ) : null}
@@ -633,17 +637,19 @@ function AvatarActionSheet({ isSelf, canChangeAvatar, onClose, onEdit, onChangeA
   )
 }
 
-function MoreMenu({ isSelf, uid, userId, onClose }: {
+function MoreMenu({ isSelf, uid, userId, onClose, webAccountSettingsEnabled }: {
   isSelf: boolean
   uid: string
   userId: string
   onClose: () => void
+  webAccountSettingsEnabled: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutFailed, setLogoutFailed] = useState(false)
   const logoutPending = useRef(false)
   async function logout() {
+    if (openWebAccountLogoutSelection()) return
     if (!isSelf || logoutPending.current) return
     logoutPending.current = true
     setLoggingOut(true)
@@ -688,6 +694,7 @@ function MoreMenu({ isSelf, uid, userId, onClose }: {
         {isSelf ? <Link href="/profile/stickers" onClick={onClose}>我的表情包</Link> : null}
         {isSelf ? <Link href="/music/live/me" onClick={onClose}>我的现场</Link> : null}
         {isSelf ? <Link href="/settings/privacy" onClick={onClose}>隐私设置</Link> : null}
+        {isSelf && webAccountSettingsEnabled ? <a href="/settings/accounts" onClick={onClose}>切换账号</a> : null}
         {isSelf ? (
           <>
             <button type="button" className="is-logout" disabled={loggingOut} onClick={() => { void logout() }}>

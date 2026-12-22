@@ -139,7 +139,7 @@ async function post(body: Record<string, unknown>, signal?: AbortSignal) {
   return data
 }
 
-export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) {
+export default function PacketClient({viewerScope,viewerId}: {viewerScope?:string;viewerId?:string} = {}) {
   const viewerProtocol:Record<string,string> = viewerScope ? {protocol:ordinaryProtocol,viewerScope} : {}
   async function lookup(password:string) {
     const result=await post({action:'LOOKUP',password,...viewerProtocol})
@@ -327,12 +327,12 @@ export default function PacketClient({viewerScope}: {viewerScope?:string} = {}) 
         acceptOrdinary(currentPacket,data,key,requestKey)
         return
       }
-      const key = 'redemption:packet:' + currentPacket.id + (combined && nextAfter ? ':'+nextAfter : '')
+      const key = 'redemption:packet:v2:' + (viewerId?encodeURIComponent(viewerId):'unverified')+':'+currentPacket.id + (combined && nextAfter ? ':'+nextAfter : '')
       let requestKey = unsent.current.get(key)
-      if (!requestKey) try { requestKey = sessionStorage.getItem(key) || undefined } catch {}
+      if (!requestKey&&viewerId) try { requestKey = sessionStorage.getItem(key) || undefined } catch {}
       requestKey ??= newRequestKey()
       unsent.current.set(key, requestKey)
-      try { sessionStorage.setItem(key, requestKey) } catch {}
+      try { if(viewerId)sessionStorage.setItem(key, requestKey) } catch {}
       if (combined) combinedAttempt = {packetId:currentPacket.id,requestKey,key}
       const data = await post({ action: 'CLAIM', password, requestKey, packetId: currentPacket.id,
         ...(combined ? { protocol: 'COMBINED_RECEIPT_V1', ...(nextAfter?{previousReceiptId:nextAfter}:{}) } : {}) })

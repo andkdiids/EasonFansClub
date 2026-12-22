@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage, AccountMediaVideo, AccountMediaLink } from '@/components/WebAccountMedia'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -379,11 +380,10 @@ function FrameReviewImage({ src, alt }: Readonly<{ src: string; alt: string }>) 
     <div className="flex size-24 items-center justify-center border border-sky-100 bg-slate-100">
       {failed ? <span role="status" className="p-1 text-center text-xs text-red-800">素材加载失败</span> : (
         // Private, same-origin preview. The browser must send the reviewer session.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} loading="lazy" className="size-full object-contain" onError={() => setFailed(true)} />
+        <AccountMediaImage src={src} alt={alt} loading="lazy" className="size-full object-contain" onError={() => setFailed(true)} />
       )}
     </div>
-    <a href={src} target="_blank" rel="noopener noreferrer" aria-label={alt + '：查看原图'} className="text-xs font-bold text-brand-700 underline">查看原图</a>
+    <AccountMediaLink href={src} target="_blank" rel="noopener noreferrer" aria-label={alt + '：查看原图'} className="text-xs font-bold text-brand-700 underline">查看原图</AccountMediaLink>
   </div>
 }
 
@@ -457,7 +457,7 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
         ))}
       </div> : null}
       {playingVideo?.video ? <div className="mt-3">
-        <video key={playingVideo.id} className="max-h-[50vh] max-w-full rounded bg-black" controls playsInline preload="none"
+        <AccountMediaVideo key={playingVideo.id} className="max-h-[50vh] max-w-full rounded bg-black" controls playsInline preload="none"
           poster={playingVideo.previewSrc || playingVideo.src} src={playingVideo.video.videoUrl} aria-label="审核视频" />
         {item.body && item.body !== item.summary ? <details className="mt-2 whitespace-pre-wrap break-words text-sm">
           <summary>查看完整正文</summary>{item.body}

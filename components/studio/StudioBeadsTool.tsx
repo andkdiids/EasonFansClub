@@ -5,6 +5,8 @@ import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { UiIcon } from '@/components/UiIcon'
 import { shareContent } from '@/lib/share'
+import { webAccountDocumentDraftGuard,type AccountDraftStatus } from '@/lib/web-account-draft-guard'
+import { deletePrivateEditorDraft, readPrivateEditorDraft, writePrivateEditorDraft } from '@/lib/web-account-local-editor-draft'
 import { createStudioId, clearStudioDraft, deleteLocalStudioProject, getLocalStudioProject, listLocalStudioProjects, listRecentStudioEvents, readStudioDraft, recordStudioEvent, saveLocalStudioProject, writeStudioDraft } from '@/lib/studio/storage'
 import { hasSeenBeadStudioOnboarding, markBeadStudioOnboardingSeen } from '@/lib/studio/beads/onboarding'
 import { getStudioTool } from '@/lib/studio/tools'
@@ -30,10 +32,6 @@ const MIN_ZOOM = .5
 const MAX_ZOOM = 3
 const PAN_BUFFER_RATIO = .5
 const BOARD_PRESETS = [[29, 29], [58, 29], [58, 58], [87, 58], [87, 87], [102, 102]] as const
-const hasPreviousBeadStudioUse = typeof window !== 'undefined' && (
-  listRecentStudioEvents().some((event) => event.toolSlug === 'beads')
-  || listLocalStudioProjects().some((project) => project.toolSlug === 'beads')
-)
 
 function getBeadStudioOnboardingStorage() {
   try {
@@ -42,6 +40,8 @@ function getBeadStudioOnboardingStorage() {
     return null
   }
 }
+
+type ScopedBeadDraft=BeadProjectData & {draftTitle?:string;draftPhysicalCover?:string|null;draftVisibility?:StudioVisibility;savedAt?:number}
 
 type EditorTool = 'brush' | 'eraser' | 'eyedropper' | 'fill' | 'select' | 'pan'
 type DimensionKey = 'width' | 'height'
@@ -144,7 +144,7 @@ function layersForPersistence(stack: BeadLayerStack): BeadLayerStack {
   }
 }
 
-export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated: boolean }>) {
+export function StudioBeadsTool({ isAuthenticated,viewerId }: Readonly<{ isAuthenticated: boolean;viewerId:string|null }>) {
   const searchParams = useSearchParams()
   const requestedProject = searchParams.get('project')
   const requestedMode = searchParams.get('mode')
@@ -172,6 +172,10 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
   const [toast, setToast] = useState('')
   const [hasExistingBeadWork, setHasExistingBeadWork] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
+  const lastDraftFingerprint=useRef<string|null>(null)
+  const draftRevision=useRef(new Map<string,string|null>())
+  const draftDiscarded=useRef(false)
+  const draftSaveInFlight=useRef<Promise<boolean>|null>(null)
   const [activeRightPanel, setActiveRightPanel] = useState<RightPanel>('color')
   const [activeMobilePanel, setActiveMobilePanel] = useState<MobilePanel>('color')
   const [viewMode, setViewMode] = useState<'grid' | 'bead'>('grid')
@@ -493,7 +497,7 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
   useEffect(() => {
     let cancelled = false
     async function loadProject() {
-      let localProject = requestedProject ? await getLocalStudioProject(requestedProject) : null
+      let localProject = requestedProject ? await getLocalStudioProject(requestedProject,viewerId) : null
       // A legacy cloud save could have reused a local-* id. Verify those ids
       // against the cloud before treating the local IndexedDB copy as saved.
       let loadedFromCloud = Boolean(localProject && !localProject.id.startsWith('local-'))
@@ -522,16 +526,20 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
                 supportedExportFormats: beadsTool.supportedExportFormats,
               }
               loadedFromCloud = true
-              await saveLocalStudioProject(localProject)
+              await saveLocalStudioProject(localProject,viewerId)
             }
           }
         } catch {
           // The editor can still report a clear project-open failure below.
         }
       }
-      const draft = !localProject && !requestedProject ? await readStudioDraft<BeadProjectData>('beads') : null
-      const hasExistingWork = Boolean(requestedProject || localProject || draft || listLocalStudioProjects().some((project) => project.toolSlug === 'beads'))
-      const data = normalizeBeadProjectData(localProject?.data) || normalizeBeadProjectData(draft)
+      const slot='beads:'+(requestedProject||'new')
+      const privateDraft=viewerId?await readPrivateEditorDraft<ScopedBeadDraft>(viewerId,slot):null
+      if(viewerId)draftRevision.current.set(slot,privateDraft?.revision??null)
+      const draft=privateDraft?.data??(viewerId?null:await readStudioDraft<ScopedBeadDraft>(slot,viewerId))
+      const useLocalDraft=Boolean(draft&&(!localProject||Number(draft.savedAt)>Date.parse(localProject.updatedAt)))
+      const hasExistingWork = Boolean(requestedProject || localProject || draft || listLocalStudioProjects(viewerId).some((project) => project.toolSlug === 'beads'))
+      const data = (useLocalDraft?normalizeBeadProjectData(draft):null)||normalizeBeadProjectData(localProject?.data)||normalizeBeadProjectData(draft)
       if (cancelled) return
       setHasExistingBeadWork(hasExistingWork)
       if (data) {
@@ -572,37 +580,77 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
           setPhysicalCoverImage(null)
           setPhysicalCoverPreviewUrl(null)
         }
+        if(useLocalDraft&&draft){
+          if(typeof draft.draftTitle==='string')setTitle(draft.draftTitle)
+          if(typeof draft.draftPhysicalCover==='string'||draft.draftPhysicalCover===null)setPhysicalCoverImage(draft.draftPhysicalCover)
+          if(draft.draftVisibility==='PRIVATE'||draft.draftVisibility==='PUBLIC'||draft.draftVisibility==='UNLISTED')setVisibility(draft.draftVisibility)
+          setSaveStatus('unsaved')
+        }
       } else if (requestedProject) {
         setError('这个创作项目不存在、已损坏，或你没有访问权限。')
       }
       if (requestedMode === 'craft') setCraftMode(true)
       setLoaded(true)
-      recordStudioEvent('beads', localProject ? 'project_open' : 'tool_open')
+      recordStudioEvent('beads', localProject ? 'project_open' : 'tool_open',viewerId)
     }
     void loadProject()
     return () => { cancelled = true }
-  }, [isAuthenticated, requestedMode, requestedProject])
+  }, [isAuthenticated, requestedMode, requestedProject,viewerId])
 
   useEffect(() => {
     if (!loaded) return
     const storage = getBeadStudioOnboardingStorage()
     if (hasSeenBeadStudioOnboarding(storage)) return
-    if (hasExistingBeadWork || hasPreviousBeadStudioUse) {
+    if (hasExistingBeadWork || listRecentStudioEvents(viewerId).some(event=>event.toolSlug==='beads') || listLocalStudioProjects(viewerId).some(project=>project.toolSlug==='beads')) {
       markBeadStudioOnboardingSeen(storage)
       return
     }
     markBeadStudioOnboardingSeen(storage)
     setOnboardingOpen(true)
-  }, [hasExistingBeadWork, loaded])
+  }, [hasExistingBeadWork, loaded,viewerId])
 
-  useEffect(() => {
-    if (!loaded) return
-    const timer = window.setTimeout(() => {
-      const data: BeadProjectData = { version: CURRENT_BEAD_PROJECT_VERSION, tool: 'beads', settings, pattern, completed: [...completed], layers: layersForPersistence(layers) }
-      void writeStudioDraft('beads', data)
-    }, 650)
-    return () => window.clearTimeout(timer)
-  }, [completed, layers, loaded, pattern, settings])
+  const draftSlot='beads:'+(projectId||requestedProject||'new')
+  const currentDraft=useCallback(()=>({version:CURRENT_BEAD_PROJECT_VERSION,tool:'beads' as const,settings,pattern:patternRef.current,completed:[...completed],layers: layersForPersistence(layersRef.current),draftTitle:title,draftPhysicalCover:physicalCoverImage,draftVisibility:visibility}),[settings,completed,title,physicalCoverImage,visibility])
+  // Never state that a pending image/cover upload or a blob-only preview was
+  // saved; the editor must complete or remove the preview first.
+  const draftBusy=()=>!loaded||savingRef.current||processing||referenceUploading||physicalCoverUploading||Boolean(physicalCoverPreviewUrl)||layersRef.current.layers.some(layer=>layer.kind==='reference-image'&&layer.imageUrl?.startsWith('blob:'))
+  const guardStatus=():AccountDraftStatus=>{
+    if(draftDiscarded.current)return 'clean'
+    if(draftBusy()||draftSaveInFlight.current)return 'busy'
+    return lastDraftFingerprint.current===JSON.stringify(currentDraft())?'clean':'unsaved'
+  }
+  async function persistPrivateDraft(){
+    if(draftDiscarded.current||draftBusy())return false
+    if(draftSaveInFlight.current)return draftSaveInFlight.current
+    const captured=currentDraft(),fingerprint=JSON.stringify(captured)
+    const snapshot={...captured,savedAt:Date.now()}
+    const save=async()=>{
+      if(!viewerId)return writeStudioDraft(draftSlot,snapshot,viewerId)
+      // Do not silently adopt another tab's revision after a conflict. A new
+      // project slot may be initialized only when it does not already exist.
+      const expected=draftRevision.current.get(draftSlot)??null
+      const revision=await writePrivateEditorDraft(viewerId,draftSlot,fingerprint,snapshot,expected)
+      if(!revision)return false
+      draftRevision.current.set(draftSlot,revision)
+      return true
+    }
+    const work=save()
+      .then(ok=>{if(ok)lastDraftFingerprint.current=fingerprint;return ok&&JSON.stringify(currentDraft())===fingerprint}).catch(()=>false)
+    draftSaveInFlight.current=work
+    try{return await work}finally{if(draftSaveInFlight.current===work)draftSaveInFlight.current=null}
+  }
+  const draftAccountCallbacks=useRef({status:guardStatus,save:persistPrivateDraft,fingerprint:()=>JSON.stringify(currentDraft())})
+  draftAccountCallbacks.current={status:guardStatus,save:persistPrivateDraft,fingerprint:()=>JSON.stringify(currentDraft())}
+  useEffect(()=>{
+    if(!loaded||draftDiscarded.current)return
+    const timer=window.setTimeout(()=>{void draftAccountCallbacks.current.save()},650)
+    return()=>window.clearTimeout(timer)
+  },[completed,layers,loaded,pattern,settings,title,physicalCoverImage,visibility,draftSlot,viewerId,processing,referenceUploading,physicalCoverUploading])
+  useEffect(()=>{
+    if(!viewerId)return
+    return webAccountDocumentDraftGuard.add({ownerId:viewerId,status:()=>draftAccountCallbacks.current.status(),save:()=>draftAccountCallbacks.current.save(),recoverLocal:()=>draftAccountCallbacks.current.save(),
+      discard:()=>{if(draftAccountCallbacks.current.status()!=='unsaved')return false;draftDiscarded.current=true;return true},fingerprint:()=>draftAccountCallbacks.current.fingerprint()})
+  },[viewerId])
 
   const persistPattern = useCallback((cells: number[], label: string, withHistory = true, replacementGrid?: BeadPatternGrid, paletteHistory?: { before: PaletteSettingsSnapshot; after: PaletteSettingsSnapshot }) => {
     const current = patternRef.current
@@ -1226,7 +1274,7 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
         const next = await generatePatternFromImageInWorker(source, settings, getPalette(settings.brand, settings.series, settings.paletteMode))
         if (persistPattern(next.cells, '生成新图纸', true, next)) {
           setCompleted(new Set())
-          recordStudioEvent('beads', 'project_create')
+          recordStudioEvent('beads', 'project_create',viewerId)
           showToast('图纸已生成，可以继续编辑。')
         }
       } catch {
@@ -1248,6 +1296,7 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
     const localId = projectId || createStudioId()
     const requestedCloudId = cloudProjectId || (projectId && !projectId.startsWith('local-') ? projectId : null)
     const data: BeadProjectData = { version: CURRENT_BEAD_PROJECT_VERSION, tool: 'beads', settings, pattern: patternRef.current, completed: [...completed], layers: layersForPersistence(layers) }
+    const savedFingerprint=JSON.stringify({...data,draftTitle:title,draftPhysicalCover:physicalCoverOverride,draftVisibility:visibility})
     const summary = calculateMaterialList(patternRef.current, packSize)
     const localProject: StudioLocalProject = {
       id: localId,
@@ -1268,7 +1317,9 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
     }
     setSaveStatus('saving')
     try {
-      await saveLocalStudioProject(localProject)
+      await draftSaveInFlight.current?.catch(()=>false)
+      const savedDraftRevision=draftRevision.current.get(draftSlot)
+      await saveLocalStudioProject(localProject,viewerId)
       let resolvedId = localId
       let remoteProject: Partial<StudioLocalProject> | null = null
       if (isAuthenticated) {
@@ -1309,8 +1360,8 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
         if (!savedProject || !savedCloudId) throw new Error('云端存档未返回项目 ID')
         resolvedId = savedCloudId
         if (savedCloudId !== localId) {
-          await deleteLocalStudioProject(localId)
-          await saveLocalStudioProject({ ...localProject, ...savedProject, id: resolvedId, thumbnailUrl: savedProject.thumbnailUrl || localProject.thumbnailUrl, physicalCoverImage: savedProject.physicalCoverImage ?? physicalCoverOverride })
+          const stored=await saveLocalStudioProject({ ...localProject, ...savedProject, id: resolvedId, thumbnailUrl: savedProject.thumbnailUrl || localProject.thumbnailUrl, physicalCoverImage: savedProject.physicalCoverImage ?? physicalCoverOverride },viewerId)
+          if(stored)await deleteLocalStudioProject(localId,viewerId)
         }
         setCloudProjectId(savedCloudId)
       } else {
@@ -1318,17 +1369,25 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
       }
       setProjectId(resolvedId)
       setCreatedAt(localProject.createdAt)
-      clearStudioDraft('beads')
-      setSaveStatus('saved')
-      recordStudioEvent('beads', 'project_save')
+      // A cloud response must never clear an edit made while it was pending.
+      if(draftAccountCallbacks.current.fingerprint()===savedFingerprint){
+        if(viewerId){
+          if(savedDraftRevision&&await deletePrivateEditorDraft(viewerId,draftSlot,savedDraftRevision))draftRevision.current.set(draftSlot,null)
+        }else clearStudioDraft(draftSlot,viewerId)
+        lastDraftFingerprint.current=savedFingerprint
+        if(draftAccountCallbacks.current.fingerprint()===savedFingerprint)setSaveStatus('saved')
+        else setSaveStatus('unsaved')
+      }else setSaveStatus('unsaved')
+      recordStudioEvent('beads', 'project_save',viewerId)
       if (!silent) showToast(isAuthenticated ? '作品已保存到云端。' : '作品已保存到此设备；登录后可跨设备同步。')
     } catch {
       setSaveStatus('failed')
       if (!silent) showToast(isAuthenticated ? '已保存到此设备，但云端同步失败。' : '已保存到此设备。')
     } finally {
       savingRef.current = false
+      if(draftAccountCallbacks.current.fingerprint()!==savedFingerprint)window.setTimeout(()=>{void draftAccountCallbacks.current.save()},0)
     }
-  }, [cloudProjectId, completed, createdAt, dimensionDraft.height, dimensionDraft.width, dimensionError, isAuthenticated, layers, packSize, physicalCoverImage, projectId, reviewStatus, settings, showToast, title, visibility])
+  }, [cloudProjectId, completed, createdAt, dimensionDraft.height, dimensionDraft.width, dimensionError, isAuthenticated, layers, packSize, physicalCoverImage, projectId, reviewStatus, settings, showToast, title, visibility,viewerId,draftSlot])
 
   useEffect(() => {
     persistProjectRef.current = persistProject
@@ -1374,7 +1433,7 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
         showToast(`${format} 导出将在对应工具上线后提供。`)
         return
       }
-      recordStudioEvent('beads', 'project_export')
+      recordStudioEvent('beads', 'project_export',viewerId)
       showToast(`${format} 文件已开始下载。`)
     } catch {
       showToast('导出失败，请稍后再试。')
@@ -1382,8 +1441,8 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
   }
 
   async function updateLocalPublicationStatus(projectKey: string, nextVisibility: StudioVisibility, nextReviewStatus: StudioReviewStatus) {
-    const localProject = await getLocalStudioProject(projectKey)
-    if (localProject) await saveLocalStudioProject({ ...localProject, visibility: nextVisibility, reviewStatus: nextReviewStatus, updatedAt: new Date().toISOString() })
+    const localProject = await getLocalStudioProject(projectKey,viewerId)
+    if (localProject) await saveLocalStudioProject({ ...localProject, visibility: nextVisibility, reviewStatus: nextReviewStatus, updatedAt: new Date().toISOString() },viewerId)
   }
 
   async function share() {
@@ -1426,7 +1485,7 @@ export function StudioBeadsTool({ isAuthenticated }: Readonly<{ isAuthenticated:
       setVisibility(nextVisibility)
       setReviewStatus(nextReviewStatus)
       await updateLocalPublicationStatus(shareProjectId, nextVisibility, nextReviewStatus)
-      recordStudioEvent('beads', 'project_publish')
+      recordStudioEvent('beads', 'project_publish',viewerId)
       showToast(body.message || '已提交公开审核。')
     } catch (publishError) {
       showToast(publishError instanceof Error ? publishError.message : '提交公开审核失败，请稍后重试。')

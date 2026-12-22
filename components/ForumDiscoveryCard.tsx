@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import { ForumVideoHoldPreview } from '@/components/posts/ForumVideoHoldPreview'
 import { formatWebPostVideoDuration, postVideoSourcesFromCover } from '@/lib/web-post-video-references'
 
@@ -79,8 +80,7 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false, enable
   const duration = webVideo ? formatWebPostVideoDuration(cover.durationMs) : null
   const preview = (
     <>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      <AccountMediaImage
         src={cover.url}
         alt=""
         className={`forum-discovery-cover-image is-${coverFit}`}
@@ -131,7 +131,7 @@ export const ForumDiscoveryCard = memo(function ForumDiscoveryCard({ post, prior
           <span className="forum-discovery-avatar">
             {post.author.avatarUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
-              <img src={post.author.avatarUrl} alt="" loading="lazy" />
+              <AccountMediaImage src={post.author.avatarUrl} alt="" loading="lazy" />
             ) : post.author.displayName.slice(0, 1)}
           </span>
           <span title={post.author.displayName}><UserDisplayName name={post.author.displayName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} compact maxDisplay={4} /></span>

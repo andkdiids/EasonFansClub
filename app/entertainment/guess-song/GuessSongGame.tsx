@@ -1,5 +1,6 @@
 'use client'
 
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import Link from 'next/link'
 import { ConfirmedGameScore } from '@/components/games/ConfirmedGameScore'
 import motion from '@/components/games/GameFeedbackMotion.module.css'
@@ -136,7 +137,8 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
 
   useEffect(() => {
     window.dispatchEvent(new Event('easmusic:pause-all'))
-    return () => stopAudio()
+    window.addEventListener('ecfc:account-view-invalidated',stopAudio)
+    return () => {window.removeEventListener('ecfc:account-view-invalidated',stopAudio);stopAudio()}
   }, [stopAudio])
 
   useEffect(() => {
@@ -325,7 +327,7 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
         setAudioLoading(false)
         setAudioError('音频加载失败，请检查网络后重试')
       }, { once: true })
-      audio.src = data.audioUrl
+      audio.src = pinCurrentDocumentAudioURL(data.audioUrl)
       audio.load()
       await audio.play()
     } catch (reason) {

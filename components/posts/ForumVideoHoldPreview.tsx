@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaVideo } from '@/components/WebAccountMedia'
 import {useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode} from 'react'
 
 const HOLD_MS = 420
@@ -53,10 +54,12 @@ export function ForumVideoHoldPreview({source, className, style, children, fit}:
     function onHide() { if (document.visibilityState !== 'visible') end() }
     document.addEventListener('visibilitychange', onHide)
     window.addEventListener('pagehide', end)
+    window.addEventListener('ecfc:account-view-invalidated',end)
     window.addEventListener('blur', end)
     return () => {
       document.removeEventListener('visibilitychange', onHide)
       window.removeEventListener('pagehide', end)
+      window.removeEventListener('ecfc:account-view-invalidated',end)
       window.removeEventListener('blur', end)
       if (activePreviewStop === end) activePreviewStop = null
       media?.pause()
@@ -106,7 +109,7 @@ export function ForumVideoHoldPreview({source, className, style, children, fit}:
     onLostPointerCapture={release} onDragStart={event => event.preventDefault()} onClickCapture={click}
     onContextMenu={event => {if (press.current || performance.now() <= suppressUntil.current) event.preventDefault()}}>
     {children}
-    {approvedSource === source && <video ref={video} src={source} muted playsInline autoPlay loop preload="none"
+    {approvedSource === source && <AccountMediaVideo ref={video} src={source} muted playsInline autoPlay loop preload="none"
       data-forum-hold-preview="" aria-hidden="true" tabIndex={-1} disablePictureInPicture disableRemotePlayback
       onPlay={event => {event.currentTarget.muted = true}}
       onVolumeChange={event => {if (!event.currentTarget.muted) event.currentTarget.muted = true}}

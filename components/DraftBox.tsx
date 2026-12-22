@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -122,7 +123,7 @@ export function DraftBox({ initialDraft, userId }: Readonly<{ initialDraft: Draf
         <div className="flex flex-col gap-4 p-4 sm:flex-row sm:p-5">
           {imageUrl ? (
             /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={imageUrl} alt="草稿中的图片" className="h-28 w-full shrink-0 object-cover sm:h-28 sm:w-40" loading="lazy" />
+            <AccountMediaImage src={imageUrl} alt="草稿中的图片" className="h-28 w-full shrink-0 object-cover sm:h-28 sm:w-40" loading="lazy" />
           ) : (
             <div className="grid h-28 w-full shrink-0 place-items-center border border-dashed border-sky-100 bg-sky-50 text-3xl text-brand-300 sm:w-40" aria-hidden="true">✎</div>
           )}

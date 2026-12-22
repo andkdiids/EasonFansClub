@@ -7,7 +7,7 @@ test('combined UI rejects another packet receipt, retries same key, and marks on
   const bundle=await buildFixtureBundle(`
     import {createRoot} from 'react-dom/client'
     import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'
-    createRoot(document.querySelector('#root')).render(<PacketClient />)
+    createRoot(document.querySelector('#root')).render(<PacketClient viewerId="qa-packet-viewer" />)
   `)
   const timestamp='2026-12-17T12:00:00Z'
   const packet={id:'synthetic-combined',rewardMode:'COMBINED_V1',name:'组合试验',theme:'WINE',status:'ACTIVE',startsAt:timestamp,endsAt:null,remaining:2,recipients:1,perUser:1,mine:[]}
@@ -136,7 +136,7 @@ test('a dropped response checks the committed receipt once without another claim
   const bundle=await buildFixtureBundle(`
     import {createRoot} from 'react-dom/client'
     import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'
-    createRoot(document.querySelector('#root')).render(<PacketClient />)
+    createRoot(document.querySelector('#root')).render(<PacketClient viewerId="qa-packet-viewer" />)
   `)
   const ts='2026-12-17T12:00:00Z'
   for(const engine of [chromium,webkit]){
@@ -163,7 +163,7 @@ test('a dropped response checks the committed receipt once without another claim
       await page.getByText('27 挂号费',{exact:true}).waitFor()
       assert.equal(claims,1)
       assert.equal(checks,1)
-      assert.equal(await page.evaluate(()=>sessionStorage.getItem('redemption:packet:isolated-packet')),null)
+      assert.equal(await page.evaluate(()=>sessionStorage.getItem('redemption:packet:v2:qa-packet-viewer:isolated-packet')),null)
       await context.close()
     }finally{await browser.close()}
   }

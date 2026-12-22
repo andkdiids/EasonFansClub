@@ -1,3 +1,4 @@
+import { sendWebAccountSocketFrame } from './web-account-socket-fence'
 import type { WebSocket } from 'next/dist/compiled/ws'
 import {
   advanceExpiredUndercoverMatch,
@@ -22,13 +23,7 @@ type UndercoverSocket = WebSocket & {
 }
 
 function safeSend(socket: UndercoverSocket, event: UndercoverRealtimeEvent) {
-  if (socket.readyState !== OPEN_STATE) return false
-  try {
-    socket.send(JSON.stringify(event))
-    return true
-  } catch {
-    return false
-  }
+  return sendWebAccountSocketFrame(socket, JSON.stringify(event))
 }
 
 function errorMessage(error: unknown) {

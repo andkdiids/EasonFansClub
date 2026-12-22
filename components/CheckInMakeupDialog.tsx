@@ -1,5 +1,6 @@
 'use client'
 
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import { useEffect, useRef, useState } from 'react'
 import { fetchCheckInMakeupJson } from '@/lib/client-checkin-makeup'
 
@@ -51,7 +52,7 @@ export function CheckInMakeupDialog({
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const busyRef = useRef(false)
 
-  useEffect(() => () => { audioRef.current?.pause() }, [])
+  useEffect(() => {const retire=()=>{const audio=audioRef.current;audio?.pause();audio?.removeAttribute('src');audio?.load();audioRef.current=null};window.addEventListener('ecfc:account-view-invalidated',retire);return()=>{window.removeEventListener('ecfc:account-view-invalidated',retire);retire()}}, [])
 
   function beginBusy() {
     if (busyRef.current) return false
@@ -82,7 +83,7 @@ export function CheckInMakeupDialog({
     if (!challenge) return
     audioRef.current?.pause()
     window.dispatchEvent(new Event('easmusic:pause-all'))
-    const audio = new Audio(challenge.audio.url)
+    const audio = new Audio(pinCurrentDocumentAudioURL(challenge.audio.url))
     audioRef.current = audio
     audio.currentTime = 0
     const stopAtLimit = () => {

@@ -275,10 +275,20 @@ if grep -Eq 'pm2 (reload|restart|stop|delete) all' "$deploy_script" "${script_di
   fail "unrelated/global PM2 operation detected"
 fi
 # Publishing the resurrection dump is permitted once, only after the managed
-# app's exact release identity check. Rollback must not write the PM2 dump.
+# app's exact release identity check. Ordinary rollback must not write the PM2 dump.
 save_pattern='^[[:space:]]*(if[[:space:]]+)?pm2[[:space:]]+save([[:space:]]|$)'
 [ "$(grep -Ec "$save_pattern" "$deploy_script" || true)" -eq 1 ] || fail "expected exactly one managed PM2 save"
-if grep -Eq "$save_pattern" "${script_dir}/rollback-production-git.sh"; then fail "rollback must not write the PM2 dump"; fi
+# Ordinary rollback must not persist a process dump. The two explicit,
+# already-released flag restoration branches are required to persist their
+# verified safety state after the exact rollback SHA + local health gate.
+awk -v save="$save_pattern" '
+  /verify_local_health \|\| die "Rollback release SHA or local health verification failed."/ { verified=1 }
+  /^if \[ "\$salary_force_off" = true \]; then$/ { branch="salary"; next }
+  /^if \[ "\$title_writes_failed" != "\$title_writes_restore" \]; then$/ { branch="title"; next }
+  /^[[:space:]]*fi[[:space:]]*$/ { branch="" }
+  $0 ~ save { if (!verified || (branch!="salary" && branch!="title") || seen[branch]++) exit 1 }
+  END { if (seen["salary"]!=1 || seen["title"]!=1) exit 1 }
+' "${script_dir}/rollback-production-git.sh" || fail "PM2 rollback dump may persist only the two existing gated flag restorations after verified SHA"
 awk -v save="$save_pattern" -v gate='if read_pm2_snapshot "${app_name}" && pm2_is_current_release "${app_name}" "${release_sha}"; then' '
   index($0, gate) { verified = 1 }
   verified && /PM2_RELEASE_SHA_MATCH app=/ { logged = 1 }

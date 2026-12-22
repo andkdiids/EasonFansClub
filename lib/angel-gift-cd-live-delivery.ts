@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma'
 import { requireRequestUser } from '@/lib/security'
 import { buildGuessSongObjectKey,getGuessSongObjectMetadata,openGuessSongObjectStream } from '@/lib/guess-song-storage'
 import { createAngelGiftCdDelivery,type Viewer,type Lookup,type Grant } from './angel-gift-cd-delivery'
+import { getWebAccountRequestActor, webAccountCookieValues } from './web-account-ingress'
+import { webAccountStore } from './web-account-runtime'
 import { existingSiteCdPreview } from './badge-cd-existing-preview'
 import { resolveCdDeliveryOrigin } from './angel-gift-cd-origin'
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
@@ -66,6 +68,13 @@ export function cdLiveDelivery(request:Request){
     async currentViewer(req){
       const result=await requireRequestUser(req)
       if(!result.user)return null
+      const actor=getWebAccountRequestActor()
+      if(actor){
+        const handles=webAccountCookieValues(req.headers.get('cookie')??undefined)
+        const current=handles.length===1?await webAccountStore.resolve(handles[0]):null
+        if(!current||current.containerId!==actor.containerId||current.generation!==actor.generation||current.slotId!==actor.slotId||current.userId!==result.user.id)return null
+        return {id:result.user.id,sessionScope:hash(actor.containerId+':'+actor.generation+':'+actor.slotId)}
+      }
       return {id:result.user.id,sessionScope:hash((req.headers.get('cookie')||'')+'\n'+(req.headers.get('authorization')||''))}
     },
     lookup:resolveLiveCdGrant,

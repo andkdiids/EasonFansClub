@@ -996,6 +996,29 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     "CREATE TABLE `BadgeCdMusic` ( `badgeId` VARCHAR(191) NOT NULL, `songId` VARCHAR(191) NOT NULL, `startMs` INTEGER NOT NULL DEFAULT 0, `durationMs` INTEGER NOT NULL DEFAULT 60000, `enabled` BOOLEAN NOT NULL DEFAULT false, `updatedAt` DATETIME(3) NOT NULL, INDEX `BadgeCdMusic_songId_idx`(`songId`), PRIMARY KEY (`badgeId`) ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; ALTER TABLE `BadgeCdMusic` ADD CONSTRAINT `BadgeCdMusic_badgeId_fkey` FOREIGN KEY (`badgeId`) REFERENCES `Badge`(`id`) ON DELETE CASCADE ON UPDATE CASCADE; ALTER TABLE `BadgeCdMusic` ADD CONSTRAINT `BadgeCdMusic_songId_fkey` FOREIGN KEY (`songId`) REFERENCES `MusicSong`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;")
   assert.equal(read("prisma/migrations/20261222122000_badge_cd_clip_authorization/migration.sql").replace(/\s+/g, ' ').trim(),
     "CREATE TABLE `BadgeCdClip` ( `badgeId` VARCHAR(191) NOT NULL, `revision` VARCHAR(191) NOT NULL, `songId` VARCHAR(191) NOT NULL, `sourceRevision` VARCHAR(191) NOT NULL, `bindingUpdatedAt` DATETIME(3) NOT NULL, `assetKey` VARCHAR(191) NOT NULL, `assetEtag` VARCHAR(191) NOT NULL, `size` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `excerptStartMs` INTEGER NOT NULL, `excerptEndMs` INTEGER NOT NULL, `expiresAt` DATETIME(3) NOT NULL, `evidenceRef` VARCHAR(250) NOT NULL, `approvedById` VARCHAR(191) NOT NULL, `approvedAt` DATETIME(3) NOT NULL, UNIQUE INDEX `BadgeCdClip_revision_key`(`revision`), PRIMARY KEY (`badgeId`) ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; ALTER TABLE `BadgeCdClip` ADD CONSTRAINT `BadgeCdClip_badgeId_fkey` FOREIGN KEY (`badgeId`) REFERENCES `BadgeCdMusic`(`badgeId`) ON DELETE CASCADE ON UPDATE CASCADE;")
+
+  // Web multi-account is an additive release: exact two tables and exactly
+  // one inverse relation on User. The strict full historical comparison remains.
+  const webAccountUserFields=comparableBlocks.get('User')!
+  assert.equal(webAccountUserFields.filter(field=>field==='webAccountSlots WebAccountSlot[]').length,1)
+  comparableBlocks.set('User',webAccountUserFields.filter(field=>field!=='webAccountSlots WebAccountSlot[]'))
+  assert.deepEqual(comparableBlocks.get('WebAccountContainer'),[
+    'id String @id @default(cuid())','handleDigest String @unique @db.Char(64)',
+    "/// This pointer is accepted only after matching the slot's containerId.",
+    'activeSlotId String?','generation Int @default(1)','createdAt DateTime @default(now())',
+    'updatedAt DateTime @updatedAt','expiresAt DateTime','revokedAt DateTime?',
+    'slots WebAccountSlot[]','@@index([expiresAt])',
+  ])
+  assert.deepEqual(comparableBlocks.get('WebAccountSlot'),[
+    'id String @id @default(cuid())','containerId String','userId String',
+    '/// Original successful authentication time; a renewal must not advance it.',
+    'authenticatedAt DateTime','expiresAt DateTime','lastUsedAt DateTime','createdAt DateTime @default(now())',
+    'revokedAt DateTime?','container WebAccountContainer @relation(fields: [containerId], references: [id], onDelete: Cascade)',
+    'user User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+    '@@unique([containerId, userId])','@@index([userId])','@@index([expiresAt])',
+  ])
+  assert.ok(comparableBlocks.delete('WebAccountContainer'));assert.ok(comparableBlocks.delete('WebAccountSlot'))
+  assert.equal(execFileSync('git',['hash-object','prisma/migrations/20261221070000_web_account_container/migration.sql'],gitOptions).trim(),'bdd7f1588c8f591a59aee6b09771e696c606e03d','exact reviewed additive Web account DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

@@ -1,4 +1,6 @@
 'use client'
+
+import { AccountMediaAudio } from '@/components/WebAccountMedia'
 import { useEffect,useState } from 'react'
 type Song={id:string;title:string;artist:string;trackType:string|null;concertVersion:string|null;availableMs:number;MusicAlbum:{name:string}}
 type Binding={song:Song;startMs:number;durationMs:number;enabled:boolean}
@@ -87,7 +89,7 @@ export function BadgeCdMusicConfig({badgeId}:{badgeId?:string}) {
     <div className="grid grid-cols-2 gap-2"><label className="text-xs">起始（秒）<input type="number" min="0" step=".001" value={start} disabled={busy} onChange={e=>setStart(e.target.value)} className="block w-full rounded border p-2"/></label><label className="text-xs">时长（秒）<input type="number" min=".001" max="60" step=".001" value={duration} disabled={busy} onChange={e=>setDuration(e.target.value)} className="block w-full rounded border p-2"/></label></div>
     <p className="text-xs text-slate-500">现有试听范围：0–{(song?.availableMs??0)/1000} 秒 · 结束：{Number(start)+Number(duration)} 秒</p>
     <div className="flex gap-2"><button type="button" disabled={busy||!valid} onClick={()=>void persist()} className="admin-badge-list-button disabled:opacity-50">保存音乐配置</button>{saved&&<button type="button" disabled={busy} onClick={()=>void persist(true)} className="admin-badge-list-button">解除绑定</button>}</div>
-    {clean&&enabled&&(clip?<audio controls preload="none" className="w-full" src={api+'/clip/audio?revision='+encodeURIComponent(clip.revision)}/>:<button type="button" disabled={busy} className="admin-badge-list-button" onClick={()=>void retry()}>重试生成试听</button>)}
+    {clean&&enabled&&(clip?<AccountMediaAudio controls preload="none" className="w-full" src={api+'/clip/audio?revision='+encodeURIComponent(clip.revision)}/>:<button type="button" disabled={busy} className="admin-badge-list-button" onClick={()=>void retry()}>重试生成试听</button>)}
     {message&&<p role="status" className="text-xs">{message}</p>}
   </section>
 }

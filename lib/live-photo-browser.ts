@@ -1,3 +1,4 @@
+import { setCurrentDocumentUploadView } from './web-account-upload-view'
 import {
   classifySelection,
   detectImageContainer,
@@ -116,6 +117,7 @@ export function uploadLivePhotoMedia(params: {
 
     const xhr = new XMLHttpRequest()
     xhr.open('POST', '/api/media/live-photo', true)
+    setCurrentDocumentUploadView(xhr)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) params.onProgress?.(Math.min(99, Math.round(event.loaded / event.total * 100)))
     }

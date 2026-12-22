@@ -24,13 +24,13 @@ function formatDate(value: string) {
   }
 }
 
-export function StudioHome() {
+export function StudioHome({viewerId}:{viewerId:string|null}) {
   const [projects, setProjects] = useState<StudioProjectSummary[]>([])
   const tools = useMemo(() => getVisibleStudioTools(), [])
 
   useEffect(() => {
-    setProjects(listLocalStudioProjects())
-  }, [])
+    setProjects(listLocalStudioProjects(viewerId))
+  }, [viewerId])
 
   return (
     <main className={`${styles.platformPage} ${styles.compactHome}`}>

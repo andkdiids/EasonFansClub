@@ -11,5 +11,5 @@ export function generateMetadata(): Metadata {
 
 export default async function StudioBeadsPage() {
   const sessionUser = await getSessionUserFromCookie()
-  return <StudioBeadsTool isAuthenticated={Boolean(sessionUser)} />
+  return <StudioBeadsTool isAuthenticated={Boolean(sessionUser)} viewerId={sessionUser?.id??null} />
 }

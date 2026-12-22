@@ -1,5 +1,6 @@
 'use client'
 
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import Link from 'next/link'
 import { ConfirmedGameScore } from '@/components/games/ConfirmedGameScore'
 import motion from '@/components/games/GameFeedbackMotion.module.css'
@@ -569,8 +570,11 @@ export function GuessSongDuel({ userId, initialInviteToken }: Readonly<{ userId:
       setAudioBlocked(true)
       setAudioError('音频资源加载失败，请稍后重试')
     }
+    const retire=()=>{audioOperationRef.current+=1;audio.pause();audio.removeAttribute('src');audio.load();audioSourceRef.current=null}
+    window.addEventListener('ecfc:account-view-invalidated',retire)
     audio.addEventListener('error', handleAudioError)
     return () => {
+      window.removeEventListener('ecfc:account-view-invalidated',retire)
       audio.removeEventListener('error', handleAudioError)
       audio.pause()
       audio.removeAttribute('src')
@@ -593,7 +597,7 @@ export function GuessSongDuel({ userId, initialInviteToken }: Readonly<{ userId:
     audio.pause()
     audio.currentTime = 0
     audioSourceRef.current = audioQuestion.audioUrl
-    audio.src = audioQuestion.audioUrl
+    audio.src = pinCurrentDocumentAudioURL(audioQuestion.audioUrl)
     audio.load()
     // 新题只重置该题的播放尝试；整个 Match 的 audioUnlocked 保持不变。
     audioAttemptedTokenRef.current = null

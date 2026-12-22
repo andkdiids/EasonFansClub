@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ImageEditor } from '@/components/ImageEditor'
 import { PostComposerPhotoPreview } from '@/components/posts/PostComposerPhotoPreview'
@@ -1219,8 +1220,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                     {item.file.name || '图片'}
                   </div>
                 ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <AccountMediaImage
                     src={item.previewUrl}
                     alt={item.file.name || '待上传图片'}
                     className="pointer-events-none h-24 w-full bg-slate-50 object-cover"
@@ -1317,8 +1317,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                   imageClassName="pointer-events-none h-24 w-full rounded-xl object-cover"
                 />
               ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={local?.previewUrl || publicImageVariantUrl(url, 'thumb-md') || url} alt="已上传内容，拖拽可调整顺序" className="pointer-events-none h-24 w-full rounded-xl object-cover" loading="lazy" />
+                <AccountMediaImage src={local?.previewUrl || publicImageVariantUrl(url, 'thumb-md') || url} alt="已上传内容，拖拽可调整顺序" className="pointer-events-none h-24 w-full rounded-xl object-cover" loading="lazy" />
               )}
               {composerGallery && !isLivePhotoMarker(url) ? (
                 <button type="button" aria-label={'预览第 ' + (index + 1) + ' 张图片'} onClick={() => setPreviewIndex(index)} className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500" />

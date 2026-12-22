@@ -10,6 +10,7 @@ import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, Comp
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { webAccountDocumentDraftGuard, type AccountDraftStatus } from '@/lib/web-account-draft-guard'
 import { PostComposerVideos, type WorkflowVideosState, type PostComposerVideosHandle, type VideoPublishReadiness } from '@/components/posts/PostComposerVideos'
 import { ContentImageUploader, type WorkflowPhoto, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
@@ -636,13 +637,23 @@ export function PostCreateForm({
     setDraftStatus('已另存为本机草稿，可在草稿箱打开')
   }
 
-  async function saveDraftNow(exitAfterSave = false) {
-    if (explicitSaveRef.current || submitGuard.current || draftExitedAfterSaveRef.current) return
+  async function saveDraftNow(exitAfterSave = false, accountTransitionOwner: string | null = null): Promise<boolean> {
+    if (explicitSaveRef.current || submitGuard.current || draftExitedAfterSaveRef.current) return false
     if (draftConflictRef.current) {
       setShowDraftConflict(true)
       setDraftStatus('请先处理另一台设备产生的草稿冲突')
-      return
+      return false
     }
+    // An account transition must never resurrect a deleted draft or leave
+    // original-account media waiting for a later upload under a new identity.
+    const accountTransitionBlocked = () => !mountedRef.current || !draftReady ||
+      accountTransitionOwner !== userId || remoteDeletedRef.current || draftPublishedRef.current ||
+      editorMediaBusyRef.current || Boolean(videosUploaderRef.current?.hasLocalOnlyVideo()) ||
+      Boolean(imagesUploaderRef.current?.getUploadState().blocked) ||
+      Boolean(imagesUploaderRef.current?.getUploadState().pendingCount)
+    if (accountTransitionOwner !== null && (exitAfterSave || accountTransitionBlocked())) return false
+    const transitionPayloadKey = accountTransitionOwner !== null
+      ? postDraftPayloadKey(currentPayloadRef.current) : null
     explicitSaveRef.current = true
     setIsExplicitSaving(true)
     try {
@@ -652,15 +663,15 @@ export function PostCreateForm({
           setDraftStatus('正在等待媒体上传完成，可在后台继续处理视频…')
           await new Promise<void>(resolve => window.setTimeout(resolve, 160))
         }
-        if (!mountedRef.current) return
+        if (!mountedRef.current) return false
         const uploadState=imagesUploaderRef.current?.getUploadState()
         if (uploadState?.blocked || editorMediaBusyRef.current || videosUploaderRef.current?.hasLocalOnlyVideo()) {
           setDraftStatus(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存草稿。':'图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
-          return
+          return false
         }
       }
       const payload = currentPayloadRef.current
-      if (!hasMeaningfulPostDraftContent(payload)) return
+      if (!hasMeaningfulPostDraftContent(payload)) return false
       if (remoteDeletedRef.current) {
         remoteDeletedRef.current = false
         setDraftDeleted(false)
@@ -671,10 +682,11 @@ export function PostCreateForm({
       }
       persistLocal(payload)
       if (saveInFlightRef.current) await saveInFlightRef.current
-      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current) return
+      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current) return false
       const latest = currentPayloadRef.current
-      if (!hasMeaningfulPostDraftContent(latest)) return
+      if (!hasMeaningfulPostDraftContent(latest)) return false
       const key = postDraftPayloadKey(latest)
+      if (transitionPayloadKey !== null && (accountTransitionBlocked() || transitionPayloadKey !== key)) return false
       setDraftStatus('正在保存…')
       explicitCloudAckRef.current = null
       await saveServerDraftRef.current(latest, true)
@@ -684,9 +696,10 @@ export function PostCreateForm({
         explicitCloudAckRef.current !== key || postDraftPayloadKey(currentPayloadRef.current) !== key) {
         if (explicitCloudAckRef.current === key && postDraftPayloadKey(currentPayloadRef.current) !== key)
           setDraftStatus('保存期间内容已变化。新内容已保留，请重新保存。')
-        return
+        return false
       }
       setDraftStatus('草稿已保存')
+      if (transitionPayloadKey !== null && accountTransitionBlocked()) return false
       if (exitAfterSave) {
         draftExitedAfterSaveRef.current = true
         queuedSaveRef.current = null
@@ -695,11 +708,79 @@ export function PostCreateForm({
         catch { /* storage not necessary for the cloud save */ }
         router.replace(destination.route, { scroll: !destination.restoreScroll })
       }
+      return true
     } finally {
       explicitSaveRef.current = false
       if (mountedRef.current) setIsExplicitSaving(false)
     }
   }
+
+  // Register the actual active editor in the current document's private draft
+  // registry. Existing save/autosave behavior remains unchanged when no
+  // multi-account transition occurs.
+  const accountDraftCallbacks = useRef({
+    status: (): AccountDraftStatus => 'busy',
+    save: async (): Promise<boolean> => false,
+    recoverLocal: async (): Promise<boolean> => false,
+    discard: (): boolean => false,
+    fingerprint: (): string => '',
+  })
+  accountDraftCallbacks.current = {
+    status: () => {
+      if (draftPublishedRef.current || draftExitedAfterSaveRef.current) return 'clean'
+      if (!draftReady || draftConflictRef.current || remoteDeletedRef.current || explicitSaveRef.current ||
+        submitGuard.current || saveInFlightRef.current || editorMediaBusyRef.current ||
+        videosUploaderRef.current?.hasLocalOnlyVideo() || imagesUploaderRef.current?.getUploadState().blocked ||
+        imagesUploaderRef.current?.getUploadState().pendingCount) return 'busy'
+      const payload = currentPayloadRef.current
+      if (!hasMeaningfulPostDraftContent(payload)) return 'clean'
+      return draftIdRef.current && draftVersionRef.current !== null &&
+        lastSyncedPayloadKeyRef.current === postDraftPayloadKey(payload) ? 'clean' : 'unsaved'
+    },
+    save: () => saveDraftNow(false, userId),
+    recoverLocal: async () => {
+      if(accountDraftCallbacks.current.status()!=='unsaved')return false
+      const payload=currentPayloadRef.current
+      try{
+        const existing=parseStoredPostDraft(window.localStorage.getItem(localStorageKey),validBoardIds)
+        // If the editor already has an identical independent local copy, do
+        // not create a duplicate. A cloud continuation is never overwritten.
+        if(!existing || existing.serverDraftId || existing.serverVersion!==null || postDraftPayloadKey(existing)!==postDraftPayloadKey(payload)){
+          const id=createUUID()
+          if(!validPostDraftLocalCopyId(id))return false
+          const key=postDraftLocalCopyPrefix(userId)+id
+          const serialized=JSON.stringify(createStoredPostDraft(payload,null))
+          window.localStorage.setItem(key,serialized)
+          if(window.localStorage.getItem(key)!==serialized)return false
+        }
+      }catch{return false}
+      // A separate local copy never overwrites a cloud draft or another tab.
+      draftExitedAfterSaveRef.current=true
+      queuedSaveRef.current=null
+      return true
+    },
+    discard: () => {
+      if (accountDraftCallbacks.current.status() !== 'unsaved') return false
+      // Server already confirmed the identity change. Do not delete any
+      // existing cloud draft or separately saved local copy.
+      draftExitedAfterSaveRef.current = true
+      queuedSaveRef.current = null
+      if (!localCopyKey && fresh && freshId) {
+        try { window.localStorage.removeItem(localStorageKey) } catch { /* keep recovery copy */ }
+      }
+      return true
+    },
+    fingerprint: () => postDraftPayloadKey(currentPayloadRef.current) + ':' + (draftIdRef.current ?? '') + ':' + (draftVersionRef.current ?? ''),
+  }
+
+  useEffect(() => webAccountDocumentDraftGuard.add({
+    ownerId: userId,
+    status: () => accountDraftCallbacks.current.status(),
+    save: () => accountDraftCallbacks.current.save(),
+    recoverLocal: () => accountDraftCallbacks.current.recoverLocal(),
+    discard: () => accountDraftCallbacks.current.discard(),
+    fingerprint: () => accountDraftCallbacks.current.fingerprint(),
+  }), [userId])
 
   function chooseCreateRequestKey() {
     if (attemptRef.current?.key) return attemptRef.current.key

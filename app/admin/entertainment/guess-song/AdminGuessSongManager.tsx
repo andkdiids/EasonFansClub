@@ -1,5 +1,6 @@
 'use client'
 
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -269,9 +270,10 @@ export function AdminGuessSongManager() {
       .catch((requestError: unknown) => setError(requestError instanceof Error ? requestError.message : '游戏配置加载失败'))
   }, [])
 
-  useEffect(() => () => {
-    previewAudioRef.current?.pause()
-    previewAudioRef.current = null
+  useEffect(() => {
+    const retire = () => {const audio=previewAudioRef.current;audio?.pause();audio?.removeAttribute('src');audio?.load();previewAudioRef.current=null}
+    window.addEventListener('ecfc:account-view-invalidated',retire)
+    return () => {window.removeEventListener('ecfc:account-view-invalidated',retire);retire()}
   }, [])
 
   useEffect(() => {
@@ -490,7 +492,7 @@ export function AdminGuessSongManager() {
       const data = await api<{ audioUrl: string }>(
         `/api/admin/entertainment/guess-song/questions/${question.id}/preview?duration=${durationSeconds}`,
       )
-      const audio = new Audio(data.audioUrl)
+      const audio = new Audio(pinCurrentDocumentAudioURL(data.audioUrl))
       audio.onended = stopPreview
       audio.onerror = () => {
         stopPreview()

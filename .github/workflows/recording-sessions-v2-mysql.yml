@@ -127,6 +127,15 @@ jobs:
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE ecfc_cd_binding_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           git fetch --depth=1 origin "$BASE_SHA"
           git show "$BASE_SHA:prisma/schema.prisma" > prisma/cd_binding_base.prisma
+          # Later unrelated schema PRs have the already-released CD models in
+          # their base. Re-run the migrations against the exact historical
+          # pre-CD production schema rather than trying to CREATE them twice.
+          if grep -Eq '^model BadgeCd(Music|Clip)[[:space:]]' prisma/cd_binding_base.prisma; then
+            cd_pre_binding_sha=7c0e9b47c9f3a2c007313ada6f5ce5bee5fb926e
+            git fetch --depth=1 origin "$cd_pre_binding_sha"
+            git show "$cd_pre_binding_sha:prisma/schema.prisma" > prisma/cd_binding_base.prisma
+          fi
+          if grep -Eq '^model BadgeCd(Music|Clip)[[:space:]]' prisma/cd_binding_base.prisma; then exit 1; fi
           pnpm exec prisma db push --schema prisma/cd_binding_base.prisma --skip-generate
           for migration in prisma/migrations/20261222121600_badge_cd_music_binding/migration.sql prisma/migrations/20261222122000_badge_cd_clip_authorization/migration.sql; do
             mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_cd_binding_qa < "$migration"
@@ -503,6 +512,7 @@ jobs:
             20261219230000_add_badge_gif_asset_jobs \
             20261220175000_scope_badge_gif_uploads \
             20261221003000_angel_gift_cd_collection \
+            20261221070000_web_account_container \
             20261221200000_angel_gift_hidden_badge_snapshot \
             20261222121600_badge_cd_music_binding \
             20261222122000_badge_cd_clip_authorization; do

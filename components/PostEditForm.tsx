@@ -1,5 +1,7 @@
 'use client'
 
+import { webAccountDocumentDraftGuard,type AccountDraftStatus } from '@/lib/web-account-draft-guard'
+import { AccountMediaImage, AccountMediaVideo } from '@/components/WebAccountMedia'
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
 import styles from '@/components/posts/PostMobileCompose.module.css'
@@ -185,6 +187,37 @@ export function PostEditForm({
       return false
     }
   }, [draftKey, revision])
+
+
+  // A switch may persist a private local edit draft; it must never submit
+  // the edit (which would publish changes). Upload/crop work not yet committed
+  // to the editor model remains busy until it is safe to save.
+  const accountEditCallbacks=useRef({status:():AccountDraftStatus=>'busy',save:async():Promise<boolean>=>false,recoverLocal:async():Promise<boolean>=>false,discard:():boolean=>false,fingerprint:():string=>''})
+  accountEditCallbacks.current={
+    status:()=>{
+      if(finished.current)return 'clean'
+      const upload=imagesUploaderRef.current?.getUploadState()
+      if(!draftReady||submitGuard.current||videosBusyRef.current||imagesUploading||workflowHasPendingImages||upload?.blocked||upload?.pendingCount||videosUploaderRef.current?.hasLocalOnlyVideo())return 'busy'
+      return snapshot.current===lastPersisted.current||(snapshot.current===initialKey.current&&lastPersisted.current===null)?'clean':'unsaved'
+    },
+    save:async()=>cacheEditDraft(),
+    recoverLocal:async()=>{
+      if(accountEditCallbacks.current.status()!=='unsaved')return false
+      try{
+        const raw=window.localStorage.getItem(draftKey)
+        if(raw){const saved=JSON.stringify(JSON.parse(raw).data);if(saved!==lastPersisted.current&&saved!==snapshot.current)return false}
+        if(!cacheEditDraft())return false
+        const stored=window.localStorage.getItem(draftKey)
+        return snapshot.current===initialKey.current ? stored===null : Boolean(stored&&JSON.stringify(JSON.parse(stored).data)===snapshot.current)
+      }catch{return false}
+    },
+    discard:()=>{if(accountEditCallbacks.current.status()!=='unsaved')return false;finished.current=true;return true},
+    fingerprint:()=>snapshot.current,
+  }
+  useEffect(()=>webAccountDocumentDraftGuard.add({ownerId:viewerId,
+    status:()=>accountEditCallbacks.current.status(),save:()=>accountEditCallbacks.current.save(),recoverLocal:()=>accountEditCallbacks.current.recoverLocal(),
+    discard:()=>accountEditCallbacks.current.discard(),fingerprint:()=>accountEditCallbacks.current.fingerprint()
+  }),[viewerId])
 
   useEffect(() => {
     if (!draftReady) return
@@ -410,7 +443,7 @@ export function PostEditForm({
         const ref = postVideoSourcesFromCover(item.url)
         if (!ref) return null
         return <div key={item.id} data-workflow-media-key={'existing:' + item.id} tabIndex={-1} className="flex flex-wrap items-start gap-2">
-          {!item.removed && <video controls playsInline preload="none" poster={ref.poster} src={ref.source}
+          {!item.removed && <AccountMediaVideo controls playsInline preload="none" poster={ref.poster} src={ref.source}
             aria-label="帖子原视频" className="max-h-64 max-w-full rounded-md" />}
           {canEditVideoAttachments && <button type="button" className="text-sm" onClick={() => toggleRemove(item.id)}>
             {item.removed ? '恢复原视频' : '移除原视频'}
@@ -444,8 +477,7 @@ export function PostEditForm({
                     loading="lazy"
                   />
                 ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={publicImageVariantUrl(item.url, 'thumb-md') || item.url} alt="帖子图片" className="h-28 w-full object-cover" loading="lazy" />
+                  <AccountMediaImage src={publicImageVariantUrl(item.url, 'thumb-md') || item.url} alt="帖子图片" className="h-28 w-full object-cover" loading="lazy" />
                 )}
                 {item.livePhotoId ? (
                   <button

@@ -79,8 +79,9 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
     }
 
     const tabId = tabIdRef.current || (tabIdRef.current = createTabId())
+    const accountScope = document.documentElement.dataset.ecfcAccountScope
     const realtimeChannel = 'BroadcastChannel' in window
-      ? new BroadcastChannel(`eason-realtime:${userId}`)
+      ? new BroadcastChannel(`eason-realtime:${userId}${accountScope ? ':' + accountScope : ''}`)
       : null
     const privateChannel = 'BroadcastChannel' in window
       ? new BroadcastChannel(`eason-private-sync:${userId}`)
@@ -91,7 +92,7 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
     let presenceTimer: number | null = null
     let live = true
 
-    const post = (message: RealtimeCoordinationMessage) => realtimeChannel?.postMessage(message)
+    const post = (message: RealtimeCoordinationMessage) => { if (live) realtimeChannel?.postMessage(message) }
     const announcePresence = () => {
       peers.set(tabId, Date.now())
       post({ kind: 'presence', tabId })
@@ -123,6 +124,7 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
     })
 
     const updateLeadership = () => {
+      if (!live) return
       const now = Date.now()
       for (const [peerId, lastSeenAt] of peers) {
         if (peerId !== tabId && now - lastSeenAt > tabPresenceTimeoutMs) peers.delete(peerId)
@@ -137,7 +139,7 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
 
     const onRealtimeMessage = (message: MessageEvent<RealtimeCoordinationMessage>) => {
       const data = message.data
-      if (!data || data.tabId === tabId) return
+      if (!live || !data || data.tabId === tabId) return
       if (data.kind === 'presence') {
         peers.set(data.tabId, Date.now())
         updateLeadership()
@@ -173,17 +175,19 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
     refreshHandlerRef.current = refresh
 
     const onVisibilityChange = () => {
+      if (!live) return
       announcePresence()
       if (document.visibilityState === 'visible' && isLeader) client.reconnectNow()
     }
     const onOnline = () => {
-      if (isLeader) client.reconnectNow()
+      if (live && isLeader) client.reconnectNow()
     }
     const onLocalRefresh = () => void refresh()
 
     realtimeChannel?.addEventListener('message', onRealtimeMessage)
     if (privateChannel) {
       privateChannel.onmessage = (event) => {
+        if (!live) return
         if (event.data?.type === 'clear-navigation-cache' && event.data?.userId === userId) {
           void clearNavigationCache()
           return
@@ -202,6 +206,18 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
         void refresh()
       }
     }
+    const retireAccountView = () => {
+      live = false
+      refreshHandlerRef.current = null
+      if (presenceTimer !== null) window.clearInterval(presenceTimer)
+      client.stop()
+      realtimeChannel?.close()
+      privateChannel?.close()
+      summaryVersionRef.current++
+      setSummary(emptySummary)
+      setSummaryAvailable(false)
+    }
+    window.addEventListener('ecfc:account-view-invalidated', retireAccountView)
     window.addEventListener('unread-summary:refresh', onLocalRefresh)
     document.addEventListener('visibilitychange', onVisibilityChange)
     window.addEventListener('online', onOnline)
@@ -222,6 +238,7 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
       realtimeChannel?.removeEventListener('message', onRealtimeMessage)
       realtimeChannel?.close()
       privateChannel?.close()
+      window.removeEventListener('ecfc:account-view-invalidated', retireAccountView)
       window.removeEventListener('unread-summary:refresh', onLocalRefresh)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('online', onOnline)
