@@ -354,6 +354,7 @@ dialog.inspectDialog[data-inspecting] {
 
 @property --ecfc-inspect-outer {syntax:"<percentage>";inherits:false;initial-value:100%;}
 @property --ecfc-inspect-hole {syntax:"<percentage>";inherits:false;initial-value:31%;}
+@property --ecfc-inspect-return-fit {syntax:"<number>";inherits:true;initial-value:0;}
 .inspectFlight {position:absolute;left:50%;top:49%;width:min(48vw,216px);aspect-ratio:1.13;perspective:560px;pointer-events:none;}
 .inspectDialog[open] .inspectFlight {animation:inspectFly .68s cubic-bezier(.28,.14,.27,1) both;}
 .inspectFlight .disc[data-printed] {top:50%;left:54%;width:78%;z-index:1;transform:translate3d(-50%,-50%,0);transition:opacity .44s .12s ease,transform .86s cubic-bezier(.26,.7,.22,1);}
@@ -362,7 +363,8 @@ dialog.inspectDialog[data-inspecting] {
 .inspectDialog[open]:not([data-reduced]) .inspectFlight .mystery {animation:inspectCaseTilt .68s cubic-bezier(.28,.14,.27,1) both;}
 .inspectDialog[data-closing]:not([data-reduced]) .inspectFlight .mystery {animation:inspectCaseTilt .52s calc(var(--inspect-close-delay) + .34s) cubic-bezier(.5,.06,.55,1) reverse both;}
 .inspectLanding {position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;
-  animation:inspectLandingInk .24s calc(var(--inspect-close-delay) + .56s) ease-in-out both;}
+  /* Finish the print hand-off while sealing, before the case starts to move. */
+  animation:inspectLandingInk .14s calc(var(--inspect-close-delay) + .20s) ease-in-out both;}
 .inspectLanding > .front {transform:none;}
 .inspectFlight .discEtching {mix-blend-mode:normal;}
 @keyframes inspectCaseTilt {from {transform:rotateX(0deg) rotateY(0deg);} to {transform:rotateX(-4deg) rotateY(-7deg);}}
@@ -390,6 +392,30 @@ dialog.inspectDialog[data-inspecting] {
 .inspectReel[data-returning-disc] {transition:transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 .inspectReel[data-returning-disc] .inspectTexture {transition:--ecfc-inspect-hole .38s ease-in-out,--ecfc-inspect-outer .42s ease-in-out,filter .42s ease,opacity .22s ease;}
 .inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {transition:transform .42s ease-in-out;}
+/* Keep the badge at its original scale while the hole forms. During seating, lerp
+   the final onscreen scale rather than multiplying two independently eased zooms. */
+.inspectDialog .inspectReel {--ecfc-inspect-return-fit:0;}
+.inspectDialog .inspectReel[data-returning-disc] {--ecfc-inspect-return-fit:1;
+  transition:transform .42s .46s cubic-bezier(.26,.7,.22,1),--ecfc-inspect-return-fit .42s .46s cubic-bezier(.26,.7,.22,1);}
+.inspectDialog .inspectReel[data-returning-disc] .inspectTexture > :is(figure,.art) {
+  --tray-fit:calc(1 / var(--inspect-reward-scale,1.82));
+  --flight-fit:calc(1 + (var(--tray-fit) - 1) * var(--ecfc-inspect-return-fit));
+  --screen-fit:calc(1 + (var(--disc-print-zoom,1.48) * var(--tray-fit) - 1) * var(--ecfc-inspect-return-fit));
+  transform:scale(calc(var(--screen-fit) / var(--flight-fit)));
+  transition:none;
+}
+/* Align only the still artwork to the physical CD center. The aperture and
+   the reel do not move; the same offset is present before and after preview. */
+.inspectDialog .inspectTexture[data-static-print] {--cd-seated-art-y:.8%;}
+@media (max-width:600px) {.inspectDialog .inspectTexture[data-static-print] {--cd-seated-art-y:calc(2.4% - 1px);}}
+.inspectDialog .inspectTexture[data-static-print] > figure {
+  translate:0 var(--cd-seated-art-y);
+  transition:transform .72s .1s ease-in-out,translate .72s .1s ease-in-out;
+}
+.inspectDialog .inspectReel[data-expanded] .inspectTexture[data-static-print] > figure {translate:0 0;}
+.inspectDialog .inspectReel[data-returning-disc] .inspectTexture[data-static-print] > figure {
+  translate:0 calc(var(--cd-seated-art-y) * var(--ecfc-inspect-return-fit));transition:none;
+}
 .inspectFlight .tray:has(.inspectReel[data-returning-disc]) .disc[data-printed] {transition:opacity .19s .69s ease,transform .42s .46s cubic-bezier(.26,.7,.22,1);}
 /* The expanded art already has its own alpha. Stop masking the settled badge so 3D detail is sampled from the original. */
 .inspectReel[data-view="badge"][data-expanded] .inspectTexture {mask-image:none;}
@@ -423,7 +449,8 @@ dialog.inspectDialog[data-inspecting] {
 }
 @keyframes inspectFlyBack {
   from{transform:translate(calc(-50% + var(--inspect-center-shift,0px)),-50%) scale(var(--inspect-case-scale,1.04)) rotateY(2deg);}
-  to{transform:translate(calc(-50% + var(--from-x,0px)),calc(-50% + var(--from-y,20px))) scale(var(--from-scale-x),var(--from-scale-y));}
+  to{transform:translate(calc(-50% + var(--return-x,var(--from-x,0px))),calc(-50% + var(--return-y,var(--from-y,20px))))
+    scale(var(--return-scale-x,var(--from-scale-x)),var(--return-scale-y,var(--from-scale-y)));}
 }
 @keyframes inspectHinge {from{transform:translateZ(3px) rotateY(0deg);}to{transform:translateZ(3px) rotateY(-137deg);}}
 @keyframes inspectCloseHinge {from{transform:translateZ(3px) rotateY(-137deg);}to{transform:translateZ(3px) rotateY(0deg);}}
