@@ -68,6 +68,7 @@ export function createCdMechanicalPlayer(output: () => CueOutput | null) {
       }
       const source = context.createBufferSource()
       const gain = context.createGain()
+      gain.gain.value = 1.65
       source.buffer = cached
       source.connect(gain).connect(bus)
       const cue = { serial, source, gain, context, end: context.currentTime + mechanicalDuration }
