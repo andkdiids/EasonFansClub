@@ -1,3 +1,5 @@
+import { resolveCdDeliveryOrigin } from './angel-gift-cd-origin'
+
 export const webAccountCookieName = '__Host-ecfc-web-accounts'
 // Non-credential marker retained across logout-all. Blocks old untagged tabs
 // from silently using a later login in the same browser.
@@ -46,9 +48,13 @@ export function sameOriginWebAccountMutation(request: Request, development = fal
     const target = new URL(request.url)
     const forwardedHost = request.headers.get('x-forwarded-host')
     const forwardedProto = request.headers.get('x-forwarded-proto')
-    const approvedForwardedOrigin = forwardedProto === 'https' && forwardedHost && /^[a-z.]+$/.test(forwardedHost)
-      && productionOrigins.has(`https://${forwardedHost}`) ? `https://${forwardedHost}` : null
-    if (productionOrigins.has(source.origin)) return source.origin === (approvedForwardedOrigin ?? target.origin)
+    // Use the ingress Host and protocol, not a user-supplied Origin or a
+    // forwarded alias. Production Next can canonicalize Request.url to its
+    // exact HTTPS loopback listener; this is the same verified CDN boundary.
+    if (productionOrigins.has(source.origin)) {
+      const boundary=resolveCdDeliveryOrigin(request,{production:true,port:process.env.PORT??'3000'})
+      return boundary?.siteOrigin===source.origin
+    }
     if(!development||!['localhost','127.0.0.1'].includes(source.hostname)||!['http:','https:'].includes(source.protocol))return false
     // Next's dev router may canonicalize the local absolute Request URL.
     // Accept the exact same loopback Host/protocol supplied to the custom

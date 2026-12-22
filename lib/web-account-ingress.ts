@@ -104,10 +104,11 @@ function invalidGroupDocument(response:ServerResponse,handle:string){
 async function invalidRecoveryMatches(request:IncomingMessage,handle:string){
   if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(String(request.headers['content-type']??'')))return false
   const headers=new Headers()
-  for(const name of ['origin','referer','sec-fetch-site','authorization','x-forwarded-host','x-forwarded-proto']){const value=request.headers[name];if(typeof value==='string')headers.set(name,value)}
+  for(const name of ['origin','referer','sec-fetch-site','authorization','host','x-forwarded-host','x-forwarded-proto']){const value=request.headers[name];if(typeof value==='string')headers.set(name,value)}
   try{
     const host=request.headers.host
-    if(!host||!sameOriginWebAccountMutation(new Request('http://'+host+invalidRecoveryPath,{method:'POST',headers}),process.env.NODE_ENV!=='production'))return false
+    const protocol=request.headers['x-forwarded-proto']==='https'?'https':'http'
+    if(!host||!sameOriginWebAccountMutation(new Request(protocol+'://'+host+invalidRecoveryPath,{method:'POST',headers}),process.env.NODE_ENV!=='production'))return false
   }catch{return false}
   let body=''
   for await(const chunk of request){body+=String(chunk);if(body.length>256)return false}

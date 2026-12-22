@@ -4,7 +4,11 @@ import { webAccountCookieName, webAccountCookieOptions, sameOriginWebAccountMuta
 
 const day = 86_400
 const now = new Date('2026-12-21T00:00:00Z')
-const req = (url: string, headers: HeadersInit, method = 'POST') => new Request(url, { method, headers })
+const req = (url: string, headers: HeadersInit, method = 'POST') => {
+  const h=new Headers(headers)
+  if(new URL(url).hostname==='ecfc.fans'&&!h.has('host')){h.set('host','ecfc.fans');h.set('x-forwarded-proto','https')}
+  return new Request(url,{method,headers:h})
+}
 
 test('multi-account defaults off and cookie is persistent, host-only and HTTPS', () => {
   assert.deepEqual(webAccountPolicy({}), { enabled: false, maxSlots: 5, memberSeconds: 30 * day, adminSeconds: day })
@@ -31,9 +35,14 @@ test('mutations require exact web origin, never transit a native or sibling iden
   assert.equal(sameOriginWebAccountMutation(req(url, { origin: 'https://ecfc.fans' }, 'GET')), false)
   assert.equal(sameOriginWebAccountMutation(req('http://localhost:3010/a', { referer: 'http://localhost:3010/settings' }), true), true)
   assert.equal(sameOriginWebAccountMutation(req('http://localhost:3010/a', { origin: 'http://localhost:3010' })), false)
-  assert.equal(sameOriginWebAccountMutation(req('http://localhost:3000/api', {
-    origin: 'https://www.ecfc.fans', 'x-forwarded-host': 'www.ecfc.fans', 'x-forwarded-proto': 'https',
-  })), true)
+  const port=process.env.PORT??'3000'
+  const loopback='https://localhost:'+port+'/api'
+  assert.equal(sameOriginWebAccountMutation(req(loopback, {
+    origin: 'https://www.ecfc.fans', host:'www.ecfc.fans', 'x-forwarded-proto': 'https', 'sec-fetch-site':'same-origin'
+  })), true,'real Next proxy need not supply forwarded-host')
+  assert.equal(sameOriginWebAccountMutation(req(loopback,{origin:'https://ecfc.fans',host:'ecfc.fans','x-forwarded-host':'www.ecfc.fans','x-forwarded-proto':'https'})),false)
+  assert.equal(sameOriginWebAccountMutation(req(loopback,{origin:'https://www.ecfc.fans','x-forwarded-host':'www.ecfc.fans','x-forwarded-proto':'https'})),false,'forwarded alias alone is not authority')
+  assert.equal(sameOriginWebAccountMutation(req('https://localhost:1/api',{origin:'https://ecfc.fans',host:'ecfc.fans','x-forwarded-proto':'https'})),port==='1')
   assert.equal(sameOriginWebAccountMutation(req('http://localhost:3000/api', {
     origin: 'https://media.ecfc.fans', 'x-forwarded-host': 'media.ecfc.fans', 'x-forwarded-proto': 'https',
   })), false)
