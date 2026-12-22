@@ -99,13 +99,13 @@ test('actual Next admin routes + isolated MySQL + real signed local object PUT, 
       return authCookieName+'='+await new SignJWT({id,uid:user.uid,username:id,nickname:name,role,sessionIssuedAtMs:Date.now()}).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('15m').sign(new TextEncoder().encode(jwtSecret))
     }
     const admin=await fixture('SUPER_ADMIN','admin-a'),other=await fixture('SUPER_ADMIN','admin-b'),member=await fixture('USER','member')
-    const env={...sandboxEnv(store),NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',
+    const env:NodeJS.ProcessEnv={...sandboxEnv(store),NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',
       WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1:'0',WEB_MULTI_ACCOUNT_V1:'0',
       JWT_SECRET:jwtSecret,NEXT_PUBLIC_SITE_URL:origin,NEXT_TELEMETRY_DISABLED:'1',AVATAR_FRAME_EFFECT_PNG_UPLOAD:'1',
       AVATAR_FRAME_EFFECT_PNG_SPOOL_BYTES:'4194304'}
     async function startApp(){
       logs=''
-      const running=spawn(process.execPath,['--max-old-space-size=3072','--import','tsx','server.ts'],{env,cwd:process.cwd(),windowsHide:true,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']})
+      const running:ChildProcess=spawn(process.execPath,['--max-old-space-size=3072','--import','tsx','server.ts'],{env,cwd:process.cwd(),windowsHide:true,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']})
       child=running
       const capture=(chunk:Buffer)=>{logs=(logs+chunk.toString()).slice(-8000)}
       running.stdout?.on('data',capture);running.stderr?.on('data',capture)
