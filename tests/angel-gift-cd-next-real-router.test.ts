@@ -67,7 +67,7 @@ async function removeScratch(root:string, scratch:string, modules:string){
 function fixtureEnvironment(){
   const allow=/^(path|pathext|systemroot|systemdrive|comspec|windir|temp|tmp|localappdata|appdata|userprofile|home)$/i
   return {...Object.fromEntries(Object.entries(process.env).filter(([key])=>allow.test(key))),
-    NEXT_TELEMETRY_DISABLED:'1',NODE_ENV:'development'}
+    NEXT_TELEMETRY_DISABLED:'1',NODE_ENV:'development' as const}
 }
 type Proof={scope:string;path:string;owner:string;paused:boolean;elapsed:number;assigned:boolean;sameElement:boolean}
 

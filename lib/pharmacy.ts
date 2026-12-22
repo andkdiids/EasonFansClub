@@ -14,6 +14,7 @@ import { calculateAvailablePharmacyDraws } from '@/lib/pharmacy-draw-options'
 import { publicImageUrl } from '@/lib/images'
 import { isPublicMediaProxyUrl, PUBLIC_COS_HOST, toStoredMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
+import { existingSiteCdPreview } from '@/lib/badge-cd-existing-preview'
 import { awardRegistrationFee, consumeRegistrationFee } from '@/lib/registration-fee'
 import { parseBeijingDateTime } from '@/lib/registration-availability'
 import { resolveVisibleAngelGiftCollection, type AngelGiftVisibleBadge } from '@/lib/angel-gift-collection'
@@ -1162,11 +1163,12 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
     // Only inspect badges already visible to this viewer; never serialize song metadata here.
     const clipRows=await prisma.badgeCdMusic.findMany({where:{badgeId:{in:[...visibleBadgeById.keys()]},enabled:true,
       clip:{is:{expiresAt:{gt:new Date()}}}},select:{badgeId:true,songId:true,startMs:true,durationMs:true,updatedAt:true,
-      song:{select:{sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}},clip:{select:{songId:true,sourceRevision:true,
+      song:{select:{id:true,albumId:true,previewDuration:true,previewUrl:true,sourceAudioDurationMs:true,sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}},clip:{select:{songId:true,sourceRevision:true,
         startMs:true,durationMs:true,bindingUpdatedAt:true,excerptStartMs:true,excerptEndMs:true}}}}).catch(()=>[])
     for(const row of clipRows){
       const clip=row.clip
-      if(clip&&clip.songId===row.songId&&clip.sourceRevision===row.song.sourceAudioRevision&&
+      const preview=existingSiteCdPreview(row.song)
+      if(clip&&preview&&clip.startMs+clip.durationMs<=preview.durationMs&&clip.songId===row.songId&&clip.sourceRevision===row.song.sourceAudioRevision&&
         clip.bindingUpdatedAt.getTime()===row.updatedAt.getTime()&&clip.startMs===row.startMs&&clip.durationMs<=row.durationMs&&
         clip.durationMs<=60000&&clip.startMs>=clip.excerptStartMs&&clip.startMs+clip.durationMs<=clip.excerptEndMs&&
         row.song.MusicAlbum.status==='PUBLISHED')cdAudioBadgeIds.add(row.badgeId)

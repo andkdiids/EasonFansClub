@@ -1212,7 +1212,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
   return (
     <MusicPlayerContext.Provider value={value}>
       {children}
-      {track && !externalPlaying && !isImmersiveGameRoute ? (
+      {track && !isImmersiveGameRoute && !externalPlaying ? (
         <MusicMiniPlayer
           title={track.title}
           artist={track.albumName || track.artist}

@@ -8,8 +8,6 @@ const deny=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-store'
 async function handle(req:Request,{params}:{params:Promise<{badgeId:string}>}){
   const first=await requireAdmin('achievement_manage',req)
   if(!first.user)return first.response
-  const second=await requireAdmin('music_manage',req)
-  if(!second.user)return second.response
   const {badgeId}=await params
   const revision=new URL(req.url).searchParams.get('revision')
   const clip=await currentBadgeCdClip(badgeId)

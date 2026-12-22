@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { requireRequestUser } from '@/lib/security'
 import { buildGuessSongObjectKey,getGuessSongObjectMetadata,openGuessSongObjectStream } from '@/lib/guess-song-storage'
 import { createAngelGiftCdDelivery,type Viewer,type Lookup,type Grant } from './angel-gift-cd-delivery'
+import { existingSiteCdPreview } from './badge-cd-existing-preview'
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const clipKey=(revision:string)=>buildGuessSongObjectKey('cd-preview/'+revision+'.wav')
 
@@ -16,9 +17,10 @@ export async function resolveLiveCdGrant(viewer:Viewer,query:Lookup):Promise<Gra
       if(query.by==='selection'&&!selected?.badgeId)return null
       const clip=await prisma.badgeCdClip.findUnique({
         where:query.by==='selection'?{badgeId:selected!.badgeId!}:{revision:query.target.revision},
-        include:{binding:{include:{song:{select:{id:true,title:true,artist:true,sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}}}}}
+        include:{binding:{include:{song:{select:{id:true,albumId:true,title:true,artist:true,previewUrl:true,previewDuration:true,sourceAudioDurationMs:true,sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}}}}}
       })
-      if(!clip||clip.assetKey!==clipKey(clip.revision)||clip.expiresAt<=now||
+      const source=clip?existingSiteCdPreview(clip.binding.song):null
+      if(!clip||!source||clip.startMs+clip.durationMs>source.durationMs||clip.assetKey!==clipKey(clip.revision)||clip.expiresAt<=now||
         clip.bindingUpdatedAt.getTime()!==clip.binding.updatedAt.getTime()||!clip.binding.enabled||
         clip.songId!==clip.binding.songId||clip.sourceRevision!==clip.binding.song.sourceAudioRevision||
         clip.startMs!==clip.binding.startMs||clip.durationMs>clip.binding.durationMs||

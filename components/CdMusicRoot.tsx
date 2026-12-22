@@ -154,7 +154,7 @@ function RootSurface({children,viewerId,scope,owned,legacy}:{children:ReactNode;
   const setExpanded=state.setExpanded
   useEffect(()=>{if(path!=='/angel-gift')setExpanded(false)},[path,setExpanded])
   return <Context.Provider value={state}>{children}
-    {path!=='/angel-gift'&&tray&&<AngelGiftCdDeck expanded={state.expanded} onExpandedChange={state.setExpanded}
+    {path!=='/angel-gift'&&!/^\/games\/[^/]+\/play(?:\/|$)/.test(path||'')&&tray&&<AngelGiftCdDeck expanded={state.expanded} onExpandedChange={state.setExpanded}
       tray={{serial:tray.serial,title:tray.disc.title,phase:tray.phase,from:tray.from,face:<CdDeckDisc prize={tray.disc}/>}}
       playback={state.playback} onEject={state.eject}/>}
   </Context.Provider>
