@@ -161,6 +161,14 @@ export function configureAndroidVersionEnv(input: {
     releaseNotes: string[]
     rollback: { versionCode: number; objectKey: string; sha256: string; size: number }
   }
+  beta43Pin?: AndroidArtifactPin & {
+    versionName: string
+    versionCode: number
+    mobileCommit: string
+    sourceFile: string
+    releaseNotes: string[]
+    rollback: { versionCode: number; objectKey: string; sha256: string; size: number }
+  }
   now?: Date
 }): { backupPath: string; changedKeys: string[]; envSha256: string }
 
@@ -172,6 +180,7 @@ export type AndroidVersionRollbackInput = {
 } & (
   { targetVersionCode: 52; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; beta39Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta39Pin']>; beta40Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta40Pin']> }
   | { targetVersionCode: 53; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; beta40Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta40Pin']>; beta41Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta41Pin']> }
+  | { targetVersionCode: 54; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; beta41Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta41Pin']>; beta43Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta43Pin']> }
   | { targetVersionCode: 30; code30BackupObjectKey: string }
   | { targetVersionCode: 31; code30BackupObjectKey?: never }
   | { targetVersionCode: 32; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; rc13Pin: AndroidArtifactPin }
