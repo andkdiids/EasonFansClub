@@ -76,7 +76,7 @@ const app = `
     const driver = bridge.current
     const transport = useCdDeckTray(true,false)
     const tray = transport.tray
-    const gesture = useAngelGiftCdDrag({target,onArm:()=>setExpanded(true),onDrop:transport.load})
+    const gesture = useAngelGiftCdDrag({target,onArm:()=>setExpanded(true),onDrop:(disc,point)=>transport.load(disc,point)})
     useEffect(()=>{
       const listen = event=>{
         const cd = driver.onMediaEvent(tone,event.type)
@@ -227,7 +227,7 @@ for (const name of ['chromium', 'chromium-phone', 'webkit'] as const) {
       }
       await page.locator('[data-transport="loading"]').waitFor()
       assert.equal((await proof()).events.some(e => e.kind === 'play-call'), false)
-      await page.locator('#status').getByText('blocked', { exact: true }).waitFor()
+      await page.locator('#status').getByText('blocked', { exact: true }).waitFor().catch(async err=>{throw new Error(JSON.stringify({proof:await proof(),errors,requests,status:await page.locator('#status').innerText(),deck:await page.locator('[data-cd-deck]').evaluate(x=>({expanded:x.getAttribute('data-expanded'),phase:x.querySelector('[data-transport]')?.getAttribute('data-transport'),rotor:x.querySelector('[data-spinning]')!==null}))}),{cause:err})})
       const blocked = await proof()
       const cue = blocked.events.findIndex(e => e.kind === 'cue')
       const firstPlay = blocked.events.findIndex(e => e.kind === 'play-call')
@@ -266,6 +266,7 @@ for (const name of ['chromium', 'chromium-phone', 'webkit'] as const) {
       assert.equal((await proof()).paused, false)
       await open.click()
       await page.locator('#replace').click()
+      await open.click()
       await page.waitForFunction(() => [...document.querySelectorAll('meter')].some(x=>x.value>0)
         && (window as unknown as {fixtureProof:{events:{kind:string}[]}}).fixtureProof.events.filter(e=>e.kind==='cue').length===2).catch(async () => { throw new Error(JSON.stringify({ proof: await proof(), errors, requests, status: await page.locator('#status').innerText(), tray: await page.locator('[data-cd-deck]').evaluate(x=>({expanded:x.getAttribute('data-expanded'), transport:x.querySelector('[data-transport]')?.getAttribute('data-transport'), playing:x.querySelector('[data-spinning]') !== null, readout:x.querySelector('[data-cd-readout]')?.textContent})) })) })
       await page.locator('#stale').click()
@@ -277,9 +278,11 @@ for (const name of ['chromium', 'chromium-phone', 'webkit'] as const) {
       })
       assert.equal(await page.locator('[data-cd-levels] meter').evaluateAll(nodes=>nodes.every(x=>(x as HTMLMeterElement).value===0)), true)
       await page.locator('#replace').click()
+      await open.click()
       await deckPause.waitFor().catch(async () => { throw new Error(JSON.stringify({ proof:await proof(), errors, requests, status:await page.locator('#status').innerText() })) })
       await page.locator('#identity').click()
-      await page.locator('[data-transport="empty"]').waitFor()
+      await page.locator('[data-transport="empty"]').waitFor({state:'attached'})
+      assert.equal(await page.locator('[data-cd-deck]').getAttribute('data-compact'),'empty')
       assert.equal((await proof()).paused, true)
       assert.equal((await proof()).sourceAssigned, false, 'identity reset removes assigned source')
       assert.equal(await page.locator('[data-cd-levels] meter').evaluateAll(nodes=>nodes.every(x=>(x as HTMLMeterElement).value===0)), true)

@@ -9,17 +9,25 @@ import React,{useEffect,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {CdMusicRoot,useCdMusicHost} from './components/CdMusicRoot'
 import {useMusicPlayer} from './components/music/MusicPlayerProvider'
+import {AngelGiftCdCabinet,AngelGiftCdStage} from './components/AngelGiftCdStage'
+import {DEFAULT_CD_THEME} from './lib/angel-gift-cd'
+import {createCdAudio} from './components/angel-gift-cd-audio'
+import {usePathname} from 'next/navigation'
 const prize={id:'prize-fixture',badgeId:'fixture-badge',type:'BADGE',title:'Synthetic disc',image:'/fixture.svg'}
 const legacy={id:'fixture-legacy',title:'Synthetic legacy',artist:'Fixture',previewDuration:8,previewUrl:'/fixture-legacy.wav',canAnalyzeAudio:true}
 function Test(){
- const cd=useCdMusicHost(),music=useMusicPlayer()
+ const cd=useCdMusicHost(),music=useMusicPlayer(),path=usePathname()
+ const [audio]=useState(createCdAudio)
  window.cdRootProof=()=>({source:music.audioRef.current?.currentSrc,paused:music.audioRef.current?.paused,time:music.audioRef.current?.currentTime,
    same:window.firstAudio===music.audioRef.current, tray:cd.transport.tray?.phase,state:cd.playback?.state, legacy:music.playing})
  useEffect(()=>{requestAnimationFrame(()=>{window.firstAudio=music.audioRef.current})},[])
  return <><button id="legacy" onClick={()=>void music.playTrack(legacy)}>Play legacy</button>
  <button id="insert" onClick={()=>{cd.setExpanded(true);void cd.requestLoad('campaign-fixture',prize,false)}}>Insert</button>
  <button id="invalid" onClick={()=>void cd.requestLoad('campaign-fixture',{...prize,id:'missing'},false)}>Unavailable disc</button>
- <button id="nav" onClick={()=>{history.pushState({},'', '/another');window.dispatchEvent(new Event('fixture-route'))}}>Navigate</button></>
+ <button id="nav" onClick={()=>{history.pushState({},'', path==='/another'?'/':'/another');window.dispatchEvent(new Event('fixture-route'))}}>Navigate</button>
+ {path==='/'&&<><AngelGiftCdStage title="fixture" theme={DEFAULT_CD_THEME} prizes={[prize]} draw={null} audio={audio} sound={false} onComplete={()=>{}} />
+ <AngelGiftCdCabinet prizes={[prize]} title="fixture" theme={DEFAULT_CD_THEME} onDetails={()=>{}} loadedBadgeId={cd.transport.tray?.disc.badgeId}/></>}
+ </>
 }
 function FixtureApp(){
  const [scope,setScope]=useState('fixture-session')
@@ -68,14 +76,32 @@ test('Production CD root: authentic playback, unavailable disc isolation, route 
   await page.locator('#insert').click()
   await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.state==='playing'&&p.time>.1})
   const before=await proof();assert.equal(before.same,true);assert.equal(before.tray,'seated');assert.match(before.source,/cd-preview/);assert.equal(before.legacy,false)
+  const deck=page.locator('[data-cd-deck]')
+  const cabinet=page.locator('[data-cabinet-cd]')
+  assert.equal(await cabinet.locator('[data-cd-empty-tray]').count(),1)
+  assert.equal(await cabinet.locator('[data-cd-disc]').count(),0)
+  assert.equal(await page.locator('[data-cd-index] [data-cd-disc]').count(),1)
+  await page.locator('#invalid').click()
+  await deck.getByRole('button',{name:'暂停唱片'}).click()
+  await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.paused&&p.state==='paused'})
+  assert.equal(await deck.getAttribute('data-compact'),'mini')
+  await deck.getByRole('button',{name:'播放唱片'}).click()
+  await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return !p.paused&&p.state==='playing'})
+  assert.equal(await deck.getAttribute('data-compact'),'mini')
   await page.locator('#invalid').click()
   await page.waitForTimeout(300)
   const invalid=await proof();assert.equal(invalid.source,before.source);assert.equal(invalid.paused,false)
   await page.locator('#nav').click()
   await page.waitForTimeout(200)
   const after=await proof();assert.equal(after.same,true);assert.equal(after.paused,false);assert.ok(after.time>before.time)
+  await page.locator('#nav').click()
+  await cabinet.locator('[data-cd-empty-tray]').waitFor()
+  assert.equal(await page.locator('[data-cd-index] [data-cd-disc]').count(),1)
+  await page.waitForFunction(()=>!(window as unknown as {cdRootProof:()=>Proof}).cdRootProof().tray,{},{timeout:15000})
+  await cabinet.locator('[data-cd-disc]').waitFor()
+  assert.equal(await cabinet.locator('[data-cd-empty-tray]').count(),0)
   await page.locator('#legacy').click()
-  await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.legacy&&!p.paused&&p.source.endsWith('/fixture-legacy.wav')})
+  await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.legacy&&!p.paused&&p.source.endsWith('/fixture-legacy.wav')}).catch(async err=>{throw new Error(JSON.stringify({proof:await proof(),errors,body:(await page.locator('body').innerText()).slice(-500)}),{cause:err})})
   assert.equal((await proof()).same,true)
   await page.locator('#insert').click()
   await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.state==='playing'&&p.time>.1})

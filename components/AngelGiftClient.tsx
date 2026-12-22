@@ -997,7 +997,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
           <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div></div>
-          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} borrowedId={cdPreview?.cabinet ? cdPreview.prize.id : undefined} />
+          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} loadedBadgeId={loaded?.disc.badgeId} borrowedId={cdPreview?.cabinet ? cdPreview.prize.id : undefined} />
         </section>
 
         </div></div><div className={styles.details}>
