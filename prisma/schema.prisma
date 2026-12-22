@@ -5322,6 +5322,7 @@ model Task {
 
 model User {
   webAccountSlots WebAccountSlot[]
+  PostDraftLifecycle PostDraftLifecycle[]
   ShunItemPackPurchase ShunItemPackPurchase[]
   ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")
   ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")
@@ -8664,4 +8665,19 @@ model BadgeSerialSlot {
   @@id([badgeId, serial])
   @@unique([badgeId, ownerKey])
   @@index([badgeId, assignedAt, serial])
+}
+
+// Opt-in V2; legacy singleton is unchanged while earlier clients are active.
+model PostDraftLifecycle {
+  id         String   @id @db.VarChar(64)
+  userId     String
+  version    Int      @default(1)
+  state      String   @default("ACTIVE") @db.VarChar(16)
+  payload    String   @db.MediumText
+  postId     String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  User       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, state, updatedAt, id])
 }

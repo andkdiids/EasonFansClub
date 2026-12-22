@@ -28,3 +28,6 @@ export default function sharp() {
   const fake={metadata:async()=>({width:96,height:160}),rotate:()=>fake,resize:()=>fake,webp:()=>fake,toBuffer:async()=>Buffer.from('fixture-output')}
   return fake
 }
+export const lockComposerOwner = async () => { throw new Error('unexpected draft lock in upload fixture') }
+export const activeLifecycleDraftReferencesMedia = async () => { throw new Error('unexpected draft lookup in upload fixture') }
+export const toLivePhotoMarker = id => '[[live-photo:' + id + ']]'
