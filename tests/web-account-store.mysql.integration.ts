@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PrismaClient } from '@prisma/client'
-import { createWebAccountHandle } from '../lib/web-account-session-fence'
+import { createWebAccountHandle, deriveWebAccountEnrollmentHandle, digestWebAccountHandle } from '../lib/web-account-session-fence'
 import { createWebAccountStore } from '../lib/web-account-store'
 
 const url = process.env.WEB_ACCOUNT_TEST_DATABASE_URL
@@ -135,4 +135,30 @@ test('synthetic account lifecycle stays within one browser and expires without c
     await db.user.deleteMany({ where: { id: { in: [a, b, c] } } })
     await db.$disconnect()
   }
+})
+
+test('eight simultaneous enrollment attempts converge into one browser group, and old proof cannot reopen a changed or revoked group', {skip:!isolated,timeout:45000},async()=>{
+  const db=new PrismaClient({datasources:{db:{url}}})
+  const now=new Date('2098-04-01T00:00:00Z')
+  const a='synthetic-enrollment-a',b='synthetic-enrollment-b'
+  const proof={userId:a,authenticatedAt:now,expiresAt:new Date(now.getTime()+600000)}
+  const handle=deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans','fixture-only-secret-0123456789abcdef')!
+  const digest=digestWebAccountHandle(handle)!
+  try {
+    await db.user.createMany({data:[a,b].map(id=>({id,username:id,usernameNormalized:id,nickname:id,passwordHash:'synthetic-only'}))})
+    const store=createWebAccountStore(db,async()=>true,()=>now)
+    const results=await Promise.all(Array.from({length:8},()=>store.establish(proof,900,handle)))
+    assert.equal(results.filter(result=>result.code==='ESTABLISHED').length,8)
+    const success=results[0]
+    if(success.code!=='ESTABLISHED')throw Error('missing initial group')
+    for(const result of results){assert.equal(result.code,'ESTABLISHED');if(result.code==='ESTABLISHED'){assert.equal(result.handle,handle);assert.deepEqual(result.actor,success.actor);assert.equal(result.expiresAt.getTime(),success.expiresAt.getTime())}}
+    assert.equal(await db.webAccountContainer.count({where:{handleDigest:digest}}),1)
+    assert.equal(await db.webAccountSlot.count({where:{containerId:success.actor.containerId}}),1)
+    const added=await store.addOrReverify(handle,{containerId:success.actor.containerId,generation:'1'},{...proof,userId:b},5)
+    assert.equal(added.code,'SAVED')
+    assert.equal((await store.establish(proof,900,handle)).code,'STALE_ACCOUNT_VIEW')
+    assert.equal((await store.remove(handle,{containerId:success.actor.containerId,generation:'2'},'all')).code,'LOGGED_OUT')
+    assert.equal((await store.establish(proof,900,handle)).code,'STALE_ACCOUNT_VIEW')
+    assert.equal(await store.resolve(handle),null)
+  }finally{await db.webAccountContainer.deleteMany({where:{handleDigest:digest}});await db.user.deleteMany({where:{id:{in:[a,b]}}});await db.$disconnect()}
 })

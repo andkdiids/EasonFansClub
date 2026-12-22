@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { approveWebAccountWrite, createWebAccountHandle, digestWebAccountHandle, parseWebAccountViewGeneration } from '../lib/web-account-session-fence'
+import { approveWebAccountWrite, createWebAccountHandle, deriveWebAccountEnrollmentHandle, digestWebAccountHandle, parseWebAccountViewGeneration } from '../lib/web-account-session-fence'
 
 test('browser account containers use independent opaque handles and store only a digest', () => {
   const one = createWebAccountHandle()
@@ -27,4 +27,17 @@ test('view generation is canonical and must match the authoritative account at w
   assert.equal(approveWebAccountWrite(current).code, 'STALE_ACCOUNT_VIEW')
   assert.equal(approveWebAccountWrite(current, '2').code, 'ADMITTED')
   if (accepted.code === 'ADMITTED') assert.equal(accepted.actor.slotId, 'person-a')
+})
+
+test('legacy enrollment derives one opaque server-secret handle for the same verified session and exact origin',()=>{
+  const secret='fixture-secret-only-0123456789-abcdefghijklmnop'
+  const proof={userId:'fixture-user',authenticatedAt:new Date('2026-12-22T06:00:00Z')}
+  const first=deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans',secret)
+  assert.ok(first&&digestWebAccountHandle(first))
+  assert.equal(deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans',secret),first)
+  assert.notEqual(deriveWebAccountEnrollmentHandle(proof,'https://www.ecfc.fans',secret),first)
+  assert.notEqual(deriveWebAccountEnrollmentHandle({...proof,authenticatedAt:new Date(proof.authenticatedAt.getTime()+1)},'https://ecfc.fans',secret),first)
+  assert.notEqual(deriveWebAccountEnrollmentHandle({...proof,userId:'other'},'https://ecfc.fans',secret),first)
+  assert.equal(deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans','dev-secret-change-before-production'),null)
+  assert.equal(deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans/path',secret),null)
 })

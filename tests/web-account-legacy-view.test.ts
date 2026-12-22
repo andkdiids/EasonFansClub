@@ -7,7 +7,7 @@ import { legacyAccountDocumentBootstrap } from '../lib/web-account-document-boot
 import { withWebAccountIngress,getLegacyAccountRequestActor } from '../lib/web-account-ingress'
 import { getCurrentUser,getSessionUserFromCookie,type SessionUser } from '../lib/auth'
 import { createWebAccountHandle } from '../lib/web-account-session-fence'
-import { webAccountCookieName } from '../lib/web-account-web-policy'
+import { webAccountCookieName, webAccountFenceCookieName } from '../lib/web-account-web-policy'
 
 const a:SessionUser={id:'fixture-a',uid:1,username:'a',nickname:'A',role:'USER',sessionIssuedAtMs:1000,iat:1}
 const b:SessionUser={...a,id:'fixture-b',uid:2,username:'b',nickname:'B',sessionIssuedAtMs:2000}
@@ -52,7 +52,7 @@ test('real ingress pins existing authenticated legacy actor, rejects old tabs af
   const address=server.address();assert.ok(address&&typeof address!=='string')
   const call=(cookie:string,identity:ReturnType<typeof legacyAccountViewFromTokenClaims>,method='POST',path='/api/private-fixture')=>new Promise<{status:number;body:Record<string,unknown>}>((done,reject)=>{
     const req=httpRequest({host:'127.0.0.1',port:address.port,path,method,headers:{cookie,...(identity?{'x-ecfc-account-legacy-owner':identity.ownerId,'x-ecfc-account-legacy-session':identity.sessionVersion}:{})}},res=>{
-      let text='';res.setEncoding('utf8');res.on('data',part=>{text+=String(part)});res.on('end',()=>done({status:res.statusCode??0,body:JSON.parse(text)}))
+      let text='';res.setEncoding('utf8');res.on('data',part=>{text+=String(part)});res.on('end',()=>done({status:res.statusCode??0,body:JSON.parse(text||'{}')}))
     });req.on('error',reject);req.end()
   })
   try {
@@ -63,6 +63,14 @@ test('real ingress pins existing authenticated legacy actor, rejects old tabs af
     assert.equal((await call(webAccountCookieName+'='+handle,view)).status,409)
     assert.deepEqual((await call('eason_fans_session=two',legacyAccountViewFromTokenClaims(b))).body,{owner:b.id,user:b.id,cookieUser:b.id})
     assert.equal((await call('eason_fans_session=two',null)).status,200)
+    const marked='eason_fans_session=two; '+webAccountFenceCookieName+'=1'
+    assert.equal((await call(marked,null)).status,409)
+    assert.equal((await call(marked,null,'GET')).status,409)
+    assert.equal((await call(marked,null,'POST','/api/auth/logout')).status,409)
+    assert.equal((await call(marked,null,'POST','/api/auth/login')).status,200)
+    assert.equal((await call(marked,legacyAccountViewFromTokenClaims(b))).status,200)
+    assert.equal((await call(marked,view)).status,409)
+    assert.equal((await call(marked,null,'HEAD','/api/auth/web-accounts')).status,200)
     const cover='/api/media/live-photo/fixture/cover?ecfcLegacyOwner='+view.ownerId+'&ecfcLegacyVersion='+view.sessionVersion
     assert.equal((await call('eason_fans_session=one',null,'GET',cover)).body.user,a.id)
     assert.equal((await call('eason_fans_session=two',null,'GET',cover)).status,409)

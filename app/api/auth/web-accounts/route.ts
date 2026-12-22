@@ -7,9 +7,11 @@ import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, rateLimitResponse } from '@/lib/security'
 import { verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/lib/web-account-credentials'
 import { isWebAccountRuntimeEnabled, webAccountStore as store } from '@/lib/web-account-runtime'
+import { getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
+import { legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
 import { revokeWebAccountSockets } from '@/lib/web-account-socket-fence'
-import { parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
-import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountPolicy } from '@/lib/web-account-web-policy'
+import { deriveWebAccountEnrollmentHandle, parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
+import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountFenceCookieName, webAccountFenceCookieOptions, webAccountPolicy } from '@/lib/web-account-web-policy'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -163,11 +165,22 @@ export async function POST(request: NextRequest) {
       const login = await validatedLegacyProof(request)
       if (!login) return reply('REAUTH_REQUIRED')
       if (login.userId !== expectedUserId) return reply('STALE_ACCOUNT_VIEW')
-      const result = await store.establish(login, policy.memberSeconds)
+      const legacyActor=getLegacyAccountRequestActor()
+      if(legacyActor){
+        const originalView=legacyAccountViewFromTokenClaims({...legacyActor.user,id:login.userId,sessionIssuedAtMs:login.authenticatedAt.getTime()})
+        if(!originalView||originalView.ownerId!==legacyActor.view.ownerId||originalView.sessionVersion!==legacyActor.view.sessionVersion)return reply('STALE_ACCOUNT_VIEW')
+      }
+      // Origin already passed sameOriginWebAccountMutation. Bind the one-time
+      // enrollment to the exact site and original verified JWT issue time.
+      const site = new URL(request.headers.get('origin') ?? request.headers.get('referer') ?? request.url).origin
+      const stableHandle = deriveWebAccountEnrollmentHandle(login, site, process.env.JWT_SECRET)
+      if(!stableHandle)return reply('IDENTITY_UNAVAILABLE')
+      const result = await store.establish(login, policy.memberSeconds, stableHandle)
       if (result.code !== 'ESTABLISHED') return reply(result.code)
       const view = { containerId: result.actor.containerId, generation: String(result.actor.generation) }
       const response = reply(result.code, { view })
       response.cookies.set(webAccountCookieName, result.handle, webAccountCookieOptions(result.expiresAt))
+      response.cookies.set(webAccountFenceCookieName,'1',webAccountFenceCookieOptions())
       response.cookies.set(authCookieName, '', getSessionCookieDeletionOptions(request))
       if (getSessionCookieDeletionOptions(request).domain) appendLegacyHostCookieDeletion(response, request)
       return response
@@ -210,6 +223,7 @@ export async function POST(request: NextRequest) {
         : reply(result.code)
       if (result.code === 'LOGGED_OUT') {
         response.cookies.set(webAccountCookieName, '', webAccountCookieOptions(new Date(0)))
+        response.cookies.set(webAccountFenceCookieName,'1',webAccountFenceCookieOptions())
         response.cookies.set(authCookieName, '', getSessionCookieDeletionOptions(request))
         if (getSessionCookieDeletionOptions(request).domain) appendLegacyHostCookieDeletion(response, request)
       }

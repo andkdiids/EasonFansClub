@@ -1,4 +1,8 @@
 export const webAccountCookieName = '__Host-ecfc-web-accounts'
+// Non-credential marker retained across logout-all. Blocks old untagged tabs
+// from silently using a later login in the same browser.
+export const webAccountFenceCookieName='__Host-ecfc-web-account-fence'
+export function webAccountFenceCookieOptions(){return {secure:true,httpOnly:true,sameSite:'lax' as const,path:'/',maxAge:400*86400}}
 const day = 86_400
 const productionOrigins = new Set(['https://ecfc.fans', 'https://www.ecfc.fans'])
 

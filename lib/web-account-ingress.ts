@@ -4,7 +4,7 @@ import { authCookieName } from './auth-cookie'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebAccountActor, WebAccountRecoveryView } from './web-account-store'
 import { parseWebAccountViewGeneration } from './web-account-session-fence'
-import { webAccountCookieName } from './web-account-web-policy'
+import { webAccountCookieName, webAccountFenceCookieName } from './web-account-web-policy'
 import { readWebAccountMediaReadView, stripWebAccountMediaReadView } from './web-account-media-view'
 import type { WebAccountDocumentPaths } from './web-account-document-paths'
 import { issueWebAccountEdgeAdmission, webAccountAdmissionHeader, isCanonicalWebAccountPath } from './web-account-edge-admission'
@@ -79,6 +79,17 @@ export function isAccountPageDocument(request: IncomingMessage, paths: WebAccoun
   return true
 }
 
+/** Independent credential/registration proofs, not private user operations. */
+function isIndependentLegacyAuthFlow(path: string|undefined,method: string|undefined){
+  if(method==='POST')return [
+    '/api/auth/login','/api/auth/register','/api/auth/register/prepare','/api/auth/register/status','/api/auth/register/verify-code','/api/auth/register/send-email','/api/auth/register/send-email-code',
+    '/api/auth/forgot-password','/api/auth/forgot-password/reset','/api/auth/forgot-password/email/send','/api/auth/forgot-password/email/verify','/api/auth/forgot-password/security/questions','/api/auth/forgot-password/security/verify',
+    '/api/auth/reset-password','/api/auth/password/request','/api/auth/password/reset','/api/auth/resend-verification','/api/auth/hospital-check','/api/auth/hospital-check/answer',
+  ].includes(path??'')
+  if(method==='GET'||method==='HEAD')return ['/api/auth/register/status','/api/auth/verify-email','/api/auth/hospital-check/audio'].includes(path??'')
+  return false
+}
+
 export function withWebAccountIngress(
   handle: Handler, resolve: Resolver, enabled: () => boolean,
   edgeSecret?: () => string | undefined,
@@ -115,6 +126,18 @@ export function withWebAccountIngress(
         response.setHeader('cache-control', 'private, no-store')
         if(mediaRead.legacyView){request.url=stripWebAccountMediaReadView(request.url??'');response.setHeader('referrer-policy','no-referrer')}
         return legacyScope.run(Object.freeze({ ...pinned }), () => handle(request, response))
+      }
+      // A browser that once enrolled may contain documents opened before the
+      // feature existed. Once a later JWT is present, untagged private requests
+      // must not borrow it. Genuinely new document navigation stays available.
+      const marked=namedCookieValues(request.headers.cookie,webAccountFenceCookieName).length>0
+      const hasLegacyCookie=namedCookieValues(request.headers.cookie,authCookieName).some(Boolean)
+      if(enabled()&&marked&&hasLegacyCookie){
+        if(request.headers.authorization!==undefined)return finish(response,409,'STALE_ACCOUNT_VIEW')
+        const freshPage=isAccountSettingsDocument(request)||Boolean(paths&&isAccountPageDocument(request,paths))
+        const staticRead=isAccountPublicBuildAsset(request)||Boolean(path&&paths?.isStaticAsset(path)&&['GET','HEAD'].includes(request.method??''))
+        const probe=path==='/api/auth/web-accounts'&&request.method==='HEAD'
+        if(!freshPage&&!staticRead&&!probe&&!isIndependentLegacyAuthFlow(path,request.method))return finish(response,409,'STALE_ACCOUNT_VIEW')
       }
       return handle(request, response)
     }

@@ -61,6 +61,10 @@ async function advanceContainer(tx: Prisma.TransactionClient, container: Contain
 /** Not a route or an authentication fallback. Validators may throw on database outage. */
 export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccountSlotValidator, getNow = () => new Date()) {
   return {
+    async hasEnrollmentHandle(handle:string){
+      const digest=digestWebAccountHandle(handle)
+      return digest?Boolean(await db.webAccountContainer.findUnique({where:{handleDigest:digest},select:{id:true}})):false
+    },
     async resolve(handle: string): Promise<WebAccountActor | null> {
       const digest = digestWebAccountHandle(handle)
       if (!digest) return null
@@ -145,12 +149,24 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
     },
 
     /** Only call with proof obtained by the existing server-side authentication flow. */
-    async establish(login: VerifiedWebLogin, lifetimeSeconds: number) {
+    async establish(login: VerifiedWebLogin, lifetimeSeconds: number, stableHandle?: string) {
       if (!boundedInteger(lifetimeSeconds, maxLifetimeSeconds)) throw new RangeError('Invalid Web account container lifetime')
-      const { handle, digest } = createWebAccountHandle()
-      return db.$transaction(async (tx) => {
+      const generated = stableHandle ? {handle:stableHandle,digest:digestWebAccountHandle(stableHandle)} : createWebAccountHandle()
+      const {handle,digest}=generated
+      if(!digest)return {code:'REAUTH_REQUIRED' as const}
+      const establishOnce = () => db.$transaction(async (tx) => {
         const now = getNow()
         if (!loginIsCurrent(login, now) || !(await validateSlot(tx, login))) return { code: 'REAUTH_REQUIRED' as const }
+        if(stableHandle){
+          const existing=await lockContainer(tx,digest)
+          if(existing){
+            // An old login proof may recover the original enrollment response,
+            // never a container that subsequently switched, added or revoked a slot.
+            const slot=await findSlot(tx,existing.id,existing.activeSlotId)
+            if(!validAt(existing,now)||existing.generation!==1||!slot||!validAt(slot,now)||slot.userId!==login.userId||slot.authenticatedAt.getTime()!==login.authenticatedAt.getTime())return {code:'STALE_ACCOUNT_VIEW' as const}
+            return {code:'ESTABLISHED' as const,handle,actor:actorFor(existing,slot),expiresAt:existing.expiresAt}
+          }
+        }
         const expiresAt = new Date(now.getTime() + lifetimeSeconds * 1000)
         const container = await tx.webAccountContainer.create({ data: { handleDigest: digest, expiresAt }, select: containerSelect })
         const slot = await tx.webAccountSlot.create({
@@ -160,6 +176,12 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
         await tx.webAccountContainer.update({ where: { id: container.id }, data: { activeSlotId: slot.id } })
         return { code: 'ESTABLISHED' as const, handle, actor: actorFor(container, slot), expiresAt }
       }, { isolationLevel: 'ReadCommitted' })
+      try{return await establishOnce()}catch(error){
+        // The unique digest may have been inserted by a racing process.
+        // Retry the same transaction/key, never mint another container.
+        if(!stableHandle||!error||typeof error!=='object'||!('code' in error)||!['P2002','P2034'].includes(String(error.code)))throw error
+        return establishOnce()
+      }
     },
 
     /** A new membership needs both current-account authentication and a fresh target login. */

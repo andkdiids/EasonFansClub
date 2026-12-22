@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 
 const opaqueToken = /^[A-Za-z0-9_-]{43}$/
 
@@ -6,6 +6,16 @@ const opaqueToken = /^[A-Za-z0-9_-]{43}$/
 export function createWebAccountHandle() {
   const handle = randomBytes(32).toString('base64url')
   return { handle, digest: digestWebAccountHandle(handle)! }
+}
+/** Stable, secret-derived one-time enrollment handle for one verified JWT
+ * session on one exact app origin. Never accept this value from request JSON.
+ * Unique handleDigest makes concurrent tabs converge without storing raw keys. */
+export function deriveWebAccountEnrollmentHandle(proof:Readonly<{userId:string;authenticatedAt:Date}>,origin:string,secret:string|undefined){
+  if(!secret||secret==='dev-secret-change-before-production'||secret.length<32||!proof.userId||!Number.isSafeInteger(proof.authenticatedAt.getTime()))return null
+  let parsed:URL
+  try{parsed=new URL(origin)}catch{return null}
+  if(parsed.origin!==origin||!['https:','http:'].includes(parsed.protocol))return null
+  return createHmac('sha256',secret).update(JSON.stringify(['ecfc:web-enrollment:v1',origin,proof.userId,proof.authenticatedAt.getTime()])).digest('base64url')
 }
 export function digestWebAccountHandle(handle?: string | null) {
   return typeof handle === 'string' && opaqueToken.test(handle)
