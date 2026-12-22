@@ -34,6 +34,7 @@ const swatches = ['#403a32', '#512d30', '#253c43', '#403348', '#383f31', '#5c403
 export type CdDeckInteraction = {
   dragging: boolean
   canLoad: (prize: CdPrize) => boolean
+  canQuickPlay?: (prize:CdPrize)=>boolean
   begin: (event: PointerEvent<HTMLElement>, prize: CdPrize, onLift?: () => void, onRollback?: () => void) => void
   preventDragClick: (event: MouseEvent<HTMLElement>) => void
   load: (prize: CdPrize, trusted: boolean) => void
@@ -205,7 +206,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
       {view === "badge" && !closing ? <>
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
       </> : null}
-      {deck?.canLoad(prize) ? <CdLoadButton deck={deck} prize={prize}
+      {deck&&(deck.canQuickPlay?.(prize)??deck.canLoad(prize)) ? <CdLoadButton deck={deck} prize={prize}
         blocked={closing || (view !== 'disc' && view !== 'badge') || preparingGif}
         onLift={() => { if(view === 'badge') setView(reduced ? 'disc' : 'to-disc') }}
         onRollback={view === 'badge' ? () => setView(reduced ? 'badge' : 'to-badge') : undefined} /> : null}
@@ -396,7 +397,7 @@ export function CdResultJewel({ prize, index, title, theme, reduced, artHost, fr
           onClick={() => {if(!transitioning)setView(expanded ? reduced ? 'disc' : 'to-disc' : reduced ? 'badge' : 'to-badge')}} />
       </div>
     </div> : null}
-    {deck && canLoad ? <CdLoadButton deck={deck} prize={prize} blocked={transitioning} onLift={fold} onRollback={restoreBadge} /> : null}
+    {deck && (deck.canQuickPlay?.(prize)??canLoad) ? <CdLoadButton deck={deck} prize={prize} blocked={transitioning} onLift={fold} onRollback={restoreBadge} /> : null}
   </div>
 }
 

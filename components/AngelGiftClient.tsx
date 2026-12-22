@@ -379,7 +379,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     onDrop: (prize, point, trusted) => loadDisc(prize, trusted, point),
   })
   const deck: CdDeckInteraction | undefined = deckEnabled ? {
-    dragging: !!gestures.drag, canLoad, begin:gestures.begin, preventDragClick:gestures.preventDragClick,
+    dragging: !!gestures.drag, canLoad, canQuickPlay:prize=>cdHost?canLoad(prize)&&prize.audioAvailable===true:canLoad(prize), begin:gestures.begin, preventDragClick:gestures.preventDragClick,
     load:(prize, trusted) => { if(canLoad(prize)){setDeckOpen(true);loadDisc(prize, trusted)} },
   } : undefined
   const deckOwner = useRef(data.user?.id)
@@ -427,7 +427,11 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
 
   const campaign = data.campaign?.id === selectedCampaignId ? data.campaign : null
   const result = campaign ? resultsByCampaign[campaign.id] || null : null
-  const cdDraw = useMemo(() => result?.map(toCdDraw) || null, [result])
+  const cdDraw = useMemo(() => result?.map(draw=>{
+    const disc=toCdDraw(draw)
+    const match=data.campaign?.cdCabinet?.find(prize=>prize.badgeId===disc.badgeId)
+    return {...disc,audioAvailable:match?.audioAvailable}
+  }) || null, [result,data.campaign?.cdCabinet])
 
   // Move the host, not the React artwork: a playing GIF survives the flight into its receipt.
   const awardId = cdDraw?.length === 1 ? cdDraw[0].id : null

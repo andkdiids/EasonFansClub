@@ -1156,6 +1156,22 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   })
   const cdVisual = readCdVisual(campaign.cdVisual)
   const visibleBadgeById = new Map(collection.visibleBadges.map((badge) => [badge.id, badge]))
+  const cdAudioBadgeIds=new Set<string>()
+  const cdMusicAvailableForViewer=Boolean(userId)&&process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'
+  if(cdMusicAvailableForViewer&&visibleBadgeById.size){
+    // Only inspect badges already visible to this viewer; never serialize song metadata here.
+    const clipRows=await prisma.badgeCdMusic.findMany({where:{badgeId:{in:[...visibleBadgeById.keys()]},enabled:true,
+      clip:{is:{expiresAt:{gt:new Date()}}}},select:{badgeId:true,songId:true,startMs:true,durationMs:true,updatedAt:true,
+      song:{select:{sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}},clip:{select:{songId:true,sourceRevision:true,
+        startMs:true,durationMs:true,bindingUpdatedAt:true,excerptStartMs:true,excerptEndMs:true}}}}).catch(()=>[])
+    for(const row of clipRows){
+      const clip=row.clip
+      if(clip&&clip.songId===row.songId&&clip.sourceRevision===row.song.sourceAudioRevision&&
+        clip.bindingUpdatedAt.getTime()===row.updatedAt.getTime()&&clip.startMs===row.startMs&&clip.durationMs<=row.durationMs&&
+        clip.durationMs<=60000&&clip.startMs>=clip.excerptStartMs&&clip.startMs+clip.durationMs<=clip.excerptEndMs&&
+        row.song.MusicAlbum.status==='PUBLISHED')cdAudioBadgeIds.add(row.badgeId)
+    }
+  }
   const cdPrizes: CdPrize[] = campaign.PharmacyPrize.filter((prize) =>
     isVisibleCdPrize({ ...prize, badge: prize.Badge }) &&
     (prize.type !== 'BADGE' || Boolean(prize.badgeId && visibleBadgeById.has(prize.badgeId))),
@@ -1163,6 +1179,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
     id: prize.id, type: prize.type, title: publicPrizeName(prize, false), quantity: prize.quantity,
     rewardAmount: prize.rewardAmount, image: publicImageUrl(prize.Badge?.iconUrl), badgeId: prize.badgeId,
     motion: Boolean(prize.Badge?.motionAssetId),
+    audioAvailable:cdMusicAvailableForViewer&&prize.badgeId?cdAudioBadgeIds.has(prize.badgeId):undefined,
     series: prize.Badge?.Series?.name, description: prize.Badge?.description,
     probability: campaign.probabilityPublic && totalWeight > 0 ? calculatePharmacyProbability(prize.weight, totalWeight) : null,
     owned: userId && prize.badgeId ? visibleBadgeById.get(prize.badgeId)?.isOwned : null,
@@ -1180,6 +1197,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
       image: badge.imageUrl,
       badgeId: badge.id,
       motion: visibleBadge?.motion,
+      audioAvailable:cdMusicAvailableForViewer?!!prize&&cdAudioBadgeIds.has(badge.id):undefined,
       isHiddenBadge: visibleBadge?.isHidden && !visibleBadge.isReward ? true : undefined,
       series: visibleBadge?.series,
       owned: userId ? Boolean(badge.obtainedAt) : null,
