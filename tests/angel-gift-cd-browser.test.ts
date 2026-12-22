@@ -504,7 +504,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         assert.deepEqual(await discFace.boundingBox(),beforeBounds,'the disc returns to the exact same position')
         const afterFace=await discFace.screenshot(freezeFoil)
         if(output){await writeFile(join(output,'disc-'+name+'-before.png'),beforeFace);await writeFile(join(output,'disc-'+name+'-after.png'),afterFace)}
-        const sharp=requireLocal('sharp') as typeof import('sharp')
+        const sharp=(await import('sharp')).default
         const frames=await Promise.all([beforeFace,afterFace].map(png=>sharp(png).removeAlpha().raw().toBuffer({resolveWithObject:true})))
         const [beforeRaster,afterRaster]=frames
         assert.deepEqual(afterRaster.info,beforeRaster.info,'seating never changes the physical disc bounds')
