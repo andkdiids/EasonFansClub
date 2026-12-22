@@ -49,7 +49,13 @@ export function sameOriginWebAccountMutation(request: Request, development = fal
     const approvedForwardedOrigin = forwardedProto === 'https' && forwardedHost && /^[a-z.]+$/.test(forwardedHost)
       && productionOrigins.has(`https://${forwardedHost}`) ? `https://${forwardedHost}` : null
     if (productionOrigins.has(source.origin)) return source.origin === (approvedForwardedOrigin ?? target.origin)
-    return development && ['localhost', '127.0.0.1'].includes(source.hostname) && new Set(['http:', 'https:']).has(source.protocol) && source.origin === target.origin
+    if(!development||!['localhost','127.0.0.1'].includes(source.hostname)||!['http:','https:'].includes(source.protocol))return false
+    // Next's dev router may canonicalize the local absolute Request URL.
+    // Accept the exact same loopback Host/protocol supplied to the custom
+    // server, not another localhost port or any non-loopback address.
+    const localHost=forwardedHost??request.headers.get('host')
+    const protocol=forwardedProto??target.protocol.slice(0,-1)
+    return source.origin===target.origin||Boolean(localHost&&['http','https'].includes(protocol)&&source.origin===protocol+'://'+localHost)
   } catch {
     return false
   }

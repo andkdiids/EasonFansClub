@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { readFileSync,existsSync,readdirSync } from 'node:fs'
+import { readFileSync,writeFileSync,existsSync,readdirSync } from 'node:fs'
 import { PrismaClient } from '@prisma/client'
 import { chromium,type Page } from 'playwright'
 import { hashPassword } from '../lib/password'
@@ -50,7 +50,7 @@ async function waitIdentity(page:Page,id:string){
   },id,{timeout:120000,polling:1000})
 }
 async function assertPrivate(page:Page,own:typeof a|typeof b,other:typeof a|typeof b){
-  const [me,draft,notices,admin,checkin]=await Promise.all([call(page,'/api/auth/me'),call(page,'/api/posts/draft'),call(page,'/api/notifications?pageSize=20'),call(page,'/api/admin/security-settings/web-accounts'),call(page,'/api/checkin')])
+  const me=await call(page,'/api/auth/me'),draft=await call(page,'/api/posts/draft'),notices=await call(page,'/api/notifications?pageSize=20'),admin=await call(page,'/api/admin/security-settings/web-accounts'),checkin=await call(page,'/api/checkin')
   assert.equal(me.status,200);assert.equal(me.body?.user?.id,own.id)
   assert.equal(draft.status,200);assert.equal(draft.body?.draft?.title,own.id+'-draft')
   assert.equal(notices.status,200);assert.ok(JSON.stringify(notices.body).includes(own.id+'-notice'));assert.ok(!JSON.stringify(notices.body).includes(other.id+'-notice'))
@@ -64,6 +64,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
   let server:ReturnType<typeof spawn>|undefined
   let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined
   let logs=''
+  const nextEnvBefore=readFileSync('next-env.d.ts','utf8'),tsconfigBefore=readFileSync('tsconfig.json','utf8')
   try{
     const passwordHash=await hashPassword(password)
     for(const u of [a,b]){
@@ -83,9 +84,12 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const login=await call(page,'/api/auth/login',{method:'POST',body:{identifierType:'email',identifier:a.email,password}})
     assert.equal(login.status,200)
     assert.equal(login.body?.user?.id,a.id)
+    const enrollment=page.waitForResponse(response=>response.url()===origin+endpoint&&response.request().method()==='POST',{timeout:120000})
     await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+    const enrolled=await enrollment
+    assert.equal(enrolled.status(),200,'establish: '+JSON.stringify(await enrolled.json().catch(()=>null)))
     await page.waitForSelector('html[data-ecfc-account-scope]',{state:'attached',timeout:120000})
-    await page.getByText(a.name,{exact:true}).first().waitFor({timeout:120000})
+    await page.locator('section[aria-labelledby="web-account-heading"]').getByText(a.name,{exact:true}).waitFor({timeout:30000})
     const groupCookie=(await context.cookies()).find(c=>c.name===webAccountCookieName)
     assert.ok(groupCookie&&groupCookie.httpOnly&&groupCookie.secure)
     const oldScope=await page.locator('html').getAttribute('data-ecfc-account-scope')
@@ -108,7 +112,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(staleWrite.status(),409)
     assert.equal((await db.postDraft.findUnique({where:{userId:a.id}}))?.title,a.id+'-draft')
     assert.equal((await db.postDraft.findUnique({where:{userId:b.id}}))?.title,b.id+'-draft')
-    await page.getByRole('button').filter({hasText:a.name}).first().click()
+    await page.locator('section[aria-labelledby="web-account-heading"]').getByRole('button').filter({hasText:a.name}).first().click()
     await waitIdentity(page,a.id);await waitIdentity(other,a.id)
     await assertPrivate(page,a,b)
     assert.equal(await db.webAccountSlot.count({where:{containerId,revokedAt:null}}),2)
@@ -125,5 +129,10 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     await browser?.close()
     if(server&&server.exitCode===null){server.kill();await Promise.race([new Promise<void>(resolve=>server!.once('exit',()=>resolve())),pause(3000)])}
     await db.$disconnect()
+    // Only restore the known generated change; never overwrite user edits.
+    const nextEnv=readFileSync('next-env.d.ts','utf8');if(nextEnv.replaceAll('.next-web-account-isolated-qa/','.next/')===nextEnvBefore)writeFileSync('next-env.d.ts',nextEnvBefore)
+    const current=JSON.parse(readFileSync('tsconfig.json','utf8')),before=JSON.parse(tsconfigBefore)
+    if(Array.isArray(current.include)){current.include=current.include.filter((v:string)=>v!=='.next-web-account-isolated-qa/types/**/*.ts');current.include.sort();before.include.sort()}
+    if(JSON.stringify(current)===JSON.stringify(before))writeFileSync('tsconfig.json',tsconfigBefore)
   }
 })
