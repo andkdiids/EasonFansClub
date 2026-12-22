@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebAccountActor, WebAccountRecoveryView } from './web-account-store'
 import { parseWebAccountViewGeneration } from './web-account-session-fence'
 import { webAccountCookieName } from './web-account-web-policy'
+import { readWebAccountMediaReadView, stripWebAccountMediaReadView } from './web-account-media-view'
 import type { WebAccountDocumentPaths } from './web-account-document-paths'
 import { issueWebAccountEdgeAdmission, webAccountAdmissionHeader, isCanonicalWebAccountPath } from './web-account-edge-admission'
 
@@ -84,8 +85,10 @@ export function withWebAccountIngress(
       if (request.rawHeaders[i].toLowerCase() === webAccountAdmissionHeader) request.rawHeaders.splice(i, 2)
     }
     const handles = webAccountCookieValues(request.headers.cookie)
+    const mediaRead = readWebAccountMediaReadView(request.url ?? '')
+    if (mediaRead.present && (!mediaRead.view || !['GET','HEAD'].includes(request.method ?? ''))) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
     if (handles.length === 0) {
-      if (request.headers['x-ecfc-account-container'] !== undefined
+      if (mediaRead.present || request.headers['x-ecfc-account-container'] !== undefined
         || request.headers['x-ecfc-account-generation'] !== undefined) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
       return handle(request, response)
     }
@@ -131,8 +134,11 @@ export function withWebAccountIngress(
     // Default to a fence even for document/RSC reads; only the framework's
     // explicit new-document bootstrap may issue a page view later. Header
     // claims never imply a fresh document or an authenticated actor.
-    const assertion = request.headers['x-ecfc-account-generation']
-    const container = request.headers['x-ecfc-account-container']
+    const headerGeneration = request.headers['x-ecfc-account-generation']
+    const headerContainer = request.headers['x-ecfc-account-container']
+    if (mediaRead.view && (headerGeneration !== undefined || headerContainer !== undefined) && (headerGeneration !== mediaRead.view.generation || headerContainer !== mediaRead.view.containerId)) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
+    const assertion = mediaRead.view?.generation ?? headerGeneration
+    const container = mediaRead.view?.containerId ?? headerContainer
     const noView = assertion === undefined && container === undefined
     const isUnassertedSettingsDocument = noView && isAccountSettingsDocument(request)
     const isUnassertedPage = noView && (isUnassertedSettingsDocument || Boolean(paths && isAccountPageDocument(request, paths)))
@@ -159,6 +165,12 @@ export function withWebAccountIngress(
     if (!await attachEdgeProof()) return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
 
     response.setHeader('cache-control', 'private, no-store')
+    if (mediaRead.present) {
+      // The exact view was checked against the server actor above. Remove only
+      // the two non-secret assertion fields before dispatching media handlers.
+      request.url = stripWebAccountMediaReadView(request.url ?? '')
+      response.setHeader('referrer-policy', 'no-referrer')
+    }
     if (recovery) return recoveryScope.run(Object.freeze({ ...recovery }), () => handle(request, response))
     if (!actor) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
     return scope.run(Object.freeze({ ...actor }), () => handle(request, response))

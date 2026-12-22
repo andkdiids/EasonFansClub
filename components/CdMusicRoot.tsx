@@ -1,4 +1,5 @@
 'use client'
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import { createContext,useContext,useEffect,useLayoutEffect,useRef,useState,useCallback,type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
 import { MusicPlayerProvider,useMusicPlayer } from './music/MusicPlayerProvider'
@@ -32,7 +33,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   const selection=useRef<{campaignId:string;prize:CdPrize}|null>(null)
   const transport=useCdDeckTray<CdPrize>(true,false)
   if(!bridge.current)bridge.current=createCdPlayerBridge({
-    audio:()=>current.current.audioRef.current,origin:()=>location.origin,now:()=>Date.now(),
+    audio:()=>current.current.audioRef.current,origin:()=>location.origin,now:()=>Date.now(),mediaSource:pinCurrentDocumentAudioURL,
     resolve:async(candidate,signal)=>{
       const response=await fetch('/api/angel-gift/cd-preview',{method:'POST',cache:'no-store',signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({campaignId:candidate.campaignId,prizeId:candidate.prizeId})})

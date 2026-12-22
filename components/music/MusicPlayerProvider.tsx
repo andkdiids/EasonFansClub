@@ -1,5 +1,6 @@
 'use client'
 
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { usePathname } from 'next/navigation'
 import { MusicMiniPlayer } from '@/components/music/MusicMiniPlayer'
@@ -994,10 +995,11 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
     setDuration(nextDuration)
     setLoading(true)
     startLoadingTimeout()
-    audio = prepareAudioSource(audio, nextTrack.previewUrl, nextTrack.canAnalyzeAudio === true)
+    const mediaUrl = pinCurrentDocumentAudioURL(nextTrack.previewUrl)
+    audio = prepareAudioSource(audio, mediaUrl, nextTrack.canAnalyzeAudio === true)
     if (prepareGenerationRef.current !== generation || audioRef.current !== audio) return
     audio.muted = muted
-    audio.src = nextTrack.previewUrl
+    audio.src = mediaUrl
     audio.load()
     const resumeAt=suspendedLegacy.current?.id===nextTrack.id?suspendedLegacy.current.position:0
     suspendedLegacy.current=null
@@ -1038,9 +1040,10 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
       : Math.max(1, Math.min(60, nextTrack.previewDuration || 60))
     durationRef.current = preparedDuration
     setDuration(preparedDuration)
-    audio = prepareAudioSource(audio, nextTrack.previewUrl, nextTrack.canAnalyzeAudio === true)
+    const mediaUrl = pinCurrentDocumentAudioURL(nextTrack.previewUrl)
+    audio = prepareAudioSource(audio, mediaUrl, nextTrack.canAnalyzeAudio === true)
     if (prepareGenerationRef.current !== generation || audioRef.current !== audio) return
-    audio.src = nextTrack.previewUrl
+    audio.src = mediaUrl
     audio.currentTime = 0
     audio.load()
     const intendedMuted = muted

@@ -4,7 +4,7 @@ type Owner = ReturnType<typeof createMusicSourceOwnership>
 type Scope = Parameters<Owner['syncIdentity']>[0]
 type Lease = NonNullable<ReturnType<Owner['active']>>
 type CdLease = Extract<Lease, { kind: 'cd' }>
-type PendingCd = { serial: number; stage: NonNullable<ReturnType<Owner['begin']>>; ready?: NonNullable<ReturnType<Owner['stageCd']>> }
+type PendingCd = { serial: number; stage: NonNullable<ReturnType<Owner['begin']>>; ready?: NonNullable<ReturnType<Owner['stageCd']>>; source?: string }
 type Candidate = Readonly<{ campaignId: string; prizeId: string; serial: number }>
 type Audio = Pick<HTMLAudioElement, 'src' | 'currentSrc' | 'paused' | 'ended' | 'play' | 'pause'
   | 'load' | 'currentTime' | 'removeAttribute'>
@@ -22,6 +22,7 @@ type Host = {
   origin(): string
   now(): number
   resolve(candidate: Candidate, signal: AbortSignal): Promise<unknown>
+  mediaSource?(streamPath: string): string
   // Called only on a current, committed ownership change, before src changes.
   beforeMediaChange(lease: Lease): void
   change(snapshot: CdBridgeSnapshot): void
@@ -34,7 +35,7 @@ const id = /^[A-Za-z0-9_-]{1,80}$/
 export function createCdPlayerBridge(host: Host) {
   const ownership = createMusicSourceOwnership()
   let attempt: PendingCd | null = null
-  let active: { serial: number; lease: CdLease; audio: Audio; playAttempt: number } | null = null
+  let active: { serial: number; lease: CdLease; audio: Audio; source: string; playAttempt: number } | null = null
   const empty: CdBridgeSnapshot = Object.freeze({ serial: null, state: 'empty' })
   let snapshot = empty
 
@@ -52,7 +53,7 @@ export function createCdPlayerBridge(host: Host) {
   }
   function sourceMatches(binding: NonNullable<typeof active>) {
     try {
-      return binding.audio.currentSrc === new URL(binding.lease.preview.streamPath, host.origin()).href
+      return binding.audio.currentSrc === new URL(binding.source, host.origin()).href
     } catch {
       return false
     }
@@ -133,6 +134,7 @@ export function createCdPlayerBridge(host: Host) {
         if (attempt !== staged || stage.signal.aborted) return false
         const ready = ownership.stageCd(stage, payload, host.now())
         if (!ready) { clearAttempt(); if (!active) showEmpty(); return false }
+        staged.source = host.mediaSource?.(ready.preview.streamPath) ?? ready.preview.streamPath
         staged.ready = ready
         if (!active) publish(serial, 'ready', ready.preview.title)
         return attempt === staged && !stage.signal.aborted
@@ -148,7 +150,7 @@ export function createCdPlayerBridge(host: Host) {
     },
     async commitCdAfterSeatedAndSpinning(serial: number) {
       const staged = attempt
-      if (staged?.serial !== serial || !staged.ready) return false
+      if (staged?.serial !== serial || !staged.ready || !staged.source) return false
       const audio = host.audio()
       if (!audio) { clearAttempt(); return false }
       const accepted = ownership.commitCdAfterSeatedAndSpinning(staged.ready, host.now())
@@ -157,12 +159,12 @@ export function createCdPlayerBridge(host: Host) {
         if (!active) showEmpty()
         return false
       }
-      const binding = { serial, lease: accepted.current, audio, playAttempt: 0 }
+      const binding = { serial, lease: accepted.current, audio, source: staged.source, playAttempt: 0 }
       active = binding
       host.beforeMediaChange(binding.lease)
       if (!current(binding)) return false
       audio.pause()
-      audio.src = binding.lease.preview.streamPath
+      audio.src = binding.source
       audio.load()
       return play(binding)
     },

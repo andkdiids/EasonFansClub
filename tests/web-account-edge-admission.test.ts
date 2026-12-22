@@ -79,6 +79,18 @@ test('real HTTP ingress admits only the exact settings document, protected view 
     assert.equal((await call('/uploads/site/test.png',nav)).status,409)
     assert.deepEqual((await call('/badge-foil/card-engraving.svg')).body,{signed:false,userId:null,rawHeader:false,assetSigned:true})
     assert.equal((await call('/badge-foil/not-shipped.svg')).status,409)
+    // A native audio element cannot send custom headers. The exact read route
+    // may carry only a non-secret view assertion, verified against the cookie.
+    const audio='/api/angel-gift/cd-preview/fixture/audio?revision=fixture&ecfcAccountView=group-a&ecfcAccountGeneration=3'
+    assert.deepEqual((await call(audio)).body,{signed:true,userId:a.userId,rawHeader:false})
+    assert.equal((await call(audio.replace('Generation=3','Generation=2'))).status,409)
+    assert.equal((await call(audio+'&ecfcAccountGeneration=3')).status,409)
+    assert.equal((await call(audio,{},'POST')).status,409)
+    assert.equal((await call(audio,{},'GET',null)).status,409)
+    assert.equal((await call('/api/private?ecfcAccountView=group-a&ecfcAccountGeneration=3')).status,409)
+    assert.equal((await call(audio,{'x-ecfc-account-container':'group-a','x-ecfc-account-generation':'2'})).status,409)
+    const full='/api/music/songs/fixture/playback/audio?ecfcAccountView=group-a&ecfcAccountGeneration=3'
+    assert.equal((await call(full)).body.userId,a.userId)
     assert.equal((await call('/settings/accounts', nav, 'GET', createWebAccountHandle().handle)).status, 401)
     assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '2' })).status, 409)
     assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '3' })).body.signed, true)
