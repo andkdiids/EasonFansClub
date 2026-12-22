@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import Link from 'next/link'
 import { BadgeDetailDialog } from '@/components/BadgeCollectionPanel'
 import { BadgeMuseumPreview } from '@/components/BadgeMuseumPreview'
@@ -23,7 +23,7 @@ function availabilityLabel(badge: BadgeView) {
   return null
 }
 
-function BadgeMuseumItem({ badge, onOpen }: { badge: BadgeView; onOpen: () => void }) {
+const BadgeMuseumItem = memo(function BadgeMuseumItem({ badge, onOpen }: { badge: BadgeView; onOpen: (badge: BadgeView) => void }) {
   const hidden = badge.status === 'HIDDEN'
   const obtained = badge.status === 'OBTAINED'
   const limited = availabilityLabel(badge)
@@ -31,16 +31,16 @@ function BadgeMuseumItem({ badge, onOpen }: { badge: BadgeView; onOpen: () => vo
     <button
       type="button"
       className={`badge-museum-item ${obtained ? 'is-obtained' : ''} ${hidden ? 'is-hidden' : ''} ${badge.availabilityStatus === 'ENDED' ? 'is-ended' : ''}`}
-      onClick={onOpen}
+      onClick={() => onOpen(badge)}
       aria-label={`${hidden ? '隐藏勋章' : badge.name}详情`}
     >
       <span className="badge-museum-item-image"><BadgeImage badge={badge} size="wall" grayscale={!obtained || badge.isGrayed} /></span>
-      <span className="badge-museum-item-name">{hidden ? '???' : <BadgeName badge={badge} />}</span>
+      <span className="badge-museum-item-name">{hidden ? '???' : <BadgeName badge={badge} suspendMotion={!obtained} />}</span>
       {obtained ? <span className="badge-museum-item-state">{badge.isGrayed ? '暂时失效' : badge.isEquipped ? '佩戴中' : '已获得'}</span> : hidden ? <span className="badge-museum-item-state">隐藏勋章</span> : <span className="badge-museum-item-state">{limited || (badge.progress ? `${badge.progress.current}/${badge.progress.target}` : '未获得')}</span>}
       {limited ? <span className="badge-museum-item-tag">{limited}</span> : null}
     </button>
   )
-}
+})
 
 function MuseumEmptyState() {
   return <div className="badge-museum-empty"><span className="badge-museum-empty-mark">✦</span><strong>展览馆正在布置中</strong><span>新的 E 院荣誉藏品即将陈列。</span></div>
@@ -48,6 +48,56 @@ function MuseumEmptyState() {
 
 function isEquipable(badge: BadgeView) {
   return badge.status === 'OBTAINED' && badge.isEnabled && badge.isWearable && !badge.isGrayed
+}
+
+// Pause only cards conservatively enclosed by an opaque detail panel, not the
+// dimmed but still visible margins.
+function useOccludedMuseumCards(wallRef: RefObject<HTMLDivElement | null>, selectedId: string | null) {
+  useLayoutEffect(() => {
+    const wall = wallRef.current
+    const dialog = wall?.parentElement?.querySelector<HTMLElement>('.badge-detail-dialog[aria-modal="true"]')
+    if (!selectedId || !wall || !dialog) return
+    let frame = 0
+    let covered = new Set<HTMLElement>()
+    const clear = () => {
+      for (const card of covered) card.removeAttribute('data-museum-occluded')
+      covered.clear()
+    }
+    const update = () => {
+      frame = 0
+      const style = getComputedStyle(dialog)
+      // Reject translucent themes rather than freezing visible artwork.
+      if (!/^rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)$/.test(style.backgroundColor) || style.opacity !== '1' || style.transform !== 'none') { clear(); return }
+      const rect = dialog.getBoundingClientRect()
+      const margin = Math.max(16, Number.parseFloat(style.borderRadius) || 0) + 8
+      const next = new Set<HTMLElement>()
+      // Read every rect first; then write only the changed attributes.
+      for (const card of wall.querySelectorAll<HTMLElement>('.badge-museum-item')) {
+        const box = card.getBoundingClientRect()
+        if (box.width > 0 && box.height > 0 && box.left >= rect.left + margin && box.right <= rect.right - margin && box.top >= rect.top + margin && box.bottom <= rect.bottom - margin) next.add(card)
+      }
+      for (const card of covered) if (!next.has(card)) card.removeAttribute('data-museum-occluded')
+      for (const card of next) if (!covered.has(card)) card.setAttribute('data-museum-occluded', '')
+      covered = next
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node) || !dialog.contains(event.target)) schedule()
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    observer?.observe(wall)
+    observer?.observe(dialog)
+    window.addEventListener('resize',schedule)
+    window.addEventListener('scroll',onScroll,{capture:true,passive:true})
+    schedule()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.removeEventListener('resize',schedule)
+      window.removeEventListener('scroll',onScroll,true)
+      clear()
+    }
+  },[wallRef,selectedId])
 }
 
 export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = false, equipmentOwner, publicCollection = false }: Props) {
@@ -111,7 +161,9 @@ export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = fal
   const seriesFilter = gallery.series.some((entry) => entry.series.id === requestedSeries) ? requestedSeries : 'all'
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const wallRef = useRef<HTMLDivElement>(null)
   const selected = selectedId ? gallery.items.find((item) => item.id === selectedId && (item.visibility !== 'SECRET' || (gallery.isAuthenticated && view === 'obtained' && item.status === 'OBTAINED'))) ?? null : null
+  useOccludedMuseumCards(wallRef, selected?.id ?? null)
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -190,12 +242,12 @@ export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = fal
     window.history.replaceState(null, '', `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`)
   }
 
-  const openBadge = (badge: BadgeView) => {
+  const openBadge = useCallback((badge: BadgeView) => {
     setSelectedId(badge.id)
     const params = new URLSearchParams(window.location.search)
     params.set('badge', badge.id)
     window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`)
-  }
+  }, [])
 
   const closeBadge = () => {
     setSelectedId(null)
@@ -233,11 +285,11 @@ export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = fal
         {displaySeries.map((entry, index) => <button type="button" key={entry.series.id} className={seriesFilter === entry.series.id ? 'is-active' : ''} onClick={() => updateSeriesFilter(entry.series.id)}>{String(index + 1).padStart(2, '0')} {entry.series.name}</button>)}
       </nav>
 
-      {sections.length ? <div className="badge-museum-sections">{sections.map((section, sectionIndex) => {
+      {sections.length ? <div ref={wallRef} className="badge-museum-sections">{sections.map((section, sectionIndex) => {
         const completion = gallery.series.find((entry) => entry.series.id === section.id)
         return <section key={section.id} id={`badge-series-${section.id}`} className="badge-museum-series">
           <header className="badge-museum-series-header"><div className="badge-museum-series-title"><span className="badge-museum-series-number">{String(sectionIndex + 1).padStart(2, '0')}</span><div><h2>{section.name}</h2>{completion ? <p>{completion.completed ? '系列完成 ✓' : `已获得 ${completion.collected} / ${completion.total}`} · {completion.percentage}%</p> : <p>荣誉陈列</p>}</div></div>{completion?.reward ? <span className="badge-museum-reward">{completion.reward.status === 'HIDDEN' ? '完成奖励 · ???' : completion.reward.status === 'OBTAINED' ? '已解锁系列奖励' : '完成奖励 · 未解锁'}</span> : null}</header>
-          <div className="badge-museum-cabinet badge-museum-compact-grid">{section.items.map((badge) => <BadgeMuseumItem key={badge.id} badge={badge} onOpen={() => openBadge(badge)} />)}</div>
+          <div className="badge-museum-cabinet badge-museum-compact-grid">{section.items.map((badge) => <BadgeMuseumItem key={badge.id} badge={badge} onOpen={openBadge} />)}</div>
         </section>
       })}</div> : <MuseumEmptyState />}
 

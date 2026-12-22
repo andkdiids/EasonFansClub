@@ -139,6 +139,12 @@ void main() {
   gl_FragColor = vec4(gold * alpha, alpha);
 }`
 
+// Retain the existing 60 Hz easing time constant at any actual browser refresh rate.
+// This is a time conversion, not an update-rate limit.
+export function museumFrameDamping(reference: number, elapsedMs: number): number {
+  return 1 - (1 - reference) ** (Math.max(0, elapsedMs) / (1000 / 60))
+}
+
 export function createMuseumFoil(
   canvas: HTMLCanvasElement,
   image: HTMLImageElement,

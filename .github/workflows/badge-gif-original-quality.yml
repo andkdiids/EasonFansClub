@@ -18,6 +18,7 @@ on:
       - 'prisma/migrations/*_badge_gif_*/migration.sql'
       - 'tests/badge-gif-*.ts'
       - 'tests/badge-museum-original-gif-browser.test.ts'
+      - 'tests/badge-exhibition-performance-browser.test.ts'
       - '.github/workflows/badge-gif-original-quality.yml'
 
 permissions:
@@ -118,3 +119,9 @@ jobs:
           BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
         run: |
           pnpm exec tsx --test tests/badge-gif-attach-body.test.ts tests/badge-gif-display-policy.test.ts tests/badge-gif-source-upload.test.ts tests/badge-gif-public-storage.test.ts tests/badge-gif-admin-browser.test.ts tests/badge-museum-original-gif-browser.test.ts tests/gif-display-verification.test.ts tests/badge-static-preview.test.ts
+
+      - name: Verify mobile-viewport museum rendering efficiency
+        env:
+          BADGE_MUSEUM_PERF_QA: '1'
+          BADGE_MUSEUM_PERF_MIXED: '1'
+        run: pnpm exec tsx --test tests/badge-exhibition-performance-browser.test.ts
