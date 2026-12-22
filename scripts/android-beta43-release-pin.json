@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.43",
+  "versionCode": 56,
+  "mobileCommit": "4a5294c735de2c335d3d2f79cb0d569376453d1b",
+  "sha256": "0345026ACC12B761836572120A6916C6FA44DFF3151A4FC8DE59DCD75E9AF486",
+  "size": 185633532,
+  "sourceFile": "ECFC-1.0.0-beta.43-production-password-packet-4a5294c-run50731971058.apk",
+  "releaseNotes": [
+    "E院中心新增口令红包，支持输入或粘贴口令。",
+    "查看活动封面，点击开红包后展示实际到账奖励。",
+    "支持组合奖励和手气王展示。",
+    "可查看本人领取记录及活动公开的领取详情。",
+    "网络中断后可查询到账状态，避免重复领取。",
+    "Beta.43 内测版本"
+  ],
+  "rollback": {
+    "sha256": "FC8BDC88A94A05D19ADC1E485A3DA01E29268744A7BD24AF54C351E862DBF38B",
+    "size": 185604860,
+    "versionCode": 54,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.41-internal-code54-4428e68a5a31343818de93cd8b6bf1858f80c4bb-run48485873042-attempt1.apk"
+  }
+}

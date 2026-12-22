@@ -658,7 +658,7 @@ test('workflow simulation binds ingress, no-old-APK-upload, Production, OIDC lea
   assert.match(workflowText, /RC11-20261102-152136\.apk/)
   assert.match(workflowText, /verify --print-certs/)
   const configureWorkflowText = read('.github/workflows/configure-android-version.yml')
-  assert.equal((configureWorkflowText.match(/verify-android-apk-signature\.mjs/g) || []).length, 47)
+  assert.equal((configureWorkflowText.match(/verify-android-apk-signature\.mjs/g) || []).length, 49)
   assert.doesNotMatch(configureWorkflowText, /certificate SHA-256 digest.*awk/)
   assert.match(workflowText, /aapt dump badging/)
 })
@@ -1564,7 +1564,7 @@ test('Beta37 protects the previous release and verifies the immutable live APK',
 })
 test('Beta38 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
-  assert.match(workflow, /versionBody\.versionName === \(expectedCode === '56' \? '1\.0\.0-beta\.43' : expectedCode === '54' \? '1\.0\.0-beta\.41' : expectedCode === '53' \? '1\.0\.0-beta\.40' : expectedCode === '52' \? '1\.0\.0-beta\.39' : expectedCode === '51' \? '1\.0\.0-beta\.38'/)
+  assert.match(workflow, /versionBody\.versionName === \(expectedCode === '57' \? '1\.0\.0-beta\.44' : expectedCode === '56' \? '1\.0\.0-beta\.43' : expectedCode === '54' \? '1\.0\.0-beta\.41' : expectedCode === '53' \? '1\.0\.0-beta\.40' : expectedCode === '52' \? '1\.0\.0-beta\.39' : expectedCode === '51' \? '1\.0\.0-beta\.38'/)
   assert.match(workflow, /id: beta38-baseline/)
   assert.match(workflow, /versionCode == 50/)
   assert.match(workflow, /CODE50_ROLLBACK_SOURCE_VERIFIED=YES/)
@@ -1576,7 +1576,7 @@ test('Beta38 protects the previous release and verifies the immutable live APK',
 })
 test('Beta39 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
-  assert.match(workflow, /versionBody\.versionName === \(expectedCode === '56' \? '1\.0\.0-beta\.43' : expectedCode === '54' \? '1\.0\.0-beta\.41' : expectedCode === '53' \? '1\.0\.0-beta\.40' : expectedCode === '52' \? '1\.0\.0-beta\.39'/)
+  assert.match(workflow, /versionBody\.versionName === \(expectedCode === '57' \? '1\.0\.0-beta\.44' : expectedCode === '56' \? '1\.0\.0-beta\.43' : expectedCode === '54' \? '1\.0\.0-beta\.41' : expectedCode === '53' \? '1\.0\.0-beta\.40' : expectedCode === '52' \? '1\.0\.0-beta\.39'/)
   assert.match(workflow, /id: beta39-baseline/)
   assert.match(workflow, /versionCode == 51/)
   assert.match(workflow, /CODE51_ROLLBACK_SOURCE_VERIFIED=YES/)
@@ -1588,7 +1588,7 @@ test('Beta39 protects the previous release and verifies the immutable live APK',
 })
 test('Beta40 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
-  assert.match(workflow, /versionBody\.versionName === \(expectedCode === '56' \? '1\.0\.0-beta\.43' : expectedCode === '54' \? '1\.0\.0-beta\.41' : expectedCode === '53' \? '1\.0\.0-beta\.40'/)
+  assert.match(workflow, /versionBody\.versionName === \(expectedCode === '57' \? '1\.0\.0-beta\.44' : expectedCode === '56' \? '1\.0\.0-beta\.43' : expectedCode === '54' \? '1\.0\.0-beta\.41' : expectedCode === '53' \? '1\.0\.0-beta\.40'/)
   assert.match(workflow, /id: beta40-baseline/)
   assert.match(workflow, /versionCode == 52/)
   assert.match(workflow, /CODE52_ROLLBACK_SOURCE_VERIFIED=YES/)
