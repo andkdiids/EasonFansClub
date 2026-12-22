@@ -5,7 +5,7 @@ import { chromium } from 'playwright'
 import { cdDeliveryFixture,syntheticWave } from './fixtures/angel-gift-cd-loopback'
 const require=createRequire(import.meta.url)
 const entry=`
-import React,{useEffect} from 'react'
+import React,{useEffect,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {CdMusicRoot,useCdMusicHost} from './components/CdMusicRoot'
 import {useMusicPlayer} from './components/music/MusicPlayerProvider'
@@ -21,7 +21,12 @@ function Test(){
  <button id="invalid" onClick={()=>void cd.requestLoad('campaign-fixture',{...prize,id:'missing'},false)}>Unavailable disc</button>
  <button id="nav" onClick={()=>{history.pushState({},'', '/another');window.dispatchEvent(new Event('fixture-route'))}}>Navigate</button></>
 }
-createRoot(document.getElementById('root')).render(<CdMusicRoot viewerId="viewer-a" scope="fixture-session"><Test/></CdMusicRoot>)
+function FixtureApp(){
+ const [scope,setScope]=useState('fixture-session')
+ return <><button id="identity" onClick={()=>{window.departedAudio=window.firstAudio;setScope('other-generation')}}>Account change</button>
+  <CdMusicRoot key={scope} viewerId="viewer-a" scope={scope}><Test/></CdMusicRoot></>
+}
+createRoot(document.getElementById('root')).render(<FixtureApp/>)
 `
 type Proof={source:string;paused:boolean;time:number;same:boolean;tray:string;state:string;legacy:boolean}
 type Setup={onResolve(options:{filter:RegExp},fn:(args:{path:string})=>{path:string;namespace:string}):void;onLoad(options:{filter:RegExp;namespace:string},fn:(args:{path:string})=>{contents:string;loader:string;resolveDir:string}):void}
@@ -71,6 +76,14 @@ test('Production CD root: authentic playback, unavailable disc isolation, route 
   const after=await proof();assert.equal(after.same,true);assert.equal(after.paused,false);assert.ok(after.time>before.time)
   await page.locator('#legacy').click()
   await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.legacy&&!p.paused&&p.source.endsWith('/fixture-legacy.wav')})
-  assert.equal((await proof()).same,true);assert.equal(errors.length,0,errors.join('\n'))
+  assert.equal((await proof()).same,true)
+  await page.locator('#insert').click()
+  await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.state==='playing'&&p.time>.1})
+  await page.locator('#identity').click()
+  await page.waitForFunction(()=>{
+    const p=window as unknown as {departedAudio?:HTMLAudioElement;cdRootProof?:()=>Proof}
+    return p.departedAudio?.paused===true&&!p.departedAudio.hasAttribute('src')&&!p.cdRootProof?.().source
+  })
+  assert.equal(errors.length,0,errors.join('\n'))
  }finally{await browser.close()}
 })
