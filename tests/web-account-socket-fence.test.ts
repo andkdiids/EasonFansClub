@@ -7,8 +7,8 @@ import { WebSocketServer } from 'next/dist/compiled/ws'
 import { createWebAccountHandle } from '../lib/web-account-session-fence'
 import { webAccountCookieName } from '../lib/web-account-web-policy'
 import { webAccountCookieValues } from '../lib/web-account-ingress'
-import { webAccountDocumentBootstrap } from '../lib/web-account-document-bootstrap'
-import { admitWebAccountSocketMessage, attachWebAccountSocketFence, authorizeWebAccountSocketLease, readWebAccountSocketProtocol, revokeWebAccountSockets, sendWebAccountSocketFrame } from '../lib/web-account-socket-fence'
+import { legacyAccountDocumentBootstrap, webAccountDocumentBootstrap } from '../lib/web-account-document-bootstrap'
+import { admitWebAccountSocketMessage, attachWebAccountSocketFence, attachLegacyAccountSocketFence, authorizeWebAccountSocketLease, readWebAccountSocketProtocol, readLegacyAccountSocketProtocol, revokeWebAccountSockets, revokeLegacyAccountSockets, sendWebAccountSocketFrame } from '../lib/web-account-socket-fence'
 import type { WebAccountActor } from '../lib/web-account-store'
 
 const handle=createWebAccountHandle().handle
@@ -128,4 +128,59 @@ test('real Chromium WebSocket uses the fixed view subprotocol and closes on iden
     server.closeAllConnections()
     await new Promise<void>(done=>server.close(()=>done()))
   }
+})
+
+test('legacy socket retirement is scoped to its exact original verified login and site, not another device using the same UID',async()=>{
+  const original={ownerId:'same-user',sessionVersion:'a'.repeat(64)}
+  const other={ownerId:'same-user',sessionVersion:'b'.repeat(64)}
+  const old=fakeSocket(), independent=fakeSocket(), sibling=fakeSocket()
+  let consumed=false
+  const a=attachLegacyAccountSocketFence(old,{view:original,origin:'https://ecfc.fans',validate:async()=>!consumed})
+  const b=attachLegacyAccountSocketFence(independent,{view:other,origin:'https://ecfc.fans',validate:async()=>true})
+  const c=attachLegacyAccountSocketFence(sibling,{view:original,origin:'https://www.ecfc.fans',validate:async()=>true})
+  try{
+    assert.ok(sendWebAccountSocketFrame(old,'before'));await tick();assert.deepEqual(old.frames,['before'])
+    consumed=true
+    revokeLegacyAccountSockets(original,'https://ecfc.fans')
+    assert.deepEqual(old.closures,[4409]);assert.equal(sendWebAccountSocketFrame(old,'stale'),false)
+    assert.ok(sendWebAccountSocketFrame(independent,'other-device'));assert.ok(sendWebAccountSocketFrame(sibling,'other-origin'));await tick()
+    assert.deepEqual(independent.frames,['other-device']);assert.deepEqual(sibling.frames,['other-origin'])
+    const remote=fakeSocket();const d=attachLegacyAccountSocketFence(remote,{view:original,origin:'https://ecfc.fans',validate:async()=>!consumed})
+    try{assert.equal(await admitWebAccountSocketMessage(remote),false);assert.deepEqual(remote.closures,[4409])}finally{d.dispose()}
+  }finally{a.dispose();b.dispose();c.dispose()}
+})
+test('real Chromium legacy document socket obtains a nonsecret view subprotocol and closes on enrollment', {skip:process.env.WEB_ACCOUNT_BROWSER_QA!=='1',timeout:30000},async()=>{
+  const view={ownerId:'fixture-old',sessionVersion:'c'.repeat(64)}
+  const expected='ecfc-legacy-view-v1.'+view.ownerId+'.'+view.sessionVersion
+  let consumed=false
+  let connected=false
+  let origin=''
+  const server=createServer((_req,res)=>{res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','fixture-legacy=opaque-fixture; HttpOnly; Path=/; SameSite=Lax');res.end('<head><script>'+legacyAccountDocumentBootstrap(view)+'</script></head><body>legacy fixture</body>')})
+  const wss=new WebSocketServer({noServer:true})
+  server.on('upgrade',(req,socket,head)=>{
+    assert.equal(req.url,'/ws')
+    assert.equal(req.headers['sec-websocket-protocol'],expected)
+    assert.deepEqual(readLegacyAccountSocketProtocol(req.headers['sec-websocket-protocol']),view)
+    assert.equal(req.headers.cookie,'fixture-legacy=opaque-fixture')
+    if(consumed){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return}
+    wss.handleUpgrade(req,socket,head,ws=>{
+      const binding=attachLegacyAccountSocketFence(ws,{view,origin,validate:async()=>!consumed})
+      ws.on('close',binding.dispose);connected=true
+      sendWebAccountSocketFrame(ws,'before')
+    })
+  })
+  server.listen(0,'127.0.0.1');await once(server,'listening')
+  const address=server.address();assert.ok(address&&typeof address!=='string')
+  origin='http://localhost:'+address.port
+  const browser=await chromium.launch()
+  try{
+    const page=await browser.newPage();await page.goto(origin+'/')
+    await page.evaluate(`window.legacyFrames=[];window.legacyWs=new WebSocket('ws://'+location.host+'/ws');window.legacyWs.onmessage=e=>window.legacyFrames.push(e.data)`)
+    await page.waitForFunction('window.legacyFrames.includes("before")')
+    assert.ok(connected);assert.equal(await page.evaluate(()=>document.cookie.includes('opaque-fixture')),false)
+    consumed=true;revokeLegacyAccountSockets(view,origin)
+    await page.waitForFunction('window.legacyWs.readyState===WebSocket.CLOSED')
+    await page.evaluate('window.dispatchEvent(new Event("ecfc:account-view-invalidated"))')
+    assert.equal(await page.evaluate(`(()=>{try{new WebSocket('ws://'+location.host+'/ws');return false}catch{return true}})()`),true)
+  }finally{await browser.close();for(const ws of wss.clients)ws.terminate();wss.close();server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()))}
 })

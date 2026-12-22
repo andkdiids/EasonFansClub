@@ -8,8 +8,8 @@ import { enforceApiRateLimit, rateLimitResponse } from '@/lib/security'
 import { verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/lib/web-account-credentials'
 import { isWebAccountRuntimeEnabled, webAccountStore as store } from '@/lib/web-account-runtime'
 import { getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
-import { legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
-import { revokeWebAccountSockets } from '@/lib/web-account-socket-fence'
+import { legacyAccountViewFromIssue } from '@/lib/web-account-legacy-view'
+import { revokeWebAccountSockets, revokeLegacyAccountSockets } from '@/lib/web-account-socket-fence'
 import { deriveWebAccountEnrollmentHandle, parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
 import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountFenceCookieName, webAccountFenceCookieOptions, webAccountPolicy } from '@/lib/web-account-web-policy'
 
@@ -167,7 +167,7 @@ export async function POST(request: NextRequest) {
       if (login.userId !== expectedUserId) return reply('STALE_ACCOUNT_VIEW')
       const legacyActor=getLegacyAccountRequestActor()
       if(legacyActor){
-        const originalView=legacyAccountViewFromTokenClaims({...legacyActor.user,id:login.userId,sessionIssuedAtMs:login.authenticatedAt.getTime()})
+        const originalView=legacyAccountViewFromIssue(login.userId,login.authenticatedAt)
         if(!originalView||originalView.ownerId!==legacyActor.view.ownerId||originalView.sessionVersion!==legacyActor.view.sessionVersion)return reply('STALE_ACCOUNT_VIEW')
       }
       // Origin already passed sameOriginWebAccountMutation. Bind the one-time
@@ -177,6 +177,8 @@ export async function POST(request: NextRequest) {
       if(!stableHandle)return reply('IDENTITY_UNAVAILABLE')
       const result = await store.establish(login, policy.memberSeconds, stableHandle)
       if (result.code !== 'ESTABLISHED') return reply(result.code)
+      const originalView=legacyAccountViewFromIssue(login.userId,login.authenticatedAt)
+      if(originalView)revokeLegacyAccountSockets(originalView,site)
       const view = { containerId: result.actor.containerId, generation: String(result.actor.generation) }
       const response = reply(result.code, { view })
       response.cookies.set(webAccountCookieName, result.handle, webAccountCookieOptions(result.expiresAt))

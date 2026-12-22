@@ -1,21 +1,5 @@
 import { readBrowserAccountView, type BrowserAccountView } from './web-account-browser'
-
-/** Installed in the document head before hydration/Next RSC requests.
- * It fixes one view for the lifetime of that document; it never reads a
- * new account from a browser storage event or from a late API response.
- * The headers are only stale-view preconditions. The cookie still authenticates.
- */
-export function webAccountDocumentBootstrap(view: BrowserAccountView) {
-  const captured = readBrowserAccountView(view)
-  if (!captured) throw new TypeError('Invalid document account view')
-  // The validator only accepts a bounded alphanumeric container and numeric
-  // generation; JSON is safe in a script element, with no user content.
-  return `(function(){
-    var view=${JSON.stringify(captured)};
-    var send=window.fetch.bind(window);
-    var origin=window.location.origin;
-    var retired=false;
-    var liveSockets=new Set();
+function accountSocketBootstrap(protocolExpression:string){return `    var liveSockets=new Set();
     window.addEventListener("ecfc:account-view-invalidated",function(){
       retired=true;
       if(typeof document!=='undefined')document.documentElement.dataset.ecfcAccountRetired='1';
@@ -33,13 +17,31 @@ export function webAccountDocumentBootstrap(view: BrowserAccountView) {
             && ["/ws","/ws/duel","/ws/undercover","/ws/undercover-chat"].includes(target.pathname);
           if(privateSocket){
             if(retired||target.search||target.hash||protocols!==undefined)throw new Error("STALE_ACCOUNT_VIEW");
-            super(input,"ecfc-account-view-v1."+view.containerId+"."+view.generation);
+            super(input,${protocolExpression});
             liveSockets.add(this);
             this.addEventListener("close",()=>liveSockets.delete(this),{once:true});
           }else if(protocols===undefined)super(input);else super(input,protocols);
         }
       };
     }
+`}
+
+/** Installed in the document head before hydration/Next RSC requests.
+ * It fixes one view for the lifetime of that document; it never reads a
+ * new account from a browser storage event or from a late API response.
+ * The headers are only stale-view preconditions. The cookie still authenticates.
+ */
+export function webAccountDocumentBootstrap(view: BrowserAccountView) {
+  const captured = readBrowserAccountView(view)
+  if (!captured) throw new TypeError('Invalid document account view')
+  // The validator only accepts a bounded alphanumeric container and numeric
+  // generation; JSON is safe in a script element, with no user content.
+  return `(function(){
+    var view=${JSON.stringify(captured)};
+    var send=window.fetch.bind(window);
+    var origin=window.location.origin;
+    var retired=false;
+    ${accountSocketBootstrap('"ecfc-account-view-v1."+view.containerId+"."+view.generation')}
     var stale=function(){return Promise.resolve(new Response(JSON.stringify({ok:false,code:"STALE_ACCOUNT_VIEW"}),{status:409,headers:{"content-type":"application/json","cache-control":"no-store"}}));};
     window.fetch=function(input,init){
       var request=input instanceof Request?input:null;
@@ -71,7 +73,7 @@ export function legacyAccountDocumentBootstrap(view: Readonly<{ ownerId:string;s
     var send=window.fetch.bind(window);
     var origin=window.location.origin;
     var retired=false;
-    window.addEventListener("ecfc:account-view-invalidated",function(){retired=true;if(typeof document!=='undefined')document.documentElement.dataset.ecfcAccountRetired='1';});
+    ${accountSocketBootstrap('"ecfc-legacy-view-v1."+view.ownerId+"."+view.sessionVersion')}
     var stale=function(){return Promise.resolve(new Response(JSON.stringify({ok:false,code:"STALE_ACCOUNT_VIEW"}),{status:409,headers:{"content-type":"application/json","cache-control":"no-store"}}));};
     window.fetch=function(input,init){
       var request=input instanceof Request?input:null;

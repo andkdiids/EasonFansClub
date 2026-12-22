@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { LegacyAccountActor } from './web-account-legacy-view'
-import { authCookieName } from './auth-cookie'
+import { authCookieName, authCookieDomain } from './auth-cookie'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebAccountActor, WebAccountRecoveryView } from './web-account-store'
 import { parseWebAccountViewGeneration } from './web-account-session-fence'
@@ -95,7 +95,7 @@ export function withWebAccountIngress(
   edgeSecret?: () => string | undefined,
   resolveRecovery?: (handle: string) => Promise<WebAccountRecoveryView | null>,
   paths?: WebAccountDocumentPaths,
-  resolveLegacy?: (tokens: string[]) => Promise<LegacyAccountActor | null>,
+  resolveLegacy?: (tokens: string[],request:IncomingMessage) => Promise<LegacyAccountActor | null>,
 ): Handler {
   return async (request, response) => {
     // Never trust an admission header supplied by a client, even on legacy traffic.
@@ -121,7 +121,7 @@ export function withWebAccountIngress(
       if (hasLegacyView && !(path === '/api/auth/web-accounts' && request.method === 'HEAD' && legacyVersion === undefined)) {
         if (!enabled() || !resolveLegacy || request.headers.authorization !== undefined || typeof legacyOwner !== 'string' || !/^[a-z0-9_-]{1,80}$/i.test(legacyOwner) || typeof legacyVersion !== 'string' || !/^[a-f0-9]{64}$/.test(legacyVersion)) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
         let pinned: LegacyAccountActor | null
-        try { pinned = await resolveLegacy(namedCookieValues(request.headers.cookie, authCookieName)) } catch {return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+        try { pinned = await resolveLegacy(namedCookieValues(request.headers.cookie, authCookieName),request) } catch {return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
         if (!pinned || pinned.view.ownerId !== legacyOwner || pinned.view.sessionVersion !== legacyVersion || pinned.user.id !== legacyOwner) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
         response.setHeader('cache-control', 'private, no-store')
         if(mediaRead.legacyView){request.url=stripWebAccountMediaReadView(request.url??'');response.setHeader('referrer-policy','no-referrer')}
@@ -132,12 +132,26 @@ export function withWebAccountIngress(
       // must not borrow it. Genuinely new document navigation stays available.
       const marked=namedCookieValues(request.headers.cookie,webAccountFenceCookieName).length>0
       const hasLegacyCookie=namedCookieValues(request.headers.cookie,authCookieName).some(Boolean)
-      if(enabled()&&marked&&hasLegacyCookie){
-        if(request.headers.authorization!==undefined)return finish(response,409,'STALE_ACCOUNT_VIEW')
+      if(enabled()&&hasLegacyCookie){
+        if(request.headers.authorization!==undefined){if(marked)return finish(response,409,'STALE_ACCOUNT_VIEW');return handle(request,response)}
         const freshPage=isAccountSettingsDocument(request)||Boolean(paths&&isAccountPageDocument(request,paths))
         const staticRead=isAccountPublicBuildAsset(request)||Boolean(path&&paths?.isStaticAsset(path)&&['GET','HEAD'].includes(request.method??''))
         const probe=path==='/api/auth/web-accounts'&&request.method==='HEAD'
-        if(!freshPage&&!staticRead&&!probe&&!isIndependentLegacyAuthFlow(path,request.method))return finish(response,409,'STALE_ACCOUNT_VIEW')
+        const independentAuth=isIndependentLegacyAuthFlow(path,request.method)
+        if(marked&&!freshPage&&!staticRead&&!probe&&!independentAuth)return finish(response,409,'STALE_ACCOUNT_VIEW')
+        if(!staticRead&&!probe&&!independentAuth&&resolveLegacy){
+          let pinned:LegacyAccountActor|null
+          try{pinned=await resolveLegacy(namedCookieValues(request.headers.cookie,authCookieName),request)}catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+          if(pinned){response.setHeader('cache-control','private, no-store');return legacyScope.run(Object.freeze({...pinned}),()=>handle(request,response))}
+          if(!freshPage)return finish(response,409,'STALE_ACCOUNT_VIEW')
+          // A genuine new document with a confirmed invalid/consumed legacy
+          // proof can safely return to login. Temporary DB failures above do
+          // not clear anything. Never clear a valid container or another slot.
+          const host=String(request.headers['x-forwarded-host']??request.headers.host??'').split(',')[0].trim().toLowerCase().replace(/:\d+$/,'')
+          const expired=authCookieName+'=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'
+          const cookies=host==='ecfc.fans'||host==='www.ecfc.fans'?[expired+'; Secure',expired+'; Secure; Domain='+authCookieDomain,expired+'; Secure; Domain=www.ecfc.fans']:[expired]
+          response.setHeader('Set-Cookie',cookies);response.setHeader('location','/login');return finish(response,303,'WEB_ACCOUNT_REAUTH_REQUIRED')
+        }
       }
       return handle(request, response)
     }

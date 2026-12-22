@@ -3,11 +3,13 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import next from 'next'
 import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/dist/compiled/ws'
-import { legacyAccountViewFromTokenClaims, type LegacyAccountActor } from './lib/web-account-legacy-view'
+import { legacyAccountIssuedAt, legacyAccountViewFromTokenClaims, type LegacyAccountActor } from './lib/web-account-legacy-view'
 import { authCookieName, getCurrentUserFromSessionToken, verifySessionToken } from './lib/auth'
 import { getClientIpFromHeaders } from './lib/client-ip'
 import { webAccountCookieValues, withWebAccountIngress } from './lib/web-account-ingress'
-import { admitWebAccountSocketMessage, attachWebAccountSocketFence, authorizeWebAccountSocketLease, readWebAccountSocketProtocol, sendWebAccountSocketFrame, type WebAccountSocketLease } from './lib/web-account-socket-fence'
+import { deriveWebAccountEnrollmentHandle } from './lib/web-account-session-fence'
+import { webAccountFenceCookieName } from './lib/web-account-web-policy'
+import { admitWebAccountSocketMessage, attachWebAccountSocketFence, attachLegacyAccountSocketFence, authorizeWebAccountSocketLease, readLegacyAccountSocketProtocol, readWebAccountSocketProtocol, sendWebAccountSocketFrame, type WebAccountSocketLease, type LegacyAccountSocketLease } from './lib/web-account-socket-fence'
 import { loadWebAccountDocumentPaths } from './lib/web-account-document-paths'
 import { isWebAccountRuntimeEnabled, webAccountStore } from './lib/web-account-runtime'
 import { hasValidRequestOrigin } from './lib/security'
@@ -221,6 +223,11 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
     }
   }
   const rawProtocols = request.headers['sec-websocket-protocol']
+  const legacyProtocol = readLegacyAccountSocketProtocol(rawProtocols)
+  const markedBrowser = cookieValues(request,webAccountFenceCookieName).length>0
+  if ((legacyProtocol && (mobileAttempted||!isWebAccountRuntimeEnabled())) || (isWebAccountRuntimeEnabled()&&markedBrowser&&!legacyProtocol&&!mobileAttempted) || (!legacyProtocol&&typeof rawProtocols==='string'&&rawProtocols.toLowerCase().includes('ecfc-legacy-view-v1.'))) {
+    rejectUpgrade(socket,401,'Unauthorized',url.pathname);return null
+  }
   if (accountProtocol || (typeof rawProtocols === 'string' && rawProtocols.toLowerCase().includes('ecfc-account-view-v1.'))) {
     rejectUpgrade(socket, 401, 'Unauthorized', url.pathname)
     return null
@@ -254,10 +261,11 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
 
     let user: Awaited<ReturnType<typeof getCurrentUserFromSessionToken>> = null
     let authUnavailable = false
+    let authenticatedToken:string|null=null
     for (const token of tokens) {
       try {
         user = await getCurrentUserFromSessionToken(token)
-        if (user) break
+        if (user) {authenticatedToken=token;break}
       } catch {
         // A stale duplicate cookie must not hide a valid later cookie. Keep
         // service failures distinct from an actually unauthenticated socket.
@@ -272,7 +280,17 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
       rejectUpgrade(socket, 429, 'Too Many Requests', url.pathname)
       return null
     }
-    return { user, ip, channel: url.pathname === duelWebsocketPath ? 'duel' as const : url.pathname === undercoverWebsocketPath ? 'undercover' as const : url.pathname === undercoverChatWebsocketPath ? 'undercover-chat' as const : 'summary' as const }
+    let legacyAccountLease:LegacyAccountSocketLease|undefined
+    if(isWebAccountRuntimeEnabled()&&authenticatedToken){
+      const claims=await verifySessionToken(authenticatedToken)
+      const view=legacyAccountViewFromTokenClaims(claims), issued=legacyAccountIssuedAt(claims)
+      const origin=new URL(firstHeader(request.headers.origin)||requestUrl(request).origin).origin
+      const enrollment=issued&&view?deriveWebAccountEnrollmentHandle({userId:view.ownerId,authenticatedAt:issued},origin,process.env.JWT_SECRET):null
+      if(!view||view.ownerId!==user.id||!enrollment||(legacyProtocol&&(legacyProtocol.ownerId!==view.ownerId||legacyProtocol.sessionVersion!==view.sessionVersion))||await webAccountStore.hasEnrollmentHandle(enrollment)){rejectUpgrade(socket,401,'Unauthorized',url.pathname);return null}
+      const originalToken=authenticatedToken
+      legacyAccountLease={view,origin,validate:async()=>!await webAccountStore.hasEnrollmentHandle(enrollment)&&(await getCurrentUserFromSessionToken(originalToken))?.id===view.ownerId}
+    }
+    return { user, ip, channel: url.pathname === duelWebsocketPath ? 'duel' as const : url.pathname === undercoverWebsocketPath ? 'undercover' as const : url.pathname === undercoverChatWebsocketPath ? 'undercover-chat' as const : 'summary' as const,legacyAccountLease }
   } catch (error) {
     websocketErrorLog({ stage: 'authorize', errorName: error instanceof Error ? error.name : 'UNKNOWN', path: url.pathname })
     rejectUpgrade(socket, 503, 'Service Unavailable', url.pathname)
@@ -280,14 +298,27 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
   }
 }
 
-async function resolveLegacyAccountView(tokens: string[]): Promise<LegacyAccountActor | null> {
+async function resolveLegacyAccountView(tokens: string[],request:IncomingMessage): Promise<LegacyAccountActor | null> {
   for (const token of tokens) {
     const claims = await verifySessionToken(token)
     const view = legacyAccountViewFromTokenClaims(claims)
     if (!claims) continue
     const user = await getCurrentUserFromSessionToken(token)
     if (!user) continue
-    return view && user.id === view.ownerId ? { view, user } : null
+    const issued=legacyAccountIssuedAt(claims)
+    if(!view||!issued||user.id!==view.ownerId)return null
+    const origin=requestUrl(request).origin
+    const enrollment=deriveWebAccountEnrollmentHandle({userId:user.id,authenticatedAt:issued},origin,process.env.JWT_SECRET)
+    if(!enrollment)throw Error('Web account authorization unavailable')
+    if(await webAccountStore.hasEnrollmentHandle(enrollment)){
+      // Only a lost initial response may be recovered using the original
+      // credentials: generation 1, original active owner, same site.
+      const path=requestUrl(request).pathname
+      if(path!=='/settings/accounts'&&path!=='/api/auth/web-accounts')return null
+      const active=await webAccountStore.resolve(enrollment)
+      if(!active||active.generation!==1||active.userId!==user.id)return null
+    }
+    return {view,user}
   }
   return null
 }
@@ -326,9 +357,9 @@ async function start() {
     perMessageDeflate: false,
   })
 
-  websocketServer.on('connection', (socket: RealtimeSocket, request: IncomingMessage, auth: { user: { id: string }; ip: string; channel: 'summary' | 'duel' | 'undercover' | 'undercover-chat'; mobileSessionId?: string; webAccountLease?: WebAccountSocketLease }) => {
+  websocketServer.on('connection', (socket: RealtimeSocket, request: IncomingMessage, auth: { user: { id: string }; ip: string; channel: 'summary' | 'duel' | 'undercover' | 'undercover-chat'; mobileSessionId?: string; webAccountLease?: WebAccountSocketLease; legacyAccountLease?:LegacyAccountSocketLease }) => {
     const { user, ip } = auth
-    const accountFence = auth.webAccountLease ? attachWebAccountSocketFence(socket, auth.webAccountLease, webAccountStore.resolve) : null
+    const accountFence = auth.webAccountLease ? attachWebAccountSocketFence(socket, auth.webAccountLease, webAccountStore.resolve) : auth.legacyAccountLease ? attachLegacyAccountSocketFence(socket,auth.legacyAccountLease) : null
     const path = requestUrl(request).pathname
     socket.isAlive = true
     socket.realtimeUserId = user.id
