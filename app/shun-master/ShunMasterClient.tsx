@@ -432,7 +432,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   useEffect(() => {
     const settled = readSettledResult(sessionUserId)
     if (!settled) return
-    clearSettledResult()
+    clearSettledResult(sessionUserId)
     recordShunDiag('recovery', { requestId: settled.id, transactionConfirmed: true })
     setNotice(`上次顺取已完成，已获得 ${settled.amount} 挂号费。`)
   }, [sessionUserId])

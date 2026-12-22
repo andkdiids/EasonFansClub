@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireRequestUser, enforceApiRateLimit, rejectInvalidRequestOrigin } from '@/lib/security'
+import { prisma } from '@/lib/prisma'
 import { exchangeMaterialRedemption, MaterialRedemptionError } from '@/lib/material-redemptions'
 
 export const dynamic = 'force-dynamic'
@@ -10,6 +11,20 @@ function errorResponse(error: unknown) {
   if (error instanceof MaterialRedemptionError) return NextResponse.json({ ok: false, code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) }, { status: error.status })
   console.error('[material-redemption.exchange]', error)
   return NextResponse.json({ ok: false, code: 'EXCHANGE_SERVICE_UNAVAILABLE', message: '兑换服务暂时不可用，请稍后重试' }, { status: 500 })
+}
+
+// Read-only reconciliation of a known request. It never discloses whether
+// another account owns the same key and never resubmits a debit.
+export async function GET(request:Request,context:RouteContext){
+  const guard=await requireRequestUser(request)
+  if(!guard.user)return guard.response
+  const limited=await enforceApiRateLimit(request,guard.user.id,{endpoint:'/api/material-redemptions/exchange:receipt',ip:{limit:60,windowSeconds:60},user:{limit:30,windowSeconds:60}})
+  if(limited)return limited
+  const {materialId}=await context.params
+  const key=request.headers.get('idempotency-key')??''
+  if(!/^[A-Za-z0-9._:-]{16,191}$/.test(key))return NextResponse.json({ok:false,code:'INVALID_IDEMPOTENCY_KEY'},{status:400,headers:{'Cache-Control':'private, no-store'}})
+  const order=await prisma.materialRedemptionOrder.findFirst({where:{userId:guard.user.id,materialId,idempotencyKey:key},select:{id:true,quantity:true,totalCost:true,status:true}})
+  return NextResponse.json({ok:true,order},{headers:{'Cache-Control':'private, no-store'}})
 }
 
 export async function POST(request: Request, context: RouteContext) {

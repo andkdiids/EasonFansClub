@@ -157,7 +157,7 @@ test('权威结算结果在展示前持久化，刷新后只恢复一次且绝�
   const restored = readSettledResult('session-1')
   assert.equal(restored?.id, 'settled-1')
   assert.equal(restored?.amount, 7)
-  clearSettledResult()
+  clearSettledResult('session-1')
   assert.equal(readSettledResult('session-1'), null)
 })
 
@@ -165,6 +165,13 @@ test('不同会话的结算快照不会被错误恢复', () => {
   installSessionStorage()
   saveSettledResult(normalizeShunResult({ id: 'settled-2', amount: 1 })!, 'session-a')
   assert.equal(readSettledResult('session-b'), null)
+  saveSettledResult(normalizeShunResult({id:'settled-3',amount:7})!,'session-b')
+  assert.equal(readSettledResult('session-a')?.id,'settled-2')
+  assert.equal(readSettledResult('session-b')?.id,'settled-3')
+  assert.equal(readSettledResult(),null)
+  clearSettledResult('session-a')
+  assert.equal(readSettledResult('session-a'),null)
+  assert.equal(readSettledResult('session-b')?.id,'settled-3')
 })
 
 test('成功链路先保存权威结果再渲染，并保留幂等 ID 与失败不重试语义', () => {

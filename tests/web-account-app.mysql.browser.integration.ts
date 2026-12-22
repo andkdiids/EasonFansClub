@@ -111,7 +111,14 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     await waitIdentity(page,b.id)
     await waitIdentity(other,b.id)
     await assertPrivate(page,b,a)
-    const staleHeaders={'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation,origin,'content-type':'application/json'}
+    const syntheticCookie=webAccountCookieName+'='+groupCookie.value
+    // APIRequestContext is a separate HTTP client; unlike Chromium it need not
+    // send Secure cookies over loopback HTTP. Use the synthetic cookie directly
+    // to prove both valid and stale calls reach the real container gate.
+    const currentScope=String(await page.locator('html').getAttribute('data-ecfc-account-scope')).split(':')
+    const validApi=await context.request.get(origin+'/api/auth/me',{headers:{cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1]}})
+    assert.equal(validApi.status(),200);assert.equal((await validApi.json()).user?.id,b.id)
+    const staleHeaders={cookie:syntheticCookie,'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation,origin,'content-type':'application/json'}
     const staleRead=await context.request.get(origin+'/api/posts/draft',{headers:staleHeaders})
     assert.equal(staleRead.status(),409)
     const staleWrite=await context.request.put(origin+'/api/posts/draft',{headers:staleHeaders,data:{title:'must-not-save'}})
@@ -126,6 +133,65 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const versionAfter=await page.locator('html').getAttribute('data-ecfc-account-scope');assert.ok(versionAfter?.startsWith(containerId+':'))
     const state=await call(page,endpoint);assert.equal(state.status,200);assert.equal(state.body?.data?.accounts?.length,2)
     assert.ok(!JSON.stringify(state.body).includes(groupCookie.value))
+
+    // Real material exchange route: wait for its admitted A transaction to block on A's row.
+    const materialId='synthetic-next-account-material',requestKey='material-synthetic-next-account-material-qa-exclusive'
+    await db.materialRedemption.create({data:{id:materialId,title:'Synthetic isolated account receipt',description:'QA only',cost:7,stockTotal:3,stockRemaining:3,perUserLimit:3,exchangeStartAt:new Date(Date.now()-60_000),exchangeEndAt:new Date(Date.now()+600_000),redeemEndAt:new Date(Date.now()+1_200_000),status:'PUBLISHED',createdByAdminId:a.id,publishedAt:new Date()}})
+    const exchangePath='/api/material-redemptions/'+materialId+'/exchange'
+    const aView=state.body.data.view,bSlot=state.body.data.accounts.find((row:{uid:number})=>row.uid===b.uid).slotId
+    const aHeaders={cookie:syntheticCookie,'x-ecfc-account-container':aView.containerId,'x-ecfc-account-generation':aView.generation,origin,'content-type':'application/json','idempotency-key':requestKey}
+    const prewarm=await context.request.get(origin+exchangePath,{headers:aHeaders})
+    assert.equal(prewarm.status(),200,'prewarm: '+JSON.stringify(await prewarm.json().catch(()=>null)));assert.equal((await prewarm.json()).order,null)
+    let release!:()=>void,locked!:()=>void
+    const lockReady=new Promise<void>(resolve=>{locked=resolve}),releaseLock=new Promise<void>(resolve=>{release=resolve})
+    const lock=db.$transaction(async tx=>{
+      await tx.$queryRawUnsafe('SELECT `id` FROM `User` WHERE `id` = ? FOR UPDATE',a.id)
+      locked();await releaseLock
+    },{timeout:15000})
+    await Promise.race([lockReady,lock.then(()=>{throw Error('lock transaction closed early')})])
+    const debit=context.request.post(origin+exchangePath,{headers:aHeaders,data:{idempotencyKey:requestKey,quantity:1},timeout:20000})
+    let bView:{containerId:string;generation:string}|undefined
+    try{
+      const deadline=Date.now()+3500
+      let waiting=false
+      while(Date.now()<deadline){
+        const waits=await db.$queryRawUnsafe<Array<{n:bigint}>>("SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks l ON w.REQUESTING_ENGINE_LOCK_ID=l.ENGINE_LOCK_ID WHERE l.OBJECT_SCHEMA='ecfc_web_account_qa' AND l.OBJECT_NAME='User' AND l.LOCK_DATA LIKE ?",'%'+a.id+'%')
+        if(Number(waits[0]?.n)>0){waiting=true;break}await pause(50)
+      }
+      assert.ok(waiting,'actual A debit transaction must be blocked on its own User row before switching')
+      const switched=await context.request.post(origin+endpoint,{headers:aHeaders,data:{action:'switch',...aView,slotId:bSlot},timeout:4000})
+      assert.equal(switched.status(),200,'concurrent switch: '+JSON.stringify(await switched.json().catch(()=>null)))
+      bView=(await switched.json()).data.view
+    }finally{release();await lock}
+    const completed=await debit;assert.equal(completed.status(),201,'debit: '+JSON.stringify(await completed.json().catch(()=>null)))
+    const order=(await completed.json()).order
+    assert.ok(bView)
+    const bHeaders={...aHeaders,'x-ecfc-account-generation':bView.generation}
+    const deniedOld=await context.request.post(origin+exchangePath,{headers:aHeaders,data:{idempotencyKey:requestKey,quantity:1}})
+    assert.equal(deniedOld.status(),409)
+    const hiddenReceipt=await context.request.get(origin+exchangePath,{headers:bHeaders})
+    assert.equal(hiddenReceipt.status(),200);assert.equal((await hiddenReceipt.json()).order,null)
+    const crossRetry=await context.request.post(origin+exchangePath,{headers:bHeaders,data:{idempotencyKey:requestKey,quantity:1}})
+    assert.equal(crossRetry.status(),409)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:a.id}})).points,a.points-7)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:b.id}})).points,b.points)
+    assert.equal(await db.materialRedemptionOrder.count({where:{materialId}}),1)
+    assert.equal((await db.materialRedemptionOrder.findUniqueOrThrow({where:{id:order.id}})).userId,a.id)
+    const ledger=await db.pointLog.findMany({where:{businessKey:'material-redemption:'+order.id}})
+    assert.equal(ledger.length,1);assert.equal(ledger[0].userId,a.id);assert.equal(ledger[0].before,a.points);assert.equal(ledger[0].after,a.points-7)
+    const aSlot=state.body.data.accounts.find((row:{uid:number})=>row.uid===a.uid).slotId
+    const back=await context.request.post(origin+endpoint,{headers:bHeaders,data:{action:'switch',...bView,slotId:aSlot}})
+    assert.equal(back.status(),200)
+    const backView=(await back.json()).data.view
+    const againHeaders={...aHeaders,'x-ecfc-account-generation':backView.generation}
+    const ownReceipt=await context.request.get(origin+exchangePath,{headers:againHeaders})
+    assert.equal(ownReceipt.status(),200);assert.equal((await ownReceipt.json()).order?.id,order.id)
+    const retried=await context.request.post(origin+exchangePath,{headers:againHeaders,data:{idempotencyKey:requestKey,quantity:1}})
+    assert.equal(retried.status(),200);assert.equal((await retried.json()).order.id,order.id);assert.equal((await retried.json()).duplicate,true)
+    assert.equal(await db.materialRedemptionOrder.count({where:{materialId}}),1)
+    assert.equal(await db.pointLog.count({where:{businessKey:'material-redemption:'+order.id}}),1)
+    assert.equal((await db.materialRedemption.findUniqueOrThrow({where:{id:materialId}})).stockRemaining,2)
+    console.info('[isolated actual material exchange] confirmed A debit blocked then switched to B; one A order and ledger, B receipt hidden, cross-retry denied, A retry idempotent')
     await context.close()
   }catch(error){
     // Only synthetic isolated app logs, never cookie/token or database URL.

@@ -7,7 +7,7 @@ import { buildFixtureBundle, serveShell } from './fixtures/post-detail-harness'
 test('unproven owner claim never shows success and recheck is read-only', {
   skip: process.env.PACKET_MANAGEMENT_BROWSER_QA !== '1', timeout: 90000,
 }, async () => {
-  const bundle = await buildFixtureBundle("import {createRoot} from 'react-dom/client'; import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'; createRoot(document.querySelector('#root')).render(<PacketClient />)")
+  const bundle = await buildFixtureBundle("import {createRoot} from 'react-dom/client'; import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'; createRoot(document.querySelector('#root')).render(<PacketClient viewerId='qa-packet-viewer' />)")
   const now = '2026-12-19T16:40:00Z'
   const id = 'synthetic-owner-receipt'
   const combinedReward = { type: 'COMBINED_V1', groupName: 'synthetic', lucky: false, pointsAmount: 17, bonuses: [] }

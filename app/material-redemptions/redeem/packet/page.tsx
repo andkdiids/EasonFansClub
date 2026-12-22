@@ -9,5 +9,5 @@ export const metadata={title:'口令红包 · 私家E院'}
 export default async function PacketPage(){
  const user=await getCurrentUser()
  if(!user) redirect('/login?redirect=%2Fmaterial-redemptions%2Fredeem%2Fpacket')
- return <PacketClient viewerScope={ordinaryReceiptPilotEnabled(user.id)?ordinaryReceiptViewerScope(user.id):undefined}/>
+ return <PacketClient viewerId={user.id} viewerScope={ordinaryReceiptPilotEnabled(user.id)?ordinaryReceiptViewerScope(user.id):undefined}/>
 }

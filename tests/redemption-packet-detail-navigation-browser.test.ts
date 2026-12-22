@@ -7,7 +7,7 @@ test('packet detail refreshes ranking on reopen, keeps paging, and preserves dis
   const bundle = await buildFixtureBundle(`
     import {createRoot} from 'react-dom/client'
     import PacketClient from './app/material-redemptions/redeem/packet/PacketClient'
-    createRoot(document.querySelector('#root')).render(<PacketClient />)
+    createRoot(document.querySelector('#root')).render(<PacketClient viewerId="qa-packet-viewer" />)
   `)
   for (const engine of [chromium, webkit]) {
     const browser=await engine.launch()
