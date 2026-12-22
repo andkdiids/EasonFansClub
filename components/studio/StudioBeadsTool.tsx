@@ -1296,6 +1296,7 @@ export function StudioBeadsTool({ isAuthenticated,viewerId }: Readonly<{ isAuthe
     const localId = projectId || createStudioId()
     const requestedCloudId = cloudProjectId || (projectId && !projectId.startsWith('local-') ? projectId : null)
     const data: BeadProjectData = { version: CURRENT_BEAD_PROJECT_VERSION, tool: 'beads', settings, pattern: patternRef.current, completed: [...completed], layers: layersForPersistence(layers) }
+    const savedFingerprint=JSON.stringify({...data,draftTitle:title,draftPhysicalCover:physicalCoverOverride,draftVisibility:visibility})
     const summary = calculateMaterialList(patternRef.current, packSize)
     const localProject: StudioLocalProject = {
       id: localId,
@@ -1316,6 +1317,8 @@ export function StudioBeadsTool({ isAuthenticated,viewerId }: Readonly<{ isAuthe
     }
     setSaveStatus('saving')
     try {
+      await draftSaveInFlight.current?.catch(()=>false)
+      const savedDraftRevision=draftRevision.current.get(draftSlot)
       await saveLocalStudioProject(localProject,viewerId)
       let resolvedId = localId
       let remoteProject: Partial<StudioLocalProject> | null = null
@@ -1366,12 +1369,15 @@ export function StudioBeadsTool({ isAuthenticated,viewerId }: Readonly<{ isAuthe
       }
       setProjectId(resolvedId)
       setCreatedAt(localProject.createdAt)
-      await draftSaveInFlight.current?.catch(()=>false)
-      if(viewerId){
-        const revision=draftRevision.current.get(draftSlot)
-        if(revision&&await deletePrivateEditorDraft(viewerId,draftSlot,revision))draftRevision.current.set(draftSlot,null)
-      }else clearStudioDraft(draftSlot,viewerId)
-      setSaveStatus('saved')
+      // A cloud response must never clear an edit made while it was pending.
+      if(draftAccountCallbacks.current.fingerprint()===savedFingerprint){
+        if(viewerId){
+          if(savedDraftRevision&&await deletePrivateEditorDraft(viewerId,draftSlot,savedDraftRevision))draftRevision.current.set(draftSlot,null)
+        }else clearStudioDraft(draftSlot,viewerId)
+        lastDraftFingerprint.current=savedFingerprint
+        if(draftAccountCallbacks.current.fingerprint()===savedFingerprint)setSaveStatus('saved')
+        else setSaveStatus('unsaved')
+      }else setSaveStatus('unsaved')
       recordStudioEvent('beads', 'project_save',viewerId)
       if (!silent) showToast(isAuthenticated ? '作品已保存到云端。' : '作品已保存到此设备；登录后可跨设备同步。')
     } catch {
@@ -1379,6 +1385,7 @@ export function StudioBeadsTool({ isAuthenticated,viewerId }: Readonly<{ isAuthe
       if (!silent) showToast(isAuthenticated ? '已保存到此设备，但云端同步失败。' : '已保存到此设备。')
     } finally {
       savingRef.current = false
+      if(draftAccountCallbacks.current.fingerprint()!==savedFingerprint)window.setTimeout(()=>{void draftAccountCallbacks.current.save()},0)
     }
   }, [cloudProjectId, completed, createdAt, dimensionDraft.height, dimensionDraft.width, dimensionError, isAuthenticated, layers, packSize, physicalCoverImage, projectId, reviewStatus, settings, showToast, title, visibility,viewerId,draftSlot])
 

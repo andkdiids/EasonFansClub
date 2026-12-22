@@ -10,7 +10,7 @@ test('same-origin XHR upload attaches only the original non-secret document view
   assert.deepEqual(rows,{'x-ecfc-account-container':'fixture-group','x-ecfc-account-generation':'17'})
   assert.throws(()=>setPinnedUploadView(xhr,{ecfcAccountScope:'other:0'}))
   assert.throws(()=>setPinnedUploadView(xhr,{ecfcAccountScope:'other:3:unexpected'}))
-  for(const key of Object.keys(rows))delete rows[key]
+  for(const key of Object.keys(rows))delete (rows as Record<string,string>)[key]
   setPinnedUploadView(xhr,{ecfcLegacyOwner:'fixture-old',ecfcLegacyVersion:'a'.repeat(64)})
   assert.deepEqual(rows,{'x-ecfc-account-legacy-owner':'fixture-old','x-ecfc-account-legacy-session':'a'.repeat(64)})
   assert.throws(()=>setPinnedUploadView(xhr,{ecfcLegacyOwner:'fixture-old'}))

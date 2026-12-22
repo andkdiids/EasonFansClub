@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { spawn } from 'node:child_process'
+import { spawn,execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
-import { request as httpRequest } from 'node:http'
+import { request as httpRequest,type IncomingMessage } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
 import { readFileSync,writeFileSync,existsSync,readdirSync,mkdtempSync,realpathSync,rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -22,7 +23,7 @@ async function freePort(){
   const address=server.address();assert.ok(address&&typeof address!=='string')
   const port=address.port;await new Promise<void>(resolve=>server.close(()=>resolve()));return port
 }
-function isolatedEnv(port:number){
+function isolatedEnv(port:number,publicOrigin='http://127.0.0.1:'+port){
   const env={...process.env}
   // Next loads dotenv files from the real checkout. Override all their named
   // keys without exposing their values, then supply only synthetic settings.
@@ -35,8 +36,44 @@ function isolatedEnv(port:number){
   }
   Object.assign(env,{NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',WEB_MULTI_ACCOUNT_V1:'1',
     WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
-    MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',REDEMPTION_PACKET_SECRET:'isolated-packet-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:'http://127.0.0.1:'+port,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
+    MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',REDEMPTION_PACKET_SECRET:'isolated-packet-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:publicOrigin,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
   assert.ok(isIsolatedWebAccountQa(env));return env
+}
+/** WebKit does not retain __Host Secure cookies over HTTP loopback. The
+ * disposable local TLS proxy emulates the actual HTTPS deployment without
+ * weakening production cookie security. Only the isolated listener is reachable. */
+async function isolatedTlsProxy(backendPort:number,profileDir:string){
+  const keyPath=path.join(profileDir,'qa-tls-key.pem'),certPath=path.join(profileDir,'qa-tls-cert.pem')
+  const gitOpenSsl='C:\\Program Files\\Git\\usr\\bin\\openssl.exe'
+  const openssl=process.env.WEB_ACCOUNT_QA_OPENSSL||(process.platform==='win32'&&existsSync(gitOpenSsl)?gitOpenSsl:'openssl')
+  execFileSync(openssl,['req','-x509','-nodes','-newkey','rsa:2048','-keyout',keyPath,'-out',certPath,'-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-days','1'],{stdio:'ignore',windowsHide:true})
+  const header=(request:IncomingMessage)=>({...request.headers,'x-forwarded-proto':'https','x-forwarded-host':request.headers.host,'x-forwarded-for':'127.0.0.1'})
+  const proxy=createHttpsServer({key:readFileSync(keyPath),cert:readFileSync(certPath)},(incoming,outgoing)=>{
+    const upstream=httpRequest({hostname:'127.0.0.1',port:backendPort,path:incoming.url,method:incoming.method,headers:header(incoming)},response=>{
+      outgoing.writeHead(response.statusCode??502,response.headers);response.pipe(outgoing)
+    })
+    upstream.on('error',()=>{if(!outgoing.headersSent)outgoing.writeHead(502);outgoing.end()})
+    incoming.on('aborted',()=>upstream.destroy());incoming.pipe(upstream)
+  })
+  const connections=new Set<import('node:stream').Duplex>()
+  proxy.on('connection',socket=>{connections.add(socket);socket.on('close',()=>connections.delete(socket))})
+  proxy.on('upgrade',(incoming,downstream,head)=>{
+    const request=httpRequest({hostname:'127.0.0.1',port:backendPort,path:incoming.url,method:incoming.method,headers:header(incoming)})
+    request.on('upgrade',(response,upstream,rest)=>{
+      const lines=[`HTTP/1.1 ${response.statusCode} ${response.statusMessage}`]
+      for(let i=0;i<response.rawHeaders.length;i+=2)lines.push(response.rawHeaders[i]+': '+response.rawHeaders[i+1])
+      downstream.write(lines.join('\r\n')+'\r\n\r\n')
+      if(head.length)upstream.write(head);if(rest.length)downstream.write(rest)
+      downstream.pipe(upstream);upstream.pipe(downstream)
+      downstream.on('close',()=>upstream.destroy());upstream.on('close',()=>downstream.destroy())
+      downstream.on('error',()=>upstream.destroy());upstream.on('error',()=>downstream.destroy())
+    })
+    request.on('response',response=>{response.resume();downstream.destroy()})
+    request.on('error',()=>downstream.destroy());request.end()
+  })
+  await new Promise<void>(resolve=>proxy.listen(0,'127.0.0.1',resolve))
+  const address=proxy.address();assert.ok(address&&typeof address!=='string')
+  return {origin:'https://127.0.0.1:'+address.port,close:async()=>{for(const socket of connections)socket.destroy();await new Promise<void>(resolve=>proxy.close(()=>resolve()))}}
 }
 const a={id:'synthetic-next-admin-a',uid:992011,email:'qa-a@example.invalid',name:'Synthetic Admin A',points:111,role:'SUPER_ADMIN' as const}
 const b={id:'synthetic-next-user-b',uid:992012,email:'qa-b@example.invalid',name:'Synthetic Member B',points:999,role:'USER' as const}
@@ -92,7 +129,9 @@ async function assertPrivate(page:Page,own:typeof a|typeof b,other:typeof a|type
 
 test('real Next document, existing login, add, two tabs, stale writes, admin permission and private business reads', {skip:!isolated,timeout:420000},async()=>{
   const db=new PrismaClient({datasources:{db:{url}}})
-  const port=await freePort(),origin='http://127.0.0.1:'+port
+  const port=await freePort(),backendOrigin='http://127.0.0.1:'+port
+  const engine=process.env.WEB_ACCOUNT_BROWSER_ENGINE==='webkit'?webkit:chromium
+  let origin=backendOrigin,secureProxy:Awaited<ReturnType<typeof isolatedTlsProxy>>|undefined
   let server:ReturnType<typeof spawn>|undefined
   let browserContext:BrowserContext|undefined
   const tempRoot=realpathSync(tmpdir())
@@ -106,7 +145,8 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       await db.notification.create({data:{recipientId:u.id,type:'SYSTEM',title:u.id+'-notice'}})
       await db.postDraft.create({data:{userId:u.id,title:u.id+'-draft',content:u.id+'-private',imageUrls:[]}})
     }
-    server=spawn(process.execPath,['--max-old-space-size=3072','--import','tsx','server.ts'],{cwd:process.cwd(),env:isolatedEnv(port),windowsHide:true,stdio:['ignore','pipe','pipe']})
+    if(engine===webkit){secureProxy=await isolatedTlsProxy(port,profileDir);origin=secureProxy.origin}
+    server=spawn(process.execPath,['--max-old-space-size=3072','--import','tsx','server.ts'],{cwd:process.cwd(),env:isolatedEnv(port,origin),windowsHide:true,stdio:['ignore','pipe','pipe']})
     const capture=(chunk:Buffer)=>{logs=(logs+chunk.toString()).slice(-12000)}
     server.stdout?.on('data',capture);server.stderr?.on('data',capture)
     for(let i=0;i<120&&!logs.includes('Next + realtime server listening');i++){if(server.exitCode!==null)throw Error('isolated app exited');await pause(500)}
@@ -117,19 +157,18 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     }
     for(const rejected of [await proxyAdmission(port,'ecfc.fans','https://www.ecfc.fans'),await proxyAdmission(port,'ecfc.fans','https://ecfc.fans','www.ecfc.fans')]){assert.equal(rejected.status,403,JSON.stringify(rejected));assert.ok(['CSRF_BLOCKED','INVALID_ORIGIN'].includes(rejected.code),JSON.stringify(rejected))}
     console.info('[isolated actual Next proxy] both production Host origins admitted only up to explicit login proof; sibling/spoofed forwarding refused')
-    const nativeLogin=await fetch(origin+'/api/mobile/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({identifierType:'email',identifier:a.email,password})})
+    const nativeLogin=await fetch(backendOrigin+'/api/mobile/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({identifierType:'email',identifier:a.email,password})})
     assert.equal(nativeLogin.status,200)
     const nativeAuth=await nativeLogin.json()
     assert.equal(nativeAuth.user?.id,a.id);assert.equal(typeof nativeAuth.accessToken,'string')
     const nativeHeaders={authorization:'Bearer '+nativeAuth.accessToken}
     const nativeMe=async()=>{
-      const response=await fetch(origin+'/api/mobile/auth/me',{headers:nativeHeaders})
+      const response=await fetch(backendOrigin+'/api/mobile/auth/me',{headers:nativeHeaders})
       assert.equal(response.status,200)
       assert.equal((await response.json()).user?.id,a.id)
     }
     await nativeMe()
-    const browserOptions={headless:true,viewport:{width:390,height:844},serviceWorkers:'block' as const}
-    const engine=process.env.WEB_ACCOUNT_BROWSER_ENGINE==='webkit'?webkit:chromium
+    const browserOptions={headless:true,viewport:{width:390,height:844},serviceWorkers:'block' as const,ignoreHTTPSErrors:engine===webkit}
     const context=await engine.launchPersistentContext(profileDir,browserOptions);browserContext=context
     await context.route('**/*',route=>{const target=new URL(route.request().url());return target.origin===origin?route.continue():route.abort()})
     const page=await context.newPage()
@@ -165,12 +204,12 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     await waitIdentity(other,b.id)
     await assertPrivate(page,b,a)
     await nativeMe()
-    const refreshed=await fetch(origin+'/api/mobile/auth/refresh',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({refreshToken:nativeAuth.refreshToken})})
+    const refreshed=await fetch(backendOrigin+'/api/mobile/auth/refresh',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({refreshToken:nativeAuth.refreshToken})})
     assert.equal(refreshed.status,200)
     const rotated=await refreshed.json();assert.equal(typeof rotated.accessToken,'string');assert.notEqual(rotated.refreshToken,nativeAuth.refreshToken)
     nativeHeaders.authorization='Bearer '+rotated.accessToken
     await nativeMe()
-    const nativeCheckin=await fetch(origin+'/api/checkin',{headers:nativeHeaders})
+    const nativeCheckin=await fetch(backendOrigin+'/api/checkin',{headers:nativeHeaders})
     assert.equal(nativeCheckin.status,200);assert.equal((await nativeCheckin.json()).points,a.points)
     const syntheticCookie=webAccountCookieName+'='+groupCookie.value
     // APIRequestContext is a separate HTTP client; unlike Chromium it need not
@@ -179,7 +218,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const currentScope=String(await page.locator('html').getAttribute('data-ecfc-account-scope')).split(':')
     const validApi=await context.request.get(origin+'/api/auth/me',{headers:{cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1]}})
     assert.equal(validApi.status(),200);assert.equal((await validApi.json()).user?.id,b.id)
-    const mixed=await fetch(origin+'/api/mobile/auth/me',{headers:{...nativeHeaders,cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1]}})
+    const mixed=await fetch(backendOrigin+'/api/mobile/auth/me',{headers:{...nativeHeaders,cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1]}})
     assert.equal(mixed.status,401)
     const staleHeaders={cookie:syntheticCookie,'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation,origin,'content-type':'application/json'}
     const staleRead=await context.request.get(origin+'/api/posts/draft',{headers:staleHeaders})
@@ -255,7 +294,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(await db.pointLog.count({where:{businessKey:'material-redemption:'+order.id}}),1)
     assert.equal((await db.materialRedemption.findUniqueOrThrow({where:{id:materialId}})).stockRemaining,2)
     await nativeMe()
-    const nativeAfter=await fetch(origin+'/api/checkin',{headers:nativeHeaders})
+    const nativeAfter=await fetch(backendOrigin+'/api/checkin',{headers:nativeHeaders})
     assert.equal(nativeAfter.status,200);assert.equal((await nativeAfter.json()).points,a.points-7)
     console.info('[isolated native bearer] actual native login remained independent of browser A/B switch; mixed account proof rejected')
     console.info('[isolated actual material exchange] confirmed A debit blocked then switched to B; one A order and ledger, B receipt hidden, cross-retry denied, A retry idempotent')
@@ -331,6 +370,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     throw error
   }finally{
     await browserContext?.close().catch(()=>undefined)
+    await secureProxy?.close()
     if(server&&server.exitCode===null){server.kill();await Promise.race([new Promise<void>(resolve=>server!.once('exit',()=>resolve())),pause(3000)])}
     await db.$disconnect()
     // Only restore the known generated change; never overwrite user edits.
