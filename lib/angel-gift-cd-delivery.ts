@@ -5,17 +5,17 @@ const idPattern = /^[A-Za-z0-9_-]{1,80}$/
 const allowedMedia = new Set(['audio/wav', 'audio/mpeg', 'audio/ogg', 'audio/mp4', 'audio/webm'])
 const maxMetadataBytes = 1024
 const maxClipBytes = 32 * 1024 * 1024
-type Viewer = Readonly<{ id: string; sessionScope: string }>
+export type Viewer = Readonly<{ id: string; sessionScope: string }>
 type Selection = Readonly<{ campaignId: string; prizeId: string }>
 type Target = Readonly<{ clipId: string; revision: string }>
 type Asset = Readonly<Target & { assetId: string; assetVersion: string; size: number; contentType: string }>
-type Grant = Readonly<{
+export type Grant = Readonly<{
   viewerId: string
   selection: Selection
   policy: Omit<CdPreviewPolicy, 'nowMs' | 'featureEnabled'>
   asset: Asset
 }>
-type Lookup = { by: 'selection'; selection: Selection } | { by: 'clip'; target: Target }
+export type Lookup = { by: 'selection'; selection: Selection } | { by: 'clip'; target: Target }
 type Slice = Readonly<{ start: number; end: number }>
 type StorageFingerprint = Readonly<Pick<Asset, 'assetVersion' | 'size' | 'contentType'>>
 

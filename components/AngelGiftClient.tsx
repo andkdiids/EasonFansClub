@@ -395,7 +395,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
       resetDeck()
       setDeckOpen(false)
     }
-  }, [cancelDeckDrag, cdAudio, data.user?.id, deckEnabled, deckOpen, resetDeck, transport.tray])
+  }, [cancelDeckDrag, cdAudio, data.user?.id, deckEnabled, deckOpen, resetDeck, transport.tray,setDeckOpen])
   const loaded = transport.tray
   const deckSurface = deck ? <>
     <AngelGiftCdDeck expanded={deckOpen} onExpandedChange={open=>{gestures.cancel();setDeckOpen(open)}}

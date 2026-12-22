@@ -151,7 +151,8 @@ function RootSurface({children,viewerId,scope,owned,legacy}:{children:ReactNode;
   const state=useCdRootState(viewerId,scope,owned,legacy)
   const path=usePathname()
   const tray=state.transport.tray
-  useEffect(()=>{if(path!=='/angel-gift')state.setExpanded(false)},[path,state.setExpanded])
+  const setExpanded=state.setExpanded
+  useEffect(()=>{if(path!=='/angel-gift')setExpanded(false)},[path,setExpanded])
   return <Context.Provider value={state}>{children}
     {path!=='/angel-gift'&&tray&&<AngelGiftCdDeck expanded={state.expanded} onExpandedChange={state.setExpanded}
       tray={{serial:tray.serial,title:tray.disc.title,phase:tray.phase,from:tray.from,face:<CdDeckDisc prize={tray.disc}/>}}

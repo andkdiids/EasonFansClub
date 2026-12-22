@@ -116,6 +116,23 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec prisma generate
 
+      - name: Verify CD song binding and hidden eligibility on isolated MySQL
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_cd_binding_qa
+          CD_BINDING_MYSQL_QA: '1'
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE ecfc_cd_binding_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          git fetch --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:prisma/schema.prisma" > prisma/cd_binding_base.prisma
+          pnpm exec prisma db push --schema prisma/cd_binding_base.prisma --skip-generate
+          for migration in prisma/migrations/20261222121600_badge_cd_music_binding/migration.sql prisma/migrations/20261222122000_badge_cd_clip_authorization/migration.sql; do
+            mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_cd_binding_qa < "$migration"
+          done
+          pnpm exec tsx --test tests/angel-gift-cd-binding.mysql.integration.ts
+
       - name: Verify prescription badge matched credits and idempotent grants on isolated MySQL
         env:
           DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/ecfc_prescription_badge_qa
