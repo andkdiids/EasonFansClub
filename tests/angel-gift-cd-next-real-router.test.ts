@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
 import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
@@ -10,7 +11,7 @@ const fixtureFiles = [
   'components/AngelGiftCdDeck.tsx', 'components/angelGiftCdDeck.module.css',
   'components/angel-gift-cd-audio.ts', 'lib/angel-gift-cd-mechanical-cue.ts',
   'lib/angel-gift-cd-player-bridge.ts', 'lib/angel-gift-audio-ownership.ts', 'lib/angel-gift-cd-preview.ts',
-  'lib/angel-gift-cd-delivery.ts', 'lib/protected-audio.ts', 'lib/guess-song-storage.ts', 'lib/music-browser-playback.ts',
+  'lib/angel-gift-cd-delivery.ts', 'lib/angel-gift-cd-origin.ts', 'lib/protected-audio.ts', 'lib/guess-song-storage.ts', 'lib/music-browser-playback.ts',
   'lib/utils/uuid.ts', 'lib/music-playback.ts', 'lib/image-variants.ts', 'lib/images.ts', 'lib/media-url.ts', 'types/music-cassette.ts',
 ]
 const runner = `
@@ -120,6 +121,24 @@ test('real Next App Router fixture: CD ownership persists across Link then inval
       })
     })
     const address='http://127.0.0.1:'+port
+    // Emulate Nginx's exact host/proto on real Next custom listener. This
+    // reaches the same production origin adapter without any external call.
+    const proxyCall=(pathname:string,headers:Record<string,string>,method='GET')=>new Promise<{status:number;body:Buffer}>((resolve,reject)=>{
+      const body=method==='POST'?JSON.stringify({campaignId:'synthetic-campaign',prizeId:'public-prize'}):undefined
+      const req=httpRequest({hostname:'127.0.0.1',port,path:pathname,method,headers:{...headers,...(body?{'content-length':Buffer.byteLength(body)}:{})}},res=>{
+        const chunks:Buffer[]=[];res.on('data',v=>chunks.push(Buffer.from(v)));res.on('end',()=>resolve({status:res.statusCode??0,body:Buffer.concat(chunks)}))
+      });req.on('error',reject);req.end(body)
+    })
+    for(const host of ['ecfc.fans','www.ecfc.fans']){
+      const headers={host,'x-forwarded-host':host,'x-forwarded-proto':'https',origin:'https://'+host,'sec-fetch-site':'same-origin',cookie:'cd-fixture-scope=group-a','content-type':'application/json'}
+      const viaProxy=await proxyCall('/api/angel-gift/cd-preview',headers,'POST')
+      assert.equal(viaProxy.status,200,'actual Next proxy '+host+': '+viaProxy.body.toString())
+      const range=await proxyCall('/api/angel-gift/cd-preview/synthetic/audio?revision=immutable',{...headers,range:'bytes=0-43'})
+      assert.equal(range.status,206);assert.equal(range.body.subarray(0,4).toString(),'RIFF')
+      const cross=await proxyCall('/api/angel-gift/cd-preview',{...headers,origin:'https://other.example'},'POST')
+      assert.equal(cross.status,404)
+    }
+    t.diagnostic('Real production-shaped Next ingress preflight + WAV Range passed on both exact public hosts; cross-origin denied.')
     browser=await chromium.launch({args:['--mute-audio']})
     const context=await browser.newContext({viewport:{width:1280,height:800}})
     await context.addCookies([{name:'cd-fixture-scope',value:'group-a',url:address}])

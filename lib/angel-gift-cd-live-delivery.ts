@@ -5,6 +5,7 @@ import { requireRequestUser } from '@/lib/security'
 import { buildGuessSongObjectKey,getGuessSongObjectMetadata,openGuessSongObjectStream } from '@/lib/guess-song-storage'
 import { createAngelGiftCdDelivery,type Viewer,type Lookup,type Grant } from './angel-gift-cd-delivery'
 import { existingSiteCdPreview } from './badge-cd-existing-preview'
+import { resolveCdDeliveryOrigin } from './angel-gift-cd-origin'
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const clipKey=(revision:string)=>buildGuessSongObjectKey('cd-preview/'+revision+'.wav')
 
@@ -50,9 +51,10 @@ export async function resolveLiveCdGrant(viewer:Viewer,query:Lookup):Promise<Gra
 }
 
 export function cdLiveDelivery(request:Request){
+  const origin=resolveCdDeliveryOrigin(request,{production:process.env.NODE_ENV==='production',port:process.env.PORT??'3000'})
   return createAngelGiftCdDelivery({
-    siteOrigin:new URL(request.url).origin,
-    enabled:()=>process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1',
+    siteOrigin:origin?.siteOrigin??'',transportOrigin:origin?.transportOrigin,
+    enabled:()=>Boolean(origin)&&process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1',
     now:()=>Date.now(),
     async currentViewer(req){
       const result=await requireRequestUser(req)
