@@ -21,6 +21,9 @@ type StorageFingerprint = Readonly<Pick<Asset, 'assetVersion' | 'size' | 'conten
 
 type Dependencies = Readonly<{
   siteOrigin: string
+  // Next may encode its trusted loopback listener in the route URL.
+  // This is not the browser origin and is supplied only by the server adapter.
+  transportOrigin?: string
   enabled?: () => boolean
   now: () => number
   currentViewer(request: Request): Promise<Viewer | null>
@@ -118,7 +121,7 @@ export function createAngelGiftCdDelivery(deps: Dependencies) {
     return !request.signal.aborted && deps.enabled?.() === true
   }
   function sameOrigin(request: Request, requireOrigin: boolean) {
-    if (new URL(request.url).origin !== deps.siteOrigin) return false
+    if (new URL(request.url).origin !== (deps.transportOrigin ?? deps.siteOrigin)) return false
     const origin = request.headers.get('origin')
     const site = request.headers.get('sec-fetch-site')
     return (requireOrigin ? origin === deps.siteOrigin : !origin || origin === deps.siteOrigin)

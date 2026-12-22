@@ -7,6 +7,7 @@ import { createAngelGiftCdDelivery,type Viewer,type Lookup,type Grant } from './
 import { getWebAccountRequestActor, webAccountCookieValues } from './web-account-ingress'
 import { webAccountStore } from './web-account-runtime'
 import { existingSiteCdPreview } from './badge-cd-existing-preview'
+import { resolveCdDeliveryOrigin } from './angel-gift-cd-origin'
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 const clipKey=(revision:string)=>buildGuessSongObjectKey('cd-preview/'+revision+'.wav')
 
@@ -32,7 +33,14 @@ export async function resolveLiveCdGrant(viewer:Viewer,query:Lookup):Promise<Gra
         OR:[{expiresAt:null},{expiresAt:{gt:now}}]},select:{id:true}}))
       const prize=await prisma.pharmacyPrize.findFirst({where:{
         type:'BADGE',badgeId:clip.badgeId,enabled:true,weight:{gt:0},
-        Campaign:{status:{in:['ACTIVE','PAUSED','ENDED']},OR:[{startsAt:null},{startsAt:{lte:now}}]},
+        // The campaign page derives ACTIVE from published SCHEDULED + elapsed
+        // start time. Do not require an administrator to rewrite the stored
+        // enum after opening. Future or malformed schedules and DRAFT remain
+        // denied, including direct revision audio requests.
+        Campaign:{OR:[
+          {status:{in:['ACTIVE','PAUSED','ENDED']},OR:[{startsAt:null},{startsAt:{lte:now}}]},
+          {status:'SCHEDULED',startsAt:{lte:now}},
+        ]},
         Badge:{isActive:true,isEnabled:true,...(!owned?{visibility:'PUBLIC'}:{})},
         ...(!owned?{isHidden:false}:{}),
         ...(query.by==='selection'?{id:query.selection.prizeId,campaignId:query.selection.campaignId}:{})
@@ -52,9 +60,10 @@ export async function resolveLiveCdGrant(viewer:Viewer,query:Lookup):Promise<Gra
 }
 
 export function cdLiveDelivery(request:Request){
+  const origin=resolveCdDeliveryOrigin(request,{production:process.env.NODE_ENV==='production',port:process.env.PORT??'3000'})
   return createAngelGiftCdDelivery({
-    siteOrigin:new URL(request.url).origin,
-    enabled:()=>process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1',
+    siteOrigin:origin?.siteOrigin??'',transportOrigin:origin?.transportOrigin,
+    enabled:()=>Boolean(origin)&&process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1',
     now:()=>Date.now(),
     async currentViewer(req){
       const result=await requireRequestUser(req)
