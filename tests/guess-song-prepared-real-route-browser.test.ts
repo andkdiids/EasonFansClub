@@ -61,7 +61,7 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
   let playableFetches = 0
   let routeTiming = ''
   let delayedWaitAckReleased = false
-  let delayedWaitAckAbandoned = false
+  let syncArrivedBeforeWaitAck = false
   let bufferSyncRequests = 0
   const routeErrors: unknown[] = []
   const audioRequests: {method?: string; range?: string; status: number; sessionCookie: boolean}[] = []
@@ -117,7 +117,8 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
       if (phase === 'buffer-sync') {
         bufferSyncRequests++
         if (process.env.GUESS_SONG_QA_LATE_WAIT_ACK === '1') {
-          assert.ok(delayedWaitAckReleased || delayedWaitAckAbandoned, 'buffer sync must wait for the acknowledgement or transport timeout')
+          syncArrivedBeforeWaitAck = !delayedWaitAckReleased
+          if (!waitAckTimeout) assert.ok(delayedWaitAckReleased, 'buffer sync must wait for an accepted acknowledgement')
         }
       }
       const headers = new Headers(req.headers as Record<string,string>)
@@ -130,7 +131,6 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
       if (path.endsWith('/audio')) audioRequests.push({method:req.method, range:req.headers.range, status:response.status, sessionCookie:(req.headers.cookie ?? '').split(';').some(value => value.trim().startsWith(authCookieName + '='))})
       if (path.endsWith('/audio') && response.ok) routeTiming = response.headers.get('server-timing') ?? ''
       if (stallMidstream && process.env.GUESS_SONG_QA_LATE_WAIT_ACK === '1' && phase === 'buffer-wait') {
-        res.once('close', () => { if (!res.writableEnded) delayedWaitAckAbandoned = true })
         await lastData
         await delay(waitAckTimeout || staleWaitAck ? 2_000 : 200)
         delayedWaitAckReleased = true
@@ -177,6 +177,22 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
       fixtureCookie = authCookieName + '=' + await createSessionToken(user) + '; Path=/; HttpOnly; SameSite=Lax'
       const page=await context.newPage()
       await page.goto(origin+'/fixture-login')
+      if (waitAckTimeout) await page.evaluate(() => {
+        // Observe the real fetch rejection without changing its promise outcome.
+        // A browser timeout need not close the HTTP connection before the next
+        // request arrives; the server socket is not evidence of client timeout.
+        const realFetch = window.fetch.bind(window)
+        window.fetch = async (...args: Parameters<typeof fetch>) => {
+          try { return await realFetch(...args) }
+          catch (error) {
+            const init = args[1]
+            if (typeof init?.body === 'string' && JSON.parse(init.body).phase === 'buffer-wait') {
+              document.documentElement.dataset.listenWaitAckError = error instanceof Error ? error.name : String(error)
+            }
+            throw error
+          }
+        }
+      })
       assert.equal((await context.request.get(origin+apiPath)).status(),200,'fixture session must authenticate with an HTTP-issued cookie')
       if(fixture.css) await page.addStyleTag({content:fixture.css})
       await page.addScriptTag({content:fixture.js})
@@ -235,7 +251,7 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
         await cassette.getByText('正在播放',{exact:true}).waitFor({timeout:8_000})
         if (recoveryEnabled) {
           const syncResponse = await sync
-          assert.equal(syncResponse?.status(),200)
+          assert.equal(syncResponse?.status(),200,routeErrors.map(String).join('; '))
           const recovered = await prisma.guessSongSessionQuestion.findUniqueOrThrow({where:{id:qid}})
           const credit = recovered.answerDeadlineAt!.getTime()-played.answerDeadlineAt!.getTime()
           assert.ok(credit>=500 && credit<=3000, 'server must persist bounded recovered time: '+credit)
@@ -244,7 +260,11 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
           assert.equal(await prisma.guessSongPlayRequest.count({where:{sessionQuestionId:qid}}),1)
           const totals = await prisma.guessSongSession.findUniqueOrThrow({where:{id},select:{score:true,wrongCount:true,totalPlayCount:true}})
           assert.deepEqual(totals,{score:0,wrongCount:0,totalPlayCount:1})
-          if (waitAckTimeout) assert.ok(delayedWaitAckAbandoned, 'the deliberately delayed wait ACK must time out')
+          if (waitAckTimeout) {
+            assert.equal(syncArrivedBeforeWaitAck,true,'sync must recover before the deliberately withheld ACK arrives')
+            assert.match(await page.locator('html').getAttribute('data-listen-wait-ack-error') || '', /^(TimeoutError|AbortError)$/,
+              'the browser fetch itself, not a socket-close event, must prove the real ACK timeout')
+          }
           assert.equal((await syncResponse!.json()).data.answerDeadlineAt,recovered.answerDeadlineAt!.toISOString())
           await delay(1_050)
           const resumed = Number.parseInt(await clock.innerText(),10)
