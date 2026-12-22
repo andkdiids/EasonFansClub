@@ -37,6 +37,9 @@ test('isolated Web containers accept only their own valid slots; parallel switch
 
     assert.equal(await store.resolve(createWebAccountHandle().handle), null)
     assert.equal(await store.resolve(detached.handle), null)
+    assert.deepEqual(await store.resolveRecovery(detached.handle), { containerId: another.id, generation: another.generation })
+    assert.equal(await store.resolveRecovery(fixture.handle), null)
+    assert.equal(await store.resolveRecovery(createWebAccountHandle().handle), null)
     assert.equal((await store.switch(fixture.handle, view('1'), foreign.id)).code, 'SLOT_NOT_AVAILABLE')
     assert.equal((await store.switch(fixture.handle, view('1'), sc.id)).code, 'REAUTH_REQUIRED')
     const pinned = await store.admitWrite(fixture.handle, view('1'))
@@ -53,12 +56,14 @@ test('isolated Web containers accept only their own valid slots; parallel switch
     assert.equal((await store.resolve(fixture.handle))?.generation, 2)
     await db.accountSecurityLog.create({ data: { userId: b, action: 'PASSWORD_RESET_SUCCEEDED', createdAt: now } })
     assert.equal(await store.resolve(fixture.handle), null)
+    assert.deepEqual(await store.resolveRecovery(fixture.handle), { containerId: group.id, generation: 2 })
     assert.equal((await store.switch(fixture.handle, view('2'), sb.id)).code, 'REAUTH_REQUIRED')
     assert.equal((await store.switch(fixture.handle, view('2'), sa.id)).code, 'SWITCHED')
     assert.equal((await store.resolve(fixture.handle))?.userId, a)
     await db.webAccountContainer.update({ where: { id: group.id }, data: { activeSlotId: foreign.id } })
     assert.equal(await store.resolve(fixture.handle), null)
     await db.webAccountContainer.update({ where: { id: group.id }, data: { revokedAt: now } })
+    assert.equal(await store.resolveRecovery(fixture.handle), null)
     assert.equal((await store.switch(fixture.handle, view('3'), sa.id)).code, 'AUTH_REQUIRED')
   } finally {
     await db.webAccountContainer.deleteMany({ where: { handleDigest: { in: [fixture.digest, detached.digest] } } })
@@ -112,6 +117,7 @@ test('synthetic account lifecycle stays within one browser and expires without c
     tick += 100
     const removed = await store.remove(group.handle, view(3), 'active')
     assert.deepEqual(removed, { code: 'REMOVED', activeSlotId: null, generation: 4 })
+    assert.deepEqual(await store.resolveRecovery(group.handle), { containerId: group.actor.containerId, generation: 4 })
     assert.equal(await store.resolve(group.handle), null)
     assert.equal((await store.addOrReverify(group.handle, view(4), login(notSaved), 2)).code, 'AUTH_REQUIRED')
     assert.equal((await store.switch(group.handle, view(4), group.actor.slotId)).code, 'SWITCHED')
@@ -123,6 +129,7 @@ test('synthetic account lifecycle stays within one browser and expires without c
     assert.equal((await store.resolve(unrelated.handle))?.userId, c)
     tick = start + 900_000
     assert.equal(await store.resolve(unrelated.handle), null)
+    assert.equal(await store.resolveRecovery(unrelated.handle), null)
   } finally {
     await db.webAccountContainer.deleteMany({ where: { id: { in: receipts.map(x => x.containerId) } } })
     await db.user.deleteMany({ where: { id: { in: [a, b, c] } } })

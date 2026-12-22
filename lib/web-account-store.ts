@@ -26,6 +26,7 @@ function actorFor(container: Container, slot: Slot): WebAccountActor {
 }
 
 export type WebAccountView = Readonly<{ containerId: string; generation: string | null }>
+export type WebAccountRecoveryView = Readonly<{ containerId: string; generation: number }>
 
 type VerifiedWebLogin = Readonly<{ userId: string; authenticatedAt: Date; expiresAt: Date }>
 
@@ -70,6 +71,20 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
         const slot = await findSlot(tx, container.id, container.activeSlotId)
         if (!slot || !validAt(slot, now) || !(await validateSlot(tx, slot))) return null
         return actorFor(container, slot)
+      }, { isolationLevel: 'RepeatableRead' })
+    },
+
+    /** Recovery authenticates the browser container, never a user actor. */
+    async resolveRecovery(handle: string): Promise<WebAccountRecoveryView | null> {
+      const digest = digestWebAccountHandle(handle)
+      if (!digest) return null
+      return db.$transaction(async (tx) => {
+        const now = getNow()
+        const container = await tx.webAccountContainer.findUnique({ where: { handleDigest: digest }, select: containerSelect })
+        if (!container || !validAt(container, now)) return null
+        const slot = await findSlot(tx, container.id, container.activeSlotId)
+        if (slot && validAt(slot, now) && await validateSlot(tx, slot)) return null
+        return { containerId: container.id, generation: container.generation }
       }, { isolationLevel: 'RepeatableRead' })
     },
 

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { WebAccountActor } from './web-account-store'
+import type { WebAccountActor, WebAccountRecoveryView } from './web-account-store'
 import { parseWebAccountViewGeneration } from './web-account-session-fence'
 import { webAccountCookieName } from './web-account-web-policy'
 import { issueWebAccountEdgeAdmission, webAccountAdmissionHeader } from './web-account-edge-admission'
@@ -8,6 +8,10 @@ import { issueWebAccountEdgeAdmission, webAccountAdmissionHeader } from './web-a
 const contextKey = Symbol.for('ecfc.web-account.request-context.v1')
 const shared = globalThis as typeof globalThis & { [contextKey]?: AsyncLocalStorage<Readonly<WebAccountActor>> }
 const scope = shared[contextKey] ??= new AsyncLocalStorage<Readonly<WebAccountActor>>()
+const recoveryKey = Symbol.for('ecfc.web-account.recovery-context.v1')
+const recoveryShared = globalThis as typeof globalThis & { [recoveryKey]?: AsyncLocalStorage<WebAccountRecoveryView> }
+const recoveryScope = recoveryShared[recoveryKey] ??= new AsyncLocalStorage<WebAccountRecoveryView>()
+export const getWebAccountRecoveryView = () => recoveryScope.getStore()
 
 export const getWebAccountRequestActor = () => scope.getStore()
 
@@ -53,6 +57,7 @@ export function isAccountSettingsDocument(request: IncomingMessage) {
 export function withWebAccountIngress(
   handle: Handler, resolve: Resolver, enabled: () => boolean,
   edgeSecret?: () => string | undefined,
+  resolveRecovery?: (handle: string) => Promise<WebAccountRecoveryView | null>,
 ): Handler {
   return async (request, response) => {
     // Never trust an admission header supplied by a client, even on legacy traffic.
@@ -84,15 +89,20 @@ export function withWebAccountIngress(
     } catch {
       return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
     }
-    if (!actor) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
-
     // Default to a fence even for document/RSC reads; only the framework's
     // explicit new-document bootstrap may issue a page view later. Header
     // claims never imply a fresh document or an authenticated actor.
     const assertion = request.headers['x-ecfc-account-generation']
     const container = request.headers['x-ecfc-account-container']
     const isUnassertedSettingsDocument = assertion === undefined && container === undefined && isAccountSettingsDocument(request)
-    if (!isUnassertedSettingsDocument && (container !== actor.containerId
+    let recovery: WebAccountRecoveryView | null = null
+    if (!actor) {
+      if (isUnassertedSettingsDocument && resolveRecovery) {
+        try { recovery = await resolveRecovery(handles[0]) } catch { return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE') }
+      }
+      if (!recovery) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
+    }
+    if (actor && !isUnassertedSettingsDocument && (container !== actor.containerId
       || typeof assertion !== 'string' || parseWebAccountViewGeneration(assertion) !== actor.generation)) {
       return finish(response, 409, 'STALE_ACCOUNT_VIEW')
     }
@@ -111,6 +121,8 @@ export function withWebAccountIngress(
     }
 
     response.setHeader('cache-control', 'private, no-store')
+    if (recovery) return recoveryScope.run(Object.freeze({ ...recovery }), () => handle(request, response))
+    if (!actor) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
     return scope.run(Object.freeze({ ...actor }), () => handle(request, response))
   }
 }

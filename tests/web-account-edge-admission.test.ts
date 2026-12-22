@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createServer, request as requestHttp } from 'node:http'
 import { NextRequest } from 'next/server'
 import { issueWebAccountEdgeAdmission, verifyWebAccountEdgeAdmission, webAccountAdmissionHeader } from '../lib/web-account-edge-admission'
-import { withWebAccountIngress, getWebAccountRequestActor } from '../lib/web-account-ingress'
+import { withWebAccountIngress, getWebAccountRequestActor, getWebAccountRecoveryView } from '../lib/web-account-ingress'
 import { createWebAccountHandle } from '../lib/web-account-session-fence'
 import { webAccountCookieName } from '../lib/web-account-web-policy'
 import { middleware } from '../middleware'
@@ -98,4 +98,36 @@ test('Edge middleware only accepts the short-lived Node proof, and strips it fro
     if (previousFlag === undefined) delete process.env.WEB_MULTI_ACCOUNT_V1
     else process.env.WEB_MULTI_ACCOUNT_V1 = previousFlag
   }
+})
+test('expired or absent active slot receives only a browser-scoped recovery document, never a business actor', async () => {
+  const recovery = { containerId: 'recovery-group', generation: 7 }
+  const handle = createWebAccountHandle().handle
+  const handler = withWebAccountIngress(async (req, res) => {
+    const proof = req.headers[webAccountAdmissionHeader]
+    const signed = typeof proof === 'string' &&
+      await verifyWebAccountEdgeAdmission(proof, { cookie: handle, method: req.method ?? '', pathname: req.url?.split('?')[0] ?? '' }, secret)
+    res.end(JSON.stringify({ signed, actor: getWebAccountRequestActor() ?? null, recovery: getWebAccountRecoveryView() ?? null }))
+  }, async () => null, () => true, () => secret, async (value) => value === handle ? recovery : null)
+  const server = createServer((req, res) => { void handler(req, res) })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const addr = server.address()
+  assert.ok(addr && typeof addr !== 'string')
+  const nav = { accept: 'text/html', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+  const view = { 'x-ecfc-account-container': recovery.containerId, 'x-ecfc-account-generation': String(recovery.generation) }
+  const call = (path: string, headers: Record<string,string> = {}, method = 'GET', value = handle) =>
+    new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+      const req = requestHttp({ host:'127.0.0.1',port:addr.port,path,method,headers:{cookie:webAccountCookieName+'='+value,...headers} },res=>{
+        let body='';res.setEncoding('utf8');res.on('data',chunk=>{body+=String(chunk)});res.on('end',()=>resolve({status:res.statusCode??0,body:JSON.parse(body)}))
+      });req.on('error',reject);req.end()
+    })
+  try {
+    assert.deepEqual(await call('/settings/accounts',nav), { status:200,body:{ signed:true,actor:null,recovery } })
+    assert.equal((await call('/settings/accounts',{...nav,rsc:'1'})).status,401)
+    assert.equal((await call('/settings/accounts',view)).status,401)
+    assert.equal((await call('/settings/accounts',nav,'POST')).status,401)
+    assert.equal((await call('/api/balance',view)).status,401)
+    assert.equal((await call('/api/balance',nav)).status,401)
+    assert.equal((await call('/settings/accounts',nav,'GET',createWebAccountHandle().handle)).status,401)
+    assert.deepEqual((await call('/api/auth/web-accounts',view)).body,{signed:false,actor:null,recovery:null})
+  } finally { server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve())) }
 })

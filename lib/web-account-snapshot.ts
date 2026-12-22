@@ -69,7 +69,7 @@ export function parseAccountSwitcherSnapshot(reply: Readonly<{ code: string; ok:
 /** A settings document never adopts a newly observed actor without a new document. */
 export function snapshotForSettingsDocument(
   reply: Readonly<{ code: string; ok: boolean; data?: unknown }>,
-  expected: Readonly<{ ownerId: string; uid: number; view: BrowserAccountView | null }>,
+  expected: Readonly<{ ownerId: string; uid: number; view: BrowserAccountView | null }> | Readonly<{ ownerId: null; uid: null; view: BrowserAccountView }>,
 ): AccountSwitcherSnapshot | null {
   const snapshot = parseAccountSwitcherSnapshot(reply)
   if (!snapshot) return null
@@ -80,5 +80,6 @@ export function snapshotForSettingsDocument(
   if (!snapshot.view || snapshot.view.containerId !== expected.view.containerId ||
       snapshot.view.generation !== expected.view.generation) return null
   const current = snapshot.accounts.find((row) => row.current)
+  if (expected.ownerId === null) return !current || current.status === 'EXPIRED' ? snapshot : null
   return current?.uid === expected.uid && current.status === 'VALID' ? snapshot : null
 }

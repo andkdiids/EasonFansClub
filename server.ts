@@ -273,7 +273,7 @@ async function start() {
     ? startMobilePushWorker()
     : null
 
-  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled, () => process.env.JWT_SECRET)
+  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery)
   const server = createServer((request, response) => {
     void dispatch(request, response)
   })

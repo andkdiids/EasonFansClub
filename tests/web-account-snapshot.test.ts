@@ -26,6 +26,11 @@ test('contracts project the exact saved-account view without unread fields', () 
 test('settings document refuses stale actor, a different browser group, expired active identity and legacy changes', () => {
   const expected = { ownerId: 'old-user-id', uid: 119, view }
   assert.ok(snapshotForSettingsDocument(response([row]), expected))
+  const recovery = { ownerId: null, uid: null, view } as const
+  assert.ok(snapshotForSettingsDocument(response([{ ...row, status: 'EXPIRED' }]), recovery))
+  assert.ok(snapshotForSettingsDocument(response([{ ...row, current: false }]), recovery))
+  assert.equal(snapshotForSettingsDocument(response([row]), recovery), null)
+  assert.equal(snapshotForSettingsDocument(response([{ ...row, current: false }]), { ...recovery, view: { ...view, generation: '2' } }), null)
   assert.equal(snapshotForSettingsDocument(response([{ ...row, uid: 120 }]), expected), null)
   assert.equal(snapshotForSettingsDocument(response([{ ...row, status: 'EXPIRED' }]), expected), null)
   assert.equal(snapshotForSettingsDocument(response([row]), { ...expected, view: { ...view, generation: '2' } }), null)

@@ -28,6 +28,7 @@ export function WebAccountDocumentBoundary({ ownerId, view, children }: Props) {
         const status = await probeWebAccountDocument(identity)
         if (stopped || retiredRef.current || status !== 'changed') return
         retiredRef.current = true
+        stopDraftListener?.()
         // The server confirmed the old view is unusable. Do not move unsaved
         // data to the new account or pretend a stale document can safely save.
         const draft = webAccountDocumentDraftGuard.status(identity.ownerId)

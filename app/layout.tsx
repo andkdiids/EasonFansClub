@@ -12,7 +12,7 @@ import { MusicPlayerProvider } from '@/components/music/MusicPlayerProvider'
 import { CdMusicRoot } from '@/components/CdMusicRoot'
 import { cookies } from 'next/headers'
 import { authCookieName } from '@/lib/auth-cookie'
-import { getWebAccountRequestActor } from '@/lib/web-account-ingress'
+import { getWebAccountRequestActor, getWebAccountRecoveryView } from '@/lib/web-account-ingress'
 import { webAccountDocumentBootstrap } from '@/lib/web-account-document-bootstrap'
 import { isWebAccountRuntimeEnabled } from '@/lib/web-account-runtime'
 import { WebAccountDocumentBoundary } from '@/components/WebAccountDocumentBoundary'
@@ -79,6 +79,14 @@ export function generateMetadata(): Metadata {
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const themeInit = `(function(){try{var t=localStorage.getItem('ecfc-theme');if(t!=='day'&&t!=='midnight')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'day';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t==='midnight'?'dark':'light'}catch(e){}})()`
+  const recovery = getWebAccountRecoveryView()
+  if (recovery) return (
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap({ containerId: recovery.containerId, generation: String(recovery.generation) }) }} /><script dangerouslySetInnerHTML={{ __html: themeInit }} /></head>
+      <body>{children}</body>
+    </html>
+  )
   const cookieUser = await getSessionUserFromCookie()
   const sessionUser = cookieUser ? await getCurrentUser().catch((error) => {
     if (!isAuthServiceUnavailableError(error)) throw error
@@ -148,7 +156,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
         {documentView && <script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap(documentView) }} />}
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('ecfc-theme');if(t!=='day'&&t!=='midnight')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'day';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t==='midnight'?'dark':'light'}catch(e){}})()` }} />
+        <script dangerouslySetInnerHTML={{ __html: themeInit }} />
       </head>
       <body>
         {sessionUser && isWebAccountRuntimeEnabled() ? (

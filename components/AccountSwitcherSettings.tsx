@@ -8,12 +8,13 @@ import { webAccountDocumentDraftGuard, type AccountDraftChoice, type AccountDraf
 import { snapshotForSettingsDocument, type AccountSwitcherSnapshot } from '@/lib/web-account-snapshot'
 import { prepareOtherDocumentDrafts } from '@/lib/web-account-cross-tab-draft'
 
-type Props = Readonly<{ ownerId: string; uid: number; view: BrowserAccountView | null }>
+type Props = Readonly<{ ownerId: string; uid: number; view: BrowserAccountView | null }> | Readonly<{ ownerId: null; uid: null; view: BrowserAccountView }>
 
-export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
+export function AccountSwitcherSettings(props: Props) {
   // The server-rendered identity is immutable for this document. Never adopt
   // another browser view from a late or unexpected list response.
-  const [expected] = useState(() => ({ ownerId, uid, view }))
+  const [expected] = useState(() => props)
+  const ownerId = expected.ownerId
   const [snapshot, setSnapshot] = useState<AccountSwitcherSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [draftNotice, setDraftNotice] = useState('')
@@ -31,7 +32,7 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
       if (cancelled || invalidated.current) return
       const next = snapshotForSettingsDocument(reply, expected)
       setSnapshot(next)
-      if (reply.code === 'STALE_ACCOUNT_VIEW' || (reply.ok && !next)) setStale(true)
+      if (reply.code === 'STALE_ACCOUNT_VIEW' || (reply.ok && !next) || (expected.ownerId === null && reply.code === 'AUTH_REQUIRED')) setStale(true)
       setLoading(false)
     })
     return () => { cancelled = true }
@@ -57,9 +58,37 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
     }
   }, [])
 
+  useEffect(() => {
+    // No private providers are mounted in the recovery document. Reconcile
+    // current group state on resume before letting it initiate another switch.
+    if (expected.ownerId !== null) return
+    let cancelled = false
+    let pending = false
+    const verify = async () => {
+      if (cancelled || pending || invalidated.current || document.visibilityState !== 'visible') return
+      pending = true
+      try {
+        const reply = await createBrowserAccountTransport().list(expected.view)
+        if (cancelled || invalidated.current) return
+        if (reply.code === 'STALE_ACCOUNT_VIEW' || reply.code === 'AUTH_REQUIRED' || (reply.ok && !snapshotForSettingsDocument(reply, expected))) {
+          invalidated.current = true
+          setSnapshot(null)
+          setStale(true)
+          setLoading(false)
+        }
+      } finally { pending = false }
+    }
+    window.addEventListener('focus', verify)
+    window.addEventListener('online', verify)
+    document.addEventListener('visibilitychange', verify)
+    return () => { cancelled = true; window.removeEventListener('focus', verify); window.removeEventListener('online', verify); document.removeEventListener('visibilitychange', verify) }
+  }, [expected])
+
   async function beforeChange() {
     setDraftNotice('')
     if (stale || invalidated.current) return false
+    // Recovery shell contains no business actor or editors, and cannot save or discard a former account's drafts.
+    if (expected.ownerId === null) return true
     const prepared = await webAccountDocumentDraftGuard.plan(expected.ownerId, () => new Promise<AccountDraftChoice>((resolve) => {
       resolveChoice.current = resolve
       setChoiceOpen(true)
@@ -84,7 +113,7 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
     // Only after a confirmed server transition, retire view caches (not UID-
     // scoped drafts), tell other documents to reconcile, and replace the document.
     invalidated.current = true
-    const preserved = draftPlan.current?.confirm() ?? false
+    const preserved = expected.ownerId === null || (draftPlan.current?.confirm() ?? false)
     draftPlan.current = null
     invalidation.current?.notify()
     window.dispatchEvent(new Event('ecfc:account-view-invalidated'))
@@ -119,7 +148,7 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
   </div>
 
   return <>
-    <AccountSwitcherPanel snapshot={snapshot} ownerId={ownerId} beforeChange={beforeChange}
+    <AccountSwitcherPanel snapshot={snapshot} ownerId={ownerId ?? undefined} beforeChange={beforeChange}
       onIdentityChange={confirmedChange} onUncertainOutcome={uncertainOutcome} onRejected={rejected} />
     {draftNotice && <p className="px-4 pb-4 text-sm" role="status">{draftNotice}</p>}
     {choiceOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label="儲存草稿">

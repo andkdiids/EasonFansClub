@@ -115,7 +115,7 @@ export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdenti
             ))}
           </ul>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={actionClass} disabled={working || accounts.length >= snapshot.maxSlots} onClick={() => { setLogin('add'); setConfirm(null) }}>＋ 添加帳號</button>
+            <button type="button" className={actionClass} disabled={working || !ownerId || accounts.length >= snapshot.maxSlots} onClick={() => { setLogin('add'); setConfirm(null) }}>＋ 添加帳號</button>
             {manage && accounts.some((row) => row.current) && <button type="button" disabled={working} className={actionClass} onClick={() => { setConfirm('current'); setLogin(null) }}>退出目前帳號</button>}
             {manage && <button type="button" disabled={working} className={actionClass} onClick={() => { setConfirm('all'); setLogin(null) }}>退出全部帳號</button>}
           </div>
