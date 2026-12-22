@@ -16,7 +16,7 @@ test('Isolated MySQL CD binding: versioned source, hidden eligibility and revoca
  assert.equal(await prisma.user.count(),0)
  const seed=async()=>{
    const s='cd-qa-'+randomUUID()
-   return prisma.user.create({data:{username:s,usernameNormalized:s,nickname:s,email:s+'@example.invalid',passwordHash:'fixture'}})
+   return prisma.user.create({data:{username:s,usernameNormalized:s,nickname:s,email:s+'@example.invalid',emailVerifiedAt:new Date(),passwordHash:'fixture',Profile:{create:{displayName:s}}}})
  }
  try{
   const owner=await seed(),other=await seed()
@@ -59,7 +59,7 @@ test('Isolated MySQL CD binding: versioned source, hidden eligibility and revoca
     const authHeaders={authorization:'Bearer '+access,'content-type':'application/json'}
     const pageUrl='https://ecfc.fans/api/angel-gift?campaignId='+campaign.id
     const routeResponse=await getGiftPage(new Request(pageUrl,{headers:authHeaders}))
-    assert.equal(routeResponse.status,200)
+    assert.equal(routeResponse.status,200,await routeResponse.clone().text())
     assert.match(routeResponse.headers.get('cache-control')||'',/no-store/)
     const preview=(await routeResponse.json()).data as Awaited<ReturnType<typeof getPharmacyPageData>>
     try {
