@@ -27,7 +27,7 @@ test('floating CD deck exposes physical states without audio or draw side effect
       const [supported, setSupported]=useState(false)
       const target=useRef(null)
       const serial=transport.tray?.serial
-      const gesture=useAngelGiftCdDrag({target,onArm:()=>setExpanded(true),onDrop:transport.load})
+      const gesture=useAngelGiftCdDrag({target,onArm:()=>setExpanded(true),onDrop:(disc,point)=>transport.load(disc,point)})
       return <>
         <button id="source" onPointerDown={event=>gesture.begin(event,'fixture-disc')} onClickCapture={gesture.preventDragClick} onClick={()=>setClicks(clicks+1)}>Disc</button>
         <output id="clicks">{clicks}</output>

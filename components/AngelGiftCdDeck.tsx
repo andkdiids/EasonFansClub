@@ -66,6 +66,7 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
   useEffect(() => {
     if (!expanded || dropState !== 'idle') return
     const outside = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-cd-load-quick]')) return
       if (event.target instanceof Node && !surface.current?.contains(event.target)) onExpandedChange(false)
     }
     document.addEventListener('click', outside)
