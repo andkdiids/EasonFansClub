@@ -2086,7 +2086,7 @@ test('code54 rollback restores only verified code53 through the protected releas
 })
 
 test('the checked-in beta43 artifact pin passes real metadata validation and protected rollback', (t) => {
-  const pin = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-internal-beta.json'), 'utf8'))
+  const pin = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-beta43-release-pin.json'), 'utf8'))
   const previous = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-beta41-release-pin.json'), 'utf8'))
   assert.equal(pin.versionCode, 56)
   assert.equal(pin.releaseNotes[5], 'Beta.43 内测版本')
@@ -2136,7 +2136,7 @@ test('the checked-in beta43 artifact pin passes real metadata validation and pro
 
 test('code56 rollback restores only verified code54 through the protected release lock', () => {
   const workflow = readFileSync(path.resolve('.github/workflows/rollback-android-version-to-code54.yml'), 'utf8')
-  const candidate = JSON.parse(readFileSync(path.resolve('scripts/android-internal-beta.json'), 'utf8'))
+  const candidate = JSON.parse(readFileSync(path.resolve('scripts/android-beta43-release-pin.json'), 'utf8'))
   const previous = JSON.parse(readFileSync(path.resolve('scripts/android-beta41-release-pin.json'), 'utf8'))
   assert.equal(candidate.versionCode, 56)
   assert.equal(previous.versionCode, 54)
@@ -2158,4 +2158,56 @@ test('code56 rollback restores only verified code54 through the protected releas
   assert.match(workflow, /PUBLIC_CODE54_OBJECT_MISMATCH/)
   assert.match(workflow, /PUBLIC_VERSION_API_CODE54_RESTORED=VERIFIED/)
   assert.doesNotMatch(workflow, /DATABASE_URL|prisma migrate|pm2 (?:reload|restart) all|StrictHostKeyChecking=no/)
+})
+test('the checked-in beta44 artifact pin passes real metadata validation and protected rollback', (t) => {
+  const pin = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-internal-beta.json'), 'utf8'))
+  const previous = JSON.parse(readFileSync(path.join(process.cwd(), 'scripts/android-beta43-release-pin.json'), 'utf8'))
+  assert.equal(pin.versionCode, 57)
+  assert.equal(pin.mobileCommit, '057cbe76ed0d68d921cdaa5683e7c1a16e84c6a6')
+  assert.equal(pin.builtSource, '56a7dd53f398aa8dee56763f2ebbf65fbe316b0d')
+  assert.equal(pin.sha256, '4B332C3D49F23F74356EB6771E2ACBF0BB19D69E81CF3F0F84F2136FA4A70F1D')
+  assert.equal(pin.size, 185525181)
+  assert.equal(pin.releaseNotes[5], 'Beta.44 内测版本')
+  const current: AndroidReleaseMetadata = {
+    ...metadata, ANDROID_VERSION_NAME: previous.versionName, ANDROID_VERSION_CODE: previous.versionCode,
+    ANDROID_APK_COS_KEY: pin.rollback.objectKey, ANDROID_APK_SHA256: previous.sha256,
+    ANDROID_APK_SIZE: previous.size, ANDROID_RELEASE_NOTES: JSON.stringify(previous.releaseNotes),
+    ANDROID_PUBLISHED_AT: '2026-12-03T03:57:40.000Z',
+  }
+  const desired: AndroidReleaseMetadata = {
+    ...current, ANDROID_VERSION_NAME: pin.versionName, ANDROID_VERSION_CODE: pin.versionCode,
+    ANDROID_APK_COS_KEY: `android/releases/ECFC-${pin.versionName}-internal-code${pin.versionCode}-${pin.mobileCommit}-run123456789-attempt1.apk`,
+    ANDROID_APK_SHA256: pin.sha256, ANDROID_APK_SIZE: pin.size,
+    ANDROID_RELEASE_NOTES: JSON.stringify(pin.releaseNotes), ANDROID_PUBLISHED_AT: '2026-12-08T06:00:00.000Z',
+  }
+  const { ANDROID_APK_COS_KEY: oldKey, ...baseline } = current
+  const { appDir, envPath } = fixture(t, `DATABASE_URL=do-not-print-this\n${encodeEnvMetadata(current)}\n`)
+  const original = readFileSync(envPath, 'utf8')
+  assert.equal(oldKey, pin.rollback.objectKey)
+  const invalidNotes = [...pin.releaseNotes]
+  invalidNotes[5] = `保留其他功能；${pin.releaseNotes[5]}`
+  assert.throws(() => configureAndroidVersionEnv({ appDir, expectedProductionSha, beta44Pin: pin, expectedCurrentMetadata: baseline,
+    metadata: { ...desired, ANDROID_RELEASE_NOTES: JSON.stringify(invalidNotes) } }), /INVALID_RELEASE_NOTES/)
+  assert.equal(readFileSync(envPath, 'utf8'), original)
+  for (const [mutation, error] of [
+    [{ ANDROID_FORCE_UPDATE: true }, /INVALID_FORCE_UPDATE/],
+    [{ ANDROID_MINIMUM_VERSION_CODE: 20 }, /INVALID_MINIMUM_VERSION_CODE/],
+    [{ ANDROID_APK_SHA256: 'A'.repeat(64) }, /INVALID_BETA44_APK_SHA256/],
+    [{ ANDROID_APK_SIZE: desired.ANDROID_APK_SIZE + 1 }, /INVALID_BETA44_APK_SIZE/],
+    [{ ANDROID_APK_COS_KEY: desired.ANDROID_APK_COS_KEY.replace('code57', 'code56') }, /INVALID_APK_OBJECT_KEY/],
+  ] as const) {
+    assert.throws(() => configureAndroidVersionEnv({ appDir, expectedProductionSha, beta44Pin: pin, expectedCurrentMetadata: baseline,
+      metadata: { ...desired, ...mutation } }), error)
+    assert.equal(readFileSync(envPath, 'utf8'), original)
+  }
+  assert.throws(() => configureAndroidVersionEnv({ appDir, expectedProductionSha, beta44Pin: pin,
+    expectedCurrentMetadata: { ...baseline, ANDROID_APK_SHA256: 'B'.repeat(64) }, metadata: desired }), /BETA44_CODE56_CAS_BASELINE_REQUIRED/)
+  const published = configureAndroidVersionEnv({ appDir, expectedProductionSha, beta44Pin: pin, expectedCurrentMetadata: baseline, metadata: desired })
+  const actual = dotenv.parse(readFileSync(envPath, 'utf8'))
+  assert.equal(actual.ANDROID_APK_SHA256, pin.sha256)
+  assert.equal(actual.ANDROID_RELEASE_NOTES, JSON.stringify(pin.releaseNotes))
+  const { ANDROID_APK_COS_KEY: expectedCurrentObjectKey, ...expected53 } = desired
+  restoreAndroidVersionEnv({ appDir, expectedProductionSha, backupName: path.basename(published.backupPath), targetVersionCode: 56,
+    expectedCurrentMetadata: expected53, expectedCurrentObjectKey, beta43Pin: previous, beta44Pin: pin })
+  assert.equal(readFileSync(envPath, 'utf8'), original)
 })
