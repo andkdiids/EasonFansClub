@@ -3,11 +3,12 @@ import test from 'node:test'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
+import { request as httpRequest } from 'node:http'
 import { readFileSync,writeFileSync,existsSync,readdirSync,mkdtempSync,realpathSync,rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PrismaClient } from '@prisma/client'
-import { chromium,type Page,type BrowserContext } from 'playwright'
+import { chromium,webkit,type Page,type BrowserContext } from 'playwright'
 import { hashPassword } from '../lib/password'
 import { isIsolatedWebAccountQa } from '../lib/web-account-qa-env'
 import { webAccountCookieName } from '../lib/web-account-web-policy'
@@ -41,6 +42,14 @@ const a={id:'synthetic-next-admin-a',uid:992011,email:'qa-a@example.invalid',nam
 const b={id:'synthetic-next-user-b',uid:992012,email:'qa-b@example.invalid',name:'Synthetic Member B',points:999,role:'USER' as const}
 const password='qa-synthetic-only-2026!'
 const endpoint='/api/auth/web-accounts'
+function proxyAdmission(port:number,host:string,origin:string,forwardedHost?:string){
+  const payload=JSON.stringify({action:'establish',expectedUserId:'synthetic-unverified'})
+  return new Promise<{status:number;code:string}>((resolve,reject)=>{
+    const request=httpRequest({hostname:'127.0.0.1',port,path:endpoint,method:'POST',headers:{host,origin,'x-forwarded-proto':'https','sec-fetch-site':'same-origin','content-type':'application/json','content-length':Buffer.byteLength(payload),...(forwardedHost?{'x-forwarded-host':forwardedHost}:{})}},response=>{
+      let body='';response.setEncoding('utf8');response.on('data',chunk=>{body+=chunk});response.on('end',()=>{try{resolve({status:response.statusCode??0,code:JSON.parse(body).code})}catch(error){reject(error)}})
+    });request.on('error',reject);request.end(payload)
+  })
+}
 async function call(page:Page,path:string,init?:{method:string;body?:unknown}){
   return page.evaluate(async({path,init})=>{
     const response=await fetch(path,{cache:'no-store',credentials:'same-origin',...(init?{method:init.method,headers:{'content-type':'application/json'},body:JSON.stringify(init.body)}:{})})
@@ -102,6 +111,12 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     server.stdout?.on('data',capture);server.stderr?.on('data',capture)
     for(let i=0;i<120&&!logs.includes('Next + realtime server listening');i++){if(server.exitCode!==null)throw Error('isolated app exited');await pause(500)}
     assert.ok(logs.includes('Next + realtime server listening'),'real app did not listen')
+    for(const host of ['ecfc.fans','www.ecfc.fans']){
+      const approved=await proxyAdmission(port,host,'https://'+host)
+      assert.equal(approved.code,'REAUTH_REQUIRED',JSON.stringify({host,approved}))
+    }
+    for(const rejected of [await proxyAdmission(port,'ecfc.fans','https://www.ecfc.fans'),await proxyAdmission(port,'ecfc.fans','https://ecfc.fans','www.ecfc.fans')]){assert.equal(rejected.status,403,JSON.stringify(rejected));assert.ok(['CSRF_BLOCKED','INVALID_ORIGIN'].includes(rejected.code),JSON.stringify(rejected))}
+    console.info('[isolated actual Next proxy] both production Host origins admitted only up to explicit login proof; sibling/spoofed forwarding refused')
     const nativeLogin=await fetch(origin+'/api/mobile/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({identifierType:'email',identifier:a.email,password})})
     assert.equal(nativeLogin.status,200)
     const nativeAuth=await nativeLogin.json()
@@ -114,7 +129,8 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     }
     await nativeMe()
     const browserOptions={headless:true,viewport:{width:390,height:844},serviceWorkers:'block' as const}
-    const context=await chromium.launchPersistentContext(profileDir,browserOptions);browserContext=context
+    const engine=process.env.WEB_ACCOUNT_BROWSER_ENGINE==='webkit'?webkit:chromium
+    const context=await engine.launchPersistentContext(profileDir,browserOptions);browserContext=context
     await context.route('**/*',route=>{const target=new URL(route.request().url());return target.origin===origin?route.continue():route.abort()})
     const page=await context.newPage()
     await page.goto(origin+'/login',{waitUntil:'domcontentloaded',timeout:120000})
@@ -301,13 +317,13 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     await context.close();browserContext=undefined
     // Relaunch Chromium against the same isolated disk profile, not transferred
     // cookies/storageState. No real profile or account credentials are used.
-    const reopened=await chromium.launchPersistentContext(profileDir,browserOptions);browserContext=reopened
+    const reopened=await engine.launchPersistentContext(profileDir,browserOptions);browserContext=reopened
     await reopened.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
     const restored=await reopened.newPage();await restored.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
     await waitIdentity(restored,a.id)
     const restoredScope=await restored.locator('html').getAttribute('data-ecfc-account-scope');assert.ok(restoredScope?.startsWith(containerId+':'))
     const saved=await call(restored,endpoint);assert.equal(saved.status,200);assert.equal(saved.body?.data?.accounts?.length,2)
-    console.info('[isolated Chromium restart] durable disk profile restored current account and both verified slots')
+    console.info('[isolated '+engine.name()+' restart] durable disk profile restored current account and both verified slots')
     await reopened.close();browserContext=undefined
   }catch(error){
     // Only synthetic isolated app logs, never cookie/token or database URL.
