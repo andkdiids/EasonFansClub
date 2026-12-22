@@ -74,8 +74,23 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
   </span>
 }
 
+function useCdDetailPoster(prize: CdPrize, enabled: boolean) {
+  const id = prize.type === 'BADGE' && prize.motion && prize.badgeId && prize.image ? prize.badgeId : undefined
+  const { posterUrl } = useBadgeMuseumMotion(enabled ? id : undefined, false, true, true, false)
+  const [loadedPoster, setLoadedPoster] = useState<{id: string; url: string} | null>(null)
+  useEffect(() => {
+    if (!posterUrl || !id) return
+    const image = new window.Image()
+    let cancelled = false
+    image.onload = () => { if (!cancelled) setLoadedPoster({ id, url: posterUrl }) }
+    image.src = posterUrl
+    return () => { cancelled = true; image.onload = null }
+  }, [id, posterUrl])
+  return loadedPoster?.id === id ? loadedPoster?.url : undefined
+}
+
 export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false, deck, overlay, loadedBadgeId }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean; deck?: CdDeckInteraction; overlay?: ReactNode; loadedBadgeId?: string | null }) {
-  const { prize, origin, index, theme, caseTitle, opener, cabinet, printSource } = selection
+  const { prize, origin, index, theme, caseTitle, opener, cabinet, printSource: capturedPrintSource } = selection
   const discInPlayer=!!loadedBadgeId && prize.type==='BADGE' && prize.badgeId===loadedBadgeId
   const ref = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -88,13 +103,15 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const [closing, setClosing] = useState(false)
   const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
   const [returningBadge, setReturningBadge] = useState(false)
-  const [revealedPlate, setRevealedPlate] = useState(false)
+  const detailPoster = useCdDetailPoster(prize, !discInPlayer && !closing)
+  const printSource = detailPoster ?? capturedPrintSource
+  const inspectionImage = detailPoster ?? (prize.motion ? capturedPrintSource : undefined) ?? prize.image
   const [landingStyle, setLandingStyle] = useState<CSSProperties>()
   const [artAspect, setArtAspect] = useState(1)
   const interactiveBadge = Boolean(prize.badgeId && prize.image)
   // Bare museum art occupies 94% of its stage, then 92% of the art well.
   // Match the original print's full-bleed 1.28 scale when the still badge seats.
-  const staticBadge = interactiveBadge && !prize.motion
+  const staticBadge = interactiveBadge
   const discPrintZoom = (staticBadge ? 1.28 / (.94 * .92) : 1.28) * Math.max(artAspect, 1 / artAspect)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   useEffect(()=>{
@@ -106,10 +123,10 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   // Keep one plate across seating instead of fading back to the shelf poster mid-preview.
   // Mount a still print behind the closed lid. The first open disc and the
   // returned disc now use the same cropped pixels, not poster vs. museum art.
-  const nativePrint = staticBadge || (view !== 'opening' && (motionStatus === 'playing' || revealedPlate || view !== 'disc'))
+  const nativePrint = staticBadge || view !== 'opening' && view !== 'disc'
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
-  // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
-  const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
+  // Keep the round and morphing plate static. Authorize and play the original GIF only after the full badge is revealed.
+  const playGif = !reduced && !closing && view === 'badge'
   useEffect(() => {
     const next = view === 'opening' ? 'disc' : view === 'to-badge' ? 'badge' : view === 'to-disc' ? 'disc' : null
     if (closing || !next) return
@@ -193,27 +210,26 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
               deck.begin(event,prize,()=>setView(reduced ? 'disc' : 'to-disc'),()=>setView(reduced ? 'badge' : 'to-badge'))
             } : undefined}
             onClickCapture={deck?.preventDragClick}>
-            {view === 'opening' && !staticBadge ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
+            {view === 'opening' && !staticBadge ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={inspectionImage ?? prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={playGif && prize.motion ? prize.badgeId : undefined} detailMotion adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={playGif && prize.motion} admin={admin} />}
           </div>
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
             data-manual={interactiveBadge && view === 'badge' || undefined}
-            disabled={closing || (view !== "disc" && view !== "badge") || (view === "disc" && preparingGif)}
+            disabled={closing || (view !== "disc" && view !== "badge")}
             onPointerDown={deck?.canLoad(prize) && view === 'disc' ? event => deck.begin(event,prize) : undefined}
             onClickCapture={deck?.preventDragClick}
             onClick={() => {
-              if (view === "disc") setRevealedPlate(true)
               setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))
             }} />
         </div>} />
     </div>
     <div className={css.inspectControls}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
-      {!discInPlayer && prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
+      {!discInPlayer && playGif && prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
       {view === "badge" && !closing ? <>
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
       </> : null}
       {!discInPlayer&&deck&&(deck.canQuickPlay?.(prize)??deck.canLoad(prize)) ? <CdLoadButton deck={deck} prize={prize}
-        blocked={closing || (view !== 'disc' && view !== 'badge') || preparingGif}
+        blocked={closing || (view !== 'disc' && view !== 'badge')}
         onLift={() => { if(view === 'badge') setView(reduced ? 'disc' : 'to-disc') }}
         onRollback={view === 'badge' ? () => setView(reduced ? 'badge' : 'to-badge') : undefined} /> : null}
     </div>
@@ -236,12 +252,13 @@ export function CdDeckDisc({ prize }: { prize: CdPrize }) {
   return <span className={css.deckDisc} data-deck-disc="" aria-hidden="true"><CdDiscInk prize={prize} /><DiscHub /></span>
 }
 
-function CdDiscInk({ prize, cabinet = false, backingOnly = false, printSource, showFoil = false }: { prize: CdPrize; cabinet?: boolean; backingOnly?: boolean; printSource?: string; showFoil?: boolean }) {
+function CdDiscInk({ prize, cabinet = false, backingOnly = false, printSource, showFoil = false, detailStill = false }: { prize: CdPrize; cabinet?: boolean; backingOnly?: boolean; printSource?: string; showFoil?: boolean; detailStill?: boolean }) {
   const [failed, setFailed] = useState<string[]>([])
   // Badge.iconUrl is the public still poster (last valid frame for a dynamic
   // badge). Never request the separate original GIF for a closed case.
   const source = prize.image && !/\.gif(?:[?#]|$)/i.test(prize.image) ? prize.image : null
-  const thumb = printSource ?? toImageVariantUrl(source, 'thumb-sm')
+  const detailPoster = useCdDetailPoster(prize, detailStill)
+  const thumb = printSource ?? detailPoster ?? toImageVariantUrl(source, 'thumb-sm')
   const artwork = thumb && !failed.includes(thumb) ? thumb : source && !failed.includes(source) ? source : null
   const grayscale = cabinet && prize.type === 'BADGE' && !prize.owned
   const foilMask = showFoil && !grayscale && source && prize.badgeId ? getMuseumFoilMask(source) : undefined
@@ -281,13 +298,13 @@ function SleeveImage({ prize }: { prize: CdPrize }) {
     : null
 }
 
-function JewelFront({ prize, palette, cabinet = false, hinged = false, printSource, emptyDisc = false }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean; printSource?: string; emptyDisc?: boolean }) {
+function JewelFront({ prize, palette, cabinet = false, hinged = false, printSource, emptyDisc = false, detailStill = false }: { prize: CdPrize; palette: string; cabinet?: boolean; hinged?: boolean; printSource?: string; emptyDisc?: boolean; detailStill?: boolean }) {
   return <span className={css.front} data-cd-case-front="" data-hinged={hinged || undefined} style={{ "--sleeve": sleeveColor(prize, palette) } as CSSProperties}>
     {!hinged ? <SleeveImage prize={prize} /> : null}
     {!hinged ? <span className={css.coverRule} /> : null}
     {!hinged && emptyDisc ? <span className={css.emptyDiscSeat} data-cd-empty-tray="" aria-hidden="true"><span className={css.trayHub}/></span> : null}
     {!hinged && !emptyDisc ? <span className={css.pressedDisc} data-cd-disc="" aria-hidden="true">
-      <CdDiscInk prize={prize} cabinet={cabinet} printSource={printSource} />
+      <CdDiscInk prize={prize} cabinet={cabinet} printSource={printSource} detailStill={detailStill} />
       <DiscHub />
       <span className={css.discEtching} />
     </span> : null}
@@ -856,7 +873,7 @@ export function AngelGiftCdStage({ title, prizes, theme, draw, waiting = false, 
               if (sound && !reduced) { audio.prepare(); audio.open() }
               onDetails(createCdInspectSelection(prize, i, theme, title, source))
             }}
-          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} />{deck?.canLoad(prize) && i === index ? <span className={css.deckGrip} data-cd-rack-grip="" aria-hidden="true" /> : null}</button>
+          ><JewelEdges caseTitle={title} /><JewelFront prize={prize} palette={swatches[i % swatches.length]} detailStill={i === index && showControls && visible && foreground} />{deck?.canLoad(prize) && i === index ? <span className={css.deckGrip} data-cd-rack-grip="" aria-hidden="true" /> : null}</button>
         })}
         {!ordered.length ? <div className={css.empty}><Chop /><span>本期暂无可展示藏品</span></div> : null}
       </div>
