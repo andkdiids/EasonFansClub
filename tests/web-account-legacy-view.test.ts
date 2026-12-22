@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer,request as httpRequest } from 'node:http'
 import { runInNewContext } from 'node:vm'
-import { legacyAccountViewFromTokenClaims,type LegacyAccountActor } from '../lib/web-account-legacy-view'
+import { legacyAccountViewFromTokenClaims,legacyCredentialDigest,type LegacyAccountActor } from '../lib/web-account-legacy-view'
 import { legacyAccountDocumentBootstrap } from '../lib/web-account-document-bootstrap'
 import { withWebAccountIngress,getLegacyAccountRequestActor } from '../lib/web-account-ingress'
 import { getCurrentUser,getSessionUserFromCookie,type SessionUser } from '../lib/auth'
@@ -15,6 +15,7 @@ const aa:SessionUser={...a,sessionIssuedAtMs:3000}
 const view=legacyAccountViewFromTokenClaims(a)!
 test('legacy session view is stable through rolling JWT renewal, not another user or a new login',()=>{
   assert.deepEqual(legacyAccountViewFromTokenClaims({...a,iat:20000}),view)
+  assert.notEqual(legacyCredentialDigest('first-signed-fixture'),legacyCredentialDigest('second-signed-fixture'))
   assert.notEqual(legacyAccountViewFromTokenClaims(aa)?.sessionVersion,view.sessionVersion)
   assert.notEqual(legacyAccountViewFromTokenClaims(b)?.sessionVersion,view.sessionVersion)
 })
@@ -38,11 +39,15 @@ test('real ingress pins existing authenticated legacy actor, rejects old tabs af
   const resolveLegacy=async(tokens:string[]):Promise<LegacyAccountActor|null>=>{
     const user=tokens[0]==='one'?a:tokens[0]==='two'?b:tokens[0]==='three'?aa:null
     const view=legacyAccountViewFromTokenClaims(user)
-    return user&&view?{user,view}:null
+    return user&&view?{user,view,credentialDigest:legacyCredentialDigest(tokens[0])}:null
   }
   const handle=createWebAccountHandle().handle
-  const handler=withWebAccountIngress(async(_req,res)=>{
+  const handler=withWebAccountIngress(async(req,res)=>{
     const actor=getLegacyAccountRequestActor()
+    if(actor){
+      const expected=req.headers.cookie?.split(';')[0]?.split('=')[1]
+      if(expected)assert.equal(actor.credentialDigest,legacyCredentialDigest(expected))
+    }
     // An admitted legacy request must also use the pinned effective user in
     // the actual auth helpers, even without a mutable Next cookie context.
     res.end(JSON.stringify({owner:actor?.view.ownerId??null,user:actor?(await getCurrentUser())?.id:null,cookieUser:actor?(await getSessionUserFromCookie())?.id:null}))

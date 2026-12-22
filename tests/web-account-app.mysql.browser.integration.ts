@@ -277,6 +277,12 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const freshAdmin=await new SignJWT({id:a.id,uid:a.uid,username:a.id,nickname:a.name,role:a.role,sessionIssuedAtMs:freshIssue})
       .setProtectedHeader({alg:'HS256'}).setIssuedAt(Math.floor(freshIssue/1000)).setExpirationTime(Math.floor(freshIssue/1000)+30*86400)
       .sign(new TextEncoder().encode('isolated-real-next-account-qa-secret-20261222'))
+    const rolledExpiredAdmin=await new SignJWT({id:a.id,uid:a.uid,username:a.id,nickname:a.name,role:a.role,sessionIssuedAtMs:agedIssue})
+      .setProtectedHeader({alg:'HS256'}).setIssuedAt(Math.floor(freshIssue/1000)).setExpirationTime(Math.floor(freshIssue/1000)+30*86400)
+      .sign(new TextEncoder().encode('isolated-real-next-account-qa-secret-20261222'))
+    const rolledFreshAdmin=await new SignJWT({id:a.id,uid:a.uid,username:a.id,nickname:a.name,role:a.role,sessionIssuedAtMs:freshIssue})
+      .setProtectedHeader({alg:'HS256'}).setIssuedAt(Math.floor(freshIssue/1000)+1).setExpirationTime(Math.floor(freshIssue/1000)+600)
+      .sign(new TextEncoder().encode('isolated-real-next-account-qa-secret-20261222'))
     const duplicate=(...tokens:string[])=>tokens.map(token=>authCookieName+'='+token).join('; ')
     const listWith=async (tokens:string[],site='same-origin')=>{
       const res=await fetch(backendOrigin+endpoint,{headers:{cookie:duplicate(...tokens),'sec-fetch-site':site}})
@@ -288,12 +294,14 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       [[freshAdmin,stillValidMember],a.id],
       [[stillValidMember,freshAdmin],b.id],
       [[freshAdmin,expiredAdmin],a.id],
+      [[freshAdmin,rolledFreshAdmin],a.id],
+      [[rolledFreshAdmin,freshAdmin],a.id],
     ] as const){
       const result=await listWith([...tokens])
       assert.equal(result.status,200);assert.equal(result.body.code,'NOT_ENROLLED');assert.equal(result.body.data.ownerId,owner)
       assert.equal(result.setCookie,false)
     }
-    for(const tokens of [[expiredAdmin,stillValidMember],[expiredAdmin,freshAdmin]]){
+    for(const tokens of [[expiredAdmin,stillValidMember],[expiredAdmin,freshAdmin],[expiredAdmin,rolledExpiredAdmin],[rolledExpiredAdmin,expiredAdmin]]){
       const result=await listWith(tokens)
       assert.equal(result.status,401);assert.equal(result.body.code,'REAUTH_REQUIRED');assert.equal(result.setCookie,false)
     }

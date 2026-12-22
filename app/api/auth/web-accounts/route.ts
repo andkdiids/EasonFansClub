@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { authCookieName, getSessionCookieDeletionOptions } from '@/lib/auth-cookie'
-import { verifySessionToken } from '@/lib/auth'
 import { appendLegacyHostCookieDeletion } from '@/lib/auth-session-cookie'
 import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { publicImageUrl } from '@/lib/images'
@@ -11,7 +10,7 @@ import { getWebAccountAdminConfig,renewalFromAdminConfig } from '@/lib/web-accou
 import { mayRenewWebAccountSlot } from '@/lib/web-account-validity'
 import { isWebAccountRuntimeEnabled,isWebAccountSessionSupported, webAccountStore as store } from '@/lib/web-account-runtime'
 import { getLegacyAccountRequestActor, legacyAccountCookieValues } from '@/lib/web-account-ingress'
-import { legacyAccountViewFromIssue, legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
+import { legacyAccountViewFromIssue, legacyCredentialDigest } from '@/lib/web-account-legacy-view'
 import { revokeWebAccountSockets, revokeLegacyAccountSockets } from '@/lib/web-account-socket-fence'
 import { deriveWebAccountEnrollmentHandle, digestWebAccountHandle,parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
 import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountFenceCookieName, webAccountFenceCookieOptions } from '@/lib/web-account-web-policy'
@@ -74,21 +73,21 @@ async function validatedLegacyProof(request: NextRequest,configured?:{memberSeco
   const sessionCookies = legacyAccountCookieValues(request.headers.get('cookie') ?? undefined)
   const pinned = getLegacyAccountRequestActor()
   if (!pinned && sessionCookies.length !== 1) return null
+  // A rolling JWT can retain its sessionVersion even if iat/exp differ.
+  // Bind the exact credential selected by trusted Node ingress, not just
+  // the session view. Never try another proof after its policy check fails.
+  const cookie = pinned
+    ? sessionCookies.slice(0, 3).find(token => legacyCredentialDigest(token) === pinned.credentialDigest)
+    : sessionCookies[0]
+  if (!cookie) return null
   return prisma.$transaction(async (tx) => {
-    for (const cookie of sessionCookies.slice(0, 3)) {
-      if (pinned) {
-        const view = legacyAccountViewFromTokenClaims(await verifySessionToken(cookie))
-        if (!view || view.ownerId !== pinned.view.ownerId || view.sessionVersion !== pinned.view.sessionVersion || view.ownerId !== pinned.user.id) continue
-      }
-      const proof = await webAccountProofFromLegacyCookie(cookie, tx, configured)
-      if (!proof) continue
-      if (pinned) {
-        const view = legacyAccountViewFromIssue(proof.userId, proof.authenticatedAt, proof.sessionNonce)
-        if (!view || view.ownerId !== pinned.view.ownerId || view.sessionVersion !== pinned.view.sessionVersion || proof.userId !== pinned.user.id) continue
-      }
-      return proof
+    const proof = await webAccountProofFromLegacyCookie(cookie, tx, configured)
+    if (!proof) return null
+    if (pinned) {
+      const view = legacyAccountViewFromIssue(proof.userId, proof.authenticatedAt, proof.sessionNonce)
+      if (!view || view.ownerId !== pinned.view.ownerId || view.sessionVersion !== pinned.view.sessionVersion || proof.userId !== pinned.user.id) return null
     }
-    return null
+    return proof
   })
 }
 
