@@ -7,13 +7,14 @@ import { AvatarFramePreview } from '@/components/avatar/AvatarFramePreview'
 import { EDITOR_FRAME_PLACEMENT, emptyFrameDocument } from '@/lib/studio/frame-document'
 import { downloadFrameTemplate } from '@/lib/studio/frame-template'
 import { within } from '@/lib/studio/frame-workspace-geometry'
+import { webAccountDocumentDraftGuard,type AccountDraftStatus } from '@/lib/web-account-draft-guard'
 import { useAvatarFrameWorkspace } from './use-avatar-frame-workspace'
 import styles from './avatar-frame-workbench.module.css'
 
 type Workspace = ReturnType<typeof useAvatarFrameWorkspace>
 type LibraryTab = 'body' | 'decorations' | 'uploads'
 type Panel = 'materials' | 'properties' | 'layers'
-type AvatarProps = { avatarUrl?: string | null; viewerUid?: number; projectId?: string }
+type AvatarProps = { avatarUrl?: string | null; viewerUid?: number;viewerId?:string; projectId?: string }
 
 function Dropzone({ kind, accept, title, subtitle, onFiles }: {
   kind: 'body' | 'decorations'; accept: string; title: string; subtitle: string; onFiles: (files: File[]) => void
@@ -282,8 +283,24 @@ function WorkDialog({ panel, children, close }: { panel: Panel; children: ReactN
   </dialog>
 }
 
-export function AvatarFrameEditor({ avatarUrl,viewerUid,projectId }: AvatarProps) {
+export function AvatarFrameEditor({ avatarUrl,viewerUid,viewerId,projectId }: AvatarProps) {
   const w = useAvatarFrameWorkspace({ viewerUid,projectId }), draft = w.draft
+  const accountFrameCallbacks=useRef({status:():AccountDraftStatus=>'busy',save:async():Promise<boolean>=>false,discard:():boolean=>false,fingerprint:():string=>''})
+  accountFrameCallbacks.current={
+    status:()=>{
+      if(!draft.ready||draft.busy||w.editing||w.uploading||w.exporting)return 'busy'
+      if(!w.doc.layers.length&&!Object.keys(w.sources).length&&draft.title==='未命名头像框'&&!draft.description&&!draft.cloud)return 'clean'
+      return draft.accountDraftPersisted()?'clean':'unsaved'
+    },
+    save:()=>draft.saveLocal(),
+    discard:()=>draft.discardAccountChanges(),
+    fingerprint:()=>draft.accountDraftFingerprint(),
+  }
+  useEffect(()=>{
+    if(!viewerId)return
+    return webAccountDocumentDraftGuard.add({ownerId:viewerId,status:()=>accountFrameCallbacks.current.status(),
+      save:()=>accountFrameCallbacks.current.save(),discard:()=>accountFrameCallbacks.current.discard(),fingerprint:()=>accountFrameCallbacks.current.fingerprint()})
+  },[viewerId])
   const [avatar,setAvatar] = useState(avatarUrl)
   const [tab,setTab] = useState<LibraryTab>('body')
   const [dialog,setDialog] = useState<Panel | null>(null)

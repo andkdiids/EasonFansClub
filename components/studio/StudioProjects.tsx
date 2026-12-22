@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { UiIcon } from '@/components/UiIcon'
 import { shareContent } from '@/lib/share'
-import { createStudioId, deleteLocalStudioProject, getLocalStudioProject, listLocalStudioProjects, saveLocalStudioProject } from '@/lib/studio/storage'
+import { createStudioId, deleteLocalStudioProject, getLocalStudioProject, listLocalStudioProjects, saveLocalStudioProject, hasUnassignedStudioProjects } from '@/lib/studio/storage'
 import { studioProjectEditorPath } from '@/lib/studio/paths'
 import { getStudioTool } from '@/lib/studio/tools'
 import type { StudioLocalProject, StudioProjectSummary } from '@/lib/studio/types'
@@ -45,7 +45,8 @@ function ProjectCard({ project, onDelete, onCopy, onShare }: Readonly<{ project:
   </article>
 }
 
-export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: boolean }>) {
+export function StudioProjects({ isAuthenticated,viewerId }: Readonly<{ isAuthenticated: boolean;viewerId:string|null }>) {
+  const [unassigned,setUnassigned]=useState(false)
   const [projects, setProjects] = useState<StudioProjectSummary[]>([])
   const [filter, setFilter] = useState('all')
   const [message, setMessage] = useState('')
@@ -55,7 +56,8 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
   useEffect(() => {
     let cancelled = false
     async function load() {
-      const local = listLocalStudioProjects()
+      setUnassigned(hasUnassignedStudioProjects())
+      const local = listLocalStudioProjects(viewerId)
       let remote: StudioProjectSummary[] = []
       if (isAuthenticated) {
         try {
@@ -78,7 +80,7 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
     }
     void load()
     return () => { cancelled = true }
-  }, [isAuthenticated])
+  }, [isAuthenticated,viewerId])
 
   const visibleProjects = useMemo(() => filter === 'all' ? projects : projects.filter((project) => project.toolSlug === filter), [filter, projects])
   const filters = useMemo(() => [{ slug: 'all', label: '全部' }, ...[...new Set(projects.map((project) => project.toolSlug))].map((slug) => ({ slug, label: getStudioTool(slug)?.name || '创作项目' }))], [projects])
@@ -98,13 +100,13 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
         return
       }
     }
-    await deleteLocalStudioProject(project.id)
+    await deleteLocalStudioProject(project.id,viewerId)
     setProjects((current) => current.filter((item) => item.id !== project.id))
     setMessage('项目已删除。')
   }
 
   async function copy(project: StudioProjectSummary) {
-    let full = await getLocalStudioProject(project.id)
+    let full = await getLocalStudioProject(project.id,viewerId)
     if (!full && isAuthenticated && !project.id.startsWith('local-')) {
       try {
         const response = await fetch(`/api/studio/projects/${encodeURIComponent(project.id)}`, { cache: 'no-store' })
@@ -137,7 +139,7 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
       visibility: 'PRIVATE',
       reviewStatus: 'NONE',
     }
-    await saveLocalStudioProject(duplicate)
+    await saveLocalStudioProject(duplicate,viewerId)
     let copiedProject: StudioProjectSummary = duplicate
     let cloudSyncFailed = false
     if (isAuthenticated) {
@@ -152,8 +154,8 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
           const server = body.project
           const remoteId = typeof server?.id === 'string' ? server.id : ''
           if (remoteId && remoteId !== duplicate.id) {
-            await deleteLocalStudioProject(duplicate.id)
-            await saveLocalStudioProject({ ...duplicate, ...server, id: remoteId, data: server?.data || duplicate.data })
+            const stored=await saveLocalStudioProject({ ...duplicate, ...server, id: remoteId, data: server?.data || duplicate.data },viewerId)
+            if(stored)await deleteLocalStudioProject(duplicate.id,viewerId)
             copiedProject = {
               id: remoteId,
               toolSlug: server?.toolSlug || duplicate.toolSlug,
@@ -213,6 +215,7 @@ export function StudioProjects({ isAuthenticated }: Readonly<{ isAuthenticated: 
   }
 
   return <main className={styles.projectsPage}>
+    {unassigned&&<p role="status" className={styles.projectMeta}>旧版未标记账号的本地作品仍保存在本浏览器，未自动导入当前账号；云端作品可正常打开。</p>}
     <header className={styles.projectsIntro}>
       <div><span className={styles.sectionKicker}>your work / 03</span><h1 className={styles.projectsIntroTitle}>我的创作</h1><p className={styles.projectsIntroSub}>所有由「贝多芬与我」制作的作品，都在这里继续编辑、导出或整理。</p></div>
       <div className={styles.projectsActions}><Link href="/studio/avatar-frame" className={styles.actionButton}>继续本机头像框草稿</Link><Link href="/studio/stickers" className={styles.actionButton}>表情包投稿与进度</Link><Link href="/studio/revenue" className={styles.actionButton}>创作收益</Link><Link href="/studio/beads" className={`${styles.actionButton} ${styles.actionButtonPrimary}`}>＋ 开始新创作</Link></div>

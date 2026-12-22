@@ -178,7 +178,7 @@ export async function POST(request: NextRequest) {
       if (login.userId !== expectedUserId) return reply('STALE_ACCOUNT_VIEW')
       const legacyActor=getLegacyAccountRequestActor()
       if(legacyActor){
-        const originalView=legacyAccountViewFromIssue(login.userId,login.authenticatedAt)
+        const originalView=legacyAccountViewFromIssue(login.userId,login.authenticatedAt,login.sessionNonce)
         if(!originalView||originalView.ownerId!==legacyActor.view.ownerId||originalView.sessionVersion!==legacyActor.view.sessionVersion)return reply('STALE_ACCOUNT_VIEW')
       }
       // Origin already passed sameOriginWebAccountMutation. Bind the one-time
@@ -189,7 +189,7 @@ export async function POST(request: NextRequest) {
       const renewal=renewalFromAdminConfig(policy)
       const result = await store.establish(login, renewal.retentionSeconds, stableHandle,renewal.browserSeconds)
       if (result.code !== 'ESTABLISHED') return reply(result.code)
-      const originalView=legacyAccountViewFromIssue(login.userId,login.authenticatedAt)
+      const originalView=legacyAccountViewFromIssue(login.userId,login.authenticatedAt,login.sessionNonce)
       if(originalView)revokeLegacyAccountSockets(originalView,site)
       const view = { containerId: result.actor.containerId, generation: String(result.actor.generation) }
       const response = reply(result.code, { view })

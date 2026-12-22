@@ -1,5 +1,6 @@
 'use client'
 
+import { webAccountDocumentDraftGuard,type AccountDraftStatus } from '@/lib/web-account-draft-guard'
 import { AccountMediaImage, AccountMediaVideo } from '@/components/WebAccountMedia'
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
@@ -186,6 +187,27 @@ export function PostEditForm({
       return false
     }
   }, [draftKey, revision])
+
+
+  // A switch may persist a private local edit draft; it must never submit
+  // the edit (which would publish changes). Upload/crop work not yet committed
+  // to the editor model remains busy until it is safe to save.
+  const accountEditCallbacks=useRef({status:():AccountDraftStatus=>'busy',save:async():Promise<boolean>=>false,discard:():boolean=>false,fingerprint:():string=>''})
+  accountEditCallbacks.current={
+    status:()=>{
+      if(finished.current)return 'clean'
+      const upload=imagesUploaderRef.current?.getUploadState()
+      if(!draftReady||submitGuard.current||videosBusyRef.current||imagesUploading||workflowHasPendingImages||upload?.blocked||upload?.pendingCount||videosUploaderRef.current?.hasLocalOnlyVideo())return 'busy'
+      return snapshot.current===lastPersisted.current||(snapshot.current===initialKey.current&&lastPersisted.current===null)?'clean':'unsaved'
+    },
+    save:async()=>cacheEditDraft(),
+    discard:()=>{if(accountEditCallbacks.current.status()!=='unsaved')return false;finished.current=true;return true},
+    fingerprint:()=>snapshot.current,
+  }
+  useEffect(()=>webAccountDocumentDraftGuard.add({ownerId:viewerId,
+    status:()=>accountEditCallbacks.current.status(),save:()=>accountEditCallbacks.current.save(),
+    discard:()=>accountEditCallbacks.current.discard(),fingerprint:()=>accountEditCallbacks.current.fingerprint()
+  }),[viewerId])
 
   useEffect(() => {
     if (!draftReady) return

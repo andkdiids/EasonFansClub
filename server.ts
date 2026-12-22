@@ -285,7 +285,7 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
       const claims=await verifySessionToken(authenticatedToken)
       const view=legacyAccountViewFromTokenClaims(claims), issued=legacyAccountIssuedAt(claims)
       const origin=new URL(firstHeader(request.headers.origin)||requestUrl(request).origin).origin
-      const enrollment=issued&&view?deriveWebAccountEnrollmentHandle({userId:view.ownerId,authenticatedAt:issued},origin,process.env.JWT_SECRET):null
+      const enrollment=issued&&view?deriveWebAccountEnrollmentHandle({userId:view.ownerId,authenticatedAt:issued,sessionNonce:claims?.sessionNonce},origin,process.env.JWT_SECRET):null
       if(!view||view.ownerId!==user.id||!enrollment||(legacyProtocol&&(legacyProtocol.ownerId!==view.ownerId||legacyProtocol.sessionVersion!==view.sessionVersion))||await webAccountStore.hasEnrollmentHandle(enrollment)){rejectUpgrade(socket,401,'Unauthorized',url.pathname);return null}
       const originalToken=authenticatedToken
       legacyAccountLease={view,origin,validate:async()=>!await webAccountStore.hasEnrollmentHandle(enrollment)&&(await getCurrentUserFromSessionToken(originalToken))?.id===view.ownerId}
@@ -308,7 +308,7 @@ async function resolveLegacyAccountView(tokens: string[],request:IncomingMessage
     const issued=legacyAccountIssuedAt(claims)
     if(!view||!issued||user.id!==view.ownerId)return null
     const origin=requestUrl(request).origin
-    const enrollment=deriveWebAccountEnrollmentHandle({userId:user.id,authenticatedAt:issued},origin,process.env.JWT_SECRET)
+    const enrollment=deriveWebAccountEnrollmentHandle({userId:user.id,authenticatedAt:issued,sessionNonce:claims.sessionNonce},origin,process.env.JWT_SECRET)
     if(!enrollment)throw Error('Web account authorization unavailable')
     if(await webAccountStore.hasEnrollmentHandle(enrollment)){
       // Only a lost initial response may be recovered using the original

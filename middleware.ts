@@ -94,7 +94,7 @@ type VerifiedSession = {
 async function renewSessionCookie(request: NextRequest, currentToken: string) {
   try {
     const { payload } = await jwtVerify(currentToken, jwtSecret, { algorithms: ['HS256'] })
-    const token = await new SignJWT(payload as unknown as JWTPayload)
+    const token = await new SignJWT({ ...payload, sessionIssuedAtMs: typeof payload.sessionIssuedAtMs==='number'?payload.sessionIssuedAtMs:typeof payload.iat==='number'?payload.iat*1000:undefined } as JWTPayload)
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
       .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)

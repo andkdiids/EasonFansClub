@@ -31,7 +31,7 @@ function isolatedEnv(port:number){
   }
   Object.assign(env,{NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',WEB_MULTI_ACCOUNT_V1:'1',
     WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
-    NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:'http://127.0.0.1:'+port,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
+    MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:'http://127.0.0.1:'+port,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
   assert.ok(isIsolatedWebAccountQa(env));return env
 }
 const a={id:'synthetic-next-admin-a',uid:992011,email:'qa-a@example.invalid',name:'Synthetic Admin A',points:111,role:'SUPER_ADMIN' as const}
@@ -80,6 +80,17 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     server.stdout?.on('data',capture);server.stderr?.on('data',capture)
     for(let i=0;i<120&&!logs.includes('Next + realtime server listening');i++){if(server.exitCode!==null)throw Error('isolated app exited');await pause(500)}
     assert.ok(logs.includes('Next + realtime server listening'),'real app did not listen')
+    const nativeLogin=await fetch(origin+'/api/mobile/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({identifierType:'email',identifier:a.email,password})})
+    assert.equal(nativeLogin.status,200)
+    const nativeAuth=await nativeLogin.json()
+    assert.equal(nativeAuth.user?.id,a.id);assert.equal(typeof nativeAuth.accessToken,'string')
+    const nativeHeaders={authorization:'Bearer '+nativeAuth.accessToken}
+    const nativeMe=async()=>{
+      const response=await fetch(origin+'/api/mobile/auth/me',{headers:nativeHeaders})
+      assert.equal(response.status,200)
+      assert.equal((await response.json()).user?.id,a.id)
+    }
+    await nativeMe()
     browser=await chromium.launch();const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'})
     await context.route('**/*',route=>{const target=new URL(route.request().url());return target.origin===origin?route.continue():route.abort()})
     const page=await context.newPage()
@@ -111,6 +122,9 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     await waitIdentity(page,b.id)
     await waitIdentity(other,b.id)
     await assertPrivate(page,b,a)
+    await nativeMe()
+    const nativeCheckin=await fetch(origin+'/api/checkin',{headers:nativeHeaders})
+    assert.equal(nativeCheckin.status,200);assert.equal((await nativeCheckin.json()).points,a.points)
     const syntheticCookie=webAccountCookieName+'='+groupCookie.value
     // APIRequestContext is a separate HTTP client; unlike Chromium it need not
     // send Secure cookies over loopback HTTP. Use the synthetic cookie directly
@@ -118,6 +132,8 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const currentScope=String(await page.locator('html').getAttribute('data-ecfc-account-scope')).split(':')
     const validApi=await context.request.get(origin+'/api/auth/me',{headers:{cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1]}})
     assert.equal(validApi.status(),200);assert.equal((await validApi.json()).user?.id,b.id)
+    const mixed=await fetch(origin+'/api/mobile/auth/me',{headers:{...nativeHeaders,cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1]}})
+    assert.equal(mixed.status,401)
     const staleHeaders={cookie:syntheticCookie,'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation,origin,'content-type':'application/json'}
     const staleRead=await context.request.get(origin+'/api/posts/draft',{headers:staleHeaders})
     assert.equal(staleRead.status(),409)
@@ -191,6 +207,10 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(await db.materialRedemptionOrder.count({where:{materialId}}),1)
     assert.equal(await db.pointLog.count({where:{businessKey:'material-redemption:'+order.id}}),1)
     assert.equal((await db.materialRedemption.findUniqueOrThrow({where:{id:materialId}})).stockRemaining,2)
+    await nativeMe()
+    const nativeAfter=await fetch(origin+'/api/checkin',{headers:nativeHeaders})
+    assert.equal(nativeAfter.status,200);assert.equal((await nativeAfter.json()).points,a.points-7)
+    console.info('[isolated native bearer] actual native login remained independent of browser A/B switch; mixed account proof rejected')
     console.info('[isolated actual material exchange] confirmed A debit blocked then switched to B; one A order and ledger, B receipt hidden, cross-retry denied, A retry idempotent')
     await context.close()
   }catch(error){

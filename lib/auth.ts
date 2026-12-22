@@ -32,6 +32,7 @@ export type SessionUser = {
   equippedBadge?: EquippedBadgeView | null
   /** Millisecond precision lets password-reset revocation distinguish a new same-second login. */
   sessionIssuedAtMs?: number
+  sessionNonce?:string
   iat?: number
 }
 
@@ -71,7 +72,7 @@ export function invalidateCurrentUserCache(userId: string) {
 }
 
 export async function createSessionToken(user: SessionUser) {
-  return new SignJWT({ ...user, sessionIssuedAtMs: Date.now() })
+  return new SignJWT({ ...user, sessionIssuedAtMs: Date.now(),sessionNonce:crypto.randomUUID() })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)

@@ -10,12 +10,14 @@ export function createWebAccountHandle() {
 /** Stable, secret-derived one-time enrollment handle for one verified JWT
  * session on one exact app origin. Never accept this value from request JSON.
  * Unique handleDigest makes concurrent tabs converge without storing raw keys. */
-export function deriveWebAccountEnrollmentHandle(proof:Readonly<{userId:string;authenticatedAt:Date}>,origin:string,secret:string|undefined){
+export function deriveWebAccountEnrollmentHandle(proof:Readonly<{userId:string;authenticatedAt:Date;sessionNonce?:string}>,origin:string,secret:string|undefined){
   if(!secret||secret==='dev-secret-change-before-production'||secret.length<32||!proof.userId||!Number.isSafeInteger(proof.authenticatedAt.getTime()))return null
   let parsed:URL
   try{parsed=new URL(origin)}catch{return null}
   if(parsed.origin!==origin||!['https:','http:'].includes(parsed.protocol))return null
-  return createHmac('sha256',secret).update(JSON.stringify(['ecfc:web-enrollment:v1',origin,proof.userId,proof.authenticatedAt.getTime()])).digest('base64url')
+  if(proof.sessionNonce!==undefined&&!/^[a-f0-9-]{36}$/i.test(proof.sessionNonce))return null
+  const identity=proof.sessionNonce===undefined?['ecfc:web-enrollment:v1',origin,proof.userId,proof.authenticatedAt.getTime()]:['ecfc:web-enrollment:v2',origin,proof.userId,proof.authenticatedAt.getTime(),proof.sessionNonce]
+  return createHmac('sha256',secret).update(JSON.stringify(identity)).digest('base64url')
 }
 export function digestWebAccountHandle(handle?: string | null) {
   return typeof handle === 'string' && opaqueToken.test(handle)

@@ -24,5 +24,5 @@ export default async function SalonEditPage({ params, searchParams }: { params: 
   const returnHref = normalizeSalonReturnTo(query.from || query.returnTo)
   const detailHref = `/salon/${encodeURIComponent(postId)}${returnHref ? `?from=${encodeURIComponent(returnHref)}` : ''}`
   const options = await getSalonOptions()
-  return <main className="salon-page salon-edit-page"><div className="salon-page-back"><Link href={detailHref}>← 返回当前作品</Link></div><header className="salon-header"><div><p className="salon-kicker">SALON EDITOR</p><h1>编辑沙龙作品</h1><p>作者编辑需要重新审核；有沙龙管理权限的管理员编辑后直接生效。</p></div></header><SalonEditForm post={post} options={options} detailHref={detailHref} /></main>
+  return <main className="salon-page salon-edit-page"><div className="salon-page-back"><Link href={detailHref}>← 返回当前作品</Link></div><header className="salon-header"><div><p className="salon-kicker">SALON EDITOR</p><h1>编辑沙龙作品</h1><p>作者编辑需要重新审核；有沙龙管理权限的管理员编辑后直接生效。</p></div></header><SalonEditForm key={user.id+':'+post.id} viewerId={user.id} post={post} options={options} detailHref={detailHref} /></main>
 }

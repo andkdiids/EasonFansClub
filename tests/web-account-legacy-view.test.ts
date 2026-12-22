@@ -78,3 +78,12 @@ test('real ingress pins existing authenticated legacy actor, rejects old tabs af
     assert.equal((await call(webAccountCookieName+'='+handle,null,'GET',cover)).status,409)
   } finally{server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()))}
 })
+
+test('same-millisecond verified logins are isolated and rolling JWT preserves nonce',()=>{
+  const first={...a,sessionNonce:'00000000-0000-4000-8000-000000000001'}
+  const second={...a,sessionNonce:'00000000-0000-4000-8000-000000000002'}
+  assert.notEqual(legacyAccountViewFromTokenClaims(first)?.sessionVersion,legacyAccountViewFromTokenClaims(second)?.sessionVersion)
+  assert.deepEqual(legacyAccountViewFromTokenClaims({...first,iat:99999}),legacyAccountViewFromTokenClaims(first))
+  assert.notEqual(legacyAccountViewFromTokenClaims(first)?.sessionVersion,view.sessionVersion)
+  assert.equal(legacyAccountViewFromTokenClaims({...a,sessionNonce:'not-a-uuid'}),null)
+})

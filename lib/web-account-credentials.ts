@@ -41,5 +41,5 @@ export async function webAccountProofFromLegacyCookie(cookieValue: string, tx: P
   const authenticatedAt = new Date(issued)
   const expiry = Math.min(exp * 1000, issued + age * 1000)
   if (expiry <= Date.now() || !(await isCurrentWebAccountProof(tx, { userId: decoded.id, authenticatedAt }))) return null
-  return { userId: decoded.id, authenticatedAt, expiresAt: new Date(expiry) }
+  return { userId: decoded.id, authenticatedAt, expiresAt: new Date(expiry),sessionNonce:decoded.sessionNonce }
 }

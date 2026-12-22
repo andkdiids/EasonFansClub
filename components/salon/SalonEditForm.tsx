@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { usePrivateEditorAccountDraft } from '@/lib/web-account-local-editor-draft'
 import { useState, type FormEvent } from 'react'
 import {
   formatSalonSession,
@@ -15,7 +16,7 @@ import {
 
 type EditResponse = { ok?: boolean; message?: string; code?: string }
 
-export function SalonEditForm({ post, options, detailHref }: Readonly<{ post: SalonPostView; options: SalonOptions; detailHref: string }>) {
+export function SalonEditForm({ post, options, detailHref,viewerId }: Readonly<{ post: SalonPostView; options: SalonOptions; detailHref: string;viewerId:string }>) {
   const router = useRouter()
   const [category, setCategory] = useState<SalonCategoryValue>(post.category)
   const [tourId, setTourId] = useState(post.concert?.tour.id || '')
@@ -27,6 +28,15 @@ export function SalonEditForm({ post, options, detailHref }: Readonly<{ post: Sa
   const selectedTour = options.tours.find((tour) => tour.id === tourId)
   const sessions = selectedTour?.sessions || []
   const categoryConfig = SALON_CATEGORY_CONFIG[category]
+
+  const baseline=JSON.stringify([post.category,post.concert?.tour.id||'',post.concert?.id||'',post.title||'',post.content||''])
+  const fingerprint=JSON.stringify([category,tourId,sessionId,title,content])
+  const localDraft=usePrivateEditorAccountDraft({ownerId:viewerId,key:'salon-edit:'+post.id,data:{category,tourId,sessionId,title,content,baseUpdatedAt:post.updatedAt},dirty:fingerprint!==baseline,busy:submitting,fingerprint,
+    restore:data=>{
+      if(!data||data.baseUpdatedAt!==post.updatedAt||!SALON_CATEGORIES.includes(data.category)||typeof data.title!=='string'||typeof data.content!=='string')return false
+      setCategory(data.category);setTourId(data.tourId);setSessionId(data.sessionId);setTitle(data.title);setContent(data.content);return true
+    }})
+
 
   function chooseCategory(value: SalonCategoryValue) {
     setCategory(value)
@@ -44,7 +54,7 @@ export function SalonEditForm({ post, options, detailHref }: Readonly<{ post: Sa
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) return
+    if (submitting||!localDraft.ready) return
     if (categoryConfig.requiresConcert && !sessionId) {
       setError('请选择演唱会和场次')
       return
@@ -71,6 +81,7 @@ export function SalonEditForm({ post, options, detailHref }: Readonly<{ post: Sa
         return
       }
       if (!response.ok || !data?.ok) throw new Error(data?.message || '保存失败，请稍后重试')
+      await localDraft.finish()
       router.replace(detailHref)
       router.refresh()
     } catch (caught) {

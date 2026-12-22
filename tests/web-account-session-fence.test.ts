@@ -41,3 +41,15 @@ test('legacy enrollment derives one opaque server-secret handle for the same ver
   assert.equal(deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans','dev-secret-change-before-production'),null)
   assert.equal(deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans/path',secret),null)
 })
+
+test('same millisecond nonce rotates enrollment handle without invalidating nonce-less legacy proof',()=>{
+  const secret='fixture-secret-only-0123456789-abcdefghijklmnop'
+  const proof={userId:'fixture-user',authenticatedAt:new Date('2026-12-22T06:00:00Z')}
+  const one={...proof,sessionNonce:'00000000-0000-4000-8000-000000000001'}
+  const two={...proof,sessionNonce:'00000000-0000-4000-8000-000000000002'}
+  const handle=(value:typeof proof & {sessionNonce?:string})=>deriveWebAccountEnrollmentHandle(value,'https://ecfc.fans',secret)
+  assert.ok(handle(proof)&&handle(one)&&handle(two))
+  assert.notEqual(handle(one),handle(two));assert.notEqual(handle(one),handle(proof))
+  assert.equal(handle(one),handle({...one}))
+  assert.equal(handle({...proof,sessionNonce:'not-a-uuid'}),null)
+})
