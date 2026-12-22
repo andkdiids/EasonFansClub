@@ -1,12 +1,14 @@
 'use client'
 
 import type { CdTier } from '@/lib/angel-gift-cd'
+import { createCdMechanicalPlayer } from '@/lib/angel-gift-cd-mechanical-cue'
 
 export type CdAudio = ReturnType<typeof createCdAudio>
 export function createCdAudio() {
   let context: AudioContext | null = null
   let volume: GainNode | null = null
   let noise: AudioBuffer | null = null
+  const transport = createCdMechanicalPlayer(() => context && volume ? { context, bus: volume } : null)
 
   function prepare() {
     try {
@@ -63,6 +65,11 @@ export function createCdAudio() {
 
   return {
     prepare,
+    acceptedLoad: (serial: number, audible: boolean) => {
+      if (audible) prepare()
+      return transport.playAccepted(serial, audible)
+    },
+    stopTransport: transport.silence,
     flip: () => { thump(0, .065, 1330, .24); tone(190, 120, .01, .07, .09, 'triangle') },
     extract: () => { thump(0, .19, 950, .21); tone(170, 260, 0, .27, .10) },
     open: () => { thump(0, .11, 1500, .25); thump(.09, .09, 900, .15) },
@@ -74,6 +81,6 @@ export function createCdAudio() {
       if (tier !== 'white') tone(1100, 370, .09, .28, .065)
       if (tier === 'gold') tone(74, 49, 0, .62, .22)
     },
-    close: () => { if (context) void context.close().catch(() => {}); context = null; noise = null; volume = null },
+    close: () => { transport.reset(); if (context) void context.close().catch(() => {}); context = null; noise = null; volume = null },
   }
 }

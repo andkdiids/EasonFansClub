@@ -33,6 +33,8 @@ export type CdShelfTheme = {
 export type CdSleeve = { rarity: CdTier; background: string; spine: string; album: string; song: string; order: number }
 export type CdVisualConfig = { theme: CdShelfTheme; sleeves: Record<string, CdSleeve> }
 export type CdPrize = {
+  playbackPrizeId?: string
+  audioAvailable?: boolean
   id: string
   title: string
   type: string

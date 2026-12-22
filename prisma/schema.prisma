@@ -930,6 +930,7 @@ model BadgeSeries {
 }
 
 model Badge {
+  cdMusic BadgeCdMusic?
   serialEdition BadgeSerialEdition?
   id                                String                       @id @default(cuid())
   name                              String                       @unique
@@ -1009,6 +1010,40 @@ enum BadgeGifAssetState {
   REJECTED
   FAILED
   CANCELLED
+}
+
+model BadgeCdMusic {
+  clip BadgeCdClip?
+  badgeId String @id
+  songId String
+  startMs Int @default(0)
+  durationMs Int @default(60000)
+  enabled Boolean @default(false)
+  updatedAt DateTime @updatedAt
+  badge Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  song MusicSong @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@index([songId])
+}
+
+model BadgeCdClip {
+  badgeId String @id
+  revision String @unique
+  songId String
+  sourceRevision String
+  bindingUpdatedAt DateTime
+  assetKey String
+  assetEtag String
+  size Int
+  startMs Int
+  durationMs Int
+  excerptStartMs Int
+  excerptEndMs Int
+  expiresAt DateTime
+  evidenceRef String @db.VarChar(250)
+  approvedById String
+  approvedAt DateTime
+  binding BadgeCdMusic @relation(fields: [badgeId], references: [badgeId], onDelete: Cascade)
 }
 
 model BadgeGifAsset {
@@ -3292,6 +3327,7 @@ model MusicPlayRecord {
 }
 
 model MusicSong {
+  cdBadgeBindings BadgeCdMusic[]
   id                           String                         @id @default(cuid())
   title                        String
   artist                       String                         @default("陈奕迅")

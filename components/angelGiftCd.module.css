@@ -842,3 +842,31 @@ dialog.inspectDialog[data-inspecting] {
 .collectionReceipt[data-rarity=hidden] .resultJewel .discEtching {animation:collectionLaser 5.8s ease-in-out infinite alternate;}
 @keyframes collectionLaser {from {transform:rotate(-12deg);opacity:.68;} to {transform:rotate(25deg);opacity:.88;}}
 @media(prefers-reduced-motion:reduce) {.collectionReceipt[data-rarity=hidden] .resultJewel .discEtching {animation:none;}}
+
+/* Mechanical preview consumes the same optically masked artwork, without another decoder. */
+.deckDisc {position:absolute;inset:0;border-radius:50%;pointer-events:none;
+  background:conic-gradient(from 24deg,#8e748c,#7c96a7,#a779a3,#a68b68,#8e748c);
+  mask-image:radial-gradient(circle closest-side,transparent 0 12.2%,#000 12.7%);
+  box-shadow:inset 0 0 0 1px #f9dbc686,0 3px 11px #09050aa5;}
+.deckGhost {position:fixed;z-index:54;inset:0 auto auto 0;width:clamp(68px,16vw,110px);aspect-ratio:1;pointer-events:none;
+  transform:translate3d(-200px,-200px,0);filter:drop-shadow(0 10px 12px #100b11a3);}
+.deckGrip {position:absolute;left:50%;bottom:6%;z-index:4;display:grid;align-content:center;gap:2px;width:32px;height:27px;
+  transform:translateX(-50%) translateZ(3px);border:1px solid #deb69366;border-radius:3px;background:#251c20cf;cursor:grab;}
+.deckGrip i {display:block;width:11px;height:1px;margin:auto;background:#dfbd95;}
+.deckLoadQuick {position:absolute;right:16px;top:69px;width:40px;height:40px;z-index:4;display:grid;place-items:center;
+  border-radius:50%;border:1px solid #deb69383;color:#f8dcac;background:#24191cdf;pointer-events:auto;cursor:pointer;}
+.deckLoadQuick[aria-disabled] {opacity:.45;cursor:default;}
+.deckLoadQuick:focus-visible {outline:2px solid #fce7c1;outline-offset:2px;}
+.resultJewel .deckLoadQuick {right:-22px;top:4px;width:34px;height:34px;}
+
+/* Reserve a dock only inside the isolated receipt on narrow screens. The page, wallet, and rack do not move. */
+@media(max-width:1050px) {
+  .collectionBackdrop[data-deck-expanded] {--cd-deck-reserve:345px;padding-bottom:var(--cd-deck-reserve);}
+  .collectionBackdrop[data-deck-expanded] .collectionReceipt {max-height:calc(100dvh - var(--cd-deck-reserve) - 14px);}
+}
+@media(max-width:767px) {
+  .collectionBackdrop[data-deck-expanded] {--cd-deck-reserve:calc(299px + var(--mobile-bottom-nav-total,env(safe-area-inset-bottom,0px)));}
+}
+@media(max-height:490px) and (max-width:1050px) {
+  .collectionBackdrop[data-deck-expanded] {--cd-deck-reserve:calc(222px + var(--mobile-bottom-nav-total,env(safe-area-inset-bottom,0px)));}
+}

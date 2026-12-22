@@ -952,6 +952,50 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const angelHiddenReceiptMigration = read('prisma/migrations/20261221200000_angel_gift_hidden_badge_snapshot/migration.sql')
     .split(/\r?\n/).filter((line) => !line.trimStart().startsWith('--')).join(' ').trim()
   assert.equal(angelHiddenReceiptMigration, 'ALTER TABLE `PharmacyDraw` ADD COLUMN `isHiddenBadge` BOOLEAN NULL;')
+  // CD music adds two strictly enumerated tables and two relation-only fields.
+  // Keep exact DDL and all unrelated historical blocks protected.
+  for (const [name, relation] of [['Badge', 'cdMusic BadgeCdMusic?'], ['MusicSong', 'cdBadgeBindings BadgeCdMusic[]']]) {
+    const fields = comparableBlocks.get(name)!
+    assert.equal(fields.filter(field => field === relation).length, 1)
+    comparableBlocks.set(name, fields.filter(field => field !== relation))
+  }
+  assert.deepEqual(comparableBlocks.get('BadgeCdMusic'), [
+    "clip BadgeCdClip?",
+    "badgeId String @id",
+    "songId String",
+    "startMs Int @default(0)",
+    "durationMs Int @default(60000)",
+    "enabled Boolean @default(false)",
+    "updatedAt DateTime @updatedAt",
+    "badge Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)",
+    "song MusicSong @relation(fields: [songId], references: [id], onDelete: Cascade)",
+    "@@index([songId])",
+  ], 'exact BadgeCdMusic schema')
+  assert.ok(comparableBlocks.delete('BadgeCdMusic'))
+  assert.deepEqual(comparableBlocks.get('BadgeCdClip'), [
+    "badgeId String @id",
+    "revision String @unique",
+    "songId String",
+    "sourceRevision String",
+    "bindingUpdatedAt DateTime",
+    "assetKey String",
+    "assetEtag String",
+    "size Int",
+    "startMs Int",
+    "durationMs Int",
+    "excerptStartMs Int",
+    "excerptEndMs Int",
+    "expiresAt DateTime",
+    "evidenceRef String @db.VarChar(250)",
+    "approvedById String",
+    "approvedAt DateTime",
+    "binding BadgeCdMusic @relation(fields: [badgeId], references: [badgeId], onDelete: Cascade)",
+  ], 'exact BadgeCdClip schema')
+  assert.ok(comparableBlocks.delete('BadgeCdClip'))
+  assert.equal(read("prisma/migrations/20261222121600_badge_cd_music_binding/migration.sql").replace(/\s+/g, ' ').trim(),
+    "CREATE TABLE `BadgeCdMusic` ( `badgeId` VARCHAR(191) NOT NULL, `songId` VARCHAR(191) NOT NULL, `startMs` INTEGER NOT NULL DEFAULT 0, `durationMs` INTEGER NOT NULL DEFAULT 60000, `enabled` BOOLEAN NOT NULL DEFAULT false, `updatedAt` DATETIME(3) NOT NULL, INDEX `BadgeCdMusic_songId_idx`(`songId`), PRIMARY KEY (`badgeId`) ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; ALTER TABLE `BadgeCdMusic` ADD CONSTRAINT `BadgeCdMusic_badgeId_fkey` FOREIGN KEY (`badgeId`) REFERENCES `Badge`(`id`) ON DELETE CASCADE ON UPDATE CASCADE; ALTER TABLE `BadgeCdMusic` ADD CONSTRAINT `BadgeCdMusic_songId_fkey` FOREIGN KEY (`songId`) REFERENCES `MusicSong`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;")
+  assert.equal(read("prisma/migrations/20261222122000_badge_cd_clip_authorization/migration.sql").replace(/\s+/g, ' ').trim(),
+    "CREATE TABLE `BadgeCdClip` ( `badgeId` VARCHAR(191) NOT NULL, `revision` VARCHAR(191) NOT NULL, `songId` VARCHAR(191) NOT NULL, `sourceRevision` VARCHAR(191) NOT NULL, `bindingUpdatedAt` DATETIME(3) NOT NULL, `assetKey` VARCHAR(191) NOT NULL, `assetEtag` VARCHAR(191) NOT NULL, `size` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `excerptStartMs` INTEGER NOT NULL, `excerptEndMs` INTEGER NOT NULL, `expiresAt` DATETIME(3) NOT NULL, `evidenceRef` VARCHAR(250) NOT NULL, `approvedById` VARCHAR(191) NOT NULL, `approvedAt` DATETIME(3) NOT NULL, UNIQUE INDEX `BadgeCdClip_revision_key`(`revision`), PRIMARY KEY (`badgeId`) ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; ALTER TABLE `BadgeCdClip` ADD CONSTRAINT `BadgeCdClip_badgeId_fkey` FOREIGN KEY (`badgeId`) REFERENCES `BadgeCdMusic`(`badgeId`) ON DELETE CASCADE ON UPDATE CASCADE;")
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
