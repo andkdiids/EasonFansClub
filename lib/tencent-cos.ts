@@ -116,6 +116,38 @@ export async function uploadToCos(params: {
   return getCosUrl(key)
 }
 
+/** Upload an already validated regular spool file; the retry creates a fresh stream. */
+export async function uploadFrameEffectPngFileToCos(key: string, path: string, bytes: number) {
+  const { createReadStream } = await import('node:fs')
+  const { lstat } = await import('node:fs/promises')
+  const file = await lstat(path)
+  if (!file.isFile() || file.size !== bytes) throw new Error('Invalid PNG spool file')
+  const { cos, config } = getCosClient()
+  const upload = async (acl: boolean) => {
+    const stream = createReadStream(path)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        stream.once('error', reject)
+        cos.putObject({
+          Bucket: config.bucket, Region: config.region, Key: key,
+          Body: stream, ContentLength: bytes, ContentType: 'image/png',
+          CacheControl: 'public, max-age=31536000, immutable',
+          ...(acl ? { ACL: 'public-read' } : {}),
+        }, error => error ? reject(error) : resolve())
+      })
+    } finally {
+      stream.destroy()
+    }
+  }
+  try {
+    await upload(true)
+  } catch (error) {
+    if (!isCosAclPermissionError(error)) throw error
+    await upload(false)
+  }
+  return getCosUrl(key)
+}
+
 export async function deleteFromCos(key: string) {
   const { cos, config } = getCosClient()
 

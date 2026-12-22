@@ -132,10 +132,11 @@ function CreatorSourceRevision({ busy, onSave }: { busy: boolean; onSave: (origi
   </fieldset>
 }
 
-export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }: {
+export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback, pngOverlayUploads = false }: {
   initialFrames: AdminAvatarFrame[]
   avatarUrl: string | null
   avatarFallback: string
+  pngOverlayUploads?: boolean
 }) {
   const [frames, setFrames] = useState(initialFrames)
   const [offerFrame, setOfferFrame] = useState<{ frameId: string; name: string } | null>(null)
@@ -469,7 +470,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback }:
             </header>
 
             <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(260px,1fr)_minmax(0,1.2fr)]">
-              <FrameEffectsEditor onUpload={setParticleBusy} key={form.id} frames={frames} form={form} avatarUrl={avatarUrl} onChange={effects=>setForm(current=>current?{...current,effects}:null)}/>
+              <FrameEffectsEditor pngOverlayUploads={pngOverlayUploads} onUpload={setParticleBusy} key={form.id} frames={frames} form={form} avatarUrl={avatarUrl} onChange={effects=>setForm(current=>current?{...current,effects}:null)}/>
               <div className="space-y-2">
 
                 <AdminAvatarFrameCanvas imageUrl={form.imageUrl} avatarUrl={avatarUrl} frameName={form.name || '预览'} placement={form} onChange={setGeometry} onHistory={navigateGeometry} />
