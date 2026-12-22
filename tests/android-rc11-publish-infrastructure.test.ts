@@ -1404,7 +1404,7 @@ test('Beta28 metadata publication is pin-driven, keeps code40 CAS, and verifies 
   const allRuns = workflow.jobs.configure.steps.map(step => step.run || '').join('\n')
   assert.match(allRuns, /ANDROID_BETA28_ARTIFACT_PIN_B64/)
   assert.match(allRuns, /expected_version_code=41/)
-  assert.match(allRuns, /\^\(23\|24\|25\|26\|27\|28\|29\|30\|31\|32\|33\|34\|35\|36\|37\|39\|40\|41\|42\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\)\$/)
+  assert.match(allRuns, /\^\(23\|24\|25\|26\|27\|28\|29\|30\|31\|32\|33\|34\|35\|36\|37\|39\|40\|41\|42\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\|57\)\$/)
   assert.match(allRuns, /LIVE_BETA28_DOWNLOAD=VERIFIED/)
   assert.match(allRuns, /expectedCode === '41' \? '1\.0\.0-beta\.28'/)
   assert.match(allRuns, /flock -n/)
@@ -1471,7 +1471,7 @@ test('Beta30 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA30_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA30_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA30_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|42\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|42\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 
 test('Beta31 protects the previous release and verifies the immutable live APK', () => {
@@ -1484,7 +1484,7 @@ test('Beta31 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA31_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA31_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA31_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|43\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 
 test('Beta32 protects the previous release and verifies the immutable live APK', () => {
@@ -1497,7 +1497,7 @@ test('Beta32 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA32_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA32_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA32_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|44\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 
 test('Beta33 protects the previous release and verifies the immutable live APK', () => {
@@ -1510,7 +1510,7 @@ test('Beta33 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA33_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA33_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA33_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|45\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 
 test('Beta34 protects the previous release and verifies the immutable live APK', () => {
@@ -1523,7 +1523,7 @@ test('Beta34 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA34_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA34_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA34_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|46\|47\|48\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 
 test('Beta35 protects the previous release and verifies the immutable live APK', () => {
@@ -1536,7 +1536,7 @@ test('Beta35 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA35_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA35_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA35_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|47\|48\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|47\|48\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 test('Beta36 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
@@ -1548,7 +1548,7 @@ test('Beta36 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA36_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA36_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA36_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|48\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|48\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 test('Beta37 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
@@ -1560,7 +1560,7 @@ test('Beta37 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA37_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA37_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA37_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|49\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|49\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 test('Beta38 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
@@ -1572,7 +1572,7 @@ test('Beta38 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA38_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA38_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA38_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|50\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|50\|51\|52\|53\|54\|56\|57\)/)
 })
 test('Beta39 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
@@ -1584,7 +1584,7 @@ test('Beta39 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA39_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA39_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA39_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|51\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|51\|52\|53\|54\|56\|57\)/)
 })
 test('Beta40 protects the previous release and verifies the immutable live APK', () => {
   const workflow = read('.github/workflows/configure-android-version.yml')
@@ -1596,7 +1596,7 @@ test('Beta40 protects the previous release and verifies the immutable live APK',
   assert.match(workflow, /ANDROID_BETA40_ARTIFACT_PIN_B64/)
   assert.match(workflow, /LIVE_BETA40_SHA256_MISMATCH/)
   assert.match(workflow, /LIVE_BETA40_DOWNLOAD=VERIFIED/)
-  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|52\|53\|54\|56\)/)
+  assert.match(workflow, /EXPECTED_VERSION_CODE[^\n]*=~[^\n]*\|52\|53\|54\|56\|57\)/)
 })
 test('Windows publisher bounds registry concurrency without changing integrity or credentials', () => {
   const workflow = read('.github/workflows/publish-android-rc11.yml')
@@ -1758,4 +1758,46 @@ test('beta43 release keeps strict candidate pin, code54 rollback and explicit56 
   assert.match(workflow, /steps\.beta43-baseline\.outputs\.CODE54_ROLLBACK_OBJECT_KEY/)
   assert.match(workflow, /Validate BETA43 signer and the immutable code54 rollback source/)
   assert.match(workflow, /LIVE_BETA43_DOWNLOAD=VERIFIED/)
+})
+
+test('beta44 verify-only reload checks all persisted metadata before PM2 without another write', async () => {
+  const workflow = read('.github/workflows/configure-android-version.yml')
+  const parsed = parse(workflow) as { jobs: { configure: { steps: Array<{name: string; if?: string; run?: string}> } } }
+  const steps = parsed.jobs.configure.steps
+  const cas = steps.find(step => step.name === 'Update only Android version variables in production shared env')!
+  assert.equal(cas.if, 'inputs.verify_only != true')
+  const reload = steps.find(step => step.name === 'Reload only the web process and verify the active metadata')!
+  assert.equal(reload.if, undefined)
+  const run = reload.run!
+  assert.match(run, /beta44\) expected_version_code=57/)
+  assert.match(run, /EXPECTED_VERSION_CODE.*\|56\|57\)\$/)
+  assert.ok(run.indexOf('BETA44_PERSISTED_METADATA=VERIFIED') < run.indexOf('pm2 reload easonfansclub --update-env'))
+  assert.match(run, /flock -n/)
+  const check = run.match(/<<'PERSISTED'\n([\s\S]*?)\nPERSISTED/)?.[1]
+  assert.ok(check)
+  const pin = JSON.parse(read('scripts/android-internal-beta.json'))
+  const objectKey = 'android/releases/ECFC-1.0.0-beta.44-internal-code57-' + pin.mobileCommit + '-run123-attempt1.apk'
+  const fixture = {ANDROID_VERSION_NAME: pin.versionName, ANDROID_VERSION_CODE: String(pin.versionCode), ANDROID_MINIMUM_VERSION_CODE: '19', ANDROID_FORCE_UPDATE: 'false', ANDROID_APK_COS_KEY: objectKey, ANDROID_APK_SHA256: pin.sha256, ANDROID_APK_SIZE: String(pin.size), ANDROID_RELEASE_NOTES: JSON.stringify(pin.releaseNotes), ANDROID_PUBLISHED_AT: '2026-12-22T23:05:58Z'}
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'ecfc-beta44-resume-'))
+  try {
+    const envPath = path.join(temp, 'fixture.env')
+    const { writeFile } = await import('node:fs/promises')
+    const execute = async (values: Record<string,string>) => {
+      const body = Object.entries({...values, PRIVATE_QA_VALUE: 'not-for-logs'}).map(([key,value]) => key + "='" + value + "'").join('\n')
+      await writeFile(envPath, body)
+      const result = spawnSync(process.execPath, ['-',process.cwd(),envPath,objectKey,pin.sha256,String(pin.size),Buffer.from(JSON.stringify(pin.releaseNotes)).toString('base64')], { input:check,encoding:'utf8' })
+      assert.equal((await readFile(envPath,'utf8')), body)
+      assert.doesNotMatch(result.stdout + result.stderr,/not-for-logs/)
+      return result
+    }
+    const good = await execute(fixture)
+    assert.equal(good.status,0,good.stderr)
+    assert.match(good.stdout,/BETA44_PERSISTED_METADATA=VERIFIED/)
+    for (const key of Object.keys(fixture)) {
+      const bad = await execute({...fixture,[key]:'invalid'})
+      assert.notEqual(bad.status,0,key)
+      assert.match(bad.stderr,new RegExp('BETA44_PERSISTED_METADATA_MISMATCH:'+key))
+      assert.doesNotMatch(bad.stdout,/BETA44_PERSISTED_METADATA=VERIFIED/)
+    }
+  } finally { await rm(temp,{recursive:true,force:true}) }
 })

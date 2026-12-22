@@ -2389,12 +2389,13 @@ jobs:
           SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
           PINNED_HOST_KEY_SHA256: ${{ vars.PRODUCTION_SSH_HOST_KEY_SHA256 }}
           EXPECTED_PRODUCTION_SHA: ${{ inputs.expected_production_sha }}
+          APK_OBJECT_KEY: ${{ inputs.apk_object_key }}
           APK_SHA256: ${{ inputs.apk_sha256 }}
           APK_SIZE: ${{ inputs.apk_size }}
           RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
         run: |
           set -euo pipefail
-          for name in SERVER_HOST SERVER_USER SERVER_PORT SERVER_SSH_KEY PINNED_HOST_KEY_SHA256 EXPECTED_PRODUCTION_SHA APK_SHA256 APK_SIZE RELEASE_CANDIDATE; do
+          for name in SERVER_HOST SERVER_USER SERVER_PORT SERVER_SSH_KEY PINNED_HOST_KEY_SHA256 EXPECTED_PRODUCTION_SHA APK_SHA256 APK_SIZE RELEASE_CANDIDATE APK_OBJECT_KEY; do
             [[ -n "${!name:-}" ]] || { echo "::error::Required protected setting ${name} is missing."; exit 1; }
           done
           [[ "${EXPECTED_PRODUCTION_SHA}" =~ ^[0-9a-f]{40}$ ]]
@@ -2436,10 +2437,15 @@ jobs:
             beta44) expected_version_code=57 ;;
             *) echo 'RELEASE_CANDIDATE_INVALID'; exit 1 ;;
           esac
+          expected_notes_b64=''
+          if [[ "${RELEASE_CANDIDATE}" == beta44 ]]; then
+            expected_notes_b64="$(jq -c .releaseNotes scripts/android-internal-beta.json | base64 -w0)"
+            [[ "${expected_notes_b64}" =~ ^[A-Za-z0-9+/]+=*$ ]]
+          fi
           remote_host="${SERVER_USER}@${SERVER_HOST}"
-          printf -v remote_command 'flock -n %q bash -s -- %q %q %q %q %q' \
+          printf -v remote_command 'flock -n %q bash -s -- %q %q %q %q %q %q %q' \
             '/home/apps/easonfansclub/.deploy.lock' '/home/apps/easonfansclub' \
-            "${EXPECTED_PRODUCTION_SHA}" "${expected_version_code}" "${APK_SHA256}" "${APK_SIZE}"
+            "${EXPECTED_PRODUCTION_SHA}" "${expected_version_code}" "${APK_SHA256}" "${APK_SIZE}" "${APK_OBJECT_KEY}" "${expected_notes_b64}"
           ssh_options=(
             -T -p "${SERVER_PORT}" -i "${RUNNER_TEMP}/easonfansclub_deploy_key"
             -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey
@@ -2455,9 +2461,11 @@ jobs:
           EXPECTED_VERSION_CODE="$3"
           EXPECTED_APK_SHA256="$4"
           EXPECTED_APK_SIZE="$5"
+          EXPECTED_APK_OBJECT_KEY="$6"
+          EXPECTED_NOTES_B64="$7"
           [[ "${APP_DIR}" == /home/apps/easonfansclub ]]
           [[ "${EXPECTED_SHA}" =~ ^[0-9a-f]{40}$ ]]
-          [[ "${EXPECTED_VERSION_CODE}" =~ ^(23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|56)$ ]]
+          [[ "${EXPECTED_VERSION_CODE}" =~ ^(23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|56|57)$ ]]
           [[ "${EXPECTED_APK_SHA256}" =~ ^[A-F0-9]{64}$ ]]
           [[ "${EXPECTED_APK_SIZE}" =~ ^[0-9]{8,9}$ ]]
           current_link="${APP_DIR}/current"
@@ -2472,6 +2480,39 @@ jobs:
           shared_env="$(readlink -f -- "${APP_DIR}/shared/.env")"
           release_env="$(readlink -f -- "${current_target}/.env")"
           [[ "${shared_env}" == "${release_env}" ]] || { echo 'PRODUCTION_ENV_LINK_MISMATCH'; exit 1; }
+          if [[ "${EXPECTED_VERSION_CODE}" == 57 ]]; then
+            [[ "${EXPECTED_APK_OBJECT_KEY}" =~ ^android/releases/ECFC-1\.0\.0-beta\.44-internal-code57-[0-9a-f]{40}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]]
+            [[ "${EXPECTED_NOTES_B64}" =~ ^[A-Za-z0-9+/]+=*$ ]]
+            # All nine persisted keys must match before any reload, including
+            # verify-only recovery. Never repeat the CAS or print the env.
+            node - "${current_target}" "${shared_env}" "${EXPECTED_APK_OBJECT_KEY}" "${EXPECTED_APK_SHA256}" "${EXPECTED_APK_SIZE}" "${EXPECTED_NOTES_B64}" <<'PERSISTED'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { createRequire } = require('node:module');
+          const [release, envPath, objectKey, hash, size, notesB64] = process.argv.slice(2);
+          const dotenv = createRequire(path.join(release, 'package.json'))('dotenv');
+          const actual = dotenv.parse(fs.readFileSync(envPath));
+          const expected = {
+            ANDROID_VERSION_NAME: '1.0.0-beta.44',
+            ANDROID_VERSION_CODE: '57',
+            ANDROID_MINIMUM_VERSION_CODE: '19',
+            ANDROID_FORCE_UPDATE: 'false',
+            ANDROID_APK_COS_KEY: objectKey,
+            ANDROID_APK_SHA256: hash,
+            ANDROID_APK_SIZE: size,
+          };
+          for (const [key, value] of Object.entries(expected)) {
+            if (actual[key] !== value) throw new Error('BETA44_PERSISTED_METADATA_MISMATCH:' + key);
+          }
+          let notesMatch = false;
+          try { notesMatch = JSON.stringify(JSON.parse(actual.ANDROID_RELEASE_NOTES)) === JSON.stringify(JSON.parse(Buffer.from(notesB64, 'base64').toString('utf8'))); } catch {}
+          if (!notesMatch) throw new Error('BETA44_PERSISTED_METADATA_MISMATCH:ANDROID_RELEASE_NOTES');
+          if (!actual.ANDROID_PUBLISHED_AT || !Number.isFinite(Date.parse(actual.ANDROID_PUBLISHED_AT))) {
+            throw new Error('BETA44_PERSISTED_METADATA_MISMATCH:ANDROID_PUBLISHED_AT');
+          }
+          process.stdout.write('BETA44_PERSISTED_METADATA=VERIFIED\n');
+          PERSISTED
+          fi
           node - "${current_target}" <<'NODE'
           const { execFileSync } = require('node:child_process');
           const fs = require('node:fs');
