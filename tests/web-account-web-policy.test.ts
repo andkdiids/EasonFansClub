@@ -46,3 +46,10 @@ test('default member renewal remains bounded to the original 90-day proof; opaqu
   assert.equal(webAccountCookieOptions(new Date(now.getTime()+400*day*1000),now).maxAge,400*day)
   assert.throws(()=>webAccountCookieOptions(new Date(now.getTime()+401*day*1000),now),RangeError)
 })
+
+test('real Next dev canonical URL may differ from the exact forwarded local host, never another port',()=>{
+  const request=req('http://localhost:3010/api/auth/web-accounts',{origin:'http://127.0.0.1:3010',host:'127.0.0.1:3010','x-forwarded-proto':'http','sec-fetch-site':'same-origin'})
+  assert.equal(sameOriginWebAccountMutation(request,true),true)
+  assert.equal(sameOriginWebAccountMutation(request,false),false)
+  assert.equal(sameOriginWebAccountMutation(req('http://localhost:3010/api',{origin:'http://127.0.0.1:3011',host:'127.0.0.1:3010','x-forwarded-proto':'http','sec-fetch-site':'same-origin'}),true),false)
+})
