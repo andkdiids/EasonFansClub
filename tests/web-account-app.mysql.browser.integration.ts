@@ -22,6 +22,43 @@ const isolated=process.env.WEB_ACCOUNT_REAL_APP_QA==='1'&&parsed?.hostname==='12
 const supportOnly=process.env.WEB_ACCOUNT_SUPPORT_ONLY_QA==='1'
 const draftLifecycleQa=process.env.WEB_ACCOUNT_DRAFT_LIFECYCLE_QA==='1'
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
+
+// Stop the isolated Next compiler children as well as their parent so inherited
+// stdio pipes cannot keep the test runner alive after the assertions complete.
+async function stopIsolatedServer(server:ReturnType<typeof spawn>){
+  const pid=server.pid
+  if(!pid)return
+  let onClose:(()=>void)|undefined
+  const closure=new Promise<void>(resolve=>{
+    if(server.stdout?.destroyed&&server.stderr?.destroyed){resolve();return}
+    onClose=()=>resolve();server.once('close',onClose)
+  })
+  const signalGroup=(signal:NodeJS.Signals)=>{
+    try{process.kill(-pid,signal)}catch(error){
+      if((error as NodeJS.ErrnoException).code!=='ESRCH')throw error
+    }
+  }
+  const waitClosed=(ms:number)=>new Promise<boolean>(resolve=>{
+    const timer=setTimeout(()=>resolve(false),ms)
+    void closure.then(()=>{clearTimeout(timer);resolve(true)})
+  })
+  try{
+    if(process.platform==='win32'){
+      if(server.exitCode===null&&server.signalCode===null){
+        execFileSync('taskkill',['/PID',String(pid),'/T','/F'],{stdio:'ignore',timeout:5000,windowsHide:true})
+      }
+    }else signalGroup('SIGTERM')
+    const graceful=await waitClosed(3000)
+    if(process.platform!=='win32')signalGroup('SIGKILL')
+    else if(!graceful)server.kill('SIGKILL')
+    if(!graceful&&!await waitClosed(3000)){
+      server.stdout?.destroy();server.stderr?.destroy();server.unref()
+      throw Error('isolated app process tree did not close after teardown')
+    }
+  }finally{
+    if(onClose)server.removeListener('close',onClose)
+  }
+}
 async function freePort(){
   const server=createServer();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
   const address=server.address();assert.ok(address&&typeof address!=='string')
@@ -150,7 +187,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       await db.postDraft.create({data:{userId:u.id,title:u.id+'-draft',content:u.id+'-private',imageUrls:[]}})
     }
     if(engine===webkit){secureProxy=await isolatedTlsProxy(port,profileDir);origin=secureProxy.origin}
-    server=spawn(process.execPath,['--max-old-space-size=3072','--import','tsx','server.ts'],{cwd:process.cwd(),env:isolatedEnv(port,origin),windowsHide:true,stdio:['ignore','pipe','pipe']})
+    server=spawn(process.execPath,['--max-old-space-size=3072','--import','tsx','server.ts'],{cwd:process.cwd(),env:isolatedEnv(port,origin),windowsHide:true,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']})
     const capture=(chunk:Buffer)=>{logs=(logs+chunk.toString()).slice(-12000)}
     server.stdout?.on('data',capture);server.stderr?.on('data',capture)
     for(let i=0;i<120&&!logs.includes('Next + realtime server listening');i++){if(server.exitCode!==null)throw Error('isolated app exited');await pause(500)}
@@ -437,7 +474,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
   }finally{
     await browserContext?.close().catch(()=>undefined)
     await secureProxy?.close()
-    if(server&&server.exitCode===null){server.kill();await Promise.race([new Promise<void>(resolve=>server!.once('exit',()=>resolve())),pause(3000)])}
+    if(server)await stopIsolatedServer(server)
     await db.$disconnect()
     // Only restore the known generated change; never overwrite user edits.
     const nextEnv=readFileSync('next-env.d.ts','utf8');if(nextEnv.replaceAll('.next-web-account-isolated-qa/','.next/')===nextEnvBefore)writeFileSync('next-env.d.ts',nextEnvBefore)
