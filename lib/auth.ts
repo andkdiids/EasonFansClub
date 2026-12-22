@@ -116,7 +116,7 @@ const requestWebUser = new WeakMap<object, Promise<SessionUser | null>>()
 
 async function getWebCookieIdentity(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   const actor = getWebAccountRequestActor()
-  if (!actor) return cookieStore.has(webAccountCookieName) ? { user: null } : null
+  if (!actor) return cookieStore.getAll(webAccountCookieName).some(cookie=>cookie.name===webAccountCookieName) ? { user: null } : null
   let user = requestWebUser.get(actor)
   if (!user) {
     user = getCurrentUserForSessionUser({ id: actor.userId } as SessionUser, false)
