@@ -6,6 +6,7 @@ import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/
 import { authCookieName, getCurrentUserFromSessionToken } from './lib/auth'
 import { getClientIpFromHeaders } from './lib/client-ip'
 import { webAccountCookieValues, withWebAccountIngress } from './lib/web-account-ingress'
+import { loadWebAccountDocumentPaths } from './lib/web-account-document-paths'
 import { isWebAccountRuntimeEnabled, webAccountStore } from './lib/web-account-runtime'
 import { hasValidRequestOrigin } from './lib/security'
 import { ensureRuntimeObservability } from './lib/runtime-observability'
@@ -273,7 +274,8 @@ async function start() {
     ? startMobilePushWorker()
     : null
 
-  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery)
+  const accountDocumentPaths = isWebAccountRuntimeEnabled() ? loadWebAccountDocumentPaths(process.cwd(), dev) : undefined
+  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery, accountDocumentPaths)
   const server = createServer((request, response) => {
     void dispatch(request, response)
   })

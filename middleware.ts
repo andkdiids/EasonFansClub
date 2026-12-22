@@ -619,15 +619,24 @@ export async function middleware(request: NextRequest) {
   // Management requests perform their own full cookie/view validation.
   const webAccounts = request.cookies.getAll(webAccountCookieName)
   if (webAccounts.length && pathname !== '/api/auth/web-accounts') {
-    const admitted = webAccounts.length === 1 && webAccountPolicy().enabled &&
-      !request.headers.has('authorization') &&
-      await verifyWebAccountEdgeAdmission(request.headers.get(webAccountAdmissionHeader), {
-        method: request.method, pathname, cookie: webAccounts[0].value,
-      }, process.env.JWT_SECRET)
-    if (!admitted) return unauthorizedApiResponse()
+    if (webAccounts.length !== 1 || !webAccountPolicy().enabled || request.headers.has('authorization')) return unauthorizedApiResponse()
+    const input = { method: request.method, pathname, cookie: webAccounts[0].value }
+    const internalProof = request.headers.get(webAccountAdmissionHeader)
+    const admitted = await verifyWebAccountEdgeAdmission(internalProof, input, process.env.JWT_SECRET)
+    const assetAdmitted = !admitted && ['GET','HEAD'].includes(request.method) &&
+      await verifyWebAccountEdgeAdmission(internalProof, { ...input, kind: 'asset' }, process.env.JWT_SECRET)
+    if (!admitted && !assetAdmitted) return unauthorizedApiResponse()
     const clean = new Headers(request.headers)
     clean.delete(webAccountAdmissionHeader)
-    return withNoStoreHeaders(NextResponse.next({ request: { headers: clean } }))
+    const next = NextResponse.next({ request: { headers: clean } })
+    if (assetAdmitted && cacheablePublicFonts.has(pathname)) {
+      next.headers.set('Cache-Control', publicFontCacheValue)
+      next.headers.set('CDN-Cache-Control', publicFontCacheValue)
+      next.headers.set('Cloudflare-CDN-Cache-Control', publicFontCacheValue)
+      return next
+    }
+    if (assetAdmitted && isImmutablePublicPath(pathname)) return withImmutableCacheHeaders(next)
+    return withNoStoreHeaders(next)
   }
   if (guessSongMediaGatewayPaths.has(pathname)) {
     return NextResponse.next()

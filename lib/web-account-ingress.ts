@@ -3,7 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebAccountActor, WebAccountRecoveryView } from './web-account-store'
 import { parseWebAccountViewGeneration } from './web-account-session-fence'
 import { webAccountCookieName } from './web-account-web-policy'
-import { issueWebAccountEdgeAdmission, webAccountAdmissionHeader } from './web-account-edge-admission'
+import type { WebAccountDocumentPaths } from './web-account-document-paths'
+import { issueWebAccountEdgeAdmission, webAccountAdmissionHeader, isCanonicalWebAccountPath } from './web-account-edge-admission'
 
 const contextKey = Symbol.for('ecfc.web-account.request-context.v1')
 const shared = globalThis as typeof globalThis & { [contextKey]?: AsyncLocalStorage<Readonly<WebAccountActor>> }
@@ -43,21 +44,38 @@ export function isAccountPublicBuildAsset(request: IncomingMessage) {
     !path.split('/').some((part) => part === '.' || part === '..')
 }
 
-/** The only initial enrolled document permitted without a page fence.
+/** The only recovery document permitted without an active business actor.
  * Browser navigation headers narrow the route, but never authenticate it.
  * The Node ingress must resolve the actual opaque cookie before admission.
  */
 export function isAccountSettingsDocument(request: IncomingMessage) {
-  return request.method === 'GET' && request.url === '/settings/accounts' &&
-    request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-fetch-dest'] === 'document' &&
+  return request.url === '/settings/accounts' && hasFreshDocumentHeaders(request)
+}
+
+function hasFreshDocumentHeaders(request: IncomingMessage) {
+  return request.method === 'GET' && request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-fetch-dest'] === 'document' &&
     typeof request.headers.accept === 'string' && request.headers.accept.split(',').some((value) => value.split(';')[0].trim().toLowerCase() === 'text/html') &&
     !['rsc', 'next-router-prefetch', 'next-router-state-tree', 'next-url', 'next-action', 'purpose', 'sec-purpose'].some((name) => request.headers[name] !== undefined)
+}
+
+/** Real navigations only, never RSC/prefetch/server actions or API requests. */
+export function isAccountPageDocument(request: IncomingMessage, paths: WebAccountDocumentPaths) {
+  const target = request.url ?? ''
+  const separator = target.indexOf('?')
+  const pathname = separator < 0 ? target : target.slice(0, separator)
+  const query = separator < 0 ? '' : target.slice(separator + 1)
+  if (!hasFreshDocumentHeaders(request) || !isCanonicalWebAccountPath(pathname) || !paths.isPage(pathname)) return false
+  for (const key of new URLSearchParams(query).keys()) {
+    if (key.toLowerCase() === '_rsc' || key.toLowerCase().startsWith('__next')) return false
+  }
+  return true
 }
 
 export function withWebAccountIngress(
   handle: Handler, resolve: Resolver, enabled: () => boolean,
   edgeSecret?: () => string | undefined,
   resolveRecovery?: (handle: string) => Promise<WebAccountRecoveryView | null>,
+  paths?: WebAccountDocumentPaths,
 ): Handler {
   return async (request, response) => {
     // Never trust an admission header supplied by a client, even on legacy traffic.
@@ -88,6 +106,22 @@ export function withWebAccountIngress(
 
     if (isAccountPublicBuildAsset(request)) return handle(request, response)
 
+    // Only exact shipped public assets are admitted without a business actor.
+    // Their proof has a distinct type and cannot admit a dynamic business request.
+    const attachEdgeProof = async (kind?: 'asset') => {
+      if (!edgeSecret) return true
+      try {
+        const token = await issueWebAccountEdgeAdmission({ method: request.method ?? '', pathname: path ?? '', cookie: handles[0], kind }, edgeSecret())
+        if (!token) return false
+        request.headers[webAccountAdmissionHeader] = token
+        return true
+      } catch { return false }
+    }
+    if (path && paths?.isStaticAsset(path) && ['GET','HEAD'].includes(request.method ?? '')) {
+      if (!await attachEdgeProof('asset')) return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
+      return handle(request, response)
+    }
+
     let actor: WebAccountActor | null
     try {
       actor = await resolve(handles[0])
@@ -99,31 +133,30 @@ export function withWebAccountIngress(
     // claims never imply a fresh document or an authenticated actor.
     const assertion = request.headers['x-ecfc-account-generation']
     const container = request.headers['x-ecfc-account-container']
-    const isUnassertedSettingsDocument = assertion === undefined && container === undefined && isAccountSettingsDocument(request)
+    const noView = assertion === undefined && container === undefined
+    const isUnassertedSettingsDocument = noView && isAccountSettingsDocument(request)
+    const isUnassertedPage = noView && (isUnassertedSettingsDocument || Boolean(paths && isAccountPageDocument(request, paths)))
     let recovery: WebAccountRecoveryView | null = null
     if (!actor) {
-      if (isUnassertedSettingsDocument && resolveRecovery) {
+      if (isUnassertedPage && resolveRecovery) {
         try { recovery = await resolveRecovery(handles[0]) } catch { return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE') }
       }
       if (!recovery) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
+      if (!isUnassertedSettingsDocument) {
+        response.setHeader('location', '/settings/accounts')
+        return finish(response, 303, 'WEB_ACCOUNT_SELECT_REQUIRED')
+      }
     }
-    if (actor && !isUnassertedSettingsDocument && (container !== actor.containerId
+    if (actor && isUnassertedPage && (path === '/login' || path === '/register')) {
+      response.setHeader('location', '/settings/accounts')
+      return finish(response, 303, 'WEB_ACCOUNT_SELECT_REQUIRED')
+    }
+    if (actor && !isUnassertedPage && (container !== actor.containerId
       || typeof assertion !== 'string' || parseWebAccountViewGeneration(assertion) !== actor.generation)) {
       return finish(response, 409, 'STALE_ACCOUNT_VIEW')
     }
 
-    // Only the real custom server requests an Edge proof; an isolated Node
-    // test handler does not need one. No proof means no production admission.
-    if (edgeSecret) {
-      let token: string | null = null
-      try {
-        token = await issueWebAccountEdgeAdmission({
-          method: request.method ?? '', pathname: path ?? '', cookie: handles[0],
-        }, edgeSecret())
-      } catch { /* cryptographic or environment failure */ }
-      if (!token) return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
-      request.headers[webAccountAdmissionHeader] = token
-    }
+    if (!await attachEdgeProof()) return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
 
     response.setHeader('cache-control', 'private, no-store')
     if (recovery) return recoveryScope.run(Object.freeze({ ...recovery }), () => handle(request, response))

@@ -7,6 +7,7 @@ import { withWebAccountIngress, getWebAccountRequestActor, getWebAccountRecovery
 import { createWebAccountHandle } from '../lib/web-account-session-fence'
 import { webAccountCookieName } from '../lib/web-account-web-policy'
 import { middleware } from '../middleware'
+import { loadWebAccountDocumentPaths, createWebAccountPageMatcher } from '../lib/web-account-document-paths'
 
 const secret = 'isolated-test-secret-for-edge-admission-2026'
 const cookie = createWebAccountHandle().handle
@@ -17,6 +18,14 @@ test('internal admission proof binds the resolved cookie, path and method withou
   assert.ok(token)
   assert.ok(await verifyWebAccountEdgeAdmission(token, payload, secret))
   assert.equal(await verifyWebAccountEdgeAdmission(token, { ...payload, method: 'POST' }, secret), false)
+  const asset = await issueWebAccountEdgeAdmission({ ...payload, pathname: '/images/badge.svg', kind: 'asset' }, secret)
+  assert.ok(asset)
+  assert.equal(await verifyWebAccountEdgeAdmission(asset, { ...payload, pathname: '/images/badge.svg' }, secret), false)
+  assert.ok(await verifyWebAccountEdgeAdmission(asset, { ...payload, pathname: '/images/badge.svg', kind: 'asset' }, secret))
+  for (const pathname of ['/api/%2e%2e/private','/posts/a%2Fb','/posts/a%5Cb','/posts/%252e%252e','/%61pi/private','/posts//fixture']) {
+    assert.equal(await issueWebAccountEdgeAdmission({ ...payload, pathname }, secret), null)
+  }
+  assert.ok(await issueWebAccountEdgeAdmission({ ...payload, pathname: '/music/live/tours/fixture/%E6%B7%B1%E5%9C%B3/2026-12-22' }, secret))
   assert.equal(await verifyWebAccountEdgeAdmission(token, { ...payload, pathname: '/api/private' }, secret), false)
   assert.equal(await verifyWebAccountEdgeAdmission(token, { ...payload, cookie: createWebAccountHandle().handle }, secret), false)
   assert.equal(await verifyWebAccountEdgeAdmission(token, payload, 'different-key'), false)
@@ -33,8 +42,9 @@ test('real HTTP ingress admits only the exact settings document, protected view 
     const proof = req.headers[webAccountAdmissionHeader]
     const signed = typeof proof === 'string' &&
       await verifyWebAccountEdgeAdmission(proof, { cookie, method: req.method ?? '', pathname: req.url?.split('?')[0] ?? '' }, secret)
-    res.end(JSON.stringify({ signed, userId: getWebAccountRequestActor()?.userId ?? null, rawHeader: proof === 'forged' }))
-  }, async (value) => value === cookie ? a : null, () => true, () => secret)
+    const assetSigned = typeof proof === 'string' && await verifyWebAccountEdgeAdmission(proof, { cookie, method: req.method ?? '', pathname: req.url?.split('?')[0] ?? '', kind: 'asset' }, secret)
+    res.end(JSON.stringify({ signed, userId: getWebAccountRequestActor()?.userId ?? null, rawHeader: proof === 'forged', ...(assetSigned ? { assetSigned } : {}) }))
+  }, async (value) => value === cookie ? a : null, () => true, () => secret, undefined, loadWebAccountDocumentPaths(process.cwd(), true))
   const server = createServer((req, res) => { void handler(req, res) })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const addr = server.address()
@@ -58,6 +68,17 @@ test('real HTTP ingress admits only the exact settings document, protected view 
     assert.equal((await call('/settings/accounts?_rsc=123', nav)).status, 409)
     assert.equal((await call('/settings/accounts', nav, 'POST')).status, 409)
     assert.equal((await call('/api/private', nav)).status, 409)
+    for (const path of ['/profile?edit=1','/angel-gift','/posts/fixture','/music/live/tours/fixture/%E6%B7%B1%E5%9C%B3/2026-12-22']) {
+      assert.deepEqual((await call(path, nav)).body,{ signed:true,userId:a.userId,rawHeader:false })
+      assert.equal((await call(path,{...nav,rsc:'1'})).status,409)
+    }
+    assert.equal((await call('/profile',{accept:'text/html'})).status,409)
+    assert.equal((await call('/profile?_rsc=fixture',nav)).status,409)
+    assert.equal((await call('/profile?x=?&_rsc=fixture',nav)).status,409)
+    assert.equal((await call('/login',nav)).status,303)
+    assert.equal((await call('/uploads/site/test.png',nav)).status,409)
+    assert.deepEqual((await call('/badge-foil/card-engraving.svg')).body,{signed:false,userId:null,rawHeader:false,assetSigned:true})
+    assert.equal((await call('/badge-foil/not-shipped.svg')).status,409)
     assert.equal((await call('/settings/accounts', nav, 'GET', createWebAccountHandle().handle)).status, 401)
     assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '2' })).status, 409)
     assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '3' })).body.signed, true)
@@ -96,6 +117,13 @@ test('Edge middleware only accepts the short-lived Node proof, and strips it fro
     assert.equal(response.headers.get('x-middleware-next'), '1')
     assert.equal(response.headers.get('x-middleware-request-' + webAccountAdmissionHeader), null)
     assert.match(response.headers.get('cache-control') ?? '', /no-store/)
+    const assetPath='/easmusic/album-cover-placeholder.svg'
+    const assetProof=await issueWebAccountEdgeAdmission({ ...payload, pathname:assetPath, kind:'asset' },secret)
+    assert.ok(assetProof)
+    const assetResponse=await middleware(new NextRequest('https://ecfc.fans'+assetPath,{headers:{cookie:webAccountCookieName+'='+cookie,[webAccountAdmissionHeader]:assetProof}}))
+    assert.equal(assetResponse.status,200)
+    assert.match(assetResponse.headers.get('cache-control')??'',/immutable/)
+    assert.equal((await middleware(make(assetProof))).status,401)
     process.env.WEB_MULTI_ACCOUNT_V1 = '0'
     assert.equal((await middleware(make(token))).status, 401)
   } finally {
@@ -113,7 +141,7 @@ test('expired or absent active slot receives only a browser-scoped recovery docu
     const signed = typeof proof === 'string' &&
       await verifyWebAccountEdgeAdmission(proof, { cookie: handle, method: req.method ?? '', pathname: req.url?.split('?')[0] ?? '' }, secret)
     res.end(JSON.stringify({ signed, actor: getWebAccountRequestActor() ?? null, recovery: getWebAccountRecoveryView() ?? null }))
-  }, async () => null, () => true, () => secret, async (value) => value === handle ? recovery : null)
+  }, async () => null, () => true, () => secret, async (value) => value === handle ? recovery : null, loadWebAccountDocumentPaths(process.cwd(), true))
   const server = createServer((req, res) => { void handler(req, res) })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const addr = server.address()
@@ -132,8 +160,25 @@ test('expired or absent active slot receives only a browser-scoped recovery docu
     assert.equal((await call('/settings/accounts',view)).status,401)
     assert.equal((await call('/settings/accounts',nav,'POST')).status,401)
     assert.equal((await call('/api/balance',view)).status,401)
+    assert.equal((await call('/profile',nav)).status,303)
     assert.equal((await call('/api/balance',nav)).status,401)
     assert.equal((await call('/settings/accounts',nav,'GET',createWebAccountHandle().handle)).status,401)
     assert.deepEqual((await call('/api/auth/web-accounts',view)).body,{signed:false,actor:null,recovery:null})
   } finally { server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve())) }
+})
+
+test('actual app page and asset catalog denies handlers, uploads, unlisted files and path disguises', () => {
+  const paths=loadWebAccountDocumentPaths(process.cwd(),true)
+  assert.ok(paths.isPage('/'))
+  assert.ok(paths.isPage('/profile'))
+  assert.ok(paths.isPage('/angel-gift'))
+  assert.ok(paths.isPage('/music/live/tours/tour/%E6%B7%B1%E5%9C%B3/2026-12-22'))
+  for (const path of ['/api/auth/me','/uploads/site/logo.png','/_next/image','/profile%2fedit','/%70rofile','/posts/%2e%2e','/posts/fixture/unknown']) assert.equal(paths.isPage(path),false)
+  assert.ok(paths.isStaticAsset('/fonts/museum-signature-brand.woff2'))
+  assert.ok(paths.isStaticAsset('/badge-foil/card-engraving.svg'))
+  for (const path of ['/uploads/site/logo.png','/api/private','/beethoven-market-qa-landscape.png','/_next/image']) assert.equal(paths.isStaticAsset(path),false)
+  const matcher=createWebAccountPageMatcher(['/page','/admin/users/[id]/page','/api/auth/me/route','/uploads/site/[fileName]/route'])
+  assert.ok(matcher('/admin/users/synthetic'))
+  assert.equal(matcher('/api/auth/me'),false)
+  assert.equal(matcher('/uploads/site/synthetic'),false)
 })
