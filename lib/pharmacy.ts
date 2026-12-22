@@ -1108,6 +1108,27 @@ export async function getPharmacyHistoryPage(userId: string, campaignId: string,
   return { items: items.slice(skip, skip + pageSize), page, pageSize, hasMore: items.length > skip + pageSize }
 }
 
+async function availableCdAudioBadges(userId: string | null | undefined, badgeIds: readonly string[]) {
+  const cdAudioBadgeIds=new Set<string>()
+  const cdMusicAvailableForViewer=Boolean(userId)&&process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'
+  if(cdMusicAvailableForViewer&&badgeIds.length){
+    // Only inspect badges already visible to this viewer; never serialize song metadata here.
+    const clipRows=await prisma.badgeCdMusic.findMany({where:{badgeId:{in:[...badgeIds]},enabled:true,
+      clip:{is:{expiresAt:{gt:new Date()}}}},select:{badgeId:true,songId:true,startMs:true,durationMs:true,updatedAt:true,
+      song:{select:{id:true,albumId:true,previewDuration:true,previewUrl:true,sourceAudioDurationMs:true,sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}},clip:{select:{songId:true,sourceRevision:true,
+        startMs:true,durationMs:true,bindingUpdatedAt:true,excerptStartMs:true,excerptEndMs:true}}}}).catch(()=>[])
+    for(const row of clipRows){
+      const clip=row.clip
+      const preview=existingSiteCdPreview(row.song)
+      if(clip&&preview&&clip.startMs+clip.durationMs<=preview.durationMs&&clip.songId===row.songId&&clip.sourceRevision===row.song.sourceAudioRevision&&
+        clip.bindingUpdatedAt.getTime()===row.updatedAt.getTime()&&clip.startMs===row.startMs&&clip.durationMs<=row.durationMs&&
+        clip.durationMs<=60000&&clip.startMs>=clip.excerptStartMs&&clip.startMs+clip.durationMs<=clip.excerptEndMs&&
+        row.song.MusicAlbum.status==='PUBLISHED')cdAudioBadgeIds.add(row.badgeId)
+    }
+  }
+  return { cdAudioBadgeIds, cdMusicAvailableForViewer }
+}
+
 export async function getPharmacyPageData(userId?: string | null, campaignId?: string | null): Promise<PharmacyPageData> {
   const now = new Date()
   const [selection, userRow] = await Promise.all([
@@ -1133,6 +1154,37 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   const upcomingCampaign = serializeUpcomingCampaign(selection.upcomingCampaign)
   if (!campaign) return { moduleName: ANGEL_GIFT_MODULE_NAME, moduleSubtitle: ANGEL_GIFT_SUBTITLE, isAuthenticated: Boolean(userId), user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount: 0, totalCount: 0 } : null, campaign: null, campaignOptions, upcomingCampaign, duplicate: { total: 0, required: null, recyclableCount: 0, recyclableReward: 0, recyclableTypeCount: 0, byBadge: [] }, history: [], historyHasMore: false }
   const effectiveStatus = effectivePharmacyCampaignStatus(campaign, now)
+  if (effectiveStatus === 'SCHEDULED') {
+    // Only the already announced next round is publicly previewable. Never
+    // reuse the normal collection/history projection for an unopened round.
+    if (campaign.id !== selection.upcomingCampaign?.id) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题尚未公开预告', 404)
+    const cdVisual = readCdVisual(campaign.cdVisual)
+    const visiblePrizes = campaign.PharmacyPrize.filter(prize =>
+      isVisibleCdPrize({ ...prize, badge: prize.Badge }) &&
+      (prize.type !== 'BADGE' || Boolean(prize.badgeId && prize.Badge?.isActive && prize.Badge.isEnabled && prize.Badge.visibility === 'PUBLIC')))
+    const badgeIds = visiblePrizes.flatMap(prize => prize.badgeId ? [prize.badgeId] : [])
+    const { cdAudioBadgeIds, cdMusicAvailableForViewer } = await availableCdAudioBadges(userId, badgeIds)
+    const cdPrizes: CdPrize[] = visiblePrizes.map(prize => ({
+      id: prize.id, type: prize.type, title: publicPrizeName(prize, false),
+      image: publicImageUrl(prize.Badge?.iconUrl), badgeId: prize.badgeId,
+      motion: Boolean(prize.Badge?.motionAssetId), rewardAmount: prize.type === 'POINTS' ? prize.rewardAmount : null,
+      audioAvailable: cdMusicAvailableForViewer && prize.badgeId ? cdAudioBadgeIds.has(prize.badgeId) : undefined,
+      series: prize.Badge?.Series?.name, sleeve: cdVisual.sleeves[prize.id],
+    }))
+    return {
+      moduleName: ANGEL_GIFT_MODULE_NAME, moduleSubtitle: ANGEL_GIFT_SUBTITLE, isAuthenticated: Boolean(userId),
+      user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount: 0, totalCount: 0 } : null,
+      campaign: { id: campaign.id, title: campaign.title, subtitle: campaign.subtitle, description: campaign.description, status: effectiveStatus,
+        startsAt: campaign.startsAt?.toISOString() || null, endsAt: campaign.endsAt?.toISOString() || null,
+        drawCost: 0, duplicateRecycleEnabled: false, duplicateRecycleRequired: null, duplicateRecycleReward: null, recycleAfterEndEnabled: false,
+        probabilityPublic: false, dailyDrawLimit: null, totalDrawLimit: null, visualUrl: publicImageUrl(campaign.visualUrl), prizePoolValid: false,
+        prizes: [], cdShelf: { theme: cdVisual.theme, prizes: cdPrizes }, cdCabinet: [], cabinet: [],
+        collection: { visibleBadges: [], visibleOwnedCount: 0, visibleTotalCount: 0, collectionComplete: false, hiddenRevealedCount: 0, collectionRewardRevealed: false } },
+      campaignOptions, upcomingCampaign,
+      duplicate: { total: 0, required: null, recyclableCount: 0, recyclableReward: 0, recyclableTypeCount: 0, byBadge: [] },
+      history: [], historyHasMore: false,
+    }
+  }
   const collection = await resolveVisibleAngelGiftCollection({ userId, campaignId: campaign.id, now })
   if (!collection) return { moduleName: ANGEL_GIFT_MODULE_NAME, moduleSubtitle: ANGEL_GIFT_SUBTITLE, isAuthenticated: Boolean(userId), user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount: 0, totalCount: 0 } : null, campaign: null, campaignOptions, upcomingCampaign, duplicate: { total: 0, required: null, recyclableCount: 0, recyclableReward: 0, recyclableTypeCount: 0, byBadge: [] }, history: [], historyHasMore: false }
   const prizePoolValid = isCampaignPrizePoolUsable(campaign.PharmacyPrize)
@@ -1157,23 +1209,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   })
   const cdVisual = readCdVisual(campaign.cdVisual)
   const visibleBadgeById = new Map(collection.visibleBadges.map((badge) => [badge.id, badge]))
-  const cdAudioBadgeIds=new Set<string>()
-  const cdMusicAvailableForViewer=Boolean(userId)&&process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'
-  if(cdMusicAvailableForViewer&&visibleBadgeById.size){
-    // Only inspect badges already visible to this viewer; never serialize song metadata here.
-    const clipRows=await prisma.badgeCdMusic.findMany({where:{badgeId:{in:[...visibleBadgeById.keys()]},enabled:true,
-      clip:{is:{expiresAt:{gt:new Date()}}}},select:{badgeId:true,songId:true,startMs:true,durationMs:true,updatedAt:true,
-      song:{select:{id:true,albumId:true,previewDuration:true,previewUrl:true,sourceAudioDurationMs:true,sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}},clip:{select:{songId:true,sourceRevision:true,
-        startMs:true,durationMs:true,bindingUpdatedAt:true,excerptStartMs:true,excerptEndMs:true}}}}).catch(()=>[])
-    for(const row of clipRows){
-      const clip=row.clip
-      const preview=existingSiteCdPreview(row.song)
-      if(clip&&preview&&clip.startMs+clip.durationMs<=preview.durationMs&&clip.songId===row.songId&&clip.sourceRevision===row.song.sourceAudioRevision&&
-        clip.bindingUpdatedAt.getTime()===row.updatedAt.getTime()&&clip.startMs===row.startMs&&clip.durationMs<=row.durationMs&&
-        clip.durationMs<=60000&&clip.startMs>=clip.excerptStartMs&&clip.startMs+clip.durationMs<=clip.excerptEndMs&&
-        row.song.MusicAlbum.status==='PUBLISHED')cdAudioBadgeIds.add(row.badgeId)
-    }
-  }
+  const { cdAudioBadgeIds, cdMusicAvailableForViewer } = await availableCdAudioBadges(userId, [...visibleBadgeById.keys()])
   const cdPrizes: CdPrize[] = campaign.PharmacyPrize.filter((prize) =>
     isVisibleCdPrize({ ...prize, badge: prize.Badge }) &&
     (prize.type !== 'BADGE' || Boolean(prize.badgeId && visibleBadgeById.has(prize.badgeId))),
