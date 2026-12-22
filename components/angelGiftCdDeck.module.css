@@ -1,5 +1,5 @@
 .deck {
-  position:fixed;z-index:52;right:max(20px,env(safe-area-inset-right,0px));bottom:max(22px,env(safe-area-inset-bottom,0px));
+  position:fixed;z-index:52;right:max(20px,env(safe-area-inset-right,0px));bottom:max(80px,env(safe-area-inset-bottom,0px));
   width:min(330px,calc(100vw - 24px));display:grid;grid-template-columns:minmax(0,1fr);justify-items:end;align-content:end;gap:8px;
   pointer-events:none;color:#f5dec1;font-family:inherit;
 }
@@ -66,7 +66,7 @@
 }
 .deck button:focus-visible {outline:2px solid #fae2b1;outline-offset:2px;}
 @media (max-width:767px) {
-  .deck {right:max(12px,env(safe-area-inset-right,0px));bottom:calc(var(--mobile-bottom-nav-total,env(safe-area-inset-bottom,0px)) + 12px);width:min(270px,calc(100vw - 24px));}
+  .deck {right:max(12px,env(safe-area-inset-right,0px));bottom:calc(var(--mobile-bottom-nav-total,env(safe-area-inset-bottom,0px)) + 132px);width:min(270px,calc(100vw - 24px));}
 }
 @media (max-height:490px) {
   .deck {width:min(242px,calc(100vw - 24px));}
@@ -90,8 +90,10 @@
 .indicator[data-seated] i {background:#b99a72;box-shadow:0 0 5px #d9af7460;}
 @media(prefers-reduced-motion:reduce) {.well,.drawer[data-transport=loading] .windowReflection {transition:none;}}
 
-.miniControl {position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:13px;padding:4px 7px;color:#fff0d5;background:#4d4237;border:1px solid #a08b6d;border-radius:5px;}
+.miniControl {position:absolute;z-index:2;pointer-events:auto;cursor:pointer;right:7px;top:50%;transform:translateY(-50%);font-size:13px;min-width:35px;min-height:36px;padding:4px 7px;color:#fff0d5;background:#4d4237;border:1px solid #a08b6d;border-radius:5px;}
 .deck[data-compact=mini] .compact {padding-right:42px;}
 .volumeRow {display:flex;gap:8px;align-items:center;margin:5px 3px 0;color:#fff0d5;}
 .volumeRow input {min-width:0;flex:1;accent-color:#c6a470;}
 .volumeRow button {padding:3px 6px;font-size:11px;}
+:global(dialog) .deck,:global(.angel-gift-result-modal) .deck {bottom:max(22px,env(safe-area-inset-bottom,0px));}
+@media(max-width:767px) {:global(dialog) .deck,:global(.angel-gift-result-modal) .deck {bottom:calc(var(--mobile-bottom-nav-total,env(safe-area-inset-bottom,0px)) + 12px);}}

@@ -136,6 +136,14 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
     return()=>{controller.abort();window.clearInterval(timer)}
   },[state.state,state.serial,driver])
   const serial=transport.tray?.serial
+  useEffect(()=>{
+    if(state.state!=='ended' || state.serial!==serial || !serial || transport.tray?.phase==='ejecting')return
+    if(!driver.eject(serial))return
+    selection.current=null
+    setReady(current=>current?.serial===serial?null:current)
+    cue.stopTransport(serial)
+    transport.eject()
+  },[state.state,state.serial,serial,transport,driver,cue])
   const playback:CdDeckPlayback|undefined=serial&&ready?.serial===serial?{
     serial,title:played.current===serial?(state.title??ready.title):undefined,
     elapsed:state.serial===serial?progress.elapsed:0,duration:state.serial===serial?progress.duration:0,levels,volume,

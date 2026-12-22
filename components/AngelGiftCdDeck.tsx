@@ -61,9 +61,19 @@ function TrayMark({ eject = false }: { eject?: boolean }) {
 
 export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTargetRef, dropState = 'idle', tray, reduced, onEject, playback, onPlaybackStarted }: DeckProps) {
   const id = useId()
+  const surface = useRef<HTMLElement>(null)
   const seat = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!expanded || dropState !== 'idle') return
+    const outside = (event: MouseEvent) => {
+      if (event.target instanceof Node && !surface.current?.contains(event.target)) onExpandedChange(false)
+    }
+    document.addEventListener('click', outside)
+    return () => document.removeEventListener('click', outside)
+  }, [expanded, dropState, onExpandedChange])
   const motion = useRef<HTMLDivElement>(null)
   const rotor = useRef<HTMLDivElement>(null)
+  const miniRotor = useRef<HTMLSpanElement>(null)
   const phase = tray?.phase ?? 'empty'
   const serial = tray?.serial
   const from = tray?.from
@@ -76,18 +86,18 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
     if (state === 'playing' && serial !== undefined) onPlaybackStarted?.(serial)
   }, [onPlaybackStarted, serial, state])
   const [cueSerial, setCueSerial] = useState<number | null>(null)
-  const firstPlay = cueSerial !== serial && state === 'ready' && (armed === serial || player?.autoplay && expanded && cancelled !== serial)
+  const firstPlay = cueSerial !== serial && state === 'ready' && (armed === serial || player?.autoplay && cancelled !== serial)
   const spinning = !reduced && (state === 'playing' || firstPlay)
   // The authorized adapter owns audio; this cue only acknowledges mechanical readiness.
   const cue = player?.requestPlay
   useLayoutEffect(() => {
-    if (!firstPlay || serial === undefined || issued.current === serial || !cue || !expanded) return
+    if (!firstPlay || serial === undefined || issued.current === serial || !cue) return
     let frame = 0
     let frames = 0
     const cancel = () => { setArmed(null); setCancelled(serial) }
     const tick = () => {
       if (document.hidden) { cancel(); return }
-      const node = rotor.current
+      const node = expanded ? rotor.current : miniRotor.current
       const pose = node ? getComputedStyle(node).transform : 'none'
       const rotated = pose !== 'none' && pose !== 'matrix(1, 0, 0, 1, 0, 0)'
       if (++frames < 2 || !reduced && !rotated) {
@@ -136,13 +146,13 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
   const timestamp=(seconds:number)=>String(Math.floor(Math.max(0,seconds)/60)).padStart(2,'0')+':'+String(Math.floor(Math.max(0,seconds)%60)).padStart(2,'0')
   const status = dropState === 'over' ? '可放入' : dropState === 'armed' ? '等待唱片' :
     phase === 'loading' ? '正在装入' : phase === 'ejecting' ? '正在退碟' : phase === 'seated' ? '已装入' : '空载'
-  return <aside className={css.deck} data-cd-deck="" data-expanded={expanded || undefined} data-compact={!expanded ? tray ? 'mini' : 'empty' : undefined} aria-label="CD 唱片机">
+  return <aside ref={surface} className={css.deck} data-cd-deck="" data-expanded={expanded || undefined} data-compact={!expanded ? tray ? 'mini' : 'empty' : undefined} aria-label="CD 唱片机">
     <button type="button" className={css.compact} aria-expanded={expanded} aria-controls={id} aria-label={expanded ? '收起唱片机' : '展开唱片机'}
       onClick={() => onExpandedChange(!expanded)}>
-      {tray && !expanded ? <><span className={css.miniDisc}><span className={css.rotor} data-spinning={spinning || undefined}>{tray.face}</span></span><span className={css.miniTitle}>{player?.title || status}</span></> : <><TrayMark /><span>CD</span></>}
+      {tray && !expanded ? <><span className={css.miniDisc}><span ref={miniRotor} className={css.rotor} data-spinning={spinning || undefined}>{tray.face}</span></span><span className={css.miniTitle}>{player?.title || status}</span></> : <><TrayMark /><span>CD</span></>}
       <i aria-hidden="true" />
     </button>
-    {!expanded&&player&&<button type="button" aria-label={state==="playing"?"暂停唱片":"播放唱片"} className={css.miniControl} onClick={toggle}>{state==="playing"?"Ⅱ":"▶"}</button>}
+    {!expanded&&player&&<button type="button" aria-label={state==="playing"?"暂停唱片":"播放唱片"} className={css.miniControl} onClick={event=>{event.stopPropagation();toggle()}}>{state==="playing"?"Ⅱ":"▶"}</button>}
     <section id={id} className={css.chassis} aria-label="唱片机托盘" hidden={!expanded}>
       <header className={css.header}>
         <strong>唱片机</strong>

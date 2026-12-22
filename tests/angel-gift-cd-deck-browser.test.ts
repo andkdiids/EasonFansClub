@@ -40,7 +40,7 @@ test('floating CD deck exposes physical states without audio or draw side effect
           playback={supported && serial ? { serial, title: '測試曲目', autoplay: true, state: play?.serial === serial ? play.state : 'ready',
             levels: [0.14, 0.65, 0.9, 0.42, 0.21],
             requestPlay: value => {
-              const rotor=document.querySelector('[data-tray-disc] [data-spinning]')
+              const rotor=document.querySelector('[data-cd-deck] [data-spinning]')
               const matrix=rotor && getComputedStyle(rotor).transform
               setRequests(previous=>[...previous,{ serial:value, phase:transport.tray?.phase, spinning:!!rotor, matrix }])
               setPlay({serial:value,state:'playing'})
@@ -74,7 +74,7 @@ test('floating CD deck exposes physical states without audio or draw side effect
         if(req.url()!==origin+'/') return route.fulfill({status:404})
         const css=assets.outputFiles.find(entry=>entry.path.endsWith('.css'))!.path.split(/[\\/]/).at(-1)
         const js=assets.outputFiles.find(entry=>entry.path.endsWith('.js'))!.path.split(/[\\/]/).at(-1)
-        return route.fulfill({contentType:'text/html',body:'<!doctype html><link rel="stylesheet" href="/'+css+'"><style>:root{--mobile-bottom-nav-total:62px;font-family:system-ui;background:#231927;color:white}main{min-height:140vh}</style><main></main><script src="/'+js+'" defer></script>'})
+        return route.fulfill({contentType:'text/html',body:'<!doctype html><link rel="stylesheet" href="/'+css+'"><style>:root{--mobile-bottom-nav-total:62px;font-family:system-ui;background:#231927;color:white}main{min-height:140vh}.mock-dock,.mock-top{position:fixed;height:44px;width:44px;right:12px;bottom:24px}.mock-dock{right:76px}@media(max-width:767px){.mock-dock{right:0;bottom:134px}.mock-top{bottom:78px}}</style><button class="mock-dock">好友</button><button class="mock-top">↑</button><main></main><script src="/'+js+'" defer></script>'})
       })
       const page=await context.newPage()
       page.on('pageerror',error=>errors.push(error.message))
@@ -102,6 +102,8 @@ test('floating CD deck exposes physical states without audio or draw side effect
       const launch=deck.locator('button[aria-expanded]')
       await launch.waitFor()
       assert.equal(await target.isVisible(),false)
+      const compact=(await launch.boundingBox())!, dock=(await page.locator('.mock-dock').boundingBox())!, top=(await page.locator('.mock-top').boundingBox())!
+      assert.ok(compact.y+compact.height<=dock.y-2 && compact.y+compact.height<=top.y-2,'floating entrance must remain above both controls')
       await launch.click()
       await target.waitFor({state:'visible'})
       const b=(await target.boundingBox())!
@@ -110,6 +112,8 @@ test('floating CD deck exposes physical states without audio or draw side effect
       const source=page.locator('#source')
       await source.click()
       assert.equal(await page.locator('#clicks').innerText(),'1','ordinary click remains distinct')
+      assert.equal(await target.isVisible(),false,'outside click collapses the deck')
+      await launch.click()
       const start=(await source.boundingBox())!
       const sx=start.x+start.width/2,sy=start.y+start.height/2
       const well=(await target.locator('[data-cd-well]').boundingBox())!
@@ -144,6 +148,7 @@ test('floating CD deck exposes physical states without audio or draw side effect
       await deck.getByRole('button',{name:'退出唱片'}).click()
       await target.and(page.locator('[data-transport="ejecting"]')).waitFor()
       await page.locator('#replace').press('Enter')
+      if (!(await target.isVisible())) await launch.click()
       await target.and(page.locator('[data-transport="seated"]')).waitFor()
       assert.equal(await deck.locator('[data-cd-readout]').innerText(),'试听尚未启用','preview has no playback or title without an adapter')
       assert.equal(await deck.getByRole('button',{name:'播放唱片'}).isDisabled(),true)
@@ -166,14 +171,22 @@ test('floating CD deck exposes physical states without audio or draw side effect
       }
       await page.locator('#allow').click()
       await page.locator('#replace').press('Enter')
-      await target.and(page.locator('[data-transport="loading"]')).waitFor()
+      await target.and(page.locator('[data-transport="loading"]')).waitFor({state:'attached'})
+      await launch.click()
       await deck.getByRole('button',{name:'退出唱片'}).dispatchEvent('click')
       await target.and(page.locator('[data-transport="empty"]')).waitFor()
       assert.equal(await page.locator('#cues').innerText(),'[]','removing a loading disc must not request playback')
       await page.locator('#load-and-replace').click()
+      await deck.getByRole('button',{name:'暂停唱片'}).waitFor({timeout:3000})
+      await deck.getByRole('button',{name:'暂停唱片'}).click()
+      assert.equal(await deck.getAttribute('data-compact'),'mini')
+      assert.equal(await deck.getByRole('button',{name:'播放唱片',exact:true}).isVisible(),true)
+      await deck.getByRole('button',{name:'播放唱片',exact:true}).click()
+      assert.equal(await deck.getAttribute('data-compact'),'mini')
+      await launch.click()
       await deck.getByRole('button',{name:'暂停播放'}).waitFor({timeout:3000})
       const cues=JSON.parse(await page.locator('#cues').innerText())
-      assert.equal(cues.length,1,'superseded disc may not request playback')
+      assert.equal(cues.length,2,'one initial cue and one intentional mini-player resume; superseded disc may not request playback')
       assert.equal(cues[0].phase,'seated')
       assert.equal(cues[0].spinning,width!==390,'reduced motion waits for a paint without spinning')
       if(width!==390) assert.notEqual(cues[0].matrix,'matrix(1, 0, 0, 1, 0, 0)','spin really advanced before cue')
