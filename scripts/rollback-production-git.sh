@@ -242,6 +242,13 @@ verify_local_health() {
   return 1
 }
 
+packet_http_managed=false
+packet_http_stopped=false
+if systemctl is-enabled --quiet ecfc-packet-http.service 2>/dev/null; then
+  [ -f "$rollback_target/scripts/packet-http.ts" ] || die "Disable and drain dedicated packet routing before rollback to a pre-runtime release."
+  packet_http_stop || die "Unable to drain the packet runtime before rollback."
+fi
+
 echo "Restoring prior release ${rollback_sha} after guarded health failure."
 deploy_atomic_switch "$rollback_target" "$current_link" "$releases_dir" || die "Atomic rollback switch failed."
 reload_named_app "$PM2_APP_NAME" || die "Primary application did not reload on the rollback release."
@@ -259,5 +266,6 @@ fi
 if ! printf '%s\n' "$EXPECTED_SHA" > "${active_target}/.deploy-failed"; then
   echo "WARNING: rollback verified, but the failed-candidate marker could not be written." >&2
 fi
+packet_http_start "$rollback_sha" || die "Web rollback verified but isolated packet runtime requires recovery."
 echo "ROLLBACK_RESULT=RESTORED"
 echo "ROLLBACK_VERIFIED_SHA=${rollback_sha}"
