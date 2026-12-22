@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { badgeGifPublicDisplayKey } from '@/lib/badge-gif-public-display'
+import { badgeGifPublicDetailPosterKey, badgeGifPublicDisplayKey } from '@/lib/badge-gif-public-display'
 import { buildPublicMediaUrl } from '@/lib/media-url'
 import { BADGE_GIF_DISPLAY_LIMIT_BYTES } from '@/lib/gif-display-verification'
 import { prisma } from '@/lib/prisma'
@@ -22,5 +22,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ badg
   if (asset?.state !== 'READY' || !asset.verifiedAt || !asset.displayKey || !asset.displayBytes ||
       asset.displayBytes < 1 || asset.displayBytes >= BADGE_GIF_DISPLAY_LIMIT_BYTES) return missing()
   const key = badgeGifPublicDisplayKey(asset.displayKey, asset.id)
-  return key ? NextResponse.json({ url: buildPublicMediaUrl(key), expiresInSeconds: 60 }, { headers: noStore }) : missing()
+  const detailKey = badgeGifPublicDetailPosterKey(asset.displayKey, asset.id)
+  return key ? NextResponse.json({ url: buildPublicMediaUrl(key), displayBytes: asset.displayBytes,
+    detailPosterUrl: detailKey ? buildPublicMediaUrl(detailKey) : null, expiresInSeconds: 60 }, { headers: noStore }) : missing()
 }

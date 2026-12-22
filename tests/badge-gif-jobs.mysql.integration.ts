@@ -52,10 +52,12 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     const generated = await sharp(Buffer.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 0, 0, 0]),
       { raw: { width: 2, height: 2, channels: 4, pageHeight: 1 } })
       .gif({ delay: [30, 70], loop: 2, keepDuplicateFrames: true, dither: 0 }).toBuffer()
-    const second = await reserveBadgeGifSource(admin, generated.byteLength, 'fixture-badge-gif-only')
+    const target = await prisma.badge.create({ data: { id: 'fixture-badge-gif-only', name: 'GIF QA Badge',
+      slug: 'gif-qa-badge', code: 'GIF_QA_BADGE', visibility: 'PUBLIC', isActive:true, isEnabled:true, iconUrl: 'https://example.invalid/old.png' } })
+    const second = await reserveBadgeGifSource(admin, generated.byteLength, target.id)
     assert.ok(await queueStoredBadgeGif(second.id, admin, generated.byteLength, createHash('sha256').update(generated).digest('hex')))
     const { processOneBadgeGifJob } = await import('../lib/badge-gif-worker')
-    let savedGif = false, savedPoster = false
+    let savedGif = false, savedPoster = false, savedDetail = false
     const outcome = await processOneBadgeGifJob({
       openSource: async (key, size) => {
         assert.deepEqual([key, size], [second.sourceKey, generated.byteLength])
@@ -68,22 +70,26 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
         savedGif = true
       },
       storePoster: async (key, bytes) => {
-        assert.match(key, /^badges\/motion-posters\//)
+        const detail = /^badges\/motion\/.+\/detail-v1\.webp$/.test(key)
+        if (!detail) assert.match(key, /^badges\/motion-posters\//)
         const metadata = await sharp(bytes).metadata()
         assert.deepEqual([metadata.format, metadata.width, metadata.height], ['webp', 2, 1])
         const last = await sharp(bytes).ensureAlpha().raw().toBuffer()
         assert.deepEqual(Array.from(last.subarray(0, 4)), [0, 0, 255, 255], 'poster shows the last frame, not the red opening frame')
         assert.equal(last[7], 0, 'poster keeps the transparent pixel in the last frame')
-        savedPoster = true
+        if (detail) savedDetail = true
+        else savedPoster = true
       },
     }, { ffmpeg: ffmpeg.path }, new AbortController().signal)
     assert.equal(outcome, 'ready')
-    assert.ok(savedGif && savedPoster)
+    assert.ok(savedGif && savedPoster && savedDetail)
     const workerReady = await prisma.badgeGifAsset.findUniqueOrThrow({ where: { id: second.id } })
     assert.deepEqual([workerReady.state, workerReady.displayBytes, workerReady.frameCount, workerReady.durationCs], ['READY', generated.byteLength, 2, 10])
 
-    const oldBadge = await prisma.badge.create({ data: { id: 'fixture-badge-gif-only', name: 'GIF QA Badge',
-      slug: 'gif-qa-badge', code: 'GIF_QA_BADGE', visibility: 'HIDDEN', iconUrl: 'https://example.invalid/old.png' } })
+    const oldBadge = await prisma.badge.update({ where: { id: target.id }, data: { visibility:'HIDDEN' } })
+    const { canPublishBadgeGifDetailPoster } = await import('../lib/badge-gif-jobs')
+    assert.equal(await canPublishBadgeGifDetailPoster(target.id), false)
+    assert.equal(await canPublishBadgeGifDetailPoster(null), false)
     await prisma.user.create({ data: { id: admin, username: 'fixture-gif-admin', usernameNormalized: 'fixture-gif-admin',
       nickname: 'Fixture GIF admin', passwordHash: 'test-only-unused' } })
     const otherBadge = await prisma.badge.create({ data: { id: 'fixture-badge-gif-other', name: 'Other GIF QA Badge',
@@ -102,6 +108,28 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     assert.equal(changed.visibility, 'HIDDEN')
     assert.match(changed.iconUrl ?? '', /\.webp$/)
     assert.equal(await prisma.adminActionLog.count({ where: { adminId: admin, action: 'BADGE_ANIMATED_ART_ATTACH' } }), 1)
+    // Real public endpoint never grants hidden details, even with verified
+    // media present on disk/storage. A public grant binds the exact output key.
+    const { GET: motionGrant } = await import('../app/api/badges/[badgeId]/motion/route')
+    const grantFlag = process.env.BADGE_GIF_DETAIL_ENABLED
+    try {
+      process.env.BADGE_GIF_DETAIL_ENABLED='1'
+      const request = new Request('http://localhost/api/badges/'+oldBadge.id+'/motion')
+      const context = { params:Promise.resolve({badgeId: oldBadge.id}) }
+      assert.equal((await motionGrant(request,context)).status,404)
+      await prisma.badge.update({where:{id:oldBadge.id},data:{visibility:'PUBLIC'}})
+      const granted=await motionGrant(request,context)
+      assert.equal(granted.status,200)
+      const media=await granted.json()
+      assert.equal(media.detailPosterUrl,media.url.replace(/display\.gif$/,'detail-v1.webp'))
+      assert.equal(media.displayBytes,generated.length)
+      assert.match(granted.headers.get('cache-control')||'',/no-store/)
+      await prisma.badge.update({where:{id:oldBadge.id},data:{visibility:'HIDDEN'}})
+      assert.equal((await motionGrant(request,context)).status,404)
+    } finally {
+      if(grantFlag===undefined)delete process.env.BADGE_GIF_DETAIL_ENABLED
+      else process.env.BADGE_GIF_DETAIL_ENABLED=grantFlag
+    }
 
     const interrupted = await reserveBadgeGifSource(admin, 1024)
     assert.ok(await queueStoredBadgeGif(interrupted.id, admin, 1024, 'a'.repeat(64), now))

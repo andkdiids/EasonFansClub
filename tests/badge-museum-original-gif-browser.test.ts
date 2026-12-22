@@ -24,10 +24,11 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
 }, async () => {
   const hall = resolve('components/BadgeExhibitionHall.tsx')
   const source = (await readFile(hall, 'utf8')).replace("import './badgeMuseumHall.css'", '')
-  const [bundle, css, hallCss, poster, gif] = await Promise.all([
+  const [bundle, css, hallCss, poster, posterHd, gif] = await Promise.all([
     buildFixtureBundle(entry, new Map([[hall, source]])), productionCss(), readFile('components/badgeMuseumHall.css', 'utf8'),
-    sharp({ create: { width: 24, height: 24, channels: 4, background: '#dd2222' } }).png().toBuffer(),
-    sharp(Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]), { raw: { width: 1, height: 2, channels: 4, pageHeight: 1 } })
+    sharp({ create: { width: 192, height: 144, channels: 4, background: '#22dd22' } }).png().toBuffer(),
+    sharp({ create: { width: 768, height: 576, channels: 4, background: '#22dd22' } }).webp({lossless:true}).toBuffer(),
+    sharp(Buffer.concat([Buffer.alloc(768*576*4,Buffer.from([255,0,0,255])),Buffer.alloc(768*576*4,Buffer.from([0,255,0,255]))]), { raw: { width: 768, height: 1152, channels: 4, pageHeight: 576 } })
       .gif({ delay: [300, 300], loop: 0, dither: 0, keepDuplicateFrames: true }).toBuffer(),
   ])
   const browser = await chromium.launch()
@@ -36,6 +37,9 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     await serveShell(context, css + '\n' + bundle.css + '\n' + hallCss)
     const grants: string[] = [], images: string[] = [], posters: string[] = []
     let adminGrants = 0
+    let deny = false
+    const canonical: string[] = []
+    const detailPosters: string[] = []
     await context.route('**/api/admin/badges/hidden-admin-fixture/motion', route => {
       adminGrants++
       return route.fulfill({ json: { url: 'https://motion-qa.test/hidden-admin-fixture.gif' } })
@@ -47,7 +51,20 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     await context.route('**/api/badges/*/motion', route => {
       const id = new URL(route.request().url()).pathname.split('/')[3]
       grants.push(id)
-      return route.fulfill({ json: { url: 'https://motion-qa.test/' + id + '.gif' } })
+      if (deny && id === 'asset-1') return route.fulfill({ status:404,body:'' })
+      return route.fulfill({ json: { url: 'https://motion-qa.test/' + id + '.gif', displayBytes:gif.length, detailPosterUrl:'https://motion-qa.test/'+id+'.webp' } })
+    })
+    await context.route(/^https:\/\/motion-qa\.test\/[^/]+\.webp$/, async route => {
+      detailPosters.push(new URL(route.request().url()).pathname)
+      if (route.request().url().includes('asset-5')) await new Promise(resolve=>setTimeout(resolve,250))
+      return route.fulfill({ body:posterHd,contentType:'image/webp',headers:{'access-control-allow-origin':'*'} })
+    })
+    await context.route(/^https:\/\/motion-qa\.test\/[^/]+\.gif$/, async route => {
+      const pathname=new URL(route.request().url()).pathname
+      canonical.push(pathname)
+      await new Promise(resolve=>setTimeout(resolve,1400))
+      if (pathname==='/asset-4.gif') return route.abort('failed') // simulate blocked CORS fetch without relying on route.fulfill CORS emulation
+      return route.fulfill({body:gif,contentType:'image/gif',headers:{'access-control-allow-origin':'*'}})
     })
     await context.route(/^https:\/\/motion-qa\.test\/[^/]+\.gif\?playback=/, route => {
       images.push(new URL(route.request().url()).pathname)
@@ -75,8 +92,14 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await cards.getByText('Museum 1', { exact: true }).click()
     await dialog.waitFor()
-    assert.deepEqual(grants, [])
+    // Reduced motion may show the authorized HD last frame, never GIF bytes.
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll<HTMLImageElement>('[role=dialog] img')).some(img=>!img.hidden&&img.naturalWidth===768))
+    assert.deepEqual(grants, ['asset-1'])
+    assert.deepEqual(canonical, [])
+    assert.deepEqual(images, [])
     await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll<HTMLImageElement>('[role=dialog] img')).some(img=>!img.hidden&&img.naturalWidth===768))
+    assert.equal(await dialog.locator('[data-badge-museum-motion-foil]').count(),0)
     const motion = dialog.locator('[data-badge-museum-motion]')
     await motion.waitFor()
     assert.equal(await motion.count(), 1)
@@ -106,25 +129,53 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
       if (seen.size < 2) await page.waitForTimeout(45)
     }
     assert.deepEqual([...seen].sort(), ['green', 'red'])
-    assert.deepEqual(grants, ['asset-1'])
-    assert.deepEqual(images, ['/asset-1.gif'])
+    assert.deepEqual(grants, ['asset-1','asset-1'])
+    assert.deepEqual(canonical, ['/asset-1.gif'])
+    assert.deepEqual(images, [])
     const firstPlaybackUrl = await motion.getAttribute('src')
+    assert.ok(firstPlaybackUrl?.startsWith('blob:'))
     await dialog.getByRole('button', { name: /关闭/ }).click()
     assert.equal(await page.locator('[data-badge-museum-motion]').count(), 0)
     await cards.getByText('Museum 1', { exact: true }).click()
     await motion.waitFor()
+    await foil.waitFor()
     assert.notEqual(await motion.getAttribute('src'), firstPlaybackUrl)
     assert.equal(await foil.getAttribute('src'), await motion.getAttribute('src'))
-    assert.deepEqual(grants, ['asset-1', 'asset-1'])
-    assert.deepEqual(images, ['/asset-1.gif', '/asset-1.gif'])
+    assert.deepEqual(grants, ['asset-1', 'asset-1','asset-1'])
+    assert.deepEqual(canonical, ['/asset-1.gif'])
+    assert.deepEqual(images, [])
+    assert.equal(await page.evaluate(async url=>{try{await fetch(url!);return false}catch{return true}},firstPlaybackUrl),true,'closed playback URL revoked')
     await dialog.getByRole('button', { name: /关闭/ }).click()
+    deny=true
+    await cards.getByText('Museum 1',{exact:true}).click()
+    await dialog.waitFor()
+    await page.waitForFunction(()=>document.querySelector('[role=dialog] img[data-small-still]')!==null)
+    assert.equal(await dialog.locator('[data-badge-museum-motion]').count(),0)
+    assert.deepEqual(canonical,['/asset-1.gif'])
+    await dialog.getByRole('button',{name:/关闭/}).click()
+    await cards.getByText('Museum 4',{exact:true}).click()
+    await foil.waitFor()
+    assert.ok((await motion.getAttribute('src'))?.includes('?playback='),'CORS fallback uses native GIF')
+    assert.deepEqual(canonical,['/asset-1.gif','/asset-4.gif'])
+    assert.deepEqual(images,['/asset-4.gif'])
+    await dialog.getByRole('button',{name:/关闭/}).click()
+    await cards.getByText('Museum 5',{exact:true}).click()
+    await dialog.waitFor()
+    const small = dialog.locator('img[data-small-still]').first()
+    await small.waitFor()
+    assert.equal(await small.evaluate(el=>getComputedStyle(el).objectFit),'scale-down')
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll<HTMLImageElement>('[role=dialog] img')).some(img=>!img.hidden&&img.naturalWidth===768&&img.naturalHeight===576))
+    assert.equal(await dialog.locator('[data-badge-museum-motion-foil]').count(),0,'HD still arrived before slow GIF on first open')
+    await foil.waitFor()
+    assert.ok((await motion.getAttribute('src'))?.startsWith('blob:'))
+    await dialog.getByRole('button',{name:/关闭/}).click()
     await page.getByRole('button', { name: 'Admin preview test' }).click()
     const adminMotion = page.locator('[data-badge-museum-motion]')
     const adminFoil = page.locator('[data-badge-museum-motion-foil]')
     await adminFoil.waitFor()
     assert.equal(await adminMotion.getAttribute('src'), await adminFoil.getAttribute('src'))
     assert.equal(adminGrants, 1)
-    assert.deepEqual(grants, ['asset-1', 'asset-1'])
+    assert.deepEqual(grants, ['asset-1','asset-1','asset-1','asset-1','asset-4','asset-5'])
   } finally {
     await browser.close()
   }

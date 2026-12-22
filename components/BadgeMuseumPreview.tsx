@@ -2,10 +2,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { fitMuseumBadgeRelief, museumFrameDamping, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
+import { prepareMuseumMotionPlayback, validatedMuseumMediaUrl, validMuseumMotionBytes } from '@/lib/badge-museum-motion-media'
 import styles from './badgeMuseumPreview.module.css'
 
 export type BadgeMuseumMotionStatus = 'static' | 'loading' | 'playing' | 'failed'
-type Props = { name: string; imageUrl: string; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; bareArt?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void; onBareTap?: () => void; onArtAspect?: (aspect: number) => void }
+type Props = { name: string; imageUrl: string; detailMotion?: boolean; maskUrl?: string; serialEdition?: { text: string }; motionBadgeId?: string; adminMotion?: boolean; hideCaption?: boolean; bareArt?: boolean; onMotionStatus?: (status: BadgeMuseumMotionStatus) => void; onBareTap?: () => void; onArtAspect?: (aspect: number) => void }
 type Orientation = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> }
 type Driver = ReturnType<typeof createMuseumFoil>
 const center: FoilPose = { pitch: 0, yaw: 0 }
@@ -23,16 +24,21 @@ function prepareImage(src: string) {
   })
 }
 
-export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bounded = false) {
-  const [allowed, setAllowed] = useState(false)
-  const [item, setItem] = useState<{ id: string; url: string; ready: boolean; failed: boolean } | null>(null)
+export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bounded = false, detail = false) {
+  const [availability, setAvailability] = useState({ visible: false, allowed: false })
+  const [item, setItem] = useState<{ scope: string; url: string; ready: boolean; failed: boolean } | null>(null)
+  const [poster, setPoster] = useState<{ scope: string; url: string } | null>(null)
+  const scope = (admin ? 'admin:' : 'public:') + id
+  const { visible, allowed } = availability
   useEffect(() => {
     if (!id) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
     const update = () => {
-      const next = !document.hidden && !reduced.matches
-      setAllowed(next)
-      if (!next) setItem(null)
+      const visible = !document.hidden
+      const allowed = visible && !reduced.matches
+      setAvailability({ visible, allowed })
+      if (!allowed) setItem(null)
+      if (!visible) setPoster(null)
     }
     update()
     if (typeof reduced.addEventListener === 'function') reduced.addEventListener('change', update)
@@ -45,11 +51,14 @@ export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bou
     }
   }, [id])
   useEffect(() => {
-    if (!id || !allowed) return
+    if (!id || !visible || (!allowed && !detail)) return
     const controller = new AbortController()
-    const failure = () => { if (!controller.signal.aborted) setItem({ id, url: '', ready: false, failed: true }) }
+    let playbackObjectUrl: string | null = null
+    setItem(null)
+    setPoster(null)
+    const failure = () => { if (!controller.signal.aborted) setItem({ scope, url: '', ready: false, failed: true }) }
     const deadline = bounded ? window.setTimeout(() => {
-      setItem((previous) => previous?.id === id && previous.ready ? previous : { id, url: '', ready: false, failed: true })
+      setItem((previous) => previous?.scope === scope && previous.ready ? previous : { scope, url: '', ready: false, failed: true })
       controller.abort()
     }, 12000) : undefined
     void fetch((admin ? '/api/admin/badges/' : '/api/badges/') + encodeURIComponent(id) + '/motion', {
@@ -57,26 +66,39 @@ export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bou
     }).then(async response => {
       if (!response.ok) { failure(); return }
       const data: unknown = await response.json()
-      if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string' || data.url.length > 4096) { failure(); return }
-      const url = new URL(data.url)
-      if (controller.signal.aborted || url.protocol !== 'https:' || url.username || url.password || url.hash) { failure(); return }
-      // A new image resource starts a fresh GIF timeline instead of reusing a finished one.
-      url.searchParams.set('playback', Date.now().toString(36) + '-' + (++badgeMuseumPlaybackSequence).toString(36))
-      setItem({ id, url: url.href, ready: false, failed: false })
+      if (!data || typeof data !== 'object' || !('url' in data)) { failure(); return }
+      const url = validatedMuseumMediaUrl(data.url)
+      if (controller.signal.aborted || !url) { failure(); return }
+      if (detail && !admin && 'detailPosterUrl' in data) {
+        const still = validatedMuseumMediaUrl(data.detailPosterUrl)
+        if (still) setPoster({ scope, url: still.href })
+      }
+      if (!allowed) return
+      if (detail && !admin && 'displayBytes' in data && validMuseumMotionBytes(data.displayBytes)) {
+        const objectUrl = await prepareMuseumMotionPlayback(url.href, data.displayBytes, controller.signal)
+        if (controller.signal.aborted) { if (objectUrl) URL.revokeObjectURL(objectUrl); return }
+        playbackObjectUrl = objectUrl
+      }
+      if (controller.signal.aborted) return
+      // Older media gateways without CORS retain native GIF playback semantics.
+      // A fresh object URL on the normal path replays the immutable cached bytes.
+      if (!playbackObjectUrl) url.searchParams.set('playback', Date.now().toString(36) + '-' + (++badgeMuseumPlaybackSequence).toString(36))
+      setItem({ scope, url: playbackObjectUrl ?? url.href, ready: false, failed: false })
     }).catch(failure)
-    return () => { window.clearTimeout(deadline); controller.abort() }
-  }, [id, allowed, admin, bounded])
-  const motion = allowed && item && item.id === id && !item.failed ? item : null
-  const status: BadgeMuseumMotionStatus = !id || !allowed ? 'static' : item?.id === id && item.failed ? 'failed' : motion?.ready ? 'playing' : 'loading'
+    return () => { window.clearTimeout(deadline); controller.abort(); if (playbackObjectUrl) URL.revokeObjectURL(playbackObjectUrl) }
+  }, [id, visible, allowed, admin, bounded, detail, scope])
+  const motion = allowed && item && item.scope === scope && !item.failed ? item : null
+  const status: BadgeMuseumMotionStatus = !id || !allowed ? 'static' : item?.scope === scope && item.failed ? 'failed' : motion?.ready ? 'playing' : 'loading'
   return {
     motion,
     status,
+    posterUrl: visible && poster?.scope === scope ? poster.url : null,
     loaded: () => setItem(current => current && current.url === motion?.url ? { ...current, ready: true } : current),
     failed: () => setItem(current => current && current.url === motion?.url ? { ...current, failed: true } : current),
   }
 }
 
-export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, hideCaption = false, bareArt = false, onMotionStatus, onBareTap, onArtAspect }: Props) {
+export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, motionBadgeId, adminMotion = false, detailMotion = false, hideCaption = false, bareArt = false, onMotionStatus, onBareTap, onArtAspect }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const scene = useRef<HTMLDivElement>(null)
   const art = useRef<HTMLDivElement>(null)
@@ -104,7 +126,12 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   const [restore, setRestore] = useState(0)
   const [ready, setReady] = useState({card:false,badge:false})
   const [imageFailed, setImageFailed] = useState(false)
-  const { motion, loaded: motionLoaded, failed: motionFailed, status: motionStatus } = useBadgeMuseumMotion(motionBadgeId, adminMotion, Boolean(onMotionStatus))
+  const { motion, loaded: motionLoaded, failed: motionFailed, status: motionStatus, posterUrl } = useBadgeMuseumMotion(motionBadgeId, adminMotion, Boolean(onMotionStatus), detailMotion)
+  const [loadedPoster, setLoadedPoster] = useState<string | null>(null)
+  const detailPoster = posterUrl && loadedPoster === posterUrl ? posterUrl : null
+  const stillUrl = detailPoster ?? imageUrl
+  const smallStill = detailMotion && Boolean(motionBadgeId) && !detailPoster
+  useEffect(() => { setImageFailed(false) }, [stillUrl])
   useEffect(() => { onMotionStatus?.(motionStatus) }, [motionStatus, onMotionStatus])
 
   function redraw() {
@@ -207,38 +234,51 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
     }
   },[])
 
+  // Keep the card's independent foil renderer installed while the detail still
+  // changes from the gallery icon to the verified full-size terminal frame.
   useEffect(()=>{
-    if(!cardCanvas.current || !artCanvas.current)return
-    const c=cardCanvas.current,a=artCanvas.current
+    if(!cardCanvas.current)return
+    const c=cardCanvas.current
     let stopped=false
-    let cardRenderer:Driver|null=null, badgeRenderer:Driver|null=null
-    const lostCard=(ev:Event)=>{ev.preventDefault();cardRenderer?.dispose();card.current=null;setReady(r=>({...r,card:false}))}
-    const lostBadge=(ev:Event)=>{ev.preventDefault();badgeRenderer?.dispose();badge.current=null;setReady(r=>({...r,badge:false}))}
+    let cardRenderer:Driver|null=null
+    const lost=(ev:Event)=>{ev.preventDefault();cardRenderer?.dispose();card.current=null;setReady(r=>({...r,card:false}))}
     const recover=()=>setRestore(n=>n+1)
-    c.addEventListener('webglcontextlost',lostCard);a.addEventListener('webglcontextlost',lostBadge)
-    c.addEventListener('webglcontextrestored',recover);a.addEventListener('webglcontextrestored',recover)
-    setReady({card:false,badge:false})
-    const engine=import('@/lib/badge-museum-foil')
-    void Promise.all([engine,prepareImage(engraving)]).then(([module,mat])=>{
+    c.addEventListener('webglcontextlost',lost);c.addEventListener('webglcontextrestored',recover)
+    setReady(r=>({...r,card:false}))
+    void Promise.all([import('@/lib/badge-museum-foil'),prepareImage(engraving)]).then(([module,mat])=>{
       if(stopped)return
       cardRenderer=module.createMuseumFoil(c,mat,null,mat,'card')
       card.current=cardRenderer
       setReady(r=>({...r,card:true}));draw.current()
     }).catch(()=>{})
-    void Promise.all([engine,prepareImage(imageUrl),maskUrl?prepareImage(maskUrl).catch(()=>null):null]).then(([module,photo,mask])=>{
+    return ()=>{
+      stopped=true;cardRenderer?.dispose()
+      if(card.current===cardRenderer) card.current=null
+      c.removeEventListener('webglcontextlost',lost);c.removeEventListener('webglcontextrestored',recover)
+    }
+  },[restore])
+
+  useEffect(()=>{
+    if(!artCanvas.current)return
+    const a=artCanvas.current
+    let stopped=false
+    let badgeRenderer:Driver|null=null
+    const lost=(ev:Event)=>{ev.preventDefault();badgeRenderer?.dispose();badge.current=null;setReady(r=>({...r,badge:false}))}
+    const recover=()=>setRestore(n=>n+1)
+    a.addEventListener('webglcontextlost',lost);a.addEventListener('webglcontextrestored',recover)
+    setReady(r=>({...r,badge:false}))
+    if (!smallStill) void Promise.all([import('@/lib/badge-museum-foil'),prepareImage(stillUrl),maskUrl?prepareImage(maskUrl).catch(()=>null):null]).then(([module,photo,mask])=>{
       if(stopped)return
       badgeRenderer=module.createMuseumFoil(a,photo,mask,null,'badge')
       badge.current=badgeRenderer
       setReady(r=>({...r,badge:true}));draw.current()
     }).catch(()=>{})
     return ()=>{
-      stopped=true;cardRenderer?.dispose();badgeRenderer?.dispose()
-      if(card.current===cardRenderer) card.current=null
+      stopped=true;badgeRenderer?.dispose()
       if(badge.current===badgeRenderer) badge.current=null
-      c.removeEventListener('webglcontextlost',lostCard);a.removeEventListener('webglcontextlost',lostBadge)
-      c.removeEventListener('webglcontextrestored',recover);a.removeEventListener('webglcontextrestored',recover)
+      a.removeEventListener('webglcontextlost',lost);a.removeEventListener('webglcontextrestored',recover)
     }
-  },[imageUrl,maskUrl,restore])
+  },[stillUrl,maskUrl,restore,smallStill])
 
   useEffect(()=>{
     if(!sensorEnabled)return
@@ -346,15 +386,19 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
           </div> : null}
         </div>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {!imageFailed ? <img src={imageUrl} alt="" className={styles.shadow} aria-hidden="true" draggable={false} /> : null}
+        {!imageFailed ? <img src={stillUrl} alt="" className={styles.shadow} data-small-still={smallStill || undefined} aria-hidden="true" draggable={false} /> : null}
         <div ref={art} className={styles.artArea}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={imageUrl} alt={name} className={styles.art} draggable={false} hidden={imageFailed || motion?.ready === true} onLoad={event=>{const img=event.currentTarget;if(!motion?.ready&&img.naturalHeight)onArtAspect?.(img.naturalWidth/img.naturalHeight)}} onError={()=>setImageFailed(true)} />
+          <img src={stillUrl} alt={name} className={styles.art} data-small-still={smallStill || undefined} draggable={false} hidden={imageFailed || motion?.ready === true} onLoad={event=>{const img=event.currentTarget;if(!motion?.ready&&img.naturalHeight)onArtAspect?.(img.naturalWidth/img.naturalHeight)}} onError={()=>setImageFailed(true)} />
           {/* A plain image keeps its original alpha even when a source cannot be uploaded to WebGL. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {!ready.badge && !imageFailed && !motion?.ready ? <img src={imageUrl} alt="" className={styles.artFallback} aria-hidden="true" draggable={false} /> : null}
+          {(!ready.badge || smallStill) && !imageFailed && !motion?.ready ? <img src={stillUrl} alt="" className={styles.artFallback} data-small-still={smallStill || undefined} aria-hidden="true" draggable={false} /> : null}
           {imageFailed && !motion?.ready ? <span className={styles.unavailable}>暂时无法加载勋章</span> : null}
-          <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge || motion?.ready === true} />
+          <canvas ref={artCanvas} className={styles.badgeFoil} aria-hidden="true" hidden={!ready.badge || smallStill || motion?.ready === true} />
+          {posterUrl && posterUrl !== detailPoster && !motion?.ready && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={posterUrl} alt="" aria-hidden="true" hidden data-badge-detail-poster-preload onLoad={()=>setLoadedPoster(posterUrl)} referrerPolicy="no-referrer" />
+          )}
           {motion && (
             // eslint-disable-next-line @next/next/no-img-element
             <img key={motion.url} src={motion.url} alt={motion.ready ? name : ''} aria-hidden={!motion.ready} data-badge-museum-motion
