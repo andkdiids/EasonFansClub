@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { authCookieName, getSessionCookieDeletionOptions } from '@/lib/auth-cookie'
+import { verifySessionToken } from '@/lib/auth'
 import { appendLegacyHostCookieDeletion } from '@/lib/auth-session-cookie'
 import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { publicImageUrl } from '@/lib/images'
@@ -9,8 +10,8 @@ import { verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/
 import { getWebAccountAdminConfig,renewalFromAdminConfig } from '@/lib/web-account-admin-config'
 import { mayRenewWebAccountSlot } from '@/lib/web-account-validity'
 import { isWebAccountRuntimeEnabled,isWebAccountSessionSupported, webAccountStore as store } from '@/lib/web-account-runtime'
-import { getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
-import { legacyAccountViewFromIssue } from '@/lib/web-account-legacy-view'
+import { getLegacyAccountRequestActor, legacyAccountCookieValues } from '@/lib/web-account-ingress'
+import { legacyAccountViewFromIssue, legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
 import { revokeWebAccountSockets, revokeLegacyAccountSockets } from '@/lib/web-account-socket-fence'
 import { deriveWebAccountEnrollmentHandle, digestWebAccountHandle,parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
 import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountFenceCookieName, webAccountFenceCookieOptions } from '@/lib/web-account-web-policy'
@@ -66,11 +67,26 @@ function cookieHandle(request: NextRequest) {
 }
 
 async function validatedLegacyProof(request: NextRequest,configured?:{memberSeconds:number;adminSeconds:number}) {
-  const sessionCookies = request.cookies.getAll(authCookieName)
+  // Next's RequestCookies collapses same-name cookies into a Map, keeping
+  // only the final value. Legacy Domain/Host cookies can coexist. Use the
+  // very same raw parser as ingress, then accept only its pinned identity
+  // AND exact session version; another valid cookie cannot replace that proof.
+  const sessionCookies = legacyAccountCookieValues(request.headers.get('cookie') ?? undefined)
+  const pinned = getLegacyAccountRequestActor()
+  if (!pinned && sessionCookies.length !== 1) return null
   return prisma.$transaction(async (tx) => {
     for (const cookie of sessionCookies.slice(0, 3)) {
-      const proof = await webAccountProofFromLegacyCookie(cookie.value, tx,configured)
-      if (proof) return proof
+      if (pinned) {
+        const view = legacyAccountViewFromTokenClaims(await verifySessionToken(cookie))
+        if (!view || view.ownerId !== pinned.view.ownerId || view.sessionVersion !== pinned.view.sessionVersion || view.ownerId !== pinned.user.id) continue
+      }
+      const proof = await webAccountProofFromLegacyCookie(cookie, tx, configured)
+      if (!proof) continue
+      if (pinned) {
+        const view = legacyAccountViewFromIssue(proof.userId, proof.authenticatedAt, proof.sessionNonce)
+        if (!view || view.ownerId !== pinned.view.ownerId || view.sessionVersion !== pinned.view.sessionVersion || proof.userId !== pinned.user.id) continue
+      }
+      return proof
     }
     return null
   })

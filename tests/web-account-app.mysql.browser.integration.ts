@@ -269,6 +269,37 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(await db.webAccountContainer.count(),0)
     const member=await fetch(backendOrigin+endpoint,{headers:{cookie:authCookieName+'='+stillValidMember}})
     assert.equal(member.status,200);assert.equal((await member.json()).code,'NOT_ENROLLED')
+    // Next RequestCookies keeps only the LAST same-name cookie, whereas
+    // authenticated ingress deliberately pins the FIRST valid JWT. The raw
+    // management route must consume the exact same proof, never a second UID
+    // or a newer credential for the same administrator behind the pinned one.
+    const freshIssue=Date.now()-60000
+    const freshAdmin=await new SignJWT({id:a.id,uid:a.uid,username:a.id,nickname:a.name,role:a.role,sessionIssuedAtMs:freshIssue})
+      .setProtectedHeader({alg:'HS256'}).setIssuedAt(Math.floor(freshIssue/1000)).setExpirationTime(Math.floor(freshIssue/1000)+30*86400)
+      .sign(new TextEncoder().encode('isolated-real-next-account-qa-secret-20261222'))
+    const duplicate=(...tokens:string[])=>tokens.map(token=>authCookieName+'='+token).join('; ')
+    const listWith=async (tokens:string[],site='same-origin')=>{
+      const res=await fetch(backendOrigin+endpoint,{headers:{cookie:duplicate(...tokens),'sec-fetch-site':site}})
+      return {status:res.status,body:await res.json(),setCookie:res.headers.has('set-cookie')}
+    }
+    for(const [tokens,owner] of [
+      [[stillValidMember,'invalid-synthetic-legacy-cookie'],b.id],
+      [['invalid-synthetic-legacy-cookie',stillValidMember],b.id],
+      [[freshAdmin,stillValidMember],a.id],
+      [[stillValidMember,freshAdmin],b.id],
+      [[freshAdmin,expiredAdmin],a.id],
+    ] as const){
+      const result=await listWith([...tokens])
+      assert.equal(result.status,200);assert.equal(result.body.code,'NOT_ENROLLED');assert.equal(result.body.data.ownerId,owner)
+      assert.equal(result.setCookie,false)
+    }
+    for(const tokens of [[expiredAdmin,stillValidMember],[expiredAdmin,freshAdmin]]){
+      const result=await listWith(tokens)
+      assert.equal(result.status,401);assert.equal(result.body.code,'REAUTH_REQUIRED');assert.equal(result.setCookie,false)
+    }
+    assert.equal((await listWith([stillValidMember,'invalid-synthetic-legacy-cookie'],'same-site')).status,403)
+    assert.equal(await db.webAccountContainer.count(),0)
+    console.info('[isolated duplicate legacy cookies] original ingress owner & credential version preserved in both orders; invalid last recovered; expired privilege cannot borrow second proof; cross-site rejected')
     await page.unroute(origin+endpoint)
     console.info('[isolated legacy enrollment] 25h privileged proof requires explicit verification while original site login remains; ordinary same-age proof valid; transient retry recovers')
     await reauth.click()
