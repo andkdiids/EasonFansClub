@@ -316,6 +316,14 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const login=await call(page,'/api/auth/login',{method:'POST',body:{identifierType:'email',identifier:a.email,password}})
     assert.equal(login.status,200)
     assert.equal(login.body?.user?.id,a.id)
+    assert.notEqual((await context.cookies()).find(c=>c.name===authCookieName)?.value,expiredAdmin)
+    // Direct fixture POST bypasses LoginForm's window.location.replace.
+    // The old document must reject the replacement JWT, even for the same UID,
+    // until a genuine new navigation pins the verified login version.
+    const replaced=await call(page,'/api/auth/me')
+    assert.equal(replaced.status,409)
+    await page.goto(origin+'/settings',{waitUntil:'domcontentloaded',timeout:120000})
+    await waitIdentity(page,a.id)
     const legacyPerformance=await measureIdentity(page,a.id)
     const enrollment=page.waitForResponse(response=>response.url()===origin+endpoint&&response.request().method()==='POST',{timeout:120000})
     await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
