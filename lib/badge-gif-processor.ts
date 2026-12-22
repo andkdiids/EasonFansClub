@@ -49,6 +49,22 @@ async function encodeBadgeGifPoster(posterFrame: Uint8Array, source: BadgeGifStr
   return poster
 }
 
+async function encodeBadgeGifDetailPoster(posterFrame: Uint8Array, source: BadgeGifStructure) {
+  // Keep native dimensions up to the detail-card resolution budget, then use
+  // lossless WebP with the exact same terminal alpha/frame as the small icon.
+  for (const size of [1024, 864, 768, 640, 512]) {
+    const poster = await sharp(posterFrame, { raw: { width: source.width, height: source.height, channels: 4 } })
+      .resize(size, size, { fit: 'inside', withoutEnlargement: true }).webp({ lossless: true }).toBuffer()
+    if (poster.byteLength < 2 * 1024 * 1024) return poster
+  }
+  throw new Error('BADGE_GIF_DETAIL_POSTER_SIZE')
+}
+
+export async function buildBadgeGifDetailPoster(path: string, ffmpeg: string, budget: BadgeGifDecodeBudget, signal: AbortSignal) {
+  const { source, posterFrame } = await decodeBadgeGifPoster(path, ffmpeg, budget, signal)
+  return encodeBadgeGifDetailPoster(posterFrame, source)
+}
+
 export async function buildBadgeGifPoster(path: string, ffmpeg: string, budget: BadgeGifDecodeBudget, signal: AbortSignal) {
   const { source, posterFrame } = await decodeBadgeGifPoster(path, ffmpeg, budget, signal)
   return encodeBadgeGifPoster(posterFrame, source)
@@ -101,6 +117,7 @@ export async function processBadgeGifSpool(dir: string, tools: { ffmpeg: string;
   return {
     path: outcome.candidate.path,
     poster,
+    detailPoster: await encodeBadgeGifDetailPoster(posterFrame, source).catch(() => null),
     proof: { displayBytes: outcome.decoded.bytes, displaySha256: await badgeGifFileDigest(outcome.candidate.path),
       width: outcome.decoded.width, height: outcome.decoded.height, frameCount: outcome.decoded.frames,
       durationCs: outcome.decoded.durationCentiseconds, rawRepeatCount: source.loop, metBytesTarget: outcome.meetsTarget },
