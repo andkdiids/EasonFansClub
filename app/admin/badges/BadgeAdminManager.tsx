@@ -3,6 +3,7 @@
 import { BadgeGifArtworkAdmin } from './BadgeGifArtworkAdmin'
 
 import { BadgeSerialConfig } from './BadgeSerialConfig'
+import { BadgeCdMusicConfig } from './BadgeCdMusicConfig'
 import { adminUserMatchLabels, type AdminUserSearchMatch } from '@/lib/admin-user-search'
 import { readPrescriptionAmountBadgeConfig } from '@/lib/badge-prescription-amount'
 
@@ -1095,6 +1096,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
             </div>
           ) : null}
           <div className="md:col-span-2"><BadgeSerialConfig key={draft.id || 'new'} badgeId={draft.id} /></div>
+          <div className="md:col-span-2"><BadgeCdMusicConfig key={draft.id || 'new'} badgeId={draft.id} /></div>
           {draft.grantType === 'AUTO' && !draft.legacyAuto ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-100 bg-white p-3 md:col-span-2"><div><p className="text-xs font-black text-violet-800">规则操作</p><p className="mt-1 text-[11px] font-bold text-slate-500">预览只读；补发只处理符合条件且尚未拥有的用户，且需要先保存。限定勋章只按可证明的限定期数据扫描。</p>{getAutoRuleError(draft) ? <p className="mt-1 text-xs font-black text-red-600">{getAutoRuleError(draft)}</p> : null}{savedDraftBackfill ? <p className="mt-1 text-[11px] font-bold text-slate-500">{savedDraftBackfill.reason}</p> : null}</div><div className="flex flex-wrap gap-2"><button type="button" aria-label="预览已保存规则" title="预览已保存规则" disabled={busy || !draft.id || Boolean(getAutoRuleError(draft))} onClick={previewSavedDraft} className="admin-badge-list-button disabled:opacity-50">{draft.id ? '预览达标用户' : '保存后预览'}</button><button type="button" disabled={busy || !draft.id || !draft.ruleEnabled || Boolean(getAutoRuleError(draft)) || !savedDraftBackfill || savedDraftBackfill.disabled} onClick={backfillSavedDraft} className="admin-badge-list-button disabled:opacity-50">{draft.id ? savedDraftBackfill?.label || '暂不可扫描' : '保存后扫描'}</button></div></div> : null}
         </div></details>
         <details open={formSections.display} onToggle={(event) => { const open = event.currentTarget.open; setFormSections((current) => current.display === open ? current : { ...current, display: open }) }} className="mt-4 rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3"><summary className="cursor-pointer list-none text-sm font-black text-brand-950">展示设置与状态</summary><p className="mt-1 text-[11px] font-bold text-slate-500">勋章动画、昵称闪光、PNG、可佩戴和启用状态只影响展示与可用性，不改变历史获得记录。</p>
